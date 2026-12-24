@@ -126,6 +126,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) current_function_name: Option<String>,
     pub(crate) current_function_is_async: bool, // `async fn`: Rust `.await`; elsewhere `t.await` is `t.wait()` (ADR-0004)
     pub(crate) current_function_type_bounds: Vec<(String, Vec<String>)>,
+    /// The function's own type parameter names (`fn f<T>`): a value of such a type can be cloned only if a bound says so.
+    pub(crate) current_function_type_params: Vec<String>,
     pub(crate) current_function_return_type: Option<Type>,
     // WINDJAMMER TRAIT INFERENCE: Analyzed trait methods with inferred signatures from ALL impls
     pub(crate) analyzed_trait_methods: std::collections::HashMap<
@@ -520,6 +522,7 @@ impl<'ast> CodeGenerator<'ast> {
             current_function_name: None,
             current_function_is_async: false,
             current_function_type_bounds: Vec::new(),
+            current_function_type_params: Vec::new(),
             current_function_return_type: None,
             current_function_body: Vec::new(),
             full_function_body_snapshot: Vec::new(),

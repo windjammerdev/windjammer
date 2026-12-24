@@ -82,6 +82,9 @@ impl<'ast> CodeGenerator<'ast> {
             if !self.caller_owned_non_copy_formal(&param.name) {
                 continue;
             }
+            if self.param_type_cannot_be_cloned(&param.type_) {
+                continue;
+            }
             if !self.expr_mentions_param_as_call_arg_in_expr(&param.name, condition) {
                 continue;
             }
@@ -116,6 +119,24 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         cond_str
+    }
+
+    /// `param_type_cannot_be_cloned` for the function parameter called `name`.
+    pub(crate) fn param_named_cannot_be_cloned(&self, name: &str) -> bool {
+        self.current_function_params
+            .iter()
+            .any(|p| p.name == name && self.param_type_cannot_be_cloned(&p.type_))
+    }
+
+    /// A value whose type is a type parameter of the function with no `Clone` (or `Copy`) bound cannot be cloned, so
+    /// the call-site clone that lets the branches reuse the binding is not written for it.
+    pub(crate) fn param_type_cannot_be_cloned(&self, ty: &Type) -> bool {
+        let (Type::Generic(name) | Type::Custom(name)) = ty else { return false };
+        if !self.current_function_type_params.contains(name) {
+            return false;
+        }
+        let bounds = self.current_function_type_bounds.iter().filter(|(n, _)| n == name).flat_map(|(_, b)| b.iter());
+        !bounds.into_iter().any(|b| matches!(b.split('<').next().unwrap_or(b).trim(), "Clone" | "Copy"))
     }
 
     /// True when some call/method in `expr` takes `param_name` into an owned formal.

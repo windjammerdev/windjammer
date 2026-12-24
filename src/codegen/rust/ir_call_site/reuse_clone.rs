@@ -178,7 +178,11 @@ impl<'ast> CodeGenerator<'ast> {
                     && self
                         .current_function_params
                         .iter()
-                        .any(|p| p.name == *name && !self.is_type_copy(&p.type_))
+                        .any(|p| {
+                            p.name == *name
+                                && !self.is_type_copy(&p.type_)
+                                && !self.param_type_cannot_be_cloned(&p.type_)
+                        })
                 {
                     return format!("{arg_str}.clone()");
                 }

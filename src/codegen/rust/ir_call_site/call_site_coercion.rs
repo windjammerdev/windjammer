@@ -3190,6 +3190,7 @@ impl<'ast> CodeGenerator<'ast> {
                         .current_function_params
                         .iter()
                         .any(|p| p.name == *name && !self.is_type_copy(&p.type_))
+                    && !self.param_named_cannot_be_cloned(name)
                     && !coerced.ends_with(".clone()")
                 {
                     coerced = format!("{coerced}.clone()");

@@ -299,7 +299,10 @@ impl<'ast> CodeGenerator<'ast> {
                     && self.param_used_in_if_with_condition_and_branches(&body, name);
                 if if_facade_forward_ref && self.caller_owned_non_copy_formal(name) {
                     *coerced = format!("&{coerced}");
-                } else if !if_facade_forward_ref && self.caller_owned_non_copy_formal(name) {
+                } else if !if_facade_forward_ref
+                    && self.caller_owned_non_copy_formal(name)
+                    && !self.param_named_cannot_be_cloned(name)
+                {
                     *coerced = format!("{coerced}.clone()");
                 } else if self.caller_demoted_non_copy_formal_into_owned_callee(name)
                     && !coerced.ends_with(".to_string()")

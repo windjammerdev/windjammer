@@ -118,7 +118,10 @@ impl<'ast> CodeGenerator<'ast> {
         if self.in_if_condition {
             if callee_wants_owned {
                 if let Expression::Identifier { name, .. } = arg_expr {
-                    if self.caller_owned_non_copy_formal(name) && !coerced.ends_with(".clone()") {
+                    if self.caller_owned_non_copy_formal(name)
+                        && !self.param_named_cannot_be_cloned(name)
+                        && !coerced.ends_with(".clone()")
+                    {
                         *coerced = format!("{coerced}.clone()");
                     }
                 }

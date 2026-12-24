@@ -82,6 +82,7 @@ impl<'ast> CodeGenerator<'ast> {
                         );
                 } else if !coerced.ends_with(".clone()")
                     && !coerced.starts_with("&mut ")
+                    && !self.param_named_cannot_be_cloned(name)
                     && (self.current_fn_forward_ref_if_params.contains(name)
                         || self.param_used_in_if_with_condition_and_branches(&body, name))
                 {
@@ -132,7 +133,7 @@ impl<'ast> CodeGenerator<'ast> {
                 .auto_clone_analysis
                 .as_ref()
                 .is_some_and(|a| a.needs_clone(name, self.current_statement_idx).is_some());
-            if needs_reuse {
+            if needs_reuse && !self.param_named_cannot_be_cloned(name) {
                 *coerced = format!("{coerced}.clone()");
             }
         } else if callee_wants_shared_borrow
