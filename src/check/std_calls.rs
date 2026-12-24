@@ -311,8 +311,45 @@ impl Calls<'_, '_> {
         Some(target.to_vec())
     }
 
+    /// The first name after `crate`/`self`/`super` when the path `segs` (written from one of them) resolves only because a
+    /// glob of a std module (`use windjammer_runtime::test::*`) is in scope, and that module declares no such name: the
+    /// glob cannot bring in a module of the program, so the path names a module the crate does not have. Decided by
+    /// what the std module declares (`std_path_refused`), never by how the name is spelled.
+    fn program_path_through_std_glob(&self, segs: &[String]) -> Option<String> {
+        if !matches!(segs.first().map(String::as_str), Some("crate" | "self" | "super")) || segs.len() < 2 {
+            return None;
+        }
+        let tail = &segs[1..];
+        for f in self.resolve(segs, 0) {
+            let Found::External(p) = f else { continue };
+            if !p.first().is_some_and(|h| is_std_root(h)) || p.len() <= tail.len() + 1 || p[p.len() - tail.len()..] != *tail {
+                continue;
+            }
+            let module_path = &p[1..p.len() - tail.len()];
+            let mut path: Vec<&str> = module_path.iter().map(String::as_str).collect();
+            path.push(&tail[0]);
+            if std_path_refused(&path) {
+                return Some(tail[0].clone());
+            }
+        }
+        None
+    }
+
     /// `std_targets`, refusing the path when what it reaches cannot be known (an import chain past `MAX_IMPORT_DEPTH`).
     fn judged_targets(&mut self, segs: &[String], loc: &Option<Location>) -> Vec<Vec<String>> {
+        if let Some(name) = self.program_path_through_std_glob(segs) {
+            if !self.std_source {
+                let written = segs.join("::");
+                let mut d = Diagnostic::error("WJ0006", format!("unresolved import `{written}`: this crate declares no module or item `{name}`"));
+                if let Some(sp) = self.loc.word(loc, &name).or_else(|| self.loc.first_use(&name)) {
+                    d = d.at(sp.with_label("not declared by this crate".to_string()));
+                }
+                self.report(d.with_help(format!(
+                    "`crate::`, `self::` and `super::` name the program's own modules, never a glob-imported std module: declare `{name}` in the crate root (`pub mod {name}` in src/lib.wj), or give the package a manifest whose library holds it"
+                )));
+            }
+            return Vec::new();
+        }
         self.too_deep.set(false);
         let targets = self.std_targets(segs);
         if self.too_deep.replace(false) && !self.std_source {
