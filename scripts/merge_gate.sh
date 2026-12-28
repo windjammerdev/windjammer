@@ -58,6 +58,7 @@ step "toolchain freshness (first wj on PATH is built from HEAD)" "$WJ_BIN_DIR/wj
 step "library builds without default features (plugins depend on it this way)" cargo check --release --lib --no-default-features --features cli -q
 step "rustfmt" cargo fmt --all -- --check
 step "test binary" cargo test --release --test 'all*' --no-run -q
+step "test module counts (shrink gate: no module lists fewer tests than .config/test-module-counts.txt)" "$WJ_BIN_DIR/wj" run --interpret --allow process --allow fs.read --allow env.read scripts/ci/shard.wj --check-module-counts
 step "architecture" t architecture::
 step "ratchets only lower (ceilings vs the merge-base; raise needs a marker)" t ratchet_guard_test::
 step "docs-truth" t docs_truth

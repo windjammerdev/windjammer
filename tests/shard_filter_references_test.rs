@@ -316,24 +316,43 @@ fn continued_lines_are_one_command() {
     assert_eq!(commands_in(&lines[0].1)[0].filters, vec!["gpu_offload_test::refused_loops"]);
 }
 
-/// A test that re-runs its own binary (`current_exe()`) on `"module::..."` filters reaches only modules in its own
-/// shard; a filter naming a module in another shard runs nothing in the child.
+/// A test that re-runs its own binary (`current_exe()`) reaches only modules in its own shard: a filter naming a module in
+/// another shard (`"module::..."`, or the bare `"module"` passed to `.arg` / `.args`) runs nothing in the child. Under
+/// `--exact` libtest matches the whole `module::name` path, so a literal filter in an `.args([...])` list holding
+/// `"--exact"` must name its module.
 fn child_filter_problems(module: &str, src: &str, shards: &Shards) -> Vec<String> {
     if !src.contains("current_exe()") {
         return Vec::new();
     }
-    let lit = Regex::new(r#""([A-Za-z_][A-Za-z0-9_]*)::"#).unwrap();
+    let prefixed = Regex::new(r#""([A-Za-z_][A-Za-z0-9_]*)::"#).unwrap();
+    let bare = Regex::new(r#""([A-Za-z_][A-Za-z0-9_]*)""#).unwrap();
+    let list = Regex::new(r#"\.args\(\s*\[([^\[\]]*)\]|\.arg\(\s*("[^"]*")\s*\)"#).unwrap();
+    let lists: Vec<String> = list.captures_iter(src).map(|l| l.get(1).or(l.get(2)).unwrap().as_str().to_string()).collect();
+    let literal = Regex::new(r#""([^"]*)""#).unwrap();
     let shard_holding = |name: &str| (0..SHARD_ENTRIES.len()).find(|&k| shards.modules[k].contains(name));
     let own = shard_holding(module).unwrap_or_else(|| shard_of(module));
     let mut out = Vec::new();
-    for c in lit.captures_iter(src) {
-        let name = &c[1];
+    let mut check = |name: &str, written: String| {
         if let Some(k) = shard_holding(name) {
             if k != own {
                 out.push(format!(
-                    "{module} ({}) re-runs its binary on `{name}::`, which is in {}: pin both to one shard in build_support/test_modules.rs",
+                    "{module} ({}) re-runs its binary on `{written}`, which is in {}: pin both to one shard in build_support/test_modules.rs",
                     SHARD_ENTRIES[own], SHARD_ENTRIES[k]
                 ));
+            }
+        }
+    };
+    for c in prefixed.captures_iter(src) {
+        check(&c[1], format!("{}::", &c[1]));
+    }
+    for c in lists.iter().flat_map(|l| bare.captures_iter(l)) {
+        check(&c[1], c[1].to_string());
+    }
+    for l in lists.iter().filter(|l| l.contains("\"--exact\"")) {
+        for c in literal.captures_iter(l) {
+            let f = &c[1];
+            if !f.starts_with('-') && !f.contains('{') && !f.contains("::") {
+                out.push(format!("{module}: `--exact {f}` matches no test: libtest compares the whole path, write `{module}::{f}`"));
             }
         }
     }
@@ -349,6 +368,9 @@ fn a_test_that_reruns_its_binary_names_only_modules_of_its_shard() {
     let mut rerunning = 0;
     let mut bad = Vec::new();
     for m in discover_test_modules(&tests).unwrap() {
+        if Path::new("tests").join(&m.rel_path) == Path::new(SELF) {
+            continue; // its own tests spell out wrong filters on purpose
+        }
         let src = fs::read_to_string(tests.join(&m.rel_path)).unwrap_or_default();
         rerunning += usize::from(src.contains("current_exe()"));
         bad.extend(child_filter_problems(&m.name, &src, &shards));
@@ -365,4 +387,32 @@ fn a_child_filter_in_another_shard_is_reported() {
     assert_eq!(got.len(), 1, "{got:?}");
     assert!(got[0].contains("`gpu_offload_test::`, which is in all_2"), "{got:?}");
     assert!(child_filter_problems("a_test", &src.replace("current_exe", "other"), &shards).is_empty());
+}
+
+#[test]
+fn a_bare_module_child_filter_in_another_shard_is_reported() {
+    let shards = fake_shards();
+    let src = r#"Command::new(std::env::current_exe().unwrap()).args(["gpu_offload_test", "--nocapture"])"#;
+    let got = child_filter_problems("a_test", src, &shards);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(got[0].contains("`gpu_offload_test`, which is in all_2"), "{got:?}");
+    let own = r#"Command::new(std::env::current_exe().unwrap()).args(["multi_target_tests", "std", "--nocapture"])"#;
+    assert!(child_filter_problems("a_test", own, &shards).is_empty(), "a module of its own shard, or no module at all");
+}
+
+#[test]
+fn an_exact_child_filter_must_be_a_full_name_in_its_shard() {
+    let shards = fake_shards();
+    let exe = "Command::new(std::env::current_exe().unwrap())";
+    let bare = format!(r#"{exe}.args(["--exact", "runs_a", "--nocapture"])"#);
+    let got = child_filter_problems("a_test", &bare, &shards);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(got[0].contains("`--exact runs_a`"), "{got:?}");
+    let after = format!(r#"{exe}.args(["runs_a", "--exact"])"#);
+    assert_eq!(child_filter_problems("a_test", &after, &shards).len(), 1, "the filter may come before --exact");
+    let elsewhere = format!(r#"{exe}.args(["--exact", "gpu_offload_test::inner"])"#);
+    assert_eq!(child_filter_problems("a_test", &elsewhere, &shards).len(), 1);
+    for ok in [r#"["--exact", "a_test::runs_a"]"#, r#"["--exact", &format!("a_test::{name}")]"#, r#"[name.as_str(), "--exact"]"#] {
+        assert!(child_filter_problems("a_test", &format!("{exe}.args({ok})"), &shards).is_empty(), "{ok}");
+    }
 }

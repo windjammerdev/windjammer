@@ -12,6 +12,9 @@ cp "$D/cargo.sh" "$T/fake/cargo.sh"
 names=${1:-$D/partition/overlap.txt}; n=${2:-3}
 cp "$names" "$T/fake/tests.txt"
 printf '[[test]]\nname = "all"\npath = "tests/all.rs"\n' > "$T/Cargo.toml"
+# suite shard 0 checks the shrink gate's baseline; give it the listed counts so only the partition is under test
+mkdir -p "$T/.config"
+sed 's/::.*//' "$T/fake/tests.txt" | sort | uniq -c | awk '{print $2, $1}' > "$T/.config/test-module-counts.txt"
 total=$(grep -c . "$T/fake/tests.txt")
 k=0
 : > "$T/all.txt"

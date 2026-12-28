@@ -22,6 +22,9 @@
 //          Every shard also records failed tests whose log has no `---- NAME stdout ----` block ("failed_output_missing") and
 //          prints why: libtest writes a block only when the test's captured output is non-empty.
 // mutants: `cargo mutants --shard K/N --timeout-multiplier 2`; a shard that tested 0 mutants fails.
+// Shrink gate: suite shard 0 on Linux and macOS also fails when a module lists fewer tests than .config/test-module-counts.txt
+//          says, or when that file is missing or names no module. `--check-module-counts [--cargo CMD]` runs the same check alone
+//          (exit 0 or 1); `--write-module-counts FILE [--cargo CMD]` rewrites the baseline.
 //
 // Writes the shard record to --out ALWAYS (the aggregate job reads it). Exit status: 0 when the shard ran what it was meant to
 // run (test failures are not an error here: the aggregate subtracts .config/known-test-failures.txt), 1 when it ran 0 tests,
@@ -469,7 +472,7 @@ fn mutants_tested_in(line: string) -> int {
 
 // the flags this script understands; anything else is a typo and must not be ignored (fail closed)
 fn known_flag(a: string) -> bool {
-    a == "--kind" || a == "--shard" || a == "--of" || a == "--os" || a == "--out" || a == "--names" || a == "--cargo" || a == "--tested-sha" || a == "--repeat" || a == "--nocapture" || a == "--write-module-counts"
+    a == "--kind" || a == "--shard" || a == "--of" || a == "--os" || a == "--out" || a == "--names" || a == "--cargo" || a == "--tested-sha" || a == "--repeat" || a == "--nocapture" || a == "--write-module-counts" || a == "--check-module-counts"
 }
 
 // the first unknown `--flag` in args, else ""
@@ -751,6 +754,38 @@ fn module_count_lines(listed: Vec<string>) -> Vec<string> {
     out
 }
 
+// The baseline holds Linux counts. macOS runners list every Linux test (the tests' OS cfgs are cfg(unix), cfg(windows) and
+// one macOS-only test), so the baseline is a floor there too; Windows lists fewer (cfg(unix) tests), so it is not gated.
+fn gates_module_counts(os: string) -> bool {
+    os.starts_with("ubuntu") || os.starts_with("macos")
+}
+
+// the shrink gate's problems for the listed tests: a missing baseline, or one that names no module, is a problem too (a
+// gate that reads nothing checks nothing)
+fn baseline_problems(listed: Vec<string>) -> Vec<string> {
+    let regen = "regenerate it with --write-module-counts " + MODULE_COUNTS
+    match fs.read_to_string(MODULE_COUNTS) {
+        Ok(b) => {
+            let mut named = false
+            for raw in strings.split_lines(b) {
+                let l = strings.trim(raw)
+                if l.len() > 0 && !l.starts_with("#") {
+                    named = true
+                }
+            }
+            if named {
+                return shrink_problems(listed, b)
+            }
+            let out: Vec<string> = [MODULE_COUNTS + ": names no module, so the shrink gate would check nothing; " + regen]
+            out
+        },
+        Err(_) => {
+            let out: Vec<string> = [MODULE_COUNTS + ": missing, so the shrink gate would check nothing; " + regen]
+            out
+        },
+    }
+}
+
 fn shrink_problems(listed: Vec<string>, baseline: string) -> Vec<string> {
     let mut now: HashMap<string, int> = HashMap::new()
     for l in module_count_lines(listed) {
@@ -787,7 +822,8 @@ fn write_module_counts(cargo: string, path: string) {
         process.exit(1)
     }
     let mut text = "# Tests per module of the shard targets (`all`, `all_1`, ...) as `cargo test --release --test TARGET -- --list` lists\n"
-        + "# them on Linux. scripts/ci/shard.wj (suite shard 0) fails when a module lists fewer tests than its line says, or none: a\n"
+        + "# them on Linux. scripts/ci/shard.wj --check-module-counts (also run by suite shard 0 on Linux and macOS, merge_gate.sh and\n"
+        + "# a whole-suite check_test_ratchet.wj run) fails when a module lists fewer tests than its line says, or none: a\n"
         + "# change that removes or moves a test edits its line. Regenerate: wj run --interpret --allow process --allow fs.read\n"
         + "# --allow fs.write --allow env.read scripts/ci/shard.wj --write-module-counts " + MODULE_COUNTS + "\n"
     for l in module_count_lines(captured.listed.names) {
@@ -846,6 +882,28 @@ fn extra_fields(reps: int, nocap: int, iterations: Vec<string>, missing_output: 
 
 const PARTIAL: string = "INCOMPLETE(partial): the shard did not finish (a timeout or a kill); this record holds the tests recorded so far"
 
+// `--check-module-counts`: list every shard target and run the shrink gate against the baseline, as suite shard 0 does; exit 1
+// on any problem (a target that does not list, a missing baseline, a shrunk or vanished module). For scripts/merge_gate.sh and
+// the whole-suite run of scripts/wj/check_test_ratchet.wj, on Linux or macOS (see gates_module_counts).
+fn check_module_counts(cargo: string) {
+    let captured = capture_list(cargo, shard_targets())
+    let mut problems: Vec<string> = Vec::new()
+    for x in captured.problems {
+        problems.push(x)
+    }
+    for x in baseline_problems(captured.listed.names) {
+        problems.push(x)
+    }
+    if problems.len() > 0 {
+        for x in problems {
+            println("FAIL: ${x}")
+        }
+        process.exit(1)
+    }
+    println("module counts: ${captured.listed.names.len()} tests, no module below ${MODULE_COUNTS}")
+    process.exit(0)
+}
+
 // `--check-log FILE`: run the count cross-check on a captured cargo log; exit 1 on any disagreement (the must-fail fixture drives this)
 fn check_log(path: string) {
     let lines = strings.split_lines(fs.read_to_string(path) ?? "")
@@ -867,6 +925,9 @@ fn main() {
     let check = arg_value(args, "--check-log", "")
     if check != "" {
         check_log(check)
+    }
+    if args.contains("--check-module-counts") {
+        check_module_counts(arg_value(args, "--cargo", "cargo"))
     }
     let counts_out = arg_value(args, "--write-module-counts", "")
     if counts_out != "" {
@@ -983,15 +1044,10 @@ fn main() {
     for x in captured.problems {
         problems.push(x)
     }
-    // one suite shard (0) checks the whole listed set against the baseline; the counts are Linux ones (cfg'd tests differ)
-    if kind == "suite" && k == 0 && os.starts_with("ubuntu") {
-        match fs.read_to_string(MODULE_COUNTS) {
-            Ok(b) => {
-                for x in shrink_problems(listed, b) {
-                    problems.push(x)
-                }
-            },
-            Err(_) => {},
+    // one suite shard (0) checks the whole listed set against the baseline
+    if kind == "suite" && k == 0 && gates_module_counts(os) {
+        for x in baseline_problems(listed) {
+            problems.push(x)
         }
     }
     // the shard targets that hold an expected test, in Cargo.toml order: each runs as its own cargo test (libtest's --logfile

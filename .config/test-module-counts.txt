@@ -1,5 +1,6 @@
 # Tests per module of the shard targets (`all`, `all_1`, ...) as `cargo test --release --test TARGET -- --list` lists
-# them on Linux. scripts/ci/shard.wj (suite shard 0) fails when a module lists fewer tests than its line says, or none: a
+# them on Linux. scripts/ci/shard.wj --check-module-counts (also run by suite shard 0 on Linux and macOS, merge_gate.sh and
+# a whole-suite check_test_ratchet.wj run) fails when a module lists fewer tests than its line says, or none: a
 # change that removes or moves a test edits its line. Regenerate: wj run --interpret --allow process --allow fs.read
 # --allow fs.write --allow env.read scripts/ci/shard.wj --write-module-counts .config/test-module-counts.txt
 agent_cost_levers_test 6
@@ -1919,7 +1920,7 @@ server_serve_handler_ownership_test 3
 shader_exclusion_test 1
 shader_file_detection_test 3
 shader_wjsl_test 4
-shard_filter_references_test 10
+shard_filter_references_test 12
 shared_analysis_cache_test 5
 shared_output_build_order_test 2
 sibling_module_call_arity_test 2
@@ -2055,6 +2056,7 @@ test_method_signature_inference 5
 test_module_auto_discovery_test 1
 test_module_path_generation 1
 test_parser_warnings 4
+test_ratchet_gates_test 4
 test_runner_library_detection_test 1
 test_transitive_mutability_inference 2
 test_wjsl_array_indexing 3

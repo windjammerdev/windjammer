@@ -6,9 +6,9 @@ last_verified: 62e85bcf274e
 
 ## PC verification commands (wt-ownership-16 b9fbeb2c2, then wt-ownership-17)
 
-Run in a checkout of the branch, `CARGO_BUILD_JOBS=2`, through the slot gate; `<all>` is the `--test all` binary.
+Run in a checkout of the branch, `CARGO_BUILD_JOBS=2`, through the slot gate; `<all>` stands for `cargo test --release --no-fail-fast --test 'all*' --`, which runs the four shard targets (`all`, `all_1`, `all_2`, `all_3`).
 
-1. `cargo build --release --bin wj && cargo test --release --lib --no-run && cargo test --release --test all --no-run`
+1. `cargo build --release --bin wj && cargo test --release --lib --no-run && cargo test --release --test 'all*' --no-run`
 2. `<all> codegen_correctness_test library_module_receiver_shapes std_ stdlib_scanner heuristic_surface architecture inference_spec_catalog drift_contract width_prediction_test prediction_parity_test explicit_ref_of_an_integer_literal`
 3. `WJ_GATE_JOBS=2 <all> --test-threads=1 convergence_gates_test project_gates_test` (no UPDATE_GOLDEN; a changed golden
    is bisected against the parent commit first)

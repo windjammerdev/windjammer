@@ -3,6 +3,9 @@
 //
 //   wj run scripts/wj/check_test_ratchet.wj [cargo-test-args...]     (run from the repository root)
 //   wj run scripts/wj/check_test_ratchet.wj --release --test 'all*' -- <filter>
+//
+// A test target that does not compile fails the run even when every failure is known (its tests never ran). A whole-suite run
+// (`--test 'all*'`, no filter) also runs the shrink gate, scripts/ci/shard.wj --check-module-counts, with the wj named by $WJ.
 use std::env
 use std::fs
 use std::process
@@ -76,6 +79,58 @@ fn only_in_first(a: Vec<string>, b: Vec<string>) -> Vec<string> {
     out
 }
 
+// a run of the whole suite: `--test 'all*'` (every shard target) and no test filter after `--`
+fn whole_suite(args: Vec<string>) -> bool {
+    let mut glob = false
+    let mut after_dashes = false
+    let mut i = 0
+    while i < args.len() {
+        let a = args[i]
+        if after_dashes {
+            if !a.starts_with("-") {
+                return false
+            }
+            if a == "--skip" || a == "--test-threads" || a == "--format" || a == "--color" || a == "-Z" {
+                i += 1
+            }
+        } else if a == "--" {
+            after_dashes = true
+        } else if a == "--test=all*" || (a == "--test" && i + 1 < args.len() && args[i + 1] == "all*") {
+            glob = true
+        }
+        i += 1
+    }
+    glob
+}
+
+// the shrink gate on a whole-suite run: scripts/ci/shard.wj --check-module-counts lists every shard target against
+// .config/test-module-counts.txt (a module with fewer tests than its line fails); true when it passes
+fn module_counts_hold() -> bool {
+    println("")
+    println("🔧 Module counts (scripts/ci/shard.wj --check-module-counts)")
+    let wj = env.get_or("WJ", "wj")
+    let cmd = "\"$0\" run --interpret --allow process --allow fs.read --allow env.read scripts/ci/shard.wj --check-module-counts"
+    match process.run_inherit("sh", ["-c", cmd, wj]) {
+        Ok(code) => code == 0,
+        Err(e) => {
+            println("cannot run ${wj}: ${e}")
+            false
+        },
+    }
+}
+
+// cargo stops building a target that does not compile and, with --no-fail-fast, runs the others: its tests are simply
+// absent, so the known failures of the rest must not pass the run
+fn build_failures(lines: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for l in lines {
+        if l.starts_with("error: could not compile") {
+            out.push(l)
+        }
+    }
+    out
+}
+
 fn main() {
     let args = env.args()
     let mut cargo_args: Vec<string> = Vec::new()
@@ -87,6 +142,9 @@ fn main() {
     if !fs.is_file(KNOWN) {
         println("⚠️  No known-failures file at ${KNOWN} — running tests normally")
         let code = cargo_test_tee(cargo_args)
+        if whole_suite(cargo_args) && !module_counts_hold() {
+            process.exit(1)
+        }
         if code == 0 && zero_tests(strings.split_lines(fs.read_to_string(output_copy()) ?? "")) {
             println("FAIL: 0 tests ran (the filter matched nothing)")
             process.exit(1)
@@ -107,6 +165,21 @@ fn main() {
     println("")
     let code = cargo_test_tee(cargo_args)
     let lines = strings.split_lines(fs.read_to_string(output_copy()) ?? "")
+    let counts_ok = !whole_suite(cargo_args) || module_counts_hold()
+    let unbuilt = build_failures(lines)
+    if unbuilt.len() > 0 {
+        println("")
+        println("❌ ${unbuilt.len()} test target(s) did not build, so their tests never ran:")
+        for l in unbuilt {
+            println("   ✗ ${l}")
+        }
+        process.exit(1)
+    }
+    if !counts_ok {
+        println("")
+        println("❌ A module lists fewer tests than .config/test-module-counts.txt says (see above)")
+        process.exit(1)
+    }
     if code == 0 {
         if zero_tests(lines) {
             println("FAIL: 0 tests ran (the filter matched nothing)")
