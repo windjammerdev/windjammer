@@ -364,15 +364,19 @@ fn register_fs(r: &mut Registry) {
 }
 
 fn register_process_and_random(r: &mut Registry) {
-    r.func("process::pid", |_, _| Ok(Value::Int(std::process::id() as i128, IntTy::I64)));
-    r.func("process::run", |_, a| run_command(arg_str(&a, 0, "run")?.as_str(), &[]));
+    r.func("process::pid", |_, _| {
+        Ok(Value::Int(std::process::id() as i128, IntTy::I64))
+    });
+    r.func("process::run", |it, a| {
+        run_command(it, arg_str(&a, 0, "run")?.as_str(), &[])
+    });
     r.func("process::run_with_args", |it, a| {
         let args: Vec<String> = it
             .to_items(arg(&a, 1, "run_with_args")?)?
             .iter()
             .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
             .collect();
-        run_command(arg_str(&a, 0, "run_with_args")?.as_str(), &args)
+        run_command(it, arg_str(&a, 0, "run_with_args")?.as_str(), &args)
     });
     // the child starts in `dir` (argument 0, already absolute against the program's directory); the gate has checked it as an `fs.read` use
     r.func("process::run_in_dir", |it, a| {
@@ -655,14 +659,21 @@ fn glob_match(pattern: &str, path: &str) -> bool {
     segs(&segments(pattern), &segments(path))
 }
 
-fn run_command(program: &str, args: &[String]) -> R {
+fn run_command(it: &Interpreter, program: &str, args: &[String]) -> R {
     // the same parse the capability gate used to decide which program this is (scope_match::parse_command)
-    let out = if args.is_empty() {
+    let mut cmd = if args.is_empty() {
         let (prog, argv) = crate::ir::effect_facts::scope_match::parse_command(program);
-        std::process::Command::new(prog).args(argv).output()
+        let mut c = std::process::Command::new(prog);
+        c.args(argv);
+        c
     } else {
-        std::process::Command::new(program).args(args).output()
+        let mut c = std::process::Command::new(program);
+        c.args(args);
+        c
     };
+    // the child starts in the program's working directory (`fs::set_current_dir` is virtual; see virtual_cwd.rs)
+    it.start_in_cwd(&mut cmd);
+    let out = cmd.output();
     Ok(match out {
         Ok(o) if o.status.success() => Value::ok(Value::str(String::from_utf8_lossy(&o.stdout).to_string())),
         Ok(o) => Value::err(Value::str(String::from_utf8_lossy(&o.stderr).to_string())),
