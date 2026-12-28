@@ -214,6 +214,14 @@ impl PkgHalves {
                 &version,
                 1,
             );
+            // what is written is what Cargo reads: a line that does not parse stops here and names
+            // the crate, not as a Cargo error about the host
+            if let Err(e) = manifest.parse::<toml::Value>() {
+                return Err(format!(
+                    "the Cargo.toml written for package crate `{}` does not parse: {e}",
+                    c.dir_name
+                ));
+            }
             std::fs::write(dir.join("Cargo.toml"), manifest).map_err(|e| e.to_string())?;
             std::fs::write(dir.join("lib.rs"), &c.lib_rs).map_err(|e| e.to_string())?;
             std::fs::write(dir.join("build.rs"), &c.build_rs).map_err(|e| e.to_string())?;
