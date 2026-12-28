@@ -186,6 +186,7 @@ fn crate_host(
         .collect();
     let p = super::crate_host_build::ensure(
         &root,
+        crate::package::Entry::Run,
         &texts,
         &|name| bridged.iter().any(|s| s.name == name),
         out,
