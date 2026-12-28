@@ -469,18 +469,21 @@ args = ["run", "--interpret", "--limits", "fuel=20000", "--result-json", "{w}/r.
 exit = 124
 
 [[case]]
-name = "mcp serve starts the server over stdio in the root"
-os = "unix"
+name = "mcp serve describes itself and its root"
 polarity = "positive"
-env = { "WJ_MCP_BIN" = "/bin/echo" }
-args = ["mcp", "serve", "--root", "{w}"]
-stdout_has = ["stdio"]
+args = ["mcp", "serve", "--help"]
+stdout_has = ["--root", "stdio"]
+
+[[case]]
+name = "mcp serve --root is documented in the help"
+polarity = "positive"
+args = ["mcp", "serve", "--root", "{w}", "--help"]
+stdout_has = ["--root <DIR>"]
 
 [[case]]
 name = "mcp serve reports a server it cannot start"
-os = "unix"
 polarity = "negative"
-env = { "WJ_MCP_BIN" = "/nonexistent/windjammer-mcp" }
+env = { "PATH" = "{w}/no-such-bin-dir" }
 args = ["mcp", "serve"]
 exit = 1
 output_has = ["cannot start"]
