@@ -69,20 +69,39 @@ pub fn check(kind: &EffectKind, resource: Option<&str>) {
 }
 
 /// Run `f` with the ambient checks bypassed (a capability value validated the operation itself).
-pub fn bypass<T>(f: impl FnOnce() -> T) -> T {
+///
+/// Crate-private: only this crate's capability values (`cap::Net`, ...) may lift the gate, and only around the one
+/// operation they checked. A program reaches the runtime through `std::*`, which never re-exports this (ADR-0009).
+/// The gate comes back when `f` returns or unwinds.
+///
+/// ```compile_fail
+/// windjammer_runtime::caps::bypass(|| ());
+/// ```
+pub(crate) fn bypass<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BYPASS.with(|b| b.set(b.get() - 1));
+        }
+    }
     BYPASS.with(|b| b.set(b.get() + 1));
-    let r = f();
-    BYPASS.with(|b| b.set(b.get() - 1));
-    r
+    let _restore = Restore;
+    f()
 }
 
 /// Open a file for reading and decide on the path of the open file, not on the name (a name can be re-pointed between a check and
 /// an open, an open file cannot). Read from the returned handle. Without an installed grant this is `File::open`.
 pub fn open_read(p: impl AsRef<Path>) -> std::io::Result<std::fs::File> {
     let name = p.as_ref();
-    let grant = if BYPASS.with(|b| b.get()) > 0 { None } else { GRANT.get() };
-    let Some(g) = grant else { return std::fs::File::open(name) };
-    match g.open_read(&name.to_string_lossy()) {
+    let grant = if BYPASS.with(|b| b.get()) > 0 {
+        None
+    } else {
+        GRANT.get()
+    };
+    let Some(g) = grant else {
+        return crate::caps_core::grant::open_by_name(name);
+    };
+    match g.open_read(name) {
         Ok(f) => Ok(f),
         Err(crate::caps_core::grant::OpenError::Io(e)) => Err(e),
         Err(crate::caps_core::grant::OpenError::Denied(d)) => fault(d),
