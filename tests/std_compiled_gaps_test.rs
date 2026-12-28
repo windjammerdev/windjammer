@@ -2,8 +2,11 @@
 //! `wj run --interpret` and failed under `wj build` with WJ0002. `wj run --verify` runs the program in both
 //! engines and fails when either cannot run it or their output differs.
 
+#[path = "common/mutant.rs"]
+mod mutant;
 #[path = "common/scratch.rs"]
 mod scratch;
+use mutant::Arm;
 use scratch::Scratch;
 use std::process::{Command, Stdio};
 
@@ -208,7 +211,10 @@ fn math_functions_give_the_same_values_in_both_engines() {
     let program = r#"use std::math
 
 fn main() {
-    for x in [0.0, 0.5, 1.0, -0.75, 2.5, -8.0, 1.0e300] {
+    let inf = math.ln(0.0)
+    let pinf = math.exp(1.0e300)
+    let nan = math.ln(-1.0)
+    for x in [0.0, -0.0, 0.5, 1.0, -0.75, 2.5, -8.0, 1.0e300, pinf, inf, nan] {
         println("${x}")
         println("${math.cbrt(x)} ${math.trunc(x)} ${math.asin(x)} ${math.acos(x)}")
         println("${math.atan(x)} ${math.sinh(x)} ${math.cosh(x)} ${math.tanh(x)}")
@@ -218,15 +224,13 @@ fn main() {
         println("${math.copysign(x, -1.0)} ${math.fma(x, 2.0, 0.1)} ${math.clamp_f64(x, -1.0, 1.0)}")
     }
     println("${math.clamp_i64(15, 0, 10)} ${math.clamp_i64(-5, 0, 10)} ${math::clamp_i64(7, 0, 10)}")
-    let inf = math.ln(0.0)
-    let nan = math.ln(-1.0)
     for x in [1.0, inf, nan] {
         println("${math.is_nan(x)} ${math.is_infinite(x)} ${math.is_finite(x)}")
     }
 }
 "#;
     let mut expected = String::new();
-    for x in [0.0_f64, 0.5, 1.0, -0.75, 2.5, -8.0, 1.0e300] {
+    for x in [0.0_f64, -0.0, 0.5, 1.0, -0.75, 2.5, -8.0, 1.0e300, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
         expected += &format!("{x}\n");
         expected += &format!("{} {} {} {}\n", x.cbrt(), x.trunc(), x.asin(), x.acos());
         expected += &format!("{} {} {} {}\n", x.atan(), x.sinh(), x.cosh(), x.tanh());
@@ -239,15 +243,59 @@ fn main() {
     assert_eq!(verified("math", program), expected);
 }
 
-/// A lower limit above the upper one is the program's panic, not a crash of the interpreter.
+/// `program` under `wj run <engine>` with `arm`'s mutant (if any): the exit status and stderr.
+fn status_and_stderr(engine: &str, program: &str, arm: Arm) -> (Option<i32>, String) {
+    let dir = Scratch::new("std-gaps-panic");
+    let file = dir.join("prog.wj");
+    std::fs::write(&file, program).unwrap();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_wj"));
+    c.args(["run", engine]).arg(&file).current_dir(dir.path()).stdin(Stdio::null());
+    let o = arm.apply(&mut c).output().unwrap();
+    (o.status.code(), String::from_utf8_lossy(&o.stderr).replace("\r\n", "\n"))
+}
+
+/// The panic message lines of `err`, from `min > max` on.
+fn clamp_messages(err: &str) -> Vec<String> {
+    err.lines().filter_map(|l| l.find("min > max").map(|i| l[i..].trim_end().to_string())).collect()
+}
+
+const CLAMP_PANICS: [&str; 4] = ["clamp_f64(1.0, 3.0, 2.0)", "clamp_i64(1, 3, 2)", "clamp_f64(1.0, math.ln(-1.0), 2.0)", "clamp_f64(1.0, 0.0, math.ln(-1.0))"];
+
+fn clamp_program(call: &str) -> String {
+    format!("use std::math\n\nfn main() {{\n    println(\"${{math.{call}}}\")\n}}\n")
+}
+
+/// A lower limit above the upper one, or a NaN limit, is the program's panic, not a crash of the interpreter, and both
+/// engines end the same way: exit status 101 and the same message, printed once. The message comes from one shared
+/// body (`math_core`), which panics; the interpreter turns a Rust panic inside a native into the program's panic.
 #[test]
 fn clamp_with_crossed_limits_panics_in_both_engines() {
-    for call in ["clamp_f64(1.0, 3.0, 2.0)", "clamp_i64(1, 3, 2)"] {
-        let program = format!("use std::math\n\nfn main() {{\n    println(\"${{math.{call}}}\")\n}}\n");
+    for call in CLAMP_PANICS {
+        let program = clamp_program(call);
+        let mut messages = Vec::new();
         for engine in ["--interpret", "--compiled"] {
-            let (ok, _, err) = run(engine, &program);
-            assert!(!ok && err.contains("min > max") && !err.contains("crashed"), "{engine} {call}: {err}");
+            let (code, err) = status_and_stderr(engine, &program, Arm::NONE);
+            assert_eq!(code, Some(101), "{engine} {call}: {err}");
+            assert!(!err.contains("crashed"), "{engine} {call}: {err}");
+            let found = clamp_messages(&err);
+            assert_eq!(found.len(), 1, "{engine} {call}: the message must print exactly once:\n{err}");
+            messages.push(found[0].clone());
         }
+        assert_eq!(messages[0], messages[1], "{call}: the engines word the panic differently");
+    }
+}
+
+/// Debug builds only (release builds ignore the mutant): with the native boundary's `catch_unwind` left out
+/// (`nativecatch`), the same panic crashes the interpreter thread. The boundary is what makes it the program's panic.
+#[test]
+#[cfg(debug_assertions)]
+fn without_the_native_boundary_a_panicking_native_crashes_the_interpreter() {
+    for call in CLAMP_PANICS {
+        let program = clamp_program(call);
+        let runner = |a: Arm| status_and_stderr("--interpret", &program, a);
+        let program_panic = |o: &(Option<i32>, String)| o.0 == Some(101) && clamp_messages(&o.1).len() == 1 && !o.1.contains("crashed");
+        let crash = |_: &(Option<i32>, String), m: &(Option<i32>, String)| m.1.contains("interpreter thread crashed");
+        mutant::killed(call, "nativecatch", &runner, ("the program's panic", &program_panic), &crash).unwrap_or_else(|e| panic!("{e}"));
     }
 }
 
