@@ -18,6 +18,7 @@ use super::dependency_resolution::{
     discover_wj_import_dependency_metadata, discover_wj_toml_path_dependency_metadata,
     metadata_roots_explicit_last, find_wj_files,
 };
+use super::library_codegen_inputs::apply_numeric_facts;
 use super::salsa_library_build::build_library;
 use crate::compiler_config::CompilerConfig;
 
@@ -288,7 +289,7 @@ pub fn build_project_with_config(
         codegen.set_analyzed_trait_methods(analyzer.analyzed_trait_methods.clone());
         codegen.set_copy_types_registry(copy_registry);
         codegen.set_explicit_copy_types_registry(explicit_copy);
-        codegen.set_numeric_inference(numeric_inference);
+        apply_numeric_facts(&mut codegen, numeric_inference, &external_paths);
         super::apply_inferred_bounds_to_codegen(&mut codegen, &program);
         if !cross_crate_field_types.is_empty() {
             codegen.set_global_struct_field_types(cross_crate_field_types);

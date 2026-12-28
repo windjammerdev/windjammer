@@ -143,6 +143,8 @@ mod unused_runtime_imports;
 mod usize_expression_type_inference;
 pub mod variable_analysis;
 
+mod checked_casts;
+
 // Re-export the main CodeGenerator for backward compatibility
 pub use generator::CodeGenerator;
 pub use generator::IrCutoverConfig;

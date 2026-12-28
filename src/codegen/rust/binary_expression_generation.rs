@@ -511,8 +511,8 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        let mut left_str = self.generate_binary_operand(op, left, false, parent_is_cmp);
-        let mut right_str = self.generate_binary_operand(op, right, true, parent_is_cmp);
+        let (mut left_str, mut right_str) =
+            self.generate_binary_operands(op, left, right, parent_is_cmp, is_comparison);
         self.assignment_int_target_type = prev_bin_int;
 
         // TDD FIX: Reset string comparison context flag after generating operands
@@ -1334,6 +1334,26 @@ impl<'ast> CodeGenerator<'ast> {
 }
 
 impl<'ast> CodeGenerator<'ast> {
+    /// Both operands of a binary expression; a comparison reads a built-once constant in place.
+    fn generate_binary_operands(
+        &mut self,
+        op: &BinaryOp,
+        left: &Expression<'ast>,
+        right: &Expression<'ast>,
+        parent_is_cmp: bool,
+        is_comparison: bool,
+    ) -> (String, String) {
+        let left_str = self.generate_binary_operand(op, left, false, parent_is_cmp);
+        let right_str = self.generate_binary_operand(op, right, true, parent_is_cmp);
+        if !is_comparison {
+            return (left_str, right_str);
+        }
+        (
+            self.compared_const_in_place(left, left_str),
+            self.compared_const_in_place(right, right_str),
+        )
+    }
+
     /// One operand of `left op right`, in parentheses where Rust reads the nested operator differently.
     fn generate_binary_operand(&mut self, op: &BinaryOp, operand: &Expression<'ast>, is_right: bool, parent_is_cmp: bool) -> String {
         let Expression::Binary { op: child, .. } = operand else {

@@ -19,12 +19,7 @@ impl<'ast> CodeGenerator<'ast> {
         prev_float_target: Option<Type>,
     ) -> String {
         let (mut obj_str, mut args) = (obj_str, args);
-        // `s[a..].len()`: the desugared slice is `&s[a..]`; as a receiver it needs parentheses,
-        // or the method applies to the indexed value and the borrow wraps the result.
-        if obj_str.starts_with('&') && self.expr_is_slice_sugar(object)
-        {
-            obj_str = format!("({obj_str})");
-        }
+        self.parenthesize_slice_sugar_receiver(object, &mut obj_str);
         if let Some(done) = self.mc_fix_std_idiom_call(object, method, arguments, &mut obj_str, &mut args) { return done; }
         let resolved_signature =
             self.mc_select_call_site_signature(object, method, arguments, method_signature);
@@ -1971,6 +1966,7 @@ impl<'ast> CodeGenerator<'ast> {
         let has_format_arg = processed_args.iter().any(|arg_str| needs_format_temp(arg_str));
         self.convert_slice_args_to_vec_formals(arguments, resolved_signature.as_ref().or(method_signature.as_ref()), &mut processed_args);
         self.widen_index_option_for_signed_default(arguments, method, inferred_receiver_ty.as_ref(), &mut obj_str, &mut processed_args); self.lower_option_default_and_cmp(object, method, inferred_receiver_ty.as_ref(), &mut obj_str, &mut processed_args); processed_args = self.unborrow_ref_closure_args(arguments, processed_args);
+        processed_args = self.with_const_args_copied(arguments, processed_args);
         let base_expr = if has_format_arg {
             // Extract format!() macros to temp variables
             let mut temp_decls = String::new();

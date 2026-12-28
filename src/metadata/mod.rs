@@ -23,11 +23,11 @@ pub use signature_filters::{
 };
 
 pub use crate_metadata::{
-    collect_const_types, collect_string_const_names, collect_variant_payloads, load_const_types_from_metadata, find_project_root, global_meta_cache_dir,
-    load_function_signatures_from_metadata,
-    load_merged_external_function_signatures, load_merged_external_struct_fields,
-    load_string_const_names, load_struct_field_types_from_file, meta_cache_path, meta_cache_root, peer_meta_entries,
-    resolve_metadata_json_path, CrateMetadata,
+    collect_const_types, collect_string_const_names, collect_variant_payloads, find_project_root,
+    global_meta_cache_dir, load_computed_consts, load_const_types_from_metadata,
+    load_function_signatures_from_metadata, load_merged_external_function_signatures,
+    load_merged_external_struct_fields, load_string_const_names, load_struct_field_types_from_file,
+    meta_cache_path, meta_cache_root, peer_meta_entries, resolve_metadata_json_path, CrateMetadata,
 };
 pub use function_metadata::{
     default_skeleton_param_ownership_from_types, metadata_function_sig_from_analyzer,
@@ -738,8 +738,24 @@ pub fn merge_file_skeleton_into_crate(
     crate_metadata
         .string_consts
         .extend(crate_metadata::collect_string_const_names(program));
-    crate_metadata.variant_payloads.extend(crate_metadata::collect_variant_payloads(program));
-    crate_metadata.consts.extend(crate_metadata::collect_const_types(std::slice::from_ref(program)));
+    crate_metadata
+        .variant_payloads
+        .extend(crate_metadata::collect_variant_payloads(program));
+    crate_metadata
+        .consts
+        .extend(crate_metadata::collect_const_types(std::slice::from_ref(
+            program,
+        )));
+    let computed = crate::type_inference::computed_consts::computed_consts(
+        std::slice::from_ref(program),
+        Default::default(),
+    );
+    crate_metadata.computed_consts = crate_metadata
+        .consts
+        .keys()
+        .filter(|n| computed.contains(*n) || crate_metadata.computed_consts.contains(n))
+        .cloned()
+        .collect();
     crate_metadata.string_consts.sort();
     crate_metadata.string_consts.dedup();
 }

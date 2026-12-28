@@ -84,6 +84,7 @@ pub fn carry_reexports(meta: &mut CrateMetadata, programs: &[crate::parser::Prog
             for (theirs, ours) in [
                 (&from.copy_structs, &mut meta.copy_structs),
                 (&from.string_consts, &mut meta.string_consts),
+                (&from.computed_consts, &mut meta.computed_consts),
             ] {
                 ours.extend(
                     theirs

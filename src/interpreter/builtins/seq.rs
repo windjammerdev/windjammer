@@ -215,6 +215,19 @@ pub(super) fn to_f32s(body: &VecBody) -> R {
     Ok(Value::Vec(Rc::new(VecBody::from_packed(Packed::F32(out)))))
 }
 
+/// `get(a..b)`: the sub-range as a new `Vec`, or `none` when a bound is negative, reversed or past the end.
+fn vec_get_range(vv: &VecBody, r: &(i128, i128)) -> Value {
+    let (x, y) = (
+        usize::try_from(r.0).unwrap_or(usize::MAX),
+        usize::try_from(r.1).unwrap_or(0),
+    );
+    if x <= y && y <= vv.len() {
+        Value::some(Value::vec(vv[x..y].to_vec()))
+    } else {
+        Value::none()
+    }
+}
+
 fn register_vec(r: &mut Registry) {
     r.pure(Kind::Vec, "len", |_, v, _| Ok(Value::usize(vec_of(v).len())));
     r.pure(Kind::Vec, "is_empty", |_, v, _| Ok(Value::Bool(vec_of(v).is_empty())));
@@ -234,11 +247,7 @@ fn register_vec(r: &mut Registry) {
     r.pure(Kind::Vec, "back", |_, v, _| Ok(Value::option(vec_of(v).last().cloned())));
     r.pure(Kind::Vec, "get", |_, v, a| match arg(&a, 0, "get")? {
         Value::Int(i, _) => Ok(Value::option(usize::try_from(i).ok().and_then(|i| vec_of(v).get(i).cloned()))),
-        Value::Range(r, _) => {
-            let vv = vec_of(v);
-            let (x, y) = (r.0 as usize, r.1 as usize);
-            Ok(if x <= y && y <= vv.len() { Value::some(Value::vec(vv[x..y].to_vec())) } else { Value::none() })
-        }
+        Value::Range(r, _) => Ok(vec_get_range(&vec_of(v), &r)),
         _ => Err(semantic("`get` expects an index")),
     });
     r.pure(Kind::Vec, "contains", |_, v, a| {

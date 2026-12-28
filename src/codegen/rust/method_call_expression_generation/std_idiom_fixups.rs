@@ -271,6 +271,18 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// `s[a..].len()`: the desugared slice is `&s[a..]`; as a receiver it needs parentheses,
+    /// or the method applies to the indexed value and the borrow wraps the result.
+    pub(super) fn parenthesize_slice_sugar_receiver(
+        &self,
+        object: &Expression<'ast>,
+        obj_str: &mut String,
+    ) {
+        if obj_str.starts_with('&') && self.expr_is_slice_sugar(object) {
+            *obj_str = format!("({obj_str})");
+        }
+    }
+
     /// Is `expr` itself a range index (`x[a..b]`)?
     pub(in crate::codegen::rust) fn expr_is_slice_sugar(&self, expr: &Expression<'ast>) -> bool {
         matches!(expr, Expression::MethodCall { object, method, arguments, .. } if self.is_slice_sugar(object, method, arguments.len()))
