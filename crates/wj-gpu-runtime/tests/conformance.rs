@@ -498,8 +498,15 @@ struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\
         let b = d.create_texture(w, h, 1, "r32uint", true).unwrap();
         let z = d.create_texture(w, h, 1, "depth32float", true).unwrap();
         let vb = d.create_buffer("vertex", 6 * 16).unwrap();
-        d.write_buffer(vb, 0, &verts.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>())
-            .unwrap();
+        d.write_buffer(
+            vb,
+            0,
+            &verts
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect::<Vec<u8>>(),
+        )
+        .unwrap();
         let ib = d.create_buffer("index", 6 * 4).unwrap();
         d.write_buffer(ib, 0, &le(&[0, 1, 2, 3, 4, 5])).unwrap();
         let spec = RenderPassSpec {
@@ -511,20 +518,38 @@ struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\
         };
         d.render(&spec).unwrap();
         let f32s = |bytes: Vec<u8>| -> Vec<f32> {
-            bytes.chunks(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+            bytes
+                .chunks(4)
+                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect()
         };
         let ids = u32s(&d.read_texture(b, 0).unwrap());
         let depth = f32s(d.read_texture(z, 0).unwrap());
         let color = f32s(d.read_texture(a, 0).unwrap());
-        assert_eq!((ids.len(), depth.len(), color.len()), ((w * h) as usize, (w * h) as usize, (w * h * 4) as usize));
+        assert_eq!(
+            (ids.len(), depth.len(), color.len()),
+            ((w * h) as usize, (w * h) as usize, (w * h * 4) as usize)
+        );
         for (x, y, what, (id, dz)) in TEXELS {
             let i = (y * w + x) as usize;
             let got = (ids[i], depth[i], &color[i * 4..i * 4 + 4]);
-            let want_color: [f32; 4] = if id == 0 { [0.0; 4] } else { [id as f32, dz, 0.0, 1.0] };
+            let want_color: [f32; 4] = if id == 0 {
+                [0.0; 4]
+            } else {
+                [id as f32, dz, 0.0, 1.0]
+            };
             assert!(
                 got.0 == id && got.1.to_bits() == dz.to_bits() && got.2 == want_color,
                 "texel ({}, {}) [{}]: id {} depth {} color {:?}, want id {} depth {} color {:?}",
-                x, y, what, got.0, got.1, got.2, id, dz, want_color
+                x,
+                y,
+                what,
+                got.0,
+                got.1,
+                got.2,
+                id,
+                dz,
+                want_color
             );
         }
     }
