@@ -49,7 +49,7 @@ impl<'ast> CodeGenerator<'ast> {
             .all(|(a, b)| a.name == b.name)
     }
 
-    pub(super) fn generate_struct(&mut self, s: &StructDecl) -> String {
+    pub(super) fn generate_struct(&mut self, s: &StructDecl<'ast>) -> String {
         let mut output = String::new();
         let mut derives_deserialize = false;
 
@@ -103,9 +103,7 @@ impl<'ast> CodeGenerator<'ast> {
                     let args: Vec<String> = decorator
                         .arguments
                         .iter()
-                        .map(|(key, expr)| {
-                            format!("{} = {}", key, self.generate_expression_immut(expr))
-                        })
+                        .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
                         .collect();
                     output.push_str(&args.join(", "));
                     output.push_str(")]\n");
@@ -173,9 +171,7 @@ impl<'ast> CodeGenerator<'ast> {
                     let args: Vec<String> = decorator
                         .arguments
                         .iter()
-                        .map(|(key, expr)| {
-                            format!("{} = {}", key, self.generate_expression_immut(expr))
-                        })
+                        .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
                         .collect();
                     output.push_str(&args.join(", "));
                     output.push_str(")]\n");
@@ -275,22 +271,19 @@ impl<'ast> CodeGenerator<'ast> {
                             match key.as_str() {
                                 "short" => {
                                     // short takes a character literal
-                                    format!("short = {}", self.generate_expression_immut(expr))
+                                    format!("short = {}", self.generate_initializer(expr))
                                 }
                                 "long" => {
                                     // long takes a string literal
-                                    format!("long = {}", self.generate_expression_immut(expr))
+                                    format!("long = {}", self.generate_initializer(expr))
                                 }
                                 "default_value" => {
-                                    format!(
-                                        "default_value = {}",
-                                        self.generate_expression_immut(expr)
-                                    )
+                                    format!("default_value = {}", self.generate_initializer(expr))
                                 }
                                 "help" => {
-                                    format!("help = {}", self.generate_expression_immut(expr))
+                                    format!("help = {}", self.generate_initializer(expr))
                                 }
-                                _ => format!("{} = {}", key, self.generate_expression_immut(expr)),
+                                _ => format!("{} = {}", key, self.generate_initializer(expr)),
                             }
                         })
                         .collect();
@@ -302,9 +295,7 @@ impl<'ast> CodeGenerator<'ast> {
                     let args: Vec<String> = decorator
                         .arguments
                         .iter()
-                        .map(|(key, expr)| {
-                            format!("{} = {}", key, self.generate_expression_immut(expr))
-                        })
+                        .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
                         .collect();
                     output.push_str(&args.join(", "));
                     output.push_str(")]\n");
@@ -1552,9 +1543,7 @@ impl<'ast> CodeGenerator<'ast> {
                 let args: Vec<String> = decorator
                     .arguments
                     .iter()
-                    .map(|(key, expr)| {
-                        format!("{} = {}", key, self.generate_expression_immut(expr))
-                    })
+                    .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
                     .collect();
                 output.push_str(&args.join(", "));
                 output.push_str(")]\n");

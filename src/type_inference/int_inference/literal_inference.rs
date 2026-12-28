@@ -38,14 +38,14 @@ impl IntInference {
             {
                 self.extract_nested_int_type(&args[0])
             }
-            Type::Parameterized(name, args) if name == "Option" && !args.is_empty() => {
-                self.extract_nested_int_type(&args[0])
-            }
             Type::Parameterized(name, args)
                 if crate::type_classification::is_map_type_name(name) && args.len() >= 2 =>
             {
                 self.extract_nested_int_type(&args[1])
             }
+            Type::Parameterized(..) => ty
+                .parameterized_wrapper_payload()
+                .and_then(|payload| self.extract_nested_int_type(payload)),
             Type::Reference(inner) | Type::MutableReference(inner) => {
                 self.extract_nested_int_type(inner)
             }
@@ -57,13 +57,10 @@ impl IntInference {
         }
     }
 
-    /// Extract inner type T from Option<T> (handles Option, Parameterized, Reference)
+    /// The payload type `T` of an `Option<T>`, behind any references.
     fn extract_option_inner_type(&self, ty: &Type) -> Option<Type> {
         match ty {
             Type::Option(inner) => Some((**inner).clone()),
-            Type::Parameterized(name, args) if name == "Option" && !args.is_empty() => {
-                Some(args[0].clone())
-            }
             Type::Reference(inner) | Type::MutableReference(inner) => {
                 self.extract_option_inner_type(inner)
             }
@@ -218,42 +215,10 @@ impl IntInference {
         }
     }
 
-    /// Extract value type V from HashMap<K,V> or BTreeMap<K,V>
-    fn extract_map_value_type(&self, ty: &Type) -> Option<Type> {
-        match ty {
-            Type::Parameterized(name, args) => {
-                let base = crate::type_inference::generic_type_base_name(name);
-                if crate::type_classification::is_map_type_name(base) && args.len() >= 2 {
-                    Some(args[1].clone())
-                } else {
-                    None
-                }
-            }
-            Type::Custom(name) if name.contains('<') => {
-                let base = name.split('<').next().unwrap_or(name);
-                if crate::type_classification::is_map_type_name(base) {
-                    if let (Some(start), Some(end)) = (name.find('<'), name.rfind('>')) {
-                        let inner = &name[start + 1..end];
-                        let value = inner.split(',').nth(1)?.trim();
-                        return Some(self.parse_type_from_string(value));
-                    }
-                }
-                None
-            }
-            Type::Reference(inner) | Type::MutableReference(inner) => {
-                self.extract_map_value_type(inner)
-            }
-            _ => None,
-        }
-    }
-
-    /// Extract element type T from Vec<T>
+    /// The element type `T` of a `Vec<T>`, behind any references.
     fn extract_vec_element_type(&self, ty: &Type) -> Option<Type> {
         match ty {
-            Type::Vec(inner) => Some((**inner).clone()),
-            Type::Parameterized(name, args) if name == "Vec" && !args.is_empty() => {
-                Some(args[0].clone())
-            }
+            Type::Vec(_) | Type::Parameterized(..) => ty.vec_element_type().cloned(),
             Type::Reference(inner) | Type::MutableReference(inner) => {
                 self.extract_vec_element_type(inner)
             }
@@ -282,9 +247,16 @@ impl IntInference {
             }
         }
 
-        let receiver_type = self
-            .infer_type_from_expression(object)
-            .or_else(|| context_type.cloned())?;
+        let inferred = self.infer_type_from_expression(object);
+        if let Some(receiver) = &inferred {
+            let declared = self
+                .program_method_signature(receiver, method)
+                .or_else(|| self.std_method_signature(receiver, method));
+            if declared.is_some() {
+                return declared;
+            }
+        }
+        let receiver_type = inferred.or_else(|| context_type.cloned())?;
         // Bare `HashMap` (no type args yet) must still count as a map so we never
         // fall through to suffix lookup (Vec::insert → usize key).
         let receiver_is_map = self.extract_map_key_type(&receiver_type).is_some()
@@ -309,59 +281,17 @@ impl IntInference {
                 }
                 _ => false,
             };
-        // `Option<T>` algebra and `map.get(&k)`: the payload type flows through
-        // `get` / `copied` / `cloned` / `unwrap` / `unwrap_or`, so `m.get(&k).copied().unwrap_or(0)`
-        // gives the literal the map's value width instead of the generic default.
-        if let Some(sig) = self.builtin_option_method_signature(&receiver_type, method) {
-            return Some(sig);
-        }
         let (qualified, receiver_generics) =
             self.qualified_method_key_and_generics(&receiver_type, method);
 
-        let substitute = |params: Vec<Type>| {
-            let mut out: Vec<Type> = if receiver_generics.is_empty() {
-                params
-            } else {
-                params
-                    .into_iter()
-                    .map(|ty| self.substitute_generic_params_typed(&ty, &receiver_generics))
-                    .collect()
-            };
-            for param in &mut out {
-                if let Type::Custom(name) = param {
-                    if name.len() == 1
-                        && name.chars().next().is_some_and(|c| c.is_ascii_uppercase())
-                    {
-                        match name.as_str() {
-                            "V" => {
-                                if let Some(v) = self.extract_map_value_type(&receiver_type) {
-                                    *param = v;
-                                } else if let Some(ctx) = context_type {
-                                    if let Some(v) = self.extract_map_value_type(ctx) {
-                                        *param = v;
-                                    }
-                                }
-                            }
-                            "T" => {
-                                if let Some(t) = self.extract_vec_element_type(&receiver_type) {
-                                    *param = t;
-                                }
-                            }
-                            "K" => {
-                                if let Some(k) = self.extract_map_key_type(&receiver_type) {
-                                    *param = k;
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
-            out
-        };
+        let bind = |ty: &Type| self.substitute_generic_params_typed(ty, &receiver_generics);
 
-        if let Some((params, ret)) = self.function_signatures.get(&qualified).cloned() {
-            return Some((substitute(params), ret));
+        let registered = self
+            .function_signatures
+            .get(&qualified)
+            .filter(|_| !self.is_program_type(&receiver_type));
+        if let Some((params, ret)) = registered {
+            return Some((params.iter().map(bind).collect(), ret.as_ref().map(bind)));
         }
 
         if receiver_is_map {
@@ -386,7 +316,7 @@ impl IntInference {
         if candidates.any(|other| other != first) {
             return None;
         }
-        Some((substitute(first.0.clone()), first.1.clone()))
+        Some((first.0.iter().map(bind).collect(), first.1.clone()))
     }
 
     /// A suffix candidate `Owner::method` can be the method a receiver of type `receiver` calls only when `Owner` is
@@ -419,91 +349,117 @@ impl IntInference {
         type_param || owner == leaf
     }
 
-    fn builtin_option_method_signature(
+    /// The signature of `receiver.method(..)` as the program's `impl` declares it, bound to the receiver's type arguments
+    /// by position: for `impl Pair<B, A>`, `B` is the first argument of the receiver's `Pair<u8, i64>`. `None` when the
+    /// program declares no such method, or several under one name.
+    fn program_method_signature(
         &self,
         receiver: &Type,
         method: &str,
     ) -> Option<(Vec<Type>, Option<Type>)> {
-        fn peel(t: &Type) -> &Type {
-            match t {
-                Type::Reference(inner) | Type::MutableReference(inner) => peel(inner),
-                other => other,
-            }
-        }
-        let receiver = peel(receiver);
-        // Integer receivers: the std numeric methods keep the receiver's width. Without this the
-        // by-name fallback below picks an arbitrary `X::max` from the registry (nondeterministic).
-        if matches!(receiver, Type::Int | Type::Int32 | Type::Uint)
-            || matches!(receiver, Type::Custom(n) if crate::type_classification::is_integer_type(n))
-        {
-            return match method {
-                "max" | "min" | "wrapping_add" | "wrapping_sub" | "wrapping_mul" | "saturating_add"
-                | "saturating_sub" | "saturating_mul" | "rem_euclid" | "div_euclid" | "abs_diff" => {
-                    Some((vec![receiver.clone()], Some(receiver.clone())))
-                }
-                "abs" | "signum" => Some((vec![], Some(receiver.clone()))),
-                "pow" => Some((vec![Type::Custom("u32".to_string())], Some(receiver.clone()))),
-                _ => None,
-            };
-        }
-        if let Some(value) = self.extract_map_value_type(receiver) {
-            if method == "get" {
-                return Some((vec![], Some(Type::Option(Box::new(value)))));
-            }
-        }
-        if let Some(elem) = self.extract_vec_element_type(receiver) {
-            match method {
-                "get" => {
-                    return Some((
-                        vec![Type::Custom("usize".to_string())],
-                        Some(Type::Option(Box::new(elem))),
-                    ))
-                }
-                "first" | "last" => return Some((vec![], Some(Type::Option(Box::new(elem))))),
-                _ => {}
-            }
-        }
-        if let Type::Option(inner) = receiver {
-            let payload = (**inner).clone();
-            return match method {
-                "copied" | "cloned" => Some((vec![], Some(Type::Option(Box::new(peel(&payload).clone()))))),
-                "unwrap" | "expect" => Some((vec![], Some(peel(&payload).clone()))),
-                "unwrap_or" => Some((vec![peel(&payload).clone()], Some(peel(&payload).clone()))),
-                _ => None,
-            };
-        }
-        None
+        let (owner, arguments) = self.type_name_and_arguments(receiver)?;
+        let mut declared = self.function_signatures.program_methods(&owner, method);
+        let (written, (params, ret)) = declared.next().filter(|_| declared.next().is_none())?;
+        let parameters: Vec<String> = written
+            .split_once('<')
+            .and_then(|(_, names)| names.strip_suffix('>'))
+            .map_or_else(Vec::new, |names| {
+                names
+                    .split(',')
+                    .map(|name| name.trim().to_string())
+                    .collect()
+            });
+        let bind = |ty: &Type| crate::typing::core_surface::substitute(ty, &parameters, &arguments);
+        Some((params.iter().map(bind).collect(), ret.as_ref().map(bind)))
     }
 
+    /// The signature of `receiver.method(..)` as `std/rust_core.wji` declares it, bound to the receiver's type
+    /// arguments (`Vec<u8>` gives `get(usize) -> Option<u8>`, `u8` gives `min(u8) -> u8`). `None` when the receiver is
+    /// a type of the program, or when std declares no such method on the type itself (a list also has the enumerable
+    /// methods, whose results are declared in Windjammer's `int` and are `usize` when compiled: `index_of`).
+    fn std_method_signature(
+        &self,
+        receiver: &Type,
+        method: &str,
+    ) -> Option<(Vec<Type>, Option<Type>)> {
+        let std_type = crate::typing::core_surface::surface_type_name(receiver)?;
+        if self.is_program_type(receiver) || !self.core_surface.has(std_type, method) {
+            return None;
+        }
+        let sig = self.core_surface.method_signature(receiver, method, &[])?;
+        Some((
+            sig.params.iter().map(Self::without_references).collect(),
+            sig.ret.as_ref().map(Self::without_references),
+        ))
+    }
+
+    /// The program declares the type this receiver names, whatever std has under the same name.
+    fn is_program_type(&self, receiver: &Type) -> bool {
+        self.type_name_and_arguments(receiver)
+            .is_some_and(|(owner, _)| self.lookup_struct_fields(&owner).is_some())
+    }
+
+    /// A type as integer widths see it: a reference has the width of what it refers to.
+    fn without_references(ty: &Type) -> Type {
+        let inner = |t: &Type| Box::new(Self::without_references(t));
+        match ty {
+            Type::Reference(t) | Type::MutableReference(t) => Self::without_references(t),
+            Type::Option(t) => Type::Option(inner(t)),
+            Type::Vec(t) => Type::Vec(inner(t)),
+            Type::Result(ok, err) => Type::Result(inner(ok), inner(err)),
+            Type::Tuple(types) => Type::Tuple(types.iter().map(Self::without_references).collect()),
+            Type::Parameterized(name, args) => Type::Parameterized(
+                name.clone(),
+                args.iter().map(Self::without_references).collect(),
+            ),
+            _ => ty.clone(),
+        }
+    }
+
+    /// The signature key of `receiver_type`'s `method` and the type arguments the receiver is written with.
     fn qualified_method_key_and_generics(
         &self,
         receiver_type: &Type,
         method: &str,
     ) -> (String, Vec<Type>) {
-        match receiver_type {
-            Type::Parameterized(base, type_params) => {
-                (format!("{}::{}", base, method), type_params.clone())
+        self.type_name_and_arguments(receiver_type)
+            .map_or_else(Default::default, |(owner, generics)| {
+                (format!("{owner}::{method}"), generics)
+            })
+    }
+
+    /// The name and the type arguments of a named type, behind any references: `Pair<u8, i64>` is `Pair` with
+    /// `[u8, i64]`, `Vec<u8>` is `Vec` with `[u8]`. `None` for a type without a name (a number, a tuple).
+    fn type_name_and_arguments(&self, ty: &Type) -> Option<(String, Vec<Type>)> {
+        let arguments = match ty {
+            Type::Reference(inner) | Type::MutableReference(inner) => {
+                return self.type_name_and_arguments(inner)
             }
-            Type::Custom(n) => {
-                let base = n.split('<').next().unwrap_or(n);
-                let generics = if n.contains('<') {
-                    if let (Some(start), Some(end)) = (n.find('<'), n.rfind('>')) {
-                        let inner = &n[start + 1..end];
-                        inner
-                            .split(',')
-                            .map(|s| self.parse_type_from_string(s.trim()))
-                            .collect()
-                    } else {
-                        vec![]
+            Type::Parameterized(name, arguments) => return Some((name.clone(), arguments.clone())),
+            Type::Custom(name) => {
+                return Some(match name.split_once('<') {
+                    Some((base, written)) => {
+                        let written = written.strip_suffix('>').unwrap_or(written);
+                        (
+                            base.to_string(),
+                            written
+                                .split(',')
+                                .map(|t| self.parse_type_from_string(t.trim()))
+                                .collect(),
+                        )
                     }
-                } else {
-                    vec![]
-                };
-                (format!("{}::{}", base, method), generics)
+                    None => (name.clone(), Vec::new()),
+                });
             }
-            Type::Vec(_) => (format!("Vec::{}", method), vec![]),
-            _ => (String::new(), vec![]),
-        }
+            Type::Vec(element) => vec![(**element).clone()],
+            Type::Option(payload) => vec![(**payload).clone()],
+            Type::Result(ok, err) => vec![(**ok).clone(), (**err).clone()],
+            _ => return None,
+        };
+        Some((
+            crate::type_classification::type_to_registry_base(ty)?,
+            arguments,
+        ))
     }
 
     fn method_call_returns_usize<'ast>(&self, expr: &Expression<'ast>) -> bool {
