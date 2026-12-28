@@ -1,0 +1,808 @@
+//! The sibling Windjammer packages a package's Rust half names: which are linked into the crate
+//! host, and how.
+
+use super::*;
+
+/// A Windjammer-only package `name` (no Cargo manifest of its own) that defines `pub struct
+/// Key`.
+fn sibling(root: &Path, name: &str) {
+    write(
+        &root.join(name).join("wj.toml"),
+        &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"),
+    );
+    write(
+        &root.join(name).join("src/lib.wj"),
+        "pub struct Key {\n    pub id: u32,\n}\n",
+    );
+    // the crate the build of the package generated
+    generated_crate(root, name, &name.replace('-', "_"));
+}
+
+/// A hybrid package `app` whose wj.toml declares `deps` (path dependencies) and whose
+/// `ffi/store.rs` is `store_rs`.
+fn app_with(root: &Path, deps: &[&str], store_rs: &str) -> PathBuf {
+    let app = root.join("app");
+    let declared: String = deps
+        .iter()
+        .map(|d| format!("{d} = {{ path = \"../{d}\" }}\n"))
+        .collect();
+    write(
+        &app.join("wj.toml"),
+        &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{declared}"),
+    );
+    write(
+        &app.join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write(&app.join("src/lib.rs"), "mod ffi;\n");
+    write(&app.join("src/ffi/mod.rs"), "pub mod store;\n");
+    write(&app.join("src/ffi/store.rs"), store_rs);
+    write(
+        &app.join("src/store.wj"),
+        "extern fn next_id(id: u32) -> u32\n\npub fn bump(id: \
+        u32) -> u32 {\n    next_id(id)\n}\n",
+    );
+    app
+}
+
+const NEXT_ID_VIA: &str = "#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    \
+    let k = KEY { id };\n    k.id + 1\n}\n";
+
+/// The `[dependencies]` of the one host crate `collect` writes for `app`.
+fn host_cargo_toml(app: &Path) -> String {
+    let halves = collect(app, &unbridged);
+    assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
+    // as the host build writes it: the siblings' `gen/` crates exist, and are linked as the
+    // packages they declare
+    let host = tempfile::tempdir().unwrap();
+    halves.write(host.path()).unwrap();
+    std::fs::read_to_string(
+        host.path()
+            .join("pkgs")
+            .join(&halves.crates[0].dir_name)
+            .join("Cargo.toml"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_declared_sibling_the_rust_half_names_is_a_host_dependency() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    let app = app_with(
+        tmp.path(),
+        &["types"],
+        &format!("use types::Key;\n{}", NEXT_ID_VIA.replace("KEY", "Key")),
+    );
+    let cargo = host_cargo_toml(&app);
+    let dep = cargo
+        .lines()
+        .find(|l| l.starts_with("types = "))
+        .unwrap_or_else(|| panic!("{cargo}"));
+    assert!(
+        dep.contains(&gen_path_for_toml(tmp.path(), "types")),
+        "{dep}"
+    );
+}
+
+#[test]
+fn a_sibling_that_is_not_declared_or_only_mentioned_is_not_a_host_dependency() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    sibling(tmp.path(), "other");
+    sibling(tmp.path(), "unused");
+    // `other` sits next to `app` but wj.toml does not declare it; `unused` is declared but only
+    // named in a comment and a string; `types` is the one the code uses
+    let rs = format!(
+        "// use other::Key;\n// use unused::Key;\nuse types::Key;\n{}\npub const \
+        NOTE: &str = \"unused::Key other::Key\";\n",
+        NEXT_ID_VIA.replace("KEY", "Key")
+    );
+    let app = app_with(tmp.path(), &["types", "unused"], &rs);
+    let cargo = host_cargo_toml(&app);
+    assert!(cargo.lines().any(|l| l.starts_with("types = ")), "{cargo}");
+    assert!(
+        !cargo.contains("other") && !cargo.contains("unused"),
+        "{cargo}"
+    );
+}
+
+#[test]
+fn two_siblings_defining_one_name_are_told_apart_by_the_path_the_code_writes() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    sibling(tmp.path(), "shapes");
+    let app = app_with(
+        tmp.path(),
+        &["types", "shapes"],
+        &format!("use shapes::Key;\n{}", NEXT_ID_VIA.replace("KEY", "Key")),
+    );
+    let cargo = host_cargo_toml(&app);
+    assert!(cargo.lines().any(|l| l.starts_with("shapes = ")), "{cargo}");
+    assert!(!cargo.lines().any(|l| l.starts_with("types = ")), "{cargo}");
+}
+
+/// What the compiled build writes for a sibling's `gen/Cargo.toml`: the crate is named with `-`
+/// mapped to `_`.
+fn generated_crate(root: &Path, dir: &str, crate_name: &str) {
+    write(
+        &root.join(dir).join("gen/Cargo.toml"),
+        &format!(
+            "[package]\nname = \"{crate_name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n{}",
+            crate::project_paths::generated_marker_section()
+        ),
+    );
+}
+
+/// The quoted `path` value a host Cargo.toml must hold for the `gen/` of `root/dir`: the form
+/// the compiled build writes (forward slashes, no `\\?\` prefix), whatever the platform.
+fn gen_path_for_toml(root: &Path, dir: &str) -> String {
+    let gen = std::fs::canonicalize(root.join(dir)).unwrap().join("gen");
+    format!(
+        "path = \"{}\"",
+        crate::cargo_toml::dependency_management::sanitize_path_for_toml(&gen)
+    )
+}
+
+#[test]
+fn a_sibling_directory_with_a_character_debug_escapes_is_linked_by_a_valid_toml_path() {
+    // U+0301 (a combining accent) is written `\u{301}` by `{:?}`, which TOML does not accept
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = "ty\u{301}pes";
+    sibling(tmp.path(), dir);
+    let sib = Sibling {
+        key: "types".into(),
+        dir: std::fs::canonicalize(tmp.path().join(dir)).unwrap(),
+    };
+    let line = sibling_line(&sib).unwrap();
+    let parsed: toml::Value = line
+        .parse()
+        .unwrap_or_else(|e| panic!("not valid TOML ({e}): {line}"));
+    let path = parsed["types"]["path"].as_str().unwrap();
+    assert!(path.ends_with("ty\u{301}pes/gen"), "{line}");
+    // the renamed package round-trips: the value read back is the name the generated crate
+    // declares
+    assert_eq!(
+        parsed["types"]["package"].as_str(),
+        Some("ty\u{301}pes"),
+        "{line}"
+    );
+}
+
+#[test]
+fn the_sanitizer_strips_a_verbatim_prefix_and_maps_separators() {
+    // `Path::display` is the identity on every OS, so this literal is meaningful everywhere
+    assert_eq!(
+        crate::cargo_toml::dependency_management::sanitize_path_for_toml(Path::new(r"\\?\C:\a\b")),
+        "C:/a/b"
+    );
+}
+
+#[test]
+fn a_sibling_directory_with_a_character_debug_escapes_links_by_a_valid_toml_path_alone() {
+    // the generated crate is named as the key, so only the `path` value carries the combining
+    // accent
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = "ty\u{301}pes";
+    sibling(tmp.path(), dir);
+    generated_crate(tmp.path(), dir, "types");
+    let sib = Sibling {
+        key: "types".into(),
+        dir: std::fs::canonicalize(tmp.path().join(dir)).unwrap(),
+    };
+    let line = sibling_line(&sib).unwrap();
+    let parsed: toml::Value = line
+        .parse()
+        .unwrap_or_else(|e| panic!("not valid TOML ({e}): {line}"));
+    assert!(parsed["types"].get("package").is_none(), "{line}");
+    assert!(
+        parsed["types"]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("ty\u{301}pes/gen"),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_manifest_naming_the_hyphenated_sibling_gets_the_host_link_from_the_generated_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "key-types");
+    let app = app_with(
+        tmp.path(),
+        &["key-types"],
+        &format!("use key_types::Key;\n{}", NEXT_ID_VIA.replace("KEY", "Key")),
+    );
+    write(
+        &app.join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n\
+            key-types = { path = \"../key-types/gen\" }\n",
+    );
+    // the package's own line names the hyphenated key; the host writes the underscore crate
+    // name from the generated manifest
+    let halves = collect(&app, &unbridged);
+    assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
+    assert_eq!(
+        halves.crates[0].siblings.len(),
+        1,
+        "{:?}",
+        halves.crates[0].siblings
+    );
+    let cargo = host_cargo_toml(&app);
+    let deps: Vec<&str> = cargo
+        .lines()
+        .filter(|l| l.starts_with("key_types = ") || l.starts_with("key-types"))
+        .collect();
+    assert_eq!(
+        deps.len(),
+        1,
+        "one link, from the generated manifest: {cargo}"
+    );
+    assert!(
+        deps[0].contains(&gen_path_for_toml(tmp.path(), "key-types")),
+        "{cargo}"
+    );
+    assert!(
+        !cargo.contains("../key-types/gen"),
+        "the Cargo.toml line is not copied: {cargo}"
+    );
+}
+
+#[test]
+fn a_manifest_naming_sibling_in_a_target_table_gets_the_host_link_from_the_generated_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    let app = app_with(
+        tmp.path(),
+        &["types"],
+        &format!("use types::Key;\n{}", NEXT_ID_VIA.replace("KEY", "Key")),
+    );
+    write(
+        &app.join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+            [target.'cfg(any(unix, windows))'.dependencies]\ntypes = { path = \"../types/gen\" \
+            }\n",
+    );
+    // a target table is read the same way
+    let halves = collect(&app, &unbridged);
+    assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
+    assert_eq!(
+        halves.crates[0].siblings.len(),
+        1,
+        "{:?}",
+        halves.crates[0].siblings
+    );
+    let cargo = host_cargo_toml(&app);
+    let deps: Vec<&str> = cargo
+        .lines()
+        .filter(|l| l.starts_with("types = ") || l.starts_with("types"))
+        .collect();
+    assert_eq!(
+        deps.len(),
+        1,
+        "one link, from the generated manifest: {cargo}"
+    );
+    assert!(
+        deps[0].contains(&gen_path_for_toml(tmp.path(), "types")),
+        "{cargo}"
+    );
+    assert!(
+        !cargo.contains("../types/gen"),
+        "the Cargo.toml line is not copied: {cargo}"
+    );
+}
+
+#[test]
+fn a_graph_that_does_not_resolve_is_the_error_not_a_false_wj0221_nor_a_root_only_run() {
+    // `app` declares a path dependency whose wj.toml is not valid TOML: it classifies as a
+    // Windjammer package and fails to parse, offline and every time, so the package
+    // graph is an error
+    let tmp = tempfile::tempdir().unwrap();
+    write(&tmp.path().join("bad/wj.toml"), "[package\nname = = \n");
+    let app = app_with(
+        tmp.path(),
+        &["bad"],
+        "#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    id + 1\n}\n",
+    );
+    let halves = collect(&app, &unbridged);
+    assert!(halves.crates.is_empty(), "nothing is served half-way");
+    let all = halves.problems.join("\n");
+    assert!(
+        all.contains("does not resolve") && !all.contains("WJ0221"),
+        "{all}"
+    );
+    // the same error `wj check` and `wj build` give
+    let check = crate::package::cargo_edges::check(&app).expect_err("check stops too");
+    assert_eq!(all, check);
+}
+
+/// `root` -> `mid` (a hybrid git dependency whose Rust half names `leaf::Key`) -> `leaf` (a git
+/// dependency of `mid`). The bare repositories are seeded in `root/.wj-cache/git` under
+/// `https://example.invalid/*.git`, so resolving needs no network and a
+/// resolution that used another cache root would have to fetch.
+#[test]
+fn the_siblings_of_a_git_dependency_come_from_the_project_graph_and_nothing_is_written_into_it() {
+    use crate::package::graph::{cache_key, git_cache_dir};
+    let git = |dir: &Path, args: &[&str]| -> String {
+        let o = crate::git::new()
+            .current_dir(dir)
+            .args([
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "user.name=t",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=",
+            ])
+            .args(args)
+            .output()
+            .unwrap_or_else(|e| panic!("git must be installed to run this test: {e}"));
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("root");
+    let (leaf_url, mid_url) = (
+        "https://example.invalid/leaf.git",
+        "https://example.invalid/mid.git",
+    );
+    let commit = |name: &str, files: &[(&str, String)]| -> String {
+        let d = tmp.path().join(format!("src-{name}"));
+        for (p, b) in files {
+            write(&d.join(p), b);
+        }
+        git(&d, &["init", "-q"]);
+        git(&d, &["add", "."]);
+        git(&d, &["commit", "-q", "-m", "x"]);
+        git(&d, &["rev-parse", "HEAD"])
+    };
+    let leaf_rev = commit(
+        "leaf",
+        &[
+            (
+                "wj.toml",
+                "[package]\nname = \"leaf\"\nversion = \"0.1.0\"\n".into(),
+            ),
+            (
+                "src/lib.wj",
+                "pub struct Key {\n    pub id: u32,\n}\n".into(),
+            ),
+        ],
+    );
+    let mid_rev = commit(
+        "mid",
+        &[
+            (
+                "wj.toml",
+                format!(
+                    "[package]\nname = \"mid\"\nversion = \"0.1.0\"\n\n\
+                [dependencies]\nleaf = {{ git = \"{leaf_url}\", rev = \"{leaf_rev}\" }}\n"
+                ),
+            ),
+            (
+                "Cargo.toml",
+                "[package]\nname = \"mid\"\nversion = \"0.1.0\"\nedition = \
+                \"2021\"\n"
+                    .into(),
+            ),
+            ("src/lib.rs", "mod ffi;\n".into()),
+            ("src/ffi/mod.rs", "pub mod store;\n".into()),
+            (
+                "src/ffi/store.rs",
+                format!(
+                    "use leaf::Key;\n\
+                {}",
+                    NEXT_ID_VIA.replace("KEY", "Key")
+                ),
+            ),
+            (
+                "src/store.wj",
+                "extern fn next_id(id: u32) -> u32\n\npub fn bump(id: u32) -> u32 \
+                {\n    next_id(id)\n}\n"
+                    .into(),
+            ),
+        ],
+    );
+    let cache = git_cache_dir(&root);
+    std::fs::create_dir_all(&cache).unwrap();
+    for (name, url) in [("leaf", leaf_url), ("mid", mid_url)] {
+        let bare = cache.join(format!("{}.git", cache_key(url).unwrap()));
+        let bare_s = bare.to_string_lossy().to_string();
+        git(
+            tmp.path(),
+            &[
+                "clone",
+                "-q",
+                "--bare",
+                "--template=",
+                &tmp.path().join(format!("src-{name}")).to_string_lossy(),
+                &bare_s,
+            ],
+        );
+        git(
+            tmp.path(),
+            &["--git-dir", &bare_s, "config", "remote.origin.url", url],
+        );
+    }
+    write(
+        &root.join("wj.toml"),
+        &format!(
+            "[package]\nname = \"root\"\nversion = \"0.1.0\"\n\n[dependencies]\nmid = {{ \
+            git = \"{mid_url}\", rev = \"{mid_rev}\" }}\n"
+        ),
+    );
+    write(&root.join("src/main.wj"), "fn main() {}\n");
+    // the siblings' gen crates are not built here: the names are read at write time, not at
+    // collect time
+    let halves = collect(&root, &unbridged);
+    assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
+    let keys: Vec<&str> = halves.crates[0]
+        .siblings
+        .iter()
+        .map(|s| s.key.as_str())
+        .collect();
+    assert_eq!(keys, vec!["leaf"], "{:?}", halves.unserved);
+    let mid = halves
+        .steps
+        .iter()
+        .find(|st| st.node.name == "mid")
+        .unwrap_or_else(|| panic!("no step for mid"));
+    assert!(!mid.dir.join(".wj-cache").exists(), "{}", mid.dir.display());
+    assert!(!mid.dir.join("wj.lock").exists(), "{}", mid.dir.display());
+}
+
+#[test]
+fn a_sibling_named_only_in_the_tokens_of_a_macro_is_linked() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    let app = app_with(
+        tmp.path(),
+        &["types"],
+        "macro_rules! wrap {\n    ($e:expr) => {\n        $e\n    };\n}\n\n#[no_mangle]\npub \
+            extern \"C\" fn next_id(id: u32) -> u32 {\n    let k = wrap!(types::Key { id \
+            });\n    k.id + 1\n}\n",
+    );
+    let halves = collect(&app, &unbridged);
+    assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
+    let keys: Vec<&str> = halves.crates[0]
+        .siblings
+        .iter()
+        .map(|s| s.key.as_str())
+        .collect();
+    assert_eq!(keys, vec!["types"], "{:?}", halves.unserved);
+}
+
+#[test]
+fn a_local_module_named_like_a_dependency_links_no_sibling() {
+    // `ffi/store.rs` declares its own `mod types` and uses `types::Key`: that is the module,
+    // not the sibling `types`
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    let app = app_with(
+        tmp.path(),
+        &["types"],
+        "pub mod types {\n    pub struct Key {\n        pub id: u32,\n    }\n}\n\n\
+            #[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    let k = \
+            types::Key { id };\n    k.id + 1\n}\n",
+    );
+    let halves = collect(&app, &unbridged);
+    assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
+    assert!(
+        halves.crates[0].siblings.is_empty(),
+        "{:?}",
+        halves.crates[0].siblings
+    );
+}
+
+#[test]
+fn an_absolute_path_names_the_sibling_even_beside_a_local_module_of_the_same_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    let app = app_with(
+        tmp.path(),
+        &["types"],
+        "pub mod types {\n    pub struct Key {\n        pub id: u32,\n    }\n}\n\n\
+            #[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    let k = \
+            ::types::Key { id };\n    k.id + 1\n}\n",
+    );
+    let halves = collect(&app, &unbridged);
+    assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
+    let keys: Vec<&str> = halves.crates[0]
+        .siblings
+        .iter()
+        .map(|s| s.key.as_str())
+        .collect();
+    assert_eq!(keys, vec!["types"], "{:?}", halves.unserved);
+}
+
+#[test]
+fn a_use_with_a_leading_colon_names_the_sibling_beside_a_local_module() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    let app = app_with(
+        tmp.path(),
+        &["types"],
+        "pub mod types {\n    pub struct Key {\n        pub id: u32,\n    }\n}\n\nuse \
+            ::types::Key as Other;\n\n#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> \
+            u32 {\n    let k = Other { id };\n    k.id + 1\n}\n",
+    );
+    let halves = collect(&app, &unbridged);
+    let keys: Vec<&str> = halves.crates[0]
+        .siblings
+        .iter()
+        .map(|s| s.key.as_str())
+        .collect();
+    assert_eq!(keys, vec!["types"], "{:?}", halves.unserved);
+}
+
+#[test]
+fn a_sibling_named_only_in_test_code_is_not_linked() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    let app = app_with(
+        tmp.path(),
+        &["types"],
+        "#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    id + 1\n}\n\n\
+            #[cfg(test)]\nmod tests {\n    use types::Key;\n\n    #[test]\n    fn key() \
+                {\n        let _ = Key { id: 1 };\n    }\n}\n",
+    );
+    let halves = collect(&app, &unbridged);
+    assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
+    assert!(
+        halves.crates[0].siblings.is_empty(),
+        "{:?}",
+        halves.crates[0].siblings
+    );
+}
+
+#[test]
+fn the_path_roots_of_a_file_follow_macro_tokens_and_skip_test_items() {
+    let tmp = tempfile::tempdir().unwrap();
+    let f = tmp.path().join("x.rs");
+    write(
+        &f,
+        "fn f() {\n    m!(a::B, vec![c::D::new()]);\n}\n\n#[cfg(test)]\nfn t() {\n    e::F;\n\
+            }\n\n#[cfg(test)]\nmod tests {\n    use g::H;\n}\n",
+    );
+    let roots: Vec<String> = crate::package::own_rust::rust_path_roots(&f)
+        .into_iter()
+        .collect();
+    assert_eq!(roots, vec!["a".to_string(), "c".to_string()]);
+}
+
+#[test]
+fn a_mid_package_of_the_project_graph_links_its_own_sibling_without_writing_into_it() {
+    // `root` -> `mid` (hybrid, its Rust half names `leaf::Key`) -> `leaf`: the siblings of
+    // `mid` come from the project's package graph
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "leaf");
+    let mid = app_with(
+        tmp.path(),
+        &["leaf"],
+        &format!("use leaf::Key;\n{}", NEXT_ID_VIA.replace("KEY", "Key")),
+    );
+    std::fs::rename(&mid, tmp.path().join("mid")).unwrap();
+    write(
+        &tmp.path().join("root/wj.toml"),
+        "[package]\nname = \"root\"\nversion = \"0.1.0\"\n\n[dependencies]\nmid = { path = \
+            \"../mid\" }\n",
+    );
+    write(&tmp.path().join("root/src/main.wj"), "fn main() {}\n");
+    let halves = collect(&tmp.path().join("root"), &unbridged);
+    assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
+    let keys: Vec<&str> = halves.crates[0]
+        .siblings
+        .iter()
+        .map(|s| s.key.as_str())
+        .collect();
+    assert_eq!(keys, vec!["leaf"], "{:?}", halves.unserved);
+}
+
+#[test]
+fn a_manifest_naming_sibling_under_a_build_path_gets_the_host_link_from_the_generated_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    let app = app_with(
+        tmp.path(),
+        &["types"],
+        &format!("use types::Key;\n{}", NEXT_ID_VIA.replace("KEY", "Key")),
+    );
+    write(
+        &tmp.path().join("types/build/Cargo.toml"),
+        "[package]\nname = \"types\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write(
+        &app.join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n\
+            types= { path = \"../types/build\" }\n",
+    );
+    // `../types/build` is the same package as `../types/gen`
+    let halves = collect(&app, &unbridged);
+    assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
+    assert_eq!(
+        halves.crates[0].siblings.len(),
+        1,
+        "{:?}",
+        halves.crates[0].siblings
+    );
+    let cargo = host_cargo_toml(&app);
+    let deps: Vec<&str> = cargo
+        .lines()
+        .filter(|l| l.starts_with("types = ") || l.starts_with("types"))
+        .collect();
+    assert_eq!(
+        deps.len(),
+        1,
+        "one link, from the generated manifest: {cargo}"
+    );
+    assert!(
+        deps[0].contains(&gen_path_for_toml(tmp.path(), "types")),
+        "{cargo}"
+    );
+    assert!(
+        !cargo.contains("../types/build"),
+        "the Cargo.toml line is not copied: {cargo}"
+    );
+}
+
+#[test]
+fn a_hyphenated_sibling_is_linked_under_the_name_its_generated_crate_declares() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "key-types");
+    generated_crate(tmp.path(), "key-types", "key_types");
+    let app = app_with(
+        tmp.path(),
+        &["key-types"],
+        &format!("use key_types::Key;\n{}", NEXT_ID_VIA.replace("KEY", "Key")),
+    );
+    let cargo = host_cargo_toml(&app);
+    let dep = cargo
+        .lines()
+        .find(|l| l.starts_with("key_types = "))
+        .unwrap_or_else(|| panic!("{cargo}"));
+    // the key is the crate the Rust names; the package is what the generated Cargo.toml calls
+    // itself
+    assert!(!dep.contains("package = \"key-types\""), "{dep}");
+    assert!(
+        dep.contains(&gen_path_for_toml(tmp.path(), "key-types")),
+        "{dep}"
+    );
+}
+
+#[test]
+fn a_sibling_whose_generated_crate_has_another_name_is_linked_as_that_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    // a `[project].name` wins over the package name in the compiled build
+    generated_crate(tmp.path(), "types", "renamed_types");
+    let app = app_with(
+        tmp.path(),
+        &["types"],
+        &format!("use types::Key;\n{}", NEXT_ID_VIA.replace("KEY", "Key")),
+    );
+    let cargo = host_cargo_toml(&app);
+    let dep = cargo
+        .lines()
+        .find(|l| l.starts_with("types = "))
+        .unwrap_or_else(|| panic!("{cargo}"));
+    assert!(dep.contains("package = \"renamed_types\""), "{dep}");
+}
+
+/// `app` -> `types` -> `base`: the Rust half of `app` names `types::Key`; `base` is `types`'s
+/// own dependency.
+fn app_over_types_over_base(root: &Path) -> PathBuf {
+    sibling(root, "base");
+    sibling(root, "types");
+    write(
+        &root.join("types/wj.toml"),
+        "[package]\nname = \"types\"\nversion = \"0.1.0\"\n\n[dependencies]\nbase = { path = \
+            \"../base\" }\n",
+    );
+    app_with(
+        root,
+        &["types"],
+        &format!("use types::Key;\n{}", NEXT_ID_VIA.replace("KEY", "Key")),
+    )
+}
+
+#[test]
+fn changing_a_transitive_siblings_source_changes_the_host_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app_over_types_over_base(tmp.path());
+    let before = collect(&app, &unbridged).key_text();
+    write(
+        &tmp.path().join("base/src/lib.wj"),
+        "pub struct Key {\n    pub id: u32,\n    pub extra: u32,\n}\n",
+    );
+    assert_ne!(before, collect(&app, &unbridged).key_text());
+}
+
+#[test]
+fn building_the_siblings_of_a_dependency_writes_nothing_into_that_dependency() {
+    // `app` -> `mid` (hybrid, its Rust half names `leaf::Key`) -> `leaf`
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "leaf");
+    let mid = app_with(
+        tmp.path(),
+        &["leaf"],
+        &format!("use leaf::Key;\n{}", NEXT_ID_VIA.replace("KEY", "Key")),
+    );
+    let mid = std::fs::rename(&mid, tmp.path().join("mid"))
+        .map(|_| tmp.path().join("mid"))
+        .unwrap();
+    write(
+        &tmp.path().join("root/wj.toml"),
+        "[package]\nname = \"root\"\nversion = \"0.1.0\"\n\n[dependencies]\nmid = { path = \
+            \"../mid\" }\n",
+    );
+    write(&tmp.path().join("root/src/main.wj"), "fn main() {}\n");
+    let halves = collect(&tmp.path().join("root"), &unbridged);
+    assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
+    assert!(!mid.join(".wj-cache").exists() && !mid.join("wj.lock").exists());
+}
+
+#[test]
+fn a_sibling_that_is_not_a_step_of_the_projects_graph_is_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "stray");
+    write(
+        &tmp.path().join("app/wj.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    );
+    let halves = PkgHalves {
+        crates: vec![PkgCrate {
+            dir_name: "wj_pkg_app".into(),
+            cargo_toml: String::new(),
+            lib_rs: String::new(),
+            inputs: Vec::new(),
+            siblings: vec![Sibling {
+                key: "stray".into(),
+                dir: tmp.path().join("stray"),
+            }],
+            pkg_dir: tmp.path().join("app"),
+            hosted: Vec::new(),
+        }],
+        ..Default::default()
+    };
+    let e = halves
+        .build_siblings(Output::default(), &mut |_| {})
+        .unwrap_err();
+    assert!(e.contains("stray"), "{e}");
+}
+
+#[test]
+fn the_host_key_follows_the_compiler_that_generates_the_siblings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app_over_types_over_base(tmp.path());
+    let halves = collect(&app, &unbridged);
+    assert_ne!(
+        halves.key_text_with("compiler-a"),
+        halves.key_text_with("compiler-b")
+    );
+    assert_eq!(
+        halves.key_text_with("compiler-a"),
+        halves.key_text_with("compiler-a")
+    );
+}
+
+#[test]
+fn a_package_without_siblings_has_a_key_that_ignores_the_compiler() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app_with(
+        tmp.path(),
+        &[],
+        "#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    id + 1\n}\n",
+    );
+    let halves = collect(&app, &unbridged);
+    assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
+    assert_eq!(
+        halves.key_text_with("compiler-a"),
+        halves.key_text_with("compiler-b")
+    );
+}
