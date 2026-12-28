@@ -1575,7 +1575,10 @@ fn git_cases() -> Vec<string> {
     [
         "src/foo/x.rs|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::,ratchet_base_test::,promise_registry_test::,package:lsp,package:mcp",
         "tools/gate/claims.rs|@gate_test,gate_test::,package:mcp,architecture::,ratchet_base_test::,promise_registry_test::",
-        ".github/workflows/ci.yml|walks_workflows_test::,architecture::,ratchet_base_test::,promise_registry_test::",
+        ".github/workflows/ci.yml|ALL",
+        ".github/actions/setup/action.yml|ALL",
+        "scripts/ci/shard.sh|ALL",
+        "src/help/text.md|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::,ratchet_base_test::,promise_registry_test::,package:lsp,package:mcp",
         "tests/support_file.rs|includer_test::,support_file::,walks_tests_gate_test::,architecture::,ratchet_base_test::,promise_registry_test::",
         "crates/wk/lib.rs|ALL",
         "crates/wkdep/lib.rs|ALL",

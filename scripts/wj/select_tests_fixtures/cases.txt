@@ -146,9 +146,29 @@ name: a file under an included mod.rs directory selects the includers
 changed: tools/other/y.rs
 expect: other_test::,architecture::,platform_cfg_gate_test::
 ---
-name: a workflow selects the tests that name its directory
+name: a workflow selects every test
 changed: .github/workflows/batch-lane.yml
+expect: ALL
+---
+name: a file under a named directory selects the tests that name the directory
+changed: editors/vim/syntax/wj.vim
 expect: toolchain_pin_gate::,architecture::,platform_cfg_gate_test::
+---
+name: a composite action selects every test
+changed: .github/actions/fetch-ratchet-base/action.yml
+expect: ALL
+---
+name: the shard runner selects every test
+changed: scripts/ci/run_shard.sh
+expect: ALL
+---
+name: a readme under the CI configuration still selects every test
+changed: .github/actions/fetch-ratchet-base/README.md
+expect: ALL
+---
+name: a text file src/ compiles in is a build input, not documentation
+changed: src/linter/help.md
+expect: %lib,@docs_truth_test,architecture::,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,git_spawn_gate_test::,interp_super_paths_test::,names_mapper_test::,no_default_features_build_test::,package:windjammer-lsp,package:windjammer-mcp,platform_cfg_gate_test::
 ---
 name: a support test file selects its includers
 changed: tests/resolve_support.rs
@@ -230,7 +250,7 @@ failed: architecture::function_length_does_not_grow
 ---
 name: a workflow change still selects the platform-cfg merge-base gate
 changed: .github/workflows/batch-lane.yml
-expect: architecture::,platform_cfg_gate_test::,toolchain_pin_gate::
+expect: ALL
 covered: yes
 failed: platform_cfg_gate_test::baseline_is_not_above_the_merge_base
 ---

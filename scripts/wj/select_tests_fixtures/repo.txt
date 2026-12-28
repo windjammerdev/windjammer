@@ -44,6 +44,14 @@ pub mod claims;
 base
 === .github/workflows/ci.yml
 base
+=== .github/actions/setup/action.yml
+base
+=== scripts/ci/shard.sh
+base
+=== src/help.rs
+const HELP: &str = include_str!("help/text.md");
+=== src/help/text.md
+base
 === docs.md
 base
 === tests/names_foo_test.rs
