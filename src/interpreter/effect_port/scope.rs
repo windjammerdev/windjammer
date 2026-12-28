@@ -1,18 +1,24 @@
-//! Scoped swaps of the effect port and the rest of the ambient state a test world replaces (`std::test::simulate`).
+//! The ambient state a test environment replaces (`std::test::simulate`), and which environment's state is in place.
 //!
-//! `with_port` runs one call with another port (or none) and puts the previous one back; `with_ambient` does the same for
-//! everything a simulated world decides: the port, the random stream, deterministic time, the wall clock and its shift,
-//! the captured output and the working directory. The previous state comes back on every exit of the call: a normal
-//! return, a Windjammer error or panic (an `Err(Ctl)` value), and a Rust panic unwinding through the call, which is
-//! resumed once the state is restored. The state the call leaves behind is handed back, so a world keeps what its call
-//! wrote. Swaps nest: each one restores exactly what it replaced.
+//! An environment decides the effect port, the random stream, deterministic time, the wall clock and its shift, the
+//! captured output and the working directory: an [`Ambient`]. One of them is in the interpreter at a time: the state
+//! of the environment the running task is in, or the state outside every environment. The others are parked: an
+//! environment's in its [`WorldSlot`], the outside one in the interpreter (`outside`).
+//!
+//! A task is in the environment it was started in (`Interpreter::world`, which the scheduler saves and restores with
+//! the rest of a task's context), and `put_in_place` runs whenever a task resumes. So a task started inside
+//! `simulate` stays in that environment after `simulate` returns, a task started outside never runs in it, and an
+//! environment outside the running one keeps its own files, output and clock. `in_world` runs one call in an
+//! environment and puts the caller's back on every exit: a normal return, a Windjammer error or panic, and a Rust
+//! panic unwinding through the call, which is resumed once the state is restored.
 
 use super::super::engine::Interpreter;
 use super::EffectPort;
 use std::cell::RefCell;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::rc::Rc;
 
-/// Everything `with_ambient` replaces for the length of one call.
+/// Everything an environment decides.
 pub(crate) struct Ambient {
     pub port: Option<EffectPort>,
     pub rng: Option<rand::rngs::StdRng>,
@@ -25,14 +31,34 @@ pub(crate) struct Ambient {
     pub virtual_cwd: Option<std::path::PathBuf>,
 }
 
-fn swap_port(it: &mut Interpreter, port: &mut Option<EffectPort>) {
-    let mine = it.port.take().map(RefCell::into_inner);
-    it.port = std::mem::replace(port, mine).map(RefCell::new);
+/// One environment: its state while it is not in place.
+pub(crate) struct WorldSlot {
+    pub parked: RefCell<Option<Ambient>>,
 }
 
-/// Everything but the port, which `with_port` swaps inside this one.
+pub(crate) type WorldRef = Rc<WorldSlot>;
+
+impl WorldSlot {
+    pub(crate) fn new(ambient: Ambient) -> WorldRef {
+        Rc::new(WorldSlot {
+            parked: RefCell::new(Some(ambient)),
+        })
+    }
+}
+
+fn same(a: &Option<WorldRef>, b: &Option<WorldRef>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => Rc::ptr_eq(x, y),
+        _ => false,
+    }
+}
+
+/// Exchange the interpreter's ambient state with `a`.
 fn swap_ambient(it: &mut Interpreter, a: &mut Ambient) {
     use std::mem::swap;
+    let mine = it.port.take().map(RefCell::into_inner);
+    it.port = std::mem::replace(&mut a.port, mine).map(RefCell::new);
     swap(&mut it.rng, &mut a.rng);
     swap(&mut it.sched.deterministic, &mut a.deterministic);
     swap(&mut it.wall_base, &mut a.wall_base);
@@ -44,50 +70,53 @@ fn swap_ambient(it: &mut Interpreter, a: &mut Ambient) {
 }
 
 impl Interpreter {
-    /// Swap `state` in, run `f`, swap it back out (also when `f` unwinds), and return `f`'s result.
-    fn scoped<S, T>(
+    /// Whether `world`'s state is the one in the interpreter now.
+    pub(crate) fn is_in_place(&self, world: &WorldRef) -> bool {
+        self.live_world
+            .as_ref()
+            .is_some_and(|w| Rc::ptr_eq(w, world))
+    }
+
+    /// Put the state of the running task's environment in place (outside every environment when it has none) and park
+    /// the state that was there.
+    pub(crate) fn put_in_place(&mut self) {
+        if same(&self.live_world, &self.world) {
+            return;
+        }
+        let incoming = match &self.world {
+            Some(w) => w.parked.borrow_mut().take(),
+            None => self.outside.take(),
+        };
+        let Some(mut a) = incoming else {
+            unreachable!("an environment that is not in place is parked")
+        };
+        swap_ambient(self, &mut a);
+        match &self.live_world {
+            Some(w) => *w.parked.borrow_mut() = Some(a),
+            None => self.outside = Some(a),
+        }
+        self.live_world = self.world.clone();
+    }
+
+    /// Run `f` in `world`, then put the caller's environment back (also when `f` unwinds), and return `f`'s result.
+    pub(crate) fn in_world<T>(
         &mut self,
-        state: &mut S,
-        swap: fn(&mut Interpreter, &mut S),
+        world: WorldRef,
         f: impl FnOnce(&mut Interpreter) -> T,
     ) -> T {
-        swap(self, state);
+        let caller = self.world.replace(world);
+        self.put_in_place();
         let r = catch_unwind(AssertUnwindSafe(|| f(self)));
-        swap(self, state);
+        self.world = caller;
+        self.put_in_place();
         r.unwrap_or_else(|p| resume_unwind(p))
-    }
-
-    /// Run `f` with `port` as the effect port (`None`: effects are live) and restore the previous port afterward.
-    /// Returns `f`'s result and the port as `f` left it.
-    pub(crate) fn with_port<T>(
-        &mut self,
-        port: Option<EffectPort>,
-        f: impl FnOnce(&mut Interpreter) -> T,
-    ) -> (T, Option<EffectPort>) {
-        let mut port = port;
-        let t = self.scoped(&mut port, swap_port, f);
-        (t, port)
-    }
-
-    /// Run `f` under `ambient` and restore the previous ambient state afterward. Returns `f`'s result and the ambient
-    /// state as `f` left it (its port, its output, ...).
-    pub(crate) fn with_ambient<T>(
-        &mut self,
-        ambient: Ambient,
-        f: impl FnOnce(&mut Interpreter) -> T,
-    ) -> (T, Ambient) {
-        let mut ambient = ambient;
-        let port = ambient.port.take();
-        let (t, port) = self.scoped(&mut ambient, swap_ambient, |it| it.with_port(port, f));
-        ambient.port = port;
-        (t, ambient)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::sim::{SimConfig, World};
-    use super::super::{log::Header, EffectPort, Kind};
+    use super::super::{log::Header, EffectPort};
     use super::*;
     use crate::interpreter::error::{Ctl, ErrorKind, RuntimeError};
     use crate::interpreter::value::Value;
@@ -137,61 +166,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn with_port_swaps_in_and_restores() {
-        let mut it = Interpreter::new();
-        assert!(it.port_kind().is_none());
-        let (kind, back) = it.with_port(Some(sim_port(1)), |it| it.port_kind());
-        assert_eq!(kind, Some(Kind::Simulate));
-        assert!(it.port_kind().is_none(), "the port leaked out of the call");
-        assert_eq!(
-            back.and_then(|mut p| p.world().map(|w| w.seed)),
-            Some(1),
-            "the call's port is handed back"
-        );
+    fn world(seed: u64) -> WorldRef {
+        WorldSlot::new(ambient(seed))
     }
 
     #[test]
-    fn nested_port_swaps_restore_each_level() {
-        let mut it = Interpreter::new();
-        it.set_port(sim_port(1));
-        let (seen, _) = it.with_port(Some(sim_port(2)), |it| {
-            let outer = seed_of(it);
-            let (inner, _) = it.with_port(Some(sim_port(3)), seed_of);
-            let (none, _) = it.with_port(None, |it| it.port_kind());
-            (outer, inner, none, seed_of(it))
-        });
-        assert_eq!(seen, (Some(2), Some(3), None, Some(2)));
-        assert_eq!(seed_of(&mut it), Some(1));
-    }
-
-    #[test]
-    fn port_is_restored_after_a_windjammer_error() {
-        let mut it = Interpreter::new();
-        it.set_port(sim_port(1));
-        let (r, _) = it.with_port(Some(sim_port(2)), |_| -> Result<Value, Ctl> {
-            Err(Ctl::Err(Box::new(RuntimeError::new(
-                ErrorKind::Panic,
-                "boom",
-            ))))
-        });
-        assert!(r.is_err());
-        assert_eq!(seed_of(&mut it), Some(1));
-    }
-
-    #[test]
-    fn port_is_restored_after_a_rust_panic() {
-        let mut it = Interpreter::new();
-        it.set_port(sim_port(1));
-        let caught = catch_unwind(AssertUnwindSafe(|| {
-            it.with_port(Some(sim_port(2)), |_| panic!("host panic"));
-        }));
-        assert!(caught.is_err(), "the panic is resumed after the restore");
-        assert_eq!(seed_of(&mut it), Some(1));
-    }
-
-    #[test]
-    fn ambient_swap_restores_everything_and_hands_back_the_world_state() {
+    fn in_world_puts_the_world_in_place_and_restores_the_outside() {
         let mut it = Interpreter::new_capturing();
         it.write_out("outer\n");
         let before = (
@@ -201,16 +181,20 @@ mod tests {
             it.err_output.is_some(),
             it.virtual_cwd.clone(),
         );
-        let (draw, back) = it.with_ambient(ambient(9), |it| {
+        let w = world(9);
+        let (seed, draw) = it.in_world(w.clone(), |it| {
             it.write_out("inner\n");
             it.write_err("oops\n");
             assert_eq!(it.wall_ns(), 42 + it.mono_ns());
-            it.rng.as_mut().map(|r| r.gen::<u64>())
+            (seed_of(it), it.rng.as_mut().map(|r| r.gen::<u64>()))
         });
+        assert_eq!(seed, Some(9));
         assert_eq!(it.get_output(), "outer\n");
-        assert_eq!(back.output.concat(), "inner\n");
+        let parked = w.parked.borrow();
+        let parked = parked.as_ref().expect("the world is parked again");
+        assert_eq!(parked.output.concat(), "inner\n");
         assert_eq!(
-            back.err_output.map(|v| v.concat()).as_deref(),
+            parked.err_output.as_ref().map(|v| v.concat()).as_deref(),
             Some("oops\n")
         );
         assert_eq!(
@@ -223,28 +207,86 @@ mod tests {
             ),
             before
         );
-        assert!(it.port_kind().is_none() && it.rng.is_none());
-        // the same seed draws the same number in the next world: nothing of this one leaked into it
-        let (again, _) = it.with_ambient(ambient(9), |it| it.rng.as_mut().map(|r| r.gen::<u64>()));
+        assert!(it.port_kind().is_none() && it.rng.is_none() && it.outside.is_none());
+        // the same seed draws the same number in another world: nothing of this one leaked into it
+        let again = it.in_world(world(9), |it| it.rng.as_mut().map(|r| r.gen::<u64>()));
         assert_eq!(draw, again);
     }
 
     #[test]
-    fn ambient_is_restored_after_a_rust_panic() {
+    fn nested_worlds_park_the_outer_one() {
+        let mut it = Interpreter::new();
+        let (a, b) = (world(1), world(2));
+        let seen = it.in_world(a.clone(), |it| {
+            let inner = it.in_world(b.clone(), |it| {
+                let outer_parked = a
+                    .parked
+                    .borrow()
+                    .as_ref()
+                    .and_then(|x| x.port.as_ref())
+                    .is_some();
+                (
+                    seed_of(it),
+                    outer_parked,
+                    it.is_in_place(&b),
+                    it.is_in_place(&a),
+                )
+            });
+            (inner, seed_of(it))
+        });
+        assert_eq!(seen, ((Some(2), true, true, false), Some(1)));
+        assert!(it.port_kind().is_none());
+        assert!(a.parked.borrow().is_some() && b.parked.borrow().is_some());
+    }
+
+    #[test]
+    fn switching_the_running_task_switches_the_world() {
+        let mut it = Interpreter::new();
+        let w = world(5);
+        it.world = Some(w.clone());
+        it.put_in_place();
+        assert_eq!(seed_of(&mut it), Some(5));
+        // another task, outside every world, resumes
+        it.world = None;
+        it.put_in_place();
+        assert!(it.port_kind().is_none());
+        assert!(w.parked.borrow().is_some());
+        it.world = Some(w.clone());
+        it.put_in_place();
+        assert_eq!(seed_of(&mut it), Some(5));
+    }
+
+    #[test]
+    fn the_outside_is_restored_after_a_windjammer_error() {
+        let mut it = Interpreter::new();
+        it.set_port(sim_port(1));
+        let r = it.in_world(world(2), |_| -> Result<Value, Ctl> {
+            Err(Ctl::Err(Box::new(RuntimeError::new(
+                ErrorKind::Panic,
+                "boom",
+            ))))
+        });
+        assert!(r.is_err());
+        assert_eq!(seed_of(&mut it), Some(1));
+    }
+
+    #[test]
+    fn the_outside_is_restored_after_a_rust_panic() {
         let mut it = Interpreter::new_capturing();
         let caught = catch_unwind(AssertUnwindSafe(|| {
-            it.with_ambient(ambient(3), |it| {
+            it.in_world(world(3), |it| {
                 it.write_out("lost\n");
                 panic!("host panic")
             });
         }));
-        assert!(caught.is_err());
+        assert!(caught.is_err(), "the panic is resumed after the restore");
         assert!(
             it.port_kind().is_none()
                 && it.rng.is_none()
                 && it.wall_base.is_none()
                 && it.clock_shift == 0
         );
+        assert!(it.world.is_none() && it.live_world.is_none());
         assert_eq!(it.get_output(), "");
     }
 }

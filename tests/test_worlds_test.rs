@@ -87,11 +87,11 @@ fn a_failing_world_keeps_its_effects_and_misuse_names_the_call() {
         "a file written in the world reached the disk"
     );
     assert!(
-        all.contains("TestEnv::with_seed: the world has already run"),
+        all.contains("TestEnv::with_seed: the environment has already run"),
         "{all}"
     );
     assert!(
-        all.contains("simulate: this world is already running"),
+        all.contains("simulate: this environment is already running"),
         "{all}"
     );
 }
@@ -148,5 +148,22 @@ fn a_compiled_build_with_a_world_stops_before_generating_code() {
             .contains("error[WJ0209]: `std::test::simulate` runs only in the interpreter"),
         "{}",
         out.stderr
+    );
+}
+
+/// A task runs in the environment it was started in, whoever runs while it waits, and an environment outside the one
+/// running is still its own: its files, output and clock are not the inner one's.
+#[test]
+fn tasks_and_nested_worlds_keep_to_their_own_world() {
+    let (out, dir) = wj_on("tasks_test.wj", &["test", "--interpret"]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("3 passed; 0 failed"), "{}", out.stdout);
+    assert!(
+        !dir.path().join("escaped.txt").exists(),
+        "a task started in a world wrote to the real file system"
     );
 }

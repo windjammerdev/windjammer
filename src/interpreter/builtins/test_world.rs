@@ -1,14 +1,15 @@
-//! `std::test::TestEnv` and `simulate`: a simulated world per test (interpreter only).
+//! `std::test::TestEnv` and `simulate`: a simulated environment per test (interpreter only).
 //!
-//! A `TestEnv` is a handle (copies share it). Its builders set what the world starts with: files, a seed for the random
-//! stream and the simulated host, the wall-clock time, and lines of standard input. `simulate(world, body)` runs `body`
-//! with the world's effect port, random stream, clock and captured output in place of the test's own
-//! (`Interpreter::with_ambient`, `effect_port/scope.rs`), and puts the test's own back when `body` returns, fails or
-//! panics. The world keeps what `body` did: `stdout()`, `stderr()` and `files()` read it back, and a second
-//! `simulate` with the same world goes on from there. Time in a world moves only by sleeps and `advance`.
+//! A `TestEnv` is a handle (copies share it). Its builders set what the environment starts with: files, a seed for the
+//! random stream and the simulated host, the wall-clock time, and lines of standard input. `simulate(env, body)` runs
+//! `body` with the environment's effect port, random stream, clock and captured output in place of the test's own
+//! (`Interpreter::in_world`, `effect_port/scope.rs`), and puts the test's own back when `body` returns, fails or
+//! panics. A task `body` starts stays in the environment; a task started outside never runs in it. The environment
+//! keeps what was done in it: `stdout()`, `stderr()` and `files()` read it back, and a second `simulate` with the same
+//! environment goes on from there. Time in an environment moves only by sleeps and `advance`.
 
 use super::*;
-use crate::interpreter::effect_port::scope::Ambient;
+use crate::interpreter::effect_port::scope::{Ambient, WorldRef, WorldSlot};
 use crate::interpreter::effect_port::sim::{SimConfig, World};
 use crate::interpreter::effect_port::{log::Header, EffectPort};
 use crate::interpreter::native::{downcast, Native};
@@ -27,15 +28,13 @@ struct State {
     /// Where relative paths resolve and what `env::temp_dir()` returns.
     cwd: String,
     tmp: String,
-    /// Files and stdin lines given before the world first ran (afterward they go straight into `port`).
+    /// Files and stdin lines given before the environment first ran (afterward they go straight into its host).
     files: Vec<(String, Vec<u8>)>,
     stdin: Vec<String>,
-    /// The simulated host, built when the world first runs.
-    port: Option<EffectPort>,
-    rng: Option<rand::rngs::StdRng>,
-    stdout: Vec<String>,
-    stderr: Vec<String>,
-    /// `simulate` is running this world now: its port, clock and output are the interpreter's.
+    /// The environment's state (the simulated host, the random stream, the output), made when it first runs: parked
+    /// in the slot, or in the interpreter while a task in this environment runs.
+    slot: Option<WorldRef>,
+    /// A `simulate` with this environment has not returned yet.
     active: bool,
 }
 
@@ -80,7 +79,7 @@ fn put_file(w: &mut World, path: &str, data: Vec<u8>) -> R<()> {
         .map_err(|e| panic_ctl(format!("TestEnv::with_file({path}): {e}")))
 }
 
-/// The simulated host, built the first time the world runs.
+/// The simulated host, built the first time the environment runs.
 fn build_port(st: &mut State) -> R<EffectPort> {
     let cfg = SimConfig {
         seed: st.seed,
@@ -131,70 +130,94 @@ fn new_world(it: &mut Interpreter) -> Value {
         tmp: tmp.to_string_lossy().to_string(),
         files: Vec::new(),
         stdin: Vec::new(),
-        port: None,
-        rng: None,
-        stdout: Vec::new(),
-        stderr: Vec::new(),
+        slot: None,
         active: false,
     }))))
 }
 
-/// The world's simulated host, wherever it is now: in the interpreter while the world runs, else in the world.
-fn with_sim<T>(it: &mut Interpreter, st: &mut State, f: impl FnOnce(&mut World) -> T) -> Option<T> {
-    if st.active {
+/// The environment's state wherever it is now: in the interpreter while it is in place, else parked in its slot.
+fn with_state<T>(
+    it: &mut Interpreter,
+    st: &State,
+    f: impl FnOnce(&mut Interpreter, Option<&mut Ambient>) -> T,
+) -> T {
+    match &st.slot {
+        Some(slot) if !it.is_in_place(slot) => f(it, slot.parked.borrow_mut().as_mut()),
+        Some(_) => f(it, None),
+        None => f(it, None),
+    }
+}
+
+/// The environment's simulated host, wherever it is now (`None` before it first runs).
+fn with_sim<T>(it: &mut Interpreter, st: &State, f: impl FnOnce(&mut World) -> T) -> Option<T> {
+    let slot = st.slot.as_ref()?;
+    if it.is_in_place(slot) {
         let port = it.port.as_ref()?;
         let mut port = port.borrow_mut();
         port.world().map(f)
     } else {
-        st.port.as_mut().and_then(|p| p.world()).map(f)
+        let mut parked = slot.parked.borrow_mut();
+        parked.as_mut()?.port.as_mut()?.world().map(f)
     }
 }
 
-/// `simulate(world, body)`: run `body` in `world` and return what it returns.
+/// `simulate(env, body)`: run `body` in `env` and return what it returns.
 fn simulate(it: &mut Interpreter, a: Vec<Value>) -> R {
     let w = arg(&a, 0, "simulate")?;
     let body = arg(&a, 1, "simulate")?;
     let obj = world(&w)?;
-    let ambient = {
+    let slot = {
         let mut st = obj.0.borrow_mut();
         if st.active {
-            return Err(panic_ctl("simulate: this world is already running (an `simulate` inside another with the same world)"));
+            return Err(panic_ctl("simulate: this environment is already running (a `simulate` inside another with the same environment)"));
         }
-        let port = match st.port.take() {
-            Some(p) => p,
-            None => build_port(&mut st)?,
+        // inside, a monotonic reading is the scheduler's virtual clock (plus `advance`): the wall clock starts at `now`
+        let wall_base = Some(st.now - it.sched.clock as i128);
+        let slot = match st.slot.clone() {
+            Some(slot) => {
+                if let Some(a) = slot.parked.borrow_mut().as_mut() {
+                    a.wall_base = wall_base;
+                    a.clock_shift = 0;
+                }
+                slot
+            }
+            None => {
+                let port = build_port(&mut st)?;
+                WorldSlot::new(Ambient {
+                    port: Some(port),
+                    rng: Some(rand::rngs::StdRng::seed_from_u64(st.seed)),
+                    deterministic: true,
+                    wall_base,
+                    clock_shift: 0,
+                    output: Vec::new(),
+                    capture_output: true,
+                    err_output: Some(Vec::new()),
+                    virtual_cwd: it.virtual_cwd.clone(),
+                })
+            }
         };
-        let seed = st.seed;
-        let rng = st
-            .rng
-            .take()
-            .unwrap_or_else(|| rand::rngs::StdRng::seed_from_u64(seed));
+        st.slot = Some(slot.clone());
         st.active = true;
-        Ambient {
-            port: Some(port),
-            rng: Some(rng),
-            deterministic: true,
-            // inside, a monotonic reading is the scheduler's virtual clock (plus `advance`): the wall clock starts at `now`
-            wall_base: Some(st.now - it.sched.clock as i128),
-            clock_shift: 0,
-            output: std::mem::take(&mut st.stdout),
-            capture_output: true,
-            err_output: Some(std::mem::take(&mut st.stderr)),
-            virtual_cwd: it.virtual_cwd.clone(),
-        }
+        slot
     };
-    let ((r, now), back) = it.with_ambient(ambient, |it| {
-        let r = it.call_value(&body, Vec::new());
-        (r, it.wall_ns())
-    });
+    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        it.in_world(slot, |it| {
+            let r = it.call_value(&body, Vec::new());
+            (r, it.wall_ns())
+        })
+    }));
     let mut st = obj.0.borrow_mut();
     st.active = false;
-    st.now = now;
-    st.port = back.port;
-    st.rng = back.rng;
-    st.stdout = back.output;
-    st.stderr = back.err_output.unwrap_or_default();
-    r
+    match out {
+        Ok((r, now)) => {
+            st.now = now;
+            r
+        }
+        Err(p) => {
+            drop(st);
+            std::panic::resume_unwind(p)
+        }
+    }
 }
 
 fn files(it: &mut Interpreter, st: &mut State) -> Value {
@@ -236,8 +259,8 @@ pub(super) fn register(r: &mut Registry) {
     r.native(TYPE, "with_seed", |_, v, a| {
         let seed = arg_int(&a, 0, "TestEnv::with_seed")?;
         let mut st = world(v)?.0.borrow_mut();
-        if st.port.is_some() || st.active {
-            return Err(panic_ctl("TestEnv::with_seed: the world has already run; set its seed before the first `simulate`"));
+        if st.slot.is_some() || st.active {
+            return Err(panic_ctl("TestEnv::with_seed: the environment has already run; set its seed before the first `simulate`"));
         }
         st.seed = seed as u64;
         Ok(v.clone())
@@ -246,7 +269,7 @@ pub(super) fn register(r: &mut Registry) {
         let path = arg_str(&a, 0, "TestEnv::with_file")?;
         let data = payload(it, arg(&a, 1, "TestEnv::with_file")?, "TestEnv::with_file")?;
         let mut st = world(v)?.0.borrow_mut();
-        match with_sim(it, &mut st, |w| put_file(w, &path, data.clone())) {
+        match with_sim(it, &st, |w| put_file(w, &path, data.clone())) {
             Some(r) => r?,
             None => st.files.push(((*path).clone(), data)),
         }
@@ -256,7 +279,7 @@ pub(super) fn register(r: &mut Registry) {
         let text = arg_str(&a, 0, "TestEnv::with_stdin")?;
         let lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
         let mut st = world(v)?.0.borrow_mut();
-        if with_sim(it, &mut st, |w| w.stdin.extend(lines.clone())).is_none() {
+        if with_sim(it, &st, |w| w.stdin.extend(lines.clone())).is_none() {
             st.stdin.extend(lines);
         }
         Ok(v.clone())
@@ -266,7 +289,7 @@ pub(super) fn register(r: &mut Registry) {
         let mut st = world(v)?.0.borrow_mut();
         if st.active {
             return Err(panic_ctl(
-                "TestEnv::with_clock: the world is running; use `advance` to move its clock",
+                "TestEnv::with_clock: the environment is running; use `advance` to move its clock",
             ));
         }
         st.now = secs
@@ -280,28 +303,35 @@ pub(super) fn register(r: &mut Registry) {
             return Err(panic_ctl("TestEnv::advance: the clock never goes back"));
         }
         let mut st = world(v)?.0.borrow_mut();
-        if st.active {
-            it.clock_shift += ns;
-        } else {
+        if !st.active {
             st.now += ns;
         }
+        with_state(it, &st, |it, parked| match parked {
+            Some(a) => a.clock_shift += ns,
+            None if st.slot.is_some() => it.clock_shift += ns,
+            None => {}
+        });
         Ok(Value::Unit)
     });
     r.native(TYPE, "stdout", |it, v, _| {
         let st = world(v)?.0.borrow();
-        Ok(Value::str(if st.active {
-            it.get_output()
-        } else {
-            st.stdout.concat()
-        }))
+        Ok(Value::str(with_state(it, &st, |it, parked| match parked {
+            Some(a) => a.output.concat(),
+            None if st.slot.is_some() => it.get_output(),
+            None => String::new(),
+        })))
     });
     r.native(TYPE, "stderr", |it, v, _| {
         let st = world(v)?.0.borrow();
-        Ok(Value::str(if st.active {
-            it.get_err_output()
-        } else {
-            st.stderr.concat()
-        }))
+        Ok(Value::str(with_state(it, &st, |it, parked| match parked {
+            Some(a) => a
+                .err_output
+                .as_ref()
+                .map(|e| e.concat())
+                .unwrap_or_default(),
+            None if st.slot.is_some() => it.get_err_output(),
+            None => String::new(),
+        })))
     });
     r.native(TYPE, "files", |it, v, _| {
         let mut st = world(v)?.0.borrow_mut();

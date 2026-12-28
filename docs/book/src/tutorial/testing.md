@@ -171,7 +171,8 @@ fn greets_from_the_file() {
 Nothing in a `TestEnv` reaches the real file system or the terminal. Its clock stands still until a sleep or
 `w.advance(duration)` moves it, the same seed always gives the same random numbers, and `with_stdin(text)` feeds
 `io::read_line`. A second `simulate` with the same `TestEnv` continues where the first one stopped. The test's own world
-comes back when `body` returns, fails or panics.
+comes back when `body` returns, fails or panics. A thread `body` spawns stays in the `TestEnv`, and a thread
+spawned outside never runs in it.
 
 Test environments run in the interpreter only for now: run these tests with `wj test --interpret`. A compiled `wj test` or
 `wj build` that uses `TestEnv` or `simulate` stops before generating code with `WJ0209`.
