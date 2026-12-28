@@ -15,14 +15,15 @@
 //! uniquely owned while the pointer is live, so no launch reads it in between.
 //! `tests/vecbody_chokepoint_test.rs` fails if code outside this module names the storage.
 //!
-//! **Identity.** `body_id` is 0 until something asks for it (`body_id()`), then a value from a process-wide counter
-//! that is never reused. A clone (what `Rc::make_mut` makes of a shared body) is a new value and starts at 0 again,
-//! so it can never be mistaken for its source. Addresses are never identities (a freed `Rc` address is reused).
+//! **Identity.** `body_id` is 0 until something asks for it (`body_id(&ids)`), then the next value of the caller's
+//! [`BodyIds`], never reused. The id source belongs to the session that keys mirrors by it (one per interpreter, next
+//! to its mirror table), not to the process: a body is `Rc`-shared and not `Send`, so it never leaves the interpreter
+//! that made it. A clone (what `Rc::make_mut` makes of a shared body) is a new value and starts at 0 again, so it can
+//! never be mistaken for its source. Addresses are never identities (a freed `Rc` address is reused).
 
 use super::int::IntTy;
 use super::value::{FloatTy, Value};
 use std::cell::{Cell, OnceCell};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone, Debug)]
 pub enum Packed {
@@ -48,14 +49,36 @@ enum Repr {
 /// A vector body: its storage, its identity for device mirrors and its write generation (see the module docs).
 pub struct VecBody {
     repr: Repr,
-    /// 0 until `body_id()` assigns one; never copied by `Clone`.
+    /// 0 until `body_id(&ids)` assigns one; never copied by `Clone`.
     id: Cell<u64>,
     /// Bumped once by every mutable access (the chokepoint methods below).
     gen: u64,
 }
 
-/// The source of `body_id`s: process-wide, starts at 1, never reused.
-static NEXT_BODY_ID: AtomicU64 = AtomicU64::new(1);
+/// The source of `body_id`s for one session (the owner of a mirror table keyed by them): starts at 1, never reuses
+/// a value. Ids from two sources are unrelated, so a table only ever asks its own.
+#[derive(Debug)]
+pub struct BodyIds {
+    next: Cell<u64>,
+}
+
+impl BodyIds {
+    pub fn new() -> BodyIds {
+        BodyIds { next: Cell::new(1) }
+    }
+
+    fn take(&self) -> u64 {
+        let id = self.next.get();
+        self.next.set(id + 1);
+        id
+    }
+}
+
+impl Default for BodyIds {
+    fn default() -> BodyIds {
+        BodyIds::new()
+    }
+}
 
 impl Clone for VecBody {
     /// A copy is a new value: a fresh (unassigned) id, never the source's.
@@ -219,11 +242,11 @@ impl VecBody {
         VecBody::of(Repr::Packed(p, OnceCell::new()))
     }
 
-    /// This body's identity for device mirrors: assigned from the process-wide counter on first request, then fixed
-    /// for the life of the body (a clone gets its own).
-    pub fn body_id(&self) -> u64 {
+    /// This body's identity for device mirrors: assigned from `ids` (the session's source) on first request, then
+    /// fixed for the life of the body (a clone gets its own).
+    pub fn body_id(&self, ids: &BodyIds) -> u64 {
         if self.id.get() == 0 {
-            self.id.set(NEXT_BODY_ID.fetch_add(1, Ordering::Relaxed));
+            self.id.set(ids.take());
         }
         self.id.get()
     }
@@ -467,24 +490,26 @@ mod tests {
 
     #[test]
     fn body_id_is_lazy_unique_and_stable() {
+        let ids = BodyIds::new();
         let (a, b) = (floats(&[1.0]), floats(&[1.0]));
         assert_eq!(a.id.get(), 0, "no id until asked");
-        let ia = a.body_id();
+        let ia = a.body_id(&ids);
         assert_ne!(ia, 0);
-        assert_eq!(a.body_id(), ia, "stable");
-        assert_ne!(b.body_id(), ia, "never shared");
+        assert_eq!(a.body_id(&ids), ia, "stable");
+        assert_ne!(b.body_id(&ids), ia, "never shared");
     }
 
     /// Mutant `resclonekeep` (a clone keeps its source's id) turns this red: a copy-on-write split, written and then
     /// read through the source's mirror, would read the source's bits.
     #[test]
     fn clone_gets_a_fresh_id() {
+        let ids = BodyIds::new();
         let src = Rc::new(floats(&[1.0, 2.0]));
-        let id = src.body_id();
+        let id = src.body_id(&ids);
         let mut copy = Rc::clone(&src);
         Rc::make_mut(&mut copy).set_value(0, Value::Float(7.0, FloatTy::F64));
-        assert_ne!(copy.body_id(), id, "the split copy is a new value");
-        assert_eq!(src.body_id(), id, "the source keeps its id");
+        assert_ne!(copy.body_id(&ids), id, "the split copy is a new value");
+        assert_eq!(src.body_id(&ids), id, "the source keeps its id");
         assert_eq!(format!("{:?}", src[0]), format!("{:?}", Value::Float(1.0, FloatTy::F64)));
     }
 
