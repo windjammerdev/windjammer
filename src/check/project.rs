@@ -11,13 +11,10 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// GPU shader files (`@vertex` / `@fragment` / `@compute`) use WGSL built-ins and are compiled by
-/// the shader pipeline, not the Rust one; the build skips them and so do the semantic checks. Kernel files
-/// (`@kernel` / `@tile`) call the kernel prelude, which only the kernel front end declares; `check/kernels.rs`
-/// checks them.
+/// the shader pipeline, not the Rust one; the build skips them and so do the semantic checks. A file that
+/// declares `@kernel` / `@tile` functions is not a shader file: its host items go through every pass, and only
+/// its device units are left to the kernel front end (`kernels::DeviceLines`).
 pub(super) fn is_shader(p: &Parsed) -> bool {
-    if crate::kernel::has_kernels(&p.program) {
-        return true;
-    }
     p.program.items.iter().any(|i| match i {
         crate::parser::Item::Function { decl, .. } => decl
             .decorators
@@ -72,6 +69,9 @@ fn nothing_to_predict(p: &Parsed) -> bool {
 pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Option<&mut FileMemo>) {
     let parsed: Vec<&Parsed> = all.iter().filter(|p| !is_shader(p)).collect();
     let parsed = parsed.as_slice();
+    // the device units of kernel files: the kernel front end checks them, the passes below check the rest
+    let device = super::kernels::DeviceLines::of(parsed);
+    let first = out.len();
     let by_file: HashMap<String, &Parsed> = parsed.iter().map(|p| (p.file.clone(), *p)).collect();
     let resolved = resolve_phase(root, parsed, &by_file, out);
     crate::debug_env::phase("check-resolve");
@@ -120,6 +120,8 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
         out.extend(super::local_mut::run(parsed, t, &session, Some(root)));
     }
     crate::debug_env::phase("check-local-mut");
+    // before the error test below: what the host passes say inside a device unit is not the file's error
+    device.drop_device_sites(out, first);
     for p in parsed {
         // A file that already has errors would only add cascading analyzer noise.
         let has_errors = out
@@ -127,13 +129,14 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
             .any(|d| d.is_error() && d.primary_span.as_ref().is_some_and(|s| s.file == p.file));
         if !has_errors {
             let reused = memo.as_mut().and_then(|m| m.get(&p.file, &p.text));
-            let found = reused.unwrap_or_else(|| {
+            let mut found = reused.unwrap_or_else(|| {
                 let d = analysis_phase(p, tables.get_or_init(|| std::sync::Arc::new(StdlibTables::load_or_compute())).clone(), &session);
                 if let Some(m) = memo.as_mut() {
                     m.put(&p.file, &p.text, &d);
                 }
                 d
             });
+            device.drop_device_sites(&mut found, 0);
             out.extend(found);
         }
     }
@@ -311,7 +314,7 @@ pub(super) fn module_imports_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic
     let (r, base, _) = resolve_files(root, &parsed);
     let mut out = Vec::new();
     missing_module_imports(root, &parsed, &by_file, &r, &base, &mut out);
-    out
+    super::kernels::host_only(&parsed, out)
 }
 
 /// Only the WJ0035 diagnostics (an iterator used as a list, ADR-0039 decision H) of the program at these files: the
@@ -324,7 +327,7 @@ pub(super) fn iterator_as_list_only(root: &Path, all: &[Parsed]) -> Vec<Diagnost
         semantic::check_file(&idx, &FileInput { file: &p.file, text: &p.text, items: &p.program.items }, &mut out);
     }
     out.retain(|d| d.code == "WJ0035");
-    out
+    super::kernels::host_only(&parsed, out)
 }
 
 /// WJ0210 only (what `wj build` runs before generating code).
@@ -333,7 +336,7 @@ pub(super) fn for_iterable_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic> 
     let idx = semantic_index(root, &parsed);
     let mut out = Vec::new();
     super::for_iterable::run(&parsed, &idx, &mut out);
-    out
+    super::kernels::host_only(&parsed, out)
 }
 
 /// The name-resolution diagnostics of `parsed`, and the resolution itself (the semantic index reads it).

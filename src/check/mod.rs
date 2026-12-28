@@ -201,6 +201,7 @@ fn rust_crate_calls(program: &Program) -> Result<Checked> {
         let code: Vec<&front::Parsed> = refs.iter().copied().filter(|p| !project::is_shader(p)).collect();
         let idx = project::semantic_index(&program.root, &code);
         rust_calls::run(&crates, &idx, &refs, &mut out);
+        out = kernels::host_only(&refs, out);
     }
     let mut checked = program.checked(finish(out));
     checked.sources.extend(crates.surfaces.iter().map(|s| (s.path.display().to_string(), s.text.clone())));
@@ -244,7 +245,7 @@ fn std_names(program: &Program, modules: bool, paths: bool) -> Checked {
             std_calls::refusals(&program.root, &refs, &mut out);
             std_calls::dependency_refusals(&program.root, &mut out);
         }
-        finish(out)
+        finish(kernels::host_only(&refs, out))
     }))
 }
 
@@ -280,6 +281,7 @@ fn resolver_errors(program: &Program) -> Checked {
     let by_file: HashMap<String, &front::Parsed> = refs.iter().map(|p| (p.file.clone(), *p)).collect();
     let mut found = Vec::new();
     project::resolve_phase(&program.root, &refs, &by_file, &mut found);
+    let mut found = kernels::host_only(&refs, found);
     // WJ0223 and the extension rule's WJ0015 (`project::extension_call_diagnostics`): one rule for both engines
     found.retain(|d| {
         matches!(
@@ -301,7 +303,7 @@ pub fn implicit_reexports(path: &Path) -> Result<Checked> {
         let by_file: HashMap<String, &front::Parsed> = refs.iter().map(|p| (p.file.clone(), *p)).collect();
         let mut found = Vec::new();
         project::resolve_phase(path, &refs, &by_file, &mut found);
-        found
+        kernels::host_only(&refs, found)
     });
     found.retain(|d| d.code == "WJ0194");
     Ok(Checked { report: Report::new("check", finish(found)), scope: Default::default(), sources: sources.into_iter().collect() })
@@ -333,7 +335,7 @@ fn local_mutability_at(sources: &[(String, String)], root: Option<&Path>) -> Vec
         let parsed: Vec<front::Parsed> = sources.iter().filter_map(|(f, t)| front::parse(f, t, &mut sink)).collect();
         let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
         let tables = std::sync::Arc::new(crate::ir::stdlib_tables::StdlibTables::load_or_compute());
-        local_mut::run(&refs, tables, &crate::program_analysis::ProgramAnalysis::new(analysis_mode()), root)
+        kernels::host_only(&refs, local_mut::run(&refs, tables, &crate::program_analysis::ProgramAnalysis::new(analysis_mode()), root))
     });
     finish(found)
 }
@@ -353,7 +355,7 @@ pub fn taint_findings_sources(root: &Path, sources: &[(String, String)]) -> Vec<
         let by_file: HashMap<String, &front::Parsed> = refs.iter().map(|p| (p.file.clone(), *p)).collect();
         let mut found = Vec::new();
         taint::run(root, &refs, &by_file, &mut found);
-        found
+        kernels::host_only(&refs, found)
     });
     finish(found)
 }

@@ -1,6 +1,9 @@
 //! The kernel front end (`src/kernel`): a valid-kernel corpus (saxpy and a tree reduction) builds the
 //! typed kernel AST with no findings and prints the golden dump, and each device-subset rule rejects its
-//! case and accepts its near-miss (the cases are shared with the diagnostics suite).
+//! case and accepts its near-miss (the cases are shared with the diagnostics suite). Device code reads a module
+//! `const` of plain data and rejects a `static` or an undeclared name (WJ0305). A file with a kernel stays in every
+//! host pass: its host code still reports WJ0173 and WJ0051 in `wj check` and stops the build gates, and only what the
+//! host passes say inside the device units is dropped.
 //!
 //! Run: `cargo test --release --test all -- kernel_front`. Regenerate the dump golden with
 //! `UPDATE_GOLDEN=1`. Mutation check: `scripts/verify-kernel-front-mutations.sh`.
@@ -191,4 +194,128 @@ fn kernel_front_reports_mutual_recursion_once() {
     let out = front(src, None);
     assert_eq!(codes(&out), ["WJ0303"], "{:?}", out.findings);
     assert!(out.findings[0].message.contains("`pong` calls `ping`"), "{}", out.findings[0].message);
+}
+
+// ---------- module-level names in device code ----------
+
+#[test]
+fn kernel_front_reads_a_module_const_of_plain_data() {
+    let src = "const SCALE: f32 = 2.0\nconst TAPS: [f32; 3] = [0.25, 0.5, 0.25]\n\n@kernel\nfn scale(x: f32) -> f32 {\n    x * SCALE + TAPS[1u32]\n}\n";
+    let out = front(src, None);
+    assert!(out.findings.is_empty(), "a `const` of a scalar or a fixed array was rejected: {:?}", out.findings);
+    let dump = kernel::dump(&out.units);
+    assert!(dump.contains("(const SCALE : f32)"), "the const read is typed by its declaration:\n{dump}");
+    assert!(dump.contains("(const TAPS : [f32; 3])"), "the const array read is typed by its declaration:\n{dump}");
+}
+
+#[test]
+fn kernel_front_rejects_a_module_const_outside_plain_data() {
+    let string = front("const LABEL: string = \"lane\"\n\n@kernel\nfn tag(x: u32) -> u32 {\n    let s = LABEL\n    x\n}\n", None);
+    assert_eq!(codes(&string), ["WJ0301"], "{:?}", string.findings);
+    let enum_const = front("enum Op {\n    Sum,\n    Max,\n}\n\nconst MODE: Op = Op::Sum\n\n@kernel\nfn pick(x: u32) -> u32 {\n    let m = MODE\n    x\n}\n", None);
+    assert_eq!(codes(&enum_const), ["WJ0305"], "{:?}", enum_const.findings);
+    assert!(enum_const.findings[0].message.contains("module `const` `MODE`"), "{}", enum_const.findings[0].message);
+}
+
+#[test]
+fn kernel_front_rejects_a_module_static() {
+    let out = front("static mut COUNTER: u32 = 0\n\n@kernel\nfn bump(x: u32) -> u32 {\n    x + COUNTER\n}\n", None);
+    assert_eq!(codes(&out), ["WJ0305"], "{:?}", out.findings);
+    assert!(out.findings[0].message.contains("module `static` `COUNTER`"), "{}", out.findings[0].message);
+    assert!(out.findings[0].span.is_some(), "the finding points at the read");
+}
+
+#[test]
+fn kernel_front_rejects_a_name_device_code_does_not_declare() {
+    let bad = front("@kernel\nfn shift(x: u32) -> u32 {\n    x + offset\n}\n", None);
+    assert_eq!(codes(&bad), ["WJ0305"], "{:?}", bad.findings);
+    assert!(bad.findings[0].message.contains("`offset`"), "{}", bad.findings[0].message);
+    // near-miss: the same name declared as a local
+    let good = front("@kernel\nfn shift(x: u32) -> u32 {\n    let offset = 3u32\n    x + offset\n}\n", None);
+    assert!(good.findings.is_empty(), "{:?}", good.findings);
+}
+
+// ---------- the host/device boundary of a kernel file ----------
+
+/// Host code with untrusted data reaching a command (WJ0173) and a local changed without `mut` (WJ0051), in one file
+/// with an empty kernel. `KERNEL_AT` marks where the kernel goes.
+const HOST_WITH_KERNEL: &str = "\
+use std::fs
+use std::process
+
+KERNEL_AT
+
+fn main() {
+    let name = fs::read_to_string(\"user.txt\").unwrap_or(\"\")
+    let count = 0
+    count = count + 1
+    let out = process::run(\"echo hello ${name}\")
+    println(\"${out} ${count}\")
+}
+";
+
+const EMPTY_KERNEL: &str = "@kernel\nfn idle() {\n}";
+
+fn line_of(src: &str, needle: &str) -> usize {
+    src.lines().position(|l| l.contains(needle)).map(|i| i + 1).unwrap_or_else(|| panic!("{needle} not in\n{src}"))
+}
+
+/// (code, line) of the diagnostics of `codes` that `wj check` reports for `src`.
+fn check_lines(src: &str, codes: &[&str]) -> BTreeSet<(String, usize)> {
+    windjammer::check::check_sources(std::path::Path::new("."), &[("k.wj".to_string(), src.to_string())])
+        .iter()
+        .filter(|d| codes.contains(&d.code.as_str()))
+        .filter_map(|d| d.primary_span.as_ref().map(|s| (d.code.clone(), s.line_start)))
+        .collect()
+}
+
+#[test]
+fn kernel_front_a_kernel_does_not_exempt_its_file_from_the_host_checks() {
+    // the kernel before the host code, then after it
+    for src in [HOST_WITH_KERNEL.replace("KERNEL_AT", EMPTY_KERNEL), format!("{}\n{EMPTY_KERNEL}\n", HOST_WITH_KERNEL.replace("KERNEL_AT\n", ""))] {
+        let want = BTreeSet::from([
+            ("WJ0173".to_string(), line_of(&src, "process::run")),
+            ("WJ0051".to_string(), line_of(&src, "count = count + 1")),
+        ]);
+        assert_eq!(check_lines(&src, &["WJ0173", "WJ0051"]), want, "host findings of a file with a kernel:\n{src}");
+        // and exactly what the same file reports without the decorator (same lines: the decorator becomes a comment)
+        let plain = src.replace("@kernel", "// kernel");
+        assert_eq!(check_lines(&plain, &["WJ0173", "WJ0051"]), want, "the file without its kernel:\n{plain}");
+    }
+}
+
+/// Write `src` as the only file of a program and run the build gates (`wj build` / `wj test`).
+fn build_stops(src: &str) -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.wj");
+    std::fs::write(&file, src).unwrap();
+    let program = windjammer::check::Program::at(&file).unwrap();
+    windjammer::check::build_gates::stop(&program, &mut |_| {}).map_err(|e| e.to_string())
+}
+
+#[test]
+fn kernel_front_a_kernel_does_not_exempt_its_file_from_the_build_gates() {
+    let src = HOST_WITH_KERNEL.replace("KERNEL_AT", EMPTY_KERNEL);
+    let err = build_stops(&src).expect_err("a host local changed without `mut` passed the build gates");
+    assert!(err.contains("without `mut`"), "{err}");
+    // with the `mut` written, the build stops on the taint flow instead
+    let err = build_stops(&src.replace("let count = 0", "let mut count = 0")).expect_err("a host taint flow passed the build gates");
+    assert!(err.contains("untrusted data"), "{err}");
+}
+
+#[test]
+fn kernel_front_host_checks_skip_only_the_device_units() {
+    // the kernel calls the prelude, which the host passes do not declare: what they say about it is dropped, and the
+    // host code after it is still checked
+    let src = "@kernel\nfn fill(dst: Buffer<f32>) {\n    let i = lane_id()\n    dst[i] = 1.0\n    barrier(Scope::Group)\n}\n\nfn main() {\n    let x = 1\n    x = 2\n    println(\"${x}\")\n}\n";
+    let found = windjammer::check::check_sources(std::path::Path::new("."), &[("k.wj".to_string(), src.to_string())]);
+    let kernel_end = line_of(src, "barrier(") + 1;
+    let in_kernel: Vec<String> = found
+        .iter()
+        .filter(|d| d.is_error() && d.primary_span.as_ref().is_some_and(|s| s.line_start <= kernel_end))
+        .map(|d| format!("{} {}", d.code, d.message))
+        .collect();
+    assert!(in_kernel.is_empty(), "host passes reported inside the kernel: {in_kernel:?}");
+    let host: Vec<(String, usize)> = found.iter().filter(|d| d.code == "WJ0051").filter_map(|d| d.primary_span.as_ref().map(|s| (d.code.clone(), s.line_start))).collect();
+    assert_eq!(host, [("WJ0051".to_string(), line_of(src, "x = 2"))], "{found:?}");
 }

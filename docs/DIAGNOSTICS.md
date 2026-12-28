@@ -61,7 +61,7 @@ invokes cargo or rustc and never writes generated code. Exit status is 1 when an
 | WJ0302 | a trait object, `impl Trait`, closure type or function pointer in device code: call a device function by name |
 | WJ0303 | device code calls a function already on its call path (recursion): rewrite it as a counted `for` loop |
 | WJ0304 | device code calls `panic`, `todo`, `unreachable` or an assertion: return early or write a status for the host |
-| WJ0305 | device code uses something outside the device subset (`while`, `loop`, a closure, a method call, a host function, `Option`, ...) |
+| WJ0305 | device code uses something outside the device subset (`while`, `loop`, a closure, a method call, a host function, a `static`, an undeclared name, `Option`, ...) |
 | WJ0195 | a WJSL shader calls a function that is no WGSL builtin, constructor, struct or `fn` in the shader |
 | WJ0196 | a WJSL shader holds a character the lexer cannot tokenize, such as a `#` line (use `//`) |
 | WJ0020 | `string + int`, arithmetic on strings, or declared `int` mixed with declared `float` |

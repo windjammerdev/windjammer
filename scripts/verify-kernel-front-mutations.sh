@@ -1,6 +1,7 @@
 #!/bin/sh
-# Mutation checks for the kernel front end (src/kernel/front.rs): each mutant disables one device-subset rule
-# (WJ0300-WJ0305) or plants an accepted heap allocation, and the `kernel_front` tests must then fail. Run from the
+# Mutation checks for the kernel front end (src/kernel/front.rs) and its host/device boundary (src/check): each mutant
+# disables one device-subset rule (WJ0300-WJ0305), plants an accepted heap allocation, static or undeclared name, or
+# exempts a kernel file's host code from the host passes, and the `kernel_front` tests must then fail. Run from the
 # repository root (through the build slot on shared machines). Prints one line per mutant and exits 1 if any
 # mutant survives or does not apply, 3 if a mutant's tests did not run.
 set -u
@@ -31,7 +32,7 @@ mutate() {
     fi
     mv "$file.mutbak" "$file"
 }
-trap 'rm -f "$TMPF"; for f in src/kernel/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done' EXIT INT TERM
+trap 'rm -f "$TMPF"; for f in src/kernel/*.mutbak src/check/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done' EXIT INT TERM
 T="--release --test all -- kernel_front"
 # one mutant per rule: the rule's findings are dropped
 for code in HEAP STRING TRAIT_OBJECT RECURSION PANIC NOT_DEVICE; do
@@ -41,6 +42,16 @@ done
 mutate $F 's/Type::Vec\(_\) => Err\(Reject::Heap\(show\(t\)\)\),/Type::Vec(inner) => self.classify(inner, depth),/' $T
 # planted: a recursive call is not recorded, so no cycle is found
 mutate $F 's/self\.calls\.entry\(self\.current\.clone\(\)\)\.or_default\(\)\.push\(\(name\.clone\(\), site\)\);/let _ = site;/' $T
+# planted: a name device code does not declare (or a `static`) is accepted as an untyped variable
+mutate $F 's/                self\.global\(e, name\)\n/                KExpr::new(KExprKind::Var(name.clone()), None)\n/' $T
+# planted: a module `static` is read like a local
+mutate $F 's/(        if self\.statics\.contains\(name\) \{\n)/$1            return KExpr::new(KExprKind::Var(name.to_string()), None);\n/' $T
+# planted: a `const` of any device type (an enum, a struct) is inlined
+mutate $F 's/Ok\(k\) if is_plain_data\(&k\) => /Ok(k) => /' $T
+# planted: the old whole-file exemption: a file with a kernel skips every host pass (WJ0173, WJ0051, ...)
+mutate src/check/project.rs 's/(pub\(super\) fn is_shader\(p: &Parsed\) -> bool \{\n)/$1    if crate::kernel::has_kernels(&p.program) {\n        return true;\n    }\n/' $T
+# planted: the host passes drop everything in a kernel file, not just its device units
+mutate src/check/kernels.rs 's/units\.iter\(\)\.any\(\|&\(a, b\)\| a <= s\.line_start && s\.line_start <= b\)/!units.is_empty()/' $T
 echo "survivors: $survivors  not run: $notrun"
 [ "$survivors" -eq 0 ] || exit 1
 # a mutant that never ran is not a pass: exit 3 so a gate cannot mistake it for success

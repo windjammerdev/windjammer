@@ -164,6 +164,8 @@ pub struct KExpr {
 pub enum KExprKind {
     Lit(String),
     Var(String),
+    /// A module-level `const` of a scalar or fixed-array type, read by name.
+    Const(String),
     Binary(String, Box<KExpr>, Box<KExpr>),
     Unary(String, Box<KExpr>),
     Index(Box<KExpr>, Box<KExpr>),

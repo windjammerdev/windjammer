@@ -114,6 +114,7 @@ fn expr(e: &KExpr) -> String {
     let body = match &e.kind {
         KExprKind::Lit(l) => l.clone(),
         KExprKind::Var(n) => n.clone(),
+        KExprKind::Const(n) => format!("const {n}"),
         KExprKind::Binary(op, l, r) => format!("{} {op} {}", expr(l), expr(r)),
         KExprKind::Unary(op, x) => format!("{op}{}", expr(x)),
         KExprKind::Index(b, i) => format!("{}[{}]", expr(b), expr(i)),

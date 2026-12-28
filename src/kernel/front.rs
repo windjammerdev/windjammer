@@ -132,6 +132,10 @@ struct Cx<'p, 'ast> {
     /// Where each function item starts: the fallback site for its signature.
     fn_locs: BTreeMap<String, crate::parser::SourceLocation>,
     externs: BTreeSet<String>,
+    /// Module-level `const` items and their declared types.
+    consts: BTreeMap<String, Type>,
+    /// Module-level `static` items: host state that device code cannot reach.
+    statics: BTreeSet<String>,
     spans: &'p SpanSnapshot,
     facts: Option<&'p Facts>,
     /// Caller -> (callee, call site), in source order.
@@ -150,6 +154,8 @@ impl<'p, 'ast> Cx<'p, 'ast> {
             fns: BTreeMap::new(),
             fn_locs: BTreeMap::new(),
             externs: BTreeSet::new(),
+            consts: BTreeMap::new(),
+            statics: BTreeSet::new(),
             spans,
             facts,
             calls: BTreeMap::new(),
@@ -172,6 +178,12 @@ impl<'p, 'ast> Cx<'p, 'ast> {
                 Item::Enum { decl, .. } => {
                     let unit = decl.variants.iter().all(|v| matches!(v.data, EnumVariantData::Unit));
                     cx.enums.insert(decl.name.clone(), unit.then(|| decl.variants.iter().map(|v| v.name.clone()).collect()));
+                }
+                Item::Const { name, type_, .. } => {
+                    cx.consts.insert(name.clone(), type_.clone());
+                }
+                Item::Static { name, .. } => {
+                    cx.statics.insert(name.clone());
                 }
                 _ => {}
             }
@@ -345,6 +357,9 @@ impl<'p, 'ast> Cx<'p, 'ast> {
                     Pattern::Identifier(n) | Pattern::MutBinding(n) if else_block.is_none() => n.clone(),
                     _ => {
                         self.not_device(self.stmt_site(s), "a destructuring `let`", "bind one name per `let`");
+                        let mut names = Vec::new();
+                        bound_names(pattern, &mut names);
+                        self.env.extend(names.into_iter().map(|n| (n, None)));
                         return None;
                     }
                 };
@@ -402,7 +417,13 @@ impl<'p, 'ast> Cx<'p, 'ast> {
             }
             Statement::Break { value: None, .. } => Some(KStmt::Break),
             Statement::Continue { .. } => Some(KStmt::Continue),
-            Statement::Static { .. } | Statement::Defer { .. } | Statement::Use { .. } | Statement::Break { .. } => {
+            Statement::Static { name, .. } => {
+                self.not_device(self.stmt_site(s), "a `static`", "keep device code to `let`, assignment, `if`, counted `for`, `match` and calls");
+                // already reported: its uses are not reported again as undeclared names
+                self.env.push((name.clone(), None));
+                None
+            }
+            Statement::Defer { .. } | Statement::Use { .. } | Statement::Break { .. } => {
                 self.not_device(self.stmt_site(s), "this statement", "keep device code to `let`, assignment, `if`, counted `for`, `match` and calls");
                 None
             }
@@ -471,7 +492,7 @@ impl<'p, 'ast> Cx<'p, 'ast> {
                         return KExpr::new(KExprKind::Variant(en.to_string(), v.to_string()), Some(KType::Enum(en.to_string())));
                     }
                 }
-                KExpr::new(KExprKind::Var(name.clone()), None)
+                self.global(e, name)
             }
             Expression::Binary { left, op, right, .. } => {
                 let l = self.expr(left);
@@ -558,6 +579,31 @@ impl<'p, 'ast> Cx<'p, 'ast> {
                 KExpr::rejected()
             }
         }
+    }
+
+    /// A name that is neither a local nor an enum variant: a module-level `const` of a scalar or fixed-array type
+    /// is read by name; a `static`, a `const` of another type and an undeclared name are rejected.
+    fn global(&mut self, e: &'ast Expression<'ast>, name: &str) -> KExpr {
+        let site = self.expr_site(e);
+        if let Some(t) = self.consts.get(name).cloned() {
+            return match self.classify(&t, 0) {
+                Ok(k) if is_plain_data(&k) => KExpr::new(KExprKind::Const(name.to_string()), Some(k)),
+                Ok(_) => {
+                    self.not_device(site, &format!("the module `const` `{name}` of type `{}`", show(&t)), "a `const` read by device code holds a scalar or a fixed-size array of scalars; pass anything else as a parameter");
+                    KExpr::rejected()
+                }
+                Err(r) => {
+                    self.reject_type(r, site);
+                    KExpr::rejected()
+                }
+            };
+        }
+        if self.statics.contains(name) {
+            self.not_device(site, &format!("the module `static` `{name}`"), "pass the value as a kernel parameter or in a `Buffer<T>`, or declare it `const` if it never changes");
+        } else {
+            self.not_device(site, &format!("the name `{name}`, which device code does not declare,"), "use a local, a parameter, a module-level `const` or a payload-free enum variant");
+        }
+        KExpr::rejected()
     }
 
     fn literal(&mut self, e: &'ast Expression<'ast>, value: &Literal) -> KExpr {
@@ -651,6 +697,30 @@ impl<'p, 'ast> Cx<'p, 'ast> {
             }
         }
         state.insert(f.to_string(), 2);
+    }
+}
+
+/// A scalar, or a fixed-size array of plain data: what a module-level `const` read by device code may hold.
+fn is_plain_data(k: &KType) -> bool {
+    match k {
+        KType::Scalar(_) => true,
+        KType::Array(inner, _) => is_plain_data(inner),
+        _ => false,
+    }
+}
+
+/// The names a pattern binds.
+fn bound_names(p: &Pattern<'_>, out: &mut Vec<String>) {
+    match p {
+        Pattern::Identifier(n) | Pattern::MutBinding(n) | Pattern::Ref(n) | Pattern::RefMut(n) => out.push(n.clone()),
+        Pattern::Tuple(ps) => ps.iter().for_each(|q| bound_names(q, out)),
+        Pattern::Or(ps) => {
+            if let Some(q) = ps.first() {
+                bound_names(q, out);
+            }
+        }
+        Pattern::Reference(q) => bound_names(q, out),
+        Pattern::Wildcard | Pattern::EnumVariant(..) | Pattern::Literal(_) | Pattern::Range { .. } => {}
     }
 }
 
