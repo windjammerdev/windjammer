@@ -3,6 +3,7 @@
 #![allow(clippy::collapsible_if)]
 #![allow(clippy::collapsible_match)]
 
+use crate::analyzer::stdlib_string_consts::scan_stdlib_string_const_names;
 use crate::analyzer::*;
 use crate::codegen::rust::generator::CodeGenerator;
 use crate::parser::*;
@@ -1284,67 +1285,8 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
             Some(shared) => self.module_string_consts.extend(shared.iter().cloned()),
             None => self
                 .module_string_consts
-                .extend(Self::scan_stdlib_string_const_names().unwrap_or_default()),
+                .extend(scan_stdlib_string_const_names().unwrap_or_default()),
         }
-    }
-
-    /// `pub const FOO: string` names from `std/*.wj` (e.g. `mime::APPLICATION_JSON`).
-    ///
-    /// A scan reads the whole embedded stdlib, so a caller that generates many files (the `wj check` session) scans
-    /// once and shares the set through `set_stdlib_string_consts`; `None` when the stdlib cannot be materialized.
-    pub(crate) fn scan_stdlib_string_const_names() -> Option<std::collections::HashSet<String>> {
-        use std::collections::HashSet;
-        use std::path::Path;
-
-        let mut names = HashSet::new();
-        let std_dir =
-            crate::embedded_assets::materialize_or_warn(crate::embedded_assets::Asset::StdWj)?;
-
-        fn scan_file(path: &Path, names: &mut HashSet<String>) {
-            let Ok(content) = std::fs::read_to_string(path) else {
-                return;
-            };
-            for line in content.lines() {
-                let trimmed = line.trim();
-                if trimmed.starts_with("//") {
-                    continue;
-                }
-                let Some(rest) = trimmed
-                    .strip_prefix("pub const ")
-                    .or_else(|| trimmed.strip_prefix("const "))
-                else {
-                    continue;
-                };
-                let Some((name, ty_part)) = rest.split_once(':') else {
-                    continue;
-                };
-                let name = name.trim();
-                let ty_part = ty_part.trim();
-                if ty_part.starts_with("string") && !name.is_empty() {
-                    names.insert(name.to_string());
-                }
-            }
-        }
-
-        fn scan_dir(dir: &Path, names: &mut HashSet<String>) {
-            let Ok(entries) = std::fs::read_dir(dir) else {
-                return;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    let mod_wj = path.join("mod.wj");
-                    if mod_wj.is_file() {
-                        scan_file(&mod_wj, names);
-                    }
-                } else if path.extension().and_then(|s| s.to_str()) == Some("wj") {
-                    scan_file(&path, names);
-                }
-            }
-        }
-
-        scan_dir(&std_dir, &mut names);
-        Some(names)
     }
 
     /// A type declared in this file that did not reach Copy is non-Copy here, whatever a same-named type of another
@@ -1563,6 +1505,7 @@ mod import_dedupe_tests {
 
 #[cfg(test)]
 mod shared_stdlib_string_consts_tests {
+    use crate::analyzer::stdlib_string_consts::scan_stdlib_string_const_names;
     use super::CodeGenerator;
     use crate::analyzer::SignatureRegistry;
     use crate::CompilationTarget;
@@ -1586,7 +1529,7 @@ mod shared_stdlib_string_consts_tests {
     fn without_a_shared_set_the_generator_scans_fresh() {
         let mut g = generator();
         g.register_stdlib_string_consts();
-        let fresh = CodeGenerator::scan_stdlib_string_const_names().expect("embedded stdlib");
+        let fresh = scan_stdlib_string_const_names().expect("embedded stdlib");
         assert_eq!(g.module_string_consts, fresh);
     }
 }

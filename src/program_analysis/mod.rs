@@ -94,7 +94,7 @@ impl ProgramAnalysis {
         self.stdlib_string_consts
             .get_or_init(|| {
                 Arc::new(
-                    crate::codegen::CodeGenerator::scan_stdlib_string_const_names()
+                    crate::analyzer::stdlib_string_consts::scan_stdlib_string_const_names()
                         .unwrap_or_default(),
                 )
             })
@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn session_stdlib_string_consts_equal_a_fresh_scan() {
-        let fresh = crate::codegen::CodeGenerator::scan_stdlib_string_const_names()
+        let fresh = crate::analyzer::stdlib_string_consts::scan_stdlib_string_const_names()
             .expect("embedded stdlib materializes");
         assert!(!fresh.is_empty(), "stdlib declares string consts");
         assert_eq!(
