@@ -60,6 +60,18 @@ pub fn open_device(_name: &Path) -> Option<std::io::Result<std::fs::File>> {
     None
 }
 
+/// True when two environment variable names are the same variable: case-insensitive on Windows.
+#[cfg(windows)]
+pub fn env_names_equal(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+/// True when two environment variable names are the same variable: exact match.
+#[cfg(not(windows))]
+pub fn env_names_equal(a: &str, b: &str) -> bool {
+    a == b
+}
+
 #[cfg(test)]
 mod separator_tests {
     use super::has_path_separator;

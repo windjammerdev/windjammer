@@ -27,7 +27,7 @@ pub fn run_with_args(program: &str, args: &[String]) -> Result<String, String> {
 /// A relative program that contains a path separator (`./tool`, `sub/tool`) is resolved against the child's working
 /// directory, not the caller's, so the `process` grant (which matched its text) would not name the file that runs.
 /// `run_in_dir` refuses it: pass an absolute path or a bare name that is looked up on PATH.
-pub fn refuse_relative_program(program: &str) -> Result<(), String> {
+pub(crate) fn refuse_relative_program(program: &str) -> Result<(), String> {
     if crate::platform_core::has_path_separator(program)
         && !std::path::Path::new(program).is_absolute()
     {

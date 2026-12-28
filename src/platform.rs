@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 // The OS-specific file operations the compiler and the runtime share: ONE source, compiled into both.
 #[path = "../crates/windjammer-runtime/src/platform_core/mod.rs"]
 pub(crate) mod platform_core;
-pub use platform_core::sync_path;
+pub use platform_core::{has_path_separator, sync_path};
 
 /// Whether this build targets the browser (wasm32), where the host has no temporary directory to ask.
 #[cfg(target_arch = "wasm32")]
