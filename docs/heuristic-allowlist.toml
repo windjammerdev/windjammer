@@ -54,17 +54,7 @@
 
 "src/analyzer/usage_tracking/storage_tracking.rs" = 2
 
-"src/codegen/go/emit/items.rs" = 1
-
-"src/codegen/go/emit/names.rs" = 2
-
 "src/codegen/go/emit/stmt.rs" = 2
-
-"src/codegen/javascript/emit/fmt.rs" = 1
-
-"src/codegen/javascript/emit/items.rs" = 1
-
-"src/codegen/javascript/emit/names.rs" = 3
 
 "src/codegen/portable/lower/arena.rs" = 5
 
@@ -220,12 +210,6 @@
 "src/codegen/rust/variable_analysis/iteration_borrow_dispatch.rs" = 2
 
 "src/codegen/rust/variable_analysis/mut_inference.rs" = 2
-
-"src/codegen/wasm_component_generator.rs" = 1
-
-"src/codegen/wgsl/codegen.rs" = 1
-
-"src/codegen/wgsl/shader_metadata.rs" = 5
 
 # ratchet-raise 1: newly counted file; the sites were there before
 "src/interpreter/builtins/arena.rs" = 1
@@ -433,10 +417,6 @@
 
 "src/analyzer/parameter_analysis.rs" = 5
 
-"src/codegen/backend.rs" = 11
-
-"src/codegen/javascript/emit/refs.rs" = 2
-
 "src/codegen/portable/lower/call.rs" = 3
 
 "src/codegen/portable/lower/fmt.rs" = 6
@@ -490,12 +470,6 @@
 "src/codegen/rust/types.rs" = 1
 
 "src/codegen/rust/variable_analysis/collection_element_inference.rs" = 1
-
-"src/codegen/wasm_component_generator.rs" = 3
-
-"src/codegen/wgsl/codegen.rs" = 2
-
-"src/codegen/wgsl/types.rs" = 9
 
 # ratchet-raise 13: newly counted file; the sites were there before
 "src/interpreter/analysis.rs" = 13
@@ -695,7 +669,7 @@
 
 "src/codegen/rust/call_expression_generation/argument_generation/regular_call_arguments.rs" = 1
 
-"src/codegen/rust/call_expression_generation/function_call_generation.rs" = 12
+"src/codegen/rust/call_expression_generation/function_call_generation.rs" = 11
 
 "src/codegen/rust/call_expression_generation/trait_call_generation.rs" = 1
 
@@ -1031,7 +1005,7 @@
 "src/analyzer/task_captures.rs::THREAD_BOUND" = 4
 
 # ratchet-raise 58: newly counted form; the sites were there before
-"src/codegen/go/emit/names.rs::RESERVED" = 58
+"src/codegen/go/emit/names.rs::RESERVED" = 56
 
 # ratchet-raise 51: newly counted form; the sites were there before
 "src/codegen/javascript/emit/names.rs::RESERVED" = 51
@@ -1310,9 +1284,6 @@
 
 # ratchet-raise 1: newly counted form; the sites were there before
 "src/codegen/rust/types.rs" = 1
-
-# ratchet-raise 1: newly counted form; the sites were there before
-"src/codegen/wgsl/shader_metadata.rs" = 1
 
 # ratchet-raise 1: newly counted form; the sites were there before
 "src/interpreter/analysis.rs" = 1
@@ -2419,6 +2390,27 @@
 "src/wjsl/modules.rs" = 1
 
 [tool_words]
+
+# ratchet-raise 1: prefix of generated names
+"src/codegen/go/emit/names.rs::GENERATED" = 1
+
+# ratchet-raise 2: word of the target language: a Go keyword
+"src/codegen/go/emit/names.rs::func" = 2
+
+# ratchet-raise 1: prefix of generated names
+"src/codegen/go/emit/names.rs::u_" = 1
+
+# ratchet-raise 2: word of the target language: a Go keyword
+"src/codegen/go/emit/names.rs::var" = 2
+
+# ratchet-raise 1: word of the target language: a member every JavaScript object has
+"src/codegen/javascript/emit/names.rs::__proto__" = 1
+
+# ratchet-raise 1: word of the target language: a member every JavaScript class has
+"src/codegen/javascript/emit/names.rs::constructor" = 1
+
+# ratchet-raise 1: word of the target language: a member every JavaScript class has
+"src/codegen/javascript/emit/names.rs::prototype" = 1
 
 # ratchet-raise 1: ABI name of Rust
 "src/cli/crate_host_pkg/mod.rs::C" = 1
