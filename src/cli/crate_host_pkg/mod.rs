@@ -9,7 +9,6 @@
 //! declares the externs as the compiled build does and wraps them in owned Rust functions. The host
 //! depends on it and calls the wrappers and module functions like any crate function.
 
-use crate::cargo_toml::dependency_management::toml_str;
 use crate::cli::run::Output;
 use crate::interpreter::crate_host::sig::{crate_fn_sig_in, CrateFnSig, Opaque, Pass};
 use crate::interpreter::host_bridge::ExternSig;
@@ -20,6 +19,7 @@ use crate::package::own_rust::{
 };
 use crate::package::rust_surface_gen::cfg::{self, Cfg, Env, HostTarget};
 use crate::parser::{FunctionDecl, Item, Type};
+use crate::project_paths::toml_str;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -282,7 +282,7 @@ fn sibling_table(sib: &Sibling) -> Result<String, String> {
     }
     // the form the compiled build writes: forward slashes, no `\\?\` prefix, nothing `{:?}` would
     // escape
-    let path = crate::cargo_toml::dependency_management::sanitize_path_for_toml(&gen);
+    let path = crate::project_paths::sanitize_path_for_toml(&gen);
     table.push_str(&format!("path = {}\n", toml_str(&path)));
     Ok(table)
 }

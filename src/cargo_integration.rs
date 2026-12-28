@@ -212,7 +212,7 @@ pub fn create_cargo_toml_with_deps(
                                     let new_line = format!(
                                         "{}{}{}",
                                         before,
-                                        crate::cargo_toml::sanitize_path_for_toml(&abs_path),
+                                        crate::project_paths::sanitize_path_for_toml(&abs_path),
                                         after
                                     );
                                     new_line
@@ -374,7 +374,7 @@ pub fn create_cargo_toml_with_deps(
                     external_deps.push(format!(
                         "{} = {{ path = \"{}\" }}",
                         declared,
-                        crate::cargo_toml::sanitize_path_for_toml(&final_path)
+                        crate::project_paths::sanitize_path_for_toml(&final_path)
                     ));
                     continue; // Skip the crates.io fallback
                 }
@@ -620,7 +620,7 @@ lto = true
         if uses_platform_apis {
             format!(
                 "windjammer-runtime = {{ path = \"{}\", features = [\"wasm\"] }}",
-                crate::cargo_toml::sanitize_path_for_toml(&windjammer_runtime_path)
+                crate::project_paths::sanitize_path_for_toml(&windjammer_runtime_path)
             )
         } else {
             String::new()

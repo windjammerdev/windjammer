@@ -166,9 +166,8 @@ fn hash_sources(h: &mut std::collections::hash_map::DefaultHasher, dep_root: &Pa
 /// dependency build, whose lint mode (`RUN_LINTS_WARN`) this process does not have: it links a
 /// `gen/` stamped `lints=warn`, which a strict build would not.
 fn links_generated_crates(gen: &Path, dependencies: &[std::path::PathBuf]) -> bool {
-    use crate::cargo_toml::dependency_management::{
-        sanitize_path_for_toml, windjammer_package_build_dir_for,
-    };
+    use crate::cargo_toml::dependency_management::windjammer_package_build_dir_for;
+    use crate::project_paths::sanitize_path_for_toml;
     let Ok(manifest) = std::fs::read_to_string(gen.join("Cargo.toml")) else {
         return false;
     };

@@ -136,7 +136,7 @@ fn generated_crate(root: &Path, dir: &str, crate_name: &str) {
 /// build writes (forward slashes, no `\\?\` prefix), whatever the platform.
 fn gen_path(root: &Path, dir: &str) -> String {
     let gen = std::fs::canonicalize(root.join(dir)).unwrap().join("gen");
-    crate::cargo_toml::dependency_management::sanitize_path_for_toml(&gen)
+    crate::project_paths::sanitize_path_for_toml(&gen)
 }
 
 /// The `[dependencies]` entry `key` of the package crate manifest `cargo`.
@@ -190,7 +190,7 @@ fn a_sibling_directory_with_a_character_debug_escapes_is_linked_by_a_valid_toml_
 fn the_sanitizer_strips_a_verbatim_prefix_and_maps_separators() {
     // `Path::display` is the identity on every OS, so this literal is meaningful everywhere
     assert_eq!(
-        crate::cargo_toml::dependency_management::sanitize_path_for_toml(Path::new(r"\\?\C:\a\b")),
+        crate::project_paths::sanitize_path_for_toml(Path::new(r"\\?\C:\a\b")),
         "C:/a/b"
     );
 }
