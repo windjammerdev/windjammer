@@ -394,29 +394,6 @@ fn register_process_and_random(r: &mut Registry) {
     r.native("ProcessCommand", "run", |it, v, _| {
         run_described(it, pcmd(v)?)
     });
-    // the child starts in `dir` (argument 0, already absolute against the program's directory); the gate has checked it as an `fs.read` use
-    r.func("process::run_in_dir", |it, a| {
-        let args: Vec<String> = it
-            .to_items(arg(&a, 2, "run_in_dir")?)?
-            .iter()
-            .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
-            .collect();
-        // a relative program with a separator would run from `dir`, not from where the `process` grant matched it
-        let program = arg_str(&a, 1, "run_in_dir")?;
-        let has_sep = program.contains('/') || (cfg!(windows) && program.contains('\\'));
-        if has_sep && !std::path::Path::new(program.as_str()).is_absolute() {
-            return Ok(Value::err(Value::str(format!("run_in_dir: the relative program `{program}` would resolve inside the child's directory; pass an absolute path or a bare program name"))));
-        }
-        let out = std::process::Command::new(program.as_str())
-            .current_dir(arg_str(&a, 0, "run_in_dir")?.as_str())
-            .args(&args)
-            .output();
-        Ok(match out {
-            Ok(o) if o.status.success() => Value::ok(Value::str(String::from_utf8_lossy(&o.stdout).to_string())),
-            Ok(o) => Value::err(Value::str(String::from_utf8_lossy(&o.stderr).to_string())),
-            Err(e) => Value::err(Value::str(e.to_string())),
-        })
-    });
 
     r.func("random::range", |it, a| {
         let (lo, hi) = (arg_int(&a, 0, "range")?, arg_int(&a, 1, "range")?);
@@ -726,6 +703,7 @@ fn exec(
             let here = it
                 .current_dir_io()
                 .map_err(|e| process_core::start_error(program, e))?;
+            process_core::refuse_relative_program(program)?;
             let mut cmd = std::process::Command::new(process_core::program_to_run(Some(&here), program, args)?);
             cmd.current_dir(here.join(dir));
             cmd
@@ -765,6 +743,15 @@ fn run_command(it: &mut Interpreter, program: &str, args: &[String], cwd: Option
 /// it is not an event). A simulated world has no programs: it answers as it does for `process::run_with_args`.
 fn run_described(it: &mut Interpreter, c: &ProcessCommandObj) -> R {
     use crate::interpreter::effect_port::{sim, Kind};
+    if let Some(dir) = c.cwd.as_deref() {
+        // the child starts there, so the directory is read under the file-system grant like any path (as the compiled
+        // runtime's `ProcessCommand::run` does); a relative one is relative to the directory `fs::set_current_dir` chose
+        let at = match it.current_dir_io() {
+            Ok(here) => here.join(dir),
+            Err(_) => std::path::PathBuf::from(dir),
+        };
+        it.cap_decide(&crate::ir::effect_facts::EffectKind::FsRead, Some(&at.to_string_lossy()))?;
+    }
     let Some(kind) = it.port_kind() else {
         return Ok(run_command(it, &c.program, &c.args, c.cwd.as_deref()));
     };

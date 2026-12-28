@@ -17,6 +17,8 @@ pub struct ProcessCommand {
 
 impl ProcessCommand {
     /// Start the child in this directory (a relative path is relative to the program's working directory).
+    /// The directory is an `fs.read` use, resolved like every other path (symlinks and `..` included): one outside
+    /// the grant stops the run, at build time when it is a literal and at run time when it is computed.
     pub fn cwd(self, dir: string) -> ProcessCommand {
         // Wraps: std::process::Command::current_dir
         self
@@ -40,8 +42,10 @@ impl ProcessCommand {
 ///
 /// Working directory: a child starts in the directory given to `.cwd(dir)`; without it, in the program's
 /// current directory, which `fs::set_current_dir` changes. This holds in the interpreter (where
-/// `set_current_dir` is a per-run virtual directory) and in compiled programs (the real one). `.cwd(dir)` does not
-/// change which program runs: a relative path such as `./tool` is the file it names in the program's own directory.
+/// `set_current_dir` is a per-run virtual directory) and in compiled programs (the real one). `.cwd(dir)` never
+/// changes which program runs: with it, a relative path with a separator (`./tool`, `bin/tool`) is refused, because
+/// the OS would look it up in another directory than the one the `process` grant was matched in. Pass an absolute
+/// path or a bare name that is looked up on PATH.
 pub fn command(program: string, args: Vec<string>) -> ProcessCommand {
     // Wraps: std::process::Command::new(program).args(args)
     ProcessCommand {}
@@ -54,28 +58,6 @@ pub fn command(program: string, args: Vec<string>) -> ProcessCommand {
 /// `command(..).cwd(dir).run()`.
 pub fn run_with_args(program: string, args: Vec<string>) -> Result<ProcessOutput, string> {
     command(program, args).run()
-/// Execute a program with arguments in the directory `dir` (the child's working directory; no shell is involved).
-/// The directory is checked against the `fs.read` grant, the program against the `process` grant.
-/// Returns Result<string, string>
-pub fn run_in_dir(dir: string, program: string, args: Vec<string>) -> Result<string, string> {
-    let output = std::process::Command::new(program)
-        .current_dir(dir)
-        .args(args)
-        .output();
-    
-    match output {
-        Ok(out) => {
-            if out.status.success() {
-                std::encoding::utf8_decode(out.stdout)
-            } else {
-                match std::encoding::utf8_decode(out.stderr) {
-                    Ok(text) => Err(text),
-                    Err(e) => Err(e),
-                }
-            }
-        }
-        Err(e) => Err("${e}")
-    }
 }
 
 /// Get the current process ID

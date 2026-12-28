@@ -1,4 +1,5 @@
 // allow: process=pwd
+// allow: fs.read=/
 use std::process
 fn main() {
     match process::command("pwd", []).cwd("/").run() {

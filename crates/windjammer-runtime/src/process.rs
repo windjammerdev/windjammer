@@ -33,7 +33,8 @@ pub fn command(program: &str, args: &[String]) -> ProcessCommand {
 }
 
 impl ProcessCommand {
-    /// Run the child in this directory (a relative path is relative to the program's working directory).
+    /// Run the child in this directory (a relative path is relative to the program's working directory). `run`
+    /// checks it as an `fs.read` use, like any other path.
     pub fn cwd(mut self, dir: &str) -> Self {
         self.cwd = Some(dir.to_string());
         self
@@ -44,10 +45,14 @@ impl ProcessCommand {
     pub fn run(self) -> Result<ProcessOutput, String> {
         crate::caps::process(&self.program);
         let here = match &self.cwd {
-            Some(_) => Some(
-                std::env::current_dir()
-                    .map_err(|e| process_core::start_error(&self.program, e))?,
-            ),
+            Some(dir) => {
+                let here = std::env::current_dir()
+                    .map_err(|e| process_core::start_error(&self.program, e))?;
+                // the child starts there, so the directory is read under the file-system grant like any path
+                crate::caps::fs_read(here.join(dir));
+                process_core::refuse_relative_program(&self.program)?;
+                Some(here)
+            }
             None => None,
         };
         let mut cmd = Command::new(process_core::program_to_run(
@@ -177,6 +182,21 @@ mod tests {
                 .unwrap();
             assert_eq!(out.stdout.trim(), dir.to_str().unwrap());
         }
+    }
+
+    #[test]
+    fn test_cwd_refuses_a_relative_program_with_a_separator() {
+        for prog in ["./tool", "sub/tool"] {
+            let e = command(prog, &[]).cwd(".").run().unwrap_err();
+            assert!(e.starts_with(&format!("cannot start `{prog}`: ")) && e.contains("absolute path"), "{e}");
+        }
+        assert!(command("definitely-not-a-program-xyz", &[]).cwd(".").run().unwrap_err().starts_with("cannot start"));
+    }
+
+    #[test]
+    fn test_cwd_that_does_not_exist_is_an_error() {
+        #[cfg(unix)]
+        assert!(command("pwd", &[]).cwd("/definitely/not/a/dir").run().is_err());
     }
 
     #[test]

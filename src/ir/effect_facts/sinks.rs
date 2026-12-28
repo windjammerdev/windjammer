@@ -86,8 +86,6 @@ static SINKS: &[(&str, &[SinkUse])] = &[
     ("process::command", &[u(Process, P0)]),
     ("process::run_inherit", &[u(Process, P0)]),
     ("process::run_with_args", &[u(Process, P0)]),
-    // the child starts in `dir` (argument 0), so the directory is read under the file-system grant like any path; the program is argument 1
-    ("process::run_in_dir", &[u(Process, Res::Arg(1)), u(FsRead, P0)]),
     ("subprocess::spawn", &[u(Process, P0)]),
     // network
     ("http::get", &[u(NetConnect, P0)]),
@@ -161,6 +159,21 @@ static SINKS: &[(&str, &[SinkUse])] = &[
     ("log::warn", &[u(Console, Res::None)]),
     ("log::warn_with", &[u(Console, Res::None)]),
 ];
+
+/// Methods of std values that are sinks, keyed `Type::method` with the arity of the call (the receiver not counted);
+/// `Res::Arg(n)` is the method's own argument `n`. The resolver cannot type a std value, so a method call that no user
+/// method answers alone (SPEC-EFF-006: the union over every method of that name and arity) performs the row. The runtimes
+/// check the same use when the method's effect happens: `ProcessCommand.cwd(dir)` names the directory the child of
+/// `ProcessCommand.run` starts in, so the directory is read under the file-system grant like any path.
+pub static METHOD_SINKS: &[(&str, usize, &[SinkUse])] = &[("ProcessCommand::cwd", 1, &[u(FsRead, P0)])];
+
+/// The sink rows of every std method called `method` with `arity` arguments.
+pub fn method_lookup(method: &str, arity: usize) -> impl Iterator<Item = &'static [SinkUse]> + '_ {
+    METHOD_SINKS
+        .iter()
+        .filter(move |(n, a, _)| *a == arity && n.rsplit("::").next() == Some(method))
+        .map(|(_, _, uses)| *uses)
+}
 
 /// Sinks that hand back a live handle (a child process, a listener, a database connection). Their later use is
 /// not an event the port can see, so a run that makes one cannot be recorded, replayed or simulated: it stops here,
@@ -296,6 +309,15 @@ pub fn all_paths() -> impl Iterator<Item = &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_process_command_cwd_reads_its_directory() {
+        let rows: Vec<_> = method_lookup("cwd", 1).collect();
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(rows[0], [SinkUse { effect: EffectKind::FsRead, res: Res::Arg(0) }]));
+        assert_eq!(method_lookup("cwd", 0).count(), 0);
+        assert_eq!(method_lookup("run", 0).count(), 0);
+    }
 
     #[test]
     fn lookup_drops_leading_segments() {

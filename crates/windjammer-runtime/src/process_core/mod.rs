@@ -4,7 +4,8 @@
 //! engines cannot disagree:
 //! - a program that cannot start is an `Err` that says so;
 //! - output that is not valid UTF-8 is an `Err` that names the stream: nothing is replaced;
-//! - a program given as a relative path is the file that path names here, whatever directory the child starts in;
+//! - a program given as a relative path names a file here; with `.cwd(dir)` such a path (`./tool`) is refused, since
+//!   the OS would look it up in another directory than the one the `process` grant was matched in;
 //! - for `cap::Process::run`, a child that exits 0 is `Ok(stdout)` and any other exit is `Err(stderr)`.
 
 use std::path::{Path, PathBuf};
@@ -13,16 +14,42 @@ use std::path::{Path, PathBuf};
 #[path = "../caps_core/program.rs"]
 pub mod program;
 
-/// The file to execute for `program` when the child starts in another directory (`ProcessCommand::cwd`). A relative
-/// path names a file under `here`, the running program's own directory. Unix would look it up in the child's directory
-/// and Windows in the parent's, so a `process = ["./tool"]` grant would also cover the `./tool` of any directory
-/// passed to `cwd`. A bare name is still looked up on PATH.
+/// The file to execute for `program`, given the running program's own directory `here` (in the interpreter, the
+/// directory `fs::set_current_dir` chose, which the host process never changes to). A relative path names a file under
+/// `here`; a bare name is still looked up on PATH. With `.cwd(dir)` a relative path never gets here:
+/// `refuse_relative_program` stops it first.
 pub fn program_from(here: &Path, program: &str) -> PathBuf {
     if program.contains(std::path::is_separator) {
         here.join(program)
     } else {
         PathBuf::from(program)
     }
+}
+
+/// `.cwd(dir)` with a relative program that has a separator (`./tool`, `bin/tool`, `C:tool` on Windows) is refused:
+/// Unix looks such a path up in the child's directory and Windows in the parent's, so the file that runs would not be
+/// the one the `process` grant was matched against. An absolute path and a bare name (looked up on `PATH`) are kept.
+/// Both engines call this before anything starts, only when a directory is given.
+pub fn refuse_relative_program(program: &str) -> Result<(), String> {
+    refuse_relative_program_as(cfg!(windows), program)
+}
+
+/// `refuse_relative_program` with the OS given, so every OS can test the Windows rules.
+pub fn refuse_relative_program_as(windows: bool, program: &str) -> Result<(), String> {
+    let is_path = program.contains('/') || (windows && program.contains(['\\', ':']));
+    let absolute = if windows {
+        let b = program.as_bytes();
+        program.starts_with("\\\\") || program.starts_with("//") || (b.len() > 2 && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
+    } else {
+        program.starts_with('/')
+    };
+    if is_path && !absolute {
+        return Err(start_error(
+            program,
+            "a relative program path with `.cwd(dir)` would be looked up in another directory than the grant names; pass an absolute path or a bare program name",
+        ));
+    }
+    Ok(())
 }
 
 /// The one file to execute for `program`, and the check of its arguments, before anything starts. Every spawn goes
@@ -85,8 +112,27 @@ pub fn run_result(status: i32, stdout: String, stderr: String) -> Result<String,
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_output, program_from, run_result, start_error};
+    use super::{decode_output, program_from, refuse_relative_program_as, run_result, start_error};
     use std::path::Path;
+
+    #[test]
+    fn with_a_directory_a_relative_program_path_is_refused() {
+        for windows in [false, true] {
+            for p in ["./tool", "sub/tool", "../tool"] {
+                let e = refuse_relative_program_as(windows, p).unwrap_err();
+                assert!(e.starts_with(&format!("cannot start `{p}`: ")) && e.contains("absolute path"), "{windows} {p}: {e}");
+            }
+            assert!(refuse_relative_program_as(windows, "tool").is_ok(), "{windows}: a bare name");
+        }
+        assert!(refuse_relative_program_as(false, "/bin/ls").is_ok());
+        assert!(refuse_relative_program_as(false, "a\\b").is_ok(), "a backslash is a file-name character on Unix");
+        for p in [".\\tool", "sub\\tool", "C:tool", "/tool"] {
+            assert!(refuse_relative_program_as(true, p).is_err(), "windows {p}");
+        }
+        for p in ["C:\\Windows\\System32\\cmd.exe", "C:/w/cmd.exe", "\\\\server\\share\\t.exe"] {
+            assert!(refuse_relative_program_as(true, p).is_ok(), "windows {p}");
+        }
+    }
 
     #[test]
     fn a_relative_path_is_the_file_it_names_here() {

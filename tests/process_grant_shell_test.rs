@@ -561,23 +561,28 @@ fn a_compiled_program_is_held_to_the_same_grant_as_the_interpreter() {
     }
 }
 
-/// `.cwd(dir)` says where the child starts, not which program runs: a grant for `./tool` covers this directory's file,
-/// and must not run the `./tool` of a directory that the program chose (and may have written).
-/// Unix only (`#!/bin/sh` scripts). Windows: `windows_cwd_first_lookup_does_not_satisfy_a_grant_for_a_path_program`.
+/// `.cwd(dir)` says where the child starts, never which program runs. A relative program path with a separator would be
+/// looked up in the child's directory on Unix (one the program chose, and may have written), not the one the grant for
+/// `./tool` was matched in, so with `.cwd` it is refused before anything starts: neither `./tool` runs, in either engine.
+/// Unix only (`#!/bin/sh` scripts). Windows: `windows_cwd_refuses_a_relative_program_path`.
 #[cfg(unix)]
 #[test]
-fn cwd_does_not_swap_the_program_a_relative_path_grant_names() {
+fn cwd_refuses_a_relative_program_path_a_grant_names() {
     use std::os::unix::fs::PermissionsExt;
     let main = "use std::process\n\nfn main() {\n    match process::command(\"./tool\", []).cwd(\"out\").run() {\n        Ok(v) => println(\"${v.stdout.trim()}\"),\n        Err(e) => println(\"err: ${e}\"),\n    }\n}\n";
     for mode in ["--interpret", "--compiled"] {
         let dir = tempfile::TempDir::new().unwrap();
         attack_project(dir.path(), "[\"./tool\"]", main);
+        // the directory is granted, so only the program rule decides
+        let toml = dir.path().join("wj.toml");
+        let granted = std::fs::read_to_string(&toml).unwrap() + "fs.read = [\"./out/**\"]\n";
+        std::fs::write(&toml, granted).unwrap();
         std::fs::create_dir(dir.path().join("out")).unwrap();
         for (tool, name) in [("tool", "granted"), ("out/tool", "other")] {
             let tool = dir.path().join(tool);
             std::fs::write(
                 &tool,
-                format!("#!/bin/sh\necho {name} in $(basename \"$PWD\")\n"),
+                format!("#!/bin/sh\ntouch \"$(dirname \"$0\")/ran-{name}\"\necho {name} in $(basename \"$PWD\")\n"),
             )
             .unwrap();
             std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -587,16 +592,13 @@ fn cwd_does_not_swap_the_program_a_relative_path_grant_names() {
             String::from_utf8_lossy(&o.stdout),
             String::from_utf8_lossy(&o.stderr),
         );
-        assert_eq!(out, "granted in out\n", "{mode}\nstderr: {err}");
-
-        // without the file here, the other directory's one does not stand in for it
-        std::fs::remove_file(dir.path().join("tool")).unwrap();
-        let o = wj_project(dir.path(), &["run", mode, "."]);
-        let out = String::from_utf8_lossy(&o.stdout);
         assert!(
-            out.starts_with("err: cannot start `./tool`: "),
-            "{mode}: {out}"
+            out.starts_with("err: cannot start `./tool`: ") && out.contains("absolute path"),
+            "{mode}\nstdout: {out}\nstderr: {err}"
         );
+        for ran in ["ran-granted", "out/ran-other"] {
+            assert!(!dir.path().join(ran).exists(), "{mode}: {ran}\nstdout: {out}\nstderr: {err}");
+        }
     }
 }
 
@@ -882,17 +884,22 @@ mod windows {
         }
     }
 
-    /// Unix `cwd_does_not_swap_the_program_a_relative_path_grant_names`: a grant for `.\\tool.exe` covers this directory's
-    /// file, and `.cwd("out")` does not make it the `.\\tool.exe` of `out`.
+    /// Unix `cwd_refuses_a_relative_program_path_a_grant_names`: with `.cwd("out")`, `.\\tool.exe` is refused before
+    /// anything starts (Windows would look it up here, not in `out`, but the one rule holds on every OS), and neither file
+    /// runs; the capability gate is off, so the refusal is the program rule's own.
     #[test]
-    fn windows_cwd_does_not_swap_the_program_a_relative_path_grant_names() {
+    fn windows_cwd_refuses_a_relative_program_path() {
         let dir = tempfile::TempDir::new().unwrap();
         plant_exe(&dir.path().join("tool.exe"));
         std::fs::create_dir(dir.path().join("out")).unwrap();
         std::fs::copy(system_dir("hostname.exe"), dir.path().join("out").join("tool.exe")).unwrap();
         let call = "process::command(\".\\\\tool.exe\", [\"--version\"]).cwd(\"out\").run()";
-        let (out, err) = wj_in(dir.path(), Gate::Allow("process=.\\\\tool.exe"), &report(call, true));
-        assert!(out.contains(&version()), "the granted file runs, not out\\tool.exe\nstdout: {out}\nstderr: {err}");
+        let (out, err) = wj_in(dir.path(), Gate::Off, &report(call, true));
+        assert!(
+            out.starts_with("err: cannot start `.\\tool.exe`: ") && out.contains("absolute path"),
+            "stdout: {out}\nstderr: {err}"
+        );
+        assert!(!out.contains(&version()), "the program ran\nstdout: {out}\nstderr: {err}");
     }
 
     /// Unix `a_compiled_program_is_held_to_the_same_grant_as_the_interpreter`: both engines refuse the same spellings.
