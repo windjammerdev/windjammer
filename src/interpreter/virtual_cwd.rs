@@ -181,10 +181,15 @@ mod tests {
         ] {
             assert_eq!(run(same), same);
         }
-        assert_eq!(run("app.db"), "/proj/app.db");
+        // the same join the rebase uses, so the separator is the host's
+        let abs = std::path::Path::new("/proj")
+            .join("app.db")
+            .to_string_lossy()
+            .to_string();
+        assert_eq!(run("app.db"), abs);
         assert_eq!(
             run("sqlite://app.db?mode=rwc"),
-            "sqlite:///proj/app.db?mode=rwc"
+            format!("sqlite://{abs}?mode=rwc")
         );
     }
 }
