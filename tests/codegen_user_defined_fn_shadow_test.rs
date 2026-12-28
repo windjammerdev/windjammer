@@ -125,3 +125,38 @@ fn main() {
         code
     );
 }
+
+/// The macro spellings the parser keeps as macro nodes: a print of a value, a list, text, and a macro of Rust's own whose
+/// braces hold declarations.
+#[test]
+fn a_macro_node_is_the_built_in_its_name_is_registered_as() {
+    let code = test_utils::compile_single(
+        r#"
+thread_local! {
+    static DEPTH: int = 0
+}
+
+fn main() {
+    let word = "w"
+    println!(word)
+    eprint!(word)
+    let list = vec!["a", "b"]
+    let first = list[0]
+    let zeros = vec![0; 3]
+    let text = "${word}-${first}"
+    println!("${text} ${zeros.len()}")
+}
+"#,
+    );
+    for expected in [
+        "thread_local! {\n",
+        "static DEPTH",
+        "println!(\"{}\", word)",
+        "eprint!(\"{}\", word)",
+        "vec![\"a\".to_string(), \"b\".to_string()]",
+        "vec![0_i64; 3_usize]",
+    ] {
+        assert!(code.contains(expected), "no `{expected}` in\n{code}");
+    }
+    assert!(!code.contains("thread_local! {{"), "{code}");
+}
