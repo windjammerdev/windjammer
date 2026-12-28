@@ -67,17 +67,22 @@ fn collect(dir: &Path, found: &mut std::collections::BTreeMap<String, String>) {
     }
 }
 
-/// The `#[derive(..)]` line that heads `pub struct <name>` or `pub enum <name>`.
-fn derive_of(src: &str, name: &str) -> String {
+/// The `#[derive(..)]` line among the attributes directly above `pub struct <name>` or `pub enum <name>`, if any:
+/// a type with no derive has none, and an earlier item's derive is never taken for it.
+fn derive_of(src: &str, name: &str) -> Option<String> {
     let at = src.find(&format!("pub struct {name} ")).or_else(|| src.find(&format!("pub enum {name} "))).unwrap_or_else(|| panic!("no `{name}` in:\n{src}"));
-    let head = &src[..at];
-    let start = head.rfind("#[derive(").unwrap_or_else(|| panic!("no derive before `{name}` in:\n{src}"));
-    head[start..].lines().next().unwrap().to_string()
+    src[..at]
+        .lines()
+        .rev()
+        .map(str::trim)
+        .skip_while(|l| l.is_empty())
+        .take_while(|l| l.starts_with("#[") || l.starts_with("///"))
+        .find(|l| l.starts_with("#[derive("))
+        .map(str::to_string)
 }
 
 fn has_serde(src: &str, name: &str) -> bool {
-    let d = derive_of(src, name);
-    d.contains("Serialize") && d.contains("Deserialize")
+    derive_of(src, name).is_some_and(|d| d.contains("Serialize") && d.contains("Deserialize"))
 }
 
 /// Fails if the lone-script build stops seeing `std::json` project-wide: `Inner` sits in a file without
