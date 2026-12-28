@@ -208,19 +208,27 @@ pub(crate) fn compare(it: &mut Interpreter, b: usize, site: &OsrSite, p: Pending
 }
 
 /// The vectors of `gpu` hold, on the host, what the device keeps for them: their mirrors are current again.
+#[cfg(unix)]
 pub(crate) fn current(it: &mut Interpreter, b: usize, gpu: &Pre) {
     for (slot, _) in &gpu.lanes {
+        // ids come from the link's own source, next to its mirror table
+        let Conn::Up(link) = &it.gpu else {
+            return;
+        };
         let state = read_vec(it, b + slot, |v| match v {
-            Value::Vec(body) => Some((body.body_id(), body.gen())),
+            Value::Vec(body) => Some((body.body_id(link.mirrors.ids()), body.gen())),
             _ => None,
         });
-        #[cfg(unix)]
         if let (Some(Some((id, gen))), Conn::Up(link)) = (state, &mut it.gpu) {
             link.mirrors.current(id, gen);
         }
-        #[cfg(not(unix))]
-        let _ = state;
     }
+}
+
+/// No worker route off Unix: no mirrors to mark.
+#[cfg(not(unix))]
+pub(crate) fn current(it: &mut Interpreter, b: usize, gpu: &Pre) {
+    let _ = (it, b, gpu);
 }
 
 /// The kernel's entry guards for this launch (`Kernel::guards`): `Ok`, or why the lanes go to the CPU (`true`: for

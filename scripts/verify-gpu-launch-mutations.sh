@@ -58,7 +58,7 @@ mutate $VB 's/(pub fn set_value\(&mut self, i: usize, x: Value\) \{\n)        se
 # resrawnogen: the raw door that machine code takes its store pointer from does not move the generation
 mutate $VB 's/(pub fn packed_mut\(&mut self\) -> Option<&mut Packed> \{\n(?:[^\n]*\n){3})        self\.bump\(\);\n/$1/' --lib resolved::jit::rt::tests::packed_set_bumps_gen_when_it_hands_out_the_pointer
 # resclonekeep: a clone keeps its source's id
-mutate $VB 's/VecBody::of\(self\.repr\.clone\(\)\)/VecBody { repr: self.repr.clone(), id: self.id.clone(), gen: self.gen }/' --lib vecbody::tests::clone_gets_a_fresh_id
+mutate $VB 's/VecBody::of\(self\.repr\.clone\(\)\)/VecBody { repr: self.repr.clone(), id: self.id.clone(), source: self.source.clone(), gen: self.gen }/' --lib vecbody::tests::clone_gets_a_fresh_id
 # residency R3 (design interp-offload-residency-readback.md)
 RES=src/interpreter/resolved/jit/gpu_residency.rs
 # rescommitcurrent: a flagged launch's mirrors are marked current

@@ -7,7 +7,7 @@
 //! and the next job is preceded by a namespace reset.
 
 use super::gpu_launch::job;
-use crate::interpreter::vecbody::{take_dropped_bodies, Packed, VecBody};
+use crate::interpreter::vecbody::{BodyIds, Packed, VecBody};
 use std::rc::Rc;
 use wj_gpu_worker::client::{Client, Failure, Status};
 use wj_gpu_worker::kir::{self, BufKind, Data, Width};
@@ -37,6 +37,8 @@ pub(super) enum Gave {
 pub(crate) struct Mirrors {
     /// Keyed by `VecBody::body_id`; the token is the write generation.
     table: Option<Resident<u64, u64>>,
+    /// The source of the table's keys and the queue of their dropped bodies: one per interpreter, with this table.
+    ids: BodyIds,
     epoch: u64,
     /// The epoch moved: the worker may hold buffers this table has forgotten.
     reset_due: bool,
@@ -57,6 +59,7 @@ impl Mirrors {
         });
         Mirrors {
             table,
+            ids: BodyIds::new(),
             epoch: 0,
             reset_due: false,
             hits: 0,
@@ -75,7 +78,7 @@ impl Mirrors {
 
     /// Queue the release of every mirror whose vector has been dropped.
     fn collect(&mut self) {
-        for id in take_dropped_bodies() {
+        for id in self.ids.take_dropped() {
             if let Some(t) = &mut self.table {
                 t.release(&id);
             }
@@ -122,7 +125,7 @@ impl Mirrors {
                 buf.data = elements(body, width)?;
                 continue;
             };
-            let (id, gen) = (body.body_id(), body.gen());
+            let (id, gen) = (body.body_id(&self.ids), body.gen());
             let name = match t.lookup(&id, |g| *g == gen) {
                 Lookup::Hit(name) => {
                     self.hits += 1;
@@ -192,7 +195,7 @@ impl Mirrors {
         self.release(client)?;
         if let Some(t) = &mut self.table {
             for (_, body) in kernel.bufs.iter().zip(bodies).filter(|(b, _)| b.written) {
-                t.mark_stale(&body.body_id());
+                t.mark_stale(&body.body_id(&self.ids));
             }
         }
         let reply = client.submit(&job(Request::Run { uploads, kernel }));
@@ -211,6 +214,11 @@ impl Mirrors {
             }
             Err(f) => Err(Gave::Off(f)),
         }
+    }
+
+    /// The source of the table's keys (`VecBody::body_id`).
+    pub(super) fn ids(&self) -> &BodyIds {
+        &self.ids
     }
 
     /// The device's copy of the vector `id` equals the host's at generation `gen` (the eager commit of a verified
@@ -367,7 +375,8 @@ mod tests {
                 Some(Packed::Float(v, _)) => v.copy_from_slice(&outs[0]),
                 _ => panic!("a float body"),
             }
-            mirrors.current(y.body_id(), y.gen());
+            let id = y.body_id(&mirrors.ids);
+            mirrors.current(id, y.gen());
             assert!(
                 held.load(Ordering::SeqCst) * 4 <= HELD * BYTES,
                 "launch {launch}: over the budget"

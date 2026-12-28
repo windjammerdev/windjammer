@@ -15,15 +15,20 @@
 //! uniquely owned while the pointer is live, so no launch reads it in between.
 //! `tests/vecbody_chokepoint_test.rs` fails if code outside this module names the storage.
 //!
-//! **Identity.** `body_id` is 0 until something asks for it (`body_id()`), then a value from a process-wide counter
-//! that is never reused. A clone (what `Rc::make_mut` makes of a shared body) is a new value and starts at 0 again,
-//! so it can never be mistaken for its source. Addresses are never identities (a freed `Rc` address is reused).
-//! Dropping a body that has an identity queues it (`take_dropped_bodies`), so residency can free its device mirror.
+//! **Identity.** `body_id` is 0 until something asks for it (`body_id(&ids)`), then the next value of the caller's
+//! [`BodyIds`], never reused. The id source belongs to the session that keys mirrors by it (one per interpreter, next
+//! to its mirror table), not to the process: a body is `Rc`-shared and not `Send`, so it never leaves the interpreter
+//! that made it. A clone (what `Rc::make_mut` makes of a shared body) is a new value and starts at 0 again, so it can
+//! never be mistaken for its source. Addresses are never identities (a freed `Rc` address is reused).
+//!
+//! **Drops.** A numbered body holds its source's drop queue; dropping it queues its id there
+//! (`BodyIds::take_dropped`), so the session can free the device mirror. A body that a second source numbers takes a
+//! fresh id from it and is reported dropped to the first, so ids from two sources never meet in one table.
 
 use super::int::IntTy;
 use super::value::{FloatTy, Value};
 use std::cell::{Cell, OnceCell, RefCell};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::rc::Rc;
 
 #[derive(Clone, Debug)]
 pub enum Packed {
@@ -49,32 +54,57 @@ enum Repr {
 /// A vector body: its storage, its identity for device mirrors and its write generation (see the module docs).
 pub struct VecBody {
     repr: Repr,
-    /// 0 until `body_id()` assigns one; never copied by `Clone`.
+    /// 0 until `body_id(&ids)` assigns one; never copied by `Clone`.
     id: Cell<u64>,
+    /// The drop queue of the source that assigned `id` (`None` while `id` is 0); never copied by `Clone`.
+    source: RefCell<Option<DropQueue>>,
     /// Bumped once by every mutable access (the chokepoint methods below).
     gen: u64,
 }
 
-/// The source of `body_id`s: process-wide, starts at 1, never reused.
-static NEXT_BODY_ID: AtomicU64 = AtomicU64::new(1);
+/// The ids of a source's bodies that were dropped, until the session takes them: shared by the source and every
+/// body it numbered (bodies are `Rc`-shared and not `Send`, so the queue never crosses threads).
+type DropQueue = Rc<RefCell<Vec<u64>>>;
 
-thread_local! {
-    /// Identities of dropped bodies that had one, until residency takes them. An interpreter's values stay on its
-    /// thread, so its bodies are dropped there.
-    static DROPPED: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+/// The source of `body_id`s for one session (the owner of a mirror table keyed by them): starts at 1, never reuses
+/// a value, and collects the ids of its bodies as they are dropped. Ids from two sources are unrelated, so a table
+/// only ever asks its own.
+#[derive(Debug)]
+pub struct BodyIds {
+    next: Cell<u64>,
+    dropped: DropQueue,
 }
 
-/// The identities of the bodies dropped on this thread since the last call.
-pub(crate) fn take_dropped_bodies() -> Vec<u64> {
-    DROPPED.with(|d| std::mem::take(&mut *d.borrow_mut()))
+impl BodyIds {
+    pub fn new() -> BodyIds {
+        BodyIds {
+            next: Cell::new(1),
+            dropped: Rc::new(RefCell::new(Vec::new())),
+        }
+    }
+
+    fn take(&self) -> u64 {
+        let id = self.next.get();
+        self.next.set(id + 1);
+        id
+    }
+
+    /// The ids of this source's bodies dropped (or renumbered by another source) since the last call.
+    pub(crate) fn take_dropped(&self) -> Vec<u64> {
+        std::mem::take(&mut *self.dropped.borrow_mut())
+    }
+}
+
+impl Default for BodyIds {
+    fn default() -> BodyIds {
+        BodyIds::new()
+    }
 }
 
 impl Drop for VecBody {
     fn drop(&mut self) {
-        let id = self.id.get();
-        if id != 0 {
-            // `try_with`: a body dropped while the thread is torn down has no device mirror left to free
-            let _ = DROPPED.try_with(|d| d.borrow_mut().push(id));
+        if let Some(q) = self.source.get_mut().take() {
+            q.borrow_mut().push(self.id.get());
         }
     }
 }
@@ -216,7 +246,7 @@ impl std::ops::DerefMut for VecBody {
 
 impl VecBody {
     fn of(repr: Repr) -> VecBody {
-        VecBody { repr, id: Cell::new(0), gen: 0 }
+        VecBody { repr, id: Cell::new(0), source: RefCell::new(None), gen: 0 }
     }
 
     /// The one place `gen` moves.
@@ -241,11 +271,17 @@ impl VecBody {
         VecBody::of(Repr::Packed(p, OnceCell::new()))
     }
 
-    /// This body's identity for device mirrors: assigned from the process-wide counter on first request, then fixed
-    /// for the life of the body (a clone gets its own).
-    pub fn body_id(&self) -> u64 {
-        if self.id.get() == 0 {
-            self.id.set(NEXT_BODY_ID.fetch_add(1, Ordering::Relaxed));
+    /// This body's identity for device mirrors: assigned from `ids` (the session's source) on first request, then
+    /// fixed for the life of the body (a clone gets its own). Asked by another source, the body takes a fresh id from
+    /// it and its old id is reported dropped to the old source, so no table ever holds an id another source made.
+    pub fn body_id(&self, ids: &BodyIds) -> u64 {
+        let mut source = self.source.borrow_mut();
+        if !source.as_ref().is_some_and(|q| Rc::ptr_eq(q, &ids.dropped)) {
+            if let Some(old) = source.take() {
+                old.borrow_mut().push(self.id.get());
+            }
+            self.id.set(ids.take());
+            *source = Some(Rc::clone(&ids.dropped));
         }
         self.id.get()
     }
@@ -489,25 +525,55 @@ mod tests {
 
     #[test]
     fn body_id_is_lazy_unique_and_stable() {
+        let ids = BodyIds::new();
         let (a, b) = (floats(&[1.0]), floats(&[1.0]));
         assert_eq!(a.id.get(), 0, "no id until asked");
-        let ia = a.body_id();
+        let ia = a.body_id(&ids);
         assert_ne!(ia, 0);
-        assert_eq!(a.body_id(), ia, "stable");
-        assert_ne!(b.body_id(), ia, "never shared");
+        assert_eq!(a.body_id(&ids), ia, "stable");
+        assert_ne!(b.body_id(&ids), ia, "never shared");
     }
 
     /// Mutant `resclonekeep` (a clone keeps its source's id) turns this red: a copy-on-write split, written and then
     /// read through the source's mirror, would read the source's bits.
     #[test]
     fn clone_gets_a_fresh_id() {
+        let ids = BodyIds::new();
         let src = Rc::new(floats(&[1.0, 2.0]));
-        let id = src.body_id();
+        let id = src.body_id(&ids);
         let mut copy = Rc::clone(&src);
         Rc::make_mut(&mut copy).set_value(0, Value::Float(7.0, FloatTy::F64));
-        assert_ne!(copy.body_id(), id, "the split copy is a new value");
-        assert_eq!(src.body_id(), id, "the source keeps its id");
+        assert_ne!(copy.body_id(&ids), id, "the split copy is a new value");
+        assert_eq!(src.body_id(&ids), id, "the source keeps its id");
         assert_eq!(format!("{:?}", src[0]), format!("{:?}", Value::Float(1.0, FloatTy::F64)));
+    }
+
+    /// Only numbered bodies are queued when dropped, each on the queue of the source that numbered it.
+    #[test]
+    fn drops_queue_on_their_own_source() {
+        let (ids, other) = (BodyIds::new(), BodyIds::new());
+        let (a, b, c) = (floats(&[1.0]), floats(&[2.0]), floats(&[3.0]));
+        let ia = a.body_id(&ids);
+        let ic = c.body_id(&other);
+        drop((a, b, c));
+        assert_eq!(ids.take_dropped(), vec![ia]);
+        assert_eq!(other.take_dropped(), vec![ic]);
+        assert!(ids.take_dropped().is_empty(), "taken once");
+    }
+
+    /// A body asked by a second source gets that source's next id, and the first source sees its old id as dropped.
+    #[test]
+    fn a_second_source_renumbers() {
+        let (ids, other) = (BodyIds::new(), BodyIds::new());
+        let a = floats(&[1.0]);
+        let first = a.body_id(&ids);
+        let second = a.body_id(&other);
+        assert_eq!((first, second), (1, 1), "each source starts at 1");
+        assert_eq!(ids.take_dropped(), vec![first], "the first source frees its mirror");
+        assert_eq!(a.body_id(&other), second, "stable under its new source");
+        drop(a);
+        assert!(ids.take_dropped().is_empty());
+        assert_eq!(other.take_dropped(), vec![second]);
     }
 
     #[test]

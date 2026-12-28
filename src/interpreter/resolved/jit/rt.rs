@@ -1142,7 +1142,7 @@ mod tests {
     use super::*;
     use crate::interpreter::int::IntTy;
     use crate::interpreter::value::FloatTy;
-    use crate::interpreter::vecbody::{Packed, VecBody};
+    use crate::interpreter::vecbody::{BodyIds, Packed, VecBody};
 
     /// Mutant `resrawnogen` (the raw door hands out the storage without a bump) turns this red: machine code stores
     /// through the returned pointer with no further call, so the bump must happen when the pointer is handed out.
@@ -1170,10 +1170,11 @@ mod tests {
     #[test]
     fn packed_set_on_a_shared_body_writes_a_fresh_copy() {
         let src = Rc::new(VecBody::from_packed(Packed::Int(vec![1, 2], IntTy::I64)));
-        let id = src.body_id();
+        let ids = BodyIds::new();
+        let id = src.body_id(&ids);
         let mut xs = Rc::clone(&src);
         packed_set(&mut xs, 0, 9, Ty::Int(IntTy::I64)).expect("packed i64 store");
-        assert_ne!(xs.body_id(), id);
+        assert_ne!(xs.body_id(&ids), id);
         assert_eq!(src.get_value(0).map(|v| format!("{v:?}")), Some(format!("{:?}", Value::Int(1, IntTy::I64))));
     }
 }
