@@ -13,8 +13,8 @@ mod test_api;
 // Raw sockets (ADR-0032): one source shared with `windjammer-runtime` (crates/windjammer-runtime/src/net_core/mod.rs).
 #[path = "../../crates/windjammer-runtime/src/net_core/mod.rs"]
 pub(crate) mod net_core;
-// `std::csv`: one source shared with `windjammer-runtime` (crates/windjammer-runtime/src/csv_core/mod.rs).
-#[path = "../../crates/windjammer-runtime/src/csv_core/mod.rs"]
+// `std::csv`: one source shared with `windjammer-runtime` (crates/windjammer-runtime/src/csv_core.rs).
+#[path = "../../crates/windjammer-runtime/src/csv_core.rs"]
 pub(crate) mod csv_core;
 // `std::strings`: one source shared with `windjammer-runtime` (crates/windjammer-runtime/src/strings_core.rs).
 #[path = "../../crates/windjammer-runtime/src/strings_core.rs"]
