@@ -236,6 +236,7 @@ bug_if_block_match_err_arm_must_return_test 2
 bug_if_else_f32_branch_must_peer_else_float_literal_test 1
 bug_if_int_status_into_u16_formal_must_coerce_test 1
 bug_if_without_else_unit_test 1
+bug_immut_binary_parens_engine_parity_test 2
 bug_impl_str_call_site_test 1
 bug_implicit_self_first_formal_not_receiver_mut_test 1
 bug_import_alias_must_not_steal_foreign_fn_ownership_test 1
@@ -736,6 +737,8 @@ bug_reused_owned_vec_formal_must_not_reborrow_recursive_test 1
 bug_reused_string_after_owned_call_in_format_test 1
 bug_runtime_std_module_path_separator_test 3
 bug_same_module_vec_helper_reuse_clone_instead_of_borrow_test 1
+bug_same_op_right_nesting_engine_parity_test 1
+bug_same_op_right_nesting_must_keep_parens_test 2
 bug_sea_logic_ownership_shapes_test 6
 bug_seed_overlay_apply_bank_line_no_plus_empty_test 2
 bug_seed_overlay_int_parse_format_no_plus_empty_test 2
@@ -910,7 +913,7 @@ callable_field_index_argument_test 4
 callback_bridge_local_shadow_test 1
 capability_reachability_test 6
 caps_internal_test 11
-cargo_cache_active_test 12
+cargo_cache_active_test 13
 cargo_cache_evict_test 7
 cargo_integration_crate_paths_test 2
 cast_binary_operand_parenthesised_test 1
@@ -1262,7 +1265,7 @@ diag_hints_suite 25
 diag_requests_e2e 1
 diag_schema_suite 8
 diagnostic_fix_hints_test 1
-diagnostics_suite 10
+diagnostics_suite 11
 diagnostics_use_site_span_test 2
 doc_comment_after_derive_test 2
 doc_comment_impl_tests 1
@@ -1558,7 +1561,7 @@ interpreter_jit_loops_test 2
 interpreter_jit_ovf_elide_test 5
 interpreter_method_parity_test 1
 interpreter_one_thread_tasks_test 5
-interpreter_package_rust_test 8
+interpreter_package_rust_test 20
 interpreter_packed_vec_test 1
 interpreter_parseshare_test 9
 interpreter_probe_test 1
@@ -1912,11 +1915,11 @@ self_read_only_borrow_inference_test 4
 self_readonly_method_inference_test 4
 semantic_facts_portable_test 2
 serde_derive_auto_import_test 3
-server_serve_handler_ownership_test 2
+server_serve_handler_ownership_test 3
 shader_exclusion_test 1
 shader_file_detection_test 3
 shader_wjsl_test 4
-shard_filter_references_test 8
+shard_filter_references_test 10
 shared_analysis_cache_test 5
 shared_output_build_order_test 2
 sibling_module_call_arity_test 2
@@ -2067,6 +2070,7 @@ time_travel_test 30
 tmp_hygiene_test 8
 to_string_non_string_type_test 1
 to_string_push_str_non_string_test 1
+toml_path_test 7
 toolchain_doctor_test 9
 toolchain_identity_test 3
 toolchain_install_test 7
