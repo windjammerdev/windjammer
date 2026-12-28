@@ -163,8 +163,7 @@ fn host_bridge(t: &RunTarget) -> Result<Option<(PathBuf, Vec<crate::interpreter:
     let needs_bridge = |s: &crate::interpreter::host_bridge::ExternSig| {
         // `WJ_MUTANT=extern-libc-filter` switches the filter off so the suite can show its gate notices (every build:
         // the switch only forces the bridge, the safe path)
-        if std::env::var("WJ_MUTANT").is_ok_and(|m| m.split('+').any(|p| p == "extern-libc-filter"))
-        {
+        if crate::toolchain::env::get("WJ_MUTANT").is_some_and(|m| m.split('+').any(|p| p == "extern-libc-filter")) {
             return true;
         }
         let libc_only = crate::interpreter::c_library::callable(s)
