@@ -8,9 +8,11 @@ pub mod active;
 pub mod entries;
 pub mod build_profile;
 mod evict;
+pub mod machine;
 mod test_api;
 pub use test_api::enforce_size_budget_for_test;
 
+#[cfg(test)]
 use evict::enforce_size_budget;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -158,7 +160,7 @@ pub fn configure_cargo_command(cmd: &mut Command, kind: TargetKind) -> Option<ac
     if kind == TargetKind::Verify {
         apply_lean_build_env(cmd);
     }
-    active::hold_path(&dir)
+    active::hold_path(&dir).map(|tree| tree.leasing(&cache_root()))
 }
 
 /// `Err(message)` while a build holds the shared or verify tree (or, with `wait`, blocks until it ends).
@@ -213,6 +215,11 @@ pub fn status() -> CacheStatus {
 }
 
 pub fn free_disk_bytes(path: &Path) -> Option<u64> {
+    disk_space(path).map(|d| d.free_bytes)
+}
+
+/// Size and free space of the volume holding `path` (or its nearest existing ancestor).
+pub fn disk_space(path: &Path) -> Option<crate::platform::DiskSpace> {
     // Walk up to an existing ancestor for df/stat.
     let mut probe = path.to_path_buf();
     while !probe.exists() {
@@ -224,7 +231,7 @@ pub fn free_disk_bytes(path: &Path) -> Option<u64> {
         probe = PathBuf::from(".");
     }
 
-    crate::platform::free_disk_bytes(&probe)
+    crate::platform::disk_space(&probe)
 }
 
 pub fn min_free_bytes() -> u64 {
@@ -333,27 +340,17 @@ pub fn prune(opts: PruneOptions) -> PruneReport {
     report
 }
 
-const ENV_CACHE_MAX_GIB: &str = "WJ_CACHE_MAX_GIB";
-/// Default ceiling for the whole shared cargo-target tree.
-pub const DEFAULT_CACHE_MAX_GIB: u64 = 8;
-/// Budget checks walk the cache, so they run at most this often.
+/// Reclaim walks the cache, so it runs at most this often.
 const RECLAIM_MIN_INTERVAL: Duration = Duration::from_secs(10 * 60);
-
-fn cache_max_bytes() -> u64 {
-    std::env::var(ENV_CACHE_MAX_GIB)
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(DEFAULT_CACHE_MAX_GIB)
-        .saturating_mul(1_073_741_824)
-}
 
 /// Keep disk use bounded without anyone having to remember: called automatically by `wj`
 /// build/run/test and by the test harness. Cheap when nothing needs doing.
 ///
 /// 1. Always drops stale `wj_*` scratch dirs and an oversized verify tree.
 /// 2. Reclaims aggressively when the volume is low on free space.
-/// 3. Enforces a size budget (`WJ_CACHE_MAX_GIB`, default 8) on wj's own marked `shared` tree by evicting whole
-///    cargo units, least recently used first (never single files; see `evict.rs`).
+///
+/// The size budget is not enforced here: it is one ceiling for every cache root on the machine, kept by the
+/// machine-wide GC (`machine`), which any `wj` invocation starts in the background at most once a day.
 pub fn reclaim() -> PruneReport {
     let root = cache_root();
     let stamp = root.join(".last_reclaim");
@@ -378,8 +375,6 @@ pub fn reclaim() -> PruneReport {
         ..PruneOptions::default()
     });
     report.freed_bytes += build_profile::prune_run_workdirs(&root, Duration::from_secs(14 * 24 * 3600));
-    // only the trees wj created (`shared`); the compiler's own `debug/` / `release/` in `cargo-target` is never swept
-    report.freed_bytes += enforce_size_budget(&shared, cache_max_bytes(), &mut report);
     report
 }
 
@@ -485,9 +480,11 @@ pub fn dir_size(path: &Path) -> u64 {
         Err(_) => return 0,
     };
     for entry in entries.flatten() {
-        let p = entry.path();
-        if p.is_dir() {
-            total = total.saturating_add(dir_size(&p));
+        // the entry's own type, never its target's: a link is not followed (a loop would never end, and what a
+        // link points at is not in this directory)
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            total = total.saturating_add(dir_size(&entry.path()));
         } else if let Ok(meta) = entry.metadata() {
             total = total.saturating_add(meta.len());
         }
