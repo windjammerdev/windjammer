@@ -1,0 +1,8 @@
+[[case]]
+name = "cache gc --adopt refuses a directory that holds nothing wj wrote"
+polarity = "negative"
+files = { "documents/notes.txt" = "mine", "documents/run/x" = "mine", "documents/meta/notes.txt" = "mine" }
+args = ["cache", "gc", "--adopt", "{w}/documents"]
+exit = 1
+stderr_has = ["not a wj cache root"]
+creates = ["documents/notes.txt"]

@@ -1,0 +1,6 @@
+[[case]]
+name = "agent install refuses a directory that does not exist"
+polarity = "negative"
+args = ["agent", "install", "--force", "{w}/missing"]
+exit = 1
+output_has = ["is not a directory"]

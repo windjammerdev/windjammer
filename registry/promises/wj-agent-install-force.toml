@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj agent install --force"
+statement = "Also replace an AGENTS.md that differs from the shipped one (the skill is always refreshed)"

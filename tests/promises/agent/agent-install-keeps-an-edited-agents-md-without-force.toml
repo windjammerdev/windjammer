@@ -1,0 +1,7 @@
+[[case]]
+name = "agent install keeps an edited AGENTS.md without --force"
+polarity = "positive"
+files = { "AGENTS.md" = "my rules\n" }
+args = ["agent", "install"]
+output_has = ["kept"]
+file_has = { "AGENTS.md" = "my rules" }

@@ -1,0 +1,8 @@
+[[case]]
+name = "cache status lists every cache root on the machine with the total and the budget"
+polarity = "positive"
+files = { "cache/host/blob" = "x" }
+env = { WJ_CARGO_TARGET_ROOT = "{w}/cache" }
+args = ["cache", "status"]
+stdout_has = ["All wj cache roots on this machine", "total:", "budget:"]
+creates = ["cache/host/blob"]

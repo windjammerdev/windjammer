@@ -1,0 +1,6 @@
+[[case]]
+name = "new --no-agent-files leaves them out"
+polarity = "positive"
+args = ["new", "app", "--no-agent-files"]
+creates = ["app/wj.toml"]
+absent = ["app/AGENTS.md", "app/.claude"]

@@ -105,6 +105,15 @@ The Windjammer Book is an mdBook (`docs/book/book.toml`, pages under `docs/book/
 * `wj-docs book-extract DIR` writes the samples; `wj run --interpret scripts/book/book_samples.wj -- DIR $(which wj) SCRATCH [--compiled]` runs them.
 * CI builds and deploys the site (`.github/workflows/book.yml`); locally, `mdbook build docs/book` writes `target/book`.
 
+## 8. Translations (`tools/docs_truth/i18n.rs`)
+The translation of English `X.md` is `docs/i18n/<lang>/X.md` (BCP 47 tag, for example `ja` or `zh-Hans`); the translation of the root `README.md` is `README.<lang>.md`. Front matter: `source:` (the English path), `source_hash:` (`wj-docs i18n-hash FILE` prints it) and `status: draft|reviewed`. `wj-docs check i18n` (part of `check` and so of `scripts/docs_gen.sh --verify`) fails when:
+* a code fence differs from the English fence at the same position (info string and body are byte-identical, comments included);
+* the English source changed since `source_hash` was recorded (re-translate, then update the hash);
+* a keyword or std name the English puts in an inline code span is missing from the translation (the glossary is generated from `src/lexer/keywords.rs` and `src/stdlib_surface/std_functions_table.rs`; `wj-docs i18n-glossary` prints it);
+* the English source is a generated page (registered in `genfiles`, carrying the generated header, under `docs/reference/`, or marked `i18n: english-only` in its front matter): generated pages are English-only and a translation of one is refused;
+* the translation has no English source, or malformed front matter.
+Each rule has a must-fail fixture in `tests/fixtures/i18n/`, run by `tests/docs_truth_test.rs`.
+
 ## Ratchets and exclusions
 `docs/docs-truth.toml`: `[[exclude]]` entries need a reason; `[baseline.fences|links|claims]` hold per-file counts of
 pre-existing problems. A file may not exceed its baseline; `scripts/docs_gen.sh --update-baseline` lowers it and refuses to raise or add one. Fix, do not raise.

@@ -1,0 +1,6 @@
+[[case]]
+name = "agent install keeps an edited AGENTS.md and --force replaces it"
+polarity = "positive"
+files = { "AGENTS.md" = "my rules\n" }
+args = ["agent", "install", "--force"]
+file_has = { "AGENTS.md" = "wj check --json" }

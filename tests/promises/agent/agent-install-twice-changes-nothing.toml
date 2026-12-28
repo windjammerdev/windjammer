@@ -1,0 +1,8 @@
+[[case]]
+name = "agent install twice changes nothing"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n" }
+setup = [["agent", "install"]]
+args = ["agent", "install"]
+output_has = ["unchanged"]
+output_lacks = ["created", "updated"]

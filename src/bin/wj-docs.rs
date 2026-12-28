@@ -2,7 +2,9 @@
 //!
 //!   wj-docs gen [--check]      rewrite (or verify) generated files and `wj:gen` regions
 //!   wj-docs gen --out [DIR]    write the published artifacts (metrics.json, deps.md, deps.dot) to DIR (default target/docs-gen); they are never committed
-//!   wj-docs check [NAME..]     run all checks (or: gen regions fences links claims freshness proposal ebnf spec-grammar)
+//!   wj-docs check [NAME..]     run all checks (or: gen regions fences links claims freshness proposal ebnf spec-grammar i18n)
+//!   wj-docs i18n-glossary      print the untranslated-terms glossary (generated from the lexer keywords and the std function table)
+//!   wj-docs i18n-hash FILE     print the source_hash a translation of the English FILE records
 //!   wj-docs book-extract DIR  write the book's runnable samples (scripts/book/book_samples.wj runs them)
 //!   wj-docs book-regen [--wj PATH]  rewrite every `rust,generated` fence from real `wj build --no-cargo` output, and the Run links
 //!   wj-docs book-uncovered     promises (registry/promises/) no book page mentions yet
@@ -20,7 +22,7 @@ mod docs_truth;
 #[path = "wj_cli_args.rs"]
 mod wj_cli_args;
 
-use docs_truth::{book, book_regen, changelog, bounds, claims, config, ebnf, failures, fences, freshness, genfiles, links, proposal, regions, spec_grammar, Ctx, Finding};
+use docs_truth::{book, book_regen, bounds, changelog, claims, config, ebnf, failures, fences, freshness, genfiles, i18n, links, proposal, regions, spec_grammar, Ctx, Finding};
 
 fn main() {
     std::panic::set_hook(Box::new(|_| {})); // the parser/lexer panic on junk snippets; checks catch it
@@ -103,9 +105,17 @@ fn main() {
                 1
             }
         },
+        Some("i18n-glossary") => {
+            print!("{}", i18n::render_glossary());
+            0
+        }
+        Some("i18n-hash") if args.len() == 2 => {
+            println!("{}", i18n::source_hash(&ctx.read(&args[1])));
+            0
+        }
         Some("build") => build(&ctx),
         _ => {
-            eprintln!("usage: wj-docs build | gen [--check] [--out [DIR]] | check [gen|regions|fences|links|claims|bounds|freshness|proposal|ebnf|spec-grammar|book].. | book-extract DIR | book-regen [--wj PATH] | book-uncovered | update-baseline | stamp FILE [STATUS]");
+            eprintln!("usage: wj-docs build | gen [--check] [--out [DIR]] | check [gen|regions|fences|links|claims|bounds|freshness|proposal|ebnf|spec-grammar|book|i18n].. | i18n-glossary | i18n-hash FILE | book-extract DIR | book-regen [--wj PATH] | book-uncovered | update-baseline | stamp FILE [STATUS]");
             2
         }
     };
@@ -213,6 +223,7 @@ fn check(ctx: &Ctx, which: &[String]) -> i32 {
             "ebnf" => fs.extend(ebnf::check_all(ctx, &cfg)),
             "spec-grammar" => fs.extend(spec_grammar::check_all(ctx, &cfg)),
             "book" => fs.extend(book::check_all(ctx, &cfg)),
+            "i18n" => fs.extend(i18n::check_all(ctx, &cfg)),
             other => {
                 eprintln!("unknown check {other}");
                 return 2;

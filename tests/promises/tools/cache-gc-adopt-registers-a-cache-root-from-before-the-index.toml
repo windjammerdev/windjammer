@@ -1,0 +1,7 @@
+[[case]]
+name = "cache gc --adopt registers a cache root from before the index"
+polarity = "positive"
+files = { "old-lane/host/blob" = "x", "old-lane/.last_reclaim" = "" }
+args = ["cache", "gc", "--adopt", "{w}/old-lane"]
+stdout_has = ["adopted"]
+creates = ["old-lane/host/blob"]

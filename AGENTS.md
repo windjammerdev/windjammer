@@ -2,6 +2,8 @@
 
 **Writing Windjammer code (not working on the compiler)?** Read [docs/agent/WINDJAMMER_FOR_AGENTS.md](docs/agent/WINDJAMMER_FOR_AGENTS.md) (a 2 KB sheet; the full reference is [WINDJAMMER_REFERENCE.md](docs/agent/WINDJAMMER_REFERENCE.md), searchable with `wj docs <terms>`); the machine-readable index is [llms.txt](https://jeffreyfriedman.github.io/windjammer/llms.txt) and the inline version is [llms-full.txt](https://jeffreyfriedman.github.io/windjammer/llms-full.txt). The rest of this file is for changing this repository.
 
+Using Windjammer in a project? `wj new` installs `AGENTS.md` and the `windjammer` skill (`.claude/skills/windjammer/SKILL.md`) for you; in an existing project run `wj agent install`. Both come from `docs/agent/` (`templates/AGENTS.md`, `claude-skill/SKILL.md`), so edit them there, never in a generated copy.
+
 Orientation: [docs/README.md](docs/README.md) (index), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), per-module `MODULE.md`
 files under `src/` (one module's context should be enough to work on it), [docs/known-gaps.md](docs/known-gaps.md).
 
@@ -35,7 +37,7 @@ Never run tests with `--all-features` (it silently disables many test files; use
 
 <!-- ignore: machine-level cache commands: they change the user's environment, so CI does not run them -->
 ```bash,ignore
-wj cache status | wj cache prune | wj cache path | wj cache setup
+wj cache status | wj cache gc [--dry-run] [--adopt DIR] | wj cache prune | wj cache path | wj cache setup
 export CARGO_TARGET_DIR="$(wj cache path)"
 ```
 Design: [docs/superpowers/specs/2026-09-04-shared-cargo-cache-design.md](docs/superpowers/specs/2026-09-04-shared-cargo-cache-design.md).
