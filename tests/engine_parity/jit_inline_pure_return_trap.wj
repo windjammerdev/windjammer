@@ -1,0 +1,23 @@
+// A failure inside an inlined helper, past an early return that was not taken: the walker's message, location, backtrace
+// and locals, after the same work.
+fn share(total: int, n: int) -> int {
+    if n > 50 {
+        return 0
+    }
+    let each = total / (n - 7)
+    if each > 100 {
+        return 100
+    }
+    each
+}
+
+fn main() {
+    println("start")
+    let mut s = 0
+    let mut i = 60
+    while i > -5 {
+        s += share(i * 3, i)
+        i -= 1
+    }
+    println("${s}")
+}

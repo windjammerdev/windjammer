@@ -1,0 +1,51 @@
+// Helpers with an early return that machine code starts and cannot finish (text, a call it does not know, two types),
+// a recursive one, and one whose `return` leaves a loop: the calls stay with the closures and the rest of the loop does not.
+fn label(n: int) -> int {
+    if n % 2 == 0 {
+        return 1
+    }
+    let s = "n${n}"
+    s.len() as int
+}
+
+fn fib(n: int) -> int {
+    if n < 2 {
+        return n
+    }
+    fib(n - 1) + fib(n - 2)
+}
+
+fn first_over(v: Vec<int>, x: int) -> int {
+    let mut i = 0
+    while i < v.len() {
+        if v[i] > x {
+            return i
+        }
+        i += 1
+    }
+    -1
+}
+
+fn half(n: int) -> int {
+    if n % 2 == 0 {
+        return n / 2
+    }
+    n * 3 + 1
+}
+
+fn main() {
+    let v: Vec<int> = [3, 9, 27, 81]
+    let mut a = 0
+    let mut b = 0
+    let mut c = 0
+    let mut h = 7
+    let mut i = 0
+    while i < 600 {
+        a += label(i)
+        b += fib(i % 9)
+        c += first_over(v, i % 100)
+        h = half(h) % 1000
+        i += 1
+    }
+    println("${a} ${b} ${c} ${h}")
+}

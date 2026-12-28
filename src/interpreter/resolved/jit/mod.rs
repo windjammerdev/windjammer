@@ -24,6 +24,7 @@ use std::rc::Rc;
 mod lower;
 mod lower_expr;
 mod lower_struct;
+mod lower_value;
 mod lower_rows;
 mod hoist;
 mod pushscan;

@@ -1,0 +1,103 @@
+// Pure helpers with more than one way out, called inside hot loops: an early `return`, a chain of them, an `if` that is
+// the result, a `return` at the end, nested helpers, results of every scalar type, a struct result. Each call is lowered
+// into the loop's machine code as a value; the output must be the walker's.
+struct Span {
+    lo: f64,
+    hi: f64,
+}
+
+fn ramp(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo {
+        return 0.0
+    }
+    let d = x - lo
+    if x > hi {
+        return hi - lo
+    }
+    d * 0.5
+}
+
+fn bucket(n: int) -> int {
+    if n % 15 == 0 {
+        return 3
+    }
+    if n % 5 == 0 {
+        let q = n / 5
+        if q % 2 == 0 {
+            return q
+        } else {
+            return -q
+        }
+    }
+    if n % 3 == 0 {
+        1
+    } else if n % 7 == 0 {
+        2
+    } else {
+        n % 4
+    }
+}
+
+fn narrow(n: int) -> u8 {
+    if n % 2 == 0 {
+        return 255
+    }
+    return (n % 100) as u8
+}
+
+fn single(x: f32) -> f32 {
+    if x > 4.0 {
+        return 0.1
+    }
+    x * 1.1
+}
+
+fn inside(s: Span, x: f64) -> bool {
+    if x < s.lo { return false }
+    if x > s.hi { return false }
+    true
+}
+
+fn clip(s: Span, by: f64) -> Span {
+    if by > s.hi {
+        return Span { lo: s.lo, hi: s.lo }
+    }
+    let half = ramp(by, 0.0, 10.0)
+    if half > 2.0 {
+        return s
+    }
+    Span { lo: s.lo + half, hi: s.hi - half }
+}
+
+fn at(v: Vec<f64>, i: int) -> f64 {
+    if i < 0 {
+        return -1.0
+    }
+    v[i % 7]
+}
+
+fn main() {
+    let v = [0.5, 1.5, -2.5, 3.0, 0.25, 9.0, -0.0]
+    let span = Span { lo: 1.0, hi: 40.0 }
+    let mut a = 0.0
+    let mut b = 0
+    let mut c = 0
+    let mut f: f32 = 1.0
+    let mut n = 0
+    let mut w = 0.0
+    let mut i = 0
+    while i < 4000 {
+        let x = (i % 90) as f64 * 0.5
+        a += ramp(x, 10.0, 30.0) + at(v, i - 100)
+        b += bucket(i)
+        c += narrow(i) as int
+        f = single(f)
+        if inside(span, x) && !inside(span, x + 20.0) {
+            n += 1
+        }
+        let cut = clip(span, x * 0.3)
+        w += clip(cut, 1.0).hi - cut.lo
+        i += 1
+    }
+    println("${a} ${b} ${c} ${f} ${n} ${w}")
+}

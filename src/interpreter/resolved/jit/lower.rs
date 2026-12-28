@@ -253,6 +253,10 @@ pub(crate) struct Plan {
     pub(crate) retinl: bool,
     /// The unit inlines a pure helper call in expression position (`inline_pure.rs`, the `inlinepure` counter).
     pub(crate) pureinl: bool,
+    /// One of them has an early return, or an `if` is a value (`lower_value.rs`, the `purereturn` counter).
+    pub(crate) pureret: bool,
+    /// The unit copies a struct element of a vector into variables (`lower_struct.rs`, the `elemcopy` counter).
+    pub(crate) elemcopy: bool,
     /// A loop counter's increment has no overflow check (`ovf_elide.rs`, the `ovfelide` counter).
     pub(crate) ovfelide: bool,
     /// A row bounds check was left out (`bounds_elide.rs`, the `boundselide` counter).
@@ -353,6 +357,14 @@ pub(super) struct Lo<'a, 'i> {
     stmts: Vec<StmtRun>,
     /// `&&`/`||` blocks opened and not yet joined (a statement that fails inside one cannot fall back).
     pub(super) open_joins: usize,
+    /// The functions being inlined, innermost last (one per `frames` entry of a pure helper or method).
+    pub(super) callees: Vec<std::rc::Rc<crate::interpreter::engine::FuncDef>>,
+    /// Helpers and value `if`s that could not be finished once a branch was emitted (`lower_value.rs`): the unit is
+    /// lowered again with them left to the closures.
+    pub(super) left_out: std::collections::HashSet<usize>,
+    /// A helper with an early return was inlined (`Plan::pureret`); a struct element was copied into variables.
+    pub(super) pureret: bool,
+    pub(super) elemcopy: bool,
     /// Statements lowered to machine code (`stmts` holds those run by their closure code).
     pub(super) natives: usize,
     /// Row view shapes (`Plan::row_shapes`) with the slot each is for.
@@ -459,16 +471,50 @@ pub(crate) fn lower(
     refs: &[(&'static str, usize, Class)],
     ptr: CTy,
 ) -> Result<Plan, String> {
-    let sig = func.signature.clone();
-    match lower_versioned(func, fctx, it, root, reg, refs, ptr, it.jit_inline_step) {
+    match lower_leaving_out(func, fctx, it, root, reg, refs, ptr, it.jit_inline_step) {
         // a step call that could not be inlined refused the unit: lower it again without inlining (`inline_step.rs`)
         Err(_) if it.jit_inline_step => {
-            *func = Function::new();
-            func.signature = sig;
-            *fctx = FunctionBuilderContext::new();
-            lower_versioned(func, fctx, it, root, reg, refs, ptr, false)
+            restart(func, fctx);
+            lower_leaving_out(func, fctx, it, root, reg, refs, ptr, false)
         }
         r => r,
+    }
+}
+
+/// An empty function with `func`'s signature, for another attempt at the unit.
+fn restart(func: &mut Function, fctx: &mut FunctionBuilderContext) {
+    let sig = func.signature.clone();
+    *func = Function::new();
+    func.signature = sig;
+    *fctx = FunctionBuilderContext::new();
+}
+
+/// Lower the unit, again after every attempt that refused it because a helper could not be finished
+/// (`lower_value.rs`), leaving that helper to the closures.
+#[allow(clippy::too_many_arguments)]
+fn lower_leaving_out(
+    func: &mut Function,
+    fctx: &mut FunctionBuilderContext,
+    it: &mut Interpreter,
+    root: Root,
+    reg: &Reg,
+    refs: &[(&'static str, usize, Class)],
+    ptr: CTy,
+    step_ok: bool,
+) -> Result<Plan, String> {
+    let mut left_out = std::collections::HashSet::new();
+    loop {
+        let known = left_out.len();
+        match lower_versioned(func, fctx, it, root, reg, refs, ptr, step_ok, &mut left_out) {
+            // each round leaves out one more, so the rounds end
+            Err(why) if left_out.len() > known => {
+                if it.jit_debug {
+                    eprintln!("[jit] lowered again without a helper: {why}");
+                }
+                restart(func, fctx);
+            }
+            r => return r,
+        }
     }
 }
 
@@ -482,12 +528,13 @@ fn lower_versioned(
     refs: &[(&'static str, usize, Class)],
     ptr: CTy,
     step_ok: bool,
+    left_out: &mut std::collections::HashSet<usize>,
 ) -> Result<Plan, String> {
     // `hoisted`/`hoistfail` count the fast/slow copies of the versioned loops; the switch is `hoist` (all three names are accepted, so the firing gate can name the counter)
     let versioning = !(it.fast_off("hoist") || it.fast_off("hoisted") || it.fast_off("hoistfail"));
     let sig = func.signature.clone();
     let mode = if versioning { Mode::Analyze } else { Mode::Plain };
-    let (plan, info, _) = lower_pass(func, fctx, it, root, reg, refs, ptr, mode, Info::new(), step_ok)?;
+    let (plan, info, _) = lower_pass(func, fctx, it, root, reg, refs, ptr, mode, Info::new(), step_ok, left_out)?;
     // a loop with hoistable vector guards (`hoist.rs::vbind_enter`; switch `nofast-vbindhoist`) also needs pass B
     let any = super::kinds::mutant(it, "vbindany");
     let vbind = !it.fast_off("vbindhoist");
@@ -496,7 +543,7 @@ fn lower_versioned(
     }
     let mut f2 = Function::new();
     f2.signature = sig;
-    match lower_pass(&mut f2, fctx, it, root, reg, refs, ptr, Mode::Version, info, step_ok) {
+    match lower_pass(&mut f2, fctx, it, root, reg, refs, ptr, Mode::Version, info, step_ok, left_out) {
         Ok((plan2, _, false)) => {
             *func = f2;
             Ok(plan2)
@@ -517,6 +564,7 @@ fn lower_pass(
     mode: Mode,
     info: Info,
     step_ok: bool,
+    left_out: &mut std::collections::HashSet<usize>,
 ) -> Result<(Plan, Info, bool), String> {
     let it_fast_off = it.fast_off("pushinl");
     let mut b = FunctionBuilder::new(func, fctx);
@@ -547,6 +595,10 @@ fn lower_pass(
         f32ops: false,
         f32cell: false,
         open_joins: 0,
+        callees: Vec::new(),
+        left_out: left_out.clone(),
+        pureret: false,
+        elemcopy: false,
         natives: 0,
         row_shapes: Vec::new(),
         mode,
@@ -625,6 +677,7 @@ fn lower_pass(
         _ => return Err("not a loop".into()),
     };
     if !ok {
+        *left_out = lo.left_out;
         return Err(lo.why.unwrap_or_default());
     }
     // test-only switch `nofast-f32units` (debug builds): a unit with an f32 value is refused, as before the f32 stage
@@ -653,7 +706,7 @@ fn lower_pass(
     let debug = lo.it.jit_debug.then_some(if mode == Mode::Analyze { "pass A" } else { "pass B" });
     let base = lo.shadow_base;
     let nbuf = if base > 0 { 2 * base + 1 } else { lo.vars.len() };
-    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, ovfelide: lo.ovfelide, boundselide: lo.bnd.elided, nextelide: lo.nextelide, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf, shadow: base, exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
+    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, pureret: lo.pureret, elemcopy: lo.elemcopy, ovfelide: lo.ovfelide, boundselide: lo.bnd.elided, nextelide: lo.nextelide, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf, shadow: base, exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
     let (info, broken) = (lo.info, lo.broken);
     // mutant `dropkeptb`: pass B's prune drops the assignments' stores it keeps
     let drop_assign = mode == Mode::Version && lo.it.mutant("dropkeptb");

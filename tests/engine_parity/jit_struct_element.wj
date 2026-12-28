@@ -1,0 +1,127 @@
+// A struct element of a vector used whole in a hot loop: bound to a local, passed to a helper and to a method, taken
+// from a call. The local is a copy, so neither side sees the other's later writes.
+struct Vec3 {
+    x: f64,
+    y: f64,
+    z: f64,
+}
+
+struct Tag {
+    id: int,
+    weight: f32,
+    small: u8,
+    on: bool,
+}
+
+impl Vec3 {
+    fn new(x: f64, y: f64, z: f64) -> Vec3 {
+        Vec3 { x: x, y: y, z: z }
+    }
+
+    fn unit(axis: int) -> Self {
+        if axis == 0 {
+            return Self { x: 1.0, y: 0.0, z: 0.0 }
+        }
+        if axis == 1 { Vec3::new(0.0, 1.0, 0.0) } else { Vec3::new(0.0, 0.0, 1.0) }
+    }
+
+    fn sub(self, o: Vec3) -> Vec3 {
+        Vec3::new(self.x - o.x, self.y - o.y, self.z - o.z)
+    }
+
+    fn dot(self, o: Vec3) -> f64 {
+        self.x * o.x + self.y * o.y + self.z * o.z
+    }
+}
+
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
+}
+
+// where a ray from `o` along `d` meets the triangle `a b c`, or -1
+fn meets(o: Vec3, d: Vec3, a: Vec3, b: Vec3, c: Vec3) -> f64 {
+    let e = b.sub(a)
+    let f = c.sub(a)
+    let p = cross(d, f)
+    let det = e.dot(p)
+    if det.abs() < 0.000001 {
+        return -1.0
+    }
+    let t = o.sub(a)
+    let u = t.dot(p) / det
+    if u < 0.0 || u > 1.0 {
+        return -1.0
+    }
+    let q = cross(t, e)
+    let w = d.dot(q) / det
+    if w < 0.0 || u + w > 1.0 {
+        return -1.0
+    }
+    f.dot(q) / det
+}
+
+fn heavy(t: Tag) -> int {
+    if !t.on {
+        return 0
+    }
+    if t.weight > 1.5 { t.id + t.small as int } else { -1 }
+}
+
+fn main() {
+    let mut points: Vec<Vec3> = Vec::new()
+    let mut tags: Vec<Tag> = Vec::new()
+    let mut i = 0
+    while i < 60 {
+        let (a, b) = (i * 7 % 11, i * 5 % 13)
+        points.push(Vec3::new(a as f64 - 5.0, b as f64 - 6.0, (i % 4) as f64 + 2.0))
+        tags.push(Tag { id: i, weight: i as f32 * 0.1, small: (i * 9 % 256) as u8, on: i % 3 != 0 })
+        i += 1
+    }
+
+    let o = Vec3 { x: 0.0, y: 0.0, z: -4.0 }
+    let mut hits = 0
+    let mut far = 0.0
+    let mut r = 0
+    while r < 40 {
+        let d = Vec3::new((r % 8) as f64 * 0.1 - 0.4, (r / 8) as f64 * 0.1 - 0.2, 1.0)
+        let mut k = 0
+        while k + 2 < 60 {
+            let t = meets(o, d, points[k], points[k + 1], points[k + 2])
+            if t > 0.0 {
+                hits += 1
+                far = if t > far { t } else { far }
+            }
+            k += 3
+        }
+        r += 1
+    }
+    println("${hits} ${far}")
+
+    // the copy and the element go separate ways
+    let mut s = 0.0
+    let mut n = 0
+    let mut j = 0
+    while j < 59 {
+        let mut p = points[j]
+        points[j].x = points[j].x + 1.0
+        p.y = p.y * 2.0
+        let q = points[j + 1]
+        s += p.x - points[j].x + p.dot(q) + points[j].dot(Vec3::unit(j % 3))
+        points[j + 1].z = p.z
+        n += heavy(tags[j]) + heavy(tags[j + 1])
+        j += 1
+    }
+    println("${s} ${n} ${points[58].x} ${points[59].z}")
+
+    // the copy is rebuilt for a statement the closures run, and keeps what it wrote back
+    j = 0
+    while j < 12 {
+        let mut p = points[j]
+        p.x = p.x * 0.5
+        points[j] = p
+        println("${p.x} ${p.y} ${points[j].x}")
+        s += p.x + points[j].x
+        j += 1
+    }
+    println("${s}")
+}

@@ -106,7 +106,7 @@ impl Lo<'_, '_> {
                 let v = self.expr(expr)?;
                 self.cast(v, type_)?
             }
-            Expression::FieldAccess { object, field, .. } if self.struct_valued(object) => self.struct_field(object, field)?,
+            Expression::FieldAccess { object, field, .. } if !matches!(object, Expression::Index { .. }) && self.struct_valued(object) => self.struct_field(object, field)?,
             Expression::Index { .. } | Expression::FieldAccess { .. } => {
                 let t = self.target(e)?;
                 self.load(&t)?
@@ -123,6 +123,7 @@ impl Lo<'_, '_> {
             // `let c = match m.get(&k) { .. }`: a block whose only statement is the `match`
             Expression::Block { statements, .. } => match statements.as_slice() {
                 [Statement::Match { value, arms, .. }] => self.map_match(value, arms, true)??,
+                [s @ Statement::If { .. }] => self.if_value(s)?,
                 _ => return None,
             },
             _ => return None,
@@ -712,13 +713,7 @@ impl Lo<'_, '_> {
                 let (slot, Class::Vec(Elem::Struct(shape))) = handle(self, object)? else { return None };
                 let i = self.expr(index)?;
                 matches!(i.ty, Ty::Int(_)).then_some(())?;
-                let var = match index {
-                    Expression::Identifier { name, .. } => match self.lookup(name) {
-                        Some(Bind::Var(id)) => Some((*id, name.as_str())),
-                        _ => None,
-                    },
-                    _ => None,
-                };
+                let var = self.index_var(index);
                 Target::IndexField(slot, shape, i, field.as_str(), var)
             }
             Expression::FieldAccess { object, field, .. } => {
@@ -727,6 +722,22 @@ impl Lo<'_, '_> {
             }
             _ => return None,
         })
+    }
+
+    /// The variable an index expression is, if it is one (a hoisted row view needs its name).
+    pub(super) fn index_var(&self, index: E) -> Option<(usize, &'static str)> {
+        match index {
+            Expression::Identifier { name, .. } => match self.lookup(name) {
+                Some(Bind::Var(id)) => Some((*id, name.as_str())),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// `v[i].f` with the index already evaluated.
+    pub(super) fn element_field(&mut self, slot: usize, shape: &Shape, i: Val, f: &'static str, var: Option<(usize, &'static str)>) -> Option<Val> {
+        self.load(&Target::IndexField(slot, shape.clone(), i, f, var))
     }
 
     /// Read a target (its type is the one seen at entry; another one leaves the loop).

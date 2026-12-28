@@ -1,0 +1,25 @@
+// An element past the end, copied whole: the walker's failure, with the locals of the turn before it.
+struct Pair {
+    a: int,
+    b: f64,
+}
+
+fn sum(p: Pair, q: Pair) -> f64 { (p.a + q.a) as f64 + p.b * q.b }
+
+fn main() {
+    println("start")
+    let mut v: Vec<Pair> = Vec::new()
+    let mut i = 0
+    while i < 30 {
+        v.push(Pair { a: i, b: i as f64 * 0.5 })
+        i += 1
+    }
+    let mut s = 0.0
+    let mut k = 0
+    while k < 40 {
+        let first = v[k]
+        s += sum(first, v[k + 1])
+        k += 1
+    }
+    println("${s}")
+}
