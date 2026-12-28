@@ -16,6 +16,8 @@ pub struct ParseShare {
     hits: AtomicU64,
     misses: AtomicU64,
     mismatches: AtomicU64,
+    /// Test programs found with this share (`loader::TestProgram::find`): one per test file of a run.
+    programs: AtomicU64,
     /// The resolver's result per program: the files (by the address of their shared parse), the dependency names and
     /// the entry's kind. The bound names do not depend on the test that loads them, so one resolve serves the run.
     resolved: Mutex<HashMap<ResolveKey, Arc<ResolvedProgram<'static>>>>,
@@ -41,11 +43,22 @@ impl ParseShare {
     pub fn mismatches(&self) -> u64 {
         self.mismatches.load(Relaxed)
     }
+    /// How many times a test file's program was found (walked, read and parsed) with this share. A run finds it once
+    /// per test file, however many tests the file has (gate: tests/interpreter_test_load_count_test.rs).
+    pub fn programs_found(&self) -> u64 {
+        self.programs.load(Relaxed)
+    }
+    pub(super) fn note_program_found(&self) {
+        self.programs.fetch_add(1, Relaxed);
+    }
     /// The `[fast]` line of `WJ_JIT_DEBUG` for a test run.
     pub fn line(&self) -> String {
         let (h, m) = self.counts();
         let (rh, rm) = self.resolve_counts();
-        format!("[fast] parseshare hits {h} misses {m}\n[fast] resolveshare hits {rh} misses {rm}")
+        format!(
+            "[fast] parseshare hits {h} misses {m} programs {}\n[fast] resolveshare hits {rh} misses {rm}",
+            self.programs_found()
+        )
     }
 
     /// (hits, misses) of `resolved`: a miss is one whole-program resolve run, a hit one skipped.

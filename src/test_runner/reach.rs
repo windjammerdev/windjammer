@@ -249,9 +249,13 @@ fn script_sources(entry: &Path) -> Result<Vec<SourceFile>, String> {
         module_path: Vec::new(),
         roots: script_module_roots(entry),
     };
-    let found = script_modules::walk(entry, &start, script_modules::Reach::Roots, |s| {
-        parse(&s.file).map(|p| Some((Seen, p)))
-    })?;
+    let found = script_modules::walk(
+        entry,
+        &start,
+        script_modules::Reach::Roots,
+        &crate::module_system::fs_memo::FsMemo::new(),
+        |s| parse(&s.file).map(|p| Some((Seen, p))),
+    )?;
     Ok(found.into_iter().map(|(s, _)| s).collect())
 }
 

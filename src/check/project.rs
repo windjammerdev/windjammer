@@ -519,7 +519,10 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
             let mut d = Diagnostic::error("WJ0006", m.message());
             let at = Some(crate::source_map::Location { file: m.file.clone(), line: m.location.line, column: m.location.column });
             let sp = span_for(&at, &m.name).or_else(|| {
-                let p = by_file.values().find(|p| crate::module_system::script_modules::same_file(Path::new(&p.file), &m.file))?;
+                let memo = crate::module_system::fs_memo::FsMemo::new();
+                let p = by_file
+                    .values()
+                    .find(|p| memo.same_file(Path::new(&p.file), &m.file))?;
                 let ix = SourceIndex::new(p.file.clone(), &p.text);
                 Locator::new(&ix).first_use(&m.name)
             });

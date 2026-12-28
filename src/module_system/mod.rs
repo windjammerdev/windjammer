@@ -9,6 +9,7 @@
 //! This is NOT just copying Rust's module system!
 //! Windjammer infers structure while Rust forces manual declaration.
 
+pub mod fs_memo;
 mod generated_header;
 pub(crate) mod import_resolution;
 pub(crate) mod module_graph;

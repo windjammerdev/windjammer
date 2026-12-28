@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A parsed program file placed in the module tree.
+#[derive(Clone)]
 pub struct LoadedFile {
     pub module_path: Vec<String>,
     pub file: PathBuf,
@@ -112,10 +113,17 @@ impl crate::module_system::script_modules::Walked for LoadedFile {
 /// `wj check` covers a script by (`module_system::script_modules`).
 pub fn script_sources(entry: &Path, share: Option<&super::parse_share::ParseShare>) -> Result<Vec<LoadedFile>, RuntimeError> {
     use crate::module_system::{project::script_module_roots, script_modules};
-    let start = script_modules::Start { module_path: Vec::new(), roots: script_module_roots(entry) };
-    let found = script_modules::walk(entry, &start, script_modules::Reach::Roots, |s| {
-        parse_files(std::slice::from_ref(s), share).map(|mut one| one.pop())
-    })?;
+    let start = script_modules::Start {
+        module_path: Vec::new(),
+        roots: script_module_roots(entry),
+    };
+    let found = script_modules::walk(
+        entry,
+        &start,
+        script_modules::Reach::Roots,
+        &crate::module_system::fs_memo::FsMemo::new(),
+        |s| parse_files(std::slice::from_ref(s), share).map(|mut one| one.pop()),
+    )?;
     // a `use crate::name` that names nothing, with no wj.toml to say where the crate root is, is refused here, not
     // left to fail at the first use of what it names (`wj check` reports the same: `check::project`)
     if let Some(missing) = script_modules::missing_crate_modules_in(entry, &start, &found).first() {

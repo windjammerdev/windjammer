@@ -29,6 +29,12 @@ module paths of a program, shared by the compiler, the resolver and the interpre
 modules its `use` lines reach), shared by `wj build` and the `wj test` harness so both declare the same modules.
 `script_modules::{walk, reached_files, start_of}`: the modules a program started from one file reaches; one walk for the
 checker (`Reach::Build`, every file a build or a run can load) and the interpreter (`Reach::Roots`).
+`fs_memo::FsMemo`: what one pass of a run learns about the file system (canonical paths, `is_file`, directory listings,
+module files, file texts and their parsed items), so a pass over many test files of one tree reads each file once and
+canonicalizes each path once. A run owns its memos and passes them down; the `*_in` forms take one
+(`script_modules::{reached_files_in, start_of_in, path_under_in}`, `check::files::collect_in`), and the plain forms
+build a fresh memo per call. `FsMemo::counts` is the work a memo did (gates: tests/test_programs_scaling_test.rs,
+tests/durable_sites_cache_test.rs).
 `sources::package_crate_root`: the package and crate root a test file runs in, for the interpreter and `wj test`'s checks.
 `sources::{test_program_sources, TestProgram}`: the files of the program a package's test file runs in and the module
 path it is mounted at, shared by the interpreter's loader and `wj test --reaching`.
