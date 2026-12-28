@@ -121,6 +121,7 @@ rejection. The host's first frame is its cache key; a binary that announces anot
 | `&T` (incl. `&Vec<u8>` for Rust `&[u8]`) | decoded `T`, passed `&a0` | deref coercion does `&Vec<T>` to `&[T]`, as in the compiled call site |
 | `&mut T` | decoded `T`, passed `&mut a0`, sent back | copy-in/copy-out; the interpreter writes the place (`v` or `&mut v` at the call site) |
 | crate types (`Regex`, `Cow<str>`) | not yet | next rung: opaque handles (below) |
+| `[T; N]` | `[T; N]`, owned | the `Vec` wire layout; a length other than `N` is an error on either side, never truncated |
 
 The shim writes the declared return type on its binding (`let r: usize = ::strsim::levenshtein(&a0, &a1);`), so a
 surface that disagrees with the crate fails the host build exactly where it would fail the compiled build.
@@ -204,6 +205,10 @@ impl Error {
   table; decoding one by value (`self`, or an owned parameter) takes it out (later use of that handle is an error
   naming the id). `&self` / `&T` / `&mut T` parameters take the value out after every argument decoded, call, and put it
   back, so a failed decode loses nothing; a `&mut` handle needs no copy-out (the value never left the host).
+- **Copy handles.** `@copy pub struct Grid {}` marks a crate type that is `Copy` in Rust. Decoding one by value
+  copies it out of the table instead of taking it, so `cells(g, ..)` twice works as it does compiled (where `g` is
+  copied). The host's `hcopy` is bounded by `T: Copy`, so a `@copy` type the crate does not derive `Copy` for fails
+  the host build. `@copy` takes no arguments and is refused on a value struct (already copied field by field).
 - **Interpreter:** a handle is a `Value::Native` (`crate_host::handle`), shared by copies; the last copy's `Drop`
   queues the id, and the next request first sends one `__wj_release` frame with every queued id. A method call on a
   handle (`re.is_match(s)`) dispatches to `crate::Type::method` with the receiver first; `Type::new(..)` and

@@ -24,8 +24,15 @@ pub enum WireTy {
     Option(Box<WireTy>),
     Result(Box<WireTy>, Box<WireTy>),
     Tuple(Vec<WireTy>),
+    /// A fixed-size array (`[T; N]`): the Vec layout with exactly `N` elements, a list in the program.
+    Array(Box<WireTy>, usize),
     /// An opaque crate type (`crate::Type`, ADR-0031): the value lives in the host, the program holds a handle.
-    Handle(String),
+    /// `copy` (the surface declares `@copy pub struct T {}`, the crate's type is `Copy`): passing it by value copies
+    /// it out of the host's table instead of moving it, so the handle stays valid, as the Rust value does.
+    Handle {
+        name: String,
+        copy: bool,
+    },
     /// A value struct (`crate::Type` with the surface's fields in declaration order, ADR-0031 "Value structs"): copied
     /// across field by field, encoded exactly as a tuple of its fields.
     Struct { name: String, fields: Vec<(String, WireTy)> },
@@ -81,6 +88,8 @@ pub struct Opaque<'a> {
     pub values: &'a [crate::package::rust_surface::ValueStruct],
     /// `(local name, other_crate::Type)` of every imported type (`rust_surface::Surface::imported_types`).
     pub imports: &'a [(String, String)],
+    /// `crate::Type` of every `@copy` opaque type of the crates in scope (`rust_surface::RustCrates::copy_types`).
+    pub copies: &'a [String],
     /// The type of the `impl` block being read (what `Self` names).
     pub self_ty: Option<&'a str>,
 }
@@ -88,10 +97,20 @@ pub struct Opaque<'a> {
 impl Opaque<'_> {
     fn handle(&self, name: &str) -> Option<WireTy> {
         let name = if name == "Self" { self.self_ty? } else { name };
-        if self.types.iter().any(|t| t == name) {
-            return Some(WireTy::Handle(format!("{}::{name}", self.krate)));
-        }
-        self.imports.iter().find(|(local, _)| local == name).map(|(_, qualified)| WireTy::Handle(qualified.clone()))
+        let qualified = if self.types.iter().any(|t| t == name) {
+            format!("{}::{name}", self.krate)
+        } else {
+            self.imports
+                .iter()
+                .find(|(local, _)| local == name)?
+                .1
+                .clone()
+        };
+        let copy = self.copies.contains(&qualified);
+        Some(WireTy::Handle {
+            name: qualified,
+            copy,
+        })
     }
 }
 
@@ -155,9 +174,17 @@ fn wire_rec(t: &Type, o: &Opaque<'_>, outer: &mut Vec<String>) -> Result<WireTy,
         },
         Type::Vec(inner) => WireTy::Vec(Box::new(wire_rec(inner, o, outer)?)),
         Type::Option(inner) => WireTy::Option(Box::new(wire_rec(inner, o, outer)?)),
-        Type::Result(a, b) => WireTy::Result(Box::new(wire_rec(a, o, outer)?), Box::new(wire_rec(b, o, outer)?)),
+        Type::Result(a, b) => WireTy::Result(
+            Box::new(wire_rec(a, o, outer)?),
+            Box::new(wire_rec(b, o, outer)?),
+        ),
         Type::Tuple(ts) if ts.is_empty() => WireTy::Unit,
-        Type::Tuple(ts) => WireTy::Tuple(ts.iter().map(|t| wire_rec(t, o, outer)).collect::<Result<_, _>>()?),
+        Type::Tuple(ts) => WireTy::Tuple(
+            ts.iter()
+                .map(|t| wire_rec(t, o, outer))
+                .collect::<Result<_, _>>()?,
+        ),
+        Type::Array(inner, n) => WireTy::Array(Box::new(wire_rec(inner, o, outer)?), *n),
         Type::Parameterized(n, args) => match (n.as_str(), args.as_slice()) {
             ("Vec", [a]) => WireTy::Vec(Box::new(wire_rec(a, o, outer)?)),
             ("Option", [a]) => WireTy::Option(Box::new(wire_rec(a, o, outer)?)),
@@ -180,7 +207,7 @@ fn param_in(t: &Type, o: &Opaque<'_>) -> Result<(Pass, WireTy), String> {
     }
 }
 
-const SUPPORTED: &str = "the crate host carries integers, floats, bool, char, string, Vec, Option, Result, tuples, opaque types declared as `pub struct T {}` and references to them, and value structs declared with their fields";
+const SUPPORTED: &str = "the crate host carries integers, floats, bool, char, string, Vec, Option, Result, tuples, fixed-size arrays `[T; N]`, opaque types declared as `pub struct T {}` and references to them, and value structs declared with their fields";
 
 /// The host signature of one surface function, or why it cannot cross (naming the function and the type).
 #[cfg(test)]
@@ -291,8 +318,16 @@ mod tests {
         let text = "pub struct Counter {}\nimpl Counter {\n    pub fn new(start: i64) -> Counter\n    pub fn bump(&mut self) -> i64\n    pub fn get(&self) -> i64\n    pub fn twin(&self) -> Option<Self>\n}\npub fn total(c: &Counter, n: i64) -> i64\n";
         let s = crate::package::rust_surface::parse_surface("ctr", PathBuf::from("rust/ctr.wji"), text.to_string());
         assert!(s.problems.is_empty(), "{:?}", s.problems);
-        let h = WireTy::Handle("ctr::Counter".into());
-        let free = Opaque { krate: "ctr", types: &s.types, values: &s.values, ..Opaque::default() };
+        let h = WireTy::Handle {
+            name: "ctr::Counter".into(),
+            copy: false,
+        };
+        let free = Opaque {
+            krate: "ctr",
+            types: &s.types,
+            values: &s.values,
+            ..Opaque::default()
+        };
         let total = crate_fn_sig_in(&free, s.get("total").unwrap()).unwrap();
         assert_eq!(total.params[0], ("c".into(), Pass::Borrow, h.clone()));
         let m = Opaque { self_ty: Some("Counter"), ..free.clone() };
@@ -314,8 +349,16 @@ mod tests {
         let s = crate::package::rust_surface::parse_surface("probe_testing", PathBuf::from("rust/probe_testing.wji"), text.to_string());
         assert!(s.problems.is_empty(), "{:?}", s.problems);
         let imports = s.imported_types();
-        let o = Opaque { krate: "probe_testing", types: &s.types, imports: &imports, ..Opaque::default() };
-        let h = WireTy::Handle("probe::Device".into());
+        let o = Opaque {
+            krate: "probe_testing",
+            types: &s.types,
+            imports: &imports,
+            ..Opaque::default()
+        };
+        let h = WireTy::Handle {
+            name: "probe::Device".into(),
+            copy: false,
+        };
         let open = crate_fn_sig_in(&o, s.get("open_fake").unwrap()).unwrap();
         assert_eq!((open.path().as_str(), &open.ret), ("probe_testing::open_fake", &h));
         let relabel = crate_fn_sig_in(&o, s.get("relabel").unwrap()).unwrap();
@@ -376,5 +419,96 @@ mod tests {
         assert!(e.contains("Node (a value struct that contains itself)"), "{e}");
         let e = crate_fn_sig_in(&o, s.get("g").unwrap()).unwrap_err();
         assert!(e.contains("(field `Bad.m`)"), "{e}");
+    }
+
+    #[test]
+    fn copy_types_are_copy_handles_here_and_where_they_are_imported() {
+        let text = "@copy pub struct Grid {}
+pub struct Plain {}
+pub fn cells(g: Grid, p: &Plain) -> u32
+";
+        let s = crate::package::rust_surface::parse_surface(
+            "cpx",
+            PathBuf::from("rust/cpx.wji"),
+            text.to_string(),
+        );
+        assert!(s.problems.is_empty(), "{:?}", s.problems);
+        let copies = vec!["cpx::Grid".to_string()];
+        let o = Opaque {
+            krate: "cpx",
+            types: &s.types,
+            copies: &copies,
+            ..Opaque::default()
+        };
+        let cells = crate_fn_sig_in(&o, s.get("cells").unwrap()).unwrap();
+        assert_eq!(
+            cells.params[0],
+            (
+                "g".into(),
+                Pass::Owned,
+                WireTy::Handle {
+                    name: "cpx::Grid".into(),
+                    copy: true
+                }
+            )
+        );
+        assert_eq!(
+            cells.params[1],
+            (
+                "p".into(),
+                Pass::Borrow,
+                WireTy::Handle {
+                    name: "cpx::Plain".into(),
+                    copy: false
+                }
+            )
+        );
+        let other = crate::package::rust_surface::parse_surface(
+            "cpx_testing",
+            PathBuf::from("rust/t.wji"),
+            "use cpx::{Grid}
+pub fn grid() -> Grid
+"
+            .to_string(),
+        );
+        let imports = other.imported_types();
+        let o = Opaque {
+            krate: "cpx_testing",
+            imports: &imports,
+            copies: &copies,
+            ..Opaque::default()
+        };
+        assert_eq!(
+            crate_fn_sig_in(&o, other.get("grid").unwrap()).unwrap().ret,
+            WireTy::Handle {
+                name: "cpx::Grid".into(),
+                copy: true
+            }
+        );
+    }
+
+    #[test]
+    fn fixed_size_arrays_cross_with_their_length() {
+        let got = sigs(
+            "pub fn scale(dims: [u32; 3], k: u32) -> [u32; 3]
+pub fn rows(m: &[[f32; 2]; 2]) -> Vec<[u8; 4]>
+",
+        );
+        let scale = got[0].clone().unwrap();
+        let u3 = WireTy::Array(Box::new(WireTy::Int("u32")), 3);
+        assert_eq!(
+            (&scale.params[0], &scale.ret),
+            (&("dims".into(), Pass::Owned, u3.clone()), &u3)
+        );
+        let rows = got[1].clone().unwrap();
+        let f2 = WireTy::Array(Box::new(WireTy::Float("f32")), 2);
+        assert_eq!(
+            rows.params[0],
+            ("m".into(), Pass::Borrow, WireTy::Array(Box::new(f2), 2))
+        );
+        assert_eq!(
+            rows.ret,
+            WireTy::Vec(Box::new(WireTy::Array(Box::new(WireTy::Int("u8")), 4)))
+        );
     }
 }

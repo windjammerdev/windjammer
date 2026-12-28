@@ -59,6 +59,9 @@ pub struct Surface {
     pub fns: Vec<&'static FunctionDecl<'static>>,
     /// Opaque crate types (`pub struct Regex {}`: no fields; values live in the crate, ADR-0031 handles).
     pub types: Vec<String>,
+    /// Those of `types` declared `@copy pub struct T {}`: the crate's type is `Copy`, so passing a handle by value copies
+    /// the value out of the host's table and the handle stays valid (ADR-0031 "Copy handles").
+    pub copies: Vec<String>,
     /// Value structs (`pub struct Pair { a: u32, b: string }`, ADR-0031 "Value structs"): copied across the pipe field
     /// by field in declaration order; the fields must be the Rust struct's (the crate host's build checks them).
     pub values: Vec<ValueStruct>,
@@ -121,6 +124,18 @@ pub struct RustCrates {
 impl RustCrates {
     pub fn surface(&self, crate_name: &str) -> Option<&Surface> {
         self.surfaces.iter().find(|s| s.crate_name == crate_name)
+    }
+
+    /// `crate::Type` of every `@copy` opaque type of every surface, so an imported type is `@copy` as it is declared.
+    pub fn copy_types(&self) -> Vec<String> {
+        self.surfaces
+            .iter()
+            .flat_map(|s| {
+                s.copies
+                    .iter()
+                    .map(move |t| format!("{}::{t}", s.crate_name))
+            })
+            .collect()
     }
 
     pub(crate) fn is_generated(&self, name: &str) -> bool {
@@ -333,6 +348,7 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
     let mut problems = Vec::new();
     let mut fns = Vec::new();
     let mut types: Vec<String> = Vec::new();
+    let mut copies: Vec<String> = Vec::new();
     let mut values: Vec<ValueStruct> = Vec::new();
     let mut methods = Vec::new();
     let mut imports: Vec<SurfaceImport> = Vec::new();
@@ -364,10 +380,26 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
                         Ok(found) => imports.extend(found),
                         Err(p) => problems.push(p),
                     },
-                    Item::Struct { decl, .. } if decl.tuple_fields.is_none() && decl.type_params.is_empty() && is_value_struct(decl) => {
+                    Item::Struct { decl, location } if decl.tuple_fields.is_none() && decl.type_params.is_empty() && is_value_struct(decl) => {
+                        if decl.decorators.iter().any(|d| d.name == "copy") {
+                            problems.push(SurfaceProblem {
+                                line: location.as_ref().map(|l| l.line).unwrap_or(0),
+                                message: format!("`@copy struct {}`: a value struct is already copied field by field; `@copy` marks an opaque type (`@copy pub struct {} {{}}`) whose Rust type is `Copy`", decl.name, decl.name),
+                            });
+                        }
                         values.push(ValueStruct { name: decl.name.clone(), fields: decl.fields.iter().map(|f| (f.name.clone(), f.field_type.clone())).collect() });
                     }
-                    Item::Struct { decl, .. } if decl.tuple_fields.is_none() && decl.type_params.is_empty() => {
+                    Item::Struct { decl, location } if decl.tuple_fields.is_none() && decl.type_params.is_empty() => {
+                        if let Some(d) = decl.decorators.iter().find(|d| d.name == "copy") {
+                            if d.arguments.is_empty() {
+                                copies.push(decl.name.clone());
+                            } else {
+                                problems.push(SurfaceProblem {
+                                    line: location.as_ref().map(|l| l.line).unwrap_or(0),
+                                    message: format!("`@copy` on `struct {}` takes no arguments", decl.name),
+                                });
+                            }
+                        }
                         types.push(decl.name.clone());
                     }
                     Item::Struct { decl, location } => problems.push(SurfaceProblem {
@@ -412,7 +444,20 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
         }
         seen.push(&i.name);
     }
-    Surface { crate_name: crate_name.to_string(), path, text, fns, types, values, methods, imports, problems, generated, skipped }
+    Surface {
+        crate_name: crate_name.to_string(),
+        path,
+        text,
+        fns,
+        types,
+        copies,
+        values,
+        methods,
+        imports,
+        problems,
+        generated,
+        skipped,
+    }
 }
 
 #[cfg(test)]
@@ -430,6 +475,35 @@ mod tests {
         assert_eq!(s.fns.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["f", "g"]);
         assert_eq!(s.get("f").unwrap().parameters.len(), 1);
         assert!(s.get("h").is_none());
+    }
+
+    #[test]
+    fn copy_marks_opaque_types_only() {
+        let s = surface("@copy\npub struct Grid {}\npub struct Counter {}\n");
+        assert!(s.problems.is_empty(), "{:?}", s.problems);
+        assert_eq!(
+            (s.types.as_slice(), s.copies.as_slice()),
+            (
+                &["Grid".to_string(), "Counter".to_string()][..],
+                &["Grid".to_string()][..]
+            )
+        );
+        let bad =
+            surface("@copy\npub struct V {\n    x: int,\n}\n@copy(deep: true)\npub struct H {}\n");
+        assert_eq!(bad.problems.len(), 2, "{:?}", bad.problems);
+        assert!(
+            bad.problems[0]
+                .message
+                .contains("a value struct is already copied"),
+            "{:?}",
+            bad.problems
+        );
+        assert!(
+            bad.problems[1].message.contains("takes no arguments"),
+            "{:?}",
+            bad.problems
+        );
+        assert!(bad.copies.is_empty());
     }
 
     #[test]

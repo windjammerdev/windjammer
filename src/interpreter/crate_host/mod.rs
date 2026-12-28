@@ -148,7 +148,10 @@ fn wire_type(t: &WireTy) -> crate::parser::Type {
         WireTy::Option(e) => Type::Option(Box::new(wire_type(e))),
         WireTy::Result(a, b) => Type::Result(Box::new(wire_type(a)), Box::new(wire_type(b))),
         WireTy::Tuple(ts) => Type::Tuple(ts.iter().map(wire_type).collect()),
-        WireTy::Handle(q) | WireTy::Struct { name: q, .. } => Type::Custom(q.rsplit("::").next().unwrap_or(q).to_string()),
+        WireTy::Array(e, n) => Type::Array(Box::new(wire_type(e)), *n),
+        WireTy::Handle { name: q, .. } | WireTy::Struct { name: q, .. } => {
+            Type::Custom(q.rsplit("::").next().unwrap_or(q).to_string())
+        }
     }
 }
 
@@ -240,7 +243,9 @@ impl Interpreter {
                 Expression::Unary { op: UnaryOp::MutRef, operand, .. } => *operand,
                 _ => *a,
             };
-            if sig.params.get(i).is_some_and(|(_, p, t)| *p == Pass::BorrowMut && !matches!(t, WireTy::Handle(_))) {
+            if sig.params.get(i).is_some_and(|(_, p, t)| {
+                *p == Pass::BorrowMut && !matches!(t, WireTy::Handle { .. })
+            }) {
                 if let Some(p) = self.resolve_place(inner)? {
                     out.push(Value::Ref(Box::new(p)));
                     continue;
@@ -267,7 +272,7 @@ impl Interpreter {
         let mut places = Vec::new();
         let mut plain = Vec::with_capacity(args.len());
         for (i, (a, (_, pass, t))) in args.into_iter().zip(&sig.params).enumerate() {
-            if *pass == Pass::BorrowMut && !matches!(t, WireTy::Handle(_)) {
+            if *pass == Pass::BorrowMut && !matches!(t, WireTy::Handle { .. }) {
                 places.push(a.clone());
             }
             let v = super::place::deref_value(a)?;
@@ -333,8 +338,14 @@ impl Interpreter {
         let n = u32::from_le_bytes(inp.get(..4).and_then(|b| b.try_into().ok()).ok_or_else(|| semantic(format!("`{path}`: empty reply")))?);
         inp = &inp[4..];
         let mk = |q: &str, id: u64| host.handle_value(q, id);
-        let ret = wire::decode_with(&mut inp, &sig.ret, &mk).map_err(|m| semantic(format!("`{path}`: {m}")))?;
-        let muts: Vec<&WireTy> = sig.params.iter().filter(|(_, p, t)| *p == Pass::BorrowMut && !matches!(t, WireTy::Handle(_))).map(|(_, _, t)| t).collect();
+        let ret = wire::decode_with(&mut inp, &sig.ret, &mk)
+            .map_err(|m| semantic(format!("`{path}`: {m}")))?;
+        let muts: Vec<&WireTy> = sig
+            .params
+            .iter()
+            .filter(|(_, p, t)| *p == Pass::BorrowMut && !matches!(t, WireTy::Handle { .. }))
+            .map(|(_, _, t)| t)
+            .collect();
         if n as usize != 1 + muts.len() {
             return Err(semantic(format!("`{path}`: the crate host sent {n} values, expected {}", 1 + muts.len())));
         }

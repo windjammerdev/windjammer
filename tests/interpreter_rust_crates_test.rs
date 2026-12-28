@@ -720,3 +720,85 @@ fn a_surface_field_that_is_not_the_crates_fails_the_host_build_naming_it() {
     let err = String::from_utf8_lossy(&i.stderr);
     assert!(err.contains("`vs::Pair.bb`") && err.contains("`vs::Two.y`") && err.contains("disagree with the crate's struct"), "{}", text(&i));
 }
+
+const CPX_LIB: &str = r#"
+#[derive(Clone, Copy)]
+pub struct Grid { w: u32, h: u32 }
+impl Grid {
+    pub fn new(w: u32, h: u32) -> Grid { Grid { w, h } }
+}
+pub fn cells(g: Grid, dims: [u32; 3]) -> u32 { g.w * g.h * dims[0] + dims[1] + dims[2] }
+pub fn scale(dims: [u32; 3], k: u32) -> [u32; 3] { [dims[0] * k, dims[1] * k, dims[2] * k] }
+"#;
+
+const CPX_SURFACE: &str = "\
+@copy
+pub struct Grid {}
+
+impl Grid {
+    pub fn new(w: u32, h: u32) -> Grid
+}
+
+pub fn cells(g: Grid, dims: [u32; 3]) -> u32
+pub fn scale(dims: [u32; 3], k: u32) -> [u32; 3]
+";
+
+const CPX_MAIN: &str = "\
+use cpx
+use cpx::Grid
+
+fn main() {
+    let g = Grid::new(2, 3)
+    let d: [u32; 3] = [4, 5, 6]
+    let a = cpx::cells(g, d)
+    let b = cpx::cells(g, d)
+    let k: u32 = 10
+    let s = cpx::scale(d, k)
+    println(\"${a} ${b} ${s[0]} ${s[1]} ${s[2]}\")
+}
+";
+
+fn cpx_project(lib: &str, surface: &str, main: &str) -> Project {
+    let p = Project::new("cpx = { path = \"../cpx\" }\n", main);
+    let c = p.root.parent().unwrap().join("cpx");
+    std::fs::create_dir_all(c.join("src")).unwrap();
+    std::fs::write(
+        c.join("Cargo.toml"),
+        "[package]\nname = \"cpx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    std::fs::write(c.join("src/lib.rs"), lib).unwrap();
+    std::fs::create_dir_all(p.root.join("rust")).unwrap();
+    std::fs::write(p.root.join("rust/cpx.wji"), surface).unwrap();
+    Project {
+        allow: Some("ffi=cpx"),
+        ..p
+    }
+}
+
+/// A `@copy` handle passed by value stays usable (the host copies it out of its table), and a
+/// `[T; N]` crosses both ways with its length.
+#[test]
+fn copy_handles_stay_after_a_by_value_call_and_arrays_cross_with_their_length() {
+    let p = cpx_project(CPX_LIB, CPX_SURFACE, CPX_MAIN);
+    let i = p.interp(&[]);
+    assert!(i.status.success(), "{}", text(&i));
+    // 2 * 3 * 4 + 5 + 6 = 35, twice from the same grid; [4, 5, 6] * 10
+    assert_eq!(stdout(&i), "35 35 40 50 60\n", "{}", text(&i));
+    equivalent(&i, &p.compiled()).unwrap();
+}
+
+#[test]
+fn a_copy_surface_type_the_crate_does_not_derive_copy_for_fails_the_host_build() {
+    let lib = CPX_LIB.replace("#[derive(Clone, Copy)]\n", "");
+    let p = cpx_project(&lib, CPX_SURFACE, CPX_MAIN).private_cache();
+    let i = p.interp(&[]);
+    assert!(!i.status.success(), "{}", text(&i));
+    // the host's `hcopy` is bounded by `Copy`: the crate disagrees with the surface, and the build says where
+    assert!(
+        String::from_utf8_lossy(&i.stderr)
+            .contains("the trait bound `Grid: Copy` is not satisfied"),
+        "{}",
+        text(&i)
+    );
+}

@@ -73,14 +73,30 @@ pub fn signatures(project_root: &Path, entry: Entry, texts: &[String]) -> (Vec<C
     let served = crates.with_imported(&named);
     let mut sigs = Vec::new();
     let mut skipped = Vec::new();
+    let copies = crates.copy_types();
     for s in &crates.surfaces {
         if !s.problems.is_empty() || !served.contains(&s.crate_name) {
             continue;
         }
         use crate::interpreter::crate_host::sig::{crate_fn_sig_in, Opaque};
         let imports = s.imported_types();
-        let free = Opaque { krate: &s.crate_name, types: &s.types, values: &s.values, imports: &imports, self_ty: None };
-        let methods = s.methods.iter().map(|(t, f)| (Opaque { self_ty: Some(t.as_str()), ..free.clone() }, *f));
+        let free = Opaque {
+            krate: &s.crate_name,
+            types: &s.types,
+            values: &s.values,
+            imports: &imports,
+            copies: &copies,
+            self_ty: None,
+        };
+        let methods = s.methods.iter().map(|(t, f)| {
+            (
+                Opaque {
+                    self_ty: Some(t.as_str()),
+                    ..free.clone()
+                },
+                *f,
+            )
+        });
         let bytes = crate::interpreter::crate_host::sig::byte_monomorphs(&s.text);
         for (scope, f) in s.fns.iter().map(|f| (free.clone(), *f)).chain(methods) {
             match crate_fn_sig_in(&scope, f) {

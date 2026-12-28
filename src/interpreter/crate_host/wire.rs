@@ -195,7 +195,20 @@ pub fn encode_limited(v: &Value, t: &WireTy, out: &mut Vec<u8>, limit: usize) ->
             len32(out, s.len())?;
             out.extend_from_slice(s.as_bytes());
         }
-        (WireTy::Vec(e), Value::Vec(_)) if block_kind(e).is_some() => encode_block(&v, block_kind(e).unwrap(), out, limit)?,
+        // `[T; N]` crosses in the Vec layout; the length is the type's, so a list of another length is refused here
+        (WireTy::Array(e, n), Value::Vec(b)) if b.len() == *n => {
+            encode(&v, &WireTy::Vec(e.clone()), out)?
+        }
+        (WireTy::Array(_, _), Value::Vec(b)) => {
+            return Err(format!(
+                "expected {}, found a list of {} elements",
+                show(t),
+                b.len()
+            ))
+        }
+        (WireTy::Vec(e), Value::Vec(_)) if block_kind(e).is_some() => {
+            encode_block(&v, block_kind(e).unwrap(), out, limit)?
+        }
         (WireTy::Vec(e), Value::Vec(_)) => {
             let items = v.items();
             out.push(VEC);
@@ -227,7 +240,7 @@ pub fn encode_limited(v: &Value, t: &WireTy, out: &mut Vec<u8>, limit: usize) ->
             }
             None => return Err(bad()),
         },
-        (WireTy::Handle(q), Value::Native(_)) => match super::handle::parts(&v) {
+        (WireTy::Handle { name: q, .. }, Value::Native(_)) => match super::handle::parts(&v) {
             Some((hq, id)) if hq == q => {
                 out.push(HANDLE);
                 out.extend_from_slice(&id.to_le_bytes());
@@ -294,6 +307,21 @@ pub fn decode_with(inp: &mut &[u8], t: &WireTy, mk: MakeHandle<'_>) -> Result<Va
 
 fn decode_in(inp: &mut &[u8], t: &WireTy, mk: MakeHandle<'_>, limit: usize) -> Result<Value, String> {
     let decode = |inp: &mut &[u8], t: &WireTy| decode_in(inp, t, mk, limit);
+    if let WireTy::Array(e, n) = t {
+        // the Vec layout, and exactly the declared number of elements
+        let v = decode(inp, &WireTy::Vec(e.clone()))?;
+        let got = match &v {
+            Value::Vec(b) => b.len(),
+            _ => 0,
+        };
+        if got != *n {
+            return Err(format!(
+                "the crate host sent {got} elements where the surface declares {}",
+                show(t)
+            ));
+        }
+        return Ok(v);
+    }
     let tag = take(inp, 1)?[0];
     let bad = || format!("the crate host sent tag {tag} where the surface declares {}", show(t));
     Ok(match (t, tag) {
@@ -348,7 +376,7 @@ fn decode_in(inp: &mut &[u8], t: &WireTy, mk: MakeHandle<'_>, limit: usize) -> R
         (WireTy::Option(e), SOME) => Value::some(decode(inp, e)?),
         (WireTy::Result(a, _), OK) => Value::ok(decode(inp, a)?),
         (WireTy::Result(_, b), ERR) => Value::err(decode(inp, b)?),
-        (WireTy::Handle(q), HANDLE) => {
+        (WireTy::Handle { name: q, .. }, HANDLE) => {
             let id = u64::from_le_bytes(take(inp, 8)?.try_into().unwrap());
             mk(q, id)
         }
@@ -368,7 +396,8 @@ pub fn show(t: &WireTy) -> String {
         WireTy::Option(e) => format!("Option<{}>", show(e)),
         WireTy::Result(a, b) => format!("Result<{}, {}>", show(a), show(b)),
         WireTy::Tuple(ts) => format!("({})", ts.iter().map(show).collect::<Vec<_>>().join(", ")),
-        WireTy::Handle(q) | WireTy::Struct { name: q, .. } => short(q).to_string(),
+        WireTy::Array(e, n) => format!("[{}; {n}]", show(e)),
+        WireTy::Handle { name: q, .. } | WireTy::Struct { name: q, .. } => short(q).to_string(),
     }
 }
 
@@ -423,14 +452,25 @@ mod tests {
 
     #[test]
     fn handles_cross_as_ids_and_keep_their_type() {
-        let t = WireTy::Option(Box::new(WireTy::Handle("ctr::Counter".into())));
+        let t = WireTy::Option(Box::new(WireTy::Handle {
+            name: "ctr::Counter".into(),
+            copy: false,
+        }));
         let mut b = Vec::new();
         encode(&Value::some(super::super::handle::value("ctr::Counter", "Counter", 9, None)), &t, &mut b).unwrap();
         assert_eq!(b, [8, 12, 9, 0, 0, 0, 0, 0, 0, 0]);
         let back = decode(&mut &b[..], &t).unwrap();
         assert_eq!(super::super::handle::parts(back.as_option().unwrap().unwrap()), Some(("ctr::Counter", 9)));
         let other = super::super::handle::value("ctr::Other", "Other", 1, None);
-        assert!(encode(&other, &WireTy::Handle("ctr::Counter".into()), &mut Vec::new()).is_err());
+        assert!(encode(
+            &other,
+            &WireTy::Handle {
+                name: "ctr::Counter".into(),
+                copy: false
+            },
+            &mut Vec::new()
+        )
+        .is_err());
     }
 
     fn st(name: &str, fields: Vec<(&str, Value)>) -> Value {
@@ -483,6 +523,61 @@ mod tests {
         // a host that sends a different field count is an error
         let mut s: &[u8] = &[TUPLE, 1, 0, 0, 0, STR, 0, 0, 0, 0];
         assert!(decode(&mut s, &WireTy::Struct { name: "fx::Two".into(), fields: vec![("x".into(), WireTy::Str), ("y".into(), WireTy::Str)] }).is_err());
+    }
+
+    #[test]
+    fn arrays_cross_in_the_vec_layout_with_exactly_their_length() {
+        let t = WireTy::Array(Box::new(WireTy::Int("u32")), 3);
+        let v = Value::vec(vec![
+            Value::Int(1, IntTy::Lit),
+            Value::Int(2, IntTy::Lit),
+            Value::Int(3, IntTy::Lit),
+        ]);
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        encode(&v, &t, &mut a).unwrap();
+        encode(&v, &WireTy::Vec(Box::new(WireTy::Int("u32"))), &mut b).unwrap();
+        assert_eq!(a, b, "the host decodes [T; N] from the Vec layout");
+        let back = round(v, t.clone());
+        assert!(
+            matches!(
+                back.items(),
+                [
+                    Value::Int(1, IntTy::U32),
+                    Value::Int(2, IntTy::U32),
+                    Value::Int(3, IntTy::U32)
+                ]
+            ),
+            "{back:?}"
+        );
+        let short = Value::vec(vec![Value::Int(1, IntTy::Lit)]);
+        assert!(encode(&short, &t, &mut Vec::new())
+            .unwrap_err()
+            .contains("expected [u32; 3], found a list of 1 elements"));
+        let mut two = Vec::new();
+        encode(
+            &Value::vec(vec![Value::Bool(true), Value::Bool(false)]),
+            &WireTy::Vec(Box::new(WireTy::Bool)),
+            &mut two,
+        )
+        .unwrap();
+        let mut s = &two[..];
+        assert!(decode(&mut s, &WireTy::Array(Box::new(WireTy::Bool), 3))
+            .unwrap_err()
+            .contains("2 elements where the surface declares [bool; 3]"));
+        let nested = WireTy::Array(
+            Box::new(WireTy::Array(Box::new(WireTy::Float("f32")), 2)),
+            1,
+        );
+        let back = round(
+            Value::vec(vec![Value::vec(vec![
+                Value::Float(0.5, FloatTy::Lit),
+                Value::Float(1.5, FloatTy::Lit),
+            ])]),
+            nested,
+        );
+        assert!(
+            matches!(back.items()[0].items(), [Value::Float(a, FloatTy::F32), Value::Float(b, FloatTy::F32)] if *a == 0.5 && *b == 1.5)
+        );
     }
 
     #[test]
