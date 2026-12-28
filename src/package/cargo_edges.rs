@@ -119,7 +119,7 @@ pub fn cargo_links(dir: &Path, cargo: &toml::Value) -> Vec<CargoLink> {
 /// every OS); `to` itself when the two share no root (another drive). Compared as text after the same sanitizing the
 /// compiled build applies, so a Windows path is handled the same on every host.
 fn relative_to(from: &Path, to: &Path) -> String {
-    use crate::cargo_toml::dependency_management::sanitize_path_for_toml;
+    use crate::project_paths::sanitize_path_for_toml;
     let (from, to) = (sanitize_path_for_toml(from), sanitize_path_for_toml(to));
     let parts = |s: &str| -> Vec<String> {
         s.split('/')
@@ -153,7 +153,7 @@ fn relative_to(from: &Path, to: &Path) -> String {
 /// The `wj.toml` line that declares `link` for the package at `dir`: the package directory (`link.root`, never a
 /// `../sib/build` output directory), relative to the package, quoted as a TOML string.
 pub fn declaration_line(dir: &Path, link: &CargoLink) -> String {
-    use crate::cargo_toml::dependency_management::toml_str;
+    use crate::project_paths::toml_str;
     let rel = relative_to(&canon(dir), &link.root);
     format!("{} = {{ path = {} }}", toml_key(&link.key), toml_str(&rel))
 }
@@ -167,7 +167,7 @@ fn toml_key(key: &str) -> String {
     {
         key.to_string()
     } else {
-        crate::cargo_toml::dependency_management::toml_str(key)
+        crate::project_paths::toml_str(key)
     }
 }
 

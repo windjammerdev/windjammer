@@ -9,10 +9,10 @@
 
 #[path = "common/plain_paths.rs"]
 mod plain_paths;
-#[path = "common/toml_path.rs"]
-mod toml_path;
 #[path = "common/scratch.rs"]
 mod scratch;
+#[path = "common/toml_path.rs"]
+mod toml_path;
 use scratch::Scratch;
 use std::path::Path;
 use std::process::{Command, Output};
