@@ -999,6 +999,22 @@ fn with_sums(procs: Vec<Proc>, sums: Vec<string>) -> Vec<Proc> {
     out
 }
 
+// The planted processes with checksums made from the process and the iteration, moved by `shift`; -1 gives every iteration of a
+// process the same one.
+fn numbered(procs: Vec<Proc>, shift: int) -> Vec<Proc> {
+    let mut out: Vec<Proc> = Vec::new()
+    for p in procs {
+        let mut sums: Vec<string> = Vec::new()
+        let mut k = 0
+        while k < ITERATIONS {
+            sums.push(if shift < 0 { "${p.seed}" } else { "${p.seed * 100 + k + shift}" })
+            k += 1
+        }
+        out.push(Proc { seed: p.seed, wall_s: p.wall_s, iter_ns: p.iter_ns, checksums: sums })
+    }
+    out
+}
+
 // The planted processes with measured iterations growing evenly by `pct` percent from the first to the last.
 fn drifting(steady: f64, pct: f64) -> Vec<Proc> {
     let mut out: Vec<Proc> = Vec::new()
@@ -1441,6 +1457,29 @@ fn selftest(args: Vec<string>) -> bool {
     }
     if protocol_problems(over, planted(0.001), Vec::new(), false).len() != 0 {
         println("FAIL a smoke run must not be held to the steady limit or the 50 ms bar")
+        ok = false
+    }
+    // each check on the results alone finds its fault: every other one passes on these processes
+    let own = numbered(r3, 0)
+    for t in [
+        ("checksum chain broken", numbered(r3, -1), numbered(r3, -1), numbered(r3, -1)),
+        ("starting seed ignored", with_sums(r3, own[0].checksums), with_sums(r3, own[0].checksums), with_sums(r3, own[0].checksums)),
+        ("checksum mismatch: interpreted", numbered(r3, 50), own, own),
+        ("checksum mismatch: node", own, own, numbered(r3, 50)),
+        ("node process 1 started from seed 1, the compiled one from 2", [own[1]], [own[1]], [own[0]]),
+    ] {
+        let found = protocol_problems(t.1, t.2, t.3, false)
+        let mut other = found.len() == 0
+        for p in found {
+            other = other || !p.contains(t.0)
+        }
+        if other {
+            println("FAIL protocol check, want only ${t.0}: ${found.join("; ")}")
+            ok = false
+        }
+    }
+    if protocol_problems(own, own, own, false).len() != 0 {
+        println("FAIL protocol checks refuse equal, chained checksums: ${protocol_problems(own, own, own, false).join("; ")}")
         ok = false
     }
     if fixed(12.345, 1) != "12.3" || fixed(-0.06, 1) != "-0.1" || fixed(3.0, 0) != "3" || fixed(1.005, 3) != "1.005" {
