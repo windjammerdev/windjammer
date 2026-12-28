@@ -33,6 +33,12 @@ impl StdStubs {
         let mut stubs = Self::default();
         if let Some(dir) = stdlib_dir.filter(|_| !needed.is_empty()) {
             for module in &needed {
+                // `std/collections.wj` wraps the Rust collections, and the core surface already types them
+                // (`std/rust_core.wji`). Its `struct HashMap` in the program's struct table would make
+                // `HashMap::new()` a call on a program struct, whose key and value the numeric solver cannot see.
+                if module == "collections" {
+                    continue;
+                }
                 let file = dir.join(format!("{module}.wj"));
                 if let Ok(source) = std::fs::read_to_string(&file) {
                     stubs.files.insert(file.clone());
