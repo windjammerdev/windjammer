@@ -85,6 +85,9 @@ impl<'ast> CodeGenerator<'ast> {
     ) {
         let target_type = self.get_assignment_target_type(target);
         self.maybe_cast_usize_to_int_target(value_str, value, target_type.as_deref());
+        if let Some(declared) = target_type {
+            self.widen_int_into_declared(value_str, value, &Type::Custom(declared));
+        }
     }
 
     /// W5 at a match arm: a `usize` arm value in a function returning `int` / `i32` is converted.

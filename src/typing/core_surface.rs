@@ -466,6 +466,56 @@ impl CoreSurface {
         })
     }
 
+    /// The declared result of `receiver.method::<written>(..)` for a method with a type parameter of its own
+    /// (`parse<F>(self) -> Result<F, String>`). `None` for one that has none (`collect(self) -> Vec<T>`).
+    pub fn turbofish_result(&self, receiver: &Type, method: &str, written: &Type) -> Option<Type> {
+        let (name, _) = head(receiver)?;
+        let (_, method_generics, _, _) = self.declared(name, method)?;
+        if method_generics.len() != 1 {
+            return None;
+        }
+        self.method_signature(receiver, method, std::slice::from_ref(written))?
+            .ret
+    }
+
+    /// The result of a call that looks one element up in a sequence or an iterator (`first`, `find`, `last`): `Option<&T>`
+    /// where `receiver` is iterated by reference. `None` for any other call, and where nothing fixed the element's type.
+    pub fn element_lookup(&self, receiver: &Type, method: &str) -> Option<Type> {
+        let (name, _) = head(receiver)?;
+        if !is_element_container(name) {
+            return None;
+        }
+        self.method_signature(receiver, method, &[])?
+            .ret
+            .filter(|t| matches!(t, Type::Option(_)) && !has_unfixed_parameter(t))
+    }
+
+    /// Whether the type `receiver` names declares `method` itself, not through iteration ([`Self::has`]).
+    pub fn declares_itself(&self, receiver: &Type, method: &str) -> bool {
+        head(receiver).is_some_and(|(name, _)| self.has(name, method))
+    }
+
+    /// Whether `receiver.method(..)` is declared to return an iterator (`xs.filter(p)`, `text.split(sep)`; not
+    /// `option.filter(p)`).
+    pub fn yields_iterator(&self, receiver: &Type, method: &str) -> bool {
+        let result = head(receiver)
+            .and_then(|(name, _)| self.declared(name, method))
+            .and_then(|(_, _, _, ret)| ret);
+        result
+            .as_ref()
+            .and_then(head)
+            .is_some_and(|(name, _)| name == ITERATOR)
+    }
+
+    /// Whether `Iterator::method` hands out copies of the items (`cloned`, `copied`: declared with the `clone` hook).
+    pub fn adapter_clones_item(&self, method: &str) -> bool {
+        self.adapter_preserves_item(method)
+            && self
+                .decorators(ITERATOR, method)
+                .iter()
+                .any(|d| d.arg("hook") == Some("clone"))
+    }
+
     /// [`Self::is_adapter_on_collection`] for a receiver given as a type.
     pub fn is_adapter_on_type(&self, receiver: &Type, method: &str) -> bool {
         surface_type_name(receiver).is_some_and(|name| self.is_adapter_on_collection(name, method))
@@ -638,15 +688,30 @@ fn substitute(t: &Type, names: &[String], args: &[Type]) -> Type {
 
 /// Whether a surface type mentions one of its own type parameters (a single capital letter, or `Generic`).
 fn mentions_type_parameter(t: &Type) -> bool {
-    match t {
-        Type::Generic(_) => true,
-        Type::Custom(n) => n.len() == 1 && n.chars().all(|c| c.is_ascii_uppercase()),
-        Type::Reference(i) | Type::MutableReference(i) | Type::Vec(i) | Type::Option(i) | Type::Array(i, _) => mentions_type_parameter(i),
-        Type::Result(a, b) => mentions_type_parameter(a) || mentions_type_parameter(b),
-        Type::Tuple(v) => v.iter().any(mentions_type_parameter),
-        Type::Parameterized(_, v) => v.iter().any(mentions_type_parameter),
-        _ => false,
-    }
+    mentions(t, &|t| {
+        matches!(t, Type::Generic(_))
+            || matches!(t, Type::Custom(n) if n.len() == 1 && n.chars().all(|c| c.is_ascii_uppercase()))
+    })
+}
+
+/// Whether an instantiated type still has a type parameter nothing fixed ([`CoreSurface::method_signature`] leaves it as
+/// `Generic`; a program may well name a type of its own `P`).
+fn has_unfixed_parameter(t: &Type) -> bool {
+    mentions(t, &|t| matches!(t, Type::Generic(_)))
+}
+
+fn mentions(t: &Type, wanted: &dyn Fn(&Type) -> bool) -> bool {
+    wanted(t)
+        || match t {
+            Type::Reference(i)
+            | Type::MutableReference(i)
+            | Type::Vec(i)
+            | Type::Option(i)
+            | Type::Array(i, _) => mentions(i, wanted),
+            Type::Result(a, b) => mentions(a, wanted) || mentions(b, wanted),
+            Type::Tuple(v) | Type::Parameterized(_, v) => v.iter().any(|t| mentions(t, wanted)),
+            _ => false,
+        }
 }
 
 #[cfg(test)]

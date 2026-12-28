@@ -675,7 +675,7 @@ impl<'ast> CodeGenerator<'ast> {
                 self.coerce_string_literals_to_owned = old_coerce_lit;
                 self.apply_vec_index_let_rhs_fixup(var_name, value, Some(t), &mut value_str);
                 self.collect_declared_list_from_adapter(value, t, &mut value_str);
-                self.convert_usize_into_declared_int(&mut value_str, value, t);
+                self.convert_int_into_declared(&mut value_str, value, t);
 
                 // Convert string literals OR identifiers to String when target is String
                 if is_string_type && value_str != "String::new()" {
@@ -1121,7 +1121,7 @@ impl<'ast> CodeGenerator<'ast> {
 
                 self.apply_vec_index_let_rhs_fixup(var_name, value, Some(t), &mut value_str);
                 self.collect_declared_list_from_adapter(value, t, &mut value_str);
-                self.convert_usize_into_declared_int(&mut value_str, value, t);
+                self.convert_int_into_declared(&mut value_str, value, t);
                 let is_string_type = matches!(t, Type::String)
                     || matches!(t, Type::Custom(name) if name == "String" || name == "string");
 
@@ -1462,6 +1462,7 @@ impl<'ast> CodeGenerator<'ast> {
         value_str: &str,
     ) {
         self.note_text_slice_local(var_name, value, value_str);
+        self.note_cast_arithmetic_width(var_name, value);
         if !value_str.ends_with(".clone()") {
             return;
         }

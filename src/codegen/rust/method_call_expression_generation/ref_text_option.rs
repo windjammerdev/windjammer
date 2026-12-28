@@ -63,7 +63,22 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// The owned `T` of a call on an `Option<&T>` whose default is a value of its own (`T`, never a borrowed one).
-    fn built_default_call_type(&self, object: &Expression<'ast>, method: &str, built: &Expression<'ast>) -> Option<Type> {
+    fn built_default_call_type(
+        &self,
+        object: &Expression<'ast>,
+        method: &str,
+        built: &Expression<'ast>,
+    ) -> Option<Type> {
+        let target = self.borrowed_payload_of_default(object, method)?;
+        let literal =
+            !matches!(built, Expression::Closure { .. }) && Self::built_default(built).is_some();
+        let owned = literal
+            || matches!(self.infer_expression_type(built), Some(t) if !matches!(t, Type::Reference(_) | Type::MutableReference(_)));
+        owned.then_some(target)
+    }
+
+    /// The `T` of a receiver `Option<&T>` when `method`'s declared parameter is that payload, or a closure making it.
+    fn borrowed_payload_of_default(&self, object: &Expression<'ast>, method: &str) -> Option<Type> {
         let recv = self.infer_expression_type(object)?;
         let Type::Option(payload) = &recv else { return None };
         let Type::Reference(target) = payload.as_ref() else { return None };
@@ -72,9 +87,7 @@ impl<'ast> CodeGenerator<'ast> {
             Type::FunctionPointer { params, return_type: Some(made), .. } => params.is_empty() && made == payload,
             declared => declared == payload.as_ref(),
         };
-        let literal = !matches!(built, Expression::Closure { .. }) && Self::built_default(built).is_some();
-        let owned = literal || matches!(self.infer_expression_type(built), Some(t) if !matches!(t, Type::Reference(_) | Type::MutableReference(_)));
-        (takes_payload && owned).then(|| target.as_ref().clone())
+        takes_payload.then(|| target.as_ref().clone())
     }
 
     /// Whether `object` is `producer(..).<adapters>.next()` (or `last`, `nth`) over an iterator the surface declares to
@@ -104,6 +117,13 @@ impl<'ast> CodeGenerator<'ast> {
         false
     }
 
+    /// Whether `object` is an `Option<&str>`, which owns its payload by `to_string`, not `cloned`.
+    fn is_option_of_str(&self, object: &Expression<'ast>) -> bool {
+        self.option_of_text_piece(object)
+            || matches!(self.infer_expression_type(object), Some(Type::Option(p))
+                if matches!(crate::codegen::rust::collection_detection::peel_type_reference(&p), Type::Custom(n) if n == "str"))
+    }
+
     /// `opt.unwrap_or(owned)` over `Option<&T>` becomes `opt.cloned().unwrap_or(owned)`.
     pub(super) fn mc_lower_ref_text_option_default(
         &self,
@@ -114,9 +134,21 @@ impl<'ast> CodeGenerator<'ast> {
         obj_str: &str,
     ) -> Option<String> {
         // a borrowed default that is copied where it stands gives a value of its own too
-        if let ([(_, arg @ Expression::Identifier { name, .. })], [text]) = (arguments, args) {
-            if text.ends_with(".clone()") && self.binding_is_known_borrow(name) && self.built_default_call_type(object, method, arg).is_some() {
-                return Some(format!("{obj_str}.cloned().{method}({text})"));
+        if let ([(_, Expression::Identifier { name, .. })], [text]) = (arguments, args) {
+            if let Some(payload) = self
+                .binding_is_known_borrow(name)
+                .then(|| self.borrowed_payload_of_default(object, method))
+                .flatten()
+            {
+                let is_text = crate::codegen::rust::types::is_windjammer_text_type(&payload);
+                if is_text && !self.is_option_of_str(object) {
+                    let copied = text.ends_with(".clone()") || text.ends_with(".to_string()");
+                    let copy = if copied { "" } else { ".to_string()" };
+                    return Some(format!("{obj_str}.cloned().{method}({text}{copy})"));
+                }
+                if !is_text && text.ends_with(".clone()") {
+                    return Some(format!("{obj_str}.cloned().{method}({text})"));
+                }
             }
         }
         if args.len() != 1 || obj_str.ends_with(".cloned()") || obj_str.ends_with(".copied()") || obj_str.ends_with(".map(|s| s.to_string())") || self.ref_default_call_type(object, method, arguments).is_none() {
@@ -129,10 +161,12 @@ impl<'ast> CodeGenerator<'ast> {
         // `Option<&str>` (`strip_suffix`) owns its payload by `to_string`; `Option<&String>`/`&Vec`/`&Map` by `cloned`.
         // `text.split(sep).last()`: the declaration of the producer says its pieces are `&str` (the receiver's inferred
         // item type is a stand-in), and `Option<&str>` owns its payload by `to_string`, as `Option<&&str>` does.
-        let target_is_str = self.option_of_text_piece(object)
-            || matches!(self.infer_expression_type(object), Some(Type::Option(p))
-                if matches!(crate::codegen::rust::collection_detection::peel_type_reference(&p), Type::Custom(n) if n == "str"));
-        let own = if target_is_str { ".map(|s| s.to_string())" } else { of_reference };
+        let target_is_str = self.is_option_of_str(object);
+        let own = if target_is_str {
+            ".map(|s| s.to_string())"
+        } else {
+            of_reference
+        };
         // the payload is now owned text, so the default must be too: a borrowed piece of text (`&str` parameter) is copied
         let default = match arguments.first() {
             Some((_, arg)) if target_is_str && self.expression_produces_str_ref(arg) => {
@@ -141,5 +175,101 @@ impl<'ast> CodeGenerator<'ast> {
             _ => args[0].clone(),
         };
         Some(format!("{obj_str}{own}.{method}({default})"))
+    }
+}
+
+/// Call types read from the declarations of the core surface (`std/rust_core.wji`).
+impl<'ast> CodeGenerator<'ast> {
+    /// The type of a call with one written type argument: the declared result where the method has a type parameter of its
+    /// own (`s.parse::<f64>()` is `Result<f64, String>`), else the type written (`collect::<Vec<char>>()`).
+    pub(in crate::codegen::rust) fn turbofish_call_type(
+        &self,
+        object: &Expression,
+        method: &str,
+        type_args: Option<&[Type]>,
+    ) -> Option<Type> {
+        let Some([written]) = type_args else {
+            return None;
+        };
+        self.infer_expression_type(object)
+            .and_then(|receiver| {
+                self.core_surface()
+                    .turbofish_result(&receiver, method, written)
+            })
+            .or_else(|| {
+                crate::type_classification::type_to_registry_base(written)
+                    .is_some()
+                    .then(|| written.clone())
+            })
+    }
+
+    /// The type of a call that looks one element up (`xs.first()`, `xs.find(p)`, `xs.filter(p).last()`):
+    /// `Option<&T>` where the elements are iterated by reference. `receiver_type` is the inferred type of `object`. `None`
+    /// for any other call, and where a closure's result decides the element (`xs.map(f).find(p)`).
+    pub(in crate::codegen::rust) fn declared_element_option(
+        &self,
+        object: &Expression,
+        receiver_type: &Type,
+        method: &str,
+    ) -> Option<Type> {
+        self.core_surface().element_lookup(receiver_type, method)?;
+        let looked_up_in = self.declared_iterated_type(object, receiver_type, method)?;
+        self.core_surface().element_lookup(&looked_up_in, method)
+    }
+
+    /// The surface type `method` is called on: the iterator the declaration of `object` yields (`Iterator<&int>` for
+    /// `xs.iter().filter(p)`), or `inferred`, its own type. Inference stands a `Vec` of the items in for an iterator, so the
+    /// declarations are followed through every link that yields one, down to the collection it starts from.
+    fn declared_iterated_type(
+        &self,
+        object: &Expression,
+        inferred: &Type,
+        method: &str,
+    ) -> Option<Type> {
+        let surface = self.core_surface();
+        let Expression::MethodCall {
+            object: source,
+            method: link,
+            ..
+        } = object
+        else {
+            return self.iterated_binding_type(inferred, method);
+        };
+        let Some(source_type) = self
+            .infer_expression_type(source)
+            .filter(|t| surface.yields_iterator(t, link))
+        else {
+            return self.iterated_binding_type(inferred, method);
+        };
+        let source_type = self.declared_iterated_type(source, &source_type, link)?;
+        let iterated = surface.method_signature(&source_type, link, &[])?.ret?;
+        match iterated {
+            // `cloned` / `copied`: the items are values of their own
+            Type::Parameterized(name, items) if surface.adapter_clones_item(link) => {
+                let own = items
+                    .into_iter()
+                    .map(|t| match t {
+                        Type::Reference(value) => *value,
+                        other => other,
+                    })
+                    .collect();
+                Some(Type::Parameterized(name, own))
+            }
+            other => Some(other),
+        }
+    }
+
+    /// A value `method` is called on where it stands: a collection that declares the method, or is iterated by reference
+    /// for it (`xs.find(p)` is `xs.iter().find(p)`). `None` for a name bound to an iterator (`let mut it = text.chars()`,
+    /// then `it.next()`): its inferred type does not show whether the items are references.
+    fn iterated_binding_type(&self, inferred: &Type, method: &str) -> Option<Type> {
+        let surface = self.core_surface();
+        let of_references =
+            matches!(inferred, Type::Vec(item) if matches!(&**item, Type::Reference(_)));
+        let iterated = surface.is_adapter_on_type(inferred, method)
+            && (surface.yields_iterator(inferred, method)
+                || super::idiom_lowering::needs_iter_prefix(Some(inferred), method, ""));
+        (!of_references && (surface.declares_itself(inferred, method) || iterated))
+            .then(|| inferred.clone())
     }
 }

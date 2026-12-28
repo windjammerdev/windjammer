@@ -399,13 +399,8 @@ impl<'ast> CodeGenerator<'ast> {
                 // Without this, `let codepoints = ….collect::<Vec<_>>()` never
                 // enters `local_var_types`, so `codepoints.remove` had no receiver
                 // and flaked across HashMap/Vec `remove` homonyms.
-                if let Some(args) = type_args.as_ref() {
-                    if args.len() == 1 {
-                        let annotated = &args[0];
-                        if crate::type_classification::type_to_registry_base(annotated).is_some() {
-                            return Some(annotated.clone());
-                        }
-                    }
+                if let Some(t) = self.turbofish_call_type(object, method, type_args.as_deref()) {
+                    return Some(t);
                 }
                 // WJ `.string()` / Rust `.to_string()` are language-level owned conversions.
                 // Do not inherit `String::to_string` → `Self` (that types `i32.to_string()`
@@ -545,6 +540,9 @@ impl<'ast> CodeGenerator<'ast> {
                             return Some(shared);
                         }
                         return Some(ret);
+                    }
+                    if let Some(found) = self.declared_element_option(object, obj_type, method) {
+                        return Some(found);
                     }
                 }
                 // Look up from the method return type registry (populated during impl generation)

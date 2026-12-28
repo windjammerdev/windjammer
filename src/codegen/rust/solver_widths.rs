@@ -8,6 +8,7 @@
 use crate::codegen::rust::CodeGenerator;
 use crate::ir::safety_type::BaseType;
 use crate::parser::{Expression, Literal, Type, UnaryOp};
+use crate::type_inference::int_conversion_table::{conversion, Conversion, IntWidth};
 
 /// Width each numeric literal was last printed at, keyed by AST node address: the literal printer's own decision,
 /// read back by the cast deciders instead of the generated text (`printed_*` below). `None`: printed bare.
@@ -110,7 +111,11 @@ impl<'ast> CodeGenerator<'ast> {
     /// function's `int`/`i32` return width apply.
     pub(in crate::codegen::rust) fn cast_tail_to_return_int_width(&self, expr_str: &mut String, expr: &Expression<'ast>) {
         // A branch of `let b = if .. { .. } else { .. }` is the binding's value, not the function's result.
-        if self.idiom.binding_value_depth > 0 || self.solver_operand_width(expr).is_some() {
+        if self.idiom.binding_value_depth > 0 {
+            return;
+        }
+        self.widen_int_into_return(expr_str, expr);
+        if self.solver_operand_width(expr).is_some() {
             return;
         }
         let target = match &self.current_function_return_type {
@@ -206,6 +211,165 @@ impl<'ast> CodeGenerator<'ast> {
 }
 
 impl<'ast> CodeGenerator<'ast> {
+    /// Integer width of a value by a fact: a written cast (`h as u32`), the solver's width, or the declared type of the
+    /// name, field, element or call it reads. A shift has the width of the shifted operand, and other arithmetic the one
+    /// width of its operands (an unsuffixed literal takes its peer's). `None` where nothing declares one.
+    fn declared_int_width(&self, expr: &Expression<'ast>) -> Option<IntWidth> {
+        use crate::parser::BinaryOp::*;
+        match expr {
+            Expression::Literal { .. } => None,
+            Expression::Cast { type_, .. } => {
+                Self::declared_int_target_name(type_).and_then(IntWidth::from_name)
+            }
+            Expression::Unary {
+                op: UnaryOp::Neg,
+                operand,
+                ..
+            } => self.declared_int_width(operand),
+            Expression::Binary {
+                left,
+                op: Shl | Shr,
+                ..
+            } => self.declared_int_width(left),
+            Expression::Binary {
+                left,
+                op: Add | Sub | Mul | Div | Mod | BitAnd | BitOr | BitXor,
+                right,
+                ..
+            } => {
+                let is_literal = |e: &Expression<'ast>| {
+                    matches!(
+                        e,
+                        Expression::Literal {
+                            value: Literal::Int(_),
+                            ..
+                        }
+                    )
+                };
+                match (
+                    self.declared_int_width(left),
+                    self.declared_int_width(right),
+                ) {
+                    (Some(l), Some(r)) => (l == r).then_some(l),
+                    (Some(width), None) if is_literal(right) => Some(width),
+                    (None, Some(width)) if is_literal(left) => Some(width),
+                    _ => None,
+                }
+            }
+            Expression::Identifier { .. }
+            | Expression::FieldAccess { .. }
+            | Expression::Index { .. }
+            | Expression::Call { .. }
+            | Expression::MethodCall { .. } => {
+                if let Some(solved) = self.solver_operand_width(expr) {
+                    return rust_int_name(&solved).and_then(IntWidth::from_name);
+                }
+                let declared = self.infer_expression_type(expr)?;
+                // `Int32` may be a default recorded for a local nothing typed, not the width it is printed at
+                let recorded_default = matches!(expr, Expression::Identifier { .. })
+                    && matches!(declared, Type::Int32);
+                Self::declared_int_target_name(&declared)
+                    .filter(|_| !recorded_default)
+                    .and_then(IntWidth::from_name)
+            }
+            _ => None,
+        }
+    }
+
+    /// `let q = (h as u16) >> 2` declares no type: the binding has the width its operands were cast to, whatever default
+    /// was recorded for it, so a later `let wide: u64 = q` widens it.
+    pub(in crate::codegen::rust) fn note_cast_arithmetic_width(
+        &mut self,
+        name: Option<&str>,
+        value: &Expression<'ast>,
+    ) {
+        fn of_casts(e: &Expression) -> bool {
+            match e {
+                Expression::Cast { .. }
+                | Expression::Literal {
+                    value: Literal::Int(_),
+                    ..
+                } => true,
+                Expression::Binary {
+                    left,
+                    op: crate::parser::BinaryOp::Shl | crate::parser::BinaryOp::Shr,
+                    ..
+                } => of_casts(left),
+                Expression::Binary { left, right, .. } => of_casts(left) && of_casts(right),
+                _ => false,
+            }
+        }
+        let (Some(name), Expression::Binary { .. }, true) = (name, value, of_casts(value)) else {
+            return;
+        };
+        if let Some(width) = self.declared_int_width(value) {
+            self.local_var_types.insert(
+                name.to_string(),
+                Type::Custom(width.rust_name().to_string()),
+            );
+            if width != IntWidth::I32 {
+                self.codegen_i32_binding_names.remove(name);
+            }
+        }
+    }
+
+    /// An integer stored where the program declared an integer type (an annotated binding, a struct field): a `usize`
+    /// is converted ([`Self::convert_usize_into_declared_int`]) and a narrower integer widened.
+    pub(in crate::codegen::rust) fn convert_int_into_declared(
+        &self,
+        expr_str: &mut String,
+        expr: &Expression<'ast>,
+        declared: &Type,
+    ) {
+        self.convert_usize_into_declared_int(expr_str, expr, declared);
+        self.widen_int_into_declared(expr_str, expr, declared);
+    }
+
+    /// An integer returned by a function declared to return a wider one ([`Self::widen_int_into_declared`]).
+    pub(in crate::codegen::rust) fn widen_int_into_return(
+        &self,
+        expr_str: &mut String,
+        expr: &Expression<'ast>,
+    ) {
+        if let Some(declared) = &self.current_function_return_type {
+            self.widen_int_into_declared(expr_str, expr, declared);
+        }
+    }
+
+    /// An integer stored at a declared wider integer type (`let k: int = (h as u32) >> 28`). The conversion table's Widen
+    /// class loses nothing and is implicit where a width is declared (docs/design/int-conversion-table.md), so the value is
+    /// converted there, as the interpreter stores it. Any other pair is left to the rules above or to the type error.
+    pub(in crate::codegen::rust) fn widen_int_into_declared(
+        &self,
+        expr_str: &mut String,
+        expr: &Expression<'ast>,
+        declared: &Type,
+    ) {
+        let Some(to) = Self::declared_int_target_name(declared).and_then(IntWidth::from_name)
+        else {
+            return;
+        };
+        if !self
+            .declared_int_width(expr)
+            .is_some_and(|from| conversion(from, to) == Conversion::Widen)
+        {
+            return;
+        }
+        let suffix = format!(" as {}", to.rust_name());
+        if expr_str.trim_end_matches(')').ends_with(&suffix) {
+            return;
+        }
+        let atomic = !matches!(
+            expr,
+            Expression::Binary { .. } | Expression::Unary { .. } | Expression::Cast { .. }
+        );
+        *expr_str = if atomic {
+            format!("{expr_str}{suffix}")
+        } else {
+            format!("({expr_str}){suffix}")
+        };
+    }
+
     /// The operand is an integer by a fact, not a guess: a cast to a declared integer type, or a value the solver gave an
     /// integer width. Legacy float classes never apply to it (`whole * 10 + (b - 48) as i32` printed
     /// `(whole * 10) as f32 + ..`).
@@ -419,5 +583,9 @@ impl<'ast> CodeGenerator<'ast> {
         tc::coerce_arg_str_for_i32_formal(arg, arg_str, facts, formal, arg_ty.as_ref(), mixed_int);
         tc::coerce_arg_str_for_i64_formal(arg, arg_str, facts, formal, arg_ty.as_ref(), mixed_int);
         tc::coerce_arg_str_for_u32_formal(arg, arg_str, facts, formal, arg_ty.as_ref(), mixed_int);
+        // `int` and `i32` formals are converted above; an untyped list's element reads as `int` here and declares nothing
+        if let Some(declared) = formal.filter(|t| !tc::type_is_wj_int_formal(t)) {
+            self.widen_int_into_declared(arg_str, arg, declared);
+        }
     }
 }
