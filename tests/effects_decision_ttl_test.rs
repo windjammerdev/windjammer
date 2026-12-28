@@ -17,6 +17,10 @@
 #[path = "../crates/windjammer-runtime/src/caps_core/mod.rs"]
 #[allow(dead_code, clippy::unnecessary_cast)]
 mod caps_core;
+// `caps_core::grant` reaches `platform_core` as `super::super::platform_core`, so the crate root must declare it
+#[path = "../crates/windjammer-runtime/src/platform_core/mod.rs"]
+#[allow(dead_code)]
+mod platform_core;
 #[path = "common/scratch.rs"]
 mod scratch;
 
