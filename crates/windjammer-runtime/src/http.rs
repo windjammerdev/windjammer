@@ -45,6 +45,12 @@ impl HttpMethod {
         }
     }
 
+    /// The text form (`GET`, `POST`, ...): the same text `Display` prints and the interpreter's `to_string` returns.
+    #[allow(clippy::inherent_to_string_shadow_display)]
+    pub fn to_string(&self) -> String {
+        self.as_str().to_string()
+    }
+
     pub fn from_str_name(s: &str) -> Option<Self> {
         match s.to_ascii_uppercase().as_str() {
             "GET" => Some(HttpMethod::GET),
