@@ -12,16 +12,16 @@ fn show(tag: string, v: f64) {
 fn main() {
     // cancellation, lengths 3, 4, 5, 8 and 17
     let a3: Vec<f64> = [1e17, 1.0, -1e17]
-    let s3: f64 = a3.iter().sum()
+    let s3: f64 = a3.sum()
     show("len3", s3)
     let a4: Vec<f64> = [1e308, 1.0, -1e308, 2.0]
-    let s4: f64 = a4.iter().sum()
+    let s4: f64 = a4.sum()
     show("len4", s4)
     let a5: Vec<f64> = [1e20, 3.0, -1e20, 1e-20, -3.0]
-    let s5: f64 = a5.iter().sum()
+    let s5: f64 = a5.sum()
     show("len5", s5)
     let a8: Vec<f64> = [1152921504606846976.0, 1.0, 1.0, -1152921504606846976.0, 0.5, -1e16, 1e16, 0.25]
-    let s8: f64 = a8.iter().sum()
+    let s8: f64 = a8.sum()
     show("len8", s8)
     let mut a17: Vec<f64> = Vec::new()
     let mut i = 0
@@ -31,89 +31,90 @@ fn main() {
         i += 1
     }
     a17.insert(5, 1e-300)
-    let s17: f64 = a17.iter().sum()
+    let s17: f64 = a17.sum()
     show("len17", s17)
     // order independence
-    let r17: f64 = a17.iter().rev().sum()
+    let r17: f64 = a17.rev().sum()
     show("len17_rev", r17)
     // no intermediate overflow, and overflow by correct rounding
     let max = d(0x7fefffffffffffff)
     let m1: Vec<f64> = [max, max, -max]
-    let sm1: f64 = m1.iter().sum()
+    let sm1: f64 = m1.sum()
     show("max_max_negmax", sm1)
     let m2: Vec<f64> = [max, max]
-    let sm2: f64 = m2.iter().sum()
+    let sm2: f64 = m2.sum()
     show("max_max", sm2)
     let m3: Vec<f64> = [-max, -max]
-    let sm3: f64 = m3.iter().sum()
+    let sm3: f64 = m3.sum()
     show("negmax_negmax", sm3)
     // half an ulp above MAX is a tie and MAX is odd: infinity; a quarter ulp stays MAX
     let m4: Vec<f64> = [max, d(0x7c90000000000000)]
-    let sm4: f64 = m4.iter().sum()
+    let sm4: f64 = m4.sum()
     show("max_half_ulp", sm4)
     let m5: Vec<f64> = [max, d(0x7c80000000000000)]
-    let sm5: f64 = m5.iter().sum()
+    let sm5: f64 = m5.sum()
     show("max_quarter_ulp", sm5)
     // infinities and NaN
     let inf = d(0x7ff0000000000000)
     let ninf = d(0xfff0000000000000)
     let i1: Vec<f64> = [1.0, inf, ninf]
-    let si1: f64 = i1.iter().sum()
+    let si1: f64 = i1.sum()
     show("inf_neginf", si1)
     let i2: Vec<f64> = [max, inf, max]
-    let si2: f64 = i2.iter().sum()
+    let si2: f64 = i2.sum()
     show("inf", si2)
     let i3: Vec<f64> = [ninf, 1.0]
-    let si3: f64 = i3.iter().sum()
+    let si3: f64 = i3.sum()
     show("neginf", si3)
     let n1: Vec<f64> = [1.0, d(0x7ff8000000000011), inf, d(0x7ff8000000000022), ninf]
-    let sn1: f64 = n1.iter().sum()
+    let sn1: f64 = n1.sum()
     show("first_nan", sn1)
     let n2: Vec<f64> = [d(0xfff8000000000033), d(0x7ff8000000000011)]
-    let sn2: f64 = n2.iter().sum()
+    let sn2: f64 = n2.sum()
     show("first_nan_neg", sn2)
     // signed zeros
     let z0: Vec<f64> = Vec::new()
-    let sz0: f64 = z0.iter().sum()
+    let sz0: f64 = z0.sum()
     show("empty", sz0)
     let z1: Vec<f64> = [-0.0, -0.0, -0.0]
-    let sz1: f64 = z1.iter().sum()
+    let sz1: f64 = z1.sum()
     show("all_negzero", sz1)
     let z2: Vec<f64> = [-0.0, 0.0, -0.0]
-    let sz2: f64 = z2.iter().sum()
+    let sz2: f64 = z2.sum()
     show("mixed_zero", sz2)
     let z3: Vec<f64> = [-1.5, 1.5, -0.0]
-    let sz3: f64 = z3.iter().sum()
+    let sz3: f64 = z3.sum()
     show("exact_zero", sz3)
     // subnormals
     let t1: Vec<f64> = [d(1), d(1), d(3)]
-    let st1: f64 = t1.iter().sum()
+    let st1: f64 = t1.sum()
     show("subnormal", st1)
     let t2: Vec<f64> = [d(0x0010000000000000), d(0x8000000000000001)]
-    let st2: f64 = t2.iter().sum()
+    let st2: f64 = t2.sum()
     show("min_normal_minus_tiny", st2)
     let t3: Vec<f64> = [d(0x000fffffffffffff), d(1)]
-    let st3: f64 = t3.iter().sum()
+    let st3: f64 = t3.sum()
     show("subnormal_to_normal", st3)
     // a tie that a two-term expansion rounds to even: the tiny third term decides it upward
     let h1: Vec<f64> = [1.0, d(0x3ca0000000000000), d(0x0170000000000000)]
-    let sh1: f64 = h1.iter().sum()
+    let sh1: f64 = h1.sum()
     show("tie_sticky", sh1)
     let h2: Vec<f64> = [1.0, d(0x3ca0000000000000)]
-    let sh2: f64 = h2.iter().sum()
+    let sh2: f64 = h2.sum()
     show("tie_even", sh2)
     let h3: Vec<f64> = [0.1, 0.2, 0.3]
-    let sh3: f64 = h3.iter().sum()
+    let sh3: f64 = h3.sum()
     show("tenths", sh3)
     // the other spellings of the same sum
-    let sh4 = h1.iter().sum::<f64>()
+    let sh4 = h1.sum::<f64>()
     show("turbofish", sh4)
-    let sh5: f64 = h1.iter().map(|x| *x).sum()
+    let sh5: f64 = h1.map(|x| *x).sum()
     show("map", sh5)
-    let sh6: f64 = h1.clone().into_iter().sum()
+    let h4: Vec<f64> = [1.0, d(0x3ca0000000000000), d(0x0170000000000000)]
+    let sh6: f64 = h4.into_iter().sum()
     show("into_iter", sh6)
     let sh7 = h1.sum_by(|x| *x)
     show("sum_by", sh7)
-    let sh8: f64 = a3.iter().filter(|x| **x != 0.0).sum()
+    let sh8: f64 = a3.filter(|x| **x != 0.0).sum()
     show("filter", sh8)
 }
