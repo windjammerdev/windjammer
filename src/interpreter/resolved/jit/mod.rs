@@ -13,11 +13,12 @@
 use crate::interpreter::engine::{FuncDef, Interpreter};
 use crate::interpreter::int::IntTy;
 use crate::parser::{BinaryOp, Expression, Literal, Pattern, Statement, Type, UnaryOp};
+use cranelift_codegen::control::ControlPlane;
 use cranelift_codegen::ir::{condcodes::IntCC, types, AbiParam, FuncRef, InstBuilder, MemFlags, Value as V};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
-use cranelift_module::{FuncId, Linkage, Module};
+use cranelift_module::{FuncId, Linkage, Module, ModuleReloc};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -157,13 +158,25 @@ impl Interpreter {
                 let id = jit.module.declare_function(&format!("wj_{}_{:x}", g.name, key(g)), Linkage::Local, &sig).ok()?;
                 ids.insert(key(g), id);
             }
-            let mut ctx = jit.module.make_context();
+            // The module keeps every definition, and finalizing resolves the calls in all of them: a caller whose callee
+            // has no code panics there, in the next loop or function compiled. So nothing goes in until the group is whole.
+            let mut code = Vec::with_capacity(group.len());
             let mut fctx = FunctionBuilderContext::new();
-            for g in &group {
+            // a function an earlier group brought in is called where it is
+            for g in group.iter().filter(|g| !jit.done.contains_key(&key(g))) {
+                let mut ctx = jit.module.make_context();
                 ctx.func.signature = signature(&jit.module, g.params.len());
                 translate(self, &mut jit.module, &mut ctx.func, &mut fctx, g, &ids)?;
-                jit.module.define_function(ids[&key(g)], &mut ctx).ok()?;
-                jit.module.clear_context(&mut ctx);
+                ctx.compile(jit.module.isa(), &mut ControlPlane::default())
+                    .ok()?;
+                code.push((ids[&key(g)], ctx));
+            }
+            for (id, ctx) in &code {
+                if define_compiled(&mut jit.module, *id, ctx).is_none() {
+                    // no memory for more code: the module now holds half a group, so nothing may finalize it again
+                    self.jit_enabled = false;
+                    return None;
+                }
             }
             jit.module.finalize_definitions().ok()?;
             for g in &group {
@@ -206,6 +219,23 @@ impl Interpreter {
         }
         true
     }
+}
+
+/// Put the machine code `ctx` was compiled to into the module, as `define_function` does after compiling.
+fn define_compiled(
+    module: &mut JITModule,
+    id: FuncId,
+    ctx: &cranelift_codegen::Context,
+) -> Option<()> {
+    let buffer = &ctx.compiled_code()?.buffer;
+    let relocs: Vec<ModuleReloc> = buffer
+        .relocs()
+        .iter()
+        .map(|r| ModuleReloc::from_mach_reloc(r, &ctx.func, id))
+        .collect();
+    module
+        .define_function_bytes(id, buffer.alignment as u64, buffer.data(), &relocs)
+        .ok()
 }
 
 impl PartialEq for JitFn {
