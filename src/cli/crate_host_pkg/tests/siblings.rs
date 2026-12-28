@@ -1092,3 +1092,30 @@ fn a_cargo_dependency_sharing_the_key_of_a_hosted_sibling_the_rust_names_is_a_lo
         "{found}"
     );
 }
+
+/// A sibling key that is not a TOML bare key would write a `Cargo.toml` that does not parse. The
+/// written manifest is parsed before it is written, so the error names the crate.
+#[test]
+fn a_manifest_that_does_not_parse_is_an_error_naming_the_crate() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    let mut app = host_crate(
+        "app",
+        "[package]\nname = \"wj_pkg_app\"\nversion = \"0.0.0\"\n\n[dependencies]\nlibc = \"0.2\"\n",
+    );
+    app.siblings = vec![Sibling {
+        key: "bad key".into(),
+        dir: std::fs::canonicalize(tmp.path().join("types")).unwrap(),
+    }];
+    let halves = PkgHalves {
+        crates: vec![app],
+        ..Default::default()
+    };
+    let host = tmp.path().join("host");
+    let err = halves.write(&host).unwrap_err();
+    assert!(
+        err.contains("Cargo.toml written for package crate `wj_pkg_app` does not parse"),
+        "{err}"
+    );
+    assert!(!host.join("pkgs/wj_pkg_app/Cargo.toml").exists());
+}
