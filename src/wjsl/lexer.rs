@@ -319,7 +319,12 @@ impl<'a> Lexer<'a> {
     fn read_at_attr(&mut self) -> Token {
         let first = self.next().unwrap();
         let ident = self.read_ident(first);
-        match ident.as_str() {
+        Self::attribute(&ident)
+    }
+
+    /// The attribute `@word` is (`workgroup_size`); `Ident` for a word that names none.
+    pub fn attribute(word: &str) -> Token {
+        match word {
             "vertex" => Token::AtVertex,
             "fragment" => Token::AtFragment,
             "compute" => Token::AtCompute,
@@ -331,11 +336,12 @@ impl<'a> Lexer<'a> {
             "align" => Token::AtAlign,
             "size" => Token::AtSize,
             "position" => Token::AtBuiltin, // @builtin(position) shorthand
-            _ => Token::Ident(ident),
+            _ => Token::Ident(word.to_string()),
         }
     }
 
-    fn keyword_or_ident(&self, s: &str) -> Token {
+    /// What a word means in a shader (`vec3`, `read_write`, `sampler`); `Ident` for a name the shader declares itself.
+    pub fn word(s: &str) -> Token {
         match s {
             "fn" => Token::Fn,
             "struct" => Token::Struct,
@@ -539,7 +545,7 @@ impl<'a> Lexer<'a> {
             c if c.is_ascii_digit() => self.read_number(c),
             c if c.is_alphabetic() || c == '_' => {
                 let s = self.read_ident(c);
-                self.keyword_or_ident(&s)
+                Self::word(&s)
             }
             _ => {
                 if self.unexpected.is_none() {
