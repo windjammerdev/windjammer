@@ -15,7 +15,7 @@ notrun=0
 # added, and a listed mutant on a portable file is an error on every OS.
 UNIX_ONLY="s1-second-link s1-nofollow s2-reopen-out s3-bell-regular-file c1-inflight f1-errors-reset n1-env-read
 f3-spool-unopenable f3-worker-skip f3-result-unwritable f4-client-deadline f4-own-cap
-res-namespace-read res-namespace-release res-byte-cap res-buf-cap res-total-cap res-release-frees res-release-name-held res-departed-client res-device-loss res-failed-run res-poll-removes-name"
+res-namespace-read res-namespace-release res-byte-cap res-buf-cap res-total-cap res-release-frees res-release-name-held res-departed-client res-device-loss res-failed-run res-poll-removes-name res-namespace-reset res-device-max-buffer"
 UNIX_FILES=$(tr -d '\r' < $C/src/lib.rs | awk '/^#\[cfg\(unix\)\]$/ {u=1; next} u && /^pub(\(crate\))? mod / {sub(/;$/, "", $3); print "'"$C"'/src/" $3 ".rs"} {u=0}')
 case "${WJ_MUT_WINDOWS:-}$(uname -s 2>/dev/null)" in 1*|*MINGW*|*MSYS*|*CYGWIN*) ON_WINDOWS=1 ;; *) ON_WINDOWS=0 ;; esac
 seen=" "
@@ -56,7 +56,7 @@ $file
     # a restored file must be newer than the mutant's build, or cargo keeps the mutant
     mv "$file.mutbak" "$file"; touch "$file"
 }
-trap 'rm -f "$TMPF"; for f in $C/src/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done' EXIT INT TERM
+trap 'rm -f "$TMPF"; for f in $C/src/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}" && touch "${f%.mutbak}"; done' EXIT INT TERM
 # S1: a job file reached through a second link is read
 mutate kill s1-second-link $C/src/spool.rs 's/ \|\| st\.st_nlink != 0//' --test worker s1_
 # S1 (defense in depth, expected to be spared by the link check): open job files following symlinks
@@ -102,6 +102,10 @@ mutate kill res-device-loss $C/src/worker.rs 's/            self\.dev\.reset\(\)
 mutate kill res-failed-run $C/src/worker.rs 's/doomed\.extend\(/let _ = (/' --test worker a_failed_run
 # Transport: a poll that finds no result removes the name anyway
 mutate kill res-poll-removes-name $C/src/spool.rs 's/if !matches!\(&opened, Err\(e\) if e\.kind\(\) == io::ErrorKind::NotFound\)/if true/' --lib polling_for_a_result
+# A namespace reset keeps the buffers
+mutate kill res-namespace-reset $C/src/worker.rs 's/self\.held\.reset_client\(self\.client, self\.dev\);/let _ = self.client;/' --test worker a_namespace_reset
+# The device's largest buffer is ignored
+mutate kill res-device-max-buffer $C/src/residency.rs 's/if size > max_buffer \{/if size > max_buffer \&\& false {/' --test worker a_buffer_over_the_devices_largest
 for id in $UNIX_ONLY; do
     case "$seen" in *" $id "*) ;; *) echo "STALE        $id: on the Unix-only list but no mutant has that id"; survivors=$((survivors + 1)) ;; esac
 done
