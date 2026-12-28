@@ -17,7 +17,7 @@ mutate() {
     perl -0pi -e "$expr" "$F"
     if cmp -s "$F" "$F.mutbak"; then
         echo "NOT APPLIED  $expr"
-        mv "$F.mutbak" "$F"; survivors=$((survivors + 1)); return
+        mv "$F.mutbak" "$F"; touch "$F"; survivors=$((survivors + 1)); return
     fi
     if cargo test -q --release -j 4 -p wj-lane-kernel --test resident_model "$name" -- --exact >"$TMPF" 2>&1; then
         if [ "$(tc_sum "$TMPF")" -eq 0 ]; then
@@ -30,9 +30,10 @@ mutate() {
     else
         echo "NOT RUN (build or harness error)  $expr  ($name)"; tail -20 "$TMPF"; notrun=$((notrun + 1))
     fi
-    mv "$F.mutbak" "$F"
+    # a restored file must be newer than the mutant's build, or cargo keeps the mutant
+    mv "$F.mutbak" "$F"; touch "$F"
 }
-trap 'rm -f "$TMPF"; [ -e "$F.mutbak" ] && mv "$F.mutbak" "$F"' EXIT INT TERM
+trap 'rm -f "$TMPF"; [ -e "$F.mutbak" ] && mv "$F.mutbak" "$F" && touch "$F"' EXIT INT TERM
 # no epoch check
 mutate 's/e\.mirror\.epoch == epoch\)/e.mirror.epoch <= epoch)/' an_epoch_change_kills_every_mirror
 # LRU evicts the newest

@@ -7,6 +7,8 @@
 set -u
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 . "$SCRIPT_DIR/lib/test-count.sh"
+# every restore below must leave the file newer than the mutant build (see the selftest's header)
+sh "$SCRIPT_DIR/lib/mutation-restore-selftest.sh" >/dev/null || { echo "mutation-restore selftest failed: a restore would leave a mutant compiled in" >&2; exit 2; }
 TMPF=$(mktemp "${TMPDIR:-/tmp}/gpu-launch-mut.XXXXXX") || exit 2
 F=src/interpreter/resolved/jit/gpu_launch.rs
 survivors=0
@@ -18,7 +20,7 @@ mutate() {
     perl -0pi -e "$expr" "$file"
     if cmp -s "$file" "$file.mutbak"; then
         echo "NOT APPLIED  $file  $expr"
-        mv "$file.mutbak" "$file"; survivors=$((survivors + 1)); return
+        mv "$file.mutbak" "$file"; touch "$file"; survivors=$((survivors + 1)); return
     fi
     if cargo test -q "$@" >"$TMPF" 2>&1; then
         # exit 0 with 0 tests run (tests compiled out, e.g. native Windows) proves nothing: not a survivor, not a kill
@@ -30,9 +32,11 @@ mutate() {
     else
         echo "killed       $file  $expr  ($*)"
     fi
-    mv "$file.mutbak" "$file"
+    # a restored file must be newer than the mutant's build, or cargo keeps the mutant: `mv` keeps the backup's older
+    # mtime, so without the touch the next cargo run (this script's, or a later `cargo test --lib`) links the mutant
+    mv "$file.mutbak" "$file"; touch "$file"
 }
-trap 'rm -f "$TMPF"; for f in src/interpreter/resolved/jit/*.mutbak src/interpreter/*.mutbak crates/*/src/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done' EXIT INT TERM
+trap 'rm -f "$TMPF"; for f in src/interpreter/resolved/jit/*.mutbak src/interpreter/*.mutbak crates/*/src/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}" && touch "${f%.mutbak}"; done' EXIT INT TERM
 ROUTE="--test all -- gpu_worker_route"
 # the re-run lanes: restoring the pre-launch lanes after a differing re-run lane is skipped
 mutate $F 's/(pub\(crate\) fn restore_all[^\r\n]*\r?\n    for \(slot, lanes\) in &pre\.lanes \{\r?\n)        edit_vec[^\r\n]*\r?\n/$1        let _ = (slot, lanes);\n/' $ROUTE

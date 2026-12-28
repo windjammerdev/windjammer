@@ -56,7 +56,7 @@ $file
     # a restored file must be newer than the mutant's build, or cargo keeps the mutant
     mv "$file.mutbak" "$file"; touch "$file"
 }
-trap 'rm -f "$TMPF"; for f in $C/src/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done' EXIT INT TERM
+trap 'rm -f "$TMPF"; for f in $C/src/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}" && touch "${f%.mutbak}"; done' EXIT INT TERM
 # S1: a job file reached through a second link is read
 mutate kill s1-second-link $C/src/spool.rs 's/ \|\| st\.st_nlink != 0//' --test worker s1_
 # S1 (defense in depth, expected to be spared by the link check): open job files following symlinks
