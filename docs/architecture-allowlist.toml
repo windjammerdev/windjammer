@@ -427,8 +427,6 @@
 
 [long_files]
 
-"src/analyzer/passthrough_inference.rs" = 2242
-
 "src/analyzer/signature_registry.rs" = 2442
 
 "src/analyzer/string_optimization.rs" = 2201
