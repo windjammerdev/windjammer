@@ -424,6 +424,12 @@ fn sibling_package(dir: &Path) {
 /// `app` links `sib` in its Cargo.toml (its Rust half calls `sib::ffi::helper::twice`); `declared` says whether its
 /// wj.toml names the edge too.
 fn linking_package(root: &Path, declared: bool) -> PathBuf {
+    linking_package_with(root, declared, declared)
+}
+
+/// `linking_package`, with `granted` saying whether the app's wj.toml also grants the sibling's extern to the sibling
+/// itself (`[capabilities.dependencies.sib]`, ADR-0021: a dependency never runs under the app's grant).
+fn linking_package_with(root: &Path, declared: bool, granted: bool) -> PathBuf {
     sibling_package(&root.join("sib"));
     let dir = root.join("app");
     let dep = if declared {
@@ -431,7 +437,12 @@ fn linking_package(root: &Path, declared: bool) -> PathBuf {
     } else {
         ""
     };
-    write(&dir.join("wj.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\n{dep}\n[capabilities]\nffi = [\"app_quad_ffi\", \"sib_twice_ffi\"]\n"));
+    let dep_grant = if granted {
+        "\n[capabilities.dependencies.sib]\nffi = [\"sib_twice_ffi\"]\n"
+    } else {
+        ""
+    };
+    write(&dir.join("wj.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\n{dep}\n[capabilities]\nffi = [\"app_quad_ffi\", \"sib_twice_ffi\"]\n{dep_grant}"));
     write(&dir.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n\n[dependencies]\nsib = { path = \"../sib\" }\n");
     write(&dir.join("lib.rs"), "mod ffi;\ninclude!(\"gen/mod.rs\");\n");
     write(&dir.join("ffi/mod.rs"), "pub mod quad;\n");
@@ -455,27 +466,78 @@ fn a_rust_half_reaches_a_declared_sibling_ffi_interpreted() {
     );
 }
 
-/// Must fail: the Cargo manifest links `sib` but `wj.toml` does not declare it. The diagnostic names the line to add.
-/// Must fail: the application names `sib_twice_ffi` in its `ffi` grant, but the sibling's own `ffi/` Rust does not
-/// define that symbol, so the sibling's extern is not one its own package declares: still WJ0044. (The control is
-/// `a_rust_half_reaches_a_declared_sibling_ffi_interpreted`, where the sibling defines it.)
+/// A program that calls the sibling's wrapper (`sib::twice::twice`, which calls the sibling's extern) from the app.
+fn calling_the_sibling(dir: &Path) {
+    write(&dir.join("src/mod.wj"), "pub mod quad\npub mod dbl\n");
+    write(
+        &dir.join("src/dbl.wj"),
+        "pub fn dbl(x: i64) -> i64 {\n    sib::twice::twice(x)\n}\n",
+    );
+    write(&dir.join("tests/dbl_test.wj"), "use std::test\nuse crate::dbl::dbl\n\n@test\nfn dbl_of_five() {\n    assert_eq(dbl(5), 10)\n}\n");
+}
+
+/// Both gates refuse a call into a dependency's extern when the dependency has no grant for it: `wj check` with WJ0044
+/// naming the `[capabilities.dependencies.sib]` line to add, and `wj test --interpret` (which runs the same check first).
+/// The app's own `ffi` list naming the symbol does not cover the dependency's code (ADR-0021, lexical attribution).
 #[test]
-fn a_sibling_extern_its_own_package_does_not_define_is_refused() {
+fn two_gates_refuse_a_dependency_extern_without_a_dependency_grant() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = linking_package_with(tmp.path(), true, false);
+    calling_the_sibling(&dir);
+    let check = text(&wj(&dir, &["check"]));
+    let ran = wj(&dir, &["test", "--interpret", "tests"]);
+    let run = text(&ran);
+    for (gate, out) in [("check", &check), ("test --interpret", &run)] {
+        assert!(
+            out.contains("error[WJ0044]")
+                && out.contains("extern `sib_twice_ffi`")
+                && out.contains("[capabilities.dependencies.sib]"),
+            "{gate}: {out}"
+        );
+    }
+    assert!(!ran.status.success(), "{run}");
+}
+
+/// With the dependency's own grant, both gates accept the same program, and the interpreted run executes the call.
+#[test]
+fn two_gates_accept_a_dependency_extern_with_a_dependency_grant() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = linking_package_with(tmp.path(), true, true);
+    calling_the_sibling(&dir);
+    let check = wj(&dir, &["check"]);
+    let ran = wj(&dir, &["test", "--interpret", "tests"]);
+    let (c, r) = (text(&check), text(&ran));
+    assert!(
+        check.status.success() && !c.contains("WJ0044"),
+        "check: {c}"
+    );
+    assert!(
+        ran.status.success() && !r.contains("WJ0044") && !r.contains("capability denied"),
+        "test --interpret: {r}"
+    );
+}
+
+/// Must fail: a dependency grant that names a different symbol does not cover the sibling's extern.
+#[test]
+fn a_dependency_extern_its_grant_does_not_name_is_refused() {
     let tmp = tempfile::TempDir::new().unwrap();
     let dir = linking_package(tmp.path(), true);
-    let helper = tmp.path().join("sib/ffi/helper.rs");
-    let src = std::fs::read_to_string(&helper).unwrap();
-    write(&helper, &src.replace("sib_twice_ffi", "sib_other_ffi"));
-    let o = wj(&dir, &["check"]);
-    let out = text(&o);
+    let manifest = std::fs::read_to_string(dir.join("wj.toml")).unwrap();
+    write(
+        &dir.join("wj.toml"),
+        &manifest.replace(
+            "[capabilities.dependencies.sib]\nffi = [\"sib_twice_ffi\"]",
+            "[capabilities.dependencies.sib]\nffi = [\"sib_other_ffi\"]",
+        ),
+    );
+    let out = text(&wj(&dir, &["check"]));
     assert!(
-        !o.status.success()
-            && out.contains("error[WJ0044]")
-            && out.contains("extern `sib_twice_ffi`"),
+        out.contains("error[WJ0044]") && out.contains("extern `sib_twice_ffi`"),
         "{out}"
     );
 }
 
+/// Must fail: the Cargo manifest links `sib` but `wj.toml` does not declare it. The diagnostic names the line to add.
 #[test]
 fn an_undeclared_sibling_edge_is_refused_with_the_line_to_add() {
     let tmp = tempfile::TempDir::new().unwrap();

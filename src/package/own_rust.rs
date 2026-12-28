@@ -578,47 +578,6 @@ pub(crate) fn rust_absolute_roots(file: &Path) -> BTreeSet<String> {
     v.0 .0
 }
 
-/// The C symbols a package's own `ffi/` Rust defines: every `extern "C" fn` item under `<root>/ffi` (a foreign
-/// declaration inside `extern "C" { .. }` is a use, not a definition). A file that does not parse defines none.
-pub(crate) fn ffi_defined_symbols(root: &Path) -> BTreeSet<String> {
-    use syn::visit::Visit;
-    struct Defs(BTreeSet<String>);
-    impl<'ast> Visit<'ast> for Defs {
-        fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
-            let c_abi = f.sig.abi.as_ref().is_some_and(|a| {
-                a.name
-                    .as_ref()
-                    .is_none_or(|n| matches!(n.value().as_str(), "C" | "C-unwind"))
-            });
-            if c_abi {
-                self.0.insert(f.sig.ident.to_string());
-            }
-            syn::visit::visit_item_fn(self, f);
-        }
-    }
-    fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(rd) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for p in rd.flatten().map(|e| e.path()) {
-            if p.is_dir() {
-                rs_files(&p, out);
-            } else if p.extension().is_some_and(|e| e == "rs") {
-                out.push(p);
-            }
-        }
-    }
-    let mut files = Vec::new();
-    rs_files(&root.join("ffi"), &mut files);
-    let mut v = Defs(BTreeSet::new());
-    for f in files {
-        if let Some(parsed) = parse_rs(&f) {
-            v.visit_file(&parsed);
-        }
-    }
-    v.0
-}
-
 /// The names of the modules a Rust file declares (`mod x;` and `mod x { .. }`, at any depth,
 /// test-only ones too): a path whose first segment is one of them names that module, not a crate. A
 /// file that does not parse declares none.
