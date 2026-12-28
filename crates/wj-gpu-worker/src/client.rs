@@ -110,7 +110,11 @@ fn client_id() -> String {
 /// removed as it stops, so a bell some other process still holds open, such as a child forked while the worker ran,
 /// must not turn a stopped worker into a bad one); anything else is a bad status.
 fn status_absent(e: std::io::Error) -> Absent {
-    if e.kind() == std::io::ErrorKind::NotFound { Absent::NoWorker } else { Absent::BadStatus }
+    if e.kind() == std::io::ErrorKind::NotFound {
+        Absent::NoWorker
+    } else {
+        Absent::BadStatus
+    }
 }
 
 /// The serving worker's status, read without connecting (no ring FIFO is made, nothing is written): for a report
@@ -208,19 +212,28 @@ pub fn default_root() -> Option<PathBuf> {
 /// The cache directory of this user and the spool's components under it (one whole item per OS).
 #[cfg(windows)]
 fn spool_base() -> Option<(PathBuf, &'static [&'static str])> {
-    Some((crate::home::local_app_data()?, &["windjammer", "gpu-worker"]))
+    Some((
+        crate::home::local_app_data()?,
+        &["windjammer", "gpu-worker"],
+    ))
 }
 
 /// The cache directory of this user and the spool's components under it (one whole item per OS).
 #[cfg(target_os = "macos")]
 fn spool_base() -> Option<(PathBuf, &'static [&'static str])> {
-    Some((crate::home::home_dir()?, &["Library", "Caches", "windjammer", "gpu-worker"]))
+    Some((
+        crate::home::home_dir()?,
+        &["Library", "Caches", "windjammer", "gpu-worker"],
+    ))
 }
 
 /// The cache directory of this user and the spool's components under it (one whole item per OS).
 #[cfg(all(unix, not(target_os = "macos")))]
 fn spool_base() -> Option<(PathBuf, &'static [&'static str])> {
-    Some((crate::home::home_dir()?, &[".cache", "windjammer", "gpu-worker"]))
+    Some((
+        crate::home::home_dir()?,
+        &[".cache", "windjammer", "gpu-worker"],
+    ))
 }
 
 /// `base` with each of `rel` joined as its own component, so no `/` is ever mixed into a Windows path.
@@ -238,7 +251,10 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_default_root_joins_one_component_at_a_time() {
-        let root = join_each(PathBuf::from(r"C:\Users\x\AppData\Local"), &["windjammer", "gpu-worker"]);
+        let root = join_each(
+            PathBuf::from(r"C:\Users\x\AppData\Local"),
+            &["windjammer", "gpu-worker"],
+        );
         let root = root.to_string_lossy().into_owned();
         assert!(!root.contains('/'), "{root}");
         assert!(root.ends_with(r"windjammer\gpu-worker"), "{root}");
@@ -247,7 +263,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_default_root_joins_one_component_at_a_time() {
-        let root = join_each(PathBuf::from("/home/x/.cache"), &["windjammer", "gpu-worker"]);
+        let root = join_each(
+            PathBuf::from("/home/x/.cache"),
+            &["windjammer", "gpu-worker"],
+        );
         let root = root.to_string_lossy().into_owned();
         assert!(!root.contains('\\'), "{root}");
         assert!(root.ends_with("windjammer/gpu-worker"), "{root}");
@@ -256,7 +275,11 @@ mod tests {
     #[test]
     fn the_default_root_ends_in_the_spool_components() {
         if let Some(r) = default_root() {
-            assert!(r.ends_with(PathBuf::from("windjammer").join("gpu-worker")), "{}", r.display());
+            assert!(
+                r.ends_with(PathBuf::from("windjammer").join("gpu-worker")),
+                "{}",
+                r.display()
+            );
             assert!(r.is_absolute(), "{}", r.display());
         }
     }

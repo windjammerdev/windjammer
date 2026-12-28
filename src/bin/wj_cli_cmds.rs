@@ -84,12 +84,27 @@ fn cmd_doctor(json: bool, expect_head: bool, strict: bool, pin: bool) -> Result<
 #[cfg(all(feature = "jit", any(unix, windows)))]
 fn gpu_worker_line() -> Option<String> {
     use wj_gpu_worker::client::{default_root, peek_status, Absent};
-    let root = windjammer::toolchain::env::get("WJ_GPU_SPOOL").filter(|s| !s.is_empty()).map(std::path::PathBuf::from).or_else(default_root)?;
+    let root = windjammer::toolchain::env::get("WJ_GPU_SPOOL")
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(default_root)?;
     let pass = |b: bool| if b { "pass" } else { "fail" };
     Some(match peek_status(&root) {
-        Ok(s) => format!("gpu worker: device {} at {}: f32 {}, f64 {}", s.device, root.display(), pass(s.admitted.f32), pass(s.admitted.f64)),
-        Err(Absent::NoSpool | Absent::NoWorker) => format!("gpu worker: none serving at {} (`wj run --gpu` runs every loop on the CPU)", root.display()),
-        Err(e) => format!("gpu worker: unreadable status at {} ({e:?})", root.display()),
+        Ok(s) => format!(
+            "gpu worker: device {} at {}: f32 {}, f64 {}",
+            s.device,
+            root.display(),
+            pass(s.admitted.f32),
+            pass(s.admitted.f64)
+        ),
+        Err(Absent::NoSpool | Absent::NoWorker) => format!(
+            "gpu worker: none serving at {} (`wj run --gpu` runs every loop on the CPU)",
+            root.display()
+        ),
+        Err(e) => format!(
+            "gpu worker: unreadable status at {} ({e:?})",
+            root.display()
+        ),
     })
 }
 

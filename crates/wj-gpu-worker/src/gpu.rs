@@ -36,7 +36,16 @@ pub fn native_f64(caps: &AdapterCaps) -> bool {
 
 /// A key for the adapter and driver: letters, digits and `.-_:` only.
 pub fn key_of(i: &AdapterInfo) -> String {
-    format!("{}:{}:{}", i.backend, i.name, i.driver).chars().map(|c| if c.is_ascii_alphanumeric() || ".-_:".contains(c) { c } else { '_' }).collect()
+    format!("{}:{}:{}", i.backend, i.name, i.driver)
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || ".-_:".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 pub struct GpuDevice {
@@ -61,7 +70,19 @@ impl GpuDevice {
     fn with_runtime(rt: wj_gpu::Device) -> GpuDevice {
         let info = rt.adapter_info();
         let caps = rt.caps();
-        let mut d = GpuDevice { rt, info, admitted: Admitted { f32: false, f64: false }, pipelines: HashMap::new(), f32_probe: Report::default(), f64_probe: None, caps, fallbacks: Vec::new() };
+        let mut d = GpuDevice {
+            rt,
+            info,
+            admitted: Admitted {
+                f32: false,
+                f64: false,
+            },
+            pipelines: HashMap::new(),
+            f32_probe: Report::default(),
+            f64_probe: None,
+            caps,
+            fallbacks: Vec::new(),
+        };
         d.f32_probe = d.probe(Width::F32);
         d.admitted.f32 = d.f32_probe.passed();
         if d.native_f64() {
@@ -87,8 +108,17 @@ impl GpuDevice {
     /// `ADAPTER: <name> (<backend>, software|hardware) type=<device type>`: which adapter ran, for every GPU test result
     /// and the verify script's summary.
     pub fn adapter_line(&self) -> String {
-        let kind = if self.is_software() { "software" } else { "hardware" };
-        format!("ADAPTER: {} ({}, {kind}) type={}", self.info.name, self.info.backend, self.info.kind.name())
+        let kind = if self.is_software() {
+            "software"
+        } else {
+            "hardware"
+        };
+        format!(
+            "ADAPTER: {} ({}, {kind}) type={}",
+            self.info.name,
+            self.info.backend,
+            self.info.kind.name()
+        )
     }
 
     /// What the adapter offers.
@@ -131,8 +161,15 @@ impl GpuDevice {
             Width::F64 => ("f64", self.f64_probe.as_ref()),
         };
         match report {
-            Some(r) => format!("{name} is not admitted on {}: its contract probe failed, first failure {}", key_of(&self.info), r.first.as_deref().unwrap_or("(none recorded)")),
-            None => format!("{name} is not admitted on {}: the adapter has no native 64-bit floats", key_of(&self.info)),
+            Some(r) => format!(
+                "{name} is not admitted on {}: its contract probe failed, first failure {}",
+                key_of(&self.info),
+                r.first.as_deref().unwrap_or("(none recorded)")
+            ),
+            None => format!(
+                "{name} is not admitted on {}: the adapter has no native 64-bit floats",
+                key_of(&self.info)
+            ),
         }
     }
 
@@ -141,11 +178,17 @@ impl GpuDevice {
     fn bind_refusal(&self, l: &lower::Lowered) -> Option<String> {
         let storage = lower::storage_bindings(&l.wgsl);
         if storage > self.caps.max_storage_buffers_per_shader_stage as usize {
-            return Some(format!("kernel binds {storage} storage buffers, adapter allows {}", self.caps.max_storage_buffers_per_shader_stage));
+            return Some(format!(
+                "kernel binds {storage} storage buffers, adapter allows {}",
+                self.caps.max_storage_buffers_per_shader_stage
+            ));
         }
         let bytes = lower::uniform_bytes(l.params.len());
         if bytes > self.caps.max_uniform_buffer_binding_size {
-            return Some(format!("kernel params need a {bytes}-byte uniform, adapter allows {}", self.caps.max_uniform_buffer_binding_size));
+            return Some(format!(
+                "kernel params need a {bytes}-byte uniform, adapter allows {}",
+                self.caps.max_uniform_buffer_binding_size
+            ));
         }
         None
     }
@@ -155,7 +198,10 @@ impl GpuDevice {
     /// never errors for a lane that can run on the CPU.
     pub fn run_or_cpu(&mut self, k: &Kernel, deadline: Instant) -> Result<Output, DeviceError> {
         match self.run(k, deadline) {
-            Err(DeviceError::Unsupported) => crate::fake::FakeDevice::new(self.admitted, crate::fake::Fault::None).run(k, deadline),
+            Err(DeviceError::Unsupported) => {
+                crate::fake::FakeDevice::new(self.admitted, crate::fake::Fault::None)
+                    .run(k, deadline)
+            }
             r => r,
         }
     }
@@ -165,14 +211,18 @@ impl GpuDevice {
     }
 
     fn probe(&mut self, w: Width) -> Report {
-        probe::probe(w, &mut |k| self.launch(k, Instant::now() + Duration::from_millis(PROBE_MS)))
+        probe::probe(w, &mut |k| {
+            self.launch(k, Instant::now() + Duration::from_millis(PROBE_MS))
+        })
     }
 
     /// What the probe found, one line per width.
     pub fn probe_lines(&self) -> String {
         let f64 = match &self.f64_probe {
             Some(r) => r.to_string(),
-            None => "not probed: the adapter has no native 64-bit floats (f64 stays on the CPU)".into(),
+            None => {
+                "not probed: the adapter has no native 64-bit floats (f64 stays on the CPU)".into()
+            }
         };
         format!("f32 probe: {}\nf64 probe: {f64}\n", self.f32_probe)
     }
@@ -220,11 +270,21 @@ impl GpuDevice {
             self.note(self.not_admitted(Width::F64));
             return Err(DeviceError::Unsupported);
         }
-        if k.bufs.iter().any(|b| matches!(b.data, Data::Resident { .. })) {
+        if k.bufs
+            .iter()
+            .any(|b| matches!(b.data, Data::Resident { .. }))
+        {
             self.note("the kernel binds a resident buffer, and this device keeps none".to_string());
             return Err(DeviceError::Unsupported);
         }
-        let unlimited = Caps { max_ops: usize::MAX, max_bufs: usize::MAX, max_unis: usize::MAX, max_lanes: u64::MAX, max_elems: u64::MAX, ..Caps::default() };
+        let unlimited = Caps {
+            max_ops: usize::MAX,
+            max_bufs: usize::MAX,
+            max_unis: usize::MAX,
+            max_lanes: u64::MAX,
+            max_elems: u64::MAX,
+            ..Caps::default()
+        };
         let tys = kir::validate(k, &unlimited).map_err(|e| {
             self.note(format!("the kernel failed validation: {}", e.text()));
             DeviceError::Unsupported
@@ -243,7 +303,12 @@ impl GpuDevice {
         self.execute(k, &l, deadline)
     }
 
-    fn execute(&mut self, k: &Kernel, l: &lower::Lowered, deadline: Instant) -> Result<Output, DeviceError> {
+    fn execute(
+        &mut self,
+        k: &Kernel,
+        l: &lower::Lowered,
+        deadline: Instant,
+    ) -> Result<Output, DeviceError> {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(DeviceError::Timeout);
@@ -266,25 +331,55 @@ impl GpuDevice {
     /// Test hook: run on the device whatever the contract probe said about the width (so the launch geometry, e.g. a
     /// dispatch past 65535 workgroups, is exercised on an adapter whose probe rejects it, such as a software one with
     /// non-IEEE signed zeros). The answer is not verified: the caller compares it with the CPU's.
-    pub fn run_without_admission(&mut self, k: &Kernel, deadline: Instant) -> Result<Output, DeviceError> {
+    pub fn run_without_admission(
+        &mut self,
+        k: &Kernel,
+        deadline: Instant,
+    ) -> Result<Output, DeviceError> {
         self.launch(k, deadline)
     }
 
-    fn dispatch(&mut self, p: Handle, l: &lower::Lowered, flags: &[u32], made: &mut Vec<Handle>) -> Result<(Vec<u32>, Vec<u32>), DeviceError> {
+    fn dispatch(
+        &mut self,
+        p: Handle,
+        l: &lower::Lowered,
+        flags: &[u32],
+        made: &mut Vec<Handle>,
+    ) -> Result<(Vec<u32>, Vec<u32>), DeviceError> {
         let mut bufs = Vec::with_capacity(4);
         let params = lower::uniform_words(&l.params);
-        for (j, words) in [&params[..], &l.inp[..], &l.out[..], flags].into_iter().enumerate() {
+        for (j, words) in [&params[..], &l.inp[..], &l.out[..], flags]
+            .into_iter()
+            .enumerate()
+        {
             let bytes = bytes_of(words);
             let kind = if j == 0 { "uniform" } else { "storage" };
-            let h = self.rt.create_buffer(kind, bytes.len() as u64).map_err(|e| self.fault(e))?;
+            let h = self
+                .rt
+                .create_buffer(kind, bytes.len() as u64)
+                .map_err(|e| self.fault(e))?;
             made.push(h);
-            self.rt.write_buffer(h, 0, &bytes).map_err(|e| self.fault(e))?;
+            self.rt
+                .write_buffer(h, 0, &bytes)
+                .map_err(|e| self.fault(e))?;
             bufs.push(h);
         }
-        let binds: Vec<(u32, u32, Handle)> = bufs.iter().enumerate().map(|(j, h)| (0, j as u32, *h)).collect();
-        self.rt.dispatch(p, &binds, [l.groups[0], l.groups[1], 1]).map_err(|e| self.fault(e))?;
-        let out = self.rt.read_buffer(bufs[2], 0, 4 * l.out.len() as u64).map_err(|e| self.fault(e))?;
-        let fl = self.rt.read_buffer(bufs[3], 0, 4 * flags.len() as u64).map_err(|e| self.fault(e))?;
+        let binds: Vec<(u32, u32, Handle)> = bufs
+            .iter()
+            .enumerate()
+            .map(|(j, h)| (0, j as u32, *h))
+            .collect();
+        self.rt
+            .dispatch(p, &binds, [l.groups[0], l.groups[1], 1])
+            .map_err(|e| self.fault(e))?;
+        let out = self
+            .rt
+            .read_buffer(bufs[2], 0, 4 * l.out.len() as u64)
+            .map_err(|e| self.fault(e))?;
+        let fl = self
+            .rt
+            .read_buffer(bufs[3], 0, 4 * flags.len() as u64)
+            .map_err(|e| self.fault(e))?;
         Ok((words_of(&out), words_of(&fl)))
     }
 }
@@ -294,7 +389,11 @@ fn bytes_of(w: &[u32]) -> Vec<u8> {
 }
 
 fn words_of(b: &[u8]) -> Vec<u32> {
-    b.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect()
+    b.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| u32::from_le_bytes(*c))
+        .collect()
 }
 
 impl Device for GpuDevice {
@@ -349,21 +448,41 @@ mod tests {
 
     /// A device over the fake runtime (no GPU needed): enough to exercise the binding-limit decision.
     fn fake_device() -> GpuDevice {
-        GpuDevice::with_runtime(wj_gpu::Device::new(Box::new(wj_gpu::FakeBackend::hardware())).expect("fake runtime"))
+        GpuDevice::with_runtime(
+            wj_gpu::Device::new(Box::new(wj_gpu::FakeBackend::hardware())).expect("fake runtime"),
+        )
     }
 
     fn cpu(k: &Kernel) -> Output {
-        crate::fake::FakeDevice::new(Admitted { f32: true, f64: true }, crate::fake::Fault::None).run(k, Instant::now() + Duration::from_secs(20)).unwrap()
+        crate::fake::FakeDevice::new(
+            Admitted {
+                f32: true,
+                f64: true,
+            },
+            crate::fake::Fault::None,
+        )
+        .run(k, Instant::now() + Duration::from_secs(20))
+        .unwrap()
     }
 
     #[test]
     fn a_kernel_past_the_storage_binding_limit_takes_the_cpu_with_a_reason_and_the_right_answer() {
         let mut d = fake_device();
-        d.set_caps(AdapterCaps { max_storage_buffers_per_shader_stage: 2, ..AdapterCaps::BASELINE });
+        d.set_caps(AdapterCaps {
+            max_storage_buffers_per_shader_stage: 2,
+            ..AdapterCaps::BASELINE
+        });
         let k = lower::tests::ten_word_params();
         let dl = Instant::now() + Duration::from_secs(20);
         assert_eq!(d.launch(&k, dl).unwrap_err(), DeviceError::Unsupported);
-        assert!(d.fallback_reasons().last().expect("a reason").contains("3 storage buffers, adapter allows 2"), "{:?}", d.fallback_reasons());
+        assert!(
+            d.fallback_reasons()
+                .last()
+                .expect("a reason")
+                .contains("3 storage buffers, adapter allows 2"),
+            "{:?}",
+            d.fallback_reasons()
+        );
         assert_eq!(d.run_or_cpu(&k, dl).expect("the CPU answers"), cpu(&k));
         assert_eq!(cpu(&k).outs[0], vec![1.0; 8]);
     }
@@ -372,11 +491,21 @@ mod tests {
     fn params_past_the_uniform_binding_size_take_the_cpu_with_a_reason() {
         let mut d = fake_device();
         // ten words need a 48-byte uniform
-        d.set_caps(AdapterCaps { max_uniform_buffer_binding_size: 32, ..AdapterCaps::BASELINE });
+        d.set_caps(AdapterCaps {
+            max_uniform_buffer_binding_size: 32,
+            ..AdapterCaps::BASELINE
+        });
         let k = lower::tests::ten_word_params();
         let dl = Instant::now() + Duration::from_secs(20);
         assert_eq!(d.launch(&k, dl).unwrap_err(), DeviceError::Unsupported);
-        assert!(d.fallback_reasons().last().expect("a reason").contains("48-byte uniform, adapter allows 32"), "{:?}", d.fallback_reasons());
+        assert!(
+            d.fallback_reasons()
+                .last()
+                .expect("a reason")
+                .contains("48-byte uniform, adapter allows 32"),
+            "{:?}",
+            d.fallback_reasons()
+        );
         assert_eq!(d.run_or_cpu(&k, dl).expect("the CPU answers"), cpu(&k));
     }
 
@@ -385,12 +514,25 @@ mod tests {
     #[test]
     fn a_declined_run_names_the_binding_limit_even_when_the_width_is_not_admitted() {
         let mut d = fake_device();
-        assert!(!d.admitted().f32, "the fake runtime must not pass the probe: {}", d.probe_lines());
-        d.set_caps(AdapterCaps { max_storage_buffers_per_shader_stage: 2, ..AdapterCaps::BASELINE });
+        assert!(
+            !d.admitted().f32,
+            "the fake runtime must not pass the probe: {}",
+            d.probe_lines()
+        );
+        d.set_caps(AdapterCaps {
+            max_storage_buffers_per_shader_stage: 2,
+            ..AdapterCaps::BASELINE
+        });
         let k = lower::tests::ten_word_params();
         let dl = Instant::now() + Duration::from_secs(20);
         assert_eq!(d.run(&k, dl).unwrap_err(), DeviceError::Unsupported);
-        assert!(d.fallback_reasons().iter().any(|r| r.contains("3 storage buffers, adapter allows 2")), "{:?}", d.fallback_reasons());
+        assert!(
+            d.fallback_reasons()
+                .iter()
+                .any(|r| r.contains("3 storage buffers, adapter allows 2")),
+            "{:?}",
+            d.fallback_reasons()
+        );
         assert_eq!(d.run_or_cpu(&k, dl).expect("the CPU answers"), cpu(&k));
     }
 
@@ -400,9 +542,18 @@ mod tests {
         let k = lower::tests::ten_word_params();
         let dl = Instant::now() + Duration::from_secs(20);
         assert_eq!(d.run(&k, dl).unwrap_err(), DeviceError::Unsupported);
-        let first = d.f32_probe.first.clone().expect("the fake runtime fails its probe");
+        let first = d
+            .f32_probe
+            .first
+            .clone()
+            .expect("the fake runtime fails its probe");
         let why = d.fallback_reasons().last().expect("a reason").clone();
-        assert!(why.contains("f32 is not admitted") && why.contains("contract probe failed") && why.contains(&first), "{why}");
+        assert!(
+            why.contains("f32 is not admitted")
+                && why.contains("contract probe failed")
+                && why.contains(&first),
+            "{why}"
+        );
         // the CPU answers, and the device was not asked to run an unverified width
         let before = d.fallback_reasons().len();
         assert_eq!(d.run_or_cpu(&k, dl).expect("the CPU answers"), cpu(&k));
@@ -420,8 +571,14 @@ mod tests {
         }
         assert_eq!(d.fallback_reasons().len(), MAX_REASONS);
         // the newest are kept: a new cause after the list filled is not lost
-        assert_eq!(d.fallback_reasons().last().map(String::as_str), Some(format!("r{}", 2 * MAX_REASONS - 1).as_str()));
-        assert_eq!(d.fallback_reasons().first().map(String::as_str), Some(format!("r{MAX_REASONS}").as_str()));
+        assert_eq!(
+            d.fallback_reasons().last().map(String::as_str),
+            Some(format!("r{}", 2 * MAX_REASONS - 1).as_str())
+        );
+        assert_eq!(
+            d.fallback_reasons().first().map(String::as_str),
+            Some(format!("r{MAX_REASONS}").as_str())
+        );
     }
 
     /// Every way `prepare` refuses a kernel leaves a reason: here, a kernel `kir::validate` rejects.
@@ -442,13 +599,20 @@ mod tests {
         let mut d = fake_device();
         assert_eq!(d.pipeline("   ").unwrap_err(), DeviceError::Unsupported);
         let why = d.fallback_reasons().last().expect("a reason");
-        assert!(why.contains("the device refused the call") && why.contains("shader source is empty"), "{why}");
+        assert!(
+            why.contains("the device refused the call") && why.contains("shader source is empty"),
+            "{why}"
+        );
     }
 
     #[test]
     fn a_kernel_within_the_limits_is_not_refused() {
         let mut d = fake_device();
-        d.set_caps(AdapterCaps { max_storage_buffers_per_shader_stage: 3, max_uniform_buffer_binding_size: 48, ..AdapterCaps::BASELINE });
+        d.set_caps(AdapterCaps {
+            max_storage_buffers_per_shader_stage: 3,
+            max_uniform_buffer_binding_size: 48,
+            ..AdapterCaps::BASELINE
+        });
         let k = lower::tests::ten_word_params();
         let tys = kir::validate(&k, &Caps::default()).unwrap();
         let l = lower::lower(&k, &tys).unwrap();

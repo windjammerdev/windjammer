@@ -458,7 +458,11 @@ pub fn eval_lane(k: &Kernel, lane: u32, out: &mut [Vec<f64>], mode: EvalMode, sc
                     }
                 };
                 // a flush-to-zero device reads a subnormal as zero, whichever buffer it comes from
-                V::F(if mode.ftz && x != 0.0 && x.abs() < min_normal(w) { 0.0f64.copysign(x) } else { x })
+                V::F(if mode.ftz && x != 0.0 && x.abs() < min_normal(w) {
+                    0.0f64.copysign(x)
+                } else {
+                    x
+                })
             }
             Op::LoadInt(b, off) => match &k.bufs[b as usize].data {
                 Data::Int(v) => V::I(v[(i + off) as usize]),

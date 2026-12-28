@@ -109,7 +109,7 @@ mutate $F 's/\.abs\(\) > 1 << 24 \|\| \(last/.abs() > 1 << 24 || false \&\& (las
 mutate $F 's/&& Rc::strong_count\(&p\.slot\) \+ Rc::weak_count\(&p\.slot\) == 1 =>/=>/' $ROUTE
 # the CPU fallback: submit gives up before it asks the worker, so the loop runs on the CPU (the output is the same; only
 # the route's own lines and the adapter-executed check can tell)
-mutate $F 's/(    let client = connect\(it\)\?;\r?\n)/$1    if true { return None; }\n/' --test all -- gpu_worker_route_test::a_correct_device_runs
+mutate $F 's/(    let link = connect\(it\)\?;\r?\n)/$1    if true { return None; }\n/' --test all -- gpu_worker_route_test::a_correct_device_runs
 # no spool root for this user: the route goes silent (no line says why the CPU runs every loop)
 mutate $F 's/                    eprintln!\("\[gpu\] worker: no spool root for this user: the CPU runs every loop"\);\r?\n//' --test all -- gpu_worker_route_test::no_spool_root
 # residency R0, the VecBody write chokepoint (src/interpreter/vecbody.rs): every write moves the body's generation and a

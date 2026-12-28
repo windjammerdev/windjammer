@@ -112,8 +112,26 @@ macro_rules! exact_impl {
     };
 }
 
-exact_impl!(f32x, f32, u32, 4097.0f32, 1.4551915e-11f32 /* 2^-36 */, 68719476736.0f32 /* 2^36 */, 8.6736174e-19f32 /* 2^-60 */, 1.1529215e18f32 /* 2^60 */);
-exact_impl!(f64x, f64, u64, 134217729.0f64, 3.8725919148493183e-121f64 /* 2^-400 */, 2.5822498780869086e120f64 /* 2^400 */, f64::MIN_POSITIVE, f64::MAX);
+exact_impl!(
+    f32x,
+    f32,
+    u32,
+    4097.0f32,
+    1.4551915e-11f32, /* 2^-36 */
+    68719476736.0f32, /* 2^36 */
+    8.6736174e-19f32, /* 2^-60 */
+    1.1529215e18f32   /* 2^60 */
+);
+exact_impl!(
+    f64x,
+    f64,
+    u64,
+    134217729.0f64,
+    3.8725919148493183e-121f64, /* 2^-400 */
+    2.5822498780869086e120f64,  /* 2^400 */
+    f64::MIN_POSITIVE,
+    f64::MAX
+);
 
 /// The f32 division of a lowered kernel: the native quotient, corrected.
 pub fn div32(a: f32, b: f32) -> Option<f32> {
@@ -201,8 +219,12 @@ mod tests {
     fn the_exact_product_is_exact() {
         let mut g = Rng(0x9e3779b97f4a7c15);
         for _ in 0..200_000 {
-            let x = f32::from_bits((g.next() as u32 & 0x007f_ffff) | (((g.next() % 60) as u32 + 97) << 23));
-            let y = f32::from_bits((g.next() as u32 & 0x007f_ffff) | (((g.next() % 60) as u32 + 97) << 23));
+            let x = f32::from_bits(
+                (g.next() as u32 & 0x007f_ffff) | (((g.next() % 60) as u32 + 97) << 23),
+            );
+            let y = f32::from_bits(
+                (g.next() as u32 & 0x007f_ffff) | (((g.next() % 60) as u32 + 97) << 23),
+            );
             let (p, e) = f32x::tprod(x, y);
             assert_eq!(x as f64 * y as f64, p as f64 + e as f64, "{x:e} * {y:e}");
         }
@@ -228,7 +250,12 @@ mod tests {
             }
             // a deliberately poor estimate (a few ulps off) still corrects or flags, never a wrong answer
             if let Ok((s, x, y)) = f32x::div_prep(a, b) {
-                let off = f32::from_bits((x / y).to_bits().wrapping_add((g.next() % 5) as u32).wrapping_sub(2));
+                let off = f32::from_bits(
+                    (x / y)
+                        .to_bits()
+                        .wrapping_add((g.next() % 5) as u32)
+                        .wrapping_sub(2),
+                );
                 if let Some(q) = f32x::fix_div(x, y, off) {
                     assert_eq!(f32::from_bits(q.to_bits() | s).to_bits(), (a / b).to_bits());
                 }
@@ -245,8 +272,14 @@ mod tests {
             assert_eq!(div32(-a, b).map(f32::to_bits), Some((-a / b).to_bits()));
         }
         assert_eq!(div32(0.0, 3.0).map(f32::to_bits), Some(0.0f32.to_bits()));
-        assert_eq!(div32(-0.0, 3.0).map(f32::to_bits), Some((-0.0f32).to_bits()));
-        assert_eq!(div32(0.0, -3.0).map(f32::to_bits), Some((-0.0f32).to_bits()));
+        assert_eq!(
+            div32(-0.0, 3.0).map(f32::to_bits),
+            Some((-0.0f32).to_bits())
+        );
+        assert_eq!(
+            div32(0.0, -3.0).map(f32::to_bits),
+            Some((-0.0f32).to_bits())
+        );
         assert_eq!(div32(1.0, 0.0), None);
         assert_eq!(sqrt32(-0.0).map(f32::to_bits), Some((-0.0f32).to_bits()));
         assert_eq!(sqrt32(-1.0), None);
@@ -275,14 +308,24 @@ mod tests {
             let a = 1.0 + i as f64 * 0.000_37;
             let b = 3.0 - i as f64 * 0.000_11;
             assert_eq!(div64(a, b).map(f64::to_bits), Some((a / b).to_bits()));
-            assert_eq!(sqrt64(a * 1e200).map(f64::to_bits), Some((a * 1e200).sqrt().to_bits()));
-            assert_eq!(sqrt64(a * 1e-300).map(f64::to_bits), Some((a * 1e-300).sqrt().to_bits()));
+            assert_eq!(
+                sqrt64(a * 1e200).map(f64::to_bits),
+                Some((a * 1e200).sqrt().to_bits())
+            );
+            assert_eq!(
+                sqrt64(a * 1e-300).map(f64::to_bits),
+                Some((a * 1e-300).sqrt().to_bits())
+            );
         }
         // every positive normal has its root (the scaling covers the whole range)
         for e in -1022..1024 {
             let a = pow2(e) * 1.37;
             if a.is_normal() {
-                assert_eq!(sqrt64(a).map(f64::to_bits), Some(a.sqrt().to_bits()), "2^{e}");
+                assert_eq!(
+                    sqrt64(a).map(f64::to_bits),
+                    Some(a.sqrt().to_bits()),
+                    "2^{e}"
+                );
             }
         }
     }

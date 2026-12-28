@@ -26,7 +26,11 @@ fn main() -> ExitCode {
             if cfg!(feature = "noncompliant-adapter-for-tests") {
                 t.push_str(" TEST BUILD noncompliant-adapter-for-tests");
             }
-            println!("wj-gpu-worker {} (protocol {}){t}", env!("CARGO_PKG_VERSION"), wj_gpu_worker::proto::VERSION);
+            println!(
+                "wj-gpu-worker {} (protocol {}){t}",
+                env!("CARGO_PKG_VERSION"),
+                wj_gpu_worker::proto::VERSION
+            );
             ExitCode::SUCCESS
         }
         ["serve"] => serve(),
@@ -61,25 +65,39 @@ fn serve_at(root: &std::path::Path) -> ExitCode {
     let mut dev = match wj_gpu_worker::gpu::GpuDevice::open() {
         Ok(d) => d,
         Err(e) => {
-            eprintln!("wj-gpu-worker: no GPU device ({e}); nothing is served at {}", root.display());
+            eprintln!(
+                "wj-gpu-worker: no GPU device ({e}); nothing is served at {}",
+                root.display()
+            );
             return ExitCode::from(3);
         }
     };
     eprint!("wj-gpu-worker: device {}\n{}", dev.key(), dev.probe_lines());
     let a = dev.admitted();
     if !a.f32 && !a.f64 {
-        eprintln!("wj-gpu-worker: the device passed the contract probe at no width; nothing is served");
+        eprintln!(
+            "wj-gpu-worker: the device passed the contract probe at no width; nothing is served"
+        );
         return ExitCode::from(3);
     }
     let stop = std::sync::atomic::AtomicBool::new(false);
-    match wj_gpu_worker::worker::serve_with(root, &mut dev, &wj_gpu_worker::caps::Caps::default(), &stop) {
+    match wj_gpu_worker::worker::serve_with(
+        root,
+        &mut dev,
+        &wj_gpu_worker::caps::Caps::default(),
+        &stop,
+    ) {
         Ok(wj_gpu_worker::worker::Stopped::AlreadyServing) => {
             eprintln!("wj-gpu-worker: another worker serves {}", root.display());
             ExitCode::from(6)
         }
         Ok(s) => {
             eprintln!("wj-gpu-worker: stopped ({s:?})");
-            ExitCode::from(if matches!(s, wj_gpu_worker::worker::Stopped::Asked) { 0 } else { 7 })
+            ExitCode::from(if matches!(s, wj_gpu_worker::worker::Stopped::Asked) {
+                0
+            } else {
+                7
+            })
         }
         Err(e) => {
             eprintln!("wj-gpu-worker: the spool at {} failed: {e}", root.display());
@@ -107,9 +125,23 @@ fn adapters(software: bool) -> ExitCode {
         println!("no adapters");
     }
     for (i, (a, caps)) in all.iter().enumerate() {
-        let mark = if pick.as_ref().ok() == Some(&i) { "picked" } else { "-" };
-        let f64 = if wj_gpu_worker::gpu::native_f64(caps) { "yes" } else { "no" };
-        println!("adapter {i}: backend={} name={:?} driver={:?} type={} native_f64={f64} {mark}", a.backend, a.name, a.driver, a.kind.name());
+        let mark = if pick.as_ref().ok() == Some(&i) {
+            "picked"
+        } else {
+            "-"
+        };
+        let f64 = if wj_gpu_worker::gpu::native_f64(caps) {
+            "yes"
+        } else {
+            "no"
+        };
+        println!(
+            "adapter {i}: backend={} name={:?} driver={:?} type={} native_f64={f64} {mark}",
+            a.backend,
+            a.name,
+            a.driver,
+            a.kind.name()
+        );
     }
     match pick {
         Err(e) if !software || all.is_empty() => {
@@ -119,11 +151,19 @@ fn adapters(software: bool) -> ExitCode {
         _ => match open_device(software) {
             Ok(d) => {
                 if d.is_software() {
-                    println!("SOFTWARE ADAPTER (lavapipe): correctness only, not a hardware result");
+                    println!(
+                        "SOFTWARE ADAPTER (lavapipe): correctness only, not a hardware result"
+                    );
                 }
                 let a = d.admitted();
                 println!("{}", d.adapter_line());
-                print!("device {}\n{}admitted: f32={} f64={}\n", d.key(), d.probe_lines(), a.f32, a.f64);
+                print!(
+                    "device {}\n{}admitted: f32={} f64={}\n",
+                    d.key(),
+                    d.probe_lines(),
+                    a.f32,
+                    a.f64
+                );
                 ExitCode::SUCCESS
             }
             Err(e) => {

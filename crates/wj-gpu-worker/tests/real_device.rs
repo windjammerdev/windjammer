@@ -33,7 +33,12 @@ fn require_device() -> bool {
 fn open(test: &str) -> Option<GpuDevice> {
     match open_device() {
         Ok(d) => {
-            println!("{test}: {}\ndevice {}\n{}", d.adapter_line(), d.key(), d.probe_lines());
+            println!(
+                "{test}: {}\ndevice {}\n{}",
+                d.adapter_line(),
+                d.key(),
+                d.probe_lines()
+            );
             Some(d)
         }
         Err(e) => {
@@ -66,21 +71,46 @@ fn agree(d: &mut GpuDevice, k: &Kernel, what: &str) -> usize {
 /// `agree`, optionally past the contract probe (`without_admission`): the launch geometry of a width the adapter's
 /// probe rejected can still be checked, because every lane is compared with the CPU's.
 fn agree_with(d: &mut GpuDevice, k: &Kernel, what: &str, without_admission: bool) -> usize {
-    kir::validate(k, &wj_gpu_worker::caps::Caps { max_lanes: u64::MAX, max_elems: u64::MAX, ..Default::default() }).expect("valid");
+    kir::validate(
+        k,
+        &wj_gpu_worker::caps::Caps {
+            max_lanes: u64::MAX,
+            max_elems: u64::MAX,
+            ..Default::default()
+        },
+    )
+    .expect("valid");
     let dl = Instant::now() + Duration::from_secs(20);
-    let got = if without_admission { d.run_without_admission(k, dl) } else { d.run(k, dl) }.unwrap_or_else(|e| panic!("{what}: the device failed: {e:?}"));
+    let got = if without_admission {
+        d.run_without_admission(k, dl)
+    } else {
+        d.run(k, dl)
+    }
+    .unwrap_or_else(|e| panic!("{what}: the device failed: {e:?}"));
     let mut want = kir::outputs(k);
     let mut s = kir::scratch();
     for l in 0..k.n {
         kir::eval_lane(k, l, &mut want, EvalMode::default(), &mut s);
     }
     let lo = k.lo as usize;
-    let written: Vec<&Vec<f64>> = k.bufs.iter().zip(&want).filter(|(b, _)| b.written).map(|(_, v)| v).collect();
+    let written: Vec<&Vec<f64>> = k
+        .bufs
+        .iter()
+        .zip(&want)
+        .filter(|(b, _)| b.written)
+        .map(|(_, v)| v)
+        .collect();
     let flagged: std::collections::HashSet<u32> = got.flags.iter().copied().collect();
     for (o, w) in got.outs.iter().zip(written) {
         for l in 0..k.n as usize {
             if !flagged.contains(&(l as u32)) {
-                assert_eq!(bits(k.width, o[l]), bits(k.width, w[lo + l]), "{what}: lane {l}: device {:e}, CPU {:e}", o[l], w[lo + l]);
+                assert_eq!(
+                    bits(k.width, o[l]),
+                    bits(k.width, w[lo + l]),
+                    "{what}: lane {l}: device {:e}, CPU {:e}",
+                    o[l],
+                    w[lo + l]
+                );
             }
         }
     }
@@ -90,36 +120,49 @@ fn agree_with(d: &mut GpuDevice, k: &Kernel, what: &str, without_admission: bool
 /// `y = a * x + y` over `n` lanes from `lo`, plus a division, a root, rounding and a compare-select per lane.
 fn mixed(w: Width, lo: i64, n: u32) -> Kernel {
     let len = (lo as usize) + n as usize + 1;
-    let x: Vec<f64> = (0..len).map(|i| rw(w, 0.75 + (i % 1000) as f64 * 0.0137)).collect();
-    let y: Vec<f64> = (0..len).map(|i| rw(w, 1.5 - (i % 777) as f64 * 0.0021)).collect();
+    let x: Vec<f64> = (0..len)
+        .map(|i| rw(w, 0.75 + (i % 1000) as f64 * 0.0137))
+        .collect();
+    let y: Vec<f64> = (0..len)
+        .map(|i| rw(w, 1.5 - (i % 777) as f64 * 0.0021))
+        .collect();
     let ops = vec![
-        Op::UniF(0),                          // 0 a
-        Op::Load(0, 0),                       // 1 x[i]
-        Op::Load(0, 1),                       // 2 x[i+1]
-        Op::Load(1, 0),                       // 3 y[i]
-        Op::F(FOp::Mul, 0, Some(1)),          // 4 a*x
-        Op::F(FOp::Add, 4, Some(3)),          // 5 a*x + y
-        Op::F(FOp::Div, 5, Some(2)),          // 6 / x[i+1]
-        Op::F(FOp::Sqrt, 6, None),            // 7
-        Op::F(FOp::Round, 7, None),           // 8
-        Op::Cmp(CmpOp::Lt, 7, 8),             // 9
-        Op::F(FOp::Floor, 5, None),           // 10
-        Op::Select(9, 10, 7),                 // 11
-        Op::Lane(0),                          // 12 i as float
-        Op::ConstF(1.0 / 1024.0),             // 13
-        Op::F(FOp::Mul, 12, Some(13)),        // 14
-        Op::F(FOp::Sub, 11, Some(14)),        // 15
-        Op::Counter(0),                       // 16
-        Op::Len(0),                           // 17
-        Op::Cmp(CmpOp::Lt, 16, 17),           // 18 always true
-        Op::Select(18, 15, 5),                // 19
+        Op::UniF(0),                   // 0 a
+        Op::Load(0, 0),                // 1 x[i]
+        Op::Load(0, 1),                // 2 x[i+1]
+        Op::Load(1, 0),                // 3 y[i]
+        Op::F(FOp::Mul, 0, Some(1)),   // 4 a*x
+        Op::F(FOp::Add, 4, Some(3)),   // 5 a*x + y
+        Op::F(FOp::Div, 5, Some(2)),   // 6 / x[i+1]
+        Op::F(FOp::Sqrt, 6, None),     // 7
+        Op::F(FOp::Round, 7, None),    // 8
+        Op::Cmp(CmpOp::Lt, 7, 8),      // 9
+        Op::F(FOp::Floor, 5, None),    // 10
+        Op::Select(9, 10, 7),          // 11
+        Op::Lane(0),                   // 12 i as float
+        Op::ConstF(1.0 / 1024.0),      // 13
+        Op::F(FOp::Mul, 12, Some(13)), // 14
+        Op::F(FOp::Sub, 11, Some(14)), // 15
+        Op::Counter(0),                // 16
+        Op::Len(0),                    // 17
+        Op::Cmp(CmpOp::Lt, 16, 17),    // 18 always true
+        Op::Select(18, 15, 5),         // 19
         Op::Store(1, 19),
     ];
     Kernel {
         width: w,
         lo,
         n,
-        bufs: vec![Buf { data: Data::Float(x), written: false }, Buf { data: Data::Float(y), written: true }],
+        bufs: vec![
+            Buf {
+                data: Data::Float(x),
+                written: false,
+            },
+            Buf {
+                data: Data::Float(y),
+                written: true,
+            },
+        ],
         unis: vec![Uni::F(rw(w, 2.5))],
         ops,
     }
@@ -147,7 +190,9 @@ fn widths(d: &GpuDevice, test: &str) -> Vec<Width> {
 /// only when signed zeros are ignored. A device that does that is not bit-exact, and the probe is right to refuse it.
 #[test]
 fn the_contract_probe_admits_f32_and_native_f64() {
-    let Some(d) = open("the_contract_probe_admits_f32_and_native_f64") else { return };
+    let Some(d) = open("the_contract_probe_admits_f32_and_native_f64") else {
+        return;
+    };
     let mut reports = vec![("f32", d.admitted().f32, Some(&d.f32_probe))];
     if d.native_f64() {
         reports.push(("f64", d.admitted().f64, d.f64_probe.as_ref()));
@@ -157,26 +202,52 @@ fn the_contract_probe_admits_f32_and_native_f64() {
             continue;
         }
         let r = report.expect("a probed width has a report");
-        assert!(d.is_software(), "{name} not admitted on the hardware adapter {}:\n{}", d.key(), d.probe_lines());
+        assert!(
+            d.is_software(),
+            "{name} not admitted on the hardware adapter {}:\n{}",
+            d.key(),
+            d.probe_lines()
+        );
         assert!(r.mismatches > 0 && r.errors == 0, "{name}: a software adapter may be rejected only for a result that differs from the CPU's, not an error:\n{}", d.probe_lines());
-        println!("{name}: rejected, as the contract requires, on the software adapter {}: {r}", d.key());
+        println!(
+            "{name}: rejected, as the contract requires, on the software adapter {}: {r}",
+            d.key()
+        );
     }
 }
 
 #[test]
 fn plain_kernels_match_the_cpu_bit_for_bit_and_flag_nothing() {
-    let Some(mut d) = open("plain_kernels_match_the_cpu_bit_for_bit_and_flag_nothing") else { return };
+    let Some(mut d) = open("plain_kernels_match_the_cpu_bit_for_bit_and_flag_nothing") else {
+        return;
+    };
     for w in widths(&d, "plain_kernels") {
-        for (lo, n) in [(0, 1), (0, 63), (5, 64), (3, 65), (0, 100_000), (17, 1 << 20)] {
-            let flagged = agree(&mut d, &mixed(w, lo, n), &format!("mixed {w:?} lo={lo} n={n}"));
-            assert_eq!(flagged, 0, "{w:?} lo={lo} n={n}: a plain kernel flagged lanes");
+        for (lo, n) in [
+            (0, 1),
+            (0, 63),
+            (5, 64),
+            (3, 65),
+            (0, 100_000),
+            (17, 1 << 20),
+        ] {
+            let flagged = agree(
+                &mut d,
+                &mixed(w, lo, n),
+                &format!("mixed {w:?} lo={lo} n={n}"),
+            );
+            assert_eq!(
+                flagged, 0,
+                "{w:?} lo={lo} n={n}: a plain kernel flagged lanes"
+            );
         }
     }
 }
 
 #[test]
 fn a_launch_past_65535_workgroups_covers_every_lane() {
-    let Some(mut d) = open("a_launch_past_65535_workgroups_covers_every_lane") else { return };
+    let Some(mut d) = open("a_launch_past_65535_workgroups_covers_every_lane") else {
+        return;
+    };
     let n = 65536 * 64 + 77;
     // an adapter whose probe rejected f32 (llvmpipe) refuses `run`; the geometry is checked past the probe, lane by lane
     let past_probe = !d.admitted().f32;
@@ -186,7 +257,9 @@ fn a_launch_past_65535_workgroups_covers_every_lane() {
 
 #[test]
 fn edge_values_are_exact_or_flagged() {
-    let Some(mut d) = open("edge_values_are_exact_or_flagged") else { return };
+    let Some(mut d) = open("edge_values_are_exact_or_flagged") else {
+        return;
+    };
     for w in widths(&d, "edge_values") {
         for c in wj_gpu_worker::probe::corpus(w) {
             agree(&mut d, &c.kernel, c.what);
@@ -206,14 +279,45 @@ fn edge_values_are_exact_or_flagged() {
         };
         let x: Vec<f64> = (0..n).map(|_| gen(next())).collect();
         let y: Vec<f64> = (0..n).map(|_| gen(next())).collect();
-        for f in [FOp::Add, FOp::Sub, FOp::Mul, FOp::Div, FOp::Min, FOp::Max, FOp::Copysign, FOp::Sqrt, FOp::Floor, FOp::Ceil, FOp::Trunc, FOp::Round] {
+        for f in [
+            FOp::Add,
+            FOp::Sub,
+            FOp::Mul,
+            FOp::Div,
+            FOp::Min,
+            FOp::Max,
+            FOp::Copysign,
+            FOp::Sqrt,
+            FOp::Floor,
+            FOp::Ceil,
+            FOp::Trunc,
+            FOp::Round,
+        ] {
             let k = Kernel {
                 width: w,
                 lo: 0,
                 n: n as u32,
-                bufs: vec![Buf { data: Data::Float(x.clone()), written: false }, Buf { data: Data::Float(y.clone()), written: false }, Buf { data: Data::Float(vec![0.0; n]), written: true }],
+                bufs: vec![
+                    Buf {
+                        data: Data::Float(x.clone()),
+                        written: false,
+                    },
+                    Buf {
+                        data: Data::Float(y.clone()),
+                        written: false,
+                    },
+                    Buf {
+                        data: Data::Float(vec![0.0; n]),
+                        written: true,
+                    },
+                ],
                 unis: vec![],
-                ops: vec![Op::Load(0, 0), Op::Load(1, 0), Op::F(f, 0, if f.binary() { Some(1) } else { None }), Op::Store(2, 2)],
+                ops: vec![
+                    Op::Load(0, 0),
+                    Op::Load(1, 0),
+                    Op::F(f, 0, if f.binary() { Some(1) } else { None }),
+                    Op::Store(2, 2),
+                ],
             };
             let flagged = agree(&mut d, &k, &format!("random {f:?} {w:?}"));
             println!("random {f:?} {w:?}: {flagged} of {n} lanes flagged");
@@ -226,7 +330,9 @@ fn the_worker_serves_the_real_device_end_to_end() {
     use wj_gpu_worker::client;
     use wj_gpu_worker::proto::{Job, Reply, Request};
     use wj_gpu_worker::worker::Handle;
-    let Some(d) = open("the_worker_serves_the_real_device_end_to_end") else { return };
+    let Some(d) = open("the_worker_serves_the_real_device_end_to_end") else {
+        return;
+    };
     let ws = widths(&d, "worker_end_to_end");
     let dir = tempfile_dir();
     let root = std::fs::canonicalize(&dir).unwrap().join("spool");
@@ -235,8 +341,19 @@ fn the_worker_serves_the_real_device_end_to_end() {
     for w in ws {
         assert!(c.admits(w));
         let k = mixed(w, 3, 10_000);
-        match c.submit(&Job { deadline_ms: 20_000, request: Request::Run { uploads: vec![], kernel: k.clone() } }).expect("transport") {
-            Reply::Ok { flagged: 0, outs, .. } => {
+        match c
+            .submit(&Job {
+                deadline_ms: 20_000,
+                request: Request::Run {
+                    uploads: vec![],
+                    kernel: k.clone(),
+                },
+            })
+            .expect("transport")
+        {
+            Reply::Ok {
+                flagged: 0, outs, ..
+            } => {
                 let mut want = kir::outputs(&k);
                 let mut s = kir::scratch();
                 for l in 0..k.n {
@@ -256,7 +373,10 @@ fn the_worker_serves_the_real_device_end_to_end() {
 
 /// A fresh directory under the system temp dir (no dev-dependency).
 fn tempfile_dir() -> std::path::PathBuf {
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     let p = std::env::temp_dir().join(format!("wj-gpu-real-{}-{nanos}", std::process::id()));
     std::fs::create_dir_all(&p).unwrap();
     p
@@ -271,7 +391,11 @@ fn the_production_open_never_returns_a_software_adapter() {
     match GpuDevice::open() {
         Ok(d) => {
             println!("{}", d.adapter_line());
-            assert!(!d.is_software(), "open() returned a software adapter: {}", d.adapter_line());
+            assert!(
+                !d.is_software(),
+                "open() returned a software adapter: {}",
+                d.adapter_line()
+            );
             return;
         }
         Err(e) => assert!(!e.is_empty()),
@@ -294,7 +418,12 @@ fn the_production_open_never_returns_a_software_adapter() {
             }
         }
         let o = cmd.output().unwrap();
-        assert_eq!(o.status.code(), Some(3), "serve on a software-only machine: {}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(
+            o.status.code(),
+            Some(3),
+            "serve on a software-only machine: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
     }
 }
 
@@ -319,7 +448,10 @@ fn without_a_device_serve_refuses_and_adapters_picks_none() {
         let o = cmd.output().unwrap();
         let err = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(3), "serve without a device: {err}");
-        assert!(err.contains("no GPU device"), "serve without a device says why: {err}");
+        assert!(
+            err.contains("no GPU device"),
+            "serve without a device says why: {err}"
+        );
     }
     let mut cmd = std::process::Command::new(exe);
     cmd.arg("adapters");
@@ -338,21 +470,38 @@ fn without_a_device_serve_refuses_and_adapters_picks_none() {
 /// Params of 10 words (not a multiple of 4): the last word is read right on a real device, bit for bit with the CPU.
 #[test]
 fn params_of_ten_words_read_their_last_word_on_the_device() {
-    let Some(mut d) = open("params_of_ten_words_read_their_last_word_on_the_device") else { return };
+    let Some(mut d) = open("params_of_ten_words_read_their_last_word_on_the_device") else {
+        return;
+    };
     let hi = 5i64 << 32 | 3;
     let mk = |w| Kernel {
         width: w,
         lo: 0,
         n: 8,
-        bufs: vec![Buf { data: Data::Float(vec![0.0; 9]), written: true }],
+        bufs: vec![Buf {
+            data: Data::Float(vec![0.0; 9]),
+            written: true,
+        }],
         unis: vec![Uni::I(hi)],
-        ops: vec![Op::UniI(0), Op::ConstI(hi), Op::Cmp(CmpOp::Eq, 0, 1), Op::ConstF(1.0), Op::ConstF(7.0), Op::Select(2, 3, 4), Op::Store(0, 5)],
+        ops: vec![
+            Op::UniI(0),
+            Op::ConstI(hi),
+            Op::Cmp(CmpOp::Eq, 0, 1),
+            Op::ConstF(1.0),
+            Op::ConstF(7.0),
+            Op::Select(2, 3, 4),
+            Op::Store(0, 5),
+        ],
     };
     for w in widths(&d, "ten_word_params") {
         let k = mk(w);
         assert_eq!(agree(&mut d, &k, "ten-word params"), 0);
         let got = d.run(&k, Instant::now() + Duration::from_secs(20)).unwrap();
-        assert_eq!(got.outs[0], vec![1.0; 8], "{w:?}: the last params word was misread");
+        assert_eq!(
+            got.outs[0],
+            vec![1.0; 8],
+            "{w:?}: the last params word was misread"
+        );
     }
 }
 
@@ -360,14 +509,27 @@ fn params_of_ten_words_read_their_last_word_on_the_device() {
 /// answer is the CPU's, bit for bit.
 #[test]
 fn a_fake_limit_of_two_storage_buffers_takes_the_cpu_path_and_stays_correct() {
-    let Some(mut d) = open("a_fake_limit_of_two_storage_buffers_takes_the_cpu_path_and_stays_correct") else { return };
-    d.set_caps(wj_gpu::AdapterCaps { max_storage_buffers_per_shader_stage: 2, ..d.caps() });
+    let Some(mut d) =
+        open("a_fake_limit_of_two_storage_buffers_takes_the_cpu_path_and_stays_correct")
+    else {
+        return;
+    };
+    d.set_caps(wj_gpu::AdapterCaps {
+        max_storage_buffers_per_shader_stage: 2,
+        ..d.caps()
+    });
     // every width the adapter can lower, admitted or not: the binding limit is named whatever the probe said
-    let all: Vec<Width> = [Width::F32, Width::F64].into_iter().filter(|w| *w == Width::F32 || d.native_f64()).collect();
+    let all: Vec<Width> = [Width::F32, Width::F64]
+        .into_iter()
+        .filter(|w| *w == Width::F32 || d.native_f64())
+        .collect();
     for w in all {
         let k = mixed(w, 3, 1000);
         let dl = Instant::now() + Duration::from_secs(20);
-        assert_eq!(d.run(&k, dl).unwrap_err(), wj_gpu_worker::device::DeviceError::Unsupported);
+        assert_eq!(
+            d.run(&k, dl).unwrap_err(),
+            wj_gpu_worker::device::DeviceError::Unsupported
+        );
         let got = d.run_or_cpu(&k, dl).expect("cpu path");
         let mut want = kir::outputs(&k);
         let mut s = kir::scratch();
@@ -378,20 +540,43 @@ fn a_fake_limit_of_two_storage_buffers_takes_the_cpu_path_and_stays_correct() {
             assert_eq!(bits(w, *v), bits(w, want[1][3 + l]), "{w:?} lane {l}");
         }
     }
-    assert!(d.fallback_reasons().iter().any(|r| r.contains("storage buffers, adapter allows 2")), "{:?}", d.fallback_reasons());
+    assert!(
+        d.fallback_reasons()
+            .iter()
+            .any(|r| r.contains("storage buffers, adapter allows 2")),
+        "{:?}",
+        d.fallback_reasons()
+    );
 }
 
 /// params wider than the uniform binding limit (fake): CPU fallback, not a pipeline error.
 #[test]
 fn a_fake_uniform_limit_below_the_params_size_takes_the_cpu_path() {
-    let Some(mut d) = open("a_fake_uniform_limit_below_the_params_size_takes_the_cpu_path") else { return };
-    d.set_caps(wj_gpu::AdapterCaps { max_uniform_buffer_binding_size: 16, ..d.caps() });
-    let all: Vec<Width> = [Width::F32, Width::F64].into_iter().filter(|w| *w == Width::F32 || d.native_f64()).collect();
+    let Some(mut d) = open("a_fake_uniform_limit_below_the_params_size_takes_the_cpu_path") else {
+        return;
+    };
+    d.set_caps(wj_gpu::AdapterCaps {
+        max_uniform_buffer_binding_size: 16,
+        ..d.caps()
+    });
+    let all: Vec<Width> = [Width::F32, Width::F64]
+        .into_iter()
+        .filter(|w| *w == Width::F32 || d.native_f64())
+        .collect();
     for w in all {
         let k = mixed(w, 0, 100);
         let dl = Instant::now() + Duration::from_secs(20);
-        assert_eq!(d.run(&k, dl).unwrap_err(), wj_gpu_worker::device::DeviceError::Unsupported);
+        assert_eq!(
+            d.run(&k, dl).unwrap_err(),
+            wj_gpu_worker::device::DeviceError::Unsupported
+        );
         assert!(d.run_or_cpu(&k, dl).is_ok());
     }
-    assert!(d.fallback_reasons().iter().any(|r| r.contains("uniform, adapter allows 16")), "{:?}", d.fallback_reasons());
+    assert!(
+        d.fallback_reasons()
+            .iter()
+            .any(|r| r.contains("uniform, adapter allows 16")),
+        "{:?}",
+        d.fallback_reasons()
+    );
 }

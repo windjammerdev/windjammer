@@ -25,7 +25,10 @@ fn link_file(target: &Path, link: &Path) -> bool {
 fn link_file(target: &Path, link: &Path) -> bool {
     let made = std::os::windows::fs::symlink_file(target, link).is_ok();
     // CI runners hold the privilege: there the case must run, never be skipped (`gpu-windows` sets this)
-    assert!(made || std::env::var_os("WJ_REQUIRE_SYMLINK").is_none(), "WJ_REQUIRE_SYMLINK is set but no file symlink could be made");
+    assert!(
+        made || std::env::var_os("WJ_REQUIRE_SYMLINK").is_none(),
+        "WJ_REQUIRE_SYMLINK is set but no file symlink could be made"
+    );
     if !made {
         eprintln!("NOTE: no file symlink could be made here (the account lacks the symlink privilege): the symlinked-file case was NOT exercised; a CI run with the privilege covers it");
     }
@@ -48,11 +51,22 @@ fn link_dir(target: &Path, link: &Path) {
 #[cfg(windows)]
 fn link_dir(target: &Path, link: &Path) {
     if std::os::windows::fs::symlink_dir(target, link).is_err() {
-        let st = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(link).arg(target).output().unwrap();
+        let st = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
         if !st.status.success() {
             eprintln!("NOTE: neither a directory symlink nor a junction could be made here: the link cases cannot run");
         }
-        assert!(st.status.success(), "mklink /J: {}", String::from_utf8_lossy(&st.stdout));
+        assert!(
+            st.status.success(),
+            "mklink /J: {}",
+            String::from_utf8_lossy(&st.stdout)
+        );
     }
 }
 
@@ -68,7 +82,14 @@ fn unopenable_job(path: &Path) -> Option<std::fs::File> {
 #[cfg(windows)]
 fn unopenable_job(path: &Path) -> Option<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
-    Some(std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(path).expect("hold bad1-1.job with no sharing"))
+    Some(
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(path)
+            .expect("hold bad1-1.job with no sharing"),
+    )
 }
 
 /// A socket (binding one is refused inside some sandboxes: then the entry is simply absent) and a FIFO in `inq`.
@@ -178,10 +199,19 @@ fn no_worker_is_reported_by_alive_until_somebody_listens() {
     let root = spool("alive");
     let dir = wj_gpu_worker::spool::open_dir(&root).unwrap();
     wj_gpu_worker::spool::make_fifo(&dir, "dead.bell").unwrap();
-    assert!(!wj_gpu_worker::spool::alive(&dir, "dead.bell"), "a bell nobody listens on is alive");
+    assert!(
+        !wj_gpu_worker::spool::alive(&dir, "dead.bell"),
+        "a bell nobody listens on is alive"
+    );
     let _l = wj_gpu_worker::spool::listen(&dir, "dead.bell").unwrap();
-    assert!(wj_gpu_worker::spool::alive(&dir, "dead.bell"), "a held bell is not alive");
-    assert!(!wj_gpu_worker::spool::alive(&dir, "missing.bell"), "a missing bell is alive");
+    assert!(
+        wj_gpu_worker::spool::alive(&dir, "dead.bell"),
+        "a held bell is not alive"
+    );
+    assert!(
+        !wj_gpu_worker::spool::alive(&dir, "missing.bell"),
+        "a missing bell is alive"
+    );
 }
 
 /// The end state of the intermittent failure, made deterministic. Another thread of the test binary starts a program
@@ -195,7 +225,10 @@ fn a_bell_held_open_by_a_stranger_after_the_worker_stopped_is_still_no_worker() 
     let dir = wj_gpu_worker::spool::open_dir(&root).unwrap();
     let stranger = wj_gpu_worker::spool::listen(&dir, "bell").unwrap(); // what a forked child holds
     drop(w);
-    assert!(wj_gpu_worker::spool::alive(&dir, "bell"), "the stranger keeps the bell open");
+    assert!(
+        wj_gpu_worker::spool::alive(&dir, "bell"),
+        "the stranger keeps the bell open"
+    );
     assert!(!root.join("status").exists());
     assert_eq!(client::connect(&root).err(), Some(Absent::NoWorker));
     assert_eq!(client::peek_status(&root).err(), Some(Absent::NoWorker));
@@ -368,10 +401,20 @@ fn s2_a_directory_the_worker_holds_cannot_be_swapped_after_start() {
     let _w = start(&root, Fault::None, BOTH, Caps::default());
     let elsewhere = root.join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
-    assert!(std::fs::rename(root.join("out"), root.join("out.old")).is_err(), "out/ was moved while the worker held it");
+    assert!(
+        std::fs::rename(root.join("out"), root.join("out.old")).is_err(),
+        "out/ was moved while the worker held it"
+    );
     let bytes = proto::encode_job(&saxpy(Width::F32, 4));
-    assert!(plant(&root, "swap-1.job", |p| std::fs::write(p, &bytes).unwrap()), "the result went to the directory opened at start");
-    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0, "nothing was written elsewhere");
+    assert!(
+        plant(&root, "swap-1.job", |p| std::fs::write(p, &bytes).unwrap()),
+        "the result went to the directory opened at start"
+    );
+    assert_eq!(
+        std::fs::read_dir(&elsewhere).unwrap().count(),
+        0,
+        "nothing was written elsewhere"
+    );
 }
 
 #[cfg(unix)]
@@ -397,9 +440,14 @@ fn s3_a_bell_nobody_listens_on_is_not_written() {
     let fake_bell = root.join("ring").join("victim.bell");
     std::fs::write(&fake_bell, b"").unwrap();
     let bytes = proto::encode_job(&saxpy(Width::F32, 4));
-    assert!(plant(&root, "victim-1.job", |p| std::fs::write(p, &bytes).unwrap()));
+    assert!(plant(&root, "victim-1.job", |p| std::fs::write(p, &bytes)
+        .unwrap()));
     std::thread::sleep(Duration::from_millis(50));
-    assert_eq!(std::fs::metadata(&fake_bell).unwrap().len(), 0, "the worker wrote into a file nobody listens on");
+    assert_eq!(
+        std::fs::metadata(&fake_bell).unwrap().len(),
+        0,
+        "the worker wrote into a file nobody listens on"
+    );
 }
 
 fn reply_of(root: &Path, name: &str, bytes: &[u8], w: Width, n: u32) -> Reply {
@@ -470,10 +518,16 @@ fn f1_a_refused_kernel_is_device_unsupported_not_an_unsupported_job() {
     let w = start(&root, Fault::Refuse, BOTH, Caps::default());
     let mut c = client::connect(&root).expect("connect");
     for _ in 0..4 {
-        assert_eq!(c.submit(&saxpy(Width::F32, 4)), Ok(Reply::Err(Code::DeviceUnsupported)));
+        assert_eq!(
+            c.submit(&saxpy(Width::F32, 4)),
+            Ok(Reply::Err(Code::DeviceUnsupported))
+        );
     }
     assert_ne!(Code::DeviceUnsupported.text(), Code::Unsupported.text());
-    assert!(matches!(w.stop(), Ok(Stopped::Asked)), "a refused kernel is not a device fault");
+    assert!(
+        matches!(w.stop(), Ok(Stopped::Asked)),
+        "a refused kernel is not a device fault"
+    );
 }
 
 #[test]
@@ -543,9 +597,21 @@ fn a_timed_out_client_never_trusts_a_late_result() {
 #[test]
 fn every_command_refuses_a_dyld_variable() {
     for args in [&["serve"][..], &["status"], &["adapters"], &["--version"]] {
-        let o = std::process::Command::new(env!("CARGO_BIN_EXE_wj-gpu-worker")).args(args).env("DYLD_INSERT_LIBRARIES", "").output().unwrap();
-        assert_eq!(o.status.code(), Some(4), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
-        assert!(String::from_utf8_lossy(&o.stderr).contains("DYLD_"), "{args:?}");
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_wj-gpu-worker"))
+            .args(args)
+            .env("DYLD_INSERT_LIBRARIES", "")
+            .output()
+            .unwrap();
+        assert_eq!(
+            o.status.code(),
+            Some(4),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains("DYLD_"),
+            "{args:?}"
+        );
     }
 }
 
@@ -553,28 +619,65 @@ fn every_command_refuses_a_dyld_variable() {
 /// feature-gated `adapters` path, there is no flag for it, and the library reads no environment (N1).
 #[test]
 fn the_software_adapter_switch_is_not_reachable_from_serve() {
-    let main = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs")).unwrap();
+    let main =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs")).unwrap();
     let serve_at = main.find("fn serve_at").expect("serve_at");
     let adapters = main.find("/// Every adapter").expect("adapters");
     let serve_part = &main[serve_at..adapters];
-    assert!(!serve_part.contains("software"), "serve_at mentions the software adapter switch");
-    assert!(main.matches("open_allowing_software").count() == 1, "open_allowing_software must have exactly one call site");
+    assert!(
+        !serve_part.contains("software"),
+        "serve_at mentions the software adapter switch"
+    );
+    assert!(
+        main.matches("open_allowing_software").count() == 1,
+        "open_allowing_software must have exactly one call site"
+    );
     // `adapters` takes software only when the build has the test feature; no argument can turn it on
-    assert!(main.contains("[\"adapters\"] => adapters(cfg!(feature = \"software-adapter-for-tests\"))"), "adapters must tie software to the test feature alone");
-    assert!(!main.contains("--allow-software-adapter"), "no flag may switch software adapters on");
-    let o = std::process::Command::new(env!("CARGO_BIN_EXE_wj-gpu-worker")).args(["adapters", "--allow-software-adapter"]).env_clear().output().unwrap();
-    assert_eq!(o.status.code(), Some(2), "the retired flag is a usage error");
+    assert!(
+        main.contains("[\"adapters\"] => adapters(cfg!(feature = \"software-adapter-for-tests\"))"),
+        "adapters must tie software to the test feature alone"
+    );
+    assert!(
+        !main.contains("--allow-software-adapter"),
+        "no flag may switch software adapters on"
+    );
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_wj-gpu-worker"))
+        .args(["adapters", "--allow-software-adapter"])
+        .env_clear()
+        .output()
+        .unwrap();
+    assert_eq!(
+        o.status.code(),
+        Some(2),
+        "the retired flag is a usage error"
+    );
     // `GpuDevice::open` (the one `serve` uses) goes through the refusing entry point, never the software one
-    let gpu = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gpu.rs")).unwrap();
-    let open = &gpu[gpu.find("pub fn open() ").expect("GpuDevice::open")..gpu.find("fn with_runtime").expect("with_runtime")];
-    assert!(open.contains("wj_gpu::Device::open()") && !open.contains("software"), "GpuDevice::open must refuse software:\n{open}");
+    let gpu =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gpu.rs")).unwrap();
+    let open = &gpu[gpu.find("pub fn open() ").expect("GpuDevice::open")
+        ..gpu.find("fn with_runtime").expect("with_runtime")];
+    assert!(
+        open.contains("wj_gpu::Device::open()") && !open.contains("software"),
+        "GpuDevice::open must refuse software:\n{open}"
+    );
     // and `wj_gpu::Device::open` is the refusing pair: `WgpuBackend::open` (hardware only) and `Device::new`
-    let rt = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../wj-gpu-runtime/src/device.rs")).unwrap();
+    let rt = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../wj-gpu-runtime/src/device.rs"),
+    )
+    .unwrap();
     let at = rt.find("pub fn open() ").expect("wj_gpu::Device::open");
     let body = &rt[at..at + rt[at..].find("\n    }").expect("end of Device::open")];
-    assert!(body.contains("WgpuBackend::open()") && body.contains("Device::new(") && !body.contains("software"), "wj_gpu::Device::open must refuse software:\n{body}");
+    assert!(
+        body.contains("WgpuBackend::open()")
+            && body.contains("Device::new(")
+            && !body.contains("software"),
+        "wj_gpu::Device::open must refuse software:\n{body}"
+    );
     // the worker names only our interface, never the backend module (a later backend swaps in behind it)
-    assert!(!gpu.contains("wgpu_backend"), "the worker must not name wj_gpu::wgpu_backend");
+    assert!(
+        !gpu.contains("wgpu_backend"),
+        "the worker must not name wj_gpu::wgpu_backend"
+    );
 }
 
 /// N1: the worker crate reaches no network, no other program and no environment-driven path (T7). The one
@@ -608,7 +711,10 @@ fn win_known_folder_child_prints_the_root() {
     if std::env::var_os("WJ_TEST_PRINT_ROOT").is_none() {
         return;
     }
-    println!("ROOT={}", client::default_root().expect("a default root").display());
+    println!(
+        "ROOT={}",
+        client::default_root().expect("a default root").display()
+    );
 }
 
 /// The default root comes from the known-folder API, not from the environment (design 3.2, 2): a child process with
@@ -620,18 +726,40 @@ fn win_known_folder_not_env() {
     let bogus = spool("bogusenv");
     let ask = |env: &[(&str, &Path)]| -> String {
         let mut c = std::process::Command::new(std::env::current_exe().unwrap());
-        c.args(["--exact", "win_known_folder_child_prints_the_root", "--nocapture", "--test-threads=1"]).env("WJ_TEST_PRINT_ROOT", "1");
+        c.args([
+            "--exact",
+            "win_known_folder_child_prints_the_root",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("WJ_TEST_PRINT_ROOT", "1");
         for (k, v) in env {
             c.env(k, v);
         }
         let out = c.output().unwrap();
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
-        text.lines().find_map(|l| l.find("ROOT=").map(|i| &l[i + "ROOT=".len()..])).unwrap_or_else(|| panic!("no ROOT line: {text}")).to_string()
+        text.lines()
+            .find_map(|l| l.find("ROOT=").map(|i| &l[i + "ROOT=".len()..]))
+            .unwrap_or_else(|| panic!("no ROOT line: {text}"))
+            .to_string()
     };
     let plain = ask(&[]);
-    let moved = ask(&[("USERPROFILE", bogus.as_path()), ("LOCALAPPDATA", bogus.as_path()), ("APPDATA", bogus.as_path()), ("HOME", bogus.as_path())]);
+    let moved = ask(&[
+        ("USERPROFILE", bogus.as_path()),
+        ("LOCALAPPDATA", bogus.as_path()),
+        ("APPDATA", bogus.as_path()),
+        ("HOME", bogus.as_path()),
+    ]);
     assert_eq!(plain, moved, "the root moved with the environment");
-    assert!(!moved.to_ascii_lowercase().contains(&bogus.to_string_lossy().trim_start_matches(r"\\?\").to_ascii_lowercase()), "{moved}");
+    assert!(
+        !moved.to_ascii_lowercase().contains(
+            &bogus
+                .to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .to_ascii_lowercase()
+        ),
+        "{moved}"
+    );
     assert!(moved.ends_with(r"windjammer\gpu-worker"), "{moved}");
     assert!(!moved.contains('/'), "mixed separators: {moved}");
 }
@@ -642,7 +770,10 @@ fn win_known_folder_not_env() {
 #[test]
 fn win_mixed_separator_root_is_served() {
     let base = spool("mixed");
-    let plain = base.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    let plain = base
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_string();
     let root = PathBuf::from(format!("{plain}/gpu\\worker"));
     std::fs::create_dir_all(&root).unwrap();
     assert!(root.to_string_lossy().contains('/') && root.to_string_lossy().contains('\\'));
@@ -662,18 +793,41 @@ fn win_short_name_spool_matches_long_name() {
     // a long name with a space has an 8.3 alias wherever the volume makes them; ask cmd for it (`%~sI`)
     let long_dir = std::env::temp_dir().join(format!("wjgw long name {}", std::process::id()));
     std::fs::create_dir_all(&long_dir).unwrap();
-    let o = std::process::Command::new("cmd").raw_arg(format!("/C for %I in (\"{}\") do @echo %~sI", long_dir.display())).output().unwrap();
+    let o = std::process::Command::new("cmd")
+        .raw_arg(format!(
+            "/C for %I in (\"{}\") do @echo %~sI",
+            long_dir.display()
+        ))
+        .output()
+        .unwrap();
     let raw = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
-    let has_short = raw.file_name().is_some_and(|n| n.to_string_lossy().contains('~'));
-    eprintln!("win_short_name_spool: {} -> {} ({} 8.3 alias)", long_dir.display(), raw.display(), if has_short { "an" } else { "no" });
+    let has_short = raw
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().contains('~'));
+    eprintln!(
+        "win_short_name_spool: {} -> {} ({} 8.3 alias)",
+        long_dir.display(),
+        raw.display(),
+        if has_short { "an" } else { "no" }
+    );
     // on CI the volume makes 8.3 names: a run without one would pass as a plain long-path case, so it fails
-    assert!(has_short || std::env::var_os("CI").is_none(), "CI: no 8.3 alias was made for {}", long_dir.display());
+    assert!(
+        has_short || std::env::var_os("CI").is_none(),
+        "CI: no 8.3 alias was made for {}",
+        long_dir.display()
+    );
     let root = raw.join("gpu-worker");
     std::fs::create_dir_all(&root).unwrap();
     let _w = start(&root, Fault::None, BOTH, Caps::default());
     let long = std::fs::canonicalize(&root).unwrap();
-    assert!(client::connect(&root).is_ok(), "the short/raw form is not served");
-    assert!(client::connect(&long).is_ok(), "the long form does not reach the same spool");
+    assert!(
+        client::connect(&root).is_ok(),
+        "the short/raw form is not served"
+    );
+    assert!(
+        client::connect(&long).is_ok(),
+        "the long form does not reach the same spool"
+    );
     drop(_w);
     let _ = std::fs::remove_dir_all(&long_dir);
 }
@@ -687,10 +841,26 @@ fn win_a_junction_named_like_a_short_name_is_refused() {
     let p = spool("junc");
     let target = p.join("target");
     std::fs::create_dir_all(target.join("windjammer").join("gpu-worker")).unwrap();
-    let st = std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(p.join("JUNC~1")).arg(&target).output().unwrap();
-    assert!(st.status.success(), "mklink /J: {}", String::from_utf8_lossy(&st.stdout));
-    assert!(wj_gpu_worker::spool::is_canonical(&target.join("windjammer").join("gpu-worker")).unwrap());
-    assert!(!wj_gpu_worker::spool::is_canonical(&p.join("JUNC~1").join("windjammer").join("gpu-worker")).unwrap());
+    let st = std::process::Command::new("cmd")
+        .arg("/C")
+        .arg("mklink")
+        .arg("/J")
+        .arg(p.join("JUNC~1"))
+        .arg(&target)
+        .output()
+        .unwrap();
+    assert!(
+        st.status.success(),
+        "mklink /J: {}",
+        String::from_utf8_lossy(&st.stdout)
+    );
+    assert!(
+        wj_gpu_worker::spool::is_canonical(&target.join("windjammer").join("gpu-worker")).unwrap()
+    );
+    assert!(!wj_gpu_worker::spool::is_canonical(
+        &p.join("JUNC~1").join("windjammer").join("gpu-worker")
+    )
+    .unwrap());
 }
 
 /// A junction in the spool's own last two components is still refused, whatever the separators.
@@ -698,7 +868,10 @@ fn win_a_junction_named_like_a_short_name_is_refused() {
 #[test]
 fn win_junction_in_the_root_is_refused_with_mixed_separators() {
     let base = spool("mixjunc");
-    let plain = base.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    let plain = base
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_string();
     let real = base.join("real");
     std::fs::create_dir_all(real.join("gpu-worker")).unwrap();
     link_dir(&real, &base.join("windjammer"));

@@ -16,7 +16,6 @@
 //! it is type-checked and its tests run on every development machine; there the shims use the closest unix
 //! behavior (`O_NOFOLLOW`, `st_nlink`), but the bell and lock semantics need Windows share modes.
 
-
 pub use crate::spool_common::Refused;
 pub use crate::spool_common::{valid_client, valid_name};
 use std::fs::{File, OpenOptions};
@@ -97,11 +96,23 @@ mod sys {
             directory: u8,
         }
         extern "system" {
-            fn GetFileInformationByHandleEx(h: *mut c_void, class: i32, info: *mut c_void, size: u32) -> i32;
+            fn GetFileInformationByHandleEx(
+                h: *mut c_void,
+                class: i32,
+                info: *mut c_void,
+                size: u32,
+            ) -> i32;
         }
         let mut info = FileStandardInfo::default();
         // SAFETY: `f` is an open file handle and `info` a correctly laid-out out-parameter of the stated size.
-        let ok = unsafe { GetFileInformationByHandleEx(f.as_raw_handle().cast(), FILE_STANDARD_INFO_CLASS, (&mut info as *mut FileStandardInfo).cast(), std::mem::size_of::<FileStandardInfo>() as u32) };
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                f.as_raw_handle().cast(),
+                FILE_STANDARD_INFO_CLASS,
+                (&mut info as *mut FileStandardInfo).cast(),
+                std::mem::size_of::<FileStandardInfo>() as u32,
+            )
+        };
         if ok == 0 {
             return Err(io::Error::last_os_error());
         }
@@ -141,16 +152,35 @@ fn bad(why: &'static str) -> io::Error {
 /// stem (the text before the first dot) is one is refused, in any case (defense in depth: the name grammar excludes
 /// them, and a handle-relative open would not parse them as devices).
 fn dos_device(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or("").trim_end_matches(' ').to_ascii_lowercase();
-    let digit = |s: &str, p: &str| s.strip_prefix(p).is_some_and(|d| d.len() == 1 && matches!(d.as_bytes()[0], b'1'..=b'9'));
-    matches!(stem.as_str(), "con" | "prn" | "aux" | "nul" | "conin$" | "conout$" | "clock$") || digit(&stem, "com") || digit(&stem, "lpt")
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(' ')
+        .to_ascii_lowercase();
+    let digit = |s: &str, p: &str| {
+        s.strip_prefix(p)
+            .is_some_and(|d| d.len() == 1 && matches!(d.as_bytes()[0], b'1'..=b'9'))
+    };
+    matches!(
+        stem.as_str(),
+        "con" | "prn" | "aux" | "nul" | "conin$" | "conout$" | "clock$"
+    ) || digit(&stem, "com")
+        || digit(&stem, "lpt")
 }
 
 /// A spool entry's path: `name` must be one plain path component, and not a DOS device name.
 fn entry(dir: &Fd, name: &str) -> io::Result<PathBuf> {
     // Windows strips a trailing dot or space when it resolves a name, so `a.` would be `a`: refused, like non-ASCII
     // (no case-folding or normalization surprises)
-    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':', '\0']) || dos_device(name) || !name.is_ascii() || name.ends_with(['.', ' ']) {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains(['/', '\\', ':', '\0'])
+        || dos_device(name)
+        || !name.is_ascii()
+        || name.ends_with(['.', ' '])
+    {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
     }
     Ok(dir.path.join(name))
@@ -195,7 +225,10 @@ fn open_dir_handle(p: &Path) -> io::Result<File> {
 
 /// Open a directory by path (startup only): not a link, a directory.
 pub fn open_dir(p: &Path) -> io::Result<Fd> {
-    Ok(Fd { path: p.to_path_buf(), file: open_dir_handle(p)? })
+    Ok(Fd {
+        path: p.to_path_buf(),
+        file: open_dir_handle(p)?,
+    })
 }
 
 /// Open (creating if missing) the subdirectory `name` of `dir`.
@@ -206,7 +239,10 @@ pub fn open_subdir(dir: &Fd, name: &str) -> io::Result<Fd> {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e),
     }
-    Ok(Fd { file: open_dir_handle(&path)?, path })
+    Ok(Fd {
+        file: open_dir_handle(&path)?,
+        path,
+    })
 }
 
 /// The names in a directory (sorted; `.`-prefixed names left out).
@@ -321,7 +357,9 @@ pub fn remove(dir: &Fd, name: &str) {
 /// Is anybody listening on the bell `dir/name`? An exclusive open fails with a sharing violation exactly when some
 /// handle holds the file. A missing bell: no. Writes nothing.
 pub fn alive(dir: &Fd, name: &str) -> bool {
-    let Ok(path) = entry(dir, name) else { return false };
+    let Ok(path) = entry(dir, name) else {
+        return false;
+    };
     // Another client's own exclusive probe also shows as a sharing violation for a moment, so "held" needs the
     // violation on every one of a few probes a millisecond apart; a real listener holds the file through all of them.
     for i in 0..3 {
@@ -424,7 +462,11 @@ pub fn wait(fd: &Fd, ms: i32) -> bool {
             return false;
         }
         // quick while a round trip is likely in flight, gentle when idle
-        let step = if now.duration_since(start) < Duration::from_millis(100) { 1 } else { 10 };
+        let step = if now.duration_since(start) < Duration::from_millis(100) {
+            1
+        } else {
+            10
+        };
         std::thread::sleep(Duration::from_millis(step).min(end - now));
     }
 }
@@ -438,7 +480,10 @@ pub fn lock(dir: &Fd, name: &str) -> io::Result<Option<Fd>> {
     sys::no_follow(&mut o);
     match o.open(&path) {
         Ok(file) => {
-            if !file.metadata().is_ok_and(|m| m.is_file() && !sys::is_reparse(&m)) {
+            if !file
+                .metadata()
+                .is_ok_and(|m| m.is_file() && !sys::is_reparse(&m))
+            {
                 return Err(bad("a lock that is not a regular file"));
             }
             Ok(Some(Fd { path, file }))
@@ -453,7 +498,16 @@ mod tests {
     use super::*;
 
     fn dir(tag: &str) -> (PathBuf, Fd) {
-        let p = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("wjsp-{tag}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos()));
+        let p = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!(
+                "wjsp-{tag}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .subsec_nanos()
+            ));
         std::fs::create_dir_all(&p).unwrap();
         let d = open_dir(&p).unwrap();
         (p, d)
@@ -464,23 +518,38 @@ mod tests {
         let (p, d) = dir("take");
         write_file(&d, "a-1.job", b"hello").unwrap();
         assert_eq!(list(&d).unwrap(), vec!["a-1.job".to_string()]);
-        assert_eq!(take_file(&d, "a-1.job", 100).unwrap(), Ok(b"hello".to_vec()));
+        assert_eq!(
+            take_file(&d, "a-1.job", 100).unwrap(),
+            Ok(b"hello".to_vec())
+        );
         assert!(!p.join("a-1.job").exists());
-        assert_eq!(take_file(&d, "a-1.job", 100).unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(
+            take_file(&d, "a-1.job", 100).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
     }
 
     #[test]
     fn too_big_and_hard_linked_and_directory_entries_are_refused_and_removed() {
         let (p, d) = dir("refuse");
         write_file(&d, "big-1.job", &[0u8; 64]).unwrap();
-        assert_eq!(take_file(&d, "big-1.job", 10).unwrap(), Err(Refused::TooBig));
+        assert_eq!(
+            take_file(&d, "big-1.job", 10).unwrap(),
+            Err(Refused::TooBig)
+        );
         assert!(!p.join("big-1.job").exists());
         std::fs::write(p.join("secret"), b"x").unwrap();
         std::fs::hard_link(p.join("secret"), p.join("evil-1.job")).unwrap();
-        assert_eq!(take_file(&d, "evil-1.job", 10).unwrap(), Err(Refused::NotAJobFile));
+        assert_eq!(
+            take_file(&d, "evil-1.job", 10).unwrap(),
+            Err(Refused::NotAJobFile)
+        );
         assert!(p.join("secret").exists(), "the link target is untouched");
         std::fs::create_dir(p.join("dir-1.job")).unwrap();
-        assert_eq!(take_file(&d, "dir-1.job", 10).unwrap(), Err(Refused::NotAJobFile));
+        assert_eq!(
+            take_file(&d, "dir-1.job", 10).unwrap(),
+            Err(Refused::NotAJobFile)
+        );
         assert!(!p.join("dir-1.job").exists());
     }
 
@@ -490,7 +559,10 @@ mod tests {
         let (p, d) = dir("link");
         std::fs::write(p.join("secret"), b"x").unwrap();
         std::os::unix::fs::symlink(p.join("secret"), p.join("evil-1.job")).unwrap();
-        assert_eq!(take_file(&d, "evil-1.job", 10).unwrap(), Err(Refused::NotAJobFile));
+        assert_eq!(
+            take_file(&d, "evil-1.job", 10).unwrap(),
+            Err(Refused::NotAJobFile)
+        );
         assert!(read_small(&d, "evil-1.job", 10).is_err());
         assert!(p.join("secret").exists());
         std::os::unix::fs::symlink(&p, p.join("alias")).unwrap();
@@ -509,7 +581,17 @@ mod tests {
     #[test]
     fn entry_names_cannot_leave_the_directory() {
         let (_p, d) = dir("names");
-        for n in ["../x", "a/b", "a\\b", "..", "", "c:x", "a.", "a ", "caf\u{e9}-1.job"] {
+        for n in [
+            "../x",
+            "a/b",
+            "a\\b",
+            "..",
+            "",
+            "c:x",
+            "a.",
+            "a ",
+            "caf\u{e9}-1.job",
+        ] {
             assert!(write_file(&d, n, b"").is_err(), "{n}");
         }
     }
@@ -522,16 +604,31 @@ mod tests {
         write_file(&a, "status", b"version=1\n").unwrap();
         assert_eq!(read_small(&a, "status", 100).unwrap(), b"version=1\n");
         assert!(read_small(&a, "status", 3).is_err());
-        assert_eq!(read_small(&a, "missing", 3).unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(
+            read_small(&a, "missing", 3).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
     }
 
     #[test]
     fn dos_device_names_are_refused_with_any_extension_and_case() {
         let (_p, d) = dir("dos");
-        for n in ["con", "CON", "nul.job", "Aux.txt", "prn.a.b", "com1", "COM9.res", "lpt3.job", "conin$", "clock$.x"] {
+        for n in [
+            "con", "CON", "nul.job", "Aux.txt", "prn.a.b", "com1", "COM9.res", "lpt3.job",
+            "conin$", "clock$.x",
+        ] {
             assert!(write_file(&d, n, b"").is_err(), "{n} accepted");
         }
-        for n in ["com0", "com10", "lpt0", "console-1.job", "a-1.job", ".con.tmp", "cona", "in"] {
+        for n in [
+            "com0",
+            "com10",
+            "lpt0",
+            "console-1.job",
+            "a-1.job",
+            ".con.tmp",
+            "cona",
+            "in",
+        ] {
             assert!(!dos_device(n), "{n} refused");
         }
     }
@@ -555,7 +652,11 @@ mod tests {
         assert_eq!(sys::links(&f).unwrap(), 2);
         if alive(&d, "victim.bell") {
             assert!(ring(&d, "victim.bell").is_err());
-            assert_eq!(std::fs::read(p.join("victim.bell")).unwrap().len(), 0, "a linked bell was written");
+            assert_eq!(
+                std::fs::read(p.join("victim.bell")).unwrap().len(),
+                0,
+                "a linked bell was written"
+            );
         }
     }
 
@@ -569,10 +670,21 @@ mod tests {
         let (p, d, _l) = linked_bell("ringlink");
         assert!(alive(&d, "victim.bell"), "a held bell is alive on Windows");
         let f = open_entry(&p.join("victim.bell")).expect("open the linked bell");
-        assert_eq!(sys::links(&f).expect("link count"), 2, "link count of the second handle");
+        assert_eq!(
+            sys::links(&f).expect("link count"),
+            2,
+            "link count of the second handle"
+        );
         let rung = ring(&d, "victim.bell");
-        assert!(rung.is_err(), "ring on a bell with 2 links returned {rung:?}");
-        assert_eq!(std::fs::read(p.join("victim.bell")).unwrap().len(), 0, "a linked bell was written");
+        assert!(
+            rung.is_err(),
+            "ring on a bell with 2 links returned {rung:?}"
+        );
+        assert_eq!(
+            std::fs::read(p.join("victim.bell")).unwrap().len(),
+            0,
+            "a linked bell was written"
+        );
     }
 
     /// A link at any component, not only the last, makes the root not canonical; `..` too.
@@ -583,9 +695,18 @@ mod tests {
         std::fs::create_dir_all(p.join("real").join("windjammer").join("gpu-worker")).unwrap();
         std::os::unix::fs::symlink(p.join("real"), p.join("alias")).unwrap();
         assert!(is_canonical(&p.join("real").join("windjammer").join("gpu-worker")).unwrap());
-        assert!(!is_canonical(&p.join("alias").join("windjammer").join("gpu-worker")).unwrap(), "a link above the tail");
-        assert!(!is_canonical(&p.join("alias")).unwrap(), "a link as the tail");
-        assert!(!is_canonical(&p.join("real").join("..").join("real")).unwrap(), "a `..` component");
+        assert!(
+            !is_canonical(&p.join("alias").join("windjammer").join("gpu-worker")).unwrap(),
+            "a link above the tail"
+        );
+        assert!(
+            !is_canonical(&p.join("alias")).unwrap(),
+            "a link as the tail"
+        );
+        assert!(
+            !is_canonical(&p.join("real").join("..").join("real")).unwrap(),
+            "a `..` component"
+        );
     }
 
     /// The verbatim prefix and forward slashes name the same plain directory: accepted.

@@ -2,8 +2,8 @@
 //! is testable without a GPU (inside the Mac sandbox too). Its faults are set by the harness that builds it, never by a
 //! job.
 
-use crate::kir::{self, Data, EvalMode, Kernel, Width};
 use crate::device::{Admitted, Device, DeviceError, Output};
+use crate::kir::{self, Data, EvalMode, Kernel, Width};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};

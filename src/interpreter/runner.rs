@@ -51,14 +51,32 @@ pub struct JitSwitches {
 /// The switches as a command line without them sets them (the writing-loop lowering is on by default).
 impl Default for JitSwitches {
     fn default() -> Self {
-        JitSwitches { jit_debug: false, for_mut_lower: true, jit_mutant: None, jit_inline_step: false, jit_shadow_check: false, gpu: "off".into(), gpu_spool: None, gpu_no_default_root: false }
+        JitSwitches {
+            jit_debug: false,
+            for_mut_lower: true,
+            jit_mutant: None,
+            jit_inline_step: false,
+            jit_shadow_check: false,
+            gpu: "off".into(),
+            gpu_spool: None,
+            gpu_no_default_root: false,
+        }
     }
 }
 
 impl JitSwitches {
     /// Sets the switches on a fresh interpreter (every interpreter a command creates for a program or a test).
     pub fn apply(&self, it: &mut Interpreter) {
-        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_step, jit_shadow_check, gpu, gpu_spool, gpu_no_default_root } = self;
+        let JitSwitches {
+            jit_debug,
+            for_mut_lower,
+            jit_mutant,
+            jit_inline_step,
+            jit_shadow_check,
+            gpu,
+            gpu_spool,
+            gpu_no_default_root,
+        } = self;
         it.jit_debug = *jit_debug;
         it.jit_mutant = jit_mutant.clone();
         // mutant `switchplumb` (debug builds): the test path forgets the two behavior switches (tests/interpreter_test_switches_test.rs)

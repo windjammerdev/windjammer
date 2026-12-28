@@ -69,7 +69,11 @@ fn push_i(v: &mut Vec<u32>, x: i64) {
 /// (`gx * WG` is the row stride the shader's lane index uses). Even `u32::MAX` lanes (67 108 864 groups) fit.
 pub fn tile(n: u32) -> (u32, u32) {
     let total = n.div_ceil(WG);
-    if total <= MAX_GROUPS_PER_DIM { (total, 1) } else { (MAX_GROUPS_PER_DIM, total.div_ceil(MAX_GROUPS_PER_DIM)) }
+    if total <= MAX_GROUPS_PER_DIM {
+        (total, 1)
+    } else {
+        (MAX_GROUPS_PER_DIM, total.div_ceil(MAX_GROUPS_PER_DIM))
+    }
 }
 
 /// Pack and lower a kernel `kir::validate` accepted (`tys` is its answer). `None`: too big for 32-bit word indices.
@@ -120,7 +124,14 @@ pub fn lower(k: &Kernel, tys: &[Ty]) -> Option<Lowered> {
     if inp.len() > u32::MAX as usize / 2 || out.len() > u32::MAX as usize / 2 {
         return None;
     }
-    Some(Lowered { wgsl: shader(k, tys), params, inp, out, groups: [gx, gy], written })
+    Some(Lowered {
+        wgsl: shader(k, tys),
+        params,
+        inp,
+        out,
+        groups: [gx, gy],
+        written,
+    })
 }
 
 /// The written buffers' lanes and the flagged lanes, from the words a launch left in `out` and `flags`.
@@ -141,7 +152,13 @@ pub fn unpack(k: &Kernel, l: &Lowered, out: &[u32], flags: &[u32]) -> Output {
                 .collect()
         })
         .collect();
-    let flags = flags.iter().take(k.n as usize).enumerate().filter(|(_, f)| **f != 0).map(|(i, _)| i as u32).collect();
+    let flags = flags
+        .iter()
+        .take(k.n as usize)
+        .enumerate()
+        .filter(|(_, f)| **f != 0)
+        .map(|(i, _)| i as u32)
+        .collect();
     Output { outs, flags }
 }
 
@@ -160,8 +177,26 @@ struct Sp {
 
 fn sp(w: Width) -> Sp {
     match w {
-        Width::F32 => Sp { f: "f32", u: "u32", fs: "f", us: "u", mant: 23, expm: 0xff, bias: 127, split: "4097.0" },
-        Width::F64 => Sp { f: "f64", u: "u64", fs: "lf", us: "lu", mant: 52, expm: 0x7ff, bias: 1023, split: "134217729.0" },
+        Width::F32 => Sp {
+            f: "f32",
+            u: "u32",
+            fs: "f",
+            us: "u",
+            mant: 23,
+            expm: 0xff,
+            bias: 127,
+            split: "4097.0",
+        },
+        Width::F64 => Sp {
+            f: "f64",
+            u: "u64",
+            fs: "lf",
+            us: "lu",
+            mant: 52,
+            expm: 0x7ff,
+            bias: 1023,
+            split: "134217729.0",
+        },
     }
 }
 
@@ -177,13 +212,25 @@ fn fconst(w: Width, x: f64) -> String {
 fn prelude(w: Width) -> String {
     let s = sp(w);
     let (f, u, fs, us, mant, expm, bias) = (s.f, s.u, s.fs, s.us, s.mant, s.expm, s.bias);
-    let sign = format!("{:#x}{us}", 1u64 << (mant + if w == Width::F32 { 8 } else { 11 }));
+    let sign = format!(
+        "{:#x}{us}",
+        1u64 << (mant + if w == Width::F32 { 8 } else { 11 })
+    );
     let mmask = format!("{:#x}{us}", (1u64 << mant) - 1);
     let (dlo, dhi) = match w {
-        Width::F32 => (fconst(w, crate::exact::f32x::DIV_LO as f64), fconst(w, crate::exact::f32x::DIV_HI as f64)),
-        Width::F64 => (fconst(w, crate::exact::f64x::DIV_LO), fconst(w, crate::exact::f64x::DIV_HI)),
+        Width::F32 => (
+            fconst(w, crate::exact::f32x::DIV_LO as f64),
+            fconst(w, crate::exact::f32x::DIV_HI as f64),
+        ),
+        Width::F64 => (
+            fconst(w, crate::exact::f64x::DIV_LO),
+            fconst(w, crate::exact::f64x::DIV_HI),
+        ),
     };
-    let (slo, shi) = (fconst(w, crate::exact::f32x::SQRT_LO as f64), fconst(w, crate::exact::f32x::SQRT_HI as f64));
+    let (slo, shi) = (
+        fconst(w, crate::exact::f32x::SQRT_LO as f64),
+        fconst(w, crate::exact::f32x::SQRT_HI as f64),
+    );
     let split = s.split;
     let mut t = format!(
         r#"var<private> bad: bool;
@@ -421,18 +468,29 @@ pub fn shader(k: &Kernel, tys: &[Ty]) -> String {
                     format!("let v{r} = chk(w{b});")
                 } else {
                     let idx = format!("(i.x + {}u)", off as u32);
-                    format!("let v{r} = chk({});", fload("inp", &format!("P({}) + {idx} * {ew}u", HDR + 4 * b as usize)))
+                    format!(
+                        "let v{r} = chk({});",
+                        fload(
+                            "inp",
+                            &format!("P({}) + {idx} * {ew}u", HDR + 4 * b as usize)
+                        )
+                    )
                 }
             }
             Op::LoadInt(b, off) => {
                 let idx = format!("(i.x + {}u)", off as u32);
-                format!("let v{r} = {};", ifr("inp", &format!("P({}) + {idx} * 2u", HDR + 4 * b as usize)))
+                format!(
+                    "let v{r} = {};",
+                    ifr("inp", &format!("P({}) + {idx} * 2u", HDR + 4 * b as usize))
+                )
             }
             Op::UniF(u) => {
                 let at = uni(u);
                 let x = match w {
                     Width::F32 => format!("bitcast<f32>(P({at}))"),
-                    Width::F64 => format!("bitcast<f64>(u64(P({at})) | (u64(P({})) << 32u))", at + 1),
+                    Width::F64 => {
+                        format!("bitcast<f64>(u64(P({at})) | (u64(P({})) << 32u))", at + 1)
+                    }
                 };
                 format!("let v{r} = chk({x});")
             }
@@ -443,13 +501,27 @@ pub fn shader(k: &Kernel, tys: &[Ty]) -> String {
                 format!("let v{r} = vec2<u32>(P({at}), P({}));", at + 1)
             }
             Op::ConstF(x) => format!("let v{r} = chk({});", fconst(w, x)),
-            Op::ConstI(x) => format!("let v{r} = vec2<u32>({:#x}u, {:#x}u);", x as u32, (x as u64 >> 32) as u32),
+            Op::ConstI(x) => format!(
+                "let v{r} = vec2<u32>({:#x}u, {:#x}u);",
+                x as u32,
+                (x as u64 >> 32) as u32
+            ),
             Op::ConstB(x) => format!("let v{r} = {x};"),
-            Op::Counter(off) => format!("let v{r} = add64(i, vec2<u32>({:#x}u, {:#x}u));", off as u32, (off as u64 >> 32) as u32),
+            Op::Counter(off) => format!(
+                "let v{r} = add64(i, vec2<u32>({:#x}u, {:#x}u));",
+                off as u32,
+                (off as u64 >> 32) as u32
+            ),
             Op::Lane(off) => {
-                let c = format!("add64(i, vec2<u32>({:#x}u, {:#x}u))", off as u32, (off as u64 >> 32) as u32);
+                let c = format!(
+                    "add64(i, vec2<u32>({:#x}u, {:#x}u))",
+                    off as u32,
+                    (off as u64 >> 32) as u32
+                );
                 let lim = match w {
-                    Width::F32 => " || bitcast<i32>(c.x) > 16777216 || bitcast<i32>(c.x) < -16777216",
+                    Width::F32 => {
+                        " || bitcast<i32>(c.x) > 16777216 || bitcast<i32>(c.x) < -16777216"
+                    }
                     Width::F64 => "",
                 };
                 format!("let c{r} = {c};\n    if (!small(c{r}){}) {{ bad = true; }}\n    let v{r} = {f}(bitcast<i32>(c{r}.x));", lim.replace("c.x", &format!("c{r}.x")))
@@ -520,10 +592,39 @@ pub(crate) mod tests {
 
     pub(crate) fn every_op(width: Width) -> Kernel {
         let n = 8usize;
-        let fl = |f: &dyn Fn(usize) -> f64| Data::Float((0..n).map(|i| if width == Width::F32 { f(i) as f32 as f64 } else { f(i) }).collect());
-        let mut ops = vec![Op::Load(0, 0), Op::Load(0, 1), Op::UniF(0), Op::ConstF(0.75), Op::LoadInt(2, 0), Op::UniI(1), Op::UniB(2), Op::Len(0), Op::ConstI(-3), Op::Counter(-1), Op::Lane(0), Op::ConstB(true)];
+        let fl = |f: &dyn Fn(usize) -> f64| {
+            Data::Float(
+                (0..n)
+                    .map(|i| {
+                        if width == Width::F32 {
+                            f(i) as f32 as f64
+                        } else {
+                            f(i)
+                        }
+                    })
+                    .collect(),
+            )
+        };
+        let mut ops = vec![
+            Op::Load(0, 0),
+            Op::Load(0, 1),
+            Op::UniF(0),
+            Op::ConstF(0.75),
+            Op::LoadInt(2, 0),
+            Op::UniI(1),
+            Op::UniB(2),
+            Op::Len(0),
+            Op::ConstI(-3),
+            Op::Counter(-1),
+            Op::Lane(0),
+            Op::ConstB(true),
+        ];
         for (j, f) in FOp::ALL.iter().enumerate() {
-            ops.push(Op::F(*f, (j % 3) as u32, if f.binary() { Some(3) } else { None }));
+            ops.push(Op::F(
+                *f,
+                (j % 3) as u32,
+                if f.binary() { Some(3) } else { None },
+            ));
         }
         let fl0 = ops.len() as u32 - 1;
         for c in CmpOp::ALL {
@@ -543,9 +644,18 @@ pub(crate) mod tests {
             lo: 0,
             n: (n - 1) as u32,
             bufs: vec![
-                Buf { data: fl(&|i| 1.0 + i as f64 * 0.25), written: false },
-                Buf { data: fl(&|i| -(i as f64)), written: true },
-                Buf { data: Data::Int((0..n as i64).map(|i| i - 4).collect()), written: false },
+                Buf {
+                    data: fl(&|i| 1.0 + i as f64 * 0.25),
+                    written: false,
+                },
+                Buf {
+                    data: fl(&|i| -(i as f64)),
+                    written: true,
+                },
+                Buf {
+                    data: Data::Int((0..n as i64).map(|i| i - 4).collect()),
+                    written: false,
+                },
             ],
             unis: vec![Uni::F(2.5), Uni::I(-7), Uni::B(true)],
             ops,
@@ -566,22 +676,51 @@ pub(crate) mod tests {
         assert_eq!(&l.params[12..16], &[16, 8, 0, 0]);
         assert_eq!(l.out.len(), 14);
         assert_eq!(l.inp.len(), 32);
-        assert_eq!(&l.params[16..18], &[2.5f64.to_bits() as u32, (2.5f64.to_bits() >> 32) as u32]);
+        assert_eq!(
+            &l.params[16..18],
+            &[2.5f64.to_bits() as u32, (2.5f64.to_bits() >> 32) as u32]
+        );
         assert_eq!(&l.params[18..20], &[(-7i64) as u32, u32::MAX]);
         let o = unpack(&k, &l, &l.out, &[0, 1, 0, 0, 0, 0, 0]);
-        assert_eq!(o.outs, vec![(0..7).map(|i| -(i as f64)).collect::<Vec<_>>()]);
+        assert_eq!(
+            o.outs,
+            vec![(0..7).map(|i| -(i as f64)).collect::<Vec<_>>()]
+        );
         assert_eq!(o.flags, vec![1]);
     }
 
     #[test]
     fn every_lane_count_tiles_within_the_per_dimension_limit_and_is_covered() {
-        for n in [0u32, 1, 63, 64, 65, 65535 * WG - 1, 65535 * WG, 65535 * WG + 1, 65536 * WG, 65536 * WG + 77, 1 << 30, u32::MAX - 1, u32::MAX] {
+        for n in [
+            0u32,
+            1,
+            63,
+            64,
+            65,
+            65535 * WG - 1,
+            65535 * WG,
+            65535 * WG + 1,
+            65536 * WG,
+            65536 * WG + 77,
+            1 << 30,
+            u32::MAX - 1,
+            u32::MAX,
+        ] {
             let (gx, gy) = tile(n);
-            assert!(gx <= MAX_GROUPS_PER_DIM && gy <= MAX_GROUPS_PER_DIM, "n={n}: {gx} x {gy}");
+            assert!(
+                gx <= MAX_GROUPS_PER_DIM && gy <= MAX_GROUPS_PER_DIM,
+                "n={n}: {gx} x {gy}"
+            );
             assert!(n == 0 || gx >= 1 && gy >= 1, "n={n}");
-            assert!(gx as u64 * gy as u64 * WG as u64 >= n as u64, "n={n}: {gx} x {gy} covers too few lanes");
+            assert!(
+                gx as u64 * gy as u64 * WG as u64 >= n as u64,
+                "n={n}: {gx} x {gy} covers too few lanes"
+            );
             // no whole spare row: the last row holds at least one needed group
-            assert!(n == 0 || gx as u64 * (gy as u64 - 1) * (WG as u64) < n as u64, "n={n}: a spare row");
+            assert!(
+                n == 0 || gx as u64 * (gy as u64 - 1) * (WG as u64) < n as u64,
+                "n={n}: a spare row"
+            );
         }
     }
 
@@ -597,7 +736,14 @@ pub(crate) mod tests {
                 Data::Resident { .. } => unreachable!("every_op binds no resident buffer"),
             };
         }
-        let tys = crate::kir::validate(&k, &crate::caps::Caps { max_lanes: big as u64, ..Default::default() }).expect("valid");
+        let tys = crate::kir::validate(
+            &k,
+            &crate::caps::Caps {
+                max_lanes: big as u64,
+                ..Default::default()
+            },
+        )
+        .expect("valid");
         let l = lower(&k, &tys).unwrap();
         assert_eq!(l.groups, [65535, 2]);
         assert_eq!(l.params[3], 65535 * WG);
@@ -612,7 +758,8 @@ pub(crate) mod tests {
             let tys = crate::kir::validate(&k, &crate::caps::Caps::default()).expect("valid");
             v.push((w, shader(&k, &tys)));
             for c in crate::probe::corpus(w) {
-                let tys = crate::kir::validate(&c.kernel, &crate::caps::Caps::default()).expect("valid");
+                let tys =
+                    crate::kir::validate(&c.kernel, &crate::caps::Caps::default()).expect("valid");
                 v.push((w, shader(&c.kernel, &tys)));
             }
         }
@@ -621,23 +768,33 @@ pub(crate) mod tests {
 
     fn module(w: Width, src: &str) -> (naga::Module, naga::valid::ModuleInfo) {
         use naga::valid::{Capabilities, ValidationFlags, Validator};
-        let m = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("{}\n{src}", e.emit_to_string(src)));
+        let m = naga::front::wgsl::parse_str(src)
+            .unwrap_or_else(|e| panic!("{}\n{src}", e.emit_to_string(src)));
         // an f32 kernel needs no capability at all; an f64 one needs native 64-bit floats and integers, nothing else
         let caps = match w {
             Width::F32 => Capabilities::empty(),
             Width::F64 => Capabilities::FLOAT64 | Capabilities::SHADER_INT64,
         };
-        let info = Validator::new(ValidationFlags::all(), caps).validate(&m).unwrap_or_else(|e| panic!("{:?}\n{}", e.as_inner(), e.emit_to_string(src)));
+        let info = Validator::new(ValidationFlags::all(), caps)
+            .validate(&m)
+            .unwrap_or_else(|e| panic!("{:?}\n{}", e.as_inner(), e.emit_to_string(src)));
         (m, info)
     }
 
     #[test]
     fn a_load_from_a_written_buffer_is_checked_like_every_other_float_source() {
         for w in [Width::F32, Width::F64] {
-            let c = crate::probe::corpus(w).into_iter().find(|c| c.what == "read back a written buffer").expect("the read-back case");
-            let tys = crate::kir::validate(&c.kernel, &crate::caps::Caps::default()).expect("valid");
+            let c = crate::probe::corpus(w)
+                .into_iter()
+                .find(|c| c.what == "read back a written buffer")
+                .expect("the read-back case");
+            let tys =
+                crate::kir::validate(&c.kernel, &crate::caps::Caps::default()).expect("valid");
             let src = shader(&c.kernel, &tys);
-            assert!(src.contains("let v0 = chk(w0);"), "{w:?}: a written-buffer load is not checked:\n{src}");
+            assert!(
+                src.contains("let v0 = chk(w0);"),
+                "{w:?}: a written-buffer load is not checked:\n{src}"
+            );
             assert!(!src.contains("let v0 = w0;"), "{w:?}");
         }
     }
@@ -654,17 +811,30 @@ pub(crate) mod tests {
         for (w, src) in shaders() {
             let (m, info) = module(w, &src);
             // SPIR-V: every float add/sub/mul/div carries NoContraction (the carried naga patch; 42 = NoContraction)
-            let spv = naga::back::spv::write_vec(&m, &info, &naga::back::spv::Options::default(), None).expect("spir-v");
-            let decorations = spv.windows(3).filter(|x| x[0] == (3 << 16 | 71) && x[2] == 42).count();
+            let spv =
+                naga::back::spv::write_vec(&m, &info, &naga::back::spv::Options::default(), None)
+                    .expect("spir-v");
+            let decorations = spv
+                .windows(3)
+                .filter(|x| x[0] == (3 << 16 | 71) && x[2] == 42)
+                .count();
             assert!(decorations > 10, "{w:?}: no NoContraction decorations: the workspace is not building the patched naga");
             // HLSL: float values are `precise` (shader model 6 for 64-bit integers)
-            let opts = naga::back::hlsl::Options { shader_model: naga::back::hlsl::ShaderModel::V6_0, ..Default::default() };
+            let opts = naga::back::hlsl::Options {
+                shader_model: naga::back::hlsl::ShaderModel::V6_0,
+                ..Default::default()
+            };
             let mut hlsl = String::new();
-            naga::back::hlsl::Writer::new(&mut hlsl, &opts, &Default::default()).write(&m, &info, None).expect("hlsl");
+            naga::back::hlsl::Writer::new(&mut hlsl, &opts, &Default::default())
+                .write(&m, &info, None)
+                .expect("hlsl");
             assert!(hlsl.contains("precise "), "{w:?}: no `precise` in the HLSL");
             // Metal has no 64-bit floats: f32 only
             if w == Width::F32 {
-                let mo = naga::back::msl::Options { lang_version: (2, 4), ..Default::default() };
+                let mo = naga::back::msl::Options {
+                    lang_version: (2, 4),
+                    ..Default::default()
+                };
                 naga::back::msl::write_string(&m, &info, &mo, &Default::default()).expect("msl");
             }
         }
@@ -673,8 +843,15 @@ pub(crate) mod tests {
     #[test]
     fn every_lowered_shader_declares_at_most_three_storage_bindings_and_params_as_a_uniform() {
         for (w, src) in shaders() {
-            assert!(storage_bindings(&src) <= 3, "{w:?}: {} storage bindings:\n{src}", storage_bindings(&src));
-            assert!(src.contains("var<uniform> params: array<vec4<u32>,"), "{w:?}: params is not a uniform array");
+            assert!(
+                storage_bindings(&src) <= 3,
+                "{w:?}: {} storage bindings:\n{src}",
+                storage_bindings(&src)
+            );
+            assert!(
+                src.contains("var<uniform> params: array<vec4<u32>,"),
+                "{w:?}: params is not a uniform array"
+            );
             assert!(!src.contains("var<storage, read> params"), "{w:?}");
         }
     }
@@ -687,9 +864,20 @@ pub(crate) mod tests {
             width: Width::F32,
             lo: 0,
             n: 8,
-            bufs: vec![Buf { data: Data::Float(vec![0.0; 9]), written: true }],
+            bufs: vec![Buf {
+                data: Data::Float(vec![0.0; 9]),
+                written: true,
+            }],
             unis: vec![Uni::I(hi)],
-            ops: vec![Op::UniI(0), Op::ConstI(hi), Op::Cmp(CmpOp::Eq, 0, 1), Op::ConstF(1.0), Op::ConstF(7.0), Op::Select(2, 3, 4), Op::Store(0, 5)],
+            ops: vec![
+                Op::UniI(0),
+                Op::ConstI(hi),
+                Op::Cmp(CmpOp::Eq, 0, 1),
+                Op::ConstF(1.0),
+                Op::ConstF(7.0),
+                Op::Select(2, 3, 4),
+                Op::Store(0, 5),
+            ],
         }
     }
 
@@ -718,7 +906,10 @@ pub(crate) mod tests {
     fn the_params_accessor_is_the_only_place_a_word_index_is_split() {
         for (_, src) in shaders() {
             let rest = src.replace("return params[i / 4u][i % 4u];", "");
-            assert!(!rest.contains("params["), "a direct params index outside the accessor");
+            assert!(
+                !rest.contains("params["),
+                "a direct params index outside the accessor"
+            );
         }
     }
 }

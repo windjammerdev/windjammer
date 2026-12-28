@@ -14,10 +14,20 @@ pub fn local_app_data() -> Option<PathBuf> {
     #[repr(C)]
     struct Guid(u32, u16, u16, [u8; 8]);
     // FOLDERID_LocalAppData {F1B32785-6FBA-4FCF-9D55-7B8E7F157091}
-    let id = Guid(0xF1B3_2785, 0x6FBA, 0x4FCF, [0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91]);
+    let id = Guid(
+        0xF1B3_2785,
+        0x6FBA,
+        0x4FCF,
+        [0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91],
+    );
     #[link(name = "shell32")]
     extern "system" {
-        fn SHGetKnownFolderPath(id: *const Guid, flags: u32, token: *mut c_void, out: *mut *mut u16) -> i32;
+        fn SHGetKnownFolderPath(
+            id: *const Guid,
+            flags: u32,
+            token: *mut c_void,
+            out: *mut *mut u16,
+        ) -> i32;
     }
     #[link(name = "ole32")]
     extern "system" {
@@ -36,7 +46,14 @@ pub fn local_app_data() -> Option<PathBuf> {
     const TOKEN_IMPERSONATE: u32 = 0x0004;
     let mut token: *mut c_void = std::ptr::null_mut();
     // SAFETY: `token` is a valid out-parameter; the pseudo-handle from GetCurrentProcess needs no closing.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_IMPERSONATE, &mut token) } == 0 {
+    if unsafe {
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_QUERY | TOKEN_IMPERSONATE,
+            &mut token,
+        )
+    } == 0
+    {
         return None;
     }
     let mut out: *mut u16 = std::ptr::null_mut();
@@ -79,4 +96,3 @@ pub fn home_dir() -> Option<PathBuf> {
     let p = PathBuf::from(std::ffi::OsStr::from_bytes(dir.to_bytes()));
     p.is_absolute().then_some(p)
 }
-
