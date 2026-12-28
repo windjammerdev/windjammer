@@ -469,7 +469,7 @@ args = ["run", "--interpret", "--limits", "fuel=20000", "--result-json", "{w}/r.
 exit = 124
 
 [[case]]
-name = "mcp serve starts the windjammer-mcp found on PATH, in the root"
+name = "mcp serve starts the windjammer-mcp found on PATH and passes it stdio"
 os = "unix"
 polarity = "positive"
 files = { "bin/windjammer-mcp" = "#!/bin/sh\necho \"serving $1\"\n" }

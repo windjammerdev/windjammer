@@ -127,11 +127,16 @@ pub fn run_case(sb: &Sandbox, case: &Case) -> Result<(), String> {
     for (rel, text) in &case.files {
         super::super::installed_sandbox::write(&w.join(rel), &subst(text, &w, &bin_dir));
     }
-    #[cfg(unix)]
     for rel in &case.executables {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(w.join(rel), std::fs::Permissions::from_mode(0o755))
-            .unwrap_or_else(|e| panic!("case {:?}: cannot make {rel} executable: {e}", case.name));
+        if !case.files.contains_key(rel) {
+            return Err(format!("case {:?}: `executables` entry {rel:?} is not a key of `files`", case.name));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(w.join(rel), std::fs::Permissions::from_mode(0o755))
+                .unwrap_or_else(|e| panic!("case {:?}: cannot make {rel} executable: {e}", case.name));
+        }
     }
     let mut env = toolchain_env(case);
     // A private temp dir: commands like `wj clean` must never see other processes' temp files.
