@@ -28,18 +28,55 @@ fn run(dir: &Path, args: &[&str], file: &str) -> (bool, String) {
     (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
 }
 
-#[test]
-fn a_crate_module_that_does_not_exist_is_not_reported_as_a_std_path() {
+const MISSING_WITH_GLOB: &str =
+    "use windjammer_runtime::test::*\nuse crate::weather::WeatherSystem\n\nfn main() {\n    let w = WeatherSystem::new()\n}\n";
+const MISSING_WITHOUT_GLOB: &str = "use crate::weather::WeatherSystem\n\nfn main() {\n    let w = WeatherSystem::new()\n}\n";
+
+fn assert_one_crate_module_refusal(out: &str, name: &str) {
+    assert_eq!(out.matches("WJ0006").count(), 1, "exactly one WJ0006:\n{out}");
+    assert!(out.contains(name), "{out}");
+    assert!(!out.contains("std::test") && !out.contains("std::math"), "the std glob is not the cause:\n{out}");
+}
+
+fn missing_module_output(args: &[&str], source: &str) -> (bool, String) {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(
-        dir.path().join("main.wj"),
-        "use windjammer_runtime::test::*\nuse crate::weather::WeatherSystem\n\nfn main() {\n    let w = WeatherSystem::new()\n}\n",
-    )
-    .unwrap();
-    let (ok, out) = run(dir.path(), &["check"], "main.wj");
+    fs::write(dir.path().join("main.wj"), source).unwrap();
+    run(dir.path(), args, "main.wj")
+}
+
+#[test]
+fn a_crate_module_that_does_not_exist_is_one_refusal_with_or_without_a_std_glob_in_check() {
+    for source in [MISSING_WITH_GLOB, MISSING_WITHOUT_GLOB] {
+        let (ok, out) = missing_module_output(&["check"], source);
+        assert!(!ok, "{out}");
+        assert_one_crate_module_refusal(&out, "weather");
+    }
+}
+
+#[test]
+fn a_crate_module_that_does_not_exist_is_one_refusal_with_or_without_a_std_glob_when_interpreted() {
+    for source in [MISSING_WITH_GLOB, MISSING_WITHOUT_GLOB] {
+        let (ok, out) = missing_module_output(&["run", "--interpret", "--no-lint"], source);
+        assert!(!ok, "{out}");
+        assert_one_crate_module_refusal(&out, "weather");
+    }
+}
+
+#[test]
+fn a_crate_module_that_does_not_exist_is_one_refusal_with_or_without_a_std_glob_when_compiled() {
+    for source in [MISSING_WITH_GLOB, MISSING_WITHOUT_GLOB] {
+        let (ok, out) = missing_module_output(&["run", "--compiled", "--no-lint"], source);
+        assert!(!ok, "{out}");
+        assert_one_crate_module_refusal(&out, "weather");
+    }
+}
+
+#[test]
+fn a_missing_crate_module_is_not_reported_as_a_std_module_for_any_std_glob() {
+    let source = "use windjammer_runtime::math::*\nuse crate::math::Vec2\n\nfn main() {\n    let v = Vec2::new(1.0, 2.0)\n}\n";
+    let (ok, out) = missing_module_output(&["check"], source);
     assert!(!ok, "{out}");
-    assert!(out.contains("unresolved import `crate::weather::WeatherSystem`") && out.contains("declares no module or item `weather`"), "{out}");
-    assert!(!out.contains("std::test"), "the std glob is not the cause:\n{out}");
+    assert_one_crate_module_refusal(&out, "math");
 }
 
 #[test]
@@ -51,8 +88,10 @@ fn a_crate_module_the_package_declares_resolves_through_the_crate_with_the_glob_
         "use windjammer_runtime::test::*\nuse crate::weather::WeatherSystem\n\nfn main() {\n    let w = WeatherSystem::new()\n    println(\"{}\", w.t)\n}\n",
     )
     .unwrap();
-    let (ok, out) = run(dir.path(), &["run", "--interpret", "--no-lint"], "main.wj");
-    assert!(ok && out.contains('3'), "{out}");
+    for engine in ["--interpret", "--compiled"] {
+        let (ok, out) = run(dir.path(), &["run", engine, "--no-lint"], "main.wj");
+        assert!(ok && out.contains('3'), "{engine}:\n{out}");
+    }
 }
 
 #[test]

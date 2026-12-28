@@ -199,7 +199,7 @@ impl<'a> Collected<'a> {
                 }
             }
         }
-        if out.is_empty() {
+        if out.is_empty() && !self.skip_outside_globs.get() {
             if let Some(mut p) = external_glob {
                 p.push(name.to_string());
                 out.push(Found::External(p));
@@ -227,11 +227,16 @@ impl<'a> Collected<'a> {
         if cur.is_empty() {
             return vec![Found::External(segs.to_vec())];
         }
+        // a path written from `crate`/`self`/`super` names the program's own modules: a glob of a module outside the
+        // program (`use windjammer_runtime::test::*`) does not declare one, so it is not asked for a module step
+        let from_program = matches!(first.as_str(), "crate" | "self" | "super");
         for (i, seg) in rest.iter().enumerate() {
             let is_last = i + 1 == rest.len();
             let seg_ns = if is_last { ns } else { Ns::Type };
             let was_root = cur.contains(&Found::Def(self.root));
+            let skip = self.skip_outside_globs.replace(from_program && !is_last);
             cur = self.step(cur, seg, seg_ns, guard);
+            self.skip_outside_globs.set(skip);
             if cur.is_empty() && (!is_last || was_root) {
                 // A module (file) we were not given: outside the program, not a typo.
                 return vec![Found::External(segs[..=i + 1].to_vec())];
