@@ -417,11 +417,7 @@
 # ratchet-raise 13: newly counted file; the sites were there before
 "src/type_classification.rs" = 13
 
-"src/type_inference/float_inference/solve_constraints.rs" = 1
-
 "src/type_inference/float_inference/type_helpers.rs" = 5
-
-"src/type_inference/int_inference/literal_inference.rs" = 4
 
 "src/type_inference/struct_field_registry.rs" = 1
 
@@ -626,7 +622,7 @@
 "src/interpreter/resolved/jit/lower_expr.rs" = 10
 
 # ratchet-raise 3: newly counted file; the sites were there before
-"src/interpreter/resolved/jit/lower_map.rs" = 3
+"src/interpreter/resolved/jit/lower_map.rs" = 2
 
 # ratchet-raise 9: newly counted file; the sites were there before
 "src/interpreter/resolved/jit/offload.rs" = 9
@@ -635,7 +631,7 @@
 "src/interpreter/resolved/mapfast.rs" = 1
 
 # ratchet-raise 3: newly counted file; the sites were there before
-"src/interpreter/resolved/matching.rs" = 3
+"src/interpreter/resolved/matching.rs" = 2
 
 # ratchet-raise 1: newly counted file; the sites were there before
 "src/interpreter/resolved/osr.rs" = 1
@@ -684,8 +680,6 @@
 "src/type_classification.rs" = 6
 
 "src/type_inference/float_inference/type_helpers.rs" = 3
-
-"src/type_inference/int_inference/literal_inference.rs" = 25
 
 "src/typing/core_surface.rs" = 1
 
@@ -1530,14 +1524,11 @@
 # ratchet-raise 9: newly counted form; the sites were there before
 "src/type_classification.rs" = 9
 
-# ratchet-raise 1: newly counted form; the sites were there before
-"src/type_inference/float_inference/solve_constraints.rs" = 1
-
 # ratchet-raise 6: newly counted form; the sites were there before
 "src/type_inference/float_inference/type_helpers.rs" = 6
 
 # ratchet-raise 8: newly counted form; the sites were there before
-"src/type_inference/int_inference/literal_inference.rs" = 8
+"src/type_inference/int_inference/literal_inference.rs" = 6
 
 [rust_text_searches]
 
@@ -2032,9 +2023,6 @@
 # ratchet-raise 5: newly counted outside the counted directories; the sites were there before
 "src/cli/crate_host_build.rs" = 5
 
-# ratchet-raise 4: newly counted outside the counted directories; the sites were there before
-"src/cli/crate_host_pkg.rs" = 4
-
 # ratchet-raise 3: newly counted outside the counted directories; the sites were there before
 "src/cli/eject.rs" = 3
 
@@ -2066,7 +2054,7 @@
 "src/cli/optimize.rs" = 10
 
 # ratchet-raise 16: newly counted outside the counted directories; the sites were there before
-"src/cli/run.rs" = 16
+"src/cli/run.rs" = 14
 
 # ratchet-raise 4: newly counted outside the counted directories; the sites were there before
 "src/cli/run_dev.rs" = 4
@@ -2310,9 +2298,6 @@
 
 # ratchet-raise 3: newly counted outside the counted directories; the sites were there before
 "src/package/rust_surface.rs" = 3
-
-# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
-"src/package/rust_surface_gen/cfg.rs" = 2
 
 # ratchet-raise 7: newly counted outside the counted directories; the sites were there before
 "src/package/rust_surface_gen/map.rs" = 7

@@ -62,7 +62,7 @@ pub(crate) struct Reg {
     /// The function unit's site, when the function can run as one (`compile.rs`): the loops of the function look
     /// there to hand their hotness to the whole body (`OsrSite::defer_to_body`).
     body_site: RefCell<std::rc::Weak<OsrSite>>,
-    /// `WJ_JIT_INLINE_STEP`: recorded calls of module functions, keyed by the call expression (`expr.rs::call`).
+    /// `WJ_JIT_INLINE_PURE` / `_STEP`: recorded calls of module functions, keyed by the call expression (`expr.rs::call`).
     calls: RefCell<HashMap<usize, Rc<CallReg>>>,
     /// `WJ_JIT_INLINE_STEP`: call statements inside loops and the module function each one calls (`note_step_call`).
     steps: RefCell<HashMap<usize, Rc<FuncDef>>>,
