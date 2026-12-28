@@ -688,6 +688,12 @@ fn obj_at(doc: Json, key: string) -> Json {
     }
 }
 
+// Two records of one figure: equal but for the last digits. Relative, since a steady figure can be a few microseconds (a
+// smoke run) and an absolute margin would pass one that was halved.
+fn same_figure(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1.0e-6 * a.abs().max(b.abs())
+}
+
 // Problems between the figures a document records (values.*, classes.*) and the ones its rows give. `rows` are the
 // rows re-derived from the document's own recorded runs, so a figure main() scaled or a file edited by hand after
 // measuring shows up here, including the ones the scorecard reads (values.interp_total_s / rust_total_s).
@@ -707,7 +713,7 @@ fn figure_problems(doc: Json, rows: Vec<Row>) -> Vec<string> {
         "compute_slower_than_node",
         "workloads_measured",
     ] {
-        if !near(num_at(got_v, k), num_at(want_v, k)) {
+        if !same_figure(num_at(got_v, k), num_at(want_v, k)) {
             bad.push("values.${k}: ${num_at(got_v, k)} recorded, its runs give ${num_at(want_v, k)}")
         }
     }
@@ -723,7 +729,7 @@ fn figure_problems(doc: Json, rows: Vec<Row>) -> Vec<string> {
             "target_pct",
             "slower_than_node",
         ] {
-            if !near(num_at(g, k), num_at(w, k)) {
+            if !same_figure(num_at(g, k), num_at(w, k)) {
                 bad.push("classes.${class}.${k}: ${num_at(g, k)} recorded, its runs give ${num_at(w, k)}")
             }
         }
@@ -1524,7 +1530,7 @@ fn selftest(args: Vec<string>) -> bool {
         println("FAIL figure check: a recorded percent its runs do not give was not caught")
         ok = false
     }
-    let steady_off = with(object(), "matmul", with(entry, "rust", with(obj_at(entry, "rust"), "steady_s", from_float(0.499))))
+    let steady_off = with(object(), "matmul", with(entry, "rust", with(obj_at(entry, "rust"), "steady_s", from_float(0.4999))))
     if rederive(steady_off, workloads(), false, true).1.len() != 1 {
         println("FAIL figure check: a recorded steady_s its runs do not give was not caught")
         ok = false
@@ -1554,6 +1560,10 @@ fn selftest(args: Vec<string>) -> bool {
     }
     for p in class_expectations(gen_doc(40.0, 25.0, true, "measurement"), 5, 40.0, 40.0, false, 0, 10, 25.0, 25.0, false, 10) {
         println("FAIL classes.* of the slow document: ${p}")
+        ok = false
+    }
+    if !same_figure(0.1, 0.1) || !same_figure(0.0, 0.0) || same_figure(0.0001, 0.00005) || same_figure(0.15, 0.1501) {
+        println("FAIL same_figure: a halved 0.1 ms or a 0.07% slip was taken for the same figure")
         ok = false
     }
     let half_rust = with_value(
@@ -2150,18 +2160,18 @@ fn rederive(ws: Json, known: Vec<Workload>, complete: bool, protocol: bool) -> (
         }
         let row = row_from_runs(w.class, w.name, ip, rp, np)
         for e in [("interp", row.interp_s), ("rust", row.rust_s), ("node", row.node_s)] {
-            if e.1 >= 0.0 && !near(num_at(obj_at(entry, e.0), "steady_s") * 1000.0, e.1 * 1000.0) {
+            if e.1 >= 0.0 && !same_figure(num_at(obj_at(entry, e.0), "steady_s"), e.1) {
                 problems.push("${w.name}: ${e.0} steady_s ${num_at(obj_at(entry, e.0), "steady_s")} recorded, its runs give ${e.1}")
             }
         }
         let pct = pct_of_rust(row.interp_s, row.rust_s)
-        if !near(num_at(entry, "interp_pct_of_rust"), pct) {
+        if !same_figure(num_at(entry, "interp_pct_of_rust"), pct) {
             problems.push("${w.name}: ${num_at(entry, "interp_pct_of_rust")}% of Rust recorded, its runs give ${pct}%")
         }
         let rec_node = num_at(entry, "interp_pct_of_node")
         if row.node_s >= 0.0 {
             let want = pct_of_node(row.interp_s, row.node_s)
-            if !near(rec_node, want) {
+            if !same_figure(rec_node, want) {
                 problems.push("${w.name}: ${rec_node}% of Node recorded, its runs give ${want}%")
             }
         } else if rec_node >= 0.0 {
