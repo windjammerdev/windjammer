@@ -61,7 +61,14 @@ fn generate_shared(program: &crate::parser::Program<'static>, source: &str, file
         let analysis = session.first_pass(&key, program);
         let ok = analysis.result.as_ref().ok()?;
         let numeric = session.numeric(&key, program);
-        Some(crate::codegen::generate_rust_source_from_products(program, &ok.functions, ok.registry.clone(), ok.trait_methods.clone(), (*numeric).clone()))
+        Some(crate::codegen::generate_rust_source_from_products(
+            program,
+            &ok.functions,
+            ok.registry.clone(),
+            ok.trait_methods.clone(),
+            (*numeric).clone(),
+            Some(session.stdlib_string_consts()),
+        ))
     }));
     let rust = rust.ok().flatten();
     if session.mode() == Mode::Verify && rust != generate(program) {
