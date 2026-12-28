@@ -161,7 +161,7 @@ fn f3_one_bad_spool_entry_does_not_stop_the_worker() {
     let inq = root.join("in");
     // names sort before `good-9.job`, so each is met first
     std::fs::write(inq.join("bad1-1.job"), &bytes).unwrap();
-    std::fs::set_permissions(inq.join("bad1-1.job"), std::fs::Permissions::from_mode(0)).unwrap();
+    std::fs::set_permissions(inq.join("bad1-1.job"), std::fs::Permissions::from_mode(0o000)).unwrap();
     // a socket (binding one is refused inside some sandboxes: then this entry is simply absent) and a FIFO
     let _sock = std::os::unix::net::UnixListener::bind(inq.join("bad2-1.job")).ok();
     let fifo = std::ffi::CString::new(inq.join("bad5-1.job").to_str().unwrap()).unwrap();
@@ -521,6 +521,27 @@ fn a_release_frees_the_buffer() {
     assert_eq!(held.load(Ordering::SeqCst), 5, "the device still holds the released buffer");
     assert_eq!(send(&mut c, Request::Release { names: vec![1, 2] }), Reply::Err(Code::UnknownBuffer), "1 is gone");
     assert_eq!(held.load(Ordering::SeqCst), 0, "the names it did hold are freed all the same");
+}
+
+#[test]
+fn a_release_naming_an_unheld_buffer_still_frees_the_rest() {
+    // The unheld name comes first and again in the middle. A short-circuiting `.all()` over the names would stop at
+    // the first `false` and leave 1, 2 and 3 held, so the device count below would stay 6 instead of 0.
+    let root = spool("relall");
+    let (_w, held) = start_counting(&root, Fault::None, Caps::default());
+    let mut c = client::connect(&root).expect("connect");
+    for name in 1..=3 {
+        assert_eq!(upload(&mut c, name, floats(2)), Reply::Done);
+    }
+    assert_eq!(held.load(Ordering::SeqCst), 6);
+    let names = vec![9, 1, 8, 2, 3];
+    let r = send(&mut c, Request::Release { names });
+    assert_eq!(r, Reply::Err(Code::UnknownBuffer), "an unheld name fails");
+    assert_eq!(held.load(Ordering::SeqCst), 0, "every held name is freed");
+    for name in 1..=3 {
+        let r = read(&mut c, name, 2);
+        assert_eq!(r, Reply::Err(Code::UnknownBuffer), "buffer {name} is gone");
+    }
 }
 
 #[test]

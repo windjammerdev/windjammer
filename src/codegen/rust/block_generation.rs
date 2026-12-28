@@ -46,7 +46,9 @@ impl<'ast> CodeGenerator<'ast> {
     /// Generate code for a block of statements
     pub(crate) fn generate_block(&mut self, stmts: &[&'ast Statement<'ast>]) -> String {
         let saved = self.enter_param_shadow_scope(stmts);
+        let outer_constants = self.idiom.body_constants.len();
         let out = self.generate_block_in_scope(stmts);
+        self.idiom.body_constants.truncate(outer_constants);
         self.leave_param_shadow_scope(saved);
         out
     }
