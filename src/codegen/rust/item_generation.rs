@@ -495,6 +495,7 @@ impl<'ast> CodeGenerator<'ast> {
             self.copy_types_registry.insert(e.name.clone());
         }
         if self.enum_is_serde_derivable(e) {
+            self.emits_serde_derive.set(true);
             traits.push("Serialize".to_string());
             traits.push("Deserialize".to_string());
         }

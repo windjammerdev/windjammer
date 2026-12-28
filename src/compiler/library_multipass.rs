@@ -1064,21 +1064,8 @@ pub(crate) fn build_library_multipass(
     }
     profile_phase(&report, "Step 4B-a-IR: IR lowering", step4b_ir_start);
 
-    // Detect if any file in the project uses serde (via `use std::json`).
-    // When true, all structs in the project auto-derive Serialize/Deserialize.
-    let project_has_serde = parsed_programs.iter().any(|program| {
-        use crate::parser::ast::core::Item;
-        for item in &program.items {
-            if let Item::Use { path, .. } = item {
-                let path_str = path.join("::");
-                if path_str.contains("json") && (path_str.starts_with("std::") || path_str == "std")
-                {
-                    return true;
-                }
-            }
-        }
-        false
-    });
+    // When any file uses `std::json`, types derive Serialize/Deserialize by declaration (`serde_scope`).
+    let serde_scope = super::serde_scope::declarations(&sources, &parsed_programs, &src_base);
 
     // Phase 4B-b: codegen using the fully merged global registry.
     // PARALLEL: Each file's codegen is independent — use rayon for throughput.
@@ -1295,7 +1282,7 @@ pub(crate) fn build_library_multipass(
             codegen.set_extern_submodule_qualifiers((*extern_submodule_qualifiers_arc).clone());
             codegen.set_analyzed_trait_methods(merged_trait_methods);
             codegen.set_shared_numeric_inference(std::sync::Arc::clone(&global_numeric_inference));
-            codegen.set_serde_available(project_has_serde);
+            super::serde_scope::apply(&mut codegen, serde_scope.as_ref(), &src_base, file);
             if let Some(ir_functions) = ir_functions_by_index_arc[*i].clone() {
                 codegen.set_ir_functions(ir_functions);
             }

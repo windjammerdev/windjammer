@@ -47,6 +47,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) needs_js_imports: bool,
     pub(crate) needs_serde_imports: bool,   // For JSON support
     pub(crate) serde_available: bool, // Project-level: serde dependency exists (auto-derive Serialize)
+    /// Set where a type is given the serde derive (structs and enums): the file then needs the serde import.
+    pub(crate) emits_serde_derive: Cell<bool>,
     pub(crate) needs_write_import: bool, // For string capacity optimization (write! macro)
     pub(crate) needs_smallvec_import: bool, // For Phase 8 SmallVec optimization
     pub(crate) needs_cow_import: bool, // For Phase 9 Cow optimization
@@ -138,6 +140,12 @@ pub struct CodeGenerator<'ast> {
     pub(crate) current_function_body: Vec<&'ast Statement<'ast>>, // Body of the current function being generated
     /// Outer function body at prepare time: nested blocks replace `current_function_body`; pure-forwarding refresh skips those.
     pub(crate) full_function_body_snapshot: Vec<&'ast Statement<'ast>>,
+    /// Every struct and enum of the program by declaring module, with the module of the file being generated: a type
+    /// a serde derive depends on is the declaration its module resolves, not the first type of that name.
+    pub(crate) type_declarations: Option<(
+        std::sync::Arc<crate::module_system::type_declarations::TypeDeclarations>,
+        Vec<String>,
+    )>,
     // BRANCH TYPE CONSISTENCY: no auto string conversion when any branch uses .as_str() (Cell: set from immutable call sites)
     pub(crate) suppress_string_conversion: Cell<bool>,
     pub(crate) printed_literal_widths: super::solver_widths::PrintedWidths, // the literal printer's own width decisions
@@ -475,6 +483,8 @@ impl<'ast> CodeGenerator<'ast> {
             needs_js_imports: false,
             needs_serde_imports: false,
             serde_available: false,
+            emits_serde_derive: Cell::new(false),
+            type_declarations: None,
             needs_write_import: false,
             needs_smallvec_import: false,
             needs_cow_import: false,

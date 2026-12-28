@@ -603,6 +603,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             rust_codes: vec![],
             maturity: GuaranteeMaturity::HighConfidence,
         });
+        self.register(WjErrorCode {
+            code: "WJ0224".to_string(),
+            title: "Typed JSON on a type with a member JSON cannot hold".to_string(),
+            explanation: "Typed JSON (`json.to_string(v)`, `json.to_string_pretty(v)`, `json.parse_string::<T>(s)`) needs every field of the type to be something JSON can hold. A struct or enum is encodable when each member is a number, `bool`, `string`, an `Option`, list, map or tuple of encodable types, or a project type that is itself encodable (types that refer to each other are fine). A function or closure type, a trait object or a raw pointer cannot be written as JSON, and neither can a type that holds one. Both engines stop on the call before anything runs; the compiled build would otherwise stop in rustc with `Serialize` not implemented. The type is read from a declaration, never guessed from a name; values of unknown type and types declared more than once are never reported.".to_string(),
+            causes: vec!["`json.to_string(h)` where `h` is a `Handler` struct with a member of type `fn(int) -> int`".to_string()],
+            solutions: vec!["Give the type only members JSON can hold, or convert the value to such a type before calling `json` (for a value without a fixed shape use `json.Value`).".to_string()],
+            example: None,
+            rust_codes: vec!["E0277".to_string()],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
     }
 
     /// ADR-0002: explicit `let mut` (WJ0051).

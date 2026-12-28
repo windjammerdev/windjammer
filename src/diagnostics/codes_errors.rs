@@ -1115,4 +1115,19 @@ pub static ERRORS: &[CodeInfo] = &[
         // a single file is one package: the case needs three packages (`tests/promises/check.toml`, `tests/extension_method_resolution_test.rs`)
         front_end_checked: false,
     },
+    CodeInfo {
+        code: "WJ0224",
+        title: "Typed JSON on a type with a member JSON cannot hold",
+        severity: Error,
+        category: C::Type,
+        origin: O::FrontEnd,
+        maturity: "high_confidence",
+        rust_codes: &["E0277"],
+        explanation: "Typed JSON (`json.to_string(v)`, `json.to_string_pretty(v)`, `json.parse_string::<T>(s)`) needs every field of the type to be something JSON can hold. A struct or enum is encodable when each member is a number, `bool`, `string`, an `Option`, list, map or tuple of encodable types, or a project type that is itself encodable (types that refer to each other are fine). A function or closure type, a trait object or a raw pointer cannot be written as JSON, and neither can a type that holds one. Both engines stop on the call before anything runs; the compiled build would otherwise stop in rustc with `Serialize` not implemented. The type is read from a declaration, never guessed from a name; values of unknown type and types declared more than once are never reported.",
+        cause: "`json.to_string(h)` where `h` is a `Handler` struct with a member of type `fn(int) -> int`",
+        fix: "Give the type only members JSON can hold, or convert the value to such a type before calling `json` (for a value without a fixed shape use `json.Value`).",
+        example_bad: "use std::json\n\npub struct Handler {\n    pub name: string,\n    pub run: fn(int) -> int,\n}\n\nfn show(h: Handler) {\n    match json.to_string(h) {\n        Ok(s) => println(s),\n        Err(e) => println(e),\n    }\n}\n\nfn main() {\n    println(\"x\")\n}",
+        example_good: "use std::json\n\npub struct Handler {\n    pub name: string,\n    pub retries: int,\n}\n\nfn show(h: Handler) {\n    match json.to_string(h) {\n        Ok(s) => println(s),\n        Err(e) => println(e),\n    }\n}\n\nfn main() {\n    println(\"x\")\n}",
+        front_end_checked: true,
+    },
 ];
