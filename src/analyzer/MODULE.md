@@ -17,6 +17,7 @@ In: `parser::Program` (+ global/external `SignatureRegistry`). Out: `Vec<Analyze
 
 ## Owns
 Parameter ownership inference (`parameter_analysis`, `borrow_analysis`, `passthrough_inference`), self receiver inference (`self_*`), mutation detection, signature registry, type/trait collection, optimization detectors (`optimization_detectors/`), usage tracking (`usage_tracking/`), the `std::arena` escape check and feature gate (`arena_escape.rs`, WJ0160/WJ0161, ADR-0025; also run by the interpreter loader), the structured-concurrency check (`task_structure.rs`, WJ0190, ADR-0004: every task is waited on; also run by the interpreter loader, reported with a fix by `check/tasks.rs`).
+`string_optimization.rs` is a hub: its methods are split by concern into `string_optimization/`, each file adding methods to `Analyzer`; methods that read signatures by name stay in the hub file, where the per-file ratchet rows count them.
 
 ## Never decides
 Rust text generation, numeric widths (`type_inference`/`ir::numeric_solver`), call-site coercion, name resolution to DefIds (not yet built).
