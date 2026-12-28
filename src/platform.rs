@@ -11,6 +11,18 @@ use std::path::{Path, PathBuf};
 pub(crate) mod platform_core;
 pub use platform_core::sync_path;
 
+/// Whether this build targets the browser (wasm32), where the host has no temporary directory to ask.
+#[cfg(target_arch = "wasm32")]
+pub const fn is_wasm32() -> bool {
+    true
+}
+
+/// Whether this build targets the browser (wasm32), where the host has no temporary directory to ask.
+#[cfg(not(target_arch = "wasm32"))]
+pub const fn is_wasm32() -> bool {
+    false
+}
+
 // ---- peak resident memory ---------------------------------------------------------------------------------------
 
 /// Peak resident set size of this process in bytes (0 when unknown). `ru_maxrss` is bytes on macOS.
@@ -358,6 +370,11 @@ pub fn instructions_retired() -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn is_wasm32_matches_the_build_target() {
+        assert_eq!(super::is_wasm32(), cfg!(target_arch = "wasm32"));
+    }
+
     use super::*;
 
     #[test]
