@@ -58,3 +58,40 @@ fn interpreted_test_the_checker_accepts_still_passes() {
     assert!(out.status.success(), "a valid test file passes:\n{all}");
     assert!(!all.contains("error["), "no checker error:\n{all}");
 }
+
+fn package(test_src: &str) -> (TempDir, Output) {
+    let dir = TempDir::new().unwrap();
+    let files = [
+        ("wj.toml", "[package]\nname = \"ipkg\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[lib]\n\n[dependencies]\n"),
+        ("src/lib.wj", "pub fn add(a: int, b: int) -> int { a + b }\n"),
+        ("tests/x_test.wj", test_src),
+    ];
+    for (rel, text) in files {
+        let p = dir.path().join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    let out = Command::new(WJ).args(["test", "--interpret"]).current_dir(dir.path()).env("NO_COLOR", "1").env_remove("WJ_AGENT").output().unwrap();
+    (dir, out)
+}
+
+/// The checker sees the program the runner loads: `use crate::add` in `tests/` binds to `src/lib.wj`. Red if the test
+/// file were checked as a lone script (WJ0006 on `crate::add`).
+#[test]
+fn package_test_importing_from_the_crate_root_passes_the_checker() {
+    let (_dir, out) = package("use crate::add\n\n@test\nfn test_add() {\n    assert_eq(add(1, 2), 3)\n}\n");
+    let all = text(&out);
+    assert!(out.status.success() && all.contains("1 passed"), "a valid package test passes:\n{all}");
+    assert!(!all.contains("error["), "no checker error:\n{all}");
+}
+
+/// The same package with a type error in the test file is refused with the checker's WJ0003. Red before the fix (the
+/// interpreted run never checked it).
+#[test]
+fn package_test_with_a_type_error_is_refused() {
+    let (_dir, out) = package("use crate::add\n\n@test\nfn test_add() {\n    let x: int = \"s\"\n    assert_eq(add(1, 2), 3)\n}\n");
+    let all = text(&out);
+    assert!(!out.status.success(), "the run fails:\n{all}");
+    assert!(all.contains("error[WJ0003]") && all.contains("mismatched types"), "the checker's diagnostic:\n{all}");
+    assert!(!all.contains("1 passed"), "no test ran:\n{all}");
+}
