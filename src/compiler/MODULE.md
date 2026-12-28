@@ -12,6 +12,7 @@ In: source paths, target, flags. Out: generated Rust/Go/JS files, `.wj.meta` met
 - `std_stubs.rs`: the `std/<module>.wj` stubs of a build (always re-analyzed, never overriding declared runtime formals).
 - `rust_surface_metadata.rs`: Rust crate signature surfaces (`rust/<crate>.wji`, ADR-0026) become `metadata.json` under `.wj-cache/rust-surfaces/<crate>/` and join the external-metadata paths, so every build mode borrows what the crate borrows.
 - `crate_struct_scope.rs`: the solver's per-file struct table keys a dependency crate's struct `{crate}::{Name}` and binds a bare name by the file's imports (`type_inference::import_scope`); an ambiguous name gets no bare key.
+- `library_ir_lowering.rs`: a library build lowers each file's IR with the library's field table, the file's own structs and its crate struct bindings laid over it for that file only.
 - `path_dep_metadata.rs`: a `wj.toml` path dependency with Windjammer sources and no `metadata.json` is analyzed as a
   library into `<cache root>/path-deps/<crate>-<fingerprint>/` (compiler identity, location, sources), and that
   metadata is used; a dependency that cannot be analyzed is named in an error, never given guessed formals. A

@@ -288,9 +288,6 @@ pub fn build_project_with_config(
         numeric_inference.infer_program(&program);
         super::bail_on_inference_errors(&numeric_inference.errors, "Numeric", Some(file))?;
 
-        let cross_crate_field_types =
-            crate::metadata::load_merged_external_struct_fields(&external_paths, None);
-
         let copy_registry: HashSet<String> = analyzer.get_copy_structs().into_iter().collect();
         let explicit_copy: HashSet<String> =
             analyzer.get_explicit_copy_structs().into_iter().collect();
@@ -303,12 +300,7 @@ pub fn build_project_with_config(
         codegen.set_explicit_copy_types_registry(explicit_copy);
         codegen.set_numeric_inference(numeric_inference);
         super::apply_inferred_bounds_to_codegen(&mut codegen, &program);
-        if !cross_crate_field_types.is_empty() {
-            codegen.set_global_struct_field_types(cross_crate_field_types);
-        }
-        codegen.set_external_crate_struct_fields(
-            crate::metadata::load_external_struct_fields_by_crate(&external_paths),
-        );
+        super::crate_struct_scope::set_codegen_crate_structs(&mut codegen, &external_paths);
         // Single-file builds skip compiling `std::` modules; still register their
         // struct/enum shapes so string→unit-enum field coercion works (HttpMethod).
         if let Ok(source_text) = std::fs::read_to_string(file) {

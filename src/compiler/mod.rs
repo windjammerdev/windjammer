@@ -24,6 +24,7 @@ mod salsa_library_build;
 mod std_stubs;
 
 mod crate_struct_scope;
+mod library_ir_lowering;
 
 pub use cache_management::write_if_changed;
 pub(crate) use compilation_pipeline::load_path_dep_signatures_into_registry;

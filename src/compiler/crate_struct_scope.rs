@@ -108,6 +108,21 @@ fn meaning(scope: &ScopeBindings, declared: bool, module: &[String], name: &str)
     scope.bound.get(name).cloned()
 }
 
+/// Give a single-file build's generator the dependency crates' structs: by bare name where the crates agree on it
+/// (`metadata::load_merged_external_struct_fields`), and by crate for the solver's per-file table.
+pub(crate) fn set_codegen_crate_structs(
+    codegen: &mut crate::codegen::rust::CodeGenerator<'_>,
+    external_paths: &HashMap<String, std::path::PathBuf>,
+) {
+    let bare = crate::metadata::load_merged_external_struct_fields(external_paths, None);
+    if !bare.is_empty() {
+        codegen.set_global_struct_field_types(bare);
+    }
+    codegen.set_external_crate_struct_fields(
+        crate::metadata::load_external_struct_fields_by_crate(external_paths),
+    );
+}
+
 /// Lay `program`'s crate struct keys over `fields` (the solver's table for this file): every crate's structs as
 /// `{crate}::{Name}`, and each bare name a crate declares as the file's imports bind it.
 pub(crate) fn apply_file_crate_structs(

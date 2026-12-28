@@ -1,5 +1,6 @@
 //! Multi-file library build with global multi-pass analysis.
 
+use super::library_ir_lowering::LibraryIrLowering;
 use super::restored_module_signatures::{RestoredModuleSignatures, SkippedModule};
 use crate::analyzer::{Analyzer, SignatureRegistry};
 use crate::codegen::rust::CodeGenerator;
@@ -1009,13 +1010,11 @@ pub(crate) fn build_library_multipass(
     let mut ir_functions_by_index: Vec<Option<Vec<crate::ir::node::IrFunction>>> =
         vec![None; sources.len()];
     {
-        use crate::ir::pipeline::{DiagnosticSeverity, IrPipeline};
-        let mut pipeline = IrPipeline::new();
-        let mut library_fields = library_field_types(&global_struct_fields, &parsed_programs);
-        let crate_structs = crate::metadata::load_external_struct_fields_by_crate(external_paths);
+        let mut ir =
+            LibraryIrLowering::new(&global_struct_fields, &parsed_programs, external_paths);
         // Rounds until callers and callees agree on value-formal modes (value_formal_fixed_point).
         for round in 1..=super::value_formal_fixed_point::MAX_ROUNDS {
-            let mut ir_errors = Vec::new();
+            ir.start_round();
             for (i, analysis_opt) in step4b_analyses.iter().enumerate() {
                 let Some(analysis) = analysis_opt
                     .as_ref()
@@ -1023,34 +1022,19 @@ pub(crate) fn build_library_multipass(
                 else {
                     continue;
                 };
-                // Per-file import aliases (`qs_get` → `wj_querystring::get`) overwrite analyzer Owned stubs before IR expected types are set.
-                let mut ir_reg =
-                    SignatureRegistry::layered(std::sync::Arc::clone(&final_global_registry));
-                crate::codegen::rust::program_generation::install_program_import_alias_signatures(
-                    &mut ir_reg,
+                let module = ir.lower_file(
+                    &final_global_registry,
                     &parsed_programs[i],
+                    &analysis.analyzed_functions,
+                    &sources[i].0,
                 );
-                let module = with_file_field_types(
-                    &mut library_fields,
-                    &parsed_programs[i],
-                    &crate_structs,
-                    |fields| {
-                        pipeline.lower_to_ir(&analysis.analyzed_functions, &ir_reg, Some(fields))
-                    },
-                );
-                // Release the read-through before writing the global registry, so the write is in place
-                // instead of a full copy of the library registry per file and round.
-                drop(ir_reg);
-                for diag in module.diagnostics.iter().filter(|d| matches!(d.severity, DiagnosticSeverity::Error)) {
-                    ir_errors.push(format!("[IR ERROR] {}: {}", sources[i].0.display(), diag.message));
-                }
                 crate::ir::signature_bridge::sync_ir_ownership_to_registry(&module.functions, &analysis.analyzed_functions, global_mut(&report, &mut final_global_registry));
                 ir_functions_by_index[i] = Some(module.functions);
                 report.progress(&format!("Step 4B-a-IR round {round} lower file"), i + 1, step4b_analyses.len());
             }
             let published = publish_value_formals(&formal_scope, global_mut(&report, &mut final_global_registry), &sources, &ir_functions_by_index, &step4b_analyses);
             if !published || round == super::value_formal_fixed_point::MAX_ROUNDS {
-                ir_errors.iter().for_each(|e| crate::neprintln!("{e}"));
+                ir.print_errors();
                 break;
             }
         }
@@ -1809,64 +1793,6 @@ fn keep_own_definitions(
             local.signatures.insert(name.clone(), own.clone());
         }
     }
-}
-
-type FieldTypes = HashMap<String, HashMap<String, crate::parser::ast::types::Type>>;
-
-/// Field and variant-payload types of every file of the library (an enum declared in another module types
-/// `Shape::Sphere(0.5)`), over the merged struct fields; the first declaration of a name is kept.
-fn library_field_types(global: &FieldTypes, programs: &[crate::parser::Program<'static>]) -> FieldTypes {
-    let mut out = global.clone();
-    for p in programs {
-        for (k, v) in crate::type_inference::struct_field_registry::local_struct_field_table(p) {
-            out.entry(k).or_insert(v);
-        }
-    }
-    out
-}
-
-/// The field types one file's IR is lowered with: the library's, with the file's own declarations winning over a
-/// homonym elsewhere.
-///
-/// The file's declarations are laid over the library table for the duration of `f` and then undone, instead of
-/// copying the library table for every file (and every fixed-point round).
-fn with_file_field_types<R>(
-    library: &mut FieldTypes,
-    program: &crate::parser::Program<'static>,
-    crates: &super::crate_struct_scope::CrateStructs,
-    f: impl FnOnce(&FieldTypes) -> R,
-) -> R {
-    let local = crate::type_inference::struct_field_registry::local_struct_field_table(program);
-    let mut displaced: Vec<(
-        String,
-        Option<HashMap<String, crate::parser::ast::types::Type>>,
-    )> = local
-        .into_iter()
-        .map(|(k, v)| (k.clone(), library.insert(k, v)))
-        .collect();
-    // Dependency crates' structs as `{crate}::{Name}`, and a bare name as this file's imports bind it.
-    for (k, update) in
-        super::crate_struct_scope::file_crate_struct_updates(library, program, crates)
-    {
-        let previous = match update {
-            Some(v) => library.insert(k.clone(), v),
-            None => library.remove(&k),
-        };
-        displaced.push((k, previous));
-    }
-    let out = f(library);
-    // Undone last-first: a key set twice gets back the value it had before either.
-    for (k, previous) in displaced.into_iter().rev() {
-        match previous {
-            Some(v) => {
-                library.insert(k, v);
-            }
-            None => {
-                library.remove(&k);
-            }
-        }
-    }
-    out
 }
 
 /// Publish every file's solved value-formal modes (convergence O4); true when one changed.
