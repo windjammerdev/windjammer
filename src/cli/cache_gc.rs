@@ -102,7 +102,7 @@ pub fn print_machine_status() -> Result<()> {
     for r in &status.roots {
         let mut notes = vec![format!("used {}", ago(now, r.last_use))];
         if !r.marked {
-            notes.push("not marked as a wj cache root: reported only; `wj cache gc --adopt` takes it if wj made it".to_string());
+            notes.push("not marked as a wj cache root: only the cargo trees wj marked in it are collected; `wj cache gc --adopt` takes it whole if wj made it".to_string());
         }
         if r.in_use {
             notes.push("in use by a build".to_string());
@@ -178,7 +178,7 @@ fn print_report(report: &GcReport, budget: u64, dry_run: bool) {
     }
     for p in &report.unmarked {
         crate::nprintln!(
-            "  not marked as a wj cache root, left alone: {}",
+            "  not marked as a wj cache root, left alone but for the cargo trees wj marked: {}",
             p.display()
         );
     }

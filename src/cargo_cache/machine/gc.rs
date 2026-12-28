@@ -7,7 +7,9 @@
 //! 3. Budget: the sizes of all remaining roots are summed; while the sum is over the budget, the least recently used
 //!    root is removed whole, and the last one needed is trimmed (scratch, then whole cargo units, then stores).
 //!
-//! Only a root carrying wj's root marker is collected; any other registered directory is reported and left as it is.
+//! Only a root carrying wj's root marker is collected whole. Any other registered directory (one wj was pointed at
+//! and built in) is reported, and of it only the cargo trees wj marked are counted, aged and evicted; the rest of
+//! it, under whatever names, is left as it is.
 //! A root with a live lease, a held tree lock, or cargo output or test scratch written within the hour is never
 //! touched, and that is decided when the GC acts, not when it first looks: it takes the root's lock exclusively
 //! (`lease::quiesce`), looks again, moves what goes into the root's trash, releases the lock, and only then deletes.
@@ -69,7 +71,7 @@ pub struct GcReport {
     pub trimmed_roots: Vec<PathBuf>,
     /// Roots left alone because a build is using them.
     pub in_use: Vec<PathBuf>,
-    /// Registered directories without wj's root marker: reported, never collected.
+    /// Registered directories without wj's root marker: reported, and only the cargo trees wj marked in them go.
     pub unmarked: Vec<PathBuf>,
     pub messages: Vec<String>,
 }
@@ -218,12 +220,17 @@ impl Pass<'_> {
         }
     }
 
-    /// Remove everything wj owns in `root`. `None` when the root is in use.
+    /// Remove everything wj owns in `root`. `None` when the root is in use. A directory without wj's root marker
+    /// only loses the cargo trees wj marked: it stays, and stays registered.
     fn remove_root(&mut self, path: &Path) -> Option<u64> {
         let hold = self.take(path)?;
         let freed: u64 = self.owned(path).iter().map(|p| self.remove(path, p)).sum();
         drop(hold);
         self.settle();
+        if !owned::is_claimed(path) {
+            self.report.trimmed_roots.push(path.to_path_buf());
+            return Some(freed);
+        }
         if !self.opts.dry_run {
             owned::remove_empty_shell(path);
             // a command that started meanwhile has its lease directory there: its root stays registered
@@ -316,14 +323,18 @@ impl Pass<'_> {
             }
             return None;
         }
-        if !owned::is_claimed(&entry.path) {
-            // not marked as wj's: whatever it holds, under whatever names, is somebody's data
-            self.report.unmarked.push(entry.path);
-            return None;
+        let marked = owned::is_claimed(&entry.path);
+        if !marked {
+            self.report.unmarked.push(entry.path.clone());
         }
         if !dry {
             self.report.freed += owned::empty_trash(&entry.path);
             lease::sweep_stale(&entry.path, now);
+        }
+        if !marked && self.owned(&entry.path).is_empty() {
+            // not marked as wj's and no cargo tree wj marked: whatever it holds, under whatever names, is
+            // somebody's data
+            return None;
         }
         let mut root = Root {
             in_use: in_use(&entry.path, now),
@@ -335,10 +346,11 @@ impl Pass<'_> {
             return Some(root);
         }
         if age(now, Some(index::at(root.entry.last_use))) > ROOT_TTL {
-            if self.remove_root(&root.entry.path).is_some() {
-                return None;
+            match self.remove_root(&root.entry.path) {
+                Some(_) if marked => return None,
+                Some(_) => {}
+                None => root.in_use = true,
             }
-            root.in_use = true;
             return Some(root);
         }
         self.expire(&root.entry.path);

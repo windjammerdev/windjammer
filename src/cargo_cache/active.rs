@@ -204,7 +204,9 @@ pub fn newest_mtime(path: &Path) -> Option<SystemTime> {
             if name == LOCK_FILE || name == BUILD_LOCK_FILE || name == super::evict::MARKER {
                 continue;
             }
-            let t = if p.is_dir() { newest_mtime(&p) } else { e.metadata().and_then(|m| m.modified()).ok() };
+            // a link is dated as the link it is, never followed: around a loop, or to files somewhere else
+            let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
+            let t = if is_dir { newest_mtime(&p) } else { e.metadata().and_then(|m| m.modified()).ok() };
             newest = newest.max(t);
         }
     }

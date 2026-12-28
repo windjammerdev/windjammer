@@ -51,16 +51,21 @@ line when the disk has less than 50 GiB free.
 
 A cache root from before `wj` kept this index registers the next time a `wj` command uses it. One that nothing will
 use again (the cache of a deleted worktree) is registered by hand, once: `wj cache gc --adopt <dir>` (repeatable)
-dates it by its own files, so a root idle for weeks goes in the same run. `--adopt` asks for proof that the directory
-is wj's: the root marker, a cargo tree carrying wj's `.wj-cache-root` marker, or the `.last_reclaim` stamp every
-build through `wj` leaves at the top of its cache root. Anything else is refused.
+dates it by its own files, so a root idle for weeks goes in the same run. `--adopt` takes the directory whole, so it
+asks for proof that all of it is wj's: the root marker, or else a sign that `wj` built there (the `.last_reclaim`
+stamp every build through `wj` leaves at the top of its cache root, or a cargo tree carrying wj's `.wj-cache-root`
+marker) and nothing at the top of the directory but names `wj` writes (its stores, `cargo-target`, `test-scratch`;
+a file browser's `.DS_Store` or `Thumbs.db` does not count against it). One entry under any other name and the
+directory is refused, with that entry named.
 
 It is safe by construction:
 
-- Ownership is a marker, never a name. `wj` writes `.wj-root` into a cache root it creates, finds empty, or finds
-  holding a cargo tree it marked. Only a marked root is collected. If `WJ_CARGO_TARGET_ROOT` names a directory that
-  already held other things (a shared cache directory, a workspace), `wj` uses it but never marks it, and the GC
-  never deletes from it, whatever `run` or `meta` directories it holds; `wj cache status` lists it as not marked.
+- Ownership is a marker, never a name. `wj` writes `.wj-root` into a cache root it creates or finds empty, and
+  only a marked root is collected whole. If `WJ_CARGO_TARGET_ROOT` names a directory that already held other things
+  (a shared cache directory, a workspace), `wj` uses it but never marks it, however often it builds there. Of such
+  a directory the GC counts and collects only the cargo trees under `cargo-target` that `wj` itself created and
+  marked (`.wj-cache-root`); it never deletes anything else from it, whatever `run` or `meta` directories it holds.
+  `wj cache status` lists it as not marked.
 - A root in use is never touched. Every `wj` command, compiled or interpreted, leases its root from start to end: a
   file it rewrites every 30 seconds (`<root>/.wj-leases/`) and a shared lock next to it. A lease whose process was
   killed stops being rewritten and runs out after 5 minutes. A held tree lock, cargo output written within the hour

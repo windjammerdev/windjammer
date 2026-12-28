@@ -1,9 +1,10 @@
 //! What wj owns inside a cache root, and how it is removed.
 //!
-//! Only names wj itself writes are ever deleted: its stores (`analysis`, `host`, `run`, ...), the entries of
-//! `test-scratch`, one-off directories (`histscrub*`, or any directory carrying the wj marker) and the cargo trees
-//! under `cargo-target` that carry the marker. Everything else in a root (a compiler's own `cargo-target/debug`, a
-//! directory somebody else put there) is reported and never touched.
+//! In a root that carries wj's root marker, only names wj itself writes are ever deleted: its stores (`analysis`,
+//! `host`, `run`, ...), the entries of `test-scratch`, one-off directories (`histscrub*`, or any directory carrying
+//! the wj marker) and the cargo trees under `cargo-target` that carry the marker. Everything else in it (a
+//! compiler's own `cargo-target/debug`, a directory somebody else put there) is reported and never touched. In a
+//! directory without the root marker (one wj was pointed at and built in) only those marked cargo trees are wj's.
 //!
 //! Removal is a rename into `<root>/.wj-trash` (the same volume, so one atomic step) followed by the delete. A process
 //! that dies between the two leaves a whole item in the trash and nothing half-deleted in the cache; the next GC
@@ -44,6 +45,9 @@ const STORES: [&str; 15] = [
 
 /// Name prefixes of one-off directories that tools leave at the top of a root.
 const ONE_OFF_PREFIXES: [&str; 1] = ["histscrub"];
+
+/// What an operating system's file browser leaves in any directory it showed: no sign of another owner.
+const OS_FILES: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
 
 /// Is `path` a real directory (not a link to one)? Nothing is ever listed, sized or removed through a link.
 fn is_real_dir(path: &Path) -> bool {
@@ -97,9 +101,10 @@ fn has_marked_cargo_tree(root: &Path) -> bool {
 }
 
 /// Mark `root` as wj's when wj can know it is, at the start of a command that uses it: wj creates it now (it does
-/// not exist, or is empty), it is wj's own directory in the platform cache (`own`), or it already holds a cargo
-/// tree wj marked. Any other directory that `WJ_CARGO_TARGET_ROOT` names (a shared cache directory, a workspace) is
-/// used but never marked, and so never collected: names such as `run` or `meta` in it prove nothing.
+/// not exist, or is empty), or it is wj's own directory in the platform cache (`own`). Any other directory that
+/// `WJ_CARGO_TARGET_ROOT` names (a shared cache directory, a workspace) is used but never marked: names such as
+/// `run` or `meta` in it prove nothing, and neither does a cargo tree wj marked there, which every directory wj
+/// builds in gets. Of such a directory only those cargo trees are collected ([`owned`]).
 pub fn claim(root: &Path, own: bool) -> bool {
     if is_claimed(root) {
         return true;
@@ -112,15 +117,49 @@ pub fn claim(root: &Path, own: bool) -> bool {
         return false;
     }
     let empty = fs::read_dir(root).is_ok_and(|mut rd| rd.next().is_none());
-    (empty || own || has_marked_cargo_tree(root)) && mark_root(root)
+    (empty || own) && mark_root(root)
 }
 
-/// The proof `wj cache gc --adopt` asks of an unmarked directory: a cargo tree carrying wj's marker, or the
-/// `.last_reclaim` stamp every build through wj writes at the top of its cache root. On proof the root is marked.
-pub fn adopt(root: &Path) -> bool {
+/// Is the entry `path` at the top of a root something wj writes there (or an operating system's own file)?
+fn written_by_wj(path: &Path) -> bool {
+    let name = name_of(path);
+    let name = name.as_str();
+    name == CARGO_TARGET
+        || name == TEST_SCRATCH
+        || (is_reserved(name) && name != INDEX_DIR)
+        || STORES.contains(&name)
+        || OS_FILES.contains(&name)
+        || is_one_off(path)
+}
+
+/// The proof `wj cache gc --adopt` asks before it marks a directory as wj's, whole: a sign that wj built in it (the
+/// `.last_reclaim` stamp every build through wj writes at the top of its cache root, or a cargo tree carrying wj's
+/// marker), and nothing at its top but what wj writes there. The sign alone is in every directory wj was ever
+/// pointed at; one entry under another name shows that somebody else keeps things here. `Err` says what is missing.
+pub fn adopt(root: &Path) -> Result<(), String> {
+    if !is_real_dir(root) {
+        return Err("it is not a directory".to_string());
+    }
+    if is_claimed(root) {
+        return Ok(());
+    }
     let stamp = fs::symlink_metadata(root.join(".last_reclaim")).is_ok_and(|m| m.is_file());
-    is_real_dir(root)
-        && (is_claimed(root) || ((stamp || has_marked_cargo_tree(root)) && mark_root(root)))
+    if !stamp && !has_marked_cargo_tree(root) {
+        return Err(
+            "it has neither wj's root marker, nor wj's .last_reclaim stamp, nor a cargo tree wj marked".to_string(),
+        );
+    }
+    if let Some(other) = children(root).iter().find(|p| !written_by_wj(p)) {
+        return Err(format!(
+            "it holds `{}`, which wj does not write (a directory is adopted whole, so everything at its top must be wj's)",
+            name_of(other)
+        ));
+    }
+    if mark_root(root) {
+        Ok(())
+    } else {
+        Err("wj's root marker could not be written into it".to_string())
+    }
 }
 
 fn is_one_off(path: &Path) -> bool {
@@ -161,11 +200,11 @@ pub fn stores(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Everything wj owns in `root`, scratch first: the order a root over budget is trimmed in. Nothing in a root
-/// without the root marker.
+/// Everything wj owns in `root`, scratch first: the order a root over budget is trimmed in. In a directory without
+/// the root marker that is the cargo trees wj marked and nothing else.
 pub fn owned(root: &Path) -> Vec<PathBuf> {
     if !is_claimed(root) {
-        return Vec::new();
+        return cargo_trees(root);
     }
     let mut all = test_scratch(root);
     all.extend(one_offs(root));
@@ -176,13 +215,8 @@ pub fn owned(root: &Path) -> Vec<PathBuf> {
 
 /// What sits in `root` that wj does not own: reported, never deleted.
 pub fn unmanaged(root: &Path) -> Vec<PathBuf> {
-    if !is_claimed(root) {
-        // an unmarked root is reported whole
-        return children(root)
-            .into_iter()
-            .filter(|p| !is_reserved(&name_of(p)))
-            .collect();
-    }
+    // without the root marker no name at the top is wj's: all of it is reported, but for the marked cargo trees
+    let claimed = is_claimed(root);
     let mut out = Vec::new();
     for p in children(root) {
         let name = name_of(&p);
@@ -193,9 +227,8 @@ pub fn unmanaged(root: &Path) -> Vec<PathBuf> {
                     .filter(|c| !(is_real_dir(c) && evict::is_marked(c))),
             );
         } else if !is_reserved(&name)
-            && name != TEST_SCRATCH
-            && !STORES.contains(&name.as_str())
-            && !is_one_off(&p)
+            && !(claimed
+                && (name == TEST_SCRATCH || STORES.contains(&name.as_str()) || is_one_off(&p)))
         {
             out.push(p);
         }
@@ -280,10 +313,23 @@ fn delete(path: &Path) -> bool {
     }
 }
 
+/// The trash of `root`, as a directory wj made in it. Anything else under that name (a link above all: staging
+/// through it would move content out of the root) is taken away first; of a link only the link goes.
+fn real_trash(root: &Path) -> std::io::Result<PathBuf> {
+    let trash = root.join(TRASH);
+    match fs::symlink_metadata(&trash) {
+        Ok(m) if m.is_dir() => return Ok(trash),
+        // a link to a directory is removed as a file on unix and as a directory on Windows
+        Ok(_) => fs::remove_file(&trash).or_else(|_| fs::remove_dir(&trash))?,
+        Err(_) => {}
+    }
+    fs::create_dir(&trash)?;
+    Ok(trash)
+}
+
 /// Step one of a removal: move `path` (something directly or deeper inside `root`) into the root's trash.
 pub fn stage(root: &Path, path: &Path) -> std::io::Result<PathBuf> {
-    let trash = root.join(TRASH);
-    fs::create_dir_all(&trash)?;
+    let trash = real_trash(root)?;
     let name = name_of(path);
     let to = (0u32..)
         .map(|n| trash.join(format!("{n}-{name}")))

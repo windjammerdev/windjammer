@@ -538,7 +538,17 @@ fn an_unmarked_root_is_never_collected_whatever_its_names_and_adopt_refuses_it()
     assert!(files.iter().all(|f| f.is_file()));
 }
 
-/// When wj marks a root by itself: it creates it, finds it empty, or finds a cargo tree it marked in it.
+/// What the first build through wj leaves in whatever directory `WJ_CARGO_TARGET_ROOT` names: a cargo tree with
+/// wj's tree marker, holding `bytes` that nothing wrote to for `idle`.
+fn marked_cargo_tree(root: &Path, idle: Duration, now: SystemTime) -> PathBuf {
+    let tree = root.join("cargo-target").join("shared");
+    aged_dir(&tree.join("debug"), idle, now);
+    fs::write(tree.join(".wj-cache-root"), b"").unwrap();
+    tree
+}
+
+/// When wj marks a root by itself: it creates it, or finds it empty. A cargo tree wj marked in a directory proves
+/// that wj built there, not that the directory is wj's.
 #[test]
 fn wj_marks_only_the_roots_it_can_know_are_its_own() {
     let s = Scratch::new("machine-gc-claim");
@@ -548,26 +558,182 @@ fn wj_marks_only_the_roots_it_can_know_are_its_own() {
     );
     fs::create_dir_all(s.join("empty")).unwrap();
     assert!(owned::claim(&s.join("empty"), false), "an empty directory");
-    let lane = s.join("lane");
-    fs::create_dir_all(lane.join("cargo-target").join("shared")).unwrap();
-    fs::write(
-        lane.join("cargo-target")
-            .join("shared")
-            .join(".wj-cache-root"),
-        b"",
-    )
-    .unwrap();
-    fs::create_dir_all(lane.join("run")).unwrap();
+    let built_in = s.join("built-in");
+    marked_cargo_tree(&built_in, DAY, SystemTime::now());
+    fs::create_dir_all(built_in.join("run")).unwrap();
     assert!(
-        owned::claim(&lane, false),
-        "a root from before the marker, holding a cargo tree wj marked"
+        !owned::claim(&built_in, false) && !owned::is_claimed(&built_in),
+        "a directory wj built in is not thereby wj's"
     );
     somebody_elses_directory(&s.join("strangers"));
-    assert!(!owned::claim(&s.join("strangers"), false) && !owned::is_claimed(&s.join("strangers")));
+    assert!(
+        !owned::claim(&s.join("strangers"), false) && !owned::is_claimed(&s.join("strangers")),
+        "names wj also uses prove nothing"
+    );
     assert!(
         owned::claim(&s.join("strangers"), true),
-        "wj's own directory in the platform cache is its own"
+        "wj's own directory in the platform cache"
     );
+}
+
+/// `WJ_CARGO_TARGET_ROOT` names a directory that already held `meta`, `run` and `env.sh`, and wj builds in it: every
+/// command after the first finds a cargo tree wj marked there. The directory is still not wj's. The GC takes the
+/// cargo trees wj marked (by age and by the budget) and nothing else, at any budget.
+#[test]
+fn a_directory_wj_built_in_loses_only_the_cargo_trees_wj_marked() {
+    let m = Machine::new("machine-gc-built-in");
+    let (abandoned, current) = (m.scratch.join("abandoned"), m.scratch.join("current"));
+    let mut theirs = Vec::new();
+    let mut trees = Vec::new();
+    for (dir, idle) in [(&abandoned, 8 * DAY), (&current, DAY)] {
+        theirs.extend(somebody_elses_directory(dir));
+        trees.push(marked_cargo_tree(dir, idle, m.now));
+        // two commands: the second one finds the tree the first one marked
+        for _ in 0..2 {
+            drop(machine::enter_root(&m.home(), dir, m.now - idle));
+        }
+        assert!(
+            !owned::is_claimed(dir),
+            "wj marked a directory it only built in"
+        );
+    }
+    let status = machine::status(&m.home(), m.now);
+    assert_eq!(
+        status.total_bytes,
+        2 * 2048,
+        "the marked trees count: {status:?}"
+    );
+    assert!(status
+        .roots
+        .iter()
+        .all(|r| !r.marked && r.unmanaged_bytes > 0));
+
+    let aged = m.gc(u64::MAX);
+    assert!(
+        theirs.iter().all(|f| f.is_file()),
+        "the age rule deleted somebody's files"
+    );
+    assert!(
+        !trees[0].exists() && trees[1].join("debug").join("data").is_file(),
+        "only the tree idle for a week goes"
+    );
+    assert_eq!(
+        (aged.freed, aged.removed_roots.len()),
+        (2048, 0),
+        "{aged:?}"
+    );
+    assert_eq!(aged.unmarked.len(), 2, "both are reported as not marked");
+
+    let evicted = m.gc(0);
+    assert!(
+        theirs.iter().all(|f| f.is_file()),
+        "the budget deleted somebody's files"
+    );
+    assert!(!trees[1].exists(), "the budget takes the tree wj marked");
+    assert_eq!(
+        (evicted.freed, evicted.removed_roots.len()),
+        (2048, 0),
+        "{evicted:?}"
+    );
+    for dir in [&abandoned, &current] {
+        assert!(!owned::is_claimed(dir) && !dir.join(".wj-trash").exists());
+    }
+    assert!(theirs.iter().all(|f| f.is_file()) && m.gc(0).freed == 0);
+}
+
+/// `--adopt` takes a directory whole, so it asks for more than a sign that wj built there: wj's stamp or a cargo
+/// tree wj marked, and nothing at the top of the directory but names wj writes.
+#[test]
+fn adopt_takes_a_directory_only_when_everything_at_its_top_is_what_wj_writes() {
+    let m = Machine::new("machine-gc-adopt-proof");
+    let lane = |name: &str| {
+        let root = m.scratch.join(name);
+        for store in ["host", "run", "meta", "speculative"] {
+            fs::create_dir_all(root.join(store)).unwrap();
+        }
+        fs::write(root.join("host").join("blob"), b"x").unwrap();
+        fs::write(root.join(".last_reclaim"), b"").unwrap();
+        fs::write(root.join("speculative.pid"), b"1").unwrap();
+        // a file browser was here
+        fs::write(root.join(".DS_Store"), b"").unwrap();
+        root
+    };
+    let old_lane = lane("old-lane");
+    assert_eq!(machine::adopt(&m.home(), &old_lane, m.now), Ok(true));
+    assert!(owned::is_claimed(&old_lane));
+
+    let mixed = lane("mixed");
+    fs::write(mixed.join("notes.txt"), b"mine").unwrap();
+    let refused = machine::adopt(&m.home(), &mixed, m.now).unwrap_err();
+    assert!(
+        refused.contains("not a wj cache root") && refused.contains("notes.txt"),
+        "{refused}"
+    );
+    assert!(
+        !owned::is_claimed(&mixed),
+        "a refused directory is not marked"
+    );
+    assert_eq!(m.registered(), vec![index::root_key(&old_lane)]);
+    m.gc(0);
+    assert!(mixed.join("notes.txt").is_file() && mixed.join("host").join("blob").is_file());
+}
+
+/// Dating a scratch entry never follows a link: not around a loop, and not to files somewhere else whose times say
+/// nothing about the entry.
+#[cfg(unix)]
+#[test]
+fn links_inside_a_scratch_entry_are_not_followed_when_it_is_dated() {
+    use std::os::unix::fs::symlink;
+    let m = Machine::new("machine-gc-link-loop");
+    let later = m.now + 2 * DAY;
+    let root = m.root("root", HOUR);
+    let entry = root.join("test-scratch").join("looped");
+    fs::create_dir_all(&entry).unwrap();
+    fs::write(entry.join("data"), b"x").unwrap();
+    // a loop: the entry holds a link to itself
+    symlink(&entry, entry.join("again")).unwrap();
+    let elsewhere = m.scratch.join("elsewhere");
+    aged_dir(&elsewhere, Duration::ZERO, later);
+    symlink(&elsewhere, entry.join("elsewhere")).unwrap();
+    assert!(
+        owned::idle_since(&entry).is_some_and(|t| t < m.now + HOUR),
+        "the entry was dated by a file outside of it"
+    );
+    index::register(&m.home(), &root, later - HOUR);
+    m.gc_at(u64::MAX, later, false);
+    assert!(!entry.exists(), "two days idle: the scratch entry goes");
+    assert!(
+        elsewhere.join("data").is_file(),
+        "what a link pointed at stays"
+    );
+    assert!(holds_its_content(&root));
+}
+
+/// The trash is a directory wj makes inside the root. A link in its place would move what the GC stages out of the
+/// root (and onto whatever the link names): it is replaced before anything is staged.
+#[cfg(unix)]
+#[test]
+fn a_link_in_place_of_the_trash_is_replaced_before_anything_is_staged() {
+    let m = Machine::new("machine-gc-linked-trash");
+    let root = m.root("root", HOUR);
+    let outside = m.scratch.join("outside");
+    aged_dir(&outside, DAY, m.now);
+    std::os::unix::fs::symlink(&outside, root.join(".wj-trash")).unwrap();
+    let staged = owned::stage(&root, &root.join("host")).unwrap();
+    assert!(
+        fs::symlink_metadata(root.join(".wj-trash"))
+            .unwrap()
+            .is_dir(),
+        "the trash is a link"
+    );
+    assert!(staged.join("blob").is_file() && !holds_its_content(&root));
+    let names: Vec<_> = fs::read_dir(&outside)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["data"], "staged through the link, out of the root");
+    m.gc(u64::MAX);
+    assert!(!root.join(".wj-trash").exists() && outside.join("data").is_file());
 }
 
 /// `test-scratch` is a link to somewhere else: what it points at is not in the root and is never touched.
