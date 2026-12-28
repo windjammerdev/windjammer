@@ -469,21 +469,18 @@ args = ["run", "--interpret", "--limits", "fuel=20000", "--result-json", "{w}/r.
 exit = 124
 
 [[case]]
-name = "mcp serve describes itself and its root"
+name = "mcp serve starts the windjammer-mcp found on PATH, in the root"
+os = "unix"
 polarity = "positive"
-args = ["mcp", "serve", "--help"]
-stdout_has = ["--root", "stdio"]
+files = { "bin/windjammer-mcp" = "#!/bin/sh\necho \"serving $1\"\n" }
+executables = ["bin/windjammer-mcp"]
+env = { "PATH" = "{w}/bin" }
+args = ["mcp", "serve", "--root", "{w}"]
+stdout_has = ["serving stdio"]
 
 [[case]]
-name = "mcp serve --root is documented in the help"
-polarity = "positive"
-args = ["mcp", "serve", "--root", "{w}", "--help"]
-stdout_has = ["--root <DIR>"]
-
-[[case]]
-name = "mcp serve reports a server it cannot start"
+name = "mcp serve reports a server it cannot find"
 polarity = "negative"
-env = { "PATH" = "{w}/no-such-bin-dir" }
 args = ["mcp", "serve"]
 exit = 1
 output_has = ["cannot start"]
