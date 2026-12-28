@@ -603,7 +603,7 @@ jobs:
       - name: Check out the ecosystem packages (changelog_collect.wj imports them)
         uses: actions/checkout@v6
         with:
-          repository: jeffreyfriedman/windjammer-ecosystem
+          repository: windjammerdev/windjammer-ecosystem
           path: windjammer-ecosystem
 
       - name: Install the pinned prerelease wj (tag and sha256, fails closed)
