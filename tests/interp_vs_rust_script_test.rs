@@ -7,7 +7,7 @@
 //! the invalid-run exit and files, and the figure check. A smoke run of every row holds the three programs of each to the same
 //! checksums (Node only where it is installed). Others pin where main() writes (`--work` is required, the `file_io`
 //! workload writes under it, and the scorecard's file name is refused outside `--verdict`), what it takes for a machine that can
-//! measure (AC power, an id), and a `--cargo-prefix` with a space in it.
+//! measure (AC power, an id), and a `--cargo-prefix` word with spaces in it.
 //!
 //! Interpreted from the repository checkout; it uses packages from windjammer-ecosystem (`WJ_ECOSYSTEM`, or checked out at the
 //! repository root). Without it the tests skip and say so,
@@ -308,9 +308,9 @@ fn the_scorecards_file_is_refused_outside_verdict_mode() {
     }
 }
 
-/// --cargo-prefix given more than once: each value is one word, so a build gate in a folder with a space in its name works.
+/// --cargo-prefix given more than once: each value is one word, so a build gate gets an argument with spaces in one piece.
 #[test]
-fn cargo_prefix_takes_a_path_with_a_space() {
+fn cargo_prefix_given_twice_keeps_the_spaces_in_a_word() {
     let Some(eco) = ecosystem() else { return };
     let scratch = Scratch::new("interp-vs-rust-main-prefix");
     let log = scratch.path().join("gate.log");
@@ -318,13 +318,13 @@ fn cargo_prefix_takes_a_path_with_a_space() {
     // the gate notes its first argument, then runs the command after `--` in a target dir of its own
     stub(
         scratch.path(),
-        "a gate",
+        "gate",
         &format!(
             "echo \"$1\" >> '{}'; shift 2; CARGO_TARGET_DIR='{work}/target' exec \"$@\"",
             log.display()
         ),
     );
-    let gate = format!("{work}/stubs/a gate");
+    let gate = format!("{work}/stubs/gate");
     let (code, text) = run_script_with(
         &eco,
         scratch.path(),

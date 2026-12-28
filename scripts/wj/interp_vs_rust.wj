@@ -94,8 +94,8 @@
 // never writes the results path: the file goes to <name>.invalid.json with "valid": false and "invalid_reasons", the exit
 // status is 1, and the scorecard refuses a file with "valid": false or a mode other than "measurement".
 // --cargo-prefix puts a gate in front of the cargo steps (a build slot: `slot.sh run -k KEY --`). One value is split on spaces, with
-// no quoting. For a word with a space in it give the flag once per word: --cargo-prefix "/my tools/slot.sh" --cargo-prefix run
-// --cargo-prefix --.
+// no quoting. For an argument with a space in it give the flag once per word: --cargo-prefix slot.sh --cargo-prefix run
+// --cargo-prefix "my key" --cargo-prefix --. The first word cannot have one: a process grant cannot name such a program.
 // Portable: no hardcoded paths, no sh, no /usr/bin/time; the program names come from flags and PATH.
 use std::env
 use std::fs
@@ -1754,8 +1754,8 @@ fn machines_ok() -> bool {
 fn arguments_ok() -> bool {
     let mut ok = true
     let one = prefix_words(flags(["--cargo-prefix", "gate run -k KEY --", "--smoke"], "--cargo-prefix"))
-    let many = prefix_words(flags(["--cargo-prefix", "/a dir/gate", "--smoke", "--cargo-prefix", "-k", "--cargo-prefix", "--"], "--cargo-prefix"))
-    if one.join("|") != "gate|run|-k|KEY|--" || many.join("|") != "/a dir/gate|-k|--" || prefix_words(flags(["--smoke"], "--cargo-prefix")).len() != 0 {
+    let many = prefix_words(flags(["--cargo-prefix", "gate", "--smoke", "--cargo-prefix", "my key", "--cargo-prefix", "--"], "--cargo-prefix"))
+    if one.join("|") != "gate|run|-k|KEY|--" || many.join("|") != "gate|my key|--" || prefix_words(flags(["--smoke"], "--cargo-prefix")).len() != 0 {
         println("FAIL --cargo-prefix: ${one.join("|")} and ${many.join("|")}")
         ok = false
     }
@@ -2256,7 +2256,7 @@ fn flags(args: Vec<string>, name: string) -> Vec<string> {
 }
 
 // The command in front of cargo, from the --cargo-prefix values. One value is split on spaces and has no quoting; with two or
-// more each is one word as given, so a path or an argument with a space in it can be named.
+// more each is one word as given, so an argument may have a space in it.
 fn prefix_words(values: Vec<string>) -> Vec<string> {
     if values.len() == 1 { words(values[0]) } else { values }
 }
