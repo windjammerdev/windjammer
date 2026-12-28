@@ -39,7 +39,7 @@ fn exec(src: &str, one_thread: bool, sched_seed: u64) -> Done {
             it.set_deterministic_time(true);
             it.set_sched_seed(sched_seed);
             it.set_one_thread_tasks(one_thread);
-            let file = LoadedFile { module_path: Vec::new(), file: PathBuf::from("main.wj"), program: Box::leak(Box::new(program)) };
+            let file = LoadedFile { module_path: Vec::new(), file: PathBuf::from("main.wj"), program: Box::leak(Box::new(program)), read: None };
             let mut shown = String::new();
             let code = match it.load_sources(vec![file], Vec::new(), Vec::new()) {
                 Err(e) => runner::exit_code_for(&e),

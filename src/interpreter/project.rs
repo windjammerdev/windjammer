@@ -19,6 +19,8 @@ pub struct LoadedFile {
     pub module_path: Vec<String>,
     pub file: PathBuf,
     pub program: &'static Program<'static>,
+    /// What the loader read (stat before the read, the text parsed); taken by `load_sources_in` for hot reload.
+    pub read: Option<super::hot::Read>,
 }
 
 /// Separately named library roots (dependencies) loaded next to the program: `(crate name, files)`.
@@ -34,7 +36,7 @@ fn semantic_at(msg: String, loc: Option<&crate::source_map::Location>) -> Runtim
 /// Parse every file (parse errors name the file, like the compiler's).
 /// With `share`, the parse of a file text seen before in this run is reused (`parse_share.rs`).
 pub fn parse_files(files: &[SourceFile], share: Option<&super::parse_share::ParseShare>) -> Result<Vec<LoadedFile>, RuntimeError> {
-    let sources: Vec<String> = files
+    let reads: Vec<(String, Option<super::hot::Stamp>)> = files
         .iter()
         .map(|f| {
             super::hot::read_source(&f.file).map_err(|e| {
@@ -54,16 +56,17 @@ pub fn parse_files(files: &[SourceFile], share: Option<&super::parse_share::Pars
         parsed.map_err(|e| RuntimeError::new(ErrorKind::Semantic, format!("parse error in {}: {}", f.file.display(), e)))
     };
     let mut loaded: Vec<LoadedFile> = Vec::with_capacity(files.len());
-    for (f, src) in files.iter().zip(&sources) {
+    for (f, (src, stamp)) in files.iter().zip(&reads) {
         let program = parse(f, src, &HashMap::new())?;
-        loaded.push(LoadedFile { module_path: f.module_path.clone(), file: f.file.clone(), program });
+        let read = stamp.map(|s| (s, src.clone()));
+        loaded.push(LoadedFile { module_path: f.module_path.clone(), file: f.file.clone(), program, read });
     }
     // Types are keyed by name in the interpreter. Same-name *private* structs of different modules are
     // legal Rust; give each a distinct name inside the files that can see it, then re-parse those files.
     let renames = private_struct_renames(&loaded);
     for (i, r) in renames.iter().enumerate() {
         if !r.is_empty() {
-            let program = parse(&files[i], &sources[i], r)?;
+            let program = parse(&files[i], &reads[i].0, r)?;
             loaded[i].program = program;
         }
     }
@@ -150,6 +153,10 @@ impl Interpreter {
         packages: &super::deps::Packages,
     ) -> Result<(), RuntimeError> {
         let mut all: Vec<LoadedFile> = files;
+        for f in all.iter_mut() {
+            let read = f.read.take();
+            self.note_read(&f.file, read);
+        }
         let mut crate_paths: Vec<Vec<String>> = Vec::new();
         for (name, lib) in externals {
             if all.iter().any(|f| f.module_path.first() == Some(&name)) {
@@ -161,6 +168,8 @@ impl Interpreter {
             self.dep_crates.insert(name.clone());
             crate_paths.push(vec![name.clone()]);
             for mut f in lib {
+                let read = f.read.take();
+                self.note_read(&f.file, read);
                 f.module_path.insert(0, name.clone());
                 all.push(f);
             }
