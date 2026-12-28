@@ -8,39 +8,9 @@
 //! untouched: nothing is rewritten until the first `set_current_dir`.
 
 use super::{Interpreter, Value};
+use crate::ir::effect_facts::kind::EffectKind;
+use crate::ir::effect_facts::sinks::{self, Res};
 use std::path::{Path, PathBuf};
-
-/// Builtins that take file-system paths, with the argument positions that are paths.
-const PATH_ARGS: &[(&str, &[usize])] = &[
-    ("fs::append", &[0]),
-    ("fs::append_bytes", &[0]),
-    ("fs::canonicalize", &[0]),
-    ("fs::copy", &[0, 1]),
-    ("fs::create_dir", &[0]),
-    ("fs::create_dir_all", &[0]),
-    ("fs::exists", &[0]),
-    ("fs::is_dir", &[0]),
-    ("fs::is_file", &[0]),
-    ("fs::metadata", &[0]),
-    ("fs::read", &[0]),
-    ("fs::read_bytes", &[0]),
-    ("fs::read_dir", &[0]),
-    ("fs::read_to_string", &[0]),
-    ("fs::remove_dir", &[0]),
-    ("fs::remove_dir_all", &[0]),
-    ("fs::remove_file", &[0]),
-    ("fs::rename", &[0, 1]),
-    ("fs::sync", &[0]),
-    ("path::exists", &[0]),
-    ("path::is_dir", &[0]),
-    ("path::is_file", &[0]),
-    ("db::connect", &[0]),
-    ("fs::write", &[0]),
-    ("fs::write_bytes", &[0]),
-    ("fs::write_string", &[0]),
-    ("path::canonicalize", &[0]),
-    ("process::run_in_dir", &[0]),
-];
 
 /// The form a canonicalized directory is stored in as the program's directory. On Windows `canonicalize` gives
 /// `\\?\C:\dir`; `fs::current_dir` would hand that back to the program and a child (cmd.exe) would start in a
@@ -89,33 +59,33 @@ impl Interpreter {
         if self.virtual_cwd.is_none() {
             return args;
         }
-        // a builtin is spelled `fs::write`, `std::fs::write` or `a::b::write`: the module and function name decide
-        let mut tail = builtin.rsplit("::");
-        let spelled = match (tail.next(), tail.next()) {
-            (Some(f), Some(m)) => format!("{m}::{f}"),
-            _ => return args,
-        };
-        let Some((_, positions)) = PATH_ARGS.iter().find(|(n, _)| *n == spelled) else { return args };
-        for &i in *positions {
+        if !sinks::may_be_sink(builtin) {
+            return args;
+        }
+        // the sink table says which arguments of a builtin name files; the capability gate reads the same rows
+        for u in sinks::lookup(builtin).unwrap_or_default() {
+            if !matches!(u.effect, EffectKind::FsRead | EffectKind::FsWrite) {
+                continue;
+            }
+            let (i, database) = match u.res {
+                Res::Arg(i) => (i, false),
+                Res::Database(i) => (i, true),
+                _ => continue,
+            };
             if let Some(Value::Str(s)) = args.get(i) {
+                let name = s.as_str();
                 // a database URL names its file after a `sqlite:` scheme; a postgres URL names no local path
-                let (scheme, rest) = match (spelled.as_str(), s.as_str()) {
-                    ("db::connect", u)
-                        if u.starts_with("postgres://") || u.starts_with("postgresql://") =>
-                    {
-                        continue
-                    }
-                    ("db::connect", u) => ["sqlite://", "sqlite:"]
-                        .iter()
-                        .find_map(|p| u.strip_prefix(p).map(|r| (*p, r)))
-                        .unwrap_or(("", u)),
-                    (_, u) => ("", u),
-                };
-                let (file, query) = rest.split_once('?').unwrap_or((rest, ""));
-                let (file, query) = if spelled == "db::connect" {
-                    (file, query)
-                } else {
-                    (rest, "")
+                if database && (name.starts_with("postgres://") || name.starts_with("postgresql://")) {
+                    continue;
+                }
+                let (scheme, rest) = ["sqlite://", "sqlite:"]
+                    .iter()
+                    .filter(|_| database)
+                    .find_map(|p| name.strip_prefix(p).map(|r| (*p, r)))
+                    .unwrap_or(("", name));
+                let (file, query) = match rest.split_once('?') {
+                    Some(parts) if database => parts,
+                    _ => (rest, ""),
                 };
                 let p = Path::new(file);
                 // `:memory:` and an empty name open no file the program named: they stay as written
@@ -136,35 +106,58 @@ impl Interpreter {
 
 #[cfg(test)]
 mod tests {
-    use super::{stored_cwd, PATH_ARGS};
+    use super::stored_cwd;
     use crate::interpreter::{Interpreter, Value};
     use crate::ir::effect_facts::kind::EffectKind;
     use crate::ir::effect_facts::sinks::{self, Res};
+    use std::collections::BTreeSet;
     use std::path::PathBuf;
 
     /// Every file-system path argument of a sink (aliases such as `path::exists` and `db::connect` included) is rebased
     /// onto the program's working directory before the gate and the builtin see it: one base for the decision and the
-    /// operation. Removing a row from `PATH_ARGS` fails this.
+    /// operation. An argument that is no path stays as written.
     #[test]
     fn every_fs_path_argument_of_a_sink_is_rebased() {
-        let mut missing = Vec::new();
+        let mut it = Interpreter::new_capturing();
+        it.virtual_cwd = Some(PathBuf::from("/proj"));
+        let abs = PathBuf::from("/proj")
+            .join("a.txt")
+            .to_string_lossy()
+            .to_string();
+        let mut rebased = BTreeSet::new();
         for (path, uses) in sinks::rows() {
-            for u in uses {
-                if let (EffectKind::FsRead | EffectKind::FsWrite, Res::Arg(n)) = (&u.effect, u.res)
-                {
-                    if !PATH_ARGS
-                        .iter()
-                        .any(|(p, pos)| *p == path && pos.contains(&n))
-                    {
-                        missing.push(format!("{path} argument {n}"));
-                    }
-                }
+            let names_a_file = |i: usize| {
+                uses.iter().any(|u| {
+                    matches!(u.effect, EffectKind::FsRead | EffectKind::FsWrite)
+                        && matches!(u.res, Res::Arg(n) | Res::Database(n) if n == i)
+                })
+            };
+            let given = (0..3).map(|_| Value::str("a.txt".to_string())).collect();
+            let got = it.in_program_cwd(&format!("std::{path}"), given);
+            for (i, v) in got.iter().enumerate() {
+                let Value::Str(s) = v else {
+                    panic!("not a string")
+                };
+                let want = if names_a_file(i) {
+                    rebased.insert((path, i));
+                    abs.as_str()
+                } else {
+                    "a.txt"
+                };
+                assert_eq!(s.as_str(), want, "{path} argument {i}");
             }
         }
-        assert!(
-            missing.is_empty(),
-            "sink path arguments missing from PATH_ARGS: {missing:?}"
-        );
+        // the table itself: both paths of a copy, the directory of a command and not the command, a database
+        for known in [
+            ("fs::copy", 0),
+            ("fs::copy", 1),
+            ("fs::sync", 0),
+            ("path::exists", 0),
+            ("process::run_in_dir", 0),
+            ("db::connect", 0),
+        ] {
+            assert!(rebased.contains(&known), "{known:?} is not a path argument");
+        }
     }
 
     /// An empty database name, `sqlite:` with nothing after it and `:memory:` name no file the program chose: they stay

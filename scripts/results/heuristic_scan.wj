@@ -1,0 +1,1440 @@
+// The heuristic-surface scan for `interp_results.wj heuristics`: the port of tests/common/heuristic_scan.rs (the three older
+// counts) and tests/common/heuristic_forms.rs (the newer forms). `heuristic_surface_test` runs both over one planted source
+// tree and compares every row, so a change to one side has to be made on the other.
+use std::strings
+
+pub struct Lit {
+    pub start: int,
+    pub end: int,
+    pub text: string,
+}
+
+/// A source with comments and literals blanked, its string literals and its char literals.
+pub struct Lexed {
+    pub code: Vec<char>,
+    pub lits: Vec<Lit>,
+    pub chars: Vec<Lit>,
+}
+
+pub fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+pub fn blank_range(code: Vec<char>, a: int, b: int) -> Vec<char> {
+    let mut out = code
+    let mut k = a
+    while k < b && k < out.len() as int {
+        if out[k as usize] != '\n' {
+            out[k as usize] = ' '
+        }
+        k = k + 1
+    }
+    out
+}
+
+pub fn at(cs: Vec<char>, i: int) -> char {
+    if i >= 0 && i < cs.len() as int { cs[i as usize] } else { '\0' }
+}
+
+/// (open length, hashes) when a raw string literal starts at `i`.
+pub fn raw_open(cs: Vec<char>, i: int) -> Option<(int, int)> {
+    if i > 0 && is_ident_char(at(cs, i - 1)) {
+        return None
+    }
+    let mut j = i
+    if at(cs, j) == 'b' {
+        j = j + 1
+    }
+    if at(cs, j) != 'r' {
+        return None
+    }
+    j = j + 1
+    let mut hashes = 0
+    while at(cs, j) == '#' {
+        hashes = hashes + 1
+        j = j + 1
+    }
+    if at(cs, j) == '"' { Some((j + 1 - i, hashes)) } else { None }
+}
+
+/// Index just past a char literal starting at `i`, or -1 for a lifetime.
+pub fn char_literal_end(cs: Vec<char>, i: int) -> int {
+    if i + 1 >= cs.len() as int {
+        return -1
+    }
+    if at(cs, i + 1) == '\\' {
+        let mut j = i + 2
+        while j < cs.len() as int && at(cs, j) != '\'' && j < i + 12 {
+            j = j + 1
+        }
+        if at(cs, j) == '\'' { j + 1 } else { -1 }
+    } else if at(cs, i + 2) == '\'' {
+        i + 3
+    } else {
+        -1
+    }
+}
+
+pub fn lex(cs: Vec<char>) -> Lexed {
+    let n = cs.len() as int
+    let mut code = cs
+    let mut lits: Vec<Lit> = Vec::new()
+    let mut chars: Vec<Lit> = Vec::new()
+    let mut i = 0
+    while i < n {
+        let c = at(cs, i)
+        let nx = at(cs, i + 1)
+        if c == '/' && nx == '/' {
+            let a = i
+            while i < n && at(cs, i) != '\n' {
+                i = i + 1
+            }
+            code = blank_range(code, a, i)
+        } else if c == '/' && nx == '*' {
+            let a = i
+            let mut depth = 0
+            while i < n {
+                if at(cs, i) == '/' && at(cs, i + 1) == '*' {
+                    depth = depth + 1
+                    i = i + 2
+                } else if at(cs, i) == '*' && at(cs, i + 1) == '/' {
+                    depth = depth - 1
+                    i = i + 2
+                    if depth == 0 {
+                        break
+                    }
+                } else {
+                    i = i + 1
+                }
+            }
+            code = blank_range(code, a, i)
+        } else if raw_open(cs, i).is_some() {
+            let (open, hashes) = raw_open(cs, i) ?? (0, 0)
+            let a = i
+            let mut j = i + open
+            let mut text = String::new()
+            let mut done = false
+            while j < n && !done {
+                let mut closes = at(cs, j) == '"'
+                let mut k = 1
+                while closes && k <= hashes {
+                    if at(cs, j + k) != '#' {
+                        closes = false
+                    }
+                    k = k + 1
+                }
+                if closes {
+                    j = j + hashes + 1
+                    done = true
+                } else {
+                    text.push(at(cs, j))
+                    j = j + 1
+                }
+            }
+            lits.push(Lit { start: a, end: j, text: text })
+            code = blank_range(code, a, j)
+            i = j
+        } else if c == '"' {
+            let a = i
+            let mut j = i + 1
+            let mut text = String::new()
+            let mut done = false
+            while j < n && !done {
+                let d = at(cs, j)
+                if d == '\\' {
+                    text.push('\\')
+                    if j + 1 < n {
+                        text.push(at(cs, j + 1))
+                    }
+                    j = j + 2
+                } else if d == '"' {
+                    j = j + 1
+                    done = true
+                } else {
+                    text.push(d)
+                    j = j + 1
+                }
+            }
+            lits.push(Lit { start: a, end: j, text: text })
+            code = blank_range(code, a, j)
+            i = j
+        } else if c == '\'' {
+            let e = char_literal_end(cs, i)
+            if e >= 0 {
+                let mut text = String::new()
+                let mut k = i + 1
+                while k < e - 1 {
+                    if at(cs, k) != '\\' {
+                        text.push(at(cs, k))
+                    }
+                    k = k + 1
+                }
+                chars.push(Lit { start: i, end: e, text: text })
+                code = blank_range(code, i, e)
+                i = e
+            } else {
+                i = i + 1
+            }
+        } else {
+            i = i + 1
+        }
+    }
+    Lexed { code: code, lits: lits, chars: chars }
+}
+
+/// An identifier or `::` path, optionally with a leading `::` or `.` and a trailing `<`, `(` or `::`.
+pub fn spells_name(text: string) -> bool {
+    let mut core = text
+    if strings.starts_with(core, "::") {
+        core = core.substring(2, core.len())
+    } else if strings.starts_with(core, ".") {
+        core = core.substring(1, core.len())
+    }
+    if strings.ends_with(core, "::") {
+        core = core.substring(0, core.len() - 2)
+    } else if strings.ends_with(core, "<") || strings.ends_with(core, "(") {
+        core = core.substring(0, core.len() - 1)
+    }
+    if core.len() == 0 {
+        return false
+    }
+    let mut alpha = false
+    for c in core.chars() {
+        if c.is_ascii_alphabetic() {
+            alpha = true
+        }
+    }
+    if !alpha {
+        return false
+    }
+    for seg in strings.split(core, "::") {
+        if seg.len() == 0 {
+            return false
+        }
+        for c in seg.chars() {
+            if !is_ident_char(c) {
+                return false
+            }
+        }
+        if (seg.chars().next() ?? 'a').is_ascii_digit() {
+            return false
+        }
+    }
+    true
+}
+
+pub const LANGUAGE_WORDS: string = "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while yield _ bound defer thread int uint float string bool char str i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64"
+pub const RUST_STD_MODULES: string = "std core alloc any borrow boxed cell char clone cmp collections convert default env error fmt fs hash io iter marker mem net num ops option os path process ptr rc result slice string sync thread time vec"
+
+pub fn exempt_words(std_mods: Vec<string>, conv: Vec<string>) -> Vec<string> {
+    let mut w: Vec<string> = Vec::new()
+    for x in strings.split_whitespace(LANGUAGE_WORDS) {
+        w.push(x)
+    }
+    for x in strings.split_whitespace(RUST_STD_MODULES) {
+        w.push(x)
+    }
+    for x in std_mods {
+        w.push(x)
+    }
+    for x in conv {
+        w.push(x)
+    }
+    w
+}
+
+pub fn trim_start_all(s: string, p: string) -> string {
+    let mut out = s
+    while strings.starts_with(out, p) {
+        out = out.substring(p.len(), out.len())
+    }
+    out
+}
+
+pub fn trim_end_all(s: string, p: string) -> string {
+    let mut out = s
+    while strings.ends_with(out, p) {
+        out = out.substring(0, out.len() - p.len())
+    }
+    out
+}
+
+pub fn covers(words: Vec<string>, text: string) -> bool {
+    let mut core = trim_start_all(text, "::")
+    core = trim_start_all(core, ".")
+    core = trim_end_all(core, "::")
+    core = trim_end_all(core, "<")
+    core = trim_end_all(core, "(")
+    if core.len() == 0 {
+        return false
+    }
+    for seg in strings.split(core, "::") {
+        if !words.contains(seg) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn code_before(code: Vec<char>, pos: int, n: int) -> string {
+    let mut rev: Vec<char> = Vec::new()
+    let mut j = pos
+    while j > 0 && (rev.len() as int) < n {
+        j = j - 1
+        if !code[j as usize].is_whitespace() {
+            rev.push(code[j as usize])
+        }
+    }
+    let mut out = String::new()
+    let mut k = rev.len() as int
+    while k > 0 {
+        k = k - 1
+        out.push(rev[k as usize])
+    }
+    out
+}
+
+pub fn code_after(code: Vec<char>, pos: int, n: int) -> string {
+    let mut out = String::new()
+    let mut j = pos
+    let mut got = 0
+    while j < code.len() as int && got < n {
+        if !code[j as usize].is_whitespace() {
+            out.push(code[j as usize])
+            got = got + 1
+        }
+        j = j + 1
+    }
+    out
+}
+
+pub fn is_name_comparison(code: Vec<char>, lit: Lit) -> bool {
+    let mut before = code_before(code, lit.start, 16)
+    if strings.ends_with(before, "&") {
+        before = before.substring(0, before.len() - 1)
+    }
+    let after = code_after(code, lit.end, 2)
+    if strings.ends_with(before, "==") || strings.ends_with(before, "!=") || after == "==" || after == "!=" {
+        return true
+    }
+    for m in ["starts_with(", "ends_with(", "contains(", "strip_prefix(", "strip_suffix("] {
+        if strings.ends_with(before, "." + m) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn is_match_arm_pattern(code: Vec<char>, lits: Vec<Lit>, idx: int) -> bool {
+    let mut k = idx
+    loop {
+        let mut j = lits[k as usize].end
+        while j < code.len() as int && (code[j as usize].is_whitespace() || code[j as usize] == ')') {
+            j = j + 1
+        }
+        let c0 = at(code, j)
+        let c1 = at(code, j + 1)
+        let c2 = at(code, j + 2)
+        if c0 == '=' && c1 == '>' {
+            return true
+        }
+        if c0 == 'i' && c1 == 'f' && c2.is_whitespace() {
+            return true
+        }
+        if c0 != '|' || c1 == '|' {
+            return false
+        }
+        if k + 1 >= lits.len() as int {
+            return false
+        }
+        let nl = lits[(k + 1) as usize]
+        if nl.start > j {
+            let mut only_ws = true
+            let mut q = j + 1
+            while q < nl.start {
+                if !code[q as usize].is_whitespace() {
+                    only_ws = false
+                }
+                q = q + 1
+            }
+            if only_ws {
+                k = k + 1
+            } else {
+                return false
+            }
+        } else {
+            return false
+        }
+    }
+}
+
+pub fn matching_close(code: Vec<char>, open: int) -> int {
+    let mut depth = 0
+    let mut k = open
+    while k < code.len() as int {
+        let c = code[k as usize]
+        if c == '{' {
+            depth = depth + 1
+        } else if c == '}' {
+            depth = depth - 1
+            if depth == 0 {
+                return k
+            }
+        }
+        k = k + 1
+    }
+    -1
+}
+
+/// Past the attributes that follow `#[cfg(test)]`, so that the item they belong to is seen.
+fn after_attributes(code: Vec<char>, from: int) -> int {
+    let mut j = from
+    loop {
+        let start = skip_blank(code, j)
+        if at(code, start) != '#' || at(code, start + 1) != '[' {
+            return j
+        }
+        let mut k = start
+        while k < code.len() as int && code[k as usize] != ']' {
+            k = k + 1
+        }
+        if k == code.len() as int {
+            return j
+        }
+        j = k + 1
+    }
+}
+
+/// Char ranges of `#[cfg(test)] mod name { ... }` blocks.
+pub fn test_module_ranges(code: Vec<char>) -> Vec<(int, int)> {
+    let mut out: Vec<(int, int)> = Vec::new()
+    let marker: Vec<char> = "#[cfg(test)]".chars().collect()
+    let n = code.len() as int
+    let m = marker.len() as int
+    let mut i = 0
+    while i + m <= n {
+        let mut hit = code[i as usize] == '#'
+        let mut q = 0
+        while hit && q < m {
+            if code[(i + q) as usize] != marker[q as usize] {
+                hit = false
+            }
+            q = q + 1
+        }
+        if !hit {
+            i = i + 1
+            continue
+        }
+        let after = after_attributes(code, i + m)
+        let mut tail = String::new()
+        let mut t = after
+        while t < n && t < after + 200 {
+            tail.push(code[t as usize])
+            t = t + 1
+        }
+        let tr = tail.trim_start()
+        let is_mod = strings.starts_with(tr, "mod ") || strings.starts_with(tr, "pub mod ") || strings.starts_with(tr, "pub(crate) mod ")
+        let mut open = -1
+        let mut p = after
+        while p < n && open < 0 {
+            if code[p as usize] == '{' || code[p as usize] == ';' {
+                open = p
+            }
+            p = p + 1
+        }
+        if open >= 0 && is_mod && code[open as usize] == '{' {
+            let mut close = matching_close(code, open)
+            if close < 0 {
+                close = n
+            }
+            out.push((i, close))
+            i = close
+        } else {
+            i = after
+        }
+    }
+    out
+}
+
+pub fn in_ranges(rs: Vec<(int, int)>, p: int) -> bool {
+    for r in rs {
+        if p >= r.0 && p <= r.1 {
+            return true
+        }
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------------------------
+// The newer forms: the port of tests/common/heuristic_forms.rs, function by function
+// ---------------------------------------------------------------------------------------------
+
+const NAME_TESTS: [string; 5] = ["is_map_type_name", "is_set_type_name", "is_map_or_set_type_name", "builtin_container", "builtin_container_of_custom_text"]
+const NAME_SEARCHES: [string; 5] = ["starts_with", "ends_with", "contains", "strip_prefix", "strip_suffix"]
+const OTHER_SEARCHES: [string; 18] = ["eq", "ne", "eq_ignore_ascii_case", "contains_key", "trim_matches", "trim_start_matches", "trim_end_matches", "find", "rfind", "split", "rsplit", "splitn", "split_once", "rsplit_once", "replace", "replacen", "matches", "match_indices"]
+const TEXT_CONVERSIONS: [string; 5] = [".to_string()", ".to_owned()", ".into()", ".as_str()", ".as_ref()"]
+const WRAPPERS: [string; 6] = ["Some", "Ok", "Err", "String::from", "Cow::Borrowed", "Cow::from"]
+const RUST_KEYWORDS_IN_TEXT: string = "as async const dyn else enum fn for if impl in let loop match mod move mut pub ref return static struct trait type unsafe use where while"
+
+/// What the scan of one file has to know about the others: text constants that hold a counted name, and `name position`
+/// for each text parameter that a function returning `bool` compares.
+pub struct SharedNames {
+    pub name_constants: Vec<string>,
+    pub comparing_fns: Vec<string>,
+}
+
+/// One counted occurrence: the allow-list section and the table (name lists only).
+pub struct Hit {
+    pub section: string,
+    pub table: string,
+    pub text: string,
+    open: int,
+}
+
+/// For each position the innermost open bracket around it, and for each open bracket its close (-1: none).
+struct Brackets {
+    enclosing: Vec<int>,
+    close_of: Vec<int>,
+}
+
+fn brackets(code: Vec<char>) -> Brackets {
+    let mut stack: Vec<int> = Vec::new()
+    let mut enclosing: Vec<int> = Vec::new()
+    let mut close_of: Vec<int> = Vec::new()
+    let mut k = 0
+    for c in code {
+        close_of.push(-1)
+        if c == ')' || c == ']' || c == '}' {
+            match stack.pop() {
+                Some(open) => { close_of[open as usize] = k },
+                None => {},
+            }
+        }
+        enclosing.push(if stack.len() == 0 { -1 } else { stack[stack.len() - 1] })
+        if c == '(' || c == '[' || c == '{' {
+            stack.push(k)
+        }
+        k = k + 1
+    }
+    Brackets { enclosing: enclosing, close_of: close_of }
+}
+
+fn enclosing_at(b: Brackets, i: int) -> int {
+    if i >= 0 && i < b.enclosing.len() as int { b.enclosing[i as usize] } else { -1 }
+}
+
+fn close_at(b: Brackets, i: int) -> int {
+    if i >= 0 && i < b.close_of.len() as int { b.close_of[i as usize] } else { -1 }
+}
+
+fn skip_blank(code: Vec<char>, from: int) -> int {
+    let mut j = from
+    while j < code.len() as int && code[j as usize].is_whitespace() {
+        j = j + 1
+    }
+    j
+}
+
+fn back_blank(code: Vec<char>, from: int) -> int {
+    let mut j = from
+    while j > 0 && code[(j - 1) as usize].is_whitespace() {
+        j = j - 1
+    }
+    j
+}
+
+/// End of the word that starts at `j`.
+fn word_end(code: Vec<char>, j: int) -> int {
+    let mut k = j
+    while k < code.len() as int && is_ident_char(code[k as usize]) {
+        k = k + 1
+    }
+    k
+}
+
+fn text_of(code: Vec<char>, a: int, b: int) -> string {
+    let mut out = String::new()
+    let mut k = a
+    while k < b && k < code.len() as int {
+        out.push(code[k as usize])
+        k = k + 1
+    }
+    out
+}
+
+fn word_at(code: Vec<char>, j: int) -> string {
+    text_of(code, j, word_end(code, j))
+}
+
+fn path_start(code: Vec<char>, end: int) -> int {
+    let mut j = end
+    while j > 0 && (is_ident_char(code[(j - 1) as usize]) || code[(j - 1) as usize] == ':') {
+        j = j - 1
+    }
+    j
+}
+
+fn starts_at(code: Vec<char>, j: int, what: string) -> bool {
+    let mut k = j
+    for c in what.chars() {
+        if at(code, k) != c {
+            return false
+        }
+        k = k + 1
+    }
+    true
+}
+
+fn last_segment(path: string) -> string {
+    let parts = strings.split(path, "::")
+    parts[parts.len() - 1]
+}
+
+// patterns
+
+fn after_alternatives(code: Vec<char>, b: Brackets, end: int) -> int {
+    let mut j = skip_blank(code, end)
+    while at(code, j) == '|' && at(code, j + 1) != '|' {
+        j = skip_blank(code, j + 1)
+        loop {
+            let c = at(code, j)
+            if is_ident_char(c) {
+                let e = word_end(code, j)
+                if text_of(code, j, e) == "if" {
+                    break
+                }
+                j = e
+            } else if c == '(' || c == '[' || c == '{' {
+                if close_at(b, j) < 0 {
+                    return j
+                }
+                j = close_at(b, j) + 1
+            } else if c == ':' || c == '&' {
+                j = j + 1
+            } else {
+                break
+            }
+            j = skip_blank(code, j)
+        }
+    }
+    j
+}
+
+fn in_let_pattern(code: Vec<char>, p: int) -> bool {
+    let mut j = p
+    while j > 0 && !strings.contains(";{}=)]", "${code[(j - 1) as usize]}") {
+        j = j - 1
+    }
+    while j < p {
+        let e = word_end(code, j)
+        if text_of(code, j, e) == "let" {
+            return true
+        }
+        j = if e > j { e } else { j + 1 }
+    }
+    false
+}
+
+fn is_field_pattern(code: Vec<char>, open: int) -> bool {
+    let end = back_blank(code, open)
+    let last = last_segment(text_of(code, path_start(code, end), end))
+    (last.chars().next() ?? 'a').is_uppercase()
+}
+
+fn is_macro(code: Vec<char>, open: int, name: string) -> bool {
+    let end = back_blank(code, open)
+    at(code, end - 1) == '!' && text_of(code, path_start(code, end - 1), end - 1) == name
+}
+
+/// Start and end of the patterns in `matches!(x, PATTERNS if GUARD)`, (-1, -1) without a comma.
+fn matches_patterns(code: Vec<char>, b: Brackets, open: int, close: int) -> (int, int) {
+    let mut from = -1
+    let mut k = open + 1
+    while k < close {
+        if close_at(b, k) >= 0 {
+            k = close_at(b, k) + 1
+            continue
+        }
+        if from < 0 {
+            if code[k as usize] == ',' {
+                from = k + 1
+            }
+        } else if at(code, k) == 'i' && !is_ident_char(at(code, k - 1)) && word_at(code, k) == "if" {
+            return (from, k)
+        }
+        k = k + 1
+    }
+    if from < 0 { (-1, -1) } else { (from, close) }
+}
+
+fn pattern_form(code: Vec<char>, b: Brackets, lit: Lit) -> string {
+    let mut from = lit.start
+    let mut to = lit.end
+    loop {
+        let next = after_alternatives(code, b, to)
+        let guard = word_at(code, next) == "if"
+        let open = enclosing_at(b, from)
+        if open >= 0 && is_macro(code, open, "matches") {
+            let (a, z) = matches_patterns(code, b, open, close_at(b, open))
+            return if a >= 0 && from >= a && from < z { "matches_list_names" } else { "" }
+        }
+        if starts_at(code, next, "=>") || (guard && (at(code, from) != '{' || is_field_pattern(code, from))) {
+            return "pattern_names"
+        }
+        if at(code, next) == '=' && at(code, next + 1) != '=' && in_let_pattern(code, from) {
+            return "pattern_names"
+        }
+        let c = at(code, next)
+        if open < 0 || !(c == ')' || c == ']' || c == '}' || c == ',') || at(code, back_blank(code, open) - 1) == '!' || close_at(b, open) < 0 {
+            return ""
+        }
+        from = open
+        to = close_at(b, open) + 1
+    }
+}
+
+// comparisons
+
+fn is_equality(code: Vec<char>, j: int) -> bool {
+    (at(code, j) == '=' || at(code, j) == '!') && at(code, j + 1) == '='
+}
+
+/// Before the `&` and `*` (and `[` when `list`) that stand in front of a value.
+fn before_references(code: Vec<char>, start: int, list: bool) -> int {
+    let mut s = back_blank(code, start)
+    while s > 0 && (code[(s - 1) as usize] == '&' || code[(s - 1) as usize] == '*' || (list && code[(s - 1) as usize] == '[')) {
+        s = back_blank(code, s - 1)
+    }
+    s
+}
+
+fn compared(code: Vec<char>, start: int, end: int) -> bool {
+    let s = before_references(code, start, false)
+    (s >= 2 && is_equality(code, s - 2)) || is_equality(code, skip_blank(code, end))
+}
+
+fn method_of_argument(code: Vec<char>, start: int) -> string {
+    let s = before_references(code, start, true)
+    if at(code, s - 1) != '(' {
+        return ""
+    }
+    let end = back_blank(code, s - 1)
+    let mut j = end
+    while j > 0 && is_ident_char(code[(j - 1) as usize]) {
+        j = j - 1
+    }
+    if at(code, back_blank(code, j) - 1) == '.' { text_of(code, j, end) } else { "" }
+}
+
+fn after_conversions(code: Vec<char>, end: int) -> int {
+    let mut e = end
+    loop {
+        let s = skip_blank(code, e)
+        let mut found = -1
+        if at(code, s) == '.' {
+            for c in TEXT_CONVERSIONS {
+                if found < 0 && starts_at(code, s, c) {
+                    found = s + c.len() as int
+                }
+            }
+        }
+        if found < 0 {
+            return e
+        }
+        e = found
+    }
+}
+
+fn wrapped_comparison(code: Vec<char>, b: Brackets, start: int, end: int) -> bool {
+    let mut from = start
+    let mut to = end
+    loop {
+        to = after_conversions(code, to)
+        if compared(code, from, to) {
+            return true
+        }
+        let open = enclosing_at(b, from)
+        let close = close_at(b, open)
+        if open < 0 || close < 0 {
+            return false
+        }
+        let e = skip_blank(code, to)
+        if code[open as usize] == '{' || !(e == close || at(code, e) == ',') {
+            return false
+        }
+        let pe = back_blank(code, open)
+        let ps = path_start(code, pe)
+        if !((ps == pe && at(code, pe - 1) != '!') || WRAPPERS.contains(text_of(code, ps, pe))) {
+            return false
+        }
+        from = if ps < open { ps } else { open }
+        to = close + 1
+    }
+}
+
+/// `name position` of the function that gets the literal as a whole argument, or "".
+fn function_of_argument(code: Vec<char>, b: Brackets, lit: Lit) -> string {
+    let mut from = lit.start
+    let mut to = lit.end
+    loop {
+        let open = enclosing_at(b, from)
+        let close = close_at(b, open)
+        if open < 0 || close < 0 {
+            return ""
+        }
+        let e = skip_blank(code, after_conversions(code, to))
+        if code[open as usize] != '(' || !(e == close || at(code, e) == ',') {
+            return ""
+        }
+        let pe = back_blank(code, open)
+        let ps = path_start(code, pe)
+        let path = text_of(code, ps, pe)
+        if !WRAPPERS.contains(path) {
+            let mut commas = 0
+            let mut k = open + 1
+            while k < from {
+                if close_at(b, k) >= 0 {
+                    k = close_at(b, k) + 1
+                    continue
+                }
+                if code[k as usize] == ',' {
+                    commas = commas + 1
+                }
+                k = k + 1
+            }
+            return "${last_segment(path)} ${commas}"
+        }
+        from = ps
+        to = close + 1
+    }
+}
+
+fn word_comparison(code: Vec<char>, b: Brackets, word_start: int, end: int) -> bool {
+    let start = path_start(code, word_start)
+    if wrapped_comparison(code, b, start, end) {
+        return true
+    }
+    let c = at(code, skip_blank(code, end))
+    if !(c == ')' || c == ',' || c == ']') {
+        return false
+    }
+    let method = method_of_argument(code, start)
+    NAME_SEARCHES.contains(method) || OTHER_SEARCHES.contains(method)
+}
+
+fn word_is_compared(code: Vec<char>, b: Brackets, word: string, from: int, to: int) -> bool {
+    let first = word.chars().next() ?? '\0'
+    let mut k = from
+    while k < to {
+        if !is_ident_char(code[k as usize]) {
+            k = k + 1
+            continue
+        }
+        let e = word_end(code, k)
+        if code[k as usize] == first && text_of(code, k, e) == word && word_comparison(code, b, k, e) {
+            return true
+        }
+        k = e
+    }
+    false
+}
+
+// lists
+
+struct Constant {
+    name: string,
+    one_text: bool,
+    from: int,
+    to: int,
+}
+
+fn without_blanks(code: Vec<char>, a: int, b: int) -> string {
+    let mut out = String::new()
+    let mut k = a
+    while k < b && k < code.len() as int {
+        if !code[k as usize].is_whitespace() {
+            out.push(code[k as usize])
+        }
+        k = k + 1
+    }
+    out
+}
+
+fn constants(code: Vec<char>, b: Brackets) -> Vec<Constant> {
+    let n = code.len() as int
+    let mut out: Vec<Constant> = Vec::new()
+    let mut i = 0
+    while i < n {
+        if !is_ident_char(code[i as usize]) {
+            i = i + 1
+            continue
+        }
+        let start = i
+        i = word_end(code, i)
+        let c = code[start as usize]
+        if !(c == 'c' || c == 's') || at(code, start - 1) == '\'' {
+            continue
+        }
+        let w = text_of(code, start, i)
+        if w != "const" && w != "static" {
+            continue
+        }
+        let mut j = skip_blank(code, i)
+        if word_at(code, j) == "mut" {
+            j = skip_blank(code, j + 3)
+        }
+        let name_end = word_end(code, j)
+        let colon = skip_blank(code, name_end)
+        if name_end == j || at(code, colon) != ':' {
+            continue
+        }
+        let mut eq = 0
+        let mut k = colon + 1
+        while k < n {
+            if close_at(b, k) >= 0 {
+                k = close_at(b, k) + 1
+                continue
+            }
+            let d = code[k as usize]
+            if d == '=' && eq == 0 {
+                eq = k
+            }
+            if d == ';' || d == ')' || d == ']' || d == '}' {
+                break
+            }
+            k = k + 1
+        }
+        if eq > 0 {
+            let ty = without_blanks(code, colon + 1, eq)
+            out.push(Constant { name: text_of(code, j, name_end), one_text: ty == "&str" || ty == "&'staticstr", from: eq + 1, to: k })
+        }
+    }
+    out
+}
+
+fn words_of_list(code: Vec<char>, name: string, text: string) -> Vec<string> {
+    let words = strings.split_whitespace(text)
+    let none: Vec<string> = Vec::new()
+    if words.len() < 3 {
+        return none
+    }
+    for w in words {
+        for c in w.chars() {
+            if !is_ident_char(c) {
+                return none
+            }
+        }
+    }
+    let mut k = 0
+    while k < code.len() as int {
+        let e = word_end(code, k)
+        if e > k && text_of(code, k, e) == name && starts_at(code, skip_blank(code, e), ".split") {
+            return words
+        }
+        k = if e > k { e } else { k + 1 }
+    }
+    none
+}
+
+fn loop_words(code: Vec<char>, in_word: int) -> Vec<string> {
+    let mut j = in_word
+    while j > 0 && !(word_at(code, j) == "for" && !is_ident_char(at(code, j - 1))) && !strings.contains(";{}", "${at(code, j)}") {
+        j = j - 1
+    }
+    let mut out: Vec<string> = Vec::new()
+    let mut k = word_end(code, j)
+    while k < in_word {
+        let e = word_end(code, k)
+        if e > k {
+            out.push(text_of(code, k, e))
+            k = e
+        } else {
+            k = k + 1
+        }
+    }
+    out
+}
+
+fn is_indexed(code: Vec<char>, end: int) -> bool {
+    let mut j = end
+    while j > 0 && is_ident_char(code[(j - 1) as usize]) {
+        j = j - 1
+    }
+    if j < end {
+        return !["in", "return", "match", "if", "else"].contains(text_of(code, j, end))
+    }
+    let c = at(code, end - 1)
+    c == ')' || c == ']' || c == '#' || c == '?'
+}
+
+fn bound_name(code: Vec<char>, eq: int) -> string {
+    let mut j = eq
+    while j > 0 && at(code, j - 1) != '{' && at(code, j - 1) != '}' && !(word_at(code, j) == "let" && !is_ident_char(at(code, j - 1))) {
+        j = j - 1
+    }
+    if word_at(code, j) != "let" {
+        return ""
+    }
+    let mut k = skip_blank(code, j + 3)
+    if word_at(code, k) == "mut" {
+        k = skip_blank(code, k + 3)
+    }
+    word_at(code, k)
+}
+
+/// The table and the open bracket of the array a literal belongs to; ("", -1) when that array is not searched.
+fn list_of(code: Vec<char>, b: Brackets, lit: Lit) -> (string, int) {
+    let mut open = enclosing_at(b, lit.start)
+    let mut array = -1
+    while open >= 0 {
+        let end = back_blank(code, open)
+        let before = at(code, end - 1)
+        let c = code[open as usize]
+        if c == '{' {
+            break
+        }
+        if c == '[' {
+            if is_indexed(code, end) || (before == '!' && !is_macro(code, open, "vec")) {
+                break
+            }
+            array = open
+        } else if is_ident_char(before) || before == '!' || before == '>' {
+            break
+        }
+        open = enclosing_at(b, open)
+    }
+    let close = close_at(b, array)
+    if array < 0 || close < 0 {
+        return ("", -1)
+    }
+    let is_vec = is_macro(code, array, "vec")
+    let mut s = back_blank(code, array)
+    if is_vec {
+        s = back_blank(code, path_start(code, s - 1))
+    }
+    s = before_references(code, s, false)
+    let after = skip_blank(code, close + 1)
+    if s >= 2 && word_at(code, s - 2) == "in" && !is_ident_char(at(code, s - 3)) {
+        let mut body = after
+        while body < code.len() as int && code[body as usize] != '{' {
+            body = if close_at(b, body) >= 0 { close_at(b, body) + 1 } else { body + 1 }
+        }
+        let end = if close_at(b, body) >= 0 { close_at(b, body) } else { code.len() as int }
+        for w in loop_words(code, s - 2) {
+            if word_is_compared(code, b, w, body, end) {
+                return ("[inline]", array)
+            }
+        }
+        return ("", -1)
+    }
+    for m in [".contains(", ".iter()", ".into_iter()", ".binary_search("] {
+        if starts_at(code, after, m) {
+            return ("[inline]", array)
+        }
+    }
+    if !is_vec && at(code, s - 1) == '=' && at(code, after) == ';' {
+        let name = bound_name(code, s - 1)
+        if name != "" {
+            return (name, array)
+        }
+    }
+    ("", -1)
+}
+
+fn insert_table(code: Vec<char>, lit: Lit) -> string {
+    if method_of_argument(code, lit.start) != "insert" {
+        return ""
+    }
+    let paren = back_blank(code, lit.start) - 1
+    let end = back_blank(code, back_blank(code, back_blank(code, paren) - 6) - 1)
+    let mut j = end
+    while j > 0 && is_ident_char(code[(j - 1) as usize]) {
+        j = j - 1
+    }
+    if j < end { text_of(code, j, end) } else { "[inline]" }
+}
+
+// generated Rust text
+
+fn is_rust_text(text: string) -> bool {
+    if strings.starts_with(text, "//") {
+        return false
+    }
+    for c in text.chars() {
+        if strings.contains("&*()!;|\"=#", "${c}") {
+            return true
+        }
+    }
+    if !strings.contains(text, " ") {
+        return false
+    }
+    let keywords = strings.split(RUST_KEYWORDS_IN_TEXT, " ")
+    for w in strings.split_whitespace(text) {
+        if keywords.contains(w) {
+            return true
+        }
+    }
+    false
+}
+
+fn is_searched(code: Vec<char>, lit: Lit) -> bool {
+    if compared(code, lit.start, lit.end) {
+        return true
+    }
+    let m = method_of_argument(code, lit.start)
+    NAME_SEARCHES.contains(m) || OTHER_SEARCHES.contains(m)
+}
+
+// names shared between files
+
+fn is_counted_name(words: Vec<string>, text: string) -> bool {
+    spells_name(text) && !covers(words, text)
+}
+
+fn name_constants(consts: Vec<Constant>, lits: Vec<Lit>, words: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for c in consts {
+        if !c.one_text {
+            continue
+        }
+        for l in lits {
+            if l.start >= c.from && l.end <= c.to && is_counted_name(words, l.text) {
+                out.push(c.name)
+                break
+            }
+        }
+    }
+    out
+}
+
+/// The name constants and the comparing functions one file declares outside its test modules.
+pub fn shared_names(lx: Lexed, words: Vec<string>) -> SharedNames {
+    let code = lx.code
+    let skip = test_module_ranges(code)
+    let b = brackets(code)
+    let mut own: Vec<Constant> = Vec::new()
+    for c in constants(code, b) {
+        if !in_ranges(skip, c.from) {
+            own.push(c)
+        }
+    }
+    let mut fns: Vec<string> = Vec::new()
+    let mut i = 0
+    while i < code.len() as int {
+        let start = i
+        let e = word_end(code, i)
+        i = if e > i { e } else { i + 1 }
+        if e - start != 2 || code[start as usize] != 'f' || code[(start + 1) as usize] != 'n' || in_ranges(skip, start) {
+            continue
+        }
+        let j = skip_blank(code, i)
+        let name_end = word_end(code, j)
+        for position in compared_text_parameters(code, b, name_end) {
+            fns.push("${text_of(code, j, name_end)} ${position}")
+        }
+    }
+    SharedNames { name_constants: name_constants(own, lx.lits, words), comparing_fns: fns }
+}
+
+fn compared_text_parameters(code: Vec<char>, b: Brackets, after_name: int) -> Vec<int> {
+    let mut out: Vec<int> = Vec::new()
+    let n = code.len() as int
+    let mut open = after_name
+    while open < n && code[open as usize] != '(' {
+        if code[open as usize] == '{' || code[open as usize] == ';' {
+            return out
+        }
+        open = open + 1
+    }
+    let close = close_at(b, open)
+    if close < 0 {
+        return out
+    }
+    let mut body = close + 1
+    while body < n && code[body as usize] != '{' && code[body as usize] != ';' {
+        body = body + 1
+    }
+    if at(code, body) != '{' {
+        return out
+    }
+    let returns = without_blanks(code, close + 1, body)
+    let end = close_at(b, body)
+    if !(returns == "->bool" || strings.starts_with(returns, "->boolwhere")) || end < 0 {
+        return out
+    }
+    let mut position = 0
+    let mut from = open + 1
+    while from < close {
+        let mut to = from
+        while to < close && code[to as usize] != ',' {
+            to = if close_at(b, to) >= 0 { close_at(b, to) + 1 } else { to + 1 }
+        }
+        let stop = if to < close { to } else { close }
+        let mut colon = from
+        while colon < stop && code[colon as usize] != ':' {
+            colon = colon + 1
+        }
+        let a = from
+        from = to + 1
+        if colon == stop {
+            continue
+        }
+        let ty = without_blanks(code, colon + 1, stop)
+        let mut name = strings.trim(text_of(code, a, colon))
+        name = trim_start_all(name, "mut ")
+        let text = ty == "&str" || ty == "Option<&str>" || (strings.starts_with(ty, "&'") && strings.ends_with(ty, "str"))
+        if text && word_is_compared(code, b, name, body, end) {
+            out.push(position)
+        }
+        position = position + 1
+    }
+    out
+}
+
+// files that are test code
+
+/// The files, and directories (ending in `/`), that `#[cfg(test)] mod name;` in this file compiles only for tests.
+pub fn test_only_paths(rel: string, raw: Vec<char>, code: Vec<char>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let parts = strings.split(rel, "/")
+    let file = parts[parts.len() - 1]
+    let dir = rel.substring(0, rel.len() - file.len() - 1)
+    let own_dir = if file == "mod.rs" || file == "lib.rs" || file == "main.rs" { dir } else { rel.substring(0, rel.len() - 3) }
+    let mut i = 0
+    while i < code.len() as int {
+        let start = i
+        let e = word_end(code, i)
+        i = if e > i { e } else { i + 1 }
+        if e - start != 3 || code[start as usize] != 'm' || text_of(code, start, e) != "mod" {
+            continue
+        }
+        let j = skip_blank(code, i)
+        let name_end = word_end(code, j)
+        if name_end == j || at(code, skip_blank(code, name_end)) != ';' {
+            continue
+        }
+        let mut test_only = false
+        let mut path = ""
+        for (a, z) in attributes_before(code, start) {
+            let words = without_blanks(code, a, z)
+            if words == "cfg(test)" || strings.starts_with(words, "cfg(all(test,") {
+                test_only = true
+            }
+            if strings.starts_with(words, "path=") {
+                path = strings.split(text_of(raw, a, z), "\"")[1]
+            }
+        }
+        if test_only && path != "" {
+            out.push(dir + "/" + path)
+        } else if test_only {
+            let name = text_of(code, j, name_end)
+            out.push(own_dir + "/" + name + ".rs")
+            out.push(own_dir + "/" + name + "/")
+        }
+    }
+    out
+}
+
+fn attributes_before(code: Vec<char>, item: int) -> Vec<(int, int)> {
+    let mut out: Vec<(int, int)> = Vec::new()
+    let mut end = back_blank(code, item)
+    if at(code, end - 1) == ')' {
+        while end > 0 && code[(end - 1) as usize] != '(' {
+            end = end - 1
+        }
+        end = back_blank(code, end - 1)
+    }
+    if end >= 3 && word_at(code, end - 3) == "pub" {
+        end = back_blank(code, end - 3)
+    }
+    while end > 0 && code[(end - 1) as usize] == ']' {
+        let mut depth = 0
+        let mut j = end
+        while j > 0 {
+            j = j - 1
+            if code[j as usize] == ']' {
+                depth = depth + 1
+            } else if code[j as usize] == '[' {
+                depth = depth - 1
+            }
+            if depth == 0 {
+                break
+            }
+        }
+        if at(code, j - 1) != '#' {
+            break
+        }
+        out.push((j + 1, end - 1))
+        end = back_blank(code, j - 1)
+    }
+    out
+}
+
+pub fn is_test_only(rel: string, test_only: Vec<string>) -> bool {
+    for p in test_only {
+        if rel == p || (strings.ends_with(p, "/") && strings.starts_with(rel, p)) {
+            return true
+        }
+    }
+    false
+}
+
+// the scan
+
+/// `WJ0042`, `W0007`, `E0308`.
+fn is_diagnostic_code(text: string) -> bool {
+    for letters in ["WJ", "W", "E"] {
+        if strings.starts_with(text, letters) && text.len() == letters.len() + 4 {
+            let mut digits = true
+            for c in text.substring(letters.len(), text.len()).chars() {
+                if !c.is_ascii_digit() {
+                    digits = false
+                }
+            }
+            if digits {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Every counted occurrence in one file, the three older counts included.
+pub fn count_file(lx: Lexed, words: Vec<string>, shared: SharedNames, rust_text: bool) -> Vec<Hit> {
+    let code = lx.code
+    let skip = test_module_ranges(code)
+    let b = brackets(code)
+    let consts = constants(code, b)
+    let mut out: Vec<Hit> = Vec::new()
+    let mut idx = 0
+    while idx < lx.lits.len() as int {
+        let lit = lx.lits[idx as usize]
+        idx = idx + 1
+        if in_ranges(skip, lit.start) {
+            continue
+        }
+        let mut inside = -1
+        let mut ci = 0
+        for c in consts {
+            if inside < 0 && lit.start >= c.from && lit.end <= c.to {
+                inside = ci
+            }
+            ci = ci + 1
+        }
+        let mut section = ""
+        let mut table = ""
+        let mut open = -1
+        if !spells_name(lit.text) || covers(words, lit.text) {
+            if rust_text && !spells_name(lit.text) && is_rust_text(lit.text) && is_searched(code, lit) {
+                out.push(Hit { section: "rust_text_searches", table: "", text: lit.text, open: -1 })
+            }
+            if inside >= 0 && consts[inside as usize].one_text {
+                for w in words_of_list(code, consts[inside as usize].name, lit.text) {
+                    if !covers(words, w) {
+                        out.push(Hit { section: "name_lists", table: consts[inside as usize].name, text: w, open: -1 })
+                    }
+                }
+            }
+            continue
+        }
+        if is_match_arm_pattern(code, lx.lits, idx - 1) {
+            section = "match_arm_names"
+        } else if is_name_comparison(code, lit) {
+            section = "name_matches"
+        } else {
+            section = pattern_form(code, b, lit)
+        }
+        if section == "" && inside >= 0 {
+            if !consts[inside as usize].one_text && at(code, lit.start - 1) != 'b' {
+                section = "name_lists"
+                table = consts[inside as usize].name
+            }
+        } else if section == "" {
+            table = insert_table(code, lit)
+            if table == "" {
+                let (t, o) = list_of(code, b, lit)
+                table = t
+                open = o
+            }
+            if table != "" {
+                section = "name_lists"
+            } else if OTHER_SEARCHES.contains(method_of_argument(code, lit.start)) || wrapped_comparison(code, b, lit.start, lit.end) || shared.comparing_fns.contains(function_of_argument(code, b, lit)) {
+                section = "other_comparisons"
+            }
+        }
+        if section != "" {
+            out.push(Hit { section: section, table: table, text: lit.text, open: open })
+        }
+    }
+    out = without_single_and_code_lists(out)
+    if rust_text {
+        for lit in lx.chars {
+            if !in_ranges(skip, lit.start) && is_rust_text(lit.text) && is_searched(code, lit) {
+                out.push(Hit { section: "rust_text_searches", table: "", text: lit.text, open: -1 })
+            }
+        }
+    }
+    let own_names = name_constants(consts, lx.lits, words)
+    let mut own_consts: Vec<string> = Vec::new()
+    for c in consts {
+        own_consts.push(c.name)
+    }
+    let mut previous = ""
+    let mut i = 0
+    while i < code.len() as int {
+        let e = word_end(code, i)
+        if e == i {
+            i = i + 1
+            continue
+        }
+        let start = i
+        i = e
+        let w = text_of(code, start, e)
+        let declared = previous == "fn"
+        previous = w
+        if in_ranges(skip, start) {
+            continue
+        }
+        let lower = w.to_lowercase()
+        if strings.contains(lower, "fallback") || strings.contains(lower, "legacy") {
+            out.push(Hit { section: "fallback_legacy", table: "", text: w, open: -1 })
+        }
+        if NAME_TESTS.contains(w) && at(code, skip_blank(code, e)) == '(' && !declared {
+            out.push(Hit { section: "name_test_calls", table: "", text: w, open: -1 })
+        } else if shared.name_constants.contains(w) && (own_names.contains(w) || !own_consts.contains(w)) && (word_comparison(code, b, start, e) || starts_at(code, skip_blank(code, e), "=>")) {
+            out.push(Hit { section: "other_comparisons", table: "", text: w, open: -1 })
+        }
+    }
+    out
+}
+
+/// Without the arrays of one name (an argument in list form) and the tables of diagnostic codes.
+fn without_single_and_code_lists(hits: Vec<Hit>) -> Vec<Hit> {
+    let mut many: Vec<Hit> = Vec::new()
+    for h in hits {
+        let mut same = 0
+        if h.open >= 0 {
+            for o in hits {
+                if o.open == h.open {
+                    same = same + 1
+                }
+            }
+        }
+        if h.open < 0 || same > 1 {
+            many.push(h)
+        }
+    }
+    let mut code_tables: Vec<string> = Vec::new()
+    for h in many {
+        if h.section == "name_lists" && is_diagnostic_code(h.text) {
+            code_tables.push(h.table)
+        }
+    }
+    let mut out: Vec<Hit> = Vec::new()
+    for h in many {
+        if h.section != "name_lists" || !code_tables.contains(h.table) {
+            out.push(h)
+        }
+    }
+    out
+}

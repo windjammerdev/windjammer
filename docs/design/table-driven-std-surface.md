@@ -104,7 +104,8 @@ std call by matching the method name in Rust code. Per file and per function (ma
 | `portable/stdlib.rs` (module fns; deleted in stage 7) | 68 | math 33, strings 22, fs 9, time 4 |
 | enumerable / ordering, three backends | 93 | portable 9 + 12, JS 18 + 16, Go 22 + 16 |
 
-That is 905 of 1,740 in one family. The same knowledge also lives in uncounted forms the scanner does not see:
+That is 905 of 1,740 in one family. The same knowledge also lives in forms the scanner did not see then (it counts
+them since 2026-12-28):
 tuple patterns in `arg_want` (`("insert", 0) =>`, about 81 literals), `float_const` (13), `stores_args` (12), Go's
 `mutating` list (18) and the `matches!(name, "len" | "count" | "capacity")` narrowing in both emitters (6): about
 130 more name literals that decide behavior.
@@ -377,3 +378,5 @@ Rust backend, the interpreter and the analyzer (`tests/enumerable_rows_test.rs` 
 
 **Stage 9:** enforce the scanner extension (tuple patterns, `matches!` lists) with the baseline measured in stage 1's
 report; the files of this plan contribute 0.
+The scanner extension is enforced since 2026-12-28, for every form (`docs/spec/convergence-burndown.md`, "Heuristic
+surface"); the rows of this plan's files are still to be deleted.

@@ -14,6 +14,8 @@ pub enum Res {
     None,
     /// Argument `n` (path, URL or address, variable name, program).
     Arg(usize),
+    /// Argument `n` names a database: a file, a `sqlite:` URL that holds the file's name, or a server's URL.
+    Database(usize),
     /// Argument `n` is a command line; the resource is its first word.
     CmdArg(usize),
     /// A fixed resource (`HOME`, `RUST_LOG`).
@@ -71,7 +73,7 @@ static SINKS: &[(&str, &[SinkUse])] = &[
     ("fs::rename", &[u(FsWrite, P0), u(FsWrite, Res::Arg(1))]),
     // changing the working directory changes what every relative path means
     ("fs::set_current_dir", &[u(EnvWrite, Res::Fixed("cwd"))]),
-    ("db::connect", &[u(FsWrite, P0)]),
+    ("db::connect", &[u(FsWrite, Res::Database(0))]),
     // environment
     ("env::var", &[u(EnvRead, P0)]),
     ("env::get", &[u(EnvRead, P0)]),

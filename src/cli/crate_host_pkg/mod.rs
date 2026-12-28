@@ -11,7 +11,7 @@
 
 use crate::cargo_toml::dependency_management::toml_str;
 use crate::cli::run::Output;
-use crate::interpreter::crate_host::sig::{crate_fn_sig_in, CrateFnSig, Opaque, Pass};
+use crate::interpreter::crate_host::sig::{crate_fn_sig_in, CrateFnSig, Opaque, Pass, WireTy};
 use crate::interpreter::host_bridge::ExternSig;
 use crate::package::graph::{BuildStep, DepNode, PackageGraph};
 use crate::package::own_rust::{
@@ -339,6 +339,11 @@ fn packages(project_root: &Path, graph: &PackageGraph) -> Vec<(String, PathBuf)>
     out
 }
 
+/// Is `module` the package's `ffi` directory, whose hand-written Rust defines its `extern fn`s?
+fn is_ffi_dir(module: &str) -> bool {
+    module == "ffi"
+}
+
 /// Is `file` a `mod.rs` the compiled build wrote? The check in front of every mount of a package's
 /// Rust: such a file is not hand-written, and it can declare modules that exist only as `.wj`
 /// sources.
@@ -400,8 +405,10 @@ fn parse_wj(file: &Path, src: &str) -> Result<&'static crate::parser::Program<'s
     Ok(Box::leak(Box::new(program)))
 }
 
-fn is_string(t: &Type) -> bool {
-    matches!(t, Type::String) || matches!(t, Type::Custom(n) if n == "string" || n == "String")
+/// Does the declared type `t`, whose wire type is `wire`, cross a C call as `FfiString`: an owned
+/// text, not a reference to one?
+fn is_string(t: &Type, wire: &WireTy) -> bool {
+    *wire == WireTy::Str && !matches!(t, Type::Reference(_) | Type::MutableReference(_))
 }
 
 /// A TOML value written inline (`{ path = "..", features = [..] }`).
@@ -532,7 +539,10 @@ fn dependency_lines(pkg_dir: &Path, cargo: &toml::Value, sources: &[String]) -> 
         .and_then(|d| d.as_table())
         .map(|d| table_lines(pkg_dir, d))
         .unwrap_or_default();
-    if sources.iter().any(|s| s.contains("windjammer_runtime")) {
+    if sources
+        .iter()
+        .any(|s| crate::cargo_toml::runtime_features::mentions_runtime(s))
+    {
         let rt = crate::cargo_toml::dependency_management::find_windjammer_runtime_path_with(None);
         let map = crate::cargo_toml::runtime_features::FeatureMap::load(&rt);
         let feats = crate::cargo_toml::runtime_features::runtime_features(
@@ -632,7 +642,7 @@ fn extern_shims(decls: &[&FunctionDecl<'_>], sigs: &[CrateFnSig]) -> String {
         let mut wp = Vec::new();
         let mut args = Vec::new();
         for (p, (_, _, w)) in d.parameters.iter().zip(&sig.params) {
-            if is_string(&p.type_) {
+            if is_string(&p.type_, w) {
                 rp.push(format!("{}: {ffi}::FfiString", p.name));
                 args.push(format!("{ffi}::string_to_ffi({})", p.name));
             } else {
@@ -641,7 +651,10 @@ fn extern_shims(decls: &[&FunctionDecl<'_>], sigs: &[CrateFnSig]) -> String {
             }
             wp.push(format!("{}: {}", p.name, rust_type(w)));
         }
-        let str_ret = d.return_type.as_ref().is_some_and(is_string);
+        let str_ret = d
+            .return_type
+            .as_ref()
+            .is_some_and(|t| is_string(t, &sig.ret));
         let ret = rust_type(&sig.ret);
         let raw_ret = if str_ret {
             format!("{ffi}::FfiString")
@@ -862,7 +875,7 @@ impl Mount<'_> {
         let mods = self.mods;
         let decls: Vec<usize> = (0..mods.len()).filter(|&i| mods[i].name == name).collect();
         if !decls.is_empty() {
-            if name == "ffi" && !self.ffi {
+            if is_ffi_dir(name) && !self.ffi {
                 return skip(
                     self,
                     "the package's `ffi` directory, mounted only for its extern fns",
@@ -1144,7 +1157,7 @@ fn package_half(krate: &str, dir: &Path, host: &HostTarget, out: &mut PkgHalves)
     let mut seeded: BTreeSet<&str> = BTreeSet::new();
     for (idx, m) in all_modules.iter().enumerate() {
         let (module, file) = (&m.name, &m.file);
-        if module == "ffi" || is_wj_module(module) || !wanted.contains(module) {
+        if is_ffi_dir(module) || is_wj_module(module) || !wanted.contains(module) {
             continue;
         }
         let Some(parent) = file.parent() else {
@@ -1308,7 +1321,7 @@ fn package_half(krate: &str, dir: &Path, host: &HostTarget, out: &mut PkgHalves)
             half.lib_rs.push_str(&extern_shims(&decls, &extern_sigs));
             rs_files(&ffi_dir, &mut half.inputs);
             let ffi = all_modules.iter().enumerate();
-            let ffi = ffi.filter(|(_, m)| m.name == "ffi").map(|(i, _)| i);
+            let ffi = ffi.filter(|(_, m)| is_ffi_dir(&m.name)).map(|(i, _)| i);
             half.mounted.extend(ffi);
             sigs.extend(extern_sigs);
         }

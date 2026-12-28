@@ -31,7 +31,8 @@ The filter `architecture` matches every test in `tests/architecture.rs` and the 
 | `ratchet note: can tighten: ...` | an improvement landed; the ceiling is above reality. A NOTE, never a failure | optional: run `scripts/ratchet-tighten.sh` and commit |
 | `ceiling ... above the merge-base` / `... rose above the merge-base` | a PR raised a ceiling, or used slack an earlier improvement left | fix the code; to raise on purpose add `# ratchet-raise <value>: <reason>` above the row |
 | `MODULE.md problems` / `missing from docs/MODULE_MAP.toml` | new module without docs or map entry | add `MODULE.md` (<= 60 lines, required headings) and a map entry |
-| `[name_matches]`, `[match_arm_names]`, `[fallback_legacy]` heuristic surface grew (`tests/heuristic_surface_test.rs`) | a decider in `codegen`/`analyzer`/`ir`/`typing`/`type_inference` matches a name literal, matches names in a `match` arm, or adds a `*fallback*`/`*legacy*` path | decide from a declaration, a parsed type or a solver fact (`docs/spec/convergence-burndown.md`, "Heuristic surface") |
+| `[name_matches]`, `[match_arm_names]`, `[fallback_legacy]`, `[matches_list_names]`, `[pattern_names]`, `[name_lists]`, `[other_comparisons]`, `[name_test_calls]`, `[rust_text_searches]` heuristic surface grew (`tests/heuristic_surface_test.rs`) | a decider in the compiler, the interpreter or a module both share compares a name, matches it in a pattern, keeps it in a list, searches generated Rust text, or adds a `*fallback*`/`*legacy*` path; the failure prints the sites | decide from a declaration, a parsed type or a solver fact (`docs/spec/convergence-burndown.md`, "Heuristic surface") |
+| `[elsewhere]` heuristic surface grew | the same in a file outside the counted directories, for example because a comparison moved there | decide from a declaration; a word that no program can hold (a flag, a file extension) may be raised with a `# ratchet-raise` marker |
 
 ## Local workflow
 

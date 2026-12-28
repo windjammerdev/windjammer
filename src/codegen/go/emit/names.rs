@@ -1,35 +1,13 @@
 //! Go identifier mangling.
 
+use super::runtime_names::RUNTIME;
+
 const RESERVED: &[&str] = &[
     "break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough", "for", "func", "go", "goto", "if", "import", "interface", "map", "package", "range", "return", "select", "struct", "switch", "type", "var",
     // predeclared identifiers that user code could shadow harmfully
     "bool", "byte", "complex64", "complex128", "error", "float32", "float64", "int", "int8", "int16", "int32", "int64", "rune", "string", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr", "true", "false", "iota", "nil", "append", "cap", "clear", "close", "complex", "copy", "delete", "imag", "len", "make", "max", "min", "new", "panic", "print", "println", "real", "recover", "any", "comparable", "main", "init", "self",
     // the packages the runtime (`wj_core.go`) imports: a package-level name of the program would clash with them
     "bufio", "cmp", "fmt", "math", "bits", "os", "reflect", "slices", "sort", "strconv", "strings", "unicode", "utf8", "unsafe",
-];
-
-/// What the runtime declares at package level, apart from its `wj..` helpers (a test below reads its source): a declaration of the
-/// program with the same name is another one.
-const RUNTIME: &[&str] = &[
-    "Char",
-    "Option",
-    "Ordering",
-    "Result",
-    "Tuple2",
-    "Tuple3",
-    "Tuple4",
-    "Tuple5",
-    "Tuple6",
-    "addC",
-    "bitsOf",
-    "integer",
-    "isSigned",
-    "maxVal",
-    "minVal",
-    "mulC",
-    "number",
-    "subC",
-    "widthMask",
 ];
 
 /// The first letters of every name the backend makes up (`fresh`, [`ENTRY`]) and of the runtime's helpers. A name of the program that

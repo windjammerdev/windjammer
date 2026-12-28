@@ -168,14 +168,11 @@ fn opt_arm(it: &Interpreter, module: usize, arm: &MatchArm<'static>) -> Option<O
     }
     match &arm.pattern {
         Pattern::Wildcard => Some(Opt::Any),
-        Pattern::EnumVariant(n, P::Single(b))
-            if (n == "Some" || n == "Option::Some") && it.pattern_const(module, b).is_none() =>
-        {
-            Some(Opt::Some(true))
-        }
-        Pattern::EnumVariant(n, P::Wildcard) if n == "Some" || n == "Option::Some" => {
-            Some(Opt::Some(false))
-        }
+        Pattern::EnumVariant(n, bound) if n == "Some" || n == "Option::Some" => match bound {
+            P::Single(b) if it.pattern_const(module, b).is_none() => Some(Opt::Some(true)),
+            P::Wildcard => Some(Opt::Some(false)),
+            _ => None,
+        },
         Pattern::EnumVariant(n, P::None) if n == "None" || n == "Option::None" => Some(Opt::None),
         // a bare `None` parses as an identifier, which the walker matches as the unit variant
         Pattern::Identifier(n) if n == "None" => Some(Opt::None),

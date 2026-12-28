@@ -16,14 +16,17 @@
 //   dogfood --from-json-ecosystem F --from-json-game F --from-json-tool F
 //   switch-qual --from-tsv FILE      lines `set<TAB>kernel<TAB>parity(0|1)<TAB>cpu_off_s<TAB>cpu_on_s`
 //   heuristics --root DIR            scan DIR/src/interpreter instead of the repository's
-// `heuristics --parity [--dir src/ir]` runs the same scan over the compiler directories the Rust gate counts and compares it with
-// docs/heuristic-allowlist.toml (the port is exact when it prints `parity OK`).
+// `heuristics --parity [--dir src/ir]` runs the same scan over everything the Rust gate counts and compares every row with
+// docs/heuristic-allowlist.toml: `parity OK`, or one line for each row that differs (the rows are ceilings, so a row that an
+// improvement left too high differs too, until scripts/ratchet-tighten.sh lowers it). `heuristics --counts [--root DIR]`
+// prints the rows themselves, `section<TAB>row<TAB>count`; heuristic_surface_test compares them with its own scan.
 // Run from the repository root. Standard library only: no WJ_ECOSYSTEM needed.
 use std::env
 use std::fs
 use std::process
 use std::strings
 use std::time
+use heuristic_scan::{count_file, exempt_words, is_test_only, lex, shared_names, test_only_paths, Lexed, SharedNames}
 
 // ---------------------------------------------------------------------------------------------
 // Shell access (standard library only: no ecosystem package)
@@ -523,490 +526,15 @@ fn cmd_switch_qual(args: Vec<string>) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// heuristics: the scan of tests/common/heuristic_scan.rs, ported
+// heuristics: the scan of tests/heuristic_surface_test.rs, ported (the forms are in heuristic_scan.wj)
 // ---------------------------------------------------------------------------------------------
 
-struct Lit {
-    start: int,
-    end: int,
-    text: string,
-}
-
-struct Lexed {
-    code: Vec<char>,
-    lits: Vec<Lit>,
-}
-
-fn is_ident_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
-fn blank_range(code: Vec<char>, a: int, b: int) -> Vec<char> {
-    let mut out = code
-    let mut k = a
-    while k < b && k < out.len() as int {
-        if out[k as usize] != '\n' {
-            out[k as usize] = ' '
-        }
-        k = k + 1
-    }
-    out
-}
-
-fn at(cs: Vec<char>, i: int) -> char {
-    if i >= 0 && i < cs.len() as int { cs[i as usize] } else { '\0' }
-}
-
-/// (open length, hashes) when a raw string literal starts at `i`.
-fn raw_open(cs: Vec<char>, i: int) -> Option<(int, int)> {
-    if i > 0 && is_ident_char(at(cs, i - 1)) {
-        return None
-    }
-    let mut j = i
-    if at(cs, j) == 'b' {
-        j = j + 1
-    }
-    if at(cs, j) != 'r' {
-        return None
-    }
-    j = j + 1
-    let mut hashes = 0
-    while at(cs, j) == '#' {
-        hashes = hashes + 1
-        j = j + 1
-    }
-    if at(cs, j) == '"' { Some((j + 1 - i, hashes)) } else { None }
-}
-
-/// Index just past a char literal starting at `i`, or -1 for a lifetime.
-fn char_literal_end(cs: Vec<char>, i: int) -> int {
-    if i + 1 >= cs.len() as int {
-        return -1
-    }
-    if at(cs, i + 1) == '\\' {
-        let mut j = i + 2
-        while j < cs.len() as int && at(cs, j) != '\'' && j < i + 12 {
-            j = j + 1
-        }
-        if at(cs, j) == '\'' { j + 1 } else { -1 }
-    } else if at(cs, i + 2) == '\'' {
-        i + 3
-    } else {
-        -1
-    }
-}
-
-fn lex(cs: Vec<char>) -> Lexed {
-    let n = cs.len() as int
-    let mut code = cs
-    let mut lits: Vec<Lit> = Vec::new()
-    let mut i = 0
-    while i < n {
-        let c = at(cs, i)
-        let nx = at(cs, i + 1)
-        if c == '/' && nx == '/' {
-            let a = i
-            while i < n && at(cs, i) != '\n' {
-                i = i + 1
-            }
-            code = blank_range(code, a, i)
-        } else if c == '/' && nx == '*' {
-            let a = i
-            let mut depth = 0
-            while i < n {
-                if at(cs, i) == '/' && at(cs, i + 1) == '*' {
-                    depth = depth + 1
-                    i = i + 2
-                } else if at(cs, i) == '*' && at(cs, i + 1) == '/' {
-                    depth = depth - 1
-                    i = i + 2
-                    if depth == 0 {
-                        break
-                    }
-                } else {
-                    i = i + 1
-                }
-            }
-            code = blank_range(code, a, i)
-        } else if raw_open(cs, i).is_some() {
-            let (open, hashes) = raw_open(cs, i) ?? (0, 0)
-            let a = i
-            let mut j = i + open
-            let mut text = String::new()
-            let mut done = false
-            while j < n && !done {
-                let mut closes = at(cs, j) == '"'
-                let mut k = 1
-                while closes && k <= hashes {
-                    if at(cs, j + k) != '#' {
-                        closes = false
-                    }
-                    k = k + 1
-                }
-                if closes {
-                    j = j + hashes + 1
-                    done = true
-                } else {
-                    text.push(at(cs, j))
-                    j = j + 1
-                }
-            }
-            lits.push(Lit { start: a, end: j, text: text })
-            code = blank_range(code, a, j)
-            i = j
-        } else if c == '"' {
-            let a = i
-            let mut j = i + 1
-            let mut text = String::new()
-            let mut done = false
-            while j < n && !done {
-                let d = at(cs, j)
-                if d == '\\' {
-                    text.push('\\')
-                    if j + 1 < n {
-                        text.push(at(cs, j + 1))
-                    }
-                    j = j + 2
-                } else if d == '"' {
-                    j = j + 1
-                    done = true
-                } else {
-                    text.push(d)
-                    j = j + 1
-                }
-            }
-            lits.push(Lit { start: a, end: j, text: text })
-            code = blank_range(code, a, j)
-            i = j
-        } else if c == '\'' {
-            let e = char_literal_end(cs, i)
-            if e >= 0 {
-                code = blank_range(code, i, e)
-                i = e
-            } else {
-                i = i + 1
-            }
-        } else {
-            i = i + 1
-        }
-    }
-    Lexed { code: code, lits: lits }
-}
-
-/// An identifier or `::` path, optionally with a leading `::` or `.` and a trailing `<`, `(` or `::`.
-fn spells_name(text: string) -> bool {
-    let mut core = text
-    if strings.starts_with(core, "::") {
-        core = core.substring(2, core.len())
-    } else if strings.starts_with(core, ".") {
-        core = core.substring(1, core.len())
-    }
-    if strings.ends_with(core, "::") {
-        core = core.substring(0, core.len() - 2)
-    } else if strings.ends_with(core, "<") || strings.ends_with(core, "(") {
-        core = core.substring(0, core.len() - 1)
-    }
-    if core.len() == 0 {
-        return false
-    }
-    let mut alpha = false
-    for c in core.chars() {
-        if c.is_ascii_alphabetic() {
-            alpha = true
-        }
-    }
-    if !alpha {
-        return false
-    }
-    for seg in strings.split(core, "::") {
-        if seg.len() == 0 {
-            return false
-        }
-        for c in seg.chars() {
-            if !is_ident_char(c) {
-                return false
-            }
-        }
-        if (seg.chars().next() ?? 'a').is_ascii_digit() {
-            return false
-        }
-    }
-    true
-}
-
-const LANGUAGE_WORDS: string = "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while yield _ bound defer thread int uint float string bool char str i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64"
-const RUST_STD_MODULES: string = "std core alloc any borrow boxed cell char clone cmp collections convert default env error fmt fs hash io iter marker mem net num ops option os path process ptr rc result slice string sync thread time vec"
-
-fn exempt_words(std_mods: Vec<string>, conv: Vec<string>) -> Vec<string> {
-    let mut w: Vec<string> = Vec::new()
-    for x in strings.split_whitespace(LANGUAGE_WORDS) {
-        w.push(x)
-    }
-    for x in strings.split_whitespace(RUST_STD_MODULES) {
-        w.push(x)
-    }
-    for x in std_mods {
-        w.push(x)
-    }
-    for x in conv {
-        w.push(x)
-    }
-    w
-}
-
-fn trim_start_all(s: string, p: string) -> string {
-    let mut out = s
-    while strings.starts_with(out, p) {
-        out = out.substring(p.len(), out.len())
-    }
-    out
-}
-
-fn trim_end_all(s: string, p: string) -> string {
-    let mut out = s
-    while strings.ends_with(out, p) {
-        out = out.substring(0, out.len() - p.len())
-    }
-    out
-}
-
-fn covers(words: Vec<string>, text: string) -> bool {
-    let mut core = trim_start_all(text, "::")
-    core = trim_start_all(core, ".")
-    core = trim_end_all(core, "::")
-    core = trim_end_all(core, "<")
-    core = trim_end_all(core, "(")
-    if core.len() == 0 {
-        return false
-    }
-    for seg in strings.split(core, "::") {
-        if !words.contains(seg) {
-            return false
-        }
-    }
-    true
-}
-
-fn code_before(code: Vec<char>, pos: int, n: int) -> string {
-    let mut rev: Vec<char> = Vec::new()
-    let mut j = pos
-    while j > 0 && (rev.len() as int) < n {
-        j = j - 1
-        if !code[j as usize].is_whitespace() {
-            rev.push(code[j as usize])
-        }
-    }
-    let mut out = String::new()
-    let mut k = rev.len() as int
-    while k > 0 {
-        k = k - 1
-        out.push(rev[k as usize])
-    }
-    out
-}
-
-fn code_after(code: Vec<char>, pos: int, n: int) -> string {
-    let mut out = String::new()
-    let mut j = pos
-    let mut got = 0
-    while j < code.len() as int && got < n {
-        if !code[j as usize].is_whitespace() {
-            out.push(code[j as usize])
-            got = got + 1
-        }
-        j = j + 1
-    }
-    out
-}
-
-fn is_name_comparison(code: Vec<char>, lit: Lit) -> bool {
-    let mut before = code_before(code, lit.start, 16)
-    if strings.ends_with(before, "&") {
-        before = before.substring(0, before.len() - 1)
-    }
-    let after = code_after(code, lit.end, 2)
-    if strings.ends_with(before, "==") || strings.ends_with(before, "!=") || after == "==" || after == "!=" {
-        return true
-    }
-    for m in ["starts_with(", "ends_with(", "contains(", "strip_prefix(", "strip_suffix("] {
-        if strings.ends_with(before, "." + m) {
-            return true
-        }
-    }
-    false
-}
-
-fn is_match_arm_pattern(code: Vec<char>, lits: Vec<Lit>, idx: int) -> bool {
-    let mut k = idx
-    loop {
-        let mut j = lits[k as usize].end
-        while j < code.len() as int && (code[j as usize].is_whitespace() || code[j as usize] == ')') {
-            j = j + 1
-        }
-        let c0 = at(code, j)
-        let c1 = at(code, j + 1)
-        let c2 = at(code, j + 2)
-        if c0 == '=' && c1 == '>' {
-            return true
-        }
-        if c0 == 'i' && c1 == 'f' && c2.is_whitespace() {
-            return true
-        }
-        if c0 != '|' || c1 == '|' {
-            return false
-        }
-        if k + 1 >= lits.len() as int {
-            return false
-        }
-        let nl = lits[(k + 1) as usize]
-        if nl.start > j {
-            let mut only_ws = true
-            let mut q = j + 1
-            while q < nl.start {
-                if !code[q as usize].is_whitespace() {
-                    only_ws = false
-                }
-                q = q + 1
-            }
-            if only_ws {
-                k = k + 1
-            } else {
-                return false
-            }
-        } else {
-            return false
-        }
-    }
-}
-
-fn matching_close(code: Vec<char>, open: int) -> int {
-    let mut depth = 0
-    let mut k = open
-    while k < code.len() as int {
-        let c = code[k as usize]
-        if c == '{' {
-            depth = depth + 1
-        } else if c == '}' {
-            depth = depth - 1
-            if depth == 0 {
-                return k
-            }
-        }
-        k = k + 1
-    }
-    -1
-}
-
-/// Char ranges of `#[cfg(test)] mod name { ... }` blocks.
-fn test_module_ranges(code: Vec<char>) -> Vec<(int, int)> {
-    let mut out: Vec<(int, int)> = Vec::new()
-    let marker: Vec<char> = "#[cfg(test)]".chars().collect()
-    let n = code.len() as int
-    let m = marker.len() as int
-    let mut i = 0
-    while i + m <= n {
-        let mut hit = code[i as usize] == '#'
-        let mut q = 0
-        while hit && q < m {
-            if code[(i + q) as usize] != marker[q as usize] {
-                hit = false
-            }
-            q = q + 1
-        }
-        if !hit {
-            i = i + 1
-            continue
-        }
-        let after = i + m
-        let mut tail = String::new()
-        let mut t = after
-        while t < n && t < after + 200 {
-            tail.push(code[t as usize])
-            t = t + 1
-        }
-        let tr = tail.trim_start()
-        let is_mod = strings.starts_with(tr, "mod ") || strings.starts_with(tr, "pub mod ") || strings.starts_with(tr, "pub(crate) mod ")
-        let mut open = -1
-        let mut p = after
-        while p < n && open < 0 {
-            if code[p as usize] == '{' || code[p as usize] == ';' {
-                open = p
-            }
-            p = p + 1
-        }
-        if open >= 0 && is_mod && code[open as usize] == '{' {
-            let mut close = matching_close(code, open)
-            if close < 0 {
-                close = n
-            }
-            out.push((i, close))
-            i = close
-        } else {
-            i = after
-        }
-    }
-    out
-}
-
-fn in_ranges(rs: Vec<(int, int)>, p: int) -> bool {
-    for r in rs {
-        if p >= r.0 && p <= r.1 {
-            return true
-        }
-    }
-    false
-}
-
-struct Counts {
-    name_matches: int,
-    match_arm_names: int,
-    fallback_legacy: int,
-}
-
-fn count_file(raw: string, words: Vec<string>) -> Counts {
-    let lx = lex(raw.chars().collect())
-    let code = lx.code
-    let skip = test_module_ranges(code)
-    let mut c = Counts { name_matches: 0, match_arm_names: 0, fallback_legacy: 0 }
-    let mut idx = 0
-    while idx < lx.lits.len() as int {
-        let lit = lx.lits[idx as usize]
-        idx = idx + 1
-        if in_ranges(skip, lit.start) || !spells_name(lit.text) || covers(words, lit.text) {
-            continue
-        }
-        if is_match_arm_pattern(code, lx.lits, idx - 1) {
-            c.match_arm_names = c.match_arm_names + 1
-        } else if is_name_comparison(code, lit) {
-            c.name_matches = c.name_matches + 1
-        }
-    }
-    let n = code.len() as int
-    let mut i = 0
-    while i < n {
-        if !is_ident_char(code[i as usize]) || (i > 0 && is_ident_char(code[(i - 1) as usize])) {
-            i = i + 1
-            continue
-        }
-        let start = i
-        let mut tok = String::new()
-        while i < n && is_ident_char(code[i as usize]) {
-            tok.push(code[i as usize])
-            i = i + 1
-        }
-        let lower = tok.to_lowercase()
-        if (strings.contains(lower, "fallback") || strings.contains(lower, "legacy")) && !in_ranges(skip, start) {
-            c.fallback_legacy = c.fallback_legacy + 1
-        }
-    }
-    c
-}
-
-fn is_test_file(rel: string) -> bool {
-    let parts = strings.split(rel, "/")
-    let name = parts[parts.len() - 1]
-    name == "tests.rs" || strings.ends_with(name, "_tests.rs") || strings.ends_with(name, "_test.rs") || strings.contains(rel, "/tests/")
-}
+const COUNTED_DIRS: [string; 11] = ["src/codegen/", "src/analyzer/", "src/ir/", "src/typing/", "src/type_inference/", "src/interpreter/", "src/stdlib_surface/", "src/resolve/", "src/intrinsics/", "src/type_classification.rs", "src/parser/ast/"]
+const RUST_TEXT_DIR: string = "src/codegen/rust/"
+/// The forms that have no literal for a `[tool_words]` row to name.
+const NO_LITERAL: [string; 3] = ["fallback_legacy", "name_test_calls", "rust_text_searches"]
+/// Tables that a test writes from the declarations.
+const GENERATED_TABLES: [string; 2] = ["src/stdlib_surface/std_functions_table.rs", "src/codegen/go/emit/runtime_names.rs"]
 
 /// The Windjammer std module names: file stems and directory names under std/.
 fn wj_std_modules(root: string) -> Vec<string> {
@@ -1032,7 +560,7 @@ fn wj_std_modules(root: string) -> Vec<string> {
     v
 }
 
-/// The `[conventions]` names of docs/heuristic-allowlist.toml and the three per-file sections.
+/// The `[conventions]` names of docs/heuristic-allowlist.toml and the rows of every other section.
 fn allowlist(root: string) -> (Vec<string>, Vec<(string, string, int)>) {
     let mut conv: Vec<string> = Vec::new()
     let mut per: Vec<(string, string, int)> = Vec::new()
@@ -1058,13 +586,13 @@ fn allowlist(root: string) -> (Vec<string>, Vec<(string, string, int)>) {
     (conv, per)
 }
 
-fn rs_files(root: string, dir: string) -> Vec<string> {
+fn rs_files(root: string) -> Vec<string> {
     let mut v: Vec<string> = Vec::new()
-    match sh_in(root, "find " + quote(dir) + " -name '*.rs' | sort") {
+    match sh_in(root, "find src -name '*.rs' | LC_ALL=C sort") {
         Ok(o) => {
             for l in strings.split_lines(o.stdout) {
                 let t = strings.trim(l)
-                if t != "" && !is_test_file(t) {
+                if t != "" {
                     v.push(t)
                 }
             }
@@ -1074,80 +602,148 @@ fn rs_files(root: string, dir: string) -> Vec<string> {
     v
 }
 
-fn scan_dir(root: string, dir: string, words: Vec<string>, verbose: bool) -> Vec<(string, Counts)> {
-    let mut out: Vec<(string, Counts)> = Vec::new()
-    for f in rs_files(root, dir) {
-        let c = count_file(read_file(root + "/" + f), words)
-        if c.name_matches + c.match_arm_names + c.fallback_legacy > 0 {
-            if verbose {
-                println("${f}: name_matches ${c.name_matches}, match_arm_names ${c.match_arm_names}, fallback_legacy ${c.fallback_legacy}")
+struct CountRow {
+    section: string,
+    key: string,
+    n: int,
+}
+
+/// The `file::word` rows of `[tool_words]`: words that a tool or the file system defines, counted apart from the guesses.
+fn tool_words(per: Vec<(string, string, int)>) -> Vec<string> {
+    let mut v: Vec<string> = Vec::new()
+    for (section, key, _) in per {
+        if section == "tool_words" {
+            v.push(key)
+        }
+    }
+    v
+}
+
+/// The rows of the allow-list that the sources under `root` measure, for the files whose path starts with `only`.
+fn measure(root: string, words: Vec<string>, tools: Vec<string>, only: string) -> Vec<CountRow> {
+    let mut files: Vec<string> = Vec::new()
+    let mut lexed: Vec<Lexed> = Vec::new()
+    let mut test_only: Vec<string> = Vec::new()
+    for f in rs_files(root) {
+        let raw: Vec<char> = read_file(root + "/" + f).chars().collect()
+        let lx = lex(raw)
+        for p in test_only_paths(f, raw, lx.code) {
+            test_only.push(p)
+        }
+        files.push(f)
+        lexed.push(lx)
+    }
+    let mut shared = SharedNames { name_constants: Vec::new(), comparing_fns: Vec::new() }
+    let mut i = 0
+    while i < files.len() {
+        if !is_test_only(files[i], test_only) {
+            let own = shared_names(lexed[i], words)
+            for c in own.name_constants {
+                shared.name_constants.push(c)
             }
-            out.push((f, c))
+            for f in own.comparing_fns {
+                shared.comparing_fns.push(f)
+            }
+        }
+        i = i + 1
+    }
+    let mut out: Vec<CountRow> = Vec::new()
+    i = 0
+    while i < files.len() {
+        let f = files[i]
+        let lx = lexed[i]
+        i = i + 1
+        if !strings.starts_with(f, only) || is_test_only(f, test_only) {
+            continue
+        }
+        let mut counted = false
+        for d in COUNTED_DIRS {
+            if strings.starts_with(f, d) {
+                counted = true
+            }
+        }
+        let first = out.len()
+        for h in count_file(lx, words, shared, strings.starts_with(f, RUST_TEXT_DIR)) {
+            if h.section == "name_lists" && GENERATED_TABLES.contains(f) {
+                continue
+            }
+            let word = f + "::" + h.text
+            let is_tool_word = !NO_LITERAL.contains(h.section) && tools.contains(word)
+            let section = if is_tool_word { "tool_words" } else if counted { h.section } else { "elsewhere" }
+            let key = if is_tool_word { word } else if counted && h.section == "name_lists" { f + "::" + h.table } else { f }
+            let mut k = first
+            while k < out.len() && !(out[k].section == section && out[k].key == key) {
+                k = k + 1
+            }
+            if k < out.len() {
+                out[k].n = out[k].n + 1
+            } else {
+                out.push(CountRow { section: section, key: key, n: 1 })
+            }
         }
     }
     out
 }
 
+/// Compares the measured rows with the allow-list, both ways, and stops with exit 1 when one differs.
+fn parity(rows: Vec<CountRow>, per: Vec<(string, string, int)>, only: string) {
+    let mut bad = 0
+    for r in rows {
+        let mut want = 0
+        for (s, k, v) in per {
+            if s == r.section && k == r.key {
+                want = v
+            }
+        }
+        if want != r.n {
+            println("MISMATCH ${r.key} ${r.section}: scanned ${r.n}, allowlist ${want}")
+            bad = bad + 1
+        }
+    }
+    for (s, k, v) in per {
+        let mut seen = !strings.starts_with(k, only)
+        for r in rows {
+            if s == r.section && k == r.key {
+                seen = true
+            }
+        }
+        if !seen {
+            println("MISMATCH ${k} ${s}: scanned 0, allowlist ${v}")
+            bad = bad + 1
+        }
+    }
+    if bad > 0 {
+        die("heuristics parity: ${bad} mismatch(es) over ${rows.len()} rows")
+    }
+    println("parity OK: ${rows.len()} rows agree with docs/heuristic-allowlist.toml")
+}
+
 fn cmd_heuristics(args: Vec<string>) {
     let root = flag(args, "--root", ".")
-    let verbose = has_flag(args, "--verbose")
     let (conv, per) = allowlist(".")
     let words = exempt_words(wj_std_modules("."), conv)
+    let tools = tool_words(per)
     if has_flag(args, "--parity") {
-        let only = flag(args, "--dir", "")
-        let mut dirs: Vec<string> = Vec::new()
-        for d in ["src/codegen", "src/analyzer", "src/ir", "src/typing", "src/type_inference"] {
-            if only == "" || only == d {
-                dirs.push(d)
-            }
+        let only = flag(args, "--dir", "src")
+        parity(measure(".", words, tools, only), per, only)
+        return
+    }
+    if has_flag(args, "--counts") {
+        for r in measure(root, words, tools, "src") {
+            println("${r.section}\t${r.key}\t${r.n}")
         }
-        let mut bad = 0
-        let mut seen = 0
-        for d in dirs {
-            for (f, c) in scan_dir(".", d, words, false) {
-                for (sec, n) in [("name_matches", c.name_matches), ("match_arm_names", c.match_arm_names), ("fallback_legacy", c.fallback_legacy)] {
-                    if n == 0 {
-                        continue
-                    }
-                    let mut want = 0
-                    for (s, k, v) in per {
-                        if s == sec && k == f {
-                            want = v
-                        }
-                    }
-                    seen = seen + 1
-                    if want != n {
-                        println("MISMATCH ${f} ${sec}: scanned ${n}, allowlist ${want}")
-                        bad = bad + 1
-                    }
-                }
-            }
-            for (s, k, v) in per {
-                if strings.starts_with(k, d + "/") && !is_test_file(k) {
-                    let mut got = 0
-                    for (f, c) in scan_dir(".", k, words, false) {
-                        got = got + if s == "name_matches" { c.name_matches } else if s == "match_arm_names" { c.match_arm_names } else { c.fallback_legacy }
-                    }
-                    if got != v {
-                        println("MISMATCH ${k} ${s}: scanned ${got}, allowlist ${v}")
-                        bad = bad + 1
-                    }
-                }
-            }
-        }
-        if bad > 0 {
-            die("heuristics parity: ${bad} mismatch(es) over ${seen} counted file sections")
-        }
-        println("parity OK: ${seen} file sections agree with docs/heuristic-allowlist.toml")
         return
     }
     let mut sites = 0
-    let scanned = scan_dir(root, "src/interpreter", words, verbose)
-    if scanned.len() == 0 {
+    let rows = measure(root, words, tools, "src/interpreter/")
+    if rows.len() == 0 {
         die("heuristics: no .rs source under ${root}/src/interpreter: nothing was scanned, so no count is written")
     }
-    for (f, c) in scanned {
-        sites = sites + c.name_matches + c.match_arm_names + c.fallback_legacy
+    for r in rows {
+        if has_flag(args, "--verbose") {
+            println("${r.key}: ${r.section} ${r.n}")
+        }
+        sites = sites + r.n
     }
     write_results(args, "interp-heuristics", "heuristics", ["sites=${sites}"])
 }

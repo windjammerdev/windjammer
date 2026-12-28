@@ -211,8 +211,13 @@ rule) and std module names (`db`, `config`, `strings`).
 ## Heuristic surface (gate: `tests/heuristic_surface_test.rs`)
 
 Convergence is converging when the deciders shrink, not only when the solver grows. The heuristic-surface ratchet
-counts, per file in `src/codegen`, `src/analyzer`, `src/ir`, `src/typing` and `src/type_inference` (test modules and
-test files excluded):
+counts, per file, every way the code decides something by a spelling. The counted directories are the deciding layers of
+the compiler (`src/codegen`, `src/analyzer`, `src/ir`, `src/typing`, `src/type_inference`), the interpreter
+(`src/interpreter`) and the shared modules that both ask (`src/stdlib_surface`, `src/resolve`, `src/intrinsics`,
+`src/parser/ast`, `src/type_classification.rs`). Modules that only tests compile are left out: a file counts unless
+`#[cfg(test)]` declares it, whatever it is called.
+
+Three counts are the old ones:
 
 - `H-NAME-MATCHES`: a string literal that spells a name (identifier, type, method, module or path fragment such as
   `"Vec<"` or `"_i32"`) compared with `==` / `!=` or searched with `starts_with` / `ends_with` / `contains` /
@@ -220,21 +225,60 @@ test files excluded):
 - `H-MATCH-ARM-NAMES`: such a literal used as a `match` arm pattern (`"Foo" =>`, `"a" | "b" =>`, `Some("x") =>`);
 - `H-FALLBACK-LEGACY`: identifiers containing `fallback` or `legacy` (each definition and each use).
 
+Six count the forms that those three miss, since 2026-12-28:
+
+- `H-MATCHES-LIST-NAMES`: a name in the patterns of `matches!(x, "a" | "b")`, at any depth;
+- `H-PATTERN-NAMES`: a name inside a larger pattern (`("insert", 0) =>`, `Call { name: "x", .. } =>`,
+  `if let (Some("From"), _) = ..`);
+- `H-NAME-LISTS`: the entries of a list of names that code searches: a constant table, a local or inline list, a table
+  filled by `insert`. Each table has a row of its own (`KNOWN_METHODS` in `src/stdlib_surface/known_methods.rs`), so a
+  list can only get shorter;
+- `H-OTHER-COMPARISONS`: a name compared through a wrapper (`== Some("x")`), a constant (`n == TASK_TYPE`), another text
+  method (`trim_end_matches("x")`) or a function that compares its text argument (`is_call(e, "x")`);
+- `H-NAME-TEST-CALLS`: a call of `is_map_type_name`, `is_set_type_name`, `is_map_or_set_type_name`, or of
+  `Type::builtin_container` and its text form, which answer from a spelling;
+- `H-RUST-TEXT-SEARCHES`: in `src/codegen/rust` only, a search of generated Rust text for a piece of Rust that is no name
+  (`ends_with(".take()")`, `starts_with('&')`). Names in that text (`contains("String::from(")`) are name matches.
+
+`H-ELSEWHERE` is every form together, one row per file, in the rest of `src/`. It is not part of the total. It is there
+because a comparison that moves out of the counted directories removes no guess: the file that gets it fails.
+
+`H-TOOL-WORDS` are literals that look like names and guess nothing, because a tool or the file system defines the word: a
+cfg key of `rustc`, a file extension, the name of a build directory, a test switch of the interpreter, a word of the language
+a backend writes, a prefix it puts on its own names. Each word has a row of its own in its file, and the reason above the row
+says who defines it. They are not part of the total either. A word leaves
+the other counts only where its row names it: any other name in the same file is a guess, and one more use of the word fails.
+
 Literals that spell a language keyword, a primitive type, a Rust std module or a Windjammer std module (`std/`) are
 exempt; any other exemption is a `[conventions]` entry in `docs/heuristic-allowlist.toml` that must point at the doc
-defining it. Every per-file number may only fall; a new file may not appear; the allow-list may not be higher than
-reality (lower it with `cargo test --test all heuristic_surface_test::regenerate_heuristic_baseline -- --ignored`); a
-mutation check adds one guess of each kind to a real file and requires all three sections to fail. The gate also
-fails when the line below does not match the allow-list.
+defining it. Tables that a test writes from the declarations (the std functions, the names of Go's runtime) are not
+hand-kept lists and are left out. Every row may only fall, and a new row may not appear. After a deletion
+`cargo test --release --test all heuristic_surface_test::regenerate_heuristic_baseline -- --ignored` lowers the rows, and
+`WJ_HEURISTIC_SITES=src/ir cargo test --release --test all heuristic_surface_test::report_sites -- --nocapture` prints every
+counted site under a path. Mutation checks plant one guess of each form in a real file, lengthen a table and move a
+comparison out of the counted directories, and each must fail its own section and name the file. The gate also fails when
+the totals line below does not match the allow-list. `wj run --interpret scripts/results/interp_results.wj -- heuristics
+--parity` is the same scan written in Windjammer.
 
-Current totals (2026-12-28, after the integer inference read method signatures from the program's `impl` and `std/rust_core.wji` instead of a list of method names (`int_inference/literal_inference.rs` 29 -> 0) and an element-type table that nothing read was deleted (`float_inference/solve_constraints.rs` 1 -> 0): 646 -> 616, and after the Go, JavaScript, WGSL and WebAssembly component backends read their names from declarations (the entry function, std rows, the shader lexer's words, one table of target spellings; 11 files, 42 -> 0): 616 -> 574; 2026-12-22, after the uncalled argument-borrow pass in `method_call_analyzer/mod.rs` was deleted (`method_call_analyzer/mod.rs` 1 -> 0): 655 -> 654; 2026-12-17, after the `Copy` derive decision moved from string compares in `item_generation.rs` to the typed `DerivableTrait::Copy` (`item_generation.rs` 8 -> 4): 659 -> 655; 2026-12-15, after the `Vec` / `Option` / `Result` / map type families were decided by one type-level view (`Type::builtin_container`, `Type::is_vec_type`, `Type::vec_element_type`, `Type::parameterized_wrapper_payload` in `src/parser/ast/types.rs`) instead of name comparisons in `ir_call_site.rs`, `signature_promotion.rs` and `statement_generation.rs`, and two import-text checks that a wider check already implied left `program_generation.rs`: 681 -> 659, `ir_call_site.rs` 18 -> 13, `signature_promotion.rs` 12 -> 1, `statement_generation.rs` 12 -> 8, `program_generation.rs` 19 -> 17; 2026-12-07, after the portable module functions (`math::sqrt`, `strings::trim`, `fs::write`, `time::now_millis`) took their signatures from the `std/<module>.wj` declarations and their portability from the shims both runtimes define (`portable/stdlib.rs`, a hand-written signature table, is deleted): 749 -> 681, `portable/stdlib.rs` 68 -> 0; 2026-12-01, after the enumerable family (`group_by`, `sorted`, `sort_by_key`, ...) became rows of `std/enumerable.wji` that every sequence adapts to (the three `enumerable.rs` files of the portable typer and the Go and JS emitters are deleted): 798 -> 749; after `Ordering` and the comparison family (`cmp`, `partial_cmp`, `sort_by`, `max_by`, `min_by`, `then_with`, ...) moved into rows of `std/rust_core.wji` (the three `ordering.rs` files are out of the allowlist; with the `AtomicI64` width read from its std declaration, 843 -> 842): 842 -> 798, `go/emit/ordering.rs` 16 -> 0, `javascript/emit/ordering.rs` 16 -> 0, `portable/ordering.rs` 12 -> 0; 2026-11-23, after stage 6 of the table-driven std surface ([docs/design/table-driven-std-surface.md](../design/table-driven-std-surface.md)) moved the `Vec` and `Iterator` families, `collect` / `sum` / `product` by expected type, the length narrowing and `to_string` into rows of `std/rust_core.wji` (the three builtin files are out of the allowlist): 1215 -> 995, `portable/builtins.rs` 79 -> 0, `javascript/emit/builtin.rs` 72 -> 0, `go/emit/builtin.rs` 69 -> 0; after stage 5 of the table-driven std surface ([docs/design/table-driven-std-surface.md](../design/table-driven-std-surface.md)) moved the `HashMap`/`HashSet` families and the associated functions and constants (`Vec::new`, `i64::MAX`, `char::from_u32`) into rows of `std/rust_core.wji`: 1320 -> 1215, `portable/builtins.rs` 112 -> 79, `javascript/emit/builtin.rs` 107 -> 70, `go/emit/builtin.rs` 102 -> 68, `portable/lower/call.rs` 8 -> 7; after stage 4 of the table-driven std surface ([docs/design/table-driven-std-surface.md](../design/table-driven-std-surface.md)) moved the `Option` and `Result` families into rows of `std/rust_core.wji`: 1391 -> 1320, `portable/builtins.rs` 138 -> 112, `javascript/emit/builtin.rs` 129 -> 107, `go/emit/builtin.rs` 124 -> 102; after stage 3 of the table-driven std surface ([docs/design/table-driven-std-surface.md](../design/table-driven-std-surface.md)) moved the `char` and `String` families into rows of `std/rust_core.wji`: 1542 -> 1391, `portable/builtins.rs` 191 -> 138, `javascript/emit/builtin.rs` 179 -> 129, `go/emit/builtin.rs` 172 -> 124; after stage 2 of the table-driven std surface ([docs/design/table-driven-std-surface.md](../design/table-driven-std-surface.md)) moved the `Integer` family into rows of `std/rust_core.wji`: 1638 -> 1542, `portable/builtins.rs` 225 -> 191, `javascript/emit/builtin.rs` 210 -> 179, `go/emit/builtin.rs` 203 -> 172; after stage 1 had moved the `Float` family out of the portable typer and the JS and Go emitters into rows of `std/rust_core.wji`: 1740 -> 1638, `portable/builtins.rs` 259 -> 225, `javascript/emit/builtin.rs` 244 -> 210, `go/emit/builtin.rs` 237 -> 203; before that the width-13 candidate took the callee-identity stack (sig-keys 2-9): imported, own-file and method callees are resolved by declaration; seeded at 1925 on 2026-11-04, the prelude constructors `Some` `None` `Ok` `Err` are a documented convention since stage C2):
-`H-NAME-MATCHES` 305, `H-MATCH-ARM-NAMES` 145, `H-FALLBACK-LEGACY` 124 (total 574)
+**The totals on 2026-12-28, before and after the missing forms were counted.** No guess was added on that day: the rows that
+appeared are sites that were there before.
 
-Forms the three counts do not see (report-only; stage 9 of the std-surface plan enforces them): a name literal in a tuple
-pattern of a match arm (`("insert", 0) =>`) and a name literal in a `matches!(x, "a" | "b")` list. Measured 2026-11-23 over
-the same files by `cargo test --test all heuristic_surface_test::report_uncounted_name_forms -- --nocapture`:
-`tuple_pattern_names` 172, `matches_list_names` 452 (sum 624). Of these, `portable/builtins.rs` holds 108 + 12,
-`go/emit/builtin.rs` 10 + 21, `javascript/emit/builtin.rs` 10 + 3 and `portable/ordering.rs` 16 + 3: the families the plan retires.
+| | compiler | interpreter | shared modules | total |
+|---|---|---|---|---|
+| the three old counts, as published until then | 646 | 560, in the scorecard only | not counted | 1,206 |
+| the three old counts, in all counted directories | 645 | 562 | 79 | 1,286 |
+| `matches!` lists | 413 | 24 | 158 | 595 |
+| names inside a larger pattern | 23 | 18 | 7 | 48 |
+| lists of names | 669 | 187 | 993 | 1,849 |
+| other comparisons | 31 | 166 | 6 | 203 |
+| calls of the shared name tests | 79 | 0 | 10 | 89 |
+| searches of generated Rust text | 1,408 | | | 1,408 |
+| **all forms** | **3,268** | **957** | **1,253** | **5,478** |
+
+The rest of `src/` held 1,702 sites.
+
+Current totals (2026-12-28, after the integer inference read method signatures from the program's `impl` and `std/rust_core.wji` instead of a list of method names (`int_inference/literal_inference.rs` 29 -> 0) and an element-type table that nothing read was deleted (`float_inference/solve_constraints.rs` 1 -> 0), and two pattern checks of the interpreter asked for `Some` once instead of twice: 5,478 -> 5,443 (646 -> 616 in the three old counts of the compiler), and after the Go, JavaScript, WGSL and WebAssembly component backends read their names from declarations (the entry function, std rows, the shader lexer's words, one table of target spellings; 11 files, 42 -> 0), with the names Go's runtime declares written from its source: 5,443 -> 5,399 (616 -> 574), and after the interpreter read from the table of effects which arguments of a builtin name files, instead of a list of its own (`virtual_cwd.rs` 23 -> 0), and the flag for a signature found by fallback was dropped (`function_call_generation.rs` 11 -> 4): 5,399 -> 5,368; after every form of a name guess is counted, in the interpreter and the shared modules too: 646 -> 5,478, see the table above; 2026-12-22, after the uncalled argument-borrow pass in `method_call_analyzer/mod.rs` was deleted (`method_call_analyzer/mod.rs` 1 -> 0): 655 -> 654; 2026-12-17, after the `Copy` derive decision moved from string compares in `item_generation.rs` to the typed `DerivableTrait::Copy` (`item_generation.rs` 8 -> 4): 659 -> 655; 2026-12-15, after the `Vec` / `Option` / `Result` / map type families were decided by one type-level view (`Type::builtin_container`, `Type::is_vec_type`, `Type::vec_element_type`, `Type::parameterized_wrapper_payload` in `src/parser/ast/types.rs`) instead of name comparisons in `ir_call_site.rs`, `signature_promotion.rs` and `statement_generation.rs`, and two import-text checks that a wider check already implied left `program_generation.rs`: 681 -> 659, `ir_call_site.rs` 18 -> 13, `signature_promotion.rs` 12 -> 1, `statement_generation.rs` 12 -> 8, `program_generation.rs` 19 -> 17; 2026-12-07, after the portable module functions (`math::sqrt`, `strings::trim`, `fs::write`, `time::now_millis`) took their signatures from the `std/<module>.wj` declarations and their portability from the shims both runtimes define (`portable/stdlib.rs`, a hand-written signature table, is deleted): 749 -> 681, `portable/stdlib.rs` 68 -> 0; 2026-12-01, after the enumerable family (`group_by`, `sorted`, `sort_by_key`, ...) became rows of `std/enumerable.wji` that every sequence adapts to (the three `enumerable.rs` files of the portable typer and the Go and JS emitters are deleted): 798 -> 749; after `Ordering` and the comparison family (`cmp`, `partial_cmp`, `sort_by`, `max_by`, `min_by`, `then_with`, ...) moved into rows of `std/rust_core.wji` (the three `ordering.rs` files are out of the allowlist; with the `AtomicI64` width read from its std declaration, 843 -> 842): 842 -> 798, `go/emit/ordering.rs` 16 -> 0, `javascript/emit/ordering.rs` 16 -> 0, `portable/ordering.rs` 12 -> 0; 2026-11-23, after stage 6 of the table-driven std surface ([docs/design/table-driven-std-surface.md](../design/table-driven-std-surface.md)) moved the `Vec` and `Iterator` families, `collect` / `sum` / `product` by expected type, the length narrowing and `to_string` into rows of `std/rust_core.wji` (the three builtin files are out of the allowlist): 1215 -> 995, `portable/builtins.rs` 79 -> 0, `javascript/emit/builtin.rs` 72 -> 0, `go/emit/builtin.rs` 69 -> 0; after stage 5 of the table-driven std surface ([docs/design/table-driven-std-surface.md](../design/table-driven-std-surface.md)) moved the `HashMap`/`HashSet` families and the associated functions and constants (`Vec::new`, `i64::MAX`, `char::from_u32`) into rows of `std/rust_core.wji`: 1320 -> 1215, `portable/builtins.rs` 112 -> 79, `javascript/emit/builtin.rs` 107 -> 70, `go/emit/builtin.rs` 102 -> 68, `portable/lower/call.rs` 8 -> 7; after stage 4 of the table-driven std surface ([docs/design/table-driven-std-surface.md](../design/table-driven-std-surface.md)) moved the `Option` and `Result` families into rows of `std/rust_core.wji`: 1391 -> 1320, `portable/builtins.rs` 138 -> 112, `javascript/emit/builtin.rs` 129 -> 107, `go/emit/builtin.rs` 124 -> 102; after stage 3 of the table-driven std surface ([docs/design/table-driven-std-surface.md](../design/table-driven-std-surface.md)) moved the `char` and `String` families into rows of `std/rust_core.wji`: 1542 -> 1391, `portable/builtins.rs` 191 -> 138, `javascript/emit/builtin.rs` 179 -> 129, `go/emit/builtin.rs` 172 -> 124; after stage 2 of the table-driven std surface ([docs/design/table-driven-std-surface.md](../design/table-driven-std-surface.md)) moved the `Integer` family into rows of `std/rust_core.wji`: 1638 -> 1542, `portable/builtins.rs` 225 -> 191, `javascript/emit/builtin.rs` 210 -> 179, `go/emit/builtin.rs` 203 -> 172; after stage 1 had moved the `Float` family out of the portable typer and the JS and Go emitters into rows of `std/rust_core.wji`: 1740 -> 1638, `portable/builtins.rs` 259 -> 225, `javascript/emit/builtin.rs` 244 -> 210, `go/emit/builtin.rs` 237 -> 203; before that the width-13 candidate took the callee-identity stack (sig-keys 2-9): imported, own-file and method callees are resolved by declaration; seeded at 1925 on 2026-11-04, the prelude constructors `Some` `None` `Ok` `Err` are a documented convention since stage C2):
+`H-NAME-MATCHES` 443, `H-MATCH-ARM-NAMES` 604, `H-FALLBACK-LEGACY` 156, `H-MATCHES-LIST-NAMES` 595, `H-PATTERN-NAMES` 48, `H-NAME-LISTS` 1826, `H-OTHER-COMPARISONS` 202, `H-NAME-TEST-CALLS` 86, `H-RUST-TEXT-SEARCHES` 1408 (total 5368); `H-ELSEWHERE` 1694; `H-TOOL-WORDS` 26
 
 Breakdown at seeding (2026-11-04):
 

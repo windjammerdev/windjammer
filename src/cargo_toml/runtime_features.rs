@@ -71,9 +71,7 @@ impl FeatureMap {
     /// Features needed by one generated source file. `None` means "cannot tell: enable everything".
     pub(crate) fn features_for(&self, src: &str) -> Option<BTreeSet<String>> {
         let mut need = BTreeSet::new();
-        let mut rest = src;
-        while let Some(at) = rest.find("windjammer_runtime") {
-            rest = &rest[at + "windjammer_runtime".len()..];
+        for rest in runtime_mentions(src) {
             let after = rest.strip_prefix("::")?;
             if let Some(list) = after.strip_prefix('{') {
                 let end = list.find('}')?;
@@ -151,6 +149,17 @@ fn bare_time_uses(src: &str) -> impl Iterator<Item = &str> {
 
 /// The items of the runtime's `time` module that need no feature (checked against `time.rs` below).
 const UNGATED_TIME_ITEMS: &[&str] = &["Duration", "Instant", "SystemTime", "instant_now", "sleep", "sleep_millis", "parse_duration_ms", "format_duration_ms"];
+
+/// The text after each mention of the runtime crate in `src`.
+fn runtime_mentions(src: &str) -> impl Iterator<Item = &str> {
+    src.match_indices("windjammer_runtime")
+        .map(|(at, name)| &src[at + name.len()..])
+}
+
+/// Does a Rust source need the runtime crate: does it mention it at all?
+pub(crate) fn mentions_runtime(src: &str) -> bool {
+    runtime_mentions(src).next().is_some()
+}
 
 /// Feature list for a program: the union over `sources`, or `["full"]` when any file is unclear.
 pub(crate) fn runtime_features<'a>(map: Option<&FeatureMap>, sources: impl Iterator<Item = &'a str>) -> Vec<String> {

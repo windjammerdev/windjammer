@@ -424,7 +424,7 @@ pub(super) fn sink_uses(path: &str, c: &crate::resolve::CallResolution) -> Vec<(
                 SinkRes::Fixed(s) => Resource::Lit(s.to_string()),
                 SinkRes::Scope => Resource::Computed,
                 SinkRes::ScopeOptional => Resource::MintedOptional,
-                SinkRes::Arg(n) => match c.str_args.get(n) {
+                SinkRes::Arg(n) | SinkRes::Database(n) => match c.str_args.get(n) {
                     Some(Some(s)) => Resource::Lit(s.clone()),
                     _ => Resource::Computed,
                 },
