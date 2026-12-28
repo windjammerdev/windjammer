@@ -56,17 +56,26 @@ fn let_lines<'a>(rust: &'a str, name: &str) -> Vec<&'a str> {
     rust.lines().map(str::trim).filter(|l| l.starts_with(&prefix)).collect()
 }
 
+/// An unrelated module `main` globs: the glob opens main's scope without binding `Weight`.
+const C_MOD: &str = r##"
+pub struct Other {
+    pub z: int,
+}
+"##;
+
 #[test]
 fn inferred_let_annotation_does_not_name_an_unimported_type() {
+    // The glob makes the file scope open; `Weight` is declared in the crate but bound nowhere in `main`.
     let main = r##"
 use crate::a::w::make_weights
+use crate::c::*
 
 fn main() {
     let ws = make_weights()
     println("${ws.len()}")
 }
 "##;
-    let rust = main_rs(&[("a/mod.wj", A_MOD), ("a/w.wj", A_W), ("main.wj", main)]);
+    let rust = main_rs(&[("a/mod.wj", A_MOD), ("a/w.wj", A_W), ("c.wj", C_MOD), ("main.wj", main)]);
     assert!(
         !rust.contains("Vec<Weight>"),
         "main.rs spells an unimported `Weight` in an annotation:\n{rust}"
@@ -126,6 +135,43 @@ fn main() {
         assert!(
             line.contains("Option<crate::a::w::Weight>"),
             "an annotation that is emitted must qualify the type inside its generics:\n{line}"
+        );
+    }
+}
+
+/// A glob re-export binds `Weight` in Rust, but the compiler's glob expansion does not see it. With `let mut v = []`
+/// read before the first push, the annotation is Rust's only clue (E0282 without it), so it must be emitted, spelled
+/// by the declaration rather than dropped or left bare.
+#[test]
+fn inferred_let_annotation_in_a_glob_scope_is_spelled_by_declaration_not_dropped() {
+    let a_mod = "pub mod w\npub use w::Weight\n";
+    let main = r##"
+use crate::a::*
+
+fn total(ws: Vec<Weight>) -> int {
+    let mut t = 0
+    for w in ws {
+        t = t + w.b0
+    }
+    t
+}
+
+fn main() {
+    let mut v = []
+    if v.len() > 0 {
+        println("${v[0].b0}")
+    }
+    v.push(Weight { b0: 1, w0: 2.0 })
+    println("${total(v)}")
+}
+"##;
+    let rust = main_rs(&[("a/mod.wj", a_mod), ("a/w.wj", A_W), ("main.wj", main)]);
+    let lines = let_lines(&rust, "v");
+    assert!(!lines.is_empty(), "the annotation that is Rust's only clue was dropped:\n{rust}");
+    for line in lines {
+        assert!(
+            line.contains("crate::a::w::Weight"),
+            "an annotation that is emitted must be the declaration's path:\n{line}"
         );
     }
 }

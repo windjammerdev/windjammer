@@ -132,38 +132,76 @@ impl<'ast> CodeGenerator<'ast> {
         Some(full.split_off(1))
     }
 
-    /// A type a callee's signature names is spelled in the callee's module. Re-spell each user type it names by
-    /// its declaration: `crate::<declaring module>::T`, the key the compiler registered for that declaration
-    /// (never the bare name, which this file may bind to a different `T` or to nothing). A name with no
-    /// registered declaration is left as is.
-    fn qualify_callee_declared_type(&self, ty: &Type, module: &[String]) -> Type {
-        let q = |t: &Type| Box::new(self.qualify_callee_declared_type(t, module));
+    /// Rebuild `ty` with every bare user type name (`Type::Custom`) replaced by `leaf(name)` when that returns
+    /// `Some`; all other shapes are walked structurally and kept.
+    fn map_custom_leaves(ty: &Type, leaf: &dyn Fn(&str) -> Option<Type>) -> Type {
+        let q = |t: &Type| Box::new(Self::map_custom_leaves(t, leaf));
         match ty {
-            Type::Custom(n) if !n.contains("::") && !n.contains('.') => {
-                let mut path = vec!["crate".to_string()];
-                path.extend(module.iter().cloned());
-                path.push(n.clone());
-                crate::type_inference::struct_field_registry::resolve_use_path_to_qualified_key(
-                    &path,
-                    &[],
-                    &self.struct_field_types,
-                    &self.type_defining_modules,
-                )
-                .map_or_else(|| ty.clone(), |key| Type::Custom(format!("crate::{key}")))
-            }
+            Type::Custom(n) if !n.contains("::") && !n.contains('.') => leaf(n).unwrap_or_else(|| ty.clone()),
             Type::Vec(t) => Type::Vec(q(t.as_ref())),
             Type::Option(t) => Type::Option(q(t.as_ref())),
             Type::Reference(t) => Type::Reference(q(t.as_ref())),
             Type::MutableReference(t) => Type::MutableReference(q(t.as_ref())),
             Type::Array(t, n) => Type::Array(q(t.as_ref()), *n),
             Type::Result(a, b) => Type::Result(q(a.as_ref()), q(b.as_ref())),
-            Type::Tuple(items) => Type::Tuple(items.iter().map(|t| self.qualify_callee_declared_type(t, module)).collect()),
-            Type::Parameterized(base, args) => Type::Parameterized(
-                base.clone(),
-                args.iter().map(|t| self.qualify_callee_declared_type(t, module)).collect(),
-            ),
+            Type::Tuple(items) => Type::Tuple(items.iter().map(|t| Self::map_custom_leaves(t, leaf)).collect()),
+            Type::Parameterized(base, args) => {
+                Type::Parameterized(base.clone(), args.iter().map(|t| Self::map_custom_leaves(t, leaf)).collect())
+            }
             _ => ty.clone(),
         }
+    }
+
+    /// A type a callee's signature names is spelled in the callee's module. Re-spell each user type it names by
+    /// its declaration: `crate::<declaring module>::T`, the key the compiler registered for that declaration
+    /// (never the bare name, which this file may bind to a different `T` or to nothing). A name with no
+    /// registered declaration is left as is. `use super::..` / `use self::..` imports are not followed
+    /// (`imported_callee_declaring_module`), so such callees fall back to the file-scope check.
+    fn qualify_callee_declared_type(&self, ty: &Type, module: &[String]) -> Type {
+        Self::map_custom_leaves(ty, &|n| {
+            let mut path = vec!["crate".to_string()];
+            path.extend(module.iter().cloned());
+            path.push(n.to_string());
+            crate::type_inference::struct_field_registry::resolve_use_path_to_qualified_key(
+                &path,
+                &[],
+                &self.struct_field_types,
+                &self.type_defining_modules,
+            )
+            .map(|key| Type::Custom(format!("crate::{key}")))
+        })
+    }
+
+    /// True when this file binds the bare name `leaf` to a type: it declares it, or imports it by `use`
+    /// (a glob's expansion included).
+    fn leaf_is_bound_here(&self, leaf: &str) -> bool {
+        self.idiom.file_scope_type_names.contains(leaf)
+            || self.idiom.imported_crate_types.contains_key(leaf)
+            || self.user_declared_struct_names.contains(leaf)
+    }
+
+    /// In a file whose scope is open (a glob or `mod`), a crate type this file does not bind by name may still
+    /// be nameable in Rust (a glob re-export, a fieldless enum) and can be the only clue Rust has for the
+    /// binding's type. Spell it by its declaration, `crate::<module>::T`, when exactly one crate declaration
+    /// has that name; an ambiguous or unresolvable name is left bare for the scope check to reject.
+    fn spell_unbound_crate_types_by_declaration(&self, ty: &Type) -> Type {
+        if !self.idiom.file_scope_is_open || self.is_module {
+            return ty.clone();
+        }
+        Self::map_custom_leaves(ty, &|n| {
+            if self.leaf_is_bound_here(n) {
+                return None;
+            }
+            match self.type_defining_modules.get(n)?.as_slice() {
+                [module] => {
+                    let mut path = vec!["crate".to_string()];
+                    path.extend(module.iter().cloned());
+                    path.push(n.to_string());
+                    Some(Type::Custom(path.join("::")))
+                }
+                _ => None,
+            }
+        })
     }
 
     /// The collection type an unannotated `let var = value` is ascribed, or `None` to let Rust infer it. A
@@ -180,6 +218,7 @@ impl<'ast> CodeGenerator<'ast> {
             },
             _ => ty.clone(),
         };
+        let ty = self.spell_unbound_crate_types_by_declaration(&ty);
         self.collection_ascription_is_valid(&ty).then_some(ty)
     }
 
@@ -195,11 +234,10 @@ impl<'ast> CodeGenerator<'ast> {
             let leaf = crate::type_classification::type_name_leaf(n);
             // A glob or `mod` makes the scope open, but a crate type this file neither declares nor binds by a
             // `use` is not nameable by its bare name there (and a same-named type may be another declaration).
-            let crate_declared = self.type_defining_modules.contains_key(leaf)
-                || self.struct_field_types.keys().any(|k| k == leaf || k.ends_with(&format!("::{leaf}")));
-            let bound_here = self.idiom.file_scope_type_names.contains(leaf)
-                || self.idiom.imported_crate_types.contains_key(leaf)
-                || self.user_declared_struct_names.contains(leaf);
+            // Decided by declaration (`type_defining_modules` lists crate declarations only, never a
+            // dependency's), not by matching a name's last segment.
+            let crate_declared = self.type_defining_modules.contains_key(leaf);
+            let bound_here = self.leaf_is_bound_here(leaf);
             (self.idiom.file_scope_is_open && !(crate_declared && !bound_here))
                 || n.contains("::")
                 || self.idiom.file_scope_type_names.contains(leaf)
