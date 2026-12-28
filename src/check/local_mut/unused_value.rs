@@ -287,11 +287,14 @@ impl Walker<'_> {
             | Expression::Cast { .. }
             | Expression::Tuple { .. }
             | Expression::Array { .. } => Ends::Value(self.value_type(e)),
-            Expression::Unary { .. }
-            | Expression::Identifier { .. }
-            | Expression::FieldAccess { .. }
-            | Expression::Index { .. }
-            | Expression::TryOp { .. } => typed(),
+            // an element or a field is a value whatever its type; a declared `()` is the one that is not
+            Expression::FieldAccess { .. } | Expression::Index { .. } => match typed() {
+                Ends::Unknown => Ends::Value(None),
+                known => known,
+            },
+            Expression::Unary { .. } | Expression::Identifier { .. } | Expression::TryOp { .. } => {
+                typed()
+            }
             _ => Ends::Unknown,
         };
         (ends, None)
