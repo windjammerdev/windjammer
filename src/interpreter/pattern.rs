@@ -23,6 +23,14 @@ impl Interpreter {
         if &*e.variant != var {
             return false;
         }
+        // a crate enum's value names its crate (`demo::Kind`): the pattern may write `Kind::A` (imported) or the full path
+        if e.ty.contains("::") {
+            let written = name.rsplit_once("::").map(|(head, _)| head).unwrap_or("");
+            return written == &*e.ty
+                || e.ty
+                    .strip_suffix(written)
+                    .is_some_and(|q| q.ends_with("::"));
+        }
         match en {
             Some("Self") | None => true,
             Some(_) if !self.dup_types.is_empty() => {

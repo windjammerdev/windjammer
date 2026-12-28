@@ -219,6 +219,22 @@ impl<'a> Locator<'a> {
         None
     }
 
+    /// For a path with no location (`Kind::Small` in a pattern): its last segment at the first whole-word
+    /// occurrence of the path.
+    pub fn path_use(&self, path: &str) -> Option<Span> {
+        let text = self.ix.text();
+        let last = path.rsplit("::").next().unwrap_or(path);
+        let mut from = 0;
+        while let Some(i) = text[from..].find(path) {
+            let s = from + i;
+            if self.word_here(s, path) {
+                return Some(self.name_span(s + path.len() - last.len(), last));
+            }
+            from = s + path.len();
+        }
+        None
+    }
+
     /// Last resort for a string literal inside `${..}`, which carries the sub-parser's coordinates: the first
     /// occurrence of `"value"` that sits inside an interpolation on its line.
     pub fn interpolated_string(&self, value: &str) -> Option<Span> {

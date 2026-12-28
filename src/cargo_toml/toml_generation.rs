@@ -150,6 +150,11 @@ pub(crate) fn write_cargo_toml(
         }
     }
 
+    // ADR-0026: what the surfaces declare about crate types is checked against the crates (before the version hash)
+    crate::compiler::rust_surface_metadata::check_declarations_in_build(
+        output_dir, source_dir, &deps,
+    )?;
+
     let project_name = infer_project_name(source_dir);
     let inferred_snake = project_name.replace('-', "_");
     let config_name = wj_config

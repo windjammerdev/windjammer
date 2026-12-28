@@ -113,6 +113,86 @@ pub(crate) fn surface_metadata_paths(build_path: &Path) -> HashMap<String, PathB
     out
 }
 
+/// Marks the declaration checks appended to the generated crate root (everything after it is regenerated).
+const CHECKS_MARKER: &str = "// wj: surface declaration checks (ADR-0026)";
+
+/// Rust that fails to compile unless each crate enum the project's surfaces declare is what they say: exactly the
+/// listed variants (an exhaustive `match`, no `_` arm) and every `@derive(..)` claim. The crate host build emits the
+/// same checks, so both modes refuse a surface that lies. Only crates `in_build` (the generated crate's dependencies).
+fn declaration_checks(source_dir: &Path, in_build: impl Fn(&str) -> bool) -> String {
+    use crate::interpreter::crate_host::gen::{derive_checks, variant_index_match};
+    let Some(root) = crate::module_system::project::find_manifest_dir(source_dir) else {
+        return String::new();
+    };
+    let mut out = String::new();
+    for s in rust_surface::load(&root, crate::package::Entry::Test)
+        .surfaces
+        .iter()
+        .filter(|s| in_build(&s.crate_name))
+    {
+        for e in &s.enums {
+            let ty = format!("::{}::{}", s.crate_name, e.name);
+            out.push_str(&format!(
+                "const _: fn({ty}) -> usize = |v| {};\n",
+                variant_index_match(&ty, &e.variants, "v")
+            ));
+            out.push_str(&derive_checks(&ty, &e.derives));
+        }
+    }
+    out
+}
+
+/// Append `checks` to the generated crate root `file` after the marker, replacing what an earlier build appended.
+fn append_declaration_checks(file: &Path, checks: &str) -> std::io::Result<()> {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return Ok(());
+    };
+    if checks.is_empty() && !text.contains(CHECKS_MARKER) {
+        return Ok(());
+    }
+    let base = text
+        .split_once(CHECKS_MARKER)
+        .map_or(text.as_str(), |(b, _)| b)
+        .trim_end_matches('\n');
+    let next = if checks.is_empty() {
+        format!("{base}\n")
+    } else {
+        format!("{base}\n\n{CHECKS_MARKER}\n#[allow(dead_code)]\nmod __wj_surface_checks {{\n{checks}}}\n")
+    };
+    if next != text {
+        std::fs::write(file, next)?;
+    }
+    Ok(())
+}
+
+/// Add the declaration checks of the surfaces of crates among `deps` (Cargo.toml dependency lines) to the crate
+/// generated in `output_dir` (its `lib.rs`, else its `main.rs`).
+pub(crate) fn check_declarations_in_build(
+    output_dir: &Path,
+    source_dir: &Path,
+    deps: &[String],
+) -> std::io::Result<()> {
+    let in_build = |krate: &str| {
+        deps.iter().any(|d| {
+            d.split('=')
+                .next()
+                .map(|k| k.trim().replace('-', "_"))
+                .as_deref()
+                == Some(krate)
+        })
+    };
+    let checks = declaration_checks(source_dir, in_build);
+    let lib = output_dir.join("lib.rs");
+    append_declaration_checks(
+        &if lib.exists() {
+            lib
+        } else {
+            output_dir.join("main.rs")
+        },
+        &checks,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

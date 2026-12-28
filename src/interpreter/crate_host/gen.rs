@@ -11,7 +11,7 @@
 use super::sig::{CrateFnSig, Pass, WireTy};
 
 /// Bumped whenever the generated host or the wire layout changes (part of the cache key).
-pub const GENERATOR_VERSION: u32 = 3;
+pub const GENERATOR_VERSION: u32 = 4;
 
 /// The Rust type a parameter is decoded into.
 pub fn rust_type(t: &WireTy) -> String {
@@ -24,9 +24,76 @@ pub fn rust_type(t: &WireTy) -> String {
         WireTy::Vec(e) => format!("Vec<{}>", rust_type(e)),
         WireTy::Option(e) => format!("Option<{}>", rust_type(e)),
         WireTy::Result(a, b) => format!("Result<{}, {}>", rust_type(a), rust_type(b)),
-        WireTy::Tuple(ts) => format!("({},)", ts.iter().map(rust_type).collect::<Vec<_>>().join(", ")),
-        WireTy::Handle(q) => format!("::{q}"),
+        WireTy::Tuple(ts) => format!(
+            "({},)",
+            ts.iter().map(rust_type).collect::<Vec<_>>().join(", ")
+        ),
+        WireTy::Handle(q) | WireTy::Enum { qual: q, .. } => format!("::{q}"),
     }
+}
+
+/// The trait path a surface `@derive(..)` claim names.
+fn derive_trait(d: &str) -> Option<&'static str> {
+    Some(match d {
+        "Copy" => "::std::marker::Copy",
+        "Clone" => "::std::clone::Clone",
+        "Default" => "::std::default::Default",
+        "PartialEq" => "::std::cmp::PartialEq",
+        _ => return None,
+    })
+}
+
+/// Rust items that fail to compile unless the crate type `ty` has every trait the surface claims for it
+/// (`@derive(Copy)` on a crate enum is a claim; the compiled build checks it the same way).
+pub fn derive_checks(ty: &str, derives: &[String]) -> String {
+    derives
+        .iter()
+        .filter_map(|d| derive_trait(d))
+        .map(|tr| {
+            format!(
+                "const _: fn() = || {{\n    fn need<T: {tr}>() {{}}\n    need::<{ty}>();\n}};\n"
+            )
+        })
+        .collect()
+}
+
+/// Rust that fails to compile unless the crate enum `ty` has exactly `variants`, in no other shape: an exhaustive
+/// `match` with no `_` arm (a crate enum with another variant, or one marked `#[non_exhaustive]`, is a build error).
+pub fn variant_index_match(ty: &str, variants: &[String], scrutinee: &str) -> String {
+    let arms: Vec<String> = variants
+        .iter()
+        .enumerate()
+        .map(|(k, v)| format!("{ty}::{v} => {k}usize"))
+        .collect();
+    format!("match {scrutinee} {{ {} }}", arms.join(", "))
+}
+
+/// Every crate enum a signature mentions: `(crate::Kind, variants, derives)`, sorted.
+pub fn enum_types(sigs: &[CrateFnSig]) -> Vec<(String, Vec<String>, Vec<String>)> {
+    fn walk(t: &WireTy, out: &mut Vec<(String, Vec<String>, Vec<String>)>) {
+        match t {
+            WireTy::Enum {
+                qual,
+                variants,
+                derives,
+            } => out.push((qual.clone(), variants.clone(), derives.clone())),
+            WireTy::Vec(e) | WireTy::Option(e) => walk(e, out),
+            WireTy::Result(a, b) => {
+                walk(a, out);
+                walk(b, out);
+            }
+            WireTy::Tuple(ts) => ts.iter().for_each(|t| walk(t, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for f in sigs {
+        f.params.iter().for_each(|(_, _, t)| walk(t, &mut out));
+        walk(&f.ret, &mut out);
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// The `Wire` trait and the pipe loop, shared by every host.
@@ -67,6 +134,21 @@ pub fn host_source(key: &str, sigs: &[CrateFnSig]) -> String {
         s.push_str(&format!(
             "impl Wire for ::{q} {{\n    fn enc(self, o: &mut Vec<u8>) {{\n        o.push(12);\n        o.extend_from_slice(&hput(self).to_le_bytes());\n    }}\n    fn dec(i: &mut &[u8]) -> Result<Self, String> {{\n        htake(hid(i)?)\n    }}\n}}\n"
         ));
+    }
+    // a crate enum whose variants carry no data crosses as the variant's index (tag 14); both matches are exhaustive
+    for (q, variants, derives) in enum_types(sigs) {
+        let ty = format!("::{q}");
+        let enc = variant_index_match(&ty, &variants, "self");
+        let dec: Vec<String> = variants
+            .iter()
+            .enumerate()
+            .map(|(k, v)| format!("            {k} => Ok({ty}::{v}),\n"))
+            .collect();
+        s.push_str(&format!(
+            "impl Wire for {ty} {{\n    fn enc(self, o: &mut Vec<u8>) {{\n        o.push(14);\n        put32(o, {enc});\n    }}\n    fn dec(i: &mut &[u8]) -> Result<Self, String> {{\n        tag(i, 14, {q:?})?;\n        match get32(i)? {{\n{}            n => Err(format!(\"variant {{n}} of `{q}` is not declared\")),\n        }}\n    }}\n}}\n",
+            dec.concat()
+        ));
+        s.push_str(&derive_checks(&ty, &derives));
     }
     s.push_str("\nfn call(name: &str, i: &mut &[u8], o: &mut Vec<u8>) -> Result<(), String> {\n    match name {\n");
     s.push_str("        \"__wj_release\" => {\n            let ids: Vec<u64> = Wire::dec(i)?;\n            hrelease(ids);\n            put32(o, 1);\n            ().enc(o);\n            Ok(())\n        }\n");
@@ -164,6 +246,51 @@ mod tests {
         assert!(s.contains(bump), "{s}");
         assert!(s.contains("\"__wj_release\" => {"));
         assert_eq!(handle_types(&[sig("f", vec![], WireTy::Option(Box::new(h)))]), ["demo::Counter"]);
+    }
+
+    #[test]
+    fn crate_enums_cross_by_index_through_exhaustive_matches() {
+        let k = WireTy::Enum {
+            qual: "demo::Kind".into(),
+            variants: vec!["A".into(), "B".into()],
+            derives: vec!["Copy".into(), "PartialEq".into()],
+        };
+        let s = host_source(
+            "k",
+            &[sig(
+                "flip",
+                vec![(Pass::Owned, k.clone())],
+                WireTy::Option(Box::new(k.clone())),
+            )],
+        );
+        assert!(s.contains("impl Wire for ::demo::Kind {"), "{s}");
+        assert!(
+            s.contains(
+                "put32(o, match self { ::demo::Kind::A => 0usize, ::demo::Kind::B => 1usize });"
+            ),
+            "{s}"
+        );
+        assert!(s.contains("tag(i, 14, \"demo::Kind\")?;"), "{s}");
+        assert!(s.contains("            0 => Ok(::demo::Kind::A),\n            1 => Ok(::demo::Kind::B),\n            n => Err("), "{s}");
+        assert!(!s.contains("_ => 0"), "no catch-all arm: {s}");
+        assert!(
+            s.contains("fn need<T: ::std::marker::Copy>() {}\n    need::<::demo::Kind>();"),
+            "{s}"
+        );
+        assert!(s.contains("fn need<T: ::std::cmp::PartialEq>() {}"), "{s}");
+        assert!(
+            !s.contains("::std::clone::Clone>"),
+            "only the claimed derives are checked: {s}"
+        );
+        assert!(
+            s.contains("let mut a0: ::demo::Kind = Wire::dec(i)?;"),
+            "{s}"
+        );
+        assert!(
+            s.contains("let r: Option<::demo::Kind> = ::demo::flip(a0);"),
+            "{s}"
+        );
+        assert_eq!(s.matches("impl Wire for ::demo::Kind").count(), 1);
     }
 
     #[test]

@@ -17,7 +17,7 @@ pub mod stub;
 pub mod wire;
 
 use super::effect_port::Kind;
-use super::engine::Interpreter;
+use super::engine::{EnumDef, Interpreter, VariantDef, VariantKind};
 use super::error::{panic_ctl, semantic, Ctl, ErrorKind, RuntimeError};
 use super::value::Value;
 use crate::ir::effect_facts::EffectKind;
@@ -44,6 +44,8 @@ pub struct CrateHost {
     type_names: HashMap<String, &'static str>,
     /// `extern fn` name -> host path, for externs a package's `ffi` code provides.
     externs: HashMap<String, String>,
+    /// The crate enums the signatures carry (`demo::Kind`, its variants in the crate's order, its `@derive` claims).
+    enums: Vec<(String, Vec<String>, Vec<String>)>,
 }
 
 impl CrateHost {
@@ -59,6 +61,7 @@ impl CrateHost {
                 (q, short)
             })
             .collect();
+        let enums = gen::enum_types(&sigs);
         let externs = sigs
             .iter()
             .filter(|s| s.call.is_some())
@@ -72,6 +75,7 @@ impl CrateHost {
             stubs: HashMap::new(),
             release: Default::default(),
             type_names,
+            enums,
         }
     }
 
@@ -132,12 +136,50 @@ pub(crate) fn gate_requests(sig: &CrateFnSig) -> Vec<(EffectKind, Option<String>
 impl Interpreter {
     /// Attach the crate host before loading the program, so the preflight knows which crate calls run here.
     pub fn attach_crate_host(&mut self, h: CrateHost) {
-        self.crate_host = Some(Rc::new(h));
+        self.attach_shared_crate_host(Rc::new(h));
     }
 
     /// The same host for several interpreters on one thread (one process for a whole `wj test` run).
     pub fn attach_shared_crate_host(&mut self, h: Rc<CrateHost>) {
+        // a crate enum is an enum of the program's, named by its crate path: `demo::Kind::A` builds and matches it
+        for (q, variants, _) in &h.enums {
+            let variants: Vec<VariantDef> = variants
+                .iter()
+                .map(|v| VariantDef {
+                    name: Box::leak(v.clone().into_boxed_str()),
+                    kind: VariantKind::Unit,
+                })
+                .collect();
+            let rc_variants = variants.iter().map(|v| Rc::from(v.name)).collect();
+            self.enums.insert(
+                q.clone(),
+                EnumDef {
+                    module: 0,
+                    variants,
+                    rc_name: Rc::from(q.as_str()),
+                    rc_variants,
+                },
+            );
+        }
         self.crate_host = Some(h);
+    }
+
+    /// `demo::Kind::A` (written in full, or through `use demo::Kind`) when it names a variant of a crate enum.
+    pub(crate) fn crate_enum_variant(&self, path: &str) -> Option<(String, usize)> {
+        let h = self.crate_host.as_ref()?;
+        let (en, var) = path.rsplit_once("::")?;
+        let (_, variants, _) = h.enums.iter().find(|(q, ..)| q == en)?;
+        Some((en.to_string(), variants.iter().position(|v| v == var)?))
+    }
+
+    /// A crate enum (`demo::Kind`) whose surface does not claim `derive`: the compiled build could not use it so.
+    pub(crate) fn crate_enum_lacks(&self, ty: &str, derive: &str) -> bool {
+        let Some(h) = self.crate_host.as_ref() else {
+            return false;
+        };
+        h.enums
+            .iter()
+            .any(|(q, _, derives)| q == ty && !derives.iter().any(|d| d == derive))
     }
 
     /// `crate::Type::method` when `recv` is a handle to an opaque crate value whose surface declares `method`.

@@ -94,6 +94,7 @@ pub(crate) fn signatures(
             krate: &s.crate_name,
             types: &s.types,
             imports: &imports,
+            enums: &s.enums,
             self_ty: None,
         };
         let methods = s.methods.iter().map(|(t, f)| {

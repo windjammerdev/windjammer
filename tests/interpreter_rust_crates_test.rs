@@ -579,3 +579,180 @@ fn an_unknown_crate_in_the_repl_is_an_error_not_a_stack_overflow() {
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     assert!(stdout(&o).contains("alive") && String::from_utf8_lossy(&o.stderr).contains("nosuchcrate::f"), "{}", text(&o));
 }
+
+const KINDS_LIB: &str = r#"
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind { Small, Large, Huge }
+pub fn classify(n: i64) -> Kind { if n < 10 { Kind::Small } else if n < 100 { Kind::Large } else { Kind::Huge } }
+pub fn next(k: Kind) -> Kind { match k { Kind::Small => Kind::Large, _ => Kind::Huge } }
+pub fn name(k: Kind) -> String { format!("{k:?}") }
+pub fn all() -> Vec<Kind> { vec![Kind::Small, Kind::Large, Kind::Huge] }
+"#;
+
+const KINDS_SURFACE: &str = "\
+@derive(Copy, Clone, PartialEq)
+pub enum Kind {
+    Small,
+    Large,
+    Huge,
+}
+
+pub fn classify(n: i64) -> Kind
+pub fn next(k: Kind) -> Kind
+pub fn name(k: Kind) -> string
+pub fn all() -> Vec<Kind>
+";
+
+const KINDS_MAIN: &str = "\
+use kinds
+use kinds::Kind
+
+fn label(k: Kind) -> string {
+    match k {
+        Kind::Small => \"s\",
+        Kind::Large => \"l\",
+        Kind::Huge => \"h\",
+    }
+}
+
+fn main() {
+    println(\"${label(kinds::classify(50))} ${label(kinds::classify(500))}\")
+    let n = kinds::next(Kind::Small)
+    if n == Kind::Large {
+        println(\"next is large\")
+    }
+    println(kinds::name(kinds::Kind::Huge))
+    for x in kinds::all() {
+        println(label(x))
+    }
+    match kinds::classify(1) {
+        kinds::Kind::Small => println(\"small\"),
+        _ => println(\"other\"),
+    }
+}
+";
+
+/// A project with the `kinds` path crate (`lib`) next to it and `surface` as rust/kinds.wji.
+fn kinds_project(lib: &str, surface: &str, main: &str) -> Project {
+    let p = Project::new("kinds = { path = \"../kinds\" }\n", main);
+    let c = p.root.parent().unwrap().join("kinds");
+    std::fs::create_dir_all(c.join("src")).unwrap();
+    std::fs::write(
+        c.join("Cargo.toml"),
+        "[package]\nname = \"kinds\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    std::fs::write(c.join("src/lib.rs"), lib).unwrap();
+    std::fs::create_dir_all(p.root.join("rust")).unwrap();
+    std::fs::write(p.root.join("rust/kinds.wji"), surface).unwrap();
+    Project {
+        allow: Some("ffi=kinds"),
+        ..p
+    }
+}
+
+#[test]
+fn crate_unit_enums_cross_as_values_and_match_the_compiled_build() {
+    let p = kinds_project(KINDS_LIB, KINDS_SURFACE, KINDS_MAIN);
+    let i = p.interp(&[]);
+    assert!(i.status.success(), "{}", text(&i));
+    assert_eq!(
+        stdout(&i),
+        "l h\nnext is large\nHuge\ns\nl\nh\nsmall\n",
+        "{}",
+        text(&i)
+    );
+    equivalent(&i, &p.compiled()).unwrap();
+}
+
+#[test]
+fn replay_answers_enum_calls_without_the_host() {
+    let p = kinds_project(KINDS_LIB, KINDS_SURFACE, KINDS_MAIN).private_cache();
+    let rec = p.interp(&["--record", "run.wjlog"]);
+    assert!(rec.status.success(), "{}", text(&rec));
+    poison(&p.hosts());
+    let rep = p.interp(&["--replay", "run.wjlog"]);
+    assert!(rep.status.success(), "{}", text(&rep));
+    assert_eq!(stdout(&rep), stdout(&rec));
+}
+
+/// Both builds refuse the project, and say `why` (a rustc error code or message).
+fn both_builds_fail(p: &Project, why: &str) {
+    let i = p.interp(&[]);
+    assert!(
+        !i.status.success() && text(&i).contains(why),
+        "interpreted: expected a failure naming {why}\n{}",
+        text(&i)
+    );
+    let c = p.compiled();
+    assert!(
+        !c.status.success() && text(&c).contains(why),
+        "compiled: expected a failure naming {why}\n{}",
+        text(&c)
+    );
+}
+
+#[test]
+fn a_surface_claiming_a_derive_the_crate_lacks_fails_both_builds() {
+    let surface = KINDS_SURFACE.replace(
+        "@derive(Copy, Clone, PartialEq)",
+        "@derive(Copy, Clone, PartialEq, Default)",
+    );
+    both_builds_fail(
+        &kinds_project(KINDS_LIB, &surface, KINDS_MAIN).private_cache(),
+        "the trait bound `Kind: Default` is not satisfied",
+    );
+}
+
+#[test]
+fn a_crate_enum_with_a_variant_the_surface_omits_fails_both_builds() {
+    let lib = KINDS_LIB.replace("Small, Large, Huge }", "Small, Large, Huge, Tiny }");
+    both_builds_fail(
+        &kinds_project(&lib, KINDS_SURFACE, KINDS_MAIN).private_cache(),
+        "Kind::Tiny` not covered",
+    );
+}
+
+#[test]
+fn a_non_exhaustive_crate_enum_fails_both_builds() {
+    let lib = KINDS_LIB.replace("pub enum Kind", "#[non_exhaustive]\npub enum Kind");
+    both_builds_fail(
+        &kinds_project(&lib, KINDS_SURFACE, KINDS_MAIN).private_cache(),
+        "E0004",
+    );
+}
+
+#[test]
+fn an_undeclared_variant_and_eq_without_a_partialeq_claim_are_wj0050() {
+    let main = KINDS_MAIN.replace(
+        "println(kinds::name(kinds::Kind::Huge))",
+        "println(kinds::name(kinds::Kind::Gigantic))",
+    );
+    let o = kinds_project(KINDS_LIB, KINDS_SURFACE, &main).wj(&["check", "."]);
+    assert!(
+        !o.status.success()
+            && text(&o).contains("variant `Gigantic` is not declared for enum `kinds::Kind`"),
+        "{}",
+        text(&o)
+    );
+
+    let surface = KINDS_SURFACE.replace("@derive(Copy, Clone, PartialEq)", "@derive(Copy, Clone)");
+    let o = kinds_project(KINDS_LIB, &surface, KINDS_MAIN).wj(&["check", "."]);
+    assert!(
+        !o.status.success() && text(&o).contains("`==` on enum `kinds::Kind`"),
+        "{}",
+        text(&o)
+    );
+
+    // compared through variables the checker cannot see the type of: the interpreter refuses at the comparison
+    let main = KINDS_MAIN.replace(
+        "    if n == Kind::Large {",
+        "    let want = Kind::Large\n    if n == want {",
+    );
+    let i = kinds_project(KINDS_LIB, &surface, &main).interp(&[]);
+    assert!(
+        !i.status.success() && text(&i).contains("does not declare `@derive(PartialEq)`"),
+        "{}",
+        text(&i)
+    );
+}

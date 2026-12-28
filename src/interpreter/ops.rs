@@ -2,7 +2,7 @@
 //! IEEE floats, string concatenation, comparison, and user operator overloading.
 
 use super::engine::Interpreter;
-use super::error::{panic_ctl, unsupported, R};
+use super::error::{panic_ctl, semantic, unsupported, R};
 use super::int::IntTy;
 use super::value::*;
 use crate::parser::{BinaryOp, CompoundOp};
@@ -193,6 +193,14 @@ impl Interpreter {
     fn compare_or_fail(&mut self, op: BinaryOp, l: &Value, r: &Value) -> R {
         if matches!(op, BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge) {
             // user PartialEq / PartialOrd / Ord impls take precedence over structure
+            if let Value::Enum(e) = l {
+                if self.crate_enum_lacks(&e.ty, "PartialEq") {
+                    return Err(semantic(format!(
+                        "comparing `{}` values: its surface does not declare `@derive(PartialEq)` (ADR-0026)",
+                        e.ty
+                    )));
+                }
+            }
             if matches!(l, Value::Struct(_) | Value::Enum(_)) {
                 let tn = l.type_name();
                 if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {

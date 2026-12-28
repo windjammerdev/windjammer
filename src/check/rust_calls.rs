@@ -5,6 +5,8 @@
 //! `crate::f(..)` or `f(..)` brought in by `use crate::f` / `use crate::*`. A call into a crate with no
 //! surface at all (hand-written or generated into `.wj-cache`) is `W0014` with the exact `wj rust-surface`
 //! command; the effect pass still attributes it (`ir::effect_facts`). Stale generated surfaces: `rust_surface_health`.
+//! Crate enums: `WJ0050` for a variant the surface does not declare (`demo::Kind::Z`, or `Kind::Z` after
+//! `use demo::Kind`) and for `==` / `!=` with a variant of an enum whose surface does not claim `@derive(PartialEq)`.
 //!
 //! `crates` is the test view (`package::Entry::Test`: `[dev-dependencies]` included). Whether a file may name a
 //! dev-dependency is decided per file by `Entry::of_source`: from a program or library file, a `use` of or a call
@@ -15,8 +17,9 @@ use super::locate::Locator;
 use super::semantic::{check_literal, walk_block, walk_expr, Index, Visitor};
 use crate::diagnostics::{Diagnostic, SourceIndex, Span};
 use crate::package::entry::{dev_dependency_message, Entry};
-use crate::package::rust_surface::{RustCrates, Surface};
-use crate::parser::ast::core::{Expression, Item};
+use crate::package::rust_surface::{RustCrates, Surface, UnitEnum};
+use crate::parser::ast::core::{Expression, Item, Pattern};
+use crate::parser::BinaryOp;
 use crate::source_map::Location;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -96,6 +99,9 @@ fn imports(crates: &RustCrates, items: &[Item<'_>]) -> HashMap<String, (String, 
         if path.len() == 2 && last == "*" {
             for f in &s.fns {
                 out.insert(f.name.clone(), (head.clone(), f.name.clone()));
+            }
+            for e in &s.enums {
+                out.insert(e.name.clone(), (head.clone(), e.name.clone()));
             }
         } else if path.len() == 2 {
             out.insert(alias.clone().unwrap_or_else(|| last.clone()), (head.clone(), last.clone()));
@@ -267,13 +273,110 @@ impl Calls<'_, '_> {
     }
 }
 
+impl Calls<'_, '_> {
+    /// `demo::Kind::A` or (after `use demo::Kind`) `Kind::A`: the crate, its surface enum and the variant written.
+    fn crate_variant<'n>(&self, written: &'n str) -> Option<(String, &UnitEnum, &'n str)> {
+        let segs: Vec<&str> = written.split("::").collect();
+        let (krate, ty, var) = match segs[..] {
+            [c, t, v] if self.crates.surface(c).is_some() => (c.to_string(), t.to_string(), v),
+            [t, v] => self
+                .imports
+                .get(t)
+                .map(|(c, t)| (c.clone(), t.clone(), v))?,
+            _ => return None,
+        };
+        let e = self.crates.surface(&krate)?.enum_named(&ty)?;
+        Some((krate, e, var))
+    }
+
+    fn variant(&mut self, written: &str, loc: &Option<Location>) {
+        let Some((krate, e, var)) = self.crate_variant(written) else {
+            return;
+        };
+        if e.variants.iter().any(|v| v == var) {
+            return;
+        }
+        let s = self.crates.surface(&krate).expect("crate_variant found it");
+        let mut d = Diagnostic::error(
+            "WJ0050",
+            format!("variant `{var}` is not declared for enum `{krate}::{}` in the signature surface of Rust crate `{krate}`", e.name),
+        );
+        let at = if loc.is_some() {
+            self.span(loc, var)
+        } else {
+            self.loc.path_use(written)
+        };
+        if let Some(sp) = at {
+            d = d.at(sp.with_label("not in the surface"));
+        }
+        let help = format!("the surface declares {}", e.variants.join(", "));
+        self.out.push(
+            d.with_help(help)
+                .with_note(format!("declared in {}", s.path.display())),
+        );
+    }
+
+    fn equality(&mut self, op: BinaryOp, sides: [&Expression<'_>; 2]) {
+        if !matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
+            return;
+        }
+        for side in sides {
+            let Expression::Identifier { name, location } = side else {
+                continue;
+            };
+            let Some((krate, e, var)) = self.crate_variant(name) else {
+                continue;
+            };
+            if e.derives.iter().any(|d| d == "PartialEq") {
+                return;
+            }
+            let ty = format!("{krate}::{}", e.name);
+            let mut d = Diagnostic::error(
+                "WJ0050",
+                format!("`{}` on enum `{ty}`, whose signature surface does not declare `@derive(PartialEq)`", if op == BinaryOp::Eq { "==" } else { "!=" }),
+            );
+            if let Some(sp) = self.span(location, var) {
+                d = d.at(sp.with_label("compared here"));
+            }
+            let path = self
+                .crates
+                .surface(&krate)
+                .map(|s| s.path.display().to_string())
+                .unwrap_or_default();
+            self.out.push(d.with_help(format!(
+                "if the crate derives it, add `@derive(PartialEq)` above `pub enum {}` in {path}; otherwise use `match`",
+                e.name
+            )));
+            return;
+        }
+    }
+}
+
 impl Visitor for Calls<'_, '_> {
     fn expr(&mut self, e: &Expression<'_>) {
-        if let Expression::Call { function, arguments, .. } = e {
-            if let Expression::Identifier { name, location } = function {
+        match e {
+            Expression::Call {
+                function: Expression::Identifier { name, location },
+                arguments,
+                ..
+            } => {
                 let (name, location) = (name.clone(), location.clone());
                 self.call(&name, &location, arguments);
             }
+            Expression::Identifier { name, location } if name.contains("::") => {
+                let (name, location) = (name.clone(), location.clone());
+                self.variant(&name, &location);
+            }
+            Expression::Binary {
+                left, op, right, ..
+            } => self.equality(*op, [left, right]),
+            _ => {}
+        }
+    }
+
+    fn pattern(&mut self, p: &Pattern<'_>) {
+        if let Pattern::EnumVariant(name, _) = p {
+            self.variant(&name.clone(), &None);
         }
     }
 

@@ -175,6 +175,8 @@ Hand-writing surfaces was the cost of option A. The generator removes it:
 3. Host-bridge shims generated from surfaces (scalars and strings, ADR-0023's ABI), so surfaced crates run
    interpreted; acceptance: the strsim fixture prints the same output interpreted and compiled.
 4. Opaque handles for crate types (`pub struct Regex` in a surface, methods as `fn(self: Regex, ..)`).
+   Crate enums whose variants carry no data are declared as `pub enum` with their derive claims (ADR-0031,
+   "Crate enums without data").
 
 ## Consequences
 - "Use any Rust crate" becomes: add the dependency, describe the functions you call in `rust/<crate>.wji`, call them.

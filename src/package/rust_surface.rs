@@ -61,6 +61,8 @@ pub struct Surface {
     pub types: Vec<String>,
     /// Methods and associated functions of those types (`impl Regex { pub fn new(..) -> .. }`): `(type, decl)`.
     pub methods: Vec<(String, &'static FunctionDecl<'static>)>,
+    /// Crate enums whose variants carry no data (`pub enum Kind { A, B }`), every variant listed.
+    pub enums: Vec<UnitEnum>,
     /// Types of other surfaced crates this surface names (`use probe::{Device}`), validated by [`load`].
     pub imports: Vec<SurfaceImport>,
     pub problems: Vec<SurfaceProblem>,
@@ -70,7 +72,25 @@ pub struct Surface {
     pub skipped: Vec<(String, String)>,
 }
 
+/// A crate enum declared in a surface: unit variants only, in the crate's order (the wire sends the index).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnitEnum {
+    pub name: String,
+    pub variants: Vec<String>,
+    /// `@derive(..)` claims (`Copy`, `Clone`, `PartialEq`, `Default`), checked against the crate when the host or
+    /// the compiled build is built.
+    pub derives: Vec<String>,
+}
+
+/// The derives a surface may claim for a crate type.
+pub const SURFACE_DERIVES: &[&str] = &["Copy", "Clone", "Default", "PartialEq"];
+
 impl Surface {
+    /// The surface enum `name`, if it declares one.
+    pub fn enum_named(&self, name: &str) -> Option<&UnitEnum> {
+        self.enums.iter().find(|e| e.name == name)
+    }
+
     /// A free function (`levenshtein`) or a method of an opaque type (`Regex::new`).
     pub fn get(&self, name: &str) -> Option<&'static FunctionDecl<'static>> {
         match name.split_once("::") {
@@ -369,6 +389,7 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
     let mut fns = Vec::new();
     let mut types: Vec<String> = Vec::new();
     let mut methods = Vec::new();
+    let mut enums: Vec<UnitEnum> = Vec::new();
     let mut imports: Vec<SurfaceImport> = Vec::new();
     let mut lexer = crate::lexer::Lexer::new(&text);
     let tokens = lexer.tokenize_with_locations();
@@ -407,6 +428,40 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
                         line: location.as_ref().map(|l| l.line).unwrap_or(0),
                         message: format!("`struct {}` has fields or type parameters: a surface declares an opaque crate type as `pub struct {} {{}}` (ADR-0031)", decl.name, decl.name),
                     }),
+                    Item::Enum { decl, location } => {
+                        let line = location.as_ref().map(|l| l.line).unwrap_or(0);
+                        let with_data: Vec<&str> = decl
+                            .variants
+                            .iter()
+                            .filter(|v| !matches!(v.data, crate::parser::EnumVariantData::Unit))
+                            .map(|v| v.name.as_str())
+                            .collect();
+                        let unknown: Vec<&str> = decl.derives.iter().map(String::as_str).filter(|d| !SURFACE_DERIVES.contains(d)).collect();
+                        if !decl.type_params.is_empty() {
+                            problems.push(SurfaceProblem { line, message: format!("`enum {}` is generic: a surface declares only enums without type parameters", decl.name) });
+                        } else if !with_data.is_empty() {
+                            problems.push(SurfaceProblem {
+                                line,
+                                message: format!(
+                                    "`enum {}`: variant `{}` carries data; a surface declares only enums whose variants carry none (`pub enum {} {{ A, B }}`)",
+                                    decl.name, with_data[0], decl.name
+                                ),
+                            });
+                        } else if decl.variants.is_empty() {
+                            problems.push(SurfaceProblem { line, message: format!("`enum {}` lists no variants: a surface lists every variant of the crate enum", decl.name) });
+                        } else if !unknown.is_empty() {
+                            problems.push(SurfaceProblem {
+                                line,
+                                message: format!("`enum {}`: `@derive({})` cannot be claimed for a crate type (only {})", decl.name, unknown[0], SURFACE_DERIVES.join(", ")),
+                            });
+                        } else {
+                            enums.push(UnitEnum {
+                                name: decl.name.clone(),
+                                variants: decl.variants.iter().map(|v| v.name.clone()).collect(),
+                                derives: decl.derives.clone(),
+                            });
+                        }
+                    }
                     Item::Impl { block, location } if block.trait_name.is_none() && block.type_params.is_empty() => {
                         let line = location.as_ref().map(|l| l.line).unwrap_or(0);
                         for f in &block.functions {
@@ -422,7 +477,7 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
                     }
                     _ => problems.push(SurfaceProblem {
                         line: 0,
-                        message: "a surface may only contain `fn` declarations, opaque types (`pub struct T {}`), their `impl` blocks and `use other_crate::{Type}` imports (ADR-0026, ADR-0031)".to_string(),
+                        message: "a surface may only contain `fn` declarations, opaque types (`pub struct T {}`), their `impl` blocks, enums whose variants carry no data and `use other_crate::{Type}` imports (ADR-0026, ADR-0031)".to_string(),
                     }),
                 }
             }
@@ -459,6 +514,7 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
         fns,
         types,
         methods,
+        enums,
         imports,
         problems,
         generated,
@@ -492,6 +548,37 @@ mod tests {
         assert!(s.get("Counter::nope").is_none() && s.get("bump").is_none());
         let bad = surface("pub struct P {\n    x: int,\n}\nimpl Q {\n    pub fn f()\n}\n");
         assert_eq!(bad.problems.len(), 2, "{:?}", bad.problems);
+    }
+
+    #[test]
+    fn unit_enums_are_collected_with_their_derives() {
+        let s = surface("@derive(Copy, Clone, PartialEq)\npub enum Kind {\n    A,\n    B,\n    C,\n}\n\npub enum Plain {\n    X,\n}\n\npub fn kind_of(n: i64) -> Kind\n");
+        assert!(s.problems.is_empty(), "{:?}", s.problems);
+        assert_eq!(s.enums.len(), 2);
+        let k = s.enum_named("Kind").unwrap();
+        assert_eq!(k.variants, ["A", "B", "C"]);
+        assert_eq!(k.derives, ["Copy", "Clone", "PartialEq"]);
+        assert!(s.enum_named("Plain").unwrap().derives.is_empty());
+        let bad = surface("pub enum D {\n    A(int),\n    B,\n}\npub enum G<T> {\n    A,\n}\n@derive(Debug)\npub enum H {\n    A,\n}\n");
+        assert_eq!(bad.problems.len(), 3, "{:?}", bad.problems);
+        assert!(
+            bad.problems[0].message.contains("variant `A` carries data"),
+            "{:?}",
+            bad.problems
+        );
+        assert!(
+            bad.problems[1].message.contains("generic"),
+            "{:?}",
+            bad.problems
+        );
+        assert!(
+            bad.problems[2]
+                .message
+                .contains("`@derive(Debug)` cannot be claimed"),
+            "{:?}",
+            bad.problems
+        );
+        assert!(bad.enums.is_empty());
     }
 
     #[test]

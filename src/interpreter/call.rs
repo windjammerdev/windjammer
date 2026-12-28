@@ -33,6 +33,9 @@ impl Interpreter {
                     full.push_str("::");
                     full.push_str(r);
                 }
+                if let Some((en, idx)) = self.crate_enum_variant(&full) {
+                    return Ok(Some(Resolved::Variant(en, idx)));
+                }
                 Ok(Some(Resolved::Builtin(full)))
             }
             Import::Module(m) => {
@@ -112,6 +115,12 @@ impl Interpreter {
     fn resolve_in_module(&mut self, module: usize, segs: &[&str]) -> R<Option<Resolved>> {
         if segs.is_empty() {
             return Ok(None);
+        }
+        // `demo::Kind::A` with no `use demo`
+        if segs.len() > 2 && self.crate_host.is_some() {
+            if let Some((en, idx)) = self.crate_enum_variant(&segs.join("::")) {
+                return Ok(Some(Resolved::Variant(en, idx)));
+            }
         }
         let first = segs[0];
         let rest = &segs[1..];

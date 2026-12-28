@@ -17,6 +17,7 @@
 //! | 11 | tuple | u32 count, items |
 //! | 12 | handle (opaque crate value) | u64 id in the host's table |
 //! | 13 | block (packed `Vec<u8>` / `Vec<u32>` / `Vec<f32>` / `Vec<i32>`) | kind byte, u32 count, count raw little-endian elements |
+//! | 14 | crate enum whose variants carry no data | u32 variant index, in the surface's (and the crate's) order |
 //!
 //! A block is used for EVERY value the surface declares as a `Vec` of `u8` (kind 1), `u32` (2), `f32` (3) or `i32` (4), in
 //! both directions; the plain `Vec` tag (6) is never accepted there (fail closed: a host that disagrees is an error).
@@ -27,7 +28,7 @@
 
 use super::super::int::IntTy;
 use super::super::place::deref_value;
-use super::super::value::{carrier_to_f32_bits, FloatTy, Payload, Value};
+use super::super::value::{carrier_to_f32_bits, EnumVal, FloatTy, Name, Payload, Value};
 use super::super::vecbody::{Packed, VecBody};
 use std::rc::Rc;
 use super::sig::WireTy;
@@ -46,6 +47,7 @@ pub const ERR: u8 = 10;
 pub const TUPLE: u8 = 11;
 pub const HANDLE: u8 = 12;
 pub const BLOCK: u8 = 13;
+pub const ENUM: u8 = 14;
 
 /// Block element kinds (the second byte of a block).
 pub const K_U8: u8 = 1;
@@ -226,6 +228,15 @@ pub fn encode_limited(v: &Value, t: &WireTy, out: &mut Vec<u8>, limit: usize) ->
             }
             _ => return Err(bad()),
         },
+        (
+            WireTy::Enum {
+                qual: q, variants, ..
+            },
+            Value::Enum(ev),
+        ) if &*ev.ty == q.as_str() && (ev.idx as usize) < variants.len() => {
+            out.push(ENUM);
+            out.extend_from_slice(&ev.idx.to_le_bytes());
+        }
         (WireTy::Result(a, b), Value::Enum(ev)) if &*ev.ty == "Result" => {
             let Payload::Tuple(p) = &ev.payload else { return Err(bad()) };
             let x = p.first().ok_or_else(bad)?;
@@ -323,6 +334,27 @@ fn decode_in(inp: &mut &[u8], t: &WireTy, mk: MakeHandle<'_>, limit: usize) -> R
             let id = u64::from_le_bytes(take(inp, 8)?.try_into().unwrap());
             mk(q, id)
         }
+        (
+            WireTy::Enum {
+                qual: q, variants, ..
+            },
+            ENUM,
+        ) => {
+            let i = u32_at(inp)?;
+            let v = variants.get(i as usize).ok_or_else(|| {
+                format!(
+                    "the crate host sent variant {i} of `{}`, which declares {}",
+                    show(t),
+                    variants.len()
+                )
+            })?;
+            Value::Enum(Rc::new(EnumVal {
+                ty: Name::from(q.as_str()),
+                variant: Name::from(v.as_str()),
+                idx: i,
+                payload: Payload::Unit,
+            }))
+        }
         _ => return Err(bad()),
     })
 }
@@ -339,7 +371,9 @@ pub fn show(t: &WireTy) -> String {
         WireTy::Option(e) => format!("Option<{}>", show(e)),
         WireTy::Result(a, b) => format!("Result<{}, {}>", show(a), show(b)),
         WireTy::Tuple(ts) => format!("({})", ts.iter().map(show).collect::<Vec<_>>().join(", ")),
-        WireTy::Handle(q) => q.rsplit("::").next().unwrap_or(q).to_string(),
+        WireTy::Handle(q) | WireTy::Enum { qual: q, .. } => {
+            q.rsplit("::").next().unwrap_or(q).to_string()
+        }
     }
 }
 
@@ -402,6 +436,47 @@ mod tests {
         assert_eq!(super::super::handle::parts(back.as_option().unwrap().unwrap()), Some(("ctr::Counter", 9)));
         let other = super::super::handle::value("ctr::Other", "Other", 1, None);
         assert!(encode(&other, &WireTy::Handle("ctr::Counter".into()), &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn crate_enums_cross_as_the_variant_index() {
+        let t = WireTy::Enum {
+            qual: "demo::Kind".into(),
+            variants: vec!["A".into(), "B".into(), "C".into()],
+            derives: vec![],
+        };
+        for (i, name) in ["A", "B", "C"].iter().enumerate() {
+            let v = Value::Enum(Rc::new(EnumVal {
+                ty: Name::from("demo::Kind"),
+                variant: Name::from(*name),
+                idx: i as u32,
+                payload: Payload::Unit,
+            }));
+            let mut b = Vec::new();
+            encode(&v, &t, &mut b).unwrap();
+            assert_eq!(b, [14, i as u8, 0, 0, 0]);
+            let back = round(v, t.clone());
+            assert!(
+                matches!(&back, Value::Enum(e) if &*e.ty == "demo::Kind" && &*e.variant == *name && e.idx == i as u32),
+                "{back:?}"
+            );
+        }
+        // another enum's value, a variant past the surface's list and a wrong tag are errors
+        let other = Value::Enum(Rc::new(EnumVal {
+            ty: Name::from("demo::Other"),
+            variant: Name::from("A"),
+            idx: 0,
+            payload: Payload::Unit,
+        }));
+        assert!(encode(&other, &t, &mut Vec::new())
+            .unwrap_err()
+            .contains("expected Kind"));
+        assert!(decode(&mut &[14u8, 3, 0, 0, 0][..], &t)
+            .unwrap_err()
+            .contains("variant 3 of `Kind`, which declares 3"));
+        assert!(decode(&mut &[1u8; 17][..], &t)
+            .unwrap_err()
+            .contains("tag 1 where the surface declares Kind"));
     }
 
     #[test]

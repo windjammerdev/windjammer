@@ -26,6 +26,14 @@ pub enum WireTy {
     Tuple(Vec<WireTy>),
     /// An opaque crate type (`crate::Type`, ADR-0031): the value lives in the host, the program holds a handle.
     Handle(String),
+    /// A crate enum whose variants carry no data (`crate::Kind`, every variant in the crate's order): it crosses as
+    /// the variant's index, and the host matches every variant by name, so a crate enum that differs fails its build.
+    /// `derives` are the surface's `@derive(..)` claims, which the host build checks against the crate.
+    Enum {
+        qual: String,
+        variants: Vec<String>,
+        derives: Vec<String>,
+    },
 }
 
 /// How a parameter is handed to the crate function.
@@ -77,6 +85,8 @@ pub struct Opaque<'a> {
     pub imports: &'a [(String, String)],
     /// The type of the `impl` block being read (what `Self` names).
     pub self_ty: Option<&'a str>,
+    /// The surface's enums whose variants carry no data.
+    pub enums: &'a [crate::package::rust_surface::UnitEnum],
 }
 
 impl Opaque<'_> {
@@ -89,6 +99,15 @@ impl Opaque<'_> {
             .iter()
             .find(|(local, _)| local == name)
             .map(|(_, qualified)| WireTy::Handle(qualified.clone()))
+    }
+
+    fn unit_enum(&self, name: &str) -> Option<WireTy> {
+        let e = self.enums.iter().find(|e| e.name == name)?;
+        Some(WireTy::Enum {
+            qual: format!("{}::{name}", self.krate),
+            variants: e.variants.clone(),
+            derives: e.derives.clone(),
+        })
     }
 }
 
@@ -116,7 +135,10 @@ pub fn wire_in(t: &Type, o: &Opaque<'_>) -> Result<WireTy, String> {
             "bool" => WireTy::Bool,
             "char" => WireTy::Char,
             "string" | "String" | "str" => WireTy::Str,
-            n => match (INTS.iter().find(|i| **i == n), o.handle(n)) {
+            n => match (
+                INTS.iter().find(|i| **i == n),
+                o.handle(n).or_else(|| o.unit_enum(n)),
+            ) {
                 (Some(i), _) => WireTy::Int(i),
                 (None, Some(h)) => h,
                 (None, None) => return Err(shown()),
@@ -149,7 +171,7 @@ fn param_in(t: &Type, o: &Opaque<'_>) -> Result<(Pass, WireTy), String> {
     }
 }
 
-const SUPPORTED: &str = "the crate host carries integers, floats, bool, char, string, Vec, Option, Result, tuples, opaque types declared as `pub struct T {}` and references to them";
+const SUPPORTED: &str = "the crate host carries integers, floats, bool, char, string, Vec, Option, Result, tuples, opaque types declared as `pub struct T {}`, enums whose variants carry no data, and references to them";
 
 /// The host signature of one surface function, or why it cannot cross (naming the function and the type).
 #[cfg(test)]
@@ -270,6 +292,7 @@ mod tests {
         let free = Opaque {
             krate: "ctr",
             types: &s.types,
+            enums: &s.enums,
             ..Opaque::default()
         };
         let total = crate_fn_sig_in(&free, s.get("total").unwrap()).unwrap();
@@ -302,6 +325,7 @@ mod tests {
             types: &s.types,
             imports: &imports,
             self_ty: None,
+            enums: &s.enums,
         };
         let h = WireTy::Handle("probe::Device".into());
         let open = crate_fn_sig_in(&o, s.get("open_fake").unwrap()).unwrap();

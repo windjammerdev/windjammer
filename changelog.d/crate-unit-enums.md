@@ -1,0 +1,2 @@
+### Added
+- **Rust crate enums whose variants carry no data cross into Windjammer.** Declare one in `rust/<crate>.wji` as `pub enum Kind { Small, Large }` with the derives it relies on (`@derive(Copy, Clone, PartialEq)`); its values pass to and from crate functions, match and compare in both interpreted and compiled builds. Both builds check the surface against the crate: a missing or extra variant, or a derive claim the crate does not keep, fails the build. `wj check` reports a variant the surface does not declare, and `==` without a `PartialEq` claim, as WJ0050.
