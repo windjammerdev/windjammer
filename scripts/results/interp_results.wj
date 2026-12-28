@@ -534,7 +534,7 @@ const RUST_TEXT_DIR: string = "src/codegen/rust/"
 /// The forms that have no literal for a `[tool_words]` row to name.
 const NO_LITERAL: [string; 3] = ["fallback_legacy", "name_test_calls", "rust_text_searches"]
 /// Tables that a test writes from the declarations.
-const GENERATED_TABLES: [string; 1] = ["src/stdlib_surface/std_functions_table.rs"]
+const GENERATED_TABLES: [string; 2] = ["src/stdlib_surface/std_functions_table.rs", "src/codegen/go/emit/runtime_names.rs"]
 
 /// The Windjammer std module names: file stems and directory names under std/.
 fn wj_std_modules(root: string) -> Vec<string> {

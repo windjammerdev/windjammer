@@ -1005,7 +1005,7 @@
 "src/analyzer/task_captures.rs::THREAD_BOUND" = 4
 
 # ratchet-raise 58: newly counted form; the sites were there before
-"src/codegen/go/emit/names.rs::RESERVED" = 56
+"src/codegen/go/emit/names.rs::RESERVED" = 58
 
 # ratchet-raise 51: newly counted form; the sites were there before
 "src/codegen/javascript/emit/names.rs::RESERVED" = 51
@@ -2394,14 +2394,8 @@
 # ratchet-raise 1: prefix of generated names
 "src/codegen/go/emit/names.rs::GENERATED" = 1
 
-# ratchet-raise 2: word of the target language: a Go keyword
-"src/codegen/go/emit/names.rs::func" = 2
-
 # ratchet-raise 1: prefix of generated names
 "src/codegen/go/emit/names.rs::u_" = 1
-
-# ratchet-raise 2: word of the target language: a Go keyword
-"src/codegen/go/emit/names.rs::var" = 2
 
 # ratchet-raise 1: word of the target language: a member every JavaScript object has
 "src/codegen/javascript/emit/names.rs::__proto__" = 1

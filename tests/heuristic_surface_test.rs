@@ -7,7 +7,7 @@
 //! `other_comparisons`, `name_test_calls` and `rust_text_searches`. `elsewhere` holds one row for every other file of
 //! `src/`, all forms together, so a guess that moves out of the counted directories is not a guess less.
 //! `tool_words` holds the literals that look like names and guess nothing: a word that a tool or the file system defines
-//! (a cfg key, a file extension). Each has a row of its own, `file::word`, that says who defines it.
+//! (a cfg key, a file extension, a word of Go). Each has a row of its own, `file::word`, that says who defines it.
 //! The numbers in `docs/heuristic-allowlist.toml` are CEILINGS: measured must stay `<=` them (a lower
 //! measurement only prints `can tighten`), and with `WJ_RATCHET_BASE` set also `<=` the count at the merge-base.
 //! The totals are published in `docs/spec/convergence-burndown.md` and must match the allow-list.
@@ -57,10 +57,16 @@ const COUNTED_DIRS: &[&str] = &[
 /// Where generated Rust text is searched instead of the fact that wrote it.
 const RUST_TEXT_DIR: &str = "src/codegen/rust/";
 /// Tables that a test writes from the declarations: the file and the test. No one keeps those names by hand.
-const GENERATED_TABLES: &[(&str, &str)] = &[(
-    "src/stdlib_surface/std_functions_table.rs",
-    "tests/std_functions_surface_test.rs",
-)];
+const GENERATED_TABLES: &[(&str, &str)] = &[
+    (
+        "src/stdlib_surface/std_functions_table.rs",
+        "tests/std_functions_surface_test.rs",
+    ),
+    (
+        "src/codegen/go/emit/runtime_names.rs",
+        "tests/go_runtime_names_test.rs",
+    ),
+];
 /// The allow-list sections of the counted directories, with the names the burn-down publishes.
 const SECTIONS: [(&str, &str); 9] = [
     ("name_matches", "H-NAME-MATCHES"),
@@ -85,6 +91,8 @@ const TOOL_WORD_OWNERS: &[&str] = &[
     "file extension",
     "directory name",
     "test switch of the interpreter",
+    "word of the target language",
+    "prefix of generated names",
 ];
 /// What has no literal to name in a `tool_words` row.
 const NO_LITERAL: &[&str] = &["fallback_legacy", "name_test_calls", "rust_text_searches"];
