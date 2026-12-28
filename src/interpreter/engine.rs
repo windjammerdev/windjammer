@@ -137,6 +137,10 @@ impl Scope {
     }
 }
 
+/// The impls of one generic trait for one type, each with its declared type argument. Shared, so that choosing among
+/// them does not copy the list.
+pub(crate) type ImplsBySource = Rc<Vec<(Type, Rc<FuncDef>)>>;
+
 /// Origin of the monotonic clock. The browser host (wasm32, ADR-0034) has no clock and always runs with deterministic
 /// time, so its epoch is never read.
 #[cfg(not(target_arch = "wasm32"))]
@@ -181,9 +185,9 @@ pub struct Interpreter {
     pub(crate) dup_types: Tracked<HashSet<String>>,
     pub(crate) dup_decls: Tracked<HashSet<String>>,
     pub(crate) type_key_memo: TypeKeyMemo,
-    pub(crate) from_impls: HashMap<String, Vec<(Type, Rc<FuncDef>)>>,
+    pub(crate) from_impls: HashMap<String, ImplsBySource>,
     /// `impl Mul<R> for T`: every impl of one operator method of a type with its declared right-hand type.
-    pub(crate) op_impls: HashMap<(String, String), Vec<(Type, Rc<FuncDef>)>>,
+    pub(crate) op_impls: HashMap<(String, String), ImplsBySource>,
     pub(crate) user_mutating: HashSet<String>,
     pub(crate) type_aliases: HashMap<String, Type>,
     pub(crate) globals: HashMap<(usize, String), Slot>,

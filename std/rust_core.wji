@@ -1175,6 +1175,18 @@ pub trait Integer<T> {
     @go(unsupported = "the Go backend has no integer lowering for this method yet")
     @example(given = "let x: u8 = 2", src = "x.saturating_pow(9)", expect = "255")
     fn saturating_pow(self, exp: u32) -> T;
+    @js(unsupported = "the JavaScript backend has no integer lowering for this method yet")
+    @go(unsupported = "the Go backend has no integer lowering for this method yet")
+    @example(given = "let x: u8 = 250", src = "x.overflowing_add(10).1", expect = "true")
+    fn overflowing_add(self, rhs: T) -> (T, bool);
+    @js(unsupported = "the JavaScript backend has no integer lowering for this method yet")
+    @go(unsupported = "the Go backend has no integer lowering for this method yet")
+    @example(given = "let x: u8 = 3", src = "x.overflowing_sub(5).0", expect = "254")
+    fn overflowing_sub(self, rhs: T) -> (T, bool);
+    @js(unsupported = "the JavaScript backend has no integer lowering for this method yet")
+    @go(unsupported = "the Go backend has no integer lowering for this method yet")
+    @example(given = "let x: u8 = 200", src = "x.overflowing_mul(2).0", expect = "144")
+    fn overflowing_mul(self, rhs: T) -> (T, bool);
     @js(emit = "({self} > {T.zero})")
     @go(emit = "({self} > 0)")
     @example(given = "let x: i32 = 5", src = "x.is_positive()", expect = "true")
@@ -1197,6 +1209,11 @@ pub trait Integer<T> {
     @example(given = "let x: u32 = 64", src = "x.is_power_of_two()", expect = "true")
     @rustc(on = "u64")
     fn is_power_of_two(self) -> bool;
+    @js(unsupported = "the JavaScript backend has no integer lowering for this method yet")
+    @go(unsupported = "the Go backend has no integer lowering for this method yet")
+    @example(given = "let x: u32 = 100", src = "x.next_power_of_two()", expect = "128")
+    @rustc(on = "u64")
+    fn next_power_of_two(self) -> T;
     @js(hook = "display")
     @go(hook = "display")
     @example(given = "let x: i32 = 42", src = "x.to_string()", expect = "42")

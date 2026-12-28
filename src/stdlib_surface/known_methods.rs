@@ -4,6 +4,7 @@
 //! implements. The agreement gates live with their consumers: `check::semantic::std_methods` (embedded std) and
 //! `tests/interpreter_method_parity_test.rs` (the interpreter registry).
 
+#[rustfmt::skip] // packed, so that a new name changes one line
 pub const KNOWN_METHODS: &[&str] = &[
     "about", "abs", "abs_diff", "accept", "acos", "add_days", "add_hours", "add_minutes",
     "add_result", "add_seconds", "all", "alloc", "and", "and_modify", "and_then", "any",
@@ -70,7 +71,7 @@ pub const KNOWN_METHODS: &[&str] = &[
     "notify_one", "now", "now_millis", "now_unix", "now_unix_nano", "nth",
     "num_milliseconds", "num_seconds", "ok", "ok_or", "ok_or_else", "only", "open", "or",
     "or_default", "or_else", "or_insert", "or_insert_with", "output", "overflowing_add",
-    "overflowing_mul", "padStart", "parse", "parse_iso8601", "partial_cmp", "partition",
+    "overflowing_mul", "overflowing_sub", "padStart", "parse", "parse_iso8601", "partial_cmp", "partition",
     "partition_by", "patch", "path", "path_param", "payload_too_large", "peek", "peekable",
     "peer_addr", "permissions", "pop", "pop_back", "pop_first", "pop_front", "pop_last",
     "position", "post", "pow", "powf", "powi", "pretty", "print", "println", "product",

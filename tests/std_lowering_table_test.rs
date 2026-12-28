@@ -240,13 +240,12 @@ fn kinds_of(ty: CoreType) -> Vec<Kind> {
 /// Methods the interpreter registers for a type that its trait does not declare yet. Each list may only shrink: declare
 /// the method (with rules) and delete the entry. Float: `to_bits`, `to_le_bytes` and `to_be_bytes` are declared on the
 /// width traits `F32` / `F64`, whose rows are not written yet; `total_cmp` needs `Ordering`. Integer: the byte
-/// conversions are the width traits' too, `overflowing_*` return tuples and `next_power_of_two` needs the unsigned
-/// types alone, and the ASCII methods of a `u8` belong with the char stage.
+/// conversions are the width traits' too, and the ASCII methods of a `u8` belong with the char stage.
 const REGISTERED_WITHOUT_ROW: &[(CoreType, &[&str])] = &[
     (CoreType::Float, &["copysign", "cosh", "exp2", "log", "recip", "rem_euclid", "sinh", "tanh", "to_be_bytes", "to_bits", "to_le_bytes", "total_cmp"]),
     (
         CoreType::Integer,
-        &["is_ascii_alphabetic", "is_ascii_digit", "is_ascii_whitespace", "next_power_of_two", "overflowing_add", "overflowing_mul", "to_ascii_lowercase", "to_ascii_uppercase", "to_be_bytes", "to_le_bytes"],
+        &["is_ascii_alphabetic", "is_ascii_digit", "is_ascii_whitespace", "to_ascii_lowercase", "to_ascii_uppercase", "to_be_bytes", "to_le_bytes"],
     ),
     // Char: the spellings ADR-0039 removed (R060-R063, R057) have no declaration; `is_control` is a canonical row that has no lowering yet.
     (
