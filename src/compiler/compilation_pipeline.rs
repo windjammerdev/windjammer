@@ -20,6 +20,7 @@ use super::dependency_resolution::{
 };
 use super::salsa_library_build::build_library;
 use crate::compiler_config::CompilerConfig;
+use crate::compiler_database::CompilerDatabase;
 
 /// Merge CLI `--metadata` with auto-discovered path-dep and import-based `metadata.json`
 /// roots. Explicit CLI entries win when both define the same crate key.
@@ -130,6 +131,31 @@ pub fn build_project_with_config(
     external_metadata: &[(&str, &Path)],
     config: &CompilerConfig,
 ) -> Result<()> {
+    build_project_incremental(
+        &mut CompilerDatabase::new(),
+        path,
+        output,
+        target,
+        enable_lint,
+        library,
+        external_metadata,
+        config,
+    )
+}
+
+/// [`build_project_with_config`] through `db`: a library build reuses the parse of every file whose text is
+/// the same as in `db`'s previous build. A process builds once, so a fresh database parses every file.
+#[allow(clippy::too_many_arguments)]
+pub fn build_project_incremental(
+    db: &mut CompilerDatabase,
+    path: &Path,
+    output: &Path,
+    target: CompilationTarget,
+    enable_lint: bool,
+    library: bool,
+    external_metadata: &[(&str, &Path)],
+    config: &CompilerConfig,
+) -> Result<()> {
     let wj_files = crate::module_system::sources::build_inputs(path)?;
     if wj_files.is_empty() {
         return Ok(());
@@ -137,8 +163,6 @@ pub fn build_project_with_config(
     std::fs::create_dir_all(output)?;
 
     let external_paths = merge_external_metadata_paths(path, external_metadata)?;
-
-    let mut crate_metadata = CrateMetadata::new();
 
     let base_path = crate::project_paths::entry_root(path);
     let has_nested_structure = wj_files.iter().any(|f| {
@@ -148,6 +172,7 @@ pub fn build_project_with_config(
     });
     if wj_files.len() > 1 || (library && has_nested_structure) || super::lone_script_modules::is_lone_module_root(library, path, &wj_files) {
         return build_library(
+            db,
             &wj_files,
             base_path,
             output,
@@ -155,16 +180,32 @@ pub fn build_project_with_config(
             library,
             enable_lint,
             &external_paths,
-            crate_metadata,
+            CrateMetadata::new(),
             config,
         );
     }
+    build_lone_scripts(path, output, target, enable_lint, library, &wj_files, external_metadata, &external_paths, config)
+}
 
+/// The build of a project that is one lone script (or a library's single root file): one file, no cross-file passes.
+#[allow(clippy::too_many_arguments)]
+fn build_lone_scripts(
+    path: &Path,
+    output: &Path,
+    target: CompilationTarget,
+    enable_lint: bool,
+    library: bool,
+    wj_files: &[PathBuf],
+    external_metadata: &[(&str, &Path)],
+    external_paths: &HashMap<String, PathBuf>,
+    config: &CompilerConfig,
+) -> Result<()> {
+    let mut crate_metadata = CrateMetadata::new();
     let mut deferred_lint_errors: Vec<String> = Vec::new();
-    for file in &super::lone_script_modules::lone_script_files(path, &wj_files, library, config)? {
+    for file in &super::lone_script_modules::lone_script_files(path, wj_files, library, config)? {
         let source = std::fs::read_to_string(file)?;
-        let (_parser, program) = super::lone_script_modules::parse_lone_script(file, &source, path, &wj_files, library, config)?;
-        if let Err(e) = super::emit_parser_warnings(&_parser) {
+        let (_parser, program) = super::lone_script_modules::parse_lone_script(file, &source, path, wj_files, library, config)?;
+        if let Err(e) = super::emit_parser_warnings(_parser.warnings()) {
             deferred_lint_errors.push(format!("{}", e));
         }
 
@@ -186,14 +227,14 @@ pub fn build_project_with_config(
         let mut global_signatures = SignatureRegistry::new();
         let file_parent = file.parent().unwrap_or(Path::new("."));
         let mut meta_roots: Vec<&Path> = vec![file_parent];
-        let ancestor_roots = metadata_roots_explicit_last(file_parent, &external_paths, external_metadata);
+        let ancestor_roots = metadata_roots_explicit_last(file_parent, external_paths, external_metadata);
         let ancestor_root_refs: Vec<&Path> = ancestor_roots.iter().map(|p| p.as_path()).collect();
         meta_roots.extend_from_slice(&ancestor_root_refs);
         crate::metadata::merge_reached_peers_of_file(file, &config.cache_root(), &meta_roots, &program, &mut global_signatures, &mut analyzer);
         // External deps: also register `crate_key::fn` aliases for qualified calls.
         if !external_paths.is_empty() {
             crate::metadata::merge_external_crate_metadata_with_aliases(
-                &external_paths,
+                external_paths,
                 &mut global_signatures,
                 Some(&mut analyzer),
             );
@@ -266,7 +307,7 @@ pub fn build_project_with_config(
 
         let mut numeric_inference = crate::ir::numeric_bridge::UnifiedNumericInference::new();
         if !external_paths.is_empty() {
-            numeric_inference.set_external_crate_metadata_paths(&external_paths);
+            numeric_inference.set_external_crate_metadata_paths(external_paths);
             for (key, dir) in external_paths.iter() {
                 crate::metadata::load_string_const_names(dir).iter().for_each(|name| numeric_inference.register_string_const(name));
                 numeric_inference.add_external_crate_consts(key, crate::metadata::load_const_types_from_metadata(dir));
@@ -276,7 +317,7 @@ pub fn build_project_with_config(
         super::bail_on_inference_errors(&numeric_inference.errors, "Numeric", Some(file))?;
 
         let cross_crate_field_types =
-            crate::metadata::load_merged_external_struct_fields(&external_paths, None);
+            crate::metadata::load_merged_external_struct_fields(external_paths, None);
 
         let copy_registry: HashSet<String> = analyzer.get_copy_structs().into_iter().collect();
         let explicit_copy: HashSet<String> =
@@ -284,7 +325,7 @@ pub fn build_project_with_config(
         let mut codegen = if wj_files.contains(file) { CodeGenerator::new(registry.clone(), target) } else { CodeGenerator::new_for_module(registry.clone(), target) };
         codegen.set_config(config.clone());
         codegen.set_global_signature_registry(std::sync::Arc::new(global_signatures.clone()));
-        super::lone_script_modules::set_file(&mut codegen, file, path, &wj_files, library, config)?;
+        super::lone_script_modules::set_file(&mut codegen, file, path, wj_files, library, config)?;
         codegen.set_analyzed_trait_methods(analyzer.analyzed_trait_methods.clone());
         codegen.set_copy_types_registry(copy_registry);
         codegen.set_explicit_copy_types_registry(explicit_copy);
@@ -368,7 +409,7 @@ pub fn build_project_with_config(
         )?;
 
         if library {
-            crate::metadata::carry_reexports(&mut crate_metadata, std::slice::from_ref(&program), &external_paths);
+            crate::metadata::carry_reexports(&mut crate_metadata, std::slice::from_ref(&program), external_paths);
             let local_struct_names: HashSet<String> =
                 program.items.iter().filter_map(|i| if let Item::Struct { decl, .. } = i { Some(decl.name.clone()) } else { None }).collect();
             // Prefer post-codegen signatures (have `emitted_rust_ref_params` after
@@ -411,7 +452,7 @@ pub fn build_project_with_config(
             }
         }
     }
-    super::lone_script_modules::write_directory_module_files(path, &wj_files, output, library, config)?;
+    super::lone_script_modules::write_directory_module_files(path, wj_files, output, library, config)?;
 
     if library && crate_metadata.has_entries() {
         super::write_crate_metadata_json(output, &crate_metadata)?;

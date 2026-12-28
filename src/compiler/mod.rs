@@ -21,6 +21,8 @@ pub(crate) mod rust_surface_metadata;
 pub mod library_multipass;
 pub mod multipass_bare_pass_demotion;
 mod salsa_library_build;
+#[cfg(test)]
+mod incremental_build_tests;
 mod std_stubs;
 
 pub use cache_management::write_if_changed;
@@ -123,9 +125,9 @@ pub(crate) fn parse_wj_source(
 }
 
 /// Emit parser warnings/errors to stderr. Returns `Err` if any diagnostic is an error.
-pub(crate) fn emit_parser_warnings(parser: &crate::parser::Parser) -> Result<()> {
+pub(crate) fn emit_parser_warnings(warnings: &[crate::parser::ParseWarning]) -> Result<()> {
     let mut has_errors = false;
-    for w in parser.warnings() {
+    for w in warnings {
         // a coded syntax diagnostic with a fix (`mut self`): the same one `wj check` reports, in the same layout
         if let Some(text) = w.file.as_deref().and_then(|f| crate::error_mapper::render_syntax_warning(f, &w.message, w.line.unwrap_or(1), w.column.unwrap_or(1))) {
             crate::neprint!("{text}");
