@@ -4,8 +4,7 @@
 /// Configuration for incremental IR cutover.
 /// Each flag controls whether a specific category of codegen decisions reads from
 /// the IR `SafetyType` (true) or the legacy `AnalyzedFunction` fields (false).
-/// `Default` is production behavior (all on); use [`IrCutoverConfig::legacy_all_off`]
-/// to opt into the legacy pipeline explicitly.
+/// `Default` is production behavior (all on); a flag is turned off by name (`WJ_IR_CUTOVER_DISABLE_*`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IrCutoverConfig {
     /// Read parameter ownership from `IrFunction.param_types[name].ownership`
@@ -41,18 +40,6 @@ impl IrCutoverConfig {
         }
     }
 
-    /// Every flag off: the legacy analyzer-driven path (isolated unit tests only).
-    pub fn legacy_all_off() -> Self {
-        Self {
-            ownership: false,
-            clones: false,
-            param_types: false,
-            str_ref: false,
-            call_sites: false,
-            locals: false,
-        }
-    }
-
     pub fn all_disabled(&self) -> bool {
         !self.ownership
             && !self.clones
@@ -66,18 +53,6 @@ impl IrCutoverConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_ir_cutover_config_legacy_all_off_is_explicit() {
-        let config = IrCutoverConfig::legacy_all_off();
-        assert!(!config.ownership);
-        assert!(!config.clones);
-        assert!(!config.param_types);
-        assert!(!config.str_ref);
-        assert!(!config.call_sites);
-        assert!(!config.locals);
-        assert!(!config.all_enabled());
-    }
 
     #[test]
     fn test_ir_cutover_default_is_production() {

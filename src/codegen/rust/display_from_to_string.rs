@@ -4,14 +4,23 @@
 //! the Rust backend emits `impl std::fmt::Display for T` that delegates to it, so `"${t}"` / `println("${t}")`
 //! compile exactly like they run in the interpreter and the Go/JS backends.
 
+use crate::ir::stdlib_tables::shared_lowering;
 use crate::parser::{ImplBlock, Item, Type};
+use crate::stdlib_surface::lowering::{CoreType, Hook, Rule};
 
 fn is_display_trait(name: &str) -> bool {
     matches!(name, "Display" | "fmt::Display" | "std::fmt::Display")
 }
 
-fn returns_string(t: &Option<Type>) -> bool {
-    matches!(t, Some(Type::String)) || matches!(t, Some(Type::Custom(n)) if n == "string" || n == "String")
+/// Whether `method` is the one std declares on every value as its text form (`Any`: `@js(hook = "display")`).
+fn is_display_method(method: &str) -> bool {
+    let row = shared_lowering().row(CoreType::Any, method);
+    row.is_some_and(|r| {
+        r.rules
+            .values()
+            .flatten()
+            .any(|rule| matches!(rule, Rule::Hook(Hook::Display)))
+    })
 }
 
 /// Whether `block` gets a derived `Display` impl.
@@ -20,10 +29,10 @@ pub(super) fn wants_display(block: &ImplBlock, items: &[Item]) -> bool {
         return false;
     }
     let has_to_string = block.functions.iter().any(|f| {
-        f.name == "to_string"
+        is_display_method(&f.name)
             && f.parameters.iter().all(|p| p.name == "self")
             && f.parameters.len() <= 1
-            && returns_string(&f.return_type)
+            && f.return_type == Some(Type::String)
     });
     let explicit = items.iter().any(|i| {
         matches!(i, Item::Impl { block: b, .. }

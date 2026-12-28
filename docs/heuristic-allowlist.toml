@@ -85,13 +85,7 @@
 
 "src/codegen/rust/call_site_borrow.rs" = 1
 
-"src/codegen/rust/codegen_helpers.rs" = 2
-
-"src/codegen/rust/collection_detection.rs" = 5
-
 "src/codegen/rust/data_structure_generation.rs" = 10
-
-"src/codegen/rust/display_from_to_string.rs" = 2
 
 "src/codegen/rust/expression_generation.rs" = 4
 
@@ -146,8 +140,6 @@
 
 "src/codegen/rust/import_generation/stdlib_imports.rs" = 2
 
-"src/codegen/rust/intrinsic_lowering.rs" = 2
-
 # ratchet-raise 1: moved unchanged from ir_call_site.rs by the module split; the section total is the same
 "src/codegen/rust/ir_call_site/call_site_coercion.rs" = 1
 
@@ -169,8 +161,6 @@
 
 "src/codegen/rust/macro_and_string_generation.rs" = 13
 
-"src/codegen/rust/macro_conversion.rs" = 7
-
 "src/codegen/rust/match_statement_generation.rs" = 1
 
 "src/codegen/rust/method_call_expression_generation/arguments.rs" = 4
@@ -187,7 +177,7 @@
 
 "src/codegen/rust/program_generation.rs" = 17
 
-"src/codegen/rust/recursive_struct_layout.rs" = 3
+"src/codegen/rust/recursive_struct_layout.rs" = 1
 
 "src/codegen/rust/return_statement_generation.rs" = 1
 
@@ -200,15 +190,9 @@
 
 "src/codegen/rust/stdlib_method_traits.rs" = 8
 
-"src/codegen/rust/string_analysis.rs" = 2
-
 "src/codegen/rust/string_utilities.rs" = 6
 
-"src/codegen/rust/struct_field_coercion.rs" = 1
-
 "src/codegen/rust/trait_derivation.rs" = 5
-
-"src/codegen/rust/type_classification_utilities.rs" = 2
 
 "src/codegen/rust/types.rs" = 8
 
@@ -282,11 +266,7 @@
 
 "src/codegen/portable/ty.rs" = 15
 
-"src/codegen/rust/backend.rs" = 1
-
 "src/codegen/rust/block_generation.rs" = 1
-
-"src/codegen/rust/codegen_helpers.rs" = 1
 
 "src/codegen/rust/data_structure_generation.rs" = 2
 
@@ -306,25 +286,17 @@
 
 "src/codegen/rust/let_statement_generation.rs" = 6
 
-"src/codegen/rust/macro_conversion.rs" = 4
-
 "src/codegen/rust/method_call_expression_generation/idiom_lowering.rs" = 4
 
 "src/codegen/rust/method_call_expression_generation/receiver.rs" = 1
 
 "src/codegen/rust/program_generation.rs" = 10
 
-"src/codegen/rust/recursive_struct_layout.rs" = 1
-
 "src/codegen/rust/return_statement_generation.rs" = 1
 
 "src/codegen/rust/statement_generation.rs" = 4
 
-"src/codegen/rust/stdlib_signature_specialization.rs" = 1
-
 "src/codegen/rust/trait_derivation.rs" = 6
-
-"src/codegen/rust/type_classification_utilities.rs" = 1
 
 "src/codegen/rust/types.rs" = 1
 
@@ -390,13 +362,9 @@
 # ratchet-raise 13: moved unchanged from ir_call_site.rs by the module split; the section total is the same
 "src/codegen/rust/ir_call_site/numeric_formal_casts.rs" = 13
 
-"src/codegen/rust/ir_cutover_config.rs" = 1
-
 "src/codegen/rust/method_call_expression_generation/arguments.rs" = 2
 
 "src/codegen/rust/method_call_expression_generation/signature_resolution.rs" = 2
-
-"src/codegen/rust/runtime_signatures.rs" = 1
 
 # ratchet-raise 17: moved unchanged from signature_promotion.rs by the module split; the section total is the same
 "src/codegen/rust/signature_promotion/call_site_resolution.rs" = 17

@@ -3,8 +3,8 @@
 use crate::analyzer::{FunctionSignature, SignatureRegistry};
 
 /// The scanned Rust API of a standard-library function (`http::get`), which is authoritative over the
-/// `std/<mod>.wj` stub's declaration (a stub body is empty, so its formals say nothing about the runtime).
+/// `std/<mod>.wj` stub's declaration (a stub body is empty, so its formals say nothing about the runtime): the shared
+/// registry applies the runtime boundary last, and its lookup reads through to the scanned layer underneath.
 pub fn runtime_signature(qualified: &str) -> Option<&'static FunctionSignature> {
-    let stdlib = SignatureRegistry::stdlib();
-    stdlib.get_signature(qualified).or_else(|| stdlib.get_fallback_signature(qualified))
+    SignatureRegistry::stdlib().get_signature(qualified)
 }

@@ -3,11 +3,15 @@
 use windjammer::codegen::rust::IrCutoverConfig;
 
 #[test]
-fn cutover_legacy_all_off_is_explicit() {
-    let config = IrCutoverConfig::legacy_all_off();
+fn cutover_one_flag_off_is_neither_all_enabled_nor_all_disabled() {
+    let config = IrCutoverConfig {
+        call_sites: false,
+        ..IrCutoverConfig::production()
+    };
     assert!(!config.all_enabled());
+    assert!(!config.all_disabled());
     assert!(!config.call_sites);
-    assert!(!config.locals);
+    assert!(config.locals);
 }
 
 #[test]
@@ -37,6 +41,13 @@ fn cutover_all_flags_enabled() {
 
 #[test]
 fn cutover_all_disabled() {
-    let config = IrCutoverConfig::legacy_all_off();
+    let config = IrCutoverConfig {
+        ownership: false,
+        clones: false,
+        param_types: false,
+        str_ref: false,
+        call_sites: false,
+        locals: false,
+    };
     assert!(config.all_disabled());
 }

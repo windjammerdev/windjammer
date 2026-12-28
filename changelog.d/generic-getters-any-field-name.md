@@ -1,0 +1,2 @@
+### Fixed
+- **A generic type's getter compiles whatever its field is called.** `struct Bag<T> { items: Vec<T> }` with `fn at(self, i: int) -> T { self.items[i] }` failed to build ("no method `clone` found") unless the field was named `data` or `dense`; the bound now comes from the types a method copies, for every type parameter, in trait `impl`s too, and a method that copies no `T` no longer asks for one.

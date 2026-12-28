@@ -85,7 +85,8 @@ pub fn contains_string_literal(expr: &Expression) -> bool {
 
 /// Checks if an expression produces a `String` (owned text).
 ///
-/// Language-level: `format!` / `concat!` macros and WJ `.string()` sugar.
+/// Language-level: `format!` / `concat!` macros and WJ `.string()` sugar. A plain call `format(..)` may be a function of
+/// the program: `CodeGenerator::calls_builtin_format` knows.
 /// Method/associated call sites consult the stdlib signature registry for
 /// owned-`String` returns — not a hardcoded `to_string|to_owned` ownership oracle.
 pub fn expression_produces_string(expr: &Expression) -> bool {
@@ -95,9 +96,7 @@ pub fn expression_produces_string(expr: &Expression) -> bool {
             matches!(name.as_str(), "format" | "concat" | "format_args" | "write")
         }
         Expression::Call { function, .. } => match &**function {
-            Expression::Identifier { name, .. } => {
-                name == "format" || stdlib_method_returns_owned_string(name, None)
-            }
+            Expression::Identifier { name, .. } => stdlib_method_returns_owned_string(name, None),
             Expression::FieldAccess { object, field, .. } => {
                 let receiver = match &**object {
                     Expression::Identifier { name, .. } => Some(name.as_str()),
@@ -172,10 +171,8 @@ fn stdlib_method_returns_owned_string(method: &str, receiver: Option<&str>) -> b
     use crate::parser::Type;
 
     let is_owned_text = |ty: &Type| -> bool {
-        matches!(ty, Type::String)
-            || matches!(ty, Type::Custom(n) if n == "String" || n == "string")
-            || (crate::codegen::rust::types::is_windjammer_text_type(ty)
-                && !matches!(ty, Type::Reference(_) | Type::MutableReference(_)))
+        crate::codegen::rust::types::is_windjammer_text_type(ty)
+            && !matches!(ty, Type::Reference(_) | Type::MutableReference(_))
     };
     let check = |sig: &FunctionSignature| -> bool {
         matches!(sig.return_ownership, OwnershipMode::Owned)

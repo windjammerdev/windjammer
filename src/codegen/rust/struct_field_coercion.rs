@@ -1,6 +1,6 @@
 //! Struct-literal field coercions that look inside `if` expressions.
 
-use crate::parser::{Expression, Statement, Type};
+use crate::parser::{Expression, Statement};
 
 use super::CodeGenerator;
 
@@ -32,7 +32,7 @@ impl<'ast> CodeGenerator<'ast> {
             .as_deref()
             .and_then(|sn| self.lookup_struct_field_types(sn))
             .and_then(|fields| fields.get(field_name).cloned())
-            .is_some_and(|ft| matches!(ft, Type::String) || matches!(ft, Type::Custom(ref n) if n == "string" || n == "String"));
+            .is_some_and(|ft| crate::ir::formal_predicates::type_is_owned_string(&ft));
         if !field_is_string {
             return expr_str;
         }

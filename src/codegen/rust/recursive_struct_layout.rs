@@ -4,7 +4,8 @@
 //! indirection. Windjammer source writes idiomatic owned embeds; the compiler
 //! inserts `Box` on a deterministic edge per strongly connected component.
 
-use crate::parser::Type;
+use super::CodeGenerator;
+use crate::parser::{StructField, Type};
 use std::collections::{HashMap, HashSet};
 
 /// Mutate `struct_fields` in place: wrap one owned field per recursive SCC in `Box<_>`.
@@ -138,21 +139,9 @@ fn owned_struct_type_names(ty: &Type) -> Vec<String> {
             }
         }
         Type::Tuple(items) => items.iter().flat_map(owned_struct_type_names).collect(),
-        // Already indirect / not an infinite-size edge:
-        Type::Parameterized(base, _) if base == "Box" || base == "Arc" || base == "Rc" => {
-            Vec::new()
-        }
-        Type::Vec(_)
-        | Type::Option(_)
-        | Type::Reference(_)
-        | Type::MutableReference(_)
-        | Type::Array(_, _) => Vec::new(),
+        // Every other type is no edge: a type with arguments (a box, a list, a map) or a reference is not a bare embed.
         _ => Vec::new(),
     }
-}
-
-fn is_box_type(ty: &Type) -> bool {
-    matches!(ty, Type::Parameterized(base, args) if base == "Box" && args.len() == 1)
 }
 
 fn box_field_on_key_and_aliases(
@@ -161,6 +150,15 @@ fn box_field_on_key_and_aliases(
     field: &str,
     by_simple: &HashMap<String, Vec<String>>,
 ) {
+    // An alias key denotes the same declaration, so its field has the same type. Another module's struct of that name
+    // has a field of its own, and an alias boxed by an earlier pass holds the box already: neither is touched.
+    let Some(declared) = struct_fields
+        .get(key)
+        .and_then(|fields| fields.get(field))
+        .cloned()
+    else {
+        return;
+    };
     let simple = simple_struct_name(key).to_string();
     let mut keys_to_update = vec![key.to_string()];
     if let Some(aliases) = by_simple.get(&simple) {
@@ -173,9 +171,8 @@ fn box_field_on_key_and_aliases(
     for k in keys_to_update {
         if let Some(fields) = struct_fields.get_mut(&k) {
             if let Some(ty) = fields.get_mut(field) {
-                if !is_box_type(ty) {
-                    let inner = ty.clone();
-                    *ty = Type::Parameterized("Box".into(), vec![inner]);
+                if *ty == declared {
+                    *ty = Type::Parameterized("Box".into(), vec![declared.clone()]);
                 }
             }
         }
@@ -255,9 +252,35 @@ fn tarjan_sccs(adj: &HashMap<String, Vec<String>>) -> Vec<Vec<String>> {
     sccs
 }
 
-/// True when `ty` is `Box<_>` (effective layout after boxing pass).
+/// Whether `effective` is the box this pass put around a field declared as `declared` (kept when the field is noted again).
+fn boxes_declared_type(effective: &Type, declared: &Type) -> bool {
+    matches!(effective, Type::Parameterized(_, args) if effective != declared && args.as_slice() == std::slice::from_ref(declared))
+}
+
+/// `ty` is spelled as a box: one this pass inserted, or a written `Box<T>`. Whether that is std's box depends on the
+/// types in scope, see [`CodeGenerator::type_is_std_box`].
 pub fn type_is_box(ty: &Type) -> bool {
-    is_box_type(ty)
+    matches!(ty, Type::Parameterized(base, args) if base == "Box" && args.len() == 1)
+}
+
+impl CodeGenerator<'_> {
+    /// The type a struct's field is emitted with: the box the layout pass put around it is kept when the struct is noted
+    /// again, any other field has its declared type.
+    pub(super) fn field_type_in_layout(&self, owner: &str, field: &StructField<'_>) -> Type {
+        let noted = self
+            .struct_field_types
+            .get(owner)
+            .and_then(|fields| fields.get(&field.name));
+        noted
+            .filter(|t| boxes_declared_type(t, &field.field_type))
+            .unwrap_or(&field.field_type)
+            .clone()
+    }
+
+    /// `ty` is std's `Box<T>`; a `Box` the program declares is its own type and has no `Box::new`.
+    pub(super) fn type_is_std_box(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Parameterized(base, _) if type_is_box(ty) && !self.is_unit_declared_type(base))
+    }
 }
 
 #[cfg(test)]
@@ -322,5 +345,76 @@ mod tests {
         assert!(!type_is_box(
             map.get("A").and_then(|f| f.get("bs")).unwrap()
         ));
+    }
+
+    /// `alpha::Node { next: Node }` is recursive; `beta::Node` is another declaration whose field of that name holds text.
+    #[test]
+    fn a_same_named_struct_of_another_module_keeps_its_field() {
+        let mut map = HashMap::from([
+            (
+                "alpha::Node".to_string(),
+                HashMap::from([("next".to_string(), Type::Custom("alpha::Node".into()))]),
+            ),
+            (
+                "beta::Node".to_string(),
+                HashMap::from([("next".to_string(), Type::String)]),
+            ),
+        ]);
+        apply_recursive_struct_boxing(&mut map);
+        assert_eq!(
+            map["alpha::Node"]["next"],
+            Type::Parameterized("Box".into(), vec![Type::Custom("alpha::Node".into())])
+        );
+        assert_eq!(
+            map["beta::Node"]["next"],
+            Type::String,
+            "not recursive, not the boxed declaration"
+        );
+    }
+
+    /// The same declaration under its short key follows, and a second pass leaves both as they are.
+    #[test]
+    fn an_alias_key_of_the_same_struct_is_boxed_once() {
+        let node = Type::Custom("Node".into());
+        let mut map = HashMap::from([
+            (
+                "alpha::Node".to_string(),
+                HashMap::from([("next".to_string(), node.clone())]),
+            ),
+            (
+                "Node".to_string(),
+                HashMap::from([("next".to_string(), node.clone())]),
+            ),
+        ]);
+        apply_recursive_struct_boxing(&mut map);
+        apply_recursive_struct_boxing(&mut map);
+        for key in ["alpha::Node", "Node"] {
+            let effective = &map[key]["next"];
+            assert_eq!(
+                *effective,
+                Type::Parameterized("Box".into(), vec![node.clone()]),
+                "{key}"
+            );
+            assert!(boxes_declared_type(effective, &node));
+        }
+        assert!(
+            !boxes_declared_type(&node, &node),
+            "an unboxed field keeps its declared type"
+        );
+    }
+
+    /// The program's own `Box` is not std's: the layout pass did not make it and it has no `Box::new`.
+    #[test]
+    fn a_declared_box_is_not_the_std_box() {
+        let boxed = Type::Parameterized("Box".into(), vec![Type::Int]);
+        let mut generator = CodeGenerator::new(
+            crate::analyzer::SignatureRegistry::empty(),
+            crate::CompilationTarget::Rust,
+        );
+        assert!(generator.type_is_std_box(&boxed));
+        generator
+            .user_declared_struct_names
+            .insert("Box".to_string());
+        assert!(!generator.type_is_std_box(&boxed));
     }
 }
