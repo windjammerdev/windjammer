@@ -931,7 +931,11 @@ mod simulation_tmp_tests {
     /// it never reaches `std::env::temp_dir` (which panics there); a scratch directory is used as is and `system` is not asked.
     #[test]
     fn simulation_tmp_never_asks_the_host_on_wasm32() {
-        let wasm = || crate::platform::platform_core::temp_dir_on(true, || panic!("std::env::temp_dir panics on wasm32"));
+        let wasm = || {
+            crate::platform::platform_core::temp_dir_on(true, || {
+                panic!("std::env::temp_dir panics on wasm32")
+            })
+        };
         assert_eq!(simulation_tmp(None, wasm), PathBuf::from("/tmp"));
         let scratch = Path::new("/scratch/one");
         assert_eq!(

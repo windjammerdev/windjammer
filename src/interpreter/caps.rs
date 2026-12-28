@@ -557,7 +557,10 @@ mod tests {
             "this test target is not wasm32"
         );
         // the compiled runtime's `env::temp_dir()` is this same body, as text
-        assert_eq!(temp_dir(), std::env::temp_dir().to_string_lossy().to_string());
+        assert_eq!(
+            temp_dir(),
+            std::env::temp_dir().to_string_lossy().to_string()
+        );
     }
 
     use super::*;
