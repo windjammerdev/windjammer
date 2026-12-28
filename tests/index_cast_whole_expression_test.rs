@@ -43,13 +43,13 @@ fn signed_index_arithmetic_is_cast_once_as_a_whole() {
     for line in [
         "let a = v[(k - 1 + off) as usize];",
         "let a = v[(off + k) as usize];",
-        "let a = v[((k + off) * 2) as usize];",
+        "let a = v[((k + off) * 2_i64) as usize];",
         "let a = v[(k - 1) as usize];",
         "let a = v[(w[i as usize] + 1) as usize];",
         "let a = v[(k + off - 1) as usize];",
         "v[(k + 1) as usize] = x;",
         "v[(k + 1) as usize] += x;",
-        "v[(k - 1 + off) as usize] += x;",
+        "v[(k - 1_i64 + off) as usize] += x;",
     ] {
         assert!(rs.contains(line), "expected `{line}` in:\n{rs}");
     }
