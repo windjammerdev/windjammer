@@ -1,6 +1,7 @@
 //! Entry points the cache tests use but no `wj` command calls (declared in docs/MODULE_MAP.toml `[library_api]`).
 
-use super::{enforce_size_budget, PruneReport};
+use super::evict::enforce_size_budget;
+use super::PruneReport;
 use std::path::Path;
 
 /// [`enforce_size_budget`] with a budget the test chooses (tests/cargo_cache_active_test.rs).

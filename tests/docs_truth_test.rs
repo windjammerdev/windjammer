@@ -1128,3 +1128,85 @@ fn textmate_drift_check_goes_red_on_a_hand_edit_and_a_check_does_not_heal_it() {
     std::fs::remove_file(ctx.root.join(gen_grammar::OUTPUTS[0])).unwrap();
     assert!(has(&genfiles::check(&ctx), "gen", "missing"));
 }
+
+// ---------------------------------------------------------------------------------------------
+// i18n truth gate (tools/docs_truth/i18n.rs): the real tree, then one fixture per rule that must go red
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn translations_are_true_to_their_english_source() {
+    let ctx = real();
+    let fs = docs_truth::i18n::check_all(&ctx, &config::load(&ctx));
+    assert_eq!(failures(&fs), 0, "\n{}", show(&fs));
+}
+
+/// Copy `tests/fixtures/i18n/<name>` into a scratch repository (`X.md.fixture` becomes `X.md`, so no other gate scans the
+/// deliberately broken pages) and run the i18n check on it.
+fn i18n_fixture(name: &str) -> Vec<Finding> {
+    fn copy(from: &Path, to: &Path) {
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            let p = e.path();
+            let n = e.file_name().to_string_lossy().to_string();
+            if p.is_dir() {
+                std::fs::create_dir_all(to.join(&n)).unwrap();
+                copy(&p, &to.join(&n));
+            } else {
+                let dest = n.strip_suffix(".fixture").unwrap_or(&n).to_string();
+                std::fs::copy(&p, to.join(dest)).unwrap();
+            }
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/i18n").join(name), dir.path());
+    let ctx = Ctx { root: dir.path().to_path_buf(), cli: wj_cli_args::Cli::command() };
+    docs_truth::i18n::check_all(&ctx, &config::Config::default())
+}
+
+#[test]
+fn i18n_fixture_pass_is_clean() {
+    let fs = i18n_fixture("pass");
+    assert_eq!(failures(&fs), 0, "{}", show(&fs));
+}
+
+#[test]
+fn i18n_fixture_changed_fence_is_red() {
+    let fs = i18n_fixture("changed_fence");
+    assert!(has(&fs, "i18n", "code fence #1 differs"), "{}", show(&fs));
+    assert_eq!(failures(&fs), 1, "{}", show(&fs));
+}
+
+#[test]
+fn i18n_fixture_stale_hash_is_red() {
+    let fs = i18n_fixture("stale_hash");
+    assert!(has(&fs, "i18n", "stale"), "{}", show(&fs));
+    assert_eq!(failures(&fs), 1, "{}", show(&fs));
+}
+
+#[test]
+fn i18n_fixture_translated_keyword_is_red() {
+    let fs = i18n_fixture("translated_keyword");
+    assert!(has(&fs, "i18n", "glossary term `fn`"), "{}", show(&fs));
+    assert_eq!(failures(&fs), 1, "{}", show(&fs));
+}
+
+#[test]
+fn i18n_fixture_translated_generated_doc_is_red() {
+    let fs = i18n_fixture("translated_generated");
+    assert!(has(&fs, "i18n", "English-only"), "{}", show(&fs));
+    assert_eq!(failures(&fs), 1, "{}", show(&fs));
+}
+
+#[test]
+fn i18n_orphan_translation_is_red() {
+    let s = Scratch::new();
+    s.write("docs/i18n/fr/docs/gone.md", "---\nsource: docs/gone.md\nsource_hash: x\nstatus: draft\n---\n# Perdu\n");
+    assert!(has(&docs_truth::i18n::check_all(&s.ctx(), &config::Config::default()), "i18n", "orphan"));
+}
+
+#[test]
+fn i18n_glossary_is_generated_from_the_compiler_tables() {
+    let out = docs_truth::i18n::render_glossary();
+    for term in ["fn", "let", "strings::trim", "fs::read_to_string"] {
+        assert!(out.lines().any(|l| l == term), "glossary lacks {term}");
+    }
+}
