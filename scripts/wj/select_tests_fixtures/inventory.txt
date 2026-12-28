@@ -71,3 +71,8 @@ input examples/verified -
 input templates/**/* -
 input tests/effects/durable_vectors.json windjammer-runtime
 input tools/docs_truth/mod.rs -
+module test_key_separator_gate_test tests/test_key_separator_gate_test.rs
+module no_default_features_build_test tests/no_default_features_build_test.rs
+walker tests test_key_separator_gate_test
+walker crates toolchain_pin_gate
+cargobuild no_default_features_build_test

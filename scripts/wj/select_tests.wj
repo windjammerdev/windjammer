@@ -33,6 +33,15 @@
 //   named        scripts/, .github/, tools/, bench*/, examples/, editors/...: the tests whose source names the file or a directory above it,
 //                and the tests that compile it through #[path] (a file under the directory of an included mod.rs, or of an included foo.rs's foo/);
 //                none of those: none
+//   walkers      on top of the rule above, any path under a top-level directory D (tests/, crates/, examples/, src/...) also selects the tests that
+//                walk D: a single directory name is too common a substring to be a mention key, so a test counts as walking D by what it reads,
+//                its source (or a #[path]-included file) has `join("D")` and a `read_dir` or `walk`, plus a declared list per directory
+//                (tests: test_key_separator_gate_test, feature_gate_guard_test; crates: toolchain_pin_gate)
+//   cargo builds a src/ change (and a build input) also selects the tests that build the root crate with cargo under their own feature set
+//                (the source spawns cargo and reads CARGO_MANIFEST_DIR, plus the declared no_default_features_build_test)
+//
+// Size: a src/ change outside the pipeline directories selects most of the suite (about 2343 of 2368 units at the time of writing), because the
+// library-API set stands in for the crate's import graph; the fast lane saves time for docs, scripts, workflows, test files and non-shared crates.
 //
 // Run with the ecosystem checkout the rest of scripts/wj needs (WJ_ECOSYSTEM), from the repository root.
 use std::env
@@ -44,7 +53,8 @@ use std::strings
 // (name and file), and `mentions`, lines `TOKEN<TAB>MODULE`: a test module whose source contains TOKEN.
 // `includers` and `included` are parallel: the test file includers[i] has `#[path = "..."]` naming the (normalized) file included[i].
 // `binary` are the modules that drive the wj binary; `libapi` the modules that use the library's API (`windjammer::`), which any src/ change can
-// reach through the crate's own imports; `srcwalk` the modules that read src/ as text. `inputs` are the files and directories the build compiles
+// reach through the crate's own imports; `srcwalk` the modules that read src/ as text; `cargobuild` the modules that build the root crate with cargo;
+// `walkers` lines `DIR<TAB>MODULE`: a test module that walks the top-level directory DIR. `inputs` are the files and directories the build compiles
 // in from outside src/ and std/ (include_str!, include_bytes!, include!, #[path], build.rs and build_support tables, Cargo.toml `include`) and
 // `input_owner` the crate each belongs to ("" for the root package). `full_crates` are the crates whose change reaches the root tests; `members` the workspace members.
 struct Inventory {
@@ -60,12 +70,14 @@ struct Inventory {
     members: Vec<string>,
     libapi: Vec<string>,
     srcwalk: Vec<string>,
+    cargobuild: Vec<string>,
+    walkers: Vec<string>,
     inputs: Vec<string>,
     input_owner: Vec<string>,
 }
 
 fn empty_inventory() -> Inventory {
-    Inventory { modules: Vec::new(), module_files: Vec::new(), targets: Vec::new(), target_files: Vec::new(), mentions: Vec::new(), includers: Vec::new(), included: Vec::new(), binary: Vec::new(), full_crates: Vec::new(), members: Vec::new(), libapi: Vec::new(), srcwalk: Vec::new(), inputs: Vec::new(), input_owner: Vec::new() }
+    Inventory { modules: Vec::new(), module_files: Vec::new(), targets: Vec::new(), target_files: Vec::new(), mentions: Vec::new(), includers: Vec::new(), included: Vec::new(), binary: Vec::new(), full_crates: Vec::new(), members: Vec::new(), libapi: Vec::new(), srcwalk: Vec::new(), cargobuild: Vec::new(), walkers: Vec::new(), inputs: Vec::new(), input_owner: Vec::new() }
 }
 
 // One rule's answer for one changed path.
@@ -89,7 +101,8 @@ struct Selection {
 //   5 the mention index is empty   6 a git failure gives an empty diff   7 no path-dependency crate is full   8 no ancestor-directory tokens
 //   9 a src/ change drops the binary-driven set   10 #[path] includers are not followed   11 docs select none   12 the corpus walkers are dropped
 //   13 includers are followed one level only   14 build inputs get no build-input rule   15 a src/ change drops the library-API and src-walker tests
-const MUTANTS: int = 15
+//   16 directory walkers are dropped   17 only tests/ has directory walkers (one-part directory keys lost)   18 a src/ change drops the cargo builders
+const MUTANTS: int = 18
 
 fn contains_str(v: Vec<string>, s: string) -> bool {
     for x in v {
@@ -382,7 +395,32 @@ fn src_reach_modules(inv: Inventory, mutant: int) -> Vec<string> {
     if mutant == 15 {
         return Vec::new()
     }
-    add_all(inv.libapi, inv.srcwalk)
+    let reach = add_all(inv.libapi, inv.srcwalk)
+    if mutant == 18 {
+        return reach
+    }
+    add_all(reach, inv.cargobuild)
+}
+
+// The tests that walk the top-level directory of p (none for a file at the root): a test that reads every file under D is reached by any
+// change there, and `D` alone is never a mention key.
+fn dir_walker_modules(inv: Inventory, p: string, mutant: int) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let parts = strings.split(p, "/")
+    if mutant == 16 || parts.len() < 2 {
+        return out
+    }
+    let d = parts[0]
+    if mutant == 17 && d != "tests" {
+        return out
+    }
+    for line in inv.walkers {
+        let w = strings.split(line, "\t")
+        if w.len() == 2 && w[0] == d {
+            out = push_unique(out, w[1])
+        }
+    }
+    out
 }
 
 // the filters for these modules: the module itself, and its [[test]] target when it is one
@@ -525,24 +563,39 @@ fn select(inv: Inventory, changed: Vec<string>, mutant: int) -> Selection {
         for f in h.filters {
             sel.filters = push_unique(sel.filters, f)
         }
-        let label = h.rule + ": " + h.note
-        let mut found = -1
-        let mut i = 0
-        while i < sel.rules.len() {
-            if sel.rules[i] == label {
-                found = i as int
+        sel = note_rule(sel, h.rule + ": " + h.note, p)
+        if !h.all {
+            let walk = dir_walker_modules(inv, p, mutant)
+            if walk.len() > 0 {
+                for f in modules_to_filters(inv, walk) {
+                    sel.filters = push_unique(sel.filters, f)
+                }
+                sel = note_rule(sel, "walkers: the tests that walk " + first_component(p) + "/", p)
             }
-            i += 1
-        }
-        if found >= 0 {
-            sel.rule_counts[found as usize] = sel.rule_counts[found as usize] + 1
-        } else {
-            sel.rules.push(label)
-            sel.rule_counts.push(1)
-            sel.rule_first.push(p)
         }
     }
     sel.filters.sort()
+    sel
+}
+
+// count one more path for the reason line `label`
+fn note_rule(s: Selection, label: string, p: string) -> Selection {
+    let mut sel = s
+    let mut found = -1
+    let mut i = 0
+    while i < sel.rules.len() {
+        if sel.rules[i] == label {
+            found = i as int
+        }
+        i += 1
+    }
+    if found >= 0 {
+        sel.rule_counts[found as usize] = sel.rule_counts[found as usize] + 1
+    } else {
+        sel.rules.push(label)
+        sel.rule_counts.push(1)
+        sel.rule_first.push(p)
+    }
     sel
 }
 
@@ -712,6 +765,31 @@ fn git_in(repo: string) -> string {
 const BINARY_PATTERN: string = "CARGO_BIN_EXE_|cargo_bin\\(|wj_binary\\("
 const LIBAPI_PATTERN: string = "windjammer(::|;)|extern crate windjammer"
 const SRCWALK_PATTERN: string = "\"src\"|src/\\*"
+// a test builds the root crate with cargo: it spawns cargo and finds the crate through CARGO_MANIFEST_DIR (both, in the module or its includes)
+const CARGO_SPAWN_PATTERN: string = "Command::new\\((\"cargo\"|env!\\(\"CARGO\"\\))"
+const MANIFEST_DIR_PATTERN: string = "CARGO_MANIFEST_DIR"
+// a test walks a directory: it lists it (the directory itself is the `join("D")` the walker check pairs with this)
+const WALK_PATTERN: string = "read_dir|[Ww]alk"
+
+// the tests that build the root crate under a feature set no other test uses (a declared list; the patterns above find more)
+fn cargo_builders() -> Vec<string> {
+    ["no_default_features_build_test"]
+}
+
+// the tests that walk a top-level directory, `DIR<TAB>MODULE` (a declared list; `join("DIR")` with WALK_PATTERN finds more)
+fn declared_dir_walkers() -> Vec<string> {
+    ["tests\ttest_key_separator_gate_test", "tests\tfeature_gate_guard_test", "crates\ttoolchain_pin_gate"]
+}
+
+fn intersect(a: Vec<string>, b: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for x in a {
+        if contains_str(b, x) {
+            out.push(x)
+        }
+    }
+    out
+}
 
 // the tests that read src/ as text: ratchets and gates that walk every source file (a declared list; the pattern above finds more)
 fn src_walkers() -> Vec<string> {
@@ -720,8 +798,13 @@ fn src_walkers() -> Vec<string> {
 
 // the modules whose source matches the pattern, directly or through a #[path]-included file that does
 fn modules_matching(g: string, h: string, inv: Inventory, pattern: string, mutant: int) -> Result<Vec<string>, string> {
+    modules_matching_mode(g, h, inv, "-E", pattern, mutant)
+}
+
+// the same with a grep mode: -E for a pattern, -F for fixed text
+fn modules_matching_mode(g: string, h: string, inv: Inventory, mode: string, pattern: string, mutant: int) -> Result<Vec<string>, string> {
     let mut out: Vec<string> = Vec::new()
-    for l in grep_lines(g + " grep -l -E -e " + shell_quote(pattern) + " " + h + " -- tests")? {
+    for l in grep_lines(g + " grep -l " + mode + " -e " + shell_quote(pattern) + " " + h + " -- tests")? {
         let f = grep_path(l)
         if f == "" {
             continue
@@ -997,6 +1080,27 @@ fn git_inventory(g: string, head: string, changed: Vec<string>, mutant: int) -> 
     inv.binary = modules_matching(g, h, inv, BINARY_PATTERN, mutant)?
     inv.libapi = modules_matching(g, h, inv, LIBAPI_PATTERN, mutant)?
     inv.srcwalk = add_all(existing_modules(inv, src_walkers()), modules_matching(g, h, inv, SRCWALK_PATTERN, mutant)?)
+    let builds = intersect(modules_matching(g, h, inv, CARGO_SPAWN_PATTERN, mutant)?, modules_matching(g, h, inv, MANIFEST_DIR_PATTERN, mutant)?)
+    inv.cargobuild = add_all(existing_modules(inv, cargo_builders()), builds)
+    // the walkers of each top-level directory a changed path lies under
+    let walking = modules_matching(g, h, inv, WALK_PATTERN, mutant)?
+    let mut dirs: Vec<string> = Vec::new()
+    for p in changed {
+        if strings.split(p, "/").len() >= 2 {
+            dirs = push_unique(dirs, first_component(p))
+        }
+    }
+    for d in dirs {
+        for line in declared_dir_walkers() {
+            let w = strings.split(line, "\t")
+            if w[0] == d && contains_str(inv.modules, w[1]) {
+                inv.walkers = push_unique(inv.walkers, line)
+            }
+        }
+        for m in intersect(modules_matching_mode(g, h, inv, "-F", "join(\"" + d + "\")", mutant)?, walking) {
+            inv.walkers = push_unique(inv.walkers, d + "\t" + m)
+        }
+    }
     inv = load_inputs(g, head, inv)?
     // the mention index, only for the tokens the changed paths ask for
     let mut asked: Vec<string> = Vec::new()
@@ -1066,7 +1170,7 @@ fn changed_files(g: string, base: string, head: string, mutant: int) -> Result<V
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Fixtures: scripts/wj/select_tests_fixtures/inventory.txt (`module NAME FILE`, `target NAME FILE`, `mention TOKEN MODULE`,
-// `include INCLUDER_FILE INCLUDED_FILE`, `binary MODULE`, `libapi MODULE`, `srcwalk MODULE`, `input PATH OWNER|-`, `fullcrate CRATE`, `member CRATE`)
+// `include INCLUDER_FILE INCLUDED_FILE`, `binary MODULE`, `libapi MODULE`, `srcwalk MODULE`, `cargobuild MODULE`, `walker DIR MODULE`, `input PATH OWNER|-`, `fullcrate CRATE`, `member CRATE`)
 // and cases.txt (blocks separated by `---`: `name:`, `changed:` lines, then `expect:` ALL, NONE or comma-separated filters,
 // and optionally `failed:` NAME and `covered:` yes|no for the replay check).
 
@@ -1097,6 +1201,10 @@ fn load_inventory(path: string) -> Inventory {
             inv.libapi.push(w[1])
         } else if w.len() == 2 && w[0] == "srcwalk" {
             inv.srcwalk.push(w[1])
+        } else if w.len() == 2 && w[0] == "cargobuild" {
+            inv.cargobuild.push(w[1])
+        } else if w.len() == 3 && w[0] == "walker" {
+            inv.walkers.push(w[1] + "\t" + w[2])
         } else if w.len() == 3 && w[0] == "input" {
             inv.inputs.push(w[1])
             inv.input_owner.push(if w[2] == "-" { "" } else { w[2] })
@@ -1268,18 +1376,18 @@ fn git_selection(repo: string, base: string, head: string, mutant: int) -> strin
 // (changed files, expected selection); the selection text is ALL, NONE, ERROR or the sorted comma-joined filters
 fn git_cases() -> Vec<string> {
     [
-        "src/foo/x.rs|%lib,architecture::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::",
+        "src/foo/x.rs|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::",
         "tools/gate/claims.rs|@gate_test,gate_test::",
         ".github/workflows/ci.yml|walks_workflows_test::",
-        "tests/support_file.rs|includer_test::,support_file::",
+        "tests/support_file.rs|includer_test::,support_file::,walks_tests_gate_test::",
         "crates/wk/lib.rs|ALL",
         "crates/wkdep/lib.rs|ALL",
-        "crates/lone/lib.rs|package:lone",
-        "crates/outside/lib.rs|NONE",
-        "src/aa.rs|%lib,architecture::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::",
-        "docs/t.md|%lib,architecture::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::",
-        "tools/t/y.rs|%lib,architecture::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::",
-        "tests/chain_leaf.rs|chain_leaf::,chain_mid::,chain_top_test::",
+        "crates/lone/lib.rs|crate_pins_test::,package:lone",
+        "crates/outside/lib.rs|crate_pins_test::",
+        "src/aa.rs|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::",
+        "docs/t.md|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::",
+        "tools/t/y.rs|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::",
+        "tests/chain_leaf.rs|chain_leaf::,chain_mid::,chain_top_test::,walks_tests_gate_test::",
         "docs.md|agent_docs_test::,architecture::,book_test::",
     ]
 }
