@@ -93,12 +93,15 @@ fn acquire_beating(root: &Path, every: Duration) -> Option<Lease> {
     let (path, lock) = (0..ACQUIRE_TRIES).find_map(|_| try_acquire(root))?;
     let (stop, stopped) = channel::<()>();
     let beat_path = path.clone();
+    let narration = crate::narration::current();
     let beat = std::thread::Builder::new()
         .name("wj-cache-lease".into())
         .spawn(move || {
-            while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(every) {
-                beat(&beat_path);
-            }
+            narration.within(|| {
+                while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(every) {
+                    beat(&beat_path);
+                }
+            })
         })
         .ok();
     Some(Lease {
@@ -253,10 +256,13 @@ mod tests {
         let gc_root = root.clone();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopped = stop.clone();
+        let narration = crate::narration::current();
         let gc = std::thread::spawn(move || {
-            while !stopped.load(std::sync::atomic::Ordering::Relaxed) {
-                remove_empty_dir(&gc_root);
-            }
+            narration.within(|| {
+                while !stopped.load(std::sync::atomic::Ordering::Relaxed) {
+                    remove_empty_dir(&gc_root);
+                }
+            })
         });
         let refused = (0..3000)
             .filter(|_| acquire_beating(&root, Duration::from_secs(3600)).is_none())
