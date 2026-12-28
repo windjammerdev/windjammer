@@ -118,7 +118,12 @@ pub fn resolve_program(name: &str) -> Result<std::path::PathBuf, String> {
 /// A background thread drains stdout so game init logs cannot deadlock the pipe.
 pub fn spawn(program: &str, args: &[String]) -> Result<SubprocessHandle, String> {
     crate::caps::process(program);
-    let exe = resolve_program(program)?;
+    // `wj` names the running toolchain (trunk); every other name goes through the one program resolution (`process_core`)
+    let exe = if program == "wj" {
+        resolve_program(program)?
+    } else {
+        crate::process_core::program_to_run(None, program, args)?
+    };
     let mut child = Command::new(exe)
         .args(args)
         .stdin(Stdio::piped())

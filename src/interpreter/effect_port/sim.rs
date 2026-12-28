@@ -251,6 +251,9 @@ pub fn answer(it: &mut Interpreter, path: &str, args: Vec<Value>) -> Result<Valu
             Value::Unit
         }
         "env::home_dir" => Value::option(w.env.get("HOME").map(|v| Value::str(v.clone()))),
+        "process::run_with_args" => {
+            err_str(&crate::interpreter::process_core::start_error(&a0, ENOENT))
+        }
         // programs do not exist: every sink the table marks as a process use answers with ENOENT
         _ if sinks::lookup(&op).is_some_and(|uses| uses.iter().any(|u| u.effect == crate::ir::effect_facts::kind::EffectKind::Process)) => err_str(ENOENT),
         "io::read_line" | "io::read_to_string" => Value::ok(Value::str("")),

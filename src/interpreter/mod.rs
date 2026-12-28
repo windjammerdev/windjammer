@@ -14,10 +14,11 @@ mod test_api;
 // Raw sockets (ADR-0032): one source shared with `windjammer-runtime` (crates/windjammer-runtime/src/net_core/mod.rs).
 #[path = "../../crates/windjammer-runtime/src/net_core/mod.rs"]
 pub(crate) mod net_core;
+// What a finished child, an HTTP failure, a file extension and a URL mean: one source each, shared with
+// `windjammer-runtime` (crates/windjammer-runtime/src/<name>_core/mod.rs).
 pub mod debugger;
 pub mod durable_rt;
 pub mod limits;
-pub mod mcp_host;
 pub mod effect_port;
 mod c_library;
 mod call;
@@ -43,11 +44,16 @@ mod heap;
 pub mod host_bridge;
 mod hot;
 mod intrinsics;
+#[path = "../../crates/windjammer-runtime/src/http_core/mod.rs"]
+pub(crate) mod http_core;
 pub mod int;
 mod kmap;
 mod iter;
 mod scalar_pipe;
 mod locks;
+pub mod mcp_host;
+#[path = "../../crates/windjammer-runtime/src/mime_core/mod.rs"]
+pub(crate) mod mime_core;
 mod moves;
 mod native;
 pub mod loader;
@@ -55,6 +61,8 @@ mod ops;
 mod pattern;
 mod place;
 pub mod preflight;
+#[path = "../../crates/windjammer-runtime/src/process_core/mod.rs"]
+pub(crate) mod process_core;
 pub mod project;
 mod register;
 mod resolved;
@@ -69,6 +77,8 @@ mod scope;
 mod slicing;
 mod type_keys;
 mod u128ops;
+#[path = "../../crates/windjammer-runtime/src/url_core/mod.rs"]
+pub(crate) mod url_core;
 pub mod value;
 pub mod vecbody;
 
