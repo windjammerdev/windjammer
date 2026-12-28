@@ -78,7 +78,10 @@ fn compute_golden_434k_strand_points(d: &mut Device) {
     assert_eq!(n.div_ceil(64), 6_782);
     d.dispatch(p, &[(0, 0, b)], [n.div_ceil(64), 1, 1]).unwrap();
     let got = u32s(&d.read_buffer(b, 0, bytes).unwrap());
-    let want: Vec<u32> = input.iter().flat_map(|p| strand_step_cpu(*p).map(f32::to_bits)).collect();
+    let want: Vec<u32> = input
+        .iter()
+        .flat_map(|p| strand_step_cpu(*p).map(f32::to_bits))
+        .collect();
     assert_eq!(got.len(), want.len());
     if let Some(i) = got.iter().zip(&want).position(|(a, b)| a != b) {
         panic!(
