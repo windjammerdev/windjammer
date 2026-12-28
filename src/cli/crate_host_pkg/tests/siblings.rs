@@ -806,3 +806,56 @@ fn a_package_without_siblings_has_a_key_that_ignores_the_compiler() {
         halves.key_text_with("compiler-b")
     );
 }
+
+/// A package crate of the host for the package at `dir`, naming `hosted` siblings.
+fn hosted_crate(dir_name: &str, dir: &str, hosted: &[(&str, &str)]) -> PkgCrate {
+    PkgCrate {
+        dir_name: dir_name.into(),
+        cargo_toml: String::new(),
+        lib_rs: String::new(),
+        inputs: Vec::new(),
+        siblings: Vec::new(),
+        pkg_dir: PathBuf::from(dir),
+        hosted: hosted
+            .iter()
+            .map(|(key, d)| Sibling {
+                key: (*key).into(),
+                dir: PathBuf::from(d),
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn a_hosted_sibling_the_host_serves_is_linked_to_its_host_crate_under_the_key_the_rust_writes() {
+    let mut out = PkgHalves {
+        crates: vec![
+            hosted_crate("wj_pkg_app", "/p/app", &[("sib", "/p/sib")]),
+            hosted_crate("wj_pkg_sib", "/p/sib", &[]),
+        ],
+        ..Default::default()
+    };
+    link_hosted(&mut out);
+    assert_eq!(
+        out.crates[0].cargo_toml,
+        "sib = { package = \"wj_pkg_sib\", path = \"../wj_pkg_sib\" }\n"
+    );
+    assert_eq!(out.crates[1].cargo_toml, "");
+    assert!(out.skipped.is_empty(), "{:?}", out.skipped);
+}
+
+#[test]
+fn a_hosted_sibling_the_host_does_not_serve_links_nothing_and_is_noted() {
+    let mut out = PkgHalves {
+        crates: vec![hosted_crate("wj_pkg_app", "/p/app", &[("sib", "/p/sib")])],
+        ..Default::default()
+    };
+    link_hosted(&mut out);
+    assert_eq!(out.crates[0].cargo_toml, "");
+    assert_eq!(out.skipped.len(), 1, "{:?}", out.skipped);
+    let note = &out.skipped[0];
+    assert!(
+        note.contains("wj_pkg_app") && note.contains("`sib`") && note.contains("does not serve"),
+        "{note}"
+    );
+}
