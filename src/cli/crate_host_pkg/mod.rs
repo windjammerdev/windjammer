@@ -331,6 +331,11 @@ fn packages(project_root: &Path, graph: &PackageGraph) -> Vec<(String, PathBuf)>
     out
 }
 
+/// Is `module` the package's `ffi` directory, whose hand-written Rust defines its `extern fn`s?
+fn is_ffi_dir(module: &str) -> bool {
+    module == "ffi"
+}
+
 /// Is `file` a `mod.rs` the compiled build wrote? The check in front of every mount of a package's
 /// Rust: such a file is not hand-written, and it can declare modules that exist only as `.wj`
 /// sources.
@@ -862,7 +867,7 @@ impl Mount<'_> {
         let mods = self.mods;
         let decls: Vec<usize> = (0..mods.len()).filter(|&i| mods[i].name == name).collect();
         if !decls.is_empty() {
-            if name == "ffi" && !self.ffi {
+            if is_ffi_dir(name) && !self.ffi {
                 return skip(
                     self,
                     "the package's `ffi` directory, mounted only for its extern fns",
@@ -1144,7 +1149,7 @@ fn package_half(krate: &str, dir: &Path, host: &HostTarget, out: &mut PkgHalves)
     let mut seeded: BTreeSet<&str> = BTreeSet::new();
     for (idx, m) in all_modules.iter().enumerate() {
         let (module, file) = (&m.name, &m.file);
-        if module == "ffi" || is_wj_module(module) || !wanted.contains(module) {
+        if is_ffi_dir(module) || is_wj_module(module) || !wanted.contains(module) {
             continue;
         }
         let Some(parent) = file.parent() else {
@@ -1308,7 +1313,7 @@ fn package_half(krate: &str, dir: &Path, host: &HostTarget, out: &mut PkgHalves)
             half.lib_rs.push_str(&extern_shims(&decls, &extern_sigs));
             rs_files(&ffi_dir, &mut half.inputs);
             let ffi = all_modules.iter().enumerate();
-            let ffi = ffi.filter(|(_, m)| m.name == "ffi").map(|(i, _)| i);
+            let ffi = ffi.filter(|(_, m)| is_ffi_dir(&m.name)).map(|(i, _)| i);
             half.mounted.extend(ffi);
             sigs.extend(extern_sigs);
         }

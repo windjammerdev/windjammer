@@ -54,13 +54,16 @@ pub(crate) fn host_profile(entry: Entry) -> &'static str {
     }
 }
 
-/// The `[profile.*]` section of a host's `Cargo.toml` for `profile`.
-fn profile_section(profile: &str) -> String {
+/// The `[profile.*]` section of the `Cargo.toml` of a host for `entry`.
+fn profile_section(entry: Entry) -> String {
     // small and quick to build: the host only forwards calls; the crate code is what runs
     let release = "[profile.release]\nopt-level = 2\ndebug = false\nincremental = false\ncodegen-units = 16\npanic = \"unwind\"\n";
-    match profile {
-        "release" => release.to_string(),
-        p => format!("{release}\n[profile.{p}]\ninherits = \"release\"\ndebug-assertions = true\n"),
+    match entry {
+        Entry::Run => release.to_string(),
+        Entry::Test => format!(
+            "{release}\n[profile.{}]\ninherits = \"release\"\ndebug-assertions = true\n",
+            host_profile(entry)
+        ),
     }
 }
 
@@ -260,7 +263,7 @@ pub fn ensure(
         manifest.push('\n');
     }
     manifest.push('\n');
-    manifest.push_str(&profile_section(profile));
+    manifest.push_str(&profile_section(entry));
     std::fs::write(dir.join("Cargo.toml"), manifest).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("src/main.rs"), gen::host_source(&key, &sigs)).map_err(|e| e.to_string())?;
     if let Some(lock) = crate::package::rust_surface_gen::locate::lock_files(project_root, None).first() {
@@ -389,12 +392,12 @@ mod tests {
     fn a_test_host_keeps_debug_assertions_and_a_run_host_is_release() {
         assert_eq!(host_profile(Entry::Run), "release");
         assert_eq!(host_profile(Entry::Test), "wj-test-host");
-        let run = profile_section(host_profile(Entry::Run));
+        let run = profile_section(Entry::Run);
         assert!(
             run.starts_with("[profile.release]") && !run.contains("debug-assertions"),
             "{run}"
         );
-        let test = profile_section(host_profile(Entry::Test));
+        let test = profile_section(Entry::Test);
         assert!(
             test.contains(
                 "[profile.wj-test-host]\ninherits = \"release\"\ndebug-assertions = true\n"

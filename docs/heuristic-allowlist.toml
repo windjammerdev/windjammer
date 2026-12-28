@@ -2409,8 +2409,8 @@
 # ratchet-raise 1: ABI name of Rust
 "src/cli/crate_host_pkg/mod.rs::C" = 1
 
-# ratchet-raise 2: directory name: the package's hand-written C functions, docs/design/interp-package-rust-half.md
-"src/cli/crate_host_pkg/mod.rs::ffi" = 2
+# ratchet-raise 1: directory name: the package's hand-written C functions, docs/design/interp-package-rust-half.md
+"src/cli/crate_host_pkg/mod.rs::ffi" = 1
 
 # ratchet-raise 1: file extension
 "src/cli/crate_host_pkg/mod.rs::rs" = 1
