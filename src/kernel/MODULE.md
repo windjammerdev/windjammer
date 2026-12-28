@@ -18,8 +18,9 @@ Out: `Output { units: Vec<KUnit>, findings: Vec<Finding> }`.
 - Compile-time sizes are literal array sizes only (const-item sizes are slice 2).
 - A name device code reads is a local, a parameter, a payload-free enum variant, or a module-level `const` of a
   scalar or fixed-array type (`KExprKind::Const`). A `static` or an undeclared name is WJ0305.
-- The units `check` returns are the host/device boundary: `src/check/kernels.rs` leaves their lines to this
-  module, and every host pass checks the rest of a kernel file like any other file.
+- Every host pass checks a kernel file like any other file, device code included. Inside the units `check` returns
+  (their extents are the parser's item spans, `Parser::item_spans`), `src/check/kernels.rs` drops only an
+  unresolved-name finding whose name this prelude declares.
 - One rule set: `wj check`, `wj build` and `wj test` all report `check`'s findings.
 
 ## Owns

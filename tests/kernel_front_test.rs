@@ -2,8 +2,8 @@
 //! typed kernel AST with no findings and prints the golden dump, and each device-subset rule rejects its
 //! case and accepts its near-miss (the cases are shared with the diagnostics suite). Device code reads a module
 //! `const` of plain data and rejects a `static` or an undeclared name (WJ0305). A file with a kernel stays in every
-//! host pass: its host code still reports WJ0173 and WJ0051 in `wj check` and stops the build gates, and only what the
-//! host passes say inside the device units is dropped.
+//! host pass, device code included: host and device code still report WJ0173 and WJ0051 in `wj check` and stop the
+//! build gates, and only an unresolved kernel-prelude name inside a device unit (each unit's own extent) is explained.
 //!
 //! Run: `cargo test --release --test all -- kernel_front`. Regenerate the dump golden with
 //! `UPDATE_GOLDEN=1`. Mutation check: `scripts/verify-kernel-front-mutations.sh`.
@@ -284,13 +284,20 @@ fn kernel_front_a_kernel_does_not_exempt_its_file_from_the_host_checks() {
     }
 }
 
-/// Write `src` as the only file of a program and run the build gates (`wj build` / `wj test`).
-fn build_stops(src: &str) -> Result<(), String> {
+/// Write `src` as the only file of a program and run the build gates (`wj build` / `wj test`): why they stopped,
+/// and the diagnostics they printed.
+fn build_gates(src: &str) -> (Result<(), String>, Vec<String>) {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.wj");
     std::fs::write(&file, src).unwrap();
     let program = windjammer::check::Program::at(&file).unwrap();
-    windjammer::check::build_gates::stop(&program, &mut |_| {}).map_err(|e| e.to_string())
+    let mut printed = Vec::new();
+    let stopped = windjammer::check::build_gates::stop(&program, &mut |d| printed.push(d)).map_err(|e| e.to_string());
+    (stopped, printed)
+}
+
+fn build_stops(src: &str) -> Result<(), String> {
+    build_gates(src).0
 }
 
 #[test]
@@ -303,19 +310,121 @@ fn kernel_front_a_kernel_does_not_exempt_its_file_from_the_build_gates() {
     assert!(err.contains("untrusted data"), "{err}");
 }
 
+/// Everything `wj check` reports for `src` (one file).
+fn check_all(src: &str) -> Vec<windjammer::diagnostics::Diagnostic> {
+    windjammer::check::check_sources(std::path::Path::new("."), &[("k.wj".to_string(), src.to_string())])
+}
+
 #[test]
-fn kernel_front_host_checks_skip_only_the_device_units() {
-    // the kernel calls the prelude, which the host passes do not declare: what they say about it is dropped, and the
-    // host code after it is still checked
+fn kernel_front_host_checks_explain_only_the_kernel_prelude() {
+    // the kernel calls the prelude, which the host passes do not declare: what they cannot find of it is explained,
+    // and the host code after it is still checked
     let src = "@kernel\nfn fill(dst: Buffer<f32>) {\n    let i = lane_id()\n    dst[i] = 1.0\n    barrier(Scope::Group)\n}\n\nfn main() {\n    let x = 1\n    x = 2\n    println(\"${x}\")\n}\n";
-    let found = windjammer::check::check_sources(std::path::Path::new("."), &[("k.wj".to_string(), src.to_string())]);
+    let found = check_all(src);
     let kernel_end = line_of(src, "barrier(") + 1;
     let in_kernel: Vec<String> = found
         .iter()
         .filter(|d| d.is_error() && d.primary_span.as_ref().is_some_and(|s| s.line_start <= kernel_end))
         .map(|d| format!("{} {}", d.code, d.message))
         .collect();
-    assert!(in_kernel.is_empty(), "host passes reported inside the kernel: {in_kernel:?}");
+    assert!(in_kernel.is_empty(), "host passes reported the kernel prelude: {in_kernel:?}");
     let host: Vec<(String, usize)> = found.iter().filter(|d| d.code == "WJ0051").filter_map(|d| d.primary_span.as_ref().map(|s| (d.code.clone(), s.line_start))).collect();
     assert_eq!(host, [("WJ0051".to_string(), line_of(src, "x = 2"))], "{found:?}");
+}
+
+#[test]
+fn kernel_front_a_prelude_name_outside_device_code_is_still_unresolved() {
+    // host code is not device code: `lane_id` there is a function nobody declares
+    let src = "@kernel\nfn fill(dst: Buffer<f32>) {\n    dst[lane_id()] = 1.0\n}\n\nfn main() {\n    let i = lane_id()\n    println(\"${i}\")\n}\n";
+    let found = check_all(src);
+    let host_line = line_of(src, "let i = lane_id()");
+    assert!(
+        found.iter().any(|d| d.code == "WJ0002" && d.primary_span.as_ref().is_some_and(|s| s.line_start == host_line)),
+        "`lane_id` in host code was explained away: {found:?}"
+    );
+}
+
+#[test]
+fn kernel_front_an_undeclared_name_in_device_code_is_still_unresolved() {
+    // only the prelude's names are explained: a device helper calling a function nobody declares keeps its WJ0002
+    let src = "fn scale(x: u32) -> u32 {\n    missing_scale(x)\n}\n\n@kernel\nfn fill(dst: Buffer<u32>) {\n    let i = lane_id()\n    dst[i] = scale(i)\n}\n\nfn main() {}\n";
+    let found = check_all(src);
+    let line = line_of(src, "missing_scale(x)");
+    assert!(
+        found.iter().any(|d| d.code == "WJ0002" && d.primary_span.as_ref().is_some_and(|s| s.line_start == line)),
+        "an undeclared function in device code was explained away: {found:?}"
+    );
+}
+
+#[test]
+fn kernel_front_a_one_line_host_item_after_a_kernel_is_checked() {
+    // the kernel's extent ends at its closing `}`: the host function on the next line keeps its findings
+    let src = "use std::fs\nuse std::process\n\n@kernel\nfn fill(dst: Buffer<f32>) {\n    dst[lane_id()] = 1.0\n}\nfn main() { process::run(fs::read_to_string(\"u.txt\").unwrap_or(\"\")) }\n";
+    let found = check_all(src);
+    let line = line_of(src, "fn main()");
+    assert!(
+        found.iter().any(|d| d.code == "WJ0173" && d.primary_span.as_ref().is_some_and(|s| s.line_start == line)),
+        "the host one-liner after a kernel lost its WJ0173: {found:?}"
+    );
+    // and a prelude name there is host code's: still unresolved
+    let src = "@kernel\nfn fill(dst: Buffer<f32>) {\n    dst[lane_id()] = 1.0\n}\nfn host_lane() -> u32 { lane_id() }\n\nfn main() {\n    println(\"${host_lane()}\")\n}\n";
+    let found = check_all(src);
+    let line = line_of(src, "fn host_lane()");
+    assert!(
+        found.iter().any(|d| d.code == "WJ0002" && d.primary_span.as_ref().is_some_and(|s| s.line_start == line)),
+        "the host one-liner after a kernel was taken for device code: {found:?}"
+    );
+}
+
+#[test]
+fn kernel_front_a_device_helper_signature_is_device_code() {
+    // an undecorated helper a kernel reaches: `Buffer<T>` in its signature is the prelude's, on its first line
+    let src = "fn store(dst: Buffer<f32>, i: u32) {\n    dst[i] = 1.0\n}\n\n@kernel\nfn fill(dst: Buffer<f32>) {\n    store(dst, lane_id())\n}\n\nfn main() {}\n";
+    let errors = |src: &str| -> Vec<String> {
+        check_all(src).iter().filter(|d| d.is_error()).map(|d| format!("{} {} {:?}", d.code, d.message, d.primary_span.as_ref().map(|s| s.line_start))).collect()
+    };
+    assert!(errors(src).is_empty(), "host passes reported the kernel prelude in a device helper: {:?}", errors(src));
+    // a one-line helper directly after another item: its first (and only) line is its own
+    let src = "fn main() {}\nfn lane() -> u32 { lane_id() }\n@kernel\nfn fill(dst: Buffer<u32>) {\n    dst[lane()] = 1u32\n}\n";
+    assert!(errors(src).is_empty(), "the first line of a device helper was taken for host code: {:?}", errors(src));
+}
+
+/// WJ0051 inside a kernel, and inside a helper that both `main` and a kernel call.
+const DEVICE_WITHOUT_MUT: &str = "\
+fn bump(x: u32) -> u32 {
+    let total = x
+    total = total + 1u32
+    total
+}
+
+@kernel
+fn count(dst: Buffer<u32>) {
+    let n = 0u32
+    n = n + 1u32
+    dst[lane_id()] = bump(n)
+}
+
+fn main() {
+    println(\"${bump(1u32)}\")
+}
+";
+
+#[test]
+fn kernel_front_device_code_gets_the_host_mutability_check() {
+    let want = BTreeSet::from([
+        ("WJ0051".to_string(), line_of(DEVICE_WITHOUT_MUT, "total = total + 1u32")),
+        ("WJ0051".to_string(), line_of(DEVICE_WITHOUT_MUT, "n = n + 1u32")),
+    ]);
+    assert_eq!(check_lines(DEVICE_WITHOUT_MUT, &["WJ0051"]), want, "wj check on device code");
+    let (stopped, printed) = build_gates(DEVICE_WITHOUT_MUT);
+    assert!(stopped.is_err(), "device code changing a local without `mut` passed the build gates");
+    for (_, line) in &want {
+        assert!(
+            printed.iter().any(|d| d.contains("WJ0051") && d.contains(&format!(".wj:{line}:"))),
+            "the build gates did not print WJ0051 at line {line}: {printed:?}"
+        );
+    }
+    // near-miss: with the `mut`s written, nothing of WJ0051 is left
+    let fixed = DEVICE_WITHOUT_MUT.replace("let total", "let mut total").replace("let n", "let mut n");
+    assert!(check_lines(&fixed, &["WJ0051"]).is_empty());
 }

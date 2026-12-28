@@ -1,9 +1,9 @@
 #!/bin/sh
 # Mutation checks for the kernel front end (src/kernel/front.rs) and its host/device boundary (src/check): each mutant
 # disables one device-subset rule (WJ0300-WJ0305), plants an accepted heap allocation, static or undeclared name, or
-# exempts a kernel file's host code from the host passes, and the `kernel_front` tests must then fail. Run from the
-# repository root (through the build slot on shared machines). Prints one line per mutant and exits 1 if any
-# mutant survives or does not apply, 3 if a mutant's tests did not run.
+# widens what the host passes drop in a kernel file (by unit, code, name or extent), and the `kernel_front` tests must
+# then fail. Run from the repository root (through the build slot on shared machines). Prints one line per mutant and
+# exits 1 if any mutant survives or does not apply, 3 if a mutant's tests did not run.
 set -u
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 . "$SCRIPT_DIR/lib/test-count.sh"
@@ -50,8 +50,19 @@ mutate $F 's/(        if self\.statics\.contains\(name\) \{\n)/$1            ret
 mutate $F 's/Ok\(k\) if is_plain_data\(&k\) => /Ok(k) => /' $T
 # planted: the old whole-file exemption: a file with a kernel skips every host pass (WJ0173, WJ0051, ...)
 mutate src/check/project.rs 's/(pub\(super\) fn is_shader\(p: &Parsed\) -> bool \{\n)/$1    if crate::kernel::has_kernels(&p.program) {\n        return true;\n    }\n/' $T
-# planted: the host passes drop everything in a kernel file, not just its device units
-mutate src/check/kernels.rs 's/units\.iter\(\)\.any\(\|&\(a, b\)\| a <= s\.line_start && s\.line_start <= b\)/!units.is_empty()/' $T
+K=src/check/kernels.rs
+# planted: everything a host pass reports inside a device unit is dropped (no code or name check)
+mutate $K 's/        if !UNRESOLVED_NAME\.contains\(&d\.code\.as_str\(\)\) \{\n            return false;\n        \}\n//; s/        inside && text\.get\(s\.byte_start\.\.s\.byte_end\)\.is_some_and\(\|name\| self\.prelude\.contains\(name\)\)\n/        let _ = (text, UNRESOLVED_NAME);\n        inside\n/' $T
+# planted: any unresolved-name finding inside a device unit is dropped, whatever the name
+mutate $K 's/text\.get\(s\.byte_start\.\.s\.byte_end\)\.is_some_and\(\|name\| self\.prelude\.contains\(name\)\)/text.get(s.byte_start..s.byte_end).is_some()/' $T
+# planted: a prelude name the host passes cannot find is dropped anywhere in a kernel file, host code included
+mutate $K 's/let inside = units\.iter\(\)\.any\(\|&\(a, b\)\| a <= s\.line_start && s\.line_start <= b\);/let inside = !units.is_empty();/' $T
+# planted: the host passes drop every finding in a kernel file, not just in its device units
+mutate $K 's/    fn explained\(&self, d: &Diagnostic\) -> bool \{\n/    fn explained(&self, d: &Diagnostic) -> bool {\n        if d.primary_span.as_ref().is_some_and(|s| self.files.contains_key(&s.file)) {\n            return true;\n        }\n/' $T
+# planted: a unit's range runs to where the next item starts (the item location after its closing `}`)
+mutate $K 's/Some\(\(e\.line, e\.end_line\)\)/Some((e.line, e.end_line + 1))/' $T
+# planted: a unit's range starts after its first line (the previous item's location)
+mutate $K 's/Some\(\(e\.line, e\.end_line\)\)/Some((e.line + 1, e.end_line))/' $T
 echo "survivors: $survivors  not run: $notrun"
 [ "$survivors" -eq 0 ] || exit 1
 # a mutant that never ran is not a pass: exit 3 so a gate cannot mistake it for success

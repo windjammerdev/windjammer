@@ -35,6 +35,9 @@ pub(crate) struct SpanLog {
     /// Nodes the parser synthesised while desugaring (`x ?? d`, `a?.b`): their span covers the surface syntax they
     /// came from, but they have no surface shape of their own (a synthetic closure has no `|`).
     synthetic: std::collections::HashSet<usize>,
+    /// The extent of each top-level item, in `Program::items` order: its first token (a decorator, or the keyword)
+    /// through its last (the closing `}`). `None` for an item with no tokens.
+    items: Vec<Option<NodeSpan>>,
 }
 
 /// An immutable copy of the recorded spans that outlives borrows of the parser (the AST it
@@ -101,6 +104,41 @@ impl Parser {
         if spans.len() == params.len() {
             log.params.insert(params.as_ptr() as usize, spans);
         }
+    }
+
+    /// Forget the item extents recorded so far: `parse()` starts (or restarts) the item list.
+    pub(crate) fn clear_item_spans(&self) {
+        if let Some(log) = self.span_log.borrow_mut().as_mut() {
+            log.items.clear();
+        }
+    }
+
+    /// Record the extent of the top-level item whose tokens are `[start, self.position)`.
+    pub(crate) fn record_item_span(&self, start: usize) {
+        let mut guard = self.span_log.borrow_mut();
+        let Some(log) = guard.as_mut() else { return };
+        let real = |i: &usize| self.tokens.get(*i).is_some_and(|t| !matches!(t.token, crate::lexer::Token::Newline));
+        let first = (start..self.position).find(real);
+        let last = (start..self.position).rev().find(real);
+        let span = first.zip(last).and_then(|(a, b)| {
+            let first = self.tokens.get(a)?;
+            let last = self.tokens.get(b)?;
+            Some(NodeSpan {
+                byte_start: first.byte_start,
+                byte_end: last.byte_end,
+                line: first.src_line,
+                column: first.src_column,
+                end_line: last.end_line,
+                end_column: last.end_column,
+            })
+        });
+        log.items.push(span);
+    }
+
+    /// The extent of each top-level item of the program `parse()` returned, in `Program::items` order (empty if
+    /// logging was off).
+    pub fn item_spans(&self) -> Vec<Option<NodeSpan>> {
+        self.span_log.borrow().as_ref().map(|l| l.items.clone()).unwrap_or_default()
     }
 
     /// Start recording node spans (see module docs). Call before `parse()`.

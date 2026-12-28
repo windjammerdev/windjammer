@@ -12,8 +12,8 @@ use std::path::Path;
 
 /// GPU shader files (`@vertex` / `@fragment` / `@compute`) use WGSL built-ins and are compiled by
 /// the shader pipeline, not the Rust one; the build skips them and so do the semantic checks. A file that
-/// declares `@kernel` / `@tile` functions is not a shader file: its host items go through every pass, and only
-/// its device units are left to the kernel front end (`kernels::DeviceLines`).
+/// declares `@kernel` / `@tile` functions is not a shader file: every item, device code included, goes through every
+/// pass; only the kernel prelude's names, which the host passes do not declare, are explained (`kernels::DeviceLines`).
 pub(super) fn is_shader(p: &Parsed) -> bool {
     p.program.items.iter().any(|i| match i {
         crate::parser::Item::Function { decl, .. } => decl
@@ -69,7 +69,7 @@ fn nothing_to_predict(p: &Parsed) -> bool {
 pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Option<&mut FileMemo>) {
     let parsed: Vec<&Parsed> = all.iter().filter(|p| !is_shader(p)).collect();
     let parsed = parsed.as_slice();
-    // the device units of kernel files: the kernel front end checks them, the passes below check the rest
+    // the device units of kernel files: the passes below check them too, except for the kernel prelude's names
     let device = super::kernels::DeviceLines::of(parsed);
     let first = out.len();
     let by_file: HashMap<String, &Parsed> = parsed.iter().map(|p| (p.file.clone(), *p)).collect();
@@ -120,7 +120,7 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
         out.extend(super::local_mut::run(parsed, t, &session, Some(root)));
     }
     crate::debug_env::phase("check-local-mut");
-    // before the error test below: what the host passes say inside a device unit is not the file's error
+    // before the error test below: a prelude name the host passes cannot find is not the file's error
     device.drop_device_sites(out, first);
     for p in parsed {
         // A file that already has errors would only add cascading analyzer noise.
