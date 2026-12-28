@@ -224,31 +224,17 @@
 
 "src/codegen/wgsl/shader_metadata.rs" = 5
 
-"src/ir/coercion.rs" = 1
-
 "src/ir/effect_facts/analysis.rs" = 2
 
 "src/ir/effect_facts/durable.rs" = 2
 
 "src/ir/effect_facts/manifest.rs" = 1
 
-"src/ir/effect_facts/policy.rs" = 1
-
 "src/ir/effects.rs" = 2
-
-"src/ir/explain/emitted.rs" = 5
-
-"src/ir/explain/moves.rs" = 1
-
-"src/ir/explain/params.rs" = 1
-
-"src/ir/expr_static_type.rs" = 1
 
 "src/ir/formal_predicates.rs" = 1
 
 "src/ir/node.rs" = 1
-
-"src/ir/receiver_type.rs" = 1
 
 "src/ir/shadow.rs" = 1
 
@@ -344,10 +330,6 @@
 
 "src/ir/effects.rs" = 1
 
-"src/ir/explain/emitted.rs" = 2
-
-"src/ir/explain/moves.rs" = 11
-
 "src/ir/node.rs" = 3
 
 "src/ir/taint.rs" = 3
@@ -404,7 +386,5 @@
 "src/codegen/rust/stdlib_method_traits.rs" = 2
 
 "src/codegen/rust/variable_analysis/collection_element_inference.rs" = 4
-
-"src/ir/explain/params.rs" = 2
 
 "src/ir/signature_bridge.rs" = 2

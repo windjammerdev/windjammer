@@ -5,6 +5,8 @@ Declarative tables of the built-in standard-library surface (ADR-0018). Today: t
 (`group_by`, `count_by`, `unique`, ...) with argument kinds, result shapes and the Rust runtime name, and the lowering table (`lowering.rs`): one row per std method with a rule per portable target, read from the `@js` /
 `@go` / `@example` decorators on `std/rust_core.wji` and `std/enumerable.wji` (docs/design/table-driven-std-surface.md). The enumerable family and the keyed std methods (`sort_by_key`, `min_by_key`, `max_by_key`, `partition`) are rows of `trait Enumerable` (`CoreType::Enumerable`), which `Vec`, `Iterator`, `HashSet` and `HashMap` adapt to; the Rust backend, the interpreter and the analyzer read `enumerable::METHODS`. The Go and JavaScript emitters print a migrated method (`Float`, `Integer`, `Char`, `String`) by interpreting its row; the portable typer reads the row's declared result type.
 
+`rust_types.rs`: which Rust type each trait of `std/rust_core.wji` declares, by full path, and whether a value of it is `Copy` (`@rustc(path = "..", copy = "..")`); `ir::explain` reads it to tell what a type written in generated Rust is.
+
 ## Inputs/Outputs
 In: a method name and argument count. Out: a `Method` descriptor. For the lowering table: the declared traits with their decorators as text (`RawTrait`, handed over by `typing::core_surface`). Out: `LoweringTable { rows: (CoreType, method) -> Row }`.
 

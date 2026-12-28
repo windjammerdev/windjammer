@@ -26,17 +26,39 @@ pub enum PolicyFinding {
     NotVia { effect: EffectKind, function: String, module: String, allowed: Vec<String>, callee: String, site: Option<Location> },
 }
 
+/// The keys of `[policy]`: `forbid`, and every other key names an effect.
+#[derive(serde::Deserialize)]
+struct PolicyTable {
+    forbid: Option<toml::Value>,
+    #[serde(flatten)]
+    effects: BTreeMap<String, toml::Value>,
+}
+
 pub fn policy_from_manifest_text(text: &str) -> Result<Option<Policy>, String> {
     let doc: toml::Value = toml::from_str(text).map_err(|e| format!("wj.toml: {e}"))?;
-    let Some(t) = doc.get("policy") else { return Ok(None) };
-    let t = t.as_table().ok_or("wj.toml: [policy] must be a table")?;
+    let Some(t) = doc.get("policy") else {
+        return Ok(None);
+    };
+    let t: PolicyTable = t
+        .clone()
+        .try_into()
+        .map_err(|_| "wj.toml: [policy] must be a table")?;
     let mut p = Policy::default();
-    for (k, v) in t {
-        if k == "forbid" {
-            for (module, list) in v.as_table().ok_or("[policy] forbid must be a table of module = [effects]")? {
-                p.forbid.insert(module.clone(), string_list(list).ok_or_else(|| format!("[policy] forbid.{module}: expected a list of strings"))?);
-            }
-        } else if let Some(via) = v.get("only_via") {
+    if let Some(forbid) = &t.forbid {
+        for (module, list) in forbid
+            .as_table()
+            .ok_or("[policy] forbid must be a table of module = [effects]")?
+        {
+            p.forbid.insert(
+                module.clone(),
+                string_list(list).ok_or_else(|| {
+                    format!("[policy] forbid.{module}: expected a list of strings")
+                })?,
+            );
+        }
+    }
+    for (k, v) in &t.effects {
+        if let Some(via) = v.get("only_via") {
             p.only_via.insert(k.clone(), string_list(via).ok_or_else(|| format!("[policy] {k}.only_via: expected a list of strings"))?);
         } else {
             return Err(format!("[policy]: unknown key `{k}` (known: forbid.<module>, \"<effect>\" = {{ only_via = [..] }})"));
@@ -92,8 +114,20 @@ mod tests {
         let p = policy_from_manifest_text("[policy]\nforbid.ui = [\"net\"]\n\"ledger.post\" = { only_via = [\"billing\"] }\n").unwrap().unwrap();
         assert_eq!(p.forbid["ui"], ["net"]);
         assert_eq!(p.only_via["ledger.post"], ["billing"]);
-        assert!(policy_from_manifest_text("[policy]\nfrobid.ui = []\n").is_err());
-        assert!(policy_from_manifest_text("[package]\nname = \"x\"\n").unwrap().is_none());
+        let refused = |t: &str| policy_from_manifest_text(t).unwrap_err();
+        assert!(refused("[policy]\nfrobid.ui = []\n").contains("unknown key `frobid`"));
+        assert_eq!(refused("policy = 3\n"), "wj.toml: [policy] must be a table");
+        assert_eq!(
+            refused("[policy]\nforbid = [\"net\"]\n"),
+            "[policy] forbid must be a table of module = [effects]"
+        );
+        assert_eq!(
+            refused("[policy]\nforbid.ui = \"net\"\n"),
+            "[policy] forbid.ui: expected a list of strings"
+        );
+        assert!(policy_from_manifest_text("[package]\nname = \"x\"\n")
+            .unwrap()
+            .is_none());
     }
 
     #[test]

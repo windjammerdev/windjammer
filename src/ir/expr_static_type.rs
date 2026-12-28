@@ -45,11 +45,10 @@ pub fn declared_type_of<'ast>(
             .and_then(|fields| fields.get(field.as_str()))
             .map(|t| strip_refs(t).clone())
         }
-        Expression::Index { object, .. } => match declared_type_of(object, func, struct_field_types)? {
-            Type::Vec(inner) | Type::Array(inner, _) => Some(strip_refs(&inner).clone()),
-            Type::Parameterized(n, args) if n == "Vec" && args.len() == 1 => Some(strip_refs(&args[0]).clone()),
-            _ => None,
-        },
+        Expression::Index { object, .. } => {
+            let indexed = declared_type_of(object, func, struct_field_types)?;
+            crate::ir::receiver_type::element_type(&indexed).map(|t| strip_refs(t).clone())
+        }
         _ => None,
     }
 }

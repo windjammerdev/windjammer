@@ -8,6 +8,7 @@ pub mod int_receivers;
 pub mod known_methods;
 pub mod lowering;
 pub mod removed_names;
+pub mod rust_types;
 pub mod std_functions;
 pub mod std_modules;
 pub mod test_asserts;

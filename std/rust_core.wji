@@ -11,6 +11,10 @@
 // stage C1, docs/design/numeric-width-redesign.md section 7); every entry is checked against rustc by
 // `tests/core_surface_rustc_test.rs`. `slice(start, end)` is the parser's spelling of `x[start..end]` (checked as `&x[a..b]`).
 
+// `@rustc(path = "..", copy = "..")` on a trait says which Rust type it declares, by its full path (`prelude = "yes"`: Rust knows
+// it without a `use`; `lent_as`: the type a borrow of it is written as), and whether a value of it is `Copy`: `always`, `never`, or `arguments` (when its type arguments are). A
+// reader of generated Rust decides by it whether a use moves the value (`src/ir/explain/`). The gate checks each against rustc.
+
 // `Vec<T>` is a list. A list also has every iterator row (`@adapts`: `xs.map(f)` is `xs.iter().map(f)`, W0003), so a lookup that finds no
 // row here falls to `trait Iterator`. A function without a receiver is a row of its trait when it carries rules (`Vec::new()` is the
 // empty list, `{R.go}` the Go type of the result). The spellings ADR-0039 removed (R080 `to_vec`, R081 `push_back` and its family, R082
@@ -19,6 +23,7 @@
 // in `std/enumerable.wji`: the last `@adapts` of each.
 @adapts(to = "Iterator")
 @adapts(to = "Enumerable")
+@rustc(path = "std::vec::Vec", prelude = "yes", copy = "never")
 pub trait Vec<T> {
     @js(emit = "[]")
     @go(emit = "{R.go}{{}}")
@@ -194,6 +199,7 @@ pub trait Any<T> {
 // `std::cmp::Ordering`, the result of a comparison. The targets represent it as -1 / 0 / 1 (Go: the runtime's `Ordering`).
 // A program that declares its own `Ordering` has that one instead.
 @owner(names = "cmp::Ordering, std::cmp::Ordering")
+@rustc(path = "std::cmp::Ordering", copy = "always")
 pub trait Ordering {
     @constant
     @js(emit = "-1")
@@ -404,6 +410,7 @@ pub trait Iterator<T> {
     fn collect(self) -> Vec<T>;
 }
 
+@rustc(path = "std::collections::VecDeque", copy = "never")
 pub trait VecDeque<T> {
     fn new() -> VecDeque<T>;
     fn clone(self) -> VecDeque<T>;
@@ -433,6 +440,7 @@ pub trait VecDeque<T> {
 // Rust name of the canonical `contains`, and what `m.entry(k).or_insert(v)` lowers to).
 @js(requires = "key_prim", reason = "HashMap/HashSet key type `{K}` (only integer, string, char and bool keys)")
 @adapts(to = "Enumerable")
+@rustc(path = "std::collections::HashMap", copy = "never")
 pub trait HashMap<K, V> {
     @js(emit = "new Map()")
     @go(emit = "{R.go}{{}}")
@@ -487,6 +495,7 @@ pub trait HashMap<K, V> {
 }
 
 @js(requires = "key_prim", reason = "HashMap/HashSet key type `{K}` (only integer, string, char and bool keys)")
+@rustc(path = "std::collections::BTreeMap", copy = "never")
 pub trait BTreeMap<K, V> {
     @js(emit = "new Map()")
     @go(emit = "{R.go}{{}}")
@@ -503,6 +512,7 @@ pub trait BTreeMap<K, V> {
 }
 
 @adapts(to = "Enumerable")
+@rustc(path = "std::collections::HashSet", copy = "never")
 pub trait HashSet<T> {
     @js(emit = "new Set()")
     @go(emit = "{R.go}{{}}")
@@ -540,6 +550,7 @@ pub trait HashSet<T> {
     fn clear(&mut self);
 }
 
+@rustc(path = "std::collections::BTreeSet", copy = "never")
 pub trait BTreeSet<T> {
     @js(emit = "new Set()")
     @go(emit = "{R.go}{{}}")
@@ -563,6 +574,7 @@ pub trait BTreeSet<T> {
 // `unwrap_or_default`, `cloned` and `copied` stay declared for the Rust side (rustc-checked, the receiver-mode check reads
 // them) and are `unsupported` here; `unwrap_err` is still lowered. `map_or`, `is_some_and` and `expect_err` (R045, R046, R044)
 // have no declaration, so a portable backend refuses them as an unknown method.
+@rustc(path = "std::option::Option", prelude = "yes", copy = "arguments")
 pub trait Option<T> {
     @internal(reason = "`x?` on an Option lowers to an early-return match on a local and then its `unwrap` (portable/flatten.rs try_expr)")
     @js(emit = "$unwrapOpt({self})")
@@ -626,6 +638,7 @@ pub trait Option<T> {
     fn take(&mut self) -> Option<T>;
 }
 
+@rustc(path = "std::result::Result", prelude = "yes", copy = "arguments")
 pub trait Result<T, E> {
     @internal(reason = "`x?` on a Result lowers to an early-return match on a local and then its `unwrap` (portable/flatten.rs try_expr)")
     @js(emit = "$unwrapRes({self}, {E.dbg})")
@@ -695,6 +708,7 @@ pub trait Result<T, E> {
 // refuses them; `push_str` and `capacity` stay declared for the Rust side (the receiver-mode check reads them) and are
 // `unsupported` on the portable targets.
 @owner(names = "string")
+@rustc(path = "std::string::String", prelude = "yes", copy = "never", lent_as = "str")
 pub trait String {
     @js(emit = "\"\"")
     @go(emit = "\"\"")
@@ -892,24 +906,41 @@ pub trait Char {
     fn to_string(self) -> String;
 }
 
+// The owning pointers: declared as types only, a value of one is used through what it points to.
+@rustc(path = "std::boxed::Box", prelude = "yes", copy = "never")
+pub trait Box<T> {
+}
+
+@rustc(path = "std::rc::Rc", copy = "never")
+pub trait Rc<T> {
+}
+
+@rustc(path = "std::sync::Arc", copy = "never")
+pub trait Arc<T> {
+}
+
 // A thread handle (`std::thread::JoinHandle<T>`): `join` returns the spawned closure's result, or the panic payload.
+@rustc(path = "std::thread::JoinHandle", copy = "never")
 pub trait JoinHandle<T> {
     fn join(self) -> Result<T, ThreadPanic>;
     fn is_finished(self) -> bool;
 }
 
 // An ADR-0004 task (`spawn f()`, `async { }`; `windjammer_runtime::task::Task<T>`): `wait` returns the task's value.
+@rustc(path = "windjammer_runtime::task::Task", copy = "never")
 pub trait Task<T> {
     fn wait(self) -> T;
     fn is_finished(self) -> bool;
 }
 
 // ADR-0004 channel ends (`windjammer_runtime::sync`): the value received is the value sent.
+@rustc(path = "windjammer_runtime::sync::Sender", copy = "never")
 pub trait Sender<T> {
     fn send(self, value: T);
     fn clone(self) -> Sender<T>;
 }
 
+@rustc(path = "windjammer_runtime::sync::Receiver", copy = "never")
 pub trait Receiver<T> {
     fn recv(self) -> T;
     fn clone(self) -> Receiver<T>;
@@ -928,6 +959,7 @@ pub trait Thread {
 
 // `std::time::Duration` and `Instant` are the standard library's own types in compiled code and in the interpreter
 // (`Duration::from_millis(10)`: the argument is a `u64`, so a literal there is a `u64`).
+@rustc(path = "std::time::Duration", copy = "always")
 pub trait Duration {
     fn new(secs: u64, nanos: u32) -> Duration;
     fn from_secs(secs: u64) -> Duration;
@@ -948,6 +980,7 @@ pub trait Duration {
     fn is_zero(self) -> bool;
 }
 
+@rustc(path = "std::time::Instant", copy = "always")
 pub trait Instant {
     fn now() -> Instant;
     fn elapsed(self) -> Duration;

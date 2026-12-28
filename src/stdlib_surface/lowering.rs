@@ -358,7 +358,7 @@ pub struct RawDecorator {
 }
 
 impl RawDecorator {
-    fn arg(&self, key: &str) -> Option<&str> {
+    pub(super) fn arg(&self, key: &str) -> Option<&str> {
         self.args.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
     }
 }
@@ -531,6 +531,10 @@ impl LoweringTable {
                 let ty = ty.ok_or_else(|| format!("trait `{}`: `@adapts` on a trait that is not a migrated std type", t.name))?;
                 let to = d.arg("to").and_then(CoreType::from_trait).ok_or_else(|| format!("trait `{}`: `@adapts` takes `to = \"<migrated trait>\"`", t.name))?;
                 table.adapts.entry(ty).or_default().push(to);
+                continue;
+            }
+            // which Rust type the trait declares (`rust_types`, which reads and checks it): nothing about lowering
+            if d.name == super::rust_types::TYPE_DECORATOR {
                 continue;
             }
             let target = target_of(&d.name).ok_or_else(|| format!("trait `{}`: decorator `@{}` is not a lowering decorator", t.name, d.name))?;
