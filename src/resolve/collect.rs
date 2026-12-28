@@ -84,8 +84,12 @@ pub struct Collected<'a> {
     /// While set, lookups skip the implicit child re-export rule (ADR-0040); `reexports.rs` flips it to find reliance.
     pub(crate) explicit_only: std::cell::Cell<bool>,
     /// Finished `lookup_in_module` answers (see `lookup_walk.rs`), keyed by the module, name, namespace and
-    /// `explicit_only`. Without it a ring of glob imports is walked once per path through the ring.
+    /// `skip_outside_globs`, and by `explicit_only`. Without it a ring of glob imports is walked once per path through the ring.
     pub(crate) lookup_memo: super::lookup_walk::LookupMemo,
+    /// While set, a lookup does not take a name from a glob of a module outside the program (`use std::test::*`): the
+    /// module position of a path written from `crate`/`self`/`super` names the program's own modules, which an outside
+    /// glob can never bring in.
+    pub(crate) skip_outside_globs: std::cell::Cell<bool>,
 }
 
 pub fn collect<'a>(files: &[ParsedFile<'a>]) -> Collected<'a> {
@@ -110,6 +114,7 @@ pub fn collect<'a>(files: &[ParsedFile<'a>]) -> Collected<'a> {
         script_root: false,
         explicit_only: std::cell::Cell::new(false),
         lookup_memo: Default::default(),
+        skip_outside_globs: std::cell::Cell::new(false),
     };
     for f in files {
         let m = c.module_for_path(&f.module_path);

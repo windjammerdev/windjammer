@@ -13,8 +13,9 @@ use super::def::DefId;
 use super::lookup::{distinct, Found, Ns};
 use super::lookup_alone::{KeyIds, KeySet, OwnAnswers};
 
-/// What is looked up: a name in a module's scope, in a namespace.
-pub(super) type Key = (DefId, String, Ns);
+/// What is looked up: a name in a module's scope, in a namespace, and whether `skip_outside_globs` was set (a lookup
+/// answers differently under it, so the two are never mixed).
+pub(super) type Key = (DefId, String, Ns, bool);
 
 const NO_CUT: usize = usize::MAX;
 
@@ -242,7 +243,7 @@ impl<'a> Collected<'a> {
         if let Some(special) = self.special_segment(module, name) {
             return if ns == Ns::Type { special } else { Vec::new() };
         }
-        let key = (module, name.to_string(), ns);
+        let key = (module, name.to_string(), ns, self.skip_outside_globs.get());
         #[cfg(test)]
         if walk.sharing == Sharing::Nothing {
             if walk.running.contains(&walk.ids.of(&key)) || walk.left == 0 {
@@ -363,7 +364,7 @@ impl<'a> Collected<'a> {
     /// when a module of the cycle has such an item, each lookup of the cycle is walked from its own start.
     fn child_item_in(&self, cycle: &[(Key, Vec<Found>)]) -> bool {
         !self.explicit_only.get()
-            && cycle.iter().any(|((module, name, ns), _)| {
+            && cycle.iter().any(|((module, name, ns, _), _)| {
                 !self.lookup_child_reexports(*module, name, *ns).is_empty()
             })
     }
