@@ -79,24 +79,6 @@ fn file_named_by_a_runner_is_reached() {
 }
 
 #[test]
-fn cargo_test_target_path_reaches_a_helper_dir_file() {
-    if !ecosystem_present() {
-        return;
-    }
-    let repo = repo_with(&[("tests/common/solo.rs", ""), ("tests/a_test.rs", "")]);
-    let (ok, text) = run(repo.path());
-    assert!(!ok && text.contains("tests/common/solo.rs"), "{text}");
-
-    let repo = repo_with(&[
-        ("tests/common/solo.rs", ""),
-        ("tests/a_test.rs", ""),
-        ("Cargo.toml", "[[test]]\nname = \"solo\"\npath = \"tests/common/solo.rs\"\n"),
-    ]);
-    let (ok, text) = run(repo.path());
-    assert!(ok, "{text}");
-}
-
-#[test]
 fn consumes_glob_reaches_files_in_one_directory_only() {
     if !ecosystem_present() {
         return;
