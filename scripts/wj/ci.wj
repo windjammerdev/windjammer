@@ -3589,31 +3589,31 @@ fn run_case(real: Cfg, name: string) -> bool {
     if name == "pb5" {
         // the submitter's global git config (GIT_CONFIG_GLOBAL, insteadOf rules and remotes) never reaches the trust check or the refresh
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
-        let env = "cd " + quote(w.src) + " && "
+        let in_src = "cd " + quote(w.src) + " && "
         let c1 = out_of("git -C " + quote(w.src) + " rev-parse next/v0.50.0")
         let canon = "https://github.com/" + PUBLIC_SLUG + ".git"
         let gc = w.dir + "/global.gitconfig"
         // a remote that is not defined in the repository but in the global config is no remote here
         run("git config --file " + quote(gc) + " remote.gr.url " + canon)
-        run(env + "git update-ref refs/remotes/gr/next/v0.50.0 " + w.sha)
+        run(in_src + "git update-ref refs/remotes/gr/next/v0.50.0 " + w.sha)
         env.set("GIT_CONFIG_GLOBAL", gc)
         let g1 = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
         env.remove("GIT_CONFIG_GLOBAL")
         let mut ok = show("pb5", "a remote defined only in the global config is not a trusted remote", 0, if g1.mb == c1 && g1.from == "refs/heads/next/v0.50.0" { 0 } else { 1 }, "mb " + g1.mb + " from " + g1.from)
-        run(env + "git update-ref -d refs/remotes/gr/next/v0.50.0")
+        run(in_src + "git update-ref -d refs/remotes/gr/next/v0.50.0")
         // a global insteadOf rule does not turn the canonical url into another one
-        run(env + "git update-ref refs/remotes/rc/next/v0.50.0 " + w.sha + " && git config remote.rc.url " + canon)
+        run(in_src + "git update-ref refs/remotes/rc/next/v0.50.0 " + w.sha + " && git config remote.rc.url " + canon)
         run("git config --file " + quote(gc) + " " + quote("url." + w.dir + "/nowhere.insteadOf") + " " + canon)
         env.set("GIT_CONFIG_GLOBAL", gc)
         let g2 = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
         env.remove("GIT_CONFIG_GLOBAL")
         ok = show("pb5", "a global insteadOf rule over the canonical url does not change what the trust check sees", 0, if g2.mb == w.sha && g2.from == "refs/remotes/rc/next/v0.50.0" { 0 } else { 1 }, "mb " + g2.mb + " from " + g2.from) && ok
-        run(env + "git update-ref -d refs/remotes/rc/next/v0.50.0 && git config --remove-section remote.rc")
+        run(in_src + "git update-ref -d refs/remotes/rc/next/v0.50.0 && git config --remove-section remote.rc")
         // refresh: a trusted remote is fetched from its own url even when the global config rewrites that url to a fork; an untrusted one is not fetched
         let td = w.dir + "/trusted.git"
         let fd = w.dir + "/fork.git"
-        run(env + "git clone -q --bare . " + quote(td) + " && git clone -q --bare . " + quote(fd) + " && git -C " + quote(fd) + " update-ref refs/heads/next/v0.50.0 " + w.sha)
-        run(env + "t=$(git commit-tree $(git mktree </dev/null) -m stale) && git update-ref refs/remotes/rt/next/v0.50.0 $t && git update-ref refs/remotes/ru/next/v0.50.0 $t && git config remote.rt.url " + quote(td)
+        run(in_src + "git clone -q --bare . " + quote(td) + " && git clone -q --bare . " + quote(fd) + " && git -C " + quote(fd) + " update-ref refs/heads/next/v0.50.0 " + w.sha)
+        run(in_src + "t=$(git commit-tree $(git mktree </dev/null) -m stale) && git update-ref refs/remotes/rt/next/v0.50.0 $t && git update-ref refs/remotes/ru/next/v0.50.0 $t && git config remote.rt.url " + quote(td)
             + " && git config remote.rt.wj-trunk true && git config remote.ru.url " + quote(fd))
         let stale = out_of("git -C " + quote(w.src) + " rev-parse refs/remotes/ru/next/v0.50.0")
         run("git config --file " + quote(gc) + " --unset " + quote("url." + w.dir + "/nowhere.insteadOf") + " && git config --file " + quote(gc) + " " + quote("url." + fd + ".insteadOf") + " " + quote(td))
