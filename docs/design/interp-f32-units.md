@@ -1,6 +1,6 @@
 ---
 status: proposal
-last_verified: c8e2e2481e05
+last_verified: 5eda2d999b5a
 ---
 # f32 arithmetic in machine-code units
 

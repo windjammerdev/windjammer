@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: de07088ed
+last_verified: ca9ceaddcf77
 ---
 # ADR-0050: Contract semantics: names, spec integers, loop decorators and the contracts level
 

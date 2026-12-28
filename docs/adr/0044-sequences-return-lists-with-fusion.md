@@ -1,6 +1,6 @@
 ---
 status: accepted
-last_verified: 2cb097c5f
+last_verified: 2feb4f13b1de
 ---
 # ADR-0044: Sequence methods return lists; `.lazy()` opts in; fusion ships with them
 

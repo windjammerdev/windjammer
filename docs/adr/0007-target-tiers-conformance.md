@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: b623f253a610
+last_verified: 720dd3446d89
 ---
 # ADR-0007: Target tiers and conformance contract
 

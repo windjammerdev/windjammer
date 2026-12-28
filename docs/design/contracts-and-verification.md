@@ -1,6 +1,6 @@
 ---
 status: proposal
-last_verified: de07088ed
+last_verified: ca9ceaddcf77
 ---
 # Contracts and verification: one spelling, four tiers
 

@@ -1,6 +1,6 @@
 ---
 status: proposal
-last_verified: 14033a0eed36
+last_verified: e17298d70934
 ---
 # Struct-of-floats loops at machine-code speed
 

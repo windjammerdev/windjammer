@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: e83715d8c408
+last_verified: d5531c6f5d42
 ---
 # Soundness: f32 scalars in machine-code units (stage F1 of [interp-f32-units.md](../interp-f32-units.md))
 

@@ -1,6 +1,6 @@
 ---
 status: proposal
-last_verified: f3658a44a38c
+last_verified: 309fbed4f272
 ---
 # Inlining small callees into machine-code units with a lazy frame (L3)
 
