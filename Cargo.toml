@@ -41,6 +41,9 @@ include = [
     "agent_index/**/*",
     # the `wj docs` index sources the build embeds (build.rs, embed_docs_sources)
     "docs/agent/*.md",
+    # embedded by src/cli/agent_files.rs (include_str!)
+    "docs/agent/templates/AGENTS.md",
+    "docs/agent/claude-skill/SKILL.md",
     "examples/verified/*.wj",
     "templates/**/*",
     "crates/windjammer-runtime/Cargo.toml",
