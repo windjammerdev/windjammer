@@ -1,12 +1,12 @@
 //! AST -> portable IR lowering (typing, ownership/copy insertion, desugaring).
 
-mod arena;
 mod call;
 mod chain;
 mod expr;
 mod fmt;
 mod intrinsics;
 mod items;
+mod lent;
 mod pat;
 mod stmt;
 

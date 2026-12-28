@@ -319,6 +319,52 @@ impl Fact {
     }
 }
 
+/// A call the portable lowering rewrites itself, before any emitter sees it (`@lowers(to = "...")` on the declaration, which then
+/// carries no rule per target): what the call *is*, so the lowering never asks for its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Form {
+    /// The value itself, copied (`x.clone()`).
+    Copy,
+    /// The receiver indexed by the range of the two arguments (the parser's `x[a..b]`).
+    RangeIndex,
+    /// The value converted to the expected type, by that type's `impl From<X>` (`x.into()`).
+    Conversion,
+    /// The slot of a map for a key, present or not (`m.entry(k)`): only the calls its type declares apply to it.
+    MapEntry,
+    /// The place a [`Form::MapEntry`] names, filled with the argument when the key is absent (`.or_insert(v)`).
+    EntryPlace,
+}
+
+impl Form {
+    pub const ALL: [Form; 5] = [
+        Form::Copy,
+        Form::RangeIndex,
+        Form::Conversion,
+        Form::MapEntry,
+        Form::EntryPlace,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Form::Copy => "a_copy",
+            Form::RangeIndex => "a_range_index",
+            Form::Conversion => "a_conversion",
+            Form::MapEntry => "a_map_entry",
+            Form::EntryPlace => "an_entry_place",
+        }
+    }
+}
+
+/// What the values of a declared std type are on the portable targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PortableType {
+    /// Values of this migrated type: the type's own (`trait HashMap`), or the one it shares (`@same_type_as(name = "HashMap")` on
+    /// `trait BTreeMap`).
+    Core(CoreType),
+    /// A value of its one type argument (`@transparent` on `trait Box<T>`): values are already heap objects, or copied.
+    Transparent,
+}
+
 /// The compute type a trait declares for a target (`@go(widen = "f64")`): operands marked `:f64` are converted to it
 /// and a result declared `T` is converted back to the receiver's type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -457,6 +503,8 @@ struct TraitRows {
     /// The associated functions (`Vec::new`, `i64::MAX`): of a migrated type all of them, of any other trait only those with rules
     /// (the other `Vec` methods are not migrated yet).
     statics: BTreeMap<String, Row>,
+    /// The calls the lowering rewrites itself (`@lowers`), of any trait.
+    forms: BTreeMap<String, Form>,
 }
 
 /// The rows of the migrated types, keyed by (type, method name). The rows of a trait are built the first time a call on it is
@@ -472,6 +520,10 @@ pub struct LoweringTable {
     requires: BTreeMap<String, BTreeMap<Target, Requirement>>,
     /// `@adapts(to = "Iterator")`: the types whose rows a lookup falls to when the type has none (a list has the iterator's).
     adapts: BTreeMap<CoreType, Vec<CoreType>>,
+    /// `@transparent` and `@same_type_as`: what the values of a type that is not a migrated type of its own are.
+    represented: BTreeMap<String, PortableType>,
+    /// `@blanket`: the traits every value has (`Into<T>`, through Rust's blanket impl).
+    blanket: Vec<String>,
 }
 
 impl std::fmt::Debug for LoweringTable {
@@ -488,6 +540,8 @@ impl PartialEq for LoweringTable {
             && self.owners == other.owners
             && self.requires == other.requires
             && self.adapts == other.adapts
+            && self.represented == other.represented
+            && self.blanket == other.blanket
     }
 }
 impl Eq for LoweringTable {}
@@ -533,7 +587,43 @@ impl LoweringTable {
                 table.adapts.entry(ty).or_default().push(to);
                 continue;
             }
-            let target = target_of(&d.name).ok_or_else(|| format!("trait `{}`: decorator `@{}` is not a lowering decorator", t.name, d.name))?;
+            if d.name == "transparent" || d.name == "blanket" {
+                if !d.args.is_empty() {
+                    return Err(format!(
+                        "trait `{}`: `@{}` takes no argument",
+                        t.name, d.name
+                    ));
+                }
+                if d.name == "transparent" {
+                    table
+                        .represented
+                        .insert(t.name.clone(), PortableType::Transparent);
+                } else {
+                    table.blanket.push(t.name.clone());
+                }
+                continue;
+            }
+            if d.name == "same_type_as" {
+                let same = d
+                    .arg("name")
+                    .and_then(CoreType::from_trait)
+                    .ok_or_else(|| {
+                        format!(
+                            "trait `{}`: `@same_type_as` takes `name = \"<migrated trait>\"`",
+                            t.name
+                        )
+                    })?;
+                table
+                    .represented
+                    .insert(t.name.clone(), PortableType::Core(same));
+                continue;
+            }
+            let target = target_of(&d.name).ok_or_else(|| {
+                format!(
+                    "trait `{}`: decorator `@{}` is not a lowering decorator",
+                    t.name, d.name
+                )
+            })?;
             match (d.arg("widen"), d.arg("requires")) {
                 (Some("f64"), None) if d.args.len() == 1 => {
                     let ty = ty.ok_or_else(|| format!("trait `{}`: `@{} widen` on a trait that is not a migrated std type", t.name, d.name))?;
@@ -568,7 +658,40 @@ impl LoweringTable {
 
     /// Every associated function with its trait, in (trait, name) order.
     pub fn statics(&self) -> impl Iterator<Item = (&str, &Row)> {
-        self.traits.keys().filter_map(|t| Some((t, self.built(t)?))).flat_map(|(t, b)| b.statics.values().map(move |r| (t.as_str(), r)))
+        self.traits
+            .keys()
+            .filter_map(|t| Some((t, self.built(t)?)))
+            .flat_map(|(t, b)| b.statics.values().map(move |r| (t.as_str(), r)))
+    }
+
+    /// The declared std type a program spells `name` (`HashMap`, `Map`, `Box`), or `None` when the surface declares none that
+    /// the portable targets have. The caller asks only for a name the program does not declare itself.
+    pub fn portable_type(&self, name: &str) -> Option<PortableType> {
+        let trait_name = self.owners.get(name).map_or(name, String::as_str);
+        let (trait_name, _) = self.traits.get_key_value(trait_name)?;
+        self.represented
+            .get(trait_name)
+            .copied()
+            .or_else(|| CoreType::from_trait(trait_name).map(PortableType::Core))
+    }
+
+    /// Whether the surface declares a type a program spells `name`.
+    pub fn declares(&self, name: &str) -> bool {
+        self.owners.contains_key(name) || self.traits.contains_key(name)
+    }
+
+    /// The form of `name` as `trait_name` declares it.
+    pub fn form_on(&self, trait_name: &str, name: &str) -> Option<Form> {
+        self.built(trait_name)?.forms.get(name).copied()
+    }
+
+    /// The form a call of `name` on a value of `ty` has: the declaration the call finds (as in [`Self::lookup`]) decides, then the
+    /// traits every value has.
+    pub fn form(&self, ty: Option<CoreType>, name: &str) -> Option<Form> {
+        match self.lookup(ty, name) {
+            Some((owner, _)) => self.form_on(owner.trait_name(), name),
+            None => self.blanket.iter().find_map(|t| self.form_on(t, name)),
+        }
     }
 
     /// The condition `trait_name` puts on every call on `target`.
@@ -603,6 +726,16 @@ fn build_trait(t: &RawTrait) -> Result<TraitRows, String> {
     let mut built = TraitRows::default();
     for m in &t.methods {
         let lowered = m.decorators.iter().any(|d| is_lowering_decorator(&d.name));
+        if let Some(d) = m.decorators.iter().find(|d| d.name == "lowers") {
+            let form = d
+                .arg("to")
+                .and_then(|to| Form::ALL.into_iter().find(|f| f.name() == to));
+            let form = form.filter(|_| !lowered_for_a_target(m)).ok_or_else(|| {
+                let forms = Form::ALL.map(Form::name).join("`, `");
+                format!("`{}::{}`: `@lowers` takes `to = \"..\"`, one of `{forms}`, on a declaration without a rule per target", t.name, m.name)
+            })?;
+            built.forms.insert(m.name.clone(), form);
+        }
         match ty {
             Some(_) if !m.is_static => {
                 built.rows.insert(m.name.clone(), row_of(&t.name, m)?);
@@ -619,10 +752,17 @@ fn build_trait(t: &RawTrait) -> Result<TraitRows, String> {
     Ok(built)
 }
 
-fn is_lowering_decorator(name: &str) -> bool {
-    target_of(name).is_some() || name == "example" || name == "internal" || name == "result_from_context"
+/// Whether a declaration has a rule for a target: then an emitter prints it, and the lowering may not rewrite it too.
+fn lowered_for_a_target(m: &RawMethod) -> bool {
+    m.decorators.iter().any(|d| target_of(&d.name).is_some())
 }
 
+fn is_lowering_decorator(name: &str) -> bool {
+    target_of(name).is_some()
+        || name == "example"
+        || name == "internal"
+        || name == "result_from_context"
+}
 
 fn target_of(name: &str) -> Option<Target> {
     Target::ALL.into_iter().find(|t| t.decorator() == name)
@@ -745,15 +885,139 @@ mod tests {
         };
         let table = LoweringTable::from_declarations(&[t]).unwrap();
         let row = table.row(CoreType::String, "push").unwrap();
-        assert_eq!(row.select(Target::Js, |_| false), Some(&Rule::Assign("{&self} + {ch}".into())));
-        assert_eq!(row.select(Target::Go, |g| g == Guard::OkInt || g == Guard::OkF32), Some(&Rule::Emit { template: "p({&self})".into(), when: vec![Guard::OkInt, Guard::OkF32] }));
-        assert_eq!(row.select(Target::Go, |_| false), Some(&Rule::Unsupported("no".into())));
-        assert_eq!(table.rows().map(|(t, r)| (t, r.name.as_str())).collect::<Vec<_>>(), vec![(CoreType::String, "push")]);
+        assert_eq!(
+            row.select(Target::Js, |_| false),
+            Some(&Rule::Assign("{&self} + {ch}".into()))
+        );
+        assert_eq!(
+            row.select(Target::Go, |g| g == Guard::OkInt || g == Guard::OkF32),
+            Some(&Rule::Emit {
+                template: "p({&self})".into(),
+                when: vec![Guard::OkInt, Guard::OkF32]
+            })
+        );
+        assert_eq!(
+            row.select(Target::Go, |_| false),
+            Some(&Rule::Unsupported("no".into()))
+        );
+        assert_eq!(
+            table
+                .rows()
+                .map(|(t, r)| (t, r.name.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(CoreType::String, "push")]
+        );
+    }
+
+    #[test]
+    fn a_trait_says_what_the_values_of_its_type_are() {
+        let of = |name: &str, decorators: Vec<RawDecorator>| RawTrait {
+            name: name.into(),
+            decorators,
+            methods: vec![],
+        };
+        let table = LoweringTable::from_declarations(&[
+            of("HashMap", vec![dec("owner", &[("names", "Map")])]),
+            of(
+                "BTreeMap",
+                vec![dec("same_type_as", &[("name", "HashMap")])],
+            ),
+            of("Box", vec![dec("transparent", &[])]),
+            of("Instant", vec![]),
+        ])
+        .unwrap();
+        for spelled in ["HashMap", "Map", "BTreeMap"] {
+            assert_eq!(
+                table.portable_type(spelled),
+                Some(PortableType::Core(CoreType::Map)),
+                "{spelled}"
+            );
+        }
+        assert_eq!(table.portable_type("Box"), Some(PortableType::Transparent));
+        assert_eq!(
+            table.portable_type("Instant"),
+            None,
+            "declared, and not a type the portable targets have"
+        );
+        assert_eq!(
+            table.portable_type("Rc"),
+            None,
+            "no declaration, no guess from the name"
+        );
+        for bad in [
+            dec("same_type_as", &[]),
+            dec("same_type_as", &[("name", "Instant")]),
+            dec("transparent", &[("type", "T")]),
+        ] {
+            assert!(
+                LoweringTable::from_declarations(&[of("Rc", vec![bad.clone()])]).is_err(),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_form_is_read_from_the_declaration_a_call_finds() {
+        let of = |name: &str, decorators: Vec<RawDecorator>, m: RawMethod| RawTrait {
+            name: name.into(),
+            decorators,
+            methods: vec![m],
+        };
+        let copy = || dec("lowers", &[("to", "a_copy")]);
+        let table = LoweringTable::from_declarations(&[
+            of("Any", vec![], method("clone", vec![copy()])),
+            of("Vec", vec![], method("clone", vec![])),
+            of(
+                "Into",
+                vec![dec("blanket", &[])],
+                method("into", vec![dec("lowers", &[("to", "a_conversion")])]),
+            ),
+            of(
+                "Entry",
+                vec![],
+                method(
+                    "or_insert",
+                    vec![dec("lowers", &[("to", "an_entry_place")])],
+                ),
+            ),
+        ])
+        .unwrap();
+        assert_eq!(
+            table.form(None, "clone"),
+            Some(Form::Copy),
+            "what every value has"
+        );
+        assert_eq!(
+            table.form(Some(CoreType::Vec), "clone"),
+            None,
+            "the type's own declaration decides, and it says nothing"
+        );
+        assert_eq!(
+            table.form(Some(CoreType::Vec), "into"),
+            Some(Form::Conversion)
+        );
+        assert_eq!(
+            table.form(None, "or_insert"),
+            None,
+            "declared on `Entry` alone"
+        );
+        assert_eq!(table.form_on("Entry", "or_insert"), Some(Form::EntryPlace));
+        let bad = |d: Vec<RawDecorator>| {
+            LoweringTable::from_declarations(&[of("Any", vec![], method("m", d))])
+        };
+        assert!(bad(vec![dec("lowers", &[("to", "a_guess")])]).is_err());
+        assert!(bad(vec![dec("lowers", &[])]).is_err());
+        assert!(
+            bad(vec![copy(), dec("js", &[("emit", "a")])]).is_err(),
+            "an emitter would print what the lowering rewrote"
+        );
     }
 
     #[test]
     fn a_malformed_decorator_is_an_error_not_a_dropped_rule() {
-        let bad = |d: RawDecorator| LoweringTable::from_declarations(&[float_trait(vec![method("m", vec![d])], vec![])]);
+        let bad = |d: RawDecorator| {
+            LoweringTable::from_declarations(&[float_trait(vec![method("m", vec![d])], vec![])])
+        };
         assert!(bad(dec("js", &[("emit", "a"), ("hook", "display")])).is_err());
         assert!(bad(dec("js", &[])).is_err());
         assert!(bad(dec("js", &[("emitt", "a")])).is_err());

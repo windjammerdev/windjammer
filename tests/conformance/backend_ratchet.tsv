@@ -5,7 +5,7 @@ javascript	conformance	8
 javascript	spec	27
 typescript	conformance	8
 typescript	spec	27
-go	conformance	10
+go	conformance	9
 go	spec	34
 wasm	conformance	7
 wasm	spec	30

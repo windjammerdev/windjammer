@@ -95,8 +95,10 @@ pub trait Vec<T> {
     @example(given = "let mut v: Vec<i32> = [1, 2, 3]; let t = v.split_off(1)", src = "t.len()", expect = "2")
     fn split_off(&mut self, at: usize) -> Vec<T>;
     @internal(reason = "a copy: `clone` is lowered to a copy of the value before any emitter sees it")
+    @lowers(to = "a_copy")
     fn clone(self) -> Vec<T>;
     @internal(reason = "the parser's spelling of `xs[a..b]`, lowered to an index of a range")
+    @lowers(to = "a_range_index")
     fn slice(self, start: usize, end: usize) -> Vec<T>;
     @js(emit = "{self}.includes({value})", when = "elem_prim")
     @js(emit = "{self}.some((x) => $eq(x, {value}))")
@@ -189,6 +191,20 @@ pub trait Any<T> {
     @go(unsupported = "`partial_cmp` compares numbers, strings, chars, bools and tuples, lists and options of them")
     @example(given = "let a: f64 = 2.5", src = "a.partial_cmp(&1.5).unwrap().is_gt()", expect = "true")
     fn partial_cmp(self, other: &T) -> Option<Ordering>;
+    @internal(reason = "a copy: `clone` is lowered to a copy of the value before any emitter sees it")
+    @lowers(to = "a_copy")
+    fn clone(self) -> T;
+    @internal(reason = "R051: the removed spelling of a copy, lowered like `clone`")
+    @lowers(to = "a_copy")
+    fn to_owned(self) -> T;
+}
+
+// Rust's conversion trait. Every value has it for a type that declares `impl From<X>` (the blanket impl of `Into`), so `x.into()` is a
+// call of the expected type's `from`.
+@blanket
+pub trait Into<T> {
+    @lowers(to = "a_conversion")
+    fn into(self) -> T;
 }
 
 // `std::cmp::Ordering`, the result of a comparison. The targets represent it as -1 / 0 / 1 (Go: the runtime's `Ordering`).
@@ -431,8 +447,10 @@ pub trait VecDeque<T> {
 // map is refused for another key (`requires`; `{K}` is the key type). The spellings ADR-0039 removed (R010 `iter`, `iter_mut`,
 // `into_iter`; R091 `into_keys`, `into_values`, `values_mut`; R030 `capacity`) have no declaration; `contains_key` stays (the
 // Rust name of the canonical `contains`, and what `m.entry(k).or_insert(v)` lowers to).
+// `std::map::Map` is `HashMap` (std/map.wj).
 @js(requires = "key_prim", reason = "HashMap/HashSet key type `{K}` (only integer, string, char and bool keys)")
 @adapts(to = "Enumerable")
+@owner(names = "Map")
 pub trait HashMap<K, V> {
     @js(emit = "new Map()")
     @go(emit = "{R.go}{{}}")
@@ -443,6 +461,7 @@ pub trait HashMap<K, V> {
     @example(given = "let m: HashMap<i32, i32> = HashMap::with_capacity(8)", src = "m.is_empty()", expect = "true")
     fn with_capacity(capacity: usize) -> HashMap<K, V>;
     @internal(reason = "a copy: `clone` is lowered to a copy of the value before any emitter sees it")
+    @lowers(to = "a_copy")
     fn clone(self) -> HashMap<K, V>;
     @js(emit = "BigInt({self}.size)")
     @go(emit = "uint(len({self}))")
@@ -484,9 +503,19 @@ pub trait HashMap<K, V> {
     @go(emit = "wjValues({self})")
     @example(given = "let mut m: HashMap<i32, i32> = HashMap::new(); m.insert(2, 20); m.insert(1, 10)", src = "m.values().fold(0, |a, v| a + v)", expect = "30")
     fn values(self) -> Iterator<&V>;
+    @internal(reason = "`*m.entry(k).or_insert(v) = x` is lowered as a statement: an insert when the key is absent, then the assignment")
+    @lowers(to = "a_map_entry")
+    fn entry(&mut self, key: K) -> Entry<K, V>;
+}
+
+// What `entry` gives: the slot of a key, present or not.
+pub trait Entry<K, V> {
+    @lowers(to = "an_entry_place")
+    fn or_insert(self, value: V) -> &mut V;
 }
 
 @js(requires = "key_prim", reason = "HashMap/HashSet key type `{K}` (only integer, string, char and bool keys)")
+@same_type_as(name = "HashMap")
 pub trait BTreeMap<K, V> {
     @js(emit = "new Map()")
     @go(emit = "{R.go}{{}}")
@@ -513,6 +542,7 @@ pub trait HashSet<T> {
     @example(given = "let s: HashSet<i32> = HashSet::with_capacity(8)", src = "s.is_empty()", expect = "true")
     fn with_capacity(capacity: usize) -> HashSet<T>;
     @internal(reason = "a copy: `clone` is lowered to a copy of the value before any emitter sees it")
+    @lowers(to = "a_copy")
     fn clone(self) -> HashSet<T>;
     @js(emit = "BigInt({self}.size)")
     @go(emit = "uint(len({self}))")
@@ -540,6 +570,7 @@ pub trait HashSet<T> {
     fn clear(&mut self);
 }
 
+@same_type_as(name = "HashSet")
 pub trait BTreeSet<T> {
     @js(emit = "new Set()")
     @go(emit = "{R.go}{{}}")
@@ -551,6 +582,23 @@ pub trait BTreeSet<T> {
     fn insert(&mut self, value: T) -> bool;
     fn remove(&mut self, value: &T) -> bool;
     fn contains(self, value: &T) -> bool;
+}
+
+// The owning pointers. A value of one is a value of `T` on the portable targets (values are heap objects already, or copied), so its
+// constructor, which takes a `T` and gives a `T`, is its argument.
+@transparent
+pub trait Box<T> {
+    fn new(value: T) -> Box<T>;
+}
+
+@transparent
+pub trait Rc<T> {
+    fn new(value: T) -> Rc<T>;
+}
+
+@transparent
+pub trait Arc<T> {
+    fn new(value: T) -> Arc<T>;
 }
 
 // Option and Result methods. Lowering rows as for `String` below, plus: a closure parameter is declared `fn(T) -> U` and a
@@ -709,6 +757,7 @@ pub trait String {
     @example(src = "String::from(\"abc\").len()", expect = "3")
     fn from(value: string) -> String;
     @internal(reason = "a copy: `clone` is lowered to a copy of the value before any emitter sees it")
+    @lowers(to = "a_copy")
     fn clone(self) -> String;
     @js(emit = "BigInt($strlen({self}))")
     @go(emit = "uint(len({self}))")
@@ -767,6 +816,7 @@ pub trait String {
     @example(given = "let s = \"hello\"", src = "s.rfind(\"l\").unwrap_or(99)", expect = "3")
     fn rfind(self, pattern: &str) -> Option<usize>;
     @internal(reason = "the parser's spelling of `x[a..b]`: lowered to an index expression before any emitter sees it")
+    @lowers(to = "a_range_index")
     fn slice(self, start: usize, end: usize) -> &str;
     @js(emit = "$parseInt({self}, {O.lo}, {O.hi}, {O.wide})", when = "ok_int")
     @js(emit = "$parseFloat({self})", when = "ok_f64")

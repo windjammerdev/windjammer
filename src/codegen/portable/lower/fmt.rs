@@ -4,6 +4,44 @@ use super::{Lowerer, PResult};
 use crate::codegen::portable::ir::*;
 use crate::parser::Expression;
 
+/// How a number is written: the formatting trait of Rust that a format type names (`{:x}` is `LowerHex`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NumberForm {
+    LowerHex,
+    UpperHex,
+    Binary,
+    Octal,
+    LowerExp,
+}
+
+impl NumberForm {
+    const ALL: [NumberForm; 5] = [
+        NumberForm::LowerHex,
+        NumberForm::UpperHex,
+        NumberForm::Binary,
+        NumberForm::Octal,
+        NumberForm::LowerExp,
+    ];
+
+    /// The format type that asks for this form, which the runtimes of both backends take too (`FmtSpec::radix`).
+    fn letter(self) -> char {
+        match self {
+            NumberForm::LowerHex => 'x',
+            NumberForm::UpperHex => 'X',
+            NumberForm::Binary => 'b',
+            NumberForm::Octal => 'o',
+            NumberForm::LowerExp => 'e',
+        }
+    }
+
+    /// The form that the format type `letter` asks for.
+    fn asked_by(letter: char) -> Option<NumberForm> {
+        NumberForm::ALL
+            .into_iter()
+            .find(|form| form.letter() == letter)
+    }
+}
+
 /// Split a format string into literal text and (arg selector, spec) placeholders.
 pub(super) enum Raw {
     Lit(String),
@@ -56,17 +94,27 @@ pub(super) fn parse_spec(s: &str) -> Result<FmtSpec, String> {
         }
         spec.precision = p.parse().ok();
     }
-    let rest: String = chars[i..].iter().collect();
-    match rest.as_str() {
-        "" => {}
-        "?" => {
+    let form = match chars[i..] {
+        [] => None,
+        ['?'] => {
             spec.debug = true;
             spec.pretty = spec.alternate;
+            None
         }
-        "e" if spec.alternate => return Err(format!("alternate `#` with `e` in `{{:{s}}}`")),
-        "x" | "X" | "b" | "o" | "e" => spec.radix = rest.chars().next(),
-        other => return Err(format!("format type `{other}` in `{{:{s}}}`")),
+        [letter] => NumberForm::asked_by(letter),
+        _ => None,
+    };
+    // a format type that is none of these (`E`, `x?`)
+    if i < chars.len() && form.is_none() && !spec.debug {
+        return Err(format!(
+            "format type `{}` in `{{:{s}}}`",
+            chars[i..].iter().collect::<String>()
+        ));
     }
+    if form == Some(NumberForm::LowerExp) && spec.alternate {
+        return Err(format!("alternate `#` with `e` in `{{:{s}}}`"));
+    }
+    spec.radix = form.map(NumberForm::letter);
     Ok(spec)
 }
 
@@ -176,7 +224,22 @@ mod tests {
         assert_eq!((s.fill, s.align, s.plus, s.width, s.precision, s.debug), (Some('*'), Some('<'), true, Some(8), Some(2), true));
         assert!(parse_spec("-5").unwrap().width == Some(5));
         let s = parse_spec("*^9.2").unwrap();
-        assert_eq!((s.fill, s.align, s.width, s.precision), (Some('*'), Some('^'), Some(9), Some(2)));
+        assert_eq!(
+            (s.fill, s.align, s.width, s.precision),
+            (Some('*'), Some('^'), Some(9), Some(2))
+        );
         assert!(parse_spec("08b").unwrap().zero_pad);
+    }
+
+    #[test]
+    fn every_number_form_is_read_from_its_own_letter() {
+        for form in NumberForm::ALL {
+            assert_eq!(
+                parse_spec(&form.letter().to_string()).unwrap().radix,
+                Some(form.letter())
+            );
+        }
+        assert_eq!(parse_spec("").unwrap().radix, None);
+        assert_eq!(parse_spec("?").unwrap().radix, None);
     }
 }

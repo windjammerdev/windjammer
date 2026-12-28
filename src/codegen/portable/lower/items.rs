@@ -6,7 +6,7 @@ use crate::codegen::portable::env::{fix_self, ItemEnv};
 use crate::codegen::portable::ir::*;
 use crate::codegen::portable::ty::{from_ast, Ty};
 use crate::codegen::portable::visit;
-use crate::parser::{FunctionDecl, ImplBlock, Item, Program, TraitMethod, TypeParam};
+use crate::parser::{FunctionDecl, ImplBlock, Item, Program, TraitMethod, Type, TypeParam};
 use std::collections::HashMap;
 
 /// Lower a whole program. `reg` supplies analyzer-inferred parameter ownership.
@@ -22,10 +22,19 @@ pub fn lower_program_without_facts(program: &Program, reg: Option<&SignatureRegi
     lower_with_env(program, env)
 }
 
-fn lower_with_env(program: &Program, env: ItemEnv) -> PResult<PModule> {
-    let mut m = PModule { structs: vec![], enums: vec![], traits: vec![], fns: vec![], consts: vec![], lowering: env.surface.lowering };
+fn lower_with_env(program: &Program, mut env: ItemEnv) -> PResult<PModule> {
+    let mut m = PModule {
+        structs: vec![],
+        enums: vec![],
+        traits: vec![],
+        fns: vec![],
+        consts: vec![],
+        lowering: env.surface.lowering,
+    };
     let mut items: Vec<&Item> = Vec::new();
     flatten(&program.items, &mut items);
+    env.places = super::lent::lent_places(&env, &items);
+    let env = env;
     let defaults = trait_defaults(&items);
     for item in &items {
         lower_item(&env, item, &defaults, &mut m)?;
@@ -59,11 +68,42 @@ fn trait_defaults<'a, 'ast>(items: &[&'a Item<'ast>]) -> Defaults<'a, 'ast> {
     d
 }
 
+/// Refuse a declaration whose type names nothing: no type of the program, no import, no type std declares.
+fn known_types<'t>(
+    env: &ItemEnv,
+    types: impl IntoIterator<Item = &'t Type>,
+    generics: &[String],
+) -> PResult<()> {
+    match types
+        .into_iter()
+        .find_map(|t| env.aliases.undeclared_type(t, generics))
+    {
+        Some(name) => Err(Unsupported {
+            what: format!("the type `{name}`, which nothing declares"),
+            line: 0,
+        }),
+        None => Ok(()),
+    }
+}
+
 fn lower_item(env: &ItemEnv, item: &Item, defaults: &Defaults, m: &mut PModule) -> PResult<()> {
     match item {
         Item::Struct { decl, .. } => {
+            known_types(
+                env,
+                decl.fields.iter().map(|f| &f.field_type),
+                &tparams_names(&decl.type_params),
+            )?;
             let info = &env.structs[&decl.name];
-            m.structs.push(PStruct { name: decl.name.clone(), type_params: info.type_params.clone(), fields: info.fields.clone(), tuple: info.tuple, is_copy: false, methods: vec![], traits: vec![] });
+            m.structs.push(PStruct {
+                name: decl.name.clone(),
+                type_params: info.type_params.clone(),
+                fields: info.fields.clone(),
+                tuple: info.tuple,
+                is_copy: false,
+                methods: vec![],
+                traits: vec![],
+            });
         }
         Item::Enum { decl, .. } => {
             let info = &env.enums[&decl.name];
@@ -79,9 +119,18 @@ fn lower_item(env: &ItemEnv, item: &Item, defaults: &Defaults, m: &mut PModule) 
             for tm in &decl.methods {
                 methods.push(lower_trait_method(env, tm, &decl.name, None)?);
             }
-            m.traits.push(PTrait { name: decl.name.clone(), methods });
+            m.traits.push(PTrait {
+                name: decl.name.clone(),
+                methods,
+            });
         }
-        Item::Const { name, type_, value, .. } | Item::Static { name, type_, value, .. } => {
+        Item::Const {
+            name, type_, value, ..
+        }
+        | Item::Static {
+            name, type_, value, ..
+        } => {
+            known_types(env, [type_], &[])?;
             let ty = from_ast(type_, &[], &env.aliases);
             let mut lw = Lowerer::new(env);
             let mut e = lw.expr(value, Some(&ty))?;
@@ -94,7 +143,7 @@ fn lower_item(env: &ItemEnv, item: &Item, defaults: &Defaults, m: &mut PModule) 
     Ok(())
 }
 
-fn tparams_names(tp: &[TypeParam]) -> Vec<String> {
+pub(super) fn tparams_names(tp: &[TypeParam]) -> Vec<String> {
     tp.iter().map(|t| t.name.clone()).collect()
 }
 
@@ -169,13 +218,46 @@ fn bounds_of(decl: &FunctionDecl) -> HashMap<String, Vec<String>> {
     b
 }
 
-pub(super) fn lower_fn(env: &ItemEnv, decl: &FunctionDecl, sig: &crate::codegen::portable::env::FnSig, owner: Option<&str>, outer: &[String]) -> PResult<PFn> {
+/// A lowerer for the body of `decl`: the generics and bounds in scope there.
+pub(super) fn fn_lowerer<'e>(
+    env: &'e ItemEnv,
+    decl: &FunctionDecl,
+    owner: Option<&str>,
+    outer: &[String],
+) -> Lowerer<'e> {
     let mut lw = Lowerer::new(env);
     lw.owner = owner.map(|s| s.to_string());
-    lw.generics = outer.iter().cloned().chain(decl.type_params.iter().map(|t| t.name.clone())).collect();
+    lw.generics = outer
+        .iter()
+        .cloned()
+        .chain(decl.type_params.iter().map(|t| t.name.clone()))
+        .collect();
     lw.bounds = bounds_of(decl);
-    lw.line = 0;
-    let self_ty = owner.map(|o| Ty::Adt(o.to_string(), outer.iter().map(|n| Ty::Param(n.clone())).collect()));
+    lw
+}
+
+pub(super) fn lower_fn(
+    env: &ItemEnv,
+    decl: &FunctionDecl,
+    sig: &crate::codegen::portable::env::FnSig,
+    owner: Option<&str>,
+    outer: &[String],
+) -> PResult<PFn> {
+    let mut lw = fn_lowerer(env, decl, owner, outer);
+    known_types(
+        env,
+        decl.parameters
+            .iter()
+            .map(|p| &p.type_)
+            .chain(&decl.return_type),
+        &lw.generics,
+    )?;
+    let self_ty = owner.map(|o| {
+        Ty::Adt(
+            o.to_string(),
+            outer.iter().map(|n| Ty::Param(n.clone())).collect(),
+        )
+    });
     lw.push();
     let mut params = Vec::new();
     for (i, p) in decl.parameters.iter().enumerate() {

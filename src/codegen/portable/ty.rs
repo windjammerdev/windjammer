@@ -5,6 +5,7 @@
 
 use super::alias::Aliases;
 use crate::parser::Type;
+use crate::stdlib_surface::lowering::{CoreType, PortableType};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IntKind {
@@ -58,7 +59,7 @@ impl IntKind {
         Some(match n {
             "i8" => IntKind::I8,
             "i16" => IntKind::I16,
-            "i32" | "int32" => IntKind::I32,
+            "i32" => IntKind::I32,
             "i64" | "int" => IntKind::I64,
             "isize" => IntKind::Isize,
             "u8" => IntKind::U8,
@@ -224,9 +225,10 @@ pub fn from_ast(t: &Type, generics: &[String], al: &Aliases) -> Ty {
         },
         Type::Generic(n) => Ty::Param(n.clone()),
         Type::Parameterized(n, args) => from_parameterized(n, args, generics, al),
-        Type::Option(t) => Ty::Option(Box::new(rec(t))),
-        Type::Result(a, b) => Ty::Result(Box::new(rec(a)), Box::new(rec(b))),
-        Type::Vec(t) => Ty::Vec(Box::new(rec(t))),
+        // the parser gives these three spellings a node of their own, whoever declares the name
+        Type::Option(t) => own_or_std(CoreType::Option, vec![rec(t)], generics, al),
+        Type::Result(a, b) => own_or_std(CoreType::Result, vec![rec(a), rec(b)], generics, al),
+        Type::Vec(t) => own_or_std(CoreType::Vec, vec![rec(t)], generics, al),
         Type::Array(t, _) => Ty::Vec(Box::new(rec(t))),
         Type::Reference(t) | Type::MutableReference(t) => rec(t),
         Type::Tuple(ts) if ts.is_empty() => Ty::Unit,
@@ -253,31 +255,67 @@ fn from_name(n: &str, generics: &[String], al: &Aliases) -> Ty {
         "f64" | "float" => Ty::F64,
         "f32" => Ty::F32,
         "bool" => Ty::Bool,
-        "string" | "String" | "str" => Ty::Str,
+        "string" | "str" => Ty::Str,
         "char" => Ty::Char,
-        "()" | "unit" => Ty::Unit,
+        "()" => Ty::Unit,
         _ if generics.iter().any(|g| g == n) => Ty::Param(n.to_string()),
-        _ => al.expand(n, &[], generics).unwrap_or_else(|| Ty::Adt(n.to_string(), vec![])),
+        _ => al
+            .own_type(n, &[], generics)
+            .or_else(|| std_without_arguments(n, al))
+            .unwrap_or_else(|| Ty::Adt(n.to_string(), vec![])),
     }
+}
+
+/// The declared std type of a name written without type arguments (`String`); a generic one's arguments are not known here.
+fn std_without_arguments(n: &str, al: &Aliases) -> Option<Ty> {
+    match al.std_type(n)? {
+        PortableType::Core(ct @ (CoreType::String | CoreType::Char)) => core_type(ct, vec![]),
+        _ => None,
+    }
+}
+
+/// The type `ct` names in the program: its own declaration of that name, else std's.
+fn own_or_std(ct: CoreType, args: Vec<Ty>, generics: &[String], al: &Aliases) -> Ty {
+    al.own_type(ct.trait_name(), &args, generics)
+        .or_else(|| core_type(ct, args))
+        .unwrap_or(Ty::Unknown)
+}
+
+/// The portable type of the values of a migrated std type. `None` for one that no program spells as a type of its values (a
+/// number is spelled by its width, `Iterator<T>` is what a method is declared to give).
+fn core_type(ct: CoreType, args: Vec<Ty>) -> Option<Ty> {
+    let mut args = args.into_iter();
+    let mut arg = || Box::new(args.next().unwrap_or(Ty::Unknown));
+    Some(match ct {
+        CoreType::String => Ty::Str,
+        CoreType::Char => Ty::Char,
+        CoreType::Option => Ty::Option(arg()),
+        CoreType::Result => Ty::Result(arg(), arg()),
+        CoreType::Map => Ty::Map(arg(), arg()),
+        CoreType::Set => Ty::Set(arg()),
+        CoreType::Vec => Ty::Vec(arg()),
+        CoreType::Float
+        | CoreType::Integer
+        | CoreType::Iter
+        | CoreType::Enumerable
+        | CoreType::Any
+        | CoreType::Ordering => return None,
+    })
 }
 
 fn from_parameterized(n: &str, args: &[Type], generics: &[String], al: &Aliases) -> Ty {
     let stripped = al.strip_modules(n);
     let n = stripped.as_deref().unwrap_or(n);
     let a: Vec<Ty> = args.iter().map(|t| from_ast(t, generics, al)).collect();
-    let arg = |i: usize| Box::new(a.get(i).cloned().unwrap_or(Ty::Unknown));
-    match n {
-        "Vec" => Ty::Vec(arg(0)),
-        "HashMap" | "BTreeMap" | "Map" => Ty::Map(arg(0), arg(1)),
-        "HashSet" | "BTreeSet" | "Set" => Ty::Set(arg(0)),
-        "Option" => Ty::Option(arg(0)),
-        "Result" => Ty::Result(arg(0), arg(1)),
-        "Box" | "Rc" | "Arc" => *arg(0),
-        _ => match al.expand(n, &a, generics) {
-            Some(t) => t,
-            None => Ty::Adt(n.to_string(), a),
-        },
+    if let Some(own) = al.own_type(n, &a, generics) {
+        return own;
     }
+    let std = match al.std_type(n) {
+        Some(PortableType::Core(ct)) => core_type(ct, a.clone()),
+        Some(PortableType::Transparent) => a.first().cloned(),
+        None => None,
+    };
+    std.unwrap_or_else(|| Ty::Adt(n.to_string(), a))
 }
 
 #[cfg(test)]

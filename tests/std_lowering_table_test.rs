@@ -332,14 +332,25 @@ const REGISTERED_WITHOUT_ROW: &[(CoreType, &[&str])] = &[
     ),
     // Result: `expect_err` (R044), `is_ok_and` (R046), `map_or` (R045), `or_else` (R047) are removed spellings; `as_ref` and the
     // others are Rust adapters the interpreter accepts.
-    (CoreType::Result, &["as_deref", "as_ref", "cloned", "copied", "expect_err", "is_ok_and", "iter", "map_or", "or_else"]),
+    (
+        CoreType::Result,
+        &[
+            "as_deref",
+            "as_ref",
+            "cloned",
+            "copied",
+            "expect_err",
+            "is_ok_and",
+            "iter",
+            "map_or",
+            "or_else",
+        ],
+    ),
     // Map: `iter`, `iter_mut`, `into_iter` (R010), `into_keys`, `into_values`, `values_mut`, `remove_entry` (R091) and `get_or_insert`
-    // (R092) are removed spellings with no declaration; `entry` is lowered as a statement (`m.entry(k).or_insert(v)`, portable/lower/stmt.rs);
-    // the others are canonical rows (`first_key_value`, `range`, `retain`, `extend`, ...) without a lowering yet.
+    // (R092) are removed spellings with no declaration; the others are canonical rows (`first_key_value`, `range`, `retain`, `extend`, ...) without a lowering yet.
     (
         CoreType::Map,
         &[
-            "entry",
             "extend",
             "first_key_value",
             "get_or_insert",
@@ -364,13 +375,93 @@ const REGISTERED_WITHOUT_ROW: &[(CoreType, &[&str])] = &[
     ),
     // Vec: the spellings ADR-0039 removed (push_back and its family, to_vec, append, sort_unstable*, fill), the VecDeque and slice methods, and the
     // enumerable / ordering methods (sort_by*, concat, drain, rotate_*, resize, starts_with, ...) that stages 8's tables take over.
-    (CoreType::Vec, &["append", "as_slice", "back", "back_mut", "concat", "dedup_by_key", "drain", "ends_with", "fill", "first_mut", "front", "front_mut", "into_boxed_slice", "is_sorted", "last_mut", "pop_back", "pop_front", "push_back", "push_front", "repeat", "resize", "rotate_left", "rotate_right", "sort_by_cached_key", "sort_unstable", "sort_unstable_by", "sort_unstable_by_key", "split_first", "split_last", "starts_with", "to_vec"]),
+    (
+        CoreType::Vec,
+        &[
+            "append",
+            "as_slice",
+            "back",
+            "back_mut",
+            "concat",
+            "dedup_by_key",
+            "drain",
+            "ends_with",
+            "fill",
+            "first_mut",
+            "front",
+            "front_mut",
+            "into_boxed_slice",
+            "is_sorted",
+            "last_mut",
+            "pop_back",
+            "pop_front",
+            "push_back",
+            "push_front",
+            "repeat",
+            "resize",
+            "rotate_left",
+            "rotate_right",
+            "sort_by_cached_key",
+            "sort_unstable",
+            "sort_unstable_by",
+            "sort_unstable_by_key",
+            "split_first",
+            "split_last",
+            "starts_with",
+            "to_vec",
+        ],
+    ),
     // Iterator: the interpreter registers every sequence method on `Kind::Iter` (lists, sets, maps and ranges share it): the ordering family
     // and the sequence methods a list or map has (`len`, `iter`, `contains`). The enumerable family is `trait Enumerable`'s rows.
-    (CoreType::Iter, &["by_ref", "clone", "cmp", "contains", "cycle", "eq", "find_map", "flatten", "fuse", "inspect", "into_iter", "is_empty", "iter", "len", "next_back", "next_if", "peek", "reduce", "rposition", "scan", "unzip"]),
+    (
+        CoreType::Iter,
+        &[
+            "by_ref",
+            "clone",
+            "cmp",
+            "contains",
+            "cycle",
+            "eq",
+            "find_map",
+            "flatten",
+            "fuse",
+            "inspect",
+            "into_iter",
+            "is_empty",
+            "iter",
+            "len",
+            "next_back",
+            "next_if",
+            "peek",
+            "reduce",
+            "rposition",
+            "scan",
+            "unzip",
+        ],
+    ),
     // Any: the trait methods every value has in Rust (`clone`, `cmp`, `into`, ...); only `to_string` is a portable row.
-    (CoreType::Any, &["as_mut", "as_ref", "borrow", "borrow_mut", "clone", "deref", "eq", "ge", "gt", "hash", "into", "le", "lt", "max", "min", "ne", "to_owned", "to_vec", "try_into"]),
-
+    (
+        CoreType::Any,
+        &[
+            "as_mut",
+            "as_ref",
+            "borrow",
+            "borrow_mut",
+            "deref",
+            "eq",
+            "ge",
+            "gt",
+            "hash",
+            "into",
+            "le",
+            "lt",
+            "max",
+            "min",
+            "ne",
+            "to_vec",
+            "try_into",
+        ],
+    ),
 ];
 
 /// Iterator rows declared `&mut self` (Rust's `Iterator::next` takes one) that the interpreter registers pure. Shrink-only.
@@ -612,6 +703,8 @@ const VOCABULARY: &[(&str, usize, &str)] = &[
     ("Target", 2, "Js, Go; TypeScript uses the JavaScript rules; `Rust` joins when the Rust backend reads the table"),
     ("CoreType", 13, "one per migrated std type (a stage adds its types): Float, Integer, Char, String, Option, Result, Map (HashMap and BTreeMap), Set (HashSet and BTreeSet), Vec, Iter (Iterator, Range), Enumerable (the enumerable family of std/enumerable.wji, which the sequences adapt to), Any (what every value has: to_string, cmp, partial_cmp), Ordering (std::cmp::Ordering: its constants and methods)"),
     ("Widen", 1, "F64"),
+    ("Form", 5, "the calls the lowering rewrites itself, so no emitter prints them (`@lowers(to = ..)`): a copy (`clone`), a range index (the parser's `slice`), a conversion (`into`), a map's entry and the place `or_insert` gives"),
+    ("PortableType", 2, "Core: a type with rows, or another name of one (`@same_type_as`); Transparent: a pointer whose value is the value it holds (`@transparent`)"),
 ];
 
 #[test]
@@ -756,7 +849,7 @@ const ROWS_WITHOUT_ONE_DECLARATION: &[(CoreType, &str, &[&str])] = &[
     (CoreType::Any, "any", &[]),
     (CoreType::Ordering, "Ordering", &[]),
     // Map: `new` is an associated function (its row is a static); `entry` is lowered as a statement; the others have no lowering yet.
-    (CoreType::Map, "HashMap", &["entry", "extend", "new", "retain"]),
+    (CoreType::Map, "HashMap", &["extend", "new", "retain"]),
     (
         CoreType::Set,
         "HashSet",

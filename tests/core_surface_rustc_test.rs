@@ -69,7 +69,7 @@ fn receiver(type_name: &str, generics: &[String], by_ref: bool) -> String {
 fn every_core_surface_entry_typechecks_in_rustc() {
     // `ThreadPanic` is the surface's name for a joined thread's panic payload.
     let mut src = String::from(
-        "#![allow(unused, clippy::all)]\nuse std::collections::*;\nuse std::cmp::Ordering;\nuse std::thread::{self, JoinHandle};\nuse std::time::{Duration, Instant};\ntype ThreadPanic = Box<dyn std::any::Any + Send + 'static>;\nfn arg<A>() -> A { unimplemented!() }\n",
+        "#![allow(unused, clippy::all)]\nuse std::collections::*;\nuse std::cmp::Ordering;\nuse std::collections::hash_map::Entry;\nuse std::rc::Rc;\nuse std::sync::Arc;\nuse std::thread::{self, JoinHandle};\nuse std::time::{Duration, Instant};\ntype ThreadPanic = Box<dyn std::any::Any + Send + 'static>;\nfn arg<A>() -> A { unimplemented!() }\n",
     );
     // `Task<T>` is the runtime's (ADR-0004): its module depends on `std` only, so rustc checks the entries against it.
     src.push_str(&format!(
@@ -129,16 +129,24 @@ fn every_core_surface_entry_typechecks_in_rustc() {
             "Integer" => checked_on.clone().unwrap_or_else(|| "i64".to_string()),
             "Vec" if checked_on.is_some() => checked_on.clone().unwrap_or_default(),
             "Float" => "f64".to_string(),
-            "Any" => "i64".to_string(),
+            // the traits every value has
+            "Any" | "Into" => "i64".to_string(),
             "Char" => "char".to_string(),
             // the width traits (`F32::to_bits`) are checked on the type they are named after
             "F32" => "f32".to_string(),
             "F64" => "f64".to_string(),
-            "Iterator" if matches!(method.as_str(), "cloned" | "copied") => "std::slice::Iter<'static, i64>".to_string(),
+            "Iterator" if matches!(method.as_str(), "cloned" | "copied") => {
+                "std::slice::Iter<'static, i64>".to_string()
+            }
             "Iterator" => "std::vec::IntoIter<i64>".to_string(),
+            // `hash_map::Entry` borrows the map it is a slot of
+            "Entry" => "Entry<'static, String, i64>".to_string(),
             _ => receiver(ty, &generics, by_ref),
         };
-        let args: Vec<String> = params.iter().map(|p| format!("arg::<{}>()", rust(p, false))).collect();
+        let args: Vec<String> = params
+            .iter()
+            .map(|p| format!("arg::<{}>()", rust(p, false)))
+            .collect();
         // Rust's iterator adapters and `Option::map` / `Result::map_err` take their closure type as a generic too: no turbofish there.
         let takes_closure = params.iter().any(|p| matches!(p, Type::FunctionPointer { .. }));
         let turbofish = if method_generics.is_empty() || iterator || takes_closure {

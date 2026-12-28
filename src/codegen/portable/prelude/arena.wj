@@ -53,10 +53,9 @@ impl<T> Arena<T> {
         self.items[h.index]
     }
 
-    // `get_mut` is lowered by the compiler to the place `items[checked(h)]` (lower/arena.rs); this body is only
-    // used to give the method a signature.
-    fn get_mut(self, h: Handle<T>) -> T {
-        self.items[self.checked(h)]
+    // declared `&mut T`: a call is the slot itself (lower/lent.rs)
+    fn get_mut(self, h: Handle<T>) -> &mut T {
+        &mut self.items[self.checked(h)]
     }
 
     fn try_get(self, h: Handle<T>) -> Option<T> {

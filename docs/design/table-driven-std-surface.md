@@ -81,6 +81,11 @@ last_verified: b395c95f51b1
 > have no declaration (`HashMap::capacity` and `HashSet::capacity` declarations are deleted, so `REMOVED_SPELLED_WITHOUT_INTERNAL` shrank
 > by two); `contains_key` stays (the corpus writes it and `m.entry(k).or_insert(v)` lowers to it). Go's `wjEntries` is dead and listed.
 
+What the lowering itself reads: `@lowers(to = "a_copy" | "a_range_index" | "a_conversion" | "a_map_entry" | "an_entry_place")` on a method says that a call of it is
+that form of the language, so no emitter prints it (G1 refuses it next to a rule); `@transparent` on a trait says that a value of the type is the value it holds (`Box`, `Rc`, `Arc`);
+`@same_type_as(name = "HashMap")` names the type whose rows a second name has (`BTreeMap`); `@blanket` marks a trait every value has (`Into`). The portable lowering asks these
+(`LoweringTable::form`, `portable_type`) instead of comparing the method's or the type's name.
+
 What stage 6 settled: `trait Vec`, `trait Iterator` and `trait Any` carry the rows (`CoreType::{Vec, Iter, Any}`). `@adapts(to = "Iterator")` on `Vec` makes a lookup that finds
 no list row fall to the iterator's (`LoweringTable::lookup`: the type's own, the types it adapts, then `Any`, what every value has: `to_string`, the `display` hook). `collect`,
 `sum` and `product` are rows with `@result_from_context(kind = "collection" | "numeric")` (the call is the expected type when it has that shape, else the declared type) and rules

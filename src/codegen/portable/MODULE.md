@@ -11,11 +11,12 @@ Pipeline: `parser AST -> lower (typing, ownership, desugaring) -> flatten -> emi
 | file | role |
 |------|------|
 | `ty.rs` | `Ty` / `IntKind`: exact integer widths (the parser collapses `i8..u64` into `Custom`) |
-| `alias.rs` | `type` aliases: installed per `lower_program`, expanded by `ty::from_ast`; `Alias { .. }` / `Alias::f()` resolve to the nominal type |
+| `alias.rs` | what a type name means: the program's own type or `type` alias, else the type `std/rust_core.wji` declares (`std_type`), else nothing (`undeclared_type`, refused); `Alias { .. }` / `Alias::f()` resolve to the nominal type |
 | `env.rs` | item tables (structs, enums, fns, methods, traits) + parameter modes from the analyzer registry |
 | `ir.rs` | `PModule`, `PFn`, `PStmt`, `PExpr`/`PK`; `Unsupported` (explicit "this construct is not implemented") |
 | `lower/` | bidirectional type inference with inference variables, `?`, interpolation, patterns, value-semantics `Copy` insertion |
 | `lower/intrinsics.rs` | ADR-0014 intrinsics (`print`/`assert*`/`panic`/`todo`/`unreachable`/`debug`/list literal) desugared to `Print`/`Panic`/`If`/`Block`; names come only from `crate::intrinsics` |
+| `lower/lent.rs` | a call of a method declared `-> &mut T` is the place its body names, never a copy |
 | `lower/fmt.rs` | `{:spec}` parsing (Rust's full flag set: fill/align, `+`, `#`, `0`, width, precision); unsupported types (`E`, `x?`, `#e`) are explicit errors |
 | `builtins.rs` | typing rules of std methods (`Vec`, `String`, `HashMap`, `Option`, iterators; ints, floats, chars and strings read their declaration in `std/rust_core.wji`) |
 | `template.rs` | the closed template language of the std lowering table (`{self}`, `{name}`, `{name:mod}`, `{T.fact}`): parse and render, and the guards/facts every target answers alike (`type_guard`, `common_int_fact`); the emitters interpret a row's `emit` template with it |
@@ -27,6 +28,7 @@ Pipeline: `parser AST -> lower (typing, ownership, desugaring) -> flatten -> emi
   expressions are pure trees, and `PBlock.tail` is `None`.
 - Value semantics: an owned use of a place of aggregate type is wrapped in `PK::Copy`; `&`/`&mut` parameter modes
   come from `analyzer::SignatureRegistry` (`ParamMode::{Value, Ref, MutRef}`), so emitters never guess ownership.
+- A name means its declaration, the program's own first; a std call the lowering rewrites itself (`clone`, `into`) is found by `@lowers`.
 - Anything not implemented returns `Unsupported` (compile error) - never placeholder code.
 - `let r = &mut place` lowers to `Let { init: PK::BorrowMut(place) }` and `r` is an alias local: emitters
   bind a pointer (Go) or the shared object / an accessor cell (JS/TS), never a copy. Other `&`/`&mut`/`*` are

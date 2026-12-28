@@ -8,8 +8,25 @@ const RESERVED: &[&str] = &[
     "bufio", "cmp", "fmt", "math", "bits", "os", "reflect", "slices", "sort", "strconv", "strings", "unicode", "utf8", "unsafe",
 ];
 
+/// The types the runtime declares under a name that a program can write: a program's own `enum Result` is another type.
+const RUNTIME_TYPES: &[&str] = &[
+    "Char", "Option", "Ordering", "Result", "Tuple2", "Tuple3", "Tuple4", "Tuple5", "Tuple6",
+];
+
 pub fn ident(name: &str) -> String {
-    let n: String = name.chars().map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' }).collect();
+    let n: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if RUNTIME_TYPES.contains(&n.as_str()) {
+        return format!("{n}_");
+    }
     if n == "self" {
         return "self".into();
     }
@@ -69,5 +86,28 @@ mod tests {
             assert!(RESERVED.contains(&package), "`{package}` (imported by wj_core.go) is not in RESERVED");
             assert_eq!(ident(package), format!("{package}_"));
         }
+    }
+
+    /// Every type the runtime declares under a name a program can write is listed: an `enum Result` of its own must not clash with it.
+    #[test]
+    fn the_runtime_types_are_listed() {
+        let sources = [
+            crate::codegen::go::RUNTIME_SOURCE,
+            crate::codegen::go::STD_SOURCE,
+        ];
+        let lines = sources.iter().flat_map(|s| s.lines());
+        let names: Vec<&str> = lines
+            .filter_map(|l| l.strip_prefix("type "))
+            .map(|l| l.split(|c: char| !c.is_alphanumeric()).next().unwrap())
+            .filter(|n| n.starts_with(char::is_uppercase))
+            .collect();
+        for name in &names {
+            assert!(
+                RUNTIME_TYPES.contains(name),
+                "`{name}` (declared by the Go runtime) is not in RUNTIME_TYPES"
+            );
+            assert_eq!(ident(name), format!("{name}_"));
+        }
+        assert_eq!(names.len(), RUNTIME_TYPES.len());
     }
 }

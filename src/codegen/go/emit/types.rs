@@ -53,11 +53,17 @@ impl<'m> Go<'m> {
                 format!("Tuple{}[{}]", ts.len(), parts?.join(", "))
             }
             Ty::Adt(n, args) => {
-                if args.is_empty() {
+                // a type the program does not declare is the runtime's (`Ordering`), under its own name
+                let name = if self.is_struct(n) || self.is_enum(n) || self.is_trait(n) {
                     ident(n)
                 } else {
+                    n.clone()
+                };
+                if args.is_empty() {
+                    name
+                } else {
                     let parts: PResult<Vec<String>> = args.iter().map(|t| self.ty(t)).collect();
-                    format!("{}[{}]", ident(n), parts?.join(", "))
+                    format!("{name}[{}]", parts?.join(", "))
                 }
             }
             Ty::Fn(ps, r) => {

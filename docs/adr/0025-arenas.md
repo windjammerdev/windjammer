@@ -41,8 +41,8 @@ so it can offer the same performance with the lifetime reasoning done by the com
    `tests/arena_rust_backend_test.rs`, `tests/arena_capability_test.rs`). Go and JS/TS compile a Windjammer-source
    prelude (`src/codegen/portable/prelude/arena.wj`, merged into any program that imports `std::arena`): handles are
    `{index, generation, arena_id}` structs, `reset` clears the slice and bumps the generation, and the checked
-   accessors panic with the Rust runtime's messages. `arena.get_mut(h)` is lowered to the place
-   `items[checked(h)]` (`portable/lower/arena.rs`), so `let p = arena.get_mut(h); p.x = ..` aliases the slot
+   accessors panic with the Rust runtime's messages. A call of a method declared
+   `-> &mut T` is the place its body names (`portable/lower/lent.rs`), `items[checked(h)]` for `arena.get_mut(h)`, so `let p = arena.get_mut(h); p.x = ..` aliases the slot
    (pointer on Go, shared object on JS).
 
 ## Options

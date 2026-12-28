@@ -437,7 +437,15 @@ impl<'e> Lowerer<'e> {
                 continue;
             }
             let (name, declared) = match raw.split_once(':') {
-                Some((n, t)) => (n.trim().to_string(), Some(from_ast(&type_from_str(t), &self.generics, &self.env.aliases))),
+                Some((n, t)) => match type_from_str(t) {
+                    Some(ty) => (
+                        n.trim().to_string(),
+                        Some(from_ast(&ty, &self.generics, &self.env.aliases)),
+                    ),
+                    None => {
+                        return self.err(format!("the type `{}` of a closure parameter", t.trim()))
+                    }
+                },
                 None => (raw.trim().to_string(), None),
             };
             let t = declared.or(hint).unwrap_or_else(|| self.new_var());
@@ -516,46 +524,11 @@ impl<'e> Lowerer<'e> {
     }
 }
 
-/// Rebuild a parser `Type` from the textual form the closure-parameter parser keeps (`i32`, `Vec<int>`, `(a, b)`).
-fn type_from_str(s: &str) -> Type {
-    let s = s.trim().trim_start_matches('&').trim_start_matches("mut ").trim();
-    if let Some(inner) = s.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
-        let parts: Vec<Type> = split_top(inner).into_iter().map(type_from_str).collect();
-        return Type::Tuple(parts);
-    }
-    if let (Some(lt), true) = (s.find('<'), s.ends_with('>')) {
-        let args: Vec<Type> = split_top(&s[lt + 1..s.len() - 1]).into_iter().map(type_from_str).collect();
-        return Type::Parameterized(s[..lt].trim().to_string(), args);
-    }
-    match s {
-        "int" => Type::Int,
-        "i32" => Type::Int32,
-        "uint" => Type::Uint,
-        "float" => Type::Float,
-        "bool" => Type::Bool,
-        "string" => Type::String,
-        other => Type::Custom(other.to_string()),
-    }
-}
-
-fn split_top(s: &str) -> Vec<&str> {
-    let (mut depth, mut start, mut out) = (0i32, 0usize, Vec::new());
-    for (i, c) in s.char_indices() {
-        match c {
-            '<' | '(' | '[' => depth += 1,
-            '>' | ')' | ']' => depth -= 1,
-            ',' if depth == 0 => {
-                out.push(s[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    let last = s[start..].trim();
-    if !last.is_empty() {
-        out.push(last);
-    }
-    out
+/// The type that the text the parser keeps of one names (a closure parameter's `Vec<int>`, a bound's `Into<string>`), read by the
+/// parser that wrote it. `None` when the text is not a type.
+pub(super) fn type_from_str(s: &str) -> Option<Type> {
+    let tokens = crate::lexer::Lexer::new(s).tokenize_with_locations();
+    crate::parser::Parser::new(tokens).parse_type().ok()
 }
 
 /// Value of an integer literal, possibly negated (`7`, `-1`).
