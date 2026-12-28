@@ -54,13 +54,13 @@ impl Parser {
                 pattern,
                 guard,
                 body: lit(self, true),
-                body_end: None,
+                end_location: None,
             },
             MatchArm {
                 pattern: Pattern::Wildcard,
                 guard: None,
                 body: lit(self, false),
-                body_end: None,
+                end_location: None,
             },
         ];
         let stmt = self.alloc_stmt(Statement::Match {

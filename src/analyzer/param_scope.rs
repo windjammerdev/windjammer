@@ -129,7 +129,7 @@ fn prune_statement<'ast>(name: &str, stmt: &'ast Statement<'ast>) -> Option<&'as
                                 pattern: arm.pattern.clone(),
                                 guard: arm.guard,
                                 body: block,
-                                body_end: arm.body_end.clone(),
+                                end_location: arm.end_location.clone(),
                             }
                         }
                         None => arm.clone(),

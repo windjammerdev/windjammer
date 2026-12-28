@@ -412,7 +412,7 @@ impl<'f> Walker<'f> {
                     }
                     match arm.body {
                         Expression::Block { .. } => self.dropped = branch,
-                        body => self.leaf(ends, &at, Some(arm.body_end.clone()), body),
+                        body => self.leaf(ends, &at, Some(arm.end_location.clone()), body),
                     }
                     match &tail {
                         Some(how) => self.value(arm.body, how.clone()),

@@ -275,7 +275,7 @@ pub struct MatchArm<'ast> {
     pub guard: Option<&'ast Expression<'ast>>, // Optional guard: if condition
     pub body: &'ast Expression<'ast>,
     /// Where the written arm's body ends: the `,` or `}` after it. `None` for an arm the parser made.
-    pub body_end: SourceLocation,
+    pub end_location: SourceLocation,
 }
 
 /// What a `select` arm waits on.

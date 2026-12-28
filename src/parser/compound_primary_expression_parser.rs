@@ -42,7 +42,7 @@ impl Parser {
                 pattern,
                 guard,
                 body,
-                body_end: self.current_location(),
+                end_location: self.current_location(),
             });
 
             // TDD: Match arms must be comma-separated
@@ -383,7 +383,7 @@ impl Parser {
                 pattern,
                 guard,
                 body: then_body,
-                body_end: None,
+                end_location: None,
             }];
 
             let else_written = else_block.is_some();
@@ -397,7 +397,7 @@ impl Parser {
                     pattern: Pattern::Wildcard,
                     guard: None,
                     body: else_body,
-                    body_end: None,
+                    end_location: None,
                 });
             }
 

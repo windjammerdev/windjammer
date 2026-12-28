@@ -565,7 +565,7 @@ impl Parser {
                 pattern,
                 guard,
                 body: then_body,
-                body_end: None,
+                end_location: None,
             }];
 
             // Add wildcard arm for else block (or empty block if no else)
@@ -589,7 +589,7 @@ impl Parser {
                 pattern: Pattern::Wildcard,
                 guard: None,
                 body: else_body,
-                body_end: None,
+                end_location: None,
             });
 
             Ok(self.alloc_stmt(Statement::Match {
@@ -665,7 +665,7 @@ impl Parser {
                 pattern,
                 guard,
                 body,
-                body_end: self.current_location(),
+                end_location: self.current_location(),
             });
 
             // TDD: Match arms must be comma-separated
@@ -769,13 +769,13 @@ impl Parser {
                         pattern,
                         guard: None,
                         body: body_block,
-                        body_end: None,
+                        end_location: None,
                     },
                     MatchArm {
                         pattern: Pattern::Wildcard,
                         guard: None,
                         body: break_block,
-                        body_end: None,
+                        end_location: None,
                     },
                 ],
                 location: self.current_location(),
