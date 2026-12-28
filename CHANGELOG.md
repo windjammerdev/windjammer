@@ -6,6 +6,9 @@ what is in the tree beyond the 2026-07-07 0.50.0 snapshot.
 
 ## [Unreleased]
 
+### Added
+- **`wj new` writes `AGENTS.md` and the `windjammer` agent skill; `wj agent install` does the same for an existing project.** Both files come from one source in `docs/agent/`, embedded in the binary, so they match the installed `wj` and are checked by the docs tests. `wj agent install [PATH]` is idempotent (a second run changes nothing), always refreshes the skill and keeps an `AGENTS.md` you edited unless `--force` is given; `wj new --no-agent-files` skips them. The skill now carries the check, run, test, build loop, `wj run --verify`, when to look up with `wj docs` and `wj explain`, the known interpreter-versus-compiled differences and a note to check `wj version` when diagnostics look wrong.
+
 ### Fixed
 - **An index computed in several steps is converted to `usize` once, as a whole.** `prev[at & (WINDOW - 1)]` converted the constant inside the parentheses alone (`at & ((WINDOW as usize) - 1)`, E0277), and `prev[at - at / 2]` only its last operand: a conversion was recorded by the position after an expression, which `at - at / 2` shares with `at / 2`.
 - **A `match` on an item of a list of numeric enum values compiles.** `match toks[i]`, where every value of the enum can be copied, was generated as `match *toks[i]` when the list is borrowed (E0614): the item is matched as it is, unless the list holds references.

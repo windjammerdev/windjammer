@@ -488,6 +488,22 @@ id = "wj new --template"
 statement = "Project template (cli, web, lib, wasm)"
 
 [[promise]]
+id = "wj new --no-agent-files"
+statement = "Do not write AGENTS.md and the `windjammer` agent skill into the new project"
+
+[[promise]]
+id = "wj agent"
+statement = "Agent guidance for a project (AGENTS.md and the `windjammer` skill)"
+
+[[promise]]
+id = "wj agent install"
+statement = "Write or refresh AGENTS.md and .claude/skills/windjammer/SKILL.md (running it again changes nothing)"
+
+[[promise]]
+id = "wj agent install --force"
+statement = "Also replace an AGENTS.md that differs from the shipped one (the skill is always refreshed)"
+
+[[promise]]
 id = "wj remove"
 statement = "Remove a dependency from wj.toml"
 

@@ -1,6 +1,6 @@
 //! Dispatch handlers for the `wj` binary (`cargo`-friendly shim crate splits parsing vs logic).
 
-use crate::wj_cli_args::{CacheCommand, Cli, Commands, LockCommand, McpCommand};
+use crate::wj_cli_args::{AgentCommand, CacheCommand, Cli, Commands, LockCommand, McpCommand};
 use anyhow::Result;
 
 /// Directory whose pin governs a build/run/test/check invocation.
@@ -190,10 +190,15 @@ fn cmd_optimize(file: Option<&std::path::Path>, pass: Option<&str>, list: bool, 
 pub fn run(cli: Cli) -> Result<()> {
     if let Some(done) = toolchain_pre(&cli.command) { return done }
     match cli.command {
-        Commands::New { name, template } => {
-            windjammer::cli::new::handle_new_command(&name, &template)
+        Commands::New { name, template, no_agent_files } => {
+            windjammer::cli::new::handle_new_command(&name, &template, !no_agent_files)
                 .map_err(|e| anyhow::anyhow!("{}", e))?;
         }
+        Commands::Agent { action } => match action {
+            AgentCommand::Install { path, force } => {
+                windjammer::cli::agent_files::execute_install(&path, force).map_err(|e| anyhow::anyhow!("{}", e))?
+            }
+        },
         Commands::Build {
             path,
             output,

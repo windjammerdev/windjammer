@@ -23,6 +23,16 @@ pub enum Commands {
         /// Project template (cli, web, lib, wasm)
         #[arg(short, long, default_value = "cli")]
         template: String,
+
+        /// Do not write AGENTS.md and the `windjammer` agent skill into the new project
+        #[arg(long)]
+        no_agent_files: bool,
+    },
+
+    /// Agent guidance for a project (AGENTS.md and the `windjammer` skill)
+    Agent {
+        #[command(subcommand)]
+        action: AgentCommand,
     },
 
     /// Build a Windjammer project
@@ -996,6 +1006,20 @@ pub enum McpCommand {
         /// Write the module here (default: standard output)
         #[arg(long, short, value_name = "FILE")]
         out: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum AgentCommand {
+    /// Write or refresh AGENTS.md and .claude/skills/windjammer/SKILL.md (running it again changes nothing)
+    Install {
+        /// Project directory (default: the current directory)
+        #[arg(value_name = "PATH", default_value = ".")]
+        path: PathBuf,
+
+        /// Also replace an AGENTS.md that differs from the shipped one (the skill is always refreshed)
+        #[arg(long)]
+        force: bool,
     },
 }
 

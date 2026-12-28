@@ -29,6 +29,7 @@ pub mod lint;
 pub mod optimize;
 pub mod economics;
 pub mod eject;
+pub mod agent_files;
 pub mod new;
 mod new_templates;
 pub mod reduce;
