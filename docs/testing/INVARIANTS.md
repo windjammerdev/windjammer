@@ -108,7 +108,9 @@ implementation (`tests/common/span_oracle/naive.rs`) and cross-check.
 | 6c | **Legacy AST locations** (`misc_gate.rs`): reads of the inference-identity `Expression::location()` in diagnostic-producing code (`linter`, `resolve`, `cli`, `ide_analysis`, `error`) may only shrink | text scan | `src/` | n/a | `legacy_ast_location_reads.txt` |
 
 Other automated invariant gates in the compiler (not span related) are listed in
-`docs/TESTING_STRATEGY.md` and `tests/architecture.rs` (module layering, file-size ratchets).
+`docs/TESTING_STRATEGY.md`, `tests/architecture.rs` (module layering, file-size ratchets) and
+`docs/spec/convergence-burndown.md` (every place where the compiler or the interpreter decides by a spelling:
+`tests/heuristic_surface_test.rs`, ceilings in `docs/heuristic-allowlist.toml`).
 
 ### Writing a new diagnostic test
 

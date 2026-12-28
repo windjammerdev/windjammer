@@ -600,13 +600,17 @@ fn trailing_number(line: string) -> f64 {
     strings.trim(last).parse::<f64>().unwrap_or(0.0)
 }
 
+// The sections of docs/heuristic-allowlist.toml that make up the published total (`SECTIONS` in
+// tests/heuristic_surface_test.rs). `[elsewhere]` is held by the gate and is not part of it.
+const HEURISTIC_SECTIONS: [string; 9] = ["name_matches", "match_arm_names", "fallback_legacy", "matches_list_names", "pattern_names", "name_lists", "other_comparisons", "name_test_calls", "rust_text_searches"]
+
 fn heuristic_total(text: string) -> f64 {
     let mut total = 0.0
     let mut counted = false
     for line in strings.split_lines(text) {
         let t = strings.trim(line)
         if strings.starts_with(t, "[") {
-            counted = t == "[name_matches]" || t == "[match_arm_names]" || t == "[fallback_legacy]"
+            counted = HEURISTIC_SECTIONS.contains(t.substring(1, t.len() - 1))
         } else if counted && strings.starts_with(t, "\"") && strings.contains(t, " = ") {
             total = total + trailing_number(t)
         }

@@ -4,6 +4,7 @@
 # and update the published totals in docs/spec/convergence-burndown.md.
 # [conventions]: names a literal may spell without counting; each must be documented
 # (in backticks) in the doc it points to.
+# [elsewhere]: every form together, one row per file of src/ outside the counted directories; not in the published total.
 
 [conventions]
 
@@ -202,7 +203,7 @@
 
 "src/codegen/rust/string_analysis.rs" = 2
 
-"src/codegen/rust/string_utilities.rs" = 6
+"src/codegen/rust/string_utilities.rs" = 5
 
 "src/codegen/rust/struct_field_coercion.rs" = 1
 
@@ -223,6 +224,153 @@
 "src/codegen/wgsl/codegen.rs" = 1
 
 "src/codegen/wgsl/shader_metadata.rs" = 5
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/builtins/arena.rs" = 1
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/builtins/json_codec.rs" = 1
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/builtins/map.rs" = 1
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/builtins/num.rs" = 1
+
+# ratchet-raise 4: newly counted file; the sites were there before
+"src/interpreter/builtins/option.rs" = 4
+
+# ratchet-raise 3: newly counted file; the sites were there before
+"src/interpreter/builtins/seq.rs" = 3
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/builtins/std_config.rs" = 1
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/builtins/std_db.rs" = 1
+
+# ratchet-raise 3: newly counted file; the sites were there before
+"src/interpreter/builtins/std_fns.rs" = 3
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/builtins/std_http.rs" = 1
+
+# ratchet-raise 4: newly counted file; the sites were there before
+"src/interpreter/builtins/std_http_server.rs" = 4
+
+# ratchet-raise 4: newly counted file; the sites were there before
+"src/interpreter/builtins/std_net.rs" = 4
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/builtins/std_proc.rs" = 2
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/builtins/std_sys.rs" = 1
+
+# ratchet-raise 6: newly counted file; the sites were there before
+"src/interpreter/call.rs" = 6
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/caps.rs" = 2
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/coerce.rs" = 1
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/crate_host/sig.rs" = 1
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/debugger/mod.rs" = 1
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/effect_port/codec.rs" = 1
+
+# ratchet-raise 4: newly counted file; the sites were there before
+"src/interpreter/effect_port/mod.rs" = 4
+
+# ratchet-raise 4: newly counted file; the sites were there before
+"src/interpreter/effect_port/sim.rs" = 4
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/effect_port/sim_net.rs" = 1
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/eval_expr.rs" = 1
+
+# ratchet-raise 4: newly counted file; the sites were there before
+"src/interpreter/failure_locals.rs" = 4
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/format.rs" = 2
+
+# ratchet-raise 3: newly counted file; the sites were there before
+"src/interpreter/from_impls.rs" = 3
+
+# ratchet-raise 3: newly counted file; the sites were there before
+"src/interpreter/generics.rs" = 3
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/property_test.rs" = 2
+
+# ratchet-raise 3: newly counted file; the sites were there before
+"src/interpreter/register.rs" = 3
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/repl.rs" = 2
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/resolved/compile.rs" = 2
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/resolved/expr.rs" = 1
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/resolved/formut.rs" = 1
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/resolved/jit/bounds_elide.rs" = 1
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/resolved/jit/lower_expr.rs" = 2
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/resolved/jit/lower_map.rs" = 2
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/resolved/jit/offload.rs" = 2
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/resolved/jit/ovf_elide.rs" = 2
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/resolved/jit/pushscan.rs" = 1
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/resolved/mapfast.rs" = 2
+
+# ratchet-raise 3: newly counted file; the sites were there before
+"src/interpreter/resolved/method.rs" = 3
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/resolved/mod.rs" = 1
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/resolved/strfast.rs" = 2
+
+# ratchet-raise 8: newly counted file; the sites were there before
+"src/interpreter/runner.rs" = 8
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/value.rs" = 1
+
+# ratchet-raise 7: newly counted file; the sites were there before
+"src/intrinsics/option_fix.rs" = 7
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/intrinsics/surface_fix.rs" = 2
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/intrinsics/vec_context.rs" = 1
 
 "src/ir/coercion.rs" = 1
 
@@ -253,6 +401,21 @@
 "src/ir/shadow.rs" = 1
 
 "src/ir/taint.rs" = 2
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/parser/ast/json_attrs.rs" = 2
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/resolve/mod.rs" = 2
+
+# ratchet-raise 8: newly counted file; the sites were there before
+"src/stdlib_surface/lowering.rs" = 8
+
+# ratchet-raise 4: newly counted file; the sites were there before
+"src/stdlib_surface/removed_names.rs" = 4
+
+# ratchet-raise 13: newly counted file; the sites were there before
+"src/type_classification.rs" = 13
 
 "src/type_inference/float_inference/solve_constraints.rs" = 1
 
@@ -336,6 +499,156 @@
 
 "src/codegen/wgsl/types.rs" = 9
 
+# ratchet-raise 13: newly counted file; the sites were there before
+"src/interpreter/analysis.rs" = 13
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/builtins/channel.rs" = 2
+
+# ratchet-raise 3: newly counted file; the sites were there before
+"src/interpreter/builtins/json_codec.rs" = 3
+
+# ratchet-raise 5: newly counted file; the sites were there before
+"src/interpreter/builtins/mod.rs" = 5
+
+# ratchet-raise 8: newly counted file; the sites were there before
+"src/interpreter/builtins/option.rs" = 8
+
+# ratchet-raise 9: newly counted file; the sites were there before
+"src/interpreter/builtins/seq.rs" = 9
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/builtins/std_config.rs" = 2
+
+# ratchet-raise 33: newly counted file; the sites were there before
+"src/interpreter/builtins/std_data.rs" = 33
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/builtins/std_db.rs" = 2
+
+# ratchet-raise 90: newly counted file; the sites were there before
+"src/interpreter/builtins/std_fns.rs" = 90
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/builtins/std_http.rs" = 1
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/builtins/std_http_server.rs" = 1
+
+# ratchet-raise 3: newly counted file; the sites were there before
+"src/interpreter/builtins/std_legacy.rs" = 3
+
+# ratchet-raise 10: newly counted file; the sites were there before
+"src/interpreter/builtins/std_net.rs" = 10
+
+# ratchet-raise 16: newly counted file; the sites were there before
+"src/interpreter/builtins/std_runtime_gaps.rs" = 16
+
+# ratchet-raise 10: newly counted file; the sites were there before
+"src/interpreter/builtins/std_sys.rs" = 10
+
+# ratchet-raise 3: newly counted file; the sites were there before
+"src/interpreter/builtins/time.rs" = 3
+
+# ratchet-raise 4: newly counted file; the sites were there before
+"src/interpreter/call.rs" = 4
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/caps.rs" = 2
+
+# ratchet-raise 6: newly counted file; the sites were there before
+"src/interpreter/coerce.rs" = 6
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/crate_host/sig.rs" = 1
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/crate_host/wire.rs" = 1
+
+# ratchet-raise 8: newly counted file; the sites were there before
+"src/interpreter/debugger/render.rs" = 8
+
+# ratchet-raise 15: newly counted file; the sites were there before
+"src/interpreter/debugger/script.rs" = 15
+
+# ratchet-raise 9: newly counted file; the sites were there before
+"src/interpreter/defaults.rs" = 9
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/effect_port/codec.rs" = 1
+
+# ratchet-raise 5: newly counted file; the sites were there before
+"src/interpreter/effect_port/mod.rs" = 5
+
+# ratchet-raise 53: newly counted file; the sites were there before
+"src/interpreter/effect_port/sim.rs" = 53
+
+# ratchet-raise 5: newly counted file; the sites were there before
+"src/interpreter/effect_port/sim_net.rs" = 5
+
+# ratchet-raise 11: newly counted file; the sites were there before
+"src/interpreter/eval_expr.rs" = 11
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/eval_stmt.rs" = 1
+
+# ratchet-raise 9: newly counted file; the sites were there before
+"src/interpreter/format.rs" = 9
+
+# ratchet-raise 3: newly counted file; the sites were there before
+"src/interpreter/generics.rs" = 3
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/host_bridge.rs" = 1
+
+# ratchet-raise 4: newly counted file; the sites were there before
+"src/interpreter/limits.rs" = 4
+
+# ratchet-raise 3: newly counted file; the sites were there before
+"src/interpreter/ops.rs" = 3
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/repl.rs" = 2
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/resolved/expr.rs" = 1
+
+# ratchet-raise 3: newly counted file; the sites were there before
+"src/interpreter/resolved/formut.rs" = 3
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/resolved/jit/inline_pure.rs" = 1
+
+# ratchet-raise 7: newly counted file; the sites were there before
+"src/interpreter/resolved/jit/inline_step.rs" = 7
+
+# ratchet-raise 10: newly counted file; the sites were there before
+"src/interpreter/resolved/jit/lower_expr.rs" = 10
+
+# ratchet-raise 3: newly counted file; the sites were there before
+"src/interpreter/resolved/jit/lower_map.rs" = 3
+
+# ratchet-raise 9: newly counted file; the sites were there before
+"src/interpreter/resolved/jit/offload.rs" = 9
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/resolved/mapfast.rs" = 1
+
+# ratchet-raise 3: newly counted file; the sites were there before
+"src/interpreter/resolved/matching.rs" = 3
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/resolved/osr.rs" = 1
+
+# ratchet-raise 26: newly counted file; the sites were there before
+"src/interpreter/u128ops.rs" = 26
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/value.rs" = 1
+
+# ratchet-raise 17: newly counted file; the sites were there before
+"src/intrinsics/mod.rs" = 17
+
 "src/ir/constraint_gen/numeric.rs" = 3
 
 "src/ir/effect_facts/durable.rs" = 16
@@ -351,6 +664,24 @@
 "src/ir/node.rs" = 3
 
 "src/ir/taint.rs" = 3
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/parser/ast/json_attrs.rs" = 1
+
+# ratchet-raise 6: newly counted file; the sites were there before
+"src/parser/ast/types.rs" = 6
+
+# ratchet-raise 4: newly counted file; the sites were there before
+"src/resolve/walk.rs" = 4
+
+# ratchet-raise 4: newly counted file; the sites were there before
+"src/stdlib_surface/int_receivers.rs" = 4
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/stdlib_surface/lowering.rs" = 2
+
+# ratchet-raise 6: newly counted file; the sites were there before
+"src/type_classification.rs" = 6
 
 "src/type_inference/float_inference/type_helpers.rs" = 3
 
@@ -405,6 +736,1697 @@
 
 "src/codegen/rust/variable_analysis/collection_element_inference.rs" = 4
 
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/builtins/mod.rs" = 2
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/builtins/std_config.rs" = 2
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/call.rs" = 2
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/compiled_facts.rs" = 1
+
+# ratchet-raise 8: newly counted file; the sites were there before
+"src/interpreter/engine.rs" = 8
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/intrinsics.rs" = 1
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/loader.rs" = 1
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/place.rs" = 2
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/register.rs" = 1
+
+# ratchet-raise 1: newly counted file; the sites were there before
+"src/interpreter/resolved/island.rs" = 1
+
+# ratchet-raise 4: newly counted file; the sites were there before
+"src/interpreter/resolved/jit/osr.rs" = 4
+
+# ratchet-raise 6: newly counted file; the sites were there before
+"src/interpreter/resolved/method.rs" = 6
+
+# ratchet-raise 2: newly counted file; the sites were there before
+"src/interpreter/resolved/mod.rs" = 2
+
+# ratchet-raise 5: newly counted file; the sites were there before
+"src/interpreter/runner.rs" = 5
+
+# ratchet-raise 3: newly counted file; the sites were there before
+"src/interpreter/type_keys.rs" = 3
+
 "src/ir/explain/params.rs" = 2
 
 "src/ir/signature_bridge.rs" = 2
+
+[matches_list_names]
+
+# ratchet-raise 7: newly counted form; the sites were there before
+"src/analyzer/arena_escape.rs" = 7
+
+# ratchet-raise 12: newly counted form; the sites were there before
+"src/analyzer/borrow_analysis.rs" = 12
+
+# ratchet-raise 18: newly counted form; the sites were there before
+"src/analyzer/parameter_analysis.rs" = 18
+
+# ratchet-raise 25: newly counted form; the sites were there before
+"src/analyzer/passthrough_inference.rs" = 25
+
+# ratchet-raise 14: newly counted form; the sites were there before
+"src/analyzer/stdlib_method_traits.rs" = 14
+
+# ratchet-raise 16: newly counted form; the sites were there before
+"src/analyzer/string_optimization.rs" = 16
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/analyzer/type_collector.rs" = 2
+
+# ratchet-raise 12: newly counted form; the sites were there before
+"src/analyzer/usage_tracking/return_tracking.rs" = 12
+
+# ratchet-raise 9: newly counted form; the sites were there before
+"src/analyzer/usage_tracking/storage_tracking.rs" = 9
+
+# ratchet-raise 7: newly counted form; the sites were there before
+"src/codegen/portable/lower/call.rs" = 7
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/call_expression_generation/mod.rs" = 2
+
+# ratchet-raise 21: newly counted form; the sites were there before
+"src/codegen/rust/collection_detection.rs" = 21
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/display_from_to_string.rs" = 3
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/enumerable_lowering.rs" = 2
+
+# ratchet-raise 9: newly counted form; the sites were there before
+"src/codegen/rust/expression_type_inference.rs" = 9
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/for_statement_generation.rs" = 3
+
+# ratchet-raise 20: newly counted form; the sites were there before
+"src/codegen/rust/function_formal_parameter_post.rs" = 20
+
+# ratchet-raise 12: newly counted form; the sites were there before
+"src/codegen/rust/function_generation_prepare/borrowing_callee_args.rs" = 12
+
+# ratchet-raise 12: newly counted form; the sites were there before
+"src/codegen/rust/function_generation_prepare/call_argument_forwarding.rs" = 12
+
+# ratchet-raise 12: newly counted form; the sites were there before
+"src/codegen/rust/function_generation_prepare/discard_and_owned_payload.rs" = 12
+
+# ratchet-raise 12: newly counted form; the sites were there before
+"src/codegen/rust/function_generation_prepare/owning_method_use.rs" = 12
+
+# ratchet-raise 7: newly counted form; the sites were there before
+"src/codegen/rust/function_generation_prepare/runtime_forwarding.rs" = 7
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/let_statement_context.rs" = 3
+
+# ratchet-raise 15: newly counted form; the sites were there before
+"src/codegen/rust/let_statement_generation.rs" = 15
+
+# ratchet-raise 5: newly counted form; the sites were there before
+"src/codegen/rust/macro_and_string_generation.rs" = 5
+
+# ratchet-raise 8: newly counted form; the sites were there before
+"src/codegen/rust/macro_conversion.rs" = 8
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/method_call_expression_generation/arguments.rs" = 1
+
+# ratchet-raise 10: newly counted form; the sites were there before
+"src/codegen/rust/method_call_expression_generation/idiom_lowering.rs" = 10
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/method_call_expression_generation/mod.rs" = 2
+
+# ratchet-raise 6: newly counted form; the sites were there before
+"src/codegen/rust/method_call_expression_generation/signature_resolution.rs" = 6
+
+# ratchet-raise 71: newly counted form; the sites were there before
+"src/codegen/rust/method_call_expression_generation/std_idiom_fixups.rs" = 71
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/program_generation.rs" = 2
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/recursive_struct_layout.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/signature_promotion/param_shapes.rs" = 1
+
+# ratchet-raise 5: newly counted form; the sites were there before
+"src/codegen/rust/statement_generation.rs" = 5
+
+# ratchet-raise 12: newly counted form; the sites were there before
+"src/codegen/rust/stdlib_method_traits.rs" = 12
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/codegen/rust/string_analysis.rs" = 4
+
+# ratchet-raise 9: newly counted form; the sites were there before
+"src/codegen/rust/trait_derivation.rs" = 9
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/type_classification_utilities.rs" = 1
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/interpreter/builtins/std_net.rs" = 3
+
+# ratchet-raise 9: newly counted form; the sites were there before
+"src/interpreter/call.rs" = 9
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/interpreter/effect_port/sim.rs" = 2
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/interpreter/eval_expr.rs" = 2
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/interpreter/failure_locals.rs" = 2
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/interpreter/resolved/compile.rs" = 4
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/lower_struct.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/interpreter/resolved/literal.rs" = 1
+
+# ratchet-raise 6: newly counted form; the sites were there before
+"src/intrinsics/template.rs" = 6
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/ir/constraint_gen.rs" = 3
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/ir/constraint_gen/numeric.rs" = 3
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/ir/constraint_gen/structure.rs" = 4
+
+# ratchet-raise 9: newly counted form; the sites were there before
+"src/ir/effect_facts/sinks.rs" = 9
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/ir/formal_predicates.rs" = 1
+
+# ratchet-raise 152: newly counted form; the sites were there before
+"src/type_classification.rs" = 152
+
+[pattern_names]
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/codegen/portable/lower/call.rs" = 4
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/call_expression_generation/function_call_generation.rs" = 1
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/enumerable_lowering.rs" = 2
+
+# ratchet-raise 12: newly counted form; the sites were there before
+"src/codegen/rust/generator.rs" = 12
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/program_generation.rs" = 1
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/interpreter/builtins/json_codec.rs" = 2
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/interpreter/builtins/option.rs" = 1
+
+# ratchet-raise 8: newly counted form; the sites were there before
+"src/interpreter/builtins/std_fns.rs" = 8
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/interpreter/crate_host/sig.rs" = 3
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/interpreter/register.rs" = 2
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/interpreter/resolved/mod.rs" = 2
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/intrinsics/mod.rs" = 4
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/resolve/walk.rs" = 3
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/typing/core_surface.rs" = 3
+
+[name_lists]
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/analyzer/arena_escape.rs::ALLOC_METHODS" = 2
+
+# ratchet-raise 8: newly counted form; the sites were there before
+"src/analyzer/arena_escape.rs::STORE_METHODS" = 8
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/analyzer/forbidden_patterns.rs::FORBIDDEN_DERIVE_TRAITS" = 3
+
+# ratchet-raise 41: newly counted form; the sites were there before
+"src/analyzer/primitive_float_signatures.rs::INHERENT_FLOAT_METHODS" = 41
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/analyzer/primitive_int_signatures.rs::ENDIAN_FROM_BYTES" = 3
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/analyzer/primitive_int_signatures.rs::ENDIAN_TO_BYTES" = 3
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/analyzer/primitive_int_signatures.rs::INHERENT_INT_METHODS" = 4
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/analyzer/program_initialization.rs::PRELUDE_TRAIT_KEYS" = 1
+
+# ratchet-raise 7: newly counted form; the sites were there before
+"src/analyzer/program_initialization.rs::trait_definitions" = 7
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/analyzer/signature_registry.rs::aliases" = 4
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/analyzer/signature_registry/runtime_std.rs::RUNTIME_STEM_WJ_NAMES" = 4
+
+# ratchet-raise 34: newly counted form; the sites were there before
+"src/analyzer/stdlib_method_traits.rs::ITERATOR_ONLY_ADAPTERS" = 34
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/analyzer/task_captures.rs::THREAD_BOUND" = 4
+
+# ratchet-raise 58: newly counted form; the sites were there before
+"src/codegen/go/emit/names.rs::RESERVED" = 58
+
+# ratchet-raise 51: newly counted form; the sites were there before
+"src/codegen/javascript/emit/names.rs::RESERVED" = 51
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/javascript/tree_shaker.rs::entry_points" = 1
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/portable/lower/arena.rs::[inline]" = 3
+
+# ratchet-raise 6: newly counted form; the sites were there before
+"src/codegen/rust/auto_super_type_imports.rs::wrappers" = 6
+
+# ratchet-raise 8: newly counted form; the sites were there before
+"src/codegen/rust/collection_detection.rs::STR_SLICE_METHODS" = 8
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/declared_type_scope.rs::STD_ROOTS" = 1
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/codegen/rust/import_generation/external_imports.rs::EXTERNAL_CRATE_MODULES" = 4
+
+# ratchet-raise 6: newly counted form; the sites were there before
+"src/codegen/rust/import_generation/use_statement_generation.rs::common_sibling_modules" = 6
+
+# ratchet-raise 11: newly counted form; the sites were there before
+"src/codegen/rust/macro_conversion.rs::test_macros" = 11
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/codegen/rust/method_call_expression_generation/idiom_lowering.rs::[inline]" = 4
+
+# ratchet-raise 18: newly counted form; the sites were there before
+"src/codegen/rust/method_call_expression_generation/std_idiom_fixups.rs::[inline]" = 18
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/program_generation.rs::import_aliases" = 1
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/rust_stdlib_annotations.rs::DESUGARED" = 3
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/rust_stdlib_annotations.rs::STRIP_REDUNDANT" = 1
+
+# ratchet-raise 6: newly counted form; the sites were there before
+"src/codegen/rust/stdlib_method_signatures.rs::hashmap_methods" = 6
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/stdlib_method_signatures.rs::hashset_methods" = 3
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/stdlib_method_signatures.rs::iterator_methods" = 1
+
+# ratchet-raise 10: newly counted form; the sites were there before
+"src/codegen/rust/stdlib_method_signatures.rs::map" = 10
+
+# ratchet-raise 6: newly counted form; the sites were there before
+"src/codegen/rust/stdlib_method_signatures.rs::string_methods" = 6
+
+# ratchet-raise 8: newly counted form; the sites were there before
+"src/codegen/rust/stdlib_method_signatures.rs::vec_methods" = 8
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/stdlib_method_traits.rs::[inline]" = 2
+
+# ratchet-raise 11: newly counted form; the sites were there before
+"src/codegen/rust/trait_derivation.rs::STANDARD_ORDER" = 11
+
+# ratchet-raise 5: newly counted form; the sites were there before
+"src/codegen/rust/type_classification_utilities.rs::PAIRS" = 5
+
+# ratchet-raise 5: newly counted form; the sites were there before
+"src/codegen/rust/usize_expression_type_inference.rs::suffixes" = 5
+
+# ratchet-raise 31: newly counted form; the sites were there before
+"src/interpreter/builtins/std_data.rs::MIME_CONSTS" = 31
+
+# ratchet-raise 7: newly counted form; the sites were there before
+"src/interpreter/builtins/std_http_server.rs::METHODS" = 7
+
+# ratchet-raise 11: newly counted form; the sites were there before
+"src/interpreter/builtins/std_net.rs::STREAM_OPS" = 11
+
+# ratchet-raise 28: newly counted form; the sites were there before
+"src/interpreter/compiled_facts.rs::USIZE_METHODS" = 28
+
+# ratchet-raise 27: newly counted form; the sites were there before
+"src/interpreter/debugger/readonly.rs::READ_ONLY_METHODS" = 27
+
+# ratchet-raise 8: newly counted form; the sites were there before
+"src/interpreter/effect_port/mod.rs::OBSERVED" = 8
+
+# ratchet-raise 9: newly counted form; the sites were there before
+"src/interpreter/failure_locals.rs::SECRET_NAMES" = 9
+
+# ratchet-raise 32: newly counted form; the sites were there before
+"src/interpreter/features.rs::FEATURES" = 32
+
+# ratchet-raise 11: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/lower.rs::SAFE_CALLS" = 11
+
+# ratchet-raise 23: newly counted form; the sites were there before
+"src/interpreter/virtual_cwd.rs::PATH_ARGS" = 23
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/intrinsics/option_fix.rs::[inline]" = 2
+
+# ratchet-raise 10: newly counted form; the sites were there before
+"src/intrinsics/surface_fix.rs::PLAIN_CALLS" = 10
+
+# ratchet-raise 11: newly counted form; the sites were there before
+"src/ir/effect_facts/durable.rs::HANDLE_TYPES" = 11
+
+# ratchet-raise 23: newly counted form; the sites were there before
+"src/ir/effect_facts/durable.rs::MUTATING_METHODS" = 23
+
+# ratchet-raise 10: newly counted form; the sites were there before
+"src/ir/effect_facts/durable.rs::SHARED_READS" = 10
+
+# ratchet-raise 6: newly counted form; the sites were there before
+"src/ir/effect_facts/durable.rs::SHARED_TYPES" = 6
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/ir/effect_facts/sinks.rs::ADDR_VERIFIED_CONNECTS" = 2
+
+# ratchet-raise 5: newly counted form; the sites were there before
+"src/ir/effect_facts/sinks.rs::AUTHORITY_MODULES" = 5
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/ir/effect_facts/sinks.rs::DYNAMIC_SINKS" = 1
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/ir/effect_facts/sinks.rs::FD_VERIFIED_READS" = 4
+
+# ratchet-raise 12: newly counted form; the sites were there before
+"src/ir/effect_facts/sinks.rs::FD_VERIFIED_WRITES" = 12
+
+# ratchet-raise 5: newly counted form; the sites were there before
+"src/ir/effect_facts/sinks.rs::HANDLE_SINKS" = 5
+
+# ratchet-raise 93: newly counted form; the sites were there before
+"src/ir/effect_facts/sinks.rs::NOT_SINKS" = 93
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/ir/effect_facts/sinks.rs::PORTED_HANDLE_SINKS" = 4
+
+# ratchet-raise 104: newly counted form; the sites were there before
+"src/ir/effect_facts/sinks.rs::SINKS" = 104
+
+# ratchet-raise 5: newly counted form; the sites were there before
+"src/ir/explain/emitted.rs::[inline]" = 5
+
+# ratchet-raise 34: newly counted form; the sites were there before
+"src/resolve/prelude.rs::PRELUDE_TYPES" = 34
+
+# ratchet-raise 30: newly counted form; the sites were there before
+"src/resolve/prelude.rs::PRELUDE_VALUES" = 30
+
+# ratchet-raise 38: newly counted form; the sites were there before
+"src/stdlib_surface/enumerable.rs::METHODS" = 38
+
+# ratchet-raise 669: newly counted form; the sites were there before
+"src/stdlib_surface/known_methods.rs::KNOWN_METHODS" = 669
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/stdlib_surface/removed_names.rs::REMOVED_RANGE_METHODS" = 2
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/stdlib_surface/removed_names.rs::REMOVED_STRING_DECODES" = 2
+
+# ratchet-raise 30: newly counted form; the sites were there before
+"src/stdlib_surface/removed_names.rs::REMOVED_TEST_FNS" = 30
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/stdlib_surface/std_functions.rs::RETURNS" = 3
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/stdlib_surface/std_modules.rs::INTERNAL_HEADS" = 1
+
+# ratchet-raise 81: newly counted form; the sites were there before
+"src/stdlib_surface/std_modules.rs::MODULES" = 81
+
+# ratchet-raise 45: newly counted form; the sites were there before
+"src/stdlib_surface/std_modules.rs::TYPES" = 45
+
+# ratchet-raise 6: newly counted form; the sites were there before
+"src/stdlib_surface/test_asserts.rs::BORROWS_FIRST_ARGUMENT" = 6
+
+# ratchet-raise 16: newly counted form; the sites were there before
+"src/stdlib_surface/test_asserts.rs::RUNTIME_FUNCTIONS" = 16
+
+# ratchet-raise 6: newly counted form; the sites were there before
+"src/stdlib_surface/test_asserts.rs::SAME_TYPE_OPERANDS" = 6
+
+# ratchet-raise 7: newly counted form; the sites were there before
+"src/type_classification.rs::MAP_TYPE_NAMES" = 7
+
+# ratchet-raise 8: newly counted form; the sites were there before
+"src/type_classification.rs::OWNED_STR_SLOT_CONTAINER_NAMES" = 8
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/type_classification.rs::SET_TYPE_NAMES" = 3
+
+# ratchet-raise 6: newly counted form; the sites were there before
+"src/typing/core_surface.rs::ELEMENT_CONTAINERS" = 6
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/typing/core_surface.rs::HANDLE_TYPES" = 4
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/typing/core_surface.rs::MAP_CONTAINERS" = 2
+
+# ratchet-raise 17: newly counted form; the sites were there before
+"src/typing/core_surface.rs::NAMES" = 17
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/typing/core_surface.rs::SYNONYMS" = 4
+
+[other_comparisons]
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/analyzer/for_in_mutation.rs" = 1
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/analyzer/removed_decode.rs" = 2
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/analyzer/stdlib_string_consts.rs" = 1
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/analyzer/task_captures.rs" = 2
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/analyzer/task_structure.rs" = 3
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/javascript/emit/ordering.rs" = 1
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/portable/lower/call.rs" = 2
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/portable/lower/pat.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/portable/ordering.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/async_generation.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/call_expression_generation/function_call_generation.rs" = 1
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/enumerable_lowering.rs" = 2
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/extension_trait_lowering.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/item_generation.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/let_statement_generation.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/method_call_expression_generation/mod.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/program_generation.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/stdlib_method_traits.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/trait_derivation.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/types.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/wgsl/shader_metadata.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/interpreter/analysis.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/interpreter/builtins/json_codec.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/interpreter/builtins/option.rs" = 1
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/interpreter/builtins/seq.rs" = 2
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/interpreter/builtins/std_http.rs" = 1
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/interpreter/builtins/test_assert.rs" = 4
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/interpreter/call.rs" = 2
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/interpreter/eval_expr.rs" = 2
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/interpreter/eval_stmt.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/interpreter/format.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/interpreter/iter.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/interpreter/register.rs" = 1
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/interpreter/resolved/closure.rs" = 4
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/interpreter/resolved/compile.rs" = 2
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/interpreter/resolved/expr.rs" = 2
+
+# ratchet-raise 5: newly counted form; the sites were there before
+"src/interpreter/resolved/forloop.rs" = 5
+
+# ratchet-raise 6: newly counted form; the sites were there before
+"src/interpreter/resolved/formut.rs" = 6
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/bounds_elide.rs" = 4
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/gpu_launch.rs" = 1
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/hoist.rs" = 2
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/inline_pure.rs" = 3
+
+# ratchet-raise 13: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/inline_step.rs" = 13
+
+# ratchet-raise 12: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/lower.rs" = 12
+
+# ratchet-raise 21: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/lower_expr.rs" = 21
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/lower_map.rs" = 2
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/lower_rows.rs" = 4
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/lower_struct.rs" = 1
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/offload.rs" = 3
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/osr.rs" = 4
+
+# ratchet-raise 10: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/ovf_elide.rs" = 10
+
+# ratchet-raise 6: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/rows.rs" = 6
+
+# ratchet-raise 20: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/rt.rs" = 20
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/interpreter/resolved/jit/shadow.rs" = 2
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/interpreter/resolved/mapfast.rs" = 3
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/interpreter/resolved/matching.rs" = 3
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/interpreter/resolved/method.rs" = 4
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/interpreter/resolved/mod.rs" = 1
+
+# ratchet-raise 5: newly counted form; the sites were there before
+"src/interpreter/resolved/osr.rs" = 5
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/interpreter/resolved/strfast.rs" = 2
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/interpreter/runner.rs" = 1
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/interpreter/scalar_pipe.rs" = 2
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/parser/ast/core.rs" = 2
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/stdlib_surface/removed_names.rs" = 2
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/type_classification.rs" = 2
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/type_inference/float_inference/load_imported_metadata.rs" = 3
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/type_inference/int_inference/expression_constraints.rs" = 1
+
+[name_test_calls]
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/analyzer/parameter_analysis.rs" = 1
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/codegen/rust/call_expression_generation/function_call_generation.rs" = 4
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/data_structure_generation.rs" = 1
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/declared_type_scope.rs" = 2
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/function_generation_prepare/call_argument_forwarding.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/generator/method_signature_lookup.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/ir_call_site/collection_key_args.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/ir_call_site/stale_borrow_peels.rs" = 1
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/codegen/rust/let_statement_generation.rs" = 4
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/codegen/rust/method_call_expression_generation/arguments.rs" = 4
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/method_call_expression_generation/ref_text_option.rs" = 1
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/pattern_generation.rs" = 2
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/signature_promotion/bare_formals.rs" = 3
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/signature_promotion/stub_convergence.rs" = 2
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/statement_generation.rs" = 2
+
+# ratchet-raise 24: newly counted form; the sites were there before
+"src/codegen/rust/stdlib_method_traits.rs" = 24
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/stdlib_signature_specialization.rs" = 2
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/type_name_inference.rs" = 1
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/ir/effects.rs" = 2
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/ir/formal_predicates.rs" = 2
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/ir/node.rs" = 1
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/ir/signature_bridge.rs" = 2
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/parser/ast/types.rs" = 1
+
+# ratchet-raise 9: newly counted form; the sites were there before
+"src/type_classification.rs" = 9
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/type_inference/float_inference/solve_constraints.rs" = 1
+
+# ratchet-raise 6: newly counted form; the sites were there before
+"src/type_inference/float_inference/type_helpers.rs" = 6
+
+# ratchet-raise 8: newly counted form; the sites were there before
+"src/type_inference/int_inference/literal_inference.rs" = 8
+
+[rust_text_searches]
+
+# ratchet-raise 26: newly counted form; the sites were there before
+"src/codegen/rust/assignment_statement_generation.rs" = 26
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/async_generation.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/auto_super_type_imports.rs" = 1
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/backend.rs" = 3
+
+# ratchet-raise 14: newly counted form; the sites were there before
+"src/codegen/rust/binary_expression_generation.rs" = 14
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/binding_identity.rs" = 2
+
+# ratchet-raise 22: newly counted form; the sites were there before
+"src/codegen/rust/block_generation.rs" = 22
+
+# ratchet-raise 19: newly counted form; the sites were there before
+"src/codegen/rust/call_arg_owned_outer_formal.rs" = 19
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/codegen/rust/call_expression_generation/argument_generation/field_access_method_args.rs" = 4
+
+# ratchet-raise 35: newly counted form; the sites were there before
+"src/codegen/rust/call_expression_generation/argument_generation/regular_call_arguments.rs" = 35
+
+# ratchet-raise 34: newly counted form; the sites were there before
+"src/codegen/rust/call_expression_generation/function_call_generation.rs" = 34
+
+# ratchet-raise 8: newly counted form; the sites were there before
+"src/codegen/rust/call_expression_generation/trait_call_generation.rs" = 8
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/call_signature_resolution/registry_keys.rs" = 3
+
+# ratchet-raise 34: newly counted form; the sites were there before
+"src/codegen/rust/call_site_borrow.rs" = 34
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/closure_generation.rs" = 1
+
+# ratchet-raise 30: newly counted form; the sites were there before
+"src/codegen/rust/data_structure_generation.rs" = 30
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/declared_type_scope.rs" = 1
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/defer_drop_generation.rs" = 3
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/element_borrow_conflict.rs" = 3
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/enumerable_lowering.rs" = 1
+
+# ratchet-raise 8: newly counted form; the sites were there before
+"src/codegen/rust/expression_generation.rs" = 8
+
+# ratchet-raise 52: newly counted form; the sites were there before
+"src/codegen/rust/expression_utilities.rs" = 52
+
+# ratchet-raise 5: newly counted form; the sites were there before
+"src/codegen/rust/extension_trait_lowering.rs" = 5
+
+# ratchet-raise 6: newly counted form; the sites were there before
+"src/codegen/rust/for_statement_generation.rs" = 6
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/codegen/rust/function_formal_parameter_generation.rs" = 4
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/function_formal_parameter_generation/demotion.rs" = 2
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/codegen/rust/function_formal_parameter_generation/early_formals.rs" = 4
+
+# ratchet-raise 15: newly counted form; the sites were there before
+"src/codegen/rust/function_formal_parameter_generation/emitted_formal.rs" = 15
+
+# ratchet-raise 6: newly counted form; the sites were there before
+"src/codegen/rust/function_formal_parameter_generation/ownership_hints.rs" = 6
+
+# ratchet-raise 5: newly counted form; the sites were there before
+"src/codegen/rust/function_formal_parameter_post.rs" = 5
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/codegen/rust/function_generation_prepare/call_argument_forwarding.rs" = 4
+
+# ratchet-raise 10: newly counted form; the sites were there before
+"src/codegen/rust/function_generation_prepare/call_site_signature_queries.rs" = 10
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/function_generation_prepare/owned_mut_facade.rs" = 1
+
+# ratchet-raise 48: newly counted form; the sites were there before
+"src/codegen/rust/function_generation_prepare/registry_refresh_from_formals.rs" = 48
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/function_generation_prepare/text_formal_callees.rs" = 1
+
+# ratchet-raise 9: newly counted form; the sites were there before
+"src/codegen/rust/function_implicit_self_generation.rs" = 9
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/function_self_helpers.rs" = 2
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/function_wrapping_generation.rs" = 3
+
+# ratchet-raise 10: newly counted form; the sites were there before
+"src/codegen/rust/generator/borrowed_to_owned.rs" = 10
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/generator/caller_formals.rs" = 1
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/generator/copy_bindings.rs" = 3
+
+# ratchet-raise 30: newly counted form; the sites were there before
+"src/codegen/rust/generator/forwarder_coercion.rs" = 30
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/generator/path_qualification.rs" = 2
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/generator/reference_bindings.rs" = 3
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/codegen/rust/generator/reuse_clones.rs" = 4
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/generator_type_formatting.rs" = 2
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/helpers.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/identifier_and_literal_generation.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/if_statement_generation.rs" = 1
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/import_generation/module_position.rs" = 3
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/import_generation/stdlib_imports.rs" = 1
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/import_generation/use_statement_generation.rs" = 3
+
+# ratchet-raise 5: newly counted form; the sites were there before
+"src/codegen/rust/int_promotion_type_inference.rs" = 5
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/intrinsic_lowering.rs" = 2
+
+# ratchet-raise 10: newly counted form; the sites were there before
+"src/codegen/rust/ir_call_site/auto_clone.rs" = 10
+
+# ratchet-raise 160: newly counted form; the sites were there before
+"src/codegen/rust/ir_call_site/call_site_coercion.rs" = 160
+
+# ratchet-raise 14: newly counted form; the sites were there before
+"src/codegen/rust/ir_call_site/collection_key_args.rs" = 14
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/ir_call_site/cross_crate_and_text_peels.rs" = 2
+
+# ratchet-raise 40: newly counted form; the sites were there before
+"src/codegen/rust/ir_call_site/forwarder_and_copy_aggregate.rs" = 40
+
+# ratchet-raise 6: newly counted form; the sites were there before
+"src/codegen/rust/ir_call_site/ir_signature_expectations.rs" = 6
+
+# ratchet-raise 41: newly counted form; the sites were there before
+"src/codegen/rust/ir_call_site/mut_borrow_reconcile.rs" = 41
+
+# ratchet-raise 29: newly counted form; the sites were there before
+"src/codegen/rust/ir_call_site/ownership_contract.rs" = 29
+
+# ratchet-raise 15: newly counted form; the sites were there before
+"src/codegen/rust/ir_call_site/recursive_and_multipass_demotion.rs" = 15
+
+# ratchet-raise 41: newly counted form; the sites were there before
+"src/codegen/rust/ir_call_site/registry_and_runtime_std_args.rs" = 41
+
+# ratchet-raise 18: newly counted form; the sites were there before
+"src/codegen/rust/ir_call_site/reuse_clone.rs" = 18
+
+# ratchet-raise 8: newly counted form; the sites were there before
+"src/codegen/rust/ir_call_site/safety_type_inference.rs" = 8
+
+# ratchet-raise 10: newly counted form; the sites were there before
+"src/codegen/rust/ir_call_site/stale_borrow_peels.rs" = 10
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/item_generation.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/lazy_adapter_collect.rs" = 1
+
+# ratchet-raise 5: newly counted form; the sites were there before
+"src/codegen/rust/let_statement_context.rs" = 5
+
+# ratchet-raise 13: newly counted form; the sites were there before
+"src/codegen/rust/let_statement_generation.rs" = 13
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/list_literal_context.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/literals.rs" = 1
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/loop_statement_generation.rs" = 1
+
+# ratchet-raise 10: newly counted form; the sites were there before
+"src/codegen/rust/macro_and_string_generation.rs" = 10
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/macro_conversion.rs" = 3
+
+# ratchet-raise 38: newly counted form; the sites were there before
+"src/codegen/rust/match_statement_generation.rs" = 38
+
+# ratchet-raise 31: newly counted form; the sites were there before
+"src/codegen/rust/method_call_expression_generation/arguments.rs" = 31
+
+# ratchet-raise 79: newly counted form; the sites were there before
+"src/codegen/rust/method_call_expression_generation/finalize.rs" = 79
+
+# ratchet-raise 15: newly counted form; the sites were there before
+"src/codegen/rust/method_call_expression_generation/idiom_lowering.rs" = 15
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/method_call_expression_generation/mod.rs" = 3
+
+# ratchet-raise 8: newly counted form; the sites were there before
+"src/codegen/rust/method_call_expression_generation/receiver.rs" = 8
+
+# ratchet-raise 5: newly counted form; the sites were there before
+"src/codegen/rust/method_call_expression_generation/ref_text_option.rs" = 5
+
+# ratchet-raise 18: newly counted form; the sites were there before
+"src/codegen/rust/method_call_expression_generation/std_idiom_fixups.rs" = 18
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/codegen/rust/move_at_last_use.rs" = 4
+
+# ratchet-raise 9: newly counted form; the sites were there before
+"src/codegen/rust/mut_scalar_args.rs" = 9
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/codegen/rust/operator_generation.rs" = 4
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/owned_string_tail_coercion.rs" = 2
+
+# ratchet-raise 4: newly counted form; the sites were there before
+"src/codegen/rust/program_facts.rs" = 4
+
+# ratchet-raise 16: newly counted form; the sites were there before
+"src/codegen/rust/program_generation.rs" = 16
+
+# ratchet-raise 16: newly counted form; the sites were there before
+"src/codegen/rust/return_statement_generation.rs" = 16
+
+# ratchet-raise 5: newly counted form; the sites were there before
+"src/codegen/rust/rust_coercion_rules.rs" = 5
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/slice_arg_to_vec.rs" = 1
+
+# ratchet-raise 3: newly counted form; the sites were there before
+"src/codegen/rust/solver_widths.rs" = 3
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/source_map_align.rs" = 2
+
+# ratchet-raise 35: newly counted form; the sites were there before
+"src/codegen/rust/statement_generation.rs" = 35
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/stdlib_method_traits.rs" = 2
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/string_analysis.rs" = 2
+
+# ratchet-raise 55: newly counted form; the sites were there before
+"src/codegen/rust/string_utilities.rs" = 55
+
+# ratchet-raise 23: newly counted form; the sites were there before
+"src/codegen/rust/type_balancing.rs" = 23
+
+# ratchet-raise 2: newly counted form; the sites were there before
+"src/codegen/rust/type_balancing_fixups.rs" = 2
+
+# ratchet-raise 33: newly counted form; the sites were there before
+"src/codegen/rust/type_casting.rs" = 33
+
+# ratchet-raise 11: newly counted form; the sites were there before
+"src/codegen/rust/type_classification_utilities.rs" = 11
+
+# ratchet-raise 9: newly counted form; the sites were there before
+"src/codegen/rust/typed_lowering.rs" = 9
+
+# ratchet-raise 1: newly counted form; the sites were there before
+"src/codegen/rust/unused_runtime_imports.rs" = 1
+
+# ratchet-raise 40: newly counted form; the sites were there before
+"src/codegen/rust/usize_expression_type_inference.rs" = 40
+
+[elsewhere]
+
+# ratchet-raise 56: newly counted outside the counted directories; the sites were there before
+"src/agent_index/docs_search.rs" = 56
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/agent_index/mod.rs" = 1
+
+# ratchet-raise 5: newly counted outside the counted directories; the sites were there before
+"src/agent_index/verified.rs" = 5
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/auto_clone.rs" = 1
+
+# ratchet-raise 20: newly counted outside the counted directories; the sites were there before
+"src/bin/wj-docs.rs" = 20
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/bin/wj-lint.rs" = 2
+
+# ratchet-raise 15: newly counted outside the counted directories; the sites were there before
+"src/bin/wj_cli_cmds.rs" = 15
+
+# ratchet-raise 11: newly counted outside the counted directories; the sites were there before
+"src/build_utils/file_operations.rs" = 11
+
+# ratchet-raise 14: newly counted outside the counted directories; the sites were there before
+"src/build_utils/module_generation.rs" = 14
+
+# ratchet-raise 17: newly counted outside the counted directories; the sites were there before
+"src/build_utils/nested_module_structure.rs" = 17
+
+# ratchet-raise 9: newly counted outside the counted directories; the sites were there before
+"src/build_utils/path_utilities.rs" = 9
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/cargo_cache/entries.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/cargo_cache/machine/index.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/cargo_cache/machine/lease.rs" = 1
+
+# ratchet-raise 19: newly counted outside the counted directories; the sites were there before
+"src/cargo_cache/machine/owned.rs" = 19
+
+# ratchet-raise 11: newly counted outside the counted directories; the sites were there before
+"src/cargo_cache/mod.rs" = 11
+
+# ratchet-raise 10: newly counted outside the counted directories; the sites were there before
+"src/cargo_integration.rs" = 10
+
+# ratchet-raise 12: newly counted outside the counted directories; the sites were there before
+"src/cargo_toml/dependency_management.rs" = 12
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/cargo_toml/feature_management.rs" = 1
+
+# ratchet-raise 6: newly counted outside the counted directories; the sites were there before
+"src/cargo_toml/mod.rs" = 6
+
+# ratchet-raise 13: newly counted outside the counted directories; the sites were there before
+"src/cargo_toml/runtime_features.rs" = 13
+
+# ratchet-raise 21: newly counted outside the counted directories; the sites were there before
+"src/cargo_toml/toml_generation.rs" = 21
+
+# ratchet-raise 6: newly counted outside the counted directories; the sites were there before
+"src/check/borrow_moves.rs" = 6
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/check/build_gates.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/check/dep_sources.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/check/files.rs" = 1
+
+# ratchet-raise 6: newly counted outside the counted directories; the sites were there before
+"src/check/for_iterable.rs" = 6
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/check/front.rs" = 2
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/check/internal_std.rs" = 2
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/check/local_mut/types.rs" = 2
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/check/match_variants.rs" = 2
+
+# ratchet-raise 8: newly counted outside the counted directories; the sites were there before
+"src/check/mod.rs" = 8
+
+# ratchet-raise 16: newly counted outside the counted directories; the sites were there before
+"src/check/project.rs" = 16
+
+# ratchet-raise 10: newly counted outside the counted directories; the sites were there before
+"src/check/scope.rs" = 10
+
+# ratchet-raise 15: newly counted outside the counted directories; the sites were there before
+"src/check/semantic/arms.rs" = 15
+
+# ratchet-raise 123: newly counted outside the counted directories; the sites were there before
+"src/check/semantic/checker.rs" = 123
+
+# ratchet-raise 13: newly counted outside the counted directories; the sites were there before
+"src/check/semantic/checker/iter_use.rs" = 13
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/check/semantic/checker/numeric_flow.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/check/semantic/elements.rs" = 1
+
+# ratchet-raise 37: newly counted outside the counted directories; the sites were there before
+"src/check/semantic/index.rs" = 37
+
+# ratchet-raise 6: newly counted outside the counted directories; the sites were there before
+"src/check/semantic/iterators.rs" = 6
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/check/semantic/mismatch.rs" = 2
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/check/semantic/rules.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/check/semantic/std_methods.rs" = 1
+
+# ratchet-raise 4: newly counted outside the counted directories; the sites were there before
+"src/check/std_calls.rs" = 4
+
+# ratchet-raise 40: newly counted outside the counted directories; the sites were there before
+"src/check/taint/catalog.rs" = 40
+
+# ratchet-raise 7: newly counted outside the counted directories; the sites were there before
+"src/check/taint/flow.rs" = 7
+
+# ratchet-raise 7: newly counted outside the counted directories; the sites were there before
+"src/check/widths/types.rs" = 7
+
+# ratchet-raise 35: newly counted outside the counted directories; the sites were there before
+"src/check/widths/walk.rs" = 35
+
+# ratchet-raise 6: newly counted outside the counted directories; the sites were there before
+"src/cli/agent_wrap.rs" = 6
+
+# ratchet-raise 16: newly counted outside the counted directories; the sites were there before
+"src/cli/build.rs" = 16
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/cli/build_json.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/cli/cache.rs" = 1
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/cli/caps.rs" = 2
+
+# ratchet-raise 5: newly counted outside the counted directories; the sites were there before
+"src/cli/clean.rs" = 5
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/cli/clean_generated.rs" = 2
+
+# ratchet-raise 5: newly counted outside the counted directories; the sites were there before
+"src/cli/crate_host_build.rs" = 5
+
+# ratchet-raise 4: newly counted outside the counted directories; the sites were there before
+"src/cli/crate_host_pkg.rs" = 4
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/cli/eject.rs" = 3
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/cli/errors.rs" = 1
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/cli/eval.rs" = 2
+
+# ratchet-raise 16: newly counted outside the counted directories; the sites were there before
+"src/cli/fix.rs" = 16
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/cli/host_build.rs" = 2
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/cli/lint.rs" = 1
+
+# ratchet-raise 11: newly counted outside the counted directories; the sites were there before
+"src/cli/mcp_bind.rs" = 11
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/cli/new.rs" = 3
+
+# ratchet-raise 21: newly counted outside the counted directories; the sites were there before
+"src/cli/new_templates.rs" = 21
+
+# ratchet-raise 10: newly counted outside the counted directories; the sites were there before
+"src/cli/optimize.rs" = 10
+
+# ratchet-raise 16: newly counted outside the counted directories; the sites were there before
+"src/cli/run.rs" = 16
+
+# ratchet-raise 4: newly counted outside the counted directories; the sites were there before
+"src/cli/run_dev.rs" = 4
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/cli/run_exe.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/cli/stdin_diagnostics.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/cli/stdin_text.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/cli/verdict.rs" = 1
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/cli/verify.rs" = 2
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/cli/watch.rs" = 2
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/cli/widths_gate.rs" = 3
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/cli_execution.rs" = 1
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/cli_output.rs" = 2
+
+# ratchet-raise 12: newly counted outside the counted directories; the sites were there before
+"src/cli_project_build.rs" = 12
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/compiler/cache_management.rs" = 1
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/compiler/compilation_pipeline.rs" = 2
+
+# ratchet-raise 5: newly counted outside the counted directories; the sites were there before
+"src/compiler/dependency_resolution.rs" = 5
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/compiler/library_copy_registry.rs" = 3
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/compiler/lone_script_modules.rs" = 2
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/compiler/module_reexports.rs" = 3
+
+# ratchet-raise 8: newly counted outside the counted directories; the sites were there before
+"src/compiler/multipass_bare_pass_demotion/callee_binding_probe.rs" = 8
+
+# ratchet-raise 4: newly counted outside the counted directories; the sites were there before
+"src/compiler/multipass_bare_pass_demotion/field_moves.rs" = 4
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/compiler/multipass_bare_pass_demotion/hint_collection.rs" = 2
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/compiler/rust_surface_metadata.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/compiler/salsa_library_build.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/compiler/value_formal_fixed_point.rs" = 1
+
+# ratchet-raise 6: newly counted outside the counted directories; the sites were there before
+"src/compiler_config.rs" = 6
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/component_analyzer.rs" = 3
+
+# ratchet-raise 15: newly counted outside the counted directories; the sites were there before
+"src/config.rs" = 15
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/debug_env.rs" = 1
+
+# ratchet-raise 15: newly counted outside the counted directories; the sites were there before
+"src/diagnostics/convert.rs" = 15
+
+# ratchet-raise 11: newly counted outside the counted directories; the sites were there before
+"src/diagnostics/hints.rs" = 11
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/diagnostics/render.rs" = 2
+
+# ratchet-raise 18: newly counted outside the counted directories; the sites were there before
+"src/diagnostics/rustc_map.rs" = 18
+
+# ratchet-raise 52: newly counted outside the counted directories; the sites were there before
+"src/diagnostics/rustc_text.rs" = 52
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/doctest/check.rs" = 3
+
+# ratchet-raise 11: newly counted outside the counted directories; the sites were there before
+"src/doctest/fence.rs" = 11
+
+# ratchet-raise 4: newly counted outside the counted directories; the sites were there before
+"src/doctest/run.rs" = 4
+
+# ratchet-raise 5: newly counted outside the counted directories; the sites were there before
+"src/ejector.rs" = 5
+
+# ratchet-raise 12: newly counted outside the counted directories; the sites were there before
+"src/error/runtime_text.rs" = 12
+
+# ratchet-raise 4: newly counted outside the counted directories; the sites were there before
+"src/error/span_check.rs" = 4
+
+# ratchet-raise 19: newly counted outside the counted directories; the sites were there before
+"src/error/suggestions.rs" = 19
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/error_handling.rs" = 1
+
+# ratchet-raise 22: newly counted outside the counted directories; the sites were there before
+"src/error_mapper.rs" = 22
+
+# ratchet-raise 8: newly counted outside the counted directories; the sites were there before
+"src/ffi/c_bindings.rs" = 8
+
+# ratchet-raise 11: newly counted outside the counted directories; the sites were there before
+"src/ffi/idl.rs" = 11
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/file_compiler.rs" = 3
+
+# ratchet-raise 13: newly counted outside the counted directories; the sites were there before
+"src/inference.rs" = 13
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/lexer/identifier_lexing.rs" = 2
+
+# ratchet-raise 5: newly counted outside the counted directories; the sites were there before
+"src/lexer/keywords.rs" = 5
+
+# ratchet-raise 7: newly counted outside the counted directories; the sites were there before
+"src/linter/missing_value.rs" = 7
+
+# ratchet-raise 11: newly counted outside the counted directories; the sites were there before
+"src/linter/rust_leakage.rs" = 11
+
+# ratchet-raise 4: newly counted outside the counted directories; the sites were there before
+"src/mem_report.rs" = 4
+
+# ratchet-raise 4: newly counted outside the counted directories; the sites were there before
+"src/metadata/crate_metadata.rs" = 4
+
+# ratchet-raise 4: newly counted outside the counted directories; the sites were there before
+"src/metadata/extension_traits.rs" = 4
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/metadata/function_metadata.rs" = 3
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/metadata/generated_rust_signatures.rs" = 2
+
+# ratchet-raise 6: newly counted outside the counted directories; the sites were there before
+"src/metadata/legacy_sidecars.rs" = 6
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/metadata/mod.rs" = 3
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/metadata/projectless_key.rs" = 1
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/metadata/type_derives.rs" = 2
+
+# ratchet-raise 22: newly counted outside the counted directories; the sites were there before
+"src/metadata/type_metadata.rs" = 22
+
+# ratchet-raise 6: newly counted outside the counted directories; the sites were there before
+"src/module_system/mod.rs" = 6
+
+# ratchet-raise 8: newly counted outside the counted directories; the sites were there before
+"src/module_system/module_graph.rs" = 8
+
+# ratchet-raise 15: newly counted outside the counted directories; the sites were there before
+"src/module_system/module_resolution.rs" = 15
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/module_system/project.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/module_system/script_modules.rs" = 1
+
+# ratchet-raise 8: newly counted outside the counted directories; the sites were there before
+"src/module_system/sources.rs" = 8
+
+# ratchet-raise 5: newly counted outside the counted directories; the sites were there before
+"src/optimizer/facts.rs" = 5
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/optimizer/mod.rs" = 1
+
+# ratchet-raise 12: newly counted outside the counted directories; the sites were there before
+"src/optimizer/passes/bounded_counter.rs" = 12
+
+# ratchet-raise 7: newly counted outside the counted directories; the sites were there before
+"src/optimizer/passes/clone_elision.rs" = 7
+
+# ratchet-raise 14: newly counted outside the counted directories; the sites were there before
+"src/optimizer/passes/dead_helpers.rs" = 14
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/optimizer/passes/inline_policy.rs" = 1
+
+# ratchet-raise 10: newly counted outside the counted directories; the sites were there before
+"src/optimizer/passes/macro_arg_clone.rs" = 10
+
+# ratchet-raise 65: newly counted outside the counted directories; the sites were there before
+"src/optimizer/passes/scratch_reuse.rs" = 65
+
+# ratchet-raise 5: newly counted outside the counted directories; the sites were there before
+"src/optimizer/passes/with_capacity.rs" = 5
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/output_generation.rs" = 1
+
+# ratchet-raise 4: newly counted outside the counted directories; the sites were there before
+"src/package/graph.rs" = 4
+
+# ratchet-raise 17: newly counted outside the counted directories; the sites were there before
+"src/package/lock.rs" = 17
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/package/mod.rs" = 1
+
+# ratchet-raise 7: newly counted outside the counted directories; the sites were there before
+"src/package/own_rust.rs" = 7
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/package/path_deps.rs" = 1
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/package/rust_surface.rs" = 3
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/package/rust_surface_gen/cfg.rs" = 2
+
+# ratchet-raise 7: newly counted outside the counted directories; the sites were there before
+"src/package/rust_surface_gen/map.rs" = 7
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/package/rust_surface_gen/mod.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/package/rust_surface_gen/pure.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/package/rust_surface_gen/scan.rs" = 1
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/parser/call_expression_parser.rs" = 2
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/parser/intrinsic_lowering.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/parser/item_parser.rs" = 1
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/parser/named_args.rs" = 3
+
+# ratchet-raise 9: newly counted outside the counted directories; the sites were there before
+"src/parser/task_prefix.rs" = 9
+
+# ratchet-raise 5: newly counted outside the counted directories; the sites were there before
+"src/parser/type_parser.rs" = 5
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/parser_impl.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/platform.rs" = 1
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/project_paths.rs" = 3
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/reduce/anonymize.rs" = 3
+
+# ratchet-raise 30: newly counted outside the counted directories; the sites were there before
+"src/reduce/names.rs" = 30
+
+# ratchet-raise 5: newly counted outside the counted directories; the sites were there before
+"src/reduce/oracle.rs" = 5
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/reduce/report.rs" = 3
+
+# ratchet-raise 6: newly counted outside the counted directories; the sites were there before
+"src/rust_integration_tests.rs" = 6
+
+# ratchet-raise 28: newly counted outside the counted directories; the sites were there before
+"src/stdlib_scanner.rs" = 28
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/stdlib_scanner/embedded_sources.rs" = 2
+
+# ratchet-raise 11: newly counted outside the counted directories; the sites were there before
+"src/test_module_gate.rs" = 11
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/test_runner/layout_detect.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/test_runner/mod.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/test_runner/options.rs" = 1
+
+# ratchet-raise 2: newly counted outside the counted directories; the sites were there before
+"src/test_runner/test_discovery.rs" = 2
+
+# ratchet-raise 11: newly counted outside the counted directories; the sites were there before
+"src/test_runner/test_execution.rs" = 11
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/test_runner/test_extraction.rs" = 3
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/toolchain/behind.rs" = 3
+
+# ratchet-raise 5: newly counted outside the counted directories; the sites were there before
+"src/toolchain/identity.rs" = 5
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/toolchain/install.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/toolchain/pin.rs" = 1
+
+# ratchet-raise 3: newly counted outside the counted directories; the sites were there before
+"src/toolchain/stale.rs" = 3
+
+# ratchet-raise 11: newly counted outside the counted directories; the sites were there before
+"src/wjsl/block_syntax.rs" = 11
+
+# ratchet-raise 147: newly counted outside the counted directories; the sites were there before
+"src/wjsl/builtins.rs" = 147
+
+# ratchet-raise 4: newly counted outside the counted directories; the sites were there before
+"src/wjsl/diagnostics.rs" = 4
+
+# ratchet-raise 51: newly counted outside the counted directories; the sites were there before
+"src/wjsl/expression_type_checking.rs" = 51
+
+# ratchet-raise 33: newly counted outside the counted directories; the sites were there before
+"src/wjsl/lexer.rs" = 33
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/wjsl/mod.rs" = 1
+
+# ratchet-raise 1: newly counted outside the counted directories; the sites were there before
+"src/wjsl/modules.rs" = 1
