@@ -124,6 +124,16 @@ pub fn validate_shadow_multi_file(
     combined
 }
 
+/// The type both sides mean. The analyzer writes a lent text formal as `&str`, whose base reads `str`; the IR keeps
+/// `string` and records the lending on its own axis. That axis is compared by ownership and `str_ref`, so it is not a
+/// type discrepancy as well.
+fn compared_type(ty: BaseType) -> BaseType {
+    match ty {
+        BaseType::Custom(name) if name == "str" => BaseType::String,
+        other => other,
+    }
+}
+
 /// Compare an IR module's decisions against the original analyzed functions.
 fn compare_ir_to_analyzer(
     module: &IrModule,
@@ -172,18 +182,20 @@ fn compare_ir_to_analyzer(
         for (idx, param_decl) in af.decl.parameters.iter().enumerate() {
             let param_name = &param_decl.name;
 
-            let analyzer_type = if let Some(inferred_ty) = af.inferred_param_types.get(idx) {
-                parser_type_to_base_type(inferred_ty)
-            } else {
-                parser_type_to_base_type(&param_decl.type_)
-            };
+            let analyzer_type = compared_type(
+                if let Some(inferred_ty) = af.inferred_param_types.get(idx) {
+                    parser_type_to_base_type(inferred_ty)
+                } else {
+                    parser_type_to_base_type(&param_decl.type_)
+                },
+            );
 
             if let Some(ir_safety_type) = ir_fn.param_types.get(param_name) {
-                let ir_type = &ir_safety_type.base;
+                let ir_type = compared_type(ir_safety_type.base.clone());
 
-                if *ir_type != BaseType::Inferred
+                if ir_type != BaseType::Inferred
                     && analyzer_type != BaseType::Inferred
-                    && *ir_type != analyzer_type
+                    && ir_type != analyzer_type
                 {
                     discrepancies.push(ShadowDiscrepancy {
                         function: fn_name.clone(),
@@ -250,6 +262,36 @@ mod tests {
         assert!(
             result.functions_checked >= 1,
             "should check at least 1 function"
+        );
+    }
+
+    /// Each axis still reports: a parameter whose IR type is another type, and a text the two sides lend differently.
+    #[test]
+    fn a_type_and_a_text_lending_that_differ_are_reported() {
+        let mut lexer =
+            crate::lexer::Lexer::new("fn f(n: i32, msg: string) { println(\"${n} ${msg}\") }");
+        let tokens = lexer.tokenize_with_locations();
+        let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
+        let program = Box::leak(Box::new(parser.parse().expect("parse")));
+        let mut analyzer = crate::analyzer::Analyzer::new();
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
+        let mut module = IrPipeline::new().lower_to_ir(&analyzed, &registry, None);
+        assert!(validate_shadow_module(&module, &analyzed).is_clean());
+
+        let f = &mut module.functions[0];
+        f.param_types.get_mut("n").expect("n").base = BaseType::String;
+        assert!(f.str_ref_params.remove("msg"), "msg is lent as &str");
+        let found: Vec<_> = validate_shadow_module(&module, &analyzed)
+            .discrepancies
+            .into_iter()
+            .map(|d| (d.category, d.param_name.unwrap_or_default()))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                (DiscrepancyCategory::Type, "n".to_string()),
+                (DiscrepancyCategory::StrRefOptimization, "msg".to_string()),
+            ]
         );
     }
 
