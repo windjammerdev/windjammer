@@ -241,3 +241,36 @@ files = { "t/x_test.wj" = "@test\nfn test_ok() {\n    assert_eq(2 * 2, 4)\n}\n" 
 args = ["test", "--interpret", "--limits", "wall=30,fuel=10000000", "{w}/t"]
 stdout_has = ["1 passed; 0 failed"]
 output_lacks = ["limit exceeded"]
+
+[[case]]
+name = "test --reaching runs only the tests that reach a definition"
+polarity = "positive"
+files = { "t/shapes_test.wj" = "trait Shape {\n    fn area(self) -> int\n}\n\nstruct Square {\n    side: int,\n}\n\nimpl Shape for Square {\n    fn area(self) -> int {\n        self.side * self.side\n    }\n}\n\nconst SCALE: int = 3\n\nfn total(s: Square) -> int {\n    s.area()\n}\n\n@test\nfn test_area() {\n    assert_eq(total(Square { side: 2 }), 4)\n}\n\n@test\nfn test_scale() {\n    assert_eq(SCALE, 3)\n}\n" }
+args = ["test", "--interpret", "--reaching", "Square::area", "{w}/t"]
+stdout_has = ["test_area ... ok", "1 passed; 0 failed"]
+output_lacks = ["test_scale"]
+
+[[case]]
+name = "test --reaching --list lists the tests that reach a constant"
+polarity = "positive"
+files = { "t/shapes_test.wj" = "const SCALE: int = 3\n\nfn scaled(x: int) -> int {\n    x * SCALE\n}\n\n@test\nfn test_scaled() {\n    assert_eq(scaled(2), 6)\n}\n\n@test\nfn test_plain() {\n    assert_eq(2, 2)\n}\n" }
+args = ["test", "--list", "--reaching", "SCALE", "{w}/t"]
+stdout_has = ["test_scaled", "1 test(s) in 1 file(s)"]
+output_lacks = ["test_plain"]
+
+[[case]]
+name = "test --reaching fails when no test reaches the name"
+polarity = "negative"
+files = { "t/x_test.wj" = "fn helper() -> int {\n    1\n}\n\n@test\nfn test_one() {\n    assert_eq(helper(), 1)\n}\n" }
+args = ["test", "--interpret", "--reaching", "nowhere", "{w}/t"]
+exit = 1
+output_has = ["none of the 1 discovered test(s) reaches \"nowhere\""]
+
+[[case]]
+name = "test --reaching selects exact tests in a compiled run"
+polarity = "positive"
+needs = "cargo"
+files = { "p/wj.toml" = "[package]\nname = \"reachdemo\"\nversion = \"0.1.0\"\n", "p/src/lib.wj" = "pub fn add(a: int, b: int) -> int {\n    a + b\n}\n\npub fn mul(a: int, b: int) -> int {\n    a * b\n}\n\n@test\nfn test_add() {\n    assert_eq(add(2, 3), 5)\n}\n\n@test\nfn test_mul() {\n    assert_eq(mul(2, 3), 6)\n}\n\n@test\nfn test_add_twice() {\n    assert_eq(add(add(1, 1), 1), 3)\n}\n" }
+args = ["test", "--reaching", "mul", "{w}/p"]
+stdout_has = ["test_mul ... ok", "1 passed; 0 failed", "2 filtered out"]
+output_lacks = ["test_add"]
