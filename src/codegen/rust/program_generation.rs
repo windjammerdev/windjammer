@@ -291,12 +291,7 @@ impl<'ast> CodeGenerator<'ast> {
         self.collect_declared_type_scope(program);
 
         // PRE-PASS: Module `const string` names — used for owned-String coercion at returns/match arms.
-        match self.shared_stdlib_string_consts.clone() {
-            Some(shared) => self.module_string_consts.extend(shared.iter().cloned()),
-            None => self
-                .module_string_consts
-                .extend(Self::scan_stdlib_string_const_names().unwrap_or_default()),
-        }
+        self.register_stdlib_string_consts();
         for item in &program.items {
             self.register_module_const_metadata(item);
         }
@@ -1283,6 +1278,16 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
         glob_reexports.count() >= 2
     }
 
+    /// Adds the stdlib `const string` names: the set a caller shared, else a fresh scan (builds, `Mode::Off`).
+    fn register_stdlib_string_consts(&mut self) {
+        match self.shared_stdlib_string_consts.clone() {
+            Some(shared) => self.module_string_consts.extend(shared.iter().cloned()),
+            None => self
+                .module_string_consts
+                .extend(Self::scan_stdlib_string_const_names().unwrap_or_default()),
+        }
+    }
+
     /// `pub const FOO: string` names from `std/*.wj` (e.g. `mime::APPLICATION_JSON`).
     ///
     /// A scan reads the whole embedded stdlib, so a caller that generates many files (the `wj check` session) scans
@@ -1553,5 +1558,35 @@ mod import_dedupe_tests {
     fn a_type_imported_twice_by_name_is_still_deduped() {
         let out = CodeGenerator::dedupe_rust_import_lines("use a::Graph;\nuse b::Graph;\n");
         assert_eq!(out, "use a::Graph;");
+    }
+}
+
+#[cfg(test)]
+mod shared_stdlib_string_consts_tests {
+    use super::CodeGenerator;
+    use crate::analyzer::SignatureRegistry;
+    use crate::CompilationTarget;
+    use std::collections::HashSet;
+    use std::sync::Arc;
+
+    fn generator() -> CodeGenerator<'static> {
+        CodeGenerator::new(SignatureRegistry::new(), CompilationTarget::Rust)
+    }
+
+    #[test]
+    fn a_shared_set_is_used_without_scanning() {
+        let shared: HashSet<String> = ["ONLY_IN_THE_SHARED_SET".to_string()].into();
+        let mut g = generator();
+        g.set_stdlib_string_consts(Some(Arc::new(shared.clone())));
+        g.register_stdlib_string_consts();
+        assert_eq!(g.module_string_consts, shared);
+    }
+
+    #[test]
+    fn without_a_shared_set_the_generator_scans_fresh() {
+        let mut g = generator();
+        g.register_stdlib_string_consts();
+        let fresh = CodeGenerator::scan_stdlib_string_const_names().expect("embedded stdlib");
+        assert_eq!(g.module_string_consts, fresh);
     }
 }
