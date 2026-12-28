@@ -25,6 +25,8 @@ struct Slot {
     /// Texture facts the device needs after creation (size is checked here, not in the backend).
     tex: Option<TextureDesc>,
     buf_size: u64,
+    /// A render pipeline's color target formats and depth format, so a pass can be checked against them.
+    targets: Option<(Vec<Format>, Option<Format>)>,
 }
 
 pub struct Device {
@@ -152,6 +154,7 @@ impl Device {
             slot.live = Some((kind, id));
             slot.tex = tex;
             slot.buf_size = buf_size;
+            slot.targets = None;
             return Ok(Handle { index, generation: slot.generation });
         }
         let index = match u32::try_from(self.slots.len()) {
@@ -161,7 +164,7 @@ impl Device {
                 return Err("handle space exhausted: this device has issued every handle it can".to_string());
             }
         };
-        self.slots.push(Slot { generation: 0, live: Some((kind, id)), tex, buf_size });
+        self.slots.push(Slot { generation: 0, live: Some((kind, id)), tex, buf_size, targets: None });
         Ok(Handle { index, generation: 0 })
     }
 
@@ -349,7 +352,9 @@ impl Device {
             cull: Cull::parse(cull)?,
         };
         let id = self.backend.create_render_pipeline(&desc)?;
-        self.alloc(ResourceKind::RenderPipeline, id, None, 0)
+        let h = self.alloc(ResourceKind::RenderPipeline, id, None, 0)?;
+        self.slots[h.index as usize].targets = Some((desc.colors, desc.depth));
+        Ok(h)
     }
 
     fn resolve_binds(&self, binds: &[(u32, u32, Handle)]) -> Result<Vec<BindEntry>, String> {
@@ -388,8 +393,52 @@ impl Device {
     }
 
     /// Run a render pass and wait for it.
+    /// A pass must match the pipeline it draws with, on every backend: as many color targets as the pipeline
+    /// writes, each in the pipeline's format; a depth target exactly when the pipeline has one, in its format and
+    /// created as a render target; and every attachment the same size. wgpu would refuse each of these in its own
+    /// validation and the fake would not, so the check lives here and both backends give the same `Err`.
+    fn check_pass_against_pipeline(&self, spec: &RenderPassSpec) -> Result<(), String> {
+        let mismatch = |why: String| Err(format!("render pass does not match its pipeline: {}", why));
+        let (want_colors, want_depth) = self.slots[spec.pipeline.index as usize].targets.clone().unwrap_or_default();
+        if spec.colors.len() != want_colors.len() {
+            return mismatch(format!("{} color targets, the pipeline writes {}", spec.colors.len(), want_colors.len()));
+        }
+        let mut sizes = Vec::new();
+        for (i, ((h, _), want)) in spec.colors.iter().zip(&want_colors).enumerate() {
+            let desc = self.texture_desc(*h)?;
+            if desc.format != *want {
+                return mismatch(format!("color target {} is {}, the pipeline writes {}", i, desc.format.name(), want.name()));
+            }
+            sizes.push((desc.width, desc.height));
+        }
+        match (spec.depth, want_depth) {
+            (None, None) => {}
+            (None, Some(want)) => {
+                return mismatch(format!("the pipeline has a {} depth target and the pass has none", want.name()));
+            }
+            (Some(_), None) => return mismatch("the pass has a depth target and the pipeline has none".to_string()),
+            (Some((h, _)), Some(want)) => {
+                let desc = self.texture_desc(h)?;
+                if !desc.render_target {
+                    return Err("depth target texture was not created as a render target".to_string());
+                }
+                if desc.format != want {
+                    return mismatch(format!("depth target is {}, the pipeline has {}", desc.format.name(), want.name()));
+                }
+                sizes.push((desc.width, desc.height));
+            }
+        }
+        if let Some(&(w, h)) = sizes.first() {
+            if let Some(&(w2, h2)) = sizes.iter().find(|s| **s != (w, h)) {
+                return mismatch(format!("attachments differ in size: {}x{} and {}x{}", w, h, w2, h2));
+            }
+        }
+        Ok(())
+    }
+
     pub fn render(&mut self, spec: &RenderPassSpec) -> Result<(), String> {
         let pid = self.resolve(spec.pipeline, ResourceKind::RenderPipeline)?;
+        self.check_pass_against_pipeline(spec)?;
         let mut colors = Vec::new();
         for (h, clear) in spec.colors {
             let desc = self.texture_desc(*h)?;

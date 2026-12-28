@@ -84,6 +84,49 @@ fn texture_padding_round_trips(d: &mut Device) {
     assert_eq!(d.read_texture(t, 2).unwrap().len(), 2 * 2 * 4);
 }
 
+/// (what, pipeline, colors, depth, expected error) for one mismatched pass.
+type PassCase<'a> = (&'a str, wj_gpu::Handle, &'a [(wj_gpu::Handle, [f64; 4])], Option<(wj_gpu::Handle, f32)>, &'a str);
+
+/// A render pass must match its pipeline: color target count and formats, a depth target exactly when the pipeline
+/// has one (in its format, created as a render target), and every attachment the same size. `Device` refuses each
+/// mismatch with one message on every backend, before the backend sees the pass; the real backend would otherwise
+/// fail in wgpu's own validation with a different error, and the fake would accept it.
+fn a_pass_must_match_its_pipeline(d: &mut Device) {
+    let s = d.create_shader(RENDER_WGSL).unwrap();
+    let pipe = |d: &mut Device, depth: &str| {
+        d.create_render_pipeline(s, "vs_main", "fs_main", "float32x3", "rgba8unorm", depth, "triangle-list", "none")
+            .unwrap()
+    };
+    let with_depth = pipe(d, "depth32float");
+    let no_depth = pipe(d, "");
+    let color = d.create_texture(8, 8, 1, "rgba8unorm", true).unwrap();
+    let color2 = d.create_texture(8, 8, 1, "rgba8unorm", true).unwrap();
+    let ids = d.create_texture(8, 8, 1, "r32uint", true).unwrap();
+    let depth = d.create_texture(8, 8, 1, "depth32float", true).unwrap();
+    let depth_sampled = d.create_texture(8, 8, 1, "depth32float", false).unwrap();
+    let depth_small = d.create_texture(4, 4, 1, "depth32float", true).unwrap();
+    let vb = d.create_buffer("vertex", 36).unwrap();
+    let ib = d.create_buffer("index", 12).unwrap();
+    let draws = [(vb, ib, 3, 1)];
+    let one = [(color, [0.0; 4])];
+    let cases: [PassCase; 6] = [
+        ("two color targets", with_depth, &[(color, [0.0; 4]), (color2, [0.0; 4])], Some((depth, 1.0)), "render pass does not match its pipeline: 2 color targets, the pipeline writes 1"),
+        ("wrong color format", with_depth, &[(ids, [0.0; 4])], Some((depth, 1.0)), "render pass does not match its pipeline: color target 0 is r32uint, the pipeline writes rgba8unorm"),
+        ("no depth target", with_depth, &one, None, "render pass does not match its pipeline: the pipeline has a depth32float depth target and the pass has none"),
+        ("unexpected depth target", no_depth, &one, Some((depth, 1.0)), "render pass does not match its pipeline: the pass has a depth target and the pipeline has none"),
+        ("depth not a render target", with_depth, &one, Some((depth_sampled, 1.0)), "depth target texture was not created as a render target"),
+        ("attachment sizes differ", with_depth, &one, Some((depth_small, 1.0)), "render pass does not match its pipeline: attachments differ in size: 8x8 and 4x4"),
+    ];
+    for (what, pipeline, colors, depth, want) in cases {
+        let spec = RenderPassSpec { pipeline, binds: &[], colors, depth, draws: &draws };
+        let e = d.render(&spec).err().unwrap_or_else(|| panic!("{}: the pass was accepted", what));
+        assert!(e.contains(want), "{}: {}", what, e);
+    }
+    // A refused pass leaves the device usable: the matching pass goes through.
+    let spec = RenderPassSpec { pipeline: with_depth, binds: &[], colors: &one, depth: Some((depth, 1.0)), draws: &draws };
+    d.render(&spec).unwrap();
+}
+
 fn render_clear_with_depth(d: &mut Device) {
     // Clear values are k/255 so every channel is exactly representable in unorm8: the
     // float->unorm8 conversion is exact for them (WebGPU spec, unorm conversion; 0.5 would
@@ -275,6 +318,7 @@ conformance!(
     compute_golden_434k,
     texture_padding_round_trips,
     render_clear_with_depth,
+    a_pass_must_match_its_pipeline,
     bad_input_is_an_error_not_a_panic,
     releasing_everything_leaves_nothing_live,
     adapter_caps_are_reported,
