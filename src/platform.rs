@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 // The OS-specific file operations the compiler and the runtime share: ONE source, compiled into both.
 #[path = "../crates/windjammer-runtime/src/platform_core/mod.rs"]
-mod platform_core;
+pub(crate) mod platform_core;
 pub use platform_core::sync_path;
 
 // ---- peak resident memory ---------------------------------------------------------------------------------------
@@ -272,9 +272,16 @@ pub fn user_cache_dir(get: &dyn Fn(&str) -> Option<String>) -> PathBuf {
         .join("windjammer")
 }
 
-/// Free bytes on the filesystem holding `path` (an existing path), or `None` when unknown.
+/// Size and free space of the filesystem holding a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskSpace {
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+}
+
+/// Size and free bytes of the filesystem holding `path` (an existing path), or `None` when unknown.
 #[cfg(unix)]
-pub fn free_disk_bytes(path: &Path) -> Option<u64> {
+pub fn disk_space(path: &Path) -> Option<DiskSpace> {
     let output = std::process::Command::new("df").args(["-Pk"]).arg(path).output().ok()?;
     if !output.status.success() {
         return None;
@@ -282,25 +289,53 @@ pub fn free_disk_bytes(path: &Path) -> Option<u64> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     // Filesystem 1024-blocks Used Available Capacity Mounted on
     let line = stdout.lines().nth(1)?;
-    let avail_kib: u64 = line.split_whitespace().nth(3)?.parse().ok()?;
-    Some(avail_kib.saturating_mul(1024))
+    let mut cols = line.split_whitespace().skip(1);
+    let total_kib: u64 = cols.next()?.parse().ok()?;
+    let avail_kib: u64 = cols.nth(1)?.parse().ok()?;
+    Some(DiskSpace { total_bytes: total_kib.saturating_mul(1024), free_bytes: avail_kib.saturating_mul(1024) })
 }
 
 #[cfg(target_os = "windows")]
-pub fn free_disk_bytes(path: &Path) -> Option<u64> {
-    let output = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-Command", &format!("(Get-Item -LiteralPath '{}').PSDrive.Free", path.display())])
-        .output()
-        .ok()?;
+pub fn disk_space(path: &Path) -> Option<DiskSpace> {
+    let script = format!("$d = (Get-Item -LiteralPath {}).PSDrive; \"$($d.Used + $d.Free) $($d.Free)\"", powershell_literal(&path.display().to_string()));
+    let output = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).output().ok()?;
     if !output.status.success() {
         return None;
     }
-    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut cols = stdout.split_whitespace();
+    let total_bytes: u64 = cols.next()?.parse().ok()?;
+    let free_bytes: u64 = cols.next()?.parse().ok()?;
+    Some(DiskSpace { total_bytes, free_bytes })
 }
 
 #[cfg(not(any(unix, target_os = "windows")))]
-pub fn free_disk_bytes(_path: &Path) -> Option<u64> {
+pub fn disk_space(_path: &Path) -> Option<DiskSpace> {
     None
+}
+
+/// `text` as one PowerShell single-quoted string. Inside `'...'` PowerShell expands nothing, and the only way out
+/// is a quote character: `'` and the typographic quotes it reads as the same delimiter (U+2018, U+2019, U+201A,
+/// U+201B). Each is doubled, which PowerShell reads as that one character, so a path can neither end the string
+/// nor add a command.
+#[cfg(any(target_os = "windows", test))]
+fn powershell_literal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('\'');
+    for c in text.chars() {
+        out.push(c);
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            out.push(c);
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// The user's wj configuration file (`~/.wj/config.toml`, next to the installed `~/.wj/bin`), from environment-style
+/// variables (pure).
+pub fn user_config_file(get: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    home_from(get).map(|h| h.join(".wj").join("config.toml"))
 }
 
 // ---- phase counters ---------------------------------------------------------------------------------------------
@@ -324,6 +359,22 @@ pub fn instructions_retired() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_powershell_literal_cannot_be_closed_by_the_path_it_quotes() {
+        assert_eq!(powershell_literal(r"C:\Users\dev\cache"), r"'C:\Users\dev\cache'");
+        assert_eq!(powershell_literal(r"C:\Users\O'Brien"), r"'C:\Users\O''Brien'");
+        // an attempt to end the string and run a command stays text
+        assert_eq!(powershell_literal("x'; Remove-Item C: -Recurse; '"), "'x''; Remove-Item C: -Recurse; '''");
+        // PowerShell reads the typographic quotes as the same delimiter
+        assert_eq!(powershell_literal("a\u{2019}b\u{2018}c"), "'a\u{2019}\u{2019}b\u{2018}\u{2018}c'");
+        // every quote inside is doubled: the delimiters are the only unpaired ones
+        let quoted = powershell_literal("'\u{201A}'\u{201B}");
+        let inner: Vec<char> = quoted.chars().skip(1).take(quoted.chars().count() - 2).collect();
+        assert!(inner.chunks(2).all(|pair| pair.len() == 2 && pair[0] == pair[1]), "{quoted}");
+        // variables and subexpressions are not expanded inside single quotes: nothing to escape
+        assert_eq!(powershell_literal("$(calc) $env:TEMP `n"), "'$(calc) $env:TEMP `n'");
+    }
 
     #[test]
     fn plain_path_drops_the_verbatim_prefix_of_a_drive_path_only() {
