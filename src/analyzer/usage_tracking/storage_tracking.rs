@@ -138,20 +138,21 @@ impl<'ast> Analyzer<'ast> {
         if Self::is_language_level_call_payload_store(function) {
             return true;
         }
-        // Bare free-function calls (`tick_node(tree)`) must not treat Owned formals +
+        // Free-function calls (`tick_node(tree)`, `bt::tick_node(tree)`) must not treat Owned formals +
         // an unrelated composite/enum return (`-> Status`) as payload stores. That false
-        // positive pinned recursive read-only walks as Owned and forced `tree.clone()`
-        // Associated constructors (`ItemStack::new(item)`) still use the
-        // Owned + composite-return heuristic below; real free-fn stores are caught by
-        // body walks (struct-literal fields / enum payloads).
-        // The parser spells an associated call as one identifier holding the whole path (`ItemStack::new`), so the
-        // path decides which of the two this is, not the node kind.
-        if matches!(function, Expression::Identifier { name, .. } if !name.contains("::")) {
-            return false;
-        }
+        // positive pinned recursive read-only walks as Owned and forced `tree.clone()`;
+        // real free-fn stores are caught by body walks (struct-literal fields / enum payloads).
+        // Associated constructors (`ItemStack::new(item)`) still use the Owned + composite-return
+        // heuristic below. Which of the two a call is comes from the declaration: the callee is a
+        // function of an `impl` block of its type, never a guess from how the path is spelled.
         let Some(name) = Self::extract_call_target_name(function) else {
             return false;
         };
+        if matches!(function, Expression::Identifier { .. })
+            && !Self::names_impl_member(&name, registry)
+        {
+            return false;
+        }
         let Some(sig) = Self::resolve_callee_signature(&name, arg_count, registry) else {
             return false;
         };
@@ -159,6 +160,17 @@ impl<'ast> Analyzer<'ast> {
             sig.param_ownership_for_arg(arg_index),
             Some(OwnershipMode::Owned)
         ) && Self::formal_stores_into_composite_return(sig, arg_index)
+    }
+
+    /// Does the call path `name` (`ItemStack::new`, `items::ItemStack::new`) name a function an `impl` block of its
+    /// type declares (inherent or trait impl)? A module-qualified free function (`bt::tick_node`) does not.
+    fn names_impl_member(name: &str, registry: &SignatureRegistry) -> bool {
+        let mut segments = name.rsplit("::");
+        let (Some(member), Some(type_name)) = (segments.next(), segments.next()) else {
+            return false;
+        };
+        let key = format!("{type_name}::{member}");
+        registry.is_inherent_method_key(&key) || registry.is_trait_impl_method_key(&key)
     }
 
     /// Owned argument is stored into the callee's return composite.
@@ -879,6 +891,63 @@ mod kill_factory_storage_tests {
         let tokens = lexer.tokenize_with_locations();
         let parser = Box::leak(Box::new(Parser::new(tokens)));
         parser.parse().expect("parse")
+    }
+
+    /// A module-qualified free function (`bt::tick_node(tree) -> Status`) is not an associated constructor: its
+    /// path also holds `::`, but no `impl` declares it, so an Owned formal and a composite return do not make
+    /// the argument a stored payload (that false positive pinned read-only walks Owned and forced `tree.clone()`).
+    /// `ItemStack::new`, which `impl ItemStack` declares, still stores its argument.
+    #[test]
+    fn module_qualified_free_fn_returning_status_keeps_argument_lent() {
+        use crate::analyzer::{FunctionSignature, SignatureRegistry};
+        use crate::parser::{Expression, Type};
+
+        let program = parse_program(
+            r#"
+pub struct Item { pub id: i32 }
+pub struct ItemStack { pub item: Item }
+impl ItemStack {
+    pub fn new(item: Item) -> ItemStack {
+        ItemStack { item }
+    }
+}
+"#,
+        );
+        let mut registry = SignatureRegistry::from_program_declarations(&program);
+        let owned_into = |formal: &str, ret: &str| FunctionSignature {
+            param_types: vec![Type::Custom(formal.to_string())],
+            formal_param_types: vec![Type::Custom(formal.to_string())],
+            param_ownership: vec![OwnershipMode::Owned],
+            return_type: Some(Type::Custom(ret.to_string())),
+            ..FunctionSignature::default()
+        };
+        registry.add_function(
+            "bt::tick_node".to_string(),
+            FunctionSignature {
+                name: "tick_node".to_string(),
+                ..owned_into("Tree", "Status")
+            },
+        );
+        registry.add_function(
+            "ItemStack::new".to_string(),
+            FunctionSignature {
+                name: "new".to_string(),
+                ..owned_into("Item", "ItemStack")
+            },
+        );
+
+        let call = |path: &str| Expression::Identifier {
+            name: path.to_string(),
+            location: None,
+        };
+        assert!(
+            !Analyzer::call_argument_stores_owned_payload(&call("bt::tick_node"), 0, 1, &registry),
+            "bt::tick_node(tree) -> Status is a free function: tree stays lent, not a stored payload"
+        );
+        assert!(
+            Analyzer::call_argument_stores_owned_payload(&call("ItemStack::new"), 0, 1, &registry),
+            "ItemStack::new(item), declared by impl ItemStack, stores item"
+        );
     }
 
     #[test]

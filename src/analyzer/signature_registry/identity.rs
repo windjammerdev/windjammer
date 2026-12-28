@@ -257,6 +257,22 @@ impl SignatureRegistry {
         self.trait_impl_method_keys.insert(key);
     }
 
+    /// Registers `func` of an inherent impl `block` (`impl Type { fn method }`) under `Type::method`, and records that
+    /// declaration: [`Self::is_inherent_method_key`] then knows `Type::method` names a member of `Type`, not a free
+    /// function of a module called `Type`.
+    pub fn add_inherent_method(
+        &mut self,
+        block: &crate::parser::ImplBlock<'_>,
+        func: &crate::parser::FunctionDecl<'_>,
+        sig: FunctionSignature,
+    ) {
+        let (type_name, method) = (&block.type_name, &func.name);
+        let base = type_name.split('<').next().unwrap_or(type_name);
+        self.inherent_method_keys
+            .insert(format!("{base}::{method}"));
+        self.add_function(format!("{type_name}::{method}"), sig);
+    }
+
     /// The trait an impl method `Type::method` implements, as its `impl Trait for Type` declares it.
     pub fn impl_method_trait(&self, impl_key: &str) -> Option<&str> {
         self.layers().find_map(|reg| reg.impl_method_traits.get(impl_key)).map(String::as_str)

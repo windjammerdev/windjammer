@@ -540,7 +540,7 @@ impl<'ast> Analyzer<'ast> {
                             }
                         } else {
                             // Direct impl methods always take priority in the registry.
-                            registry.add_function(qualified_name.clone(), signature.clone());
+                            registry.add_inherent_method(impl_block, func, signature.clone());
                         }
                         // Generic type base name registration
                         if let Some(base_name) = impl_block.type_name.split('<').next() {
@@ -837,7 +837,7 @@ impl<'ast> Analyzer<'ast> {
                                 format!("{}::{qualified_name}", module_path.join("::")),
                                 signature.clone(),
                             );
-                            registry.add_function(qualified_name, signature.clone());
+                            registry.add_inherent_method(impl_block, func, signature.clone());
                         }
                         if is_trait_impl && registry.get_signature(&func.name).is_none()
                         {
