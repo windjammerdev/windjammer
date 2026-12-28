@@ -24,6 +24,21 @@ fn is_text(t: &crate::parser::Type) -> bool {
 fn passing<'a>(p: &'a crate::parser::Parameter<'_>) -> (&'a crate::parser::Type, &'static str, bool) {
     use crate::parser::Type;
     let t = &p.type_;
+    // the receiver keeps its slot, as analyzer signatures do (`has_self_receiver`): call sites index arguments past it
+    if p.name == "self" {
+        use crate::parser::ast::ownership::OwnershipHint;
+        let inner = match t {
+            Type::Reference(inner) | Type::MutableReference(inner) => inner,
+            _ => t,
+        };
+        return match (&p.ownership, t) {
+            (OwnershipHint::Mut, _) | (_, Type::MutableReference(_)) => {
+                (inner, "MutBorrowed", false)
+            }
+            (OwnershipHint::Ref, _) | (_, Type::Reference(_)) => (inner, "Borrowed", true),
+            _ => (inner, "Owned", false),
+        };
+    }
     // `@owned s: string` is Rust `String` by value: the call site hands over an owned `String`.
     if is_text(t) && p.has_decorator("owned") {
         return (t, "Owned", false);
@@ -54,7 +69,7 @@ fn add_surface(meta: &mut CrateMetadata, surface: &Surface, prefix: &str) {
     }
     let all = surface.fns.iter().map(|f| (None, *f)).chain(surface.methods.iter().map(|(t, f)| (Some(t.as_str()), *f)));
     for (ty, f) in all {
-        let passed: Vec<_> = f.parameters.iter().filter(|p| p.name != "self").map(|p| passing(p)).collect();
+        let passed: Vec<_> = f.parameters.iter().map(passing).collect();
         let sig = FunctionSignature {
             params: passed.iter().map(|(t, _, _)| ModuleMetadata::serialize_type(t)).collect(),
             formal_params: Vec::new(),
@@ -159,5 +174,28 @@ mod tests {
         assert_eq!(f.param_ownership, ["Borrowed", "MutBorrowed", "Owned"]);
         assert_eq!(f.emitted_rust_ref_params, Some(vec![true, false, false]));
         assert!(!f.params[0].contains('&') && !f.params[1].contains('&'), "{:?}", f.params);
+    }
+
+    #[test]
+    fn methods_keep_the_receiver_slot() {
+        let s = rust_surface::parse_surface(
+            "demo",
+            PathBuf::from("rust/demo.wji"),
+            "pub struct D {}\n\nimpl D {\n    pub fn new() -> D\n    pub fn put(&mut self, kind: string, n: u64) -> u64\n    pub fn get(&self, n: u64) -> u64\n}\n"
+                .to_string(),
+        );
+        let m = surface_metadata(&s);
+        let put = &m.functions["D::put"];
+        assert!(put.has_self_receiver);
+        // slot 0 is the receiver: `kind` is the borrowed `&str` at slot 1, not slot 0
+        assert_eq!(put.param_ownership, ["MutBorrowed", "Borrowed", "Owned"]);
+        assert_eq!(put.emitted_rust_ref_params, Some(vec![false, true, false]));
+        assert_eq!(m.functions["D::get"].param_ownership, ["Borrowed", "Owned"]);
+        let back = crate::metadata::try_analyzer_signature_from_metadata("D::put", put)
+            .expect("metadata must load");
+        assert_eq!(back.param_types.len(), 3);
+        assert!(
+            m.functions["D::new"].params.is_empty() && !m.functions["D::new"].has_self_receiver
+        );
     }
 }
