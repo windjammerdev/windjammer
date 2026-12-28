@@ -768,7 +768,7 @@ fn run_one_test(
         it.enable_durable(spec.durable_sites.clone(), Default::default());
     }
     if let Some(cfg) = sim {
-        let tmp = scratch.as_ref().map(|s| s.path().to_path_buf()).unwrap_or_else(std::env::temp_dir);
+        let tmp = simulation_tmp(scratch.as_ref().map(|s| s.path()), super::caps::system_temp_dir);
         install_simulation(&mut it, cfg, &super::caps::project_root(&spec.file), &tmp);
     }
     if let Some(h) = crates {
@@ -786,7 +786,7 @@ fn run_one_test(
     drop(ending);
     share.fast.borrow_mut().merge(&it.fast);
     let (passed, message) = match outcome {
-        Ok(()) => (true, String::new()),
+        Ok(()) => (true, it.property_cases.map(|n| format!("{n} cases")).unwrap_or_default()),
         Err(e) => (false, e.render()),
     };
     TestResult { file: spec.file, name: spec.display_name, passed, message }
@@ -841,7 +841,8 @@ pub fn report_tests(results: &[TestResult]) -> i32 {
 /// `TIMEOUT` line), and it counts as a failure: the summary never says `ok` for a run that did not finish.
 pub fn report_tests_timed_out(results: &[TestResult], timed_out: bool) -> i32 {
     for r in results {
-        println!("test {}::{} ... {}", r.file.display(), r.name, if r.passed { "ok" } else { "FAILED" });
+        let note = if r.passed && !r.message.is_empty() { format!(" ({})", r.message) } else { String::new() };
+        println!("test {}::{} ... {}{note}", r.file.display(), r.name, if r.passed { "ok" } else { "FAILED" });
     }
     let failed: Vec<_> = results.iter().filter(|r| !r.passed).collect();
     for r in &failed {
@@ -874,7 +875,7 @@ impl Interpreter {
         };
         let f = found.ok_or_else(|| RuntimeError::new(ErrorKind::Semantic, format!("no test named {}", name)))?;
         if f.decorators.iter().any(|d| d.name == "property_test") {
-            return Err(RuntimeError::new(ErrorKind::Unsupported, "`@property_test` (generated inputs) is not interpreted; use `wj test`"));
+            return self.run_property_test(&f);
         }
         let cases = f.decorators.iter().find(|d| d.name == "test_cases");
         let mut calls: Vec<Vec<Value>> = Vec::new();
@@ -913,6 +914,30 @@ impl Interpreter {
             super::error::Ctl::Err(e) => self.annotate(*e),
             _ => RuntimeError::new(ErrorKind::Semantic, "unexpected control flow"),
         }
+    }
+}
+
+/// The directory a simulated test writes under: the session's private scratch directory, else the system temp directory
+/// (`system` is `caps::system_temp_dir`, the virtual `/tmp` on wasm32 where the host call panics).
+fn simulation_tmp(scratch: Option<&Path>, system: impl FnOnce() -> PathBuf) -> PathBuf {
+    scratch.map(Path::to_path_buf).unwrap_or_else(system)
+}
+
+#[cfg(test)]
+mod simulation_tmp_tests {
+    use super::*;
+
+    /// `wj test --simulate` on wasm32 without a scratch directory resolves its directory through the wasm-aware helper, so
+    /// it never reaches `std::env::temp_dir` (which panics there); a scratch directory is used as is and `system` is not asked.
+    #[test]
+    fn simulation_tmp_never_asks_the_host_on_wasm32() {
+        let wasm = || super::super::caps::temp_dir_on(true, || panic!("std::env::temp_dir panics on wasm32"));
+        assert_eq!(simulation_tmp(None, wasm), PathBuf::from("/tmp"));
+        let scratch = Path::new("/scratch/one");
+        assert_eq!(
+            simulation_tmp(Some(scratch), || panic!("the scratch directory wins")),
+            PathBuf::from("/scratch/one")
+        );
     }
 }
 

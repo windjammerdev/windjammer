@@ -83,19 +83,12 @@ pub fn effective_param_ownership(sig: &FunctionSignature, param_idx: usize) -> O
             Type::Reference(inner)
                 if !crate::codegen::rust::types::is_windjammer_text_type(inner) =>
             {
-                if crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
-                    sig, param_idx,
-                ) {
-                    return OwnershipMode::Owned;
-                }
-                if sig
-                    .emitted_rust_ref_params
-                    .as_ref()
-                    .and_then(|flags| flags.get(param_idx))
-                    .copied()
-                    == Some(false)
+                // What the callee's own file emitted is the formal, whatever the analysis recorded.
+                match (sig.emitted_rust_ref_params.as_ref()).and_then(|flags| flags.get(param_idx))
                 {
-                    return OwnershipMode::Owned;
+                    Some(true) => return OwnershipMode::Borrowed,
+                    Some(false) => return OwnershipMode::Owned,
+                    None => {}
                 }
                 // Stale `Reference(T)` when codegen emitted bare owned formal (`other: Lsn`).
                 if let Some(formal) = sig.formal_param_type(param_idx) {

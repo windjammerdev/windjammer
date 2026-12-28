@@ -927,9 +927,11 @@ fn mut_borrowed_struct_formal_is_lent_mutably_until_published_owned() {
     );
 }
 
+/// A `Reference(Key)` left in `param_types` next to `Owned` and a bare declared formal describes an owned formal; the
+/// published emission is what makes the call site lend.
 #[test]
-fn reference_wrapped_user_type_borrows_despite_stale_owned_metadata() {
-    let sig = FunctionSignature {
+fn reference_wrapped_user_type_is_lent_once_published() {
+    let mut sig = FunctionSignature {
         name: "MemoryEngine::get".to_string(),
         param_types: vec![
             Type::Custom("Self".into()),
@@ -948,8 +950,14 @@ fn reference_wrapped_user_type_borrows_despite_stale_owned_metadata() {
     };
     assert_eq!(
         effective_param_ownership(&sig, 1),
+        OwnershipMode::Owned,
+        "ownership Owned with a bare declared formal is an owned formal"
+    );
+    sig.emitted_rust_ref_params = Some(vec![true, true]);
+    assert_eq!(
+        effective_param_ownership(&sig, 1),
         OwnershipMode::Borrowed,
-        "body-converged Reference(Key) must borrow at call site even when param_ownership is stale Owned"
+        "a published `&Key` is lent, whatever param_ownership says"
     );
 }
 
@@ -979,10 +987,11 @@ fn reference_wrapped_struct_param_is_borrowed() {
     );
 }
 
+/// As for a user type: `&Vec<u8>` is lent once the callee publishes it.
 #[test]
-fn reference_wrapped_vec_honors_borrow_despite_stale_owned_metadata() {
+fn reference_wrapped_vec_is_lent_once_published() {
     let vec_ty = Type::Parameterized("Vec".into(), vec![Type::Custom("u8".into())]);
-    let sig = FunctionSignature {
+    let mut sig = FunctionSignature {
         name: "ComponentRegistry::add".to_string(),
         param_types: vec![
             Type::Custom("Self".into()),
@@ -1013,8 +1022,14 @@ fn reference_wrapped_vec_honors_borrow_despite_stale_owned_metadata() {
     };
     assert_eq!(
         effective_param_ownership(&sig, 3),
+        OwnershipMode::Owned,
+        "ownership Owned with a bare declared formal is an owned formal"
+    );
+    sig.emitted_rust_ref_params = Some(vec![true, false, false, true]);
+    assert_eq!(
+        effective_param_ownership(&sig, 3),
         OwnershipMode::Borrowed,
-        "Reference(Vec) wrapper must win over stale Owned param_ownership"
+        "a published `&Vec<u8>` is lent, whatever param_ownership says"
     );
 }
 
