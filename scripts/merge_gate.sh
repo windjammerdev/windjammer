@@ -71,6 +71,8 @@ step "American English (no British spellings in tracked text; every exception in
 step "American English gate selftest (planted British forms must be found)" wj run scripts/wj/us_english_gate.wj --selftest
 step "cargo-audit gate selftest (a vulnerability fails, warnings pass, an audit that did not scan never passes)" wj run scripts/wj/cargo_audit_gate.wj --selftest
 step "cargo-audit gate tests (planted vulnerable lock is red; needs cargo-audit 0.23.0 and the advisory db)" cargo test --release --test cargo_audit_gate -q
+step "changelog fragments valid (changelog.d/)" wj run scripts/wj/changelog_collect.wj --check
+step "changelog collector selftest (a dropped fragment or end-of-file append must fail it)" wj run scripts/wj/changelog_collect.wj --selftest
 step "zero-test guard (no filtered cargo test run outside lib/test-count.sh)" sh scripts/lib/zero-test-gate.sh
 step "zero-test helper selftest" sh scripts/lib/test-count-selftest.sh
 step "test_all_examples keeps going past a failing command (set -e)" bash scripts/lib/test-all-examples-selftest.sh
