@@ -1,0 +1,2 @@
+### Fixed
+- **Interpreter: a numeric method called through its type runs at that type's width.** `u8::count_zeros(5)` printed 62 interpreted and 6 compiled; `i32::swap_bytes(1)`, `u8::saturating_mul(100, 3)`, `f32::tan(1.0)` and every other method outside a list of thirty names had the same fault with a literal argument. Which methods exist is now read from their declarations in `std/rust_core.wji`.

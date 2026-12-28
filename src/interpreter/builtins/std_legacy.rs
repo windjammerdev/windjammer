@@ -9,12 +9,6 @@
 use super::*;
 use crate::interpreter::error::{panic_ctl, unsupported};
 
-macro_rules! alias {
-    ($r:ident, $from:literal => $to:literal) => {
-        $r.func($from, |it, a| it.call_builtin_fn($to, a));
-    };
-}
-
 macro_rules! refuse {
     ($r:ident, $name:literal, $why:literal) => {
         $r.func($name, |_, _| Err(unsupported(concat!("`std::", $name, "`: ", $why, "; run it compiled (`wj run --compiled`)"))));
@@ -56,9 +50,12 @@ pub fn register(r: &mut Registry) {
         assertion(!l.structural_eq(&rr), || Ok(format!("Assertion failed: {ls} == {rs}")))
     });
     // ----- std::encoding JSON helpers: the `std::json` functions under their encoding names -----
-    alias!(r, "encoding::json_encode" => "json::to_string");
-    alias!(r, "encoding::json_encode_pretty" => "json::to_string_pretty");
-    alias!(r, "encoding::json_decode" => "json::parse_string");
+    r.std_alias(StdFnId::EncodingJsonEncode, StdFnId::JsonToString);
+    r.std_alias(
+        StdFnId::EncodingJsonEncodePretty,
+        StdFnId::JsonToStringPretty,
+    );
+    r.std_alias(StdFnId::EncodingJsonDecode, StdFnId::JsonParseString);
 
     // ----- std::async / std::compute: run on the interpreter's cooperative scheduler -----
     r.func("async::block_on", |it, a| {

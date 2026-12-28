@@ -4,6 +4,7 @@
 use super::*;
 use crate::interpreter::error::Ctl;
 use crate::interpreter::error::{ErrorKind, RuntimeError};
+use crate::interpreter::value::round_f32_carrier;
 use std::collections::BTreeMap;
 
 fn call(it: &mut Interpreter, f: &Value, args: Vec<Value>) -> R {
@@ -279,25 +280,6 @@ fn f1(a: &[Value], what: &str) -> R<f64> {
 
 /// Native versions of the `std::math`, `std::strings`, `std::time` stubs plus `fs::append`.
 fn register_std_modules(r: &mut Registry) {
-    macro_rules! math1 {
-        ($($name:literal => $f:expr),* $(,)?) => {$(
-            r.func($name, |_, a| {
-                let f: fn(f64) -> f64 = $f;
-                Ok(Value::float(f(f1(&a, $name)?)))
-            });
-        )*};
-    }
-    math1! {
-        "math::abs_f64" => |x| x.abs(), "math::sqrt" => |x| x.sqrt(), "math::cbrt" => |x| x.cbrt(),
-        "math::round" => |x| x.round(), "math::floor" => |x| x.floor(), "math::ceil" => |x| x.ceil(),
-        "math::trunc" => |x| x.trunc(), "math::sin" => |x| x.sin(), "math::cos" => |x| x.cos(),
-        "math::tan" => |x| x.tan(), "math::asin" => |x| x.asin(), "math::acos" => |x| x.acos(),
-        "math::atan" => |x| x.atan(), "math::sinh" => |x| x.sinh(), "math::cosh" => |x| x.cosh(),
-        "math::tanh" => |x| x.tanh(), "math::exp" => |x| x.exp(), "math::exp2" => |x| x.exp2(),
-        "math::ln" => |x| x.ln(), "math::log2" => |x| x.log2(), "math::log10" => |x| x.log10(),
-        "math::signum" => |x| x.signum(), "math::to_radians" => |x| x.to_radians(),
-        "math::to_degrees" => |x| x.to_degrees(),
-    }
     r.func("math::abs_i64", |_, a| Ok(Value::Int(arg_int(&a, 0, "abs_i64")?.abs(), IntTy::I64)));
     r.func("math::pow", |_, a| Ok(Value::float(f1(&a, "pow")?.powf(arg_f64(&a, 1, "pow")?))));
     r.func("math::atan2", |_, a| Ok(Value::float(f1(&a, "atan2")?.atan2(arg_f64(&a, 1, "atan2")?))));
@@ -360,21 +342,20 @@ fn register_std_modules(r: &mut Registry) {
         Ok(Value::Unit)
     });
     macro_rules! unary_math {
-        ($($name:literal => $f:expr),* $(,)?) => {
-            $( r.func(concat!("math::", $name), |_, a| {
+        ($($id:ident => $f:path),* $(,)?) => {
+            $( r.std_fn(StdFnId::$id, |_, a| {
                 let f: fn(f64) -> f64 = $f;
-                Ok(Value::float(f(arg_f64(&a, 0, $name)?)))
+                Ok(Value::float(f(arg_f64(&a, 0, StdFnId::$id.name())?)))
             }); )*
         };
     }
     unary_math!(
-        "abs_f64" => f64::abs, "sqrt" => f64::sqrt, "cbrt" => f64::cbrt, "round" => f64::round,
-        "floor" => f64::floor, "ceil" => f64::ceil, "trunc" => f64::trunc, "sin" => f64::sin,
-        "cos" => f64::cos, "tan" => f64::tan, "asin" => f64::asin, "acos" => f64::acos,
-        "atan" => f64::atan, "sinh" => f64::sinh, "cosh" => f64::cosh, "tanh" => f64::tanh,
-        "exp" => f64::exp, "exp2" => f64::exp2, "ln" => f64::ln, "log2" => f64::log2,
-        "log10" => f64::log10, "signum" => f64::signum, "to_radians" => f64::to_radians,
-        "to_degrees" => f64::to_degrees,
+        MathAbsF64 => f64::abs, MathSqrt => f64::sqrt, MathCbrt => f64::cbrt, MathRound => f64::round,
+        MathFloor => f64::floor, MathCeil => f64::ceil, MathTrunc => f64::trunc, MathSin => f64::sin,
+        MathCos => f64::cos, MathTan => f64::tan, MathAsin => f64::asin, MathAcos => f64::acos, MathAtan => f64::atan,
+        MathSinh => f64::sinh, MathCosh => f64::cosh, MathTanh => f64::tanh, MathExp => f64::exp,
+        MathExp2 => f64::exp2, MathLn => f64::ln, MathLog2 => f64::log2, MathLog10 => f64::log10,
+        MathSignum => f64::signum, MathToRadians => f64::to_radians, MathToDegrees => f64::to_degrees,
     );
     r.add_const("math::PI", Value::float(std::f64::consts::PI));
     r.add_const("math::E", Value::float(std::f64::consts::E));
@@ -458,7 +439,7 @@ pub fn assoc_numeric(it: &mut Interpreter, path: &str, args: &[Value]) -> Option
                 let n = bytes.iter().rev().fold(0i128, |acc, b| (acc << 8) | *b as i128);
                 Ok(Value::Int(ity.wrap(n), ity))
             })()),
-            "pow" | "abs" | "min" | "max" | "wrapping_add" | "wrapping_mul" | "wrapping_sub" | "checked_add" | "checked_mul" | "checked_sub" | "saturating_sub" | "saturating_add" | "rem_euclid" | "signum" | "count_ones" | "leading_zeros" | "trailing_zeros" | "abs_diff" => {
+            _ if it.builtins.declares_method(CoreType::Integer, method) => {
                 // UFCS: i32::pow(x, 2)
                 let recv = match args.first() {
                     Some(Value::Int(n, _)) => Value::Int(*n, ity),
@@ -494,13 +475,22 @@ pub fn assoc_numeric(it: &mut Interpreter, path: &str, args: &[Value]) -> Option
                     (_, n) => Err(semantic(format!("{ty}::{method} takes {} bytes, got {n}", if ft == FloatTy::F32 { 4 } else { 8 }))),
                 }
             })()),
-            "sqrt" | "abs" | "floor" | "ceil" | "powi" | "powf" | "min" | "max" | "sin" | "cos" | "exp" | "ln" => {
+            _ if it.builtins.declares_method(CoreType::Float, method) => {
+                // a literal has an `f64`'s digits until it gets its type
+                let of_type = |x: f64| {
+                    let single = ft == FloatTy::F32;
+                    Value::Float(if single { round_f32_carrier(x) } else { x }, ft)
+                };
                 let recv = match args.first() {
-                    Some(Value::Float(f, _)) => Value::Float(*f, ft),
-                    Some(Value::Int(n, _)) => Value::Float(*n as f64, ft),
+                    Some(Value::Float(f, _)) => of_type(*f),
+                    Some(Value::Int(n, _)) => of_type(*n as f64),
                     _ => return None,
                 };
-                Some(it.call_method_value(recv, method, args[1..].to_vec(), None))
+                let rest = args[1..].iter().map(|a| match a {
+                    Value::Float(f, _) => of_type(*f),
+                    other => other.clone(),
+                });
+                Some(it.call_method_value(recv, method, rest.collect(), None))
             }
             _ => None,
         };

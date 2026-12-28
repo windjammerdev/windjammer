@@ -92,41 +92,31 @@ pub fn register(r: &mut Registry) {
     register_path_and_aliases(r);
 }
 
-/// A runtime function that is another registered function under its runtime name.
-macro_rules! alias {
-    ($r:expr, $name:literal => $target:literal) => {
-        $r.func($name, |it, a| match it.builtins.function($target) {
-            Some(f) => f(it, a),
-            None => Err(semantic(concat!($target, " is not registered"))),
-        });
-    };
-}
-
 /// `windjammer_runtime::path` takes and returns paths; the interpreter's paths are strings, so the
 /// functions that exist as `fs::` builtins are the same function, and the rest are string operations.
 fn register_path_and_aliases(r: &mut Registry) {
-    alias!(r, "path::exists" => "fs::exists");
-    alias!(r, "path::is_file" => "fs::is_file");
-    alias!(r, "path::is_dir" => "fs::is_dir");
-    alias!(r, "path::is_absolute" => "fs::is_absolute");
-    alias!(r, "path::is_relative" => "fs::is_relative");
-    alias!(r, "path::extension" => "fs::extension");
-    alias!(r, "path::file_stem" => "fs::file_stem");
-    alias!(r, "path::parent" => "fs::parent");
-    alias!(r, "path::file_name_path" => "path::file_name");
-    alias!(r, "path::join_path" => "path::join");
-    alias!(r, "path::canonicalize" => "fs::canonicalize");
+    r.std_alias(StdFnId::PathExists, StdFnId::FsExists);
+    r.std_alias(StdFnId::PathIsFile, StdFnId::FsIsFile);
+    r.std_alias(StdFnId::PathIsDir, StdFnId::FsIsDir);
+    r.std_alias(StdFnId::PathIsAbsolute, StdFnId::FsIsAbsolute);
+    r.std_alias(StdFnId::PathIsRelative, StdFnId::FsIsRelative);
+    r.std_alias(StdFnId::PathExtension, StdFnId::FsExtension);
+    r.std_alias(StdFnId::PathFileStem, StdFnId::FsFileStem);
+    r.std_alias(StdFnId::PathParent, StdFnId::FsParent);
+    r.std_alias(StdFnId::PathFileNamePath, StdFnId::PathFileName);
+    r.std_alias(StdFnId::PathJoinPath, StdFnId::PathJoin);
+    r.std_alias(StdFnId::PathCanonicalize, StdFnId::FsCanonicalize);
     r.func("path::current_dir", |it, _| {
         Ok(match it.current_dir_io() {
             Ok(p) => Value::ok(s(&p.to_string_lossy())),
             Err(e) => Value::err(s(&format!("Failed to get current directory: {e}"))),
         })
     });
-    alias!(r, "env::set_var" => "env::set");
-    alias!(r, "env::remove_var" => "env::remove");
-    alias!(r, "random::int_range" => "random::range");
-    alias!(r, "uuid::new_v4" => "uuid::v4");
-    alias!(r, "crypto::sha256_string" => "crypto::sha256");
+    r.std_alias(StdFnId::EnvSetVar, StdFnId::EnvSet);
+    r.std_alias(StdFnId::EnvRemoveVar, StdFnId::EnvRemove);
+    r.std_alias(StdFnId::RandomIntRange, StdFnId::RandomRange);
+    r.std_alias(StdFnId::UuidNewV4, StdFnId::UuidV4);
+    r.std_alias(StdFnId::CryptoSha256String, StdFnId::CryptoSha256);
     r.func("path::new", |_, a| Ok(s(arg_str(&a, 0, "new")?.as_str())));
     r.func("path::from_str", |_, a| Ok(s(arg_str(&a, 0, "from_str")?.as_str())));
     r.func("path::to_string_lossy", |_, a| Ok(s(arg_str(&a, 0, "to_string_lossy")?.as_str())));

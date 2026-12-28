@@ -7,6 +7,9 @@ use super::engine::Interpreter;
 use super::error::{panic_ctl, semantic, unsupported, R};
 use super::int::IntTy;
 use super::value::*;
+use crate::ir::stdlib_tables::{shared_core_surface, CoreSurface};
+use crate::stdlib_surface::lowering::CoreType;
+use crate::stdlib_surface::std_fn::StdFnId;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -154,6 +157,9 @@ struct Entry {
 pub struct Registry {
     methods: HashMap<(Kind, &'static str), MethodImpl>,
     funcs: HashMap<&'static str, Entry>,
+    /// Paths [`Self::func`] was given a second time: the first registration is dead, so a test refuses them.
+    #[cfg(test)]
+    registered_twice: Vec<&'static str>,
     /// The module root of every module-qualified function path registered (`fs` for `fs::read`), recorded by
     /// [`Self::func`]: the std modules this interpreter provides, decided by registration, never by a name search.
     module_roots: HashSet<&'static str>,
@@ -163,6 +169,8 @@ pub struct Registry {
     struct_fields: HashMap<&'static str, &'static [&'static str]>,
     mutating: HashSet<&'static str>,
     natives: HashMap<&'static str, HashMap<&'static str, PureFn>>,
+    /// The declared methods of the core types, kept here from the first question on: the shared table is behind a lock.
+    core_surface: std::cell::OnceCell<&'static CoreSurface>,
 }
 
 impl Registry {
@@ -225,7 +233,37 @@ impl Registry {
         if let Some((root, _)) = path.split_once("::") {
             self.module_roots.insert(root);
         }
-        self.funcs.insert(path, Entry { f, routed: std::sync::atomic::AtomicU8::new(0) });
+        let _replaced = self.funcs.insert(
+            path,
+            Entry {
+                f,
+                routed: std::sync::atomic::AtomicU8::new(0),
+            },
+        );
+        #[cfg(test)]
+        if _replaced.is_some() {
+            self.registered_twice.push(path);
+        }
+    }
+    /// [`Self::func`] for a std function named by its id: one that std does not declare does not compile.
+    pub fn std_fn(&mut self, id: StdFnId, f: FnImpl) {
+        self.func(id.path(), f);
+    }
+    /// `name` is another name std gives `target`: calling it runs the function registered for `target`, which must be
+    /// registered first.
+    pub fn std_alias(&mut self, name: StdFnId, target: StdFnId) {
+        let f = self
+            .funcs
+            .get(target.path())
+            .unwrap_or_else(|| {
+                panic!(
+                    "{} is registered before its alias {}",
+                    target.path(),
+                    name.path()
+                )
+            })
+            .f;
+        self.std_fn(name, f);
     }
     pub fn add_const(&mut self, path: impl Into<String>, v: Value) {
         self.consts.insert(path.into(), v);
@@ -251,6 +289,13 @@ impl Registry {
             p = rest;
         }
         None
+    }
+
+    /// Does `std/rust_core.wji` declare `method` with a receiver for every type of `ty`? Then `i32::pow(x, 2)` is
+    /// `x.pow(2)` for an `x` of the named type.
+    pub fn declares_method(&self, ty: CoreType, method: &str) -> bool {
+        let surface = self.core_surface.get_or_init(shared_core_surface);
+        surface.has_receiver(ty.trait_name(), method)
     }
 
     pub fn is_mutating_name(&self, name: &str) -> bool {
@@ -426,5 +471,36 @@ mod routing_tests {
             }
         }
         assert!(checked > 1000, "{checked}");
+    }
+
+    /// Every registered function has a typed id, and `docs/std_fn_extras.toml` lists no function that is gone.
+    #[test]
+    fn every_registered_function_has_an_id() {
+        let ids: HashSet<&str> = StdFnId::ALL.iter().map(|id| id.path()).collect();
+        let paths = Registry::standard().function_paths();
+        let without: Vec<&&str> = paths.iter().filter(|p| !ids.contains(**p)).collect();
+        assert!(
+            without.is_empty(),
+            "registered, but declared neither in std/ nor in docs/std_fn_extras.toml: {without:?}"
+        );
+        let extras = include_str!("../../../docs/std_fn_extras.toml");
+        let listed = extras
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix('"')?.strip_suffix("\","));
+        let gone: Vec<&str> = listed.filter(|p| !paths.contains(p)).collect();
+        assert!(
+            gone.is_empty(),
+            "docs/std_fn_extras.toml lists functions nothing registers: {gone:?}"
+        );
+    }
+
+    /// A second registration of a path replaces the first without a word; there is none.
+    #[test]
+    fn no_function_is_registered_twice() {
+        let twice = Registry::standard().registered_twice;
+        assert!(
+            twice.is_empty(),
+            "registered twice, the first one is dead: {twice:?}"
+        );
     }
 }

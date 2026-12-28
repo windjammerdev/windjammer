@@ -471,6 +471,11 @@ impl CoreSurface {
         surface_type_name(receiver).is_some_and(|name| self.is_adapter_on_collection(name, method))
     }
 
+    /// Whether `type_name` itself declares `method` with a receiver (`Type::method(x)` is then `x.method()`).
+    pub fn has_receiver(&self, type_name: &str, method: &str) -> bool {
+        self.get(type_name, method).is_some_and(|e| !e.is_static)
+    }
+
     /// Whether `type_name::name` is declared without `self` (an associated function).
     pub fn is_static(&self, type_name: &str, name: &str) -> bool {
         self.get(type_name, name).is_some_and(|e| e.is_static)
