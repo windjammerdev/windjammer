@@ -18,7 +18,8 @@ that every name is looked up **once**, against a declaration, and every later st
 Eleven families cover all of them, and 29 pull requests remove them. Two families, std calls and built-in types, hold
 more than half. The scan does not see every guess, so the first pull request widens the scan. The compiler's guesses
 already make accepted programs fail, and two of them change a program's result without any message (section 2), so
-those families go before the ones that only remove more sites.
+those families go before the ones that only remove more sites. Three more pull requests give one rule to a program that
+reuses a std name: an imported name is an error, an always-available name is a warning (section 3).
 
 ## 1. The counts
 
@@ -83,24 +84,31 @@ Two more gaps in the gate:
 
 ## 2. What a guess costs today
 
-Each program below passes `wj check` and gives its own, right answer in the interpreter. The compiled path does not.
-A program that uses any other name in the same place compiles and agrees.
+Each program below declares a name that the compiler also knows and imports nothing. It passes `wj check` without a message and
+gives its own, right answer in the interpreter. The compiled path does not. A program that uses any other name in the
+same place compiles and agrees.
 
 | the program declares | compiled | the guess | removed by |
 |---|---|---|---|
 | `fn min(a: f64, b: f64) -> f64` with a body of its own | **prints another number**: the call becomes `f64::min` | `src/codegen/rust/call_expression_generation/function_call_generation.rs` | S5 |
 | `fn assert(ok: bool)` with a body of its own | **stops the program**: the call becomes `assert!` | `src/codegen/rust/call_expression_generation/stdlib_call_generation.rs` | I1 |
 | `struct Map<K, V>`, `struct SlotMap<K, V>` or `struct OrderedMap<K, V>`, used in a signature | refused: the type becomes `HashMap` or `BTreeMap` | `src/codegen/rust/types.rs` | T4 |
+| `struct HashMap` or `struct HashSet` | refused: std's type is imported beside it | `src/codegen/rust/program_generation.rs` | N1 |
 | `struct Signal`, used in a signature | refused: the type becomes one of a UI crate the program does not use | `src/codegen/rust/types.rs` | T4 |
 | a method `reversed`, `enumerate`, or `substring` with two arguments on its own struct | refused: the list or string form is written instead | `src/codegen/rust/method_call_expression_generation/finalize.rs` | S5 |
 | a method `as_str` on its own struct | refused: the call is dropped | `src/codegen/rust/method_call_expression_generation/mod.rs` | S5 |
-| `trait Display` | refused: Rust's `Display` is imported beside it | `src/codegen/rust/program_generation.rs` | B1 |
+| `trait Display` or `trait Debug` | refused: Rust's trait of that name is used beside it | `src/codegen/rust/program_generation.rs` | B1 |
 | `trait Drop` with a method `drop` that returns a value | refused: the method gets the receiver of Rust's `Drop` | `src/analyzer/program_initialization.rs` (a table by name, not counted) | B1 |
 
-The interpreter was right on every one: it looks in the program's own definitions before the built-ins. One of its
-guesses did show: a value of `enum Secretary` is printed as `<redacted>` in the locals of a failure, because its type name
-starts with `Secret` ([ADR-0036](../adr/0036-runtime-errors.md) documents the rule). So the compiler's sites are mostly a
-question of right results, and the interpreter's of drift between the engines and of time spent comparing strings.
+The interpreter ran every one as the program says: it looks in the program's own definitions before the built-ins. No
+engine says a word about the reused name, which section 3 changes: `assert`, `HashMap` and `HashSet` are always
+available, so the program's own one wins **with a warning**. `min`, `Map`, `SlotMap`, `OrderedMap` and `Signal` are not
+in scope without an import, so there is nothing to warn about and the build only has to call the program's own.
+
+One guess of the interpreter did show: a value of `enum Secretary` is printed as `<redacted>` in the locals of a
+failure, because its type name starts with `Secret` ([ADR-0036](../adr/0036-runtime-errors.md) documents the rule). So
+the compiler's sites are mostly a question of right results, and the interpreter's of drift between the engines and of
+time spent comparing strings.
 
 ## 3. The mechanism
 
@@ -113,12 +121,72 @@ Nothing after that step may hold the spelling. Most of the parts are on trunk:
 | which declaration a call means | `src/resolve/res.rs` (`Res`, keyed by `ExprKey`) | std is still text there: `Res::Prim(String)`, `Reason::External(String)`. *New:* `Callee`, either a definition of the program or the id of a std declaration |
 | built-in calls | `src/intrinsics/mod.rs` (`Intrinsic`) | the Rust backend compares `"format"` and `"println"` again |
 | decorators and derives | `src/parser/ast/decorator_kind.rs` (`DecoratorKind`, `DerivableTrait` with one entry, `Copy`) | the other built-in traits, and trait names outside a derive list |
-| built-in types | `Type::Vec`, `Type::Option`, `Type::Result`, `Type::String` in `src/parser/ast/types.rs` | the same types also appear as `Custom("String")` and `Parameterized("Vec", ..)`. *New:* `StdType`, set by the resolver only when no declaration of the program has the name |
+| built-in types | `Type::Vec`, `Type::Option`, `Type::Result`, `Type::String` in `src/parser/ast/types.rs` | the same types also appear as `Custom("String")` and `Parameterized("Vec", ..)`. *New:* `StdType`, set by the resolver only when the name means std's type under the rule below |
 | widths and ownership | `src/ir/numeric_facts.rs`, `src/ir/safety_type.rs`, `src/ir/coercion.rs` | emitters read them back from the Rust text |
 
-Two answers for one name is an error, never a pick. A name that finds no declaration is an error at compile time, never
-a default. [ADR-0017](../adr/0017-semantic-ir-for-all-backends.md) makes these answers part of the one typed program
-that every backend reads, so `Callee` and `StdType` belong to it, not to a second table.
+Two answers for one name is never a silent pick: it is an error, or a warning in the one case below. A name that finds
+no declaration is an error at compile time, never a default. [ADR-0017](../adr/0017-semantic-ir-for-all-backends.md)
+makes these answers part of the one typed program that every backend reads, so `Callee` and `StdType` belong to it, not
+to a second table.
+
+### When a program reuses a std name
+
+| std's name is | the program also declares it | today |
+|---|---|---|
+| always available, without an import (`println`, `assert`, `Option`) | **the program's own one wins, in every engine, with a warning** that it replaces std's | no message. The compiled path still ignores an own `assert`, and refuses an own `HashMap` or `HashSet` |
+| imported by name (`use std::math::sqrt`) | **an error**, fixed by renaming one or by `use std::math::sqrt as root` | `wj check` accepts it, the interpreter silently takes the program's own, and the build is refused with WJ0099, the code for a generated program that Rust rejects |
+| not imported (`Map`, `min`, `sqrt`) | no error and no warning: only one name is in scope | right in the interpreter, and wrong or refused when compiled for the names of section 2 |
+
+A `let` or a parameter that shadows a name keeps working as today, without a message. The rule compares names of one
+module: a `sqrt` inside `mod m` does not clash with an import outside it. A method is not such a name. `wj check`,
+`wj build` and the interpreter give the same answer, because the resolver gives it once.
+
+**What is always available.** Each name was used in a program without an import, in `wj check`, in the interpreter and
+compiled. All three accept:
+
+* the functions `print`, `println`, `eprint`, `eprintln`, `format`, `panic`, `assert`, `assert_eq`, `assert_ne`, `todo`,
+  `unreachable`, `unimplemented`, `debug`, `drop` and the test asserts (`assert_gt`, `assert_contains` and so on);
+* the types `Option`, `Result`, `Vec`, `Box`, `HashMap` and `HashSet`, and the constructors `Some`, `None`, `Ok`, `Err`.
+
+`Map`, `Set`, `OrderedMap`, `SlotMap`, `min`, `max`, `abs` and `sqrt` need an import in all three. On twelve more types
+the engines disagree (section 9). Today the lists are `PRELUDE_VALUES` and `PRELUDE_TYPES` in `src/resolve/prelude.rs`,
+a shorter copy in `src/check/semantic/checker.rs`, and `Intrinsic::ALL`.
+
+**What it changes in this repository** (3,341 `.wj` files, the programs inside Rust tests, and the examples in docs):
+
+| | `.wj` files | programs in Rust tests | examples in docs |
+|---|---|---|---|
+| **newly fail**: declared and imported by name | **0** | **0** | **0** |
+| **newly warn**, functions | 7 | 5 | 1 |
+| **newly warn**, types | 14, in 11 files | 11 | 0 |
+
+The seven functions are an own `assert` in five files of `tests/auto_clone/`, and an own `println` in
+`examples/verified/intrinsic_user_shadow.wj` and `tests/spec/intrinsics/SPEC-INTR-009.wj`, which exist to show it. The
+types are `Option` and `Result` in seven files, `Box` in three and `Vec` in one. So the error costs nothing here, and
+the warning reaches 18 of 3,341 files. The count reads module-level declarations and leaves std's own files out. The
+packages and games outside this repository are not counted; N3 runs `wj check` over them before the error is switched
+on.
+
+| PR | what it does |
+|---|---|
+| N1 | One list of always-available names, read by the checker, the resolver, the interpreter and the Rust backend. An own declaration wins and gives the warning (a new code). The automatic import of `HashMap` and `HashSet` stops when the program declares the name. Needs I1 for `assert`. |
+| N2 | `use .. as` works for every std name when compiled. Today it works for types (`use std::collections::HashMap as Table`), but `use std::math::sqrt as root` is refused with WJ0002, `use std::math as m` with WJ0098, and `use std::map::Map as Dict` beside an own `Map` with WJ0099. The error may not offer a fix that does not build. |
+| N3 | The error for an imported name (a new code). It shows both places, as WJ0021 does for a name declared twice, and offers both fixes. Needs N2. |
+
+*Gate, new.* A test walks the list of N1. Every name on it runs without an import in every engine, and an own
+declaration of it wins in every engine and warns. A second test does the same for the error over every function and
+type std exports: the own declaration alone is accepted, without a message unless the name is always available, and
+beside the import it is the error. Both lists come from the code, so a new std name cannot be added without its cases.
+
+**What it costs later.** Making one more std name always available makes every program that declares that name warn. A
+std name that has to be imported costs nothing. So a new std name needs an import unless there is a strong reason.
+
+**Documents and tests to change with N1 and N3**, not done in this proposal: SPEC-INTR-009 and its example (the own one
+still wins, now with the warning), the "Shadowing" part of [ADR-0014](../adr/0014-surface-syntax-rust-isms.md),
+[surface-syntax.md](surface-syntax.md) and [INTERPRETER.md](../INTERPRETER.md) ("a user function shadows it"),
+`examples/verified/intrinsic_user_shadow.wj`, `tests/codegen_user_defined_fn_shadow_test.rs`, and Q-030 in
+[OPEN_QUESTIONS.md](../spec/OPEN_QUESTIONS.md). Q-030 says the Rust target ignores such functions; an own `println`,
+`format` or `debug` works today, and of the built-in functions tried only `assert` is still ignored.
 
 ## 4. The families, ranked
 
@@ -174,10 +242,11 @@ arms. Writing them with a comma would lower the count and change nothing.
 
 ### T. Built-in types, by identity (295 sites, 6 PRs)
 
-*Mechanism.* A type that means std's `Vec` is one value, `StdType::Vec`, set by the resolver. A program's
-`struct Map` stays a program type, because the lookup finds the program's declaration first. The interpreter's values
-already know the difference: a std type name is `Name::Static` and a program's is `Name::Shared` in
-`src/interpreter/value.rs`. The static side becomes the typed id.
+*Mechanism.* A type that means std's `Vec` is one value, `StdType::Vec`, set by the resolver. A program's own
+`struct Map` stays a program type, because std's `Map` is not in scope without an import; an own `struct Option` stays one too,
+with the warning of section 3; and an own `Map` beside the import never gets this far. The interpreter's values already
+know the difference: a std type name is `Name::Static` and a program's is `Name::Shared` in `src/interpreter/value.rs`.
+The static side becomes the typed id.
 
 | PR | what it does | sites |
 |---|---|---|
@@ -192,7 +261,8 @@ already know the difference: a std type name is `Name::Static` and a program's i
 `tests/same_name_types_engine_parity_test.rs`, `tests/atomic_homonym_test.rs`, `tests/interpreter_engine_parity_test.rs`.
 
 *Gate, new.* For every `StdType`, a program that declares a struct of that name builds and prints the same in both
-engines. The list comes from the enum, so a new type cannot be added without its program.
+engines, and warns exactly when the type is always available. The list comes from the enum, so a new type cannot be
+added without its program.
 
 ### C. The callee's own signature (115 sites, 3 PRs)
 
@@ -217,15 +287,16 @@ C2 and C3 bring it to zero, and the field and its methods no longer exist to be 
 
 *Mechanism.* `Intrinsic` exists. The parser's lowering keeps the id on the call, and only when the name means the
 built-in in that scope, which the interpreter (`intrinsic_for_call`) and the portable backend (`shadows_intrinsic`)
-already ask.
+already ask. An own function of that name wins in every engine, and N1 adds the warning.
 
 | PR | what it does | sites |
 |---|---|---|
 | I1 | Rust backend and analyzer: `src/codegen/rust/macro_and_string_generation.rs`, `src/codegen/rust/macro_conversion.rs` and six more match on `Intrinsic`. Fixes `assert` of section 2. | 38 |
 | I2 | Interpreter: `write`, `writeln`, `matches`, `unimplemented` and the `debug_assert` group get ids. | 12 |
 
-*Tests that pin it.* `tests/codegen_user_defined_fn_shadow_test.rs` covers part of this today and misses `assert`: it gains
-one case for every entry of `Intrinsic::ALL`, in both engines. *Gate, new:* that loop over `Intrinsic::ALL`.
+*Tests that pin it.* `tests/codegen_user_defined_fn_shadow_test.rs` covers part of this today and misses `assert`: it
+gains one case for every entry of `Intrinsic::ALL`, in both engines: the own function runs. *Gate, new:* that loop over
+`Intrinsic::ALL`. N1 adds to each case that the warning is given.
 
 ### E. Solved facts instead of emitted text (65 sites, 3 PRs)
 
@@ -249,7 +320,7 @@ example is one deleted check put back.
 
 | PR | family | mechanism | tests that pin it | gate |
 |---|---|---|---|---|
-| B1 | **B** traits, 24 sites | `DerivableTrait` grows into one enum of the built-in traits. The resolver sets it, so a program's `trait Display` or `trait Drop` is its own. Fixes both of section 2. | `tests/trait_auto_derive_merge_test.rs`, `tests/dependency_type_derive_test.rs`, `tests/forbidden_derive_test.rs` | *new:* one program per variant that declares a trait of that name |
+| B1 | **B** traits, 24 sites | `DerivableTrait` grows into one enum of the built-in traits. The resolver sets it, so a program's `trait Display` or `trait Drop` is its own. Whether it also warns is open (section 9). Fixes both of section 2. | `tests/trait_auto_derive_merge_test.rs`, `tests/dependency_type_derive_test.rs`, `tests/forbidden_derive_test.rs` | *new:* one program per variant that declares a trait of that name |
 | G1 | **G** type parameters, 23 sites | A parameter is bound by its position in the declaration, as `CoreSurface` does. `K`, `V` and `T` mean nothing as letters. | `tests/int_inference_generic_collections_test.rs`, `tests/generic_type_propagation_test.rs` | *new:* the std rows are checked again with every type parameter renamed, and give the same types |
 | R1 | **R** roles, 25 sites | `DecoratorKind` gains the test and durable decorators. A function has one role (entry, test, setup, teardown), decided when the file is read by the rule the spec gives. | `tests/codegen_main_in_lib_test.rs`, `tests/codegen_test_attribute_test.rs`, `tests/decorator_kind_gate_test.rs`, `tests/effect_durable_test.rs` | `tests/decorator_kind_gate_test.rs` covers the new kinds |
 | D1 | **D** deletions, 18 sites | `Dialogue`, `SharedInt`, `Counter`, `dense`, `data`, `row`, `increment`, `decrement` and `reset` are the names some program chose for its types, fields and methods. Hardening rule 5 of `AGENTS.md` keeps such names out of the compiler. The old `config::` and `encoding::` function names in the interpreter and the switch `legacy_all_off` go with them. | the program each name was added for, as a regression test under a generic name | none beyond section 7: nothing is left to guard |
@@ -277,6 +348,7 @@ section 7. An unknown word is refused with a message that lists the known ones, 
 |---|---|---|
 | 0 | the gate that sees everything (section 7, first part) | otherwise later work can lower a number by moving a guess |
 | 1 | I1, B1, D1, T1, S1, R1, W1, X1, X2, X3 | they need no new shared type, and I1 and B1 fix accepted programs. They can run side by side: S1 shares no file with the others, and no two share more than four |
+| 1 | N1 (after I1), N2, N3 | the rule of section 3. N1 makes the engines agree, and N2 comes before N3 |
 | 2 | T4, then T2, T3, T5, T6 | T4 brings `StdType` and fixes four structs |
 | 3 | S5, then S4, S6, S7, S2, S3, I2, G1 | S5 brings `Callee` for std and fixes the silent `min` |
 | 4 | C1, C2, C3 | need `Callee`, and touch the same call-site files as the ownership work in [ownership-decided-once.md](ownership-decided-once.md): run one at a time |
@@ -311,21 +383,39 @@ tables stay, both short and reviewed by hand:
 2. **The gate can fail:** one deleted comparison put back makes the count fail and name the file.
 3. **The declaration decides:** a changed declaration (a removed row, a flipped receiver) makes a behavior test fail.
 4. **The same name in a program:** a program that declares the name this work stops guessing prints the same in both
-   engines. When it failed before, the pull request says so; when it did not, it says that too.
+   engines, with the warning of section 3 when std's name is always available and with no message when it is not. When it
+   failed before, the pull request says so; when it did not, it says that too.
 5. `tests/build_output_golden.rs` and `tests/portable_emit_golden_test.rs` unchanged, or each changed line explained.
 6. No comparison moved to another file, rewritten in a form the scan misses, or renamed to avoid a counted word.
 
-## 9. Open decisions
+## 9. Decisions
 
-1. **May the published total rise once, when the missing forms are counted?** Recommended: yes. Reaching zero on the
-   present counters would leave 408 name literals and 31 name lists in the compiler alone.
-2. **Does zero include the external formats?** Recommended: yes for deciding code, with the `[boundaries]` table for the
+**Settled on 2026-12-28:**
+
+* The published total may rise once, when the missing forms are counted. Reaching zero on the present counters would
+  leave 408 name literals and 31 name lists in the compiler alone.
+* A program that reuses a std name: the rule of section 3.
+
+**Open:**
+
+1. **Does zero include the external formats?** Recommended: yes for deciding code, with the `[boundaries]` table for the
    parsers. Somewhere the compiler has to spell `wgsl`.
-3. **What may a program call its own types?** Recommended: anything. A program's declaration wins over std, in both
-   engines. The other honest answer is a compile-time error for a reserved list of names. What cannot stay is `wj check`
-   accepting the name and the build refusing it.
-4. **`Secret` in failure output.** The prefix rule hides too much rather than too little. Recommended: keep it as a
+2. **`Secret` in failure output.** The prefix rule hides too much rather than too little. Recommended: keep it as a
    documented convention until std declares a `Secret` type, then read the type.
+3. **The cases that the name rule does not settle:**
+
+| case | today | recommended |
+|---|---|---|
+| `use std::math::*` beside an own `fn sqrt` | both engines silently take the program's own. 5 `.wj` files here do it (`use std::http::*` with an own `serve`), and 4 programs in Rust tests | the own one wins, with the warning. An error would let every new std function break programs that use the glob |
+| `use std::log::*`, which brings in a `debug` | it silently replaces the always-available `debug` (ADR-0014) | the glob's one wins, with the warning; no message when both are the same function, as with `std::test::*` |
+| `use std::log::debug`, by name | it replaces the always-available one (ADR-0014) | keep it, without a message: the program says what it wants |
+| two imports that give one name: `use std::math::floor` and `use std::math::ceil as floor` | `wj check` accepts it, and **the engines call different functions**: `floor(2.5)` is 3 in the interpreter and 2 compiled | an error, as for a name that is imported and declared |
+| an import inside a function, `use std::math::sqrt`, with an own `fn sqrt` outside it | `wj check` accepts it, and **the engines call different functions**: the program's own in the interpreter, std's when compiled. No program here does it | the same error |
+| `Arc`, `Rc`, `BTreeMap`, `BTreeSet`, `VecDeque`, `Cell`, `RefCell`, `Mutex`, `RwLock`, `Duration`, `Instant` and `Ordering` without an import | `wj check` and the interpreter accept them, the build refuses | they need an import, in every engine. Then an own `struct Cell` (six `.wj` files here) gets no message. If they become always available instead, it warns |
+| the built-in traits: an own `trait Display` or `trait Iterator` | the names work without an import. `wj check` accepts any trait name in a bound, even one that exists nowhere | treat them as always available: the own one wins, with the warning. An unknown trait name in a bound is an error |
+| `dbg` and `vec` | the interpreter refuses `dbg(x)`, and `wj check` refuses `vec(x)`, although each is on one of today's lists | make `dbg` work in the interpreter, and take the plain name `vec` off the list: only `vec![..]` is built in |
+| an own name that comes from another module or a package, `use shapes::Option` | the own one is used in both engines, without a message | keep it: the warning stands once, at the declaration |
+| who sees the warning | there is none | only the package that is built: not std's own `std/log.wj`, and not a dependency |
 
 ## Appendix: every file, by pull request
 
