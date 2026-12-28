@@ -22,6 +22,20 @@ pub fn sync_path(p: &Path) -> std::io::Result<()> {
     std::fs::File::open(p)?.sync_all()
 }
 
+/// Whether a program name contains a path separator (`./tool`, `sub/tool`), so it names a file instead of a PATH lookup.
+/// `/` separates on every OS; Windows also separates with `\`.
+#[cfg(windows)]
+pub fn has_path_separator(program: &str) -> bool {
+    program.contains('/') || program.contains('\\')
+}
+
+/// Whether a program name contains a path separator (`./tool`, `sub/tool`), so it names a file instead of a PATH lookup.
+/// `/` is the only separator off Windows (`\` is an ordinary file-name character there).
+#[cfg(not(windows))]
+pub fn has_path_separator(program: &str) -> bool {
+    program.contains('/')
+}
+
 /// Open a portable device name the system has no file for; `None` means "open `name` as an ordinary file". Windows has no
 /// `/dev`: `/dev/stdin` is a duplicate of this process's standard input handle and `/dev/null` is `NUL`. (`/dev/urandom` and
 /// `/dev/random` have no file on Windows and fail to open.)
@@ -46,18 +60,6 @@ pub fn open_device(_name: &Path) -> Option<std::io::Result<std::fs::File>> {
     None
 }
 
-/// True when a program path contains a directory separator: `/` on every OS, and `\` on Windows as well.
-#[cfg(windows)]
-pub fn has_path_separator(program: &str) -> bool {
-    program.contains('/') || program.contains('\\')
-}
-
-/// True when a program path contains a directory separator: `/` (a backslash is an ordinary name character here).
-#[cfg(not(windows))]
-pub fn has_path_separator(program: &str) -> bool {
-    program.contains('/')
-}
-
 /// True when two environment variable names are the same variable: case-insensitive on Windows.
 #[cfg(windows)]
 pub fn env_names_equal(a: &str, b: &str) -> bool {
@@ -68,4 +70,21 @@ pub fn env_names_equal(a: &str, b: &str) -> bool {
 #[cfg(not(windows))]
 pub fn env_names_equal(a: &str, b: &str) -> bool {
     a == b
+}
+
+#[cfg(test)]
+mod separator_tests {
+    use super::has_path_separator;
+
+    #[test]
+    fn a_slash_is_a_separator_on_every_os() {
+        assert!(has_path_separator("./tool"));
+        assert!(has_path_separator("sub/tool"));
+        assert!(!has_path_separator("tool"));
+    }
+
+    #[test]
+    fn a_backslash_separates_only_on_windows() {
+        assert_eq!(has_path_separator(".\\tool"), cfg!(windows));
+    }
 }

@@ -123,10 +123,28 @@ pub fn bitwise_under_comparison(parent: &BinaryOp, child: &BinaryOp) -> bool {
         && matches!(child, BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor)
 }
 
+/// Whether `child`, as an operand of `parent`, must be wrapped in parentheses. The one rule behind every
+/// binary-expression path (statements and const/static/attribute initializers), so they cannot drift.
+pub fn binary_operand_needs_parens(
+    parent: &BinaryOp,
+    child: &BinaryOp,
+    is_right: bool,
+    parent_is_cmp: bool,
+) -> bool {
+    let child_is_cmp = matches!(
+        child,
+        BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+    );
+    op_precedence(child) < op_precedence(parent)
+        || (parent_is_cmp && child_is_cmp)
+        || bitwise_under_comparison(parent, child)
+        || (is_right && binary_rhs_needs_parens_for_rust_left_assoc(parent, child))
+}
+
 /// When the parent and right-hand child are binary operators with the **same** Rust precedence,
 /// `op_precedence(child) < op_precedence(parent)` is false, so the naive codegen omits parens.
 /// Rust parses `*`, `/`, `%` and `+`, `-` as **left-associative** at each level, so the RHS
-/// often must stay wrapped: e.g. `x / (2.0 * y)` must not become `x / 2.0 * y`.
+/// must stay wrapped: e.g. `x / (2.0 * y)` must not become `x / 2.0 * y`.
 ///
 /// Returns true when the RHS subexpression must be wrapped in parentheses.
 pub fn binary_rhs_needs_parens_for_rust_left_assoc(
@@ -137,17 +155,14 @@ pub fn binary_rhs_needs_parens_for_rust_left_assoc(
         return false;
     }
     match (parent, right_child) {
-        // `a * b * c` ≡ `(a * b) * c` ≡ `a * (b * c)` for plain multiplication — no parens needed.
-        // Every other same-precedence mix on the RHS changes meaning without parens.
+        // Same-operator right nesting keeps its parens too: float `+` and `*` are not
+        // associative, so `a + (b + c)` must not become `a + b + c`.
         (
             BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod,
             BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod,
-        ) => !matches!((parent, right_child), (BinaryOp::Mul, BinaryOp::Mul)),
+        ) => true,
 
-        // Only `a + (b + c)` is redundant; `-` and mixed `+`/`-` need parens on the RHS.
-        (BinaryOp::Add | BinaryOp::Sub, BinaryOp::Add | BinaryOp::Sub) => {
-            !matches!((parent, right_child), (BinaryOp::Add, BinaryOp::Add))
-        }
+        (BinaryOp::Add | BinaryOp::Sub, BinaryOp::Add | BinaryOp::Sub) => true,
 
         // Shifts are left-associative; `a << (b << c)` must not become `a << b << c`.
         (BinaryOp::Shl | BinaryOp::Shr, BinaryOp::Shl | BinaryOp::Shr) => true,
@@ -214,7 +229,7 @@ mod tests {
             &BinaryOp::Div,
             &BinaryOp::Mul
         ));
-        assert!(!binary_rhs_needs_parens_for_rust_left_assoc(
+        assert!(binary_rhs_needs_parens_for_rust_left_assoc(
             &BinaryOp::Mul,
             &BinaryOp::Mul
         ));
@@ -226,7 +241,7 @@ mod tests {
             &BinaryOp::Add,
             &BinaryOp::Sub
         ));
-        assert!(!binary_rhs_needs_parens_for_rust_left_assoc(
+        assert!(binary_rhs_needs_parens_for_rust_left_assoc(
             &BinaryOp::Add,
             &BinaryOp::Add
         ));
