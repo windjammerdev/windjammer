@@ -95,9 +95,10 @@ pub struct AdapterInfo {
     /// driver and driver_info joined
     pub driver: String,
     pub kind: DeviceKind,
-    /// PCI vendor id as the driver reports it (Vulkan `vendorID`, D3D12 `VendorId`); 0 when the backend has none.
+    /// Vendor id as the driver reports it (Vulkan `vendorID`, D3D12 `VendorId`): a PCI vendor id, or a Khronos-registered
+    /// one such as Mesa's 0x10005; 0 when the backend has none.
     pub vendor: u32,
-    /// PCI device id as the driver reports it; 0 when the backend has none.
+    /// Device id as the driver reports it (Vulkan `deviceID`, D3D12 `DeviceId`); 0 when the backend has none.
     pub device: u32,
 }
 

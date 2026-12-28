@@ -352,29 +352,27 @@ mod real_only {
         }
     }
 
-    /// The ids layer on a real driver stack: when the test switch hands back a software adapter (the lavapipe lane),
-    /// the PCI ids wgpu reports for it are refused on their own, with the name, driver and type made innocent.
+    /// Lavapipe's ids as wgpu reports them on the lavapipe lane: Vulkan's Mesa vendor id 0x10005, device 0, type cpu.
+    /// Honeykrisp (Apple Silicon hardware) reports the same ids, so they are not in the software id table: the refusal
+    /// comes from the cpu type, and with type, name and driver made innocent the same ids are admitted.
     #[cfg(feature = "software-adapter-for-tests")]
     #[test]
-    fn a_real_software_adapter_is_refused_by_its_ids_alone() {
+    fn a_real_lavapipe_reports_mesas_ids_and_is_refused_by_its_type() {
         let Some(switched) = real_device() else { return };
         let info = switched.adapter_info();
-        if wj_gpu::check_adapter(&info).is_ok() {
-            return; // hardware: nothing to refuse here
+        if !info.name.to_lowercase().contains("llvmpipe") {
+            return; // not lavapipe: nothing to pin here
         }
+        assert_eq!((info.vendor, info.device, info.kind), (0x10005, 0, wj_gpu::DeviceKind::Cpu), "lavapipe reports: {:?}", info);
+        let e = wj_gpu::check_adapter(&info).unwrap_err();
+        assert!(e.contains("its device type is cpu"), "{}", e);
         let anonymous = wj_gpu::AdapterInfo {
             name: "Innocent GPU".to_string(),
             driver: "innocent driver".to_string(),
-            kind: wj_gpu::DeviceKind::Discrete,
+            kind: wj_gpu::DeviceKind::Integrated,
             ..info.clone()
         };
-        let e = wj_gpu::check_adapter(&anonymous).err().unwrap_or_else(|| {
-            panic!(
-                "software adapter \"{}\" (vendor {:#x}, device {:#x}) is admitted once its name and type are hidden",
-                info.name, info.vendor, info.device
-            )
-        });
-        assert!(e.contains(&format!("vendor {:#06x}", info.vendor)), "{}", e);
+        assert_eq!(wj_gpu::check_adapter(&anonymous), Ok(()), "Mesa's ids alone must not refuse an adapter (Honeykrisp reports them)");
     }
 
     const DRAW_WGSL: &str = "struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\

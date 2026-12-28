@@ -2,7 +2,7 @@
 //! Linux CI host: `Device::open` is `Err`) is still OPEN until the wgpu backend is wired; see VERIFY.md.
 mod common;
 use common::{info, info_ids};
-use wj_gpu::{check_adapter, pick_adapter, Device, DeviceKind};
+use wj_gpu::{check_adapter, pick_adapter, AdapterInfo, Device, DeviceKind};
 
 #[test]
 fn software_drivers_are_refused_by_name() {
@@ -19,14 +19,12 @@ fn cpu_type_is_refused_even_with_an_innocent_name() {
     assert!(err.contains("cpu"), "{}", err);
 }
 
-/// The ids layer: an adapter whose name, driver and type all look innocent is refused by its PCI vendor and device
-/// ids alone. Mesa's software rasterizers (llvmpipe, lavapipe) report Vulkan's Mesa vendor id 0x10005 with any device
-/// id; SwiftShader reports Google 0x1AE0 / 0xC0DE; WARP and the Microsoft Basic Render Driver report 0x1414 / 0x8C.
+/// The ids layer: an adapter whose name, driver and type all look innocent is refused by its vendor and device ids
+/// alone. SwiftShader reports Google 0x1AE0 / 0xC0DE; WARP and the Microsoft Basic Render Driver report 0x1414 / 0x8C.
+/// Mesa's 0x10005 is not refused by ids (see `honeykrisp_with_lavapipes_ids_is_admitted`).
 #[test]
 fn software_is_refused_by_vendor_and_device_ids_alone() {
     for (vendor, device, what) in [
-        (0x10005, 0x0, "mesa"),
-        (0x10005, 0x1234, "mesa"),
         (0x1AE0, 0xC0DE, "swiftshader"),
         (0x1414, 0x8C, "warp"),
     ] {
@@ -43,13 +41,47 @@ fn software_is_refused_by_vendor_and_device_ids_alone() {
     }
 }
 
-/// Only the exact software pairs are refused: hardware vendors, Google and Microsoft devices other than the software
-/// ones, and a backend that reports no ids (0/0) are left to the type and name layers.
+/// Only the exact software pairs are refused: hardware vendors, Mesa's 0x10005 (Honeykrisp and lavapipe alike), Google
+/// and Microsoft devices other than the software ones, and a backend that reports no ids (0/0) are left to the type
+/// and name layers.
 #[test]
 fn hardware_ids_are_accepted() {
-    for (vendor, device) in [(0x10DE, 0x2684), (0x1002, 0x744C), (0x8086, 0x56A0), (0x106B, 0x0), (0x1AE0, 0x1), (0x1414, 0x8D), (0, 0)] {
+    for (vendor, device) in [(0x10DE, 0x2684), (0x1002, 0x744C), (0x8086, 0x56A0), (0x106B, 0x0), (0x10005, 0x0), (0x10005, 0x1234), (0x1AE0, 0x1), (0x1414, 0x8D), (0, 0)] {
         assert!(check_adapter(&info_ids(DeviceKind::Discrete, vendor, device)).is_ok(), "{:#x}/{:#x}", vendor, device);
     }
+}
+
+/// Honeykrisp, the Asahi Linux Vulkan driver for Apple Silicon GPUs, reports Vulkan's Mesa vendor id 0x10005 with
+/// device 0 and type integrated: the same ids as lavapipe. It is real hardware, so ids alone must not refuse it.
+#[test]
+fn honeykrisp_with_lavapipes_ids_is_admitted() {
+    let honeykrisp = AdapterInfo {
+        name: "Apple M1 Max (G13C C0)".to_string(),
+        backend: "vulkan".to_string(),
+        driver: "Honeykrisp Mesa 25.1.0".to_string(),
+        kind: DeviceKind::Integrated,
+        vendor: 0x10005,
+        device: 0,
+    };
+    assert_eq!(check_adapter(&honeykrisp), Ok(()));
+}
+
+/// The pair to Honeykrisp: lavapipe as wgpu reports it (the same 0x10005 / 0 ids) is refused by its cpu type, and
+/// with its type hidden, by its llvmpipe name.
+#[test]
+fn lavapipe_with_the_same_ids_is_refused_by_type_and_name() {
+    let lavapipe = AdapterInfo {
+        name: "llvmpipe (LLVM 17.0.6, 256 bits)".to_string(),
+        backend: "vulkan".to_string(),
+        driver: "llvmpipe Mesa 24.0.9 (LLVM 17.0.6)".to_string(),
+        kind: DeviceKind::Cpu,
+        vendor: 0x10005,
+        device: 0,
+    };
+    let err = check_adapter(&lavapipe).unwrap_err();
+    assert!(err.contains("its device type is cpu"), "{}", err);
+    let err = check_adapter(&AdapterInfo { kind: DeviceKind::Integrated, ..lavapipe }).unwrap_err();
+    assert!(err.contains("software driver (llvmpipe)"), "{}", err);
 }
 
 #[test]

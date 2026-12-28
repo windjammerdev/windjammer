@@ -6,7 +6,7 @@ pub fn info(name: &str, driver: &str, kind: DeviceKind) -> AdapterInfo {
     AdapterInfo { name: name.to_string(), backend: "vulkan".to_string(), driver: driver.to_string(), kind, vendor: 0, device: 0 }
 }
 
-/// An adapter known only by its type and PCI ids: name and driver say nothing.
+/// An adapter known only by its type and vendor and device ids: name and driver say nothing.
 pub fn info_ids(kind: DeviceKind, vendor: u32, device: u32) -> AdapterInfo {
     AdapterInfo { vendor, device, ..info("Innocent GPU", "innocent driver", kind) }
 }

@@ -81,9 +81,9 @@ real_mutants() {
     # Drop never destroys the queue and the device (ManuallyDrop leaks them)
     real_mutant device-leak $C/src/wgpu_backend.rs 's/\n\s*ManuallyDrop::drop\(&mut self\.queue\);\n\s*ManuallyDrop::drop\(&mut self\.device\);//' \
         eight_devices_dropped_at_once_are_all_destroyed --test real_lifecycle
-    # G2 ids layer on a real stack: the wgpu backend drops the PCI vendor id (killed where the adapter is software)
+    # G2 ids on a real stack: the wgpu backend drops the vendor id (killed where the adapter is lavapipe)
     real_mutant info-ids $C/src/wgpu_backend.rs 's/vendor: i\.vendor,/vendor: 0,/' \
-        a_real_software_adapter_is_refused_by_its_ids_alone --test conformance a_real_software_adapter_is_refused_by_its_ids_alone
+        a_real_lavapipe_reports_mesas_ids_and_is_refused_by_its_type --test conformance a_real_lavapipe_reports_mesas_ids_and_is_refused_by_its_type
     # G2 on a real stack: Device::open takes the test switch (lane-only: needs a software-only machine)
     real_mutant open-admits-software $C/src/device.rs 's/Device::new\(Box::new\(crate::wgpu_backend::WgpuBackend::open\(\)\?\)\)/Ok(Device::with_backend(Box::new(crate::wgpu_backend::WgpuBackend::open_allowing_software()?)))/' \
         open_refuses_what_only_the_test_switch_admits --test conformance
