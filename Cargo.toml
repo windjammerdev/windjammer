@@ -817,3 +817,8 @@ required-features = ["cli"]
 name = "text_sum_keeps_its_operands"
 path = "tests/text_sum_keeps_its_operands_test.rs"
 required-features = ["cli"]
+
+# `wj test --interpret` uses the manifest directory as the working directory: cargo test --test interp_test_cwd_semantics
+[[test]]
+name = "interp_test_cwd_semantics"
+path = "tests/interp_test_cwd_semantics_test.rs"
