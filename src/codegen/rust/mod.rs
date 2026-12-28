@@ -39,6 +39,7 @@ pub mod data_structure_generation;
 mod declared_type_scope;
 pub mod defer_drop_generation;
 pub mod defer_lowering;
+pub mod demoted_text_params;
 pub mod display_from_to_string;
 pub mod durable_lowering;
 mod element_borrow_conflict;
