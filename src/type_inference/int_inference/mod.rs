@@ -248,7 +248,18 @@ impl IntInference {
             for (func_name, sig) in
                 crate::metadata::load_function_signatures_from_metadata(meta_dir)
             {
+                // A call may name the crate (`vs::two_make(9, 4)`): the declared formals answer for that spelling too.
+                if !func_name.contains("::") {
+                    self.function_signatures.insert(format!("{crate_key}::{func_name}"), sig.clone());
+                }
                 self.function_signatures.insert(func_name, sig);
+            }
+            // A struct the crate declares types its literal's fields (`Eight { h: Some(-4) }` is `Option<i32>`);
+            // a struct this program declares itself keeps its own fields.
+            if let Some(imported) = imported_name.as_deref() {
+                if let Some(fields) = crate::metadata::load_struct_fields_from_metadata(meta_dir).remove(imported) {
+                    std::sync::Arc::make_mut(&mut self.struct_field_types).entry(imported.to_string()).or_insert(fields);
+                }
             }
             if let (Some(consts), Some(imported)) = (self.external_crate_consts.get(&crate_key), imported_name.as_deref()) {
                 self.const_types.load_imported_crate_consts(&crate_key, consts, imported);
