@@ -12,8 +12,9 @@ use crate::stdlib_surface::removed_names;
 
 /// The trait methods `Box<T>`, `Rc<T>` and `Arc<T>` implement by forwarding to `T` (`Clone`, `ToString` through
 /// `Display`, `PartialEq`, `Ord`, `AsRef`). Every other name on a pointer's path is a function of the pointer itself
-/// (`Rc::strong_count`), registered as such, or is not there: a compiled build refuses `Box::len(xs)` (E0599), since
-/// a path does not look through `Deref` as a method call does.
+/// (`Rc::strong_count`), registered as such, or is not there: a compiled build refuses `Box::contains(xs, 3)` (E0599),
+/// since a path does not look through `Deref` as a method call does. (A name a prelude trait gives `Box` itself, such
+/// as `len` from `ExactSizeIterator`, is a type mismatch there instead.)
 const POINTER_TRAIT_METHODS: [&str; 5] = ["clone", "to_string", "eq", "cmp", "as_ref"];
 
 /// `Type::method` of a built-in type, as [`Interpreter::builtin_type_path`] finds it.
