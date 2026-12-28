@@ -52,8 +52,9 @@ Findings:
 * `wj run --compiled` uses a stable work directory per source file (`<cache>/run/<hash of path>`), so an
   unchanged program is a cargo no-op and an edited one compiles incrementally. Generated files are written
   only when their content changes (`write_if_changed`). Directories unused for 14 days are pruned.
-* Cache eviction under the size cap (`WJ_CACHE_MAX_GIB`, default 8) now removes incremental state first
-  and compiled dependency artifacts last, so a prune does not throw away the minutes-long runtime build.
+* Cache eviction under the size budget (one ceiling for every cache root on the machine: the smaller of 10% of
+  the disk and 50 GiB, or `[cache] max_gib` in `~/.wj/config.toml`) removes incremental state first and compiled
+  dependency artifacts last, so an eviction does not throw away the minutes-long runtime build.
 * Invalidation: the embedded runtime is materialized at `<tmp>/wj-embedded/windjammer-runtime-<version>-<content
   hash>`. The content hash is part of the path, so any edit to runtime sources (or a new compiler version)
   produces a new path and therefore a new cargo fingerprint; the old artifacts age out through prune.
@@ -74,8 +75,8 @@ on a machine still compiles the runtime once (181 CPU seconds); every later buil
 
 Cache disk cost: the compiled runtime and its dependencies take about 1.1 GiB in the shared tree
 (`<cache>/cargo-target/shared/debug/build/windjammer-runtime`), plus about 150 MiB of incremental state; the
-whole shared tree on the measuring machine is 5.7 GiB including other projects, under the 8 GiB cap
-(`WJ_CACHE_MAX_GIB`). Per-source run directories hold a few KiB each.
+whole shared tree on the measuring machine is 5.7 GiB including other projects. Per-source run directories hold
+a few KiB each. All cache roots on a machine together stay under one budget (`wj cache status` shows it).
 
 
 ## Round 2: feature-gated runtime, persistent unpack, more gates
