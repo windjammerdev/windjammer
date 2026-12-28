@@ -373,6 +373,13 @@ pub enum Commands {
         #[arg(short, long)]
         filter: Option<String>,
 
+        /// Run (or with --list, list) only the tests that reach the definition NAME through what they call or use
+        ///
+        /// NAME is a function, method, type, trait, constant or static, given by name (`area`), path suffix
+        /// (`Square::area`) or full path. Doctests are not test functions: they do not run with --reaching.
+        #[arg(long, value_name = "NAME", conflicts_with = "doc")]
+        reaching: Option<String>,
+
         /// Show output from passing tests
         #[arg(long)]
         nocapture: bool,
