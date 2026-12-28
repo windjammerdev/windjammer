@@ -68,40 +68,40 @@ Events with a recorded program, replayed on the current compiler:
 Of those, still friction today (an open compiler bug, an unhelpful message, or build noise):
 
 <!-- wj:gen name=metric key=cost.friction.events_open -->
-9
+0
 <!-- wj:end -->
 
 Compiler bugs among them, each tracked with an owner in `bench/agent-dx/friction/open-bugs.md`:
 
 <!-- wj:gen name=metric key=cost.friction.open_compiler_bugs -->
-9
+0
 <!-- wj:end -->
 
 Tokens an agent reads per diagnostic from `wj check`, in the default format and with `--error-format agent`:
 
 <!-- wj:gen name=metric key=cost.diag.check_tokens_per_error_human -->
-277
+268
 <!-- wj:end -->
 
 <!-- wj:gen name=metric key=cost.diag.check_tokens_per_error_agent -->
-126
+123
 <!-- wj:end -->
 
 Tokens per error from a compiled build the compiler should have accepted (the open compiler bugs), counted
 separately so that fixing bugs does not move the diagnostic number:
 
 <!-- wj:gen name=metric key=cost.diag.build_tokens_per_error_human -->
-116
+0
 <!-- wj:end -->
 
 <!-- wj:gen name=metric key=cost.diag.build_tokens_per_error_agent -->
-57
+0
 <!-- wj:end -->
 
 Share of error codes seen in the corpus that come with a fix a tool can apply without reading prose:
 
 <!-- wj:gen name=metric key=cost.diag.fix_coverage -->
-0
+0.333
 <!-- wj:end -->
 
 Lines of build noise per compiled run (the target is zero):
