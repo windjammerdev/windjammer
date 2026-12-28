@@ -307,77 +307,7 @@ pub fn run(cli: Cli) -> Result<()> {
             McpCommand::Bind { server, tools, stdio, only, out } => cmd_mcp_bind(&server, tools, stdio, &only, out)?,
         },
         Commands::Repl {} => run_repl()?,
-        Commands::Test {
-            path,
-            filter,
-            reaching,
-            nocapture,
-            parallel,
-            jobs,
-            json,
-            library,
-            module_file,
-            output,
-            use_build_dir,
-            use_project_cargo,
-            no_runtime_copy,
-            copy_runtime,
-            runtime_path,
-            no_generate_cargo_toml,
-            list,
-            allow_empty,
-            interpret,
-            simulate,
-            seed,
-            seeds,
-            faults,
-            timeout,
-            watch,
-            doc,
-            compiled,
-            switches,
-        } => {
-            if watch {
-                test_watch_and_exit(path.as_deref());
-            }
-            // ADR-0018: doctests run first (interpreter; `--compiled` also through Rust). Not in `--list`/`--json`, nor
-            // with `--reaching` (a doctest is no test function). A doctest failure is reported and remembered; the tests
-            // still run, and the run ends non-zero.
-            let (doc_count, doc_failed) = if list || json || reaching.is_some() { (0, 0) } else { run_doctests(path.as_deref(), filter.as_deref(), compiled)? };
-            if doc {
-                if doc_failed > 0 {
-                    std::process::exit(1);
-                }
-                return Ok(());
-            }
-            let allow_empty = allow_empty || doc_count > 0;
-            if interpret {
-                run_interpreted_tests(path, (filter, reaching), list, allow_empty, json, (simulate, seeds, seed, faults), timeout.map(std::time::Duration::from_secs), switches)?;
-                exit_if_doctests_failed(doc_failed);
-                return Ok(());
-            }
-            windjammer::run_tests_with_options(windjammer::TestRunOptions {
-                path,
-                filter,
-                nocapture,
-                parallel,
-                jobs: windjammer::toolchain::jobs::resolve_test_jobs(jobs, windjammer::toolchain::env::get(windjammer::toolchain::jobs::TEST_JOBS_ENV).as_deref()),
-                json,
-                library,
-                module_file,
-                output,
-                use_build_dir,
-                use_project_cargo,
-                no_runtime_copy,
-                copy_runtime,
-                runtime_path,
-                no_generate_cargo_toml,
-                list,
-                allow_empty,
-                reaching,
-            })?;
-            exit_if_doctests_failed(doc_failed);
-        }
+        command @ Commands::Test { .. } => cmd_test(command)?,
         Commands::Replay { paths, script, json, simulate, seed, faults, allow, at_effect } => windjammer::cli::replay::execute(windjammer::cli::replay::Args { paths, script, json, simulate, seed, faults, allow, at_effect })?,
         Commands::Reduce {
             path,
@@ -474,6 +404,81 @@ pub fn run(cli: Cli) -> Result<()> {
         Commands::Plugin(plugin_args) => cmd_plugin(&plugin_args)?,
     }
 
+    Ok(())
+}
+
+/// `wj test`: doctests first, then the interpreted or compiled run (`--reaching` selects tests by what they reach).
+fn cmd_test(command: Commands) -> Result<()> {
+    let Commands::Test {
+        path,
+        filter,
+        reaching,
+        nocapture,
+        parallel,
+        jobs,
+        json,
+        library,
+        module_file,
+        output,
+        use_build_dir,
+        use_project_cargo,
+        no_runtime_copy,
+        copy_runtime,
+        runtime_path,
+        no_generate_cargo_toml,
+        list,
+        allow_empty,
+        interpret,
+        simulate,
+        seed,
+        seeds,
+        faults,
+        timeout,
+        watch,
+        doc,
+        compiled,
+        switches,
+    } = command else { unreachable!("cmd_test is called for the test command only") };
+    if watch {
+        test_watch_and_exit(path.as_deref());
+    }
+    // ADR-0018: doctests run first (interpreter; `--compiled` also through Rust). Not in `--list`/`--json`, nor
+    // with `--reaching` (a doctest is no test function). A doctest failure is reported and remembered; the tests
+    // still run, and the run ends non-zero.
+    let (doc_count, doc_failed) = if list || json || reaching.is_some() { (0, 0) } else { run_doctests(path.as_deref(), filter.as_deref(), compiled)? };
+    if doc {
+        if doc_failed > 0 {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    let allow_empty = allow_empty || doc_count > 0;
+    if interpret {
+        run_interpreted_tests(path, (filter, reaching), list, allow_empty, json, (simulate, seeds, seed, faults), timeout.map(std::time::Duration::from_secs), switches)?;
+        exit_if_doctests_failed(doc_failed);
+        return Ok(());
+    }
+    windjammer::run_tests_with_options(windjammer::TestRunOptions {
+        path,
+        filter,
+        nocapture,
+        parallel,
+        jobs: windjammer::toolchain::jobs::resolve_test_jobs(jobs, windjammer::toolchain::env::get(windjammer::toolchain::jobs::TEST_JOBS_ENV).as_deref()),
+        json,
+        library,
+        module_file,
+        output,
+        use_build_dir,
+        use_project_cargo,
+        no_runtime_copy,
+        copy_runtime,
+        runtime_path,
+        no_generate_cargo_toml,
+        list,
+        allow_empty,
+        reaching,
+    })?;
+    exit_if_doctests_failed(doc_failed);
     Ok(())
 }
 

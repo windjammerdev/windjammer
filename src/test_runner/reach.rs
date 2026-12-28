@@ -765,6 +765,25 @@ mod tests {
     }
 
     #[test]
+    fn a_body_local_impl_on_a_nested_generic_type_is_named_through_its_type() {
+        // a body-local impl is pathed under its test (`test_local::<..>::into`); the bracket nests three deep on the type
+        // side and again on the trait side, so only the matching `>` (not the first one) ends the qualified segment
+        let path = "test_local::<Pair<Vec<Option<int>>> as Into<Vec<int>>>::into";
+        assert_eq!(
+            through_type(path),
+            "test_local::Pair<Vec<Option<int>>>::into"
+        );
+        let reached = Reached {
+            path: path.into(),
+            name: "into".into(),
+            hash: None,
+        };
+        assert!(reached.is_named("Pair<Vec<Option<int>>>::into"));
+        assert!(reached.is_named("test_local::Pair<Vec<Option<int>>>::into"));
+        assert!(!reached.is_named("Pair<Vec<Option<int>>::into"));
+    }
+
+    #[test]
     fn transitive_call_is_reached() {
         let src = "fn leaf() -> int { 1 }\nfn mid() -> int { leaf() + 1 }\nfn unused() -> int { leaf() }\n\
                    @test\nfn test_it() { assert_eq(mid(), 2) }\n";
