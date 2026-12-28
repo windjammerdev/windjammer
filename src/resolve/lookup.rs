@@ -26,12 +26,16 @@ pub enum Found {
 pub(crate) struct Guard {
     seen: Vec<(DefId, String, Ns)>,
     explicit_only: bool,
+    /// While set, a lookup does not take a name from a glob of a module outside the program (`use std::test::*`): the
+    /// module position of a path written from `crate`/`self`/`super` names the program's own modules, which an outside
+    /// glob can never bring in. Also a mode of the lookup, so it travels in the guard (not in `Collected`).
+    skip_outside_globs: bool,
 }
 
 impl Guard {
     /// A guard for a lookup that skips the implicit child re-export rule (`reexports.rs`).
     pub(super) fn explicit_only() -> Self {
-        Guard { seen: Vec::new(), explicit_only: true }
+        Guard { seen: Vec::new(), explicit_only: true, skip_outside_globs: false }
     }
 }
 
@@ -213,7 +217,7 @@ impl<'a> Collected<'a> {
                 }
             }
         }
-        if out.is_empty() {
+        if out.is_empty() && !guard.skip_outside_globs {
             if let Some(mut p) = external_glob {
                 p.push(name.to_string());
                 out.push(Found::External(p));
@@ -222,8 +226,22 @@ impl<'a> Collected<'a> {
         out
     }
 
-    /// Resolve `segs` starting from `module`'s scope; the final segment is looked up in `ns`.
+    /// Resolve `segs` starting from `module`'s scope; the final segment is looked up in `ns`. A path inside this one (a
+    /// glob's, an alias target's) is resolved for itself: `skip_outside_globs` is the rule of the path being walked.
     pub(crate) fn resolve_use_path(
+        &self,
+        module: DefId,
+        segs: &[String],
+        ns: Ns,
+        guard: &mut Guard,
+    ) -> Vec<Found> {
+        let outer = std::mem::replace(&mut guard.skip_outside_globs, false);
+        let found = self.resolve_use_path_from(module, segs, ns, guard);
+        guard.skip_outside_globs = outer;
+        found
+    }
+
+    fn resolve_use_path_from(
         &self,
         module: DefId,
         segs: &[String],
@@ -241,11 +259,16 @@ impl<'a> Collected<'a> {
         if cur.is_empty() {
             return vec![Found::External(segs.to_vec())];
         }
+        // a path written from `crate`/`self`/`super` names the program's own modules: a glob of a module outside the
+        // program (`use windjammer_runtime::test::*`) does not declare one, so it is not asked for a module step
+        let from_program = matches!(first.as_str(), "crate" | "self" | "super");
         for (i, seg) in rest.iter().enumerate() {
             let is_last = i + 1 == rest.len();
             let seg_ns = if is_last { ns } else { Ns::Type };
             let was_root = cur.contains(&Found::Def(self.root));
+            let skip = std::mem::replace(&mut guard.skip_outside_globs, from_program && !is_last);
             cur = self.step(cur, seg, seg_ns, guard);
+            guard.skip_outside_globs = skip;
             if cur.is_empty() && (!is_last || was_root) {
                 // A module (file) we were not given: outside the program, not a typo.
                 return vec![Found::External(segs[..=i + 1].to_vec())];
