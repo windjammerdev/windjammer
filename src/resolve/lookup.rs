@@ -35,7 +35,11 @@ pub(crate) struct Guard {
 impl Guard {
     /// A guard for a lookup that skips the implicit child re-export rule (`reexports.rs`).
     pub(super) fn explicit_only() -> Self {
-        Guard { seen: Vec::new(), explicit_only: true, skip_outside_globs: false }
+        Guard {
+            seen: Vec::new(),
+            explicit_only: true,
+            skip_outside_globs: false,
+        }
     }
 }
 

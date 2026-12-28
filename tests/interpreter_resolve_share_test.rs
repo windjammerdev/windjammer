@@ -19,7 +19,11 @@ fn run_args(args: &[&str], extra: &[(&str, &str)]) -> (bool, String) {
     let root = tmp.path();
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::create_dir_all(root.join("tests")).unwrap();
-    std::fs::write(root.join("wj.toml"), "[package]\nname = \"rs\"\nversion = \"0.1.0\"\n\n[lib]\nname = \"rs\"\n").unwrap();
+    std::fs::write(
+        root.join("wj.toml"),
+        "[package]\nname = \"rs\"\nversion = \"0.1.0\"\n\n[lib]\nname = \"rs\"\n",
+    )
+    .unwrap();
     std::fs::write(root.join("src/lib.wj"), LIB).unwrap();
     std::fs::write(root.join("src/weather.wj"), WEATHER).unwrap();
     std::fs::write(root.join("tests/weather_test.wj"), TESTS).unwrap();
@@ -33,14 +37,21 @@ fn run_args(args: &[&str], extra: &[(&str, &str)]) -> (bool, String) {
         .current_dir(root)
         .output()
         .expect("wj test");
-    let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     (out.status.success(), text)
 }
 
 #[test]
 fn the_project_is_resolved_once_for_the_tests_of_a_run() {
     let (_, text) = run();
-    assert!(text.contains("[fast] resolveshare hits 1 misses 1"), "resolved more than once, or not counted:\n{text}");
+    assert!(
+        text.contains("[fast] resolveshare hits 1 misses 1"),
+        "resolved more than once, or not counted:\n{text}"
+    );
 }
 
 #[test]
@@ -57,5 +68,8 @@ fn test_files_with_different_modules_are_resolved_separately() {
     let other = "use std::test\nuse crate::weather::twice\n\n@test\nfn other() {\n    assert_eq(twice(1), 2)\n}\n";
     let (ok, text) = run_args(&[], &[("other_test.wj", other)]);
     assert!(ok, "{text}");
-    assert!(text.contains("[fast] resolveshare hits 1 misses 2"), "{text}");
+    assert!(
+        text.contains("[fast] resolveshare hits 1 misses 2"),
+        "{text}"
+    );
 }
