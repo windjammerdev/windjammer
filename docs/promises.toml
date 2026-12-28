@@ -272,6 +272,18 @@ id = "wj cache"
 statement = "Manage the shared Cargo target cache (outside application repos)"
 
 [[promise]]
+id = "wj cache gc"
+statement = "Bring every cache root on the machine under the budget now (runs by itself once a day; never touches a root a build is using)"
+
+[[promise]]
+id = "wj cache gc --adopt"
+statement = "Also register this cache root from before wj kept an index (repeatable), dated by its own files, so the GC covers it"
+
+[[promise]]
+id = "wj cache gc --dry-run"
+statement = "Show what would be removed without deleting anything"
+
+[[promise]]
 id = "wj cache path"
 statement = "Print the shared (or --verify) Cargo target directory"
 
@@ -297,7 +309,7 @@ statement = "Write env.sh / env.ps1 for bare `cargo` invocations"
 
 [[promise]]
 id = "wj cache status"
-statement = "Show cache sizes and free disk"
+statement = "Show this cache's sizes, then every cache root on the machine, their total, the budget and free disk"
 
 [[promise]]
 id = "wj check"

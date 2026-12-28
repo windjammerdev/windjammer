@@ -11,6 +11,7 @@ pub mod build;
 pub mod build_caps;
 pub mod build_json;
 pub mod cache;
+pub mod cache_gc;
 pub mod caps;
 pub mod code_mode;
 pub mod mcp_bind;

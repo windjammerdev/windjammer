@@ -189,6 +189,9 @@ fn cmd_optimize(file: Option<&std::path::Path>, pass: Option<&str>, list: bool, 
 
 pub fn run(cli: Cli) -> Result<()> {
     if let Some(done) = toolchain_pre(&cli.command) { return done }
+    if !matches!(cli.command, Commands::Cache { .. }) {
+        windjammer::cli::cache_gc::on_invocation();
+    }
     match cli.command {
         Commands::New { name, template } => {
             windjammer::cli::new::handle_new_command(&name, &template)
@@ -463,6 +466,8 @@ pub fn run(cli: Cli) -> Result<()> {
         Commands::Cache { action } => match action {
             CacheCommand::Path { verify } => windjammer::cli::cache::execute_path(verify)?,
             CacheCommand::Status => windjammer::cli::cache::execute_status()?,
+            CacheCommand::Gc { dry_run, adopt } => windjammer::cli::cache_gc::execute_gc(dry_run, &adopt)?,
+            CacheCommand::GcDaily => windjammer::cli::cache_gc::execute_daily_gc(),
             CacheCommand::Prune { aggressive, force, wait } => windjammer::cli::cache::execute_prune(aggressive, force, wait)?,
             CacheCommand::Warm => windjammer::cli::cache::execute_warm()?,
             CacheCommand::Setup => windjammer::cli::cache::execute_setup()?,

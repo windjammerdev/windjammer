@@ -272,9 +272,16 @@ pub fn user_cache_dir(get: &dyn Fn(&str) -> Option<String>) -> PathBuf {
         .join("windjammer")
 }
 
-/// Free bytes on the filesystem holding `path` (an existing path), or `None` when unknown.
+/// Size and free space of the filesystem holding a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskSpace {
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+}
+
+/// Size and free bytes of the filesystem holding `path` (an existing path), or `None` when unknown.
 #[cfg(unix)]
-pub fn free_disk_bytes(path: &Path) -> Option<u64> {
+pub fn disk_space(path: &Path) -> Option<DiskSpace> {
     let output = std::process::Command::new("df").args(["-Pk"]).arg(path).output().ok()?;
     if !output.status.success() {
         return None;
@@ -282,25 +289,40 @@ pub fn free_disk_bytes(path: &Path) -> Option<u64> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     // Filesystem 1024-blocks Used Available Capacity Mounted on
     let line = stdout.lines().nth(1)?;
-    let avail_kib: u64 = line.split_whitespace().nth(3)?.parse().ok()?;
-    Some(avail_kib.saturating_mul(1024))
+    let mut cols = line.split_whitespace().skip(1);
+    let total_kib: u64 = cols.next()?.parse().ok()?;
+    let avail_kib: u64 = cols.nth(1)?.parse().ok()?;
+    Some(DiskSpace { total_bytes: total_kib.saturating_mul(1024), free_bytes: avail_kib.saturating_mul(1024) })
 }
 
 #[cfg(target_os = "windows")]
-pub fn free_disk_bytes(path: &Path) -> Option<u64> {
-    let output = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-Command", &format!("(Get-Item -LiteralPath '{}').PSDrive.Free", path.display())])
-        .output()
-        .ok()?;
+pub fn disk_space(path: &Path) -> Option<DiskSpace> {
+    let script = format!("$d = (Get-Item -LiteralPath '{}').PSDrive; \"$($d.Used + $d.Free) $($d.Free)\"", path.display());
+    let output = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).output().ok()?;
     if !output.status.success() {
         return None;
     }
-    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut cols = stdout.split_whitespace();
+    let total_bytes: u64 = cols.next()?.parse().ok()?;
+    let free_bytes: u64 = cols.next()?.parse().ok()?;
+    Some(DiskSpace { total_bytes, free_bytes })
 }
 
 #[cfg(not(any(unix, target_os = "windows")))]
-pub fn free_disk_bytes(_path: &Path) -> Option<u64> {
+pub fn disk_space(_path: &Path) -> Option<DiskSpace> {
     None
+}
+
+/// Free bytes on the filesystem holding `path` (an existing path), or `None` when unknown.
+pub fn free_disk_bytes(path: &Path) -> Option<u64> {
+    disk_space(path).map(|d| d.free_bytes)
+}
+
+/// The user's wj configuration file (`~/.wj/config.toml`, next to the installed `~/.wj/bin`), from environment-style
+/// variables (pure).
+pub fn user_config_file(get: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    home_from(get).map(|h| h.join(".wj").join("config.toml"))
 }
 
 // ---- phase counters ---------------------------------------------------------------------------------------------

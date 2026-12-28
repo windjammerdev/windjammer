@@ -87,11 +87,22 @@ pub fn own_tree(tree: &Path) -> Result<OwnedTree, String> {
 #[must_use = "the tree is held only while this value lives"]
 pub struct TreeLock {
     _file: File,
+    /// The cache root's build lease, for a hold that lasts a whole cargo run (`leasing`).
+    _lease: Option<super::machine::Lease>,
+}
+
+impl TreeLock {
+    /// Also lease the cache root `root` for as long as the tree is held: the machine-wide GC, which may run in any
+    /// other process, then leaves the whole root alone.
+    pub fn leasing(mut self, root: &Path) -> Self {
+        self._lease = super::machine::lease_root(root);
+        self
+    }
 }
 
 /// Hold the target tree of `kind` for a build.
 pub fn hold(kind: TargetKind) -> Option<TreeLock> {
-    hold_path(&super::target_dir(kind))
+    hold_path(&super::target_dir(kind)).map(|tree| tree.leasing(&super::cache_root()))
 }
 
 /// Hold the target tree at `tree` for a build.
@@ -116,7 +127,7 @@ pub fn hold_path(tree: &Path) -> Option<TreeLock> {
         // names an earlier holder that still shares it
         let _ = writeln!(file, "{}", std::process::id());
     }
-    Some(TreeLock { _file: file })
+    Some(TreeLock { _file: file, _lease: None })
 }
 
 /// The pid of a live build that holds the target tree at `tree` (or one directly inside it), if any.

@@ -20,18 +20,54 @@ healthy without anyone watching it.
 
 ## The compiler's own size budget
 
-`wj build`, `run`, `test` and `clean` keep wj's generated-project cache (`<cache>/cargo-target/shared`) under
-`WJ_CACHE_MAX_GIB` (default 8). The budget sweep is safe by construction:
+Nobody cleans up after `wj`. Everything it caches on a machine, in every cache root, stays under one budget: the
+smaller of 10% of the disk and 50 GiB. The one way to change it is the user's configuration file:
 
-- It evicts only whole cargo units (a unit's `.fingerprint` directory, `build/` directory and `deps/` files together)
-  or whole `incremental/` sessions, least recently used first. It never deletes a single file from `build/` or
-  `deps/`: that leaves cargo believing a unit is fresh while its outputs (a build script's `bindgen.rs`, an `.rlib`,
-  linker inputs) are gone.
-- It sweeps only a tree that holds the `.wj-cache-root` marker, which wj writes into the trees it creates. A
-  compiler build (`debug/`, `release/`) and any directory wj did not create is never swept.
-- Over budget with nothing safe to evict gives one warning line, not corruption.
+```toml
+# ~/.wj/config.toml
+[cache]
+max_gib = 20
+```
 
-Anything written within the last hour, and any tree a `wj` process holds, is skipped.
+The budget is for the machine, not for a cache root. Each checkout or CI lane can have a root of its own
+(`WJ_CARGO_TARGET_ROOT`), and a hundred roots that each respect a budget still fill a disk. So every `wj` invocation
+registers the root it uses in one index under the platform cache directory (`~/Library/Caches/windjammer/machine` on
+macOS, `${XDG_CACHE_HOME:-~/.cache}/windjammer/machine` on Linux, `%LOCALAPPDATA%\windjammer\machine` on Windows),
+and once a day the first `wj` command to notice starts a GC in the background. The command does not wait for it and
+prints nothing about it; the GC writes one line to `gc.log` in the index directory.
+
+What the GC does, in order:
+
+1. A cache root no `wj` command used for 7 days is removed whole.
+2. In a root still in use, `test-scratch` entries nothing wrote to for 24 hours and one-off directories (`histscrub*`)
+   idle for 7 days are removed.
+3. The sizes of all roots are summed. While the sum is over the budget, the least recently used root is removed
+   whole; the last root needed is trimmed instead: scratch first, then whole cargo units, then the other stores.
+
+`wj cache status` lists every root with its size and last use, the total, the budget and the free disk, and deletes
+nothing. `wj cache gc` runs the GC now; `wj cache gc --dry-run` shows what it would remove. Both print one warning
+line when the disk has less than 50 GiB free.
+
+A cache root from before `wj` kept this index registers the next time a `wj` command uses it. One that nothing will
+use again (the cache of a deleted worktree) is registered by hand, once: `wj cache gc --adopt <dir>` (repeatable)
+dates it by its own files, so a root idle for weeks goes in the same run. `--adopt` refuses a directory that holds
+nothing `wj` wrote.
+
+It is safe by construction:
+
+- A root a build is using is never touched. A build leases its root with a file it rewrites every 30 seconds
+  (`<root>/.wj-leases/`); a lease whose build was killed stops being rewritten and runs out after 5 minutes. A held
+  tree lock and cargo output written within the hour count as use too.
+- Removal is a rename into `<root>/.wj-trash` followed by the delete. A GC that dies in between leaves the item whole
+  in the trash and nothing half-deleted in the cache; the next GC empties the trash.
+- One GC at a time: it holds a file lock on `gc.lock` in the index directory, and a second one steps aside.
+- Inside a cargo tree it evicts only whole cargo units (a unit's `.fingerprint` directory, `build/` directory and
+  `deps/` files together) or whole `incremental/` sessions, least recently used first. It never deletes a single file
+  from `build/` or `deps/`: that leaves cargo believing a unit is fresh while its outputs (a build script's
+  `bindgen.rs`, an `.rlib`, linker inputs) are gone.
+- It deletes only what `wj` wrote: its own stores, and cargo trees that hold the `.wj-cache-root` marker. A compiler
+  build (`cargo-target/debug`, `release`) and any directory wj did not create are reported by `wj cache status` and
+  never deleted.
 
 ## Floors
 
