@@ -1,9 +1,10 @@
 //! The error documentation `wj docs` writes when it is given no query: every code of [`codes::CODES`], grouped by
 //! category, as Markdown or HTML. The JSON form is the `errors.json` of `wj agent-index`
-//! (`agent_index::write_errors_json`).
+//! (`wj agent-index` writes it through [`errors_json`]).
 
 use super::codes::{self, CodeInfo};
 use super::model::{Category, Severity};
+use serde_json::json;
 
 fn heading(c: Category) -> &'static str {
     match c {
@@ -80,6 +81,28 @@ pub fn markdown() -> String {
         }
     }
     md
+}
+
+/// Every code in the diagnostics registry (`registry/diagnostics/`), keyed by code (the `errors.json` artifact).
+pub fn errors_json() -> serde_json::Value {
+    let errors: serde_json::Map<String, serde_json::Value> = codes::all()
+        .map(|c| {
+            (
+                c.code.to_string(),
+                json!({
+                    "code": c.code,
+                    "title": c.title,
+                    "explanation": c.explanation,
+                    "causes": [c.cause],
+                    "solutions": [c.fix],
+                    "example": format!("// Wrong:\n{}\n\n// Correct:\n{}", c.example_bad, c.example_good),
+                    "rust_codes": c.rust_codes,
+                    "maturity": c.maturity_name(),
+                }),
+            )
+        })
+        .collect();
+    json!(errors)
 }
 
 fn escape(s: &str) -> String {
@@ -230,7 +253,13 @@ mod tests {
     fn the_pages_are_deterministic() {
         assert_eq!(markdown(), markdown(), "the Markdown page");
         assert_eq!(html(), html(), "the HTML page");
-        assert_eq!(sections(), sections(), "the sections");
+        let keys = || -> Vec<(&'static str, Vec<&'static str>)> {
+            sections()
+                .into_iter()
+                .map(|(name, list)| (name, list.into_iter().map(|c| c.code).collect()))
+                .collect()
+        };
+        assert_eq!(keys(), keys(), "the sections");
     }
 
     /// `codes::CODES` is the one input of every page; its order is the order of the pages (build.rs sorts the registry files).
@@ -294,8 +323,8 @@ mod tests {
     /// The JSON catalog (`errors.json`) is the same text on every run and lists its entries in sorted order.
     #[test]
     fn the_json_catalog_is_deterministic_and_sorted() {
-        let first = serde_json::to_string_pretty(&crate::agent_index::errors_json()).unwrap();
-        let second = serde_json::to_string_pretty(&crate::agent_index::errors_json()).unwrap();
+        let first = serde_json::to_string_pretty(&errors_json()).unwrap();
+        let second = serde_json::to_string_pretty(&errors_json()).unwrap();
         assert_eq!(first, second);
         let value: serde_json::Value = serde_json::from_str(&first).unwrap();
         let keys: Vec<&str> = value
