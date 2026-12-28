@@ -94,8 +94,25 @@ fn fragment_names(dir: string) -> Vec<string> {
     names
 }
 
+// Files in the fragment dir that would be silently ignored (not `*.md`), README.md and dot files excluded.
+fn stray_files(dir: string) -> Vec<string> {
+    let mut stray: Vec<string> = []
+    let entries = fs.read_dir(dir) ?? []
+    for ent in entries {
+        let name = fs.file_name(ent.path()) ?? ""
+        if ent.is_file() && !name.ends_with(".md") && !name.starts_with(".") {
+            stray.push(name)
+        }
+    }
+    stray.sort()
+    stray
+}
+
 fn check(dir: string) -> int {
     let names = fragment_names(dir)
+    for s in stray_files(dir) {
+        println("warning: ${dir}/${s} is not a .md file and is ignored; rename it to <name>.md")
+    }
     let mut bad = 0
     for n in names {
         let text = fs.read_to_string(dir + "/" + n) ?? ""
@@ -118,7 +135,8 @@ fn is_blank(s: string) -> bool {
 }
 
 // Inserts `bullet` into `lines` under `### cat` of the [Unreleased] section.
-fn insert(lines: Vec<string>, cat: string, bullet: string) -> Vec<string> {
+// `no_append` is the end-of-file mutant: it skips the trailing append and must be caught by the drop check.
+fn insert(lines: Vec<string>, cat: string, bullet: string, no_append: bool) -> Vec<string> {
     let mut found = false
     let mut start: usize = 0
     let mut end: usize = lines.len()
@@ -167,6 +185,10 @@ fn insert(lines: Vec<string>, cat: string, bullet: string) -> Vec<string> {
             out.push(lines[k])
             k = k + 1
         }
+        // the block is the last thing in the file: nothing follows it, so append
+        if at >= lines.len() && !no_append {
+            out.push(bullet)
+        }
         return out
     }
     // no block: a new one after the last non-blank line of the section
@@ -191,7 +213,7 @@ fn insert(lines: Vec<string>, cat: string, bullet: string) -> Vec<string> {
     out
 }
 
-fn collect(dir: string, changelog: string, dry: bool, mutant: bool) -> int {
+fn collect(dir: string, changelog: string, dry: bool, mutant: bool, no_append: bool) -> int {
     let rc = check(dir)
     if rc != 0 {
         return rc
@@ -216,7 +238,7 @@ fn collect(dir: string, changelog: string, dry: bool, mutant: bool) -> int {
         let b = bullet_of(text)
         idx = idx + 1
         // the mutant drops the last fragment on purpose: the check below must catch it
-        let next = if mutant && idx == names.len() { lines } else { insert(lines, category_of(text), b) }
+        let next = if mutant && idx == names.len() { lines } else { insert(lines, category_of(text), b, no_append) }
         // nothing may be dropped: the result grew and holds the bullet
         if next.len() < lines.len() + 1 || !next.contains(b) {
             println("changelog: dropped ${n}")
@@ -257,9 +279,27 @@ fn expect(ok: bool, what: string) -> int {
     1
 }
 
-// Runs the checker and the collector over tests/changelog_fragments. With `mutant` the collector drops a
-// fragment, and the selftest must then fail (exit 1): that is the must-fail proof of the drop check.
-fn selftest(fixtures: string, mutant: bool) -> int {
+// Folds `frag_src` into a copy of `before` under `work` and compares with `expected`. Returns the failed-check count.
+fn fold_case(fixtures: string, work: string, label: string, frag_src: string, before: string, expected: string, mutant: bool, no_append: bool) -> int {
+    let mut failed = 0
+    let _ = fs.create_dir_all(work + "/frag")
+    for n in fragment_names(frag_src) {
+        let _ = fs.write(work + "/frag/" + n, fs.read_to_string(frag_src + "/" + n) ?? "")
+    }
+    let _ = fs.write(work + "/CHANGELOG.md", fs.read_to_string(before) ?? "")
+    let rc = collect(work + "/frag", work + "/CHANGELOG.md", false, mutant, no_append)
+    failed = failed + expect(rc == 0, "${label}: collector exits 0 (got ${rc})")
+    let got = fs.read_to_string(work + "/CHANGELOG.md") ?? ""
+    let want = fs.read_to_string(expected) ?? "missing"
+    failed = failed + expect(got == want, "${label}: folded changelog equals ${expected}")
+    failed = failed + expect(fragment_names(work + "/frag").len() == 0, "${label}: fragments deleted after folding")
+    failed
+}
+
+// Runs the checker and the collector over tests/changelog_fragments. mode 0 is the real run; mode 1 makes the
+// collector drop a fragment; mode 2 makes it skip the end-of-file append. A mutant run must fail (exit 1): that is
+// the must-fail proof of the drop check.
+fn selftest(fixtures: string, mode: int) -> int {
     let mut failed = 0
     failed = failed + expect(check(fixtures + "/good") == 0, "valid fragments pass --check")
     let entries = fs.read_dir(fixtures) ?? []
@@ -272,26 +312,30 @@ fn selftest(fixtures: string, mutant: bool) -> int {
         }
     }
     failed = failed + expect(bad_seen >= 5, "at least 5 malformed fixtures present (${bad_seen})")
-    let tag = if mutant { "mutant" } else { "plain" }
-    let work = env::temp_dir() + "/changelog-selftest-" + tag
+    // a unique scratch dir per run, so concurrent runs cannot collide
+    let work = env::temp_dir() + "/changelog-selftest-${process.pid()}-${mode}"
     let _ = fs.remove_dir_all(work)
-    let _ = fs.create_dir_all(work + "/frag")
-    for n in fragment_names(fixtures + "/good") {
-        let _ = fs.write(work + "/frag/" + n, fs.read_to_string(fixtures + "/good/" + n) ?? "")
-    }
-    let _ = fs.write(work + "/CHANGELOG.md", fs.read_to_string(fixtures + "/before.md") ?? "")
-    let rc = collect(work + "/frag", work + "/CHANGELOG.md", false, mutant)
-    failed = failed + expect(rc == 0, "collector exits 0 (got ${rc})")
-    let got = fs.read_to_string(work + "/CHANGELOG.md") ?? ""
-    let want = fs.read_to_string(fixtures + "/expected.md") ?? "missing"
-    failed = failed + expect(got == want, "folded changelog equals expected.md")
-    failed = failed + expect(fragment_names(work + "/frag").len() == 0, "fragments deleted after folding")
+    failed = failed + fold_case(fixtures, work + "/main", "main", fixtures + "/good", fixtures + "/before.md", fixtures + "/expected.md", mode == 1, false)
+    failed = failed + fold_case(fixtures, work + "/eof", "eof", fixtures + "/eof_good", fixtures + "/eof_before.md", fixtures + "/eof_expected.md", false, mode == 2)
     let _ = fs.remove_dir_all(work)
     if failed > 0 {
         println("selftest: ${failed} check(s) failed")
         return 1
     }
     println("selftest: all checks passed")
+    0
+}
+
+// Both mutants must make the selftest fail. Exit 1 when both are caught (the mutant contract), 0 when one survived.
+fn selftest_mutants(fixtures: string) -> int {
+    let drop_rc = selftest(fixtures, 1)
+    let eof_rc = selftest(fixtures, 2)
+    let caught = (if drop_rc == 1 { 1 } else { 0 }) + (if eof_rc == 1 { 1 } else { 0 })
+    println("mutants caught: ${caught}/2 (drop-fragment ${drop_rc == 1}, end-of-file-append ${eof_rc == 1})")
+    if caught == 2 {
+        return 1
+    }
+    println("selftest FAIL: a mutant survived")
     0
 }
 
@@ -319,6 +363,6 @@ fn main() {
     }
     let dir = if pos.len() > 0 { pos[0] } else { "changelog.d" }
     let changelog = if pos.len() > 1 { pos[1] } else { "CHANGELOG.md" }
-    let rc = if selftest_mode { selftest("tests/changelog_fragments", mutant) } else if mode_check { check(dir) } else { collect(dir, changelog, dry, false) }
+    let rc = if selftest_mode { if mutant { selftest_mutants("tests/changelog_fragments") } else { selftest("tests/changelog_fragments", 0) } } else if mode_check { check(dir) } else { collect(dir, changelog, dry, false, false) }
     process.exit(rc)
 }
