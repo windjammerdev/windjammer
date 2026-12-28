@@ -3,7 +3,7 @@
 //!
 //! Decided by declaration: the dependency's sources (the files `dep_sources` already parses for the effect pass)
 //! are resolved by the resolver the program itself is resolved with, and the import's path is looked up from the
-//! dependency's root with the same rule `resolve::check_imports` applies inside the program. An import is reported
+//! dependency's root with the same rule `resolve::bad_imports` applies inside the program. An import is reported
 //! only when that lookup finds no declaration and stops at a module whose declarations were read. Never judged: a crate `wj.toml` does not declare or that is not a
 //! Windjammer source dependency (ADR-0026: a Rust crate needs no surface), a dependency with a file that does not
 //! parse (the item may be in it), a path that leaves the dependency through one of its own imports (found as

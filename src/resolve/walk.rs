@@ -2,6 +2,7 @@
 
 use super::collect::{Body, BodyCode};
 use super::def::{DefId, DefKind};
+use super::glob_clash::NameUse;
 use super::lookup::{Found, Ns};
 use super::lookup_walk::Lookups;
 use super::paths::Ctx;
@@ -19,6 +20,9 @@ pub struct Walked {
     pub ambiguous_methods: Vec<AmbiguousMethod>,
     pub open_trait_calls: Vec<OpenTraitCall>,
     pub extension_calls: Vec<ExtensionCall>,
+    /// Every name a body looks up in its module's scope (not a local), where it is written: what two globs may both offer
+    /// (`glob_clash`, WJ0215).
+    pub names: Vec<NameUse>,
 }
 
 /// Resolve every call in every collected body.
@@ -28,6 +32,7 @@ pub fn resolve_bodies(c: &Lookups<'_, '_>) -> Walked {
     let mut ambiguous = Vec::new();
     let mut open = Vec::new();
     let mut extensions = Vec::new();
+    let mut names = Vec::new();
     for body in &c.bodies {
         let generics: Vec<String> = body.generics.clone();
         let ctx = Ctx {
@@ -47,6 +52,7 @@ pub fn resolve_bodies(c: &Lookups<'_, '_>) -> Walked {
             ambiguous: &mut ambiguous,
             open: &mut open,
             extensions: &mut extensions,
+            names: &mut names,
         };
         w.run();
     }
@@ -56,6 +62,7 @@ pub fn resolve_bodies(c: &Lookups<'_, '_>) -> Walked {
         ambiguous_methods: ambiguous,
         open_trait_calls: open,
         extension_calls: extensions,
+        names,
     }
 }
 
@@ -82,6 +89,7 @@ struct Walker<'w, 'c, 'a> {
     ambiguous: &'w mut Vec<AmbiguousMethod>,
     open: &'w mut Vec<OpenTraitCall>,
     extensions: &'w mut Vec<ExtensionCall>,
+    names: &'w mut Vec<NameUse>,
 }
 
 impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
@@ -614,6 +622,7 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         if self.is_local(name) {
             return;
         }
+        self.name_use(name, e);
         let res = if name.contains("::") {
             let segs: Vec<&str> = name.split("::").collect();
             self.c.resolve_path(&self.ctx, &segs)
@@ -625,6 +634,16 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
                 self.refs.push(FnRef { enclosing: self.body.owner, def: id, location: e.location() });
             }
         }
+    }
+
+    /// Record the scope lookup `written` (`f`, `a::f`) starts with: its first segment, in the value namespace when it is the
+    /// whole name, else in the type namespace (a module or a type).
+    fn name_use(&mut self, written: &str, e: &Expression<'_>) {
+        let (name, ns) = match written.split_once("::") {
+            Some((head, _)) => (head, Ns::Type),
+            None => (written, Ns::Value),
+        };
+        self.names.push(NameUse { module: self.ctx.module, name: name.to_string(), ns, location: e.location() });
     }
 
     fn push(&mut self, e: &Expression<'_>, kind: CallKind, callee: String, argc: usize, res: Res) {
@@ -669,11 +688,13 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             let res = if self.is_local(name) {
                 Res::Local(name.clone())
             } else {
+                self.name_use(name, callee);
                 self.c.resolve_free(&self.ctx, name)
             };
             self.push_with_callee(call, callee, CallKind::Free, name.clone(), argc, res);
             return;
         }
+        self.name_use(name, callee);
         let segs: Vec<&str> = name.split("::").collect();
         let res = self.c.resolve_path(&self.ctx, &segs);
         self.push_with_callee(call, callee, CallKind::Path, name.clone(), argc, res);

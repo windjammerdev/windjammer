@@ -17,7 +17,9 @@
 //! (`stdlib_surface::std_modules::is_pure`, in the one std module table) stays reachable as it is.
 //!
 //! `WJ0215` for a program definition whose name a module-level std glob also brings into the module (`use std::math::*`
-//! next to `fn sqrt`): the resolver's rule (`resolve::StdGlobClash`), judged over the program's own files.
+//! next to `fn sqrt`), and for a used name two module-level globs both offer (`use a::*` and `use b::*` with a `pick`
+//! each), at the use: the resolver's rules (`resolve::StdGlobClash`, `resolve::GlobUseClash`), judged over the program's
+//! own files.
 
 use super::front::Parsed;
 use super::locate::Locator;
@@ -135,6 +137,7 @@ fn walk_inputs(
     }
     if own {
         glob_clashes(&lookups, parsed, out);
+        glob_use_clashes(&lookups, parsed, out);
     }
 }
 
@@ -178,6 +181,53 @@ fn glob_clashes(lookups: &Lookups<'_, '_>, parsed: &[&Parsed], out: &mut Vec<Dia
         out.push(d.with_help(format!(
             "rename `{}`, or import what the module uses from `std::{}` by name (`use std::{}::{{..}}`) instead of the glob",
             c.name, c.std_module, c.std_module
+        )));
+    }
+}
+
+/// `WJ0215` at a use: a name the program uses that two or more module-level globs offer (`use a::*` and `use b::*` both
+/// with a `pick`, `use std::strings::*` and `use std::regex::*` both declaring `split`, or one of each). Which one the
+/// use means is written nowhere, so it is an error where the name is written. The rule is the resolver's
+/// (`resolve::GlobUseClash`).
+fn glob_use_clashes(lookups: &Lookups<'_, '_>, parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
+    for c in lookups.glob_use_clashes(std_declared) {
+        let span = c.location.as_ref().and_then(|l| {
+            let p = parsed
+                .iter()
+                .find(|p| Path::new(&p.file) == l.file.as_path())?;
+            let ix = SourceIndex::new(p.file.clone(), &p.text);
+            Locator::new(&ix).word(&c.location, &c.name)
+        });
+        let at = match (&span, &c.location) {
+            (Some(sp), _) => format!("{}:{}", sp.file, sp.line_start),
+            (None, Some(l)) => format!("{}:{}", l.file.display(), l.line),
+            (None, None) => lookups.defs.get(c.module).path.clone(),
+        };
+        let offered = c
+            .offers
+            .iter()
+            .map(|o| format!("`{}`", o.path))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        let mut d = Diagnostic::error(
+            "WJ0215",
+            format!(
+                "`{}` at {at} is ambiguous: module-level globs bring in {offered}",
+                c.name
+            ),
+        );
+        if let Some(sp) = span {
+            d = d.at(sp.with_label(format!("{} globs offer `{}`", c.offers.len(), c.name)));
+        }
+        for o in &c.offers {
+            d = d.with_note(match &o.glob_location {
+                Some(l) => format!("`use {}` at {}:{} brings in `{}`", o.glob, l.file.display(), l.line, o.path),
+                None => format!("`use {}` brings in `{}`", o.glob, o.path),
+            });
+        }
+        out.push(d.with_help(format!(
+            "import the one this module means by name (`use {}`), or write its path at the use",
+            c.offers[0].path
         )));
     }
 }
