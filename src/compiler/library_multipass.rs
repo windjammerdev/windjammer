@@ -3,6 +3,7 @@
 use super::library_ir_lowering::LibraryIrLowering;
 use super::restored_module_signatures::{RestoredModuleSignatures, SkippedModule};
 use crate::analyzer::{Analyzer, SignatureRegistry};
+use crate::codegen::rust::generator::package_scope::PackageScope;
 use crate::codegen::rust::CodeGenerator;
 use crate::metadata::{metadata_function_sig_from_analyzer, CrateMetadata};
 use crate::parser::ast::core::Item;
@@ -1010,8 +1011,12 @@ pub(crate) fn build_library_multipass(
     let mut ir_functions_by_index: Vec<Option<Vec<crate::ir::node::IrFunction>>> =
         vec![None; sources.len()];
     {
-        let mut ir =
-            LibraryIrLowering::new(&global_struct_fields, &parsed_programs, external_paths);
+        let mut ir = LibraryIrLowering::new(
+            &global_struct_fields,
+            &parsed_programs,
+            external_paths,
+            |i| std_stubs.is_stub(&sources[i].0),
+        );
         // Rounds until callers and callees agree on value-formal modes (value_formal_fixed_point).
         for round in 1..=super::value_formal_fixed_point::MAX_ROUNDS {
             ir.start_round();
@@ -1042,19 +1047,8 @@ pub(crate) fn build_library_multipass(
     // IR sync can re-promote field-forward helpers to MutBorrowed from analyzer
     // body classification — restore owned formals again for call-site codegen.
     {
-        let program_refs: Vec<&crate::parser::Program> = parsed_programs.iter().collect();
         let reg = global_mut(&report, &mut final_global_registry);
-        crate::compiler::multipass_bare_pass_demotion::restore_pub_owned_non_copy_api_formals(
-            reg,
-            &program_refs,
-        );
-        crate::compiler::multipass_bare_pass_demotion::restore_owned_formals_forwarded_to_owned_callees(
-            reg,
-            &program_refs,
-        );
-        // 4B-a / `.wj.meta` alias inserts re-apply `strings.wj` owned stubs
-        // (`len` → `strings::len`). Runtime AsRef/&str must win before codegen.
-        reg.restore_runtime_borrowed_strings_signatures();
+        restore_registry_after_ir_sync(reg, &parsed_programs);
         // The restores above predict formals; the spelled value formals are the IR's: it has the last word.
         publish_value_formals(&formal_scope, reg, &sources, &ir_functions_by_index, &step4b_analyses);
         restored_signatures.assert_into(reg);
@@ -1144,7 +1138,7 @@ pub(crate) fn build_library_multipass(
     }
 
     // Wrap shared data in Arcs for parallel access.
-    let type_defining_modules_arc = std::sync::Arc::new(type_defining_modules);
+    let package = PackageScope::new(&src_base, &sources, &parsed_programs, type_defining_modules);
     let extern_submodule_qualifiers_arc = std::sync::Arc::new(extern_submodule_qualifiers);
     let global_explicit_copy_structs_arc = std::sync::Arc::new(global_explicit_copy_structs);
     let codegen_copy_types = copy_types_for_codegen(&global_copy_structs, &parsed_programs, &global_non_copy_types);
@@ -1290,10 +1284,10 @@ pub(crate) fn build_library_multipass(
             codegen.set_output_position(&analysis.output_file, output, src_base.as_path());
             codegen.set_source_file(file);
             codegen.set_library_source_root(src_base.clone());
-            codegen.set_package_scope(&type_defining_modules_arc, &sources, &parsed_programs);
             codegen.set_extern_submodule_qualifiers((*extern_submodule_qualifiers_arc).clone());
             codegen.set_analyzed_trait_methods(merged_trait_methods);
             codegen.set_shared_numeric_inference(std::sync::Arc::clone(&global_numeric_inference));
+            codegen.enter_package(&package, program);
             codegen.set_serde_available(project_has_serde);
             if let Some(ir_functions) = ir_functions_by_index_arc[*i].clone() {
                 codegen.set_ir_functions(ir_functions);
@@ -1659,16 +1653,8 @@ fn run_parallel_numeric_inference(
 ) -> crate::ir::numeric_bridge::UnifiedNumericInference {
     use crate::ir::numeric_bridge::UnifiedNumericInference;
 
-    let mut global = UnifiedNumericInference::new();
-    if !external_paths.is_empty() {
-        global.set_external_crate_metadata_paths(external_paths);
-        for (key, dir) in external_paths.iter() {
-            for name in crate::metadata::load_string_const_names(dir) {
-                global.register_string_const(&name);
-            }
-            global.add_external_crate_consts(key, crate::metadata::load_const_types_from_metadata(dir));
-        }
-    }
+    let mut global =
+        super::library_codegen_inputs::numeric_inference_with_dependencies(external_paths);
     global.set_global_function_signatures(global_float_signatures);
     global.set_global_struct_field_types(global_struct_fields);
     global.set_struct_defining_module_paths(struct_defining_module_paths.clone());
@@ -1793,6 +1779,24 @@ fn keep_own_definitions(
             local.signatures.insert(name.clone(), own.clone());
         }
     }
+}
+
+/// Undo what the IR ownership sync re-promoted: owned formals of public non-Copy APIs and of forwarders to owned
+/// callees, and the runtime-borrowed string signatures (`len` -> `strings::len`, re-applied by `.wj.meta` alias
+/// inserts), so call-site codegen sees the owned/borrowed split the runtime needs.
+fn restore_registry_after_ir_sync(reg: &mut SignatureRegistry, programs: &[crate::parser::Program<'static>]) {
+    let program_refs: Vec<&crate::parser::Program> = programs.iter().collect();
+    crate::compiler::multipass_bare_pass_demotion::restore_pub_owned_non_copy_api_formals(
+        reg,
+        &program_refs,
+    );
+    crate::compiler::multipass_bare_pass_demotion::restore_owned_formals_forwarded_to_owned_callees(
+        reg,
+        &program_refs,
+    );
+    // 4B-a / `.wj.meta` alias inserts re-apply `strings.wj` owned stubs
+    // (`len` → `strings::len`). Runtime AsRef/&str must win before codegen.
+    reg.restore_runtime_borrowed_strings_signatures();
 }
 
 /// Publish every file's solved value-formal modes (convergence O4); true when one changed.

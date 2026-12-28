@@ -594,7 +594,9 @@ impl<'ast> CodeGenerator<'ast> {
         let separator = match object {
             Expression::Identifier { name, .. }
                 if name.contains("::")
-                    || (!name.is_empty() && name.chars().next().unwrap().is_uppercase())
+                    || (!self.identifier_names_constant(name)
+                        && !name.is_empty()
+                        && name.chars().next().unwrap().is_uppercase())
                     || self.identifier_is_static_call_root(name) =>
             {
                 "::" // Module path: std::fs, mime::CONST, Type::assoc
