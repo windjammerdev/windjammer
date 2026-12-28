@@ -8,7 +8,9 @@ wj-gpu-runtime-selftest|sh scripts/verify-wj-gpu-runtime.sh --self-test
 wj-gpu-mutations-selftest|sh scripts/verify-wj-gpu-mutations.sh --self-test
 wj-gpu-runtime-tests|cargo test -p wj_gpu --no-default-features --locked
 linux:wj-gpu-mutant-g2|sh scripts/verify-wj-gpu-mutations.sh g2
+linux:wj-gpu-mutant-ids|sh scripts/verify-wj-gpu-mutations.sh ids
 linux:wj-gpu-mutant-g3|sh scripts/verify-wj-gpu-mutations.sh g3
+linux:wj-gpu-mutant-strand|sh scripts/verify-wj-gpu-mutations.sh strand
 linux:wj-gpu-mutant-g4|sh scripts/verify-wj-gpu-mutations.sh g4
 linux:wj-gpu-mutant-g6|sh scripts/verify-wj-gpu-mutations.sh g6
 linux:wj-gpu-mutant-g6-backend|sh scripts/verify-wj-gpu-mutations.sh g6-backend
@@ -31,4 +33,7 @@ linux:wj-gpu-mutant-lifecycle-drop|sh scripts/verify-wj-gpu-mutations.sh lifecyc
 linux:wj-gpu-mutant-lifecycle-open|sh scripts/verify-wj-gpu-mutations.sh lifecycle-open
 linux:wj-gpu-mutant-instance-per-open|sh scripts/verify-wj-gpu-mutations.sh instance-per-open
 linux:wj-gpu-mutant-device-leak|sh scripts/verify-wj-gpu-mutations.sh device-leak
+linux:wj-gpu-mutant-info-ids|sh scripts/verify-wj-gpu-mutations.sh info-ids
+linux:wj-gpu-mutant-depth-always|sh scripts/verify-wj-gpu-mutations.sh depth-always
+linux:wj-gpu-mutant-dispatch-short|sh scripts/verify-wj-gpu-mutations.sh dispatch-short
 linux:wj-gpu-mutant-open-admits-software|sh scripts/verify-wj-gpu-mutations.sh open-admits-software

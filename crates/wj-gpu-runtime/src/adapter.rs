@@ -1,15 +1,33 @@
-//! Adapter policy (gate G2): software adapters are refused, hardware is preferred.
+//! Adapter policy (gate G2): software adapters are refused, hardware is preferred. A software adapter is recognized
+//! in three layers, in order: its device type (cpu), its vendor and device ids, and as a second layer the names of
+//! known software rasterizers in its name or driver string. Mesa's software rasterizers (llvmpipe, lavapipe) are not
+//! in the id table: they report Vulkan's Mesa vendor id 0x10005 with device 0, which Mesa's hardware drivers such as
+//! Honeykrisp (Apple Silicon) report too. They are refused by their cpu type and their llvmpipe name.
 
 use crate::backend::{AdapterInfo, DeviceKind};
+
+/// `(vendor, device, what)`: the vendor and device ids of software adapters, as the driver reports them (Vulkan
+/// `vendorID` / `deviceID`, D3D12 `VendorId` / `DeviceId`; a PCI id or a Khronos-registered vendor id). Only exact
+/// pairs that no hardware reports.
+const SOFTWARE_IDS: [(u32, u32, &str); 2] = [
+    (0x1AE0, 0xC0DE, "swiftshader"),
+    (0x1414, 0x8C, "warp, the microsoft basic render driver"),
+];
 
 /// Lower-case fragments of the names and drivers of software rasterizers.
 const SOFTWARE_MARKERS: [&str; 5] =
     ["llvmpipe", "lavapipe", "swiftshader", "warp", "microsoft basic render driver"];
 
-/// `Err` naming the adapter when it is a CPU adapter or a known software driver.
+/// `Err` naming the adapter when it is a CPU adapter, has the vendor and device ids of a software adapter, or is a known software
+/// driver by name.
 pub fn check_adapter(info: &AdapterInfo) -> Result<(), String> {
     if info.kind == DeviceKind::Cpu {
         return Err(refusal(info, "its device type is cpu"));
+    }
+    for (vendor, device, what) in SOFTWARE_IDS.iter() {
+        if info.vendor == *vendor && info.device == *device {
+            return Err(refusal(info, &format!("its vendor and device ids are those of {}", what)));
+        }
     }
     let name = info.name.to_lowercase();
     let driver = info.driver.to_lowercase();
@@ -23,12 +41,14 @@ pub fn check_adapter(info: &AdapterInfo) -> Result<(), String> {
 
 fn refusal(info: &AdapterInfo, why: &str) -> String {
     format!(
-        "refusing software adapter \"{}\" (backend {}, driver \"{}\", type {}): {}; wj_gpu needs a hardware GPU \
-         (llvmpipe, lavapipe, SwiftShader and WARP are refused)",
+        "refusing software adapter \"{}\" (backend {}, driver \"{}\", type {}, vendor {:#06x}, device {:#06x}): {}; \
+         wj_gpu needs a hardware GPU (llvmpipe, lavapipe, SwiftShader and WARP are refused)",
         info.name,
         info.backend,
         info.driver,
         info.kind.name(),
+        info.vendor,
+        info.device,
         why
     )
 }
