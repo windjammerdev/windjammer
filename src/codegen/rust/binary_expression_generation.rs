@@ -1339,11 +1339,7 @@ impl<'ast> CodeGenerator<'ast> {
         let Expression::Binary { op: child, .. } = operand else {
             return if is_right { self.generate_value_operand(operand) } else { self.generate_left_operand(operand) };
         };
-        let child_is_cmp = matches!(child, BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge);
-        let needs_parens = operators::op_precedence(child) < operators::op_precedence(op)
-            || (parent_is_cmp && child_is_cmp)
-            || operators::bitwise_under_comparison(op, child)
-            || (is_right && operators::binary_rhs_needs_parens_for_rust_left_assoc(op, child));
+        let needs_parens = operators::binary_operand_needs_parens(op, child, is_right, parent_is_cmp);
         let text = self.generate_expression(operand);
         if needs_parens { format!("({text})") } else { text }
     }
