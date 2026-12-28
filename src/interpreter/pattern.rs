@@ -1,6 +1,6 @@
 //! Pattern matching with optional by-reference bindings (`&mut` scrutinees).
 
-use super::engine::Interpreter;
+use super::engine::{Import, Interpreter};
 use super::value::*;
 use crate::parser::{EnumPatternBinding, Literal, Pattern};
 use std::rc::Rc;
@@ -98,6 +98,13 @@ impl Interpreter {
                         _ => false,
                     };
                 }
+                // A name declared `const` (here, imported, or by path) is compared by value, never bound.
+                // Only the declaration decides; capitalization plays no part.
+                if matches!(pat, Pattern::Identifier(_)) {
+                    if let Some(eq) = self.const_pattern_eq(name, v) {
+                        return eq;
+                    }
+                }
                 bind_val(name.as_str(), binds, v, place, by_ref);
                 true
             }
@@ -153,6 +160,81 @@ impl Interpreter {
         }
     }
 
+    /// If `name` (as written in a pattern) is declared `const`, whether `v` equals that const's value.
+    /// `None`: not a const, so the pattern binds.
+    fn const_pattern_eq(&mut self, name: &str, v: &Value) -> Option<bool> {
+        let (m, n) = self.pattern_const(self.scope.module, name)?;
+        let want = self.global_value(m, &n).ok()?;
+        let want = super::place::deref_value(want).ok()?;
+        let got = super::place::deref_value(v.clone()).unwrap_or_else(|_| v.clone());
+        Some(want.structural_eq(&got))
+    }
+
+    /// The `const` a pattern name denotes, as (declaring module, name): a const of `module`, one it
+    /// imports (`use m::NAME`, a glob), or one named by a path (`crate::m::NAME`, `m::NAME`, `super::NAME`).
+    pub(crate) fn pattern_const(&self, module: usize, name: &str) -> Option<(usize, String)> {
+        let segs: Vec<&str> = name.split("::").collect();
+        self.const_path(module, &segs, 0)
+    }
+
+    fn const_path(&self, module: usize, segs: &[&str], depth: usize) -> Option<(usize, String)> {
+        if depth > 16 || segs.is_empty() {
+            return None;
+        }
+        let mut module = module;
+        let mut segs = segs;
+        while segs.len() > 1 && matches!(segs[0], "crate" | "self" | "super") {
+            module = match segs[0] {
+                "crate" => self.crate_root_module(module),
+                "super" => self.modules[module].parent.unwrap_or(0),
+                _ => module,
+            };
+            segs = &segs[1..];
+        }
+        let first = segs[0];
+        let tail = &segs[1..];
+        // the module and its function-body `use` overlays, innermost first
+        let chain = || {
+            let mut m = Some(module);
+            std::iter::from_fn(move || {
+                let cur = m?;
+                m = self.modules[cur].fallback;
+                Some(cur)
+            })
+        };
+        if tail.is_empty() {
+            if let Some(m) = chain().find(|m| self.modules[*m].const_values.contains(first)) {
+                return Some((m, first.to_string()));
+            }
+            return match chain().find_map(|m| self.modules[m].imports.get(first)) {
+                Some(Import::Item(im, n)) => {
+                    let parts: Vec<&str> = n.split("::").collect();
+                    self.const_path(*im, &parts, depth + 1)
+                }
+                Some(Import::Both(_, im, n)) => self.const_path(*im, &[n.as_str()], depth + 1),
+                _ => None,
+            };
+        }
+        if let Some(&child) = self.modules[module].children.get(first) {
+            return self.const_path(child, tail, depth + 1);
+        }
+        match chain().find_map(|m| self.modules[m].imports.get(first)) {
+            Some(Import::Module(m)) => self.const_path(*m, tail, depth + 1),
+            Some(Import::Both(m, _, _)) => self.const_path(*m, tail, depth + 1),
+            Some(Import::Item(im, n)) => {
+                let mut parts: Vec<&str> = n.split("::").collect();
+                parts.extend_from_slice(tail);
+                self.const_path(*im, &parts, depth + 1)
+            }
+            _ => None,
+        }
+    }
+
+    /// Is `name` declared `const` in any module? (A conservative refusal for the JIT, which has no module.)
+    pub(crate) fn any_const_named(&self, name: &str) -> bool {
+        self.modules.iter().any(|m| m.const_values.contains(name))
+    }
+
     pub(crate) fn is_known_variant_name(&self, name: &str) -> bool {
         self.enums.values().any(|d| d.variants.iter().any(|v| v.name == name))
             && !self.structs.contains_key(name)
@@ -179,6 +261,9 @@ impl Interpreter {
                 EnumPatternBinding::None | EnumPatternBinding::Wildcard => true,
                 EnumPatternBinding::Single(b) => {
                     if let Some((_, fv)) = s.fields.first() {
+                        if let Some(eq) = self.const_pattern_eq(b, fv) {
+                            return eq;
+                        }
                         let sub = place.map(|p| p.proj(Proj::Field(s.fields[0].0.clone())));
                         match (by_ref, &sub) {
                             (true, Some(sp)) => binds.push((b.as_str(), Value::Ref(Box::new(sp.clone())))),
@@ -222,6 +307,9 @@ impl Interpreter {
                 if vs.len() != 1 {
                     // Single binding to a multi-field variant binds nothing sensible
                     return false;
+                }
+                if let Some(eq) = self.const_pattern_eq(b, &vs[0]) {
+                    return eq;
                 }
                 let sub = place.map(|p| p.proj(Proj::Index(0)));
                 match (by_ref, &sub) {
