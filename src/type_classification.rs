@@ -284,6 +284,25 @@ pub const OWNED_STR_SLOT_CONTAINER_NAMES: &[&str] = &[
     "ConcurrentMap",
 ];
 
+/// Why a type can never be encoded as JSON, whatever its arguments: the one classifier behind both the serde derive
+/// decision (`codegen/rust/trait_derivation.rs`) and `WJ0224` (`check/json_serde.rs`), so the two cannot disagree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JsonUnencodable {
+    /// a function, closure or trait-object type
+    Callable,
+    /// a raw pointer (`*const T`, `*mut T`)
+    RawPointer,
+}
+
+pub fn json_unencodable(ty: &crate::parser::Type) -> Option<JsonUnencodable> {
+    use crate::parser::Type;
+    match ty {
+        Type::FunctionPointer { .. } | Type::ClosureTrait { .. } | Type::TraitObject(_) | Type::ImplTrait(_) => Some(JsonUnencodable::Callable),
+        Type::RawPointer { .. } => Some(JsonUnencodable::RawPointer),
+        _ => None,
+    }
+}
+
 /// Leaf type name from a possibly qualified or generic type string.
 pub fn type_name_leaf(name: &str) -> &str {
     let base = name.split('<').next().unwrap_or(name);

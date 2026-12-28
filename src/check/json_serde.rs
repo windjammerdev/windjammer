@@ -60,12 +60,14 @@ fn blocked(t: &Type, bad: &HashMap<String, String>) -> Option<(String, String)> 
         bad.get(leaf).map(|why| (leaf.to_string(), why.clone()))
     };
     match t {
-        Type::FunctionPointer { .. } | Type::ClosureTrait { .. } | Type::TraitObject(_) | Type::ImplTrait(_) => {
-            Some(("this type".to_string(), "it holds a function or trait-object type, which JSON cannot represent".to_string()))
+        _ if crate::type_classification::json_unencodable(t) == Some(crate::type_classification::JsonUnencodable::Callable) => {
+            Some(("this type".to_string(), "a function or trait-object type".to_string()))
+        }
+        _ if crate::type_classification::json_unencodable(t).is_some() => {
+            Some(("this type".to_string(), "a raw pointer".to_string()))
         }
         Type::Vec(inner) | Type::Option(inner) | Type::Reference(inner) | Type::MutableReference(inner) | Type::Array(inner, _) => blocked(inner, bad),
         Type::Result(a, b) => blocked(a, bad).or_else(|| blocked(b, bad)),
-        Type::RawPointer { .. } => Some(("this type".to_string(), "it holds a raw pointer, which JSON cannot represent".to_string())),
         Type::Tuple(items) => items.iter().find_map(|i| blocked(i, bad)),
         Type::Parameterized(base, args) => named(base).or_else(|| args.iter().find_map(|a| blocked(a, bad))),
         Type::Custom(n) => named(n),
@@ -86,7 +88,7 @@ fn incapable(decls: &Decls) -> HashMap<String, String> {
             let found = members.iter().find_map(|(label, t)| {
                 blocked(t, &bad).map(|(via, why)| {
                     if via == "this type" {
-                        format!("its member `{label}` has a function or trait-object type, which JSON cannot represent")
+                        format!("its member `{label}` has {why}, which JSON cannot represent")
                     } else {
                         format!("its member `{label}` holds `{via}`, which cannot be encoded ({why})")
                     }
@@ -197,6 +199,7 @@ impl Uses<'_, '_> {
     fn report(&mut self, t: &Type, word: &str, loc: &SourceLocation) {
         let Some((name, why)) = blocked(t, self.bad) else { return };
         let shown = if name == "this type" { "the value".to_string() } else { format!("`{name}`") };
+        let why = if name == "this type" { format!("it holds {why}, which JSON cannot represent") } else { why };
         let mut d = Diagnostic::error(CODE, format!("{shown} cannot be converted to JSON: {why}"));
         if let Some(sp) = self.loc.word(loc, word) {
             d = d.at(sp.with_label(format!("`json.{word}` needs every field to be encodable")));

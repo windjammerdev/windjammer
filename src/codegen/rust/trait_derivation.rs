@@ -204,16 +204,20 @@ impl CodeGenerator<'_> {
     }
 
     /// False when `ty` (transitively through the structs and enums the program declares, in any module) holds a
-    /// type that cannot implement `Serialize`: a function or trait-object type, a type from another crate that does
+    /// type that cannot implement `Serialize`: a function, trait-object or raw-pointer type, a type from another crate that does
     /// not derive it, or a project type with such a field. `seen` holds the project types already under judgment: a
     /// type met again is assumed capable, so a cycle fails only through a field that is not (the greatest fixed
     /// point of "every field is capable"); one set per query is sound because a single failure fails the query.
     fn type_is_serde_derivable(&self, ty: &Type, seen: &mut std::collections::HashSet<String>) -> bool {
+        if crate::type_classification::json_unencodable(ty).is_some() {
+            return false;
+        }
         match ty {
             Type::Vec(inner)
             | Type::Option(inner)
             | Type::Reference(inner)
             | Type::MutableReference(inner) => self.type_is_serde_derivable(inner, seen),
+            Type::Result(ok, err) => self.type_is_serde_derivable(ok, seen) && self.type_is_serde_derivable(err, seen),
             Type::Tuple(items) => items.iter().all(|t| self.type_is_serde_derivable(t, seen)),
             Type::Array(inner, _) => self.type_is_serde_derivable(inner, seen),
             Type::Parameterized(base, args) => {
@@ -221,7 +225,6 @@ impl CodeGenerator<'_> {
                     && args.iter().all(|a| self.type_is_serde_derivable(a, seen))
             }
             Type::Custom(name) => self.named_type_is_serde_derivable(name, seen),
-            Type::FunctionPointer { .. } | Type::ClosureTrait { .. } | Type::TraitObject(_) | Type::ImplTrait(_) => false,
             _ => true,
         }
     }

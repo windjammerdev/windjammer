@@ -92,8 +92,9 @@ fn field_type_in_a_file_without_json_is_derived_with_its_holder() {
     assert!(out["inner"].contains("use serde::{Serialize, Deserialize};"), "inner.rs must import what it derives:\n{}", out["inner"]);
 }
 
-/// Fails if the capability check goes back to a depth limit or to judging a type met again as incapable: `A` holds
-/// `B` and `B` holds `A`, in two modules, and both qualify.
+/// Fails if a type met again during its own check is judged incapable (a visiting set that answers "no" on a
+/// revisit): `A` holds `B` and `B` holds `A`, in two modules, and both qualify. It does not pin a depth limit: one
+/// that answers "capable" at its limit passes here, and the cycle ends through the visiting set, not a depth.
 #[test]
 fn mutually_recursive_types_across_modules_qualify_together() {
     let a = "use crate::b::B\n\npub struct A {\n    pub name: string,\n    pub next: Option<B>,\n}\n";
@@ -152,4 +153,54 @@ fn json_on_a_type_of_plain_members_is_accepted() {
     let check = Command::new(WJ).env("NO_COLOR", "1").args(["check"]).arg(&main).output().unwrap();
     let t = output(&check);
     assert!(!t.contains("WJ0224"), "plain members must not report WJ0224:\n{t}");
+}
+
+const HANDLER: &str = "pub struct Handler {\n    pub name: string,\n    pub run: fn(int) -> int,\n}\n\n";
+
+/// Fails if a raw pointer is treated as encodable: `Ptrs` holds a `*const u8` and `Holder` holds `Ptrs`, so neither
+/// derives serde (rustc would stop at `*const u8: Serialize`); `Plain` next to them still does.
+#[test]
+fn raw_pointer_member_blocks_the_serde_derive() {
+    let main = format!("use std::json\n\npub struct Ptrs {{\n    pub name: string,\n    pub raw: *const u8,\n}}\n\npub struct Holder {{\n    pub inner: Ptrs,\n}}\n\npub struct Plain {{\n    pub name: string,\n}}\n\n{MAIN_JSON}");
+    let out = transpile(&[("main.wj", &main)]);
+    let src = &out["main"];
+    assert!(!has_serde(src, "Ptrs"), "Ptrs holds a raw pointer, no serde:\n{src}");
+    assert!(!has_serde(src, "Holder"), "Holder holds Ptrs, no serde:\n{src}");
+    assert!(has_serde(src, "Plain"), "Plain must still derive serde:\n{src}");
+}
+
+/// Fails if `Result` is judged encodable without looking at its arguments: `Job` holds `Result<Handler, string>` and
+/// `Handler` holds a function, so `Job` gets no serde derive; `Fine` holds `Result<int, string>` and does.
+#[test]
+fn result_member_is_judged_by_both_arguments() {
+    let main = format!("use std::json\n\n{HANDLER}pub struct Job {{\n    pub outcome: Result<Handler, string>,\n}}\n\npub struct Fine {{\n    pub outcome: Result<int, string>,\n}}\n\n{MAIN_JSON}");
+    let out = transpile(&[("main.wj", &main)]);
+    let src = &out["main"];
+    assert!(!has_serde(src, "Job"), "Job holds a Result of a function holder, no serde:\n{src}");
+    assert!(has_serde(src, "Fine"), "Fine must derive serde:\n{src}");
+}
+
+/// Fails if WJ0224 reads the receiver `json` by name alone: a parameter or a local named `json` is the user's value,
+/// its `to_string` is not the std call, and `Handler` passed to it is not typed JSON.
+#[test]
+fn a_local_or_parameter_named_json_is_not_the_std_module() {
+    let src = format!(
+        "use std::json\n\n{HANDLER}pub struct Printer {{\n    pub tag: string,\n}}\n\nimpl Printer {{\n    pub fn to_string(self, h: Handler) -> string {{\n        h.name\n    }}\n}}\n\nfn by_param(json: Printer, h: Handler) -> string {{\n    json.to_string(h)\n}}\n\nfn by_local(h: Handler) -> string {{\n    let json = Printer {{ tag: \"t\" }}\n    json.to_string(h)\n}}\n\n{MAIN_JSON}"
+    );
+    let (_dir, main) = project(&[("main.wj", &src)]);
+    let check = Command::new(WJ).env("NO_COLOR", "1").args(["check"]).arg(&main).output().unwrap();
+    let t = output(&check);
+    assert!(!t.contains("WJ0224"), "a bound `json` must not report WJ0224:\n{t}");
+}
+
+/// The std call keeps reporting next to a function that binds `json`: exactly one WJ0224, from the std call.
+#[test]
+fn the_std_json_call_still_reports_beside_a_bound_json() {
+    let src = format!(
+        "use std::json\n\n{HANDLER}pub struct Printer {{\n    pub tag: string,\n}}\n\nimpl Printer {{\n    pub fn to_string(self, h: Handler) -> string {{\n        h.name\n    }}\n}}\n\nfn by_param(json: Printer, h: Handler) -> string {{\n    json.to_string(h)\n}}\n\nfn real(h: Handler) {{\n    match json.to_string(h) {{\n        Ok(s) => println(s),\n        Err(e) => println(e),\n    }}\n}}\n\n{MAIN_JSON}"
+    );
+    let (_dir, main) = project(&[("main.wj", &src)]);
+    let check = Command::new(WJ).env("NO_COLOR", "1").args(["check", "--json"]).arg(&main).output().unwrap();
+    let t = output(&check);
+    assert_eq!(t.matches("\"code\": \"WJ0224\"").count(), 1, "exactly the std call must report WJ0224:\n{t}");
 }
