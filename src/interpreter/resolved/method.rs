@@ -19,16 +19,21 @@ use crate::interpreter::engine::{FuncDef, Interpreter};
 use crate::interpreter::builtins::{Kind, MethodImpl};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use crate::interpreter::error::R;
+use crate::interpreter::error::{semantic, R};
 use crate::interpreter::place::deref_value;
 use crate::interpreter::value::{Name, Place, Value};
 use crate::interpreter::int::IntTy;
 use crate::parser::{BinaryOp, Expression, Type, UnaryOp};
 use crate::source_map::Location;
 
+/// Resolves a field receiver to its place (`place::resolver`).
+type FieldPlace = Box<dyn Fn(&mut Interpreter, usize) -> R<Option<Place>>>;
+
 enum Recv {
     /// A (boxed) local: its walker slot is the place.
     Local(usize),
+    /// Fields of a local (`self.items`, `c.inner`): the place the walker resolves, read there.
+    Field(FieldPlace),
     /// A computed receiver (no place unless it evaluates to a reference).
     Value(Code),
 }
@@ -73,7 +78,11 @@ fn method_call_generic(
             cx.need_box(s);
             Recv::Local(s)
         }
-        // a field / index receiver is a place the walker resolves
+        e @ Expression::FieldAccess { .. } if !cx.it.fast_off("fieldrecv") && field_of_local(cx, e) => {
+            cx.it.fast.fieldrecv += 1;
+            Recv::Field(Box::new(super::place::resolver(cx, e)?))
+        }
+        // any other field / index receiver is a place the walker resolves
         e if Interpreter::is_place_expr(e) => return None,
         e => Recv::Value(expr(cx, e)?.code()),
     };
@@ -83,7 +92,7 @@ fn method_call_generic(
         (_, false) => None,
         // a builtin map or set: no user method, so its arguments are only read (no box for a place argument)
         (Recv::Local(s), true) if cx.builtin_collection(*s) => None,
-        (Recv::Local(_), true) => {
+        (Recv::Local(_) | Recv::Field(_), true) => {
             // the receiver and place arguments may be taken by `&mut`: boxed. Other arguments the walker
             // only reads when none holds a closure or a call: they keep their slots
             let (places, reads): (Vec<E>, Vec<E>) = arguments.iter().map(|(_, a)| *a).partition(|a| Interpreter::is_place_expr(a));
@@ -119,6 +128,13 @@ fn method_call_generic(
                     // the walker slot itself is the place: reading it again would give `v`
                     v => (Some(Place::of_slot(slot)), v),
                 }
+            }
+            Recv::Field(resolve) => {
+                let Some(p) = resolve(it, b)? else {
+                    return Err(semantic("resolved engine: a field receiver resolved to no place"));
+                };
+                let v = p.read()?;
+                (Some(p), v)
             }
             Recv::Value(c) => {
                 let v = c(it, b)?;
@@ -187,6 +203,15 @@ fn method_call_generic(
             None => it.call_builtin_method(recv, place, method, vals),
         }
     })))
+}
+
+/// `a.b.c` whose root `a` is a local of the function: resolving it evaluates nothing but field reads.
+fn field_of_local(cx: &Cx, e: E) -> bool {
+    match e {
+        Expression::FieldAccess { object, .. } => field_of_local(cx, object),
+        Expression::Identifier { name, .. } => cx.local(name).is_some(),
+        _ => false,
+    }
 }
 
 /// Inline cache of a method call site: the user method found for the last receiver type, and its

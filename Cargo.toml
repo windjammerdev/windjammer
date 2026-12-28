@@ -678,6 +678,11 @@ opt-level = 3
 name = "build_speed_gate"
 path = "tests/build_speed_gate.rs"
 
+# Warm edit-run loop of a 24-file program within readiness R4's 1.0 s: cargo test --release --test interpreter_warm_loop
+[[test]]
+name = "interpreter_warm_loop"
+path = "tests/interpreter_warm_loop_test.rs"
+
 # Build memory meter (shrink-only ratchet) and output identity vs a baseline wj: cargo test --release --test library_build_memory
 [[test]]
 name = "library_build_memory"
@@ -794,6 +799,11 @@ path = "tests/hoist_traps_test.rs"
 [[test]]
 name = "std_sync_names"
 path = "tests/interpreter_std_sync_names_test.rs"
+
+# the builtin-constant path cache keeps module scoping (cargo test --test interpreter_const_path_cache)
+[[test]]
+name = "interpreter_const_path_cache"
+path = "tests/interpreter_const_path_cache_test.rs"
 
 # t-7e6a12: http::post_json and http::parse_query_string in the interpreter (cargo test --test std_http_names)
 [[test]]

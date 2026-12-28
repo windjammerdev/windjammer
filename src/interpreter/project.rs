@@ -25,7 +25,7 @@ pub struct LoadedFile {
 /// Each is mounted as a top-level module and treated as its own crate for visibility.
 pub type ExternalCrates = Vec<(String, Vec<SourceFile>)>;
 
-fn semantic_at(msg: String, loc: Option<&crate::source_map::Location>) -> RuntimeError {
+pub(super) fn semantic_at(msg: String, loc: Option<&crate::source_map::Location>) -> RuntimeError {
     let mut e = RuntimeError::new(ErrorKind::Semantic, msg);
     e.span = loc.map(|l| Span { file: l.file.to_string_lossy().to_string(), line: l.line, column: l.column });
     e
@@ -200,7 +200,7 @@ impl Interpreter {
             crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root)
         };
         // every test of a run loads the same project: one resolve serves them all (`parse_share.rs`)
-        let resolved: std::sync::Arc<ResolvedProgram<'static>> = match self.parse_share.clone() {
+        let resolved: std::sync::Arc<super::parse_share::Resolved> = match self.parse_share.clone() {
             Some(share) => {
                 let files = all
                     .iter()
@@ -220,7 +220,7 @@ impl Interpreter {
                 };
                 share.resolved(key, resolve)
             }
-            None => std::sync::Arc::new(resolve()),
+            None => std::sync::Arc::new(super::parse_share::Resolved::new(resolve())),
         };
         let module_ids = self.module_ids(&resolved.collected);
         // E0034 decided when the call runs: the receiver's type is the interpreter's to know (`wj check` reports the
@@ -232,13 +232,9 @@ impl Interpreter {
             });
             self.open_trait_calls.insert(o.key.0, keys.collect());
         }
-        // the privacy check `wj check` and `wj build` run (`resolve::private_uses`): imports, re-exports and calls
-        if let Some(bad) = crate::resolve::private_uses(&resolved).first() {
-            return Err(semantic_at(format!("{} (E0603)", bad.message(&resolved)), bad.location.as_ref()));
-        }
-        // ADR-0040: a module re-exports a name only through an explicit `pub use` (the check `wj check` runs, WJ0194)
-        if let Some(bad) = crate::resolve::implicit_reexports(&resolved).first() {
-            return Err(semantic_at(format!("{}: add `{}` to the module (WJ0194)", bad.message(&resolved), bad.line(&resolved)), bad.location.as_ref()));
+        // a private item used from outside (E0603), or a name its module does not re-export (WJ0194)
+        if let Some(refused) = resolved.refusal() {
+            return Err(refused);
         }
         self.bind_uses(&resolved, &module_ids)?;
         // impl blocks name their type and trait through the scope just bound (`use a::Show as S; impl S for P`)
