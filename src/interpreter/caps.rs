@@ -598,6 +598,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A test's project directory is the nearest `wj.toml` or `windjammer.toml` (`layout_detect`). A nested project marked by
+    /// `windjammer.toml` under an outer `wj.toml` is its own project: its tests start there, so their grant is rooted there
+    /// too, not the outer project's `[capabilities]`.
+    #[test]
+    fn a_test_projects_grant_is_its_own_directorys_not_an_outer_manifests() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outer = std::fs::canonicalize(tmp.path()).unwrap();
+        let sub = outer.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(outer.join("wj.toml"), "[package]\nname = \"outer\"\n\n[capabilities]\nfs.read = [\"./**\"]\n").unwrap();
+        std::fs::write(sub.join("windjammer.toml"), "[package]\nname = \"sub\"\n").unwrap();
+        let g = gate_for_project(&sub, false, &[], false, "").unwrap().expect("a gate");
+        assert!(g.local_profile, "the nested project has no [capabilities] of its own, so it gets the local profile");
+        let inside = sub.join("data.txt");
+        assert!(g.grant.check(&EffectKind::FsRead, Some(&inside.to_string_lossy())).is_ok(), "{}", inside.display());
+        let outside = outer.join("secret.txt");
+        assert!(g.grant.check(&EffectKind::FsRead, Some(&outside.to_string_lossy())).is_err(), "the outer grant leaked: {}", outside.display());
+    }
+
     fn gate(manifest: &str) -> CapGate {
         let g = crate::ir::effect_facts::grant_from_manifest_text(manifest, &std::env::current_dir().unwrap()).unwrap().unwrap();
         CapGate::new(g, CapMode::Enforce)

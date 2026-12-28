@@ -161,6 +161,38 @@ fn interpreted_wj_test_cwd_is_the_project_root_for_tests_in_a_subdirectory() {
     assert!(o.status.success(), "wj test --interpret from another directory failed:\n{}", text(&o));
 }
 
+/// An outer project with a nested project (`sub/wj.toml`) whose test reads `data/hello.txt` from its own directory: run
+/// from the outer root, the nested test still starts in `sub/`.
+fn make_nested_project() -> (TempDir, PathBuf) {
+    let tmp = TempDir::new().unwrap();
+    let root = canon(tmp.path()).join("outer");
+    fs::create_dir_all(root.join("sub/data")).unwrap();
+    fs::create_dir_all(root.join("sub/tests")).unwrap();
+    fs::write(root.join("wj.toml"), "[package]\nname = \"outer\"\nversion = \"0.1.0\"\n").unwrap();
+    fs::write(root.join("sub/wj.toml"), "[package]\nname = \"sub\"\nversion = \"0.1.0\"\n").unwrap();
+    fs::write(root.join("sub/data/hello.txt"), "hi").unwrap();
+    fs::write(
+        root.join("sub/tests/reads_data_test.wj"),
+        "use std::fs\n\n@test\nfn reads_relative_data() {\n    let s = fs::read_to_string(\"data/hello.txt\").expect(\"data file\")\n    assert_eq(s, \"hi\")\n}\n",
+    )
+    .unwrap();
+    (tmp, root)
+}
+
+#[test]
+fn interpreted_wj_test_runs_a_nested_projects_test_in_its_own_directory() {
+    let (_keep, root) = make_nested_project();
+    let o = wj_test_from_elsewhere(&root, true);
+    assert!(o.status.success(), "wj test --interpret <outer root> failed for the nested project's test:\n{}", text(&o));
+}
+
+#[test]
+fn compiled_wj_test_runs_a_nested_projects_test_in_its_own_directory() {
+    let (_keep, root) = make_nested_project();
+    let o = wj_test_from_elsewhere(&root, false);
+    assert!(o.status.success(), "wj test <outer root> failed for the nested project's test:\n{}", text(&o));
+}
+
 /// `wj run` keeps the caller's directory (as `cargo run` does), interpreted and compiled: the rule differs from `wj test`
 /// on purpose, and is the same in both engines.
 #[test]

@@ -927,6 +927,7 @@ mod end_guard_tests {
             mods: Vec::new(),
             assoc: None,
             durable_sites: Vec::new(),
+            project_dir: tmp.path().to_path_buf(),
         };
         let tracker = super::super::test_watchdog::Tracker::default();
         let shares = Shares {
