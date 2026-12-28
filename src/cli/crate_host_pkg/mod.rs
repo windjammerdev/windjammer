@@ -203,18 +203,10 @@ impl PkgHalves {
         for c in &self.crates {
             let dir = host_dir.join("pkgs").join(&c.dir_name);
             std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            let mut keys = dependency_keys(&c.cargo_toml)
-                .map_err(|e| format!("package crate `{}`: {e}", c.dir_name))?;
+            // `collect` reports this as a load problem; a crate made otherwise is checked here
+            check_dependency_keys(c)?;
             let mut linked = String::from(DEPENDENCIES);
             for sib in &c.siblings {
-                if keys.contains(&sib.key) {
-                    return Err(format!(
-                        "package crate `{}`: {}",
-                        c.dir_name,
-                        shared_key(&sib.key)
-                    ));
-                }
-                keys.insert(sib.key.clone());
                 linked.push_str(&sibling_line(sib)?);
             }
             let manifest = c.cargo_toml.replacen(DEPENDENCIES, &linked, 1).replacen(
@@ -238,6 +230,20 @@ impl PkgHalves {
 /// Where the dependency lines of a generated `Cargo.toml` start: before its target and feature
 /// tables.
 const DEPENDENCIES: &str = "\n[dependencies]\n";
+
+/// The dependencies of crate `c` are named by distinct keys: its Cargo dependencies, its `link`
+/// lines on sibling crates and its gen siblings (`sibling_line`). A key two of them share is an
+/// error naming the crate and the key, never a second entry.
+fn check_dependency_keys(c: &PkgCrate) -> Result<(), String> {
+    let in_crate = |e: String| format!("package crate `{}`: {e}", c.dir_name);
+    let mut keys = dependency_keys(&c.cargo_toml).map_err(in_crate)?;
+    for sib in &c.siblings {
+        if !keys.insert(sib.key.clone()) {
+            return Err(in_crate(shared_key(&sib.key)));
+        }
+    }
+    Ok(())
+}
 
 /// The keys of the `[dependencies]` lines of a generated `Cargo.toml`: its Cargo dependencies and
 /// the `link` lines on sibling crates. A key two lines share is an error, never a second entry.
@@ -1367,6 +1373,11 @@ pub fn collect(project_root: &Path, bridged: &dyn Fn(&str) -> bool) -> PkgHalves
             h.into_crate(declares)
         })
         .collect();
+    let shared = out
+        .crates
+        .iter()
+        .filter_map(|c| check_dependency_keys(c).err());
+    out.problems.extend(shared.collect::<Vec<_>>());
     let warnings = undefined_externs(&out, bridged);
     out.unserved.extend(warnings);
     out.steps = graph.steps;
