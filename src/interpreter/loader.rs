@@ -60,28 +60,11 @@ pub fn program_files(entry: &Path, share: Option<&super::parse_share::ParseShare
 /// reaches sibling modules. The source root is `<project>/src` when it exists, else the project directory
 /// (the same layout `module_system::project` uses). A file outside any project is a script.
 pub fn test_program_files(file: &Path, share: Option<&super::parse_share::ParseShare>) -> Result<(Vec<super::project::LoadedFile>, Vec<String>, PathBuf), RuntimeError> {
-    use crate::module_system::sources::SourceFile;
     let file = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
-    let Some((root, entry)) = crate::module_system::sources::package_crate_root(&file) else {
+    let mounted = crate::module_system::sources::test_program_sources(&file)
+        .map_err(|e| RuntimeError::new(ErrorKind::Semantic, format!("cannot read the package of {}: {}", file.display(), e)))?;
+    let Some(crate::module_system::sources::TestProgram { sources, module_path, entry }) = mounted else {
         return Ok((program_files(&file, share)?, Vec::new(), file));
-    };
-    let mut sources = crate::module_system::sources::program_sources(&root, &entry)
-        .map_err(|e| RuntimeError::new(ErrorKind::Semantic, format!("cannot read {}: {}", root.display(), e)))?;
-    let module_path = match sources.iter().find(|s| same_file(&s.file, &file)) {
-        Some(s) => s.module_path.clone(),
-        None => {
-            // test sources are not modules of the program: mount the file at its path under the root
-            let mut path = if file.starts_with(&root) {
-                crate::resolve::module_path_from_file(&root, &file)
-            } else {
-                file.file_stem().map(|s| vec![s.to_string_lossy().to_string()]).unwrap_or_default()
-            };
-            if path.is_empty() || sources.iter().any(|s| s.module_path == path) {
-                path = vec![file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()];
-            }
-            sources.push(SourceFile { module_path: path.clone(), file: file.clone() });
-            path
-        }
     };
     Ok((super::project::parse_files(&sources, share)?, module_path, entry))
 }
@@ -89,10 +72,6 @@ pub fn test_program_files(file: &Path, share: Option<&super::parse_share::ParseS
 /// The library name the package of `entry` is imported by (`module_system::project::own_lib_name`).
 fn own_crate_of(entry: &Path) -> Option<String> {
     project::find_manifest_dir(entry).and_then(|root| project::own_lib_name(&root))
-}
-
-fn same_file(a: &Path, b: &Path) -> bool {
-    a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(x, y)| x == y)
 }
 
 impl Interpreter {
