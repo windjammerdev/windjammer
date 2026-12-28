@@ -110,7 +110,7 @@ impl<'ast> CodeGenerator<'ast> {
         // must emit a Rust ref once the callee's formal converged to borrow.
         // MutBorrowed callees (`do_clear(grid: &mut VoxelGrid)`) must stay `&mut T`
         // — shared `&T` breaks mutation passthrough (method_collision_mutation).
-        // Copy scalars stay owned — Rust auto-borrows into Vec::contains (auto_ref_deref_copy).
+        // Copy scalars stay owned — Rust auto-borrows into Vec::contains.
         if param.name != "self"
             && self.func_is_pure_forwarding_delegate(func)
             && !crate::type_classification::is_copy_pass_by_value_formal(&param.type_)
@@ -150,6 +150,10 @@ impl<'ast> CodeGenerator<'ast> {
                             .get(sig_formal_slot(func, sig, param_idx))),
                         Some(OwnershipMode::MutBorrowed)
                     ));
+            // A Copy value is passed by value; the borrow the callee takes is made at the inner call (OWN-COPY-SEED).
+            if !mut_borrow_formal && self.is_type_copy(&param.type_) {
+                return Continue(());
+            }
             let type_str = if mut_borrow_formal {
                 format!("&mut {}", self.type_to_rust(&param.type_))
             } else {
