@@ -368,6 +368,26 @@ pub fn instructions_retired() -> Option<u64> {
     None
 }
 
+/// Put a child about to be spawned in its own process group, so a Ctrl-C meant for the parent does not reach it
+/// (on Windows also without a console window). Where the OS has no such notion this does nothing.
+#[cfg(unix)]
+pub fn detach_process_group(cmd: &mut std::process::Command) {
+    std::os::unix::process::CommandExt::process_group(cmd, 0);
+}
+
+#[cfg(windows)]
+pub fn detach_process_group(cmd: &mut std::process::Command) {
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::os::windows::process::CommandExt::creation_flags(
+        cmd,
+        CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+    );
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn detach_process_group(_cmd: &mut std::process::Command) {}
+
 #[cfg(test)]
 mod tests {
     #[test]
