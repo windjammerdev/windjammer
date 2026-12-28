@@ -118,6 +118,31 @@ fn toolchain_pre(cmd: &Commands) -> Option<Result<()>> {
     }
 }
 
+/// `wj mcp serve`: run the `windjammer-mcp` stdio server (a separate crate that depends on this one, so `wj`
+/// starts it as a child process: the sibling binary first, then `PATH`). The server runs `check`, `run` and `test`
+/// through this same `wj` (`WJ_BIN`) and confines its `path` arguments to the root.
+fn cmd_mcp_serve(root: Option<std::path::PathBuf>) -> Result<()> {
+    let root = match root {
+        Some(r) => r.canonicalize().map_err(|e| anyhow::anyhow!("cannot use --root {}: {e}", r.display()))?,
+        None => std::env::current_dir()?.canonicalize()?,
+    };
+    let exe = std::env::current_exe()?;
+    let name = if cfg!(windows) { "windjammer-mcp.exe" } else { "windjammer-mcp" };
+    let sibling = exe.parent().map(|d| d.join(name)).filter(|p| p.is_file());
+    let server = sibling.unwrap_or_else(|| std::path::PathBuf::from("windjammer-mcp"));
+    let status = std::process::Command::new(&server)
+        .arg("stdio")
+        .current_dir(&root)
+        .env("WJ_BIN", &exe)
+        .env("WJ_MCP_ROOT", &root)
+        .status()
+        .map_err(|e| anyhow::anyhow!("cannot start `{}`: {e}. Install it with `cargo install --path crates/windjammer-mcp` (or build it next to wj)", server.display()))?;
+    if !status.success() {
+        std::process::exit(status.code().unwrap_or(1));
+    }
+    Ok(())
+}
+
 /// `wj mcp bind`: turn an MCP tool list (file, stdin or a live server) into a Windjammer module.
 fn cmd_mcp_bind(server: &str, tools: Option<std::path::PathBuf>, stdio: Option<String>, only: &[String], out: Option<std::path::PathBuf>) -> Result<()> {
     let text = match (tools, stdio) {
@@ -304,6 +329,7 @@ pub fn run(cli: Cli) -> Result<()> {
         }
         Commands::Eval { code } => windjammer::cli::eval::exit_on_failure(windjammer::cli::eval::run(&code)?),
         Commands::Mcp { command } => match command {
+            McpCommand::Serve { root } => cmd_mcp_serve(root)?,
             McpCommand::Bind { server, tools, stdio, only, out } => cmd_mcp_bind(&server, tools, stdio, &only, out)?,
         },
         Commands::Repl {} => run_repl()?,

@@ -6,6 +6,11 @@ what is in the tree beyond the 2026-07-07 0.50.0 snapshot.
 
 ## [Unreleased]
 
+### Changed
+- **The MCP tools `generate_code`, `generate_component`, `generate_game_entity` and `analyze_ssr_routing` are removed** (catalog, schemas, handlers and manifest). They returned keyword-matched templates with Rust-isms (`.iter().filter(..).collect()`) that the `W0003` lint rejects; there is no replacement shim. The server now lists 19 tools.
+- **MCP `check_code`, `run_code`, `test_code` and `explain_error` accept a `path`** (a `.wj` file or a project directory) as well as inline `code`; give exactly one. A relative path resolves against the server's working root (`WJ_MCP_ROOT`, else the current directory). The path is canonicalized and must stay under the root: `..` escapes, absolute paths elsewhere and symlinks that point out are refused.
+- **`wj mcp serve [--root DIR]` starts the MCP server over stdio** (the `windjammer-mcp` binary next to `wj` or on `PATH`, using this `wj` for run and test). The Claude Code and Claude Desktop setup is in `docs/agent/claude-skill/README.md`.
+
 ### Fixed
 - **An index computed in several steps is converted to `usize` once, as a whole.** `prev[at & (WINDOW - 1)]` converted the constant inside the parentheses alone (`at & ((WINDOW as usize) - 1)`, E0277), and `prev[at - at / 2]` only its last operand: a conversion was recorded by the position after an expression, which `at - at / 2` shares with `at / 2`.
 - **A `match` on an item of a list of numeric enum values compiles.** `match toks[i]`, where every value of the enum can be copied, was generated as `match *toks[i]` when the list is borrowed (E0614): the item is matched as it is, unless the list holds references.

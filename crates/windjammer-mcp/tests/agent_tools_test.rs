@@ -1,4 +1,4 @@
-//! The agent-loop tool surface: check / run / test / format / explain / docs-search, each with a JSON schema
+//! The agent-loop tool surface: check / run / test / format / explain / docs-search (check, run, test and explain also take a `path`), each with a JSON schema
 //! and behavior equal to the CLI. `run_code` and `test_code` spawn `wj`; set `WJ_BIN` or build it first
 //! (`cargo build --bin wj`): the tests fail with instructions when it cannot be found.
 
@@ -30,8 +30,22 @@ fn locate_wj() {
     panic!("wj binary not found: run `cargo build --bin wj` or set WJ_BIN");
 }
 
+/// One working root for the whole test binary (tests run in parallel and share the environment).
+fn root() -> &'static PathBuf {
+    static ROOT: std::sync::OnceLock<(tempfile::TempDir, PathBuf)> = std::sync::OnceLock::new();
+    &ROOT
+        .get_or_init(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().canonicalize().unwrap();
+            std::env::set_var("WJ_MCP_ROOT", &root);
+            (dir, root)
+        })
+        .1
+}
+
 fn registry() -> ToolRegistry {
     locate_wj();
+    root();
     ToolRegistry::new(Arc::new(Mutex::new(WindjammerDatabase::new())))
 }
 
@@ -47,10 +61,12 @@ async fn call(name: &str, args: serde_json::Value) -> (bool, serde_json::Value) 
 #[test]
 fn agent_loop_tools_have_json_schemas() {
     let tools = tokio::runtime::Runtime::new().unwrap().block_on(async { registry().list_tools() });
+    for name in ["check_code", "run_code", "test_code", "explain_error"] {
+        let t = tools.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("tool {} missing", name));
+        let props = t.input_schema["properties"].as_object().unwrap_or_else(|| panic!("{} has no properties", name));
+        assert!(props.contains_key("path"), "{} must accept a `path`", name);
+    }
     for (name, required) in [
-        ("check_code", "code"),
-        ("run_code", "code"),
-        ("test_code", "code"),
         ("format_code", "code"),
         ("docs_search", "query"),
         ("explain_error", "error"),
@@ -152,5 +168,117 @@ async fn explain_error_covers_catalog_codes() {
 #[tokio::test]
 async fn invalid_arguments_are_rejected() {
     let r = registry().call_tool("check_code", serde_json::json!({"nope": 1})).await;
-    assert!(r.is_err(), "missing `code` must be a validation error");
+    assert!(r.is_err(), "missing `code` and `path` must be a validation error");
+}
+
+#[test]
+fn removed_template_generators_are_gone() {
+    let names: Vec<String> = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(async { registry().list_tools() })
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+    for gone in ["generate_code", "generate_component", "generate_game_entity", "analyze_ssr_routing"] {
+        assert!(!names.iter().any(|n| n == gone), "{} must not be registered", gone);
+    }
+}
+
+fn write_project(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = root().join(name);
+    for (rel, text) in files {
+        let f = dir.join(rel);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, text).unwrap();
+    }
+    dir
+}
+
+#[tokio::test]
+async fn check_code_accepts_a_relative_file_and_a_project_directory() {
+    write_project("chk", &[("main.wj", "fn main() {\n    println(\"hi\")\n}\n")]);
+    let (err, v) = call("check_code", serde_json::json!({"path": "chk/main.wj"})).await;
+    assert!(!err, "{}", v);
+    assert_eq!(v["success"], true);
+    let (err, v) = call("check_code", serde_json::json!({"path": "chk"})).await;
+    assert!(!err, "{}", v);
+    assert_eq!(v["success"], true);
+}
+
+#[tokio::test]
+async fn run_and_test_accept_paths() {
+    write_project(
+        "runproj",
+        &[("main.wj", "fn main() {\n    println(\"${6 * 7}\")\n}\n")],
+    );
+    let (err, v) = call("run_code", serde_json::json!({"path": "runproj/main.wj"})).await;
+    assert!(!err, "{}", v);
+    assert_eq!(v["stdout"], "42\n");
+
+    write_project(
+        "testproj",
+        &[("suite_test.wj", "@test\nfn ok() {\n    assert_eq(1 + 1, 2)\n}\n")],
+    );
+    let (err, v) = call("test_code", serde_json::json!({"path": "testproj/suite_test.wj"})).await;
+    assert!(!err, "{}", v);
+    assert_eq!(v["passed"], true);
+}
+
+#[tokio::test]
+async fn explain_error_reads_context_from_a_path() {
+    write_project("ctx", &[("a.wj", "fn main() {}\n")]);
+    let (err, v) = call(
+        "explain_error",
+        serde_json::json!({"error": "error WJ0001: cannot find value", "path": "ctx/a.wj"}),
+    )
+    .await;
+    assert!(!err);
+    assert_eq!(v["success"], true);
+}
+
+#[tokio::test]
+async fn path_tools_refuse_dotdot_and_outside_paths() {
+    let outside = tempfile::tempdir().unwrap();
+    let f = outside.path().join("x.wj");
+    std::fs::write(&f, "fn main() {}\n").unwrap();
+    let abs = f.to_str().unwrap().to_string();
+    for tool in ["check_code", "run_code", "test_code"] {
+        for bad in ["..", "../x.wj", "chk/../../x.wj", abs.as_str()] {
+            let r = registry().call_tool(tool, serde_json::json!({ "path": bad })).await;
+            assert!(r.is_err(), "{} must refuse path {:?}", tool, bad);
+        }
+    }
+    let r = registry()
+        .call_tool("explain_error", serde_json::json!({"error": "e", "path": abs}))
+        .await;
+    assert!(r.is_err(), "explain_error must refuse an outside path");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn path_tools_refuse_symlinks_that_escape_the_root() {
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("x.wj"), "fn main() {}\n").unwrap();
+    let link = root().join("escape_link");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+    for tool in ["check_code", "run_code", "test_code"] {
+        for bad in ["escape_link", "escape_link/x.wj"] {
+            let r = registry().call_tool(tool, serde_json::json!({ "path": bad })).await;
+            assert!(r.is_err(), "{} must refuse symlinked path {:?}", tool, bad);
+        }
+    }
+}
+
+#[tokio::test]
+async fn code_and_path_together_or_neither_are_rejected() {
+    write_project("both", &[("main.wj", "fn main() {}\n")]);
+    for tool in ["check_code", "run_code", "test_code"] {
+        let r = registry()
+            .call_tool(tool, serde_json::json!({"code": "fn main() {}", "path": "both/main.wj"}))
+            .await;
+        assert!(r.is_err(), "{} with both", tool);
+        let r = registry().call_tool(tool, serde_json::json!({})).await;
+        assert!(r.is_err(), "{} with neither", tool);
+    }
 }

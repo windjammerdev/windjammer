@@ -3,12 +3,12 @@
 //! Model Context Protocol (MCP) server for AI-powered Windjammer development.
 //!
 //! This crate provides a complete MCP server implementation that enables AI assistants
-//! (Claude and other assistants) to understand, analyze, and generate Windjammer code.
+//! (Claude and other assistants) to check, run, test, understand and refactor Windjammer code.
 //!
 //! ## Features
 //!
 //! - **Code Understanding**: Parse, analyze, and explain Windjammer code
-//! - **Code Generation**: Generate idiomatic Windjammer from natural language
+//! - **Agent loop**: Check, run, test and format source text or a file or project path inside the working root
 //! - **Refactoring**: Extract functions, inline variables, rename symbols
 //! - **Error Handling**: Explain errors and suggest fixes
 //! - **Workspace Operations**: Search code, get context, list symbols

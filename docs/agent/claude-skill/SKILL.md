@@ -43,4 +43,4 @@ Read `docs/agent/WINDJAMMER_FOR_AGENTS.md` (the 2 KB sheet) once per session; th
 
 ## MCP
 
-The `windjammer-mcp` server is optional and suits IDE integrations. For agent loops, `wj docs` and `wj explain` in the shell are the lightest way to look things up.
+The MCP server (`wj mcp serve`) is optional and suits clients without a shell; its `check_code`, `run_code` and `test_code` also take a file or project `path` inside the server root. For agent loops, `wj docs` and `wj explain` in the shell are the lightest way to look things up.
