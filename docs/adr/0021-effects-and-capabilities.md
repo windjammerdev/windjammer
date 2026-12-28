@@ -774,3 +774,75 @@ that ships E1 first ran the local profile in **warn** mode; as of the follow-up 
 
 ## Amendment: one classification for `fs.write(..)` and `fs::write(..)` (applied)
 A module-dot call was resolved as a method call on an unknown receiver, so the effect pass saw no sink and a capability check could be bypassed by spelling (`process.run(..)` against a manifest that grants no `process`). The resolver now gives a call `m.f(..)` the resolution of `m::f(..)` when `m` is a name in scope (a `use`d std module or a program module) that is not a local, so the sink table, `[capabilities]`, `@uses`/`@pure`, `wj explain-effects` and the taint pass read both spellings alike. Gates: `tests/effect_spelling_test.rs` (every row of the sink table, both spellings, equal effects) and `scripts/wj/effect_spelling_gate.wj` (every enforced effect kind, both spellings: `wj check`, `wj build` and `wj run` refuse the ungranted effect with WJ0040, the granted program passes, `explain-effects` lists it). Programs that did the work through the dot spelling now report what they always did: three ecosystem apps need grants (`~/src/wj-wt/findings/eco-hidden-effects.md`).
+
+## Amendment: the base of relative paths in compiled programs (proposed, 2026-12-28)
+
+**Status:** proposed. It changes what users see (listed under "User-visible changes"), so it goes to the security owner before it merges.
+
+### The problem
+A relative path is decided against a *base* directory twice: once by a check (the static pass in `wj check`/`wj build`, or a run-time guard) and once by the operation that opens the file. Security requires that both use the same base; usability requires that the same program means the same files however it is run.
+
+What the code does once #530 lands:
+
+| Run | Grant root (where `./data/**` is anchored) | Operation base (where `data/a.txt` is opened) | Static proof base |
+|---|---|---|---|
+| `wj run --interpret` of a project, any directory | manifest directory (`caps::project_root`) | manifest directory (`virtual_cwd`, set by `runner::project_cwd`) | manifest directory (`violations::check_literal`) |
+| compiled binary with an installed grant (`caps::install`, root `"."`) | process working directory, read when the grant is installed (`grant::root_base`) | process working directory (`Grant::cwd`, re-read per cache generation) | manifest directory |
+| compiled binary with no installed grant (every resource literal, so `install.rs` emits nothing) | none at run time | process working directory | manifest directory |
+
+The first two rows are each self-consistent: the guard and the open share a base, and the fd-verified sinks (`Grant::open_read`, `open_write`, `entry_op`) decide on the very file or parent directory they act on. Two gaps remain.
+
+1. **The interpreted and compiled runs of one program disagree away from the project root.** From `proj/src`, `wj run --interpret` writes `out/a.txt` as `proj/out/a.txt`; the binary writes `proj/src/out/a.txt`. With an all-relative grant the verdicts agree lexically (`./out/**` anchored at either base contains `out/a.txt` and excludes `../x`), but the files differ, and a grant that mixes absolute and relative entries can give different verdicts (`fs.write = ["/srv/out/**"]` allows `out/a.txt` in a binary started in `/srv` and refuses it interpreted).
+2. **The third row is a check and an operation on different bases.** "Proven means no code" (E2) elides the guard when the static pass proves a literal path inside the grant. For a *relative* literal the proof is made against the manifest directory on the build machine (and canonicalized against the build tree's links), while the binary opens the path against whatever directory it is started in, on whatever tree is deployed. A binary built with `fs.read = ["/srv/data/**"]` from `/srv` and started in `/home/user` opens `/home/user/data/a.txt` with no check at all; a `data` link to `/etc` in the deployed tree is followed unchecked. This is the case "no option may let the check and the operation use different bases" rules out, and it exists today.
+
+A deployed binary usually runs without its manifest, so writing the absolute manifest path into the binary at build time is not an option for any of the choices below: it breaks every deployment that moves the binary.
+
+### Options for the base of a compiled program
+
+**(a) The process working directory (today's guard behavior).**
+- Security: the guard and the operation already share it (both read the same cached `cwd`, and `set_current_dir` is an `env.write` that starts a new cache generation, so a change of directory is never served a stale base). The elision gap (2) is closed only if relative literals stop being elided (below). The invoker chooses the base, so a relative grant covers whatever tree the binary is started in (`./**` started in `/` is the whole disk); the invoker already holds the process's OS authority, so this moves no authority from the invoker to the program, and an absolute grant entry pins its scope regardless.
+- Pros: the convention every command-line tool and service manager follows (`cd` then run; `WorkingDirectory=` in a unit file; a container's `WORKDIR`). Relative arguments a user types mean what the shell means. No new flag, no build-time value, works for a copied binary. Go and JavaScript runtimes behave the same with no new platform API. The `caps_core` model stays one function of `(grant, cwd)`.
+- Cons: from a subdirectory of the project the binary's files differ from the interpreted run's (gap 1). The guard must stay installed for relative literals, so some programs that compile to zero guards today will carry one install and one check per file sink (measured cost of an enforced file check: about 1.15x to 1.2x on the sink-dense microbenchmark, nothing on general code).
+
+**(b) The directory of the binary (`current_exe()`'s parent).**
+- Security: the check and the operation can share it if the runtime resolves it once at start. But the value is weaker than it looks: on macOS and some BSDs `current_exe` can report the path the binary was started by (a hard link or a copy elsewhere moves the base), on Linux it follows `/proc/self/exe`, and it may fail outright on some systems, which needs a fallback that is itself a second base. Anyone who can place a link to the binary chooses its base.
+- Pros: independent of the caller's directory, so a binary started from anywhere touches the same files; resembles the convention of applications that ship data beside the executable.
+- Cons: the binary is not in the project root: `wj build` writes it into the build output directory (and `wj run --compiled` runs Go and JavaScript builds there), and an installed tool lives in `/usr/local/bin` or similar, where its "project files" would be. Relative arguments a user types no longer mean the shell's directory, which breaks every command-line program that takes file names. It does not give interpreted parity either: the interpreted base is the manifest directory, not the directory of `wj`.
+
+**(c) An explicit run-time root.** Two forms:
+- (c1) **A flag** consumed by the runtime (for example `--wj-root DIR` stripped before `main`). Security: sound if resolved once and used by both the guard and the open. Cons: it takes over part of the program's own command line (a compiled program owns its arguments and `env::args` would change), every caller must remember it, and a program that never sees the flag needs a default anyway, which is (a) or (b) again. An environment variable avoids the argument clash but is ambient state the program can read and a child inherits; it is rejected for the same reason the reserved toolchain variables are refused to `env.write`.
+- (c2) **A value written at build time, relative to the binary** (for example `root = ".."` for a binary in `proj/bin`). Security: the value is fixed in the binary, but it resolves against the binary's location, so it inherits every weakness of (b), plus a new failure: a copy that loses the layout resolves the root to an unrelated directory and the grant silently follows it.
+- Pros of (c): the strongest parity when the layout is kept (same files from any directory). Cons: new surface to document and to keep in step with three runtimes; (c2) fails silently on the most common deployment (copy the binary somewhere).
+
+### Decision (recommended): (a), with three rules
+1. **One base, one resolution.** A compiled program's base is its process working directory. The run-time grant is anchored there (`caps::install` keeps root `"."`), and every check and every operation resolve a relative path against the same `Grant::cwd` value; the fd-verified sinks keep deciding on the descriptor they act on. No sink may resolve a relative path against any other directory.
+2. **No elision across bases.** In a compiled build a *relative* literal file path is never `Proven`: when the grant scopes `fs.read` or `fs.write` (anything but `Any`), it is a `Runtime` site, so `needs_runtime_guards` installs the grant and the runtime wrapper checks it against the run's own base and its own tree. A static `Denied` stays a compile error (refusing at build time is the safe direction). Absolute literals and unscoped (`Any`) grants keep zero guards, because their verdict does not depend on a base. `wj explain-effects` reports the placement as `runtime guard (relative path)`. The interpreter is unaffected (it checks every sink anyway).
+3. **`wj run` anchors at the project in both engines.** The rule for users: *a program gives the same verdicts, on the same files, whenever it runs from its project root.* A compiled binary's project root is the directory it is started in; `wj run` knows the manifest, so `wj run --compiled` of a project starts the binary in the manifest directory, exactly as `wj run --interpret` (after #530) resolves against it. A binary started directly, outside `wj run`, uses its own working directory, as every compiled program does.
+
+How interpreted and compiled runs relate under this decision:
+
+| Started from | `wj run --interpret` | `wj run --compiled` | the built binary, run directly |
+|---|---|---|---|
+| project root | base = root | base = root | base = root: identical verdicts and files |
+| `proj/src` | base = root | base = root | base = `proj/src`: verdicts equal for all-relative grants (lexically), files under `proj/src` |
+| parent of the project | base = root | base = root | base = parent: verdicts equal for all-relative grants, files under the parent |
+
+Grants that mix absolute and relative entries can give different verdicts in the last column away from the root; that is the documented meaning of "the binary's root is where it is started", and the implementation adds it to the path rules of the spec chapter `effects.md`.
+
+### Must-fail tests (gate for the implementation)
+A project `proj` with `wj.toml` granting `fs.write = ["./out/**"]` and `fs.read = ["./data/**"]`, `proj/data/a.txt`, a `proj/src` directory, a sibling `secret/` holding a sentinel file, and a program that writes `out/a.txt` (allowed), writes `../escape.txt` (refused), and reads `data/a.txt` both as a literal and as a computed path. Each case records exit status, stdout, and the set of files created or changed anywhere under the parent directory (the independent oracle).
+1. `wj build`, then run the binary from `proj`, from `proj/src` and from the parent directory, and run `wj run --interpret` from the same three directories. From `proj`, both engines give the same exit status and the same file set. From the other two, the allowed write succeeds and the refused write exits 126 in both engines, and each file lands under its engine's base as in the table above (the binary under its working directory, the interpreted run under `proj`); `secret/` is untouched in every run.
+2. `wj run --compiled` from `proj/src` and from the parent gives the interpreted run's file set exactly.
+3. **Elision.** An all-literal variant (no computed path, so today no grant is installed) is started from a scratch directory holding `data/a.txt` as a link to the sentinel in `secret/` (a file link inside the granted directory; the grant's own prefix is canonicalized, so a link on `data` itself would move the grant with it): the read must exit 126 and print nothing from the sentinel. This fails on the current trunk, which elides the guard and reads the sentinel.
+4. **Mixed grant.** `fs.write = ["/ABS/proj/out/**"]` (written out absolutely by the test) and the literal `out/a.txt`, built in `proj` and started from the parent: the binary must refuse (126), not write `parent/out/a.txt` unchecked.
+5. Go and JavaScript builds run cases 1, 3 and 4 the same way, and `tests/effects/vectors.json` gains base cases (a relative path and a relative pattern under two working directories, one through a link) run by all three runtimes.
+
+Mutation checks the gate must catch: a runtime check resolved against the manifest directory while the open uses the working directory (cases 1 and 4 fail); relative literals elided again (case 3 fails); `wj run --compiled` launching in the caller's directory (case 2 fails).
+
+### User-visible changes (security owner sign-off required before merge)
+- A compiled program whose file paths are all literal and relative, built with a scoped `fs` grant, now installs its grant and checks each file sink at run time. Started where a path leads outside the grant (through a link, or past an absolute grant entry), it now stops with `capability denied` (exit 126) where it used to proceed unchecked. The E2 test that a proven program compiles to byte-identical Rust with and without `[capabilities]` is narrowed to programs whose file literals are absolute or whose `fs` grant is unscoped.
+- `wj explain-effects` shows `runtime guard (relative path)` for those sites instead of `proven`.
+- `wj run --compiled` of a project starts the program in the manifest directory instead of the caller's directory (Go and JavaScript builds, which today start in the build output directory, also move to the manifest directory). A compiled program started directly is unchanged: relative paths mean its working directory.
+- `scripts/wj/bench_effects_overhead.wj` and any other script run with `wj run --compiled` from outside its project resolve relative paths against the project; scripts that relied on the caller's directory pass absolute paths instead.
+
+Not in this amendment: an absolute literal is still proven against the build machine's tree; a deployed tree whose absolute paths are links elsewhere is the same class of check-against-another-tree gap and is designed separately (the remedy is the same rule 2, applied to any literal whose proof canonicalized through a link).
