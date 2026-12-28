@@ -467,6 +467,33 @@ impl WjConfig {
     }
 }
 
+/// The user's own settings (`~/.wj/config.toml`): what belongs to the machine, not to one project.
+#[derive(Debug, Clone, Deserialize, Default, PartialEq)]
+pub struct UserConfig {
+    #[serde(default)]
+    pub cache: UserCacheSection,
+}
+
+/// `[cache]` of the user's configuration.
+#[derive(Debug, Clone, Deserialize, Default, PartialEq)]
+pub struct UserCacheSection {
+    /// Ceiling, in GiB, for everything wj caches on this machine (every cache root together). Unset: the smaller of
+    /// 10% of the disk and 50 GiB.
+    #[serde(default)]
+    pub max_gib: Option<u64>,
+}
+
+impl UserConfig {
+    /// The settings in `path`; a missing file is the defaults, an unreadable one an error naming the file.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        match fs::read_to_string(path) {
+            Ok(text) => toml::from_str(&text).map_err(|e| format!("Failed to parse {}: {}", path.display(), e)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(format!("Failed to read {}: {}", path.display(), e)),
+        }
+    }
+}
+
 /// Windjammer project configuration (windjammer.toml) - for runtime settings
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct WindjammerConfig {
@@ -488,6 +515,23 @@ impl WindjammerConfig {
         toml::from_str(&content).map_err(|e| format!("Failed to parse {}: {}", path.display(), e))
     }
 
+}
+
+#[cfg(test)]
+mod user_config_tests {
+    use super::UserConfig;
+
+    #[test]
+    fn the_cache_budget_is_read_from_the_cache_table_and_a_missing_file_is_the_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        assert_eq!(UserConfig::load(&file).unwrap().cache.max_gib, None);
+        std::fs::write(&file, "[cache]\nmax_gib = 20\n").unwrap();
+        assert_eq!(UserConfig::load(&file).unwrap().cache.max_gib, Some(20));
+        std::fs::write(&file, "[cache]\nmax_gib = \"lots\"\n").unwrap();
+        let err = UserConfig::load(&file).unwrap_err();
+        assert!(err.contains("config.toml"), "{err}");
+    }
 }
 
 #[cfg(test)]
