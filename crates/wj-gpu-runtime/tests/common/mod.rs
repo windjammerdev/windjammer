@@ -26,6 +26,10 @@ pub fn fake() -> FakeBackend {
             &[("double_guarded", FakeEntry::Compute(FakeProgram::DoubleU32))],
         )
         .with_shader(
+            STRAND_WGSL,
+            &[("strand_step", FakeEntry::Compute(FakeProgram::StrandStepVec4F32))],
+        )
+        .with_shader(
             RENDER_WGSL,
             &[
                 ("vs_main", FakeEntry::Vertex),
@@ -94,6 +98,45 @@ pub fn u32s(bytes: &[u8]) -> Vec<u32> {
 /// access policy (clamp or discard) is unspecified.
 pub const GUARDED_WGSL: &str = "@group(0) @binding(0) var<storage, read_write> data: array<u32>;\n\
 @compute @workgroup_size(64) fn double_guarded(@builtin(global_invocation_id) id: vec3<u32>) { if (id.x < arrayLength(&data)) { data[id.x] = data[id.x] * 2u; } }\n";
+
+/// G3 strand step: one `StrandPoint` (a vec4<f32>, 16 bytes) per invocation, in place, bounds-guarded. Every lane is
+/// ONE correctly rounded f32 operation (WGSL: `+`, `-`, `*` and negation are correctly rounded) and no product feeds a
+/// sum, so no driver may fuse it into an FMA: the result is bit-exact on every conforming adapter. The inputs keep every
+/// value normal (no subnormal flush, no overflow, no NaN); see `strand_points`.
+pub const STRAND_WGSL: &str = "struct StrandPoint { pos: vec4<f32> }\n\
+@group(0) @binding(0) var<storage, read_write> points: array<StrandPoint>;\n\
+@compute @workgroup_size(64) fn strand_step(@builtin(global_invocation_id) id: vec3<u32>) {\n\
+    if (id.x >= arrayLength(&points)) { return; }\n\
+    let p = points[id.x].pos;\n\
+    points[id.x].pos = vec4<f32>(p.y + p.z, p.x * 2.0, -p.w, p.x - p.z);\n\
+}\n";
+
+/// `n` strand points with every component normal: sign, a 23-bit mantissa and an exponent in [-20, 20] from a hash of
+/// the index and lane, so lanes differ and every bit of the mantissa is exercised.
+pub fn strand_points(n: u32) -> Vec<[f32; 4]> {
+    (0..n)
+        .map(|i| {
+            let mut lanes = [0f32; 4];
+            for (k, lane) in lanes.iter_mut().enumerate() {
+                let h = (i.wrapping_mul(4).wrapping_add(k as u32)).wrapping_mul(2_654_435_761) ^ 0x9E37_79B9;
+                let h = h ^ (h >> 15);
+                let sign = (h >> 31) << 31;
+                let exponent = (127 - 20 + (h >> 23) % 41) << 23;
+                *lane = f32::from_bits(sign | exponent | (h & 0x007F_FFFF));
+            }
+            lanes
+        })
+        .collect()
+}
+
+/// The CPU reference of `strand_step`, written independently of the fake's program.
+pub fn strand_step_cpu(p: [f32; 4]) -> [f32; 4] {
+    [p[1] + p[2], p[0] * 2.0, -p[3], p[0] - p[2]]
+}
+
+pub fn f32x4_bytes(points: &[[f32; 4]]) -> Vec<u8> {
+    points.iter().flat_map(|p| p.iter().flat_map(|v| v.to_le_bytes())).collect()
+}
 
 /// True when the owner or CI demands a real GPU: a missing adapter is then a FAILURE, not a skip.
 pub fn gpu_required() -> bool {
