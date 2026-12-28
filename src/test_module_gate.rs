@@ -1,4 +1,4 @@
-//! Shared naming rules for auto-discovered test modules (`#[cfg(test)]`).
+//! Shared naming rules for tests: auto-discovered test modules (`#[cfg(test)]`) and test functions.
 
 /// True when a module name represents a test module that should be gated with `#[cfg(test)]`
 /// and auto-included even when mod.wj lists explicit `pub mod` declarations.
@@ -10,8 +10,20 @@ pub fn is_test_module(name: &str) -> bool {
         || name == "tests_build"
         || name.ends_with("_test")
         || name.ends_with("_tests")
-        || name.starts_with("test_")
+        || has_test_name(name)
 }
+
+/// A name of the form `test_*`: a test file or module, and a function that is a test without a decorator.
+pub fn has_test_name(name: &str) -> bool {
+    name.starts_with("test_")
+}
+
+/// SPEC-ATTR-003: a function named `test_*` in a `*_test.wj` file is a test without a decorator.
+pub fn is_test_by_name(file: &std::path::Path, function: &str) -> bool {
+    has_test_name(function) && file.to_string_lossy().ends_with(TEST_FILE_END)
+}
+
+const TEST_FILE_END: &str = "_test.wj";
 
 /// Directory names whose `.wj` files are test sources regardless of file name.
 const TEST_DIR_NAMES: [&str; 2] = ["tests", "tests_wj"];

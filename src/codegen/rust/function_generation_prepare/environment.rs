@@ -1,23 +1,24 @@
 //! Entry point: set up the per-function analyzer state before a regular function is emitted.
 
 use crate::analyzer::*;
+use crate::codegen::rust::function_role::FunctionRole;
 use crate::codegen::rust::CodeGenerator;
 use crate::parser::*;
 
 impl<'ast> CodeGenerator<'ast> {
-    /// Push `#[test]` for `test_*` functions in `*_test.wj` files when no `@test` / `@property_test`.
+    /// Push `#[test]` for a test that no decorator declares (`test_*` in a `*_test.wj` file). Rust accepts the
+    /// attribute on a free function only; `wj test` calls a type's test from a wrapper of its own.
     pub(in crate::codegen::rust) fn push_auto_test_attribute_if_needed(
         &self,
         func: &FunctionDecl<'ast>,
         output: &mut String,
     ) {
-        let filename_str = self.current_wj_file.to_string_lossy();
-        let is_test_file = filename_str.ends_with("_test.wj") || filename_str.contains("_test.wj");
-        let is_test_function = func.name.starts_with("test_");
-        let has_test_decorator = func.decorators.iter().any(|d| d.is(DecoratorKind::Test));
-        let has_property_test = func.decorators.iter().any(|d| d.is(DecoratorKind::PropertyTest));
-
-        if is_test_file && is_test_function && !has_test_decorator && !has_property_test {
+        let declared = func
+            .decorators
+            .iter()
+            .any(|d| d.kind().is_some_and(DecoratorKind::is_test));
+        if self.function_role(func) == FunctionRole::Test && func.parent_type.is_none() && !declared
+        {
             output.push_str("#[test]\n");
         }
     }

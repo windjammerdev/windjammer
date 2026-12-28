@@ -3,6 +3,7 @@
 use crate::analyzer::*;
 use crate::parser::*;
 
+use super::function_role::FunctionRole;
 use super::CodeGenerator;
 
 impl<'ast> CodeGenerator<'ast> {
@@ -25,7 +26,7 @@ impl<'ast> CodeGenerator<'ast> {
         let is_async = func.is_async || func.decorators.iter().any(|d| d.is(DecoratorKind::Async));
 
         // Special case: async main requires #[tokio::main]
-        if is_async && func.name == "main" {
+        if is_async && self.function_role(func) == FunctionRole::Entry {
             output.push_str("#[tokio::main]\n");
         }
 

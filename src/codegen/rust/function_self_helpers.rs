@@ -4,6 +4,7 @@ use crate::analyzer::*;
 use crate::codegen::rust::ast_utilities;
 use crate::parser::*;
 
+use super::function_role::FunctionRole;
 use super::CodeGenerator;
 
 /// Where the declared parameters start among the emitted formal strings: after an implicit receiver
@@ -649,7 +650,7 @@ impl<'ast> CodeGenerator<'ast> {
         _analyzed: &AnalyzedFunction,
     ) -> bool {
         // Never inline main
-        if func.name == "main" {
+        if self.function_role(func) == FunctionRole::Entry {
             return false;
         }
 

@@ -1,0 +1,2 @@
+### Fixed
+- **A function called `main` that is not the program's start is an ordinary function in Rust builds.** A module's exported `main`, or one the module calls itself, was left out of the generated Rust (E0425), also with `wj build --library`; a module file in a subdirectory was not declared when it had a `main`; an `async fn main` of a type or of an inline `mod` was marked as the start of the async runtime. Both ran in the interpreter.

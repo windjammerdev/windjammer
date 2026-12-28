@@ -117,8 +117,12 @@ fn module_features_for(output_dir: &Path, layout: Option<(&Path, &Path)>) -> cra
 /// `foo.rs` without `foo.wj` is still merged when `mod.wj` exists but omits `foo` (legacy FFI pattern).
 ///
 /// Crate binaries (`fn main`) left in the output dir by post-build steps must never be merged —
-/// they are `[[bin]]` targets, not library modules (avoids rustc E0433 / WJ0006).
-fn is_crate_binary_rs(path: &Path) -> bool {
+/// they are `[[bin]]` targets, not library modules (avoids rustc E0433 / WJ0006). A binary lies beside the crate's root;
+/// a file of a module's directory that has a `main` is a module.
+fn is_crate_binary_rs(path: &Path, layout: Option<(&Path, &Path)>) -> bool {
+    if layout.is_some_and(|(root, _)| path.parent() != Some(root)) {
+        return false;
+    }
     let Ok(content) = std::fs::read_to_string(path) else {
         return false;
     };
@@ -455,7 +459,7 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
                                         continue;
                                     }
                                     // Post-build [[bin]] leftovers (fn main) are not lib modules.
-                                    if is_crate_binary_rs(&path) {
+                                    if is_crate_binary_rs(&path, layout) {
                                         continue;
                                     }
                                     if !mod_declared_in(&content, module_name)
@@ -560,7 +564,7 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
                             continue;
                         }
                         // Post-build [[bin]] leftovers (fn main) are not lib modules.
-                        if is_crate_binary_rs(&path) {
+                        if is_crate_binary_rs(&path, layout) {
                             continue;
                         }
                         modules.push(module_name.to_string());

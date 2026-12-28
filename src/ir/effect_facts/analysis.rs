@@ -14,6 +14,7 @@
 
 use super::kind::EffectKind;
 use super::sinks::{self, Res as SinkRes};
+use crate::module_system::script_modules::declares_entry;
 use crate::parser::ast::core::{Decorator, Expression, FunctionDecl};
 use crate::parser::ast::types::Type;
 use crate::parser::DecoratorKind;
@@ -84,6 +85,8 @@ impl FnEffects {
 #[derive(Debug, Default)]
 pub struct EffectFacts {
     pub fns: BTreeMap<DefId, FnEffects>,
+    /// Where the program starts: the `fn main` its root module declares.
+    pub entry: Option<DefId>,
     /// Call graph (caller -> callees) the pass propagated along.
     pub calls: BTreeMap<DefId, BTreeSet<DefId>>,
     /// What calls into Rust crate dependencies perform (the table the pass attributed them with), so the passes that run after
@@ -98,9 +101,10 @@ impl EffectFacts {
 
     /// Shortest call path from `main` to `f` (function paths, `f` last); just `[f]` when `main` does not reach it.
     pub fn entry_path(&self, f: DefId) -> Vec<String> {
-        let root = self.fns.values().find(|x| x.path == "main").map(|x| x.def);
         let alone = || vec![self.fns.get(&f).map(|x| x.path.clone()).unwrap_or_default()];
-        let Some(root) = root else { return alone() };
+        let Some(root) = self.entry else {
+            return alone();
+        };
         let mut prev: BTreeMap<DefId, DefId> = BTreeMap::new();
         let mut queue = std::collections::VecDeque::from([root]);
         let mut seen = BTreeSet::from([root]);
@@ -164,7 +168,18 @@ pub fn analyze(r: &ResolvedProgram<'_>) -> EffectFacts {
 pub fn analyze_with(r: &ResolvedProgram<'_>, crates: &super::crates::CrateEffects) -> EffectFacts {
     let defs = r.defs();
     let decls = &r.collected.decls;
-    let mut facts = EffectFacts { crates: crates.clone(), ..EffectFacts::default() };
+    let entry = r.collected.modules[&r.collected.root]
+        .items
+        .values()
+        .flatten()
+        .copied()
+        .filter(|id| decls.get(id).is_some_and(|d| declares_entry(d)))
+        .min();
+    let mut facts = EffectFacts {
+        entry,
+        crates: crates.clone(),
+        ..EffectFacts::default()
+    };
     for def in defs.iter() {
         if matches!(def.kind, DefKind::Fn | DefKind::Method { .. } | DefKind::AssocFn { .. } | DefKind::ExternFn | DefKind::TraitMethod { .. }) {
             facts.fns.insert(

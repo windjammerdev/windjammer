@@ -3,6 +3,7 @@
 use crate::analyzer::*;
 use crate::parser::*;
 
+use super::function_role::FunctionRole;
 use super::CodeGenerator;
 
 impl<'ast> CodeGenerator<'ast> {
@@ -34,20 +35,7 @@ impl<'ast> CodeGenerator<'ast> {
         self.prepare_codegen_environment_for_regular_function(analyzed);
         let mut output = String::new();
 
-        // TDD FIX: Auto-add #[test] attribute for test functions in test files (EARLY CHECK)
-        // THE WINDJAMMER WAY: Test files (*_test.wj) should auto-generate test attributes
-        // Bug: Tests don't run because #[test] attributes are missing
-        // Root Cause: Codegen doesn't detect test files and test functions
-        // Fix: Check if filename ends with _test.wj AND function starts with test_
-        let filename_str = self.current_wj_file.to_string_lossy();
-        let is_test_file = filename_str.ends_with("_test.wj") || filename_str.contains("_test.wj");
-        let is_test_function = func.name.starts_with("test_");
-        let has_test_decorator = func.decorators.iter().any(|d| d.is(DecoratorKind::Test));
-        let has_property_test = func.decorators.iter().any(|d| d.is(DecoratorKind::PropertyTest));
-
-        if is_test_file && is_test_function && !has_test_decorator && !has_property_test {
-            output.push_str("#[test]\n");
-        }
+        self.push_auto_test_attribute_if_needed(func, &mut output);
 
         // Generate doc comment if present
         if let Some(doc_comment) = &func.doc_comment {
@@ -58,7 +46,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         // Check for @async decorator
         let is_async = func.is_async || func.decorators.iter().any(|d| d.is(DecoratorKind::Async));
-        if is_async && func.name == "main" {
+        if is_async && self.function_role(func) == FunctionRole::Entry {
             output.push_str("#[tokio::main]\n");
         }
 
@@ -271,16 +259,12 @@ impl<'ast> CodeGenerator<'ast> {
 
         // Handle @test(setup=fn, teardown=fn)
         if let Some(test_dec) = test_decorator {
-            let mut setup_fn = None;
-            let mut teardown_fn = None;
-
-            for (key, expr) in &test_dec.arguments {
-                if key == "setup" {
-                    setup_fn = Some(self.generate_initializer(expr));
-                } else if key == "teardown" {
-                    teardown_fn = Some(self.generate_initializer(expr));
-                }
-            }
+            let setup_fn = test_dec
+                .argument(TestArgument::Setup)
+                .map(|f| self.generate_initializer(f));
+            let teardown_fn = test_dec
+                .argument(TestArgument::Teardown)
+                .map(|f| self.generate_initializer(f));
 
             output.push_str(&self.indent());
             output.push_str("with_setup_teardown(\n");

@@ -151,11 +151,15 @@ pub fn declares_main(items: &[Item<'_>]) -> bool {
 /// The function a program starts at: the `fn main` its root items declare. One inside a `mod` is an ordinary function.
 pub fn entry_function<'p, 'ast>(items: &'p [Item<'ast>]) -> Option<&'p FunctionDecl<'ast>> {
     items.iter().find_map(|i| match i {
-        Item::Function { decl, .. } if decl.name == "main" && decl.parent_type.is_none() => {
-            Some(decl)
-        }
+        Item::Function { decl, .. } if declares_entry(decl) => Some(decl),
         _ => None,
     })
+}
+
+/// Whether this is how a program declares where it starts: `fn main` (SPEC-ITEM-007). It is the entry only among the
+/// root items of the entry file; see [`entry_function`].
+pub fn declares_entry(decl: &FunctionDecl<'_>) -> bool {
+    decl.name == "main" && decl.parent_type.is_none()
 }
 
 /// One file read and parsed for its `use` / `mod` items only.

@@ -7,7 +7,7 @@ use super::error::{semantic, unsupported, Ctl, R};
 use super::place::deref_value;
 use super::type_keys::TypeKey;
 use super::value::*;
-use crate::parser::{Expression, Pattern, Type};
+use crate::parser::{DecoratorKind, Expression, Pattern, Type};
 use crate::source_map::Location;
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
@@ -895,7 +895,7 @@ impl Interpreter {
     /// The tree walker's call (also the resolved engine's fallback when a compiled call deopts).
     pub(crate) fn call_func_walk(&mut self, f: &Rc<FuncDef>, args: Vec<Value>, self_val: Option<Value>, targs: &[Type], expected: Option<Type>) -> R {
         self.fallback.walkercall += self.engine_resolved as u64;
-        if f.decorators.iter().any(|d| d.name == "durable") {
+        if f.decorators.iter().any(|d| d.is(DecoratorKind::Durable)) {
             return self.call_durable(f, args, self_val, targs, expected); // journaled steps (ADR-0021 E4), tree-walked
         }
         self.call_func_body(f, args, self_val, targs, expected)
@@ -1009,7 +1009,7 @@ impl Interpreter {
             other => other,
         };
         if let Ok(v) = &r {
-            self.note_main_err(&f.name, v, |it| it.walker_locals());
+            self.note_main_err(f, v, |it| it.walker_locals());
         }
         let r = match r {
             Ok(v) => match f.ret {

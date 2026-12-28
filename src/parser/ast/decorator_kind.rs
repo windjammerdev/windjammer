@@ -8,7 +8,7 @@
 //! module ties them to the AST's `Decorator`.
 
 use super::core::Decorator;
-pub use crate::decorator_registry::DecoratorKind;
+pub use crate::decorator_registry::{DecoratorKind, TestArgument};
 
 impl Decorator<'_> {
     /// The kind this decorator declares, `None` for a name the compiler passes through.
@@ -19,6 +19,17 @@ impl Decorator<'_> {
     /// Is this the decorator `kind`?
     pub fn is(&self, kind: DecoratorKind) -> bool {
         self.name == kind.name()
+    }
+}
+
+impl<'ast> Decorator<'ast> {
+    /// The value written for a named argument of a test decorator (`@test(setup = open)`).
+    pub fn argument(&self, name: TestArgument) -> Option<&'ast super::core::Expression<'ast>> {
+        self.arguments
+            .iter()
+            .rev()
+            .find(|(key, _)| TestArgument::from_name(key) == Some(name))
+            .map(|(_, value)| *value)
     }
 }
 

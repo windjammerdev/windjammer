@@ -64,6 +64,7 @@ mod function_generation_prepare;
 mod function_generation_signature;
 mod function_implicit_self_generation;
 mod function_parameterized_tests_generation;
+mod function_role;
 mod function_self_helpers;
 mod function_wrapping_generation;
 pub mod generator;

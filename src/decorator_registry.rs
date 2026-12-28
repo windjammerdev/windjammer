@@ -1,28 +1,29 @@
 use crate::CompilationTarget;
 
-macro_rules! decorator_kinds {
-    ($($variant:ident => $name:literal,)*) => {
-        /// A decorator with a meaning to the compiler.
+/// Declares an enum whose variants are each spelled by one name in the source.
+macro_rules! spelled {
+    ($(#[$doc:meta])* $kind:ident; $($variant:ident => $name:literal,)*) => {
+        $(#[$doc])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-        pub enum DecoratorKind {
+        pub enum $kind {
             $($variant,)*
         }
 
-        impl DecoratorKind {
+        impl $kind {
             /// Every kind, in declaration order.
-            pub const ALL: &'static [DecoratorKind] = &[$(DecoratorKind::$variant,)*];
+            pub const ALL: &'static [$kind] = &[$($kind::$variant,)*];
 
-            /// The name written after `@`.
+            /// The name written in the source.
             pub const fn name(self) -> &'static str {
                 match self {
-                    $(DecoratorKind::$variant => $name,)*
+                    $($kind::$variant => $name,)*
                 }
             }
 
-            /// The kind a decorator name declares, if the compiler gives it a meaning.
-            pub fn from_name(name: &str) -> Option<DecoratorKind> {
+            /// The kind a name declares, if the compiler gives it a meaning.
+            pub fn from_name(name: &str) -> Option<$kind> {
                 match name {
-                    $($name => Some(DecoratorKind::$variant),)*
+                    $($name => Some($kind::$variant),)*
                     _ => None,
                 }
             }
@@ -30,7 +31,9 @@ macro_rules! decorator_kinds {
     };
 }
 
-decorator_kinds! {
+spelled! {
+    /// A decorator with a meaning to the compiler, by the name written after `@`.
+    DecoratorKind;
     // tests
     Test => "test",
     PropertyTest => "property_test",
@@ -48,6 +51,8 @@ decorator_kinds! {
     Pure => "pure",
     Uses => "uses",
     Effect => "effect",
+    // parameters
+    Owned => "owned",
     // types
     Auto => "auto",
     Derive => "derive",
@@ -76,7 +81,22 @@ decorator_kinds! {
     Example => "example",
 }
 
+spelled! {
+    /// A named argument of a test decorator with a meaning to the compiler: the functions that run before and after a
+    /// test (`@test(setup = f, teardown = g)`), and the seed of `@property_test(100, seed = 7)`.
+    TestArgument;
+    Setup => "setup",
+    Teardown => "teardown",
+    Seed => "seed",
+}
+
 impl DecoratorKind {
+    /// Does this decorator make its function a test (`@test`, `@property_test`, `@test_cases`)?
+    pub fn is_test(self) -> bool {
+        use DecoratorKind as K;
+        matches!(self, K::Test | K::PropertyTest | K::TestCases)
+    }
+
     /// Is this one of the game loop's lifecycle hooks (`@init`, `@update`, `@render`, `@render3d`, `@input`, `@cleanup`)?
     pub fn is_game_lifecycle(self) -> bool {
         use DecoratorKind as K;

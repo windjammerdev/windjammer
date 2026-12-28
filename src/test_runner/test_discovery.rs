@@ -7,7 +7,7 @@
 //! when their text mentions `@test` or `test_`, so unrelated sources cannot break discovery.
 //! Per-file failures never abort the scan; they are returned in [`Discovery::errors`].
 
-use super::test_extraction::{extract_tests, TestFunction};
+use super::test_extraction::{extract_tests, mentions_test_decorator, TestFunction};
 use crate::test_module_gate::is_test_source_path;
 use anyhow::Result;
 use std::collections::HashMap;
@@ -103,7 +103,7 @@ fn collect_wj_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
 
 fn scan_file(path: &Path, must_parse: bool) -> std::result::Result<Vec<TestFunction>, String> {
     let source = fs::read_to_string(path).map_err(|e| format!("cannot read: {e}"))?;
-    if !must_parse && !source.contains("@test") && !source.contains("test_") {
+    if !must_parse && !mentions_test_decorator(&source) && !source.contains("test_") {
         return Ok(Vec::new());
     }
     parse_tests(&source, path)

@@ -3,9 +3,9 @@
 use super::engine::*;
 use super::error::RuntimeError;
 use crate::parser::{
-    EnumVariantData, FunctionDecl, ImplBlock, Item, Program, TraitMethod, Type,
+    DecoratorKind, EnumVariantData, FunctionDecl, ImplBlock, Item, Program, TraitMethod, Type,
 };
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
 pub(crate) fn base_type_name(n: &str) -> String {
@@ -105,17 +105,16 @@ impl Interpreter {
 
 fn has_copy_derive(decl: &crate::parser::StructDecl<'static>) -> bool {
     decl.decorators.iter().any(|d| {
-        d.name == "derive"
-            && d.arguments.iter().any(|(k, v)| {
-                k == "Copy"
-                    || matches!(v, crate::parser::Expression::Identifier { name, .. } if name == "Copy")
-            })
+        d.is(DecoratorKind::Derive) && d.arguments.iter().any(|(k, v)| {
+            k == "Copy"
+                || matches!(v, crate::parser::Expression::Identifier { name, .. } if name == "Copy")
+        })
     })
 }
 
 /// The traits a struct lists in `@derive(..)` / `@auto(..)` (the same reading as the Rust backend's derive list).
 fn derived_traits(decl: &crate::parser::StructDecl<'static>) -> Vec<String> {
-    use crate::parser::{DecoratorKind, Expression};
+    use crate::parser::Expression;
     fn walk(e: &Expression<'_>, out: &mut Vec<String>) {
         match e {
             Expression::Identifier { name, .. } => out.push(name.rsplit("::").next().unwrap_or(name).to_string()),
@@ -159,6 +158,7 @@ impl Interpreter {
             mutated: OnceCell::new(),
             self_mutated: OnceCell::new(),
             bound_trait: None,
+            entry: Cell::new(false),
         })
     }
 
@@ -185,6 +185,7 @@ impl Interpreter {
             mutated: OnceCell::new(),
             self_mutated: OnceCell::new(),
             bound_trait: Some(Rc::from(trait_key)),
+            entry: Cell::new(false),
         }))
     }
 
