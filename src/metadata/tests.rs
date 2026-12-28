@@ -99,14 +99,25 @@ fn test_meta_cache_path_top_level() {
 
 #[test]
 fn test_meta_cache_path_no_project_fallback() {
+    // Without a manifest the entry lives in the global meta cache under the cache root, keyed by content, never beside
+    // the source (the move of `.wj.meta` out of the source tree).
     let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path().join("cache");
     let dir = tmp.path().join("noproject");
     std::fs::create_dir_all(&dir).unwrap();
     let source = dir.join("file.wj");
-    std::fs::write(&source, "").unwrap();
+    std::fs::write(&source, "fn f() {}\n").unwrap();
 
-    let result = meta_cache_path(&source, tmp.path());
-    assert_eq!(result, dir.join("file.wj.meta"));
+    let result = meta_cache_path(&source, &cache);
+    assert!(result.starts_with(global_meta_cache_dir(&cache)), "{result:?} is in the global meta cache");
+    assert!(!result.starts_with(&dir), "{result:?} is not in the source tree");
+    assert_eq!(result.file_name().unwrap(), "file.wj.meta");
+
+    // keyed by content, not location: the same program elsewhere shares the entry
+    let other = tmp.path().join("elsewhere");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("file.wj"), "fn f() {}\n").unwrap();
+    assert_eq!(meta_cache_path(&other.join("file.wj"), &cache), result);
 }
 
 #[test]
@@ -150,11 +161,18 @@ fn test_meta_cache_root_with_cargo_toml() {
 #[test]
 fn test_meta_cache_root_no_project() {
     let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path().join("cache");
     let dir = tmp.path().join("noproject/src");
     std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.wj"), "fn main() {}\n").unwrap();
 
-    let result = meta_cache_root(&dir, tmp.path());
-    assert_eq!(result, dir.join(".wj-cache"));
+    let result = meta_cache_root(&dir, &cache);
+    assert_eq!(result.parent(), Some(global_meta_cache_dir(&cache).as_path()), "one per-tree directory in the global meta cache");
+    assert!(!result.starts_with(tmp.path().join("noproject")), "{result:?} is not in the source tree");
+
+    // the key follows the tree's content
+    std::fs::write(dir.join("main.wj"), "fn main() { let x = 1 }\n").unwrap();
+    assert_ne!(meta_cache_root(&dir, &cache), result, "an edited tree gets a new entry");
 }
 
 #[test]
@@ -317,16 +335,27 @@ fn wj_meta_sidecar_is_trusted_only_when_current() {
 
 #[test]
 fn stale_sidecar_registers_no_signatures() {
-    use crate::compiler::incremental::compiler_build_identity;
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("m.wj"), "fn f() {}\n").unwrap();
-    let mut meta = meta_with_fingerprint(compiler_build_identity(), 12345); // wrong content hash
-    meta.functions.insert(
-        "stale_fn".to_string(),
-        serde_json::from_str(r#"{"params":[],"return_type":null,"is_associated":false,"parent_type":null}"#).unwrap(),
-    );
-    std::fs::write(dir.path().join("m.wj.meta"), serde_json::to_string(&meta).unwrap()).unwrap();
-    let mut registry = crate::analyzer::SignatureRegistry::new();
-    merge_wj_meta_signatures_from_dir_only(dir.path(), &mut registry);
-    assert!(registry.get_signature("stale_fn").is_none(), "a stale sidecar must not feed the registry");
+    use crate::compiler::incremental::{compiler_build_identity, hash_source};
+    // A cache entry at the real cache location, read through the production merge: only a current one is merged.
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("proj");
+    create_project(&proj, &["src"]);
+    let src = proj.join("src/m.wj");
+    std::fs::write(&src, "fn f() {}\n").unwrap();
+    let meta_path = meta_cache_path(&src, tmp.path());
+    std::fs::create_dir_all(meta_path.parent().unwrap()).unwrap();
+
+    let merged = |content_hash: u64| {
+        let mut meta = meta_with_fingerprint(compiler_build_identity(), content_hash);
+        meta.functions.insert(
+            "cached_fn".to_string(),
+            serde_json::from_str(r#"{"params":[],"return_type":null,"is_associated":false,"parent_type":null}"#).unwrap(),
+        );
+        std::fs::write(&meta_path, serde_json::to_string(&meta).unwrap()).unwrap();
+        let mut registry = crate::analyzer::SignatureRegistry::new();
+        let read = merge_wj_meta_signatures_from_file_pub(&meta_path, tmp.path(), &mut registry, &mut Vec::new(), &mut HashMap::new());
+        (read, registry.get_signature("cached_fn").is_some())
+    };
+    assert_eq!(merged(hash_source("fn f() {}\n")), (true, true), "a current entry feeds the registry");
+    assert_eq!(merged(12345), (false, false), "a stale entry (wrong content hash) must not feed the registry");
 }

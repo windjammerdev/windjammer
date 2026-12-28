@@ -365,29 +365,6 @@ pub fn merge_wj_meta_signatures_and_copy_structs_multi(
     }
 }
 
-/// Load `*.wj.meta` from a single directory only — no `.wj-cache` side-load.
-///
-/// Used for the compiler's stdlib baseline so project/test caches cannot poison
-/// unqualified method consensus (`method_mutates_receiver("render")`).
-#[cfg(test)]
-pub fn merge_wj_meta_signatures_from_dir_only(
-    root: &Path,
-    registry: &mut crate::analyzer::SignatureRegistry,
-) {
-    let mut copy_structs = Vec::new();
-    let mut all_struct_fields = HashMap::new();
-    // Hand-authored, embedded metadata (`stdlib_meta/`): the one place sidecars are inputs by design.
-    let prev = TRUSTED_SIDECAR_DIR.with(|c| c.replace(true));
-    merge_wj_meta_signatures_from_dir_inner(
-        root,
-        None,
-        registry,
-        &mut copy_structs,
-        &mut all_struct_fields,
-    );
-    TRUSTED_SIDECAR_DIR.with(|c| c.set(prev));
-}
-
 /// Public accessor for `merge_wj_meta_signatures_from_dir_inner` (used by compiler multipass).
 /// Scans both the cache directory and the source root for `.wj.meta` files.
 /// Loads the project-root `metadata.json` last as authoritative source.
@@ -499,9 +476,6 @@ fn load_project_root_metadata(
 /// and ignored, so a cache can never change what a clean build emits. The compiler's own embedded `stdlib_meta/` is
 /// read from memory and does not pass through here.
 fn wj_meta_is_current(path: &Path, cache_root: Option<&Path>, meta: &ModuleMetadata) -> bool {
-    if TRUSTED_SIDECAR_DIR.with(|c| c.get()) {
-        return true;
-    }
     let Some(fp) = &meta.analysis_fingerprint else {
         return false;
     };
@@ -518,8 +492,6 @@ fn wj_meta_is_current(path: &Path, cache_root: Option<&Path>, meta: &ModuleMetad
 }
 
 thread_local! {
-    /// Set while loading the compiler's own `stdlib_meta/`: sidecars there are intentional inputs.
-    static TRUSTED_SIDECAR_DIR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Sidecars of the sources currently being compiled. A file's own previous `.wj.meta` is an
     /// output of that file; reading it back as an input makes the result depend on whether an
     /// earlier build left a cache behind (cold and warm builds must emit identical code).
@@ -555,7 +527,7 @@ fn merge_single_wj_meta_file(
 ) -> bool {
     // Analysis metadata is read from the cache only; a `*.wj.meta` beside a source is a legacy sidecar
     // (`wj clean --sidecars` removes it) and must not influence the build.
-    if !TRUSTED_SIDECAR_DIR.with(|c| c.get()) && !crate_metadata::is_cache_location(path, cache_root) {
+    if !crate_metadata::is_cache_location(path, cache_root) {
         return false;
     }
     if OWN_META_PATHS.with(|c| c.borrow().iter().any(|own| same_file(own, path))) {
