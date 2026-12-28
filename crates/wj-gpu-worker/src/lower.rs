@@ -98,6 +98,8 @@ pub fn lower(k: &Kernel, tys: &[Ty]) -> Option<Lowered> {
             }
             (Data::Float(v), false) => v.iter().for_each(|x| push_f(&mut inp, w, *x)),
             (Data::Int(v), _) => v.iter().for_each(|x| push_i(&mut inp, *x)),
+            // the lowering packs every buffer into the launch; a device buffer is not lowered here (`GpuDevice` keeps none)
+            (Data::Resident { .. }, _) => return None,
         }
     }
     for u in &k.unis {
@@ -592,6 +594,7 @@ pub(crate) mod tests {
             b.data = match &b.data {
                 Data::Float(_) => Data::Float(vec![1.0; big + 1]),
                 Data::Int(_) => Data::Int(vec![1; big + 1]),
+                Data::Resident { .. } => unreachable!("every_op binds no resident buffer"),
             };
         }
         let tys = crate::kir::validate(&k, &crate::caps::Caps { max_lanes: big as u64, ..Default::default() }).expect("valid");

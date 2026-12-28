@@ -14,6 +14,7 @@
 //! - `device`: the `Device` trait a worker serves with (and its plain types).
 //! - `lower`: a kernel lowered to WGSL with the exactness guards, and its launch packing.
 //! - `gpu` (feature `wgpu`): the real device on `wj_gpu`, with its contract probe.
+//! - `residency`: which client holds which buffer on the device, and the caps on that.
 //! - `fake`: a CPU-backed device with fault modes (tests, and every machine without a GPU route).
 //! - `client`: connect, submit, wait.
 //! - `caps`: the limits.
@@ -51,5 +52,7 @@ const _: [spool_portable::Refused; 0] = [];
 pub mod client;
 #[cfg(any(unix, windows))]
 pub mod home;
+#[cfg(any(unix, windows))]
+pub(crate) mod residency;
 #[cfg(any(unix, windows))]
 pub mod worker;

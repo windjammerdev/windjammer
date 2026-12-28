@@ -7,7 +7,7 @@
 
 use crate::caps::Caps;
 use crate::device::{Admitted, Device, DeviceError, Output};
-use crate::kir::{self, Kernel, Width};
+use crate::kir::{self, Data, Kernel, Width};
 use crate::lower;
 use crate::probe::{self, Report};
 use std::collections::HashMap;
@@ -220,6 +220,10 @@ impl GpuDevice {
             self.note(self.not_admitted(Width::F64));
             return Err(DeviceError::Unsupported);
         }
+        if k.bufs.iter().any(|b| matches!(b.data, Data::Resident { .. })) {
+            self.note("the kernel binds a resident buffer, and this device keeps none".to_string());
+            return Err(DeviceError::Unsupported);
+        }
         let unlimited = Caps { max_ops: usize::MAX, max_bufs: usize::MAX, max_unis: usize::MAX, max_lanes: u64::MAX, max_elems: u64::MAX, ..Caps::default() };
         let tys = kir::validate(k, &unlimited).map_err(|e| {
             self.note(format!("the kernel failed validation: {}", e.text()));
@@ -300,6 +304,31 @@ impl Device for GpuDevice {
 
     fn admitted(&self) -> Admitted {
         self.admitted
+    }
+
+    /// This device keeps no resident buffers yet: a store is refused as unsupported (a job error, not a device fault),
+    /// so the client sends the lanes with each launch.
+    fn store(&mut self, slot: u64, width: Width, data: Data) -> Result<(), DeviceError> {
+        let _ = (slot, width, data);
+        self.note("a resident buffer was asked for, and this device keeps none".to_string());
+        Err(DeviceError::Unsupported)
+    }
+
+    fn free(&mut self, slot: u64) {
+        let _ = slot;
+    }
+
+    fn load(&mut self, slot: u64, lo: u64, n: u64) -> Result<Data, DeviceError> {
+        let _ = (slot, lo, n);
+        Err(DeviceError::Unsupported)
+    }
+
+    /// No slots to destroy.
+    fn reset(&mut self) {}
+
+    /// The device never holds a slot, so it never drops one.
+    fn epoch(&self) -> u64 {
+        0
     }
 
     fn run(&mut self, k: &Kernel, deadline: Instant) -> Result<Output, DeviceError> {

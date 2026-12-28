@@ -224,7 +224,7 @@ fn edge_values_are_exact_or_flagged() {
 #[test]
 fn the_worker_serves_the_real_device_end_to_end() {
     use wj_gpu_worker::client;
-    use wj_gpu_worker::proto::{Job, Reply};
+    use wj_gpu_worker::proto::{Job, Reply, Request};
     use wj_gpu_worker::worker::Handle;
     let Some(d) = open("the_worker_serves_the_real_device_end_to_end") else { return };
     let ws = widths(&d, "worker_end_to_end");
@@ -235,7 +235,7 @@ fn the_worker_serves_the_real_device_end_to_end() {
     for w in ws {
         assert!(c.admits(w));
         let k = mixed(w, 3, 10_000);
-        match c.submit(&Job { deadline_ms: 20_000, kernel: k.clone() }).expect("transport") {
+        match c.submit(&Job { deadline_ms: 20_000, request: Request::Run { uploads: vec![], kernel: k.clone() } }).expect("transport") {
             Reply::Ok { flagged: 0, outs, .. } => {
                 let mut want = kir::outputs(&k);
                 let mut s = kir::scratch();

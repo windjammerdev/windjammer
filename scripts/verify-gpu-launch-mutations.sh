@@ -19,6 +19,8 @@ set -m
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 . "$SCRIPT_DIR/lib/test-count.sh"
 . "$SCRIPT_DIR/lib/kill-tree.sh"
+# every restore below must leave the file newer than the mutant build (see the selftest's header)
+sh "$SCRIPT_DIR/lib/mutation-restore-selftest.sh" >/dev/null || { echo "mutation-restore selftest failed: a restore would leave a mutant compiled in" >&2; exit 2; }
 TMPF=$(mktemp "${TMPDIR:-/tmp}/gpu-launch-mut.XXXXXX") || exit 2
 F=src/interpreter/resolved/jit/gpu_launch.rs
 survivors=0
@@ -64,11 +66,11 @@ mutate() {
     unmutate "$file"
 }
 # Safety: never leave a mutated tree behind. A leftover .mutbak means an earlier run died mid-mutation: refuse to start.
-for f in src/interpreter/resolved/jit/*.mutbak; do
+for f in src/interpreter/resolved/jit/*.mutbak src/interpreter/*.mutbak crates/*/src/*.mutbak; do
     if [ -e "$f" ]; then rm -f "$TMPF"; echo "refusing to start: $f exists (an earlier run was killed mid-mutation; compare it with git, then restore it)" >&2; exit 2; fi
 done
-# $before: the working-tree diff of the mutated directory at the start, so the end check holds on a dirty tree too
-before=$(git diff -- src/interpreter/resolved/jit 2>/dev/null | cksum)
+# $before: the working-tree diff of the mutated directories at the start, so the end check holds on a dirty tree too
+before=$(git diff -- src/interpreter/resolved/jit src/interpreter crates/wj-lane-kernel/src 2>/dev/null | cksum)
 cpid=
 start=$(date +%s)
 restore() {
@@ -76,7 +78,7 @@ restore() {
     # (on Windows, Git Bash, also the native tree: taskkill /T, scripts/lib/kill-tree.sh)
     [ -n "$cpid" ] && kill_tree "$cpid" TERM
     rm -f "$TMPF"
-    for f in src/interpreter/resolved/jit/*.mutbak; do [ -e "$f" ] && unmutate "${f%.mutbak}"; done
+    for f in src/interpreter/resolved/jit/*.mutbak src/interpreter/*.mutbak crates/*/src/*.mutbak; do [ -e "$f" ] && unmutate "${f%.mutbak}"; done
 }
 # restore, then EXIT: a signal must end the script (a trap that only restores lets it go on to apply the next mutant)
 trap 'restore' EXIT
@@ -110,11 +112,32 @@ mutate $F 's/&& Rc::strong_count\(&p\.slot\) \+ Rc::weak_count\(&p\.slot\) == 1 
 mutate $F 's/(    let client = connect\(it\)\?;\r?\n)/$1    if true { return None; }\n/' --test all -- gpu_worker_route_test::a_correct_device_runs
 # no spool root for this user: the route goes silent (no line says why the CPU runs every loop)
 mutate $F 's/                    eprintln!\("\[gpu\] worker: no spool root for this user: the CPU runs every loop"\);\r?\n//' --test all -- gpu_worker_route_test::no_spool_root
+# residency R0, the VecBody write chokepoint (src/interpreter/vecbody.rs): every write moves the body's generation and a
+# copy-on-write split is a new identity, so a device mirror keyed by (body_id, gen) is never stale
+VB=src/interpreter/vecbody.rs
+# resnogen: an index store does not move the generation
+mutate $VB 's/(pub fn set_value\(&mut self, i: usize, x: Value\) \{\n)        self\.bump\(\);\n/$1/' --lib vecbody::tests::set_value_bumps_gen
+# resrawnogen: the raw door that machine code takes its store pointer from does not move the generation
+mutate $VB 's/(pub fn packed_mut\(&mut self\) -> Option<&mut Packed> \{\n(?:[^\n]*\n){3})        self\.bump\(\);\n/$1/' --lib resolved::jit::rt::tests::packed_set_bumps_gen_when_it_hands_out_the_pointer
+# resclonekeep: a clone keeps its source's id
+mutate $VB 's/VecBody::of\(self\.repr\.clone\(\)\)/VecBody { repr: self.repr.clone(), id: self.id.clone(), source: self.source.clone(), gen: self.gen }/' --lib vecbody::tests::clone_gets_a_fresh_id
+# residency R3 (design interp-offload-residency-readback.md)
+RES=src/interpreter/resolved/jit/gpu_residency.rs
+# rescommitcurrent: a flagged launch's mirrors are marked current
+mutate $F 's/(if p\.flagged \{\n)/$1        current(it, b, \&p.gpu);\n/' $ROUTE
+# resnorelease: a dropped vector's mirror is never released
+mutate $RES 's/t\.release\(&id\);/let _ = (t, id);/' --lib gpu_residency
+# resnoevict: the table admits past its budget
+mutate crates/wj-lane-kernel/src/resident.rs 's/self\.evict_down_to\(self\.budget - shape\.bytes\);\n//' --lib gpu_residency
+# resdeadlineshort: a job asks for less than the worker's cap
+mutate $F 's/wj_gpu_worker::caps::Caps::default\(\)\.max_job_ms as u32/5000/' --lib gpu_launch::tests
+# restimeoutoff: a launch the client gives up on turns the whole route off instead of barring its kernel
+mutate $F 's/(Err\(Gave::Timeout\) => \{\n)            bar\(it, site, g, "the worker route failed \(Timeout\)"\);\n/$1            it.gpu = Conn::Off;\n            say(it, site, "the worker route failed (Timeout): the CPU runs every loop from now on");\n/' $ROUTE
 echo "survivors: $survivors  not run: $notrun; total $(( $(date +%s) - start )) s"
 # the tree must be as it was before the run
-after=$(git diff -- src/interpreter/resolved/jit 2>/dev/null | cksum)
-if [ "$before" != "$after" ] || ls src/interpreter/resolved/jit/*.mutbak >/dev/null 2>&1; then
-    echo "FAIL: the tree under src/interpreter/resolved/jit differs from its state at the start" >&2; exit 3
+after=$(git diff -- src/interpreter/resolved/jit src/interpreter crates/wj-lane-kernel/src 2>/dev/null | cksum)
+if [ "$before" != "$after" ] || ls src/interpreter/resolved/jit/*.mutbak src/interpreter/*.mutbak crates/*/src/*.mutbak >/dev/null 2>&1; then
+    echo "FAIL: the mutated trees (src/interpreter/resolved/jit src/interpreter crates/wj-lane-kernel/src) differ from its state at the start" >&2; exit 3
 fi
 [ "$survivors" -eq 0 ] || exit 1
 # a mutant that never ran is not a pass: exit 3 so a gate cannot mistake "tests compiled out" for success
