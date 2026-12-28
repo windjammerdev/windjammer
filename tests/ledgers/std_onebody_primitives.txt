@@ -42,7 +42,7 @@ process::exit | process control syscall behind the process capability
 process::pid | process control syscall behind the process capability
 process::run_with_args | process control syscall behind the process capability
 process::command | names the program and arguments of the spawn syscall that ProcessCommand.run makes; no logic of its own
-ProcessCommand.cwd | names the directory of the spawn syscall that ProcessCommand.run makes; no logic of its own
+ProcessCommand.cwd | names the directory of the spawn syscall that ProcessCommand.run makes, checked as an fs.read use; no logic of its own
 ProcessCommand.run | process spawn syscall behind the process capability; what the finished child means is process_core
 subprocess::spawn | process control syscall behind the process capability
 subprocess::wait | process control syscall behind the process capability

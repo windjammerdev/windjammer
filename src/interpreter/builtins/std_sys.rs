@@ -211,7 +211,11 @@ pub(super) fn read_file_bytes(it: &mut Interpreter, p: &str) -> R<std::io::Resul
             let mut b = Vec::new();
             f.read_to_end(&mut b).map(|_| b)
         }
-        None => std::fs::read(p),
+        None => grant::open_by_name(std::path::Path::new(p)).and_then(|mut f| {
+            use std::io::Read;
+            let mut b = Vec::new();
+            f.read_to_end(&mut b).map(|_| b)
+        }),
     })
 }
 
@@ -389,6 +393,29 @@ fn register_process_and_random(r: &mut Registry) {
     });
     r.native("ProcessCommand", "run", |it, v, _| {
         run_described(it, pcmd(v)?)
+    });
+    // the child starts in `dir` (argument 0, already absolute against the program's directory); the gate has checked it as an `fs.read` use
+    r.func("process::run_in_dir", |it, a| {
+        let args: Vec<String> = it
+            .to_items(arg(&a, 2, "run_in_dir")?)?
+            .iter()
+            .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
+            .collect();
+        // a relative program with a separator would run from `dir`, not from where the `process` grant matched it
+        let program = arg_str(&a, 1, "run_in_dir")?;
+        let has_sep = program.contains('/') || (cfg!(windows) && program.contains('\\'));
+        if has_sep && !std::path::Path::new(program.as_str()).is_absolute() {
+            return Ok(Value::err(Value::str(format!("run_in_dir: the relative program `{program}` would resolve inside the child's directory; pass an absolute path or a bare program name"))));
+        }
+        let out = std::process::Command::new(program.as_str())
+            .current_dir(arg_str(&a, 0, "run_in_dir")?.as_str())
+            .args(&args)
+            .output();
+        Ok(match out {
+            Ok(o) if o.status.success() => Value::ok(Value::str(String::from_utf8_lossy(&o.stdout).to_string())),
+            Ok(o) => Value::err(Value::str(String::from_utf8_lossy(&o.stderr).to_string())),
+            Err(e) => Value::err(Value::str(e.to_string())),
+        })
     });
 
     r.func("random::range", |it, a| {

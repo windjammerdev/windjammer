@@ -86,6 +86,8 @@ static SINKS: &[(&str, &[SinkUse])] = &[
     ("process::command", &[u(Process, P0)]),
     ("process::run_inherit", &[u(Process, P0)]),
     ("process::run_with_args", &[u(Process, P0)]),
+    // the child starts in `dir` (argument 0), so the directory is read under the file-system grant like any path; the program is argument 1
+    ("process::run_in_dir", &[u(Process, Res::Arg(1)), u(FsRead, P0)]),
     ("subprocess::spawn", &[u(Process, P0)]),
     // network
     ("http::get", &[u(NetConnect, P0)]),
