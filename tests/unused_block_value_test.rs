@@ -103,3 +103,44 @@ fn wj_fix_discards_what_can_only_be_discarded() {
     assert_eq!(fixed, after, "{text}");
     assert!(text.contains("main.wj:2: ") && text.contains("return match") && text.contains("main.wj:14: "), "{text}");
 }
+
+/// The `error[...]` lines of `wj check` and the lines they point at, with columns left out.
+fn reported(program: &str, tag: &str) -> Vec<String> {
+    let (_, text, _) = wj(program, tag, &["check"]);
+    let lines: Vec<&str> = text.lines().collect();
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.starts_with("error["))
+        .map(|(i, l)| {
+            let at = lines.get(i + 1).and_then(|n| n.split("main.wj:").nth(1)).and_then(|n| n.split(':').next()).unwrap_or("");
+            format!("{l} at line {at}")
+        })
+        .collect()
+}
+
+/// An `if let` with a written `else`, even an empty one, is not an `if` without `else`; a written `match` whose last
+/// arm is `_ => {}` is not an `if let`. What the parser made of the code decides, not how the code reads.
+#[test]
+fn only_an_if_let_without_else_is_an_if_without_else() {
+    let called_if: Vec<(&str, String)> = [
+        ("else_written", "    if let Some(x) = list.pop() { seen.insert(x, 1) } else { }"),
+        ("written_match", "    match list.pop() { Some(x) => { seen.insert(x, 1) } _ => {} }"),
+        ("guard_match", "    match { n > 0 => { 5 } _ => {} }"),
+    ]
+    .into_iter()
+    .map(|(tag, body)| (tag, wj(&program(body), tag, &["check"]).1))
+    .filter(|(_, text)| text.contains("without `else`"))
+    .collect();
+    assert!(called_if.is_empty(), "described as an `if` without `else`: {called_if:#?}");
+}
+
+/// The same program with a comment before each `if` and `match` gets the same diagnostics.
+#[test]
+fn a_comment_before_if_or_match_changes_nothing() {
+    let body = "    if n == 1 {\n        match list.pop() { Some(x) => seen.insert(x, 1), _ => {} }\n    }\n    if n == 2 {\n        match list.len() { 3 => 10, _ => 20 }\n    }\n    if n == 3 {\n        if let Some(x) = list.pop() { seen.insert(x, 1) }\n    }\n    if let Some(x) = list.pop() { seen.insert(x, 1) }";
+    let plain = reported(&program(body), "plain");
+    assert_eq!(plain.len(), 4, "{plain:?}");
+    let commented = body.replace("if ", "/* c */ if ").replace("match ", "/* c */ match ");
+    assert_eq!(reported(&program(&commented), "commented"), plain);
+}

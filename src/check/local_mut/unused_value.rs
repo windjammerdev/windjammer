@@ -14,7 +14,7 @@ use super::walk::Walker;
 use crate::check::front::Parsed;
 use crate::check::locate::masked_ranges;
 use crate::diagnostics::{Applicability, Diagnostic, Edit, Fix, SourceIndex};
-use crate::parser::ast::core::{Expression, Item, MatchArm, Pattern, Statement};
+use crate::parser::ast::core::{Expression, Item, MatchOrigin, Statement};
 use crate::parser::{BinaryOp, Literal, SourceLocation, Type};
 use std::collections::{HashMap, HashSet};
 
@@ -67,6 +67,8 @@ pub struct Tail {
     leaves: Vec<Leaf>,
     /// The declared result of the function a `return` here would leave.
     returns: Option<Type>,
+    /// How the `match` the block ends with was written, if it ends with one.
+    last_origin: Option<MatchOrigin>,
 }
 
 /// What the block walked next is: one that gives nothing, or a branch of the last statement of one.
@@ -88,7 +90,11 @@ impl Walker<'_> {
             Dropped::Branch(t) => t,
             Dropped::Block(place) => {
                 let returns = self.returns.clone().filter(|_| !self.captures);
-                self.tails.push(Tail { place, at: at.clone(), leaves: Vec::new(), returns });
+                let last_origin = match last {
+                    Some(Statement::Match { origin, .. }) => Some(*origin),
+                    _ => None,
+                };
+                self.tails.push(Tail { place, at: at.clone(), leaves: Vec::new(), returns, last_origin });
                 self.tails.len() - 1
             }
         };
@@ -106,12 +112,11 @@ impl Walker<'_> {
 
     /// An `if let` without `else` that is not itself the end of such a block.
     pub(super) fn if_let(&mut self, s: &Statement<'_>) -> Option<Dropped> {
-        let Statement::Match { arms, location, .. } = s else { return None };
-        is_if_let(arms).then(|| {
-            let returns = self.returns.clone().filter(|_| !self.captures);
-            self.tails.push(Tail { place: Place::IfLet, at: At { before: self.before.clone(), end: location.clone() }, leaves: Vec::new(), returns });
-            Dropped::Branch(self.tails.len() - 1)
-        })
+        let Statement::Match { origin: MatchOrigin::IfLet { else_written: false }, location, .. } = s else { return None };
+        let returns = self.returns.clone().filter(|_| !self.captures);
+        let at = At { before: self.before.clone(), end: location.clone() };
+        self.tails.push(Tail { place: Place::IfLet, at, leaves: Vec::new(), returns, last_origin: None });
+        Some(Dropped::Branch(self.tails.len() - 1))
     }
 
     /// The expression a tail ends with, as a statement or as the body of the `arm`th arm.
@@ -194,18 +199,10 @@ impl Walker<'_> {
     }
 }
 
-/// `if let P = v { .. }` as the parser writes it: a second arm `_ => {}`.
-fn is_if_let(arms: &[MatchArm<'_>]) -> bool {
-    matches!(arms, [_, MatchArm { pattern: Pattern::Wildcard, guard: None, body: Expression::Block { statements, .. } }] if statements.is_empty())
-}
-
-/// `while let` is written as a loop around a `match` whose second arm is `_ => { break }`.
+/// A `loop` the parser made from `while let`.
 pub fn loop_place(body: &[&Statement<'_>]) -> Place {
     match body {
-        [Statement::Match { arms, .. }] => match arms.as_slice() {
-            [_, MatchArm { pattern: Pattern::Wildcard, body: Expression::Block { statements, .. }, .. }] if matches!(statements.as_slice(), [Statement::Break { value: None, .. }]) => Place::WhileLet,
-            _ => Place::Loop,
-        },
+        [Statement::Match { origin: MatchOrigin::WhileLet, .. }] => Place::WhileLet,
         _ => Place::Loop,
     }
 }
@@ -293,7 +290,7 @@ struct Written {
 impl Source<'_> {
     fn judge(&self, t: &Tail, out: &mut Vec<Diagnostic>) {
         let Some(whole) = self.statement(&t.at) else { return };
-        if whole.discarded || (t.place == Place::IfLet && !self.starts_with(whole.start, "if")) {
+        if whole.discarded {
             return;
         }
         let values: Vec<(&Leaf, Written)> = t
@@ -307,7 +304,7 @@ impl Source<'_> {
         // every arm of a `match` gives a value of one type: the `match` is the value
         let one = values.iter().all(|(l, _)| matches!(&l.ends, Ends::Value(t) if fits(t.as_ref(), first.as_ref())));
         let others = t.leaves.iter().filter(|l| l.ends != Ends::Never).count() > values.len();
-        if t.place != Place::WhileLet && values.len() > 1 && one && !others && self.starts_with(whole.start, "match") {
+        if t.place != Place::WhileLet && values.len() > 1 && one && !others && t.last_origin == Some(MatchOrigin::Match) {
             let ty = values.iter().find_map(|(l, _)| match &l.ends {
                 Ends::Value(Some(t)) if *t != Type::Infer => Some(t),
                 _ => None,
@@ -457,10 +454,6 @@ impl Source<'_> {
                 None => return (trimmed.len(), semicolon),
             }
         }
-    }
-
-    fn starts_with(&self, at: usize, word: &str) -> bool {
-        self.text[at..].strip_prefix(word).is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
     }
 }
 

@@ -334,7 +334,7 @@ impl Visitor for Matches<'_, '_> {
                     self.known.insert(n.clone(), w);
                 }
             }
-            Statement::Match { value, arms, location } => self.mismatches(value, arms, location),
+            Statement::Match { value, arms, location, .. } => self.mismatches(value, arms, location),
             _ => {}
         }
     }

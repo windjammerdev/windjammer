@@ -80,6 +80,7 @@ impl Parser {
             value,
             arms,
             location,
+            origin: MatchOrigin::Match,
         }))
     }
 }

@@ -53,7 +53,7 @@ impl Parser {
             MatchArm { pattern, guard, body: lit(self, true) },
             MatchArm { pattern: Pattern::Wildcard, guard: None, body: lit(self, false) },
         ];
-        let stmt = self.alloc_stmt(Statement::Match { value, arms, location: self.current_location() });
+        let stmt = self.alloc_stmt(Statement::Match { value, arms, location: self.current_location(), origin: MatchOrigin::Matches });
         Ok(self.alloc_expr(Expression::Block {
             statements: vec![stmt],
             is_unsafe: false,

@@ -569,6 +569,7 @@ impl Parser {
 
             // Add wildcard arm for else block (or empty block if no else)
             // This ensures exhaustive pattern matching in Rust
+            let else_written = else_block.is_some();
             let else_body = if let Some(else_stmts) = else_block {
                 self.alloc_expr(Expression::Block {
                     statements: else_stmts,
@@ -593,6 +594,7 @@ impl Parser {
                 value,
                 arms,
                 location: self.current_location(),
+                origin: MatchOrigin::IfLet { else_written },
             }))
         } else {
             // Regular if statement. The condition is a scrutinee-style expression: a name followed
@@ -690,6 +692,7 @@ impl Parser {
             value,
             arms,
             location: self.current_location(),
+            origin: MatchOrigin::Match,
         }))
     }
 
@@ -771,6 +774,7 @@ impl Parser {
                     },
                 ],
                 location: self.current_location(),
+                origin: MatchOrigin::WhileLet,
             });
 
             Ok(self.alloc_stmt(Statement::Loop {

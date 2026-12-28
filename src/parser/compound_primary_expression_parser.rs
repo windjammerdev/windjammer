@@ -73,6 +73,7 @@ impl Parser {
             value,
             arms,
             location: self.current_location(),
+            origin: MatchOrigin::Match,
         });
         Ok(self.alloc_expr(Expression::Block {
             statements: vec![match_stmt],
@@ -383,6 +384,7 @@ impl Parser {
                 body: then_body,
             }];
 
+            let else_written = else_block.is_some();
             if let Some(else_block) = else_block {
                 let else_body = self.alloc_expr(Expression::Block {
                     statements: else_block,
@@ -400,6 +402,7 @@ impl Parser {
                 value: expr,
                 arms,
                 location: self.current_location(),
+                origin: MatchOrigin::IfLet { else_written },
             });
 
             return Ok(self.alloc_expr(Expression::Block {
