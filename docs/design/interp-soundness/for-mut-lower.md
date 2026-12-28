@@ -24,10 +24,14 @@ Everything is decided from declarations and the syntax tree, never from a name's
 | Rule | Checked by | Why |
 |---|---|---|
 | The pattern is one identifier `p` | `lower` | the rewrite replaces `p.path`; a destructuring pattern has no such paths |
-| `v` is a local or parameter (an identifier with a slot) whose declared type is `Vec<S>` or a reference to one, `S` a struct with named fields | `lower`, `element_struct`; declared types from `Cx::decl_ty` (parameters, annotated `let`) | `v.len()` and `v[#i]` are the reads the write-back loop makes through the same place routines; a field place (`w.items`) or an undeclared local keeps the write-back loop |
+| `v` is a local or parameter (an identifier with a slot) whose declared type is `Vec<S>` or a reference to one, `S` a struct with named fields; `Vec` is std's and not a type the program declares | `lower`, `element_struct`; declared types from `Cx::decl_ty` (parameters, annotated `let`) | `v.len()` and `v[#i]` are the reads the write-back loop makes through the same place routines; a field place (`w.items`) or an undeclared local keeps the write-back loop |
 | Each body statement is `p.f.. = e`, `+= e`, `-= e` or `*= e` | `Scan::stmt` | no `let` (nothing shadows `p`, `v` or the hidden names), no nested loop, no `break`, `continue` or `return`, no call, no write to anything but `p`'s fields |
 | The target's field path has a declared plain float type (`f32`, `f64`) through `S`'s declaration | `Scan::path_ty`, `field_type`, `plain_float` | float arithmetic stores cannot fail; an integer field can overflow |
 | `e` is built from float literals, same-width field paths of `p`, unboxed locals declared with that width, unary `-`, binary `+ - *` | `Scan::float_expr` | `ops::float_binary` never fails for these; an unboxed slot never holds a reference ([declared-type-guards.md](declared-type-guards.md) guard 3), so the local is a float copy that the body cannot change |
+
+A type name means what it means in the module it is written in: `S` in the function's module, a field's type in the
+module that declares the struct (`key`, `struct_def`). An alias does not record its module, so an aliased name that
+several modules declare keeps the write-back loop.
 
 ## Why the two loops are the same program
 
@@ -59,6 +63,8 @@ An empty vector runs no turn in either form; a one-element vector runs one.
 - Parity: `tests/engine_parity/for_mut_lower*.wj` (also run by the engine parity corpus with the switch off), and the
   whole parity corpora with the switch on at the default and the eager hotness
   (`with_the_switch_on_*_match_the_walker`).
+- Names (`a_loop_goes_by_the_declarations_its_module_means`): `for_mut_lower_same_name.wj` (a struct of the same name in
+  another module has float fields where this one has integers) and `for_mut_lower_own_vec.wj` (the program's own `Vec`).
 - Mutants (`each_left_out_rule_changes_a_program`, debug assertions on): `formutwhole` (accept `p = x`),
   `formutshadow` (accept a `let`), `formutnest` (accept a nested loop), `formutexit` (accept `continue`),
   `formutfault` (accept any assignment to a field of `p`), `formutother` (accept a store to another place),

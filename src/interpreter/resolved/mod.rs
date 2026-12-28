@@ -35,6 +35,7 @@ use super::error::{semantic, Ctl, R};
 use super::int::IntTy;
 use super::place::deref_value;
 use super::value::Value;
+use crate::parser::DecoratorKind;
 use std::rc::Rc;
 
 /// Compiled code: runs against the interpreter and the base index of its frame in `rstack`.
@@ -85,7 +86,7 @@ impl Interpreter {
             return c.clone();
         }
         // a durable fn is tree-walked: its steps are journaled at the call expressions the walker evaluates
-        let durable = f.decorators.iter().any(|d| d.name == "durable");
+        let durable = f.decorators.iter().any(|d| d.is(DecoratorKind::Durable));
         // a function with `@requires` / `@ensures` is tree-walked too: the walker checks the contracts
         // a trait default method binds `self.m()` to its trait (`FuncDef::bound_trait`): the walker alone does that
         let walk_only = durable || Self::has_contracts(f) || f.bound_trait.is_some();
@@ -128,7 +129,7 @@ impl Interpreter {
             }
             Ok(true) => self.run_body(f, c, base),
             Ok(false) => {
-                self.fallback.deopt += 1;
+                self.walked.deopt += 1;
                 let args = self.deopt_args(c, base, own);
                 return self.call_func_walk(f, args, None, &[], None);
             }
@@ -197,7 +198,7 @@ impl Interpreter {
                 }
             },
             Ok(false) => {
-                self.fallback.deopt += 1;
+                self.walked.deopt += 1;
                 let args = self.deopt_args(c, base, own);
                 return self.call_func_walk(f, args, None, &[], None).and_then(|v| typed::unbox(v, t));
             }
