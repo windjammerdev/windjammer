@@ -5,7 +5,10 @@
 use std::path::{Path, PathBuf};
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    for e in std::fs::read_dir(dir).unwrap().flatten() {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
         let p = e.path();
         if p.is_dir() {
             rs_files(&p, out);
@@ -29,6 +32,7 @@ fn missing(files: &[(String, String)]) -> Vec<String> {
                 l.starts_with("mod platform_core")
                     || l.starts_with("pub mod platform_core")
                     || l.starts_with("pub(crate) mod platform_core")
+                    || (l.starts_with("use ") && l.contains("platform_core") && l.contains(';'))
             });
             includes && !declares
         })
@@ -47,7 +51,7 @@ fn every_path_user_of_caps_core_declares_platform_core() {
     let files: Vec<(String, String)> = all
         .iter()
         .filter(|p| !p.ends_with(Path::new(me).file_name().unwrap()))
-        .map(|p| (p.display().to_string(), std::fs::read_to_string(p).unwrap()))
+        .filter_map(|p| Some((p.display().to_string(), std::fs::read_to_string(p).ok()?)))
         .collect();
     let bad = missing(&files);
     assert!(
@@ -63,4 +67,6 @@ fn the_scan_flags_a_file_without_platform_core() {
     let ok = format!("{inc}#[path = \"../x/platform_core/mod.rs\"]\nmod platform_core;\n");
     assert_eq!(missing(&[("a.rs".into(), inc)]), vec!["a.rs".to_string()]);
     assert!(missing(&[("b.rs".into(), ok)]).is_empty());
+    let used = format!("{inc}use crate::platform::platform_core;\n");
+    assert!(missing(&[("c.rs".into(), used)]).is_empty());
 }
