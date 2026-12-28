@@ -35,6 +35,8 @@ pub(crate) struct Unit {
     plan: Plan,
     unplanned: Cell<u32>,
     dead: Cell<bool>,
+    /// A lean unit (`Plan::lean`) was not entered: `unit_for` compiles it again with both copies of its loop.
+    refused: Cell<bool>,
     /// The spill buffer and row-view tables of the last run, kept for the next one (a loop entered once per
     /// call of its function would otherwise allocate them on every call). Taken while a run uses them, so a
     /// nested run of the same unit allocates its own.
@@ -305,7 +307,7 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                 site.dead.set(true);
                 return None;
             }
-            let compiled = compile(it, b, site, &reg, &refs, &sig);
+            let compiled = compile(it, b, site, &reg, &refs, &sig, !it.fast_off("leanroot"));
             // GPU offload rung A0: the loop's eligibility for this classification, from the CPU unit's facts
             let gpu = ((it.jit_debug || it.gpu_force) && site.body.is_none()).then(|| {
                 let cpu = compiled.as_ref().map(|u| &u.plan).map_err(|why| why.as_str());
@@ -372,6 +374,19 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
             site.units.borrow_mut().list.push(Entry { sig, unit: u.clone(), gpu });
             u
         }
+    };
+    // a lean unit whose preheader failed: once more, with both copies (switch `nofast-leanroot`, debug builds: at once)
+    let unit = match unit {
+        Some(u) if u.refused.get() => {
+            let sig = sig_of(it, b, &reg, &refs, counter);
+            let full = compile(it, b, site, &reg, &refs, &sig, false).ok().map(Rc::new);
+            debug(it, site, "compiled again with its slow copy");
+            if let Some(e) = site.units.borrow_mut().list.iter_mut().find(|e| e.sig == sig) {
+                e.unit = full.clone();
+            }
+            full
+        }
+        u => u,
     };
     match unit.filter(|u| !u.dead.get()) {
         Some(u) => Some((reg, u)),
@@ -459,6 +474,11 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     it.fast.mapleanget += ctx.lean_gets as u64;
     it.fast.mapleanins += ctx.lean_inss as u64;
     it.fast.mapleantyped += ctx.lean_typed as u64;
+    if exit == lower::NOT_ENTERED as usize {
+        unit.refused.set(true);
+        unit.give_back(buf);
+        return None;
+    }
     let e = &unit.plan.exits[exit];
     // debug builds and `WJ_JIT_SHADOW_CHECK`: an exit inside an inlined call finds each callee variable's value in its
     // slot (`shadow.rs`)
@@ -676,7 +696,8 @@ fn expr_names(e: &'static Expression<'static>, out: &mut Names) {
     }
 }
 
-fn compile(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, refs: &[(&'static str, usize)], sig: &[Class]) -> Result<Unit, String> {
+/// `lean`: `lower::Hints::lean`.
+fn compile(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, refs: &[(&'static str, usize)], sig: &[Class], lean: bool) -> Result<Unit, String> {
     let mut refs: Vec<(&'static str, usize, Class)> = refs.iter().zip(sig).map(|((n, s), c)| (*n, *s, c.clone())).collect();
     if sig.len() > refs.len() {
         refs.push(("\0for", NO_SLOT, sig[refs.len()].clone())); // a `for` unit's counter width
@@ -690,7 +711,7 @@ fn compile(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, refs: &[(&
         let mut ctx = module.make_context();
         ctx.func.signature = lower::signature(ptr, module.target_config().default_call_conv);
         let mut fctx = FunctionBuilderContext::new();
-        let plan = lower::lower(&mut ctx.func, &mut fctx, it, site.body.map_or(lower::Root::Loop(site.stmt), lower::Root::Body), reg, &refs, &negative, ptr)?;
+        let plan = lower::lower(&mut ctx.func, &mut fctx, it, site.body.map_or(lower::Root::Loop(site.stmt), lower::Root::Body), reg, &refs, lower::Hints { negative: &negative, lean }, ptr)?;
         let id = module.declare_anonymous_function(&ctx.func.signature).map_err(|e| format!("{e:?}"))?;
         module.define_function(id, &mut ctx).map_err(|e| format!("cranelift: {e:?}"))?;
         module.clear_context(&mut ctx);
@@ -698,7 +719,7 @@ fn compile(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, refs: &[(&
         let p = module.get_finalized_function(id);
         // SAFETY: the function was built with `lower::signature`, which is `UnitFn`'s.
         let f = unsafe { std::mem::transmute::<*const u8, UnitFn>(p) };
-        Ok(Unit { f, plan, unplanned: Cell::new(0), dead: Cell::new(false), spare: Default::default() })
+        Ok(Unit { f, plan, unplanned: Cell::new(0), dead: Cell::new(false), refused: Cell::new(false), spare: Default::default() })
     })();
     it.jit = Some(jit);
     r

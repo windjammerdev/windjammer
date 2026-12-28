@@ -234,6 +234,15 @@ impl Lo<'_, '_> {
                 (*slot, idx, shape_at, rt::ROW_AT + (*slot % ROWS * std::mem::size_of::<RowView>()) as i32)
             })
             .collect();
+        // a unit compiled for the first time: its fast copy alone (most units never need the other, and it is half of the
+        // code). Every row is packed, so the views are there unless the vector cannot have one, and packing is paid for
+        // without waiting for accesses (`rows::CREDIT_PER_MISS`): the unit that tries it in vain is replaced
+        let lean = root && self.lean && plan.iter().zip(&rows).all(|(_, (_, s))| self.row_packed(s));
+        if lean {
+            self.leaned = true;
+            let any = self.b.ins().iconst(types::I64, i64::MAX / 4);
+            self.b.ins().store(flags, any, self.ctx, rt::ROW_CREDIT);
+        }
         // build every missing view, then check them all (a later build may evict an earlier view sharing its table entry)
         for (slot, idx, shape_at, at) in &plan {
             let kv = self.b.ins().load(types::I64, flags, self.ctx, *at);
@@ -305,6 +314,12 @@ impl Lo<'_, '_> {
         self.b.switch_to_block(slow);
         self.b.seal_block(slow);
         self.count(rt::HOISTFAIL, 1);
+        if lean {
+            // nothing ran: the caller goes on in the closures, and the next entry finds a unit with both copies
+            let none = self.b.ins().iconst(types::I64, super::lower::NOT_ENTERED);
+            self.b.ins().return_(&[none]);
+            return Some(());
+        }
         self.mode = Mode::Plain;
         let r = once(self);
         self.mode = Mode::Version;

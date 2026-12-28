@@ -843,9 +843,12 @@ impl Lo<'_, '_> {
             Target::IndexField(slot, shape, i, f, var) => {
                 let (hint, ty) = shape.field(f)?;
                 let id = shape.fields[hint].0.as_ptr() as i64;
-                let a = [*slot as i64, code(i.ty), f.as_ptr() as i64, f.len() as i64, hint as i64, id, code(ty)].map(|c| self.k(c));
-                // the helper's value is whatever the walker holds: a cell that holds no f32 leaves the loop (`kinds::bits`)
-                let helper = |lo: &mut Self| Some(lo.call("index_field_get", rt::index_field_get as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], a[5], a[6]], false, true));
+                // the helper's value is whatever the walker holds: a cell that holds no f32 leaves the loop (`kinds::bits`);
+                // its arguments are made where it is called, so an access through a view carries none of them
+                let helper = |lo: &mut Self| {
+                    let a = [*slot as i64, code(i.ty), f.as_ptr() as i64, f.len() as i64, hint as i64, id, code(ty)].map(|c| lo.k(c));
+                    Some(lo.call("index_field_get", rt::index_field_get as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], a[5], a[6]], false, true))
+                };
                 let row = Row { slot: *slot, shape, hint, ty, index: *var, nest: None };
                 if self.row_ok(&row) {
                     return self.row_value(&row, i, helper);
@@ -856,8 +859,10 @@ impl Lo<'_, '_> {
                 let (j, hint, ty) = shape.nested_field(outer, f)?;
                 let idx = self.row_shape(*slot, shape);
                 let plan = &*self.row_shapes[idx].1 as *const rows::RowPlan as i64;
-                let a = [*slot as i64, code(i.ty), plan, j as i64, hint as i64, code(ty)].map(|c| self.k(c));
-                let helper = |lo: &mut Self| Some(lo.call("index_nested_get", rt::index_nested_get as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], a[5]], false, true));
+                let helper = |lo: &mut Self| {
+                    let a = [*slot as i64, code(i.ty), plan, j as i64, hint as i64, code(ty)].map(|c| lo.k(c));
+                    Some(lo.call("index_nested_get", rt::index_nested_get as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], a[5]], false, true))
+                };
                 let row = Row { slot: *slot, shape, hint: self.nested_hint(shape, j, hint), ty, index: *var, nest: Some(j) };
                 if self.row_ok(&row) {
                     return self.row_value(&row, i, helper);
@@ -909,21 +914,29 @@ impl Lo<'_, '_> {
     /// `=` (the helper `retag`s) of `x` into a target.
     fn store(&mut self, t: &Target, x: Val) -> Option<()> {
         self.f32ops |= x.ty == Ty::Flt(FloatTy::F32);
-        let bits = self.to_bits(x.v, x.ty);
-        let xt = self.k(code(x.ty));
+        // the value and its type as a helper takes them
+        let (xv, xty) = (x.v, x.ty);
+        let arg = |lo: &mut Self| {
+            let bits = lo.to_bits(xv, xty);
+            (bits, lo.k(code(xty)))
+        };
         match t {
-            Target::Index(slot, _, i) => match rt::view_elem(x.ty) {
-                Some(size) => self.view_store(*slot, i, x, bits, size),
-                None => {
-                    let a = [*slot as i64, code(i.ty)].map(|c| self.k(c));
-                    self.call("index_set", rt::index_set as *const () as usize, &[a[0], i.v, a[1], bits, xt], false, true);
+            Target::Index(slot, _, i) => {
+                let (bits, xt) = arg(self);
+                match rt::view_elem(x.ty) {
+                    Some(size) => self.view_store(*slot, i, x, bits, size),
+                    None => {
+                        let a = [*slot as i64, code(i.ty)].map(|c| self.k(c));
+                        self.call("index_set", rt::index_set as *const () as usize, &[a[0], i.v, a[1], bits, xt], false, true);
+                    }
                 }
-            },
+            }
             Target::IndexField(slot, shape, i, f, var) => {
                 let hint = shape.fields.iter().position(|(n, _)| &**n == *f)?;
                 let id = shape.fields[hint].0.as_ptr() as i64;
-                let a = [*slot as i64, code(i.ty), f.as_ptr() as i64, f.len() as i64, hint as i64, id].map(|c| self.k(c));
                 let helper = |lo: &mut Self| {
+                    let (bits, xt) = arg(lo);
+                    let a = [*slot as i64, code(i.ty), f.as_ptr() as i64, f.len() as i64, hint as i64, id].map(|c| lo.k(c));
                     lo.call("index_field_set", rt::index_field_set as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], a[5], bits, xt], false, true);
                 };
                 match shape.fields[hint].1.map(|ty| Row { slot: *slot, shape, hint, ty, index: *var, nest: None }) {
@@ -935,8 +948,9 @@ impl Lo<'_, '_> {
                 let (j, hint, ty) = shape.nested_field(outer, f)?;
                 let idx = self.row_shape(*slot, shape);
                 let plan = &*self.row_shapes[idx].1 as *const rows::RowPlan as i64;
-                let a = [*slot as i64, code(i.ty), plan, j as i64, hint as i64].map(|c| self.k(c));
                 let helper = |lo: &mut Self| {
+                    let (bits, xt) = arg(lo);
+                    let a = [*slot as i64, code(i.ty), plan, j as i64, hint as i64].map(|c| lo.k(c));
                     lo.call("index_nested_set", rt::index_nested_set as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], bits, xt], false, true);
                 };
                 let row = Row { slot: *slot, shape, hint: self.nested_hint(shape, j, hint), ty, index: *var, nest: Some(j) };
@@ -949,6 +963,7 @@ impl Lo<'_, '_> {
             Target::Field(slot, shape, f) => {
                 let hint = shape.fields.iter().position(|(n, _)| &**n == *f)?;
                 let id = shape.fields[hint].0.as_ptr() as i64;
+                let (bits, xt) = arg(self);
                 let a = [*slot as i64, f.as_ptr() as i64, f.len() as i64, hint as i64, id].map(|c| self.k(c));
                 self.call("field_set", rt::field_set as *const () as usize, &[a[0], a[1], a[2], a[3], a[4], bits, xt], false, true);
             }

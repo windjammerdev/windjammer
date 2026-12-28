@@ -336,6 +336,21 @@ fn stopped(p: &Path, engine: &str, hot: Option<&str>, arm: Arm) -> (String, Stri
     (String::from_utf8_lossy(&o.stdout).into(), head, o.status.code())
 }
 
+/// The first unit of a loop over packed rows is its fast copy alone. Where that copy cannot be entered, the loop is
+/// compiled once more with its slow copy and stays in machine code (`tests/f32_parity/f32_unit_twice.wj`; its output is
+/// compared with the walker's and compiled Rust's by the first test of this file).
+#[test]
+fn a_loop_whose_fast_copy_is_not_entered_is_compiled_again() {
+    let report = default_report(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/f32_parity/f32_unit_twice.wj"));
+    let again = report.lines().filter(|l| l.contains("compiled again with its slow copy")).count();
+    assert_eq!(again, 2, "`beyond` and `below`, once each\n{report}");
+    assert!(counter(&report, "[fast] ", "hoistfail") > 40, "the slow copies did not run\n{report}");
+    assert_eq!(counter(&report, "[fallback] ", "jitdead"), 0, "{report}");
+    // a loop whose fast copy is entered never needs the other one
+    let report = default_report(&Path::new(env!("CARGO_MANIFEST_DIR")).join("bench/interp/scaling/gen/1x/ecsf32.wj"));
+    assert!(!report.contains("compiled again"), "{report}");
+}
+
 /// Random kernels: structs with f32 fields (own and nested), an f64, an int and a bool one, over random values and special
 /// ones (zeros of both signs, infinities, a NaN, subnormals, the largest numbers), in single and pair loops, called at
 /// every step of a hot loop. The walker, the resolved engine (at its default hotness and with every loop eager) and

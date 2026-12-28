@@ -139,6 +139,7 @@ pub(crate) const VIEW_AT: i32 = std::mem::offset_of!(Ctx, views) as i32;
 pub(crate) const VIEW_READS: i32 = std::mem::offset_of!(Ctx, view_reads) as i32;
 pub(crate) const VIEW_STORES: i32 = std::mem::offset_of!(Ctx, view_stores) as i32;
 pub(crate) const ROW_AT: i32 = std::mem::offset_of!(Ctx, rows) as i32;
+pub(crate) const ROW_CREDIT: i32 = std::mem::offset_of!(Ctx, row_credit) as i32;
 pub(crate) const ROW_HITS: i32 = std::mem::offset_of!(Ctx, row_hits) as i32;
 pub(crate) const HOISTED: i32 = std::mem::offset_of!(Ctx, hoisted) as i32;
 pub(crate) const HOISTFAIL: i32 = std::mem::offset_of!(Ctx, hoistfail) as i32;

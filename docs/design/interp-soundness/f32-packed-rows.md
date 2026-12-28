@@ -94,7 +94,14 @@ conversions between the carrier and the register (`carrier`, `narrow_exact`) put
 A unit's outermost loop now gets the two copies of [hoist.md](hoist.md) when its rows are packed (`root_versioned` in
 `jit/hoist.rs`): its preheader is the unit's entry and its copies leave through exits. Only packed rows qualify, because
 their view can always be built there. A table of addresses is paid for by the accesses before it and could be missing at the
-one moment that counts. Two facts of `jit/bounds_elide.rs` serve these loops:
+one moment that counts. The first unit of a loop
+holds the fast copy alone (`lower::Hints::lean`), which halves the code to compile. Its preheader may fail: a vector that
+cannot be packed or is shared, a bound beyond the length. Then it returns `NOT_ENTERED` before anything ran, `execute`
+writes nothing back, the closures run on from the loop head, and the next entry compiles the unit once more with both
+copies (`Unit::refused`). It happens once per unit. Only the time of compilation differs, never what an iteration does, and
+the preheader's one effect, packing, is not visible. The switch `nofast-leanroot` (debug builds) compiles both at once.
+
+Two facts of `jit/bounds_elide.rs` serve these loops:
 
 - F7: a bound the unit was entered with, which nothing in the loop defines, is compared with the length once at the entry
   (mutant `bndfixed` accepts a bound that the loop moves).

@@ -243,6 +243,8 @@ pub(super) struct HIdx {
 pub(super) const SAFE_CALLS: [&str; 11] = ["index_get", "index_field_get", "index_nested_get", "field_get", "len", "map_get", "int_op", "fmod", "round", "row_build", "vec_bind_ok"];
 
 pub(crate) struct Plan {
+    /// The unit is the fast copy alone (`Hints::lean`): it may return `NOT_ENTERED`.
+    pub(crate) lean: bool,
     /// Scalars read from their slots at entry: (spill buffer index, slot, type).
     pub(crate) live: Vec<(usize, usize, Ty)>,
     /// Struct locals read field by field at entry (their field spill indexes and types).
@@ -419,6 +421,9 @@ pub(super) struct Lo<'a, 'i> {
     pub(super) exact: super::inline_exact::Exact,
     /// The live-in integers that were negative when the unit was compiled (`bounds_elide.rs`, F6 for the unit's own loop).
     pub(super) below_zero: Vec<usize>,
+    /// `Hints::lean`, and whether the unit made use of it (`Plan::lean`).
+    pub(super) lean: bool,
+    pub(super) leaned: bool,
 }
 
 /// A loop being lowered: where `continue` goes (the head, or a `for` loop's increment), where `break`
@@ -457,7 +462,20 @@ pub(crate) enum Root {
 /// always and records what each statement loop does (`LoopInfo`); when a loop with row accesses can run without any
 /// view-clearing helper (docs/design/interp-soundness/hoist.md), a second pass lowers the unit again with that loop versioned (a fast
 /// copy that checks the views once, a slow copy that is the first pass's code). If the second pass fails, the first
-/// pass's function is kept. `negative`: the slots of `refs` holding a negative integer now (a hint: `bounds_elide.rs`, F6).
+/// pass's function is kept.
+/// What the compile is told besides the types (neither changes what a unit computes).
+#[derive(Clone, Copy)]
+pub(crate) struct Hints<'a> {
+    /// The slots of `refs` holding a negative integer now (`bounds_elide.rs`, F6).
+    pub(crate) negative: &'a [usize],
+    /// The unit's own loop may be lowered as its fast copy alone, which hands the entry back when its preheader fails
+    /// (`hoist.rs::versions`; `Plan::lean`): the unit is then compiled again with both copies.
+    pub(crate) lean: bool,
+}
+
+/// The value a lean unit returns when its preheader fails: nothing ran, no local changed.
+pub(crate) const NOT_ENTERED: i64 = -1;
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lower(
     func: &mut Function,
@@ -466,7 +484,7 @@ pub(crate) fn lower(
     root: Root,
     reg: &Reg,
     refs: &[(&'static str, usize, Class)],
-    negative: &[usize],
+    hints: Hints,
     ptr: CTy,
 ) -> Result<Plan, String> {
     let sig = func.signature.clone();
@@ -476,13 +494,13 @@ pub(crate) fn lower(
         _ if !it.fast_off("stepinline") && reg.has_steps() => Steps::Exact,
         _ => Steps::Off,
     };
-    match lower_versioned(func, fctx, it, root, reg, refs, negative, ptr, steps) {
+    match lower_versioned(func, fctx, it, root, reg, refs, hints, ptr, steps) {
         // a step call that could not be inlined refused the unit: lower it again without inlining (`inline_step.rs`)
         Err(_) if steps != Steps::Off => {
             *func = Function::new();
             func.signature = sig;
             *fctx = FunctionBuilderContext::new();
-            lower_versioned(func, fctx, it, root, reg, refs, negative, ptr, Steps::Off)
+            lower_versioned(func, fctx, it, root, reg, refs, hints, ptr, Steps::Off)
         }
         r => r,
     }
@@ -496,7 +514,7 @@ fn lower_versioned(
     root: Root,
     reg: &Reg,
     refs: &[(&'static str, usize, Class)],
-    negative: &[usize],
+    hints: Hints,
     ptr: CTy,
     steps: Steps,
 ) -> Result<Plan, String> {
@@ -504,7 +522,7 @@ fn lower_versioned(
     let versioning = !(it.fast_off("hoist") || it.fast_off("hoisted") || it.fast_off("hoistfail"));
     let sig = func.signature.clone();
     let mode = if versioning { Mode::Analyze } else { Mode::Plain };
-    let (plan, info, inexact) = lower_pass(func, fctx, it, root, reg, refs, negative, ptr, mode, Info::new(), steps)?;
+    let (plan, info, inexact) = lower_pass(func, fctx, it, root, reg, refs, hints, ptr, mode, Info::new(), steps)?;
     // no call can be inlined: the unit is the one without step calls (`Steps::Off`)
     if steps == Steps::Exact && !plan.stepinl {
         return Err("no step call to inline".into());
@@ -519,7 +537,7 @@ fn lower_versioned(
     }
     let mut f2 = Function::new();
     f2.signature = sig;
-    match lower_pass(&mut f2, fctx, it, root, reg, refs, negative, ptr, Mode::Version, info, steps) {
+    match lower_pass(&mut f2, fctx, it, root, reg, refs, hints, ptr, Mode::Version, info, steps) {
         Ok((plan2, _, false)) if steps != Steps::Exact || plan2.stepinl => {
             *func = f2;
             Ok(plan2)
@@ -536,7 +554,7 @@ fn lower_pass(
     root: Root,
     reg: &Reg,
     refs: &[(&'static str, usize, Class)],
-    negative: &[usize],
+    hints: Hints,
     ptr: CTy,
     mode: Mode,
     info: Info,
@@ -605,6 +623,8 @@ fn lower_pass(
         steps,
         exact: Default::default(),
         below_zero: Vec::new(),
+        lean: hints.lean,
+        leaned: false,
         pushfunnel: !it_fast_off && match root {
             Root::Loop(s) => super::pushscan::site(s),
             Root::Body(l) => super::pushscan::has_site(l),
@@ -627,7 +647,7 @@ fn lower_pass(
                 let x = lo.from_bits(x, *t);
                 lo.def(id, x);
                 live.push((id, *slot, *t));
-                if negative.contains(slot) {
+                if hints.negative.contains(slot) {
                     lo.below_zero.push(id);
                 }
                 Bind::Var(id)
@@ -684,7 +704,7 @@ fn lower_pass(
     let debug = lo.it.jit_debug.then_some(if mode == Mode::Analyze { "pass A" } else { "pass B" });
     let base = lo.shadow_base;
     let nbuf = if base > 0 { 2 * base + 1 } else { lo.vars.len() };
-    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, ovfelide: lo.ovfelide, boundselide: lo.bnd.elided, nextelide: lo.nextelide, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf, shadow: base, exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
+    let plan = Plan { lean: lo.leaned, live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, ovfelide: lo.ovfelide, boundselide: lo.bnd.elided, nextelide: lo.nextelide, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf, shadow: base, exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
     let (info, broken) = (lo.info, lo.broken || inexact);
     // mutant `dropkeptb`: pass B's prune drops the assignments' stores it keeps
     let drop_assign = mode == Mode::Version && lo.it.mutant("dropkeptb");
