@@ -235,11 +235,12 @@ impl<'ast> CodeGenerator<'ast> {
         if self.cow_optimizations.contains(&param.name) {
             let base_type = self.type_to_rust(formal_type);
             // For String types, use Cow<'_, str>
-            let cow_type = if base_type == "String" {
-                "Cow<'_, str>".to_string()
-            } else {
-                format!("Cow<'_, {}>", base_type)
-            };
+            let cow_type =
+                if crate::codegen::rust::string_utilities::type_is_owned_string(formal_type) {
+                    "Cow<'_, str>".to_string()
+                } else {
+                    format!("Cow<'_, {}>", base_type)
+                };
             return Break(format!("{}: {}", param.name, cow_type));
         }
 
@@ -454,10 +455,10 @@ impl<'ast> CodeGenerator<'ast> {
             return false;
         };
         match ret {
-            Type::String | Type::Int | Type::Float | Type::Bool | Type::Int32 | Type::Uint => false,
-            Type::Custom(name) if name == "string" || name == "String" => false,
-            Type::Custom(_) => true,
-            Type::Parameterized(name, _) if name != "Result" && name != "Option" => true,
+            // `Option<T>` and `Result<T, E>` have their own variants: a program's own type is one of these two.
+            Type::Custom(_) | Type::Parameterized(..) => {
+                !crate::codegen::rust::string_utilities::type_is_owned_string(ret)
+            }
             _ => false,
         }
     }

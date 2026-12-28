@@ -44,6 +44,39 @@ impl Default for IrPipelineConfig {
     }
 }
 
+/// The steps of [`IrPipeline::lower_to_ir`] that write a parameter's ownership, in the order they run. Each is
+/// recorded in `IrFunction::ownership_trail` under its name when it changes the mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OwnershipStage {
+    /// The analyzer's mode, before the solver.
+    AnalyzerSeed,
+    Solver,
+    /// A mutated parameter stays `&mut` whatever the solver said.
+    RetainMutated,
+}
+
+impl OwnershipStage {
+    pub const ALL: [OwnershipStage; 3] = [
+        OwnershipStage::AnalyzerSeed,
+        OwnershipStage::Solver,
+        OwnershipStage::RetainMutated,
+    ];
+
+    /// The name the trail records.
+    pub const fn name(self) -> &'static str {
+        match self {
+            OwnershipStage::AnalyzerSeed => "analyzer-seed",
+            OwnershipStage::Solver => "solver",
+            OwnershipStage::RetainMutated => "pipeline::retain_mutated_mutref",
+        }
+    }
+
+    /// The stages that run after this one: what they record overrides it.
+    pub fn later(self) -> impl Iterator<Item = OwnershipStage> {
+        Self::ALL.into_iter().filter(move |s| *s > self)
+    }
+}
+
 /// Target backend for code generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompilationTarget {
@@ -182,7 +215,7 @@ impl IrPipeline {
             .map(|af| {
                 let mut ir_fn = IrFunction::from_analyzed(af);
                 ir_fn.body = super::lower::lower_body(&af.decl.body);
-                ir_fn.record_ownership_stage("analyzer-seed");
+                ir_fn.record_ownership_stage(OwnershipStage::AnalyzerSeed.name());
                 ir_fn
             })
             .collect();
@@ -248,7 +281,7 @@ impl IrPipeline {
 
                 crate::ir::numeric_facts::publish(&fc, &result, ir_fn);
 
-                ir_fn.record_ownership_stage("solver");
+                ir_fn.record_ownership_stage(OwnershipStage::Solver.name());
 
                 let ret_idx = fc.var_map.return_var.0 as usize;
                 if let Some(Some(ref base)) = result.types.get(ret_idx) {
@@ -272,7 +305,7 @@ impl IrPipeline {
                     }
                 }
 
-                ir_fn.record_ownership_stage("pipeline::retain_mutated_mutref");
+                ir_fn.record_ownership_stage(OwnershipStage::RetainMutated.name());
 
                 // Write local variable types from solver, per binding (`local_types.rs`).
                 crate::ir::local_types::publish(&fc, &result, ir_fn);

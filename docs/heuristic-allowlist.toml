@@ -79,8 +79,6 @@
 
 "src/codegen/rust/call_expression_generation/function_call_generation.rs" = 9
 
-"src/codegen/rust/call_expression_generation/stdlib_call_generation.rs" = 1
-
 "src/codegen/rust/call_expression_generation/trait_call_generation.rs" = 4
 
 "src/codegen/rust/call_site_borrow.rs" = 1
@@ -101,16 +99,6 @@
 
 "src/codegen/rust/function_extern_generation.rs" = 2
 
-"src/codegen/rust/function_formal_parameter_generation.rs" = 2
-
-# ratchet-raise 1: moved unchanged from function_formal_parameter_generation.rs by the helper extraction; the section total is the same
-"src/codegen/rust/function_formal_parameter_generation/emitted_formal.rs" = 1
-
-# ratchet-raise 1: moved unchanged from function_formal_parameter_generation.rs by the helper extraction; the section total is the same
-"src/codegen/rust/function_formal_parameter_generation/ownership_mode.rs" = 1
-
-"src/codegen/rust/function_generation_body.rs" = 1
-
 # ratchet-raise 3: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
 "src/codegen/rust/function_generation_prepare/environment.rs" = 3
 
@@ -119,12 +107,6 @@
 "src/codegen/rust/function_self_helpers.rs" = 1
 
 "src/codegen/rust/function_wrapping_generation.rs" = 4
-
-# ratchet-raise 1: moved unchanged from generator.rs by the module split; the section total is the same
-"src/codegen/rust/generator/borrowed_to_owned.rs" = 1
-
-# ratchet-raise 1: moved unchanged from generator.rs by the module split; the section total is the same
-"src/codegen/rust/generator/param_ownership.rs" = 1
 
 # ratchet-raise 2: moved unchanged from generator.rs by the module split; the section total is the same
 "src/codegen/rust/generator/path_qualification.rs" = 2
@@ -144,9 +126,6 @@
 
 # ratchet-raise 9: moved unchanged from ir_call_site.rs by the module split; the section total is the same
 "src/codegen/rust/ir_call_site/numeric_formal_casts.rs" = 9
-
-# ratchet-raise 1: moved unchanged from ir_call_site.rs by the module split; the section total is the same
-"src/codegen/rust/ir_call_site/registry_and_runtime_std_args.rs" = 1
 
 # ratchet-raise 1: moved unchanged from ir_call_site.rs by the module split; the section total is the same
 "src/codegen/rust/ir_call_site/reuse_clone.rs" = 1
@@ -177,8 +156,6 @@
 
 "src/codegen/rust/recursive_struct_layout.rs" = 3
 
-"src/codegen/rust/return_statement_generation.rs" = 1
-
 "src/codegen/rust/self_analysis.rs" = 1
 
 "src/codegen/rust/statement_generation.rs" = 8
@@ -198,10 +175,6 @@
 "src/codegen/rust/types.rs" = 8
 
 "src/codegen/rust/variable_analysis/collection_element_inference.rs" = 1
-
-"src/codegen/rust/variable_analysis/iteration_borrow_dispatch.rs" = 2
-
-"src/codegen/rust/variable_analysis/mut_inference.rs" = 2
 
 "src/codegen/wasm_component_generator.rs" = 1
 
@@ -279,8 +252,6 @@
 
 "src/codegen/rust/expression_type_inference.rs" = 10
 
-"src/codegen/rust/function_formal_parameter_generation.rs" = 2
-
 "src/codegen/rust/item_generation.rs" = 4
 
 "src/codegen/rust/let_statement_generation.rs" = 6
@@ -294,8 +265,6 @@
 "src/codegen/rust/program_generation.rs" = 10
 
 "src/codegen/rust/recursive_struct_layout.rs" = 1
-
-"src/codegen/rust/return_statement_generation.rs" = 1
 
 "src/codegen/rust/statement_generation.rs" = 4
 
@@ -341,10 +310,6 @@
 
 "src/analyzer/signature_registry.rs" = 45
 
-"src/codegen/rust/call_expression_generation/argument_generation/field_access_method_args.rs" = 6
-
-"src/codegen/rust/call_expression_generation/argument_generation/mod.rs" = 1
-
 "src/codegen/rust/call_expression_generation/argument_generation/regular_call_arguments.rs" = 1
 
 "src/codegen/rust/call_expression_generation/function_call_generation.rs" = 12
@@ -353,9 +318,6 @@
 
 # ratchet-raise 1: moved unchanged from ir_call_site.rs by the module split; the section total is the same
 "src/codegen/rust/ir_call_site/call_site_coercion.rs" = 1
-
-# ratchet-raise 2: moved unchanged from ir_call_site.rs by the module split; the section total is the same
-"src/codegen/rust/ir_call_site/cross_crate_and_text_peels.rs" = 2
 
 # ratchet-raise 13: moved unchanged from ir_call_site.rs by the module split; the section total is the same
 "src/codegen/rust/ir_call_site/numeric_formal_casts.rs" = 13

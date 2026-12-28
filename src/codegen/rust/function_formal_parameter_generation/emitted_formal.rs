@@ -108,12 +108,12 @@ impl<'ast> CodeGenerator<'ast> {
         let into_string_eligible = builder_into
             || (!keep_concrete_pub_free_string
                 && self.param_should_emit_into_string_formal(func, param, payload_stored));
-        if param.name != "self"
-            && into_string_eligible
-            && (type_str == "String"
-                || type_str == "&str"
-                || type_str.starts_with("&'a str")
-                || type_str.ends_with(" str"))
+        // Both questions above are about a text parameter. One the body changes in place (`&mut String`), or that is a
+        // `&String` (`@string_ref`) or handed to one, keeps its form.
+        if into_string_eligible
+            && !type_str.starts_with("&mut ")
+            && !param.pins_string_ref()
+            && !self.param_passed_to_string_ref_formal_callee(&func.body, &param.name, func)
         {
             type_str = "impl Into<String>".to_string();
             self.into_string_formal_params.insert(param.name.clone());
