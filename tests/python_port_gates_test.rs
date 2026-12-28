@@ -17,6 +17,9 @@
 //! The ports use packages from windjammer-ecosystem, checked out (or symlinked) at the repository root as
 //! `windjammer-ecosystem/`. Without it the tests skip and say so.
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -210,7 +213,7 @@ fn cmds_masking_numbers(dir: &Path) -> Vec<String> {
                 let names_tool =
                     text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| TOOLS.contains(&w));
                 if names_tool && DIGIT_CLASSES.iter().any(|c| text.contains(c)) {
-                    offenders.push(p.strip_prefix(dir).unwrap().display().to_string().replace('\\', "/"));
+                    offenders.push(rel_key(p.strip_prefix(dir).unwrap()));
                 }
             }
         }
