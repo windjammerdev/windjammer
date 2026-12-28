@@ -409,15 +409,17 @@ pub fn missing_crate_modules_given<'p>(entry: &Path, given: impl Fn(&Path) -> Op
     if project::find_manifest_dir(entry).is_some() {
         return Vec::new();
     }
-    let start = start_of(entry, || false);
+    // a diagnostics path: one local memo serves this walk
+    let memo = FsMemo::new();
+    let start = start_of_in(entry, &memo, || false);
     let found: Result<_, std::convert::Infallible> = crate::quiet_panics::quietly(|| {
-        walk(entry, &start, Reach::Roots, |s| {
-            if let Some(items) = given(canon(&s.file).as_path()) {
+        walk(entry, &start, Reach::Roots, &memo, |s| {
+            if let Some(items) = given(memo.canon(&s.file).as_path()) {
                 return Ok(Some(Loaded::Given(items)));
             }
             // the entry names the root module's items: it is parsed even when it names no module itself
             Ok(Some(Loaded::Read(match std::fs::read_to_string(&s.file) {
-                Ok(text) if same_file(&s.file, entry) => ParsedItems::parse(&s.file, text),
+                Ok(text) if memo.same_file(&s.file, entry) => ParsedItems::parse(&s.file, text),
                 _ => ParsedItems::read(&s.file),
             })))
         })
