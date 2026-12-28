@@ -178,15 +178,34 @@ fn a_pass_that_does_not_match_its_pipeline_is_refused_by_the_device() {
     let mut d = permissive();
     let s = d.create_shader(RENDER_WGSL).unwrap();
     let p = d
-        .create_render_pipeline(s, "vs_main", "fs_main", "float32x3", "rgba8unorm", "depth32float", "triangle-list", "none")
+        .create_render_pipeline(
+            s,
+            "vs_main",
+            "fs_main",
+            "float32x3",
+            "rgba8unorm",
+            "depth32float",
+            "triangle-list",
+            "none",
+        )
         .unwrap();
     let ids = d.create_texture(8, 8, 1, "r32uint", true).unwrap();
     let depth = d.create_texture(8, 8, 1, "depth32float", true).unwrap();
     let vb = d.create_buffer("vertex", 36).unwrap();
     let ib = d.create_buffer("index", 12).unwrap();
-    let spec = RenderPassSpec { pipeline: p, binds: &[], colors: &[(ids, [0.0; 4])], depth: Some((depth, 1.0)), draws: &[(vb, ib, 3, 1)] };
+    let spec = RenderPassSpec {
+        pipeline: p,
+        binds: &[],
+        colors: &[(ids, [0.0; 4])],
+        depth: Some((depth, 1.0)),
+        draws: &[(vb, ib, 3, 1)],
+    };
     let e = d.render(&spec).unwrap_err();
-    assert!(e.contains("does not match its pipeline") && e.contains("color target 0 is r32uint"), "{}", e);
+    assert!(
+        e.contains("does not match its pipeline") && e.contains("color target 0 is r32uint"),
+        "{}",
+        e
+    );
 }
 
 #[test]

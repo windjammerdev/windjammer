@@ -118,7 +118,13 @@ fn texture_padding_round_trips(d: &mut Device) {
 }
 
 /// (what, pipeline, colors, depth, expected error) for one mismatched pass.
-type PassCase<'a> = (&'a str, wj_gpu::Handle, &'a [(wj_gpu::Handle, [f64; 4])], Option<(wj_gpu::Handle, f32)>, &'a str);
+type PassCase<'a> = (
+    &'a str,
+    wj_gpu::Handle,
+    &'a [(wj_gpu::Handle, [f64; 4])],
+    Option<(wj_gpu::Handle, f32)>,
+    &'a str,
+);
 
 /// A render pass must match its pipeline: color target count and formats, a depth target exactly when the pipeline
 /// has one (in its format, created as a render target), and every attachment the same size. `Device` refuses each
@@ -127,8 +133,17 @@ type PassCase<'a> = (&'a str, wj_gpu::Handle, &'a [(wj_gpu::Handle, [f64; 4])], 
 fn a_pass_must_match_its_pipeline(d: &mut Device) {
     let s = d.create_shader(RENDER_WGSL).unwrap();
     let pipe = |d: &mut Device, depth: &str| {
-        d.create_render_pipeline(s, "vs_main", "fs_main", "float32x3", "rgba8unorm", depth, "triangle-list", "none")
-            .unwrap()
+        d.create_render_pipeline(
+            s,
+            "vs_main",
+            "fs_main",
+            "float32x3",
+            "rgba8unorm",
+            depth,
+            "triangle-list",
+            "none",
+        )
+        .unwrap()
     };
     let with_depth = pipe(d, "depth32float");
     let no_depth = pipe(d, "");
@@ -151,12 +166,27 @@ fn a_pass_must_match_its_pipeline(d: &mut Device) {
         ("attachment sizes differ", with_depth, &one, Some((depth_small, 1.0)), "render pass does not match its pipeline: attachments differ in size: 8x8 and 4x4"),
     ];
     for (what, pipeline, colors, depth, want) in cases {
-        let spec = RenderPassSpec { pipeline, binds: &[], colors, depth, draws: &draws };
-        let e = d.render(&spec).err().unwrap_or_else(|| panic!("{}: the pass was accepted", what));
+        let spec = RenderPassSpec {
+            pipeline,
+            binds: &[],
+            colors,
+            depth,
+            draws: &draws,
+        };
+        let e = d
+            .render(&spec)
+            .err()
+            .unwrap_or_else(|| panic!("{}: the pass was accepted", what));
         assert!(e.contains(want), "{}: {}", what, e);
     }
     // A refused pass leaves the device usable: the matching pass goes through.
-    let spec = RenderPassSpec { pipeline: with_depth, binds: &[], colors: &one, depth: Some((depth, 1.0)), draws: &draws };
+    let spec = RenderPassSpec {
+        pipeline: with_depth,
+        binds: &[],
+        colors: &one,
+        depth: Some((depth, 1.0)),
+        draws: &draws,
+    };
     d.render(&spec).unwrap();
 }
 
