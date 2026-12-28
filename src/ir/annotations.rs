@@ -15,7 +15,7 @@ use crate::auto_clone::AutoCloneAnalysis;
 pub struct OptimizationHints {
     /// Phase 2: Clone elimination opportunities.
     pub clone_eliminations: Vec<CloneOptimization>,
-    /// Phase 3: Struct mapping optimizations (FromRow, Builder, etc.).
+    /// Phase 3: Struct mapping optimizations (direct mapping, type conversion).
     pub struct_mappings: Vec<StructMappingOptimization>,
     /// Phase 4: String capacity/concatenation optimizations.
     pub string_opts: Vec<StringOptimization>,

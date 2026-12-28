@@ -15,7 +15,7 @@ known_violations = []
 layer = "ownership"
 owner_stage = "ownership and mutability inference (stage 4)"
 module_md = "src/analyzer/MODULE.md"
-allowed_imports = ["auto_clone", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "embedded_assets", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "inference", "lexer", "module_system", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "stdlib_surface", "platform"]
+allowed_imports = ["auto_clone", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "embedded_assets", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "inference", "intrinsics", "lexer", "module_system", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "typing", "stdlib_surface", "platform"]
 known_violations = ["codegen", "ir", "metadata"]
 
 [modules.auto_clone_tests]

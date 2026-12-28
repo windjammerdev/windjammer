@@ -7,6 +7,9 @@ use crate::parser::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+mod declared_std;
+pub(crate) use declared_std::core_surface;
+
 pub mod arena_escape;
 pub mod task_captures;
 pub mod task_structure;
@@ -247,7 +250,7 @@ pub enum StringOptimizationType {
 pub struct StructMappingOptimization {
     /// Target struct being created
     pub target_struct: String,
-    /// Source of data (variable name or "row")
+    /// Source of data (variable name)
     pub source: String,
     /// Field mappings: (target_field, source_expression)
     pub field_mappings: Vec<(String, String)>,
@@ -259,8 +262,6 @@ pub struct StructMappingOptimization {
 pub enum MappingStrategy {
     /// Direct field-to-field mapping (zero-cost)
     DirectMapping,
-    /// Database row extraction (use FromRow trait)
-    FromRow,
     /// Builder pattern optimization
     Builder,
     /// Simple field copy with type conversion

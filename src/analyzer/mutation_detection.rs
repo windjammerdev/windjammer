@@ -486,9 +486,6 @@ impl<'ast> Analyzer<'ast> {
                     self.resolve_field_chain_type_for_param(param_name, object, param_type_hint)?;
                 match &base {
                     Type::Vec(inner) | Type::Array(inner, _) => Some((**inner).clone()),
-                    Type::Parameterized(name, params) if name == "Vec" && !params.is_empty() => {
-                        Some(params[0].clone())
-                    }
                     _ => None,
                 }
             }

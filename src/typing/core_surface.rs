@@ -431,6 +431,12 @@ impl CoreSurface {
         (!e.is_static).then_some(e.changes_receiver)
     }
 
+    /// Whether the row `method` of trait `type_name` is declared `&mut self`.
+    pub fn is_declared_mut_self(&self, type_name: &str, method: &str) -> bool {
+        self.get(type_name, method)
+            .is_some_and(|e| e.changes_receiver)
+    }
+
     /// Whether `receiver.method(..)` is an iterator method called directly on a sequence: it iterates the sequence
     /// by reference (`v.any(f)` is `v.iter().any(f)`), so the sequence itself is read, not changed, whatever the
     /// iterator method's own `&mut self` says.

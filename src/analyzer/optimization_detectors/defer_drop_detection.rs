@@ -103,18 +103,7 @@ impl<'ast> Analyzer<'ast> {
     pub(crate) fn is_safe_to_defer(&self, ty: &Type) -> bool {
         match ty {
             Type::Custom(name) | Type::Parameterized(name, _) => {
-                if crate::type_classification::has_significant_drop(name) {
-                    return false;
-                }
-
-                if crate::type_classification::is_large_collection(name)
-                    || crate::type_classification::is_medium_collection(name)
-                    || name == "String"
-                {
-                    return true;
-                }
-
-                true
+                !crate::type_classification::has_significant_drop(name)
             }
             Type::Vec(_) | Type::String => true,
             _ => false,
