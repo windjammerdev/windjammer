@@ -1,14 +1,6 @@
 //! Cryptographic functions
 //!
-//! Windjamm    #[cfg(not(target_arch = "wasm32"))]
-    {
-        bcrypt::verify(password, hash).map_err(|e| e.to_string())
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        Err("bcrypt hashes are not supported on wasm32; use Argon2id".to_string())
-    }
-r's `std::crypto` module maps to these functions.
+//! Windjammer's `std::crypto` module maps to these functions.
 
 use hmac::{Hmac, Mac};
 use sha1::{Digest as Sha1Digest, Sha1};
@@ -94,7 +86,14 @@ pub fn verify_password(password: &str, hash: &str) -> Result<bool, String> {
     if hash.starts_with("$argon2") {
         return argon2_verify(password, hash);
     }
-    bcrypt::verify(password, hash).map_err(|e| e.to_string())
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        bcrypt::verify(password, hash).map_err(|e| e.to_string())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        Err("bcrypt hashes are not supported on wasm32; use Argon2id".to_string())
+    }
 }
 
 /// Hash a password with Argon2id (OWASP defaults: 19 MiB memory, 2 iterations, 1 lane) and a random
