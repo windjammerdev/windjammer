@@ -4,6 +4,8 @@ members = [
     "crates/wk",
     "crates/wkdep",
     "crates/lone",
+    "crates/lsp",
+    "crates/mcp",
 ]
 
 [package]
@@ -127,3 +129,24 @@ fn t() { git(&["merge-base", "HEAD", "next"]); }
 fn t() {}
 === scripts/x.sh
 base
+=== crates/lsp/Cargo.toml
+[dependencies]
+root = { path = "../.." }
+=== crates/mcp/Cargo.toml
+[dependencies]
+lsp = { path = "../lsp" }
+=== crates/lsp/lib.rs
+base
+=== crates/mcp/lib.rs
+base
+=== crates/mcp/tests/reads.rs
+#[test]
+fn t() { let _ = "tools/gate/claims.rs"; }
+=== src/reader.rs
+#[test]
+fn t() { for e in std::fs::read_dir(root.join("scripts")) {} }
+=== tools/old.cfg
+base
+=== tests/names_cfg_test.rs
+#[test]
+fn t() { let _ = "tools/old.cfg"; }

@@ -50,7 +50,7 @@ expect: ALL
 ---
 name: sibling rule linter
 changed: src/linter/rules.rs
-expect: %lib,formatter_test::,linter_fix_test::,linter_rules_test::,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
+expect: package:windjammer-lsp,package:windjammer-mcp,%lib,formatter_test::,linter_fix_test::,linter_rules_test::,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
 covered: yes
 failed: linter_fix_test::fixes_one
 failed: formatter_test::keeps_width
@@ -58,11 +58,11 @@ failed: linter::rules::unit_in_lib
 ---
 name: sibling rule one file module
 changed: src/cargo_cache/evict.rs
-expect: %lib,cargo_cache_evict_test::,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
+expect: package:windjammer-lsp,package:windjammer-mcp,%lib,cargo_cache_evict_test::,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
 ---
 name: sibling rule does not drag unrelated tests
 changed: src/formatter.rs
-expect: %lib,formatter_test::,formatter_corpus_test::,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
+expect: package:windjammer-lsp,package:windjammer-mcp,%lib,formatter_test::,formatter_corpus_test::,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
 covered: no
 failed: linter_rules_test::something
 ---
@@ -100,7 +100,7 @@ expect: architecture::,platform_cfg_gate_test::
 ---
 name: another crate selects its package and the tests naming it
 changed: crates/windjammer-lsp/src/server.rs
-expect: lsp_probe_test::,package:windjammer-lsp,toolchain_pin_gate::,architecture::,platform_cfg_gate_test::
+expect: package:windjammer-mcp,lsp_probe_test::,package:windjammer-lsp,toolchain_pin_gate::,architecture::,platform_cfg_gate_test::
 ---
 name: a crate outside the workspace gets no package filter
 changed: crates/windjammer-playground/src/lib.rs
@@ -119,7 +119,7 @@ name: mixed change unions the rules
 changed: docs/a.md
 changed: src/cargo_cache/evict.rs
 changed: tests/linter_fix_test.rs
-expect: %lib,@book_test,agent_docs_test::,architecture::,book_test::,sidecar_hygiene_test::,cargo_cache_evict_test::,linter_fix_test::,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,test_key_separator_gate_test::,platform_cfg_gate_test::
+expect: package:windjammer-lsp,package:windjammer-mcp,%lib,@book_test,agent_docs_test::,architecture::,book_test::,sidecar_hygiene_test::,cargo_cache_evict_test::,linter_fix_test::,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,test_key_separator_gate_test::,platform_cfg_gate_test::
 ---
 name: replay a miss in codegen cannot happen
 changed: src/codegen/x.rs
@@ -136,7 +136,7 @@ failed: formatter_test::b
 ---
 name: a src change selects the binary-driven tests
 changed: src/zzleaf/x.rs
-expect: %lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
+expect: package:windjammer-lsp,package:windjammer-mcp,%lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
 ---
 name: a doc under a named directory selects the gate set too
 changed: docs/dev/other.md
@@ -168,35 +168,35 @@ expect: formatter_corpus_test::,local_mutability_precision_test::,architecture::
 ---
 name: a replay of a binary-driven test is covered by a src change
 changed: src/zzleaf/x.rs
-expect: %lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
+expect: package:windjammer-lsp,package:windjammer-mcp,%lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
 covered: yes
 failed: interp_super_paths_test::runs_wj_test
 ---
 name: a src module only another src module uses reaches the tests that name the user
 changed: src/zzleaf/x.rs
-expect: %lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
+expect: package:windjammer-lsp,package:windjammer-mcp,%lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
 covered: yes
 failed: names_mapper_test::test_through_the_importer
 ---
 name: a doc the binary embeds selects the library and the binary-driven tests
 changed: docs/agent/REFERENCE.md
-expect: %lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
+expect: package:windjammer-lsp,package:windjammer-mcp,%lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
 ---
 name: an embedded template readme selects the same
 changed: templates/cli/README.md
-expect: %lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
+expect: package:windjammer-lsp,package:windjammer-mcp,%lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
 ---
 name: embedded example selects the same
 changed: examples/verified/algo.wj
-expect: %lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
+expect: package:windjammer-lsp,package:windjammer-mcp,%lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
 ---
 name: a vector file embedded by a crate selects its package and the library
 changed: tests/effects/durable_vectors.json
-expect: %lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,package:windjammer-runtime,no_default_features_build_test::,test_key_separator_gate_test::,architecture::,platform_cfg_gate_test::
+expect: package:windjammer-lsp,package:windjammer-mcp,%lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,package:windjammer-runtime,no_default_features_build_test::,test_key_separator_gate_test::,architecture::,platform_cfg_gate_test::
 ---
 name: a tree the binary includes through #[path] selects the binary-driven tests
 changed: tools/docs_truth/claims.rs
-expect: %lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,book_test::,@book_test,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
+expect: package:windjammer-lsp,package:windjammer-mcp,%lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,book_test::,@book_test,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
 ---
 name: a two-level #[path] chain selects every includer
 changed: tests/chain_leaf.rs
@@ -208,11 +208,11 @@ expect: agent_docs_test::,test_key_separator_gate_test::,architecture::,platform
 ---
 name: a crate manifest selects the tests that walk crates/ (a one-part directory is a walker key)
 changed: crates/windjammer-lsp/Cargo.toml
-expect: lsp_probe_test::,package:windjammer-lsp,toolchain_pin_gate::,architecture::,platform_cfg_gate_test::
+expect: package:windjammer-mcp,lsp_probe_test::,package:windjammer-lsp,toolchain_pin_gate::,architecture::,platform_cfg_gate_test::
 ---
 name: a src change selects the tests that build the root crate with cargo
 changed: src/zzleaf/y.rs
-expect: %lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
+expect: package:windjammer-lsp,package:windjammer-mcp,%lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::
 covered: yes
 failed: no_default_features_build_test::lib_checks_without_default_features
 ---
@@ -236,3 +236,51 @@ failed: platform_cfg_gate_test::baseline_is_not_above_the_merge_base
 ---
 name: an empty diff selects only the whole-tree ratchets
 expect: architecture::,platform_cfg_gate_test::
+---
+name: a src change selects the workspace members that depend on the root package, transitively
+changed: src/zzleaf/z.rs
+expect: %lib,@docs_truth_test,conformance_interpreter_test::,cross_backend_conformance_harness::,docs_truth_test::,fmt_fix_semantics_test::,interp_super_paths_test::,names_mapper_test::,git_spawn_gate_test::,no_default_features_build_test::,architecture::,platform_cfg_gate_test::,package:windjammer-lsp,package:windjammer-mcp
+covered: yes
+failed: package:windjammer-mcp::tools::lists_tools
+---
+name: a crate change selects the members that depend on it, and no member it depends on
+changed: crates/windjammer-mcp/src/tools.rs
+expect: package:windjammer-mcp,toolchain_pin_gate::,architecture::,platform_cfg_gate_test::
+---
+name: a readme under std selects all (the full rule wins over docs)
+changed: std/README.md
+expect: ALL
+---
+name: a readme under tests/fixtures selects all (the full rule wins over docs)
+changed: tests/fixtures/release_scorecard/green/README.md
+expect: ALL
+---
+name: a readme of a full crate selects all (the full rule wins over docs)
+changed: crates/windjammer-runtime/README.md
+expect: ALL
+---
+name: a readme of a member crate selects its package, its dependents and the docs gates
+changed: crates/windjammer-lsp/README.md
+expect: agent_docs_test::,architecture::,book_test::,docs_truth_test::,sidecar_hygiene_test::,@book_test,@docs_truth_test,lsp_probe_test::,package:windjammer-lsp,package:windjammer-mcp,toolchain_pin_gate::,platform_cfg_gate_test::
+---
+name: a script the library unit tests walk selects the library tests
+changed: scripts/wj/wj.toml
+expect: %lib,architecture::,platform_cfg_gate_test::
+covered: yes
+failed: %lib::ir::effect_facts::manifest::tooling_grants_cover_the_system_temp_directory
+---
+name: a file a member crate's tests name selects that package
+changed: tools/release/notes.txt
+expect: package:windjammer-mcp,architecture::,platform_cfg_gate_test::
+---
+name: replay a member's failing test after a change to the crate it depends on
+changed: crates/windjammer-lsp/src/server.rs
+expect: lsp_probe_test::,package:windjammer-lsp,package:windjammer-mcp,toolchain_pin_gate::,architecture::,platform_cfg_gate_test::
+covered: yes
+failed: package:windjammer-mcp::server_roundtrip
+---
+name: replay a package test is not covered by the library tests alone
+changed: scripts/wj/wj.toml
+expect: %lib,architecture::,platform_cfg_gate_test::
+covered: no
+failed: package:windjammer-mcp::server_roundtrip

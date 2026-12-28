@@ -1384,11 +1384,16 @@ fn build_fixture_repo() -> string {
     d
 }
 
-// a commit on top of `base` that appends a line to each file; its sha
+// a commit on top of `base` that appends a line to each file (or renames it: `OLD>NEW`); its sha
 fn probe_commit(repo: string, base: string, files: Vec<string>) -> string {
     let mut t = "cd " + shell_quote(repo) + " && git checkout -q -f " + base + " && "
     for f in files {
-        t = t + "echo probe >> " + shell_quote(f) + " && "
+        let mv = strings.split(f, ">")
+        if mv.len() == 2 {
+            t = t + "git mv " + shell_quote(mv[0]) + " " + shell_quote(mv[1]) + " && "
+        } else {
+            t = t + "echo probe >> " + shell_quote(f) + " && "
+        }
     }
     t = t + "git commit -q -a -m probe && git rev-parse HEAD"
     strings.trim(shx(t).out)
@@ -1407,23 +1412,26 @@ fn git_selection(repo: string, base: string, head: string, mutant: int) -> strin
     selection_text(select(inv, changed, mutant))
 }
 
-// (changed files, expected selection); the selection text is ALL, NONE, ERROR or the sorted comma-joined filters
+// (changed file, or `OLD>NEW` for a rename; expected selection); the selection text is ALL, NONE, ERROR or the sorted comma-joined filters
 fn git_cases() -> Vec<string> {
     [
-        "src/foo/x.rs|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::,ratchet_base_test::,promise_registry_test::",
-        "tools/gate/claims.rs|@gate_test,gate_test::,architecture::,ratchet_base_test::,promise_registry_test::",
+        "src/foo/x.rs|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::,ratchet_base_test::,promise_registry_test::,package:lsp,package:mcp",
+        "tools/gate/claims.rs|@gate_test,gate_test::,package:mcp,architecture::,ratchet_base_test::,promise_registry_test::",
         ".github/workflows/ci.yml|walks_workflows_test::,architecture::,ratchet_base_test::,promise_registry_test::",
         "tests/support_file.rs|includer_test::,support_file::,walks_tests_gate_test::,architecture::,ratchet_base_test::,promise_registry_test::",
         "crates/wk/lib.rs|ALL",
         "crates/wkdep/lib.rs|ALL",
         "crates/lone/lib.rs|crate_pins_test::,package:lone,architecture::,ratchet_base_test::,promise_registry_test::",
         "crates/outside/lib.rs|crate_pins_test::,architecture::,ratchet_base_test::,promise_registry_test::",
-        "src/aa.rs|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::,ratchet_base_test::,promise_registry_test::",
-        "docs/t.md|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::,ratchet_base_test::,promise_registry_test::",
-        "tools/t/y.rs|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::,ratchet_base_test::,promise_registry_test::",
+        "crates/lsp/lib.rs|crate_pins_test::,package:lsp,package:mcp,architecture::,ratchet_base_test::,promise_registry_test::",
+        "crates/mcp/lib.rs|crate_pins_test::,package:mcp,architecture::,ratchet_base_test::,promise_registry_test::",
+        "src/aa.rs|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::,ratchet_base_test::,promise_registry_test::,package:lsp,package:mcp",
+        "docs/t.md|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::,ratchet_base_test::,promise_registry_test::,package:lsp,package:mcp",
+        "tools/t/y.rs|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::,ratchet_base_test::,promise_registry_test::,package:lsp,package:mcp",
         "tests/chain_leaf.rs|chain_leaf::,chain_mid::,chain_top_test::,walks_tests_gate_test::,architecture::,ratchet_base_test::,promise_registry_test::",
         "docs.md|agent_docs_test::,architecture::,book_test::,ratchet_base_test::,promise_registry_test::",
-        "scripts/x.sh|architecture::,promise_registry_test::,ratchet_base_test::",
+        "scripts/x.sh|%lib,architecture::,promise_registry_test::,ratchet_base_test::",
+        "tools/old.cfg>tools/new.cfg|names_cfg_test::,architecture::,promise_registry_test::,ratchet_base_test::",
     ]
 }
 

@@ -79,3 +79,8 @@ cargobuild no_default_features_build_test
 module platform_cfg_gate_test tests/platform_cfg_gate_test.rs
 always platform_cfg_gate_test
 always architecture
+member windjammer-mcp
+dep windjammer-lsp -
+dep windjammer-mcp windjammer-lsp
+dirreader scripts %lib
+reader tools/release/notes.txt package:windjammer-mcp
