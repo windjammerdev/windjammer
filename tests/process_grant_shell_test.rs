@@ -611,6 +611,10 @@ fn cwd_refuses_a_relative_program_path_a_grant_names() {
 // marker file when `cmd.exe` runs it. They run on a Windows host only (the pure rules behind them are unit-tested
 // everywhere: see the header).
 #[cfg(windows)]
+#[path = "common/exec_copy.rs"]
+mod exec_copy;
+
+#[cfg(windows)]
 mod windows {
     use super::*;
     use std::ffi::OsString;
@@ -623,7 +627,7 @@ mod windows {
     /// A copy of `wj` at `path` (parents created): a program that prints `version()` for `--version`.
     fn plant_exe(path: &Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::copy(WJ, path).unwrap();
+        exec_copy::copy_executable(Path::new(WJ), path);
     }
 
     /// A batch file that creates `MARK` in its working directory and writes its first argument to `OUT`.
