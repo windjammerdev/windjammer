@@ -820,3 +820,9 @@ required-features = ["cli"]
 [[test]]
 name = "interp_test_cwd_semantics"
 path = "tests/interp_test_cwd_semantics_test.rs"
+
+# Heap allocations per interpreted call (a counting global allocator, so it cannot be a module of `all`, which already
+# has one; `tests/common/` is not discovered): cargo test --release --test call_allocs
+[[test]]
+name = "call_allocs"
+path = "tests/common/call_allocs.rs"
