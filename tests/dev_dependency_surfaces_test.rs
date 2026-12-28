@@ -209,6 +209,9 @@ fn the_run_host_shim_never_names_the_dev_dependency_and_the_test_host_does() {
             dir.display()
         );
     }
+    // a program file never calls a dev-dependency, even while `wj test` loads it
+    assert_refused_as_dev_dependency(&p.wj(&["test", "--interpret", "tests"]));
+    p.set_main(RUN_MAIN);
     let test = p.wj(&["test", "--interpret", "tests"]);
     assert!(test.status.success(), "{}", text(&test));
     let test_hosts: Vec<_> = p.hosts().into_iter().filter(|h| !hosts.contains(h)).collect();
@@ -222,7 +225,8 @@ fn the_run_host_shim_never_names_the_dev_dependency_and_the_test_host_does() {
 fn a_release_build_compiles_the_debug_assertions_item_out() {
     let p = Project::new(RUN_MAIN);
     let out = p.root.join("out");
-    let o = p.wj(&["build", ".", "-o", out.to_str().unwrap(), "--no-cargo"]);
+    // the program file: `wj build .` of a project with a `tests/` directory lays out `src/` and `tests/` instead
+    let o = p.wj(&["build", "src/main.wj", "-o", out.to_str().unwrap(), "--no-cargo"]);
     assert!(o.status.success(), "{}", text(&o));
     let target = std::env::var_os("WJ_INTEROP_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| p.root.join("target"));
     let run = Command::new("cargo")
