@@ -161,3 +161,64 @@ fn the_differential_fails_when_the_in_process_predictor_drops_a_family() {
         assert!(!mutated.is_empty(), "{file}: dropping family {fam} went unnoticed");
     }
 }
+
+/// A package directory (`wj check <dir>`) is predicted from the layout the build emits: the in-process generator and
+/// the child `wj build <dir>` translate the same input (the package's `src/`), so they emit the same files at the same
+/// paths and make the same predictions.
+#[test]
+fn a_package_directory_is_predicted_from_the_layout_the_build_emits() {
+    let pkg = tempfile::tempdir().unwrap();
+    let dir = pkg.path();
+    std::fs::write(
+        dir.join("wj.toml"),
+        "[package]\nname = \"pkgdir\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    // the family A repro of `let_literal_captured_by_closure.wj`, beside a second module
+    std::fs::write(
+        dir.join("src/main.wj"),
+        "use crate::limits::CAP\n\nfn main() {\n    let five = 5\n    let add5 = |x: int| x + five\n    println(\"${add5(CAP)}\")\n}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/limits.wj"), "pub const CAP: int = 1\n").unwrap();
+
+    let (fast, how) = predicted_widths_via(dir, false);
+    assert_eq!(
+        how,
+        Some(Source::InProcess),
+        "the package directory must be flagged and generated in process"
+    );
+    let (slow, _) = predicted_widths_via(dir, true);
+    assert_eq!(
+        shape(&fast),
+        shape(&slow),
+        "in-process and child predictions differ"
+    );
+    assert!(
+        fast.iter().any(|d| family(d) == 'A'),
+        "the family A repro must be predicted: {:?}",
+        shape(&fast)
+    );
+
+    let relative = |root: &Path, b: Option<Vec<(PathBuf, String)>>| {
+        let mut v: Vec<(String, String)> = b
+            .expect("the build generates")
+            .into_iter()
+            .map(|(p, t)| (rel_key(p.strip_prefix(root).unwrap_or(&p)), t))
+            .collect();
+        v.sort();
+        v
+    };
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let child = relative(
+        a.path(),
+        built_via_child(dir, a.path(), Some(Path::new(env!("CARGO_BIN_EXE_wj")))),
+    );
+    let in_process = relative(b.path(), built_in_process(dir, b.path()));
+    assert!(
+        child == in_process,
+        "the in-process Rust differs from the child build's:\n{}",
+        first_difference(&child, &in_process)
+    );
+}

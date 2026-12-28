@@ -86,12 +86,13 @@ pub fn predicted_widths_with(
 }
 
 /// What `wj build --no-cargo` is given for `path`: what `wj run --compiled` builds (`run_dev::build_input`), a package's
-/// crate root `main.wj` as its source root, any other file alone (a lone script built alone also generates the modules
+/// crate root `main.wj` as its source root, a package directory its `src/`, any other file alone (a lone script built alone also generates the modules
 /// it declares: `tests/book_repros/lone_script_mod/`).
 fn build_input(path: &Path) -> PathBuf {
     use crate::module_system::project;
     if !path.is_file() {
-        return path.to_path_buf();
+        // a package directory builds its `src/`, as `wj build <dir>` does
+        return project::build_input_dir(path);
     }
     let project_root = project::find_manifest_dir(path);
     let target = project::RunTarget {

@@ -123,10 +123,18 @@ pub fn execute(
             }
         }
 
+        // a package directory builds its `src/`, so the crate root lands beside the generated Cargo.toml
+        let input = if library {
+            path.to_path_buf()
+        } else {
+            crate::module_system::project::build_input_dir(path)
+        };
+
         if json_output {
             let external_metadata = parse_external_metadata_args(metadata)?;
             return super::build_json::run(super::build_json::JsonBuild {
                 path,
+                input: &input,
                 output_dir,
                 target_str,
                 run_cargo_check: check,
@@ -182,12 +190,6 @@ pub fn execute(
         };
 
         let external_metadata = parse_external_metadata_args(metadata)?;
-        // a package directory builds its `src/`, so the crate root lands beside the generated Cargo.toml
-        let input = if library {
-            path.to_path_buf()
-        } else {
-            crate::module_system::project::build_input_dir(path)
-        };
 
         crate::build_project_with_config(
             &input,

@@ -62,6 +62,46 @@ fn build_dir(root: &Path) -> std::path::PathBuf {
     out
 }
 
+/// `wj build <package dir> --json` takes the same input as the plain build: its report path must not translate
+/// the directory itself.
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
+fn json_build_of_a_package_dir_gets_cargo_toml_beside_its_crate_root() {
+    let temp = package(&[
+        (
+            "main.wj",
+            "use crate::limits::CAP\n\nfn main() {\n    println(\"{}\", CAP)\n}\n",
+        ),
+        ("limits.wj", "pub const CAP: int = 3\n"),
+    ]);
+    let root = temp.path();
+    let out = root.join("build");
+    let output = Command::new(test_utils::wj_binary())
+        .args([
+            "build",
+            root.to_str().unwrap(),
+            "--json",
+            "--no-lint",
+            "--no-cargo",
+            "--output",
+            out.to_str().unwrap(),
+        ])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "wj build --json failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        out.join("Cargo.toml").is_file() && out.join("main.rs").is_file(),
+        "the JSON build must put Cargo.toml beside main.rs; output holds {:?}",
+        listing(&out)
+    );
+}
+
 /// What the output holds, for the failure message.
 fn listing(dir: &Path) -> Vec<String> {
     let mut found = Vec::new();
@@ -174,11 +214,10 @@ fn main() {
         ),
     ]);
     let out = build_dir(temp.path());
-    let run = Command::new("cargo")
-        .current_dir(&out)
-        .args(["run", "--quiet"])
+    let target = test_utils::cargo_build_generated(&out);
+    let run = Command::new(target.join("debug").join("pkgdir"))
         .output()
-        .expect("cargo run");
+        .expect("run the built program");
     assert!(
         run.status.success(),
         "compiled run failed:\n{}",
