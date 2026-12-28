@@ -291,8 +291,8 @@ impl<'ast> CodeGenerator<'ast> {
         self.collect_declared_type_scope(program);
 
         // PRE-PASS: Module `const string` names — used for owned-String coercion at returns/match arms.
-        for name in Self::stdlib_string_const_names() {
-            self.module_string_consts.insert(name);
+        for name in Self::stdlib_string_const_names().into_iter().flatten() {
+            self.module_string_consts.insert(name.clone());
         }
         for item in &program.items {
             self.register_module_const_metadata(item);
@@ -1280,17 +1280,31 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
         glob_reexports.count() >= 2
     }
 
-    /// `pub const FOO: string` names from `std/*.wj` (e.g. `mime::APPLICATION_JSON`).
-    fn stdlib_string_const_names() -> std::collections::HashSet<String> {
+    /// `pub const FOO: string` names from `std/*.wj` (e.g. `mime::APPLICATION_JSON`), scanned once per process.
+    ///
+    /// Cache key: none (a plain `OnceLock`). The stdlib directory is not an input: it is the embedded
+    /// `Asset::StdWj` tree, whose bytes are baked into the binary and identical for the life of the process
+    /// (no env var, argument or test override selects another tree; only the cache root it is unpacked into
+    /// can differ, and that does not change the contents). A failed materialization is not cached, so a
+    /// later call retries.
+    fn stdlib_string_const_names() -> Option<&'static std::collections::HashSet<String>> {
+        static NAMES: std::sync::OnceLock<std::collections::HashSet<String>> =
+            std::sync::OnceLock::new();
+        if let Some(names) = NAMES.get() {
+            return Some(names);
+        }
+        let names = Self::stdlib_string_const_names_uncached()?;
+        Some(NAMES.get_or_init(|| names))
+    }
+
+    /// Fresh scan of the embedded stdlib; `None` when it cannot be materialized.
+    fn stdlib_string_const_names_uncached() -> Option<std::collections::HashSet<String>> {
         use std::collections::HashSet;
         use std::path::Path;
 
         let mut names = HashSet::new();
         let std_dir =
-            crate::embedded_assets::materialize_or_warn(crate::embedded_assets::Asset::StdWj);
-        let Some(std_dir) = std_dir else {
-            return names;
-        };
+            crate::embedded_assets::materialize_or_warn(crate::embedded_assets::Asset::StdWj)?;
 
         fn scan_file(path: &Path, names: &mut HashSet<String>) {
             let Ok(content) = std::fs::read_to_string(path) else {
@@ -1336,7 +1350,7 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
         }
 
         scan_dir(&std_dir, &mut names);
-        names
+        Some(names)
     }
 
     /// A type declared in this file that did not reach Copy is non-Copy here, whatever a same-named type of another
@@ -1550,5 +1564,24 @@ mod import_dedupe_tests {
     fn a_type_imported_twice_by_name_is_still_deduped() {
         let out = CodeGenerator::dedupe_rust_import_lines("use a::Graph;\nuse b::Graph;\n");
         assert_eq!(out, "use a::Graph;");
+    }
+}
+
+#[cfg(test)]
+mod stdlib_string_const_names_cache_tests {
+    use super::CodeGenerator;
+
+    #[test]
+    fn cached_set_equals_a_fresh_scan_and_is_served_from_the_cache() {
+        let fresh = CodeGenerator::stdlib_string_const_names_uncached()
+            .expect("embedded stdlib materializes");
+        assert!(!fresh.is_empty(), "stdlib declares string consts");
+        let first = CodeGenerator::stdlib_string_const_names().expect("cached");
+        let second = CodeGenerator::stdlib_string_const_names().expect("cached");
+        assert_eq!(first, &fresh, "cache must equal an uncached scan");
+        assert!(
+            std::ptr::eq(first, second),
+            "second call must return the cached set, not rescan"
+        );
     }
 }

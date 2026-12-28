@@ -724,6 +724,9 @@
 
 [static_state]
 
+# ratchet-raise 1: the embedded stdlib string-const scan is cached once per process (it ran once per generated file)
+"src/codegen/rust/program_generation.rs" = 1
+
 "src/analyzer/program_initialization.rs" = 1
 
 "src/analyzer/signature_registry.rs" = 1
