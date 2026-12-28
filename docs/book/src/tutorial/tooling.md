@@ -128,6 +128,12 @@ Windjammer Cargo cache
 $ wj cache prune
 ```
 
+You never have to clean the cache yourself. Everything `wj` caches on your machine, across all your checkouts, stays
+under one budget: the smaller of 10% of the disk and 50 GiB (`[cache] max_gib` in `~/.wj/config.toml` changes it). Once
+a day a `wj` command starts a cleanup in the background that removes caches unused for a week and then the least
+recently used ones until the total fits; it never touches a cache a build is using. `wj cache status` shows every
+cache, the total and the budget, and `wj cache gc` runs the cleanup now (`--dry-run` only shows what it would remove).
+
 `wj cache prune` reclaims old incremental build data. It leaves alone anything a running build holds or wrote within the
 last hour, and it is more aggressive when the disk is nearly full; `--aggressive` and `--force` widen it. `wj cache warm`
 pre-builds the runtime, and `wj doctor` finds a stale or duplicate `wj` on your path and prints the fix.

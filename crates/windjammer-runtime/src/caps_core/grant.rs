@@ -3,6 +3,7 @@
 //! A grant maps each effect to a scope: `Any`, or a list of resource patterns (paths, hosts, names).
 //! `time`, `random` and `console` are granted unless denied (decision D5). `deny` always wins.
 
+use super::super::platform_core::open_device;
 use super::kind::EffectKind;
 use super::scope_match as m;
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,6 +50,33 @@ fn path_of_open_file(f: &std::fs::File) -> Option<PathBuf> {
     {
         let _ = f;
         None
+    }
+}
+
+/// The environment variable through which `wj run` hands a compiled program the running toolchain's path, for
+/// `std::subprocess::spawn("wj", ..)`. It belongs to the launcher, not the program: the runtime captures it before any
+/// program code can touch the environment and removes it, and no grant lets a program write it, so `env.write` cannot
+/// re-point a `process=wj` grant at another binary.
+pub const TOOLCHAIN_ENV: &str = "WJ_TOOLCHAIN_EXE";
+
+/// True for an environment variable the toolchain reserves ([`TOOLCHAIN_ENV`]); names are case-insensitive on Windows.
+pub fn reserved_env(name: &str) -> bool {
+    if cfg!(windows) {
+        name.eq_ignore_ascii_case(TOOLCHAIN_ENV)
+    } else {
+        name == TOOLCHAIN_ENV
+    }
+}
+
+/// The denial for a write of a reserved variable: no grant allows it, so the fix names none.
+pub fn reserved_env_denial(name: &str) -> Denial {
+    Denial {
+        effect: EffectKind::EnvWrite,
+        resource: Some(name.to_string()),
+        outside_scope: false,
+        grant: format!("{name} is reserved for the wj toolchain"),
+        fix: "none: no grant allows a program to write a variable the toolchain reserves"
+            .to_string(),
     }
 }
 
@@ -399,12 +427,16 @@ impl Grant {
     ///
     /// When `res` cannot be opened the name decides (an existing file outside the grant and a missing one both give the denial,
     /// so the answer is no oracle for existence); allowed, the error is the caller's I/O error.
-    pub fn open_read(&self, res: &str) -> Result<std::fs::File, OpenError> {
+    pub fn open_read(&self, name: impl AsRef<Path>) -> Result<std::fs::File, OpenError> {
+        // every open below uses `name` as the OS gave it; `res` is only the text the policy decides on
+        let name = name.as_ref();
+        let res_text = name.to_string_lossy();
+        let res: &str = &res_text;
         if device_effect(&EffectKind::FsRead, res).is_some() {
             self.check(&EffectKind::FsRead, Some(res)).map_err(OpenError::Denied)?;
-            return std::fs::File::open(res).map_err(OpenError::Io);
+            return open_by_name(name).map_err(OpenError::Io);
         }
-        let file = match std::fs::File::open(res) {
+        let file = match std::fs::File::open(name) {
             Ok(f) => f,
             Err(e) => {
                 self.check(&EffectKind::FsRead, Some(res)).map_err(OpenError::Denied)?;
@@ -601,6 +633,12 @@ impl Grant {
                 None => {}
             }
         }
+        // the toolchain's own variable: no grant, `env.write=*` included, reaches it
+        if let (EffectKind::EnvWrite, Some(res)) = (kind, resource) {
+            if reserved_env(res) {
+                return Err(reserved_env_denial(res));
+            }
+        }
         if self.deny.contains(kind) {
             return Err(self.denial(kind, resource, false, format!("{kind} is denied")));
         }
@@ -741,6 +779,12 @@ fn root_base(root: &Path) -> PathBuf {
     }
 }
 
+/// Open `name` for reading by name, devices included. The device names are portable (`device_effect`): where the system has no
+/// file for one, `platform_core::open_device` supplies it.
+pub fn open_by_name(name: &Path) -> std::io::Result<std::fs::File> {
+    open_device(name).unwrap_or_else(|| std::fs::File::open(name))
+}
+
 /// The program's standard input spelled as a file: `fs::read_to_string("/dev/stdin")` is the documented way to read it.
 /// The one place that decides it. The grant checks it as the console ([`device_effect`]), `wj verify` lets a program
 /// read it on both runs, and the fs reads of both backends read `std::io::stdin` for it on every OS, so it does not
@@ -845,6 +889,20 @@ pub fn known_effect_names() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `env.write=*` reaches every name but the toolchain's own: a program cannot re-point `process=wj` through it.
+    #[test]
+    fn no_grant_reaches_the_toolchain_variable() {
+        let mut g = Grant::sandbox(Path::new("/proj"));
+        g.allow(EffectKind::EnvWrite, "*");
+        g.allow(EffectKind::EnvRead, "*");
+        assert!(g.check(&EffectKind::EnvWrite, Some("HOME")).is_ok());
+        assert_eq!(
+            g.check(&EffectKind::EnvWrite, Some(TOOLCHAIN_ENV)),
+            Err(reserved_env_denial(TOOLCHAIN_ENV))
+        );
+        assert!(g.check(&EffectKind::EnvRead, Some(TOOLCHAIN_ENV)).is_ok());
+    }
 
     /// A row the parser drops or misreads would let a spelling through: every row folds, and other characters stay.
     #[test]
