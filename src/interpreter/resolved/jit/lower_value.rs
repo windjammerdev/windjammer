@@ -27,22 +27,39 @@ struct Join {
 #[derive(Clone)]
 enum Shape {
     Scalar(Ty),
-    Struct { name: Rc<str>, copy: bool, fields: Vec<(Rc<str>, Ty)> },
+    Struct {
+        name: Rc<str>,
+        copy: bool,
+        fields: Vec<(Rc<str>, Ty)>,
+    },
 }
 
 /// Does a statement list have another way out than its last expression?
 pub(super) fn branches(body: &[S]) -> bool {
-    body.iter().any(|s| matches!(s, Statement::If { .. } | Statement::Return { .. }))
+    body.iter()
+        .any(|s| matches!(s, Statement::If { .. } | Statement::Return { .. }))
 }
 
 /// Is `body` made of what `ways` lowers (`tail`: its last statement gives the value)? Asked before anything is emitted.
 fn ways_ok(body: &[S], tail: bool, returns: bool) -> bool {
     let n = body.len();
     body.iter().enumerate().all(|(i, s)| match s {
-        Statement::Let { pattern: Pattern::Identifier(_) | Pattern::MutBinding(_), type_: None, else_block: None, .. } => returns,
-        Statement::If { then_block, else_block, .. } => {
+        Statement::Let {
+            pattern: Pattern::Identifier(_) | Pattern::MutBinding(_),
+            type_: None,
+            else_block: None,
+            ..
+        } => returns,
+        Statement::If {
+            then_block,
+            else_block,
+            ..
+        } => {
             let tail = tail && i + 1 == n && else_block.is_some();
-            ways_ok(then_block, tail, returns) && else_block.as_ref().is_none_or(|b| ways_ok(b, tail, returns))
+            ways_ok(then_block, tail, returns)
+                && else_block
+                    .as_ref()
+                    .is_none_or(|b| ways_ok(b, tail, returns))
         }
         Statement::Return { value: Some(_), .. } => returns,
         Statement::Expression { .. } => tail && i + 1 == n,
@@ -55,8 +72,10 @@ fn ways_ok(body: &[S], tail: bool, returns: bool) -> bool {
 fn meet(a: Ty, b: Ty) -> Option<Ty> {
     match (a, b) {
         (a, b) if a == b => Some(a),
-        (Ty::Flt(FloatTy::Lit), t @ Ty::Flt(FloatTy::F64)) | (t @ Ty::Flt(FloatTy::F64), Ty::Flt(FloatTy::Lit)) => Some(t),
-        (Ty::Int(IntTy::Lit), t @ Ty::Int(IntTy::I64)) | (t @ Ty::Int(IntTy::I64), Ty::Int(IntTy::Lit)) => Some(t),
+        (Ty::Flt(FloatTy::Lit), t @ Ty::Flt(FloatTy::F64))
+        | (t @ Ty::Flt(FloatTy::F64), Ty::Flt(FloatTy::Lit)) => Some(t),
+        (Ty::Int(IntTy::Lit), t @ Ty::Int(IntTy::I64))
+        | (t @ Ty::Int(IntTy::I64), Ty::Int(IntTy::Lit)) => Some(t),
         _ => None,
     }
 }
@@ -66,7 +85,10 @@ impl Lo<'_, '_> {
     /// lowered again with this helper left to the closures (`Lo::left_out`).
     pub(super) fn body_with_returns(&mut self, f: &Rc<FuncDef>) -> Option<Out> {
         let id = Rc::as_ptr(f) as usize;
-        if self.left_out.contains(&id) || self.it.fast_off("purereturn") || !ways_ok(f.body, true, true) {
+        if self.left_out.contains(&id)
+            || self.it.fast_off("purereturn")
+            || !ways_ok(f.body, true, true)
+        {
             return None;
         }
         let r = self.value_of(f.body, Some(f));
@@ -82,7 +104,10 @@ impl Lo<'_, '_> {
     pub(super) fn if_value(&mut self, s: S) -> Option<Val> {
         let id = s as *const Statement as usize;
         let list = std::slice::from_ref(&s);
-        if self.left_out.contains(&id) || self.it.fast_off("purereturn") || !ways_ok(list, true, false) {
+        if self.left_out.contains(&id)
+            || self.it.fast_off("purereturn")
+            || !ways_ok(list, true, false)
+        {
             return None;
         }
         // the list lives as long as the program: `s` is the block's own element
@@ -103,7 +128,10 @@ impl Lo<'_, '_> {
     }
 
     fn if_ways(&mut self, s: S) -> Option<Out> {
-        let mut join = Join { block: self.b.create_block(), shape: None };
+        let mut join = Join {
+            block: self.b.create_block(),
+            shape: None,
+        };
         self.open_joins += 1;
         self.way_if(s, None, true, &mut join)?.then_some(())?;
         self.open_joins -= 1;
@@ -111,7 +139,10 @@ impl Lo<'_, '_> {
     }
 
     fn value_of(&mut self, body: &'static [S], f: Option<&Rc<FuncDef>>) -> Option<Out> {
-        let mut join = Join { block: self.b.create_block(), shape: None };
+        let mut join = Join {
+            block: self.b.create_block(),
+            shape: None,
+        };
         // until the join is reached a failure leaves blocks half-built: the statement cannot run in the closures
         self.open_joins += 1;
         self.ways(body, f, true, &mut join)?.then_some(())?;
@@ -127,14 +158,24 @@ impl Lo<'_, '_> {
         Some(match join.shape? {
             Shape::Scalar(t) => Out::Scalar(Val::of(self.from_bits(bits[0], t), t)),
             Shape::Struct { name, copy, fields } => {
-                let fields = fields.into_iter().zip(bits).map(|((n, t), x)| (n, Val::of(self.from_bits(x, t), t))).collect();
+                let fields = fields
+                    .into_iter()
+                    .zip(bits)
+                    .map(|((n, t), x)| (n, Val::of(self.from_bits(x, t), t)))
+                    .collect();
                 Out::Struct(VVal { name, copy, fields })
             }
         })
     }
 
     /// Lower a statement list; `Some(true)`: every way through it ends at the join.
-    fn ways(&mut self, body: &'static [S], f: Option<&Rc<FuncDef>>, tail: bool, join: &mut Join) -> Option<bool> {
+    fn ways(
+        &mut self,
+        body: &'static [S],
+        f: Option<&Rc<FuncDef>>,
+        tail: bool,
+        join: &mut Join,
+    ) -> Option<bool> {
         self.push_scope();
         let mut ended = false;
         for (i, s) in body.iter().enumerate() {
@@ -166,11 +207,29 @@ impl Lo<'_, '_> {
         Some(ended)
     }
 
-    fn way_if(&mut self, s: S, f: Option<&Rc<FuncDef>>, tail: bool, join: &mut Join) -> Option<bool> {
-        let Statement::If { condition, then_block, else_block, .. } = s else { return None };
+    fn way_if(
+        &mut self,
+        s: S,
+        f: Option<&Rc<FuncDef>>,
+        tail: bool,
+        join: &mut Join,
+    ) -> Option<bool> {
+        let Statement::If {
+            condition,
+            then_block,
+            else_block,
+            ..
+        } = s
+        else {
+            return None;
+        };
         let tail = tail && else_block.is_some();
         let c = self.cond(condition)?;
-        let (tb, eb, next) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        let (tb, eb, next) = (
+            self.b.create_block(),
+            self.b.create_block(),
+            self.b.create_block(),
+        );
         // test-only mutant `pureway` (debug builds): the ways of an `if` are taken the other way round
         if super::kinds::mutant(self.it, "pureway") {
             self.b.ins().brif(c, eb, &[], tb, &[]);
@@ -199,7 +258,16 @@ impl Lo<'_, '_> {
 
     /// `let x = e` inside a helper.
     pub(super) fn helper_let(&mut self, s: S) -> Option<()> {
-        let Statement::Let { pattern: Pattern::Identifier(n) | Pattern::MutBinding(n), type_: None, value, else_block: None, .. } = s else { return None };
+        let Statement::Let {
+            pattern: Pattern::Identifier(n) | Pattern::MutBinding(n),
+            type_: None,
+            value,
+            else_block: None,
+            ..
+        } = s
+        else {
+            return None;
+        };
         if self.struct_valued(value) {
             let v = self.vexpr(value)?;
             self.bind_struct(n.as_str(), v, NO_SLOT);
@@ -223,7 +291,14 @@ impl Lo<'_, '_> {
             Out::Scalar(v) => (Shape::Scalar(v.ty), vec![v]),
             Out::Struct(v) => {
                 let (fields, vals) = v.fields.into_iter().map(|(n, x)| ((n, x.ty), x)).unzip();
-                (Shape::Struct { name: v.name, copy: v.copy, fields }, vals)
+                (
+                    Shape::Struct {
+                        name: v.name,
+                        copy: v.copy,
+                        fields,
+                    },
+                    vals,
+                )
             }
         };
         let shape = match (join.shape.take(), shape) {
@@ -234,7 +309,14 @@ impl Lo<'_, '_> {
                 s
             }
             (Some(Shape::Scalar(a)), Shape::Scalar(b)) => Shape::Scalar(meet(a, b)?),
-            (Some(Shape::Struct { name, copy, fields }), Shape::Struct { name: n2, copy: c2, fields: f2 }) => {
+            (
+                Some(Shape::Struct { name, copy, fields }),
+                Shape::Struct {
+                    name: n2,
+                    copy: c2,
+                    fields: f2,
+                },
+            ) => {
                 if name != n2 || copy != c2 || fields != f2 {
                     return None;
                 }
@@ -243,7 +325,10 @@ impl Lo<'_, '_> {
             _ => return None,
         };
         join.shape = Some(shape);
-        let args: Vec<_> = vals.into_iter().map(|x| self.to_bits(x.v, x.ty).into()).collect();
+        let args: Vec<_> = vals
+            .into_iter()
+            .map(|x| self.to_bits(x.v, x.ty).into())
+            .collect();
         self.b.ins().jump(join.block, &args);
         Some(())
     }

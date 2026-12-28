@@ -331,7 +331,11 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                     }
                     if u.plan.pureret {
                         it.fast.purereturn += 1;
-                        debug(it, site, "inlines a helper with an early return, or an `if` value");
+                        debug(
+                            it,
+                            site,
+                            "inlines a helper with an early return, or an `if` value",
+                        );
                     }
                     if u.plan.elemcopy {
                         it.fast.elemcopy += 1;

@@ -46,38 +46,60 @@ impl Lo<'_, '_> {
     pub(super) fn pure_call(&mut self, e: E) -> Option<Val> {
         match self.pure_out(e)? {
             Out::Scalar(v) => Some(v),
-            Out::Struct(_) => self.pure_refused(e, "a struct result where a number is used").and(None),
+            Out::Struct(_) => self
+                .pure_refused(e, "a struct result where a number is used")
+                .and(None),
         }
     }
 
     /// The function a call names, when machine code may inline it: the one the closure compiler resolved for this call,
     /// inside a helper the function of that name in the helper's module (as the closure compiler resolves it), or the associated function `Type::name` of a struct the program declares (a call of it is never a local's).
     fn pure_callee(&mut self, e: E) -> Option<Rc<FuncDef>> {
-        let Expression::Call { function: Expression::Identifier { name, location }, .. } = e else { return None };
+        let Expression::Call {
+            function: Expression::Identifier { name, location },
+            ..
+        } = e
+        else {
+            return None;
+        };
         if let Some(c) = self.reg().call(e) {
             return Some(c.site.f.clone());
         }
         let Some((ty, _)) = name.split_once("::") else {
             // inside a helper: a function of its module, unless a local of the helper has the name
             let g = self.callees.last()?;
-            return if self.lookup(name).is_none() { self.it.modules[g.module].funcs.get(name.as_str()).cloned() } else { None };
+            return if self.lookup(name).is_none() {
+                self.it.modules[g.module].funcs.get(name.as_str()).cloned()
+            } else {
+                None
+            };
         };
         // only where the name can mean one thing: no two types of one name, no alias, no type parameter
-        if !self.it.dup_types.is_empty() || !self.it.structs.contains_key(ty) || self.it.type_aliases.contains_key(ty) || !self.it.scope.tparams.is_empty() {
+        if !self.it.dup_types.is_empty()
+            || !self.it.structs.contains_key(ty)
+            || self.it.type_aliases.contains_key(ty)
+            || !self.it.scope.tparams.is_empty()
+        {
             return None;
         }
         let segs: Vec<&str> = name.split("::").collect();
         // resolved as the walker resolves it, in the module the call is written in; the modules a function-body `use`
         // makes of the same file must agree
         let file = &location.as_ref()?.file;
-        let modules: Vec<usize> = (0..self.it.modules.len()).filter(|m| self.it.modules[*m].file == *file).collect();
+        let modules: Vec<usize> = (0..self.it.modules.len())
+            .filter(|m| self.it.modules[*m].file == *file)
+            .collect();
         let mut found: Option<Rc<FuncDef>> = None;
         for m in modules {
             match self.it.resolve_in(m, &segs) {
-                Ok(Some(crate::interpreter::call::Resolved::Func(f))) if f.self_ty.as_deref() == Some(ty) && f.bound_trait.is_none() => match &found {
-                    Some(g) if !Rc::ptr_eq(g, &f) => return None,
-                    _ => found = Some(f),
-                },
+                Ok(Some(crate::interpreter::call::Resolved::Func(f)))
+                    if f.self_ty.as_deref() == Some(ty) && f.bound_trait.is_none() =>
+                {
+                    match &found {
+                        Some(g) if !Rc::ptr_eq(g, &f) => return None,
+                        _ => found = Some(f),
+                    }
+                }
                 _ => return None,
             }
         }
@@ -93,12 +115,24 @@ impl Lo<'_, '_> {
         if let Some(c) = self.reg().call(e) {
             return self.returned_struct(&c.site.f);
         }
-        let Expression::Call { function: Expression::Identifier { name, .. }, .. } = e else { return None };
+        let Expression::Call {
+            function: Expression::Identifier { name, .. },
+            ..
+        } = e
+        else {
+            return None;
+        };
         match name.split_once("::") {
-            Some((ty, m)) if self.it.structs.contains_key(ty) => self.returned_struct(self.it.methods.get(&(ty.to_string(), m.to_string()))?),
+            Some((ty, m)) if self.it.structs.contains_key(ty) => {
+                self.returned_struct(self.it.methods.get(&(ty.to_string(), m.to_string()))?)
+            }
             Some(_) => None,
             None if self.lookup(name).is_some() => None,
-            None => self.returned_struct(self.it.modules[self.callees.last()?.module].funcs.get(name.as_str())?),
+            None => self.returned_struct(
+                self.it.modules[self.callees.last()?.module]
+                    .funcs
+                    .get(name.as_str())?,
+            ),
         }
     }
 
@@ -107,7 +141,14 @@ impl Lo<'_, '_> {
         if !self.it.jit_inline_pure || self.it.fast_off("inlinepure") {
             return None;
         }
-        let Expression::Call { function: Expression::Identifier { name, .. }, arguments, .. } = e else { return None };
+        let Expression::Call {
+            function: Expression::Identifier { name, .. },
+            arguments,
+            ..
+        } = e
+        else {
+            return None;
+        };
         let f = match self.pure_callee(e) {
             Some(f) => f,
             None if super::kinds::mutant(self.it, "pureshadow") => self.it.modules[self.it.scope.module].funcs.get(name.as_str())?.clone(),

@@ -106,7 +106,11 @@ impl Lo<'_, '_> {
                 let v = self.expr(expr)?;
                 self.cast(v, type_)?
             }
-            Expression::FieldAccess { object, field, .. } if !matches!(object, Expression::Index { .. }) && self.struct_valued(object) => self.struct_field(object, field)?,
+            Expression::FieldAccess { object, field, .. }
+                if !matches!(object, Expression::Index { .. }) && self.struct_valued(object) =>
+            {
+                self.struct_field(object, field)?
+            }
             Expression::Index { .. } | Expression::FieldAccess { .. } => {
                 let t = self.target(e)?;
                 self.load(&t)?
@@ -736,7 +740,14 @@ impl Lo<'_, '_> {
     }
 
     /// `v[i].f` with the index already evaluated.
-    pub(super) fn element_field(&mut self, slot: usize, shape: &Shape, i: Val, f: &'static str, var: Option<(usize, &'static str)>) -> Option<Val> {
+    pub(super) fn element_field(
+        &mut self,
+        slot: usize,
+        shape: &Shape,
+        i: Val,
+        f: &'static str,
+        var: Option<(usize, &'static str)>,
+    ) -> Option<Val> {
         self.load(&Target::IndexField(slot, shape.clone(), i, f, var))
     }
 
