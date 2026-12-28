@@ -302,17 +302,10 @@ fn is_lint_code(code: &str) -> bool {
     code.len() == 5 && code.starts_with('W') && code[1..].bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Capability findings of the static effect pass (WJ0040 not granted, WJ0041 outside the grant, WJ0044 an extern or
-/// Rust-crate call with no declared effects). An interpreted `wj test` does not stop on them: the interpreter enforces
-/// every grant when the call happens, relative to the project's own directory (the manifest's, where each test runs),
-/// while the static pass resolves relative paths against the directory `wj` was started in and does not know a Rust
-/// module of the package. A test that probes a denial must reach the runtime to see it.
-const RUNTIME_ENFORCED: [&str; 3] = ["WJ0040", "WJ0041", "WJ0044"];
-
 /// The gate of an interpreted `wj test`: `wj check`'s whole checker over `program` (the program the runner loads: a
 /// package's crate root, its modules and the test files, with the manifest's dependencies and dev-dependencies), as
 /// [`require_clean`] runs it over a `wj run --interpret` entry. Every error but a Rust-leakage lint is printed and stops
-/// the run, but the capability findings of `RUNTIME_ENFORCED`. `Program`s are built once per package, so no file is parsed per test.
+/// the run. `Program`s are built once per package, so no file is parsed per test.
 pub fn require_clean_program(program: &check::Program, format: render::Format) -> Result<()> {
     share_registry_layer();
     let checked = crate::quiet_panics::quietly(|| check::check_program(program))?;
@@ -320,11 +313,7 @@ pub fn require_clean_program(program: &check::Program, format: render::Format) -
         .report
         .diagnostics
         .iter()
-        .filter(|d| {
-            d.severity == crate::diagnostics::Severity::Error
-                && !is_lint_code(&d.code)
-                && !RUNTIME_ENFORCED.contains(&d.code.as_str())
-        })
+        .filter(|d| d.severity == crate::diagnostics::Severity::Error && !is_lint_code(&d.code))
         .collect();
     if blocking.is_empty() {
         return Ok(());

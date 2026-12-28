@@ -133,9 +133,9 @@ fn package_test_with_a_type_error_is_refused() {
     assert!(!all.contains("1 passed"), "no test ran:\n{all}");
 }
 
-/// The static capability pass does not decide an interpreted `wj test`: it resolves `here.txt` against the directory
-/// `wj` was started in (outside the grant `./*.txt`), while the test runs in the manifest's directory, where the grant
-/// holds. Red before the fix: WJ0041 stopped the run before the test ran.
+/// The static capability pass resolves a relative path against the manifest's directory, as the runtime does, not the
+/// directory `wj` was started in: `here.txt` is inside the grant `./*.txt` of `proj/wj.toml` from any directory.
+/// Red before the fix: WJ0041 stopped the run before the test ran, resolving `here.txt` against the starting directory.
 #[test]
 fn a_grant_the_runtime_allows_does_not_stop_the_run_from_another_directory() {
     let dir = TempDir::new().unwrap();
@@ -159,5 +159,86 @@ fn a_grant_the_runtime_allows_does_not_stop_the_run_from_another_directory() {
     assert!(
         project.join("here.txt").exists(),
         "the test ran in the project directory:\n{all}"
+    );
+}
+
+/// A project `proj` under a scratch directory, with one test that writes `target`; the grant is `fs.write = ["./*.txt"]`.
+fn grant_project(target: &str) -> (TempDir, std::path::PathBuf) {
+    let dir = TempDir::new().unwrap();
+    let project = dir.path().join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("wj.toml"), "[package]\nname = \"g\"\nversion = \"0.1.0\"\n\n[capabilities]\nfs.write = [\"./*.txt\"]\n").unwrap();
+    let src = format!("use std::fs\n\n@test\nfn test_write() {{\n    assert(fs::write(\"{target}\", \"x\").is_ok())\n}}\n");
+    std::fs::write(project.join("g_test.wj"), src).unwrap();
+    (dir, project)
+}
+
+/// `wj <args>` from `dir`, the directory the project is not in.
+fn wj_from(dir: &std::path::Path, args: &[&str]) -> Output {
+    Command::new(WJ)
+        .args(args)
+        .current_dir(dir)
+        .env("NO_COLOR", "1")
+        .env_remove("WJ_AGENT")
+        .output()
+        .unwrap()
+}
+
+/// One verdict, from the static pass and from the interpreted test run, whatever the directory `wj` starts in: a
+/// relative path the grant allows passes both and the file lands in the project; the static pass and the run agree.
+#[test]
+fn static_pass_and_interpreted_run_agree_on_an_allowed_relative_path_from_another_directory() {
+    let (dir, project) = grant_project("here.txt");
+    let check = wj_from(dir.path(), &["check", "proj"]);
+    assert!(
+        check.status.success() && !text(&check).contains("WJ0041"),
+        "wj check proj from another directory:\n{}",
+        text(&check)
+    );
+    let run = wj_from(dir.path(), &["test", "--interpret", "proj"]);
+    assert!(
+        run.status.success() && !text(&run).contains("WJ0041"),
+        "wj test --interpret proj:\n{}",
+        text(&run)
+    );
+    assert!(
+        project.join("here.txt").exists(),
+        "the test wrote into the project:\n{}",
+        text(&run)
+    );
+    assert!(
+        !dir.path().join("here.txt").exists(),
+        "and not into the starting directory"
+    );
+}
+
+/// A relative path outside the grant (`sub/` is a second level, `./*.txt` is one) is refused by the static pass with
+/// WJ0041 from another directory, and `wj test --interpret` refuses too and writes nothing.
+#[test]
+fn static_pass_and_interpreted_run_agree_on_a_refused_relative_path_from_another_directory() {
+    let (dir, project) = grant_project("sub/here.txt");
+    std::fs::create_dir_all(project.join("sub")).unwrap();
+    let check = wj_from(dir.path(), &["check", "proj"]);
+    assert!(
+        !check.status.success() && text(&check).contains("WJ0041"),
+        "wj check proj refuses with WJ0041:\n{}",
+        text(&check)
+    );
+    let run = wj_from(dir.path(), &["test", "--interpret", "proj"]);
+    assert!(
+        !run.status.success() && text(&run).contains("WJ0041"),
+        "wj test --interpret proj refuses with WJ0041:\n{}",
+        text(&run)
+    );
+    assert!(
+        !project.join("sub/here.txt").exists() && !dir.path().join("sub/here.txt").exists(),
+        "nothing was written"
+    );
+    // the same verdict from the project's own directory
+    let inside = wj_from(&project, &["check", "."]);
+    assert!(
+        !inside.status.success() && text(&inside).contains("WJ0041"),
+        "from inside the project:\n{}",
+        text(&inside)
     );
 }
