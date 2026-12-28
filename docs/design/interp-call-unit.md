@@ -1,6 +1,6 @@
 ---
 status: proposal
-last_verified: b2bd2637a2dd
+last_verified: 4f7318153f45
 ---
 # Native calls between machine-code units (`rt::call_unit`)
 

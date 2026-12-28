@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 4f6e4f74fdb6
+last_verified: e84dd7b2c3f1
 ---
 # Soundness: an f32 cell read through a row view is a known rounded operand
 

@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 4f6e4f74fdb6
+last_verified: e84dd7b2c3f1
 ---
 # Soundness: f32 in struct fields, vectors and maps (stage F2 of [interp-f32-units.md](../interp-f32-units.md))
 

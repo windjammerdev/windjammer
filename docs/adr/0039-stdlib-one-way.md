@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: c83e0b79a
+last_verified: 14ec755744b1
 ---
 # ADR-0039: One correct way: the standard library surface
 

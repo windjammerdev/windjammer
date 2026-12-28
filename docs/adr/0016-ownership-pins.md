@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: dcc16104
+last_verified: dcc1610482be
 ---
 # ADR-0016: Pins: the surface for overriding inference
 

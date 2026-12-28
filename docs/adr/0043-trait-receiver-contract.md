@@ -1,6 +1,6 @@
 ---
 status: accepted
-last_verified: 327d4fbe0
+last_verified: 6a5a83f12f96
 ---
 # ADR-0043: A trait's declared receiver is a contract; an implementation that changes `self` under `&self` is an error
 

@@ -1,6 +1,6 @@
 ---
 status: accepted
-last_verified: 38bc07774
+last_verified: 38bc0777449b
 ---
 # ADR-0028: An index class (`usize`) in the numeric solver
 

@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: 3a11d7c4
+last_verified: 3a11d7c4707d
 ---
 # ADR-0019: Lightweight processes, mailboxes and supervision (Elixir-inspired)
 

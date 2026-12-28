@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: fff54148c
+last_verified: fff54148c298
 ---
 # ADR-0031: The interpreter calls Rust crates through a cached crate host process
 

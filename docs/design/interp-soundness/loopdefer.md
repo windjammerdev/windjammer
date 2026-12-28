@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: e2aec52bc676
+last_verified: b4909b4468da
 ---
 # Loop deferral to the function unit (perf-interp-nbody-f64): soundness note
 

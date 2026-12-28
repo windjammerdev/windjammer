@@ -46,6 +46,30 @@ pub fn run_with_args(program: string, args: Vec<string>) -> Result<string, strin
     }
 }
 
+/// Execute a program with arguments in the directory `dir` (the child's working directory; no shell is involved).
+/// The directory is checked against the `fs.read` grant, the program against the `process` grant.
+/// Returns Result<string, string>
+pub fn run_in_dir(dir: string, program: string, args: Vec<string>) -> Result<string, string> {
+    let output = std::process::Command::new(program)
+        .current_dir(dir)
+        .args(args)
+        .output();
+    
+    match output {
+        Ok(out) => {
+            if out.status.success() {
+                std::encoding::utf8_decode(out.stdout)
+            } else {
+                match std::encoding::utf8_decode(out.stderr) {
+                    Ok(text) => Err(text),
+                    Err(e) => Err(e),
+                }
+            }
+        }
+        Err(e) => Err("${e}")
+    }
+}
+
 /// Get the current process ID
 pub fn pid() -> int {
     std::process::id() as i64

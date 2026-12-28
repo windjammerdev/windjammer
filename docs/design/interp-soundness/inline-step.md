@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 44adde8ab2e0
+last_verified: 7eaba01b88ea
 ---
 # Soundness: inlining a step-loop call into the loop's unit (`WJ_JIT_INLINE_STEP`, stage 1)
 

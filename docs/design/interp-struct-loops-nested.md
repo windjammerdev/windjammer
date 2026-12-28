@@ -1,6 +1,6 @@
 ---
 status: proposal
-last_verified: ef60e06e6fae
+last_verified: 8e88e9823112
 ---
 # Struct loops in machine-code units: `for p in v`, `let p = v[i]`, nested fields
 

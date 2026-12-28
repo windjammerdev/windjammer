@@ -1,6 +1,6 @@
 ---
 status: accepted
-last_verified: e456e06ee
+last_verified: 79f3a76adbab
 ---
 # ADR-0049: `for` loops: `in mut v` writes the elements, a changed copy is an error
 
