@@ -369,13 +369,14 @@ fn check_lets_a_generic_parameter_hide_an_imported_type() {
     accepted("use strsim::Counter\n\ntrait Zap {\n    fn zap(&self) -> int\n}\n\nfn f<Counter: Zap>(c: Counter) -> int {\n    c.zap()\n}\n\nfn main() {\n}\n");
 }
 
-
 /// `c.reset()` is declared only by `shlex::Counter`, so a glob `strsim::Counter` winning would be a false WJ0050.
 const RESET_BODY: &str = "\nfn f(c: Counter) {\n    c.reset()\n}\n\nfn main() {\n    let c = Counter::new()\n    f(c)\n}\n";
 
 #[test]
 fn check_lets_a_braced_import_hide_a_glob() {
-    let (ok, out) = two_crate_check(&format!("use strsim::*\nuse shlex::{{Counter}}\n{RESET_BODY}"));
+    let (ok, out) = two_crate_check(&format!(
+        "use strsim::*\nuse shlex::{{Counter}}\n{RESET_BODY}"
+    ));
     assert!(!out.contains("WJ0050") && !out.contains("WJ0013"), "{out}");
     assert!(ok, "{out}");
 }
@@ -385,7 +386,10 @@ fn check_lets_an_import_from_a_local_module_hide_a_glob() {
     let model = "mod model {\n    pub struct Counter {\n        n: int,\n    }\n\n    impl Counter {\n        pub fn new() -> Counter {\n            Counter { n: 0 }\n        }\n\n        pub fn reset(self) -> int {\n            self.n\n        }\n    }\n}\n\n";
     for import in ["use crate::model::Counter", "use model::Counter"] {
         let (ok, out) = two_crate_check(&format!("use strsim::*\n{import}\n\n{model}fn f(c: Counter) -> int {{\n    c.reset()\n}}\n\nfn main() {{\n    let c = Counter::new()\n    f(c)\n}}\n"));
-        assert!(!out.contains("WJ0050") && !out.contains("WJ0013"), "{import}: {out}");
+        assert!(
+            !out.contains("WJ0050") && !out.contains("WJ0013"),
+            "{import}: {out}"
+        );
         assert!(ok, "{import}: {out}");
     }
 }
