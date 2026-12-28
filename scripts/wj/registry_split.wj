@@ -11,7 +11,6 @@
 //   src/diagnostics/codes_errors.rs, codes_lints.rs  ->  registry/diagnostics/<CODE>.rs
 //   docs/promises.toml [[promise]]                    ->  registry/promises/<slug of id>.toml
 //   tests/promises/<group>.toml [[case]]              ->  tests/promises/<group>/<slug of name>.toml
-//   CHANGELOG.md, `## [Unreleased]` bullets           ->  registry/changelog/<section>/<slug>.md
 //   src/stdlib_surface/known_methods.rs               ->  registry/std_methods/<name>
 //
 // src/error_codes.rs, src/linter/codes.rs and src/error_catalog.rs only repeated codes of the first two lists in other words: a code
@@ -171,57 +170,6 @@ fn split_tables(text: string, header: string, key: string, dir: string, keep_hea
     all
 }
 
-fn section_dir(title: string) -> string {
-    strings.to_lower(strings.trim(title))
-}
-
-// bullets of `## [Unreleased]`
-fn split_changelog(text: string) -> Vec<Entry> {
-    let mut out = Vec::new()
-    let mut in_unreleased = false
-    let mut section = ""
-    let mut cur: Vec<string> = Vec::new()
-    for l in text.lines() {
-        if l.starts_with("## ") {
-            if cur.len() > 0 {
-                out.push(bullet(section, cur))
-                cur = Vec::new()
-            }
-            in_unreleased = l == "## [Unreleased]"
-        } else if in_unreleased {
-            if l.starts_with("### ") {
-                if cur.len() > 0 {
-                    out.push(bullet(section, cur))
-                    cur = Vec::new()
-                }
-                section = section_dir(after(l, "### "))
-            } else if l.starts_with("- ") {
-                if cur.len() > 0 {
-                    out.push(bullet(section, cur))
-                }
-                cur = [l]
-            } else if cur.len() > 0 {
-                cur.push(l)
-            }
-        }
-    }
-    if cur.len() > 0 {
-        out.push(bullet(section, cur))
-    }
-    out
-}
-
-fn bullet(section: string, lines: Vec<string>) -> Entry {
-    let first = strings.replace(after(lines[0], "- "), "*", "")
-    let mut head: Vec<string> = Vec::new()
-    for w in strings.split_whitespace(first) {
-        if head.len() < 8 {
-            head.push(w)
-        }
-    }
-    Entry { dir: "registry/changelog/${section}", stem: slug(strings.join(head, " ")), ext: "md", text: text_of(lines) }
-}
-
 fn split_methods(text: string) -> Vec<Entry> {
     let mut out = Vec::new()
     let mut inside = false
@@ -280,7 +228,6 @@ fn copied_codes(text: string) -> Vec<Entry> {
 const CODE_LISTS: [string; 2] = ["src/diagnostics/codes_errors.rs", "src/diagnostics/codes_lints.rs"]
 const SECOND_COPIES: [string; 3] = ["src/error_codes.rs", "src/linter/codes.rs", "src/error_catalog.rs"]
 const PROMISES: string = "docs/promises.toml"
-const CHANGELOG: string = "CHANGELOG.md"
 const METHODS: string = "src/stdlib_surface/known_methods.rs"
 
 fn entries_of(list: string, text: string) -> Vec<Entry> {
@@ -288,8 +235,6 @@ fn entries_of(list: string, text: string) -> Vec<Entry> {
         split_codes(text)
     } else if list == PROMISES {
         split_tables(text, "[[promise]]", "id", "registry/promises", false)
-    } else if list == CHANGELOG {
-        split_changelog(text)
     } else if list == METHODS {
         split_methods(text)
     } else if SECOND_COPIES.contains(list) {
@@ -304,18 +249,10 @@ fn entries_of(list: string, text: string) -> Vec<Entry> {
 fn outside_entries(list: string, text: string) -> string {
     let mut out: Vec<string> = Vec::new()
     let mut in_entry = false
-    let mut unreleased = false
     let mut end = ""
     for l in text.lines() {
         let t = strings.trim(l)
-        if list == CHANGELOG {
-            if l.starts_with("## ") {
-                unreleased = l == "## [Unreleased]"
-                in_entry = false
-            } else if unreleased && (l.starts_with("- ") || l.starts_with("### ")) {
-                in_entry = true
-            }
-        } else if list.ends_with(".toml") {
+        if list.ends_with(".toml") {
             in_entry = in_entry || l == "[[promise]]" || l == "[[case]]"
         } else if end == "" {
             if l == "    CodeInfo {" {
@@ -487,18 +424,6 @@ fn drop_entry(path: string, was: string, now: Found) -> string {
     }
 }
 
-// a changelog bullet's file can have any name (a kept `NNN-` prefix, a renamed file): it is found by its text
-fn bullet_file(e: Entry) -> string {
-    for f in fs.read_dir(e.dir) ?? Vec::new() {
-        let stem = fs.file_stem(f.path()) ?? ""
-        let path = safe_path(e.dir, stem, "md")
-        if path != "" && here(path).text == e.text {
-            return path
-        }
-    }
-    ""
-}
-
 // ---- the check: what the retired lists in the working tree still hold ----
 
 fn still_listed() -> Vec<string> {
@@ -514,7 +439,7 @@ fn still_listed() -> Vec<string> {
             out.push("tests/promises/${name}: this list is retired; a case is one file in tests/promises/<group>/")
         }
     }
-    for list in [PROMISES, CHANGELOG, METHODS] {
+    for list in [PROMISES, METHODS] {
         let text = here(list).text
         let mut n = 0
         for e in entries_of(list, text) {
@@ -576,7 +501,7 @@ fn main() {
     let other = if head_has { merged } else { "HEAD" }
     let base = strings.trim(git_or_stop(["merge-base", "HEAD", merged]))
 
-    let mut lists: Vec<string> = [CODE_LISTS[0], CODE_LISTS[1], PROMISES, CHANGELOG, METHODS]
+    let mut lists: Vec<string> = [CODE_LISTS[0], CODE_LISTS[1], PROMISES, METHODS]
     for rev in [mine, base] {
         for l in case_lists(rev) {
             if !lists.contains(l) {
@@ -590,8 +515,6 @@ fn main() {
     // path + text of the merge base's entries, and the paths whose entry is new or different since
     let mut unchanged: HashSet<string> = HashSet::new()
     let mut changed: HashSet<string> = HashSet::new()
-    let mut bullets_was: HashSet<string> = HashSet::new()
-    let mut bullets_now: HashSet<string> = HashSet::new()
     let mut left: Vec<string> = Vec::new()
     let mut unsettled: HashSet<string> = HashSet::new()
     let mut settled: Vec<string> = Vec::new()
@@ -604,18 +527,14 @@ fn main() {
             changed_lists.push(list)
         }
         for e in entries_of(list, before) {
-            if list == CHANGELOG {
-                bullets_was.insert(e.text)
-            } else if !is_nothing(e) {
+            if !is_nothing(e) {
                 was.insert(file_of(e), e.text)
                 unchanged.insert("${file_of(e)}\n${e.text}")
             }
         }
         for e in entries_of(list, after_text) {
             let path = file_of(e)
-            if list == CHANGELOG {
-                bullets_now.insert(e.text)
-            } else if !is_nothing(e) && (path == "" || !unchanged.contains("${path}\n${e.text}")) {
+            if !is_nothing(e) && (path == "" || !unchanged.contains("${path}\n${e.text}")) {
                 if path == "" || changed.contains(path) {
                     left.push("${list}: the entry `${e.stem}` has no usable name of its own (two entries with one id, or an id without letters)")
                     unsettled.insert(list)
@@ -634,24 +553,13 @@ fn main() {
                 continue
             }
             let mut to_do = ""
-            let mut file = path
-            if list == CHANGELOG {
-                if bullets_was.contains(e.text) {
-                    continue
-                }
-                file = bullet_file(e)
-                if file == "" {
-                    file = path
-                    to_do = carry(path, e.text, Found { there: false, text: "" }, at(other, path), here(path))
-                }
-            } else {
-                let old = Found { there: was.contains_key(path), text: was.get(path) ?? "" }
-                if unchanged.contains("${path}\n${e.text}") {
-                    continue
-                }
-                if !keep.contains(path) {
-                    to_do = carry(path, e.text, old, at(other, path), here(path))
-                }
+            let file = path
+            let old = Found { there: was.contains_key(path), text: was.get(path) ?? "" }
+            if unchanged.contains("${path}\n${e.text}") {
+                continue
+            }
+            if !keep.contains(path) {
+                to_do = carry(path, e.text, old, at(other, path), here(path))
             }
             moved = moved + 1
             if to_do == "" {
@@ -662,19 +570,11 @@ fn main() {
             }
         }
         for e in entries_of(list, at(base, list).text) {
-            let mut path = file_of(e)
+            let path = file_of(e)
             if path == "" || is_nothing(e) {
                 continue
             }
-            if list == CHANGELOG {
-                if bullets_now.contains(e.text) {
-                    continue
-                }
-                path = bullet_file(e)
-                if path == "" {
-                    continue
-                }
-            } else if now.contains_key(path) || keep.contains(path) {
+            if now.contains_key(path) || keep.contains(path) {
                 continue
             }
             moved = moved + 1

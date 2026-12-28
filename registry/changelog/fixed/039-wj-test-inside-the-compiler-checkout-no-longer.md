@@ -1,1 +1,0 @@
-- `wj test` inside the compiler checkout no longer treats the hand-written `src/lib.rs` as a pre-built library.

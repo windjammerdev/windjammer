@@ -1,1 +1,0 @@
-- **A `char` value given to a method of a text is a pattern in compiled builds.** `text.contains(ch)`, `starts_with(ch)`, `find(ch)`, `split(ch)` and `replace(ch, "-")` with a parameter, a local, a field, a loop variable or a closure parameter passed `&ch`, which rustc refuses; only a written `'c'` compiled. The receiver's declared type decides: a list of chars still gets `&ch`.

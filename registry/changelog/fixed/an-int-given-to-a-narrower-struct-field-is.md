@@ -1,1 +1,0 @@
-- **An `int` given to a narrower struct field is a type error in both engines**, as it already is at a `let`, an argument and a list element. With `x: u32` and `n: int`, `Two { x: n }` was built as `n as u32`, so 5000000000 became 705032704 with no message, while the interpreter stored a number the field cannot hold. Write `n as u32` to cut it on purpose.

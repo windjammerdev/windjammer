@@ -142,7 +142,7 @@ See [docs/CONTRIBUTING-docs.md](docs/CONTRIBUTING-docs.md) section 7 for the det
 
 4. **Update documentation**
    - Update README.md if needed
-   - Add a changelog entry for user-facing changes: one new file in `registry/changelog/<section>/` (registry/README.md)
+   - For user-facing changes add a fragment `changelog.d/<pr-or-slug>.md` (a `### Category` line and one bullet; see `changelog.d/README.md`) and do not edit CHANGELOG.md; release tooling folds fragments into it
    - Add/update inline documentation
 
 5. **Push and create PR**

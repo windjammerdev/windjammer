@@ -7,7 +7,6 @@
 #![allow(dead_code)]
 
 pub mod book;
-pub mod changelog;
 pub mod book_features;
 pub mod book_pilot;
 pub mod book_playground;

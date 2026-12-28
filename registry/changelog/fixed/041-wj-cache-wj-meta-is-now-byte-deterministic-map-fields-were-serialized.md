@@ -1,1 +1,0 @@
-- `.wj-cache/*.wj.meta` is now byte-deterministic (map fields were serialized in random order).

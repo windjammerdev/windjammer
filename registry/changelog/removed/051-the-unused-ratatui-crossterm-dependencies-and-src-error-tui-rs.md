@@ -1,1 +1,0 @@
-- The unused `ratatui`/`crossterm` dependencies and `src/error_tui.rs`.

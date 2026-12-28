@@ -64,10 +64,6 @@ fn cases(names: &[&str]) -> String {
     )
 }
 
-fn changelog(bullets: &str) -> String {
-    format!("# Changelog\n\n## [Unreleased]\n{bullets}\n## [0.1.0]\n\n### Added\n- first\n")
-}
-
 fn methods(names: &[&str]) -> String {
     format!(
         "pub const KNOWN_METHODS: &[&str] = &[\n{}];\n",
@@ -164,7 +160,6 @@ fn repo() -> Repo {
         "tests/promises/run.toml",
         &cases(&["run works", "run fails"]),
     );
-    r.write("CHANGELOG.md", &changelog("\n### Fixed\n- a fix\n"));
     r.write(METHODS, &methods(&["len", "push"]));
     r.commit("base");
     r.git(&["branch", "branch"]);
@@ -198,11 +193,6 @@ fn repo() -> Repo {
         "tests/promises/run/run-fails.toml",
         "[[case]]\nname = \"run fails\"\npolarity = \"positive\"\n",
     );
-    r.write(
-        "CHANGELOG.md",
-        &changelog("\nOne file per entry in registry/changelog/.\n"),
-    );
-    r.write("registry/changelog/fixed/001-a-fix.md", "- a fix\n");
     r.write(
         METHODS,
         "pub const KNOWN_METHODS: &[&str] = include!(\"m.rs\");\n",
@@ -242,10 +232,6 @@ fn every_entry_a_branch_added_changed_or_deleted_is_carried_over() {
         &cases(&["run works", "run is fast"]),
     );
     r.write("tests/promises/new.toml", &cases(&["new works"]));
-    r.write(
-        "CHANGELOG.md",
-        &changelog("\n### Added\n- **A new** thing,\n  in two lines\n\n### Fixed\n- a fix\n"),
-    );
     r.write(METHODS, &methods(&["len", "pop", "push"]));
     r.commit("the branch's entries");
 
@@ -281,17 +267,6 @@ fn every_entry_a_branch_added_changed_or_deleted_is_carried_over() {
         r.path("tests/promises/new/new-works.toml").exists()
             && r.path("tests/promises/new/README.md").exists(),
         "{out}"
-    );
-    assert_eq!(
-        r.read("registry/changelog/added/a-new-thing.md"),
-        "- **A new** thing,\n  in two lines\n"
-    );
-    assert_eq!(
-        fs::read_dir(r.path("registry/changelog/fixed"))
-            .unwrap()
-            .count(),
-        1,
-        "an old bullet is not added a second time"
     );
     assert_eq!(r.read("registry/std_methods/pop"), "");
     for list in [

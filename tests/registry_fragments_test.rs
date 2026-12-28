@@ -17,9 +17,6 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The changelog section directories (tools/docs_truth/changelog.rs `SECTIONS`).
-const SECTIONS: &[&str] = &["added", "changed", "deprecated", "removed", "fixed", "security"];
-
 fn read(p: &Path) -> String {
     std::fs::read_to_string(p).unwrap_or_default()
 }
@@ -81,20 +78,6 @@ fn registry_problems(root: &Path) -> Vec<String> {
     let refs: Vec<(String, &fragments::Fragment)> = cases.iter().map(|(n, f)| (n.clone(), f)).collect();
     problems.extend(fragments::check_ids(&refs, fragments::slug));
 
-    // changelog: `registry/changelog/<section>/<name>.md`, one `- ` bullet
-    for g in take(fragments::groups(root, "registry/changelog"), &mut problems) {
-        if !SECTIONS.contains(&g.stem.as_str()) {
-            problems.push(format!("{}: not a changelog section ({})", g.name, SECTIONS.join(", ")));
-        }
-        for f in take(fragments::list(root, &g.name, "md"), &mut problems) {
-            let text = read(&f.path);
-            let bullets = text.lines().filter(|l| l.starts_with("- ")).count();
-            if bullets != 1 || !text.starts_with("- ") || text.lines().any(|l| !l.is_empty() && !l.starts_with("- ") && !l.starts_with("  ")) {
-                problems.push(format!("{}: an entry is one `- ` bullet (continuation lines indented two spaces)", f.name));
-            }
-        }
-    }
-
     // std method names: empty files
     for f in take(fragments::list(root, "registry/std_methods", ""), &mut problems) {
         if std::fs::metadata(&f.path).map_or(true, |m| m.len() != 0) {
@@ -125,11 +108,6 @@ fn retired_list_problems(root: &Path) -> Vec<String> {
         if e.path().is_file() && e.path().extension().is_some_and(|x| x == "toml") {
             problems.push(format!("{}: retired; an acceptance case is one file in tests/promises/<group>/", fragments::repo_path(root, &e.path())));
         }
-    }
-    let changelog = read(&root.join("CHANGELOG.md"));
-    let unreleased = changelog.split_once("\n## [Unreleased]").map(|(_, rest)| rest.split("\n## [").next().unwrap_or("")).unwrap_or("");
-    if unreleased.lines().any(|l| l.starts_with("- ") || l.starts_with("### ")) {
-        problems.push("CHANGELOG.md: `## [Unreleased]` takes no entries; an entry is one file in registry/changelog/<section>/".into());
     }
     if read(&root.join("src/stdlib_surface/known_methods.rs")).lines().any(|l| {
         let t = l.trim();
@@ -217,10 +195,8 @@ fn a_clean_planted_tree_passes() {
             ("registry/promises/wj-frob.toml", PROMISE_A),
             ("tests/promises/frob/frob-works.toml", CASE_A),
             ("tests/promises/frob/README.md", "notes\n"),
-            ("registry/changelog/fixed/001-frob.md", "- frob\n  more\n"),
             ("registry/std_methods/frob", ""),
             ("docs/promises.toml", "max_pending = 0\n"),
-            ("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\npointer\n\n## [0.1.0]\n\n### Added\n- old\n"),
         ],
     );
     let mut problems = registry_problems(s.path());
@@ -239,10 +215,9 @@ fn a_duplicate_or_misnamed_id_is_refused() {
             ("tests/promises/b/frob-works.toml", CASE_A),
             ("registry/promises/two.toml", "[[promise]]\nid = \"two\"\n[[promise]]\nid = \"two\"\n"),
             ("registry/diagnostics/WJ0002.rs", CODE_A),
-            ("registry/changelog/stray.md", "- s\n"),
         ],
     );
-    assert_refused(registry_problems(s.path()), &["wj-frob-again.toml", "duplicate id", "b/frob-works.toml", "two.toml", "WJ0002.rs", "stray.md"]);
+    assert_refused(registry_problems(s.path()), &["wj-frob-again.toml", "duplicate id", "b/frob-works.toml", "two.toml", "WJ0002.rs"]);
 }
 
 #[test]
@@ -253,15 +228,13 @@ fn a_malformed_entry_is_refused() {
             ("registry/promises/bad name.toml", PROMISE_A),
             ("registry/promises/con.toml", "[[promise]]\nid = \"con\"\n"),
             ("registry/promises/nested/x.toml", PROMISE_A),
-            ("registry/changelog/misc/001-x.md", "- x\n"),
-            ("registry/changelog/fixed/002-y.md", "- y\n- z\n"),
             ("registry/std_methods/len", "x"),
             ("registry/diagnostics/WJ0003.txt", CODE_A),
         ],
     );
     assert_refused(
         registry_problems(s.path()),
-        &["bad name.toml", "con.toml", "nested", "misc", "002-y.md", "std_methods/len", "WJ0003.txt"],
+        &["bad name.toml", "con.toml", "nested", "std_methods/len", "WJ0003.txt"],
     );
 }
 
@@ -288,7 +261,6 @@ fn an_edit_to_a_retired_list_is_refused() {
             ("src/linter/codes.rs", "pub const LINT_CODES: &[LintCode] = &[];\n"),
             ("docs/promises.toml", "max_pending = 0\n\n[[promise]]\nid = \"wj frob\"\n"),
             ("tests/promises/run.toml", CASE_A),
-            ("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n### Fixed\n- frob\n\n## [0.1.0]\n"),
             ("src/stdlib_surface/known_methods.rs", "pub const KNOWN_METHODS: &[&str] = &[\n    \"frob\",\n];\n"),
         ],
     );
@@ -302,7 +274,6 @@ fn an_edit_to_a_retired_list_is_refused() {
             "src/linter/codes.rs",
             "docs/promises.toml",
             "tests/promises/run.toml",
-            "CHANGELOG.md",
             "known_methods.rs",
         ],
     );
