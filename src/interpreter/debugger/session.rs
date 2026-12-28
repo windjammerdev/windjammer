@@ -4,9 +4,12 @@
 
 use super::super::engine::Interpreter;
 use super::super::error::ErrorKind;
-use super::super::runner::{exit_code_for, install_simulation, main_result_code, setup_effect_port, with_big_stack, RunOptions};
+use super::super::runner::{
+    exit_code_for, install_simulation, main_result_code, setup_effect_port, with_big_stack,
+    RunOptions,
+};
+use super::event::Event;
 use super::{Debugger, Next, ABORT};
-use serde_json::{json, Value as Json};
 use std::path::{Path, PathBuf};
 
 /// Where the effects of the debugged run come from.
@@ -53,7 +56,7 @@ fn prepare(spec: &SessionSpec) -> Result<Interpreter, String> {
 }
 
 /// Run the session; the events in order. `Err` is a setup failure (an unreadable journal, say).
-pub fn run(mut spec: SessionSpec) -> Result<Vec<Json>, String> {
+pub fn run(mut spec: SessionSpec) -> Result<Vec<Event>, String> {
     // a replay re-applies the grants the recording had, as well as any `--allow` given now
     if let Source::Log(log) = &spec.source {
         for grant in super::super::effect_port::log::read_header(log)?.grants {
@@ -65,7 +68,7 @@ pub fn run(mut spec: SessionSpec) -> Result<Vec<Json>, String> {
     with_big_stack(move || run_here(&spec))
 }
 
-fn run_here(spec: &SessionSpec) -> Result<Vec<Json>, String> {
+fn run_here(spec: &SessionSpec) -> Result<Vec<Event>, String> {
     let root = spec
         .entry
         .parent()
@@ -82,7 +85,11 @@ fn run_here(spec: &SessionSpec) -> Result<Vec<Json>, String> {
         d.begin_execution();
         let mut it = prepare(spec)?;
         if let Err(e) = it.load_program_at(&spec.entry) {
-            d.events.push(json!({ "event": "exited", "code": exit_code_for(&e), "steps": 0, "message": e.render() }));
+            d.events.push(Event::Exited {
+                code: exit_code_for(&e),
+                steps: 0,
+                message: Some(e.render()),
+            });
             return Ok(d.events);
         }
         eprint!("{}", it.unbridged_extern_warnings());
@@ -112,12 +119,12 @@ fn run_here(spec: &SessionSpec) -> Result<Vec<Json>, String> {
         if ok {
             d.report_returned(&mut it);
         }
-        let mut ev = json!({ "event": "exited", "code": code, "steps": d.step });
-        if let Some(m) = message {
-            ev["message"] = json!(m);
-        }
-        d.events.push(ev);
         let steps = d.step;
+        d.events.push(Event::Exited {
+            code,
+            steps,
+            message,
+        });
         match d.commands(&mut it, None, steps) {
             Next::Restart(t) => d.restart = Some(t),
             Next::Resume | Next::End => return Ok(d.events),

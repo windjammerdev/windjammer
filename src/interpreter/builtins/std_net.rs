@@ -1,6 +1,6 @@
 //! `std::net` raw sockets (ADR-0032): `TcpStream`, `TcpListener`, `UdpSocket`.
 //!
-//! A socket value is a handle id (`Sock`). Every operation is `net_op(key, [id, args..])`, which goes
+//! A socket value is a handle id (`Sock`). Every operation is `net_op(op, [id, args..])`, which goes
 //! - live (no port): to the OS through `net_core`, the same source the compiled runtime wraps;
 //! - `--record`: live, and logged as one event; `--replay`: answered from the log (no socket is opened);
 //! - `--simulate`: to the virtual loopback network of the seeded world (`effect_port/sim_net.rs`).
@@ -9,7 +9,8 @@
 //! asks it per datagram. Results are plain data (`Ok(id)`, bytes, strings), so the log can hold every one.
 
 use super::*;
-use crate::interpreter::effect_port::{sim_net, Kind};
+use crate::interpreter::effect_port::sim_net::{self, SocketOp};
+use crate::interpreter::effect_port::Kind;
 use crate::interpreter::native::{downcast, Native};
 use crate::interpreter::net_core;
 use std::any::Any;
@@ -119,20 +120,28 @@ fn int(n: i128) -> Value {
 }
 
 /// The effect a logged operation belongs to (the log's `effect` field).
-fn effect_of(key: &str) -> &'static str {
-    if key.starts_with("TcpListener") || key == "UdpSocket::bind" || key == "UdpSocket.recv_from" {
-        "net.listen"
-    } else {
-        "net.connect"
+fn effect_of(op: SocketOp) -> &'static str {
+    match op {
+        SocketOp::Listen
+        | SocketOp::Accept
+        | SocketOp::ListenerAddr
+        | SocketOp::BindUdp
+        | SocketOp::RecvFrom => "net.listen",
+        _ => "net.connect",
     }
 }
 
 /// One socket operation: live, recorded, replayed or simulated (see the module comment).
-fn net_op(it: &mut Interpreter, key: &'static str, args: Vec<Value>, live: fn(&mut Interpreter, &[Value]) -> R) -> R {
+fn net_op(
+    it: &mut Interpreter,
+    op: SocketOp,
+    args: Vec<Value>,
+    live: fn(&mut Interpreter, &[Value]) -> R,
+) -> R {
     match it.port_kind() {
         None => live(it, &args),
-        Some(Kind::Simulate) => sim_net::answer(it, key, &args),
-        Some(_) => it.port_call_with(effect_of(key), key, &args, &mut |i, a| live(i, a)),
+        Some(Kind::Simulate) => sim_net::answer(it, op, &args),
+        Some(_) => it.port_call_with(effect_of(op), op.key(), &args, &mut |i, a| live(i, a)),
     }
 }
 
@@ -251,21 +260,65 @@ fn live_listener_addr(it: &Interpreter, a: &[Value]) -> String {
     .unwrap_or_default()
 }
 
-/// A stream method: (registered name, logged key, live body).
-type StreamOp = (&'static str, &'static str, fn(&mut Interpreter, &[Value]) -> R);
+/// A stream method: (registered name, operation, live body).
+type StreamOp = (&'static str, SocketOp, fn(&mut Interpreter, &[Value]) -> R);
 
 const STREAM_OPS: &[StreamOp] = &[
-    ("read", "TcpStream.read", |it, a| Ok(result(live_stream(it, a, |s| s.read(n_arg(a, 1))), |b| bytes_value(&b)))),
-    ("read_exact", "TcpStream.read_exact", |it, a| Ok(result(live_stream(it, a, |s| s.read_exact(n_arg(a, 1))), |b| bytes_value(&b)))),
-    ("read_line", "TcpStream.read_line", |it, a| Ok(result(live_stream(it, a, |s| s.read_line()), Value::str))),
-    ("write_all", "TcpStream.write_all", |it, a| Ok(result(live_stream(it, a, |s| s.write_all(&b_arg(a, 1))), |_| Value::Unit))),
-    ("write_str", "TcpStream.write_all", |it, a| Ok(result(live_stream(it, a, |s| s.write_all(&b_arg(a, 1))), |_| Value::Unit))),
-    ("flush", "TcpStream.flush", |it, a| Ok(result(live_stream(it, a, |s| s.flush()), |_| Value::Unit))),
-    ("shutdown_write", "TcpStream.shutdown_write", |it, a| Ok(result(live_stream(it, a, |s| s.shutdown_write()), |_| Value::Unit))),
-    ("shutdown", "TcpStream.shutdown", |it, a| Ok(result(live_stream(it, a, |s| s.shutdown()), |_| Value::Unit))),
-    ("set_timeouts", "TcpStream.set_timeouts", |it, a| Ok(result(live_stream(it, a, |s| s.set_timeouts(n_arg(a, 1), n_arg(a, 2))), |_| Value::Unit))),
-    ("peer_addr", "TcpStream.peer_addr", |it, a| Ok(Value::str(live_stream(it, a, |s| Ok(s.peer_addr())).unwrap_or_default()))),
-    ("local_addr", "TcpStream.local_addr", |it, a| Ok(Value::str(live_stream(it, a, |s| Ok(s.local_addr())).unwrap_or_default()))),
+    ("read", SocketOp::Read, |it, a| {
+        Ok(result(live_stream(it, a, |s| s.read(n_arg(a, 1))), |b| {
+            bytes_value(&b)
+        }))
+    }),
+    ("read_exact", SocketOp::ReadExact, |it, a| {
+        Ok(result(
+            live_stream(it, a, |s| s.read_exact(n_arg(a, 1))),
+            |b| bytes_value(&b),
+        ))
+    }),
+    ("read_line", SocketOp::ReadLine, |it, a| {
+        Ok(result(live_stream(it, a, |s| s.read_line()), Value::str))
+    }),
+    ("write_all", SocketOp::WriteAll, |it, a| {
+        Ok(result(
+            live_stream(it, a, |s| s.write_all(&b_arg(a, 1))),
+            |_| Value::Unit,
+        ))
+    }),
+    ("write_str", SocketOp::WriteAll, |it, a| {
+        Ok(result(
+            live_stream(it, a, |s| s.write_all(&b_arg(a, 1))),
+            |_| Value::Unit,
+        ))
+    }),
+    ("flush", SocketOp::Flush, |it, a| {
+        Ok(result(live_stream(it, a, |s| s.flush()), |_| Value::Unit))
+    }),
+    ("shutdown_write", SocketOp::ShutdownWrite, |it, a| {
+        Ok(result(live_stream(it, a, |s| s.shutdown_write()), |_| {
+            Value::Unit
+        }))
+    }),
+    ("shutdown", SocketOp::Shutdown, |it, a| {
+        Ok(result(live_stream(it, a, |s| s.shutdown()), |_| {
+            Value::Unit
+        }))
+    }),
+    ("set_timeouts", SocketOp::SetTimeouts, |it, a| {
+        Ok(result(
+            live_stream(it, a, |s| s.set_timeouts(n_arg(a, 1), n_arg(a, 2))),
+            |_| Value::Unit,
+        ))
+    }),
+    ("peer_addr", SocketOp::PeerAddr, |it, a| {
+        Ok(Value::str(
+            live_stream(it, a, |s| Ok(s.peer_addr())).unwrap_or_default(),
+        ))
+    }),
+    ("local_addr", SocketOp::StreamAddr, |it, a| {
+        Ok(Value::str(
+            live_stream(it, a, |s| Ok(s.local_addr())).unwrap_or_default(),
+        ))
+    }),
 ];
 
 /// The arguments of a logged operation: the handle id, then the call's own arguments (bytes as `Vec<u8>`).
@@ -295,23 +348,28 @@ pub fn register(r: &mut Registry) {
     // constructors: sink rows (the gate has run), then one logged operation that returns the handle id
     r.func("TcpStream::connect", |it, a| {
         let addr = arg_str(&a, 0, "TcpStream::connect")?.to_string();
-        let v = net_op(it, "TcpStream::connect", vec![Value::str(addr)], live_connect)?;
+        let v = net_op(it, SocketOp::Connect, vec![Value::str(addr)], live_connect)?;
         handle(it, v, "TcpStream")
     });
     r.func("TcpStream::connect_timeout", |it, a| {
         let addr = arg_str(&a, 0, "TcpStream::connect_timeout")?.to_string();
         let ms = arg_int(&a, 1, "TcpStream::connect_timeout")?;
-        let v = net_op(it, "TcpStream::connect_timeout", vec![Value::str(addr), int(ms)], live_connect)?;
+        let v = net_op(
+            it,
+            SocketOp::ConnectTimeout,
+            vec![Value::str(addr), int(ms)],
+            live_connect,
+        )?;
         handle(it, v, "TcpStream")
     });
     r.func("TcpListener::bind", |it, a| {
         let addr = arg_str(&a, 0, "TcpListener::bind")?.to_string();
-        let v = net_op(it, "TcpListener::bind", vec![Value::str(addr)], live_listen)?;
+        let v = net_op(it, SocketOp::Listen, vec![Value::str(addr)], live_listen)?;
         handle(it, v, "TcpListener")
     });
     r.func("UdpSocket::bind", |it, a| {
         let addr = arg_str(&a, 0, "UdpSocket::bind")?.to_string();
-        let v = net_op(it, "UdpSocket::bind", vec![Value::str(addr)], live_udp_bind)?;
+        let v = net_op(it, SocketOp::BindUdp, vec![Value::str(addr)], live_udp_bind)?;
         handle(it, v, "UdpSocket")
     });
     macro_rules! stream_method {
@@ -324,20 +382,30 @@ pub fn register(r: &mut Registry) {
             Live::Listener(l) => l.ready(),
             _ => true,
         })?;
-        let out = net_op(it, "TcpListener.accept", vec![int(id)], live_accept)?;
+        let out = net_op(it, SocketOp::Accept, vec![int(id)], live_accept)?;
         handle(it, out, "TcpStream")
     });
     r.native("TcpListener", "local_addr", |it, v, _| {
         let id = sock_id(v, "TcpListener")?;
-        net_op(it, "TcpListener.local_addr", vec![int(id)], |it, a| Ok(Value::str(live_listener_addr(it, a))))
+        net_op(it, SocketOp::ListenerAddr, vec![int(id)], |it, a| {
+            Ok(Value::str(live_listener_addr(it, a)))
+        })
     });
     r.native("UdpSocket", "send_to", |it, v, a| {
         let id = sock_id(v, "UdpSocket")?;
         let to = arg_str(&a, 1, "send_to")?;
         // every datagram is a connect to its destination
-        it.cap_decide(&crate::ir::effect_facts::EffectKind::NetConnect, Some(to.as_str()))?;
+        it.cap_decide(
+            &crate::ir::effect_facts::EffectKind::NetConnect,
+            Some(to.as_str()),
+        )?;
         let args = op_args(it, id, "send_to", &a)?;
-        net_op(it, "UdpSocket.send_to", args, |it, a| Ok(result(live_udp(it, a, |u| u.send_to(&b_arg(a, 1), &s_arg(a, 2))), |n| int(n as i128))))
+        net_op(it, SocketOp::SendTo, args, |it, a| {
+            Ok(result(
+                live_udp(it, a, |u| u.send_to(&b_arg(a, 1), &s_arg(a, 2))),
+                |n| int(n as i128),
+            ))
+        })
     });
     r.native("UdpSocket", "recv_from", |it, v, a| {
         let id = sock_id(v, "UdpSocket")?;
@@ -346,24 +414,38 @@ pub fn register(r: &mut Registry) {
             _ => true,
         })?;
         let args = op_args(it, id, "recv_from", &a)?;
-        net_op(it, "UdpSocket.recv_from", args, |it, a| {
-            Ok(result(live_udp(it, a, |u| u.recv_from(n_arg(a, 1))), |(b, from)| Value::tuple(vec![bytes_value(&b), Value::str(from)])))
+        net_op(it, SocketOp::RecvFrom, args, |it, a| {
+            Ok(result(
+                live_udp(it, a, |u| u.recv_from(n_arg(a, 1))),
+                |(b, from)| Value::tuple(vec![bytes_value(&b), Value::str(from)]),
+            ))
         })
     });
     r.native("UdpSocket", "set_read_timeout", |it, v, a| {
         let id = sock_id(v, "UdpSocket")?;
         let args = op_args(it, id, "set_read_timeout", &a)?;
-        net_op(it, "UdpSocket.set_read_timeout", args, |it, a| Ok(result(live_udp(it, a, |u| u.set_read_timeout(n_arg(a, 1))), |_| Value::Unit)))
+        net_op(it, SocketOp::SetReadTimeout, args, |it, a| {
+            Ok(result(
+                live_udp(it, a, |u| u.set_read_timeout(n_arg(a, 1))),
+                |_| Value::Unit,
+            ))
+        })
     });
     r.native("UdpSocket", "local_addr", |it, v, _| {
         let id = sock_id(v, "UdpSocket")?;
-        net_op(it, "UdpSocket.local_addr", vec![int(id)], |it, a| Ok(Value::str(live_listener_addr(it, a))))
+        net_op(it, SocketOp::UdpAddr, vec![int(id)], |it, a| {
+            Ok(Value::str(live_listener_addr(it, a)))
+        })
     });
 }
 
 fn stream_call(it: &mut Interpreter, v: &Value, name: &str, a: &[Value]) -> R {
     let id = sock_id(v, "TcpStream")?;
-    let (_, key, live) = STREAM_OPS.iter().find(|(n, _, _)| *n == name).copied().ok_or_else(|| semantic(format!("no TcpStream.{name}")))?;
+    let (_, op, live) = STREAM_OPS
+        .iter()
+        .find(|(n, _, _)| *n == name)
+        .copied()
+        .ok_or_else(|| semantic(format!("no TcpStream.{name}")))?;
     let args = op_args(it, id, name, a)?;
     if matches!(name, "read" | "read_exact" | "read_line") {
         let want = n_arg(&args, 1).max(1) as usize;
@@ -376,7 +458,7 @@ fn stream_call(it: &mut Interpreter, v: &Value, name: &str, a: &[Value]) -> R {
             _ => true,
         })?;
     }
-    net_op(it, key, args, live)
+    net_op(it, op, args, live)
 }
 
 fn other_tasks(it: &Interpreter) -> bool {

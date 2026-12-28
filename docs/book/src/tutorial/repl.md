@@ -28,9 +28,9 @@ $ wj eval "$(printf 'let xs = [1, 2, 3]\nlet total = xs.len() + 10\ntotal')"
 
 ## A session: `wj repl`
 
-`wj repl` keeps what you define between inputs. When an input is not finished (an operator at the end of the line, an
-open bracket, a string that has not closed), the REPL waits for the next line and tries again, until the whole input
-parses. A function you define stays available for the lines after it:
+`wj repl` keeps what you define between inputs. When an input is not finished (an operator or a dot at the end of the
+line, an open bracket, a string that has not closed), the REPL waits for the next line and tries again, until the whole
+input parses. A function you define stays available for the lines after it:
 
 ```sh,verify
 $ printf 'let total = 1 +\n  2 +\n  3\ntotal\nfn sq(n: int) -> int {\n    n * n\n}\nsq(total)\n' | wj repl
@@ -49,6 +49,16 @@ $ printf 'let x = 20\nx + 1\n:history\n!2\n!!\n!9\n' | wj repl 2>&1
 21
 21
 no input 9 in the history (4 so far)
+```
+
+`exit`, `quit` and `:q` leave the session. A variable, constant or function you named `exit` or `quit` comes first: the
+word then shows your value, and `:q` (or Ctrl-D) leaves:
+
+```sh,verify
+$ printf 'let quit = 3\nquit + 1\nquit\n:q\n' | wj repl 2>&1
+4
+note: `quit` is a name of this session; `:q` leaves the REPL
+3
 ```
 
 At a terminal the REPL also gives you line editing and the arrow keys; the examples here pipe their input so they can be
