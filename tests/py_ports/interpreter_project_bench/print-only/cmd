@@ -1,1 +1,1 @@
-$WJ run $ALLOW $SCRIPTS/interpreter_project_bench.wj $W/bin/fakewj --files 6 --runs 2
+"$WJ" run "$@" "$SCRIPTS/interpreter_project_bench.wj" "$W/bin/fakewj" --files 6 --runs 2

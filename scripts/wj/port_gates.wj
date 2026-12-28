@@ -15,8 +15,13 @@
 //   expected_tree/   files that must exist after the run with exactly this content (after `normalize`); any other file the run created
 //                    or changed is a failure too (optional)
 //
-// Placeholders in cmd lines: $ORIG (the commit holding the original scripts, from tests/py_ports/ORIGIN), $WJ (the wj binary), $SCRIPTS (scripts/wj), $REPO (repository root), $W (scratch dir),
-// $ALLOW (--allow flags granting the scratch dir).
+// Shell variables a cmd line can use: $ORIG (the commit holding the original scripts, from tests/py_ports/ORIGIN), $WJ (the wj binary), $SCRIPTS (scripts/wj),
+// $REPO (repository root), $W (scratch dir), $TMPDIR (the directory that holds $W), and "$@" (the --allow flags granting the scratch dir). They hold absolute paths
+// that may contain spaces, so a cmd line writes them in double quotes ("$WJ" run "$@" "$SCRIPTS/x.wj"); tests/python_port_gates_test.rs checks that. A relative
+// path in a cmd line is relative to $W.
+//
+// Line endings: case files are read with CRLF as LF, whatever git's checkout made of them. What a run prints or writes gets the same treatment on Windows only:
+// elsewhere a port that starts to write CRLF is a difference.
 //
 // Every case runs with a hermetic git (`hermetic_shell`): no system or global config, an XDG config directory inside $W
 // and none of the caller's GIT_* variables, so the machine's git setup cannot reach a recorded result.
@@ -33,8 +38,7 @@ use std::strings
 use wj_cli_args::long_flag_value
 use wj_cli_args::long_flag_value_or
 use wj_fs_walk::walk_files
-use wj_proc::sh
-use wj_proc::quote
+use wj_proc::capture
 use wj_proc::timed
 use wj_proc::load_avg
 use wj_stats::median
@@ -60,8 +64,43 @@ fn sorted_dirs(root: string) -> Vec<string> {
     out
 }
 
+// Windows is the one platform whose environment always sets OS=Windows_NT.
+fn on_windows() -> bool {
+    env.get_or("OS", "") == "Windows_NT"
+}
+
+// `path` as `sh` and git read it: Windows spells separators `\`, which a shell takes for an escape. Elsewhere `\` is an ordinary character of a file name.
+fn shell_path(path: string) -> string {
+    if on_windows() { strings.replace(path, "\\", "/") } else { path }
+}
+
+// `path` as given to the gate (--wj, $TMPDIR), resolved against the directory the gate was started in: every case runs in another directory.
+fn absolute(cwd: string, path: string) -> string {
+    if fs.is_absolute(path) { path } else { fs.join(cwd, path) }
+}
+
+// the wj binary: a bare name (`wj`) is looked up in $PATH by the shell, anything else is a path
+fn program_path(cwd: string, program: string) -> string {
+    let p = shell_path(program)
+    if strings.contains(p, "/") { shell_path(absolute(cwd, program)) } else { p }
+}
+
+fn lf(text: string) -> string {
+    strings.replace(text, "\r\n", "\n")
+}
+
+// the text of a file of the case
+fn read_case(path: string) -> string {
+    lf(read(path))
+}
+
+// what a run printed or wrote, as compared and recorded
+fn run_text(text: string) -> string {
+    if on_windows() { lf(text) } else { text }
+}
+
 fn rel(root: string, path: string) -> string {
-    path[root.len() + 1..path.len()].to_string()
+    shell_path(path[root.len() + 1..path.len()].to_string())
 }
 
 // copy `from` into `to`, keeping file modes (fixture scripts must stay executable; `fs.write` would drop the bit)
@@ -69,13 +108,13 @@ fn copy_tree(from: string, to: string) {
     if !fs.is_dir(from) {
         return
     }
-    let _ = sh("cp -R " + quote(from + "/.") + " " + quote(to))
+    let _ = capture("sh", ["-c", "cp -R \"$1/.\" \"$2\"", "copy_tree", shell_path(from), to])
 }
 
 fn normalize(text: string, patterns_file: string) -> string {
     let mut out = text
     if fs.is_file(patterns_file) {
-        for p in strings.split_lines(read(patterns_file)) {
+        for p in strings.split_lines(read_case(patterns_file)) {
             if p.len() == 0 {
                 continue
             }
@@ -85,20 +124,6 @@ fn normalize(text: string, patterns_file: string) -> string {
             }
         }
     }
-    out
-}
-
-fn expand(cmd: string, wj: string, repo: string, w: string, cases_root: string) -> string {
-    let orig = strings.trim(read(cases_root + "/ORIGIN"))
-    // no quotes: cmd lines may keep the flags in a variable, where quotes would stay literal (scratch paths have no spaces)
-    let allow = "--allow fs.read=" + w + "/** --allow fs.write=" + w + "/**"
-    let mut out = cmd
-    out = strings.replace(out, "$ALLOW", allow)
-    out = strings.replace(out, "$SCRIPTS", repo + "/scripts/wj")
-    out = strings.replace(out, "$ORIG", orig)
-    out = strings.replace(out, "$REPO", repo)
-    out = strings.replace(out, "$WJ", wj)
-    out = strings.replace(out, "$W", w)
     out
 }
 
@@ -115,6 +140,9 @@ fn first_difference(want: string, got: string) -> string {
         i = i + 1
     }
     if want != got {
+        if want == lf(got) {
+            return "the run's line endings are CRLF"
+        }
         return "trailing whitespace or newline differs"
     }
     "identical"
@@ -140,21 +168,33 @@ fn chomp_slash(s: string) -> string {
     if strings.ends_with(s, "/") && s.len() > 1 { strings.substring(s, 0, s.len() - 1) } else { s }
 }
 
-// The shell line that runs a case's command in its scratch directory `w` with a hermetic git: every GIT_* variable of the
-// caller is dropped (a repository to work in, injected config, tracing), system and global config are off, and the XDG
-// config directory is inside `w`. So the machine's git setup (a core.excludesFile, an unreadable ~/.config/git/ignore)
-// never changes what a case prints, and a recorded case replays the same everywhere. /dev/null is right on Windows too:
-// this runs in `sh`, and Git for Windows opens /dev/null as NUL.
-fn hermetic_shell(w: string, line: string) -> string {
-    let drop_caller = "unset $(env | sed -n 's/^\\(GIT_[A-Za-z0-9_]*\\)=.*/\\1/p')"
-    let git_env = "export GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null XDG_CONFIG_HOME=" + quote(w + "/.config")
-    drop_caller + "; " + git_env + "; cd " + quote(w) + " && (" + line + ")"
+// The scratch directories' parent: $TMPDIR, else the system's temp directory.
+fn scratch_base(repo: string) -> string {
+    let named = env.get_or("TMPDIR", "")
+    chomp_slash(shell_path(absolute(repo, if named == "" { env.temp_dir() } else { named })))
+}
+
+// The arguments of `sh` that run a case's command line in its scratch directory `w`. Every path is an argument of the
+// shell, never text of the script, so no character of a path is read as shell syntax; the script names them for the line.
+//
+// The line runs with a hermetic git: every GIT_* variable of the caller is dropped (a repository to work in, injected
+// config, tracing), system and global config are off, and the XDG config directory is inside `w`. So the machine's git
+// setup (a core.excludesFile, an unreadable ~/.config/git/ignore) never changes what a case prints, and a recorded case
+// replays the same everywhere. /dev/null is right on Windows too: this runs in `sh`, and Git for Windows opens /dev/null
+// as NUL.
+fn case_shell(line: string, output: string, wj: string, repo: string, base: string, w: string, cases_root: string) -> Vec<string> {
+    let drop_caller = "unset W WJ REPO SCRIPTS ORIG $(env | sed -n 's/^\\(GIT_[A-Za-z0-9_]*\\)=.*/\\1/p')"
+    let names = "W=$1 WJ=$2 REPO=$3 SCRIPTS=$3/scripts/wj ORIG=$4"
+    let environment = "export TMPDIR=\"$5\" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null XDG_CONFIG_HOME=\"$W/.config\""
+    let grants = "set -- --allow \"fs.read=$W/**\" --allow \"fs.write=$W/**\""
+    let script = drop_caller + "; " + names + "; " + environment + "; " + grants + "; cd \"$W\" && (" + line + "\n)" + output
+    ["-c", script, "port_gates", w, wj, shell_path(repo), strings.trim(read_case(cases_root + "/ORIGIN")), base]
 }
 
 fn run_case(case_dir: string, wj: string, repo: string, cases_root: string, record: bool) -> Vec<string> {
     let mut problems: Vec<string> = Vec::new()
-    let tmp = chomp_slash(env.get_or("TMPDIR", "/tmp"))
-    let w = tmp + "/wj-port-gate-${process.pid()}-" + (fs.file_name(fs.parent(case_dir) ?? "port") ?? "port") + "-" + (fs.file_name(case_dir) ?? "case")
+    let base = scratch_base(repo)
+    let w = base + "/wj-port-gate-${process.pid()}-" + (fs.file_name(fs.parent(case_dir) ?? "port") ?? "port") + "-" + (fs.file_name(case_dir) ?? "case")
     let _ = fs.remove_dir_all(w)
     let _ = fs.create_dir_all(w)
     copy_tree(case_dir + "/tree", w)
@@ -163,16 +203,15 @@ fn run_case(case_dir: string, wj: string, repo: string, cases_root: string, reco
         problems.push("no ${cmd_file}")
         return problems
     }
-    let line = expand(strings.trim(read(cmd_file)), wj, repo, w, cases_root)
-    let ran = sh(hermetic_shell(w, line))
+    let ran = capture("sh", case_shell(strings.trim(read_case(cmd_file)), "", wj, repo, base, w, cases_root))
     let (code, out, err) = match ran {
         Ok(o) => (o.status, o.stdout, o.stderr),
         Err(e) => (127, "", e),
     }
     let patterns = case_dir + "/normalize"
     // the scratch directory's name carries the process id: outputs refer to it as $W
-    let got_out = normalize(strings.replace(strings.replace(out, "/private" + w, "$W"), w, "$W"), patterns)
-    let got_err = normalize(strings.replace(strings.replace(err, "/private" + w, "$W"), w, "$W"), patterns)
+    let got_out = normalize(strings.replace(strings.replace(run_text(out), "/private" + w, "$W"), w, "$W"), patterns)
+    let got_err = normalize(strings.replace(strings.replace(run_text(err), "/private" + w, "$W"), w, "$W"), patterns)
     let changed = changed_files(w, case_dir + "/tree")
     if record {
         let _ = fs.write(case_dir + "/expected.stdout", got_out)
@@ -182,28 +221,28 @@ fn run_case(case_dir: string, wj: string, repo: string, cases_root: string, reco
         for r in changed {
             let dest = case_dir + "/expected_tree/" + r
             let _ = fs.create_dir_all(fs.parent(dest) ?? case_dir)
-            let _ = fs.write(dest, read(w + "/" + r))
+            let _ = fs.write(dest, run_text(read(w + "/" + r)))
         }
         let _ = fs.remove_dir_all(w)
         return problems
     }
-    let want_code = strings.trim(read(case_dir + "/expected.code"))
+    let want_code = strings.trim(read_case(case_dir + "/expected.code"))
     if want_code != "${code}" {
         problems.push("exit code ${code}, expected ${want_code}; stderr: ${got_err}")
     }
-    let want_out = read(case_dir + "/expected.stdout")
+    let want_out = read_case(case_dir + "/expected.stdout")
     if fs.is_file(case_dir + "/ignore_stdout") {
-        if strings.trim(read(case_dir + "/ignore_stdout")).len() == 0 {
+        if strings.trim(read_case(case_dir + "/ignore_stdout")).len() == 0 {
             problems.push("ignore_stdout needs a reason")
         }
     } else if want_out != got_out {
         problems.push("stdout differs: " + first_difference(want_out, got_out))
     }
-    if fs.is_file(case_dir + "/ignore_stderr") && strings.trim(read(case_dir + "/ignore_stderr")).len() == 0 {
+    if fs.is_file(case_dir + "/ignore_stderr") && strings.trim(read_case(case_dir + "/ignore_stderr")).len() == 0 {
         problems.push("ignore_stderr needs a reason")
     }
     if fs.is_file(case_dir + "/expected.stderr") && !fs.is_file(case_dir + "/ignore_stderr") {
-        let want_err = read(case_dir + "/expected.stderr")
+        let want_err = read_case(case_dir + "/expected.stderr")
         if want_err != got_err {
             problems.push("stderr differs: " + first_difference(want_err, got_err))
         }
@@ -217,8 +256,12 @@ fn run_case(case_dir: string, wj: string, repo: string, cases_root: string, reco
             let produced = w + "/" + r
             if !fs.is_file(produced) {
                 problems.push("missing output file ${r}")
-            } else if normalize(read(produced), patterns) != normalize(read(f), patterns) {
-                problems.push("file ${r} differs: " + first_difference(normalize(read(f), patterns), normalize(read(produced), patterns)))
+            } else {
+                let want = normalize(read_case(f), patterns)
+                let got = normalize(run_text(read(produced)), patterns)
+                if want != got {
+                    problems.push("file ${r} differs: " + first_difference(want, got))
+                }
             }
         }
     }
@@ -236,13 +279,13 @@ fn time_case(case_dir: string, wj: string, repo: string, cases_root: string, ori
     let mut samples: Vec<f64> = Vec::new()
     let mut k = 0
     while k < reps {
-        let w = env.get_or("TMPDIR", "/tmp") + "/wj-port-time-${process.pid()}"
+        let base = scratch_base(repo)
+        let w = base + "/wj-port-time-${process.pid()}"
         let _ = fs.remove_dir_all(w)
         let _ = fs.create_dir_all(w)
         copy_tree(case_dir + "/tree", w)
         let file = if original { case_dir + "/cmd.record" } else { case_dir + "/cmd" }
-        let line = expand(strings.trim(read(file)), wj, repo, w, cases_root)
-        match timed("sh", ["-c", hermetic_shell(w, line) + " >/dev/null 2>&1"]) {
+        match timed("sh", case_shell(strings.trim(read_case(file)), " >/dev/null 2>&1", wj, repo, base, w, cases_root)) {
             Ok(t) => samples.push(t.user + t.sys),
             Err(_) => samples.push(0.0),
         }
@@ -263,7 +306,7 @@ fn load_shown(r: Result<f64, string>) -> string {
 fn main() {
     let args = env.args()
     let wj = match long_flag_value(args, "wj") {
-        Some(p) => p,
+        Some(p) => program_path(env.current_dir() ?? ".", p),
         None => {
             eprintln("usage: port_gates.wj --wj PATH [--port NAME] [--case NAME] [--record | --time N]")
             process.exit(2)

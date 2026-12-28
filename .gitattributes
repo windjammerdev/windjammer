@@ -1,2 +1,4 @@
 bench/interp/probes/** text eol=lf
 templates/** text eol=lf
+# recorded cases are compared byte for byte: no line-ending conversion, whatever core.autocrlf says
+tests/py_ports/** -text

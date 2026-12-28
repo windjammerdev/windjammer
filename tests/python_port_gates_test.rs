@@ -67,7 +67,12 @@ fn every_port_matches_its_recorded_original() {
     if !ecosystem_present() {
         return;
     }
-    let out = gate(&root().join("tests/py_ports"), &[]);
+    // a scratch directory whose path has a space, as a Windows profile's temp directory can
+    let tmp = tempfile::TempDir::new().unwrap();
+    let scratch = tmp.path().join("port gates");
+    fs::create_dir(&scratch).unwrap();
+    let env = [("TMPDIR", scratch.to_string_lossy().into_owned())];
+    let out = gate_with_env(&root().join("tests/py_ports"), &[], &env);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "port gates failed:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
     assert!(stdout.contains("port gate cases passed"), "{stdout}");
@@ -299,7 +304,7 @@ fn cases_run_without_the_system_git_config() {
     write_case(
         cases.path(),
         "git_env/system-is-off",
-        "GIT_CONFIG_SYSTEM=$W/system git config --get machine.setting; echo \"exit=$? attributes=$GIT_ATTR_NOSYSTEM\"\n",
+        "GIT_CONFIG_SYSTEM=\"$W/system\" git config --get machine.setting; echo \"exit=$? attributes=$GIT_ATTR_NOSYSTEM\"\n",
         &[("system", "[machine]\n\tsetting = reached\n")],
         "exit=1 attributes=1\n",
     );
@@ -309,6 +314,349 @@ fn cases_run_without_the_system_git_config() {
         "a system file reached a case:\n{}",
         String::from_utf8_lossy(&out.stdout)
     );
+}
+
+/// A stand-in for wj that prints the file it is given, and its own arguments after that, one per line.
+fn write_fake_wj(path: &Path) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        path,
+        "#!/bin/sh\ncat \"$1\"; shift; printf '%s\\n' \"$@\"\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+/// The gate as another directory's user starts it: in `cwd`, with `wj` and `cases` spelled as given.
+fn gate_in(cwd: &Path, wj: &str, cases: &str, env: &[(&str, &str)]) -> Output {
+    Command::new(WJ)
+        .arg("run")
+        .arg(root().join("scripts/wj/port_gates.wj"))
+        .args(["--wj", wj, "--cases", cases])
+        .current_dir(cwd)
+        .envs(env.iter().copied())
+        .output()
+        .unwrap()
+}
+
+/// Paths reach a case as the shell's arguments, never as text of its script: a space, a backslash and a `$` in the
+/// scratch directory and in the path of wj stay what they are, in the command line and in the grants.
+#[test]
+fn a_case_keeps_a_path_with_a_space_a_backslash_and_a_dollar() {
+    if !ecosystem_present() {
+        return;
+    }
+    let tmp = tempfile::TempDir::new().unwrap();
+    let odd = tmp.path().join("a b\\$HOME c");
+    write_fake_wj(&odd.join("bin/wj"));
+    write_case(
+        &odd.join("cases"),
+        "paths/odd",
+        "\"$WJ\" \"$W/data.txt\" \"$TMPDIR\" \"$@\"\n",
+        &[("data.txt", "found\n")],
+        "found\n#\n--allow\nfs.read=$W/**\n--allow\nfs.write=$W/**\n",
+    );
+    fs::write(
+        odd.join("cases/paths/odd/normalize"),
+        "(?m)^[^$\\n]*a b.*HOME c$\n",
+    )
+    .unwrap();
+    let at = |p: &Path| p.to_string_lossy().into_owned();
+    let out = gate_in(
+        &root(),
+        &at(&odd.join("bin/wj")),
+        &at(&odd.join("cases")),
+        &[("TMPDIR", &at(&odd))],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+/// A case runs in its scratch directory: `--wj` and `$TMPDIR` given relative to the directory the gate is started in still
+/// name the same files there, and a relative path in the command line names a file of the case.
+#[test]
+fn relative_paths_are_resolved_before_a_case_runs() {
+    if !ecosystem_present() {
+        return;
+    }
+    let tmp = tempfile::TempDir::new().unwrap();
+    write_fake_wj(&tmp.path().join("bin/wj"));
+    write_case(
+        &tmp.path().join("scratch/cases"),
+        "paths/relative",
+        "\"$WJ\" data.txt; cat \"$W/data.txt\" \"$TMPDIR/cases/paths/relative/tree/data.txt\"\n",
+        &[("data.txt", "found\n")],
+        "found\n\nfound\nfound\n",
+    );
+    let out = gate_in(
+        tmp.path(),
+        "bin/wj",
+        "scratch/cases",
+        &[("TMPDIR", "scratch")],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    // a bare name is a program on $PATH, not a file here
+    let path = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(tmp.path().join("bin")).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    fs::copy(
+        tmp.path().join("bin/wj"),
+        tmp.path().join("bin/wj-stand-in"),
+    )
+    .unwrap();
+    let env = [("TMPDIR", "scratch"), ("PATH", path.to_str().unwrap())];
+    let out = gate_in(tmp.path(), "wj-stand-in", "scratch/cases", &env);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    // the same binary as Windows spells it
+    let env = [("TMPDIR", "scratch"), ("OS", "Windows_NT")];
+    let out = gate_in(tmp.path(), "bin\\wj", "scratch/cases", &env);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+/// A checkout with `core.autocrlf` gives every text file of a case CRLF line endings. The gate reads them as LF.
+#[test]
+fn a_case_checked_out_with_crlf_passes() {
+    if !ecosystem_present() {
+        return;
+    }
+    let cases = tempfile::TempDir::new().unwrap();
+    let case = write_case(
+        cases.path(),
+        "crlf/fixture",
+        "echo 'took 12 ms'\necho made > made.txt\necho warn >&2\n",
+        &[],
+        "took # ms\n",
+    );
+    fs::write(case.join("expected.stderr"), "warn\n").unwrap();
+    fs::write(case.join("normalize"), "[0-9]+\nnever\n").unwrap();
+    fs::create_dir(case.join("expected_tree")).unwrap();
+    fs::write(case.join("expected_tree/made.txt"), "made\n").unwrap();
+    assert!(
+        gate(cases.path(), &[]).status.success(),
+        "the case must pass before its files are converted"
+    );
+    for file in [
+        "cmd",
+        "expected.stdout",
+        "expected.stderr",
+        "expected.code",
+        "normalize",
+        "expected_tree/made.txt",
+    ] {
+        let text = fs::read_to_string(case.join(file)).unwrap();
+        fs::write(case.join(file), text.replace('\n', "\r\n")).unwrap();
+    }
+    let origin = fs::read_to_string(cases.path().join("ORIGIN")).unwrap();
+    fs::write(cases.path().join("ORIGIN"), origin.replace('\n', "\r\n")).unwrap();
+    let out = gate(cases.path(), &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+/// On Windows a run's CRLF is the platform's and is read as LF, in what it prints and in the files it writes. Elsewhere a
+/// port that writes CRLF differs from its original, and the gate says so.
+#[test]
+fn a_run_that_writes_crlf_passes_on_windows_only() {
+    if !ecosystem_present() {
+        return;
+    }
+    let cases = tempfile::TempDir::new().unwrap();
+    let cmd = "printf 'one\\r\\ntwo\\r\\n'; printf 'made\\r\\n' > made.txt\n";
+    let case = write_case(cases.path(), "crlf/output", cmd, &[], "one\ntwo\n");
+    fs::create_dir(case.join("expected_tree")).unwrap();
+    fs::write(case.join("expected_tree/made.txt"), "made\n").unwrap();
+    let windows = gate_with_env(cases.path(), &[], &[("OS", "Windows_NT".into())]);
+    assert!(
+        windows.status.success(),
+        "{}",
+        String::from_utf8_lossy(&windows.stdout)
+    );
+    if cfg!(windows) {
+        return;
+    }
+    let out = gate(cases.path(), &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !out.status.success(),
+        "CRLF output must fail here:\n{stdout}"
+    );
+    for problem in [
+        "stdout differs: the run's line endings are CRLF",
+        "file made.txt differs: the run's line endings are CRLF",
+    ] {
+        assert!(stdout.contains(problem), "{stdout}");
+    }
+}
+
+/// Recorded cases hold exact bytes, scripts with a `#!` line among them, so git must not convert one on checkout: with
+/// `core.autocrlf` on, every file still comes out as committed.
+#[test]
+fn a_checkout_never_converts_a_case_file() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let git = |line: &str| {
+        let out = Command::new("sh")
+            .args([
+                "-c",
+                line,
+                "git",
+                &tmp.path().to_string_lossy().replace('\\', "/"),
+            ])
+            .current_dir(root())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{line}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let listed = git("git ls-files -z -- tests/py_ports");
+    let files: Vec<&str> = listed.split('\0').filter(|f| !f.is_empty()).collect();
+    assert!(
+        files.len() > 300,
+        "only {} case files are tracked",
+        files.len()
+    );
+    for (dir, convert) in [("as-committed", false), ("converted", true)] {
+        git(&format!(
+            "git ls-files -z -- tests/py_ports | git -c core.autocrlf={convert} checkout-index --stdin -z --prefix=\"$1/{dir}/\""
+        ));
+    }
+    let bytes = |dir: &str, file: &str| fs::read(tmp.path().join(dir).join(file)).unwrap();
+    let changed: Vec<&str> = files
+        .into_iter()
+        .filter(|f| bytes("as-committed", f) != bytes("converted", f))
+        .collect();
+    assert!(
+        changed.is_empty(),
+        "{} case files change on checkout: {changed:?}",
+        changed.len()
+    );
+}
+
+/// The variables of a command line that hold a path (or, for `$@`, a list with paths) and may contain spaces.
+const PATH_VARIABLES: [&str; 8] = ["W", "WJ", "REPO", "SCRIPTS", "ORIG", "TMPDIR", "D0", "@"];
+
+/// The uses of a [`PATH_VARIABLES`] variable in shell text `cmd` that the shell would split at a space (outside quotes) or
+/// not expand at all (in single quotes), and every use of the retired `$ALLOW`.
+fn unquoted_paths(cmd: &str) -> Vec<String> {
+    let chars: Vec<char> = cmd.chars().collect();
+    let (mut found, mut quote, mut i) = (Vec::new(), None, 0);
+    while i < chars.len() {
+        let c = chars[i];
+        i += 1;
+        match (c, quote) {
+            ('\\', None | Some('"')) => i += 1,
+            ('"' | '\'', None) => quote = Some(c),
+            (_, Some(q)) if c == q => quote = None,
+            ('$', _) => {
+                let braced = chars.get(i) == Some(&'{');
+                let rest = &chars[i + usize::from(braced)..];
+                let word = rest
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || **c == '_')
+                    .count();
+                let name: String = rest[..if rest.first() == Some(&'@') { 1 } else { word }]
+                    .iter()
+                    .collect();
+                if name == "ALLOW"
+                    || (quote != Some('"') && PATH_VARIABLES.contains(&name.as_str()))
+                {
+                    found.push(format!("${name}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// No case may break on a scratch directory, repository or wj whose path has a space.
+#[test]
+fn every_path_in_a_cmd_is_quoted() {
+    let (mut seen, mut offenders) = (0, Vec::new());
+    for port in fs::read_dir(root().join("tests/py_ports"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.is_dir())
+    {
+        for case in fs::read_dir(port).unwrap().map(|e| e.unwrap().path()) {
+            for file in ["cmd", "cmd.record"] {
+                let path = case.join(file);
+                let bad = unquoted_paths(&fs::read_to_string(&path).unwrap());
+                seen += 1;
+                if !bad.is_empty() {
+                    offenders.push(format!(
+                        "{}: {}",
+                        rel_key(path.strip_prefix(root()).unwrap()),
+                        bad.join(" ")
+                    ));
+                }
+            }
+        }
+    }
+    assert!(seen >= 126, "only {seen} command lines were read");
+    offenders.sort();
+    assert!(
+        offenders.is_empty(),
+        "write these in double quotes:\n{}",
+        offenders.join("\n")
+    );
+}
+
+/// Must-fail for the scan above.
+#[test]
+fn the_quoting_scan_flags_an_unquoted_path() {
+    for (cmd, want) in [
+        ("$WJ run \"$@\" \"$SCRIPTS/x.wj\"", "$WJ"),
+        ("\"$WJ\" run $@ \"$SCRIPTS/x.wj\"", "$@"),
+        ("\"$WJ\" run \"$@\" $SCRIPTS/x.wj", "$SCRIPTS"),
+        ("\"$WJ\" run $ALLOW \"$SCRIPTS/x.wj\"", "$ALLOW"),
+        ("\"$WJ\" run \"$ALLOW\" x.wj", "$ALLOW"),
+        ("cp a ${TMPDIR:-/tmp}/b", "$TMPDIR"),
+        ("cat \"a\"$W/b", "$W"),
+        ("cat 'x'\"y\" $REPO/b", "$REPO"),
+        ("echo '$W'", "$W"),
+        ("echo \\\"$W\\\"", "$W"),
+    ] {
+        assert_eq!(unquoted_paths(cmd), [want], "{cmd}");
+    }
+    for cmd in [
+        "PATH=\"$W/bin:$PATH\" \"$WJ\" run \"$@\" \"$SCRIPTS/x.wj\"; rc=$?; exit $rc",
+        "cat \"it's $W\"; echo '\"' \"$REPO\"",
+        "echo \\$W \"\\$W\" $WIDTH ${WJ_CAPS}",
+    ] {
+        assert!(
+            unquoted_paths(cmd).is_empty(),
+            "{cmd}: {:?}",
+            unquoted_paths(cmd)
+        );
+    }
 }
 
 /// Write the case `name` (`<port>/<case>`) under `cases`: `cmd` for both the port and its original, the input files,

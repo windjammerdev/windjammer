@@ -1,1 +1,1 @@
-$WJ run $ALLOW $SCRIPTS/check_versions.wj 
+"$WJ" run "$@" "$SCRIPTS/check_versions.wj" 

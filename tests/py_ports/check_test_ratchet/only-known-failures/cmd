@@ -1,1 +1,1 @@
-PATH="$W/bin:$PATH" $WJ run $ALLOW $SCRIPTS/check_test_ratchet.wj 
+PATH="$W/bin:$PATH" "$WJ" run "$@" "$SCRIPTS/check_test_ratchet.wj" 

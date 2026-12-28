@@ -1,1 +1,1 @@
-$WJ run $ALLOW $SCRIPTS/interp_bench.wj $W/bin/fakewj 
+"$WJ" run "$@" "$SCRIPTS/interp_bench.wj" "$W/bin/fakewj" 

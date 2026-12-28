@@ -16,7 +16,7 @@ fn output_copy() -> string {
 // run `cargo test ARGS` with stderr folded into stdout; the output reaches the terminal as it is produced and a copy lands in
 // output_copy(). Returns cargo's exit status (not tee's).
 fn cargo_test_tee(args: Vec<string>) -> int {
-    let mut argv = ["-c", "cargo test \"$@\" 2>&1 | tee " + output_copy() + "; exit " + "$" + "{PIPESTATUS[0]}", "bash"]
+    let mut argv = ["-c", "copy=$1; shift; cargo test \"$@\" 2>&1 | tee \"$copy\"; exit " + "$" + "{PIPESTATUS[0]}", "bash", output_copy()]
     for a in args {
         argv.push(a)
     }
