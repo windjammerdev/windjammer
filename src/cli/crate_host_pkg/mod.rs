@@ -193,7 +193,14 @@ impl PkgHalves {
             std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             let mut manifest = c.cargo_toml.clone();
             for sib in &c.siblings {
-                manifest.push_str(&sibling_line(sib)?);
+                add_dependency(&mut manifest, &sib.key, &sibling_table(sib)?)
+                    .map_err(|e| format!("package crate `{}`: {e}", c.dir_name))?;
+            }
+            if let Err(e) = manifest.parse::<toml::Value>() {
+                return Err(format!(
+                    "the Cargo.toml written for package crate `{}` does not parse: {e}",
+                    c.dir_name
+                ));
             }
             std::fs::write(dir.join("Cargo.toml"), manifest).map_err(|e| e.to_string())?;
             std::fs::write(dir.join("lib.rs"), &c.lib_rs).map_err(|e| e.to_string())?;
@@ -207,10 +214,51 @@ impl PkgHalves {
     }
 }
 
-/// The dependency line linking a sibling's generated crate. The package is named as the crate's own
+/// Add `table` (the `[dependencies.<key>]` table of the dependency `key`) to `manifest`. A table,
+/// not a `key = { .. }` line, so it is a dependency whatever table the manifest ends in (a target
+/// table, `[features]`). A key `[dependencies]` already has is an error, never a second entry.
+fn add_dependency(manifest: &mut String, key: &str, table: &str) -> Result<(), String> {
+    let parsed = manifest
+        .parse::<toml::Value>()
+        .map_err(|e| format!("its Cargo.toml does not parse: {e}"))?;
+    if parsed
+        .get("dependencies")
+        .and_then(|d| d.get(key))
+        .is_some()
+    {
+        return Err(format!(
+            "the Cargo dependency `{key}` and the sibling package the Rust half names as `{key}` \
+                share a key; rename one of them"
+        ));
+    }
+    if !manifest.is_empty() && !manifest.ends_with("\n\n") {
+        manifest.push_str(if manifest.ends_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        });
+    }
+    manifest.push_str(table);
+    Ok(())
+}
+
+/// The `[dependencies.<key>]` table header of the dependency `key`.
+fn dependency_header(key: &str) -> String {
+    let bare = !key.is_empty()
+        && key
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_');
+    if bare {
+        format!("[dependencies.{key}]\n")
+    } else {
+        format!("[dependencies.{}]\n", toml_str(key))
+    }
+}
+
+/// The dependency table linking a sibling's generated crate. The package is named as the crate's own
 /// `Cargo.toml` names it (the compiled build writes `-` as `_` and prefers `[project].name`), as
 /// `Cargo.toml` generation does for a path dependency.
-fn sibling_line(sib: &Sibling) -> Result<String, String> {
+fn sibling_table(sib: &Sibling) -> Result<String, String> {
     let gen = sib.dir.join("gen");
     let manifest = gen.join("Cargo.toml");
     let declared = std::fs::read_to_string(&manifest)
@@ -228,19 +276,15 @@ fn sibling_line(sib: &Sibling) -> Result<String, String> {
         .and_then(|n| n.as_str())
         .map(str::to_string)
         .ok_or_else(|| format!("{}: no [package] name", manifest.display()))?;
-    let rename = if declared == sib.key {
-        String::new()
-    } else {
-        format!("package = {}, ", toml_str(&declared))
-    };
+    let mut table = dependency_header(&sib.key);
+    if declared != sib.key {
+        table.push_str(&format!("package = {}\n", toml_str(&declared)));
+    }
     // the form the compiled build writes: forward slashes, no `\\?\` prefix, nothing `{:?}` would
     // escape
     let path = crate::cargo_toml::dependency_management::sanitize_path_for_toml(&gen);
-    Ok(format!(
-        "{} = {{ {rename}path = {} }}\n",
-        sib.key,
-        toml_str(&path)
-    ))
+    table.push_str(&format!("path = {}\n", toml_str(&path)));
+    Ok(table)
 }
 
 /// The packages whose Rust half the program can reach: the root package (named by its library name)
@@ -707,6 +751,7 @@ fn link_hosted(out: &mut PkgHalves) {
         .map(|c| (c.pkg_dir.clone(), c.dir_name.clone()))
         .collect();
     let mut notes = Vec::new();
+    let mut problems = Vec::new();
     for c in &mut out.crates {
         for h in &c.hosted {
             let Some((_, dep)) = crates.iter().find(|(d, _)| *d == h.dir) else {
@@ -717,15 +762,19 @@ fn link_hosted(out: &mut PkgHalves) {
                 ));
                 continue;
             };
-            c.cargo_toml.push_str(&format!(
-                "{} = {{ package = {}, path = {} }}\n",
-                h.key,
+            let table = format!(
+                "{}package = {}\npath = {}\n",
+                dependency_header(&h.key),
                 toml_str(dep),
                 toml_str(&format!("../{dep}"))
-            ));
+            );
+            if let Err(e) = add_dependency(&mut c.cargo_toml, &h.key, &table) {
+                problems.push(format!("package crate `{}`: {e}", c.dir_name));
+            }
         }
     }
     out.skipped.extend(notes);
+    out.problems.extend(problems);
 }
 
 /// The mounts of the Rust modules of one package: the modules the `.wj` sources import, and the
@@ -1289,7 +1338,7 @@ fn package_half(
         .collect();
     sources.push(lib_rs.clone());
     let cargo_toml = crate_manifest(&dir_name, dir, &cargo, &sources, &feature_table);
-    // the host always links the sibling's generated crate itself (`sibling_line`): a Cargo entry
+    // the host always links the sibling's generated crate itself (`sibling_table`): a Cargo entry
     // for a Windjammer package is not copied into the manifest (`dependency_lines`), and WJ0221
     // guarantees it is a declared `wj.toml` edge
     let is_local = |name: &str| all_modules.iter().any(|m| m.name == name) || is_wj_module(name);
