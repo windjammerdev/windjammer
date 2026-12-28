@@ -336,10 +336,19 @@ jobs:
             rust: beta
           - os: ubuntu-latest
             rust: nightly
+    env:
+      WJ_ECOSYSTEM: ${{ github.workspace }}/windjammer-ecosystem
     
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+
+      - name: Check out the ecosystem packages (the scripts under scripts/wj use them; tests/repo_wj_scripts_resolve_test.rs judges them)
+        uses: actions/checkout@v6
+        with:
+          repository: windjammerdev/windjammer-ecosystem
+          path: windjammer-ecosystem
+          persist-credentials: false
 
       - name: Fetch the trunk for the ratchet base guard
         uses: ./.github/actions/fetch-ratchet-base
