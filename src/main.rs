@@ -51,6 +51,7 @@ pub mod inference;
 pub mod interpreter; // Windjammerscript: tree-walking interpreter for fast iteration
 pub mod intrinsics; // ADR-0014 language intrinsics registry and surface-syntax fix
 pub mod ir;
+pub mod kernel; // S0-2 kernel front end: device subset checks and the typed kernel AST
 pub mod lexer;
 pub mod linter; // Windjammer-specific lints (performance, style, correctness)
 pub mod quiet_panics; // panic-probing callers: silence this thread's panic message, never the process-wide hook

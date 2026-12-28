@@ -31,6 +31,8 @@ pub fn stop(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
         format!("{n} iterator(s) used as a list (WJ0035): {rest} (`wj check --fix` adds the `.collect()`)")
     })?;
     gate(&super::for_iterable(program), true, emit, |n, _| format!("{n} `for` loop(s) over a value that is not iterable (WJ0210)"))?;
+    // the kernel front end: what device code may not do (WJ0300-WJ0305)
+    gate(&super::kernel_findings(program), false, emit, |n, _| format!("{n} kernel(s) use what device code cannot do (WJ0300-WJ0305)"))?;
     gate(&super::taint_findings(program), true, emit, |n, _| format!("{n} flow(s) of untrusted data into a command, file path or query (WJ0173)"))
 }
 

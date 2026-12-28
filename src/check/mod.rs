@@ -30,6 +30,7 @@ pub mod run_cache;
 pub mod shared_cache;
 mod std_calls;
 pub mod taint;
+mod kernels;
 mod loop_mutation;
 mod tasks;
 mod semantic;
@@ -250,6 +251,19 @@ fn std_names(program: &Program, modules: bool, paths: bool) -> Checked {
 /// The `WJ0210` diagnostics (a `for` loop over a value that is not iterable), exactly as `wj check` reports them.
 fn for_iterable(program: &Program) -> Checked {
     program.checked(silent(|| finish(project::for_iterable_only(&program.root, &parse_all(&program.sources)))))
+}
+
+/// The kernel front end's device-subset diagnostics (`WJ0300`-`WJ0305`) of the files that declare `@kernel` or `@tile`
+/// functions, exactly as `wj check` reports them (`kernels::device_subset`).
+fn kernel_findings(program: &Program) -> Checked {
+    program.checked(silent(|| {
+        let mut out = Vec::new();
+        for p in parse_all(&program.sources) {
+            let ix = crate::diagnostics::SourceIndex::new(p.file.clone(), &p.text);
+            kernels::device_subset(&p, &ix, &mut out);
+        }
+        finish(out)
+    }))
 }
 
 /// The `WJ0035` diagnostics (an iterator used as a list), exactly as `wj check` reports them.

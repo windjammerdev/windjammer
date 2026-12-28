@@ -11,8 +11,13 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// GPU shader files (`@vertex` / `@fragment` / `@compute`) use WGSL built-ins and are compiled by
-/// the shader pipeline, not the Rust one; the build skips them and so do the semantic checks.
+/// the shader pipeline, not the Rust one; the build skips them and so do the semantic checks. Kernel files
+/// (`@kernel` / `@tile`) call the kernel prelude, which only the kernel front end declares; `check/kernels.rs`
+/// checks them.
 pub(super) fn is_shader(p: &Parsed) -> bool {
+    if crate::kernel::has_kernels(&p.program) {
+        return true;
+    }
     p.program.items.iter().any(|i| match i {
         crate::parser::Item::Function { decl, .. } => decl
             .decorators
