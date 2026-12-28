@@ -392,12 +392,19 @@ mod real_only {
     #[cfg(feature = "software-adapter-for-tests")]
     #[test]
     fn a_real_lavapipe_reports_mesas_ids_and_is_refused_by_its_type() {
-        let Some(switched) = real_device() else { return };
+        let Some(switched) = real_device() else {
+            return;
+        };
         let info = switched.adapter_info();
         if !info.name.to_lowercase().contains("llvmpipe") {
             return; // not lavapipe: nothing to pin here
         }
-        assert_eq!((info.vendor, info.device, info.kind), (0x10005, 0, wj_gpu::DeviceKind::Cpu), "lavapipe reports: {:?}", info);
+        assert_eq!(
+            (info.vendor, info.device, info.kind),
+            (0x10005, 0, wj_gpu::DeviceKind::Cpu),
+            "lavapipe reports: {:?}",
+            info
+        );
         let e = wj_gpu::check_adapter(&info).unwrap_err();
         assert!(e.contains("its device type is cpu"), "{}", e);
         let anonymous = wj_gpu::AdapterInfo {
@@ -406,7 +413,11 @@ mod real_only {
             kind: wj_gpu::DeviceKind::Integrated,
             ..info.clone()
         };
-        assert_eq!(wj_gpu::check_adapter(&anonymous), Ok(()), "Mesa's ids alone must not refuse an adapter (Honeykrisp reports them)");
+        assert_eq!(
+            wj_gpu::check_adapter(&anonymous),
+            Ok(()),
+            "Mesa's ids alone must not refuse an adapter (Honeykrisp reports them)"
+        );
     }
 
     const DRAW_WGSL: &str = "struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\

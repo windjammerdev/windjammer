@@ -24,19 +24,30 @@ fn cpu_type_is_refused_even_with_an_innocent_name() {
 /// Mesa's 0x10005 is not refused by ids (see `honeykrisp_with_lavapipes_ids_is_admitted`).
 #[test]
 fn software_is_refused_by_vendor_and_device_ids_alone() {
-    for (vendor, device, what) in [
-        (0x1AE0, 0xC0DE, "swiftshader"),
-        (0x1414, 0x8C, "warp"),
-    ] {
-        for kind in [DeviceKind::Discrete, DeviceKind::Integrated, DeviceKind::Other] {
-            let err = check_adapter(&info_ids(kind, vendor, device))
-                .expect_err(&format!("{:#x}/{:#x} ({}) as {} was admitted", vendor, device, what, kind.name()));
+    for (vendor, device, what) in [(0x1AE0, 0xC0DE, "swiftshader"), (0x1414, 0x8C, "warp")] {
+        for kind in [
+            DeviceKind::Discrete,
+            DeviceKind::Integrated,
+            DeviceKind::Other,
+        ] {
+            let err = check_adapter(&info_ids(kind, vendor, device)).expect_err(&format!(
+                "{:#x}/{:#x} ({}) as {} was admitted",
+                vendor,
+                device,
+                what,
+                kind.name()
+            ));
             assert!(
-                err.contains("refusing software adapter") && err.contains(&format!("vendor {:#06x}, device {:#06x}", vendor, device)),
+                err.contains("refusing software adapter")
+                    && err.contains(&format!("vendor {:#06x}, device {:#06x}", vendor, device)),
                 "the refusal names the ids: {}",
                 err
             );
-            assert!(err.contains(what), "the refusal says which software adapter the ids are: {}", err);
+            assert!(
+                err.contains(what),
+                "the refusal says which software adapter the ids are: {}",
+                err
+            );
         }
     }
 }
@@ -46,8 +57,23 @@ fn software_is_refused_by_vendor_and_device_ids_alone() {
 /// and name layers.
 #[test]
 fn hardware_ids_are_accepted() {
-    for (vendor, device) in [(0x10DE, 0x2684), (0x1002, 0x744C), (0x8086, 0x56A0), (0x106B, 0x0), (0x10005, 0x0), (0x10005, 0x1234), (0x1AE0, 0x1), (0x1414, 0x8D), (0, 0)] {
-        assert!(check_adapter(&info_ids(DeviceKind::Discrete, vendor, device)).is_ok(), "{:#x}/{:#x}", vendor, device);
+    for (vendor, device) in [
+        (0x10DE, 0x2684),
+        (0x1002, 0x744C),
+        (0x8086, 0x56A0),
+        (0x106B, 0x0),
+        (0x10005, 0x0),
+        (0x10005, 0x1234),
+        (0x1AE0, 0x1),
+        (0x1414, 0x8D),
+        (0, 0),
+    ] {
+        assert!(
+            check_adapter(&info_ids(DeviceKind::Discrete, vendor, device)).is_ok(),
+            "{:#x}/{:#x}",
+            vendor,
+            device
+        );
     }
 }
 
@@ -80,7 +106,11 @@ fn lavapipe_with_the_same_ids_is_refused_by_type_and_name() {
     };
     let err = check_adapter(&lavapipe).unwrap_err();
     assert!(err.contains("its device type is cpu"), "{}", err);
-    let err = check_adapter(&AdapterInfo { kind: DeviceKind::Integrated, ..lavapipe }).unwrap_err();
+    let err = check_adapter(&AdapterInfo {
+        kind: DeviceKind::Integrated,
+        ..lavapipe
+    })
+    .unwrap_err();
     assert!(err.contains("software driver (llvmpipe)"), "{}", err);
 }
 
