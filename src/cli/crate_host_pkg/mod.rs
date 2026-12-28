@@ -1010,8 +1010,7 @@ fn module_sigs(
     let bytes = crate::interpreter::crate_host::sig::byte_monomorphs(&surface.text);
     let scope = Opaque {
         krate,
-        types: &[],
-        self_ty: None,
+        ..Opaque::default()
     };
     for f in &surface.fns {
         match crate_fn_sig_in(&scope, f) {
@@ -1302,8 +1301,7 @@ fn package_half(
             match crate_fn_sig_in(
                 &Opaque {
                     krate,
-                    types: &[],
-                    self_ty: None,
+                    ..Opaque::default()
                 },
                 d,
             ) {
