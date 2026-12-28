@@ -801,6 +801,8 @@ pub(crate) struct FastHits {
     pub(crate) stepinline: u64,
     /// Loop units that inline a pure helper call in expression position (`jit/inline_pure.rs`).
     pub(crate) inlinepure: u64,
+    /// Units whose inlined helper takes a vector of untyped literals as it is (`jit/inline_pure.rs`).
+    pub(crate) widebind: u64,
     /// Loop units with a counter increment lowered without its overflow check (`jit/ovf_elide.rs`).
     pub(crate) ovfelide: u64,
     /// Loop units with a row bounds check left out (`jit/bounds_elide.rs`).
@@ -864,7 +866,7 @@ macro_rules! fast_hits_counters {
         const _: () = assert!(std::mem::size_of::<FastHits>() == 8 * [$(stringify!($f)),*].len(), "a FastHits counter is missing from fast_hits_counters!");
     };
 }
-fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide);
+fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure widebind inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide);
 
 /// Counts of the slower paths the resolved engine took (`WJ_JIT_DEBUG`'s `[fallback]` line). Every one is correct,
 /// so no output shows it; `tests/interpreter_fallbacks_test.rs` holds each kernel's counts to its ledger.

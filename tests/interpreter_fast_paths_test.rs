@@ -22,13 +22,13 @@ const WJ: &str = env!("CARGO_BIN_EXE_wj");
 /// (program, the fast paths it must take).
 const CASES: &[(&str, &[&str])] = &[
     ("bench/interp/structs.wj", &["inline"]),
-    ("bench/interp/vecpass.wj", &["vecretag"]),
     ("tests/engine_parity/vec_retag.wj", &["vecretag"]),
     ("bench/interp/hashmap.wj", &["mapjit", "mapleanget", "mapleanins", "mapleantyped"]),
     ("tests/engine_parity/kmap_intdense_sweep.wj", &["mapleanget", "mapleanins", "mapleantyped"]),
     ("tests/engine_parity/jit_map_lean.wj", &["mapleanget", "mapleanins"]),
     ("tests/engine_parity/jit_map_ops.wj", &["mapjit"]),
     ("bench/interp/sieve.wj", &["packed", "packedidx", "packedstore", "packedread", "pushinl", "pushflush"]),
+    ("tests/engine_parity/jit_inline_pure_literals.wj", &["inlinepure", "widebind"]),
     ("tests/engine_parity/jit_push_inline.wj", &["pushinl", "pushflush"]),
     ("tests/engine_parity/jit_vec_view.wj", &["packed", "packedread", "packedstore"]),
     ("bench/interp/nbody.wj", &["vecresolve", "rowview", "placeargs", "fnunit", "hoisted"]),
@@ -79,10 +79,15 @@ struct Run {
 }
 
 fn run(program: &str, engine: &str, arm: Arm) -> Run {
+    run_env(program, engine, arm, &[])
+}
+
+fn run_env(program: &str, engine: &str, arm: Arm, env: &[(&str, &str)]) -> Run {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(program);
     let mut c = Command::new(WJ);
     c.args(["run", "--interpret", "--no-lint", "--engine", engine]).arg(&p).stdin(std::process::Stdio::null());
     arm.apply(c.env_remove("WJ_JIT").env("WJ_JIT_DEBUG", "1").env("WJ_JIT_LOOP_HOT", "0"));
+    c.envs(env.iter().copied());
     let o = c.output().unwrap();
     let err = String::from_utf8_lossy(&o.stderr);
     let line = err.lines().find_map(|l| l.strip_prefix("[fast] ")).unwrap_or_default().to_string();
@@ -108,6 +113,12 @@ fn every_fast_path_fires_on_its_programs() {
         problems.extend(silent(program, paths));
     }
     assert!(problems.is_empty(), "fast paths that silently fell back:\n{}", problems.join("\n"));
+}
+
+/// A run whose calls stay calls: a pure helper inlined into the loop reads its vector argument without a retag, so the
+/// retag tests switch the inlining off.
+fn run_calls(program: &str) -> Run {
+    run_env(program, "resolved", Arm::NONE, &[("WJ_JIT_INLINE_PURE", "0")])
 }
 
 /// Mutation self-test: with one path switched off the gate above fails for it, and the program still
@@ -151,7 +162,7 @@ fn the_vector_retag_happens_once_per_local() {
         ("tests/engine_parity/vec_retag_int.wj", 2),
     ];
     for (program, want) in RETAG {
-        let r = run(program, "resolved", Arm::NONE);
+        let r = run_calls(program);
         assert_eq!(count(&r, "vecretag"), Some(*want), "{program}: {:?}", r.counts);
     }
 }
@@ -175,13 +186,13 @@ fn the_downstream_vector_shapes_retag_at_most_once() {
     ];
     for (shape, want) in SHAPES {
         let program = format!("tests/engine_parity/vec_shape_{shape}.wj");
-        let r = run(&program, "resolved", Arm::NONE);
+        let r = run_calls(&program);
         assert_eq!(count(&r, "vecretag"), Some(*want), "{program}: {:?}", r.counts);
     }
-    let d = run("tests/engine_parity/vec_shape_d.wj", "resolved", Arm::NONE);
+    let d = run_calls("tests/engine_parity/vec_shape_d.wj");
     assert_eq!(count(&d, "packed"), Some(36), "a literal pushed into a typed packed vector must keep it packed: {:?}", d.counts);
     // float, i32 and u8 vectors: every literal push into a typed packing stays packed (8 pushes; the base build keeps 6)
-    let a = run("tests/engine_parity/vec_shape_adopt.wj", "resolved", Arm::NONE);
+    let a = run_calls("tests/engine_parity/vec_shape_adopt.wj");
     assert_eq!(count(&a, "packed"), Some(8), "{:?}", a.counts);
 }
 
