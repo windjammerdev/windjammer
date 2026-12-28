@@ -41,6 +41,7 @@ fn encode(k: &Kernel, data: &Data) -> Vec<u32> {
         (Data::Float(v), Width::F32) => v.iter().map(|x| (*x as f32).to_bits()).collect(),
         (Data::Float(v), Width::F64) => v.iter().flat_map(|x| split(x.to_bits())).collect(),
         (Data::Int(v), _) => v.iter().flat_map(|x| split(*x as u64)).collect(),
+        (Data::Resident { .. }, _) => unreachable!("the device binds resident buffers"),
     }
 }
 
