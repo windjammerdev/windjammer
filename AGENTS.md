@@ -35,7 +35,7 @@ Never run tests with `--all-features` (it silently disables many test files; use
 
 <!-- ignore: machine-level cache commands: they change the user's environment, so CI does not run them -->
 ```bash,ignore
-wj cache status | wj cache prune | wj cache path | wj cache setup
+wj cache status | wj cache gc [--dry-run] [--adopt DIR] | wj cache prune | wj cache path | wj cache setup
 export CARGO_TARGET_DIR="$(wj cache path)"
 ```
 Design: [docs/superpowers/specs/2026-09-04-shared-cargo-cache-design.md](docs/superpowers/specs/2026-09-04-shared-cargo-cache-design.md).

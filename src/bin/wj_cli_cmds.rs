@@ -188,6 +188,12 @@ fn cmd_optimize(file: Option<&std::path::Path>, pass: Option<&str>, list: bool, 
 }
 
 pub fn run(cli: Cli) -> Result<()> {
+    // Held to the end of the command: the machine-wide GC leaves a leased cache root alone. Not for `wj cache` (the
+    // GC itself must not lease the root it collects) nor for the commands that write nothing.
+    let _cache_root_lease = match cli.command {
+        Commands::Cache { .. } | Commands::Doctor { .. } | Commands::Version { .. } | Commands::InstallDev { .. } | Commands::SelfInstall { dry_run: true } => None,
+        _ => windjammer::cli::cache_gc::on_invocation(),
+    };
     if let Some(done) = toolchain_pre(&cli.command) { return done }
     match cli.command {
         Commands::New { name, template } => {
@@ -463,6 +469,8 @@ pub fn run(cli: Cli) -> Result<()> {
         Commands::Cache { action } => match action {
             CacheCommand::Path { verify } => windjammer::cli::cache::execute_path(verify)?,
             CacheCommand::Status => windjammer::cli::cache::execute_status()?,
+            CacheCommand::Gc { dry_run, adopt } => windjammer::cli::cache_gc::execute_gc(dry_run, &adopt)?,
+            CacheCommand::GcDaily => windjammer::cli::cache_gc::execute_daily_gc(),
             CacheCommand::Prune { aggressive, force, wait } => windjammer::cli::cache::execute_prune(aggressive, force, wait)?,
             CacheCommand::Warm => windjammer::cli::cache::execute_warm()?,
             CacheCommand::Setup => windjammer::cli::cache::execute_setup()?,

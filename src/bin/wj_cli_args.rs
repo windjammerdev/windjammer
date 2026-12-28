@@ -1007,8 +1007,21 @@ pub enum CacheCommand {
         #[arg(long)]
         verify: bool,
     },
-    /// Show cache sizes and free disk
+    /// Show this cache's sizes, then every cache root on the machine, their total, the budget and free disk
     Status,
+    /// Bring every cache root on the machine under the budget now (runs by itself once a day; never touches a root a build is using)
+    Gc {
+        /// Show what would be removed without deleting anything
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Also register this cache root from before wj kept an index (repeatable), dated by its own files, so the GC covers it
+        #[arg(long, value_name = "DIR")]
+        adopt: Vec<std::path::PathBuf>,
+    },
+    /// The automatic GC every wj invocation may start: runs only if none ran within the day, quiet, result in the GC log
+    #[command(name = "gc-daily", hide = true)]
+    GcDaily,
     /// Reclaim space (old incremental; aggressive when disk is low)
     Prune {
         /// Also clear debug incremental trees when reclaiming
