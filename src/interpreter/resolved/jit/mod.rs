@@ -180,6 +180,8 @@ impl Interpreter {
                 }
             }
             jit.module.finalize_definitions().ok()?;
+            // the members the filter above skipped
+            self.fast.jitreuse += (group.len() - code.len()) as u64;
             for g in &group {
                 let ptr = jit.module.get_finalized_function(ids[&key(g)]);
                 // a member an earlier group brought in is already kept

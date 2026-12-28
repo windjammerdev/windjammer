@@ -147,7 +147,13 @@ fn row(n: int) -> int {{
     assert!(main_loop_compiled(&p, &err), "main's loop did not run as machine code:\n{err}");
 }
 
-/// The callee is compiled first, for its own calls; the caller's group then finds it in the module.
+/// The callee is compiled first, on its own; a later group finds it in the module and calls it where it is.
+///
+/// Calls are counted in `try_jit` and a function is compiled on its 65th (`HOT` = 64). Each `stepped` call makes one
+/// `twice` call, then one `both` call, which makes two more `twice` calls: `twice` reaches its 65th call in the 22nd
+/// `stepped` call and is compiled alone (it calls nothing). `both` and `stepped` reach theirs in the 65th. The `for`
+/// keeps `stepped` out of the machine-code subset, so its group, if it is tried first, defines nothing. `both`'s group
+/// is `both` and `twice`, and the reuse filter skips `twice`: `jitreuse` counts it.
 #[test]
 fn a_callee_that_already_has_machine_code_is_used_again() {
     let helpers = r#"
@@ -160,16 +166,19 @@ fn both(n: int) -> int {
 }
 
 fn stepped(n: int) -> int {
-    if n < 250 {
-        return twice(n)
+    let mut r = twice(n)
+    for _ in 0..1 {
+        r = r + 1
     }
-    both(n)
+    r + both(n)
 }
 "#;
     let p = program(helpers, "stepped(i)");
-    same_with_and_without_machine_code(&p, "6\n1998\n400003\n");
+    same_with_and_without_machine_code(&p, "21\n2997\n400003\n");
     let err = debug_run(&p);
-    // a reused callee that was defined twice turns machine code off for the run: no call ran as machine code
+    // without the reuse filter `twice` is defined a second time, which turns machine code off for the run: nothing is
+    // reused and main's loop is not compiled (`twice`'s own calls already ran as machine code, so `jitcalls` is not 0)
+    assert!(counter(&err, "jitreuse") > 0, "no group reused a function an earlier group compiled:\n{err}");
     assert!(counter(&err, "jitcalls") > 0, "no call ran as machine code:\n{err}");
     assert!(main_loop_compiled(&p, &err), "main's loop did not run as machine code:\n{err}");
 }
