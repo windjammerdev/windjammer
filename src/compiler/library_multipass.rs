@@ -240,8 +240,7 @@ pub(crate) fn build_library_multipass(
     // PERFORMANCE: Parse all files once upfront and reuse ASTs across all pipeline
     // phases. Shader filtering uses parsed ASTs (no duplicate tokenization).
     let mut parsers: Vec<Parser> = Vec::with_capacity(sources.len());
-    let mut parsed_programs: Vec<crate::parser::Program<'static>> =
-        Vec::with_capacity(sources.len());
+    let mut parsed_programs: Vec<crate::parser::Program<'static>> = Vec::with_capacity(sources.len());
     let mut deferred_lint_errors: Vec<String> = Vec::new();
     for (file, source) in &sources {
         let (parser, program) = super::parse_wj_source(file, source)?;
@@ -251,6 +250,7 @@ pub(crate) fn build_library_multipass(
         parsed_programs.push(program);
         parsers.push(parser);
     }
+    std_stubs.drop_core_declared_structs(&mut sources, &mut parsers, &mut parsed_programs);
     profile_phase(&report, "Parse upfront", parse_start);
 
     let shader_filter_start = Instant::now();
@@ -304,7 +304,7 @@ pub(crate) fn build_library_multipass(
                 stale.iter().take(5).collect::<Vec<_>>()
             ));
         }
-        let user_count = sources.len() - needed_stdlib_modules.len();
+        let user_count = sources.len().saturating_sub(needed_stdlib_modules.len());
         crate::neprintln!(
             "✓ All {} source files up to date, skipping transpilation",
             user_count

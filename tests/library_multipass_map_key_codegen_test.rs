@@ -640,3 +640,87 @@ pub fn make_f64_map_from_int(n: int) -> HashMap<i64, f64> {
 
     test.assert_compiles_without_error();
 }
+
+/// A library of several files that imports `std::collections`: an untyped `HashMap::new()` counter whose keys are
+/// `i64` and which is returned as `HashMap<i64, i64>` must count in `i64`. With the stub's `struct HashMap` in the
+/// struct table, `HashMap::new()` read as a call on a program struct, the solver lost the value type, and the count
+/// came out `i32`.
+#[test]
+fn test_library_multipass_untyped_hashmap_counter_beside_i64_is_i64() {
+    let mut test = MultiFileTest::new();
+    test.add_file(
+        "stats/tally.wj",
+        r#"
+use std::collections::HashMap
+
+pub fn tally(ids: Vec<i64>) -> HashMap<i64, i64> {
+    let mut counts = HashMap::new()
+    for id in ids {
+        let mut seen = 0
+        if let Some(c) = counts.get(id) {
+            seen = c
+        }
+        counts.insert(id, seen + 1)
+    }
+    counts
+}
+"#,
+    );
+    test.add_file(
+        "stats/scale.wj",
+        r#"
+pub fn scale(x: i64) -> i64 {
+    x * 2
+}
+"#,
+    );
+
+    let map = test.compile().expect("library multipass compile should succeed");
+    let rs = map.get("stats/tally.rs").expect("tally.rs generated");
+    assert!(!rs.contains("i32"), "the count must not be typed i32 beside an i64 key. Got:\n{rs}");
+
+    test.assert_compiles_without_error();
+}
+
+/// A library of several files that imports `std::collections` and `std::time`: `std/time.wj` declares its own
+/// `Duration` whose `as_millis` is `i64`. The build must keep that stub struct (it is not a wrapper of the core
+/// `Duration`, which `as_millis` types as `u128`), so the widths declared in the stub reach the generated Rust and
+/// nothing is typed `u128`. Dropping stub structs by bare name drops `Duration` and its widths drift to `u128`.
+#[test]
+fn test_library_multipass_std_time_duration_beside_collections_keeps_declared_widths() {
+    let mut test = MultiFileTest::new();
+    test.add_file(
+        "timing/spans.wj",
+        r#"
+use std::collections::HashMap
+use std::time::Duration
+
+pub fn span_millis(d: Duration) -> i64 {
+    d.as_millis()
+}
+
+pub fn index_spans(ids: Vec<i64>) -> HashMap<i64, i64> {
+    let mut counts = HashMap::new()
+    for id in ids {
+        counts.insert(id, 1)
+    }
+    counts
+}
+"#,
+    );
+    test.add_file(
+        "timing/scale.wj",
+        r#"
+pub fn scale(x: i64) -> i64 {
+    x * 2
+}
+"#,
+    );
+
+    let map = test.compile().expect("library multipass compile should succeed");
+    let rs = map.get("timing/spans.rs").expect("spans.rs generated");
+    assert!(!rs.contains("u128"), "Duration's declared i64 widths must not drift to u128. Got:\n{rs}");
+    assert!(rs.contains("-> i64"), "span_millis keeps its i64 result. Got:\n{rs}");
+
+    test.assert_compiles_without_error();
+}
