@@ -216,10 +216,7 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
                     }
                     Item::Use { .. } => {}
                     Item::Struct { decl, .. } if decl.tuple_fields.is_none() && decl.type_params.is_empty() && is_value_struct(decl) => {
-                        let copy = decl.decorators.iter().any(|d| {
-                            d.is(crate::parser::ast::DecoratorKind::Derive)
-                                && d.arguments.iter().any(|(_, a)| matches!(a, crate::parser::ast::Expression::Identifier { name, .. } if name == "Copy"))
-                        });
+                        let copy = crate::parser::ast::DerivableTrait::Copy.derived_by(&decl.decorators);
                         values.push(ValueStruct { name: decl.name.clone(), fields: decl.fields.iter().map(|f| (f.name.clone(), f.field_type.clone())).collect(), copy });
                     }
                     Item::Struct { decl, .. } if decl.tuple_fields.is_none() && decl.type_params.is_empty() => {
@@ -335,6 +332,16 @@ mod tests {
         assert!(s.problems.is_empty(), "{:?}", s.problems);
         let copy: Vec<(&str, bool)> = s.values.iter().map(|v| (v.name.as_str(), v.copy)).collect();
         assert_eq!(copy, [("Two", true), ("Plain", false), ("Bare", false)]);
+    }
+
+    /// Copy is the derive's declared trait list, as codegen reads it: a grouped `@derive((Clone, Copy))` is Copy, and
+    /// `Copy` named by any other decorator is not a derive.
+    #[test]
+    fn copy_is_read_from_the_derive_trait_list_by_its_typed_id() {
+        let s = surface("@derive((Clone, Copy))\npub struct Grouped {\n    pub x: u32,\n}\n@serde(Copy)\npub struct Named {\n    pub x: u32,\n}\n");
+        assert!(s.problems.is_empty(), "{:?}", s.problems);
+        let copy: Vec<(&str, bool)> = s.values.iter().map(|v| (v.name.as_str(), v.copy)).collect();
+        assert_eq!(copy, [("Grouped", true), ("Named", false)]);
     }
 
     #[test]

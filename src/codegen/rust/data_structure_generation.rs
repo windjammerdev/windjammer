@@ -784,7 +784,10 @@ impl<'ast> CodeGenerator<'ast> {
     /// Integer width a field of the struct literal being generated imposes on its value's literals.
     fn struct_literal_field_int_target(&self, field_name: &str) -> Option<crate::parser::Type> {
         let struct_name = self.current_struct_literal_name.as_deref()?;
-        let field_type = self.lookup_struct_field_types(struct_name)?.get(field_name)?.clone();
+        let field_type = self
+            .struct_literal_field_types(struct_name)?
+            .get(field_name)?
+            .clone();
         Self::assignment_target_needs_int_codegen_context(&field_type).then_some(field_type)
     }
 

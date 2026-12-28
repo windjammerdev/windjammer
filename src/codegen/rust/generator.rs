@@ -405,6 +405,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) inline_module_names: std::collections::HashSet<String>,
     /// Inline modules containing the function being generated (its `AnalyzedFunction::module_path`, C3).
     pub(crate) current_module_path: Vec<String>,
+    /// Which struct each bare struct literal name means in each scope of the file (`struct_literal_scope.rs`).
+    pub(crate) struct_literal_scopes: super::struct_literal_scope::StructLiteralScopes,
     /// Callee expression address -> resolver definition path (`same_crate_callee.rs`, C3).
     pub(crate) call_targets: std::collections::HashMap<usize, String>,
     /// Methods whose self receiver was upgraded from Borrowed to MutBorrowed
@@ -646,6 +648,7 @@ impl<'ast> CodeGenerator<'ast> {
             ffi_module_aliases: std::collections::HashSet::new(),
             inline_module_names: std::collections::HashSet::new(),
             current_module_path: Vec::new(),
+            struct_literal_scopes: Default::default(),
             call_targets: std::collections::HashMap::new(),
             self_receiver_upgrades: std::collections::HashMap::new(),
             ir_cutover: IrCutoverConfig::production(),

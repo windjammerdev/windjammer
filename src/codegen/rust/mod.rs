@@ -36,6 +36,7 @@ mod function_formal_parameter_post;
 mod int_formal_scan_extra;
 mod let_statement_context;
 mod declared_type_scope;
+mod struct_literal_scope;
 mod program_facts;
 mod self_field_get_call;
 mod same_crate_callee;

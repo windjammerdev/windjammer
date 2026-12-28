@@ -80,6 +80,15 @@ pub(crate) struct IdiomScratch {
 }
 
 impl<'ast> CodeGenerator<'ast> {
+    /// `bound Name = Trait + Trait` declarations, before any item that names one is emitted.
+    pub(super) fn collect_bound_aliases(&mut self, program: &Program<'_>) {
+        for item in &program.items {
+            if let Item::BoundAlias { name, traits, .. } = item {
+                self.bound_aliases.insert(name.clone(), traits.clone());
+            }
+        }
+    }
+
     /// Hand-written trait impls (`impl PartialEq for T`) suppress the matching auto-derive.
     pub(super) fn collect_user_trait_impls(&mut self, program: &Program<'_>) {
         self.ensure_call_targets(program);

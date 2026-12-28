@@ -371,12 +371,8 @@ impl<'ast> CodeGenerator<'ast> {
 
         self.register_local_non_copy_declarations(program); // and runtime `Row` / `Connection` stubs (non-Copy Rust)
 
-        // Collect bound aliases first (bound Name = Trait + Trait)
-        for item in &program.items {
-            if let Item::BoundAlias { name, traits, .. } = item {
-                self.bound_aliases.insert(name.clone(), traits.clone());
-            }
-        }
+        self.collect_bound_aliases(program); // bound Name = Trait + Trait, first
+        self.bind_struct_literal_scopes(program);
 
         // Collect struct definitions for implicit self support
         let mut struct_fields: std::collections::HashMap<String, Vec<String>> =

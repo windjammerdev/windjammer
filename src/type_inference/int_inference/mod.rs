@@ -2,6 +2,7 @@
 ///
 /// Tracks constraints for integer literals and unifies them across expressions.
 /// Mirrors FloatInference architecture. Defaults to i32 for unknown contexts (Rust convention).
+use crate::metadata::{load_function_signatures_from_metadata, load_struct_fields_from_metadata};
 use crate::parser::ast::core::{Expression, Item, Statement};
 use crate::parser::ast::operators::BinaryOp;
 use crate::parser::ast::types::Type;
@@ -237,15 +238,13 @@ impl IntInference {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         for (crate_key, meta_dir) in &crates {
-            for (func_name, sig) in
-                crate::metadata::load_function_signatures_from_metadata(meta_dir)
-            {
+            for (func_name, sig) in load_function_signatures_from_metadata(meta_dir) {
                 let key = format!("{crate_key}::{func_name}");
                 if !func_name.contains("::") && !self.function_signatures.contains_key(&key) {
                     self.function_signatures.insert(key, sig);
                 }
             }
-            for (name, fields) in crate::metadata::load_struct_fields_from_metadata(meta_dir) {
+            for (name, fields) in load_struct_fields_from_metadata(meta_dir) {
                 std::sync::Arc::make_mut(&mut self.struct_field_types)
                     .entry(format!("{crate_key}::{name}"))
                     .or_insert(fields);
@@ -272,7 +271,7 @@ impl IntInference {
                 else {
                     continue;
                 };
-                let funcs = crate::metadata::load_function_signatures_from_metadata(&meta_dir);
+                let funcs = load_function_signatures_from_metadata(&meta_dir);
                 if module_path.len() == 1 {
                     // `use vs as v`: the crate is written `v::` here.
                     if let Some(a) = alias {
@@ -282,9 +281,7 @@ impl IntInference {
                                     .insert(format!("{a}::{func_name}"), sig);
                             }
                         }
-                        for (name, fields) in
-                            crate::metadata::load_struct_fields_from_metadata(&meta_dir)
-                        {
+                        for (name, fields) in load_struct_fields_from_metadata(&meta_dir) {
                             std::sync::Arc::make_mut(&mut self.struct_field_types)
                                 .entry(format!("{a}::{name}"))
                                 .or_insert(fields);
@@ -1227,7 +1224,7 @@ impl crate::type_inference::import_scope::ImportResolver for IntInference {
         let Some(dir) = self.external_crate_metadata_paths.get(krate) else {
             return Vec::new();
         };
-        crate::metadata::load_struct_fields_from_metadata(dir)
+        load_struct_fields_from_metadata(dir)
             .into_keys()
             .filter(|name| !name.contains("::"))
             .collect()
