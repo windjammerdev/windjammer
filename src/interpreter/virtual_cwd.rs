@@ -130,6 +130,7 @@ impl Interpreter {
 #[cfg(test)]
 mod tests {
     use super::PATH_ARGS;
+    use crate::interpreter::{Interpreter, Value};
     use crate::ir::effect_facts::kind::EffectKind;
     use crate::ir::effect_facts::sinks::{self, Res};
 
@@ -155,6 +156,35 @@ mod tests {
         assert!(
             missing.is_empty(),
             "sink path arguments missing from PATH_ARGS: {missing:?}"
+        );
+    }
+
+    /// An empty database name, `sqlite:` with nothing after it and `:memory:` name no file the program chose: they stay
+    /// as written. A relative file name, with or without its scheme and query, is rebased.
+    #[test]
+    fn database_urls_without_a_file_are_not_rebased() {
+        let mut it = Interpreter::new_capturing();
+        it.virtual_cwd = Some(std::path::PathBuf::from("/proj"));
+        let run = |url: &str| match &it
+            .in_program_cwd("db::connect", vec![Value::str(url.to_string())])[0]
+        {
+            Value::Str(s) => s.to_string(),
+            _ => panic!("not a string"),
+        };
+        for same in [
+            "",
+            "sqlite:",
+            "sqlite://",
+            ":memory:",
+            "sqlite::memory:",
+            "postgres://h/db",
+        ] {
+            assert_eq!(run(same), same);
+        }
+        assert_eq!(run("app.db"), "/proj/app.db");
+        assert_eq!(
+            run("sqlite://app.db?mode=rwc"),
+            "sqlite:///proj/app.db?mode=rwc"
         );
     }
 }

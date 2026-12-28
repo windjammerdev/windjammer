@@ -178,7 +178,7 @@ impl Program {
 
 /// The whole checker over `program`, as [`check_path`] runs it over a path, without the caches: one parse of each file,
 /// whatever the number of entry points that share the program (the interpreted `wj test` gate).
-pub fn check_program(program: &Program) -> Result<Checked> {
+pub(crate) fn check_program(program: &Program) -> Result<Checked> {
     let start = Instant::now();
     let found = run_with(&program.root, &program.sources, false, None).diagnostics;
     let mut checked = program.checked(found);

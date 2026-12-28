@@ -328,6 +328,24 @@ fn an_extern_nothing_defines_warns_w0021_and_only_a_call_to_it_fails() {
             bits.replace("    pkgrs_sum_ffi(v)", "    pkgrs_sumo_ffi(v)")
         ),
     );
+    // the checker stops a call to an extern the manifest does not grant, before the runtime trap
+    let o = wj(&dir, &["test", "--interpret", "tests"]);
+    let out = text(&o);
+    assert!(
+        !o.status.success()
+            && out.contains("error[WJ0044]")
+            && out.contains("extern `pkgrs_sumo_ffi`"),
+        "{out}"
+    );
+    // granted, the call reaches the runtime trap this test pins
+    let manifest = std::fs::read_to_string(dir.join("wj.toml")).unwrap();
+    write(
+        &dir.join("wj.toml"),
+        &manifest.replace(
+            "\"pkgrs_greet_ffi\", ",
+            "\"pkgrs_greet_ffi\", \"pkgrs_sumo_ffi\", ",
+        ),
+    );
     let o = wj(&dir, &["test", "--interpret", "tests"]);
     let out = text(&o);
     assert!(
