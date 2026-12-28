@@ -406,12 +406,13 @@ fn apply_trait_owned_string_restores_polluted_str_ref_on_trait_key() {
     );
 }
 
+/// A registry that holds only the module-qualified alias of a trait, as the library build registers it.
 #[test]
 fn apply_trait_owned_string_finds_module_qualified_alias_and_local_only_registry() {
-    let mut local = SignatureRegistry::new();
-    local.record_trait_method_key("CredentialAuthenticator::authenticate".into());
-    local.add_function(
-        "ports::CredentialAuthenticator::authenticate".into(),
+    let mut ports = SignatureRegistry::empty();
+    ports.record_trait_method_key("CredentialAuthenticator::authenticate".into());
+    ports.add_function(
+        "CredentialAuthenticator::authenticate".into(),
         FunctionSignature {
             name: "authenticate".into(),
             param_types: vec![Type::Custom("Self".into()), Type::String, Type::String],
@@ -431,6 +432,8 @@ fn apply_trait_owned_string_finds_module_qualified_alias_and_local_only_registry
             forwarding_borrow_params: None,
         },
     );
+    let mut local = SignatureRegistry::empty();
+    local.register_module_aliases(&ports, "ports", "ports");
     assert!(
         local.is_trait_method_key("ports::CredentialAuthenticator::authenticate"),
         "module-qualified alias must match recorded Trait::method key"
@@ -575,8 +578,9 @@ fn normalize_preserves_body_converged_borrow_for_instance_methods() {
     );
 }
 
+/// A `&str` in `param_types` alone does not make a call site lend: the callee's published formal does (`emission_contract`).
 #[test]
-fn impl_method_str_ref_wins_over_stale_owned_metadata() {
+fn text_formal_is_lent_once_the_callee_publishes_a_shared_reference() {
     let sig = FunctionSignature {
         name: "Squad::new".into(),
         param_types: vec![
@@ -596,8 +600,15 @@ fn impl_method_str_ref_wins_over_stale_owned_metadata() {
     };
     assert_eq!(
         effective_param_ownership_for_arg(&sig, 0),
+        OwnershipMode::Owned,
+        "a plain string formal is passed owned until the callee publishes `&str`"
+    );
+    let mut published = sig.clone();
+    published.emitted_rust_ref_params = Some(vec![true, true]);
+    assert_eq!(
+        effective_param_ownership_for_arg(&published, 0),
         OwnershipMode::Borrowed,
-        "converged &str param_types must borrow at call site even if param_ownership is stale Owned"
+        "a published `&str` formal is lent, whatever param_ownership says"
     );
     let mut normalized = sig.clone();
     normalize_owned_string_formal_for_call_site(&mut normalized);
@@ -884,9 +895,11 @@ fn stale_borrowed_metadata_on_owned_struct_param_is_owned() {
     );
 }
 
+/// `MutBorrowed` on a bare formal is `&mut T`. An owned `mut deps: AppDeps` is published as `Owned` with a
+/// not-a-reference emission, and only that passes by value.
 #[test]
-fn stale_mut_borrowed_on_owned_struct_formal_passes_by_value() {
-    let sig = FunctionSignature {
+fn mut_borrowed_struct_formal_is_lent_mutably_until_published_owned() {
+    let mut sig = FunctionSignature {
         name: "composition::handlers::create_journal_entry".to_string(),
         param_types: vec![Type::Custom("AppDeps".to_string())],
         formal_param_types: vec![Type::Custom("AppDeps".to_string())],
@@ -902,8 +915,15 @@ fn stale_mut_borrowed_on_owned_struct_formal_passes_by_value() {
     };
     assert_eq!(
         effective_param_ownership(&sig, 0),
+        OwnershipMode::MutBorrowed,
+        "a mutated formal is `&mut AppDeps`"
+    );
+    sig.param_ownership = vec![OwnershipMode::Owned];
+    sig.emitted_rust_ref_params = Some(vec![false]);
+    assert_eq!(
+        effective_param_ownership(&sig, 0),
         OwnershipMode::Owned,
-        "owned non-ref formals pass by value even when body analysis marked MutBorrowed"
+        "a published owned formal is passed by value"
     );
 }
 
