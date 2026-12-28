@@ -25,7 +25,7 @@ connected set: ring members that glob each other) are answered together, in `loo
 3. When the head is done, it is run again with the answers of the last run assumed, until a run gives the answers it
    assumed. For globs that is one run to find the names and one to confirm them. Then the whole cycle is kept at once.
 
-The memo key is (module, name, namespace, `explicit_only`); `explicit_only` flips the ADR-0040 child re-export rule.
+The memo key is (module, name, namespace, `skip_outside_globs`, `explicit_only`); `explicit_only` flips the ADR-0040 child re-export rule.
 `link_impls` clears the memo (the only `&mut self` step after collection that can add scopes).
 
 ## Answers that depend on the start
