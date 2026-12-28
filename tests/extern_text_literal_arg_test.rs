@@ -162,3 +162,38 @@ pub fn show() -> i32 {
         );
     }
 }
+
+/// A lowercase module-qualified call whose signature is found only under another module's key (`render::draw_label`
+/// registered for the call `ffi::draw_label`) is decided by that signature's declared `is_extern`, exactly as an
+/// exact match is: an extern declaration keeps its FFI conversion.
+#[test]
+fn a_qualified_call_matched_under_another_modules_key_follows_the_declared_extern() {
+    let source = r#"
+pub fn show() -> i32 {
+    ffi::draw_label("hello")
+}
+"#;
+    let generated = compile_with(
+        source,
+        &[("render::draw_label", text_fn_sig("draw_label", true, None))],
+    );
+    assert_keeps_ffi_conversion(&generated, "hello");
+}
+
+/// The same shape with a non-extern declaration never gets an FFI conversion.
+#[test]
+fn a_qualified_call_matched_under_another_modules_key_follows_a_non_extern_declaration() {
+    let source = r#"
+pub fn show() -> i32 {
+    ffi::draw_label("hello")
+}
+"#;
+    let generated = compile_with(
+        source,
+        &[("render::draw_label", text_fn_sig("draw_label", false, None))],
+    );
+    assert!(
+        !generated.contains("string_to_ffi"),
+        "a non-extern declaration gets no FFI conversion. Got:\n{generated}"
+    );
+}
