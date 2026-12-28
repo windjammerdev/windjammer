@@ -179,8 +179,7 @@ pub(crate) fn file_crate_struct_updates(
     let mut scopes = Vec::new();
     for (module, items) in import_scope::file_scopes(&program.items) {
         resolver.module = module.clone();
-        let declared = import_scope::declared_struct_names(items);
-        scopes.push((module, import_scope::bind_scope(items, &resolver), declared));
+        scopes.push((module, import_scope::bind_scope(items, &resolver)));
     }
     let mut updates: Vec<(String, Option<HashMap<String, Type>>)> = Vec::new();
     for (krate, structs) in crates {
@@ -194,10 +193,10 @@ pub(crate) fn file_crate_struct_updates(
         .filter(|n| !n.contains("::"))
         .collect();
     for name in crate_names {
-        let mut meanings = scopes.iter().map(|(module, scope, declared)| {
+        let mut meanings = scopes.iter().map(|(module, scope)| {
             (
                 module,
-                meaning(scope, declared.contains(name), module, name),
+                meaning(scope, scope.declared.contains(name), module, name),
             )
         });
         let root = meanings.next().and_then(|(_, m)| m);

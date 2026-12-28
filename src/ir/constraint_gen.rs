@@ -1513,9 +1513,14 @@ pub fn generate_constraints_typed(
 ) -> FunctionConstraints {
     // Inside an inline module that binds a struct name to another struct than the file's root, every bare lookup
     // reads that module's declaration (`import_scope::module_struct_view`).
-    let module_view = struct_field_types
-        .and_then(|fields| crate::type_inference::import_scope::module_struct_view(fields, &analyzed.module_path));
-    let mut walker = AstConstraintWalker::new(analyzed, registry, module_view.as_ref().or(struct_field_types));
+    let module_view = struct_field_types.and_then(|fields| {
+        crate::type_inference::import_scope::module_struct_view(fields, &analyzed.module_path)
+    });
+    let mut walker = AstConstraintWalker::new(
+        analyzed,
+        registry,
+        module_view.as_ref().or(struct_field_types),
+    );
     walker.core_surface = core_surface;
     walker.walk_body();
     walker.emit_return_field_consumption_constraints();

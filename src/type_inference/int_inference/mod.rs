@@ -486,8 +486,13 @@ impl IntInference {
             return None;
         }
         let base = type_name.split('<').next().unwrap_or(type_name);
-        if let Some(key) = self.current_scope().and_then(|scope| scope.bound.get(base)) {
-            if let Some(fields) = self.struct_field_types.get(key) {
+        // The scope's own declaration first, then its imports (`ScopeBindings::key_for`): inside `mod m` that declares
+        // `Eight`, a receiver `e.a` reads m's `Eight`, never the root's `use vs::*`.
+        let scoped = self
+            .current_scope()
+            .and_then(|scope| scope.key_for(&self.current_file_module_path, base));
+        if let Some(key) = scoped {
+            if let Some(fields) = self.struct_field_types.get(&key) {
                 return Some(fields);
             }
         }

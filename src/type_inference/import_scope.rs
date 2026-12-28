@@ -32,6 +32,24 @@ pub(crate) struct ScopeBindings {
     pub bound: HashMap<String, String>,
     /// Bare name -> the structs two globs bring in under it (sorted).
     pub ambiguous: HashMap<String, Vec<String>>,
+    /// The structs the scope declares itself: each wins over every `use` (`declared_struct_names`).
+    pub declared: HashSet<String>,
+}
+
+impl ScopeBindings {
+    /// The field-table key a bare struct `name` means in this scope, the module at `module`: the scope's own
+    /// declaration (`module::Name`), else the struct its `use` items bind the name to. None when the scope neither
+    /// declares nor imports it (or two globs leave it ambiguous). Every lookup of a bare name made inside the scope (a
+    /// literal, a field read, a method receiver) goes through here, so a module's own `struct` is never replaced by a
+    /// root import of the same name.
+    pub(crate) fn key_for(&self, module: &[String], name: &str) -> Option<String> {
+        if self.declared.contains(name) {
+            return Some(super::struct_field_registry::qualify_struct_key(
+                module, name,
+            ));
+        }
+        self.bound.get(name).cloned()
+    }
 }
 
 /// The field-table key of what a bare struct name means inside the inline module `module` when that scope binds it to
@@ -141,7 +159,11 @@ pub(crate) fn bind_scope(items: &[Item<'_>], resolver: &impl ImportResolver) -> 
     bound.extend(explicit.iter().map(|(n, k)| (n.clone(), k.clone())));
     bound.retain(|name, _| !declared.contains(name));
     ambiguous.retain(|name, _| !declared.contains(name) && !explicit.contains_key(name));
-    ScopeBindings { bound, ambiguous }
+    ScopeBindings {
+        bound,
+        ambiguous,
+        declared,
+    }
 }
 
 /// Every scope of a file, in source order: the root (`[]`, `items`) and each inline module by its path (`["m"]`,

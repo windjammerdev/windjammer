@@ -555,8 +555,14 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             .and_then(|_| fields.get(base.as_str()));
         // The struct the file imports under this name (a homonym in another module is another struct), or the path
         // the type is written with (`Vec<crate::port::MaterialData>`).
-        let imported = self.analyzed.imported_paths.get(base.rsplit("::").next().unwrap_or(&base));
-        let written = base.strip_prefix("crate::").filter(|b| b.contains("::")).and_then(|b| fields.get(b));
+        let imported = self
+            .analyzed
+            .imported_paths
+            .get(base.rsplit("::").next().unwrap_or(&base));
+        let written = base
+            .strip_prefix("crate::")
+            .filter(|b| b.contains("::"))
+            .and_then(|b| fields.get(b));
         let by_identity = module_bound.or(written).or_else(|| {
             imported.and_then(|p| {
                 fields
@@ -565,7 +571,14 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             })
         });
         let ty = by_identity
-            .or_else(|| crate::type_inference::struct_field_registry::lookup_struct_field_map(fields, &base, &HashMap::new(), &HashMap::new()))?
+            .or_else(|| {
+                crate::type_inference::struct_field_registry::lookup_struct_field_map(
+                    fields,
+                    &base,
+                    &HashMap::new(),
+                    &HashMap::new(),
+                )
+            })?
             .get(field)?;
         Some(strip_refs(ty).clone()).filter(|t| !contains_generic(t))
     }

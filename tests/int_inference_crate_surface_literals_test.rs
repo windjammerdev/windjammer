@@ -562,6 +562,39 @@ fn a_method_receiver_inside_a_module_takes_the_modules_struct() {
     );
 }
 
+/// A method on a parameter's field under a named root import (`use vs::Eight`): m's own `Eight` (or its own import)
+/// is the receiver's struct, never the root's named import.
+#[test]
+fn a_method_receiver_inside_a_module_beats_a_named_root_import() {
+    assert_module_reads_its_own_struct_under(
+        "use vs::Eight",
+        "    pub fn g(e: Eight) -> u16 {\n        e.a.max(47)\n    }\n",
+        "47_u16",
+        "47_u8",
+    );
+}
+
+/// A method on a field where the root imports no `Eight` at all: the module's binding alone types the receiver.
+#[test]
+fn a_method_receiver_inside_a_module_with_no_root_import_takes_the_modules_struct() {
+    let crates = [("vs", VS_LIB, VS_SURFACE), ("ws", WS_LIB, WS_SURFACE)];
+    for (binding, items) in MODULE_BINDINGS {
+        let main = format!(
+            "mod m {{\n{items}\n    pub fn g(e: Eight) -> u16 {{\n        e.a.max(49)\n    }}\n}}\n\nfn main() {{\n}}\n"
+        );
+        let (built, rust, _tmp) = build_app(&crates, &main);
+        built.unwrap_or_else(|e| panic!("{binding}: the program builds: {e:#}"));
+        assert!(
+            rust.contains("49_u16"),
+            "{binding}: `49_u16`, the width of m's Eight; got:\n{rust}"
+        );
+        assert!(
+            !rust.contains("49_u8"),
+            "{binding}: no root Eight is in scope; got:\n{rust}"
+        );
+    }
+}
+
 /// A field read of a loop element (`for e in es` with `es: Vec<Eight>`): the element's declared struct is m's.
 #[test]
 fn a_loop_elements_field_inside_a_module_takes_the_modules_struct() {
