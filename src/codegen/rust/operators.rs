@@ -125,8 +125,16 @@ pub fn bitwise_under_comparison(parent: &BinaryOp, child: &BinaryOp) -> bool {
 
 /// Whether `child`, as an operand of `parent`, must be wrapped in parentheses. The one rule behind every
 /// binary-expression path (statements and const/static/attribute initializers), so they cannot drift.
-pub fn binary_operand_needs_parens(parent: &BinaryOp, child: &BinaryOp, is_right: bool, parent_is_cmp: bool) -> bool {
-    let child_is_cmp = matches!(child, BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge);
+pub fn binary_operand_needs_parens(
+    parent: &BinaryOp,
+    child: &BinaryOp,
+    is_right: bool,
+    parent_is_cmp: bool,
+) -> bool {
+    let child_is_cmp = matches!(
+        child,
+        BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+    );
     op_precedence(child) < op_precedence(parent)
         || (parent_is_cmp && child_is_cmp)
         || bitwise_under_comparison(parent, child)

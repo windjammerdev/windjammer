@@ -1512,11 +1512,25 @@ impl<'ast> CodeGenerator<'ast> {
 
 impl<'ast> CodeGenerator<'ast> {
     /// One operand of a const/static/attribute `left op right`, parenthesized by the same rule as statements.
-    fn generate_immut_binary_operand(&self, parent: &BinaryOp, operand: &Expression, is_right: bool) -> String {
+    fn generate_immut_binary_operand(
+        &self,
+        parent: &BinaryOp,
+        operand: &Expression,
+        is_right: bool,
+    ) -> String {
         use crate::parser::ast::operators::BinaryOp;
         let text = self.generate_expression_immut(operand);
-        let Expression::Binary { op: child, .. } = operand else { return text };
-        let parent_is_cmp = matches!(parent, BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge);
-        if super::operators::binary_operand_needs_parens(parent, child, is_right, parent_is_cmp) { format!("({text})") } else { text }
+        let Expression::Binary { op: child, .. } = operand else {
+            return text;
+        };
+        let parent_is_cmp = matches!(
+            parent,
+            BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+        );
+        if super::operators::binary_operand_needs_parens(parent, child, is_right, parent_is_cmp) {
+            format!("({text})")
+        } else {
+            text
+        }
     }
 }

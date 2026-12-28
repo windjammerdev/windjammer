@@ -1339,7 +1339,8 @@ impl<'ast> CodeGenerator<'ast> {
         let Expression::Binary { op: child, .. } = operand else {
             return if is_right { self.generate_value_operand(operand) } else { self.generate_left_operand(operand) };
         };
-        let needs_parens = operators::binary_operand_needs_parens(op, child, is_right, parent_is_cmp);
+        let needs_parens =
+            operators::binary_operand_needs_parens(op, child, is_right, parent_is_cmp);
         let text = self.generate_expression(operand);
         if needs_parens { format!("({text})") } else { text }
     }

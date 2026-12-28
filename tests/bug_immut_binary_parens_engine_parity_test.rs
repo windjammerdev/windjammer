@@ -35,7 +35,11 @@ fn interpreted(dir: &Path) -> String {
         .arg(dir.join("main.wj"))
         .output()
         .expect("wj run --interpret");
-    assert!(o.status.success(), "interpreter failed:\n{}", String::from_utf8_lossy(&o.stderr));
+    assert!(
+        o.status.success(),
+        "interpreter failed:\n{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
     String::from_utf8_lossy(&o.stdout).to_string()
 }
 
@@ -51,7 +55,11 @@ fn emitted(dir: &Path) -> String {
         .args(["--no-cargo", "--no-lint"])
         .output()
         .expect("wj build");
-    assert!(b.status.success(), "wj build failed:\n{}", String::from_utf8_lossy(&b.stderr));
+    assert!(
+        b.status.success(),
+        "wj build failed:\n{}",
+        String::from_utf8_lossy(&b.stderr)
+    );
     fs::read_to_string(out.join("main.rs")).expect("main.rs")
 }
 
@@ -68,7 +76,11 @@ fn compiled(dir: &Path) -> String {
         .args(["--edition", "2021", "-A", "warnings"])
         .output()
         .expect("rustc");
-    assert!(c.status.success(), "generated Rust does not compile:\n{}", String::from_utf8_lossy(&c.stderr));
+    assert!(
+        c.status.success(),
+        "generated Rust does not compile:\n{}",
+        String::from_utf8_lossy(&c.stderr)
+    );
     let r = Command::new(&bin).output().unwrap();
     assert!(r.status.success());
     String::from_utf8_lossy(&r.stdout).to_string()
@@ -105,5 +117,10 @@ fn const_initializer_emits_parentheses() {
     write_files(tmp.path(), &[("main.wj", PROGRAM)]);
     let rs = emitted(tmp.path());
     assert!(rs.contains("A * (B + C)"), "grouping lost in const:\n{rs}");
-    assert!(rs.contains("16777216.0 + (1.0 + 1.0)") || rs.contains("16777216_f32 + (1_f32 + 1_f32)") || rs.contains("+ (1"), "same-operator grouping lost:\n{rs}");
+    assert!(
+        rs.contains("16777216.0 + (1.0 + 1.0)")
+            || rs.contains("16777216_f32 + (1_f32 + 1_f32)")
+            || rs.contains("+ (1"),
+        "same-operator grouping lost:\n{rs}"
+    );
 }
