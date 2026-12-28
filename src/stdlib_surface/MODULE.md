@@ -11,6 +11,7 @@ In: a method name and argument count. Out: a `Method` descriptor. For the loweri
 ## Invariants
 - One entry per (name, arity); Rust names are `wj_`-prefixed (they never collide with Rust std inherent methods).
 - `std/enumerable.wj` declares the same names (checked by `tests/enumerable_surface_test.rs`); `std/enumerable.wji` has one row per name plus the four keyed std methods (checked by `tests/enumerable_rows_test.rs`).
+- `int_method::IntMethod` has one id per method `trait Integer` declares with a receiver (generated into `int_method_id.rs`; `tests/int_method_ids_test.rs` keeps it fresh). A table with an answer per method matches it without a `_` arm.
 - The lowering vocabulary (`Guard`, `Hook`, `Modifier`, `Fact`, `Rule`) names type shapes and emitter capabilities, never std methods; its variant counts are pinned by `tests/std_lowering_table_test.rs` (G6). A malformed decorator is an error, never a dropped rule.
 
 ## Owns

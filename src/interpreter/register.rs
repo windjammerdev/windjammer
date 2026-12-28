@@ -39,13 +39,20 @@ pub(crate) struct Extensions {
 }
 
 impl Interpreter {
-    /// Is `module` (a body-level `use` overlay is its base module) allowed to call the extension methods of the
-    /// package rooted at `package`: its own package, or one it imports?
-    fn extension_visible(&self, module: usize, package: usize) -> bool {
+    /// The module of the source file or `mod` block that `module` belongs to: itself, unless it is the module of a
+    /// function-body `use`, which stands for the one it was written in.
+    pub(crate) fn enclosing_module(&self, module: usize) -> usize {
         let mut m = module;
         while let Some(f) = self.modules[m].fallback {
             m = f;
         }
+        m
+    }
+
+    /// Is `module` (a body-level `use` overlay is its base module) allowed to call the extension methods of the
+    /// package rooted at `package`: its own package, or one it imports?
+    fn extension_visible(&self, module: usize, package: usize) -> bool {
+        let m = self.enclosing_module(module);
         self.crate_root_module(m) == package
             || self
                 .extensions
@@ -379,18 +386,30 @@ impl Interpreter {
                 .is_some_and(|&m| self.crate_root_module(m) != package);
         for func in &block.functions {
             let f = self.func_from_decl(func, module, Some(&ty), &block.type_params);
-            if let (Some("From"), Some([src]), "from") =
-                (block.trait_name.as_deref(), block.trait_type_args.as_deref(), func.name.as_str())
-            {
-                self.from_impls.entry(ty.clone()).or_default().push((src.clone(), f.clone()));
+            if let (Some("From"), Some([src]), "from") = (
+                block.trait_name.as_deref(),
+                block.trait_type_args.as_deref(),
+                func.name.as_str(),
+            ) {
+                Rc::make_mut(self.from_impls.entry(ty.clone()).or_default())
+                    .push((src.clone(), f.clone()));
             }
-            if block.trait_name.as_deref().is_some_and(crate::type_classification::is_consuming_operator_trait) {
+            if block
+                .trait_name
+                .as_deref()
+                .is_some_and(crate::type_classification::is_consuming_operator_trait)
+            {
                 let rhs = block
                     .trait_type_args
                     .as_deref()
                     .and_then(|a| a.first().cloned())
                     .unwrap_or_else(|| Type::Custom(block.type_name.clone()));
-                self.op_impls.entry((ty.clone(), func.name.clone())).or_default().push((rhs, f.clone()));
+                Rc::make_mut(
+                    self.op_impls
+                        .entry((ty.clone(), func.name.clone()))
+                        .or_default(),
+                )
+                .push((rhs, f.clone()));
             }
             if let Some(tr) = &tr_key {
                 // trait-qualified key disambiguates e.g. Display::fmt vs Debug::fmt

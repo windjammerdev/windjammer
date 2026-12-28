@@ -25,14 +25,19 @@ impl Interpreter {
         Some(intr)
     }
 
-    /// Is `name` bound in `module`: its own function, an import, a glob-imported std function,
-    /// or (for a function-body `use` overlay) any of those in the module it was written in?
+    /// Is `name` bound in `module` (its own function, an import, a glob-imported std function), or in the module a
+    /// function-body `use` was written in?
     fn module_binds_name(&self, module: usize, name: &str) -> bool {
-        let m = &self.modules[module];
-        m.funcs.contains_key(name)
-            || m.imports.contains_key(name)
-            || m.std_globs.iter().any(|g| self.builtins.has_function(&format!("{g}::{name}")))
-            || m.fallback.is_some_and(|f| self.module_binds_name(f, name))
+        [module, self.enclosing_module(module)]
+            .into_iter()
+            .any(|m| {
+                let m = &self.modules[m];
+                m.funcs.contains_key(name)
+                    || m.imports.contains_key(name)
+                    || m.std_globs
+                        .iter()
+                        .any(|g| self.builtins.has_function(&format!("{g}::{name}")))
+            })
     }
 
     /// Evaluate a registry intrinsic. `whole` is the call/macro node (panic and `debug` location).

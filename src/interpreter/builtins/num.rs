@@ -315,6 +315,17 @@ fn register_int(r: &mut Registry) {
         let s = x + y;
         Ok(Value::tuple(vec![Value::Int(t.wrap(s), t), Value::Bool(!t.fits(s))]))
     });
+    int_pure!(r, "overflowing_sub", |_, v, a| {
+        let (x, t) = int_of(v);
+        let (y, _) = int_of(&arg(&a, 0, "overflowing_sub")?);
+        let t = ty_with(t, &a);
+        // `i128` itself may overflow; every other width fits it
+        let (d, wrapped) = x.overflowing_sub(y);
+        Ok(Value::tuple(vec![
+            Value::Int(t.wrap(d), t),
+            Value::Bool(wrapped || !t.fits(d)),
+        ]))
+    });
     int_pure!(r, "overflowing_mul", |_, v, a| {
         let (x, t) = int_of(v);
         let (y, _) = int_of(&arg(&a, 0, "overflowing_mul")?);
@@ -446,22 +457,20 @@ fn register_int(r: &mut Registry) {
     });
     int_pure!(r, "next_power_of_two", |_, v, _| {
         let (n, t) = int_of(v);
-        let mut p: i128 = 1;
-        while p < n {
-            p <<= 1;
+        let exponent = if n <= 1 { 0 } else { (n - 1).ilog2() + 1 };
+        match 1i128.checked_shl(exponent) {
+            Some(p) if p > 0 && t.fits(p) => Ok(Value::Int(p, t)),
+            _ => Err(panic_ctl("attempt to add with overflow")),
         }
-        Ok(Value::Int(p, t))
     });
     int_pure!(r, "isqrt", |_, v, _| {
         let (n, t) = int_of(v);
-        let mut x = (n as f64).sqrt() as i128;
-        while x * x > n {
-            x -= 1;
+        match n.checked_isqrt() {
+            Some(root) => Ok(Value::Int(root, t)),
+            None => Err(panic_ctl(
+                "argument of integer square root cannot be negative",
+            )),
         }
-        while (x + 1) * (x + 1) <= n {
-            x += 1;
-        }
-        Ok(Value::Int(x, t))
     });
     for name in ["min", "max"] {
         let _ = name;
