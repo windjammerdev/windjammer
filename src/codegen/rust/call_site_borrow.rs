@@ -404,21 +404,31 @@ pub fn expression_is_copy_literal(arg_expr: &Expression) -> bool {
 }
 
 pub fn expression_is_string_literal(arg_expr: &Expression) -> bool {
-    matches!(
-        arg_expr,
+    string_literal_of(arg_expr).is_some()
+}
+
+/// The text literal `arg_expr` is, directly or as `"lit".to_string()`.
+pub fn string_literal_of<'e>(arg_expr: &'e Expression) -> Option<&'e Literal> {
+    match arg_expr {
         Expression::Literal {
-            value: Literal::String(_),
+            value: lit @ Literal::String(_),
             ..
-        }
-    ) || matches!(
-        arg_expr,
+        } => Some(lit),
         Expression::MethodCall { method, object, .. }
-        if crate::type_classification::is_language_level_owned_string_convert(method.as_str())
-            && matches!(
-                &**object,
-                Expression::Literal { value: Literal::String(_), .. }
-            )
-    )
+            if crate::type_classification::is_language_level_owned_string_convert(
+                method.as_str(),
+            ) =>
+        {
+            match &**object {
+                Expression::Literal {
+                    value: lit @ Literal::String(_),
+                    ..
+                } => Some(lit),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 /// User wrote `*binding` on a Copy pointee — strip spurious `.clone()` on the binding

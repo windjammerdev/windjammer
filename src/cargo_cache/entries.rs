@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 
 /// The wall clock for age-based eviction: the one read every prune shares (native `wj cache prune` only; the browser
 /// build never reaches this module). New pruning code asks this, so `tests/wasm_clock_sites.txt` stays at its count.
-fn wall_now() -> SystemTime {
+pub(super) fn wall_now() -> SystemTime {
     SystemTime::now()
 }
 
