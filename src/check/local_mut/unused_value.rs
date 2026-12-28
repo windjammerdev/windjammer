@@ -2,7 +2,7 @@
 //!
 //! Such a block gives nothing, so the value is lost. It may have been meant as the function's result
 //! (`if n == 1 { match kind { .. } }`), or the call may have been made for what it does (`seen.insert(x)`). The program
-//! says which: `return ..` or `let _ = ..`. A value ended with `;` is discarded on purpose and is accepted.
+//! says which: `return ..` or `let _ = ..`. A `;` after the value says neither, so `e;` is reported like `e`.
 //!
 //! The walk (`walk.rs`) follows the last statement of each such block to the values it can end with, through
 //! `if`/`else`, `match` and `if let`, and types them from declarations. A call whose result no declaration gives is not
@@ -409,13 +409,13 @@ struct Source<'a> {
 }
 
 /// The text of a value: its bytes, and whether it is the body of a match arm written without braces.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Written {
     start: usize,
     end: usize,
     bare_arm: bool,
-    /// Ended with `;`: discarded on purpose.
-    discarded: bool,
+    /// The `;`s after the value: the fix writes `let _ = e` in place of `e;`.
+    semicolons: Vec<usize>,
 }
 
 impl Source<'_> {
@@ -423,9 +423,6 @@ impl Source<'_> {
         let Some(whole) = self.statement(&t.at) else {
             return;
         };
-        if whole.discarded {
-            return;
-        }
         let values: Vec<(&Leaf, Written)> = t
             .leaves
             .iter()
@@ -438,7 +435,6 @@ impl Source<'_> {
                         .map_or_else(|| self.statement(&l.at), |end| self.arm(end))?,
                 ))
             })
-            .filter(|(_, w)| !w.discarded)
             .collect();
         let Some((
             Leaf {
@@ -465,17 +461,17 @@ impl Source<'_> {
                 Ends::Value(Some(t)) if *t != Type::Infer => Some(t),
                 _ => None,
             });
-            out.push(self.diagnostic(t, ty.or(first.as_ref()), whole));
+            out.push(self.diagnostic(t, ty.or(first.as_ref()), &whole));
             return;
         }
         for (l, w) in values {
             if let Ends::Value(ty) = &l.ends {
-                out.push(self.diagnostic(t, ty.as_ref(), w));
+                out.push(self.diagnostic(t, ty.as_ref(), &w));
             }
         }
     }
 
-    fn diagnostic(&self, t: &Tail, ty: Option<&Type>, w: Written) -> Diagnostic {
+    fn diagnostic(&self, t: &Tail, ty: Option<&Type>, w: &Written) -> Diagnostic {
         let block = if matches!(t.place, Place::If | Place::IfLet) {
             "an `if` without `else`"
         } else {
@@ -523,11 +519,16 @@ impl Source<'_> {
             span: self.ix.span(at, at),
             replacement: text.to_string(),
         };
-        let edits = if w.bare_arm {
+        let mut edits = if w.bare_arm {
             vec![insert(w.start, "{ let _ = "), insert(w.end, " }")]
         } else {
             vec![insert(w.start, "let _ = ")]
         };
+        // `let _ = e` says it: the `;` goes
+        edits.extend(w.semicolons.iter().map(|&at| Edit {
+            span: self.ix.span(at, at + 1),
+            replacement: String::new(),
+        }));
         d = d.with_fix(Fix {
             description: "discard the value".to_string(),
             applicability,
@@ -545,10 +546,14 @@ impl Source<'_> {
 
     /// The text of a block's last statement.
     fn statement(&self, at: &At) -> Option<Written> {
-        let end = at.end.as_ref().map(|l| self.ix.offset(l.line, l.column))?;
-        let (end, before) = self.back(end);
-        let after = self.forward(end);
-        let discarded = before || self.text[after..].starts_with(';');
+        let parsed = at.end.as_ref().map(|l| self.ix.offset(l.line, l.column))?;
+        // the `;`s on either side of where the parser saw the statement end
+        let (end, mut semicolons) = self.back(parsed);
+        let mut after = self.forward(parsed);
+        while self.text[after..].starts_with(';') {
+            semicolons.push(after);
+            after = self.forward(after + 1);
+        }
         let (start, bare_arm) = match at.before.as_ref().map(|l| self.ix.offset(l.line, l.column)) {
             Some(b) => (b, false),
             None => self.opening(end)?,
@@ -561,7 +566,7 @@ impl Source<'_> {
             start,
             end,
             bare_arm,
-            discarded,
+            semicolons,
         })
     }
 
@@ -582,7 +587,7 @@ impl Source<'_> {
             start,
             end: self.back(end).0,
             bare_arm: true,
-            discarded: false,
+            semicolons: Vec::new(),
         }
     }
 
@@ -638,9 +643,9 @@ impl Source<'_> {
         }
     }
 
-    /// Where the code before `at` ends, and whether a `;` ended it.
-    fn back(&self, mut at: usize) -> (usize, bool) {
-        let mut semicolon = false;
+    /// Where the code before `at` ends, stepping over `;`s, and where those are.
+    fn back(&self, mut at: usize) -> (usize, Vec<usize>) {
+        let mut semicolons = Vec::new();
         loop {
             let trimmed = self.text[..at].trim_end();
             match self
@@ -651,10 +656,10 @@ impl Source<'_> {
             {
                 Some(r) => at = r.0,
                 None if trimmed.ends_with(';') => {
-                    semicolon = true;
                     at = trimmed.len() - 1;
+                    semicolons.push(at);
                 }
-                None => return (trimmed.len(), semicolon),
+                None => return (trimmed.len(), semicolons),
             }
         }
     }

@@ -1,5 +1,6 @@
 //! An `if` without `else` or a loop body that ends with a value is WJ0003 (rustc E0308), a call's value included,
-//! in `wj check` and in both engines, before anything runs. `let _ =`, `return` and `;` say what the value is for.
+//! in `wj check` and in both engines, before anything runs. `let _ =` and `return` say what the value is for; a `;`
+//! after it says neither.
 
 #[path = "common/scratch.rs"]
 mod scratch;
@@ -118,13 +119,18 @@ fn a_for_body_does_not_end_with_a_value() {
         "    for i in 0..3 {\n        risky(i)\n    }",
         "risky(i)",
     );
+    refused(
+        "for_semicolon",
+        "    for i in 0..3 {\n        seen.insert(i, i);\n    }",
+        "seen.insert",
+    );
 }
 
 #[test]
 fn a_block_that_ends_with_nothing_or_says_so_runs() {
     let body = "    if n == 1 { list.push(4) }
     if n == 2 { println(\"two\") }
-    for i in 0..2 { seen.insert(i, i); }
+    for i in 0..2 { seen.insert(i, i); println(\"${i}\"); }
     for i in 2..4 { let _ = seen.insert(i, i) }
     while n < 3 { n = next(n) }
     if let Some(x) = list.pop() { println(\"${x}\") }
@@ -153,17 +159,18 @@ fn a_match_with_one_valued_arm_is_reported_once() {
     assert_eq!(text.matches("error[WJ0003]").count(), 1, "{text}");
 }
 
-/// `wj fix` writes `let _ =` where that is the only reading. It leaves a value that `return` would also fit, and one
-/// that can hold an error.
+/// `wj fix` writes `let _ =` where that is the only reading, in place of a `;` after the value too. It leaves a value
+/// that `return` would also fit, and one that can hold an error.
 #[test]
 fn wj_fix_discards_what_can_only_be_discarded() {
-    let before = "fn pick(n: int) -> int {\n    if n == 1 { match n { 1 => 10, _ => 20 } }\n    n\n}\n\nfn risky(n: int) -> Result<int, string> { Ok(n) }\n\nfn main() {\n    let mut seen: HashMap<int, int> = HashMap::new()\n    for i in 0..3 {\n        // the last word\n        seen.insert(i, i) // kept\n    }\n    for i in 0..3 { risky(i) }\n    if seen.len() == 3 {\n        match seen.len() {\n            3 => pick(3),\n            _ => {}\n        }\n    }\n}\n";
+    let before = "fn pick(n: int) -> int {\n    if n == 1 { match n { 1 => 10, _ => 20 } }\n    n\n}\n\nfn risky(n: int) -> Result<int, string> { Ok(n) }\n\nfn main() {\n    let mut seen: HashMap<int, int> = HashMap::new()\n    for i in 0..3 {\n        // the last word\n        seen.insert(i, i) // kept\n    }\n    for i in 0..3 { risky(i) }\n    for i in 3..5 { seen.insert(i, i); }\n    if seen.len() == 3 {\n        match seen.len() {\n            3 => pick(3),\n            _ => {}\n        }\n    }\n}\n";
     let after = before
         .replace(
             "seen.insert(i, i) // kept",
             "let _ = seen.insert(i, i) // kept",
         )
-        .replace("3 => pick(3),", "3 => { let _ = pick(3) },");
+        .replace("3 => pick(3),", "3 => { let _ = pick(3) },")
+        .replace("{ seen.insert(i, i); }", "{ let _ = seen.insert(i, i) }");
     let (_, text, fixed) = wj(before, "fix", &["fix"]);
     assert_eq!(fixed, after, "{text}");
     assert!(

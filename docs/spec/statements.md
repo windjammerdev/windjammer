@@ -233,7 +233,7 @@ n=1
 n=0
 ```
 
-**SPEC-STMT-014** An `if` without `else` (`if let` included) and the body of `loop`, `while`, `while let` and `for` give nothing. A last statement with a value there, a call's value included, is a compile-time error, WJ0003, the same in `wj check`, `wj build` and `wj run`: the value would be lost without a word. The program says what it is for: `let _ = e` throws it away, `return e` leaves the function with it, and `e;` throws it away as in Rust. A call that returns nothing, an assignment, and an `if`/`else` or `match` whose every branch ends that way are fine. A call whose result type no declaration gives is not judged.
+**SPEC-STMT-014** An `if` without `else` (`if let` included) and the body of `loop`, `while`, `while let` and `for` give nothing. A last statement with a value there, a call's value included, is a compile-time error, WJ0003, the same in `wj check`, `wj build` and `wj run`: the value would be lost without a word. The program says what it is for: `let _ = e` throws it away and `return e` leaves the function with it. A `;` after the value says neither: `e;` there is the same error as `e`. A call that returns nothing, an assignment, and an `if`/`else` or `match` whose every branch ends that way are fine. A call whose result type no declaration gives is not judged.
 
 <!-- example: tests/spec/statements/SPEC-STMT-014.wj -->
 ```windjammer
