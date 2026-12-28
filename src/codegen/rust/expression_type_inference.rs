@@ -117,13 +117,8 @@ impl<'ast> CodeGenerator<'ast> {
             _ => return None,
         };
         let base_name = type_name.split('<').next().unwrap_or(type_name);
-        // A type this file `use`s from another module is that module's declaration: resolve it through
-        // the import's qualified key before any bare-name lookup.
-        self.idiom
-            .imported_crate_types
-            .get(base_name)
-            .and_then(|key| self.struct_field_types.get(key))
-            .or_else(|| self.struct_field_types.get(type_name))
+        self.struct_field_types
+            .get(type_name)
             .or_else(|| self.struct_field_types.get(base_name))
             .and_then(|fields| fields.get(field).cloned())
     }
