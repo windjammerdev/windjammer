@@ -173,6 +173,24 @@ impl Interpreter {
     /// `None`: not a const, so the pattern binds. A const whose value cannot be evaluated matches nothing.
     fn const_pattern_eq(&mut self, name: &str, v: &Value) -> Option<bool> {
         let (m, n) = self.pattern_const(self.scope.module, name)?;
+        // An enum value whose enum declares a variant of this name, tested against a const of another
+        // type: the name is that variant, not the unrelated const, so the variant pattern decides.
+        if let Value::Enum(e) = super::place::deref_value(v.clone()).as_ref().unwrap_or(v) {
+            let declares = self
+                .enums
+                .get(&*e.ty)
+                .is_some_and(|d| d.variants.iter().any(|x| x.name == name));
+            if declares {
+                let same_enum = self
+                    .global_value(m, &n)
+                    .ok()
+                    .and_then(|w| super::place::deref_value(w).ok())
+                    .is_some_and(|w| matches!(&w, Value::Enum(c) if c.ty == e.ty));
+                if !same_enum {
+                    return None;
+                }
+            }
+        }
         let Some(want) = self
             .global_value(m, &n)
             .ok()

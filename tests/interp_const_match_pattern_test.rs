@@ -282,3 +282,73 @@ fn const_named_like_an_unrelated_variant_compares_by_value() {
         );
     }
 }
+
+/// The matched value is an enum that declares a variant of the const's name: the name is the variant,
+/// so a `Slot` value matches `EMPTY` as the variant, whatever unrelated const `EMPTY` is in scope.
+const VARIANT_WINS: &str = r#"
+const EMPTY: int = 0
+
+enum Slot {
+    EMPTY,
+    Full,
+}
+
+fn slot(s: Slot) {
+    match s {
+        EMPTY => println("slot-empty"),
+        Full => println("slot-full"),
+    }
+}
+
+fn main() {
+    slot(Slot::EMPTY)
+    slot(Slot::Full)
+}
+"#;
+
+#[test]
+fn enum_value_matches_its_own_variant_over_an_unrelated_const() {
+    let d = project(&[("src/main.wj", VARIANT_WINS)]);
+    let want = "slot-empty\nslot-full\n";
+    for engine in [None, Some("walker"), Some("resolved")] {
+        assert_eq!(
+            interpreted(d.path(), engine),
+            want,
+            "interpreted (engine {engine:?})"
+        );
+    }
+}
+
+/// A genuine const pattern still compares by value when an enum with a same-named variant exists.
+const CONST_STILL_MATCHES: &str = r#"
+const EMPTY: int = 0
+
+enum Slot {
+    EMPTY,
+    Full,
+}
+
+fn describe(x: int) {
+    match x {
+        EMPTY => println("empty"),
+        _ => println("other"),
+    }
+}
+
+fn main() {
+    describe(0)
+    describe(7)
+}
+"#;
+
+#[test]
+fn genuine_const_pattern_still_compares_by_value() {
+    let d = project(&[("src/main.wj", CONST_STILL_MATCHES)]);
+    for engine in [None, Some("walker"), Some("resolved")] {
+        assert_eq!(
+            interpreted(d.path(), engine),
+            "empty\nother\n",
+            "interpreted (engine {engine:?})"
+        );
+    }
+}
