@@ -36,8 +36,17 @@ pub trait Walked {
 }
 
 /// The files reached from `entry` (first), each with its module path, loaded by `load` (`None`: not followed, left out).
-pub fn walk<T: Walked, E>(entry: &Path, start: &Start, reach: Reach, memo: &FsMemo, mut load: impl FnMut(&SourceFile) -> Result<Option<T>, E>) -> Result<Vec<(SourceFile, T)>, E> {
-    let first = SourceFile { module_path: start.module_path.clone(), file: entry.to_path_buf() };
+pub fn walk<T: Walked, E>(
+    entry: &Path,
+    start: &Start,
+    reach: Reach,
+    memo: &FsMemo,
+    mut load: impl FnMut(&SourceFile) -> Result<Option<T>, E>,
+) -> Result<Vec<(SourceFile, T)>, E> {
+    let first = SourceFile {
+        module_path: start.module_path.clone(),
+        file: entry.to_path_buf(),
+    };
     let mut out: Vec<(SourceFile, T)> = Vec::new();
     if let Some(t) = load(&first)? {
         out.push((first, t));
@@ -58,8 +67,16 @@ pub fn walk<T: Walked, E>(entry: &Path, start: &Start, reach: Reach, memo: &FsMe
                     if seen.contains(&prefix) {
                         continue;
                     }
-                    let Some(file) = start.roots.iter().find_map(|r| memo.module_file(r, &prefix)) else {
-                        if start.roots.iter().any(|r| r.join(prefix.join("/")).is_dir()) {
+                    let Some(file) = start
+                        .roots
+                        .iter()
+                        .find_map(|r| memo.module_file(r, &prefix))
+                    else {
+                        if start
+                            .roots
+                            .iter()
+                            .any(|r| r.join(prefix.join("/")).is_dir())
+                        {
                             continue; // a directory module without mod.wj: keep walking
                         }
                         break;
@@ -107,7 +124,9 @@ pub fn reached_files(entry: &Path) -> Vec<SourceFile> {
 pub fn reached_files_in(entry: &Path, memo: &FsMemo) -> Vec<SourceFile> {
     let found: Result<_, std::convert::Infallible> = crate::quiet_panics::quietly(|| {
         let start = start_of_in(entry, memo, || declares_main(memo.whole(entry).items()));
-        walk(entry, &start, Reach::Build, memo, |s| Ok(Some(memo.items(&s.file))))
+        walk(entry, &start, Reach::Build, memo, |s| {
+            Ok(Some(memo.items(&s.file)))
+        })
     });
     let Ok(found) = found;
     let mut out: Vec<SourceFile> = Vec::with_capacity(found.len());
@@ -235,7 +254,11 @@ pub fn path_under(roots: &[PathBuf], file: &Path) -> Vec<String> {
 /// [`path_under`] with what `memo` already knows.
 pub fn path_under_in(roots: &[PathBuf], file: &Path, memo: &FsMemo) -> Vec<String> {
     let file = memo.canon(file);
-    let base = roots.iter().map(|r| memo.canon(r)).filter(|r| file.starts_with(r)).max_by_key(|r| r.components().count());
+    let base = roots
+        .iter()
+        .map(|r| memo.canon(r))
+        .filter(|r| file.starts_with(r))
+        .max_by_key(|r| r.components().count());
     match base {
         Some(b) => crate::resolve::module_path_from_file(&b, &file),
         None => file.file_stem().map(|s| vec![s.to_string_lossy().to_string()]).unwrap_or_default(),
@@ -258,7 +281,10 @@ fn files_beside(file: &Path, items: &[Item<'_>], entry: &Path, memo: &FsMemo) ->
     for item in items {
         match item {
             Item::Mod { name, items, .. } if items.is_empty() => {
-                add(memo.module_file_in(dir, name).filter(|f| f.as_path() != file).or_else(|| memo.module_file_in(&children, name)));
+                add(memo
+                    .module_file_in(dir, name)
+                    .filter(|f| f.as_path() != file)
+                    .or_else(|| memo.module_file_in(&children, name)));
             }
             Item::Use { path, .. } => {
                 let joined = path.join("::");

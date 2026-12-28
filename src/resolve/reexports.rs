@@ -124,7 +124,13 @@ impl Collected<'_> {
                         explicit |= ex;
                         next.extend(found);
                     } else {
-                        next.extend(self.member(d, seg, seg_ns, &mut super::lookup_walk::Walk::new(), 0));
+                        next.extend(self.member(
+                            d,
+                            seg,
+                            seg_ns,
+                            &mut super::lookup_walk::Walk::new(),
+                            0,
+                        ));
                         explicit = true;
                     }
                 }

@@ -59,11 +59,20 @@ fn meant(files: &[(&str, &str)], module: &str, name: &str) -> Vec<String> {
 fn an_import_named_like_the_module_it_goes_through_does_not_make_the_module_ambiguous() {
     // `use x::T as x` in `b` needs `x` to find `x`; must-fail: drop `!in_cycle` in `root_gives_the_same`
     let files = [
-        ("", "mod b\npub mod c\npub use b::*\nuse crate::c::*\npub struct T { n: int }"),
-        ("b", "pub mod x\nuse x::T as x\npub use super::*\nuse std::http::*"),
+        (
+            "",
+            "mod b\npub mod c\npub use b::*\nuse crate::c::*\npub struct T { n: int }",
+        ),
+        (
+            "b",
+            "pub mod x\nuse x::T as x\npub use super::*\nuse std::http::*",
+        ),
         ("c", "mod y\npub use self::*\npub fn f() -> int { 0 }"),
         ("b::x", "use outer::left::*\npub struct T { n: int }"),
-        ("c::y", "pub use std::http::a\nuse self::*\npub use outer::left::*"),
+        (
+            "c::y",
+            "pub use std::http::a\nuse self::*\npub use outer::left::*",
+        ),
     ];
     assert_eq!(meant(&files, "b", "x"), ["b::x"]);
 }

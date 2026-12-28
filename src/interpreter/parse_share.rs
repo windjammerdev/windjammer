@@ -48,7 +48,10 @@ impl ParseShare {
     /// The `[fast]` line of `WJ_JIT_DEBUG` for a test run.
     pub fn line(&self) -> String {
         let (h, m) = self.counts();
-        format!("[fast] parseshare hits {h} misses {m} programs {}", self.programs_found())
+        format!(
+            "[fast] parseshare hits {h} misses {m} programs {}",
+            self.programs_found()
+        )
     }
 
     /// The parse of `source` as `file` with `renames`: the shared one, or parsed and kept (a failure is not kept).

@@ -23,6 +23,10 @@ pub fn run_specs_shared_with(
     width: Option<std::sync::Arc<WidthShare>>,
     parse: Option<std::sync::Arc<ParseShare>>,
 ) -> Vec<TestResult> {
-    let shares = super::Shares { width, parse, ..Default::default() };
+    let shares = super::Shares {
+        width,
+        parse,
+        ..Default::default()
+    };
     run_specs_core(specs, sim, crates, shares, None).0
 }

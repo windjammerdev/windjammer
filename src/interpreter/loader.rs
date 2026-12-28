@@ -98,13 +98,22 @@ pub struct TestProgram {
 }
 
 impl TestProgram {
-    pub fn find(file: &Path, share: Option<&super::parse_share::ParseShare>) -> Result<Self, Box<RuntimeError>> {
+    pub fn find(
+        file: &Path,
+        share: Option<&super::parse_share::ParseShare>,
+    ) -> Result<Self, Box<RuntimeError>> {
         if let Some(s) = share {
             s.note_program_found();
         }
         let (files, module_path, entry) = test_program_files(file, share).map_err(Box::new)?;
-        let deps = super::deps::dependency_sources(&entry, true, &files, share).map_err(Box::new)?;
-        Ok(Self { files, module_path, deps, own_crate: own_crate_of(&entry) })
+        let deps =
+            super::deps::dependency_sources(&entry, true, &files, share).map_err(Box::new)?;
+        Ok(Self {
+            files,
+            module_path,
+            deps,
+            own_crate: own_crate_of(&entry),
+        })
     }
 }
 
@@ -131,10 +140,19 @@ impl Interpreter {
     /// Load the program a test file runs in, found before (`TestProgram::find`, see [`test_program_files`]); returns
     /// the test file's module path. A test run finds the program of each test file once and loads it into every
     /// test's fresh interpreter.
-    pub fn load_found_test_program(&mut self, program: &TestProgram) -> Result<Vec<String>, Box<RuntimeError>> {
+    pub fn load_found_test_program(
+        &mut self,
+        program: &TestProgram,
+    ) -> Result<Vec<String>, Box<RuntimeError>> {
         let deps = program.deps.clone();
         self.own_crate = program.own_crate.clone();
-        self.load_sources_in(program.files.clone(), deps.windjammer, deps.rust, &deps.packages).map_err(Box::new)?;
+        self.load_sources_in(
+            program.files.clone(),
+            deps.windjammer,
+            deps.rust,
+            &deps.packages,
+        )
+        .map_err(Box::new)?;
         Ok(program.module_path.clone())
     }
 

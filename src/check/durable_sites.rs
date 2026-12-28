@@ -42,7 +42,9 @@ impl SitesCache {
     }
 
     fn mentions(&self, files: &[PathBuf]) -> bool {
-        files.iter().any(|f| self.fs.text(f).is_some_and(|t| t.contains("durable fn")))
+        files
+            .iter()
+            .any(|f| self.fs.text(f).is_some_and(|t| t.contains("durable fn")))
     }
 
     /// [`discover_split`] with what this run already learned.
@@ -73,7 +75,10 @@ impl SitesCache {
             let inputs = parse_app_inputs(&target).map_err(|e| e.to_string())?;
             let a = analyze_project(&target, inputs, false);
             let d = crate::ir::effect_facts::durable::analyze(&a.resolved, &a.facts);
-            (d.step_sites.into_iter().collect(), d.read_sites.into_iter().collect())
+            (
+                d.step_sites.into_iter().collect(),
+                d.read_sites.into_iter().collect(),
+            )
         } else {
             (Vec::new(), Vec::new())
         };

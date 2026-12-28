@@ -27,18 +27,35 @@ fn package(root: &Path, modules: usize, tests: usize) -> Vec<PathBuf> {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
     };
-    write("wj.toml".into(), "[package]\nname = \"scaling\"\nversion = \"0.1.0\"\n".into());
+    write(
+        "wj.toml".into(),
+        "[package]\nname = \"scaling\"\nversion = \"0.1.0\"\n".into(),
+    );
     let mods: String = (0..modules).map(|i| format!("pub mod m{i};\n")).collect();
     write("src/lib.wj".into(), mods);
     for i in 0..modules {
-        let next = if i + 1 < modules { format!("use crate::m{}::f{}\n\n", i + 1, i + 1) } else { String::new() };
-        let body = if i + 1 < modules { format!("f{}()", i + 1) } else { String::new() };
-        write(format!("src/m{i}.wj"), format!("{next}pub fn f{i}() {{\n    {body}\n}}\n"));
+        let next = if i + 1 < modules {
+            format!("use crate::m{}::f{}\n\n", i + 1, i + 1)
+        } else {
+            String::new()
+        };
+        let body = if i + 1 < modules {
+            format!("f{}()", i + 1)
+        } else {
+            String::new()
+        };
+        write(
+            format!("src/m{i}.wj"),
+            format!("{next}pub fn f{i}() {{\n    {body}\n}}\n"),
+        );
     }
     (0..tests)
         .map(|t| {
             let rel = format!("tests/t{t}_test.wj");
-            write(rel.clone(), format!("use crate::m0::f0\n\n@test\nfn runs_{t}() {{\n    f0()\n}}\n"));
+            write(
+                rel.clone(),
+                format!("use crate::m0::f0\n\n@test\nfn runs_{t}() {{\n    f0()\n}}\n"),
+            );
             root.join(rel)
         })
         .collect()
@@ -59,9 +76,21 @@ fn test_programs_work_is_linear_in_modules_plus_test_files() {
         let (reads, canons, stats) = work(n, m);
         let size = n + m;
         // each file read and parsed once; each path canonicalized and stat-ed a bounded number of times
-        assert!(reads <= size + 2, "{n} modules x {m} tests: {reads} reads, more than {}", size + 2);
-        assert!(canons <= 4 * size + 16, "{n} modules x {m} tests: {canons} canonicalizes, more than {}", 4 * size + 16);
-        assert!(stats <= 8 * size + 16, "{n} modules x {m} tests: {stats} stats, more than {}", 8 * size + 16);
+        assert!(
+            reads <= size + 2,
+            "{n} modules x {m} tests: {reads} reads, more than {}",
+            size + 2
+        );
+        assert!(
+            canons <= 4 * size + 16,
+            "{n} modules x {m} tests: {canons} canonicalizes, more than {}",
+            4 * size + 16
+        );
+        assert!(
+            stats <= 8 * size + 16,
+            "{n} modules x {m} tests: {stats} stats, more than {}",
+            8 * size + 16
+        );
     }
 }
 
@@ -70,6 +99,14 @@ fn the_counts_do_not_depend_on_how_many_test_files_reach_a_module() {
     // doubling the test files adds work per new file, never per (new file x module)
     let (reads_a, canons_a, _) = work(30, 10);
     let (reads_b, canons_b, _) = work(30, 20);
-    assert!(reads_b - reads_a <= 10 + 2, "10 more test files cost {} more reads", reads_b - reads_a);
-    assert!(canons_b - canons_a <= 4 * 10 + 8, "10 more test files cost {} more canonicalizes", canons_b - canons_a);
+    assert!(
+        reads_b - reads_a <= 10 + 2,
+        "10 more test files cost {} more reads",
+        reads_b - reads_a
+    );
+    assert!(
+        canons_b - canons_a <= 4 * 10 + 8,
+        "10 more test files cost {} more canonicalizes",
+        canons_b - canons_a
+    );
 }

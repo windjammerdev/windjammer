@@ -83,18 +83,28 @@ struct Shares {
     /// The program of each test file, found once for the run (files do not change while it runs, as for `parse`).
     /// `Arc`, not `Rc`, though one thread uses it: `Shares` is built by the caller and moved into the big-stack thread
     /// (`with_big_stack` wants `Send`), and an `Rc` field would make it `!Send`.
-    programs: std::cell::RefCell<std::collections::HashMap<PathBuf, std::sync::Arc<super::loader::TestProgram>>>,
+    programs: std::cell::RefCell<
+        std::collections::HashMap<PathBuf, std::sync::Arc<super::loader::TestProgram>>,
+    >,
 }
 
 impl Shares {
     /// The program `file`'s tests run in: found on the first of them, reused by the rest. A file whose program cannot
     /// be found is asked again by each test (each reports the error).
-    fn test_program(&self, file: &Path) -> Result<std::sync::Arc<super::loader::TestProgram>, Box<RuntimeError>> {
+    fn test_program(
+        &self,
+        file: &Path,
+    ) -> Result<std::sync::Arc<super::loader::TestProgram>, Box<RuntimeError>> {
         if let Some(p) = self.programs.borrow().get(file) {
             return Ok(p.clone());
         }
-        let p = std::sync::Arc::new(super::loader::TestProgram::find(file, self.parse.as_deref())?);
-        self.programs.borrow_mut().insert(file.to_path_buf(), p.clone());
+        let p = std::sync::Arc::new(super::loader::TestProgram::find(
+            file,
+            self.parse.as_deref(),
+        )?);
+        self.programs
+            .borrow_mut()
+            .insert(file.to_path_buf(), p.clone());
         Ok(p)
     }
 }
@@ -641,7 +651,14 @@ pub fn run_specs_watched(
     progress: Option<Progress>,
 ) -> (Vec<TestResult>, Option<super::test_watchdog::TimeoutReport>) {
     let watchdog = timeout.map(|t| super::test_watchdog::Watchdog::start(t, json));
-    let results = run_specs_debugged(specs, sim, crates, switches, watchdog.as_ref().map(|w| w.tracker()), progress);
+    let results = run_specs_debugged(
+        specs,
+        sim,
+        crates,
+        switches,
+        watchdog.as_ref().map(|w| w.tracker()),
+        progress,
+    );
     let timed_out = watchdog.as_ref().and_then(|w| w.tracker().fired());
     (results, timed_out)
 }
@@ -658,7 +675,13 @@ fn run_specs_debugged(
     let share = std::sync::Arc::new(WidthShare::new());
     let parse = std::sync::Arc::new(ParseShare::new());
     let debug = switches.jit_debug || crate::debug_env::enabled("WJ_JIT_DEBUG");
-    let shares = Shares { width: Some(share.clone()), parse: Some(parse.clone()), switches, watch, ..Default::default() };
+    let shares = Shares {
+        width: Some(share.clone()),
+        parse: Some(parse.clone()),
+        switches,
+        watch,
+        ..Default::default()
+    };
     let (results, fast) = run_specs_core(specs, sim, crates, shares, progress);
     if debug {
         eprintln!("{}", fast.line());
@@ -801,7 +824,10 @@ fn run_one_test(
     if let Some(h) = crates {
         it.attach_shared_crate_host(h.clone());
     }
-    let outcome = match share.test_program(&spec.file).and_then(|p| it.load_found_test_program(&p)) {
+    let outcome = match share
+        .test_program(&spec.file)
+        .and_then(|p| it.load_found_test_program(&p))
+    {
         Ok(mut path) => {
             path.extend(spec.mods.iter().cloned());
             it.run_test(&path, spec.assoc.as_deref(), &spec.name)
@@ -873,7 +899,12 @@ pub fn report_tests_timed_out(results: &[TestResult], timed_out: bool) -> i32 {
 
 /// The line of one finished test.
 pub fn print_test_line(r: &TestResult) {
-    println!("test {}::{} ... {}", r.file.display(), r.name, if r.passed { "ok" } else { "FAILED" });
+    println!(
+        "test {}::{} ... {}",
+        r.file.display(),
+        r.name,
+        if r.passed { "ok" } else { "FAILED" }
+    );
 }
 
 /// What `report_tests_timed_out` prints after the test lines: each failure's details and the summary; the exit code.

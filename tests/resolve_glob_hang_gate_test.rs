@@ -13,13 +13,23 @@ const LIMIT: Duration = Duration::from_secs(10);
 #[test]
 fn seven_modules_that_glob_each_other_are_checked_and_tested_in_time() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let write = |file: String, text: String| std::fs::write(dir.path().join(file), text).expect("write");
-    write("wj.toml".into(), "[package]\nname = \"cyc\"\nversion = \"0.1.0\"\n".into());
+    let write =
+        |file: String, text: String| std::fs::write(dir.path().join(file), text).expect("write");
+    write(
+        "wj.toml".into(),
+        "[package]\nname = \"cyc\"\nversion = \"0.1.0\"\n".into(),
+    );
     for k in 1..=7 {
         let globs: String = (1..k).map(|j| format!("use m{j}::*\n")).collect();
-        write(format!("m{k}.wj"), format!("{globs}pub fn f{k}() -> int {{ {k} }}\n"));
+        write(
+            format!("m{k}.wj"),
+            format!("{globs}pub fn f{k}() -> int {{ {k} }}\n"),
+        );
     }
-    write("z_test.wj".into(), "use m7::*\n@test\nfn test_one() {\n    assert_eq(f7(), 7)\n}\n".into());
+    write(
+        "z_test.wj".into(),
+        "use m7::*\n@test\nfn test_one() {\n    assert_eq(f7(), 7)\n}\n".into(),
+    );
 
     let run = exec::run_with_timeout(
         Command::new(env!("CARGO_BIN_EXE_wj"))
@@ -28,5 +38,11 @@ fn seven_modules_that_glob_each_other_are_checked_and_tested_in_time() {
         LIMIT,
     );
     assert!(!run.timed_out, "still running after {LIMIT:?}");
-    assert!(run.code == 0 && run.stdout.contains("1 passed"), "exit {}\n{}\n{}", run.code, run.stdout, run.stderr);
+    assert!(
+        run.code == 0 && run.stdout.contains("1 passed"),
+        "exit {}\n{}\n{}",
+        run.code,
+        run.stdout,
+        run.stderr
+    );
 }

@@ -21,13 +21,24 @@ pub fn collect_scoped(path: &Path, no_ignore: bool) -> Result<(Vec<PathBuf>, sup
     collect_scoped_in(path, no_ignore, &FsMemo::new())
 }
 
-fn collect_scoped_in(path: &Path, no_ignore: bool, memo: &FsMemo) -> Result<(Vec<PathBuf>, super::scope::Scope)> {
+fn collect_scoped_in(
+    path: &Path,
+    no_ignore: bool,
+    memo: &FsMemo,
+) -> Result<(Vec<PathBuf>, super::scope::Scope)> {
     let none = super::scope::Scope::default;
     if !path.exists() {
         bail!("Path does not exist: {}", path.display());
     }
     if path.is_file() {
-        return Ok((if path.extension().is_some_and(|e| e == "wj") { program_of(path, memo) } else { Vec::new() }, none()));
+        return Ok((
+            if path.extension().is_some_and(|e| e == "wj") {
+                program_of(path, memo)
+            } else {
+                Vec::new()
+            },
+            none(),
+        ));
     }
     super::scope::walk(path, no_ignore)
 }
@@ -64,8 +75,14 @@ fn spelled_like(entry: &Path, file: PathBuf, memo: &FsMemo) -> PathBuf {
         .ancestors()
         .skip(1)
         .find_map(|a| {
-            let dir = if a.as_os_str().is_empty() { Path::new(".") } else { a };
-            file.strip_prefix(memo.canon_existing(dir)?).ok().map(|rel| a.join(rel))
+            let dir = if a.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                a
+            };
+            file.strip_prefix(memo.canon_existing(dir)?)
+                .ok()
+                .map(|rel| a.join(rel))
         })
         .unwrap_or(file)
 }

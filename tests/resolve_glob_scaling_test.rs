@@ -32,7 +32,9 @@ fn work(k: usize) -> usize {
     let mut hub: String = (0..k).map(|i| format!("use m{i}::*\n")).collect();
     let calls: String = (0..k).map(|i| format!("    let x{i} = f{i}()\n")).collect();
     hub.push_str(&format!("pub fn run() {{\n{calls}    missing()\n}}\n"));
-    let mods: Vec<(String, String)> = (0..k).map(|i| (format!("m{i}"), format!("pub fn f{i}() -> int {{ {i} }}\n"))).collect();
+    let mods: Vec<(String, String)> = (0..k)
+        .map(|i| (format!("m{i}"), format!("pub fn f{i}() -> int {{ {i} }}\n")))
+        .collect();
     let mut files: Vec<(&str, &str)> = vec![("", root.as_str()), ("hub", hub.as_str())];
     files.extend(mods.iter().map(|(m, s)| (m.as_str(), s.as_str())));
     let rp = resolve_files(&files);
@@ -48,7 +50,10 @@ fn glob_lookup_work_is_polynomial_in_the_globs_of_a_module() {
     let large = work(16);
     // Twice the globs: at most 5 times the work. Measured (lookups at 4, 8, 16, 32 globs): 51, 163, 579, 2179 (quadratic); 16 against 8: 3.55x.
     // With nothing kept the walk is factorial and never ends at 16 globs.
-    assert!(large <= 5 * small, "8 globs: {small} lookups; 16 globs: {large} lookups, more than 5x");
+    assert!(
+        large <= 5 * small,
+        "8 globs: {small} lookups; 16 globs: {large} lookups, more than 5x"
+    );
 }
 
 #[test]
@@ -56,7 +61,11 @@ fn glob_lookup_work_stays_bounded_at_sixteen_globs() {
     // measured: 579, 1.33x under the limit
     let k = 16;
     let w = work(k);
-    assert!(w <= 3 * k * k, "{k} globs: {w} lookups, more than {}", 3 * k * k);
+    assert!(
+        w <= 3 * k * k,
+        "{k} globs: {w} lookups, more than {}",
+        3 * k * k
+    );
 }
 
 #[test]
@@ -67,7 +76,10 @@ fn a_glob_path_resolves_through_an_earlier_glob_of_the_same_module() {
         ("", "mod adapters\nmod hub\nfn main() { hub::run() }"),
         ("adapters", "pub mod http\n"),
         ("adapters::http", "pub fn serve() -> int { 1 }\n"),
-        ("hub", "use adapters::*\nuse http::*\npub fn run() { let s = serve() }\n"),
+        (
+            "hub",
+            "use adapters::*\nuse http::*\npub fn run() { let s = serve() }\n",
+        ),
     ]);
     assert_def(&rp, "hub::run", "serve", "adapters::http::serve");
 }

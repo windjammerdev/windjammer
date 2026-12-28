@@ -224,10 +224,24 @@ fn ecosystem_packages_give_identical_results_with_and_without_the_share() {
         // another test file. A second run with the same share asks for every file again: each is a hit, and the
         // verifying share compares it with a fresh parse.
         let misses = share.counts().1;
-        assert_eq!(run(&dir, Some(share.clone())), with, "{pkg}: a second run with the share changes a result");
+        assert_eq!(
+            run(&dir, Some(share.clone())),
+            with,
+            "{pkg}: a second run with the share changes a result"
+        );
         let (hits, misses_after) = share.counts();
-        assert_eq!(misses_after, misses, "{pkg}: the second run parsed a file again");
-        assert!(hits >= misses, "{pkg}: the second run shares every file ({hits} hits, {misses} misses)");
-        assert_eq!(share.mismatches(), 0, "{pkg}: a hit differs from a fresh parse");
+        assert_eq!(
+            misses_after, misses,
+            "{pkg}: the second run parsed a file again"
+        );
+        assert!(
+            hits >= misses,
+            "{pkg}: the second run shares every file ({hits} hits, {misses} misses)"
+        );
+        assert_eq!(
+            share.mismatches(),
+            0,
+            "{pkg}: a hit differs from a fresh parse"
+        );
     }
 }

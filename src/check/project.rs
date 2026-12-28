@@ -520,7 +520,9 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
             let at = Some(crate::source_map::Location { file: m.file.clone(), line: m.location.line, column: m.location.column });
             let sp = span_for(&at, &m.name).or_else(|| {
                 let memo = crate::module_system::fs_memo::FsMemo::new();
-                let p = by_file.values().find(|p| memo.same_file(Path::new(&p.file), &m.file))?;
+                let p = by_file
+                    .values()
+                    .find(|p| memo.same_file(Path::new(&p.file), &m.file))?;
                 let ix = SourceIndex::new(p.file.clone(), &p.text);
                 Locator::new(&ix).first_use(&m.name)
             });

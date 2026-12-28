@@ -50,7 +50,11 @@ impl FsMemo {
 
     /// The work done so far.
     pub fn counts(&self) -> WorkCounts {
-        WorkCounts { file_reads: self.file_reads.get(), canonicalizes: self.canonicalizes.get(), stats: self.stats.get() }
+        WorkCounts {
+            file_reads: self.file_reads.get(),
+            canonicalizes: self.canonicalizes.get(),
+            stats: self.stats.get(),
+        }
     }
 
     /// The canonical path of `p`, or `p` itself when it has none.
@@ -90,11 +94,17 @@ impl FsMemo {
             return l.clone();
         }
         self.stats.set(self.stats.get() + 1);
-        let names: HashSet<OsString> = std::fs::read_dir(if dir.as_os_str().is_empty() { Path::new(".") } else { dir })
-            .map(|rd| rd.flatten().map(|e| e.file_name()).collect())
-            .unwrap_or_default();
+        let names: HashSet<OsString> = std::fs::read_dir(if dir.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            dir
+        })
+        .map(|rd| rd.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
         let names = Rc::new(names);
-        self.listings.borrow_mut().insert(dir.to_path_buf(), names.clone());
+        self.listings
+            .borrow_mut()
+            .insert(dir.to_path_buf(), names.clone());
         names
     }
 
@@ -105,7 +115,12 @@ impl FsMemo {
             return found.clone();
         }
         let rel = path.join("/");
-        let found = [root.join(format!("{rel}.wj")), root.join(&rel).join("mod.wj")].into_iter().find(|p| self.is_file(p) && self.spelled_so(root, p));
+        let found = [
+            root.join(format!("{rel}.wj")),
+            root.join(&rel).join("mod.wj"),
+        ]
+        .into_iter()
+        .find(|p| self.is_file(p) && self.spelled_so(root, p));
         self.modules.borrow_mut().insert(key, found.clone());
         found
     }
@@ -125,7 +140,12 @@ impl FsMemo {
 
     /// The file of the top-level module `name` in `root` (`name.wj` or `name/mod.wj`).
     pub fn module_file_in(&self, root: &Path, name: &str) -> Option<PathBuf> {
-        [root.join(format!("{name}.wj")), root.join(name).join("mod.wj")].into_iter().find(|p| self.is_file(p))
+        [
+            root.join(format!("{name}.wj")),
+            root.join(name).join("mod.wj"),
+        ]
+        .into_iter()
+        .find(|p| self.is_file(p))
     }
 
     /// `file` read and parsed for the modules it names (not parsed when it names none), once.
@@ -153,7 +173,12 @@ impl FsMemo {
         text
     }
 
-    fn parsed_once(&self, cache: &RefCell<HashMap<PathBuf, Rc<ParsedItems>>>, file: &Path, parse: impl FnOnce(&Path) -> ParsedItems) -> Rc<ParsedItems> {
+    fn parsed_once(
+        &self,
+        cache: &RefCell<HashMap<PathBuf, Rc<ParsedItems>>>,
+        file: &Path,
+        parse: impl FnOnce(&Path) -> ParsedItems,
+    ) -> Rc<ParsedItems> {
         let key = self.canon(file);
         if let Some(p) = cache.borrow().get(&key) {
             return p.clone();

@@ -16,13 +16,24 @@ use std::path::Path;
 /// when its name or display path contains the filter).
 pub fn specs_for(discovery: &Discovery, filter: Option<&str>) -> Vec<TestSpec> {
     // one cache for the run: each test file's program is walked once and each project analyzed once
-    specs_for_in(discovery, filter, &mut crate::check::durable_sites::SitesCache::new())
+    specs_for_in(
+        discovery,
+        filter,
+        &mut crate::check::durable_sites::SitesCache::new(),
+    )
 }
 
 /// [`specs_for`] with the run's durable-sites cache passed in (the gate reads its counts afterwards:
 /// tests/durable_sites_cache_test.rs).
-pub(super) fn specs_for_in(discovery: &Discovery, filter: Option<&str>, cache: &mut crate::check::durable_sites::SitesCache) -> Vec<TestSpec> {
-    let mut sites: std::collections::HashMap<std::path::PathBuf, Vec<crate::check::durable_sites::Site>> = std::collections::HashMap::new();
+pub(super) fn specs_for_in(
+    discovery: &Discovery,
+    filter: Option<&str>,
+    cache: &mut crate::check::durable_sites::SitesCache,
+) -> Vec<TestSpec> {
+    let mut sites: std::collections::HashMap<
+        std::path::PathBuf,
+        Vec<crate::check::durable_sites::Site>,
+    > = std::collections::HashMap::new();
     select_files(&discovery.files, filter)
         .into_iter()
         .flat_map(|f| f.tests.iter())
@@ -39,7 +50,10 @@ pub(super) fn specs_for_in(discovery: &Discovery, filter: Option<&str>, cache: &
                 TestScope::Assoc(ty) => Some(ty.clone()),
                 _ => None,
             },
-            durable_sites: sites.entry(t.file.clone()).or_insert_with(|| cache.discover(&t.file).unwrap_or_default()).clone(),
+            durable_sites: sites
+                .entry(t.file.clone())
+                .or_insert_with(|| cache.discover(&t.file).unwrap_or_default())
+                .clone(),
         })
         .collect()
 }
@@ -96,7 +110,11 @@ pub fn run_interpreted(
     }
     // what stops the compiled tests before code is generated stops the interpreted ones before any runs
     if !json {
-        say(format!("checking {} test file(s) before running {} test(s)", distinct_files(&specs), specs.len()));
+        say(format!(
+            "checking {} test file(s) before running {} test(s)",
+            distinct_files(&specs),
+            specs.len()
+        ));
     }
     crate::check::build_gates::stop_tests(specs.iter().map(|s| s.file.as_path()))?;
     // text mode: each test's line is printed as the test ends, so a long run shows its progress
@@ -106,7 +124,9 @@ pub fn run_interpreted(
             flush_stdout();
         }) as crate::interpreter::runner::Progress
     });
-    let (mut results, timed_out) = crate::interpreter::runner::run_specs_watched(specs, sim, crates, switches, timeout, json, progress);
+    let (mut results, timed_out) = crate::interpreter::runner::run_specs_watched(
+        specs, sim, crates, switches, timeout, json, progress,
+    );
     // the stopped test is reported as the timeout, not as an ordinary failure
     if let Some(t) = &timed_out {
         if results.last().is_some_and(|r| r.name == t.name && r.file == t.file && !r.passed) {
@@ -165,7 +185,11 @@ fn flush_stdout() {
 }
 
 fn distinct_files(specs: &[TestSpec]) -> usize {
-    specs.iter().map(|s| &s.file).collect::<std::collections::HashSet<_>>().len()
+    specs
+        .iter()
+        .map(|s| &s.file)
+        .collect::<std::collections::HashSet<_>>()
+        .len()
 }
 
 /// Say that the run is incomplete when a file was skipped.

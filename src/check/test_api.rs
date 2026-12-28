@@ -24,6 +24,8 @@ pub fn uninstall_shared_cache() {
 
 /// The work a run's durable-sites cache did: how many projects it analyzed and its file system counts
 /// (tests/durable_sites_cache_test.rs: one analysis per project, each file read once).
-pub fn sites_cache_work(cache: &super::durable_sites::SitesCache) -> (usize, crate::module_system::fs_memo::WorkCounts) {
+pub fn sites_cache_work(
+    cache: &super::durable_sites::SitesCache,
+) -> (usize, crate::module_system::fs_memo::WorkCounts) {
     (cache.analyses, cache.fs.counts())
 }

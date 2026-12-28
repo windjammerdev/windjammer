@@ -14,7 +14,13 @@ pub fn discover_specs(dir: &Path) -> Result<Vec<TestSpec>> {
 
 /// [`discover_specs`], with the work the durable-sites cache of the run did: how many projects it analyzed and its
 /// file system counts (tests/durable_sites_cache_test.rs).
-pub fn discover_specs_counted(dir: &Path) -> Result<(Vec<TestSpec>, usize, crate::module_system::fs_memo::WorkCounts)> {
+pub fn discover_specs_counted(
+    dir: &Path,
+) -> Result<(
+    Vec<TestSpec>,
+    usize,
+    crate::module_system::fs_memo::WorkCounts,
+)> {
     let mut cache = crate::check::durable_sites::SitesCache::new();
     let specs = specs_for_in(&test_discovery::discover(dir)?, None, &mut cache);
     let (analyses, counts) = crate::check::sites_cache_work(&cache);

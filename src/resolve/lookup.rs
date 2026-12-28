@@ -62,7 +62,13 @@ impl<'a> Collected<'a> {
     }
 
     /// What `name` means in `module`: its items and imports, else its globs, else (ADR-0040) its children's items.
-    pub(super) fn lookup_scope(&self, module: DefId, name: &str, ns: Ns, walk: &mut Walk) -> Vec<Found> {
+    pub(super) fn lookup_scope(
+        &self,
+        module: DefId,
+        name: &str,
+        ns: Ns,
+        walk: &mut Walk,
+    ) -> Vec<Found> {
         let mut found = self.lookup_direct(module, name, ns, walk);
         if found.is_empty() {
             found = self.lookup_globs(module, name, ns, walk);

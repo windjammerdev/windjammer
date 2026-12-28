@@ -92,7 +92,13 @@ impl<'a> Collected<'a> {
     fn finish_member(&self, def: DefId, name: &str, text: &str) -> Res {
         match self.defs.get(def).kind {
             DefKind::Module => {
-                let found = self.member(def, name, Ns::Value, &mut super::lookup_walk::Walk::new(), 0);
+                let found = self.member(
+                    def,
+                    name,
+                    Ns::Value,
+                    &mut super::lookup_walk::Walk::new(),
+                    0,
+                );
                 found_to_res(found, text)
             }
             DefKind::Enum => match self.variant_named(def, name) {
