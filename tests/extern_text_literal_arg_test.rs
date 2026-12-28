@@ -103,6 +103,22 @@ pub fn show() -> i32 {
     assert_keeps_ffi_conversion(&generated, "hello");
 }
 
+/// A module-qualified call whose signature is found under another module's key (an unqualified, arg-count match) is
+/// still decided by the declaration it resolves to: the extern's text literal keeps its FFI conversion.
+#[test]
+fn an_extern_resolved_under_another_modules_key_keeps_the_ffi_conversion() {
+    let source = r#"
+pub fn show() -> i32 {
+    ffi::draw_label("hello")
+}
+"#;
+    let generated = compile_with(
+        source,
+        &[("rendering_api::draw_label", text_fn_sig("draw_label", true, None))],
+    );
+    assert_keeps_ffi_conversion(&generated, "hello");
+}
+
 /// The callee this file declares is an extern; a same-named non-extern function of another module, with a `&str`
 /// formal, is not this declaration and must not vote the literal a peeled `&str`.
 #[test]
