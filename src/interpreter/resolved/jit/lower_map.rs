@@ -30,15 +30,12 @@ fn arm_kind(it: &Interpreter, arm: &'static MatchArm<'static>) -> Option<Arm> {
     }
     Some(match &arm.pattern {
         Pattern::Wildcard => Arm::Any,
-        // `Some(NAME)` with a const `NAME` anywhere is a value test, not a binding: leave it to the engine
-        Pattern::EnumVariant(n, P::Single(x))
-            if (n == "Some" || n == "Option::Some") && !it.any_const_named(x) =>
-        {
-            Arm::Some(Some(x.as_str()))
-        }
-        Pattern::EnumVariant(n, P::Wildcard) if n == "Some" || n == "Option::Some" => {
-            Arm::Some(None)
-        }
+        Pattern::EnumVariant(n, bound) if n == "Some" || n == "Option::Some" => match bound {
+            // `Some(NAME)` with a const `NAME` anywhere is a value test, not a binding: leave it to the engine
+            P::Single(x) if !it.any_const_named(x) => Arm::Some(Some(x.as_str())),
+            P::Wildcard => Arm::Some(None),
+            _ => return None,
+        },
         Pattern::EnumVariant(n, P::None) if n == "None" || n == "Option::None" => Arm::None,
         Pattern::Identifier(n) if n == "None" => Arm::None,
         _ => return None,

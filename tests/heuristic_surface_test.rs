@@ -6,6 +6,8 @@
 //! miss (`tests/common/heuristic_forms.rs`): `matches_list_names`, `pattern_names`, `name_lists` (one row per table),
 //! `other_comparisons`, `name_test_calls` and `rust_text_searches`. `elsewhere` holds one row for every other file of
 //! `src/`, all forms together, so a guess that moves out of the counted directories is not a guess less.
+//! `tool_words` holds the literals that look like names and guess nothing: a word that a tool or the file system defines
+//! (a cfg key, a file extension). Each has a row of its own, `file::word`, that says who defines it.
 //! The numbers in `docs/heuristic-allowlist.toml` are CEILINGS: measured must stay `<=` them (a lower
 //! measurement only prints `can tighten`), and with `WJ_RATCHET_BASE` set also `<=` the count at the merge-base.
 //! The totals are published in `docs/spec/convergence-burndown.md` and must match the allow-list.
@@ -31,7 +33,7 @@ use heuristic_scan::{
     count_file, counted_literal, hits, spells_name, string_literals, test_module_ranges, Exempt,
     FileCounts, HitKind,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -73,9 +75,25 @@ const SECTIONS: [(&str, &str); 9] = [
 ];
 /// Every form in the rest of `src/`, one row per file: a guess that moves out of a counted directory shows up here.
 const ELSEWHERE: &str = "elsewhere";
+/// Words that a tool or the file system defines, one row per file and word. A word leaves the other sections only where
+/// its row names it, up to the row's number; every other word in the same file still counts as a guess.
+const TOOL_WORDS: &str = "tool_words";
+/// Who can define a tool word; the reason above each row starts with one of them.
+const TOOL_WORD_OWNERS: &[&str] = &[
+    "cfg word of rustc",
+    "ABI name of Rust",
+    "file extension",
+    "directory name",
+    "test switch of the interpreter",
+];
+/// What has no literal to name in a `tool_words` row.
+const NO_LITERAL: &[&str] = &["fallback_legacy", "name_test_calls", "rust_text_searches"];
 
 fn all_sections() -> impl Iterator<Item = &'static str> {
-    SECTIONS.iter().map(|(s, _)| *s).chain([ELSEWHERE])
+    SECTIONS
+        .iter()
+        .map(|(s, _)| *s)
+        .chain([ELSEWHERE, TOOL_WORDS])
 }
 
 fn root() -> PathBuf {
@@ -126,8 +144,26 @@ fn wj_std_modules() -> Vec<String> {
         .collect()
 }
 
-fn exempt(a: &Allowlist) -> Exempt {
-    Exempt::new(wj_std_modules(), a.conventions.keys().cloned())
+/// What the allow-list tells the scan: the names that never count, and the rows of the tool words.
+struct Rules {
+    exempt: Exempt,
+    tool_words: BTreeSet<String>,
+}
+
+impl Rules {
+    fn without_tool_words(exempt: Exempt) -> Rules {
+        Rules {
+            exempt,
+            tool_words: BTreeSet::new(),
+        }
+    }
+}
+
+fn rules(a: &Allowlist) -> Rules {
+    Rules {
+        exempt: Exempt::new(wj_std_modules(), a.conventions.keys().cloned()),
+        tool_words: a.section(TOOL_WORDS).into_keys().collect(),
+    }
 }
 
 fn is_counted_dir(rel: &str) -> bool {
@@ -143,9 +179,18 @@ struct Site {
 }
 
 /// Every counted site of a file, the older counts first.
-fn sites_in(f: &SrcFile, ex: &Exempt, shared: &SharedNames) -> Vec<Site> {
+fn sites_in(f: &SrcFile, rules: &Rules, shared: &SharedNames) -> Vec<Site> {
+    let ex = &rules.exempt;
     let site = |section: &'static str, table: &str, line: usize, text: String| {
-        if is_counted_dir(&f.rel) {
+        let word = format!("{}::{text}", f.rel);
+        if !NO_LITERAL.contains(&section) && rules.tool_words.contains(&word) {
+            Site {
+                section: TOOL_WORDS,
+                row: word,
+                line,
+                text,
+            }
+        } else if is_counted_dir(&f.rel) {
             // a list has a row of its own: `src/file.rs::TABLE`
             let row = if section == "name_lists" {
                 format!("{}::{table}", f.rel)
@@ -229,7 +274,7 @@ fn section_of(form: Form) -> &'static str {
 }
 
 /// Every counted site of a source tree, without the files that only tests compile.
-fn sites(files: &[SrcFile], ex: &Exempt) -> Vec<Site> {
+fn sites(files: &[SrcFile], rules: &Rules) -> Vec<Site> {
     let test_only: Vec<String> = files
         .iter()
         .flat_map(|f| test_only_paths(&f.rel, &f.raw, &f.code))
@@ -238,17 +283,17 @@ fn sites(files: &[SrcFile], ex: &Exempt) -> Vec<Site> {
         .iter()
         .filter(|f| !is_test_only(&f.rel, &test_only))
         .collect();
-    let shared = shared_of(&files, ex);
+    let shared = shared_of(&files, &rules.exempt);
     files
         .iter()
-        .flat_map(|f| sites_in(f, ex, &shared))
+        .flat_map(|f| sites_in(f, rules, &shared))
         .collect()
 }
 
-fn measure_files(files: &[SrcFile], ex: &Exempt) -> BTreeMap<&'static str, Counts> {
+fn measure_files(files: &[SrcFile], rules: &Rules) -> BTreeMap<&'static str, Counts> {
     let mut out: BTreeMap<&'static str, Counts> =
         all_sections().map(|s| (s, Counts::new())).collect();
-    for site in sites(files, ex) {
+    for site in sites(files, rules) {
         *out.get_mut(site.section)
             .unwrap()
             .entry(site.row)
@@ -263,7 +308,7 @@ fn measure() -> &'static BTreeMap<&'static str, Counts> {
     HEAD.get_or_init(|| {
         measure_files(
             &arch_scan::load_src_files(&root()),
-            &exempt(&load_allowlist()),
+            &rules(&load_allowlist()),
         )
     })
 }
@@ -271,7 +316,7 @@ fn measure() -> &'static BTreeMap<&'static str, Counts> {
 /// The measurement of the merge-base, extracted at `tree`, made once with this checkout's scan.
 fn measure_base(tree: &Path) -> &'static BTreeMap<&'static str, Counts> {
     static BASE: OnceLock<BTreeMap<&'static str, Counts>> = OnceLock::new();
-    BASE.get_or_init(|| measure_files(&arch_scan::load_src_files(tree), &exempt(&load_allowlist())))
+    BASE.get_or_init(|| measure_files(&arch_scan::load_src_files(tree), &rules(&load_allowlist())))
 }
 
 fn total(c: &Counts) -> u64 {
@@ -435,7 +480,7 @@ fn forms_of(files: &[(&str, &str)]) -> Vec<(&'static str, String, u64)> {
             f.rel
         );
     }
-    let measured = measure_files(&files, &ex);
+    let measured = measure_files(&files, &Rules::without_tool_words(ex));
     measured
         .into_iter()
         .flat_map(|(s, rows)| rows.into_iter().map(move |(k, n)| (s, k, n)))
@@ -513,7 +558,7 @@ fn a(name: &str, i: usize) -> u8 {
     assert_eq!(
         measure_files(
             &[file],
-            &Exempt::new(["x".to_string()], ["Some".to_string()])
+            &Rules::without_tool_words(Exempt::new(["x".to_string()], ["Some".to_string()]))
         )["pattern_names"]
             .values()
             .sum::<u64>(),
@@ -667,7 +712,8 @@ fn searches_of_generated_rust_text_are_counted_in_the_rust_backend_only() {
         raw: names.to_string(),
         code: strip_code(names),
     };
-    let measured = measure_files(&[file], &Exempt::new(Vec::new(), Vec::new()));
+    let rules = Rules::without_tool_words(Exempt::new(Vec::new(), Vec::new()));
+    let measured = measure_files(&[file], &rules);
     assert_eq!(measured.values().map(total).sum::<u64>(), 2);
     // separators, blanks and text that is written are not searches for a piece of Rust
     assert_forms(
@@ -756,7 +802,7 @@ fn assert_no_regression(section: &str) {
 fn site_lines(wanted: impl Fn(&Site) -> bool) -> String {
     let all = sites(
         &arch_scan::load_src_files(&root()),
-        &exempt(&load_allowlist()),
+        &rules(&load_allowlist()),
     );
     all.iter()
         .filter(|s| wanted(s))
@@ -834,6 +880,7 @@ ratchet_tests! {
     name_test_calls_do_not_grow name_test_calls_can_tighten "name_test_calls";
     rust_text_searches_do_not_grow rust_text_searches_can_tighten "rust_text_searches";
     guesses_elsewhere_do_not_grow guesses_elsewhere_can_tighten ELSEWHERE;
+    tool_words_do_not_grow tool_words_can_tighten TOOL_WORDS;
 }
 
 /// Appends `src` to the file `rel` of `files`.
@@ -848,7 +895,7 @@ fn append(files: &mut [SrcFile], rel: &str, src: &str) {
 
 /// The rows of every section that a change of the sources makes larger than in this checkout.
 fn regressions(files: &[SrcFile]) -> Vec<(&'static str, String)> {
-    let after = measure_files(files, &exempt(&load_allowlist()));
+    let after = measure_files(files, &rules(&load_allowlist()));
     let grown = |s: &'static str| {
         compare(&after[s], &measure()[s])
             .regressions
@@ -867,7 +914,12 @@ fn gate_fails_when_a_name_guess_is_added() {
         "src/interpreter/value.rs",
         "src/type_registry.rs",
     );
-    let plants: [(&str, &str, &str); 11] = [
+    // two files with tool words: a name that has no row is a guess there too, and so is one more use of a word with a row
+    let (host, cfg) = (
+        "src/cli/crate_host_pkg/mod.rs",
+        "src/package/rust_surface_gen/cfg.rs",
+    );
+    let plants: [(&str, &str, &str); 13] = [
         (
             "name_matches",
             backend,
@@ -923,6 +975,16 @@ fn gate_fails_when_a_name_guess_is_added() {
             outside,
             r#"fn p(n: &str) -> bool { n == "WidgetPanel" }"#,
         ),
+        (
+            ELSEWHERE,
+            host,
+            r#"fn p(n: &str) -> bool { n == "WidgetPanel" }"#,
+        ),
+        (
+            TOOL_WORDS,
+            cfg,
+            r#"fn p(n: &str) -> bool { n == "target_os" }"#,
+        ),
     ];
     let mut files = arch_scan::load_src_files(&root());
     for (_, rel, src) in plants {
@@ -933,10 +995,10 @@ fn gate_fails_when_a_name_guess_is_added() {
         .map(|(section, rel, _)| {
             (
                 *section,
-                if *section == "name_lists" {
-                    format!("{rel}::PANELS")
-                } else {
-                    rel.to_string()
+                match *section {
+                    "name_lists" => format!("{rel}::PANELS"),
+                    TOOL_WORDS => format!("{rel}::target_os"),
+                    _ => rel.to_string(),
                 },
             )
         })
@@ -971,17 +1033,17 @@ fn gate_fails_when_a_name_table_gets_longer() {
 fn gate_fails_when_a_guess_moves_out_of_the_counted_directories() {
     let (from, to) = (PROBE, "src/type_registry.rs");
     let guess = "\nfn p(n: &str) -> bool { n == \"WidgetPanel\" }\n";
-    let ex = exempt(&load_allowlist());
+    let rules = rules(&load_allowlist());
     let mut files = arch_scan::load_src_files(&root());
     files.push(SrcFile {
         rel: from.to_string(),
         raw: guess.to_string(),
         code: strip_code(guess),
     });
-    let before = measure_files(&files, &ex);
+    let before = measure_files(&files, &rules);
     files.pop();
     append(&mut files, to, guess);
-    let after = measure_files(&files, &ex);
+    let after = measure_files(&files, &rules);
     let moved = compare(&after["name_matches"], &before["name_matches"]);
     assert!(
         moved.regressions.is_empty() && moved.stale.iter().any(|(k, _, _)| k == from),
@@ -1036,6 +1098,8 @@ mod tests { fn t(n: &str) -> bool { matches!(n, "Widget") } }
         "src/interpreter/mod.rs",
         "#[cfg(test)]\nmod probe_tests;\n#[cfg(test)]\n#[path = \"odd.rs\"]\npub(crate) mod named;\nmod property_test;\nfn f(m: &str) -> u8 { match m { \"len_it\" => 1, _ => 0 } }\n",
     ),
+    // the allow-list has a `tool_words` row for `gen` in this file and none for `Widget`
+    ("src/cli/dep_gens.rs", r#"fn f(n: &str) -> bool { n == "gen" || matches!(n, "gen" | "Widget") }"#),
     ("src/interpreter/probe_tests.rs", r#"fn f(n: &str) -> bool { n == "Widget" }"#),
     ("src/interpreter/odd.rs", r#"fn f(n: &str) -> bool { n == "Widget" }"#),
     ("src/interpreter/property_test.rs", r#"fn f(n: &str) -> bool { n == "Widget" || n.ends_with(".clone()") }"#),
@@ -1057,7 +1121,7 @@ fn the_windjammer_port_counts_the_same_rows() {
             code: strip_code(raw),
         });
     }
-    let measured = measure_files(&files, &exempt(&load_allowlist()));
+    let measured = measure_files(&files, &rules(&load_allowlist()));
     for section in all_sections() {
         assert!(
             !measured[section].is_empty(),
@@ -1106,6 +1170,43 @@ fn conventions_are_documented() {
     }
 }
 
+/// Every tool word says above its row who defines it.
+#[test]
+fn a_tool_word_says_who_defines_it() {
+    let text = std::fs::read_to_string(root().join(ALLOWLIST_PATH)).expect("the allow-list");
+    let missing = tool_words_without_an_owner(&text);
+    assert!(
+        missing.is_empty(),
+        "[{TOOL_WORDS}] `# ratchet-raise <n>: <owner>` goes above each row, with an owner of {TOOL_WORD_OWNERS:?}; \
+         a name that no tool defines is a guess and belongs in no row here: {missing:?}"
+    );
+    let planted = text.replace(
+        &format!("[{TOOL_WORDS}]\n"),
+        &format!("[{TOOL_WORDS}]\n\n# ratchet-raise 1: a type name\n\"src/a.rs::Widget\" = 1\n"),
+    );
+    assert_eq!(tool_words_without_an_owner(&planted), ["src/a.rs::Widget"]);
+}
+
+/// The rows of `[tool_words]` whose comment does not start with one of [`TOOL_WORD_OWNERS`].
+fn tool_words_without_an_owner(allowlist: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut inside = false;
+    let mut reason = "";
+    for line in allowlist.lines() {
+        if let Some(section) = line.strip_prefix('[') {
+            inside = section.trim_end_matches(']') == TOOL_WORDS;
+        } else if let Some(marker) = line.strip_prefix("# ratchet-raise ") {
+            reason = marker.split_once(": ").map_or("", |(_, r)| r);
+        } else if let Some((row, _)) = line.strip_prefix('"').and_then(|l| l.split_once('"')) {
+            if inside && !TOOL_WORD_OWNERS.iter().any(|o| reason.starts_with(o)) {
+                out.push(row.to_string());
+            }
+            reason = "";
+        }
+    }
+    out
+}
+
 /// The burndown doc publishes the same totals as the allow-list.
 #[test]
 fn burndown_publishes_current_totals() {
@@ -1129,9 +1230,10 @@ fn published_totals_line(a: &Allowlist) -> String {
         .collect();
     let sum: u64 = rows.iter().map(|(_, n)| n).sum();
     format!(
-        "{} (total {sum}); `H-ELSEWHERE` {}",
+        "{} (total {sum}); `H-ELSEWHERE` {}; `H-TOOL-WORDS` {}",
         list.join(", "),
-        total(&a.section(ELSEWHERE))
+        total(&a.section(ELSEWHERE)),
+        total(&a.section(TOOL_WORDS))
     )
 }
 

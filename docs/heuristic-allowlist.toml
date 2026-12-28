@@ -5,6 +5,8 @@
 # [conventions]: names a literal may spell without counting; each must be documented
 # (in backticks) in the doc it points to.
 # [elsewhere]: every form together, one row per file of src/ outside the counted directories; not in the published total.
+# [tool_words]: literals that guess nothing, because a tool or the file system defines the word; one row per file and word,
+#   and the reason above the row starts with who defines it (TOOL_WORD_OWNERS in the test).
 
 [conventions]
 
@@ -2415,3 +2417,68 @@
 
 # ratchet-raise 1: newly counted outside the counted directories; the sites were there before
 "src/wjsl/modules.rs" = 1
+
+[tool_words]
+
+# ratchet-raise 1: ABI name of Rust
+"src/cli/crate_host_pkg/mod.rs::C" = 1
+
+# ratchet-raise 2: directory name: the package's hand-written C functions, docs/design/interp-package-rust-half.md
+"src/cli/crate_host_pkg/mod.rs::ffi" = 2
+
+# ratchet-raise 1: file extension
+"src/cli/crate_host_pkg/mod.rs::rs" = 1
+
+# ratchet-raise 1: directory name: where a package's Rust is generated
+"src/cli/dep_gens.rs::gen" = 1
+
+# ratchet-raise 1: directory name: Cargo's build output
+"src/cli/dep_gens.rs::target" = 1
+
+# ratchet-raise 1: test switch of the interpreter
+"src/interpreter/call.rs::vecretag" = 1
+
+# ratchet-raise 1: test switch of the interpreter
+"src/interpreter/resolved/jit/inline_pure.rs::purestore" = 1
+
+# ratchet-raise 1: test switch of the interpreter
+"src/interpreter/resolved/jit/lower_struct.rs::purestore" = 1
+
+# ratchet-raise 1: cfg word of rustc
+"src/package/rust_surface_gen/cfg.rs::all" = 1
+
+# ratchet-raise 1: cfg word of rustc
+"src/package/rust_surface_gen/cfg.rs::feature" = 1
+
+# ratchet-raise 1: cfg word of rustc
+"src/package/rust_surface_gen/cfg.rs::miri" = 1
+
+# ratchet-raise 1: cfg word of rustc
+"src/package/rust_surface_gen/cfg.rs::target_abi" = 1
+
+# ratchet-raise 1: cfg word of rustc
+"src/package/rust_surface_gen/cfg.rs::target_arch" = 1
+
+# ratchet-raise 1: cfg word of rustc
+"src/package/rust_surface_gen/cfg.rs::target_endian" = 1
+
+# ratchet-raise 1: cfg word of rustc
+"src/package/rust_surface_gen/cfg.rs::target_env" = 1
+
+# ratchet-raise 1: cfg word of rustc
+"src/package/rust_surface_gen/cfg.rs::target_family" = 1
+
+# ratchet-raise 1: cfg word of rustc
+"src/package/rust_surface_gen/cfg.rs::target_has_atomic" = 1
+
+# ratchet-raise 1: cfg word of rustc
+"src/package/rust_surface_gen/cfg.rs::target_os" = 1
+
+# ratchet-raise 1: cfg word of rustc
+"src/package/rust_surface_gen/cfg.rs::target_pointer_width" = 1
+
+# ratchet-raise 1: cfg word of rustc
+"src/package/rust_surface_gen/cfg.rs::target_vendor" = 1
+
+# ratchet-raise 1: cfg word of rustc
+"src/package/rust_surface_gen/cfg.rs::windows" = 1

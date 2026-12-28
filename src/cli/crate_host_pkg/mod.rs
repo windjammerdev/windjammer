@@ -11,7 +11,7 @@
 
 use crate::cargo_toml::dependency_management::toml_str;
 use crate::cli::run::Output;
-use crate::interpreter::crate_host::sig::{crate_fn_sig_in, CrateFnSig, Opaque, Pass};
+use crate::interpreter::crate_host::sig::{crate_fn_sig_in, CrateFnSig, Opaque, Pass, WireTy};
 use crate::interpreter::host_bridge::ExternSig;
 use crate::package::graph::{BuildStep, DepNode, PackageGraph};
 use crate::package::own_rust::{
@@ -369,8 +369,10 @@ fn parse_wj(file: &Path, src: &str) -> Result<&'static crate::parser::Program<'s
     Ok(Box::leak(Box::new(program)))
 }
 
-fn is_string(t: &Type) -> bool {
-    matches!(t, Type::String) || matches!(t, Type::Custom(n) if n == "string" || n == "String")
+/// Does the declared type `t`, whose wire type is `wire`, cross a C call as `FfiString`: an owned
+/// text, not a reference to one?
+fn is_string(t: &Type, wire: &WireTy) -> bool {
+    *wire == WireTy::Str && !matches!(t, Type::Reference(_) | Type::MutableReference(_))
 }
 
 /// A TOML value written inline (`{ path = "..", features = [..] }`).
@@ -501,7 +503,10 @@ fn dependency_lines(pkg_dir: &Path, cargo: &toml::Value, sources: &[String]) -> 
         .and_then(|d| d.as_table())
         .map(|d| table_lines(pkg_dir, d))
         .unwrap_or_default();
-    if sources.iter().any(|s| s.contains("windjammer_runtime")) {
+    if sources
+        .iter()
+        .any(|s| crate::cargo_toml::runtime_features::mentions_runtime(s))
+    {
         let rt = crate::cargo_toml::dependency_management::find_windjammer_runtime_path_with(None);
         let map = crate::cargo_toml::runtime_features::FeatureMap::load(&rt);
         let feats = crate::cargo_toml::runtime_features::runtime_features(
@@ -601,7 +606,7 @@ fn extern_shims(decls: &[&FunctionDecl<'_>], sigs: &[CrateFnSig]) -> String {
         let mut wp = Vec::new();
         let mut args = Vec::new();
         for (p, (_, _, w)) in d.parameters.iter().zip(&sig.params) {
-            if is_string(&p.type_) {
+            if is_string(&p.type_, w) {
                 rp.push(format!("{}: {ffi}::FfiString", p.name));
                 args.push(format!("{ffi}::string_to_ffi({})", p.name));
             } else {
@@ -610,7 +615,10 @@ fn extern_shims(decls: &[&FunctionDecl<'_>], sigs: &[CrateFnSig]) -> String {
             }
             wp.push(format!("{}: {}", p.name, rust_type(w)));
         }
-        let str_ret = d.return_type.as_ref().is_some_and(is_string);
+        let str_ret = d
+            .return_type
+            .as_ref()
+            .is_some_and(|t| is_string(t, &sig.ret));
         let ret = rust_type(&sig.ret);
         let raw_ret = if str_ret {
             format!("{ffi}::FfiString")

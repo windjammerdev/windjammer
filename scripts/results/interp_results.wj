@@ -531,6 +531,8 @@ fn cmd_switch_qual(args: Vec<string>) {
 
 const COUNTED_DIRS: [string; 11] = ["src/codegen/", "src/analyzer/", "src/ir/", "src/typing/", "src/type_inference/", "src/interpreter/", "src/stdlib_surface/", "src/resolve/", "src/intrinsics/", "src/type_classification.rs", "src/parser/ast/"]
 const RUST_TEXT_DIR: string = "src/codegen/rust/"
+/// The forms that have no literal for a `[tool_words]` row to name.
+const NO_LITERAL: [string; 3] = ["fallback_legacy", "name_test_calls", "rust_text_searches"]
 /// Tables that a test writes from the declarations.
 const GENERATED_TABLES: [string; 1] = ["src/stdlib_surface/std_functions_table.rs"]
 
@@ -558,7 +560,7 @@ fn wj_std_modules(root: string) -> Vec<string> {
     v
 }
 
-/// The `[conventions]` names of docs/heuristic-allowlist.toml and the three per-file sections.
+/// The `[conventions]` names of docs/heuristic-allowlist.toml and the rows of every other section.
 fn allowlist(root: string) -> (Vec<string>, Vec<(string, string, int)>) {
     let mut conv: Vec<string> = Vec::new()
     let mut per: Vec<(string, string, int)> = Vec::new()
@@ -606,8 +608,19 @@ struct CountRow {
     n: int,
 }
 
+/// The `file::word` rows of `[tool_words]`: words that a tool or the file system defines, counted apart from the guesses.
+fn tool_words(per: Vec<(string, string, int)>) -> Vec<string> {
+    let mut v: Vec<string> = Vec::new()
+    for (section, key, _) in per {
+        if section == "tool_words" {
+            v.push(key)
+        }
+    }
+    v
+}
+
 /// The rows of the allow-list that the sources under `root` measure, for the files whose path starts with `only`.
-fn measure(root: string, words: Vec<string>, only: string) -> Vec<CountRow> {
+fn measure(root: string, words: Vec<string>, tools: Vec<string>, only: string) -> Vec<CountRow> {
     let mut files: Vec<string> = Vec::new()
     let mut lexed: Vec<Lexed> = Vec::new()
     let mut test_only: Vec<string> = Vec::new()
@@ -654,8 +667,10 @@ fn measure(root: string, words: Vec<string>, only: string) -> Vec<CountRow> {
             if h.section == "name_lists" && GENERATED_TABLES.contains(f) {
                 continue
             }
-            let section = if counted { h.section } else { "elsewhere" }
-            let key = if counted && h.section == "name_lists" { f + "::" + h.table } else { f }
+            let word = f + "::" + h.text
+            let is_tool_word = !NO_LITERAL.contains(h.section) && tools.contains(word)
+            let section = if is_tool_word { "tool_words" } else if counted { h.section } else { "elsewhere" }
+            let key = if is_tool_word { word } else if counted && h.section == "name_lists" { f + "::" + h.table } else { f }
             let mut k = first
             while k < out.len() && !(out[k].section == section && out[k].key == key) {
                 k = k + 1
@@ -707,19 +722,20 @@ fn cmd_heuristics(args: Vec<string>) {
     let root = flag(args, "--root", ".")
     let (conv, per) = allowlist(".")
     let words = exempt_words(wj_std_modules("."), conv)
+    let tools = tool_words(per)
     if has_flag(args, "--parity") {
         let only = flag(args, "--dir", "src")
-        parity(measure(".", words, only), per, only)
+        parity(measure(".", words, tools, only), per, only)
         return
     }
     if has_flag(args, "--counts") {
-        for r in measure(root, words, "src") {
+        for r in measure(root, words, tools, "src") {
             println("${r.section}\t${r.key}\t${r.n}")
         }
         return
     }
     let mut sites = 0
-    let rows = measure(root, words, "src/interpreter/")
+    let rows = measure(root, words, tools, "src/interpreter/")
     if rows.len() == 0 {
         die("heuristics: no .rs source under ${root}/src/interpreter: nothing was scanned, so no count is written")
     }

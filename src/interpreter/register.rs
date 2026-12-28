@@ -39,13 +39,16 @@ pub(crate) struct Extensions {
 }
 
 impl Interpreter {
+    /// `module` and the modules it falls through to: a function-body `use` overlay first, then the module it is
+    /// written in.
+    pub(crate) fn overlay_chain(&self, module: usize) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(Some(module), |m| self.modules[*m].fallback)
+    }
+
     /// Is `module` (a body-level `use` overlay is its base module) allowed to call the extension methods of the
     /// package rooted at `package`: its own package, or one it imports?
     fn extension_visible(&self, module: usize, package: usize) -> bool {
-        let mut m = module;
-        while let Some(f) = self.modules[m].fallback {
-            m = f;
-        }
+        let m = self.overlay_chain(module).last().unwrap_or(module);
         self.crate_root_module(m) == package
             || self
                 .extensions

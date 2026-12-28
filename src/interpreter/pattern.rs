@@ -230,14 +230,7 @@ impl Interpreter {
         let first = segs[0];
         let tail = &segs[1..];
         // the module and its function-body `use` overlays, innermost first
-        let chain = || {
-            let mut m = Some(module);
-            std::iter::from_fn(move || {
-                let cur = m?;
-                m = self.modules[cur].fallback;
-                Some(cur)
-            })
-        };
+        let chain = || self.overlay_chain(module);
         if tail.is_empty() {
             if let Some(m) = chain().find(|m| self.modules[*m].const_values.contains(first)) {
                 return Some((m, first.to_string()));
