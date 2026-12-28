@@ -196,6 +196,9 @@ pub struct CodeGenerator<'ast> {
     pub(crate) computed_consts: std::collections::HashSet<String>,
     /// `computed_consts` covers every file of the library, this one included.
     pub(crate) library_consts_known: bool,
+    /// Stdlib `const string` names a caller scanned once and shares (`wj check` session); `None`: `generate_program` scans.
+    pub(crate) shared_stdlib_string_consts:
+        Option<std::sync::Arc<std::collections::HashSet<String>>>,
     /// Module-level `const` / `static` name → type (for identifier inference in expressions).
     pub(crate) module_const_types: std::collections::HashMap<String, Type>,
     // Nesting depth of loop bodies — explicit `.clone()` in loops must be preserved.
@@ -550,6 +553,7 @@ impl<'ast> CodeGenerator<'ast> {
             module_string_consts: std::collections::HashSet::new(),
             computed_consts: std::collections::HashSet::new(),
             library_consts_known: false,
+            shared_stdlib_string_consts: None,
             module_const_types: std::collections::HashMap::new(),
             loop_body_depth: 0,
             unused_let_bindings: std::collections::HashSet::new(),
