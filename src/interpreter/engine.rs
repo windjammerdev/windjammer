@@ -170,9 +170,9 @@ pub struct Interpreter {
     pub(crate) methods: HashMap<(String, String), Rc<FuncDef>>,
     /// Methods packages add to a type another package declares, and which modules import which package (`register.rs`).
     pub(crate) extensions: super::register::Extensions,
-    /// `x.m()` calls whose receiver's type the resolver could not know while two or more traits in scope declare `m`
-    /// (`resolve::OpenTraitCall`), by the call expression's address: those traits' keys and paths. The call is E0034 when
-    /// the receiver's type implements two of them and has no inherent `m` (the rule `wj check` applies as WJ0214).
+    /// `x.m()` calls whose `m` several traits provide for one type (`resolve::OpenTraitCall`), by the call expression's
+    /// address: the keys and paths of the traits that may answer there. The one the receiver's type implements answers;
+    /// two and no inherent `m` are E0034 (the rule `wj check` applies as WJ0214).
     pub(crate) open_trait_calls: HashMap<usize, Vec<(String, String)>>,
     /// `impl From<S> for T`: every impl of a target type with its source type (several coexist; see `from_impls.rs`).
     /// The synthesized `{ ... }` block of each `thread {}` / `async {}` statement, by statement address.

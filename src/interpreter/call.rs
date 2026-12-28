@@ -1163,10 +1163,8 @@ impl Interpreter {
             }
         }
         let Some(ty) = ty else { return Ok(None) };
-        if !self.open_trait_calls.is_empty() {
-            if let Some(traits) = self.open_trait_calls.get(&(whole as *const Expression<'static> as usize)) {
-                self.check_open_trait_call(&ty, traits, method)?;
-            }
+        if let Some(f) = self.scoped_trait_method(whole, &ty, method)? {
+            return Ok(Some(f));
         }
         let key = (ty, method.to_string());
         if !self.extensions.keys.is_empty() && self.extensions.keys.contains(&key) {
@@ -1182,12 +1180,34 @@ impl Interpreter {
         Ok(self.find_user_method(recv, method))
     }
 
-    /// E0034 for `x.m()` whose receiver's type only the running program knows (`open_trait_calls`): the type has no
-    /// inherent `m` and implements two or more of the traits in scope that declare it.
-    fn check_open_trait_call(&self, ty: &str, traits: &[(String, String)], method: &str) -> Result<(), Ctl> {
-        let providing: Vec<&(String, String)> = traits.iter().filter(|(t, _)| self.methods.contains_key(&(ty.to_string(), format!("{t}::{method}")))).collect();
-        if providing.len() < 2 {
-            return Ok(());
+    /// The method the call `whole` names on a value of type `ty` when the scopes decide it (`open_trait_calls`): that of
+    /// the one listed trait the type implements, whichever impl registered the bare name first; E0034 when it implements
+    /// two or more. `None` when the bare name decides: the call is not listed, the type has an inherent `method`, a
+    /// package adds one, or the type implements no listed trait.
+    pub(crate) fn scoped_trait_method(
+        &self,
+        whole: &'static Expression<'static>,
+        ty: &str,
+        method: &str,
+    ) -> Result<Option<Rc<FuncDef>>, Ctl> {
+        if self.open_trait_calls.is_empty() {
+            return Ok(None);
+        }
+        let Some(traits) = self
+            .open_trait_calls
+            .get(&(whole as *const Expression<'static> as usize))
+        else {
+            return Ok(None);
+        };
+        let providing: Vec<&(String, String)> = traits
+            .iter()
+            .filter(|(t, _)| {
+                self.methods
+                    .contains_key(&(ty.to_string(), format!("{t}::{method}")))
+            })
+            .collect();
+        if providing.is_empty() {
+            return Ok(None);
         }
         // an inherent `m` is registered under the plain name only; a trait's is also under its trait-qualified name
         if let Some(plain) = self.methods.get(&(ty.to_string(), method.to_string())) {
@@ -1195,8 +1215,21 @@ impl Interpreter {
                 t == ty && self.methods.get(&(ty.to_string(), format!("{tr}::{method}"))).is_some_and(|q| Rc::ptr_eq(q, plain))
             });
             if !of_a_trait {
-                return Ok(());
+                return Ok(None);
             }
+        }
+        if let [(key, _)] = providing.as_slice() {
+            if self
+                .extensions
+                .keys
+                .contains(&(ty.to_string(), method.to_string()))
+            {
+                return Ok(None);
+            }
+            return Ok(self
+                .methods
+                .get(&(ty.to_string(), format!("{key}::{method}")))
+                .cloned());
         }
         let names: Vec<String> = providing.iter().map(|(_, path)| format!("`{path}`")).collect();
         Err(semantic(format!(

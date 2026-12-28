@@ -153,7 +153,13 @@ impl Lo<'_, '_> {
                 Some(self.struct_value(sid))
             }
             Expression::StructLiteral { name, fields, .. } => self.struct_literal(name, fields),
-            Expression::MethodCall { object, method, type_args: None, arguments, .. } => match self.inline_call(object, method, arguments)? {
+            Expression::MethodCall {
+                object,
+                method,
+                type_args: None,
+                arguments,
+                ..
+            } => match self.inline_call(e, object, method, arguments)? {
                 Out::Struct(v) => Some(v),
                 Out::Scalar(_) => None,
             },
@@ -183,7 +189,13 @@ impl Lo<'_, '_> {
     }
 
     /// `recv.method(args)` with a user method machine code can inline.
-    pub(super) fn inline_call(&mut self, object: E, method: &str, args: &'static [(Option<String>, E)]) -> Option<Out> {
+    pub(super) fn inline_call(
+        &mut self,
+        whole: E,
+        object: E,
+        method: &str,
+        args: &'static [(Option<String>, E)],
+    ) -> Option<Out> {
         // the receiver's name is its declared type key, the key methods are registered under, so
         // same-name types in different modules find their own methods
         if self.frames.len() >= MAX_INLINE || self.it.fast_off("inline") || !self.struct_valued(object) {
@@ -194,7 +206,9 @@ impl Lo<'_, '_> {
         if self.it.extensions.keys.contains(&key) {
             return None; // an extension method: the calling module decides which package's runs
         }
-        let f = self.it.methods.get(&key)?.clone();
+        // several traits provide this method for one type: the walker's choice, and its E0034 is the walker's to report
+        let by_scope = self.it.scoped_trait_method(whole, &key.0, method).ok()?;
+        let f = by_scope.or_else(|| self.it.methods.get(&key).cloned())?;
         if !self.inlinable(&f, args.len()) {
             return None;
         }

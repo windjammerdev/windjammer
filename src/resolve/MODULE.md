@@ -18,6 +18,7 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
 2. `lookup.rs`  - scope lookup (items, `use`, alias, glob, `pub use`, `crate/self/super`), impl linking. A glob of an external crate (`use std::*`) binds its members, never the extern prelude's roots (`std`, `core`, `alloc`); a type alias's members are its target's, an external target included (`type F = std::fs::File`: `F::open` is `std::fs::File::open`).
    `meanings.rs` - everything a path can mean, std included, for the std path check: a module's own names hide its globs, a glob brings in what every module it reaches has, and a std glob what std declares.
 3. `paths.rs`   - callee paths: `f`, `mod::f`, `Type::assoc`, `Self::assoc`, `Trait::m`, `Enum::V`.
+   `trait_scope.rs` - is a trait in scope in a module (`trait_in_scope`): declared there, bound by a `use` under any name, or brought in by a glob, which offers what the importing module may see of its target under the names it has there.
 4. `walk.rs`    - walks bodies, tracks locals (shadowing), emits `CallResolution`s.
 5. `visibility.rs` - Rust's privacy rule (`private_uses`): a private item called, imported (`use`) or re-exported (`pub use`) outside its module and that module's descendants. The one check `wj check`, `wj build` and the interpreter share (WJ0019).
 6. `reexports.rs` - ADR-0040: `implicit_reexports` resolves every `use` and resolved path call a second time with the implicit child re-export rule switched off (`Collected::explicit_only`) and reports each step the two resolutions disagree on (WJ0194, with the `pub use` line that fixes it). Decided by declaration: the declaring module and its parent, never names.
@@ -27,6 +28,7 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
 - A free name resolves through scope only; methods live in impls and never compete with free fns.
 - Inherent assoc items beat trait items; two trait impls providing the same name are `Ambiguous`.
 - Extension methods (an inherent impl a package adds to another package's type, `ExtensionCall`): the type's own inherent method wins; only the calling module's own package and the packages it imports (`use pkg::..`) are candidates; two is WJ0223, none (with nothing else answering) WJ0015. `wj check`, `wj build`'s gate and the interpreter's loader all read it.
+- `x.m()` where two traits provide `m` for one type: the traits in scope at the call decide (its module's imports and the enclosing blocks' `use`s), or a generic, `dyn` or `impl` receiver's bounds. Two that the type is known to implement are WJ0214 (`AmbiguousMethod`); otherwise the call is an `OpenTraitCall`, and the interpreter runs the listed trait's method, never whichever impl came first.
 - Unknown-receiver method calls are filtered by name and arity only (no name heuristics beyond that).
 - `Unresolved(External)` = provided outside the program (std/runtime/other crate); `NotFound` is a bug or user error.
 

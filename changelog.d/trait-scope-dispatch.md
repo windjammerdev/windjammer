@@ -1,0 +1,2 @@
+### Fixed
+- **A method two traits provide runs the one in scope.** When a type implements two traits with the same method, `wj run` now calls the method of the trait your imports (or the parameter's bound) name; it used to call whichever impl came first. `wj check` also reports the ambiguous call (WJ0214) when the traits arrive through a glob of renamed re-exports, `use super::*` or a `use` inside a function, and no longer reports it for a trait that a globbed module only imports privately.

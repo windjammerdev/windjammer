@@ -71,7 +71,7 @@ impl Collected<'_> {
         }
     }
 
-    fn is_ancestor_or_self(&self, anc: DefId, mut m: DefId) -> bool {
+    pub(super) fn is_ancestor_or_self(&self, anc: DefId, mut m: DefId) -> bool {
         loop {
             if m == anc {
                 return true;

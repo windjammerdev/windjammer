@@ -151,13 +151,15 @@ pub enum ExtensionCallKind {
     NotImported,
 }
 
-/// `x.m()` whose receiver's type the declarations do not fix (a generic function's result, a closure's, a tuple
-/// binding), while two or more traits in scope declare `m`. Whether it is E0034 depends on the receiver's type, so the
-/// interpreter decides it when the call runs, from these traits and the value's type.
+/// `x.m()` where several traits of the program provide `m` for one type, so the bare method name does not say whose `m`
+/// runs: only the traits listed here can answer. With one, the call is that trait's `m`. With two or more, the
+/// declarations do not fix the receiver's type (a generic function's result, a closure's, a tuple binding), and the
+/// interpreter decides from the value's type when the call runs: one that it implements answers, two are E0034.
 #[derive(Debug, Clone)]
 pub struct OpenTraitCall {
     pub method: String,
-    /// The traits in scope that declare `method`.
+    /// The traits that may answer: those in scope that declare `method`, or, for a receiver of a generic, `dyn` or `impl`
+    /// type, those its bounds name.
     pub traits: Vec<DefId>,
     pub key: ExprKey,
 }

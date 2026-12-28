@@ -190,8 +190,8 @@ impl Interpreter {
         let script_root = all[0].module_path.is_empty() && !crate::module_system::project::is_crate_root_entry(&all[0].file);
         let resolved = crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root);
         let module_ids = self.module_ids(&resolved.collected);
-        // E0034 decided when the call runs: the receiver's type is the interpreter's to know (`wj check` reports the
-        // calls whose receiver type the declarations fix, WJ0214)
+        // whose `m` an `x.m()` runs when several traits provide it: the scopes say which traits may answer, the value's
+        // type which of them does (`wj check` reports the calls whose receiver type the declarations fix, WJ0214)
         for o in &resolved.open_trait_calls {
             let keys = o.traits.iter().filter_map(|t| {
                 let d = resolved.collected.defs.get(*t);

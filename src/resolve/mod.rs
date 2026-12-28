@@ -8,6 +8,7 @@ mod paths;
 mod prelude;
 mod reexports;
 mod res;
+mod trait_scope;
 mod uses;
 mod visibility;
 mod walk;
@@ -72,7 +73,7 @@ pub struct ResolvedProgram<'a> {
     pub fn_refs: Vec<FnRef>,
     /// Method calls that two traits in scope both answer (E0034).
     pub ambiguous_methods: Vec<AmbiguousMethod>,
-    /// Method calls whose receiver type only the running program knows while two traits in scope declare the method.
+    /// Method calls whose trait the program's scopes choose among several (see [`OpenTraitCall`]).
     pub open_trait_calls: Vec<OpenTraitCall>,
     /// Method calls on a type another package adds methods to, that the extension rule refuses ([`ExtensionCall`]).
     pub extension_calls: Vec<ExtensionCall>,

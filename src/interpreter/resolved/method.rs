@@ -55,7 +55,7 @@ fn method_call_generic(
     arguments: &'static [(Option<String>, E)],
     loc: Option<&'static Location>,
 ) -> Option<X> {
-    // a call that may name two traits' methods (E0034, decided on the receiver's type) runs in the walker alone
+    // a call whose method the scopes choose among several traits' (or refuse, E0034) runs in the walker alone
     if !cx.it.open_trait_calls.is_empty() && cx.it.open_trait_calls.contains_key(&(whole as *const _ as usize)) {
         return None;
     }

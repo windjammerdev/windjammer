@@ -111,8 +111,14 @@ impl Lo<'_, '_> {
                 let t = self.target(e)?;
                 self.load(&t)?
             }
-            Expression::MethodCall { object, method, type_args: None, arguments, .. } if self.struct_valued(object) => {
-                match self.inline_call(object, method, arguments)? {
+            Expression::MethodCall {
+                object,
+                method,
+                type_args: None,
+                arguments,
+                ..
+            } if self.struct_valued(object) => {
+                match self.inline_call(e, object, method, arguments)? {
                     super::lower_struct::Out::Scalar(v) => v,
                     super::lower_struct::Out::Struct(_) => return None,
                 }

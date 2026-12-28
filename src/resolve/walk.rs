@@ -2,13 +2,15 @@
 
 use super::collect::{Body, BodyCode, Collected};
 use super::def::{DefId, DefKind};
-use super::lookup::{Found, Ns};
+use super::lookup::Found;
 use super::paths::Ctx;
+use super::res::{AmbiguousMethod, ExtensionCall, ExtensionCallKind, OpenTraitCall};
 use super::res::{CallKind, CallResolution, ExprKey, FnRef, Reason, Res};
+use super::uses::{expand_use, UseDecl};
 use crate::parser::ast::core::{EnumPatternBinding, Expression, MatchArm, Pattern, Statement};
 use crate::parser::ast::operators::UnaryOp;
-use super::res::{AmbiguousMethod, ExtensionCall, ExtensionCallKind, OpenTraitCall};
 use crate::parser::Type;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 /// What walking the bodies finds.
@@ -27,6 +29,7 @@ pub fn resolve_bodies(c: &Collected<'_>) -> Walked {
     let mut ambiguous = Vec::new();
     let mut open = Vec::new();
     let mut extensions = Vec::new();
+    let memo = TraitMemo::default();
     for body in &c.bodies {
         let generics: Vec<String> = body.generics.clone();
         let ctx = Ctx {
@@ -41,6 +44,8 @@ pub fn resolve_bodies(c: &Collected<'_>) -> Walked {
             body,
             locals: vec![HashSet::new()],
             types: vec![HashMap::new()],
+            body_uses: Vec::new(),
+            memo: &memo,
             out: &mut out,
             refs: &mut refs,
             ambiguous: &mut ambiguous,
@@ -67,6 +72,17 @@ enum Ty {
     Seq(Box<Ty>),
     /// `Option<T>` / `Result<T, E>`: `?`, `unwrap()` and `expect()` give `T`.
     Wrap(Box<Ty>),
+    /// A type known by its bounds alone (`P: Port`, `dyn Port`, `impl Port`): the traits they name.
+    Bound(Vec<DefId>),
+}
+
+/// Answers every body asks again: they depend on the program's scopes and impls alone.
+#[derive(Default)]
+struct TraitMemo {
+    /// (module, trait): is the trait in scope in the module?
+    in_scope: RefCell<HashMap<(DefId, DefId), bool>>,
+    /// Method name: do two traits provide it for one type?
+    contested: RefCell<HashMap<String, bool>>,
 }
 
 struct Walker<'w, 'c, 'a> {
@@ -76,6 +92,9 @@ struct Walker<'w, 'c, 'a> {
     locals: Vec<HashSet<String>>,
     /// The type of each local whose type the declarations fix (`None`: bound, type unknown), per scope like `locals`.
     types: Vec<HashMap<String, Option<Ty>>>,
+    /// The `use`s of the enclosing blocks, outermost first.
+    body_uses: Vec<UseDecl>,
+    memo: &'w TraitMemo,
     out: &'w mut Vec<CallResolution>,
     refs: &'w mut Vec<FnRef>,
     ambiguous: &'w mut Vec<AmbiguousMethod>,
@@ -93,7 +112,11 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             }
             if p.pattern.is_none() {
                 // `self` in an impl's method is the impl's type; in a trait's default method it is the generic `Self`
-                let ty = if p.name == "self" { self_def.map(Ty::Def) } else { self.written_ty(self.ctx.module, &p.type_, self_def) };
+                let ty = if p.name == "self" {
+                    self_def.map(Ty::Def)
+                } else {
+                    self.param_ty(&p.type_, self_def)
+                };
                 self.set_type(&p.name, ty);
             }
         }
@@ -121,6 +144,67 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
     /// The type `Self` names in this body: the impl's type (none in a trait's default method or a free function).
     fn body_self_def(&self) -> Option<DefId> {
         self.body.impl_idx.and_then(|i| self.c.impls[i].self_def)
+    }
+
+    /// The type of a parameter written `t`: its bounds' traits when it is a type parameter of this body, `dyn` or `impl`.
+    fn param_ty(&self, t: &Type, self_def: Option<DefId>) -> Option<Ty> {
+        let bounds = match t {
+            Type::Reference(t) | Type::MutableReference(t) => return self.param_ty(t, self_def),
+            Type::TraitObject(b) | Type::ImplTrait(b) => vec![b.clone()],
+            Type::Generic(n) | Type::Custom(n) if self.ctx.generics.contains(n) => {
+                self.bounds_of(n)
+            }
+            _ => return self.written_ty(self.ctx.module, t, self_def),
+        };
+        let traits = self.traits_named(self.ctx.module, &bounds);
+        (!traits.is_empty()).then_some(Ty::Bound(traits))
+    }
+
+    /// The bounds the enclosing function and impl write for their type parameter `name` (`<P: Port>`, `where P: Port`).
+    fn bounds_of(&self, name: &str) -> Vec<String> {
+        let decl = self
+            .body
+            .owner
+            .and_then(|o| self.c.decls.get(&o))
+            .map(|d| (&d.type_params, &d.where_clause));
+        let block = self
+            .body
+            .impl_idx
+            .map(|i| self.c.impls[i].block)
+            .map(|b| (&b.type_params, &b.where_clause));
+        let written = decl.into_iter().chain(block).flat_map(|(params, clauses)| {
+            let inline = params
+                .iter()
+                .filter(|p| p.name == name)
+                .flat_map(|p| &p.bounds);
+            inline.chain(
+                clauses
+                    .iter()
+                    .filter(|(p, _)| p == name)
+                    .flat_map(|(_, bounds)| bounds),
+            )
+        });
+        written.cloned().collect()
+    }
+
+    /// The program's traits that the bounds `written` in `module` name (`Port`, `ports::Port`, `From<int>`, `A + B`).
+    fn traits_named(&self, module: DefId, written: &[String]) -> Vec<DefId> {
+        let names = written
+            .iter()
+            .flat_map(|b| b.split('+'))
+            .map(|b| b.split('<').next().unwrap_or(b).trim());
+        let found = names.flat_map(|b| {
+            self.c.resolve_type_path(
+                module,
+                &b.split("::").map(str::to_string).collect::<Vec<_>>(),
+            )
+        });
+        found
+            .filter_map(|f| match f {
+                Found::Def(d) if self.c.defs.get(d).kind == DefKind::Trait => Some(d),
+                _ => None,
+            })
+            .collect()
     }
 
     /// What a written type is, as far as method lookup cares, by `module`'s scope (`Self` is `self_def`): a struct or
@@ -250,21 +334,79 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         }
     }
 
-    /// Is trait `tr` in scope in the current module: declared there, imported under some name, or brought in by a glob
-    /// (`use a::*` makes `a`'s traits callable on a value just as `use a::Port` does)?
+    /// Is trait `tr` in scope here: in the module, or by a `use` of an enclosing block?
     fn trait_in_scope(&self, tr: DefId) -> bool {
         let module = self.ctx.module;
-        if self.c.defs.get(tr).module == module {
-            return true;
-        }
-        let Some(scope) = self.c.modules.get(&module) else { return false };
-        scope.uses.iter().any(|u| match &u.binding {
-            super::uses::Binding::Named(n) => self.c.lookup(module, n, Ns::Type).contains(&Found::Def(tr)),
-            super::uses::Binding::Glob => {
-                let name = &self.c.defs.get(tr).name;
-                self.c.lookup(module, name, Ns::Type).contains(&Found::Def(tr))
-            }
+        let key = (module, tr);
+        let known = self.memo.in_scope.borrow().get(&key).copied();
+        let in_module = known.unwrap_or_else(|| {
+            let answer = self.c.trait_in_scope(module, tr);
+            self.memo.in_scope.borrow_mut().insert(key, answer);
+            answer
+        });
+        in_module
+            || self
+                .body_uses
+                .iter()
+                .any(|u| self.c.body_use_brings_trait(module, u, tr))
+    }
+
+    /// Does trait `tr` declare a method `method` that takes `self`?
+    fn declares(&self, tr: DefId, method: &str) -> bool {
+        self.c.members.get(&tr).into_iter().flatten().any(|m| {
+            let d = self.c.defs.get(*m);
+            d.name == method && d.has_self && matches!(d.kind, DefKind::TraitMethod { .. })
         })
+    }
+
+    /// Do two traits provide `method` for one type of the program, so that the bare name does not say whose it is?
+    fn contested(&self, method: &str) -> bool {
+        let known = self.memo.contested.borrow().get(method).copied();
+        known.unwrap_or_else(|| {
+            let answer = self.c.impls_of.values().any(|impls| {
+                let mut traits = impls
+                    .iter()
+                    .filter_map(|&i| self.c.impls[i].trait_def)
+                    .filter(|t| self.declares(*t, method));
+                traits
+                    .next()
+                    .is_some_and(|first| traits.any(|t| t != first))
+            });
+            self.memo
+                .contested
+                .borrow_mut()
+                .insert(method.to_string(), answer);
+            answer
+        })
+    }
+
+    /// The traits a receiver bound by `traits` takes `method` from: those that declare it, among them and their
+    /// supertraits (`P: Port` implies `P: Base` for `trait Port: Base`).
+    fn bound_providers(&self, traits: &[DefId], method: &str) -> Vec<DefId> {
+        let (mut seen, mut queue, mut out) = (HashSet::new(), traits.to_vec(), Vec::new());
+        while let Some(tr) = queue.pop() {
+            if !seen.insert(tr) {
+                continue;
+            }
+            if self.declares(tr, method) {
+                out.push(tr);
+            }
+            if let Some(decl) = self.c.trait_decls.get(&tr) {
+                queue.extend(self.traits_named(self.c.defs.get(tr).module, &decl.supertraits));
+            }
+        }
+        out
+    }
+
+    /// Record that `traits` alone may answer `call` ([`OpenTraitCall`]), when the bare method name does not say whose it is.
+    fn record_open(&mut self, call: &Expression<'_>, method: &str, traits: Vec<DefId>) {
+        if traits.len() > 1 || (traits.len() == 1 && self.contested(method)) {
+            self.open.push(OpenTraitCall {
+                method: method.to_string(),
+                traits,
+                key: ExprKey(call as *const Expression<'_> as usize),
+            });
+        }
     }
 
     /// `x.m(..)` where the type of `x` (whatever expression it is, see [`Self::ty_of`]) has no inherent `m` and two
@@ -272,6 +414,10 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
     fn check_ambiguous(&mut self, call: &Expression<'_>, object: &Expression<'_>, method: &str) {
         let ty = match self.ty_of(object) {
             Some(Ty::Def(ty)) => ty,
+            Some(Ty::Bound(traits)) => match self.bound_providers(&traits, method) {
+                providers if providers.is_empty() => return self.open_call(call, object, method),
+                providers => return self.record_open(call, method, providers),
+            },
             Some(_) => return, // a sequence's or an option's methods are the library's
             None => return self.open_call(call, object, method),
         };
@@ -309,6 +455,7 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
                 }
             }
         }
+        let several = providers.len() > 1;
         let visible: Vec<DefId> = providers.into_iter().filter(|t| self.trait_in_scope(*t)).collect();
         let ext_kind = match (imported.len(), hidden.is_empty(), visible.is_empty()) {
             (2.., _, _) => Some((ExtensionCallKind::Ambiguous, imported)),
@@ -333,11 +480,13 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
                 traits: visible.iter().map(|t| self.c.defs.get(*t).path.clone()).collect(),
                 key: ExprKey(call as *const Expression<'_> as usize),
             });
+        } else if several {
+            self.record_open(call, method, visible);
         }
     }
 
-    /// `x.m(..)` whose receiver's type the declarations do not fix: when two or more traits in scope declare `m`, record
-    /// it for the interpreter, which knows the receiver's type when the call runs ([`OpenTraitCall`]). `self` in a trait's
+    /// `x.m(..)` whose receiver's type the declarations do not fix: record the traits in scope that declare `m` for the
+    /// interpreter, which knows the receiver's type when the call runs ([`OpenTraitCall`]). `self` in a trait's
     /// default method is not one: there `Self`'s bounds decide, not the traits in scope.
     fn open_call(&mut self, call: &Expression<'_>, object: &Expression<'_>, method: &str) {
         if self.body.impl_idx.is_none() && self.body.trait_def.is_some() && matches!(object, Expression::Identifier { name, .. } if name == "self") {
@@ -352,9 +501,7 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
                 }
             }
         }
-        if traits.len() > 1 {
-            self.open.push(OpenTraitCall { method: method.to_string(), traits, key: ExprKey(call as *const Expression<'_> as usize) });
-        }
+        self.record_open(call, method, traits);
     }
 
     fn is_local(&self, name: &str) -> bool {
@@ -370,11 +517,19 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
     }
 
     fn block(&mut self, stmts: &[&Statement<'_>]) {
+        // a block's `use`s hold for the whole block, wherever they stand in it
+        let outer = self.body_uses.len();
+        for s in stmts {
+            if let Statement::Use { path, alias, .. } = s {
+                self.body_uses.extend(expand_use(path, alias, false, &None));
+            }
+        }
         self.scoped(|w| {
             for s in stmts {
                 w.stmt(s);
             }
         });
+        self.body_uses.truncate(outer);
     }
 
     fn stmt(&mut self, s: &Statement<'_>) {
