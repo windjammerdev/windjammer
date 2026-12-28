@@ -383,7 +383,7 @@ fn register_process_and_random(r: &mut Registry) {
             .collect();
         // a relative program with a separator would run from `dir`, not from where the `process` grant matched it
         let program = arg_str(&a, 1, "run_in_dir")?;
-        let has_sep = program.contains('/') || (cfg!(windows) && program.contains('\\'));
+        let has_sep = crate::platform::has_path_separator(program.as_str());
         if has_sep && !std::path::Path::new(program.as_str()).is_absolute() {
             return Ok(Value::err(Value::str(format!("run_in_dir: the relative program `{program}` would resolve inside the child's directory; pass an absolute path or a bare program name"))));
         }
