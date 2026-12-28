@@ -10,10 +10,6 @@ fn blend(a: Vec<f64>, b: Vec<int>, i: int) -> f64 {
     w + b[i] as f64
 }
 
-fn total(m: Vec<Vec<int>>, k: int) -> int {
-    m.len() as int + k
-}
-
 fn main() {
     let mut s = 0
     let mut f = 0.0
@@ -21,19 +17,16 @@ fn main() {
     while r < 100 {
         let mut v: Vec<int> = Vec::new()
         let mut x: Vec<f64> = Vec::new()
-        let mut m: Vec<Vec<int>> = Vec::new()
         let mut i = 0
         while i < 200 {
             v.push(i)
             x.push(0.25)
             i += 1
         }
-        m.push([1, 2])
         let mut j = 0
         while j < 200 {
             s += at(v, j)
             f += blend(x, v, j)
-            s += total(m, j)
             j += 1
         }
         // the caller's vector is read as before, and still takes both kinds of element

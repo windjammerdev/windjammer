@@ -15,9 +15,9 @@
 //! type (`coerce_param`); a struct local passed by value binds a copy of its fields; a vector, map or struct handle
 //! of the caller binds the parameter to the caller's own slot (a shared read: the callee mutates no parameter). A
 //! vector is the one handle the walker may change at the call: it retags or rebuilds the vector when its FIRST
-//! element is an untyped literal (`expr.rs::retag_arg`, `coerce.rs::needs_coerce`). For a parameter whose numbers are all
-//! 64-bit that changes no value (`Lo::wide`), so nothing is checked. For a narrower one every call checks that it is
-//! not (`rt::vec_bind_ok`); otherwise the unit leaves at the caller statement and the closure engine makes the call.
+//! element is an untyped literal (`expr.rs::retag_arg`, `coerce.rs::needs_coerce`). For a vector of integers bound to
+//! `int`/`i64` elements, or of floats bound to `f64` ones, that changes no value (`Lo::wide`), so nothing is checked.
+//! For every other binding each call checks that it is not (`rt::vec_bind_ok`); otherwise the unit leaves at the caller statement and the closure engine makes the call.
 //! Inside a loop that keeps the vector invariant the check runs once per run of the loop (`hoist.rs::vec_guard`).
 //!
 //! Exits. The callee has no statement that stores, so at any exit inside it nothing the program sees has changed
@@ -42,7 +42,7 @@ enum Arg {
     Scalar(Val),
     Struct(super::lower_struct::VVal),
     Handle(usize, Class),
-    /// A vector whose untyped literals, if it has any, are the values the parameter type gives them (`wide`): no guard.
+    /// A vector whose numbers are of the parameter's own kind, so its untyped literals keep their values (`wide`): no guard.
     Wide(usize, Class),
 }
 
@@ -75,7 +75,7 @@ impl Lo<'_, '_> {
                 Expression::Identifier { name, .. } if matches!(self.lookup(name), Some(Bind::Handle(..))) => match self.lookup(name) {
                     Some(Bind::Handle(slot, c @ Class::Vec(_))) if self.vec_param(&p.type_) => {
                         // `nofast-widebind` (debug builds): guarded like any other
-                        if self.wide(&p.type_) && !self.it.fast_off("widebind") {
+                        if self.wide(&p.type_, c) && !self.it.fast_off("widebind") {
                             Arg::Wide(*slot, c.clone())
                         } else {
                             Arg::Handle(*slot, c.clone())
@@ -160,17 +160,30 @@ impl Lo<'_, '_> {
         }
     }
 
-    /// Is every number in `t` an `int`, `i64` or `f64`? Binding a vector to such a parameter changes at most the width
-    /// tag of untyped literals, never a value: a literal is one of the type's values, with the same bits, and what the
-    /// callee computes from it is the same (docs/design/interp-soundness/inline-step.md, "Untyped literals").
-    fn wide(&self, t: &Type) -> bool {
-        let t = self.it.resolve_alias(t);
-        match t {
-            Type::Reference(t) | Type::MutableReference(t) | Type::Vec(t) | Type::Array(t, _) => self.wide(t),
-            Type::Parameterized(n, args) if n == "Vec" => args.iter().all(|t| self.wide(t)),
-            Type::Tuple(ts) => ts.iter().all(|t| self.wide(t)),
-            Type::Bool | Type::String => true,
-            t => IntTy::from_type(t) == Some(IntTy::I64) || type_is_float(t) == Some(FloatTy::F64),
+    /// Does a vector of class `c` bound to a parameter of type `t` need no guard? Only when the vector's elements are
+    /// numbers of the parameter's own kind: integers (untyped literals or `int`) for an `int` or `i64` element type,
+    /// floats (untyped literals or `f64`) for an `f64` one. Then the walker's retag rewrites at most a width tag beside
+    /// the same bits, and the callee computes the same values from them. Every other pairing keeps the guard: integer
+    /// literals bound to `Vec<f64>` become floats at the call (`[1, 2] / ...` divides floats), an empty vector has no
+    /// element to say what it holds, and a nested vector or a tuple has elements the class does not describe
+    /// (docs/design/interp-soundness/inline-step.md, "Untyped literals").
+    fn wide(&self, t: &Type, c: &Class) -> bool {
+        let Some(t) = self.vec_elem(t) else { return false };
+        let Class::Vec(Elem::Scalar(e)) = c else { return false };
+        match e {
+            Ty::Int(IntTy::Lit | IntTy::I64) => IntTy::from_type(&t) == Some(IntTy::I64),
+            Ty::Flt(FloatTy::Lit | FloatTy::F64) => type_is_float(&t) == Some(FloatTy::F64),
+            _ => false,
+        }
+    }
+
+    /// The element type of a vector or array parameter type, aliases resolved and references followed.
+    fn vec_elem(&self, t: &Type) -> Option<Type> {
+        match self.it.resolve_alias(t) {
+            Type::Reference(t) | Type::MutableReference(t) => self.vec_elem(t),
+            Type::Vec(t) | Type::Array(t, _) => Some(self.it.resolve_alias(t).clone()),
+            Type::Parameterized(n, args) if n == "Vec" && args.len() == 1 => Some(self.it.resolve_alias(&args[0]).clone()),
+            _ => None,
         }
     }
 

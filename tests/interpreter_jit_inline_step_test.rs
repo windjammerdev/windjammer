@@ -74,6 +74,7 @@ const PARITY: &[&str] = &[
     "jit_inline_pure_store.wj",
     "jit_inline_pure_literals.wj",
     "jit_inline_pure_literals_trap.wj",
+    "jit_inline_pure_literals_kind.wj",
 ];
 
 /// `WJ_JIT_LOOP_HOT=0`: every loop enters machine code on its first iteration.

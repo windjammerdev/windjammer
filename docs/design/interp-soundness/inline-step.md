@@ -141,19 +141,25 @@ switches on and off, default and eager hotness; the `inlinepure` counter on exac
 `let mut i = 0`, `v.push(i)` leaves elements whose width tag says "untyped literal" in a vector declared `Vec<int>`.
 Bound to a `Vec<int>` parameter, the walker retags them at the call. A guard that treats that as a reason to leave
 machine code trips once for every such vector, and after `MAX_UNPLANNED` of them the unit is given up, although no
-value ever changes. So a vector whose parameter type has only 64-bit numbers binds with no guard
+value ever changes. So a vector of 64-bit numbers or their literals, bound to a parameter of the same number kind, binds with no guard
 (`inline_pure.rs`, `Arg::Wide`, `Lo::wide`). Counter: `widebind` (units that read untyped literals this way);
 `nofast-widebind` guards them like any other vector.
-1. Which parameters. The declared parameter type, aliases resolved, looked at through references, vectors, arrays and
-   tuples: every number in it is `int`, `i64`, `float` or `f64`; `bool` and `string` have no literal form to convert.
-   Any other type (a narrower or unsigned number, a type parameter, an option, a map, a struct) keeps the guard. The
-   decision reads the declared type only, never a name or a value.
+1. Which bindings. The declared parameter type, aliases resolved and references followed, is a vector or array of
+   `int`, `i64` or `f64`, and the vector's class (what its first element held when the unit was compiled, checked at
+   unit entry) is a number of the same kind: an integer (an untyped literal or `int`) for `int` or `i64`, a float (an
+   untyped literal or `f64`) for `f64`. Every other pairing keeps the guard: integers bound to `Vec<f64>`, floats bound
+   to `Vec<int>`, an empty vector (no element says what it holds), a nested vector or a vector of tuples (the class
+   describes only the outer element), a narrower or unsigned number, `bool`, a string, a type parameter. The decision
+   reads the declared type and the class only, never a name or a value.
 2. Why no value changes. An untyped integer literal is stored in 64 bits as an `int` and an untyped float literal as
-   an `f64`: the retag rewrites the tag beside the same bits (vecretag.md, items 2 and 6). Machine code reads the bits
-   under the class the unit was compiled for, which is the literal class, whose arithmetic, comparisons and overflow
-   limits are those of the 64-bit type (`kinds.rs::Ty`; `jit_inline_pure_literals_trap.wj` overflows inside the helper
-   and fails as the walker does). A conversion that could change a value (`Vec<i32>`, `Vec<u8>`, `Vec<f32>`) is not
-   in the list above, so it still goes through the walker.
+   an `f64`: for a parameter of the same kind the retag rewrites the tag beside the same bits (vecretag.md, items 2
+   and 6). Machine code reads the bits under the class the unit was compiled for, which is the literal class, whose
+   arithmetic, comparisons and overflow limits are those of the 64-bit type (`kinds.rs::Ty`;
+   `jit_inline_pure_literals_trap.wj` overflows inside the helper and fails as the walker does). Across kinds the
+   walker changes the value: `[1, 2, 3, 4]` bound to `Vec<f64>` becomes `[1.0, 2.0, 3.0, 4.0]`, and `v[i] / v[i + 1]`
+   divides floats where the integers would divide to 0. So that binding keeps the guard and leaves for the walker's
+   conversion (`jit_inline_pure_literals_kind.wj`, also with a `Vec<f64>` filled by `push` from integers, and nested
+   vectors). A conversion to a narrower type (`Vec<i32>`, `Vec<u8>`, `Vec<f32>`) is not in the list above either.
 3. What the caller can observe. The caller's vector keeps its literal tags where the walker's call would have written
    the 64-bit ones. The tag of a literal decides only which type it takes when it meets a typed value, and the
    program's checked types already say that type is `int` or `f64`: `jit_inline_pure_literals.wj` pushes to and reads
@@ -161,7 +167,7 @@ value ever changes. So a vector whose parameter type has only 64-bit numbers bin
 4. A vector that is not made of literals had nothing to check for these parameters: a typed first element never needs
    a coercion to a type with the same width, and one of another width cannot reach the call (it is a type error).
 
-Pinned by `jit_inline_pure_literals{,_trap}.wj`, `a_helper_reading_untyped_literals_stays_in_machine_code` (no exit and
+Pinned by `jit_inline_pure_literals{,_trap,_kind}.wj`, `a_helper_reading_untyped_literals_stays_in_machine_code` (no exit and
 no unit given up over a hundred fresh vectors) and `the_widebind_gate_fires`.
 
 ### Hoisted vector guard
