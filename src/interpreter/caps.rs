@@ -409,6 +409,23 @@ impl Interpreter {
             return Ok(());
         }
         let package = self.cap_package();
+        // one base for the decision and the operation: a relative file path means the program's working directory (the
+        // project's manifest directory for a project run, see `virtual_cwd.rs`), which is where the builtin opens it
+        let abs;
+        let resource = match resource {
+            Some(r)
+                if matches!(effect, EffectKind::FsRead | EffectKind::FsWrite)
+                    && !Path::new(r).is_absolute()
+                    && !r.starts_with('/') =>
+            {
+                let base = self.current_dir_io().unwrap_or_default();
+                abs = crate::ir::effect_facts::scope_match::lexical_abs(r, &base)
+                    .to_string_lossy()
+                    .to_string();
+                Some(abs.as_str())
+            }
+            other => other,
+        };
         // a mocked http port (--mock-http) never touches the network, so the default profile lets it through
         let mocked_net = matches!(effect, EffectKind::NetConnect | EffectKind::NetListen) && matches!(self.http, super::builtins::std_http::HttpMode::Mock(_));
         let Some(gate) = self.caps.as_mut() else { return Ok(()) };
@@ -422,12 +439,7 @@ impl Interpreter {
         if mocked_net && gate.local_profile {
             return Ok(());
         }
-        // the same base as the static pass: a relative file path means the grant's own directory, never the process's
-        if let Err(d) = crate::ir::effect_facts::violations::check_literal(
-            gate.grant_for(package.as_deref()),
-            effect,
-            resource,
-        ) {
+        if let Err(d) = gate.grant_for(package.as_deref()).check(effect, resource) {
             return self.cap_denied(d, package);
         }
         Ok(())
@@ -643,10 +655,8 @@ mod tests {
     /// process runs in, so it gives the static pass's verdict. Reaches the runtime gate directly, past the static check.
     #[test]
     fn relative_paths_are_decided_against_the_grant_directory_not_the_process_directory() {
-        let dir = std::fs::canonicalize(std::env::temp_dir())
-            .unwrap()
-            .join(format!("wj_caps_rel_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
         assert_ne!(
             std::env::current_dir().unwrap(),
             dir,
@@ -659,6 +669,7 @@ mod tests {
         .unwrap()
         .unwrap();
         let mut it = Interpreter::new_capturing();
+        it.virtual_cwd = Some(dir.clone());
         it.set_caps(Some(CapGate::new(g, CapMode::Enforce)));
         assert!(
             it.cap_decide(&EffectKind::FsWrite, Some("here.txt"))
@@ -676,7 +687,22 @@ mod tests {
                 .is_err(),
             "above the grant directory"
         );
-        let _ = std::fs::remove_dir_all(&dir);
+        // without a program directory the base is the process's, where the builtin would open the name: refused here
+        let mut bare = Interpreter::new_capturing();
+        bare.set_caps(Some(CapGate::new(
+            crate::ir::effect_facts::grant_from_manifest_text(
+                "[capabilities]\nfs.write = [\"./*.txt\"]\n",
+                &dir,
+            )
+            .unwrap()
+            .unwrap(),
+            CapMode::Enforce,
+        )));
+        assert!(
+            bare.cap_decide(&EffectKind::FsWrite, Some("here.txt"))
+                .is_err(),
+            "the process directory is outside the grant"
+        );
     }
 
     /// `cap_gate_ffi` is the only guard in front of host-bridge externs: a grant for one name must not cover another.

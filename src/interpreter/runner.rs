@@ -279,6 +279,9 @@ fn pair_run(file: &Path, resolved: bool, opts: &RunOptions) -> (i32, String, Str
     if let Some(n) = opts.jit_loop_hot {
         it.jit_loop_hot = n;
     }
+    if super::caps::manifest_dir(file).is_some() {
+        it.virtual_cwd = project_cwd(file);
+    }
     match super::caps::gate_for_run(file, false, &[], false, &opts.caps_mode) {
         Ok(gate) => it.set_caps(gate),
         Err(m) => return (1, String::new(), format!("error: {m}\n")),
@@ -364,14 +367,12 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         } else if opts.allow_network {
             it.set_http_mode(super::builtins::std_http::HttpMode::Real);
         }
+        // a project's relative paths mean its manifest directory (where its grant is anchored), whether or not a grant is enforced
+        if super::caps::manifest_dir(&entry).is_some() {
+            it.virtual_cwd = project_cwd(&entry);
+        }
         match super::caps::gate_for_run(&entry, opts.sandbox, &opts.allow, opts.allow_network, &opts.caps_mode) {
-            Ok(gate) => {
-                // a project's relative paths mean its manifest directory, where its grant is anchored
-                if gate.is_some() && super::caps::manifest_dir(&entry).is_some() {
-                    it.virtual_cwd = project_cwd(&entry);
-                }
-                it.set_caps(gate)
-            }
+            Ok(gate) => it.set_caps(gate),
             Err(m) => {
                 eprintln!("error: {m}");
                 return RunOutcome::Exited(1);
@@ -825,7 +826,7 @@ pub fn install_simulation(it: &mut Interpreter, cfg: &super::effect_port::sim::S
     it.set_sched_seed(cfg.seed);
     it.set_deterministic_time(true);
     it.rng = Some(rand::rngs::StdRng::seed_from_u64(cfg.seed));
-    // relative paths resolve where the capability gate resolves them: the process's working directory
+    // relative paths resolve where the capability gate resolves them: the program's working directory (the project's manifest directory for a project)
     let cwd = std::fs::canonicalize(it.current_dir_io().unwrap_or_default()).unwrap_or_default();
     let mut world = World::new(cfg, &cwd, tmp);
     world.load_fixtures(project);

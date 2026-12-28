@@ -290,6 +290,11 @@ pub fn is_not_sink(path: &str) -> bool {
     }
 }
 
+/// Every row of the sink table (path, uses).
+pub fn rows() -> impl Iterator<Item = (&'static str, &'static [SinkUse])> {
+    SINKS.iter().map(|(n, u)| (*n, *u))
+}
+
 /// Every path in the sink table (the audits compare it with the runtimes).
 pub fn all_paths() -> impl Iterator<Item = &'static str> {
     SINKS.iter().map(|(n, _)| *n)

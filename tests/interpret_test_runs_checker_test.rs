@@ -328,10 +328,7 @@ fn wj_run_interpret_resolves_relative_paths_against_the_manifest_directory() {
                     "written in the project directory from {}:\n{all}",
                     cwd.display()
                 );
-                assert!(
-                    !cwd.join(target).exists() || cwd == project,
-                    "not in the starting directory"
-                );
+                assert!(!cwd.join(target).exists(), "not in the starting directory");
             } else {
                 assert!(
                     !out.status.success() && all.contains("WJ0041"),
@@ -342,4 +339,120 @@ fn wj_run_interpret_resolves_relative_paths_against_the_manifest_directory() {
             }
         }
     }
+}
+
+/// A project with `fs.read` and `fs.write` granted for `./**`, and `main.wj` as given.
+fn run_project(main: &str) -> (TempDir, std::path::PathBuf) {
+    let dir = TempDir::new().unwrap();
+    let project = dir.path().join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("wj.toml"), "[package]\nname = \"g\"\nversion = \"0.1.0\"\n\n[capabilities]\nfs.read = [\"./**\"]\nfs.write = [\"./**\"]\n").unwrap();
+    std::fs::write(project.join("main.wj"), main).unwrap();
+    (dir, project)
+}
+
+/// A database opened by a relative name is created in the project directory, the base its grant is decided against, and
+/// not in the directory `wj` was started in. Red before: the file was created in the starting directory.
+#[test]
+fn a_relative_database_is_created_in_the_project_directory() {
+    let (dir, project) = run_project("use std::db\n\nfn main() {\n    match db::connect(\"app.db?mode=rwc\") {\n        Ok(_) => println(\"opened\"),\n        Err(e) => println(\"failed ${e}\"),\n    }\n}\n");
+    let out = wj_from(dir.path(), &["run", "--interpret", "proj/main.wj"]);
+    let all = text(&out);
+    assert!(out.status.success() && all.contains("opened"), "{all}");
+    assert!(
+        project.join("app.db").exists(),
+        "created in the project:\n{all}"
+    );
+    assert!(
+        !dir.path().join("app.db").exists(),
+        "nothing in the starting directory"
+    );
+}
+
+/// `path::exists` decides a relative name where `fs::exists` does: in the project directory, so a marker that exists only
+/// in the starting directory is not seen.
+#[test]
+fn path_exists_looks_in_the_project_directory() {
+    let (dir, project) = run_project("use std::fs\nuse std::path\n\nfn main() {\n    println(\"path=${path::exists(\"marker.txt\")} fs=${fs::exists(\"marker.txt\")}\")\n}\n");
+    std::fs::write(dir.path().join("marker.txt"), "x").unwrap();
+    let out = wj_from(dir.path(), &["run", "--interpret", "proj/main.wj"]);
+    let all = text(&out);
+    assert!(
+        out.status.success() && all.contains("path=false fs=false"),
+        "marker in the parent only:\n{all}"
+    );
+    std::fs::write(project.join("marker.txt"), "x").unwrap();
+    let out = wj_from(dir.path(), &["run", "--interpret", "proj/main.wj"]);
+    assert!(
+        text(&out).contains("path=true fs=true"),
+        "marker in the project:\n{}",
+        text(&out)
+    );
+}
+
+/// A lone file (no manifest) with `--allow fs.read=./**`, run from another directory: the base of a relative name is the
+/// program's directory, which is not inside the grant (the entry's directory), so the read is refused.
+#[test]
+fn a_lone_file_run_from_elsewhere_cannot_read_outside_its_grant_directory() {
+    let dir = TempDir::new().unwrap();
+    std::fs::create_dir_all(dir.path().join("lone")).unwrap();
+    std::fs::write(
+        dir.path().join("lone/main.wj"),
+        "use std::fs\n\nfn main() {\n    println(\"seen=${fs::exists(\"data.txt\")}\")\n}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("data.txt"), "x").unwrap();
+    let out = wj_from(
+        dir.path(),
+        &[
+            "run",
+            "--interpret",
+            "--allow",
+            "fs.read=./**",
+            "lone/main.wj",
+        ],
+    );
+    let all = text(&out);
+    assert!(
+        !out.status.success() && all.contains("capability denied") && !all.contains("seen="),
+        "{all}"
+    );
+}
+
+/// The base does not depend on the enforcement mode: with capability enforcement off, a project's relative path still
+/// means the project directory.
+#[test]
+fn the_project_directory_is_the_base_with_enforcement_off() {
+    let (dir, project) = run_project("use std::fs\n\nfn main() {\n    println(\"ok=${fs::write(\"here.txt\", \"x\").is_ok()}\")\n}\n");
+    let out = wj_from(
+        dir.path(),
+        &["run", "--interpret", "--caps", "off", "proj/main.wj"],
+    );
+    let all = text(&out);
+    assert!(out.status.success() && all.contains("ok=true"), "{all}");
+    assert!(
+        project.join("here.txt").exists(),
+        "written in the project directory:\n{all}"
+    );
+    assert!(
+        !dir.path().join("here.txt").exists(),
+        "not in the starting directory"
+    );
+}
+
+/// Pin: an interpreted project run started elsewhere reports the manifest directory from `fs::current_dir()` and reads a
+/// relative path from under it (the compiled binary keeps the caller's directory: a known gap, ADR-0021). Red if
+/// `run_entry` stops setting the program's directory.
+#[test]
+fn an_interpreted_project_run_has_the_manifest_directory_as_its_working_directory() {
+    let (dir, project) = run_project("use std::fs\n\nfn main() {\n    match fs::current_dir() {\n        Ok(d) => println(\"cwd=${d}\"),\n        Err(e) => println(\"err ${e}\"),\n    }\n    println(\"input=${fs::read_to_string(\"input.txt\").unwrap()}\")\n}\n");
+    std::fs::write(project.join("input.txt"), "from-project").unwrap();
+    let out = wj_from(dir.path(), &["run", "--interpret", "proj/main.wj"]);
+    let all = text(&out);
+    let root = std::fs::canonicalize(&project).unwrap();
+    assert!(
+        out.status.success() && all.contains(&format!("cwd={}", root.display())),
+        "{all}"
+    );
+    assert!(all.contains("input=from-project"), "{all}");
 }

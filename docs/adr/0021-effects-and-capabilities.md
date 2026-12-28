@@ -380,6 +380,7 @@ Decisions taken while implementing (each enforced by a test):
   emitted Rust of a proven program is byte-identical with and without `[capabilities]` (test). Only a computed path/host/name, or a
   capability value minted from a scoped grant, makes `main` start with `caps::install(..)` (`$caps_install` / `wjstd_caps_install`).
   The grant is installed with root `.`: relative patterns anchor at the program's working directory, like the paths it opens.
+  Interpreted runs use one base for the pattern, the decision and the operation: the interpreter's working directory. For a project (a `wj.toml` is found) that is the manifest directory, whatever the process's directory is and whether or not capabilities are enforced, so `wj run --interpret proj/main.wj` from the parent opens `proj/x.txt` for a relative `x.txt`, and `fs::current_dir()` reports the manifest directory. A compiled binary still resolves relative paths against the process's directory; that difference is a known gap, to be closed by an amendment to this ADR. `wj check` anchors relative literals at the manifest directory too, so the static pass and the interpreter agree.
 * **A compiled program is held to one grant at run time.** Per-package attribution needs the call stack, which compiled code does not
   keep, so a dependency's computed-resource use must have the same scope as the application's (or `true`), else the build stops (WJ0041)
   and says to align the entries or pass the dependency a capability value. Literal uses are still checked per package, statically.
@@ -551,7 +552,7 @@ Differences from the design note above, and why:
 - `OBSERVED` host reads (`process::pid`, `env::temp_dir`, `env::current_dir`, password-hash salts) go through the port. A unit test lists every host read in the interpreter (`SystemTime::now`, `OsRng`, `io::stdin`, `env::var`, sockets, ...) and fails when a new one appears that is neither routed nor justified: this is the audit behind "no hidden non-determinism".
 - Live-handle sinks (`subprocess::spawn`, `http::serve*`, `db::connect`) are refused under all three modes, naming the call (the narrowing the design note announced). Nested sink calls inside a recorded sink are not events.
 - The program digest covers the entry file only. A replay of an edited program diverges at the first changed request and the message says the digests differ.
-- The simulated world speaks Linux error numbers on every host so a seed reproduces across machines; its fault stream is a second RNG of the same seed. Relative paths resolve where the capability gate resolves them (the working directory); `fixtures/` next to the project is preloaded.
+- The simulated world speaks Linux error numbers on every host so a seed reproduces across machines; its fault stream is a second RNG of the same seed. Relative paths resolve where the capability gate resolves them (the program's working directory: the manifest directory for a project); `fixtures/` next to the project is preloaded.
 
 | Gate | Result |
 |---|---|
