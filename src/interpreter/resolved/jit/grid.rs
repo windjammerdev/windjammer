@@ -89,16 +89,24 @@ fn elem_bits(x: &Value, want: Ty) -> Option<i64> {
 fn packed_row(row: &VecBody, want: Ty) -> Option<(i64, i64)> {
     Some(match (row.packed()?, want) {
         (Packed::Bool(v), Ty::Bool) => (v.as_ptr() as i64, v.len() as i64),
-        (Packed::Int(v, t), Ty::Int(w)) if *t == w || (*t == IntTy::Lit && w == IntTy::I64) => (v.as_ptr() as i64, v.len() as i64),
-        (Packed::Float(v, t), Ty::Flt(w)) if *t == w || (*t == FloatTy::Lit && w == FloatTy::F64) => (v.as_ptr() as i64, v.len() as i64),
+        (Packed::Int(v, t), Ty::Int(w)) if *t == w || (*t == IntTy::Lit && w == IntTy::I64) => {
+            (v.as_ptr() as i64, v.len() as i64)
+        }
+        (Packed::Float(v, t), Ty::Flt(w))
+            if *t == w || (*t == FloatTy::Lit && w == FloatTy::F64) =>
+        {
+            (v.as_ptr() as i64, v.len() as i64)
+        }
         _ => return None,
     })
 }
 
 /// Enter row `i` of `rows` into the table of grid `plan`, emptying a table first when there is none and the credit
-/// covers it.
-fn enter(ctx: &mut Ctx, plan: &GridPlan, rows: usize, i: usize, row: GridRow) {
-    let g = &mut ctx.grids;
+/// covers it. A grid past the last table (`GRIDS`) has none: its accesses stay with the helpers.
+fn enter(g: &mut Grids, plan: &GridPlan, rows: usize, i: usize, row: GridRow) {
+    if plan.idx >= GRIDS {
+        return;
+    }
     g.credit += CREDIT_PER_MISS;
     if g.views[plan.idx].len != rows as i64 {
         let cost = rows as i64 / 8;
@@ -109,14 +117,24 @@ fn enter(ctx: &mut Ctx, plan: &GridPlan, rows: usize, i: usize, row: GridRow) {
         let t = &mut g.tbls[plan.idx];
         t.clear();
         t.resize(rows, GridRow::default());
-        g.views[plan.idx] = GridView { len: rows as i64, tbl: t.as_ptr() as i64 };
+        g.views[plan.idx] = GridView {
+            len: rows as i64,
+            tbl: t.as_ptr() as i64,
+        };
     }
     g.tbls[plan.idx][i] = row;
     g.filled += 1;
 }
 
 /// `v[i][j]`, an element of the type `plan` names. Reads only.
-pub(crate) unsafe extern "C" fn grid_get(c: *mut Ctx, plan: i64, i: i64, it: i64, j: i64, jt: i64) -> i64 {
+pub(crate) unsafe extern "C" fn grid_get(
+    c: *mut Ctx,
+    plan: i64,
+    i: i64,
+    it: i64,
+    j: i64,
+    jt: i64,
+) -> i64 {
     // SAFETY: `plan` is a `GridPlan` the unit's plan keeps alive; the context as in `rt::with_slot`.
     let plan = unsafe { &*(plan as *const GridPlan) };
     let mut fill = None;
@@ -124,21 +142,44 @@ pub(crate) unsafe extern "C" fn grid_get(c: *mut Ctx, plan: i64, i: i64, it: i64
         rt::with_cell(c, plan.slot as i64, |v| {
             let (i, j) = (rt::index(i, it)?, rt::index(j, jt)?);
             let Value::Vec(rows) = v else { return None };
-            let Value::Vec(row) = rows.values()?.get(i)? else { return None };
-            fill = packed_row(row, plan.ty).map(|(ptr, n)| (rows.len(), i, GridRow { ptr, read: n, write: 0 }));
+            let Value::Vec(row) = rows.values()?.get(i)? else {
+                return None;
+            };
+            fill = packed_row(row, plan.ty).map(|(ptr, n)| {
+                (
+                    rows.len(),
+                    i,
+                    GridRow {
+                        ptr,
+                        read: n,
+                        write: 0,
+                    },
+                )
+            });
             elem_bits(&row.get_value(j)?, plan.ty)
         })
     };
     // SAFETY: as above (the helper's borrow of the local is over).
     let ctx = unsafe { &mut *c };
-    if let (Some((n, i, row)), 0, false) = (fill, ctx.fail, unsafe { (*ctx.it).fast_off("gridrow") }) {
-        enter(ctx, plan, n, i, row);
+    if let (Some((n, i, row)), 0, false) =
+        (fill, ctx.fail, unsafe { (*ctx.it).fast_off("gridrow") })
+    {
+        enter(&mut ctx.grids, plan, n, i, row);
     }
     r
 }
 
 /// `v[i][j] = x`: the walker's store, copy-on-write on both levels, `retag` against the old element.
-pub(crate) unsafe extern "C" fn grid_set(c: *mut Ctx, plan: i64, i: i64, it: i64, j: i64, jt: i64, x: i64, xt: i64) -> i64 {
+pub(crate) unsafe extern "C" fn grid_set(
+    c: *mut Ctx,
+    plan: i64,
+    i: i64,
+    it: i64,
+    j: i64,
+    jt: i64,
+    x: i64,
+    xt: i64,
+) -> i64 {
     // SAFETY: as in `grid_get`.
     let plan = unsafe { &*(plan as *const GridPlan) };
     unsafe { (*c).clear_rows() };
@@ -161,7 +202,9 @@ pub(crate) unsafe extern "C" fn grid_set(c: *mut Ctx, plan: i64, i: i64, it: i64
             moved = shared || Rc::get_mut(rows).is_none();
             let rows = Rc::make_mut(rows).values_mut()?;
             let n = rows.len();
-            let Value::Vec(row) = &mut rows[i] else { return None };
+            let Value::Vec(row) = &mut rows[i] else {
+                return None;
+            };
             if through && shared {
                 // SAFETY (mutant only): the row is alive; the write is the deliberate fault
                 let row = &mut *(Rc::as_ptr(row) as *mut VecBody);
@@ -172,7 +215,9 @@ pub(crate) unsafe extern "C" fn grid_set(c: *mut Ctx, plan: i64, i: i64, it: i64
             let row = Rc::make_mut(row);
             // an untyped literal stored among `f64`s or `i64`s is one of them, also while the row holds only literals
             let x = match (x, plan.ty) {
-                (Value::Float(f, FloatTy::Lit), Ty::Flt(FloatTy::F64)) => Value::Float(f, FloatTy::F64),
+                (Value::Float(f, FloatTy::Lit), Ty::Flt(FloatTy::F64)) => {
+                    Value::Float(f, FloatTy::F64)
+                }
                 (Value::Int(k, IntTy::Lit), Ty::Int(IntTy::I64)) => Value::Int(k, IntTy::I64),
                 (x, _) => x,
             };
@@ -182,7 +227,20 @@ pub(crate) unsafe extern "C" fn grid_set(c: *mut Ctx, plan: i64, i: i64, it: i64
             }
             row.set_value(j, x);
             // the door for raw writers (`packed_mut`): it drops the unpacked copy a reader may have made
-            fill = row.packed_mut().and_then(|p| writable(p, plan.ty)).map(|(ptr, len)| (n, i, GridRow { ptr, read: len, write: len }));
+            fill = row
+                .packed_mut()
+                .and_then(|p| writable(p, plan.ty))
+                .map(|(ptr, len)| {
+                    (
+                        n,
+                        i,
+                        GridRow {
+                            ptr,
+                            read: len,
+                            write: len,
+                        },
+                    )
+                });
             Some(0)
         })
     };
@@ -193,8 +251,10 @@ pub(crate) unsafe extern "C" fn grid_set(c: *mut Ctx, plan: i64, i: i64, it: i64
         ctx.clear_grids();
         ctx.views = Default::default();
     }
-    if let (Some((n, i, row)), 0, false) = (fill, ctx.fail, unsafe { (*ctx.it).fast_off("gridrow") }) {
-        enter(ctx, plan, n, i, row);
+    if let (Some((n, i, row)), 0, false) =
+        (fill, ctx.fail, unsafe { (*ctx.it).fast_off("gridrow") })
+    {
+        enter(&mut ctx.grids, plan, n, i, row);
     }
     r
 }
@@ -233,31 +293,68 @@ impl Lo<'_, '_> {
 
     /// The element's address, when the row is in the table and both indexes are in range (`write`: of what may be
     /// written): then `fast` runs, otherwise `slow` calls the helper. Both give the element's bits.
-    fn grid_access(&mut self, at: &Cell, write: bool, fast: impl FnOnce(&mut Self, V) -> V, slow: impl FnOnce(&mut Self) -> V) -> V {
+    fn grid_access(
+        &mut self,
+        at: &Cell,
+        write: bool,
+        fast: impl FnOnce(&mut Self, V) -> V,
+        slow: impl FnOnce(&mut Self) -> V,
+    ) -> V {
         let size = view_elem(at.ty).filter(|_| at.grid < GRIDS && !self.it.fast_off("gridview"));
         let Some(size) = size else { return slow(self) };
         let flags = MemFlags::trusted();
         let view = rt::GRID_AT + (at.grid * std::mem::size_of::<GridView>()) as i32;
-        let (row_b, fast_b, slow_b, join) = (self.b.create_block(), self.b.create_block(), self.b.create_block(), self.b.create_block());
+        let (row_b, fast_b, slow_b, join) = (
+            self.b.create_block(),
+            self.b.create_block(),
+            self.b.create_block(),
+            self.b.create_block(),
+        );
         let out = self.b.append_block_param(join, types::I64);
         // unsigned: a negative index is out of range, and an empty table has no row in range
-        let rows = self.b.ins().load(types::I64, flags, self.ctx, view + std::mem::offset_of!(GridView, len) as i32);
+        let rows = self.b.ins().load(
+            types::I64,
+            flags,
+            self.ctx,
+            view + std::mem::offset_of!(GridView, len) as i32,
+        );
         let hit = self.b.ins().icmp(IntCC::UnsignedLessThan, at.i.v, rows);
         self.b.ins().brif(hit, row_b, &[], slow_b, &[]);
         self.b.switch_to_block(row_b);
         self.b.seal_block(row_b);
-        let tbl = self.b.ins().load(types::I64, flags, self.ctx, view + std::mem::offset_of!(GridView, tbl) as i32);
-        let off = self.b.ins().imul_imm(at.i.v, std::mem::size_of::<GridRow>() as i64);
+        let tbl = self.b.ins().load(
+            types::I64,
+            flags,
+            self.ctx,
+            view + std::mem::offset_of!(GridView, tbl) as i32,
+        );
+        let off = self
+            .b
+            .ins()
+            .imul_imm(at.i.v, std::mem::size_of::<GridRow>() as i64);
         let row = self.b.ins().iadd(tbl, off);
-        let len = if write { std::mem::offset_of!(GridRow, write) } else { std::mem::offset_of!(GridRow, read) };
+        let len = if write {
+            std::mem::offset_of!(GridRow, write)
+        } else {
+            std::mem::offset_of!(GridRow, read)
+        };
         let n = self.b.ins().load(types::I64, flags, row, len as i32);
         // test-only mutant `gridbound` (debug builds): the last element of a row counts as out of its range by one
-        let j = if mutant(self.it, "gridbound") { self.b.ins().iadd_imm(at.j.v, -1) } else { at.j.v };
+        let j = if mutant(self.it, "gridbound") {
+            self.b.ins().iadd_imm(at.j.v, -1)
+        } else {
+            at.j.v
+        };
         let hit = self.b.ins().icmp(IntCC::UnsignedLessThan, j, n);
         self.b.ins().brif(hit, fast_b, &[], slow_b, &[]);
         self.b.switch_to_block(fast_b);
         self.b.seal_block(fast_b);
-        let ptr = self.b.ins().load(types::I64, flags, row, std::mem::offset_of!(GridRow, ptr) as i32);
+        let ptr = self.b.ins().load(
+            types::I64,
+            flags,
+            row,
+            std::mem::offset_of!(GridRow, ptr) as i32,
+        );
         let off = self.b.ins().imul_imm(j, size);
         let addr = self.b.ins().iadd(ptr, off);
         let x = fast(self, addr);
@@ -288,9 +385,21 @@ impl Lo<'_, '_> {
             false,
             move |lo, addr| {
                 let flags = MemFlags::trusted();
-                if byte { lo.b.ins().uload8(types::I64, flags, addr, 0) } else { lo.b.ins().load(types::I64, flags, addr, 0) }
+                if byte {
+                    lo.b.ins().uload8(types::I64, flags, addr, 0)
+                } else {
+                    lo.b.ins().load(types::I64, flags, addr, 0)
+                }
             },
-            |lo| lo.call("grid_get", grid_get as *const () as usize, &args, false, true),
+            |lo| {
+                lo.call(
+                    "grid_get",
+                    grid_get as *const () as usize,
+                    &args,
+                    false,
+                    true,
+                )
+            },
         )
     }
 
@@ -301,7 +410,15 @@ impl Lo<'_, '_> {
         let xt = super::kinds::code(x.ty);
         let (bits, xt) = (self.to_bits(x.v, x.ty), self.k(xt));
         let args = [plan, i, it, j, jt, bits, xt];
-        let slow = move |lo: &mut Self| lo.call("grid_set", grid_set as *const () as usize, &args, false, true);
+        let slow = move |lo: &mut Self| {
+            lo.call(
+                "grid_set",
+                grid_set as *const () as usize,
+                &args,
+                false,
+                true,
+            )
+        };
         let y = self.retag(at.ty, x)?;
         if y.ty != at.ty {
             slow(self);
@@ -324,5 +441,46 @@ impl Lo<'_, '_> {
             slow,
         );
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row() -> GridRow {
+        GridRow {
+            ptr: 8,
+            read: 2,
+            write: 2,
+        }
+    }
+
+    #[test]
+    fn a_grid_past_the_last_table_enters_nothing() {
+        let mut g = Grids::default();
+        let past = GridPlan {
+            slot: 0,
+            ty: Ty::Flt(FloatTy::F64),
+            idx: GRIDS,
+        };
+        enter(&mut g, &past, 4, 1, row());
+        assert_eq!(g.filled, 0);
+        assert_eq!(g.credit, 0);
+        assert!(g.views.iter().all(|v| v.len == 0) && g.tbls.iter().all(|t| t.is_empty()));
+    }
+
+    #[test]
+    fn the_last_table_still_takes_a_row() {
+        let mut g = Grids::default();
+        let last = GridPlan {
+            slot: 0,
+            ty: Ty::Flt(FloatTy::F64),
+            idx: GRIDS - 1,
+        };
+        enter(&mut g, &last, 4, 1, row());
+        assert_eq!(g.filled, 1);
+        assert_eq!(g.views[GRIDS - 1].len, 4);
+        assert_eq!(g.tbls[GRIDS - 1][1].read, 2);
     }
 }
