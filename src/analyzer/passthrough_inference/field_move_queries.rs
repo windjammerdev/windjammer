@@ -5,12 +5,15 @@ use crate::parser::*;
 use std::collections::HashMap;
 
 impl<'ast> Analyzer<'ast> {
-    pub(super) fn expr_is_identifier(&self, expr: &Expression, name: &str) -> bool {
+    pub(in crate::analyzer) fn expr_is_identifier(&self, expr: &Expression, name: &str) -> bool {
         matches!(expr, Expression::Identifier { name: id, .. } if id == name)
     }
 
     /// True when `expr` moves `param.field` as a value (return/let/call arg).
-    pub(super) fn expr_is_field_move_from_param(param_name: &str, expr: &Expression) -> bool {
+    pub(in crate::analyzer) fn expr_is_field_move_from_param(
+        param_name: &str,
+        expr: &Expression,
+    ) -> bool {
         Self::expr_has_field_move_from_param(param_name, expr, true)
     }
 
@@ -74,7 +77,7 @@ impl<'ast> Analyzer<'ast> {
     }
 
     /// True when `expr` is `param.field`, `param[i]`, or a nested chain rooted at `param`.
-    pub(super) fn expr_is_field_or_index_rooted_at_param(
+    pub(in crate::analyzer) fn expr_is_field_or_index_rooted_at_param(
         param_name: &str,
         expr: &Expression,
     ) -> bool {
