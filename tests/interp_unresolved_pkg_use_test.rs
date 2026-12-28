@@ -10,7 +10,7 @@
     feature = "interpreter_tests",
 ))]
 
-//! t-39067c: `use <pkg>::nothing::X`, where `<pkg>` is the package's own crate name (or a declared dependency
+//! `use <pkg>::nothing::X`, where `<pkg>` is the package's own crate name (or a declared dependency
 //! package) and `nothing::X` does not exist in it, is a hard E0432 at the `use` under `wj test --interpret`.
 //! Before, the unresolved path silently became a std/builtin path and evaluated as a function value (the
 //! wrong-value family of an imported const that became a fn, so `while i < N` never ended).
