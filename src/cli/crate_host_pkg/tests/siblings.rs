@@ -824,3 +824,25 @@ fn a_package_without_siblings_has_a_key_that_ignores_the_compiler() {
         halves.key_text_with("compiler-b")
     );
 }
+
+/// Two projects with a package of one name share a Cargo target directory. Cargo keeps them apart
+/// by the version.
+#[test]
+fn the_version_of_a_generated_crate_stands_for_the_contents() {
+    let tmp = tempfile::tempdir().unwrap();
+    let version = |adds: &str, host: &str| {
+        let ffi = format!(
+            "#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {{\n    id + {adds}\n}}\n"
+        );
+        let app = app_with(tmp.path(), &[], &ffi);
+        let host = tmp.path().join(host);
+        collect(&app, &unbridged).write(&host).unwrap();
+        let mut crates = std::fs::read_dir(host.join("pkgs")).unwrap();
+        let manifest = crates.next().unwrap().unwrap().path().join("Cargo.toml");
+        let manifest = std::fs::read_to_string(manifest).unwrap();
+        let manifest = manifest.parse::<toml::Value>().unwrap();
+        manifest["package"]["version"].as_str().unwrap().to_string()
+    };
+    assert_eq!(version("1", "one"), version("1", "two"));
+    assert_ne!(version("1", "one"), version("2", "one"));
+}

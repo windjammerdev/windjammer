@@ -186,7 +186,15 @@ impl PkgHalves {
     /// Write the crates under `host_dir/pkgs/`; returns their `[dependencies]` lines for the host.
     /// Call after `build_siblings`: a sibling is linked as the package its generated
     /// `gen/Cargo.toml` declares.
+    ///
+    /// Every host builds in one target directory, and Cargo tells packages apart by name, version
+    /// and the path inside the host. Two projects with a package of one name would so take each
+    /// other's compiled Rust, when the second writes its files before the first has finished
+    /// building. The version therefore stands for the contents.
     pub fn write(&self, host_dir: &Path) -> Result<Vec<String>, String> {
+        let mut contents: u64 = 0xcbf29ce484222325;
+        super::crate_host_build::fnv(&mut contents, self.key_text().as_bytes());
+        let version = format!("version = \"0.0.0-h{contents:016x}\"\n");
         let mut lines = Vec::new();
         for c in &self.crates {
             let dir = host_dir.join("pkgs").join(&c.dir_name);
@@ -195,7 +203,11 @@ impl PkgHalves {
             for sib in &c.siblings {
                 linked.push_str(&sibling_line(sib)?);
             }
-            let manifest = c.cargo_toml.replacen(DEPENDENCIES, &linked, 1);
+            let manifest = c.cargo_toml.replacen(DEPENDENCIES, &linked, 1).replacen(
+                "version = \"0.0.0\"\n",
+                &version,
+                1,
+            );
             std::fs::write(dir.join("Cargo.toml"), manifest).map_err(|e| e.to_string())?;
             std::fs::write(dir.join("lib.rs"), &c.lib_rs).map_err(|e| e.to_string())?;
             lines.push(format!(

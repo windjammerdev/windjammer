@@ -19,7 +19,7 @@ pub struct Prepared {
     pub stubs: std::collections::HashMap<String, serde_json::Value>,
 }
 
-fn fnv(h: &mut u64, bytes: &[u8]) {
+pub(super) fn fnv(h: &mut u64, bytes: &[u8]) {
     for b in bytes {
         *h = (*h ^ *b as u64).wrapping_mul(0x100000001b3);
     }
