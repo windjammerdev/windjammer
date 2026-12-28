@@ -915,7 +915,12 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
     let is_extern_call = resolve_is_extern_call(gen, func_name, &signature);
 
     let mut args: Vec<String> = super::argument_generation::collect_regular_function_arguments(
-        gen, func_name, func_str.as_str(), arguments, &signature, is_extern_call,
+        gen,
+        func_name,
+        func_str.as_str(),
+        arguments,
+        &signature,
+        is_extern_call,
     );
     gen.convert_slice_args_to_vec_formals(arguments, signature.as_ref(), &mut args);
 
