@@ -133,12 +133,12 @@ impl Sandbox {
             }
         }
         // Winsock finds its service providers through %SystemRoot%: without it every socket fails with os error 10106
-        // ("the requested service provider could not be loaded"), so a network-allowed run cannot connect anywhere
-        // (t-358ccc). Every Windows process has it, so an installed `wj` always does. Probed on Windows: SystemRoot
+        // ("the requested service provider could not be loaded"), so a network-allowed run cannot connect anywhere.
+        // Every Windows process has it, so an installed `wj` always does. Probed on Windows: SystemRoot
         // alone is enough (windir and SystemDrive are not needed).
         // rustc finds the MSVC linker through the Visual Studio setup API, which needs SystemRoot AND ProgramData
         // (the VS instance store lives in %ProgramData%\Microsoft\VisualStudio); without ProgramData every cold build
-        // fails with "linker `link.exe` not found" (t-c81c53). Probed on Windows with a fresh HOME and target dir:
+        // fails with "linker `link.exe` not found". Probed on Windows with a fresh HOME and target dir:
         // ProgramData alone, ProgramFiles(x86), or SystemRoot + ProgramFiles(x86) are not enough. These two
         // variables are all the sandbox passes from the host; a warm build cache hides a missing ProgramData.
         if cfg!(windows) {
