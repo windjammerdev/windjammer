@@ -28,7 +28,9 @@ pub fn run_with_args(program: &str, args: &[String]) -> Result<String, String> {
 /// directory, not the caller's, so the `process` grant (which matched its text) would not name the file that runs.
 /// `run_in_dir` refuses it: pass an absolute path or a bare name that is looked up on PATH.
 pub(crate) fn refuse_relative_program(program: &str) -> Result<(), String> {
-    if crate::platform_core::has_path_separator(program) && !std::path::Path::new(program).is_absolute() {
+    if crate::platform_core::has_path_separator(program)
+        && !std::path::Path::new(program).is_absolute()
+    {
         return Err(format!("run_in_dir: the relative program `{program}` would resolve inside the child's directory; pass an absolute path or a bare program name"));
     }
     Ok(())
