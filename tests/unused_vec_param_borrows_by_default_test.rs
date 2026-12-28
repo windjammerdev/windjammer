@@ -57,3 +57,31 @@ pub fn run() -> i64 {
     assert!(!rs.contains("nums.clone()"), "caller must not clone:\n{rs}");
     test.cargo_check().expect("cargo-check");
 }
+
+/// A std stub keeps its declared owned contract: `Connection::query(sql, params: Vec<string>)` is analyzed in a
+/// library build as a prepended stub source, and its unread `params` stays owned, so the call site passes `vec![..]`
+/// by value. Fails at the first revision of this change: the stub-provenance flag was never set in the library
+/// passes, so the method's `params` was inferred Borrowed and the caller emitted `&vec![..]` (E0308 against the
+/// runtime's `Vec<String>`).
+#[test]
+fn std_db_query_params_stay_owned_in_library_build() {
+    let mut test = MultiFileTest::new();
+    test.add_file(
+        "adapter.wj",
+        r#"
+use std::db
+
+pub fn run(conn: Connection, tenant: string) -> int {
+    match conn.query("select 1", vec![tenant]) {
+        Ok(rows) => rows.len() as int,
+        Err(_) => 0,
+    }
+}
+"#,
+    );
+    test.add_file("mod.wj", "pub mod adapter");
+    let map = test.compile().expect("compile");
+    let rs = map.get("adapter.rs").expect("adapter.rs");
+    assert!(rs.contains("vec!["), "must still pass a vec literal:\n{rs}");
+    assert!(!rs.contains("&vec!["), "std stub Vec<string> formal is owned; no borrowed literal:\n{rs}");
+}

@@ -151,7 +151,7 @@ fn is_std_root(head: &str) -> bool {
 /// Whether `text` is one of std's own sources (`std/process.wj`): std implements what it declares with the Rust it lowers to,
 /// so its paths are not judged against its own surface. Compared with the sources baked into this compiler, wherever the
 /// file is: an installed `wj` has no checkout to look in.
-fn is_std_source(text: &str) -> bool {
+pub(crate) fn is_std_source(text: &str) -> bool {
     embedded_assets::files(Asset::StdWj).iter().any(|(_, std)| *std == text.as_bytes())
 }
 

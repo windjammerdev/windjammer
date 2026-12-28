@@ -532,6 +532,7 @@ pub(crate) fn build_library_multipass(
                     let program = &parsed_programs[i];
                     let mut analyzer = pass_analyzer();
                     analyzer.convergence_only = true;
+                    analyzer.std_stub_source = std_stubs.contains(file);
                     analyzer.trait_receivers = trait_receivers.clone();
                     analyzer
                         .analyze_program_with_global_arc(program, &global_arc)
@@ -867,6 +868,7 @@ pub(crate) fn build_library_multipass(
             &library_consts,
             &trait_receivers,
             enable_lint,
+            &std_stubs,
         )
         .map_err(|e| anyhow::anyhow!(e))?;
         if user_file_count > 16 {
@@ -1589,6 +1591,7 @@ fn analyze_file_for_step4b(
     library_consts: &std::sync::Arc<HashMap<String, crate::parser::ast::types::Type>>,
     trait_receivers: &std::sync::Arc<crate::analyzer::trait_receivers::TraitReceivers>,
     enable_lint: bool,
+    std_stubs: &super::std_stubs::StdStubs,
 ) -> Result<Step4bFileAnalysis, String> {
     let (file, _source) = &sources[i];
     let program: &crate::parser::Program<'static> =
@@ -1605,6 +1608,7 @@ fn analyze_file_for_step4b(
         struct_defining_module_paths.clone(),
     );
     analyzer.ownership_preconverged = true;
+    analyzer.std_stub_source = std_stubs.contains(file);
     analyzer.seed_module_const_types(library_consts.clone());
     analyzer.trait_receivers = trait_receivers.clone();
 
