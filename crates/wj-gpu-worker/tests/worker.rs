@@ -356,10 +356,12 @@ fn f2_panel_jobs_and_garbage_get_fixed_errors() {
 #[test]
 fn a_timed_out_client_never_trusts_a_late_result() {
     let root = spool("late");
-    let _w = start(&root, Fault::Delay(1400), BOTH, Caps::default());
+    // the device answers a second after the client gives up (the job's 100 ms plus the client's grace)
+    let late = client::wait_for(100).as_millis() as u64 + 1000;
+    let _w = start(&root, Fault::Delay(late), BOTH, Caps::default());
     let mut c = client::connect(&root).expect("connect");
     let mut j = saxpy(Width::F32, 4);
-    j.deadline_ms = 100; // the client waits 100 ms plus its margin; the device answers after 1.4 s
+    j.deadline_ms = 100;
     assert_eq!(c.submit(&j), Err(Failure::Timeout));
 }
 
