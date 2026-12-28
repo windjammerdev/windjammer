@@ -200,7 +200,8 @@ impl Interpreter {
             crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root)
         };
         // every test of a run loads the same project: one resolve serves them all (`parse_share.rs`)
-        let resolved: std::sync::Arc<super::parse_share::Resolved> = match self.parse_share.clone() {
+        let resolved: std::sync::Arc<super::parse_share::Resolved> = match self.parse_share.clone()
+        {
             Some(share) => {
                 let files = all
                     .iter()

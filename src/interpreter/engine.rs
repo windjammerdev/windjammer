@@ -189,7 +189,8 @@ pub struct Interpreter {
     pub(crate) globals: HashMap<(usize, String), Slot>,
     pub(crate) scope: Scope,
     /// Call-site cache: call expression address -> the module function it resolved to.
-    pub(crate) call_cache: HashMap<usize, Rc<FuncDef>, std::hash::BuildHasherDefault<super::fasthash::AddrHasher>>,
+    pub(crate) call_cache:
+        HashMap<usize, Rc<FuncDef>, std::hash::BuildHasherDefault<super::fasthash::AddrHasher>>,
     /// Call-site cache for a plain call of a function from another module (`use crate::f`): address -> (the module the
     /// call ran in, function). An entry only answers for its own module.
     pub(crate) import_call_cache: HashMap<

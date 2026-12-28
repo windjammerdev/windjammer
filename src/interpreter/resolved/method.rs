@@ -15,16 +15,16 @@ use super::expr::{expr, expr_arg, X};
 use super::island::Island;
 use super::Code;
 use super::CompiledFn;
-use crate::interpreter::engine::{FuncDef, Interpreter};
 use crate::interpreter::builtins::{Kind, MethodImpl};
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use crate::interpreter::engine::{FuncDef, Interpreter};
 use crate::interpreter::error::{semantic, R};
+use crate::interpreter::int::IntTy;
 use crate::interpreter::place::deref_value;
 use crate::interpreter::value::{Name, Place, Value};
-use crate::interpreter::int::IntTy;
 use crate::parser::{BinaryOp, Expression, Type, UnaryOp};
 use crate::source_map::Location;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 /// Resolves a field receiver to its place (`place::resolver`).
 type FieldPlace = Box<dyn Fn(&mut Interpreter, usize) -> R<Option<Place>>>;
@@ -78,7 +78,9 @@ fn method_call_generic(
             cx.need_box(s);
             Recv::Local(s)
         }
-        e @ Expression::FieldAccess { .. } if !cx.it.fast_off("fieldrecv") && field_of_local(cx, e) => {
+        e @ Expression::FieldAccess { .. }
+            if !cx.it.fast_off("fieldrecv") && field_of_local(cx, e) =>
+        {
             cx.it.fast.fieldrecv += 1;
             Recv::Field(Box::new(super::place::resolver(cx, e)?))
         }
@@ -131,7 +133,9 @@ fn method_call_generic(
             }
             Recv::Field(resolve) => {
                 let Some(p) = resolve(it, b)? else {
-                    return Err(semantic("resolved engine: a field receiver resolved to no place"));
+                    return Err(semantic(
+                        "resolved engine: a field receiver resolved to no place",
+                    ));
                 };
                 let v = p.read()?;
                 (Some(p), v)

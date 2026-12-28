@@ -115,7 +115,10 @@ pub struct Resolved {
 
 impl Resolved {
     pub fn new(program: ResolvedProgram<'static>) -> Self {
-        Self { program, refusal: OnceLock::new() }
+        Self {
+            program,
+            refusal: OnceLock::new(),
+        }
     }
 
     /// Why the program must not load, if it must not: its first use of a private item (the privacy check `wj check` and
@@ -127,11 +130,20 @@ impl Resolved {
             if let Some(bad) = crate::resolve::private_uses(r).first() {
                 return Some((format!("{} (E0603)", bad.message(r)), bad.location.clone()));
             }
-            crate::resolve::implicit_reexports(r)
-                .first()
-                .map(|bad| (format!("{}: add `{}` to the module (WJ0194)", bad.message(r), bad.line(r)), bad.location.clone()))
+            crate::resolve::implicit_reexports(r).first().map(|bad| {
+                (
+                    format!(
+                        "{}: add `{}` to the module (WJ0194)",
+                        bad.message(r),
+                        bad.line(r)
+                    ),
+                    bad.location.clone(),
+                )
+            })
         });
-        found.as_ref().map(|(message, at)| super::project::semantic_at(message.clone(), at.as_ref()))
+        found
+            .as_ref()
+            .map(|(message, at)| super::project::semantic_at(message.clone(), at.as_ref()))
     }
 }
 

@@ -200,7 +200,9 @@ impl Sched {
             seed: 0,
             rng: 0,
             clock: 0,
-            baton: Arc::new(Baton { turn: Mutex::default() }),
+            baton: Arc::new(Baton {
+                turn: Mutex::default(),
+            }),
             fatal: None,
             deterministic: false,
             real_sleep: false,
@@ -640,7 +642,9 @@ mod tests {
     fn a_switch_wakes_only_the_next_task() {
         const TASKS: usize = 40;
         const ROUNDS: usize = 5;
-        let baton = Arc::new(Baton { turn: Mutex::default() });
+        let baton = Arc::new(Baton {
+            turn: Mutex::default(),
+        });
         let threads: Vec<_> = (1..=TASKS)
             .map(|me| {
                 let baton = baton.clone();
@@ -661,7 +665,12 @@ mod tests {
         }
         let turn = baton.turn.lock().unwrap();
         // two looks per turn (one before parking, one after waking), and a few wakes for no reason
-        assert!(turn.looks <= 3 * ROUNDS * (TASKS + 1), "{} looks for {} turns", turn.looks, ROUNDS * (TASKS + 1));
+        assert!(
+            turn.looks <= 3 * ROUNDS * (TASKS + 1),
+            "{} looks for {} turns",
+            turn.looks,
+            ROUNDS * (TASKS + 1)
+        );
         assert!(turn.waiting.is_empty());
     }
 }

@@ -553,13 +553,20 @@ fn imported_fn(cx: &Cx, name: &str) -> Option<Rc<FuncDef>> {
     for _ in 0..16 {
         // `part::f`: through the modules of the program only (a type of that name is the walker's to decide)
         while let Some((first, rest)) = name.split_once("::") {
-            if it.type_aliases.contains_key(first) || it.structs.contains_key(first) || it.enums.contains_key(first) || !it.dup_types.is_empty() {
+            if it.type_aliases.contains_key(first)
+                || it.structs.contains_key(first)
+                || it.enums.contains_key(first)
+                || !it.dup_types.is_empty()
+            {
                 return None;
             }
             module = match first {
                 "crate" => it.crate_root_module(module),
                 "self" | "Self" | "super" => return None,
-                _ => match (it.modules[module].children.get(first), it.modules[module].imports.get(first)) {
+                _ => match (
+                    it.modules[module].children.get(first),
+                    it.modules[module].imports.get(first),
+                ) {
                     (Some(m), _) | (None, Some(Import::Module(m) | Import::Both(m, _, _))) => *m,
                     _ => return None,
                 },
