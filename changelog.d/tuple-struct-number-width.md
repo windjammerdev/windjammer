@@ -1,0 +1,2 @@
+### Fixed
+- **Compiled programs give a number its declared type in a tuple struct, beside a struct and beside a tuple's element.** With `struct Id(u64)`, `Id(4)` was compiled as an `i64`, and so was the 7 of `[(7, row)]` in a `Vec<(u64, Row)>`; with `let pair: (u64, u64) = ..`, the 0 of `if c { pair.0 } else { 0 }` was compiled as an `i32`. A list's length compared with a `u64` field or parameter (`page.size == items.len()`) was converted on both sides, to two types. The generated Rust did not compile. Each now takes the declared type.

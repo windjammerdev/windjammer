@@ -128,6 +128,26 @@ impl<'ast> CodeGenerator<'ast> {
         crate::codegen::rust::type_classification_utilities::strip_redundant_same_width_int_cast(expr_str);
     }
 
+    /// `size == v.len()` on a `u32` or `u64` count: the count is cast to `usize`, unless the solver already converted the
+    /// length to the count's width (NUM-USIZE-TO-INT, `v.len() as u64`). False when `count` is not such a count.
+    pub(in crate::codegen::rust) fn count_beside_length(
+        &self,
+        count: &Expression<'ast>,
+        count_str: &mut String,
+        length: &Expression<'ast>,
+    ) -> bool {
+        let unsigned = self.infer_expression_type(count).is_some_and(|t| {
+            matches!(t, Type::Uint) || matches!(t, Type::Custom(n) if n == "u32" || n == "u64")
+        });
+        let converted = self
+            .solver_operand_width(length)
+            .is_some_and(|w| w != BaseType::Usize);
+        if unsigned && !converted {
+            count_str.push_str(" as usize");
+        }
+        unsigned
+    }
+
     /// Width the solver fixed for an integer literal (NUM-LITERAL-WIDTH, any width).
     pub(in crate::codegen::rust) fn solver_literal_width(&self, lit: &Expression<'ast>) -> Option<&BaseType> {
         let f = self.current_ir_function.as_ref()?;

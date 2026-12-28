@@ -198,6 +198,8 @@ pub struct Solver {
     flows: Vec<(ConstraintVar, ConstraintVar)>,
     /// `HasPart` structure: the variable standing for each part of each class (keyed by class root).
     parts: std::collections::BTreeMap<(u32, Part), ConstraintVar>,
+    /// `HasShape` types of each class (keyed by class root): they type its parts only.
+    shapes: std::collections::BTreeMap<u32, Vec<BaseType>>,
     /// Constraints derived from structure (parts of unified containers, parts of typed containers).
     pending: Vec<Constraint>,
     /// `FlowsInto` edges, decided after every other constraint of pass 1.
@@ -223,6 +225,7 @@ impl Solver {
             region_uf: RegionUnionFind::new(),
             flows: Vec::new(),
             parts: Default::default(),
+            shapes: Default::default(),
             pending: Vec::new(),
             deferred_flows: Vec::new(),
             deferred_peers: Vec::new(),
@@ -358,8 +361,19 @@ impl Solver {
                         self.parts.insert((root, *part), *var);
                     }
                 }
-                if let Some(t) = self.types[root as usize].as_ref().and_then(|t| part.of(t)) {
-                    self.pending.push(Constraint::TypeIs(*var, t));
+                let known = self.types[root as usize]
+                    .iter()
+                    .chain(self.shapes.get(&root).into_iter().flatten());
+                self.pending
+                    .extend(known.filter_map(|t| part.constraint_from(t, *var)));
+            }
+
+            Constraint::HasShape(var, shape) => {
+                let root = self.uf.find(var.0);
+                let shapes = self.shapes.entry(root).or_default();
+                if !shapes.contains(shape) {
+                    shapes.push(shape.clone());
+                    self.sync_parts(root);
                 }
             }
 
@@ -548,17 +562,26 @@ impl Solver {
                 }
             }
         }
+        for shape in self.shapes.remove(&old).unwrap_or_default() {
+            let shapes = self.shapes.entry(root).or_default();
+            if !shapes.contains(&shape) {
+                shapes.push(shape);
+            }
+        }
     }
 
-    /// A class with a known type fixes the types of its parts.
+    /// A class with a known type, or a known shape, fixes the types of its parts.
     fn sync_parts(&mut self, root: u32) {
-        let Some(t) = self.types[root as usize].clone() else { return };
-        let derived: Vec<Constraint> = self
-            .parts
-            .range((root, Part::Elem)..=(root, Part::Ret))
-            .filter_map(|(&(_, p), &v)| p.of(&t).map(|pt| Constraint::TypeIs(v, pt)))
+        let known: Vec<&BaseType> = self.types[root as usize]
+            .iter()
+            .chain(self.shapes.get(&root).into_iter().flatten())
             .collect();
-        self.pending.extend(derived);
+        let parts = self.parts.range((root, Part::Elem)..=(root, Part::Ret));
+        self.pending.extend(
+            parts.flat_map(|(&(_, p), &v)| {
+                known.iter().filter_map(move |t| p.constraint_from(t, v))
+            }),
+        );
     }
 
     fn propagate_flows(&mut self) {
@@ -1227,6 +1250,79 @@ mod tests {
         cs.add(Constraint::IsInteger(x));
         cs.add(Constraint::TypeIs(y, BaseType::I16));
         assert_eq!(solve(&cs).types[x.0 as usize], Some(BaseType::I16));
+    }
+
+    /// `Vec<(u64, Row)>`: the element holds a name, so it is not typed as a whole, but its number is. The order in which
+    /// the parts and the container's type arrive, and a class joined later, do not matter.
+    #[test]
+    fn a_part_that_holds_a_name_types_its_numbers() {
+        use crate::ir::constraints::Part;
+        let rows = |n: BaseType, name: &str| {
+            BaseType::Vec(Box::new(BaseType::Tuple(vec![
+                n,
+                BaseType::Custom(name.to_string()),
+            ])))
+        };
+        for order in 0..3 {
+            let mut cs = ConstraintSet::new();
+            let (list, formal, row, n, held) = (
+                cs.fresh_var(),
+                cs.fresh_var(),
+                cs.fresh_var(),
+                cs.fresh_var(),
+                cs.fresh_var(),
+            );
+            let typed = Constraint::TypeIs(formal, rows(BaseType::U64, "Row"));
+            let joined = Constraint::TypeEquals(list, formal);
+            let parts = [
+                Constraint::HasPart(list, Part::Elem, row),
+                Constraint::HasPart(row, Part::Field(0), n),
+                Constraint::HasPart(row, Part::Field(1), held),
+            ];
+            let all: Vec<Constraint> = match order {
+                0 => [typed, joined].into_iter().chain(parts).collect(),
+                1 => parts.into_iter().chain([typed, joined]).collect(),
+                _ => parts.into_iter().chain([joined, typed]).collect(),
+            };
+            all.into_iter().for_each(|c| cs.add(c));
+            cs.add(Constraint::IsInteger(n));
+            let r = solve(&cs);
+            assert_eq!(r.types[n.0 as usize], Some(BaseType::U64), "order {order}");
+            assert_eq!(
+                r.types[held.0 as usize], None,
+                "a name does not type a part (order {order})"
+            );
+        }
+    }
+
+    /// `fn second<T>(pairs: Vec<(T, u32)>)` given a `Vec<(u64, u32)>`: the formal's `T` does not get in the way of `u64`.
+    #[test]
+    fn a_type_parameter_in_a_part_does_not_hide_the_values_type() {
+        use crate::ir::constraints::Part;
+        let mut cs = ConstraintSet::new();
+        let (list, row, first, second) = (
+            cs.fresh_var(),
+            cs.fresh_var(),
+            cs.fresh_var(),
+            cs.fresh_var(),
+        );
+        cs.add(Constraint::HasPart(list, Part::Elem, row));
+        cs.add(Constraint::HasPart(row, Part::Field(0), first));
+        cs.add(Constraint::HasPart(row, Part::Field(1), second));
+        cs.add(Constraint::HasShape(
+            row,
+            BaseType::Tuple(vec![BaseType::Custom("T".to_string()), BaseType::U32]),
+        ));
+        cs.add(Constraint::TypeIs(first, BaseType::U64));
+        let r = solve(&cs);
+        assert_eq!(
+            (
+                r.types[first.0 as usize].clone(),
+                r.types[second.0 as usize].clone()
+            ),
+            (Some(BaseType::U64), Some(BaseType::U32))
+        );
+        assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
     }
 
     /// Tuple fields and payloads are typed from the container's type; unknown parts are left alone.

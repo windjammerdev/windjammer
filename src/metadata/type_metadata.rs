@@ -108,6 +108,13 @@ impl ModuleMetadata {
         format!("{:?}", ty)
     }
 
+    /// A struct's fields as metadata lists them: field name to serialized type (a tuple struct's by position).
+    pub fn serialize_fields(decl: &crate::parser::StructDecl<'_>) -> HashMap<String, String> {
+        decl.declared_fields()
+            .map(|(name, ty)| (name, Self::serialize_type(ty)))
+            .collect()
+    }
+
     /// Deserialize Type from JSON string (Debug format from serialize_type)
     pub fn deserialize_type(s: &str) -> Option<Type> {
         // For MVP: Parse simple types manually

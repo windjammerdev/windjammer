@@ -57,8 +57,12 @@ impl ModuleCompiler {
         if std_file && crate::ir::stdlib_tables::surface_type_name(&parser::Type::Parameterized(decl.name.clone(), Vec::new())).is_some() {
             return;
         }
-        let field_types = decl.fields.iter().map(|f| (f.name.clone(), f.field_type.clone())).collect();
-        self.global_struct_field_types.insert(decl.name.clone(), field_types);
+        let field_types = decl
+            .declared_fields()
+            .map(|(name, ty)| (name, ty.clone()))
+            .collect();
+        self.global_struct_field_types
+            .insert(decl.name.clone(), field_types);
     }
 
     pub fn new(target: CompilationTarget, enable_lint: bool) -> Self {

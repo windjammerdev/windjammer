@@ -328,7 +328,8 @@ Widths are decided by the numeric solver in principle (WP 8). Today four compone
 ### NUM-FIELD-DECLARED
 **Rule.** A read of a struct field has the field's declared type, in any module, including fields of structs
 declared in another file of the project. A tuple variant's payloads are its fields: `Value::Int64(99)` passes an
-`i64`, also when `Value` is declared in a dependency crate (its `metadata.json` lists the variant payload types).
+`i64`, also when `Value` is declared in a dependency crate (its `metadata.json` lists the variant payload types). So are
+a tuple struct's: with `struct Id(u64)`, `Id(4)` passes a `u64`.
 **Status.** Conforms.
 
 ### NUM-LITERAL-SUFFIX
@@ -388,7 +389,8 @@ Gates: `ir::numeric_facts::tests::rebound_counter_reads_carry_their_bindings_wid
 ### NUM-USIZE-TO-INT
 **Rule (ADR-0028).** A `usize` value that enters a slot of another integer width is converted at that site: an index
 source whose class resolved to `W` is emitted `(v.len() as W)`; a `usize` class pushed into a `Vec<W>` is converted at
-the argument; an index of another width is converted where it indexes a sequence (`v[k as usize]` with `k: int`). The solver places these conversions (`IrFunction::usize_conversions`); the backend prints them.
+the argument; an index of another width is converted where it indexes a sequence (`v[k as usize]` with `k: int`). A
+converted length is compared as it is: `size == v.len()` with `size: u64` emits `size == (v.len() as u64)`. The solver places these conversions (`IrFunction::usize_conversions`); the backend prints them.
 
 ### NUM-STD-SIG
 **Rule (ADR-0029, option C stage C1).** A method of a Rust core type (`Vec`, `VecDeque`, `HashMap`, `BTreeMap`,
@@ -404,13 +406,15 @@ brings a same-named std declaration into scope.
 ### NUM-ELEMENT
 **Rule (option C stage C2).** An element of a collection literal (`[a, b]`, `vec![a; n]`), of an indexed value (`v[i]`), of a
 `for` loop, of a range and of an iterator has its container's element type: a `Vec<i32>` makes every element and every
-literal in the element's class an `i32`; a collection no use types has `int` elements. A map literal's keys and values are
-the map's key and value types. The repeat count of `[x; n]` is an index use (NUM-USIZE).
+literal in the element's class an `i32`; a collection no use types has `int` elements. An element that holds a struct or a
+type parameter beside a number has the number's declared type all the same: `[(7, row)]` as a `Vec<(u64, Row)>` emits
+`7_u64`. A map literal's keys and values are the map's key and value types. The repeat count of `[x; n]` is an index use (NUM-USIZE).
 **Status.** Conforms (the solver relates a container to its parts; `ir/constraint_gen/structure.rs`).
 
 ### NUM-TUPLE
 **Rule (option C stage C2).** Field `i` of a tuple literal or tuple pattern has field `i` of the tuple type it meets
-(a formal, a declared local, a return type): `take((1, 2))` with `p: (i32, u8)` emits `(1_i32, 2_u8)`.
+(a formal, a declared local, a return type): `take((1, 2))` with `p: (i32, u8)` emits `(1_i32, 2_u8)`. A read by position
+is that field too: with `p: (u64, u8)`, `if c { p.0 } else { 0 }` emits `0_u64`.
 **Status.** Conforms.
 
 ### NUM-PAYLOAD

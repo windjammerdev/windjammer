@@ -117,12 +117,11 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         for (i, (&v, (_, a))) in arg_vars.iter().zip(arguments.iter()).enumerate() {
             let Some(ty) = payload.get(&i.to_string()) else { continue };
             let base = parser_type_to_base_type(ty);
-            // A named payload type (a struct, or the enum's own generic `T`) fixes no width.
-            if base == BaseType::Inferred || crate::ir::constraints::contains_named(&base) {
+            let Some(declared) = declared_payload(v, &base) else {
                 continue;
-            }
+            };
             self.cs.add_because(
-                Constraint::TypeIs(v, base.clone()),
+                declared,
                 origin("NUM-FIELD-DECLARED", format!("payload {} of `{}` is declared {:?}", i, callee, base), &a.location()),
             );
             emit_numeric_class_constraint(&mut self.cs, v, &base);
@@ -315,6 +314,17 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
 
 }
 
+/// What a declared payload type says about the value `v`. A named type (a struct, or the enum's own generic `T`) fixes no
+/// width; the numbers beside a name do (`Rows(Vec<(u64, Row)>)`).
+pub(super) fn declared_payload(v: ConstraintVar, base: &BaseType) -> Option<Constraint> {
+    use crate::ir::constraints::{contains_named, has_parts};
+    match base {
+        BaseType::Inferred => None,
+        b if !contains_named(b) => Some(Constraint::TypeIs(v, b.clone())),
+        b => has_parts(b).then(|| Constraint::HasShape(v, b.clone())),
+    }
+}
+
 /// An integer literal, or arithmetic / negation over integer literals (what constant folding folds).
 pub(super) fn is_int_literal_tree(e: &Expression<'_>) -> bool {
     match e {
@@ -462,6 +472,12 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 self.static_type(operand).map(|t| Type::MutableReference(Box::new(t)))
             }
             Expression::StructLiteral { name, .. } => Some(Type::Custom(name.clone())),
+            // `(id, "a")`: a tuple of values whose types are all known.
+            Expression::Tuple { elements, .. } => {
+                let types: Option<Vec<Type>> =
+                    elements.iter().map(|e| self.static_type(e)).collect();
+                types.map(Type::Tuple)
+            }
             Expression::MethodCall { object, method, type_args, arguments, .. } => {
                 // `strings.split(text, "-")`: a module function's declared return type.
                 if let Expression::Identifier { name, .. } = &**object {
@@ -524,6 +540,14 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     let ty = ret.unwrap_or_else(|| crate::typing::core_surface::self_type(type_name, &generics));
                     return Some(ty).filter(|t| !contains_generic(t));
                 }
+                // `Id(4)`: a tuple struct's constructor makes that struct.
+                if !name.contains("::")
+                    && self
+                        .tuple_struct_fields(&name)
+                        .is_some_and(|f| f.contains_key("0"))
+                {
+                    return Some(Type::Custom(name));
+                }
                 self.resolve_free_callee_signature(&name, arguments.len())?.return_type.clone()
             }
             other => {
@@ -538,6 +562,10 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     /// The declared type of field `field` of a struct-typed value (`None` for a field the struct table does not
     /// declare, or a receiver that is not a struct).
     pub(super) fn declared_field_type(&self, receiver: &Type, field: &str) -> Option<Type> {
+        if let Type::Tuple(elements) = strip_refs(receiver) {
+            let element = elements.get(field.parse::<usize>().ok()?)?;
+            return Some(strip_refs(element).clone()).filter(|t| !contains_unfixed(t));
+        }
         let base = crate::ir::receiver_type::type_to_struct_base(receiver)?;
         let fields = self.struct_field_types?;
         // The struct the file imports under this name (a homonym in another module is another struct), or the path
@@ -573,7 +601,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let mut segs = stripped.rsplitn(3, "::");
         let variant = segs.next()?;
         let Some(enum_name) = segs.next() else {
-            return fields.get(stripped).cloned();
+            return self.tuple_struct_fields(stripped).cloned();
         };
         let enum_variant = format!("{enum_name}::{variant}");
         if segs.next().is_some() {
@@ -596,6 +624,19 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 fields.get(&format!("{path}::{variant}")).cloned()
             })
             .or_else(|| fields.get(stripped).cloned())
+    }
+
+    /// The positional fields of the tuple struct `Id(..)` constructs, by its declaration: this function's own module, else
+    /// the path the file imports it from, else the top-level name (as for an enum in `variant_payload_fields`).
+    fn tuple_struct_fields(&self, name: &str) -> Option<&HashMap<String, Type>> {
+        let fields = self.struct_field_types?;
+        let own = (!self.analyzed.module_path.is_empty())
+            .then(|| format!("{}::{name}", self.analyzed.module_path.join("::")));
+        let imported = self.analyzed.imported_paths.get(name).cloned();
+        own.into_iter()
+            .chain(imported)
+            .find_map(|path| fields.get(path.strip_prefix("crate::").unwrap_or(&path)))
+            .or_else(|| fields.get(name))
     }
 
     /// `positions.push(p)` on a local bound to `Vec::new()` (element unknown): the element is the argument's declared

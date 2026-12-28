@@ -418,14 +418,8 @@ pub(crate) fn write_single_file_outputs<'ast>(
                     }
                 }
                 parser::Item::Struct { decl, .. } => {
-                    let mut fields = std::collections::HashMap::new();
-                    for field in &decl.fields {
-                        fields.insert(
-                            field.name.clone(),
-                            ModuleMetadata::serialize_type(&field.field_type),
-                        );
-                    }
-                    meta.structs.insert(decl.name.clone(), fields);
+                    meta.structs
+                        .insert(decl.name.clone(), ModuleMetadata::serialize_fields(decl));
                 }
                 _ => {}
             }

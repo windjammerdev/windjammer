@@ -108,6 +108,16 @@ pub struct StructDecl<'ast> {
     pub doc_comment: Option<String>, // Documentation comment (/// lines)
 }
 
+impl StructDecl<'_> {
+    /// Each field's name and declared type. A tuple struct's fields are positional: `struct Id(u64)` has a field `0` of
+    /// type `u64`, as a tuple variant's payload does.
+    pub fn declared_fields(&self) -> impl Iterator<Item = (String, &Type)> {
+        let named = self.fields.iter().map(|f| (f.name.clone(), &f.field_type));
+        let positional = self.tuple_fields.iter().flatten().enumerate();
+        named.chain(positional.map(|(i, t)| (i.to_string(), t)))
+    }
+}
+
 // ============================================================================
 // ENUMS
 // ============================================================================

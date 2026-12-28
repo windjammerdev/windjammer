@@ -254,12 +254,11 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             let base = declared
                 .as_ref()
                 .and_then(|d| d.get(&key))
-                .map(parser_type_to_base_type)
-                .filter(|b| *b != BaseType::Inferred && !crate::ir::constraints::contains_named(b));
-            match base {
-                Some(b) => {
-                    self.cs.add_because(Constraint::TypeIs(sub, b.clone()), tagged("NUM-FIELD-DECLARED"));
-                    emit_numeric_class_constraint(&mut self.cs, sub, &b);
+                .map_or(BaseType::Inferred, parser_type_to_base_type);
+            match super::numeric::declared_payload(sub, &base) {
+                Some(typed) => {
+                    self.cs.add_because(typed, tagged("NUM-FIELD-DECLARED"));
+                    emit_numeric_class_constraint(&mut self.cs, sub, &base);
                 }
                 None => self.numeric_unmodelled.unknown_fields.push(sub),
             }

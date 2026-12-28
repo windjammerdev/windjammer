@@ -543,17 +543,9 @@ impl<'ast> CodeGenerator<'ast> {
         // (P3.338 / `test_len_compared_to_i32_variable`).
         let mut skip_mixed_int_promotion = solver_agreed;
         if is_comparison && !solver_agreed {
-            let narrow_unsigned = |expr: &Expression<'ast>| {
-                self.infer_expression_type(expr).is_some_and(|t| {
-                    matches!(t, Type::Uint)
-                        || matches!(t, Type::Custom(n) if n == "u32" || n == "u64")
-                })
-            };
-            if narrow_unsigned(left) && right_is_usize {
-                left_str = format!("{left_str} as usize");
-                skip_mixed_int_promotion = true;
-            } else if narrow_unsigned(right) && left_is_usize {
-                right_str = format!("{right_str} as usize");
+            if (right_is_usize && self.count_beside_length(left, &mut left_str, right))
+                || (left_is_usize && self.count_beside_length(right, &mut right_str, left))
+            {
                 skip_mixed_int_promotion = true;
             } else if !skip_mixed_int_promotion && right_is_usize && !left_is_usize {
                 // Skip when loop-scan already chose `i as usize` vs bare `.len()`.

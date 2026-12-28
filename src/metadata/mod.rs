@@ -639,14 +639,8 @@ pub fn collect_ast_skeleton_metadata(program: &crate::parser::Program) -> Module
     for item in &program.items {
         match item {
             Item::Struct { decl, .. } => {
-                let mut fields = HashMap::new();
-                for field in &decl.fields {
-                    fields.insert(
-                        field.name.clone(),
-                        ModuleMetadata::serialize_type(&field.field_type),
-                    );
-                }
-                meta.structs.insert(decl.name.clone(), fields);
+                meta.structs
+                    .insert(decl.name.clone(), ModuleMetadata::serialize_fields(decl));
             }
             Item::Function { decl, .. } => {
                 let param_types: Vec<_> = decl.parameters.iter().map(|p| p.type_.clone()).collect();
@@ -798,14 +792,8 @@ pub fn collect_analyzed_module_metadata(
                 }
             }
             Item::Struct { decl, .. } => {
-                let mut fields = HashMap::new();
-                for field in &decl.fields {
-                    fields.insert(
-                        field.name.clone(),
-                        ModuleMetadata::serialize_type(&field.field_type),
-                    );
-                }
-                meta.structs.insert(decl.name.clone(), fields);
+                meta.structs
+                    .insert(decl.name.clone(), ModuleMetadata::serialize_fields(decl));
             }
             Item::Trait { decl, .. } => {
                 for method in &decl.methods {

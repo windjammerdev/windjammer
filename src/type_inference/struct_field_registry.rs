@@ -26,11 +26,8 @@ pub fn merge_struct_fields_from_items(
             Item::Struct { decl, .. } => {
                 let qualified =
                     qualify_struct_key(module_prefix, &decl.name);
-                let mut fields = HashMap::new();
-                for field in &decl.fields {
-                    fields.insert(field.name.clone(), field.field_type.clone());
-                }
-                global_struct_fields.insert(qualified, fields);
+                let fields = decl.declared_fields().map(|(name, ty)| (name, ty.clone()));
+                global_struct_fields.insert(qualified, fields.collect());
                 struct_defining_module_paths
                     .entry(decl.name.clone())
                     .or_default()

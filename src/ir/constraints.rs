@@ -37,9 +37,9 @@ pub enum Part {
 }
 
 impl Part {
-    /// This part of a known type, when the type has it and the part is fully known.
-    pub fn of(self, ty: &BaseType) -> Option<BaseType> {
-        let t = match (self, ty) {
+    /// This part of a type, when the type has it (named or unknown components included).
+    fn within(self, ty: &BaseType) -> Option<BaseType> {
+        Some(match (self, ty) {
             (Part::Elem, BaseType::Vec(e) | BaseType::Array(e, _)) => (**e).clone(),
             (Part::Field(i), BaseType::Tuple(ts)) => ts.get(i as usize)?.clone(),
             (Part::Payload, BaseType::Option(t) | BaseType::Result(t, _)) => (**t).clone(),
@@ -49,11 +49,34 @@ impl Part {
             (Part::Param(i), BaseType::FunctionPointer { params, .. } | BaseType::Fn(params, _)) => params.get(i as usize)?.clone(),
             (Part::Ret, BaseType::FunctionPointer { return_type: r, .. } | BaseType::Fn(_, r)) => (**r).clone(),
             _ => return None,
-        };
-        // A named type (a struct, or a signature's generic spelled as a name) does not type a part: only structure and
-        // numbers do.
-        (is_fully_known(&t) && !contains_named(&t)).then_some(t)
+        })
     }
+
+    /// What a container of type `ty` says about `var`, the variable of this part. A named type (a struct, or a
+    /// signature's generic spelled as a name) does not type a part: only structure and numbers do. A part that holds a
+    /// name beside numbers (the `(u64, Row)` of a `Vec<(u64, Row)>`) is a shape, whose own parts are typed the same way.
+    pub fn constraint_from(self, ty: &BaseType, var: ConstraintVar) -> Option<Constraint> {
+        let t = self.within(ty)?;
+        if is_fully_known(&t) && !contains_named(&t) {
+            return Some(Constraint::TypeIs(var, t));
+        }
+        has_parts(&t).then_some(Constraint::HasShape(var, t))
+    }
+}
+
+/// A type made of other types (`HasPart`).
+pub fn has_parts(t: &BaseType) -> bool {
+    matches!(
+        t,
+        BaseType::Vec(_)
+            | BaseType::Array(..)
+            | BaseType::Tuple(_)
+            | BaseType::Option(_)
+            | BaseType::Result(..)
+            | BaseType::HashMap(..)
+            | BaseType::Fn(..)
+            | BaseType::FunctionPointer { .. }
+    )
 }
 
 /// A type with no `Inferred` or type-variable component.
@@ -102,6 +125,9 @@ pub enum Constraint {
     /// `Vec`/array/iterator, a tuple field, an `Option`/`Ok` payload, an `Err` payload). Structural:
     /// two containers in one class have equal parts, and a container's known type fixes its parts' types.
     HasPart(ConstraintVar, Part, ConstraintVar),
+    /// The variable's type is built like this, with components that are only names here (a struct, a generic). It types
+    /// the variable's parts and never the variable itself, so a name cannot conflict with the type it stands for.
+    HasShape(ConstraintVar, BaseType),
     /// `FlowsInto(value, slot)`: a value passed to a std method's generic slot (`v.push(i + 1)`). It unifies like
     /// `TypeEquals`, except that an index class (no exact width, meets an index source or use) entering a slot of an
     /// exact integer width stays an index class and is converted at the argument (NUM-USIZE-TO-INT).
