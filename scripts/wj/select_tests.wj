@@ -35,7 +35,7 @@
 //                none of those: none
 //   walkers      on top of the rule above, any path under a top-level directory D (tests/, crates/, examples/, src/...) also selects the tests that
 //                walk D: a single directory name is too common a substring to be a mention key, so a test counts as walking D by what it reads,
-//                its source (or a #[path]-included file) has `join("D")` and a `read_dir` or `walk`, plus a declared list per directory
+//                one file of it (the test, or a file it includes with #[path]) has both `join("D")` and a `read_dir` or `walk`, plus a declared list per directory
 //                (tests: test_key_separator_gate_test, feature_gate_guard_test; crates: toolchain_pin_gate)
 //   cargo builds a src/ change (and a build input) also selects the tests that build the root crate with cargo under their own feature set
 //                (the source spawns cargo and reads CARGO_MANIFEST_DIR, plus the declared no_default_features_build_test)
@@ -768,7 +768,7 @@ const SRCWALK_PATTERN: string = "\"src\"|src/\\*"
 // a test builds the root crate with cargo: it spawns cargo and finds the crate through CARGO_MANIFEST_DIR (both, in the module or its includes)
 const CARGO_SPAWN_PATTERN: string = "Command::new\\((\"cargo\"|env!\\(\"CARGO\"\\))"
 const MANIFEST_DIR_PATTERN: string = "CARGO_MANIFEST_DIR"
-// a test walks a directory: it lists it (the directory itself is the `join("D")` the walker check pairs with this)
+// a test walks a directory: it lists it (the walker check pairs this with `join("D")` in the same file)
 const WALK_PATTERN: string = "read_dir|[Ww]alk"
 
 // the tests that build the root crate under a feature set no other test uses (a declared list; the patterns above find more)
@@ -798,17 +798,25 @@ fn src_walkers() -> Vec<string> {
 
 // the modules whose source matches the pattern, directly or through a #[path]-included file that does
 fn modules_matching(g: string, h: string, inv: Inventory, pattern: string, mutant: int) -> Result<Vec<string>, string> {
-    modules_matching_mode(g, h, inv, "-E", pattern, mutant)
+    Ok(modules_of_files(inv, files_matching(g, h, "-E", pattern)?, mutant))
 }
 
-// the same with a grep mode: -E for a pattern, -F for fixed text
-fn modules_matching_mode(g: string, h: string, inv: Inventory, mode: string, pattern: string, mutant: int) -> Result<Vec<string>, string> {
+// the files under tests/ that match, with a grep mode: -E for a pattern, -F for fixed text
+fn files_matching(g: string, h: string, mode: string, pattern: string) -> Result<Vec<string>, string> {
     let mut out: Vec<string> = Vec::new()
     for l in grep_lines(g + " grep -l " + mode + " -e " + shell_quote(pattern) + " " + h + " -- tests")? {
         let f = grep_path(l)
-        if f == "" {
-            continue
+        if f != "" {
+            out = push_unique(out, f)
         }
+    }
+    Ok(out)
+}
+
+// the modules these files are, or are compiled into through #[path]
+fn modules_of_files(inv: Inventory, files: Vec<string>, mutant: int) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for f in files {
         for x in includer_files(inv, f, mutant) {
             let m = module_of_file(inv, x)
             if m != "" {
@@ -816,7 +824,7 @@ fn modules_matching_mode(g: string, h: string, inv: Inventory, mode: string, pat
             }
         }
     }
-    Ok(out)
+    out
 }
 
 // the quoted strings of one line
@@ -1083,7 +1091,7 @@ fn git_inventory(g: string, head: string, changed: Vec<string>, mutant: int) -> 
     let builds = intersect(modules_matching(g, h, inv, CARGO_SPAWN_PATTERN, mutant)?, modules_matching(g, h, inv, MANIFEST_DIR_PATTERN, mutant)?)
     inv.cargobuild = add_all(existing_modules(inv, cargo_builders()), builds)
     // the walkers of each top-level directory a changed path lies under
-    let walking = modules_matching(g, h, inv, WALK_PATTERN, mutant)?
+    let walking = files_matching(g, h, "-E", WALK_PATTERN)?
     let mut dirs: Vec<string> = Vec::new()
     for p in changed {
         if strings.split(p, "/").len() >= 2 {
@@ -1097,7 +1105,9 @@ fn git_inventory(g: string, head: string, changed: Vec<string>, mutant: int) -> 
                 inv.walkers = push_unique(inv.walkers, line)
             }
         }
-        for m in intersect(modules_matching_mode(g, h, inv, "-F", "join(\"" + d + "\")", mutant)?, walking) {
+        // the same file joins D and lists it; the modules that are that file or include it
+        let joins = files_matching(g, h, "-F", "join(\"" + d + "\")")?
+        for m in modules_of_files(inv, intersect(joins, walking), mutant) {
             inv.walkers = push_unique(inv.walkers, d + "\t" + m)
         }
     }
