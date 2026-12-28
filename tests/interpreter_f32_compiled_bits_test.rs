@@ -360,7 +360,7 @@ fn random_f32_kernels_print_the_same_bits_in_every_engine_and_compiled_rust() {
     let scratch = Scratch::new("f32kernels");
     let mut inlined = 0;
     for seed in 1..=4u64 {
-        let p = scratch.join(&format!("kernels_{seed}.wj"));
+        let p = scratch.join(format!("kernels_{seed}.wj"));
         std::fs::write(&p, random_kernels(seed)).unwrap();
         let rust = compiled(&p);
         assert_eq!(rust.lines().count(), KERNELS, "seed {seed}: {rust}");

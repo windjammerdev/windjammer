@@ -239,7 +239,6 @@ impl Lo<'_, '_> {
         // without waiting for accesses (`rows::CREDIT_PER_MISS`): the unit that tries it in vain is replaced
         let lean = root && self.lean && plan.iter().zip(&rows).all(|(_, (_, s))| self.row_packed(s));
         if lean {
-            self.leaned = true;
             let any = self.b.ins().iconst(types::I64, i64::MAX / 4);
             self.b.ins().store(flags, any, self.ctx, rt::ROW_CREDIT);
         }

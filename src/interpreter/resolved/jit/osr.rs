@@ -35,7 +35,7 @@ pub(crate) struct Unit {
     plan: Plan,
     unplanned: Cell<u32>,
     dead: Cell<bool>,
-    /// A lean unit (`Plan::lean`) was not entered: `unit_for` compiles it again with both copies of its loop.
+    /// A lean unit (`Hints::lean`) was not entered: `unit_for` compiles it again with both copies of its loop.
     refused: Cell<bool>,
     /// The spill buffer and row-view tables of the last run, kept for the next one (a loop entered once per
     /// call of its function would otherwise allocate them on every call). Taken while a run uses them, so a
