@@ -98,7 +98,8 @@ impl Lookups<'_, '_> {
                 let Some(std_module) = self.std_module_of_glob(module, &glob.segments) else {
                     continue;
                 };
-                let mut names: Vec<String> = declared(&std_module).into_iter().map(|(n, _)| n).collect();
+                let mut names: Vec<String> =
+                    declared(&std_module).into_iter().map(|(n, _)| n).collect();
                 names.dedup();
                 for name in names {
                     if named.contains(&name.as_str()) {
@@ -234,7 +235,10 @@ impl Lookups<'_, '_> {
                     }
                     Found::External(p) if p.len() == 2 && p[0] == "std" && !prelude => {
                         // a std function is no type and a std type no value: only a name of the use's namespace
-                        if declared(&p[1]).iter().any(|(n, k)| n == name && k.is_none_or(|k| k == ns)) {
+                        if declared(&p[1])
+                            .iter()
+                            .any(|(n, k)| n == name && k.is_none_or(|k| k == ns))
+                        {
                             paths.push(format!("std::{}::{name}", p[1]));
                         }
                     }

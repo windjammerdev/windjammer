@@ -300,16 +300,28 @@ fn control_two_globs_offering_an_unused_name_compile() {
 #[test]
 fn a_type_two_globs_offer_is_refused_where_it_is_written() {
     let literal = "mod models {\n    pub struct Value {\n        pub n: int,\n    }\n}\n\nuse models::*\nuse std::json::*\n\nfn main() {\n    let v = Value { n: 1 }\n    println(\"${v.n}\")\n}\n";
-    assert_use_refused(literal, "main.wj:11", &["models::Value", "std::json::Value"]);
+    assert_use_refused(
+        literal,
+        "main.wj:11",
+        &["models::Value", "std::json::Value"],
+    );
     let annotation = "mod models {\n    pub struct Value {\n        pub n: int,\n    }\n\n    pub fn make() -> Value {\n        Value { n: 1 }\n    }\n}\n\nuse models::*\nuse std::json::*\n\nfn show(v: Value) {\n    println(\"${v.n}\")\n}\n\nfn main() {\n    show(make())\n}\n";
-    assert_use_refused(annotation, "main.wj:14", &["models::Value", "std::json::Value"]);
+    assert_use_refused(
+        annotation,
+        "main.wj:14",
+        &["models::Value", "std::json::Value"],
+    );
 }
 
 /// A variant written in a pattern is a use: `Color::*` and `Shade::*` both offer `Red` (must fail at 0ebd8643).
 #[test]
 fn a_variant_two_globs_offer_is_refused_in_a_pattern() {
     let src = "mod paint {\n    pub enum Color {\n        Red(int),\n        Blue,\n    }\n\n    pub enum Shade {\n        Red(int),\n        Pale,\n    }\n}\n\nuse paint::Color::*\nuse paint::Shade::*\nuse paint::Color\n\nfn name(c: Color) -> string {\n    match c {\n        Red(n) => \"red ${n}\",\n        _ => \"other\",\n    }\n}\n\nfn main() {\n    println(name(Color::Blue))\n}\n";
-    assert_use_refused(src, "main.wj:19", &["paint::Color::Red", "paint::Shade::Red"]);
+    assert_use_refused(
+        src,
+        "main.wj:19",
+        &["paint::Color::Red", "paint::Shade::Red"],
+    );
 }
 
 /// `std::time` declares `Instant` only as a type, so it offers nothing for a call of a function named `Instant`: the

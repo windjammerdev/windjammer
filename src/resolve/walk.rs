@@ -9,8 +9,8 @@ use super::paths::Ctx;
 use super::res::{AmbiguousMethod, ExtensionCall, ExtensionCallKind, OpenTraitCall};
 use super::res::{CallKind, CallResolution, ExprKey, FnRef, Reason, Res};
 use crate::parser::ast::core::{EnumPatternBinding, Expression, MatchArm, Pattern, Statement};
-use crate::parser::ast::types::SourceLocation;
 use crate::parser::ast::operators::UnaryOp;
+use crate::parser::ast::types::SourceLocation;
 use crate::parser::Type;
 use std::collections::{HashMap, HashSet};
 
@@ -97,11 +97,19 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
     fn run(&mut self) {
         let self_def = self.body_self_def();
         // a signature's types are uses, located at the function (its line holds them)
-        let at = self.body.owner.and_then(|d| self.c.defs.get(d).location.clone());
+        let at = self
+            .body
+            .owner
+            .and_then(|d| self.c.defs.get(d).location.clone());
         for p in self.body.params {
             self.type_use(&p.type_, &at);
         }
-        if let Some(ret) = self.body.owner.and_then(|d| self.c.decls.get(&d)).and_then(|f| f.return_type.as_ref()) {
+        if let Some(ret) = self
+            .body
+            .owner
+            .and_then(|d| self.c.decls.get(&d))
+            .and_then(|f| f.return_type.as_ref())
+        {
             self.type_use(ret, &at);
         }
         for p in self.body.params {
@@ -724,12 +732,18 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             Pattern::EnumVariant(v, b) => {
                 self.name_use(v, location);
                 match b {
-                    EnumPatternBinding::Tuple(ps) => ps.iter().for_each(|q| self.pattern_use(q, location)),
-                    EnumPatternBinding::Struct(fields, _) => fields.iter().for_each(|(_, q)| self.pattern_use(q, location)),
+                    EnumPatternBinding::Tuple(ps) => {
+                        ps.iter().for_each(|q| self.pattern_use(q, location))
+                    }
+                    EnumPatternBinding::Struct(fields, _) => fields
+                        .iter()
+                        .for_each(|(_, q)| self.pattern_use(q, location)),
                     _ => {}
                 }
             }
-            Pattern::Tuple(ps) | Pattern::Or(ps) => ps.iter().for_each(|q| self.pattern_use(q, location)),
+            Pattern::Tuple(ps) | Pattern::Or(ps) => {
+                ps.iter().for_each(|q| self.pattern_use(q, location))
+            }
             Pattern::Reference(q) => self.pattern_use(q, location),
             _ => {}
         }
