@@ -15,6 +15,8 @@
 //! The const path used to emit `true` for any expression it did not handle (a cast became `true`),
 //! and dropped the grouping under a unary minus or a method receiver. Attribute arguments and
 //! test-case arguments that have no immutable form (macros, struct literals) take the full generator.
+//! `let old = self.f; self.f = Some(v)` folds into `self.f.replace(v)` for any `v`, so `v` still reads
+//! the old value.
 
 use std::fs;
 use std::path::Path;
@@ -299,4 +301,102 @@ fn test_case_struct_literal_argument_is_emitted() {
         !rs.contains("compile_error!"),
         "compile_error! emitted:\n{rs}"
     );
+}
+
+const REPLACE_PLAIN: &str = r#"
+struct Tag {
+    n: int,
+    label: string,
+}
+
+struct Holder {
+    slot: Option<Tag>,
+}
+
+impl Holder {
+    fn swap(self) -> int {
+        let old = self.slot
+        self.slot = Some(Tag { n: 5, label: "t" })
+        match old {
+            Some(t) => t.n,
+            None => -1,
+        }
+    }
+
+    fn level(self) -> int {
+        match self.slot {
+            Some(t) => t.n,
+            None => 0,
+        }
+    }
+}
+
+fn main() {
+    let mut h = Holder { slot: Some(Tag { n: 1, label: "t" }) }
+    println("${h.swap()}")
+    println("${h.level()}")
+}
+"#;
+
+const REPLACE_READS_FIELD: &str = r#"
+struct Tag {
+    n: int,
+    label: string,
+}
+
+struct Holder {
+    slot: Option<Tag>,
+}
+
+impl Holder {
+    fn level(self) -> int {
+        match self.slot {
+            Some(t) => t.n,
+            None => 0,
+        }
+    }
+
+    fn bump(self) -> int {
+        let old = self.slot
+        self.slot = Some(Tag { n: self.level() + 10, label: "t" })
+        match old {
+            Some(t) => t.n,
+            None => -1,
+        }
+    }
+}
+
+fn main() {
+    let mut h = Holder { slot: Some(Tag { n: 1, label: "t" }) }
+    println("${h.bump()}")
+    println("${h.level()}")
+}
+"#;
+
+fn check_replace(program: &str, expected: [&str; 2]) {
+    let tmp = TempDir::new().unwrap();
+    write_files(tmp.path(), &[("main.wj", program)]);
+    let want = interpreted(tmp.path());
+    let lines: Vec<&str> = want.lines().map(str::trim).collect();
+    assert_eq!(lines, expected);
+    assert_eq!(compiled(tmp.path()), want);
+    let rs = emitted(tmp.path());
+    assert!(
+        rs.contains("self.slot.replace("),
+        "`let old = field; field = Some(..)` should fold into `.replace(..)`:\n{rs}"
+    );
+}
+
+// `let old = self.slot; self.slot = Some(Tag { .. })`: a struct literal has no immutable form, and the
+// pair still folds into `.replace(Tag { .. })`. It used to become `.take()` plus a separate assignment.
+#[test]
+fn option_field_replace_with_struct_literal_matches_interpreter() {
+    check_replace(REPLACE_PLAIN, ["1", "5"]);
+}
+
+// The new value reads the field it replaces: the interpreter sees the old value (1 + 10 = 11). With
+// `.take()` first, the new value saw `None` and compiled to 0 + 10 = 10.
+#[test]
+fn option_field_replace_value_reads_old_field_matches_interpreter() {
+    check_replace(REPLACE_READS_FIELD, ["1", "11"]);
 }
