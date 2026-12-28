@@ -67,9 +67,18 @@ fn profile_section(profile: &str) -> String {
 /// The host signatures of the surfaced crates `texts` names, as `entry` sees them, and of every crate whose types
 /// those surfaces import (`use probe::{Device}`: the host serves `probe::Device`'s methods too). Functions whose
 /// types cannot cross are left out (a call to one stays a preflight report naming it); the second value lists why.
-pub fn signatures(project_root: &Path, entry: Entry, texts: &[String]) -> (Vec<CrateFnSig>, Vec<String>) {
+pub fn signatures(
+    project_root: &Path,
+    entry: Entry,
+    texts: &[String],
+) -> (Vec<CrateFnSig>, Vec<String>) {
     let crates = crate::package::rust_surface::load(project_root, entry);
-    let named: Vec<String> = crates.surfaces.iter().filter(|s| s.problems.is_empty() && names_crate(texts, &s.crate_name)).map(|s| s.crate_name.clone()).collect();
+    let named: Vec<String> = crates
+        .surfaces
+        .iter()
+        .filter(|s| s.problems.is_empty() && names_crate(texts, &s.crate_name))
+        .map(|s| s.crate_name.clone())
+        .collect();
     let served = crates.with_imported(&named);
     let mut sigs = Vec::new();
     let mut skipped = Vec::new();
@@ -79,8 +88,21 @@ pub fn signatures(project_root: &Path, entry: Entry, texts: &[String]) -> (Vec<C
         }
         use crate::interpreter::crate_host::sig::{crate_fn_sig_in, Opaque};
         let imports = s.imported_types();
-        let free = Opaque { krate: &s.crate_name, types: &s.types, imports: &imports, self_ty: None };
-        let methods = s.methods.iter().map(|(t, f)| (Opaque { self_ty: Some(t.as_str()), ..free.clone() }, *f));
+        let free = Opaque {
+            krate: &s.crate_name,
+            types: &s.types,
+            imports: &imports,
+            self_ty: None,
+        };
+        let methods = s.methods.iter().map(|(t, f)| {
+            (
+                Opaque {
+                    self_ty: Some(t.as_str()),
+                    ..free.clone()
+                },
+                *f,
+            )
+        });
         let bytes = crate::interpreter::crate_host::sig::byte_monomorphs(&s.text);
         for (scope, f) in s.fns.iter().map(|f| (free.clone(), *f)).chain(methods) {
             match crate_fn_sig_in(&scope, f) {
@@ -102,7 +124,11 @@ pub fn signatures(project_root: &Path, entry: Entry, texts: &[String]) -> (Vec<C
 /// (`probe::Device` returned by a `probe_testing` function needs `probe`).
 fn linked_crates(sigs: &[CrateFnSig]) -> Vec<String> {
     let mut out: Vec<String> = sigs.iter().map(|s| s.krate.clone()).collect();
-    out.extend(gen::handle_types(sigs).iter().filter_map(|q| q.split("::").next().map(str::to_string)));
+    out.extend(
+        gen::handle_types(sigs)
+            .iter()
+            .filter_map(|q| q.split("::").next().map(str::to_string)),
+    );
     out.sort();
     out.dedup();
     out
@@ -110,20 +136,37 @@ fn linked_crates(sigs: &[CrateFnSig]) -> Vec<String> {
 
 /// Dependency lines for the crates in `sigs` and the versions the lock files record for them. A test host reads
 /// `[dev-dependencies]` too (a crate under both tables keeps its `[dependencies]` line); a run host never does.
-fn dependency_lines(project_root: &Path, entry: Entry, sigs: &[CrateFnSig]) -> (Vec<String>, Vec<String>) {
-    let Ok(cfg) = crate::config::WjConfig::load_from_file(&project_root.join("wj.toml")) else { return (Vec::new(), Vec::new()) };
+fn dependency_lines(
+    project_root: &Path,
+    entry: Entry,
+    sigs: &[CrateFnSig],
+) -> (Vec<String>, Vec<String>) {
+    let Ok(cfg) = crate::config::WjConfig::load_from_file(&project_root.join("wj.toml")) else {
+        return (Vec::new(), Vec::new());
+    };
     let wanted = linked_crates(sigs);
     let locks = crate::package::rust_surface_gen::locate::lock_files(project_root, None);
-    let mut specs: Vec<(&String, &crate::config::DependencySpec)> = cfg.dependencies.iter().collect();
+    let mut specs: Vec<(&String, &crate::config::DependencySpec)> =
+        cfg.dependencies.iter().collect();
     if entry.sees_dev_dependencies() {
-        specs.extend(cfg.dev_dependencies.iter().filter(|(n, _)| !cfg.dependencies.contains_key(*n)));
+        specs.extend(
+            cfg.dev_dependencies
+                .iter()
+                .filter(|(n, _)| !cfg.dependencies.contains_key(*n)),
+        );
     }
     specs.retain(|(n, _)| wanted.contains(&n.replace('-', "_")));
     specs.sort_by(|a, b| a.0.cmp(b.0));
     let names: Vec<&String> = specs.iter().map(|(n, _)| *n).collect();
     let lines = specs
         .iter()
-        .map(|(n, spec)| crate::cargo_toml::dependency_management::dep_spec_to_cargo_line_with_base(n, spec, Some(project_root)))
+        .map(|(n, spec)| {
+            crate::cargo_toml::dependency_management::dep_spec_to_cargo_line_with_base(
+                n,
+                spec,
+                Some(project_root),
+            )
+        })
         .collect();
     let versions = names
         .iter()
@@ -148,7 +191,12 @@ fn stubs(project_root: &Path) -> Result<std::collections::HashMap<String, serde_
 }
 
 /// Ensure the `entry` host for the crates `texts` (the program's sources) call; `None` when it names no surfaced crate.
-pub fn ensure(project_root: &Path, entry: Entry, texts: &[String], log: &mut dyn FnMut(&str)) -> Result<Option<Prepared>, String> {
+pub fn ensure(
+    project_root: &Path,
+    entry: Entry,
+    texts: &[String],
+    log: &mut dyn FnMut(&str),
+) -> Result<Option<Prepared>, String> {
     // the Rust half of the program's own packages (`ffi/` externs, `crate::<rust module>` paths)
     let pkgs = super::crate_host_pkg::collect(project_root);
     for note in &pkgs.notes {
@@ -211,7 +259,9 @@ pub fn ensure(project_root: &Path, entry: Entry, texts: &[String], log: &mut dyn
     let target = crates_root().with_file_name("crates-target");
     let build = |offline: bool| {
         let mut c = Command::new("cargo");
-        c.args(["build", "--profile", profile, "--quiet"]).current_dir(&dir).env("CARGO_TARGET_DIR", &target);
+        c.args(["build", "--profile", profile, "--quiet"])
+            .current_dir(&dir)
+            .env("CARGO_TARGET_DIR", &target);
         if offline {
             c.arg("--offline");
         }
@@ -223,7 +273,11 @@ pub fn ensure(project_root: &Path, entry: Entry, texts: &[String], log: &mut dyn
         out = build(false).map_err(|e| format!("cannot run cargo: {e}"))?;
     }
     // cargo puts a profile's output in a directory named after it (`release` for release)
-    let built = target.join(profile).join(if cfg!(windows) { format!("{key}.exe") } else { key.clone() });
+    let built = target.join(profile).join(if cfg!(windows) {
+        format!("{key}.exe")
+    } else {
+        key.clone()
+    });
     if !built.is_file() && exe.is_file() {
         return Ok(Some(Prepared { exe, key, sigs, stubs })); // a concurrent run built and moved it
     }
@@ -270,12 +324,21 @@ pub fn host_for_repl(path: &Path, log: &mut dyn FnMut(&str)) -> Result<Option<Cr
     host_near(path, Entry::Run, true, log)
 }
 
-fn host_near(path: &Path, entry: Entry, every_crate: bool, log: &mut dyn FnMut(&str)) -> Result<Option<CrateHost>, String> {
+fn host_near(
+    path: &Path,
+    entry: Entry,
+    every_crate: bool,
+    log: &mut dyn FnMut(&str),
+) -> Result<Option<CrateHost>, String> {
     let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let start = if abs.is_file() { abs.parent().unwrap_or(&abs) } else { &abs };
     let Some(root) = crate::module_system::project::find_manifest_dir(start) else { return Ok(None) };
     let texts = if every_crate {
-        crate::package::rust_surface::load(&root, entry).names.iter().map(|n| format!("use {n}")).collect()
+        crate::package::rust_surface::load(&root, entry)
+            .names
+            .iter()
+            .map(|n| format!("use {n}"))
+            .collect()
     } else {
         project_texts(&root)
     };
@@ -306,9 +369,17 @@ mod tests {
         assert_eq!(host_profile(Entry::Run), "release");
         assert_eq!(host_profile(Entry::Test), "wj-test-host");
         let run = profile_section(host_profile(Entry::Run));
-        assert!(run.starts_with("[profile.release]") && !run.contains("debug-assertions"), "{run}");
+        assert!(
+            run.starts_with("[profile.release]") && !run.contains("debug-assertions"),
+            "{run}"
+        );
         let test = profile_section(host_profile(Entry::Test));
-        assert!(test.contains("[profile.wj-test-host]\ninherits = \"release\"\ndebug-assertions = true\n"), "{test}");
+        assert!(
+            test.contains(
+                "[profile.wj-test-host]\ninherits = \"release\"\ndebug-assertions = true\n"
+            ),
+            "{test}"
+        );
     }
 
     /// `probe` under `[dependencies]`, `probe_testing` (whose surface returns `probe::Device`) under
@@ -322,12 +393,21 @@ mod tests {
             std::fs::write(p, text).unwrap();
         };
         write("app/wj.toml", "[package]\nname = \"app\"\n\n[dependencies]\nprobe = { path = \"../probe\" }\n\n[dev-dependencies]\nprobe_testing = { path = \"../probe_testing\" }\n");
-        write("probe/Cargo.toml", "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+        write(
+            "probe/Cargo.toml",
+            "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
         write("probe/src/lib.rs", "");
-        write("probe_testing/Cargo.toml", "[package]\nname = \"probe_testing\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+        write(
+            "probe_testing/Cargo.toml",
+            "[package]\nname = \"probe_testing\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
         write("probe_testing/src/lib.rs", "");
         write("app/rust/probe.wji", "pub struct Device {}\nimpl Device {\n    pub fn label(&self) -> string\n}\npub fn open(label: string) -> Device\n");
-        write("app/rust/probe_testing.wji", "use probe::{Device}\n\npub fn open_fake(label: string) -> Device\n");
+        write(
+            "app/rust/probe_testing.wji",
+            "use probe::{Device}\n\npub fn open_fake(label: string) -> Device\n",
+        );
         tmp
     }
 
@@ -339,19 +419,40 @@ mod tests {
         let (run, _) = signatures(&root, Entry::Run, &texts);
         assert!(run.is_empty(), "{run:?}");
         let (deps, _) = dependency_lines(&root, Entry::Run, &run);
-        assert!(deps.iter().all(|d| !d.contains("probe_testing")), "{deps:?}");
+        assert!(
+            deps.iter().all(|d| !d.contains("probe_testing")),
+            "{deps:?}"
+        );
         let (test, skipped) = signatures(&root, Entry::Test, &texts);
         assert!(skipped.is_empty(), "{skipped:?}");
         let paths: Vec<String> = test.iter().map(|s| s.path()).collect();
         // `probe` is served because the `probe_testing` surface imports its `Device`, though the text never names it
-        assert_eq!(paths, ["probe::Device::label", "probe::open", "probe_testing::open_fake"]);
+        assert_eq!(
+            paths,
+            [
+                "probe::Device::label",
+                "probe::open",
+                "probe_testing::open_fake"
+            ]
+        );
         let (deps, _) = dependency_lines(&root, Entry::Test, &test);
         assert_eq!(deps.len(), 2, "{deps:?}");
-        assert!(deps[0].starts_with("probe ") && deps[1].starts_with("probe_testing "), "{deps:?}");
+        assert!(
+            deps[0].starts_with("probe ") && deps[1].starts_with("probe_testing "),
+            "{deps:?}"
+        );
         let shim = gen::host_source("k", &test);
-        assert!(shim.contains("impl Wire for ::probe::Device") && shim.contains("::probe_testing::open_fake("), "{shim}");
+        assert!(
+            shim.contains("impl Wire for ::probe::Device")
+                && shim.contains("::probe_testing::open_fake("),
+            "{shim}"
+        );
         // a run of a program naming only `probe` gets a shim without the dev crate
-        let (run, _) = signatures(&root, Entry::Run, &["fn main() { probe::open(\"x\") }\n".to_string()]);
+        let (run, _) = signatures(
+            &root,
+            Entry::Run,
+            &["fn main() { probe::open(\"x\") }\n".to_string()],
+        );
         assert!(!run.is_empty() && !gen::host_source("k", &run).contains("probe_testing"));
     }
 

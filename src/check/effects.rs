@@ -160,7 +160,8 @@ pub fn run(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, 
         }
     };
     let last = |s: &str| s.rsplit("::").next().unwrap_or(s).to_string();
-    let rust_crates = crate::package::rust_surface::load(&a.manifest_dir, crate::package::Entry::Test).names;
+    let rust_crates =
+        crate::package::rust_surface::load(&a.manifest_dir, crate::package::Entry::Test).names;
     for f in violations::check(r, facts, &a.grants, &a.dep_names) {
         match f {
             Finding::NotGranted { package, function, effect, denial, entry, sink, site } => {

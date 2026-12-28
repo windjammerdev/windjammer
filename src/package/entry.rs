@@ -28,7 +28,14 @@ impl Entry {
     /// (a fixture) is not all tests.
     pub fn of_source(project_root: &Path, file: &Path) -> Entry {
         let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        let inside = file.strip_prefix(project_root).map(Path::to_path_buf).or_else(|_| canon(file).strip_prefix(canon(project_root)).map(Path::to_path_buf));
+        let inside = file
+            .strip_prefix(project_root)
+            .map(Path::to_path_buf)
+            .or_else(|_| {
+                canon(file)
+                    .strip_prefix(canon(project_root))
+                    .map(Path::to_path_buf)
+            });
         if crate::test_module_gate::is_test_source_path(inside.as_deref().unwrap_or(file)) {
             Entry::Test
         } else {
@@ -49,13 +56,23 @@ impl Entry {
 /// `[dev-dependencies]`, sorted. A crate under both tables is a dependency. No manifest, or one that does not
 /// parse: empty (the manifest's own errors are reported elsewhere).
 pub fn dev_only_names(manifest_dir: &Path) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(manifest_dir.join("wj.toml")) else { return Vec::new() };
-    let Ok(doc) = text.parse::<toml::Value>() else { return Vec::new() };
+    let Ok(text) = std::fs::read_to_string(manifest_dir.join("wj.toml")) else {
+        return Vec::new();
+    };
+    let Ok(doc) = text.parse::<toml::Value>() else {
+        return Vec::new();
+    };
     let keys = |table: &str| -> Vec<String> {
-        doc.get(table).and_then(|d| d.as_table()).map(|t| t.keys().map(|k| k.replace('-', "_")).collect()).unwrap_or_default()
+        doc.get(table)
+            .and_then(|d| d.as_table())
+            .map(|t| t.keys().map(|k| k.replace('-', "_")).collect())
+            .unwrap_or_default()
     };
     let deps = keys("dependencies");
-    let mut dev: Vec<String> = keys("dev-dependencies").into_iter().filter(|n| !deps.contains(n)).collect();
+    let mut dev: Vec<String> = keys("dev-dependencies")
+        .into_iter()
+        .filter(|n| !deps.contains(n))
+        .collect();
     dev.sort();
     dev.dedup();
     dev
@@ -79,10 +96,19 @@ mod tests {
         assert!(Entry::Test.sees_dev_dependencies());
         assert!(!Entry::Run.sees_dev_dependencies());
         let root = Path::new("/w/tests/app");
-        assert_eq!(Entry::of_source(root, &root.join("tests/fake_test.wj")), Entry::Test);
-        assert_eq!(Entry::of_source(root, &root.join("src/gpu_test.wj")), Entry::Test);
+        assert_eq!(
+            Entry::of_source(root, &root.join("tests/fake_test.wj")),
+            Entry::Test
+        );
+        assert_eq!(
+            Entry::of_source(root, &root.join("src/gpu_test.wj")),
+            Entry::Test
+        );
         // the project's own directory under `tests/` does not make its program a test
-        assert_eq!(Entry::of_source(root, &root.join("src/main.wj")), Entry::Run);
+        assert_eq!(
+            Entry::of_source(root, &root.join("src/main.wj")),
+            Entry::Run
+        );
     }
 
     #[test]

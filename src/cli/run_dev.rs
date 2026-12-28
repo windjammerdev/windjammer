@@ -170,8 +170,13 @@ fn host_bridge(t: &RunTarget) -> Result<Option<(PathBuf, Vec<crate::interpreter:
 fn crate_host(t: &RunTarget) -> Result<Option<crate::interpreter::crate_host::CrateHost>, String> {
     let Some(root) = t.project_root.clone() else { return Ok(None) };
     let files = crate::interpreter::loader::program_files(&t.entry, None).map_err(|e| e.message)?;
-    let texts: Vec<String> = files.iter().filter_map(|f| std::fs::read_to_string(&f.file).ok()).collect();
-    let p = super::crate_host_build::ensure(&root, crate::package::Entry::Run, &texts, &mut |m| crate::neprintln!("{}", m))?;
+    let texts: Vec<String> = files
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(&f.file).ok())
+        .collect();
+    let p = super::crate_host_build::ensure(&root, crate::package::Entry::Run, &texts, &mut |m| {
+        crate::neprintln!("{}", m)
+    })?;
     Ok(p.map(super::crate_host_build::Prepared::into_host))
 }
 

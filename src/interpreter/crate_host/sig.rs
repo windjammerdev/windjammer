@@ -85,7 +85,10 @@ impl Opaque<'_> {
         if self.types.iter().any(|t| t == name) {
             return Some(WireTy::Handle(format!("{}::{name}", self.krate)));
         }
-        self.imports.iter().find(|(local, _)| local == name).map(|(_, qualified)| WireTy::Handle(qualified.clone()))
+        self.imports
+            .iter()
+            .find(|(local, _)| local == name)
+            .map(|(_, qualified)| WireTy::Handle(qualified.clone()))
     }
 }
 
@@ -151,7 +154,13 @@ const SUPPORTED: &str = "the crate host carries integers, floats, bool, char, st
 /// The host signature of one surface function, or why it cannot cross (naming the function and the type).
 #[cfg(test)]
 pub fn crate_fn_sig(krate: &str, f: &FunctionDecl<'_>) -> Result<CrateFnSig, String> {
-    crate_fn_sig_in(&Opaque { krate, ..Opaque::default() }, f)
+    crate_fn_sig_in(
+        &Opaque {
+            krate,
+            ..Opaque::default()
+        },
+        f,
+    )
 }
 
 /// The same, with the crate's opaque types in scope; a method's name is `Type::method` and its receiver is the
@@ -258,7 +267,11 @@ mod tests {
         let s = crate::package::rust_surface::parse_surface("ctr", PathBuf::from("rust/ctr.wji"), text.to_string());
         assert!(s.problems.is_empty(), "{:?}", s.problems);
         let h = WireTy::Handle("ctr::Counter".into());
-        let free = Opaque { krate: "ctr", types: &s.types, ..Opaque::default() };
+        let free = Opaque {
+            krate: "ctr",
+            types: &s.types,
+            ..Opaque::default()
+        };
         let total = crate_fn_sig_in(&free, s.get("total").unwrap()).unwrap();
         assert_eq!(total.params[0], ("c".into(), Pass::Borrow, h.clone()));
         let m = Opaque { self_ty: Some("Counter"), ..free.clone() };
@@ -277,13 +290,25 @@ mod tests {
     #[test]
     fn an_imported_type_is_the_other_crates_handle() {
         let text = "use probe::{Device}\npub fn open_fake(label: string) -> Device\npub fn relabel(d: &mut Device, label: string)\n";
-        let s = crate::package::rust_surface::parse_surface("probe_testing", PathBuf::from("rust/probe_testing.wji"), text.to_string());
+        let s = crate::package::rust_surface::parse_surface(
+            "probe_testing",
+            PathBuf::from("rust/probe_testing.wji"),
+            text.to_string(),
+        );
         assert!(s.problems.is_empty(), "{:?}", s.problems);
         let imports = s.imported_types();
-        let o = Opaque { krate: "probe_testing", types: &s.types, imports: &imports, self_ty: None };
+        let o = Opaque {
+            krate: "probe_testing",
+            types: &s.types,
+            imports: &imports,
+            self_ty: None,
+        };
         let h = WireTy::Handle("probe::Device".into());
         let open = crate_fn_sig_in(&o, s.get("open_fake").unwrap()).unwrap();
-        assert_eq!((open.path().as_str(), &open.ret), ("probe_testing::open_fake", &h));
+        assert_eq!(
+            (open.path().as_str(), &open.ret),
+            ("probe_testing::open_fake", &h)
+        );
         let relabel = crate_fn_sig_in(&o, s.get("relabel").unwrap()).unwrap();
         assert_eq!(relabel.params[0], ("d".into(), Pass::BorrowMut, h));
         // without the import the type does not cross

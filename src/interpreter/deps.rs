@@ -67,7 +67,12 @@ pub fn dependency_sources(
         packages.dev_only = entry::dev_only_names(&root);
     }
     let mut rust: Vec<String> = Vec::new();
-    for n in g.declares.iter().chain(g.steps.iter().flat_map(|s| &s.declares)).filter(|n| n.kind == DepKind::Rust) {
+    for n in g
+        .declares
+        .iter()
+        .chain(g.steps.iter().flat_map(|s| &s.declares))
+        .filter(|n| n.kind == DepKind::Rust)
+    {
         if !rust.contains(&n.crate_name()) {
             rust.push(n.crate_name());
         }
@@ -137,7 +142,10 @@ impl Packages {
                 }
             }
         }
-        Packages { list, dev_only: Vec::new() }
+        Packages {
+            list,
+            dev_only: Vec::new(),
+        }
     }
 
     /// The package whose files sit under the crate module `head` (the project when no dependency is mounted as it).
@@ -201,9 +209,17 @@ impl Packages {
             if missing_dir.is_none() && self.provides(pkg, head, project_crates, std_module) {
                 continue;
             }
-            let span = call.location.as_ref().map(|l| Span { file: l.file.to_string_lossy().to_string(), line: l.line, column: l.column });
+            let span = call.location.as_ref().map(|l| Span {
+                file: l.file.to_string_lossy().to_string(),
+                line: l.line,
+                column: l.column,
+            });
             if pkg == 0 && missing_dir.is_none() && self.dev_only.iter().any(|d| d == head) {
-                let mut e = semantic(format!("`{}` calls `{full}`: {}", p.name, entry::dev_dependency_message(head, &p.manifest)));
+                let mut e = semantic(format!(
+                    "`{}` calls `{full}`: {}",
+                    p.name,
+                    entry::dev_dependency_message(head, &p.manifest)
+                ));
                 e.span = span;
                 return Err(e);
             }
@@ -217,7 +233,11 @@ impl Packages {
                 ),
                 None => format!("{} does not declare it: add it under [dependencies]", shown(&p.manifest)),
             };
-            let mut e = semantic(format!("module `{head}` not resolved: `{}` calls `{full}` (dependency chain: {}); {why}", p.name, self.chain(pkg)));
+            let mut e = semantic(format!(
+                "module `{head}` not resolved: `{}` calls `{full}` (dependency chain: {}); {why}",
+                p.name,
+                self.chain(pkg)
+            ));
             e.span = span;
             return Err(e);
         }
