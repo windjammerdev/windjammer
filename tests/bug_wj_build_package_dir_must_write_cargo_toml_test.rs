@@ -27,7 +27,11 @@ mod test_utils;
 
 fn package(files: &[(&str, &str)]) -> TempDir {
     let temp = TempDir::new().unwrap();
-    fs::write(temp.path().join("wj.toml"), "[package]\nname = \"pkgdir\"\nversion = \"0.1.0\"\n").unwrap();
+    fs::write(
+        temp.path().join("wj.toml"),
+        "[package]\nname = \"pkgdir\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
     fs::create_dir_all(temp.path().join("src")).unwrap();
     for (name, text) in files {
         fs::write(temp.path().join("src").join(name), text).unwrap();
@@ -38,7 +42,14 @@ fn package(files: &[(&str, &str)]) -> TempDir {
 fn build_dir(root: &Path) -> std::path::PathBuf {
     let out = root.join("build");
     let output = Command::new(test_utils::wj_binary())
-        .args(["build", root.to_str().unwrap(), "--no-lint", "--no-cargo", "--output", out.to_str().unwrap()])
+        .args([
+            "build",
+            root.to_str().unwrap(),
+            "--no-lint",
+            "--no-cargo",
+            "--output",
+            out.to_str().unwrap(),
+        ])
         .current_dir(root)
         .output()
         .unwrap();
@@ -78,16 +89,34 @@ fn walkdir(dir: &Path) -> Vec<std::path::PathBuf> {
 #[cfg_attr(tarpaulin, ignore)]
 fn multi_module_package_dir_gets_cargo_toml_beside_its_crate_root() {
     let temp = package(&[
-        ("main.wj", "use crate::limits::CAP\n\nfn main() {\n    println(\"{}\", CAP)\n}\n"),
+        (
+            "main.wj",
+            "use crate::limits::CAP\n\nfn main() {\n    println(\"{}\", CAP)\n}\n",
+        ),
         ("limits.wj", "pub const CAP: int = 3\n"),
     ]);
     let out = build_dir(temp.path());
     let manifest = out.join("Cargo.toml");
-    assert!(manifest.is_file(), "no Cargo.toml in the output; it holds {:?}", listing(&out));
-    assert!(out.join("main.rs").is_file(), "the crate root must sit beside Cargo.toml; output holds {:?}", listing(&out));
-    assert!(out.join("limits.rs").is_file(), "the module must sit beside main.rs; output holds {:?}", listing(&out));
+    assert!(
+        manifest.is_file(),
+        "no Cargo.toml in the output; it holds {:?}",
+        listing(&out)
+    );
+    assert!(
+        out.join("main.rs").is_file(),
+        "the crate root must sit beside Cargo.toml; output holds {:?}",
+        listing(&out)
+    );
+    assert!(
+        out.join("limits.rs").is_file(),
+        "the module must sit beside main.rs; output holds {:?}",
+        listing(&out)
+    );
     let text = fs::read_to_string(&manifest).unwrap();
-    assert!(text.contains("name = \"pkgdir\""), "the package keeps its wj.toml name:\n{text}");
+    assert!(
+        text.contains("name = \"pkgdir\""),
+        "the package keeps its wj.toml name:\n{text}"
+    );
 }
 
 #[test]
@@ -95,8 +124,16 @@ fn multi_module_package_dir_gets_cargo_toml_beside_its_crate_root() {
 fn one_module_package_dir_still_gets_cargo_toml() {
     let temp = package(&[("main.wj", "fn main() {\n    println(\"ok\")\n}\n")]);
     let out = build_dir(temp.path());
-    assert!(out.join("Cargo.toml").is_file(), "no Cargo.toml in the output; it holds {:?}", listing(&out));
-    assert!(out.join("main.rs").is_file(), "output holds {:?}", listing(&out));
+    assert!(
+        out.join("Cargo.toml").is_file(),
+        "no Cargo.toml in the output; it holds {:?}",
+        listing(&out)
+    );
+    assert!(
+        out.join("main.rs").is_file(),
+        "output holds {:?}",
+        listing(&out)
+    );
 }
 
 /// A `match` on consts of another module, built by the package directory and run by Cargo: the compiled half of
@@ -105,7 +142,10 @@ fn one_module_package_dir_still_gets_cargo_toml() {
 #[cfg_attr(tarpaulin, ignore)]
 fn package_dir_build_runs_const_patterns_from_another_module() {
     let temp = package(&[
-        ("limits.wj", "pub const LIMIT: int = 3\npub const CAP: int = 10\n"),
+        (
+            "limits.wj",
+            "pub const LIMIT: int = 3\npub const CAP: int = 10\n",
+        ),
         (
             "main.wj",
             r#"use crate::limits::LIMIT
@@ -134,7 +174,18 @@ fn main() {
         ),
     ]);
     let out = build_dir(temp.path());
-    let run = Command::new("cargo").current_dir(&out).args(["run", "--quiet"]).output().expect("cargo run");
-    assert!(run.status.success(), "compiled run failed:\n{}", String::from_utf8_lossy(&run.stderr));
-    assert_eq!(String::from_utf8_lossy(&run.stdout), "imported-limit\nimported-other\npath-cap\npath-other\n");
+    let run = Command::new("cargo")
+        .current_dir(&out)
+        .args(["run", "--quiet"])
+        .output()
+        .expect("cargo run");
+    assert!(
+        run.status.success(),
+        "compiled run failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "imported-limit\nimported-other\npath-cap\npath-other\n"
+    );
 }

@@ -183,7 +183,11 @@ pub fn execute(
 
         let external_metadata = parse_external_metadata_args(metadata)?;
         // a package directory builds its `src/`, so the crate root lands beside the generated Cargo.toml
-        let input = if library { path.to_path_buf() } else { crate::module_system::project::build_input_dir(path) };
+        let input = if library {
+            path.to_path_buf()
+        } else {
+            crate::module_system::project::build_input_dir(path)
+        };
 
         crate::build_project_with_config(
             &input,
