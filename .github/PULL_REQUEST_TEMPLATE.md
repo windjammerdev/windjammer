@@ -51,7 +51,7 @@ Related to #
 - [ ] My changes generate no new warnings or errors
 - [ ] I have added tests that prove my fix is effective or that my feature works
 - [ ] New and existing unit tests pass locally with my changes
-- [ ] I have updated the CHANGELOG.md file (if applicable)
+- [ ] I have added a `changelog.d/<pr-or-slug>.md` fragment for user-visible changes (if applicable) and did not edit CHANGELOG.md
 - [ ] I have run `cargo fmt --all` and `cargo clippy`
 
 ## Breaking Changes
