@@ -217,6 +217,16 @@ impl IntInference {
         self.external_crate_consts.insert(crate_key.to_string(), consts);
     }
 
+    pub fn external_crate_const(&self, crate_key: &str, name: &str) -> Option<&Type> {
+        self.external_crate_consts.get(crate_key)?.get(name)
+    }
+
+    pub fn names_external_crate_const(&self, name: &str) -> bool {
+        self.external_crate_consts
+            .values()
+            .any(|consts| consts.contains_key(name))
+    }
+
     /// Load function signatures from external `metadata.json` when the program imports
     /// that crate (`use prebuilt_i32_lib::double`). Signature-driven — no name heuristics.
     fn load_imported_external_function_signatures<'ast>(&mut self, program: &Program<'ast>) {

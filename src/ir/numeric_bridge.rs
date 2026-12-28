@@ -235,6 +235,16 @@ impl UnifiedNumericInference {
         self.int_collector.export_var_types()
     }
 
+    /// The declared type of the constant `name` of the dependency crate `crate_key` (its `metadata.json`).
+    pub fn external_crate_const(&self, crate_key: &str, name: &str) -> Option<&Type> {
+        self.int_collector.external_crate_const(crate_key, name)
+    }
+
+    /// Does a dependency crate declare a constant `name`?
+    pub fn names_external_crate_const(&self, name: &str) -> bool {
+        self.int_collector.names_external_crate_const(name)
+    }
+
     /// Library-wide const/static types from the int collector (for codegen peer suffixes).
     pub fn export_const_types(&self) -> HashMap<String, Type> {
         self.int_collector.export_const_types()

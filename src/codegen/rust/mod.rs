@@ -107,6 +107,7 @@ pub mod method_signature;
 pub mod operator_generation;
 pub mod operators;
 pub mod pattern_analysis;
+pub mod pattern_constants;
 pub mod pattern_generation;
 pub mod program_generation;
 pub mod recursive_struct_layout;
