@@ -32,7 +32,7 @@ if [ -n "${WJ_TTM_LOG:-}" ]; then
   if [ $is_test = 1 ]; then
     case "$src" in tests/*|*/tests/*) kind=test ;; */lib.rs|src/lib.rs) kind=lib-test ;; *) kind=bin-test ;; esac
   else
-    case "$name:$types" in build_script_*) kind=build ;; *bin*) kind=bin ;; *) kind=lib ;; esac
+    case "$name" in build_script_*) kind=build ;; *) case " $types " in *" bin "*) kind=bin ;; *) kind=lib ;; esac ;; esac
   fi
   t=$(mktemp)
   /usr/bin/time -f '%M %e' -o "$t" "$rustc" "$@"; rc=$?
@@ -51,6 +51,7 @@ check() {
     FNR == 1 { file++ }
     file == 1 { sub(/#.*/, ""); if (NF == 0) next
                 if (NF != 2 || $2 !~ /^[0-9]+$/) { print "1 BAD ceiling line: " $0; bad = 1; next }
+                if ($1 in ceil) { print "1 BAD duplicate ceiling for " $1; bad = 1 }
                 ceil[$1] = $2; next }
     file == 2 { if (NF < 2 || NF > 3 || $2 !~ /^[0-9]+$/) { print "1 BAD measurement line: " $0; bad = 1; next }
                 if (!($1 in kb) || $2 > kb[$1]) kb[$1] = $2; next }
@@ -74,7 +75,9 @@ check() {
 
 measure() {
   local jobs=$1 out=$2
-  [ -x /usr/bin/time ] || die "needs GNU time at /usr/bin/time"
+  /usr/bin/time -f %M -o /dev/null true 2>/dev/null || die "needs GNU time at /usr/bin/time"
+  [ -z "${RUSTC_WRAPPER:-}" ] || die "RUSTC_WRAPPER is set; unset it (its own memory would not be measured the same way)"
+  case "$out" in /*) ;; *) out=$PWD/$out ;; esac
   cd "$root" || die "no repository root"
   : > "$out"
   # Every unit of the windjammer package (lib, bins, build script, all test targets) compiles again; dependencies are kept.
@@ -89,7 +92,7 @@ measure() {
 }
 
 selftest() {
-  local d; d=$(mktemp -d); local fails=0
+  local d; d=$(mktemp -d) || die "mktemp -d failed"; local fails=0
   cat > "$d/m" <<'M'
 test:all 2000000
 test:all 1500000
@@ -104,9 +107,14 @@ M
   }
   expect 0 "all at 1954 MB (the larger row) under 2000"         -- "$d/m" "$d/c"
   expect 1 "must fail: all with its ceiling lowered to 1000"     -- "$d/m" "$d/c" test:all=1000
+  expect 1 "must fail: a ceiling between the two all rows (the larger row counts)" -- "$d/m" "$d/c" test:all=1700
   expect 1 "must fail: an unnamed key over the * ceiling"        -- "$d/m" "$d/c" '*=1000'
   printf '%s\n' 'test:gone 100' '* 9000' > "$d/c2"
   expect 1 "must fail: a named ceiling that matches no compile"  -- "$d/m" "$d/c2" test:all=9000
+  printf '%s\n' 'test:all 2000' 'test:all 2100' '* 3000' > "$d/c5"
+  expect 2 "refused: a key with two ceilings"                    -- "$d/m" "$d/c5"
+  local got; "$0" check --measured "$d/m" --ceilings "$d/c" > "$d/out" 2>&1; got=$?
+  if [ "$got" = 0 ]; then echo "pass  check through argument parsing with no --ceiling (exit 0)"; else echo "FAIL  check with no --ceiling: exit $got, want 0"; cat "$d/out"; fails=$((fails + 1)); fi
   printf '%s\n' 'test:all 2000' > "$d/c3"
   expect 2 "refused: no * row"                                   -- "$d/m" "$d/c3"
   printf '%s\n' 'test:all lots' '* 9000' > "$d/c4"
@@ -134,8 +142,8 @@ while [ $# -gt 0 ]; do
 done
 case "$cmd" in
   measure) measure "$jobs" "${out:-$root/target/test-target-memory.txt}" ;;
-  check) [ -n "$measured" ] || die "check needs --measured FILE"; check "$measured" "$ceilings" "${overrides[@]}" ;;
-  run) out=${out:-$root/target/test-target-memory.txt}; measure "$jobs" "$out" || exit $?; check "$out" "$ceilings" "${overrides[@]}" ;;
+  check) [ -n "$measured" ] || die "check needs --measured FILE"; check "$measured" "$ceilings" ${overrides[@]+"${overrides[@]}"} ;;
+  run) out=${out:-$root/target/test-target-memory.txt}; measure "$jobs" "$out" || exit $?; check "$out" "$ceilings" ${overrides[@]+"${overrides[@]}"} ;;
   --selftest) selftest ;;
   *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
