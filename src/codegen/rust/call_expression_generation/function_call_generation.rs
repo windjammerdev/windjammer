@@ -476,15 +476,15 @@ fn signature_lookup_for_call<'ast>(
     (lookup.into_owned(), None)
 }
 
-/// Extern detection: resolved signature is authoritative. For fallback
-/// resolutions on module-qualified calls, only trust explicit is_extern.
+/// Extern detection: resolved signature is authoritative. When the resolution was matched only by name and
+/// argument count (its ownership is untrusted), a module-qualified call trusts only the explicit is_extern.
 fn resolve_is_extern_call(
     gen: &CodeGenerator<'_>,
     func_name: &str,
     signature: &Option<crate::analyzer::FunctionSignature>,
-    resolved_via_fallback: bool,
+    ownership_untrusted: bool,
 ) -> bool {
-    if resolved_via_fallback && func_name.contains("::") {
+    if ownership_untrusted && func_name.contains("::") {
         signature.as_ref().is_some_and(|sig| sig.is_extern)
     } else if let Some(ref sig) = signature {
         sig.is_extern
@@ -853,7 +853,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
     let mut signature = closure_signature.clone().or_else(|| function_pointer_param_signature(gen, func_name));
 
     // Unified signature resolution: local registry first, then converged library-wide registry.
-    let mut resolved_via_fallback = false;
+    let mut ownership_untrusted = false;
     let (sig_lookup_name, sig_receiver_type) = signature_lookup_for_call(gen, func_name, function);
     if signature.is_none() {
         if let Some(ref tn) = sig_receiver_type {
@@ -874,7 +874,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
                 )
             });
             if accept {
-                resolved_via_fallback = matches!(
+                ownership_untrusted = matches!(
                     r.resolution_method,
                     crate::codegen::rust::call_signature_resolution::ResolutionMethod::ArgCountValidated
                 );
@@ -883,7 +883,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
                 // module (e.g., rendering_api::draw_text matched via
                 // unqualified fallback), treat as fallback to prevent
                 // trusting wrong ownership metadata.
-                if !resolved_via_fallback && func_name.contains("::") {
+                if !ownership_untrusted && func_name.contains("::") {
                     let qualifier = func_name.split("::").next().unwrap_or("");
                     if qualifier
                         .chars()
@@ -894,20 +894,20 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
                         if key_qualifier != qualifier
                             && !r.qualified_key.contains(&format!("{}::", qualifier))
                         {
-                            resolved_via_fallback = true;
+                            ownership_untrusted = true;
                         }
                         // ExactQualified resolution that only exists in a
                         // fallback chain (not in the codegen registry's own
                         // signatures map) means the key was synthesized
                         // during registry merges — don't trust ownership.
-                        if !resolved_via_fallback
+                        if !ownership_untrusted
                             && matches!(
                                 r.resolution_method,
                                 crate::codegen::rust::call_signature_resolution::ResolutionMethod::ExactQualified
                             )
                             && !gen.signature_registry.has_signature_locally(&r.qualified_key)
                         {
-                            resolved_via_fallback = true;
+                            ownership_untrusted = true;
                         }
                     }
                 }
@@ -953,10 +953,10 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         }
     }
 
-    let is_extern_call = resolve_is_extern_call(gen, func_name, &signature, resolved_via_fallback);
+    let is_extern_call = resolve_is_extern_call(gen, func_name, &signature, ownership_untrusted);
 
     let mut args: Vec<String> = super::argument_generation::collect_regular_function_arguments(
-        gen, func_name, func_str.as_str(), arguments, &signature, resolved_via_fallback, is_extern_call,
+        gen, func_name, func_str.as_str(), arguments, &signature, ownership_untrusted, is_extern_call,
     );
     gen.convert_slice_args_to_vec_formals(arguments, signature.as_ref(), &mut args);
 
