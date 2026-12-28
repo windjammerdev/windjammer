@@ -925,21 +925,4 @@ impl<'ast> Analyzer<'ast> {
     pub(crate) fn type_is_owned_string(&self, ty: &Type) -> bool {
         matches!(ty, Type::String) || matches!(ty, Type::Custom(name) if name == "string")
     }
-
-    /// Module-level plain `string` params stay owned when only forwarded to
-    /// non-string-runtime callees (collections, domain helpers, etc.).
-    #[allow(dead_code)]
-    fn module_param_keeps_owned_string_api(
-        &self,
-        param_name: &str,
-        body: &[&Statement],
-        _registry: &SignatureRegistry,
-    ) -> bool {
-        for stmt in body {
-            if self.statement_uses_param_in_string_runtime_module(param_name, stmt) {
-                return false;
-            }
-        }
-        true
-    }
 }

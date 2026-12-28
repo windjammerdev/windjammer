@@ -10,7 +10,7 @@
     feature = "integration_tests",
 ))]
 
-//! Regression: module file feed unified owned startup must not borrow.
+//! Regression: a call into a sibling module file passes each argument the way that file's formal takes it.
 
 #[path = "common/integration_test_helpers.rs"]
 mod integration_test_helpers;
@@ -27,7 +27,6 @@ pub struct ServeState {
     pub phase: int,
 }
 
-/// Owned startup.
 pub fn on_startup(state: ServeState, startup: Vec<int>) -> ServeState {
     let _ = startup.len()
     ServeState { phase: state.phase + 1 }
@@ -45,7 +44,6 @@ use crate::serve::on_startup
 use crate::serve::encode_startup
 
 pub fn feed_unified(state: ServeState) -> ServeState {
-    // on_startup(&state, &encode_startup(…)) — must owned/clone
     on_startup(state.clone(), encode_startup("db", "db"))
 }
 "#;
@@ -59,7 +57,7 @@ fn fixture() -> MultiFileTest {
 }
 
 #[test]
-fn module_file_owned_startup_must_not_receive_ref_args() {
+fn module_file_call_matches_a_by_value_and_a_shared_formal() {
     let test = fixture();
     let map = test
         .compile()
@@ -69,28 +67,15 @@ fn module_file_owned_startup_must_not_receive_ref_args() {
 
     eprintln!("serve.rs:\n{serve_rs}\nfeed.rs:\n{feed_rs}");
 
-    let owned = {
-        let i = serve_rs.find("fn on_startup").unwrap_or(0);
-        let sl = &serve_rs[i..serve_rs.len().min(i + 140)];
-        (sl.contains("state: ServeState") || sl.contains("state:ServeState"))
-            && !(sl.contains("state: &ServeState") || sl.contains("state:&ServeState"))
-    };
-    let bad = feed_rs.contains("on_startup(&state")
-        || feed_rs.contains("on_startup(&state.clone()")
-        || feed_rs.contains(", &encode_startup");
-    let good = feed_rs.contains("on_startup(state.clone(), encode_startup")
-        || feed_rs.contains("on_startup(state, encode_startup");
-
-    if owned && bad {
-        panic!(
-            "RED: owned on_startup received &state/&encode. \
-             Got:\n{feed_rs}"
-        );
-    }
-    if owned {
-        assert!(
-            good && !bad,
-            "owned startup must get owned/clone args. Got:\n{feed_rs}"
-        );
-    }
+    // `ServeState` is Copy and stays by value (OWN-COPY-SEED); `startup` is only read, so it is shared (OWN-READONLY)
+    // and the call lends the list it is given.
+    assert!(
+        serve_rs.contains("fn on_startup(state: ServeState, startup: &Vec<i64>)"),
+        "state by value, startup shared. Got:\n{serve_rs}"
+    );
+    assert!(
+        feed_rs.contains("on_startup(state.clone(), &encode_startup("),
+        "the call must match both formals. Got:\n{feed_rs}"
+    );
+    test.assert_compiles_without_error();
 }

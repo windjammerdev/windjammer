@@ -97,9 +97,17 @@ pub fn generate_rust_source_from_products<'a>(
     signatures: crate::analyzer::SignatureRegistry,
     analyzed_trait_methods: std::collections::HashMap<String, std::collections::HashMap<String, crate::analyzer::AnalyzedFunction<'a>>>,
     numeric_inference: crate::ir::numeric_bridge::UnifiedNumericInference,
+    stdlib_string_consts: Option<std::sync::Arc<std::collections::HashSet<String>>>,
 ) -> String {
     crate::debug_env::count(crate::debug_env::Stage::RustGeneration);
-    rust::backend::RustBackend::generate_from_products(program, analyzed, signatures, analyzed_trait_methods, numeric_inference)
+    rust::backend::RustBackend::generate_from_products(
+        program,
+        analyzed,
+        signatures,
+        analyzed_trait_methods,
+        numeric_inference,
+        stdlib_string_consts,
+    )
 }
 
 #[cfg(test)]

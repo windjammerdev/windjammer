@@ -10,6 +10,7 @@
 //! taken while the GC is moving things out waits the few renames that takes; one taken before makes the GC skip the
 //! root. Where the filesystem has no file locks, the heartbeat is all there is.
 
+use super::super::active::Held;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -48,7 +49,7 @@ pub struct Lease {
     stop: Option<Sender<()>>,
     beat: Option<JoinHandle<()>>,
     /// The shared root lock (absent where the filesystem cannot lock).
-    _lock: Option<File>,
+    _lock: Option<Held>,
 }
 
 /// Rewrite an existing lease file (never create one: a lease that was given back stays gone).
@@ -104,7 +105,7 @@ fn acquire_beating(root: &Path, every: Duration) -> Option<Lease> {
         path,
         stop: Some(stop),
         beat,
-        _lock: lock,
+        _lock: lock.map(Held),
     })
 }
 
@@ -153,7 +154,7 @@ pub fn busy(root: &Path, now: SystemTime) -> bool {
 /// The GC's hold on a root while it moves things out of it; released when dropped.
 #[must_use = "the root is quiet only while this value lives"]
 pub struct Quiet {
-    _lock: Option<File>,
+    _lock: Option<Held>,
 }
 
 /// Take `root` for the GC: `None` when a lease holds it. The exclusive root lock comes first and the look for
@@ -169,7 +170,9 @@ pub fn quiesce(root: &Path, now: SystemTime) -> Option<Quiet> {
         },
         Err(_) => None,
     };
-    (!live(root, now)).then_some(Quiet { _lock: lock })
+    (!live(root, now)).then_some(Quiet {
+        _lock: lock.map(Held),
+    })
 }
 
 /// Remove the leases of processes that are gone. The directory and its lock file stay: a lease being taken right
