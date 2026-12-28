@@ -1,4 +1,4 @@
-//! Resource limits of a sandboxed run (`--limits fuel=N,wall=SECS,output=BYTES,calls=N,mem=MB`, ADR-0021 section 12).
+//! Resource limits of a sandboxed run (`--limits fuel=N,wall=SECS,output=BYTES,calls=N,mem=MIB`, ADR-0021 section 12).
 //!
 //! * `fuel`   evaluated expressions in the tree walker (a limit forces the walker: the compiled engine does not tick)
 //! * `wall`   seconds of real time, polled every 1024 steps

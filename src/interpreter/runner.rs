@@ -206,7 +206,7 @@ pub struct RunOptions {
     pub crash_after: Option<String>,
     /// `--bind NAME=ENDPOINT` (repeatable): MCP servers `mcp::call` may reach (`mock:FILE`, `stdio:COMMAND ARGS`).
     pub binds: Vec<String>,
-    /// `--limits fuel=N,wall=SECS,output=BYTES,calls=N,mem=MB`.
+    /// `--limits fuel=N,wall=SECS,output=BYTES,calls=N,mem=MIB`.
     pub limits: Option<String>,
     /// `--result-json FILE`: exit status, effects used and resource use, as JSON.
     pub result_json: Option<PathBuf>,
