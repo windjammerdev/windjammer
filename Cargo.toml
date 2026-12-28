@@ -51,6 +51,8 @@ include = [
     "tests/effects/durable_vectors.json",
     "crates/windjammer-runtime/Cargo.toml",
     "crates/windjammer-runtime/src/**/*",
+    # the build script and every module it `#[path]`s; without it OUT_DIR is unset and the lib fails to compile
+    "build.rs",
     "build_support/**/*",
     "Cargo.toml",
     "Cargo.lock",

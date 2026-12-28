@@ -12,8 +12,9 @@
 
 //! `cargo package` / `cargo publish` build the crate from the files matched by `include` in Cargo.toml. A file that
 //! `include_str!` / `include_bytes!` embeds but `include` misses compiles in the repo and fails in the packaged
-//! crate. This gate scans `src/` and `build.rs` for literal embed paths, adds the paths `build.rs` generates
-//! (`build_support/watched.rs`), and asserts every one is matched by an `include` glob.
+//! crate. This gate requires `build.rs` itself, scans `src/` and `build.rs` (and every module they reach) for
+//! literal embed paths, adds the paths `build.rs` generates (`build_support/watched.rs`), and asserts every one is
+//! matched by an `include` glob.
 
 #[allow(dead_code)]
 #[path = "../build_support/watched.rs"]
@@ -42,7 +43,10 @@ fn glob_match(pat: &str, path: &str) -> bool {
             Some((&"**", rest)) => (0..=s.len()).any(|i| segs(rest, &s[i..])),
             Some((ps, rest)) => {
                 !s.is_empty()
-                    && seg(&ps.chars().collect::<Vec<_>>(), &s[0].chars().collect::<Vec<_>>())
+                    && seg(
+                        &ps.chars().collect::<Vec<_>>(),
+                        &s[0].chars().collect::<Vec<_>>(),
+                    )
                     && segs(rest, &s[1..])
             }
         }
@@ -51,7 +55,11 @@ fn glob_match(pat: &str, path: &str) -> bool {
     let s: Vec<&str> = path.split('/').collect();
     // A pattern naming a directory covers everything below it, as cargo's `include` does; a pattern without
     // a slash matches at any depth.
-    let starts: Vec<usize> = if p.len() == 1 { (0..s.len()).collect() } else { vec![0] };
+    let starts: Vec<usize> = if p.len() == 1 {
+        (0..s.len()).collect()
+    } else {
+        vec![0]
+    };
     starts
         .iter()
         .any(|&k| segs(&p, &s[k..]) || (k + 1..s.len()).any(|n| segs(&p, &s[k..n])))
@@ -135,7 +143,10 @@ fn mod_decls(text: &str) -> Vec<String> {
                 t = t.split_once(')').map_or("", |x| x.1).trim_start();
             }
         }
-        if let Some(name) = t.strip_prefix("mod ").and_then(|r| r.trim_end().strip_suffix(';')) {
+        if let Some(name) = t
+            .strip_prefix("mod ")
+            .and_then(|r| r.trim_end().strip_suffix(';'))
+        {
             let name = name.trim();
             if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
                 out.push(name.to_string());
@@ -161,7 +172,10 @@ fn reached_files(roots: &[PathBuf]) -> Vec<(String, String)> {
         for mac in ["include_str!(", "include_bytes!("] {
             for lit in literals_after(&text, mac, ")") {
                 if !Path::new(&lit).is_absolute() {
-                    out.push((rel_to_manifest(&resolve(&dir, &lit)), format!("{mac}) in {from}")));
+                    out.push((
+                        rel_to_manifest(&resolve(&dir, &lit)),
+                        format!("{mac}) in {from}"),
+                    ));
                 }
             }
         }
@@ -180,7 +194,10 @@ fn reached_files(roots: &[PathBuf]) -> Vec<(String, String)> {
         let stem = file.file_stem().unwrap().to_string_lossy().into_owned();
         for name in mod_decls(&text) {
             for base in [dir.clone(), dir.join(&stem)] {
-                for c in [base.join(format!("{name}.rs")), base.join(&name).join("mod.rs")] {
+                for c in [
+                    base.join(format!("{name}.rs")),
+                    base.join(&name).join("mod.rs"),
+                ] {
                     if c.is_file() {
                         out.push((rel_to_manifest(&c), format!("mod {name}; in {from}")));
                         queue.push(c);
@@ -205,14 +222,13 @@ fn every_embedded_file_is_covered_by_cargo_include() {
     let globs = include_globs();
     let mut embedded: Vec<(String, String)> = Vec::new(); // (path, why)
 
-    // build.rs itself is added by cargo; everything it and the crate reach must be in `include`.
+    // The build script must be packaged itself: cargo drops `package.build` when build.rs is not included, and the
+    // lib's `include!(concat!(env!("OUT_DIR"), ..))` then fails. Everything it and the crate reach (its
+    // build_support/ modules through `#[path]`/`mod`/`include!`, followed like src/**) must be in `include` too.
+    embedded.push(("build.rs".into(), "package build script".into()));
     let mut roots = vec![root.join("build.rs")];
     rs_files(&root.join("src"), &mut roots);
-    embedded.extend(
-        reached_files(&roots)
-            .into_iter()
-            .filter(|(p, _)| p != "build.rs"),
-    );
+    embedded.extend(reached_files(&roots));
 
     // Paths build.rs generates `include_str!`/`include_bytes!` for, from build_support/watched.rs.
     for &(_, dir, ext) in watched::DOCS_SOURCES {
@@ -233,7 +249,11 @@ fn every_embedded_file_is_covered_by_cargo_include() {
     for &(_, dir, roots) in watched::EMBEDDED_ASSETS {
         for r in roots {
             let base = root.join(dir);
-            let p = if r.is_empty() { base.clone() } else { base.join(r) };
+            let p = if r.is_empty() {
+                base.clone()
+            } else {
+                base.join(r)
+            };
             let mut files = Vec::new();
             if p.is_dir() {
                 all_files(&p, &mut files);
@@ -269,12 +289,27 @@ fn glob_matcher_semantics() {
     assert!(glob_match("src/**/*", "src/c.rs"));
     assert!(glob_match("docs/agent/*.md", "docs/agent/x.md"));
     assert!(!glob_match("docs/agent/*.md", "docs/agent/sub/x.md"));
-    assert!(!glob_match("docs/agent/*.md", "docs/error_catalog_style.css"));
-    assert!(glob_match("docs/error_catalog_style.css", "docs/error_catalog_style.css"));
+    assert!(!glob_match(
+        "docs/agent/*.md",
+        "docs/error_catalog_style.css"
+    ));
+    assert!(glob_match(
+        "docs/error_catalog_style.css",
+        "docs/error_catalog_style.css"
+    ));
     assert!(glob_match("Cargo.toml", "Cargo.toml"));
-    assert!(glob_match("Cargo.toml", "crates/windjammer-runtime/Cargo.toml"));
-    assert!(!glob_match("tools/docs_truth/**/*", "tests/common/arch_scan.rs"));
-    assert!(glob_match("tools/docs_truth/**/*", "tools/docs_truth/mod.rs"));
+    assert!(glob_match(
+        "Cargo.toml",
+        "crates/windjammer-runtime/Cargo.toml"
+    ));
+    assert!(!glob_match(
+        "tools/docs_truth/**/*",
+        "tests/common/arch_scan.rs"
+    ));
+    assert!(glob_match(
+        "tools/docs_truth/**/*",
+        "tools/docs_truth/mod.rs"
+    ));
 }
 
 #[test]
@@ -298,5 +333,44 @@ fn path_modules_and_include_are_followed() {
         .into_iter()
         .filter(|g| !g.starts_with("tools/docs_truth"))
         .collect();
-    assert!(!globs.iter().any(|g| glob_match(g, "tools/docs_truth/mod.rs")));
+    assert!(!globs
+        .iter()
+        .any(|g| glob_match(g, "tools/docs_truth/mod.rs")));
+}
+
+#[test]
+fn build_script_and_its_modules_are_required() {
+    // Pins the build-script side: build.rs is a required path, and the build_support/ modules it `#[path]`s are
+    // reached and scanned like src/**.
+    let root = manifest_dir();
+    let reached: Vec<String> = reached_files(&[root.join("build.rs")])
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect();
+    for want in [
+        "build_support/content_key.rs",
+        "build_support/build_key.rs",
+        "build_support/stable_build.rs",
+        "build_support/test_modules.rs",
+        "build_support/watched.rs",
+    ] {
+        assert!(
+            reached.iter().any(|p| p == want),
+            "not reached from build.rs: {want}"
+        );
+    }
+    let globs = include_globs();
+    assert!(
+        globs.iter().any(|g| glob_match(g, "build.rs")),
+        "build.rs must be listed in Cargo.toml `include`"
+    );
+    // Dropping the explicit entries must leave them uncovered (no other glob hides a regression).
+    let without: Vec<String> = globs
+        .into_iter()
+        .filter(|g| g != "build.rs" && !g.starts_with("build_support"))
+        .collect();
+    assert!(!without.iter().any(|g| glob_match(g, "build.rs")));
+    assert!(!without
+        .iter()
+        .any(|g| glob_match(g, "build_support/watched.rs")));
 }
