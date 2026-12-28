@@ -182,4 +182,156 @@ mod tests {
             );
         }
     }
+
+    fn assert_strictly_ascending(codes: &[&str], what: &str) {
+        for pair in codes.windows(2) {
+            assert!(
+                pair[0] < pair[1],
+                "{what}: {} comes before {}",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+
+    /// The `(section, codes)` of the Markdown page, read back from its `## ` and `### ` lines.
+    fn markdown_sections(md: &str) -> Vec<(String, Vec<String>)> {
+        let mut out: Vec<(String, Vec<String>)> = Vec::new();
+        for line in md.lines() {
+            if let Some(name) = line.strip_prefix("## ") {
+                out.push((name.to_string(), Vec::new()));
+            } else if let Some(rest) = line.strip_prefix("### ") {
+                let code = rest.split(" - ").next().unwrap().to_string();
+                out.last_mut().expect("a code under a heading").1.push(code);
+            }
+        }
+        out
+    }
+
+    /// The `(section, codes)` of the HTML page, read back from its `<section id=...>` and `<article ... id=...>` tags.
+    fn html_sections(html: &str) -> Vec<(String, Vec<String>)> {
+        let mut out: Vec<(String, Vec<String>)> = Vec::new();
+        for line in html.lines() {
+            if let Some(rest) = line.strip_prefix("<section id=\"") {
+                out.push((rest.trim_end_matches("\">").to_string(), Vec::new()));
+            } else if let Some(rest) = line.strip_prefix("<article class=\"error\" id=\"") {
+                let code = rest.trim_end_matches("\">").to_string();
+                out.last_mut()
+                    .expect("an article in a section")
+                    .1
+                    .push(code);
+            }
+        }
+        out
+    }
+
+    /// The generated pages do not change between runs: nothing in them comes from hash order, a clock or a directory listing.
+    #[test]
+    fn the_pages_are_deterministic() {
+        assert_eq!(markdown(), markdown(), "the Markdown page");
+        assert_eq!(html(), html(), "the HTML page");
+        assert_eq!(sections(), sections(), "the sections");
+    }
+
+    /// `codes::CODES` is the one input of every page; its order is the order of the pages (build.rs sorts the registry files).
+    #[test]
+    fn the_registry_is_sorted_by_code() {
+        let all: Vec<&str> = codes::all().map(|c| c.code).collect();
+        assert!(!all.is_empty());
+        assert_strictly_ascending(&all, "codes::all()");
+    }
+
+    /// Within each category section and in the whole listing, the Markdown page lists codes in sorted order.
+    #[test]
+    fn the_markdown_page_lists_codes_sorted() {
+        let found = markdown_sections(&markdown());
+        assert_eq!(found.len(), sections().len());
+        let mut listing: Vec<&str> = Vec::new();
+        for (name, list) in &found {
+            let list: Vec<&str> = list.iter().map(String::as_str).collect();
+            assert!(!list.is_empty(), "section {name} is empty");
+            assert_strictly_ascending(&list, &format!("Markdown section {name}"));
+            listing.extend(list);
+        }
+        // every code once, and the sections hold what `sections()` says
+        let mut expected: Vec<&str> = codes::all().map(|c| c.code).collect();
+        listing.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(listing, expected);
+    }
+
+    /// Within each category section, the HTML page lists codes in sorted order, in the same sections as the Markdown page.
+    #[test]
+    fn the_html_page_lists_codes_sorted() {
+        let found = html_sections(&html());
+        assert_eq!(found.len(), sections().len());
+        for (id, list) in &found {
+            let list: Vec<&str> = list.iter().map(String::as_str).collect();
+            assert!(!list.is_empty(), "section {id} is empty");
+            assert_strictly_ascending(&list, &format!("HTML section {id}"));
+        }
+        let md: Vec<Vec<String>> = markdown_sections(&markdown())
+            .into_iter()
+            .map(|(_, l)| l)
+            .collect();
+        let ht: Vec<Vec<String>> = found.into_iter().map(|(_, l)| l).collect();
+        assert_eq!(md, ht, "both pages hold the same codes in the same order");
+    }
+
+    /// Each section of `sections()` is sorted, and the sections come in the order of their first code.
+    #[test]
+    fn the_sections_are_sorted() {
+        let secs = sections();
+        let mut firsts: Vec<&str> = Vec::new();
+        for (name, list) in &secs {
+            let list: Vec<&str> = list.iter().map(|c| c.code).collect();
+            assert_strictly_ascending(&list, &format!("section {name}"));
+            firsts.push(list[0]);
+        }
+        assert_strictly_ascending(&firsts, "the first codes of the sections");
+    }
+
+    /// The JSON catalog (`errors.json`) is the same text on every run and lists its entries in sorted order.
+    #[test]
+    fn the_json_catalog_is_deterministic_and_sorted() {
+        let first = serde_json::to_string_pretty(&crate::agent_index::errors_json()).unwrap();
+        let second = serde_json::to_string_pretty(&crate::agent_index::errors_json()).unwrap();
+        assert_eq!(first, second);
+        let value: serde_json::Value = serde_json::from_str(&first).unwrap();
+        let keys: Vec<&str> = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys.len(), codes::all().count());
+        assert_strictly_ascending(&keys, "errors.json keys");
+    }
+
+    /// `Report::to_json` writes the same text every time, and lists diagnostics in the order it was given (the order
+    /// the compiler found them), so a sorted input stays sorted.
+    #[test]
+    fn report_to_json_is_deterministic_and_keeps_order() {
+        use super::super::model::{Diagnostic, Report};
+        let diagnostics: Vec<Diagnostic> = codes::all()
+            .take(8)
+            .map(|c| Diagnostic::new(c.code, Severity::Error, "message"))
+            .collect();
+        let given: Vec<&str> = codes::all().take(8).map(|c| c.code).collect();
+        let report = Report::new("check", diagnostics.clone());
+        assert_eq!(report.to_json(), report.to_json());
+        assert_eq!(
+            report.to_json(),
+            Report::new("check", diagnostics).to_json()
+        );
+        let value: serde_json::Value = serde_json::from_str(&report.to_json()).unwrap();
+        let listed: Vec<&str> = value["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["code"].as_str().unwrap())
+            .collect();
+        assert_eq!(listed, given);
+        assert_strictly_ascending(&listed, "Report::to_json diagnostics");
+    }
 }
