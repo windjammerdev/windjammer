@@ -157,7 +157,9 @@ impl FsMemo {
     /// `file` parsed in full, once (the walk's entry, asked whether it declares `fn main`). Read through
     /// [`Self::text`], like [`Self::items`].
     pub fn whole(&self, file: &Path) -> Rc<ParsedItems> {
-        self.parsed_once(&self.whole, file, |f, text| ParsedItems::parse(f, text.to_string()))
+        self.parsed_once(&self.whole, file, |f, text| {
+            ParsedItems::parse(f, text.to_string())
+        })
     }
 
     /// The text of `file` (`None` when it cannot be read), read once: the one place a memo reads a file, so
