@@ -1046,19 +1046,8 @@ pub(crate) fn build_library_multipass(
     // IR sync can re-promote field-forward helpers to MutBorrowed from analyzer
     // body classification — restore owned formals again for call-site codegen.
     {
-        let program_refs: Vec<&crate::parser::Program> = parsed_programs.iter().collect();
         let reg = global_mut(&report, &mut final_global_registry);
-        crate::compiler::multipass_bare_pass_demotion::restore_pub_owned_non_copy_api_formals(
-            reg,
-            &program_refs,
-        );
-        crate::compiler::multipass_bare_pass_demotion::restore_owned_formals_forwarded_to_owned_callees(
-            reg,
-            &program_refs,
-        );
-        // 4B-a / `.wj.meta` alias inserts re-apply `strings.wj` owned stubs
-        // (`len` → `strings::len`). Runtime AsRef/&str must win before codegen.
-        reg.restore_runtime_borrowed_strings_signatures();
+        restore_registry_after_ir_sync(reg, &parsed_programs);
         // The restores above predict formals; the spelled value formals are the IR's: it has the last word.
         publish_value_formals(&formal_scope, reg, &sources, &ir_functions_by_index, &step4b_analyses);
         restored_signatures.assert_into(reg);
@@ -1841,7 +1830,7 @@ fn library_field_types(
 
 /// Whether a bare type name is a core surface type (`HashMap`, `Duration`, `Vec`).
 fn is_core_surface_name(name: &str) -> bool {
-    crate::typing::core_surface::surface_type_name(&crate::parser::ast::types::Type::Parameterized(
+    crate::ir::stdlib_tables::surface_type_name(&crate::parser::ast::types::Type::Parameterized(
         name.to_string(),
         Vec::new(),
     ))
@@ -1873,6 +1862,24 @@ fn with_file_field_types<R>(
         }
     }
     out
+}
+
+/// Undo what the IR ownership sync re-promoted: owned formals of public non-Copy APIs and of forwarders to owned
+/// callees, and the runtime-borrowed string signatures (`len` -> `strings::len`, re-applied by `.wj.meta` alias
+/// inserts), so call-site codegen sees the owned/borrowed split the runtime needs.
+fn restore_registry_after_ir_sync(reg: &mut SignatureRegistry, programs: &[crate::parser::Program<'static>]) {
+    let program_refs: Vec<&crate::parser::Program> = programs.iter().collect();
+    crate::compiler::multipass_bare_pass_demotion::restore_pub_owned_non_copy_api_formals(
+        reg,
+        &program_refs,
+    );
+    crate::compiler::multipass_bare_pass_demotion::restore_owned_formals_forwarded_to_owned_callees(
+        reg,
+        &program_refs,
+    );
+    // 4B-a / `.wj.meta` alias inserts re-apply `strings.wj` owned stubs
+    // (`len` → `strings::len`). Runtime AsRef/&str must win before codegen.
+    reg.restore_runtime_borrowed_strings_signatures();
 }
 
 /// Publish every file's solved value-formal modes (convergence O4); true when one changed.
