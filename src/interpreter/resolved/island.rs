@@ -36,6 +36,7 @@ impl Island {
         for (_, s) in &names {
             cx.need_box(*s);
         }
+        cx.note_walker_code(text);
         Island { names, declares: Vec::new(), copies: Vec::new(), module: cx.module, ret: cx.ret, self_ty: cx.self_ty.clone() }
     }
 

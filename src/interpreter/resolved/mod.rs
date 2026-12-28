@@ -78,6 +78,22 @@ pub(crate) struct CompiledFn {
 }
 
 impl Interpreter {
+    /// Does every call of `f` yield a number of its declared `u64`/`usize` width (given arguments of the declared
+    /// widths)? A typed body does: its tail and every `return` bind to that width (`compile.rs::compile_with`).
+    /// Compiles `f`. A function being compiled is not known yet, nor is one behind a long chain of such calls
+    /// (`NESTED` compilations use a bounded piece of the native stack).
+    pub(crate) fn returns_word(&mut self, f: &Rc<FuncDef>) -> bool {
+        const NESTED: usize = 32;
+        let key = Rc::as_ptr(f) as usize;
+        if self.compiling.contains(&key)
+            || (self.compiling.len() >= NESTED && !self.compiled.contains_key(&key))
+        {
+            return false;
+        }
+        self.compiled_for(f)
+            .is_some_and(|c| matches!(c.body, Body::I(..)))
+    }
+
     /// The compiled form of `f`, compiling it on first use; `None` = run it in the walker.
     pub(crate) fn compiled_for(&mut self, f: &Rc<FuncDef>) -> Option<Rc<CompiledFn>> {
         let key = Rc::as_ptr(f) as usize;
@@ -89,7 +105,13 @@ impl Interpreter {
         // a function with `@requires` / `@ensures` is tree-walked too: the walker checks the contracts
         // a trait default method binds `self.m()` to its trait (`FuncDef::bound_trait`): the walker alone does that
         let walk_only = durable || Self::has_contracts(f) || f.bound_trait.is_some();
-        let c = if self.drop_types.is_empty() && !walk_only { compile::compile_fn(self, f).map(Rc::new) } else { None };
+        self.compiling.push(key);
+        let c = if self.drop_types.is_empty() && !walk_only {
+            compile::compile_fn(self, f).map(Rc::new)
+        } else {
+            None
+        };
+        self.compiling.pop();
         self.compiled.insert(key, (f.clone(), c.clone()));
         c
     }
@@ -117,7 +139,7 @@ impl Interpreter {
         #[cfg(feature = "jit")]
         if let Body::I(_, _, t) = &c.body {
             if let Some(v) = self.try_jit(f, c, base) {
-                return Ok(Value::Int(v as i128, *t));
+                return Ok(Value::Int(t.number_of(v), *t));
             }
         }
         let own = self.enter_compiled(f, base)?;
@@ -161,7 +183,8 @@ impl Interpreter {
                 if let Err(Ctl::Err(e)) = &mut r {
                     self.attach_slot_locals(e, &c.names, base);
                 }
-                self.finish_int(f, r, *u, *t).map(|v| Value::Int(v as i128, *t))
+                self.finish_int(f, r, *u, *t)
+                    .map(|v| Value::Int(t.number_of(v), *t))
             }
         }
     }
@@ -281,6 +304,7 @@ impl Interpreter {
     fn finish_int(&mut self, f: &Rc<FuncDef>, r: R<i64>, u: IntTy, t: IntTy) -> R<i64> {
         let r = match r {
             Ok(v) => Ok((v, u)),
+            // every typed `return` of a typed body carries a number of a width that binds to `t` (`Cx::ret_binds`)
             Err(Ctl::Return(Value::Int(a, w))) => Ok((a as i64, w)),
             Err(Ctl::Return(v)) => Err(semantic(format!("typed return produced {}", v.type_name()))),
             Err(Ctl::Break(_)) | Err(Ctl::Continue(_)) => Err(semantic("`break`/`continue` outside of a loop")),
@@ -302,7 +326,7 @@ impl Interpreter {
             }
             let v = &self.rstack[base + slot];
             if let (Some(t), Value::Int(a, vt)) = (fast, v) {
-                if vt == t && (!typed || *a as i64 as i128 == *a) {
+                if vt == t && (!typed || t.word(*a).is_some()) {
                     continue; // already the declared width
                 }
             }
@@ -312,7 +336,9 @@ impl Interpreter {
             }
             let v = std::mem::replace(&mut self.rstack[base + slot], Value::Unit);
             self.rstack[base + slot] = self.coerce(v, &p.type_)?;
-            if *typed && !matches!(self.rstack[base + slot], Value::Int(a, _) if a as i64 as i128 == a) {
+            if *typed
+                && !matches!(self.rstack[base + slot], Value::Int(a, t) if t.word(a).is_some())
+            {
                 return Ok(false);
             }
         }

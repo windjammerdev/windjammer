@@ -65,6 +65,13 @@ pub(super) struct Cx<'a> {
     collections: Vec<usize>,
     /// Compiling a closure body (its closures keep the walker's island: they need the call's type parameters).
     pub(super) closure_body: bool,
+    /// The function being compiled (`None`: a closure body), whether its own calls may be taken to yield numbers of its
+    /// declared width (`call_is_word`), and whether one was.
+    func: Option<Rc<FuncDef>>,
+    self_word: bool,
+    self_word_used: bool,
+    /// The body compiled to a typed one.
+    typed_body: bool,
     /// Declared types of slots: parameters and `let`s with a type annotation (`formut.rs` reads them).
     decl: Vec<(usize, &'static Type)>,
 }
@@ -87,6 +94,71 @@ impl Cx<'_> {
     pub(super) fn builtin_collection(&self, slot: usize) -> bool {
         self.collections.contains(&slot) && !self.it.fast_off("collectionargs")
     }
+    /// Does `slot` hold a string, vector, map or set by its declared type (directly or behind references)? Its `len()`
+    /// is then the builtin's, a `usize` (the caller checked that no user type has a `len` method).
+    pub(super) fn has_builtin_len(&self, slot: usize) -> bool {
+        fn builtin(t: &Type) -> bool {
+            match t {
+                Type::Vec(_) | Type::Array(..) | Type::String => true,
+                Type::Reference(t) | Type::MutableReference(t) => builtin(t),
+                _ => false,
+            }
+        }
+        !self.it.fast_off("lentyped")
+            && (self
+                .decl_ty(slot)
+                .is_some_and(|t| builtin(self.it.resolve_alias(t)))
+                || self.builtin_collection(slot))
+    }
+    /// Is every value a call of `f` yields here a number of `f`'s declared `u64`/`usize` width? The walker keeps the
+    /// number of an argument or a result whose type differs from the declared one (`coerce`), so: each argument of an
+    /// integer parameter is typed and binds to that width, and the callee's body is a typed one (`returns_word`). A
+    /// recursive call takes the function under compilation to be typed; the pass runs again without that when it is not.
+    pub(super) fn call_is_word(&mut self, f: &Rc<FuncDef>, args: &[Option<IntTy>]) -> bool {
+        let bound = args.len() == f.params.len()
+            && f.params
+                .iter()
+                .zip(args)
+                .all(|(p, a)| match IntTy::from_type(&p.type_) {
+                    Some(t) if small(t) => a.is_some_and(|a| typed::binds(a, t)),
+                    _ => true,
+                });
+        if self.it.fast_off("wordcall") {
+            return false;
+        }
+        // test-only mutant (debug builds) `wordcallany`: any argument and any callee will do
+        if self.it.mutant("wordcallany") {
+            return true;
+        }
+        if !bound {
+            return false;
+        }
+        if self.func.as_ref().is_some_and(|g| Rc::ptr_eq(g, f)) {
+            self.self_word_used |= self.self_word;
+            return self.self_word;
+        }
+        self.it.returns_word(f)
+    }
+    /// Does a typed `return` (or an early exit) of width `w` bind to the declared return width? (A closure body, or a
+    /// function returning no integer, has none: its results are values.)
+    fn ret_binds(&self, w: IntTy) -> bool {
+        // test-only mutant (debug builds) `wordretany`: any width will do
+        self.ret
+            .and_then(IntTy::from_type)
+            .is_none_or(|t| typed::binds(w, t))
+            || self.it.mutant("wordretany")
+    }
+    /// A walker construct containing a `return` may leave the function with a value of any width.
+    pub(super) fn note_walker_code(&mut self, text: &str) {
+        if self
+            .ret
+            .and_then(IntTy::from_type)
+            .is_some_and(IntTy::unsigned_word)
+            && text.contains("Return {")
+        {
+            self.untyped_return = true;
+        }
+    }
     /// Remember a `let` of a builtin map or set type (`builtin_collection`).
     fn note_collection(&mut self, slot: Option<usize>, ty: Option<&'static Type>) {
         if let (Some(s), Some(Type::Parameterized(t, _))) = (slot, ty) {
@@ -99,7 +171,12 @@ impl Cx<'_> {
     pub(super) fn declare(&mut self, name: &'static str, ty: Option<IntTy>) -> usize {
         let i = self.nslots;
         self.nslots += 1;
-        self.slot_ty.push(ty.filter(|t| small(*t) && !self.poison.contains(&i) && !self.boxed.contains(&i)));
+        self.slot_ty.push(ty.filter(|t| {
+            small(*t)
+                && !(t.unsigned_word() && self.it.fast_off("wordslot"))
+                && !self.poison.contains(&i)
+                && !self.boxed.contains(&i)
+        }));
         self.scopes.last_mut().expect("scope").push((name, i));
         i
     }
@@ -178,9 +255,19 @@ impl Cx<'_> {
         let full = t.min() <= i64::MIN as i128 && t.max() >= i64::MAX as i128;
         let ok = match (rhs, op) {
             (None, _) => false,
+            // an open literal computed at run time may be negative, which no unsigned word holds
+            (Some((IntTy::Lit, None)), None) if t.unsigned_word() => false,
             // `retag`: a literal adopts the slot's width when it fits
-            (Some((u, k)), None) => u == t || (u == IntTy::Lit && (full || k.is_some_and(|k| t.fits(k as i128)))),
-            (Some((u, _)), Some(op)) => typed::result_ty(op, t, u) == Some(t),
+            (Some((u, k)), None) => {
+                u == t || (u == IntTy::Lit && (full || k.is_some_and(|k| t.fits(k as i128))))
+            }
+            (Some((u, _)), Some(op @ (BinaryOp::Shl | BinaryOp::Shr))) => {
+                typed::result_ty(op, t, u) == Some(t)
+            }
+            (Some((u, k)), Some(op)) => {
+                let (t2, u) = typed::operand_tys((t, None), (u, k));
+                typed::result_ty(op, t2, u) == Some(t)
+            }
         };
         if !ok {
             self.conflicts.push(slot);
@@ -219,7 +306,15 @@ pub(super) fn compile_fn(it: &mut Interpreter, f: &Rc<FuncDef>) -> Option<Compil
     if has_self {
         boxed.insert(0);
     }
-    let unit = Unit { module: f.module, ret: f.ret, self_ty: f.self_ty.clone(), tail_hint: tail_hint(f), closure_body: false, record_all: fn_unit_ok(f) };
+    let unit = Unit {
+        module: f.module,
+        ret: f.ret,
+        self_ty: f.self_ty.clone(),
+        tail_hint: tail_hint(f),
+        closure_body: false,
+        record_all: fn_unit_ok(f),
+        func: Some(f.clone()),
+    };
     fixpoint(it, &unit, boxed, |cx| compile_with(cx, f))
 }
 
@@ -233,12 +328,15 @@ pub(super) struct Unit {
     pub(super) closure_body: bool,
     /// Register every statement of the body (a function that can run as one machine-code unit).
     pub(super) record_all: bool,
+    /// The function (`None`: a closure body).
+    pub(super) func: Option<Rc<FuncDef>>,
 }
 
 /// Compile with `body` until slot typing and boxing are stable: a conflicting write poisons a typed
 /// slot, an island naming a local boxes it, and the unit is compiled again.
 pub(super) fn fixpoint<T>(it: &mut Interpreter, u: &Unit, mut boxed: HashSet<usize>, mut body: impl FnMut(&mut Cx) -> Option<T>) -> Option<T> {
     let mut poison = HashSet::new();
+    let mut self_word = true;
     loop {
         let mut cx = Cx {
             it: &mut *it,
@@ -259,19 +357,33 @@ pub(super) fn fixpoint<T>(it: &mut Interpreter, u: &Unit, mut boxed: HashSet<usi
             record_all: u.record_all,
             collections: Vec::new(),
             closure_body: u.closure_body,
+            func: u.func.clone(),
+            self_word,
+            self_word_used: false,
+            typed_body: false,
             decl: Vec::new(),
         };
         let r = body(&mut cx);
         cx.reg.finish(&cx.slot_ty, cx.boxed);
         let conflicts = std::mem::take(&mut cx.conflicts);
         let need = std::mem::take(&mut cx.need);
-        if (conflicts.is_empty() && need.is_empty()) || r.is_none() {
+        // recursive calls were taken to yield the declared width, and the body turned out not to be typed
+        let unproven = cx.self_word_used && !cx.typed_body;
+        if (conflicts.is_empty() && need.is_empty() && !unproven) || r.is_none() {
             let reg = cx.reg.clone();
+            let words = cx
+                .slot_ty
+                .iter()
+                .flatten()
+                .filter(|t| t.unsigned_word())
+                .count();
+            it.fast.wordslot += words as u64;
             if r.is_some() {
                 it.osr_regs.push(reg);
             }
             return r;
         }
+        self_word &= !unproven;
         poison.extend(conflicts);
         boxed.extend(need);
     }
@@ -309,7 +421,15 @@ fn compile_with(cx: &mut Cx, f: &Rc<FuncDef>) -> Option<CompiledFn> {
     // a panic leaving the function poisons the lock guards its variables hold (the walker's `exit_scope_vars`)
     let top = cx.boxed_in_scope();
     let body = match (typed_ret, tail) {
-        (Some(t), Some((loc, Tail::Int(i, u)))) if !cx.untyped_return => Body::I(poisoning_i(typed_seq(init, u, loc, i.into_code()), top), u, t),
+        (Some(t), Some((loc, Tail::Int(i, u))))
+            if !cx.untyped_return && (typed::binds(u, t) || cx.it.mutant("wordretany")) =>
+        {
+            Body::I(
+                poisoning_i(typed_seq(init, u, loc, i.into_code()), top),
+                u,
+                t,
+            )
+        }
         (_, tail) if cx.record_all => {
             // the whole body as one machine-code unit once the function is hot (`osr::enter_body`), after the prologue
             let site = Rc::new(OsrSite::body(f.body, site_names, Rc::downgrade(&cx.reg)));
@@ -337,6 +457,7 @@ fn compile_with(cx: &mut Cx, f: &Rc<FuncDef>) -> Option<CompiledFn> {
         }
         (_, tail) => Body::V(poisoning(seq(init, tail.map(|(l, t)| (l, t.code()))), top)),
     };
+    cx.typed_body = matches!(body, Body::I(..));
     let scalar = cx.slot_ty.iter().all(|t| t.is_some());
     let params_boxed: Vec<bool> = params.iter().map(|s| cx.is_boxed(*s)).collect();
     Some(CompiledFn {
@@ -394,7 +515,7 @@ impl Step {
                 Rc::new(move |it: &mut Interpreter, b: usize| {
                     if cond(it, b)? {
                         it.mark(rloc);
-                        return Err(Ctl::Return(Value::Int(val.get(it, b)? as i128, w)));
+                        return Err(Ctl::Return(Value::Int(w.number_of(val.get(it, b)?), w)));
                     }
                     Ok(Value::Unit)
                 }),
@@ -418,7 +539,13 @@ fn guard(cx: &mut Cx, s: S) -> Option<Step> {
     cx.scopes.pop();
     let (loc, rloc) = (stmt_loc(s), stmt_loc(r));
     Some(match v? {
-        X::I(val, w) => Step::Guard { loc, cond, rloc, val, w },
+        X::I(val, w) if cx.ret_binds(w) => Step::Guard {
+            loc,
+            cond,
+            rloc,
+            val,
+            w,
+        },
         x => {
             cx.untyped_return = true;
             let v = x.clean().code();
@@ -517,11 +644,19 @@ fn seq(init: Init, tail: Option<(Loc, Code)>) -> Code {
     Box::new(move |it, b| {
         for (loc, c) in &init {
             it.mark(*loc);
-            c(it, b)?;
+            done(c(it, b)?);
         }
         it.mark(lloc);
         lc(it, b)
     })
+}
+
+/// Drop a statement's value: nearly always `Unit`, which needs no destructor call.
+#[inline(always)]
+fn done(v: Value) {
+    if matches!(v, Value::Unit) {
+        std::mem::forget(v);
+    }
 }
 
 /// A typed body; guards returning the tail's width `u` exit with their value directly.
@@ -538,7 +673,7 @@ fn typed_seq(init: Init, u: IntTy, lloc: Loc, lc: ICode) -> ICode {
             match s {
                 Step::Code(loc, c) => {
                     it.mark(*loc);
-                    c(it, b)?;
+                    done(c(it, b)?);
                 }
                 Step::Guard { loc, cond, rloc, val, .. } => {
                     it.mark(*loc);
@@ -796,8 +931,10 @@ fn stmt_native(cx: &mut Cx, s: S) -> Option<Code> {
         Statement::Return { value, .. } => match value {
             Some(e) if cx.boxed_ident(e) => return None,
             Some(e) => match expr::expr(cx, e)? {
-                X::I(i, t) if !(cx.ret.is_some() && cx.needs_hint(e)) => {
-                    Box::new(move |it, b| Err(Ctl::Return(Value::Int(i.get(it, b)? as i128, t))))
+                X::I(i, t) if cx.ret_binds(t) && !(cx.ret.is_some() && cx.needs_hint(e)) => {
+                    Box::new(move |it, b| {
+                        Err(Ctl::Return(Value::Int(t.number_of(i.get(it, b)?), t)))
+                    })
                 }
                 x => {
                     cx.untyped_return = true;
@@ -933,7 +1070,11 @@ fn raw_let(cx: &mut Cx, name: Option<&'static str>, ty: Option<&'static Type>, v
 fn let_stmt(cx: &mut Cx, name: Option<&'static str>, ty: Option<&'static Type>, v: X) -> Code {
     let width = match (&v, ty.map(IntTy::from_type)) {
         (X::I(_, u), None) => Some(*u),
-        (X::I(..), Some(Some(t))) if small(t) => Some(t),
+        (X::I(_, u), Some(Some(t)))
+            if small(t) && (typed::binds(*u, t) || cx.it.mutant("wordletany")) =>
+        {
+            Some(t)
+        }
         _ => None,
     };
     if let (Some(t), X::I(..)) = (width, &v) {
@@ -947,7 +1088,7 @@ fn let_stmt(cx: &mut Cx, name: Option<&'static str>, ty: Option<&'static Type>, 
             }
             match (slot, kind) {
                 (Some(s), Kind::Typed) => typed::set_int(it, b + s, x, t),
-                (Some(s), k) => store(it, b + s, Value::Int(x as i128, t), k),
+                (Some(s), k) => store(it, b + s, Value::Int(t.number_of(x), t), k),
                 (None, _) => {}
             }
             Ok(Value::Unit)
@@ -1013,7 +1154,14 @@ fn assign(cx: &mut Cx, slot: usize, v: X, op: Option<CompoundOp>, tloc: Loc) -> 
                     Ok(Value::Unit)
                 }),
                 Some(bop) => {
-                    let (code, _) = typed::arith(bop, I::Slot(slot), t, i, u, tloc).expect("integer operator");
+                    if let (I::Const(k), BinaryOp::Add | BinaryOp::Sub) = (&i, bop) {
+                        if let Some(c) = typed::step(bop, slot, t, *k, u, tloc) {
+                            return c;
+                        }
+                    }
+                    let Ok((code, _)) = typed::arith(bop, I::Slot(slot), t, i, u, tloc) else {
+                        unreachable!("assign_ok accepts typed results only")
+                    };
                     Box::new(move |it, b| {
                         let x = code(it, b)?;
                         typed::set_int(it, b + slot, x, t);

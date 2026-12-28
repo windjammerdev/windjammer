@@ -10,21 +10,22 @@
 //! receiver and before evaluating anything else, so nothing runs twice.
 
 use super::compile::{Cx, E};
-use super::fast::Cond;
 use super::expr::{expr, expr_arg, X};
+use super::fast::Cond;
 use super::island::Island;
+use super::typed::{unbox, I};
 use super::Code;
 use super::CompiledFn;
-use crate::interpreter::engine::{FuncDef, Interpreter};
 use crate::interpreter::builtins::{Kind, MethodImpl};
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use crate::interpreter::engine::{FuncDef, Interpreter};
 use crate::interpreter::error::R;
-use crate::interpreter::place::deref_value;
-use crate::interpreter::value::{Name, Place, Value};
 use crate::interpreter::int::IntTy;
+use crate::interpreter::place::{deref_value, strip_refs};
+use crate::interpreter::value::{Name, Place, Value};
 use crate::parser::{BinaryOp, Expression, Type, UnaryOp};
 use crate::source_map::Location;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 enum Recv {
     /// A (boxed) local: its walker slot is the place.
@@ -258,6 +259,21 @@ impl SiteCache {
 fn len_fast(cx: &mut Cx, object: E, method: &str, arguments: &[(Option<String>, E)], generic: X) -> X {
     let Some(slot) = len_receiver(cx, object, method, arguments) else { return generic };
     let generic = generic.code();
+    if cx.has_builtin_len(slot) {
+        return X::I(
+            I::Code(Box::new(move |it, b| {
+                if !it.fast_off("lenfast") {
+                    if let Some(n) = local_len(&it.rstack[b + slot]) {
+                        it.fast.lenfast += 1;
+                        it.fast.lentyped += 1;
+                        return Ok(n as i64);
+                    }
+                }
+                unbox(strip_refs(generic(it, b)?)?, IntTy::Usize)
+            })),
+            IntTy::Usize,
+        );
+    }
     X::R(Box::new(move |it, b| {
         if !it.fast_off("lenfast") {
             if let Some(n) = local_len(&it.rstack[b + slot]) {

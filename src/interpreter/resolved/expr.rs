@@ -44,8 +44,8 @@ impl X {
             X::V(c) | X::R(c) => c,
             X::Slot(s) | X::I(I::Slot(s), _) => Box::new(move |it, b| Ok(it.rstack[b + s].clone())),
             X::Const(v) => Box::new(move |_, _| Ok(v.clone())),
-            X::I(I::Const(c), t) => Box::new(move |_, _| Ok(Value::Int(c as i128, t))),
-            X::I(I::Code(c), t) => Box::new(move |it, b| Ok(Value::Int(c(it, b)? as i128, t))),
+            X::I(I::Const(c), t) => Box::new(move |_, _| Ok(Value::Int(t.number_of(c), t))),
+            X::I(I::Code(c), t) => Box::new(move |it, b| Ok(Value::Int(t.number_of(c(it, b)?), t))),
         }
     }
 
@@ -53,7 +53,7 @@ impl X {
         match self {
             X::Slot(s) | X::I(I::Slot(s), _) => Operand::Slot(s),
             X::Const(v) => Operand::Const(v),
-            X::I(I::Const(c), t) => Operand::Const(Value::Int(c as i128, t)),
+            X::I(I::Const(c), t) => Operand::Const(Value::Int(t.number_of(c), t)),
             X::I(I::Code(c), t) => Operand::Int(c, t),
             X::V(c) => Operand::Code(c),
             r @ X::R(_) => Operand::Code(r.clean().code()),
@@ -90,7 +90,7 @@ impl X {
     #[inline(always)]
     pub(super) fn eval(&self, it: &mut Interpreter, b: usize) -> R {
         match self {
-            X::I(i, t) => Ok(Value::Int(i.get(it, b)? as i128, *t)),
+            X::I(i, t) => Ok(Value::Int(t.number_of(i.get(it, b)?), *t)),
             X::Slot(s) => Ok(it.rstack[b + s].clone()),
             X::Const(v) => Ok(v.clone()),
             X::V(c) | X::R(c) => c(it, b),
@@ -108,20 +108,18 @@ pub(super) fn cond(cx: &mut Cx, e: E, what: &'static str, deref: bool) -> Option
     match e {
         Expression::Binary { left, op, right, .. } if is_cmp(*op) => {
             let (l, r) = (expr_eval(cx, left)?, expr_eval(cx, right)?);
-            Some(match (l, r) {
-                (X::I(l, _), X::I(r, _)) => typed::compare(*op, l, r, lead_loc(e))?,
-                (l, r) => {
-                    let k = match &r {
-                        X::Const(Value::Int(k, t)) => Some((*k, *t)),
-                        X::I(I::Const(c), t) => Some((*c as i128, *t)),
-                        _ => None,
-                    };
-                    let c = fast::compare(l.operand(), r.operand(), *op, lead_loc(e), what)?;
-                    match k {
-                        Some(k) => super::method::len_cmp(cx, left, *op, k, lead_loc(e), c),
-                        None => c,
-                    }
-                }
+            let k = match &r {
+                X::Const(Value::Int(k, t)) => Some((*k, *t)),
+                X::I(I::Const(c), t) => Some((t.number_of(*c), *t)),
+                _ => None,
+            };
+            let c = match (l, r) {
+                (X::I(l, lt), X::I(r, rt)) => typed::compare(*op, l, lt, r, rt, lead_loc(e))?,
+                (l, r) => fast::compare(l.operand(), r.operand(), *op, lead_loc(e), what)?,
+            };
+            Some(match k {
+                Some(k) => super::method::len_cmp(cx, left, *op, k, lead_loc(e), c),
+                None => c,
             })
         }
         Expression::Binary { left, op: op @ (BinaryOp::And | BinaryOp::Or), right, .. } if boolish(left) && boolish(right) => {
@@ -191,7 +189,10 @@ pub(super) fn expr(cx: &mut Cx, e: E) -> Option<X> {
             Literal::Float(f) => cx.it.float_literal(cx.module, location.as_ref(), *f),
             _ => cx.it.literal(value),
         } {
-            Value::Int(v, t) if small(t) && v as i64 as i128 == v => X::I(I::Const(v as i64), t),
+            Value::Int(v, t) if small(t) => match t.word(v) {
+                Some(w) => X::I(I::Const(w), t),
+                None => X::Const(Value::Int(v, t)),
+            },
             v => X::Const(v),
         },
         Expression::Identifier { name, location } => match cx.local(name) {
@@ -265,8 +266,12 @@ pub(super) fn expr(cx: &mut Cx, e: E) -> Option<X> {
         }
         Expression::Cast { expr: inner, type_, location } => cast(cx, inner, type_, location.as_ref())?,
         Expression::Index { object, index, .. } => {
-            let (o, i) = (expr_eval(cx, object)?.code(), expr_eval(cx, index)?.code());
+            let (o, i) = (expr_eval(cx, object)?.code(), expr_eval(cx, index)?);
             let loc = lead_loc(e);
+            let i = match (elem_local(cx, object, index), i) {
+                (Some(slot), X::I(i, t)) => return Some(X::V(elem_read(slot, o, i, t, loc))),
+                (_, i) => i.code(),
+            };
             X::V(Box::new(move |it, b| {
                 let obj = o(it, b)?;
                 let idx = i(it, b)?;
@@ -354,13 +359,18 @@ pub(super) fn expr(cx: &mut Cx, e: E) -> Option<X> {
 fn binary(l: X, op: BinaryOp, r: X, loc: Loc) -> X {
     match (l, r) {
         (X::I(l, lt), X::I(r, rt)) if is_cmp(op) => {
-            let c = typed::compare(op, l, r, loc).expect("comparison");
-            let _ = (lt, rt);
+            let c = typed::compare(op, l, lt, r, rt, loc).expect("comparison");
             X::V(Box::new(move |it, b| Ok(Value::Bool(c(it, b)?))))
         }
         (X::I(l, lt), X::I(r, rt)) => match typed::arith(op, l, lt, r, rt, loc) {
-            Some((c, t)) => X::I(I::Code(c), t),
-            None => unreachable!("every non-logical, non-comparison operator is an integer operator"),
+            Ok((c, t)) => X::I(I::Code(c), t),
+            // the result may be a number its width does not have (`typed::result_ty`)
+            Err((l, r)) => X::V(fast::binary(
+                X::I(l, lt).operand(),
+                X::I(r, rt).operand(),
+                op,
+                loc,
+            )),
         },
         (l, r) => X::V(fast::binary(l.operand(), r.operand(), op, loc)),
     }
@@ -390,7 +400,7 @@ fn cast(cx: &mut Cx, inner: E, ty: &'static Type, loc: Loc) -> Option<X> {
             I::Code(Box::new(move |it, b| {
                 let x = i.get(it, b)?;
                 it.mark(loc);
-                Ok(t.wrap(x as i128) as i64)
+                Ok(t.wrap_word(x))
             })),
             t,
         ),
@@ -478,8 +488,16 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
         if places {
             cx.it.fast.placeargs += 1;
         }
-        let ret = f.ret.and_then(IntTy::from_type).filter(|t| small(*t) && !f.is_async && !f.is_extern);
-        let widths = args.iter().map(|a| if let X::I(_, u) = a { Some(*u) } else { None }).collect();
+        let widths: Vec<Option<IntTy>> = args
+            .iter()
+            .map(|a| if let X::I(_, u) = a { Some(*u) } else { None })
+            .collect();
+        let ret = f
+            .ret
+            .and_then(IntTy::from_type)
+            .filter(|t| small(*t) && !f.is_async && !f.is_extern);
+        let ret = ret.filter(|t| !t.unsigned_word() || cx.call_is_word(&f, &widths));
+        cx.it.fast.wordcall += ret.is_some_and(IntTy::unsigned_word) as u64;
         let site = Rc::new(Site { f, args, widths, target: std::cell::OnceCell::new() });
         // `WJ_JIT_INLINE_STEP`: a recorded call is registered with its site, so machine code calls (or inlines)
         // exactly the function this closure calls (`osr::CallReg`); a small-integer result included (a pure helper,
@@ -530,6 +548,75 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
         }
         Ok(Value::Unit)
     })))
+}
+
+/// The slot of `v` in `v[i]` when evaluating `i` cannot rebind or change `v` (`mapfast::simple`): reading the vector
+/// after the index is reading it before.
+fn elem_local(cx: &Cx, object: E, index: E) -> Option<usize> {
+    let Expression::Identifier { name, .. } = object else {
+        return None;
+    };
+    fn plain(e: E) -> bool {
+        match e {
+            Expression::Cast { expr, .. } => plain(expr),
+            Expression::Unary { operand, .. } => plain(operand),
+            Expression::Binary { left, right, .. } => plain(left) && plain(right),
+            e => super::mapfast::simple(e),
+        }
+    }
+    cx.local(name)
+        .filter(|s| cx.slot_ty(*s).is_none() && plain(index))
+}
+
+/// `v[i]` on a local vector with a typed index: the element read in place, without cloning the vector's handle or
+/// building the index's `Value`. Anything else (another receiver, a box in use, an index out of bounds) goes through
+/// `index_value` with the values the general form would have (docs/design/interp-soundness/word-ints.md).
+fn elem_read(slot: usize, object: Code, i: I, t: IntTy, loc: Loc) -> Code {
+    Box::new(move |it, b| {
+        if it.fast_off("elemread") || !holds_vec(&it.rstack[b + slot]) {
+            let obj = object(it, b)?;
+            let idx = Value::Int(t.number_of(i.get(it, b)?), t);
+            it.mark(loc);
+            return it.index_value(&obj, &idx);
+        }
+        let w = i.get(it, b)?;
+        it.mark(loc);
+        if let Some(v) = usize::try_from(t.number_of(w))
+            .ok()
+            .and_then(|k| elem_in_place(&it.rstack[b + slot], k))
+        {
+            it.fast.elemread += 1;
+            return Ok(v);
+        }
+        let obj = object(it, b)?;
+        it.mark(loc);
+        it.index_value(&obj, &Value::Int(t.number_of(w), t))
+    })
+}
+
+/// Does a local hold a vector directly or through its box (no projection, no lock guard)?
+#[inline(always)]
+fn holds_vec(v: &Value) -> bool {
+    match v {
+        Value::Vec(_) => true,
+        Value::Ref(p) if p.path.is_empty() && p.guard.is_none() => {
+            matches!(p.slot.try_borrow().as_deref(), Ok(Value::Vec(_)))
+        }
+        _ => false,
+    }
+}
+
+/// Element `k` of the vector `holds_vec` found (`None`: out of bounds).
+#[inline(always)]
+fn elem_in_place(v: &Value, k: usize) -> Option<Value> {
+    match v {
+        Value::Vec(xs) => xs.get_value(k),
+        Value::Ref(p) => match &*p.slot.try_borrow().ok()? {
+            Value::Vec(xs) => xs.get_value(k),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// `Vec<f64>`, `Vec<float>`, `Vec<int>` and the other integer widths: the parameter types `retag_arg` serves.

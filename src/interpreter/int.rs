@@ -148,6 +148,54 @@ impl IntTy {
         r
     }
 
+    /// `u64` / `usize`: a 64-bit word holds their values as an unsigned pattern. Every other width up to 64 bits (and an
+    /// open literal) is held sign-extended. `i128` / `u128` do not fit a word.
+    #[inline(always)]
+    pub(crate) fn unsigned_word(self) -> bool {
+        matches!(self, IntTy::U64 | IntTy::Usize)
+    }
+
+    /// The value the word `w` holds at this width.
+    #[inline(always)]
+    pub(crate) fn number_of(self, w: i64) -> i128 {
+        if self.unsigned_word() {
+            w as u64 as i128
+        } else {
+            w as i128
+        }
+    }
+
+    /// The word holding `v` at this width (`None`: no word reads back as `v`).
+    #[inline(always)]
+    pub(crate) fn word(self, v: i128) -> Option<i64> {
+        let w = v as i64;
+        (self.number_of(w) == v).then_some(w)
+    }
+
+    /// `wrap` on words: the value of `w` (at any width) cast to this width, as a word. A word is its value modulo 2^64,
+    /// so its low bits decide the result whichever width it had.
+    #[inline(always)]
+    pub(crate) fn wrap_word(self, w: i64) -> i64 {
+        match self {
+            IntTy::I8 => w as i8 as i64,
+            IntTy::I16 => w as i16 as i64,
+            IntTy::I32 => w as i32 as i64,
+            IntTy::U8 => w as u8 as i64,
+            IntTy::U16 => w as u16 as i64,
+            IntTy::U32 => w as u32 as i64,
+            _ => w,
+        }
+    }
+
+    /// Does every word of width `from` hold the same number when it is read at this width?
+    pub(crate) fn same_word(self, from: IntTy) -> bool {
+        match (from.unsigned_word(), self.unsigned_word()) {
+            (a, b) if a == b => true,
+            (false, true) => matches!(from, IntTy::U8 | IntTy::U16 | IntTy::U32),
+            _ => false,
+        }
+    }
+
     /// Result width of a binary operation: a literal adopts the other side.
     pub fn unify(a: IntTy, b: IntTy) -> IntTy {
         if a == IntTy::Lit {
@@ -170,5 +218,82 @@ mod tests {
         assert_eq!(IntTy::U8.wrap(-1), 255);
         assert_eq!(IntTy::U64.wrap(-1), 18446744073709551615);
         assert!(!IntTy::I32.fits(2147483648));
+    }
+
+    const WORDS: [IntTy; 11] = [
+        IntTy::I8,
+        IntTy::I16,
+        IntTy::I32,
+        IntTy::I64,
+        IntTy::Isize,
+        IntTy::U8,
+        IntTy::U16,
+        IntTy::U32,
+        IntTy::U64,
+        IntTy::Usize,
+        IntTy::Lit,
+    ];
+
+    /// Every value of a word-sized width survives the trip through its word, and nothing else does.
+    #[test]
+    fn a_word_holds_exactly_its_widths_values() {
+        for t in WORDS {
+            for v in [t.min(), t.min() + 1, 0, 1, t.max() - 1, t.max()] {
+                assert_eq!(t.word(v).map(|w| t.number_of(w)), Some(v), "{t:?} {v}");
+            }
+        }
+        for t in [IntTy::U64, IntTy::Usize] {
+            assert_eq!(t.word(-1), None);
+            assert_eq!(t.word(t.max() + 1), None);
+        }
+        assert_eq!(IntTy::I64.word(1 << 63), None);
+    }
+
+    #[test]
+    fn wrapping_a_word_is_wrapping_its_value() {
+        for from in WORDS {
+            for w in [
+                0,
+                1,
+                -1,
+                127,
+                128,
+                255,
+                256,
+                -129,
+                40000,
+                70000,
+                1 << 31,
+                (1 << 32) - 1,
+                1 << 32,
+                i64::MIN,
+                i64::MAX,
+                i64::MIN + 1,
+            ] {
+                for to in WORDS {
+                    assert_eq!(
+                        to.number_of(to.wrap_word(w)),
+                        to.wrap(from.number_of(w)),
+                        "{w} as {from:?} as {to:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn same_word_means_the_same_number() {
+        for from in WORDS {
+            for to in WORDS {
+                let same = [from.min(), -1, 0, 1, from.max()]
+                    .into_iter()
+                    .filter(|v| from.fits(*v))
+                    .all(|v| {
+                        let w = from.word(v).expect("a value of the width");
+                        to.number_of(w) == v
+                    });
+                assert_eq!(to.same_word(from), same, "{from:?} read as {to:?}");
+            }
+        }
     }
 }

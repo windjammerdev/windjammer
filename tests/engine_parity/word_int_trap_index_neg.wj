@@ -1,0 +1,9 @@
+// The panic of a `u64`/`usize` operation: the walker's message, location and locals.
+fn main() {
+    let v: Vec<int> = [7, 8, 9]
+    let mut i = 2
+    loop {
+        println("${v[i]}")
+        i -= 1
+    }
+}

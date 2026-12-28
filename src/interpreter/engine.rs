@@ -194,6 +194,8 @@ pub struct Interpreter {
     pub(crate) vec_pool: Vec<Vec<(&'static str, Slot)>>,
     /// `--engine=resolved`: run compiled functions where possible (see `resolved/`).
     pub(crate) engine_resolved: bool,
+    /// Functions whose compilation is in progress (addresses, outermost first).
+    pub(crate) compiling: Vec<usize>,
     /// Compiled forms by `FuncDef` address (`None` = not compilable).
     /// The `FuncDef` is kept alive with its entry so its address is never reused (hot reload replaces bodies).
     pub(crate) compiled: HashMap<usize, (Rc<FuncDef>, Option<Rc<super::resolved::CompiledFn>>), std::hash::BuildHasherDefault<super::fasthash::AddrHasher>>,
@@ -400,6 +402,7 @@ impl Interpreter {
             vec_pool: Vec::new(),
             engine_resolved: false,
             compiled: HashMap::default(),
+            compiling: Vec::new(),
             compiled_closures: HashMap::default(),
             scalar_progs: HashMap::default(),
             closure_cache: Default::default(),
@@ -799,6 +802,17 @@ pub(crate) struct FastHits {
     pub(crate) inlinepure: u64,
     /// Loop units with a counter increment lowered without its overflow check (`jit/ovf_elide.rs`).
     pub(crate) ovfelide: u64,
+    /// `u64`/`usize` locals held in typed slots, counted when a function is compiled (`resolved/typed.rs`;
+    /// docs/design/interp-soundness/word-ints.md).
+    pub(crate) wordslot: u64,
+    /// Call sites of functions returning `u64`/`usize` whose result is a typed integer (counted at compile time).
+    pub(crate) wordcall: u64,
+    /// `x.len()` read as a typed integer, by the receiver's declared type.
+    pub(crate) lentyped: u64,
+    /// `v[i]` on a local vector with a typed index, read in place.
+    pub(crate) elemread: u64,
+    /// Interpolated strings of typed integers appended without a `Value` each (`resolved/strfast.rs::push_ints`).
+    pub(crate) fmtint: u64,
     /// Loop units with a row bounds check left out (`jit/bounds_elide.rs`).
     pub(crate) boundselide: u64,
     /// Versioned loops entered through their slow copy because a bounds fact failed at the preheader (`jit/bounds_elide.rs`).
@@ -860,7 +874,7 @@ macro_rules! fast_hits_counters {
         const _: () = assert!(std::mem::size_of::<FastHits>() == 8 * [$(stringify!($f)),*].len(), "a FastHits counter is missing from fast_hits_counters!");
     };
 }
-fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide);
+fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide wordslot wordcall lentyped elemread fmtint);
 
 /// Counts of the slower paths the resolved engine took (`WJ_JIT_DEBUG`'s `[fallback]` line). Every one is correct,
 /// so no output shows it; `tests/interpreter_fallbacks_test.rs` holds each kernel's counts to its ledger.

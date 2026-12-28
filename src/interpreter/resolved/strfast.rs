@@ -5,8 +5,9 @@
 //! formats into one buffer and appends that, with no intermediate string value.
 
 use super::compile::{run_all, Cx, S};
-use super::expr::{evals, expr};
+use super::expr::{expr, expr_eval, X};
 use super::mapfast::simple;
+use super::typed::I;
 use super::Code;
 use crate::interpreter::engine::Interpreter;
 use crate::interpreter::error::{semantic, R};
@@ -49,6 +50,10 @@ pub(super) fn push_str_stmt(cx: &mut Cx, s: S) -> Option<Code> {
     let slot = cx.local(name).filter(|s| cx.slot_ty(*s).is_none())?;
     let generic = expr(cx, call)?.code();
     if let Some((pieces, args, floc)) = plain_format(cx, x) {
+        let args = match int_args(args, !cx.it.fast_off("fmtint")) {
+            Ok(ints) => return Some(push_ints(slot, generic, pieces, ints, floc, loc)),
+            Err(args) => args,
+        };
         return Some(Box::new(move |it, b| {
             if it.fast_off("pushfmt") || !local_str(&mut it.rstack[b + slot], |_| ()) {
                 return generic(it, b);
@@ -92,6 +97,87 @@ pub(super) fn push_str_stmt(cx: &mut Cx, s: S) -> Option<Code> {
     }))
 }
 
+/// Typed integer arguments of a template formatted without a `Value` each (`push_ints`).
+const MAX_INTS: usize = 4;
+
+/// `args` when every one is a typed integer (1 to `MAX_INTS` of them) and `on`, else their codes.
+fn int_args(args: Vec<X>, on: bool) -> Result<Vec<(I, IntTy)>, Vec<Code>> {
+    if on && (1..=MAX_INTS).contains(&args.len()) && args.iter().all(|a| matches!(a, X::I(..))) {
+        Ok(args
+            .into_iter()
+            .filter_map(|a| {
+                if let X::I(i, t) = a {
+                    Some((i, t))
+                } else {
+                    None
+                }
+            })
+            .collect())
+    } else {
+        Err(args.into_iter().map(X::code).collect())
+    }
+}
+
+/// `s.push_str("${a},${b}")` whose arguments are typed integers: all of them first (left to right, as the general
+/// form), then the text straight into the string. The arguments are built from locals and literals (`simple`), so they
+/// cannot change `s` or anything else, and displaying an integer cannot fail: the string is written only once nothing
+/// can, and a receiver that holds no string takes the generic call as if nothing had run
+/// (docs/design/interp-soundness/word-ints.md).
+fn push_ints(
+    slot: usize,
+    generic: Code,
+    pieces: Vec<String>,
+    mut args: Vec<(I, IntTy)>,
+    floc: Loc,
+    loc: Loc,
+) -> Code {
+    if let ([before, after], [_]) = (pieces.as_slice(), args.as_slice()) {
+        let (before, after) = (before.clone(), after.clone());
+        let (i, t) = args.remove(0);
+        return Box::new(move |it, b| {
+            it.mark(floc);
+            let w = i.get(it, b)?;
+            it.mark(loc);
+            let written = !it.fast_off("pushfmt")
+                && local_str(&mut it.rstack[b + slot], |s| {
+                    let out = Rc::make_mut(s);
+                    push_piece(out, &before);
+                    push_word(out, w, t);
+                    push_piece(out, &after);
+                });
+            ints_pushed(it, b, written, &generic)
+        });
+    }
+    Box::new(move |it, b| {
+        it.mark(floc);
+        let mut words = [0i64; MAX_INTS];
+        for ((i, _), w) in args.iter().zip(&mut words) {
+            *w = i.get(it, b)?;
+        }
+        it.mark(loc);
+        let written = !it.fast_off("pushfmt")
+            && local_str(&mut it.rstack[b + slot], |s| {
+                let out = Rc::make_mut(s);
+                push_piece(out, &pieces[0]);
+                for (((_, t), w), piece) in args.iter().zip(&words).zip(&pieces[1..]) {
+                    push_word(out, *w, *t);
+                    push_piece(out, piece);
+                }
+            });
+        ints_pushed(it, b, written, &generic)
+    })
+}
+
+#[inline(always)]
+fn ints_pushed(it: &mut Interpreter, b: usize, written: bool, generic: &Code) -> R {
+    if !written {
+        return generic(it, b);
+    }
+    it.fast.pushfmt += 1;
+    it.fast.fmtint += 1;
+    Ok(Value::Unit)
+}
+
 /// The largest scratch buffer kept between statements (bytes of capacity).
 const SCRATCH_KEEP: usize = 1 << 16;
 
@@ -99,14 +185,35 @@ type Loc = Option<&'static crate::source_map::Location>;
 
 /// `format!` (an interpolated string) of a template made only of bare `{}`s: its pieces, the compiled
 /// arguments after the template, and its location.
-fn plain_format(cx: &mut Cx, e: &'static Expression<'static>) -> Option<(Vec<String>, Vec<Code>, Loc)> {
-    let Expression::MacroInvocation { name, args, is_repeat: false, location, .. } = e else { return None };
-    let Some(Expression::Literal { value: crate::parser::Literal::String(t), .. }) = args.first() else { return None };
+fn plain_format(
+    cx: &mut Cx,
+    e: &'static Expression<'static>,
+) -> Option<(Vec<String>, Vec<X>, Loc)> {
+    let Expression::MacroInvocation {
+        name,
+        args,
+        is_repeat: false,
+        location,
+        ..
+    } = e
+    else {
+        return None;
+    };
+    let Some(Expression::Literal {
+        value: crate::parser::Literal::String(t),
+        ..
+    }) = args.first()
+    else {
+        return None;
+    };
     if name != "format" {
         return None;
     }
     let pieces = crate::interpreter::format::plain_template(t, args.len() - 1)?;
-    let args = evals(cx, args[1..].iter().copied())?;
+    let args = args[1..]
+        .iter()
+        .map(|e| expr_eval(cx, e))
+        .collect::<Option<_>>()?;
     Some((pieces, args, location.as_ref()))
 }
 
@@ -147,6 +254,26 @@ fn display_into(it: &mut Interpreter, v: Value, out: &mut String) -> R<()> {
         _ => out.push_str(&it.display_string(&v)?),
     }
     Ok(())
+}
+
+/// `out.push_str(piece)`; an empty or one-byte piece (most of a template's) without a copy call.
+#[inline(always)]
+fn push_piece(out: &mut String, piece: &str) {
+    match piece.as_bytes() {
+        [] => {}
+        [c] => out.push(*c as char),
+        _ => out.push_str(piece),
+    }
+}
+
+/// The word `w` of width `t` in decimal appended to `out` (`push_int` of its number).
+#[inline(always)]
+fn push_word(out: &mut String, w: i64, t: IntTy) {
+    if (0..10).contains(&w) {
+        out.push((b'0' + w as u8) as char);
+    } else {
+        push_int(out, t.number_of(w));
+    }
 }
 
 /// `n` in decimal appended to `out`: the bytes `{n}` produces for an `i128`, without `core::fmt`. A
