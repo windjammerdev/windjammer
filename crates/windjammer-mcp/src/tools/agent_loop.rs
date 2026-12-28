@@ -44,6 +44,12 @@ pub fn working_root() -> McpResult<PathBuf> {
     })
 }
 
+/// The one refusal message for a path that cannot be used: missing, unreadable or outside the root.
+/// It is identical in every case so the answer does not reveal whether a path outside the root exists.
+fn refusal(requested: &str) -> String {
+    format!("{} is not available inside the working root", requested)
+}
+
 /// Resolve `requested` (relative to `root`, or absolute) to a canonical path that must exist and
 /// stay inside `root`. The path is canonicalized first (so `..` and symlinks are followed) and the
 /// prefix check runs on the result.
@@ -69,12 +75,9 @@ pub fn resolve_in_root(root: &Path, requested: &str) -> McpResult<PathBuf> {
     };
     let real = joined
         .canonicalize()
-        .map_err(|e| bad(format!("cannot open {}: {}", requested, e)))?;
+        .map_err(|_| bad(refusal(requested)))?;
     if !real.starts_with(&root) {
-        return Err(bad(format!(
-            "{} is outside the working root; paths must stay inside it",
-            requested
-        )));
+        return Err(bad(refusal(requested)));
     }
     Ok(real)
 }
@@ -238,7 +241,7 @@ mod tests {
         let f = other.path().join("x.wj");
         std::fs::write(&f, "fn main() {}\n").unwrap();
         let err = resolve_in_root(&root, f.to_str().unwrap()).unwrap_err();
-        assert!(err.to_string().contains("outside the working root"), "{}", err);
+        assert!(err.to_string().contains("not available inside the working root"), "{}", err);
     }
 
     #[test]

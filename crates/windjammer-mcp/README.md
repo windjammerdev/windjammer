@@ -14,4 +14,4 @@ cargo test -p windjammer-mcp
 
 `wj mcp serve [--root DIR]` starts this server over stdio. `check_code`, `run_code`, `test_code` and `explain_error` take `code`
 (source text) or `path` (a file or project directory). Paths resolve against the working root (`WJ_MCP_ROOT`, else the current
-directory) and are refused when they leave it, through `..` or a symlink.
+directory) and are refused when they leave it, through `..` or a symlink. The root checks `path` arguments only; it is not a sandbox, and the tools run Windjammer code with your permissions.

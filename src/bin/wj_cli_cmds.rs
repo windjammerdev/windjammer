@@ -129,7 +129,11 @@ fn cmd_mcp_serve(root: Option<std::path::PathBuf>) -> Result<()> {
     let exe = std::env::current_exe()?;
     let name = if cfg!(windows) { "windjammer-mcp.exe" } else { "windjammer-mcp" };
     let sibling = exe.parent().map(|d| d.join(name)).filter(|p| p.is_file());
-    let server = sibling.unwrap_or_else(|| std::path::PathBuf::from("windjammer-mcp"));
+    // `WJ_MCP_BIN` names the server explicitly (a build tree, a wrapper, a test stand-in); it wins over the lookup.
+    let server = match std::env::var_os("WJ_MCP_BIN").filter(|v| !v.is_empty()) {
+        Some(v) => std::path::PathBuf::from(v),
+        None => sibling.unwrap_or_else(|| std::path::PathBuf::from("windjammer-mcp")),
+    };
     let status = std::process::Command::new(&server)
         .arg("stdio")
         .current_dir(&root)

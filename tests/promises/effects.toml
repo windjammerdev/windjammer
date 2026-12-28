@@ -467,3 +467,27 @@ polarity = "negative"
 files = { "m.wj" = "fn main() {\n    while true { }\n}\n" }
 args = ["run", "--interpret", "--limits", "fuel=20000", "--result-json", "{w}/r.json", "{w}/m.wj"]
 exit = 124
+
+[[case]]
+name = "mcp serve starts the server over stdio in the root"
+os = "unix"
+polarity = "positive"
+env = { "WJ_MCP_BIN" = "/bin/echo" }
+args = ["mcp", "serve", "--root", "{w}"]
+stdout_has = ["stdio"]
+
+[[case]]
+name = "mcp serve reports a server it cannot start"
+os = "unix"
+polarity = "negative"
+env = { "WJ_MCP_BIN" = "/nonexistent/windjammer-mcp" }
+args = ["mcp", "serve"]
+exit = 1
+output_has = ["cannot start"]
+
+[[case]]
+name = "mcp serve --root refuses a root that does not exist"
+polarity = "negative"
+args = ["mcp", "serve", "--root", "{w}/no-such-root"]
+exit = 1
+output_has = ["cannot use --root"]

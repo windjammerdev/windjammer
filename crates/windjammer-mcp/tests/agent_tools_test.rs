@@ -36,7 +36,9 @@ fn root() -> &'static PathBuf {
     &ROOT
         .get_or_init(|| {
             let dir = tempfile::tempdir().unwrap();
-            let root = dir.path().canonicalize().unwrap();
+            // The root is a subdirectory, so its parent exists and `..` paths reach the containment check.
+            let root = dir.path().canonicalize().unwrap().join("root");
+            std::fs::create_dir_all(&root).unwrap();
             std::env::set_var("WJ_MCP_ROOT", &root);
             (dir, root)
         })
@@ -238,12 +240,13 @@ async fn explain_error_reads_context_from_a_path() {
 
 #[tokio::test]
 async fn path_tools_refuse_dotdot_and_outside_paths() {
-    let outside = tempfile::tempdir().unwrap();
-    let f = outside.path().join("x.wj");
+    // `../outside.wj` and `chk/../../outside.wj` exist (next to the root), so they fail on containment, not on a missing file.
+    let f = root().parent().unwrap().join("outside.wj");
     std::fs::write(&f, "fn main() {}\n").unwrap();
+    std::fs::create_dir_all(root().join("chk")).unwrap();
     let abs = f.to_str().unwrap().to_string();
     for tool in ["check_code", "run_code", "test_code"] {
-        for bad in ["..", "../x.wj", "chk/../../x.wj", abs.as_str()] {
+        for bad in ["..", "../outside.wj", "chk/../../outside.wj", abs.as_str()] {
             let r = registry().call_tool(tool, serde_json::json!({ "path": bad })).await;
             assert!(r.is_err(), "{} must refuse path {:?}", tool, bad);
         }

@@ -9,7 +9,7 @@ cp SKILL.md ../WINDJAMMER_FOR_AGENTS.md ../WINDJAMMER_REFERENCE.md .claude/skill
 
 ## MCP server (for clients without a shell)
 
-Claude Code reaches `wj` through the shell, which costs fewer tokens than MCP. Register the server when the client has no shell (Claude Desktop, IDE chat) or when you want `check_code`, `run_code`, `test_code`, `format_code`, `explain_error` and `docs_search` as typed tools. `check_code`, `run_code`, `test_code` and `explain_error` take either source text (`code`) or a `path` to a file or project directory. A relative `path` resolves against the server's working root, and a path that leaves the root (through `..` or a symlink) is refused.
+Claude Code reaches `wj` through the shell, which costs fewer tokens than MCP. Register the server when the client has no shell (Claude Desktop, IDE chat) or when you want `check_code`, `run_code`, `test_code`, `format_code`, `explain_error` and `docs_search` as typed tools. `check_code`, `run_code`, `test_code` and `explain_error` take either source text (`code`) or a `path` to a file or project directory. A relative `path` resolves against the server's working root, and a path that leaves the root (through `..` or a symlink) is refused. This check covers `path` arguments only; it is not a sandbox, and `run_code` and `test_code` run code with your permissions.
 
 `wj mcp serve` starts the server over stdio. It needs the `windjammer-mcp` binary next to `wj` or on `PATH` (`cargo install --path crates/windjammer-mcp` from a checkout).
 
