@@ -207,3 +207,53 @@ fn reaching_does_not_combine_with_doc() {
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("--reaching"), "{err}");
 }
+
+/// A package with an operator impl of a generic trait (`impl Add<V> for V`): its method is named `V::add`.
+fn vectors() -> TempDir {
+    let tmp = TempDir::new().unwrap();
+    let d = tmp.path();
+    fs::create_dir_all(d.join("src")).unwrap();
+    fs::write(
+        d.join("wj.toml"),
+        "[package]\nname = \"vectors\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        d.join("src/lib.wj"),
+        r#"
+pub struct V {
+    pub x: int,
+}
+
+impl Add<V> for V {
+    fn add(self, o: V) -> V {
+        V { x: self.x + o.x }
+    }
+}
+
+@test
+fn test_sum() {
+    let c = V { x: 1 } + V { x: 2 }
+    assert_eq(c.x, 3)
+}
+
+@test
+fn test_plain() {
+    assert_eq(2 + 2, 4)
+}
+"#,
+    )
+    .unwrap();
+    tmp
+}
+
+#[test]
+fn a_generic_trait_impl_method_is_reached_by_its_type() {
+    let pkg = vectors();
+    let d = pkg.path();
+    assert_eq!(listed(d, "V::add"), set(&["test_sum"]));
+    assert_eq!(listed(d, "vectors::V::add"), set(&["test_sum"]));
+    let (ran, code, text) = interpreted(d, "V::add");
+    assert_eq!(ran, set(&["test_sum"]), "{text}");
+    assert_eq!(code, 0, "{text}");
+}

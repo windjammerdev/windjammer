@@ -41,19 +41,59 @@ impl Reached {
     }
 }
 
-/// `a::<T as Tr>::m` as `a::T::m`.
+/// `a::<T as Tr>::m` as `a::T::m`. Brackets match by depth, so a generic trait (`<V as Add<V>>::add`) or a generic
+/// type (`<Pair<T> as Tr>::m`) keeps its whole qualified segment; a bracket that holds no ` as ` stays as written.
 fn through_type(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     let mut rest = path;
     while let Some(open) = rest.find('<') {
         out.push_str(&rest[..open]);
         let inner = &rest[open + 1..];
-        let Some(close) = inner.find('>') else { break };
-        out.push_str(inner[..close].split(" as ").next().unwrap_or_default());
+        let Some(close) = matching_close(inner) else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let segment = &inner[..close];
+        match top_level_as(segment) {
+            Some(at) => out.push_str(&segment[..at]),
+            None => {
+                out.push('<');
+                out.push_str(segment);
+                out.push('>');
+            }
+        }
         rest = &inner[close + 1..];
     }
     out.push_str(rest);
     out
+}
+
+/// The index in `s` of the `>` that closes a `<` just before `s`.
+fn matching_close(s: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, c) in s.char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' if depth == 0 => return Some(i),
+            '>' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The index of the first ` as ` in `s` outside any `<..>`.
+fn top_level_as(s: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, c) in s.char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            ' ' if depth == 0 && s[i..].starts_with(" as ") => return Some(i),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The reach of every test of a set of test files, keyed by file and [`TestFunction::display_name`].
@@ -369,9 +409,11 @@ fn edges(
         }
         if let Some(t) = info.trait_def {
             impls_of_trait.entry(t).or_default().push(i);
-            if let Some(ty) = info.self_def {
-                info.fns.iter().for_each(|f| add(ty, *f));
-            }
+        }
+        // any trait impl, the package's own or std's (`Add`, `Display`, `Drop`): its methods run without a call
+        // naming them
+        if let (Some(ty), Some(_)) = (info.self_def, &info.trait_name) {
+            info.fns.iter().for_each(|f| add(ty, *f));
         }
     }
     for d in c.defs.iter() {
@@ -639,5 +681,87 @@ mod tests {
                 && m.is_named("<Square as Shape>::area")
         );
         assert!(!m.is_named("Circle::area"));
+    }
+
+    #[test]
+    fn a_generic_trait_impl_method_is_named_through_its_type() {
+        let named = |path: &str, want: &str| {
+            Reached {
+                path: path.into(),
+                name: path.rsplit("::").next().unwrap_or(path).into(),
+                hash: None,
+            }
+            .is_named(want)
+        };
+        assert!(named("<Square as From<int>>::from", "Square::from"));
+        assert!(named("geometry::<Vec2 as Add<Vec2>>::add", "Vec2::add"));
+        assert!(named(
+            "geometry::<Vec2 as Add<Vec2>>::add",
+            "geometry::Vec2::add"
+        ));
+        assert!(named(
+            "<Pair<int> as Into<Map<int, int>>>::into",
+            "Pair<int>::into"
+        ));
+        assert!(!named("geometry::<Vec2 as Add<Vec2>>::add", "Vec2>::add"));
+        assert!(!named("geometry::<Vec2 as Add<Vec2>>::add", "Point::add"));
+    }
+
+    /// An index of one one-file program and the given tests, the way [`ReachIndex::build`] fills it.
+    fn index_of(source: &str, tests: &[TestFunction]) -> ReachIndex {
+        let file = PathBuf::from("fixture_test.wj");
+        let program = parse_text(&file, source).expect("fixture parses");
+        let programs = vec![(
+            SourceFile {
+                module_path: Vec::new(),
+                file,
+            },
+            program,
+        )];
+        let owned: Vec<(&TestFunction, Vec<String>)> =
+            tests.iter().map(|t| (t, Vec::new())).collect();
+        let (defs, reach) = reach_in(&programs, true, None, &owned);
+        let mut index = ReachIndex::default();
+        index.programs.push((defs, None));
+        for (t, set) in tests.iter().zip(reach) {
+            index.tests.insert(key(t), (0, set));
+        }
+        index
+    }
+
+    fn fixture_test(name: &str, scope: TestScope) -> TestFunction {
+        TestFunction {
+            name: name.into(),
+            file: "fixture_test.wj".into(),
+            scope,
+        }
+    }
+
+    #[test]
+    fn a_test_reaches_a_generic_trait_impl_method_by_its_type() {
+        let src = "struct V { x: int }\n\
+                   impl Add<V> for V {\n    fn add(self, o: V) -> V { V { x: self.x + o.x } }\n}\n\
+                   @test\nfn test_sum() { let c = V { x: 1 } + V { x: 2 }\n assert_eq(c.x, 3) }\n\
+                   @test\nfn test_plain() { assert_eq(1, 1) }\n";
+        let sum = fixture_test("test_sum", TestScope::TopLevel);
+        let plain = fixture_test("test_plain", TestScope::TopLevel);
+        let index = index_of(src, &[sum.clone(), plain.clone()]);
+        assert!(index.reaches(&sum, "V::add"), "{index:?}");
+        assert!(!index.reaches(&plain, "V::add"), "{index:?}");
+    }
+
+    #[test]
+    fn an_indexed_test_whose_definition_is_not_found_counts_as_reaching() {
+        let src = "fn helper() -> int { 1 }\n@test\nfn test_real() { assert_eq(helper(), 1) }\n";
+        let real = fixture_test("test_real", TestScope::TopLevel);
+        let gone = fixture_test("test_renamed", TestScope::TopLevel);
+        let gone_assoc = fixture_test("test_it", TestScope::Assoc("Missing".into()));
+        let index = index_of(src, &[real.clone(), gone.clone(), gone_assoc.clone()]);
+        for t in [&gone, &gone_assoc] {
+            // indexed, with an empty reach: the definition-not-found branch, not the not-indexed one
+            assert_eq!(index.reach(t).map(|r| r.count()), Some(0), "{t:?}");
+            assert!(index.reaches(t, "anything"), "{t:?}");
+        }
+        assert!(index.reaches(&real, "helper") && !index.reaches(&real, "anything"));
     }
 }

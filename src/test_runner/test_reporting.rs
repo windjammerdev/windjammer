@@ -16,6 +16,30 @@ pub(crate) struct TestResults {
     pub(crate) individual_results: HashMap<String, String>, // test_name -> status
 }
 
+/// With `--reaching`, libtest runs each selected test by its exact path ([`super::test_harness::cargo_test_path`]). A
+/// path that names no test matches nothing and libtest still exits 0, so the run checks that libtest reported (passed,
+/// failed or ignored) as many tests as were selected, and names the selected paths it did not report.
+pub(crate) fn check_selected_ran(selected: &[String], results: &TestResults) -> Result<(), String> {
+    let ran = results.passed + results.failed + results.ignored;
+    if ran == selected.len() {
+        return Ok(());
+    }
+    let missing: Vec<&str> = selected
+        .iter()
+        .filter(|p| !results.individual_results.contains_key(p.as_str()))
+        .map(String::as_str)
+        .collect();
+    Err(format!(
+        "--reaching selected {} test(s) but libtest ran {ran}; not run: {}",
+        selected.len(),
+        if missing.is_empty() {
+            "(none named in the output)".to_string()
+        } else {
+            missing.join(", ")
+        }
+    ))
+}
+
 pub(crate) fn parse_test_output(stdout: &str, _stderr: &str) -> TestResults {
     let mut results = TestResults::default();
 
@@ -125,4 +149,48 @@ pub(crate) fn generate_coverage_report(test_dir: &Path) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(names: &[&str]) -> Vec<String> {
+        names.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn every_selected_test_reported_passes_the_count_check() {
+        let out = "running 2 tests\ntest area_test::test_area ... ok\ntest lib::inner::test_b ... ignored\n\n\
+                   test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 5 filtered out\n";
+        let results = parse_test_output(out, "");
+        assert_eq!(
+            check_selected_ran(
+                &paths(&["area_test::test_area", "lib::inner::test_b"]),
+                &results
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_selected_path_libtest_did_not_run_fails_the_count_check() {
+        // the inline-mod test's computed path matched nothing: libtest ran one test and exited 0
+        let out = "running 1 test\ntest area_test::test_area ... ok\n\n\
+                   test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out\n";
+        let results = parse_test_output(out, "");
+        let err = check_selected_ran(
+            &paths(&["area_test::test_area", "lib::wrong::test_b"]),
+            &results,
+        )
+        .expect_err("a selected test that did not run must fail the run");
+        assert!(
+            err.contains("selected 2 test(s) but libtest ran 1"),
+            "{err}"
+        );
+        assert!(
+            err.contains("lib::wrong::test_b") && !err.contains("area_test::test_area"),
+            "{err}"
+        );
+    }
 }

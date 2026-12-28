@@ -183,14 +183,13 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
 
     // libtest's arguments: with `--reaching`, the exact path of each selected test (its file may hold others);
     // otherwise the filter, which libtest matches as a substring
-    let mut libtest: Vec<String> = match opts.reaching {
-        Some(_) => {
-            let tests = selected.iter().flat_map(|f| f.tests.iter().map(move |t| (f, t)));
-            let tests = tests.filter(|(_, t)| test_matches(t, opts.filter.as_deref()));
-            let mut names: Vec<String> = tests.map(|(f, t)| test_harness::cargo_test_path(&f.module_name, t)).collect();
-            names.push("--exact".into());
-            names
-        }
+    let exact: Option<Vec<String>> = opts.reaching.as_ref().map(|_| {
+        let tests = selected.iter().flat_map(|f| f.tests.iter().map(move |t| (f, t)));
+        let tests = tests.filter(|(_, t)| test_matches(t, opts.filter.as_deref()));
+        tests.map(|(f, t)| test_harness::cargo_test_path(&f.module_name, t)).collect()
+    });
+    let mut libtest: Vec<String> = match &exact {
+        Some(names) => names.iter().cloned().chain(["--exact".to_string()]).collect(),
         None => opts.filter.iter().cloned().collect(),
     };
     if opts.nocapture {
@@ -280,6 +279,9 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
 
     if !output.status.success() {
         anyhow::bail!("Tests failed");
+    }
+    if let Some(names) = &exact {
+        test_reporting::check_selected_ran(names, &test_results).map_err(|e| anyhow::anyhow!(e))?;
     }
 
     // Clean up (unless tests need to inspect the temp tree)
