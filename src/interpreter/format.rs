@@ -238,6 +238,13 @@ impl Interpreter {
                         other => self.display_string(&other),
                     };
                 }
+                // A builtin (native) std type declares its text form by registering a `to_string` native.
+                if let Some(f) = self.builtins.native_method(&tn, "to_string") {
+                    return match f(self, v, vec![])? {
+                        Value::Str(s) => Ok((*s).clone()),
+                        other => self.display_string(&other),
+                    };
+                }
                 Err(semantic(format!("`{}` doesn't implement `std::fmt::Display`", tn)))
             }
             other => Err(semantic(format!("`{}` doesn't implement `std::fmt::Display`", other.type_name()))),
