@@ -194,14 +194,28 @@ pub fn reset_decision_cache() {
 
 impl Clone for Grant {
     fn clone(&self) -> Grant {
-        Grant { allow: self.allow.clone(), deny: self.deny.clone(), root: self.root.clone(), prefix_cache: Default::default(), read_cache: Default::default(), scratch: self.scratch.clone() }
+        Grant {
+            allow: self.allow.clone(),
+            deny: self.deny.clone(),
+            root: self.root.clone(),
+            prefix_cache: Default::default(),
+            read_cache: Default::default(),
+            scratch: self.scratch.clone(),
+        }
     }
 }
 
 impl Grant {
     /// Nothing but the default-granted determinism effects.
     pub fn sandbox(root: &Path) -> Grant {
-        Grant { allow: BTreeMap::new(), deny: BTreeSet::new(), root: m::lexical_abs(".", root_base(root).as_path()), prefix_cache: Default::default(), read_cache: Default::default(), scratch: None }
+        Grant {
+            allow: BTreeMap::new(),
+            deny: BTreeSet::new(),
+            root: m::lexical_abs(".", root_base(root).as_path()),
+            prefix_cache: Default::default(),
+            read_cache: Default::default(),
+            scratch: None,
+        }
     }
 
     /// Everything allowed (a trusted run).
@@ -292,8 +306,19 @@ impl Grant {
     /// A capability value's grant (`std::cap`): only `kind`, restricted to `patterns`, each of which this grant already
     /// covers. `patterns` empty = the whole of this grant's scope for `kind` (`cap::net()`); anything this grant does
     /// not cover is refused, so narrowing can never widen.
-    pub fn derive_scope(&self, kind: &EffectKind, patterns: Option<&[String]>) -> Result<Grant, Denial> {
-        let mut out = Grant { allow: BTreeMap::new(), deny: BTreeSet::new(), root: self.root.clone(), prefix_cache: Default::default(), read_cache: Default::default(), scratch: self.scratch.clone() };
+    pub fn derive_scope(
+        &self,
+        kind: &EffectKind,
+        patterns: Option<&[String]>,
+    ) -> Result<Grant, Denial> {
+        let mut out = Grant {
+            allow: BTreeMap::new(),
+            deny: BTreeSet::new(),
+            root: self.root.clone(),
+            prefix_cache: Default::default(),
+            read_cache: Default::default(),
+            scratch: self.scratch.clone(),
+        };
         let Some(scope) = self.allow.get(kind) else {
             return match self.check(kind, None) {
                 Err(d) => Err(d),
@@ -929,7 +954,9 @@ mod temp_dir_tests {
         g.set_scratch(&scratch);
         assert_eq!(temp_dir(Some(&g)), scratch);
         let inside = scratch.join("a.txt");
-        assert!(g.check(&EffectKind::FsWrite, Some(&inside.to_string_lossy())).is_ok());
+        assert!(g
+            .check(&EffectKind::FsWrite, Some(&inside.to_string_lossy()))
+            .is_ok());
         // a copy of the grant keeps the scratch dir
         assert_eq!(temp_dir(Some(&g.clone())), scratch);
     }
