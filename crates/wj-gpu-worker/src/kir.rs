@@ -694,7 +694,8 @@ fn common(k: &Kernel, i: i64, op: &Op, scratch: &[V]) -> V {
     match *op {
         Op::LoadInt(b, off) => match &k.bufs[b as usize].data {
             Data::Int(v) => V::I(v[(i + off) as usize]),
-            Data::Float(_) => unreachable!("validated"),            Data::Resident { .. } => unreachable!("the device binds resident buffers"),
+            Data::Float(_) => unreachable!("validated"),
+            Data::Resident { .. } => unreachable!("the device binds resident buffers"),
         },
         Op::UniF(u) | Op::UniI(u) | Op::UniB(u) => match k.unis[u as usize] {
             Uni::F(x) => V::F(x),
