@@ -270,10 +270,14 @@ pub struct CrateMetadata {
     pub extension_traits: Vec<String>,
     /// `copy_structs` is the crate's declaration of which structs are `Copy` (a Rust crate's surface declares it, and the
     /// crate host's build checks it): a dependent takes Copy from it and never infers Copy from the field types.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub declared_copy: bool,
     /// Version for compatibility
     pub version: String,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl Default for CrateMetadata {
