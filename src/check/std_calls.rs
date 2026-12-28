@@ -15,6 +15,9 @@
 //! engine, before anything is generated or run (`build_gates`). What std declares is the function and item tables
 //! and the effect table's rows (each of which the grant checks); a Rust module that carries no authority at all
 //! (`stdlib_surface::std_modules::is_pure`, in the one std module table) stays reachable as it is.
+//!
+//! `WJ0215` for a program definition whose name a module-level std glob also brings into the module (`use std::math::*`
+//! next to `fn sqrt`): the resolver's rule (`resolve::StdGlobClash`), judged over the program's own files.
 
 use super::front::Parsed;
 use super::locate::Locator;
@@ -61,18 +64,44 @@ pub fn dependency_refusals(root: &Path, out: &mut Vec<Diagnostic>) {
             .into_iter()
             .filter_map(|(text, f)| Some((f.module_path, super::front::parse(&f.file.display().to_string(), &text, &mut Vec::new())?)))
             .collect();
-        let inputs: Vec<_> = parsed.iter().map(|(module, p)| ParsedFile::new(module.clone(), PathBuf::from(&p.file), &p.program)).collect();
-        walk_inputs(&package, &inputs, &parsed.iter().map(|(_, p)| p).collect::<Vec<_>>(), true, out);
+        let inputs: Vec<_> = parsed
+            .iter()
+            .map(|(module, p)| ParsedFile::new(module.clone(), PathBuf::from(&p.file), &p.program))
+            .collect();
+        walk_inputs(
+            &package,
+            &inputs,
+            &parsed.iter().map(|(_, p)| p).collect::<Vec<_>>(),
+            true,
+            false,
+            out,
+        );
     }
 }
 
 fn walk(root: &Path, parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) {
-    let package = super::effects::manifest_path(root).and_then(|m| m.parent().map(Path::to_path_buf));
-    walk_inputs(package.as_deref().unwrap_or(root), &super::effects::resolver_inputs(root, parsed), parsed, gate, out);
+    let package =
+        super::effects::manifest_path(root).and_then(|m| m.parent().map(Path::to_path_buf));
+    walk_inputs(
+        package.as_deref().unwrap_or(root),
+        &super::effects::resolver_inputs(root, parsed),
+        parsed,
+        gate,
+        true,
+        out,
+    );
 }
 
-/// `package` is the folder of the `wj.toml` the files belong to.
-fn walk_inputs(package: &Path, inputs: &[ParsedFile<'_>], parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) {
+/// `package` is the folder of the `wj.toml` the files belong to. `own` is set for the program's own files, not a
+/// dependency's: only those are judged for `WJ0215` (a dependency is judged when it is built).
+fn walk_inputs(
+    package: &Path,
+    inputs: &[ParsedFile<'_>],
+    parsed: &[&Parsed],
+    gate: bool,
+    own: bool,
+    out: &mut Vec<Diagnostic>,
+) {
     let mut crates = dependency_crate_names(package);
     crates.extend(own_lib_name(package));
     let scopes = resolve::collect_scopes(inputs);
@@ -104,6 +133,67 @@ fn walk_inputs(package: &Path, inputs: &[ParsedFile<'_>], parsed: &[&Parsed], ga
         v.imports(&p.program.items);
         walk_items(&mut v, &p.program.items);
     }
+    if own {
+        glob_clashes(&lookups, parsed, out);
+    }
+}
+
+/// `WJ0215`: a program definition that clashes with a name a module-level std glob brings into the same module
+/// (`use std::math::*` next to `fn sqrt`). The rule is the resolver's (`resolve::StdGlobClash`); what std declares is
+/// the function, item and type tables.
+fn glob_clashes(lookups: &Lookups<'_, '_>, parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
+    for c in lookups.std_glob_clashes(std_declared) {
+        let def = lookups.defs.get(c.def);
+        let std_path = c.std_path();
+        let glob = format!("use std::{}::*", c.std_module);
+        let span = def.location.as_ref().and_then(|l| {
+            let p = parsed
+                .iter()
+                .find(|p| Path::new(&p.file) == l.file.as_path())?;
+            let ix = SourceIndex::new(p.file.clone(), &p.text);
+            Locator::new(&ix).word(&def.location, &c.name)
+        });
+        let at = match (&span, &def.location) {
+            (Some(sp), _) => format!("{}:{}", sp.file, sp.line_start),
+            (None, Some(l)) => format!("{}:{}", l.file.display(), l.line),
+            (None, None) => def.path.clone(),
+        };
+        let mut d = Diagnostic::error(
+            "WJ0215",
+            format!(
+                "`{}` at {at} clashes with `{std_path}`, which `{glob}` brings into the same module",
+                c.name
+            ),
+        );
+        if let Some(sp) = span {
+            d = d.at(sp.with_label(format!("also `{std_path}` through `{glob}`")));
+        }
+        if let Some(l) = &c.glob {
+            d = d.with_note(format!(
+                "the glob import is at {}:{}",
+                l.file.display(),
+                l.line
+            ));
+        }
+        out.push(d.with_help(format!(
+            "rename `{}`, or import what the module uses from `std::{}` by name (`use std::{}::{{..}}`) instead of the glob",
+            c.name, c.std_module, c.std_module
+        )));
+    }
+}
+
+/// Every name `std::<module>` declares: its functions, items and types.
+fn std_declared(module: &str) -> Vec<String> {
+    let mut names: Vec<String> = std_functions::module(module)
+        .unwrap_or_default()
+        .iter()
+        .chain(std_functions::items(module).unwrap_or_default())
+        .chain(std_modules::types(module).unwrap_or_default())
+        .map(|n| n.to_string())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// Does std declare `path`? What another crate has is not known here.

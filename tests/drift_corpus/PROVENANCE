@@ -4,3 +4,4 @@ taken: 2026-11-02 with `git archive <commit> packages apps`, keeping wj.toml, sr
 contents: 44 packages, 17 apps, 322 .wj files
 scrub: one comment in apps/wj-auth-api/src/adapters/http_server.wj had an internal ticket id; the id was removed (comment only)
 edit: apps/wj-webhook/src/adapters/http_server.wj gains a local copy of resp in apply_extra_headers (WJ0211, wj fix); sources are otherwise as taken
+edit: apps/{wj-auth-api,wj-notes-api,wj-proxy,wj-taskflow,wj-webhook}/src/adapters/http_server.wj import the std::http names they use by name (`use std::http::{server_serve, ..}`) in place of `use std::http::*`: each defines its own `pub fn serve`, which std::http also declares (WJ0215)

@@ -40,7 +40,14 @@ fn wj(dir: &Path, args: &[&str]) -> (bool, String) {
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
-    (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    (
+        o.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
 }
 
 fn lone(source: &str) -> tempfile::TempDir {
@@ -52,29 +59,51 @@ fn lone(source: &str) -> tempfile::TempDir {
 fn assert_refused(what: &str, (ok, out): (bool, String), at: &str, std_path: &str) {
     assert!(!ok, "{what} must refuse the clash:\n{out}");
     assert!(out.contains("WJ0215"), "{what} names the code:\n{out}");
-    assert!(out.contains(at), "{what} names the program's definition ({at}):\n{out}");
-    assert!(out.contains(std_path), "{what} names the std path ({std_path}):\n{out}");
+    assert!(
+        out.contains(at),
+        "{what} names the program's definition ({at}):\n{out}"
+    );
+    assert!(
+        out.contains(std_path),
+        "{what} names the std path ({std_path}):\n{out}"
+    );
 }
 
 #[test]
 fn a_function_clashing_with_a_std_glob_fails_check() {
     let dir = lone(FN_CLASH);
-    assert_refused("wj check", wj(dir.path(), &["check", "main.wj"]), "main.wj:3", "std::math::sqrt");
+    assert_refused(
+        "wj check",
+        wj(dir.path(), &["check", "main.wj"]),
+        "main.wj:3",
+        "std::math::sqrt",
+    );
 }
 
 #[test]
 fn a_struct_clashing_with_a_std_glob_fails_check() {
     let dir = lone(STRUCT_CLASH);
-    assert_refused("wj check", wj(dir.path(), &["check", "main.wj"]), "main.wj:3", "std::json::Value");
+    assert_refused(
+        "wj check",
+        wj(dir.path(), &["check", "main.wj"]),
+        "main.wj:3",
+        "std::json::Value",
+    );
 }
 
 #[test]
 fn the_clash_fails_wj_build_before_anything_is_generated() {
-    for (name, src, std_path) in [("fn", FN_CLASH, "std::math::sqrt"), ("struct", STRUCT_CLASH, "std::json::Value")] {
+    for (name, src, std_path) in [
+        ("fn", FN_CLASH, "std::math::sqrt"),
+        ("struct", STRUCT_CLASH, "std::json::Value"),
+    ] {
         let dir = lone(src);
         let res = wj(dir.path(), &["build", "main.wj", "-o", "out", "--no-cargo"]);
         assert_refused(&format!("wj build ({name})"), res, "main.wj:3", std_path);
-        assert!(!dir.path().join("out").join("main.rs").exists(), "{name}: nothing is generated");
+        assert!(
+            !dir.path().join("out").join("main.rs").exists(),
+            "{name}: nothing is generated"
+        );
     }
 }
 
@@ -82,35 +111,60 @@ fn the_clash_fails_wj_build_before_anything_is_generated() {
 fn the_interpreter_refuses_the_clash_too() {
     let dir = lone(FN_CLASH);
     let (ok, out) = wj(dir.path(), &["run", "--interpret", "--no-lint", "main.wj"]);
-    assert!(!ok && !out.contains("\n4\n") && !out.starts_with('4'), "the interpreter runs only what the checker accepts:\n{out}");
+    assert!(
+        !ok && !out.contains("\n4\n") && !out.starts_with('4'),
+        "the interpreter runs only what the checker accepts:\n{out}"
+    );
     assert!(out.contains("WJ0215"), "{out}");
 }
 
 #[test]
 fn a_clash_in_a_project_module_names_that_file() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("wj.toml"), "[package]\nname = \"clash\"\nversion = \"0.1.0\"\n").unwrap();
+    fs::write(
+        dir.path().join("wj.toml"),
+        "[package]\nname = \"clash\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
     fs::create_dir_all(dir.path().join("src")).unwrap();
-    fs::write(dir.path().join("src/main.wj"), "mod server\n\nfn main() {\n    server::start()\n}\n").unwrap();
+    fs::write(
+        dir.path().join("src/main.wj"),
+        "mod server\n\nfn main() {\n    server::start()\n}\n",
+    )
+    .unwrap();
     fs::write(
         dir.path().join("src/server.wj"),
         "use std::http::*\n\npub fn serve(port: int) -> int {\n    port\n}\n\npub fn start() {\n    println(\"${serve(8080)}\")\n}\n",
     )
     .unwrap();
-    assert_refused("wj check", wj(dir.path(), &["check"]), "server.wj:3", "std::http::serve");
+    assert_refused(
+        "wj check",
+        wj(dir.path(), &["check"]),
+        "server.wj:3",
+        "std::http::serve",
+    );
 }
 
 #[test]
 fn a_name_another_program_glob_brings_in_clashes_too() {
     let src = "mod shapes {\n    pub fn sqrt(x: float) -> float {\n        x\n    }\n}\n\nuse shapes::*\nuse std::math::*\n\nfn main() {\n    println(\"${sqrt(4.0)}\")\n}\n";
     let dir = lone(src);
-    assert_refused("wj check", wj(dir.path(), &["check", "main.wj"]), "main.wj:2", "std::math::sqrt");
+    assert_refused(
+        "wj check",
+        wj(dir.path(), &["check", "main.wj"]),
+        "main.wj:2",
+        "std::math::sqrt",
+    );
 }
 
 #[test]
 fn control_without_the_glob_compiles() {
     for src in [FN_CLASH, STRUCT_CLASH] {
-        let dir = lone(&src.replacen("use std::math::*\n\n", "", 1).replacen("use std::json::*\n\n", "", 1));
+        let dir = lone(&src.replacen("use std::math::*\n\n", "", 1).replacen(
+            "use std::json::*\n\n",
+            "",
+            1,
+        ));
         let (ok, out) = wj(dir.path(), &["check", "main.wj"]);
         assert!(ok && !out.contains("WJ0215"), "{out}");
         let (ok, out) = wj(dir.path(), &["build", "main.wj", "-o", "out", "--no-cargo"]);
@@ -138,7 +192,11 @@ fn control_an_explicit_named_import_keeps_the_existing_rule() {
 #[test]
 fn control_a_named_import_of_a_program_item_over_a_std_glob_compiles() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("models.wj"), "pub struct Value {\n    pub z: int,\n}\n").unwrap();
+    fs::write(
+        dir.path().join("models.wj"),
+        "pub struct Value {\n    pub z: int,\n}\n",
+    )
+    .unwrap();
     fs::write(
         dir.path().join("main.wj"),
         "mod models\nuse models::Value\nuse std::json::*\n\nfn main() {\n    let v = Value { z: 1 }\n    println(\"${v.z}\")\n}\n",

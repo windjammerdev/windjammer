@@ -26,7 +26,14 @@ pub fn stop(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
     })?;
     gate(&super::missing_modules(program), true, emit, |n, _| format!("{n} import(s) name a module that does not exist"))?;
     // a `std::` path std does not declare would reach Rust's own std, past the effects and the grant
-    gate(&super::std_names(program, false, true), false, emit, |n, _| format!("{n} path(s) or import(s) name something std does not declare"))?;
+    gate(
+        &super::std_names(program, false, true),
+        false,
+        emit,
+        |n, _| {
+            format!("{n} path(s) or import(s) name something std does not declare, or clash with a std glob (WJ0215)")
+        },
+    )?;
     gate(&super::iterator_as_list(program), true, emit, |n, rest| {
         format!("{n} iterator(s) used as a list (WJ0035): {rest} (`wj check --fix` adds the `.collect()`)")
     })?;

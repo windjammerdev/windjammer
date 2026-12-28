@@ -594,6 +594,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             maturity: GuaranteeMaturity::HighConfidence,
         });
         self.register(WjErrorCode {
+            code: "WJ0215".to_string(),
+            title: "Definition clashes with a name a std glob brings in".to_string(),
+            explanation: "A module imports a std module with a glob (`use std::math::*`) and also has a definition of a name that std module declares: its own item (`fn sqrt`, `struct Value`) or one another glob of the program brings in. Which of the two a use of the name means would depend on a lookup rule the file does not show, so `wj check`, `wj build` (every backend) and the interpreter refuse the program instead of picking one. An explicit named import (`use std::math::sqrt`, `use models::Value`) is not a glob and keeps its own rule; a glob in a function body is not judged.".to_string(),
+            causes: vec!["`use std::math::*` and `fn sqrt(x: float) -> float` in one module".to_string()],
+            solutions: vec!["Rename the definition, or import what the module uses from the std module by name (`use std::math::{pow, PI}`) instead of the glob.".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
             code: "WJ0223".to_string(),
             title: "Method two imported packages both add to a type".to_string(),
             explanation: "A method call `x.m()` on a type that two packages the calling module imports both extend with an `m` (an inherent `impl` a package adds to another package's type; compiled builds lower it to an extension trait), while the type's own package declares no `m`. Neither engine picks one: `wj check`, `wj build` and the interpreter's loader stop on the call. The type's own inherent method always wins over every extension, and only the packages a module imports (`use pkg::..`) or belongs to take part; there is no qualified-call syntax that names a package's method, so import only the package whose method you mean in that module.".to_string(),

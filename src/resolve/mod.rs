@@ -2,6 +2,7 @@
 
 mod collect;
 mod def;
+mod glob_clash;
 mod lookup;
 mod lookup_alone;
 mod lookup_walk;
@@ -17,6 +18,7 @@ mod walk;
 pub use collect::{BodyCode, Collected, ModuleScope};
 pub use uses::{expand_use, same_crate_callee_key, Binding, UseDecl};
 pub use def::{Def, DefId, DefKind, DefTable};
+pub use glob_clash::StdGlobClash;
 pub use lookup::{Found, Ns};
 pub use lookup_walk::Lookups;
 pub use meanings::{Meanings, Outside};

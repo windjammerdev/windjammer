@@ -160,7 +160,7 @@ fn http_get_and_server_serve_follow_runtime_argument_modes() {
         ("wj.toml", TOML),
         (
             "src/main.wj",
-            "use std::http::*\n\nstruct Request {\n    url: string,\n}\n\nfn fetch(req: Request) -> int {\n    match get(req.url) {\n        Ok(response) => response.status_code(),\n        Err(_) => 0,\n    }\n}\n\nfn run(bind_addr: string, port: int) -> Result<(), string> {\n    server_serve(bind_addr, port, |req| ServerResponse::ok(\"hi\"))\n}\n\nfn main() {\n    println(\"${fetch(Request { url: \"u\" })}\")\n}\n",
+            "use std::http::*\n\nstruct Fetch {\n    url: string,\n}\n\nfn fetch(req: Fetch) -> int {\n    match get(req.url) {\n        Ok(response) => response.status_code(),\n        Err(_) => 0,\n    }\n}\n\nfn run(bind_addr: string, port: int) -> Result<(), string> {\n    server_serve(bind_addr, port, |req| ServerResponse::ok(\"hi\"))\n}\n\nfn main() {\n    println(\"${fetch(Fetch { url: \"u\" })}\")\n}\n",
         ),
     ]);
     let rs = fs::read_to_string(dir.path().join("build/main.rs")).unwrap();
@@ -216,12 +216,12 @@ fn server_serve_in_a_project_module_passes_the_owned_address() {
     let (dir, _) = project_build(&[
         ("wj.toml", TOML),
         ("src/mod.wj", "pub mod adapters\n"),
-        ("src/adapters/mod.wj", "pub mod http_server\n\npub use http_server::serve\n"),
+        ("src/adapters/mod.wj", "pub mod http_server\n\npub use http_server::start\n"),
         (
             "src/adapters/http_server.wj",
-            "use std::http::*\n\npub fn serve(port: int) -> Result<(), string> {\n    let bind_addr = \"0.0.0.0\"\n    match server_serve(bind_addr, port, |req| ServerResponse::ok(\"hi\")) {\n        Ok(_) => Ok(()),\n        Err(err) => Err(err),\n    }\n}\n",
+            "use std::http::*\n\npub fn start(port: int) -> Result<(), string> {\n    let bind_addr = \"0.0.0.0\"\n    match server_serve(bind_addr, port, |req| ServerResponse::ok(\"hi\")) {\n        Ok(_) => Ok(()),\n        Err(err) => Err(err),\n    }\n}\n",
         ),
-        ("src/main.wj", "use crate::adapters::serve\n\nfn main() {\n    let _ = serve(1)\n}\n"),
+        ("src/main.wj", "use crate::adapters::start\n\nfn main() {\n    let _ = start(1)\n}\n"),
     ]);
     let rs = fs::read_to_string(dir.path().join("build/adapters/http_server.rs")).unwrap();
     assert!(!rs.contains("server_serve(&bind_addr"), "borrowed address passed to an owned String parameter:\n{rs}");

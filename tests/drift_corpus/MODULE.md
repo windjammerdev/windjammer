@@ -20,7 +20,7 @@ than the interpreter's authors, run under the tree walker, the resolved engine a
 - `engine_probe/`: a one-test project on which the two engines differ by design; `drift_selftest.wj` requires them to differ, so the corpus can never compare an engine with itself
 
 ## Invariants
-- The snapshot is byte-identical to `git archive <commit> packages apps` restricted to `wj.toml`, `src/`, `tests/`, `migrations/`, except the comment scrub recorded in PROVENANCE (public hygiene: no internal ticket ids).
+- The snapshot is byte-identical to `git archive <commit> packages apps` restricted to `wj.toml`, `src/`, `tests/`, `migrations/`, except the comment scrub and the edits recorded in PROVENANCE (public hygiene: no internal ticket ids; a program the language now refuses, with the diagnostic code that refuses it).
 - A divergence is never fixed by editing the snapshot; reduce it (`wj reduce`), file it in `docs/drift/findings.md`,
   fix the engine.
 - Refresh: `git -C <ecosystem> archive <commit> packages apps | tar -x -C tests/drift_corpus/eco`, delete files outside
