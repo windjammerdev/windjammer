@@ -1,15 +1,33 @@
-//! Adapter policy (gate G2): software adapters are refused, hardware is preferred.
+//! Adapter policy (gate G2): software adapters are refused, hardware is preferred. A software adapter is recognized
+//! in three layers, in order: its device type (cpu), its PCI vendor and device ids, and as a second layer the names
+//! of known software rasterizers in its name or driver string.
 
 use crate::backend::{AdapterInfo, DeviceKind};
+
+/// Vulkan's vendor id for Mesa (`VK_VENDOR_ID_MESA`): what llvmpipe and lavapipe report, with device id 0.
+const VENDOR_MESA: u32 = 0x10005;
+
+/// `(vendor, device, what)`: the PCI ids of software adapters. `None` matches any device id of that vendor.
+const SOFTWARE_IDS: [(u32, Option<u32>, &str); 3] = [
+    (VENDOR_MESA, None, "mesa software rasterizer: llvmpipe or lavapipe"),
+    (0x1AE0, Some(0xC0DE), "swiftshader"),
+    (0x1414, Some(0x8C), "warp, the microsoft basic render driver"),
+];
 
 /// Lower-case fragments of the names and drivers of software rasterizers.
 const SOFTWARE_MARKERS: [&str; 5] =
     ["llvmpipe", "lavapipe", "swiftshader", "warp", "microsoft basic render driver"];
 
-/// `Err` naming the adapter when it is a CPU adapter or a known software driver.
+/// `Err` naming the adapter when it is a CPU adapter, has the PCI ids of a software adapter, or is a known software
+/// driver by name.
 pub fn check_adapter(info: &AdapterInfo) -> Result<(), String> {
     if info.kind == DeviceKind::Cpu {
         return Err(refusal(info, "its device type is cpu"));
+    }
+    for (vendor, device, what) in SOFTWARE_IDS.iter() {
+        if info.vendor == *vendor && device.is_none_or(|d| d == info.device) {
+            return Err(refusal(info, &format!("its vendor and device ids are those of {}", what)));
+        }
     }
     let name = info.name.to_lowercase();
     let driver = info.driver.to_lowercase();
@@ -23,12 +41,14 @@ pub fn check_adapter(info: &AdapterInfo) -> Result<(), String> {
 
 fn refusal(info: &AdapterInfo, why: &str) -> String {
     format!(
-        "refusing software adapter \"{}\" (backend {}, driver \"{}\", type {}): {}; wj_gpu needs a hardware GPU \
-         (llvmpipe, lavapipe, SwiftShader and WARP are refused)",
+        "refusing software adapter \"{}\" (backend {}, driver \"{}\", type {}, vendor {:#06x}, device {:#06x}): {}; \
+         wj_gpu needs a hardware GPU (llvmpipe, lavapipe, SwiftShader and WARP are refused)",
         info.name,
         info.backend,
         info.driver,
         info.kind.name(),
+        info.vendor,
+        info.device,
         why
     )
 }

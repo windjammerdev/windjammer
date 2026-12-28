@@ -3,7 +3,12 @@ use wj_gpu::backend::*;
 use wj_gpu::{Device, FakeBackend, FakeEntry, FakeProgram};
 
 pub fn info(name: &str, driver: &str, kind: DeviceKind) -> AdapterInfo {
-    AdapterInfo { name: name.to_string(), backend: "vulkan".to_string(), driver: driver.to_string(), kind }
+    AdapterInfo { name: name.to_string(), backend: "vulkan".to_string(), driver: driver.to_string(), kind, vendor: 0, device: 0 }
+}
+
+/// An adapter known only by its type and PCI ids: name and driver say nothing.
+pub fn info_ids(kind: DeviceKind, vendor: u32, device: u32) -> AdapterInfo {
+    AdapterInfo { vendor, device, ..info("Innocent GPU", "innocent driver", kind) }
 }
 
 /// The fake, with exactly the two test shaders registered by identity. Any other source is refused.
@@ -54,7 +59,7 @@ impl Permissive {
 
 impl Backend for Permissive {
     fn info(&self) -> AdapterInfo {
-        AdapterInfo { name: "Permissive".into(), backend: "test".into(), driver: String::new(), kind: DeviceKind::Discrete }
+        AdapterInfo { name: "Permissive".into(), backend: "test".into(), driver: String::new(), kind: DeviceKind::Discrete, vendor: 0, device: 0 }
     }
     fn supports_precise_math(&self) -> bool { true }
     fn supports_native_f64(&self) -> bool { false }

@@ -11,7 +11,7 @@ logic (validation, readback padding, handle bookkeeping) through the fake. They 
 
 | Design gate | Status | What closes it |
 |---|---|---|
-| G2 adapter refusal | Real-stack check in place: `real_only::open_refuses_what_only_the_test_switch_admits` (Linux lane, lavapipe only: `Device::open` is `Err` naming llvmpipe) plus the policy unit tests in `fake_g2_adapter_policy` | closes once the lane step `wj-gpu-real-lavapipe` has run green on trunk |
+| G2 adapter refusal | Real-stack check in place: `real_only::open_refuses_what_only_the_test_switch_admits` (Linux lane, lavapipe only: `Device::open` is `Err` naming llvmpipe) plus the policy unit tests in `fake_g2_adapter_policy`. Software is recognized by device type (cpu), then by PCI vendor and device ids (Mesa 0x10005 with any device: llvmpipe and lavapipe; SwiftShader 0x1AE0/0xC0DE; WARP 0x1414/0x8C), then by name as a second layer; `real_only::a_real_software_adapter_is_refused_by_its_ids_alone` holds the ids layer against the ids wgpu reports for lavapipe | closes once the lane step `wj-gpu-real-lavapipe` has run green on trunk |
 | G3 compute golden | OPEN. Real-adapter check in place: `conformance::on_real::compute_golden_434k` doubles 434,000 u32 over 6,782 workgroups and requires `read_buffer` bit-equal to the CPU result (green on the M5 Metal run of #96). The design asks for 434k structs (the strand points, vec4 f32); the case uses u32 scalars. Validation and no-panic checks run in `fake_g3_validation` | dispatch over 434k structs on a real GPU, `read_buffer` bit-equal to a CPU reference |
 | G4 render golden | OPEN. Real-adapter check in place: `conformance::real_only::draw_indexed_37x23_into_three_targets` draws one indexed triangle over 37x23 rgba32float + r32uint + depth32float and reads every texel back tight (green on the M5 Metal run of #96). Every pixel gets the same value, so it checks the targets and the row-padding strip but not exact IDs and depth at known pixels. The padding strip also runs in `fake_g4_readback_padding` | `draw_indexed` into 37x23 r32uint + rgba32float + depth32float on a real GPU, exact IDs and depth at known pixels |
 | G5 precise math | OPEN, not started | the Metal probe and patch |
@@ -52,6 +52,7 @@ Commands 2 and 3 are required because the fake-backend tests never compile the w
 | id | planted bug | test that goes red |
 |---|---|---|
 | g2 | `check_adapter` returns `Ok(())` first | `fake_g2_adapter_policy::software_drivers_are_refused_by_name` |
+| ids | the software id table is never consulted | `fake_g2_adapter_policy::software_is_refused_by_vendor_and_device_ids_alone` |
 | g3 | `parse_enum` returns the first entry instead of `Err` | `fake_g3_validation::unknown_texture_format_lists_accepted` |
 | g4 | `strip_row_padding` returns the padded bytes | `fake_g4_readback_padding::width_65_rgba8_round_trips_tight` |
 | g6 | `#[cfg(feature = "wgpu-backend")] pub fn raw(&self) -> &wgpu::Device` in `device.rs` (compiles under both feature sets) | `g6_boundary::no_gpu_library_name_in_the_public_api_or_the_wji` |
@@ -68,7 +69,7 @@ Commands 2 and 3 are required because the fake-backend tests never compile the w
 | swap | an unregistered shader maps onto a registered built-in | `fake_g3_validation::a_user_shader_is_never_replaced_by_a_built_in` |
 | substring | entry points match by substring | `fake_g3_validation::entry_points_match_exactly_never_by_substring` |
 
-Real-path mutants (`--real`; an adapter is required, lavapipe on the Linux lane). They are read through debug-only
+Real-path mutants (`--real`; an adapter is required, lavapipe on the Linux lane). The lifecycle ones are read through debug-only
 counters in `wgpu_backend.rs` (`Device::lifecycle_counters`: instances created, devices created and destroyed, and
 lifecycle entries made without the lock), so they fail on any driver, not only the NVIDIA one whose races motivated the fixes.
 
@@ -78,13 +79,13 @@ lifecycle entries made without the lock), so they fail on any driver, not only t
 | lifecycle-open | `open` does not take the lifecycle lock (job 43) | same |
 | instance-per-open | each open creates its own instance (job 42) | `real_lifecycle::every_open_shares_one_instance` |
 | device-leak | Drop never runs `ManuallyDrop::drop` on the queue and device | `real_lifecycle::eight_devices_dropped_at_once_are_all_destroyed` |
+| info-ids | the wgpu backend reports vendor id 0 | `conformance::real_only::a_real_software_adapter_is_refused_by_its_ids_alone` (killed only where the only adapter is software) |
 | open-admits-software | `Device::open` takes the test switch | `conformance::real_only::open_refuses_what_only_the_test_switch_admits` (killed only where the only adapter is software) |
 
 ## Not done (tracked)
 - The fake runs only registered programs (`FakeBackend::with_shader`); render passes only apply clears. It is test-only and is not on the `.wji`.
 - `Device::open(precise_math)` of the design and the carried naga FMA patch (naga 29.0.4 comes from crates.io with no `[patch]`).
   The test-adapter switch (owner 2026-12-07) is in: feature `software-adapter-for-tests`, a compile error outside debug builds.
-- Software adapters are still recognized partly by name; the design wants `DeviceType::Cpu` plus vendor/device ids.
 - `Device` does not yet validate a pass against its pipeline (color target count and formats, the depth target's
   render-target flag). On the real backend wgpu's validation reports a mismatch and the error scopes turn it into `Err`;
   the fake does not check it.

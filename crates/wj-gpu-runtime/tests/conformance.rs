@@ -301,11 +301,13 @@ mod real_only {
         let Some(d) = real_device() else { return };
         let info = d.adapter_info();
         eprintln!(
-            "adapter: {} / {} / {} / {} f16={} f64={}",
+            "adapter: {} / {} / {} / {} vendor={:#x} device={:#x} f16={} f64={}",
             info.name,
             info.backend,
             info.driver,
             info.kind.name(),
+            info.vendor,
+            info.device,
             d.supports_shader_f16(),
             d.supports_native_f64()
         );
@@ -348,6 +350,31 @@ mod real_only {
                 );
             }
         }
+    }
+
+    /// The ids layer on a real driver stack: when the test switch hands back a software adapter (the lavapipe lane),
+    /// the PCI ids wgpu reports for it are refused on their own, with the name, driver and type made innocent.
+    #[cfg(feature = "software-adapter-for-tests")]
+    #[test]
+    fn a_real_software_adapter_is_refused_by_its_ids_alone() {
+        let Some(switched) = real_device() else { return };
+        let info = switched.adapter_info();
+        if wj_gpu::check_adapter(&info).is_ok() {
+            return; // hardware: nothing to refuse here
+        }
+        let anonymous = wj_gpu::AdapterInfo {
+            name: "Innocent GPU".to_string(),
+            driver: "innocent driver".to_string(),
+            kind: wj_gpu::DeviceKind::Discrete,
+            ..info.clone()
+        };
+        let e = wj_gpu::check_adapter(&anonymous).err().unwrap_or_else(|| {
+            panic!(
+                "software adapter \"{}\" (vendor {:#x}, device {:#x}) is admitted once its name and type are hidden",
+                info.name, info.vendor, info.device
+            )
+        });
+        assert!(e.contains(&format!("vendor {:#06x}", info.vendor)), "{}", e);
     }
 
     const DRAW_WGSL: &str = "struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\

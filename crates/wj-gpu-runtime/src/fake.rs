@@ -77,6 +77,8 @@ impl FakeBackend {
             backend: "fake".to_string(),
             driver: "wj-gpu fake".to_string(),
             kind: DeviceKind::Discrete,
+            vendor: 0,
+            device: 0,
         })
     }
 

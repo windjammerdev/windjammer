@@ -154,7 +154,7 @@ struct Counting {
 
 impl Backend for Counting {
     fn info(&self) -> AdapterInfo {
-        AdapterInfo { name: "Counting".into(), backend: "test".into(), driver: String::new(), kind: DeviceKind::Discrete }
+        AdapterInfo { name: "Counting".into(), backend: "test".into(), driver: String::new(), kind: DeviceKind::Discrete, vendor: 0, device: 0 }
     }
     fn supports_precise_math(&self) -> bool { true }
     fn supports_native_f64(&self) -> bool { false }

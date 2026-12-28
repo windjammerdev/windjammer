@@ -95,6 +95,10 @@ pub struct AdapterInfo {
     /// driver and driver_info joined
     pub driver: String,
     pub kind: DeviceKind,
+    /// PCI vendor id as the driver reports it (Vulkan `vendorID`, D3D12 `VendorId`); 0 when the backend has none.
+    pub vendor: u32,
+    /// PCI device id as the driver reports it; 0 when the backend has none.
+    pub device: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
