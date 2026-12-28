@@ -10,29 +10,33 @@
     feature = "codegen_tests",
 ))]
 //! A float field read through a struct is as wide as that struct's declaration says, wherever the struct is
-//! declared. A field read in a method-call argument must not take another struct's width by sharing its name, and
-//! one method-call chain has one width for receiver, argument and literal.
+//! declared, and through any chain of type aliases. A field read in a method-call argument must not take another
+//! struct's width by sharing its name, and one method-call chain has one width for receiver, argument and literal.
 //!
-//! Every fixture declares same-named `x` fields of DIFFERENT widths in different modules: `math::Vec3 { x: float }`
-//! (f64, imported by `main`), `LocalV { x: f32 }` (declared in `main`) and `shapes::Sprite { x: f32 }` (a third
-//! module `main` never imports). A lookup by the bare field name sees an f32 `x` it must not use for `lo.x`.
+//! The field resolved by declaration is the narrow one: `math::Vec3 { x: f32 }` (imported by `main`). Every
+//! homonym is `float` (f64): `LocalV { x: float }` declared in `main`, and `shapes::Sprite { x: float }` plus a
+//! second `shapes::Vec3 { x: float }` in a module `main` never imports (so the bare name `Vec3` is ambiguous).
+//! The fallbacks all land on f64, so `0.0_f32` on the line under test can only come from `math::Vec3`'s
+//! declaration.
 
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
 
-const MATH: &str = "pub struct Vec3 { pub x: float, pub y: float, pub z: float }\nimpl Vec3 {\n    pub fn new(x: float, y: float, z: float) -> Vec3 { Vec3 { x: x, y: y, z: z } }\n}\n";
+const MATH: &str = "pub struct Vec3 { pub x: f32, pub y: f32, pub z: f32 }\nimpl Vec3 {\n    pub fn new(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x: x, y: y, z: z } }\n}\n";
 
-/// A module `main` does not import: an f32 `x` that is nothing to do with `Vec3`.
-const SHAPES: &str = "pub struct Sprite { pub x: f32, pub y: f32 }\n";
+/// A module `main` does not import: `float` homonyms, including a second `Vec3`.
+const SHAPES: &str = "pub struct Sprite { pub x: float, pub y: float }\npub struct Vec3 { pub x: float, pub y: float, pub z: float }\n";
 
-/// A struct declared in `main` itself, with an f32 `x`.
-const LOCAL_V: &str = "pub struct LocalV { pub x: f32 }\n";
+/// A struct declared in `main` itself, with a `float` `x`.
+const LOCAL_V: &str = "pub struct LocalV { pub x: float }\n";
 
-const BOX_WITHIN: &str = "fn box_within(lo: Vec3, hi: Vec3, c: Vec3, r: float) -> bool {\n    let dx = (lo.x - c.x).max(c.x - hi.x).max(0.0)\n    dx <= r\n}\n";
+/// The line under test: `a.x` is the imported `math::Vec3.x`. Nothing else on it or after it carries a width
+/// (the return type is `bool`), so the literal is f32 only if `a.x` is resolved by declaration.
+const REACH: &str = "fn reach(a: Vec3) -> bool {\n    let ax = a.x.max(0.0)\n    ax == ax\n}\n";
 
-/// `v.x` is `LocalV`'s own f32: the declaration route must keep it f32.
-const LOCAL_WITHIN: &str = "fn local_within(v: LocalV, r: f32) -> bool {\n    let ex = v.x.max(0.0)\n    ex <= r\n}\n";
+/// Control: `v.x` is `LocalV`'s own `float`; it stays f64.
+const LOCAL_WITHIN: &str = "fn local_within(v: LocalV, r: float) -> bool {\n    let ex = v.x.max(0.0)\n    ex <= r\n}\n";
 
 /// Builds `src/math.wj` + `src/shapes.wj` + `src/main.wj` (no cargo) and returns the generated `main.rs`.
 fn emitted_main(math: &str, main_body: &str) -> String {
@@ -79,37 +83,37 @@ fn line_with<'a>(rs: &'a str, needle: &str) -> &'a str {
     rs.lines().find(|l| l.contains(needle)).unwrap_or_else(|| panic!("no line with `{needle}` in:\n{rs}"))
 }
 
-/// The `let dx` chain reads only `Vec3.x` (f64 by declaration): no f32 anywhere on it, and the `0.0` literal
-/// takes the receiver's width. A name-only lookup that lands on `LocalV.x` / `Sprite.x` emits `0.0_f32` / `as f32`.
-fn assert_all_f64(rs: &str) {
-    let line = line_with(rs, "let dx");
-    assert!(!line.contains("as f32"), "narrowing cast in `{line}`\n{rs}");
-    assert!(!line.contains("_f32"), "f32 literal in `{line}`\n{rs}");
-    assert!(line.contains("0.0_f64"), "literal not f64 in `{line}`\n{rs}");
-    // Control: the local struct's own f32 `x` is untouched by the fix.
+/// `let ax` reads only `math::Vec3.x` (f32 by declaration): the literal takes the receiver's width. Every
+/// fallback (a homonym, the `bool` return, the f64 default) gives `0.0_f64`.
+fn assert_reach_f32(rs: &str) {
+    let line = line_with(rs, "let ax");
+    assert!(line.contains("0.0_f32"), "literal not f32 in `{line}`\n{rs}");
+    assert!(!line.contains("_f64"), "f64 literal in `{line}`\n{rs}");
+    assert!(!line.contains("as f64"), "widening cast in `{line}`\n{rs}");
+    // Control: the local struct's own `float` `x` is untouched by the fix.
     let ex = line_with(rs, "let ex");
-    assert!(ex.contains("0.0_f32"), "LocalV.x lost its f32 width in `{ex}`\n{rs}");
+    assert!(ex.contains("0.0_f64"), "LocalV.x lost its f64 width in `{ex}`\n{rs}");
 }
 
 #[test]
-fn imported_struct_field_in_method_arg_is_f64() {
-    let rs = emitted_main(MATH, BOX_WITHIN);
-    assert_all_f64(&rs);
+fn imported_struct_field_in_method_arg_is_f32() {
+    let rs = emitted_main(MATH, REACH);
+    assert_reach_f32(&rs);
 }
 
-/// `type Real = float` is a declaration the field's width is read through: with an f32 `x` elsewhere, only the
-/// alias's target decides `Vec3.x`.
+/// `type Real32 = f32` is a declaration the field's width is read through: with `float` homonyms elsewhere,
+/// only the alias's target decides `Vec3.x`. The alias is declared in `math`, not in `main`.
 #[test]
-fn float_alias_field_in_method_arg_is_f64() {
-    let math = "pub type Real = float\npub struct Vec3 { pub x: Real, pub y: Real, pub z: Real }\n";
-    let rs = emitted_main(math, BOX_WITHIN);
-    assert_all_f64(&rs);
+fn float_alias_field_in_method_arg_is_f32() {
+    let math = "pub type Real32 = f32\npub struct Vec3 { pub x: Real32, pub y: Real32, pub z: Real32 }\n";
+    let rs = emitted_main(math, REACH);
+    assert_reach_f32(&rs);
 }
 
 /// An alias of an alias resolves to the end of the chain.
 #[test]
-fn float_alias_chain_field_in_method_arg_is_f64() {
-    let math = "pub type Scalar = float\npub type Real = Scalar\npub struct Vec3 { pub x: Real, pub y: Real, pub z: Real }\n";
-    let rs = emitted_main(math, BOX_WITHIN);
-    assert_all_f64(&rs);
+fn float_alias_chain_field_in_method_arg_is_f32() {
+    let math = "pub type Scalar = f32\npub type Real32 = Scalar\npub struct Vec3 { pub x: Real32, pub y: Real32, pub z: Real32 }\n";
+    let rs = emitted_main(math, REACH);
+    assert_reach_f32(&rs);
 }
