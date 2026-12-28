@@ -456,6 +456,26 @@ fn a_rust_half_reaches_a_declared_sibling_ffi_interpreted() {
 }
 
 /// Must fail: the Cargo manifest links `sib` but `wj.toml` does not declare it. The diagnostic names the line to add.
+/// Must fail: the application names `sib_twice_ffi` in its `ffi` grant, but the sibling's own `ffi/` Rust does not
+/// define that symbol, so the sibling's extern is not one its own package declares: still WJ0044. (The control is
+/// `a_rust_half_reaches_a_declared_sibling_ffi_interpreted`, where the sibling defines it.)
+#[test]
+fn a_sibling_extern_its_own_package_does_not_define_is_refused() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = linking_package(tmp.path(), true);
+    let helper = tmp.path().join("sib/ffi/helper.rs");
+    let src = std::fs::read_to_string(&helper).unwrap();
+    write(&helper, &src.replace("sib_twice_ffi", "sib_other_ffi"));
+    let o = wj(&dir, &["check"]);
+    let out = text(&o);
+    assert!(
+        !o.status.success()
+            && out.contains("error[WJ0044]")
+            && out.contains("extern `sib_twice_ffi`"),
+        "{out}"
+    );
+}
+
 #[test]
 fn an_undeclared_sibling_edge_is_refused_with_the_line_to_add() {
     let tmp = tempfile::TempDir::new().unwrap();

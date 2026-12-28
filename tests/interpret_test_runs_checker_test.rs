@@ -398,7 +398,7 @@ fn a_lone_file_run_from_elsewhere_cannot_read_outside_its_grant_directory() {
     std::fs::create_dir_all(dir.path().join("lone")).unwrap();
     std::fs::write(
         dir.path().join("lone/main.wj"),
-        "use std::fs\n\nfn main() {\n    println(\"seen=${fs::exists(\"data.txt\")}\")\n}\n",
+        "use std::fs\n\nfn main() {\n    println(\"result:${fs::exists(\"data.txt\")}\")\n}\n",
     )
     .unwrap();
     std::fs::write(dir.path().join("data.txt"), "x").unwrap();
@@ -414,7 +414,11 @@ fn a_lone_file_run_from_elsewhere_cannot_read_outside_its_grant_directory() {
     );
     let all = text(&out);
     assert!(
-        !out.status.success() && all.contains("capability denied") && !all.contains("seen="),
+        !out.status.success()
+            && all.contains("capability denied")
+            // the diagnostic echoes the source line, so look for the printed values, not the literal
+            && !all.contains("result:true")
+            && !all.contains("result:false"),
         "{all}"
     );
 }
@@ -464,9 +468,15 @@ fn an_empty_database_name_still_opens_in_a_project_run() {
     let out = wj_from(dir.path(), &["run", "--interpret", "proj/main.wj"]);
     let all = text(&out);
     assert!(out.status.success() && all.contains("opened"), "{all}");
-    assert_eq!(
-        std::fs::read_dir(&project).unwrap().count(),
-        2,
-        "no file created in the project: {all}"
+    // the compiler's own cache directory is not a database the program made
+    let made: Vec<String> = std::fs::read_dir(&project)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| !["wj.toml", "main.wj", ".wj-cache"].contains(&n.as_str()))
+        .collect();
+    assert!(
+        made.is_empty(),
+        "no file created in the project: {made:?}\n{all}"
     );
 }

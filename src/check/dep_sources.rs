@@ -22,6 +22,8 @@ pub struct DepSource {
     pub files: Vec<DepFile>,
     /// Every source file of the dependency parsed: `files` is all it declares (`dep_imports` judges only then).
     pub complete: bool,
+    /// The `extern "C"` symbols the dependency's own `ffi/` Rust defines: the externs its own package declares.
+    pub ffi_defines: std::collections::BTreeSet<String>,
 }
 
 fn parse(file: &Path) -> Option<&'static Program<'static>> {
@@ -108,7 +110,18 @@ pub fn load(manifest_dir: &Path) -> Vec<DepSource> {
             })
             .collect();
         let complete = files.len() == listed;
-        out.push(DepSource { name, rev: n.rev.clone(), files, complete });
+        let ffi_defines = n
+            .root
+            .as_deref()
+            .map(crate::package::own_rust::ffi_defined_symbols)
+            .unwrap_or_default();
+        out.push(DepSource {
+            name,
+            rev: n.rev.clone(),
+            files,
+            complete,
+            ffi_defines,
+        });
     }
     out
 }

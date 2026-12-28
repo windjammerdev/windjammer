@@ -41,6 +41,8 @@ pub struct Analysis<'a> {
     pub resolved: resolve::ResolvedProgram<'a>,
     pub facts: EffectFacts,
     pub dep_names: Vec<String>,
+    /// Per dependency: the externs its own `ffi/` Rust defines.
+    pub dep_ffi: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     pub dep_revs: std::collections::BTreeMap<String, Option<String>>,
     pub grants: PackageGrants,
     pub policy: Option<policy::Policy>,
@@ -74,10 +76,12 @@ pub fn analyze_project<'a>(root: &Path, mut inputs: Vec<ParsedFile<'a>>, force_d
     });
     let mut dep_names = Vec::new();
     let mut dep_revs = std::collections::BTreeMap::new();
+    let mut dep_ffi = std::collections::BTreeMap::new();
     if grants.enforce_deps || force_deps {
         for d in dep_sources::load(&dir) {
             dep_names.push(d.name.clone());
             dep_revs.insert(d.name.clone(), d.rev.clone());
+            dep_ffi.insert(d.name.clone(), d.ffi_defines.clone());
             for f in d.files {
                 inputs.push(ParsedFile::new(f.module_path, f.file, f.program));
             }
@@ -85,7 +89,18 @@ pub fn analyze_project<'a>(root: &Path, mut inputs: Vec<ParsedFile<'a>>, force_d
     }
     let resolved = resolve::resolve_program(&inputs);
     let facts = analyze_with(&resolved, &crate_effects(&dir));
-    Analysis { resolved, facts, dep_names, dep_revs, grants, policy, manifest_dir: dir, lock, manifest_errors }
+    Analysis {
+        resolved,
+        facts,
+        dep_names,
+        dep_ffi,
+        dep_revs,
+        grants,
+        policy,
+        manifest_dir: dir,
+        lock,
+        manifest_errors,
+    }
 }
 
 /// What calls into the project's Rust crate dependencies perform (ADR-0026): the surface's declarations, else `ffi(<crate>)`.
@@ -207,6 +222,21 @@ pub fn run(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, 
                 out.push(d.with_note(format!("reached through: {}", via.join(" -> "))).with_help(format!("add `{effect}` to @uses(..), or remove the call")));
             }
             Finding::UndeclaredExtern { function, callee, site } => {
+                // an extern a dependency's own `ffi/` Rust defines links by symbol: the application that names that
+                // symbol in its `ffi` grant declares it for the dependency (an app declares what a sibling defines).
+                // An extern the dependency's own package does not define stays undeclared.
+                let pkg = crate::ir::effect_facts::lock::package_of_path(&function, &a.dep_names);
+                if !pkg.is_empty()
+                    && a.dep_ffi
+                        .get(&pkg)
+                        .is_some_and(|defs| defs.contains(&callee))
+                    && a.grants.grant_for("").is_some_and(|g| {
+                        g.check(&crate::ir::effect_facts::EffectKind::Ffi, Some(&callee))
+                            .is_ok()
+                    })
+                {
+                    continue;
+                }
                 // a Rust crate call is granted per crate (ADR-0026); an `extern fn` per function
                 let head = callee.split("::").next().unwrap_or(&callee);
                 let krate = callee.contains("::") && rust_crates.iter().any(|n| n == head);

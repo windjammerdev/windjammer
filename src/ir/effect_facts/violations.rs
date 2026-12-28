@@ -2,9 +2,9 @@
 
 use super::analysis::{EffectFacts, EffectRef, FnEffects, Resource};
 use super::grant::{Denial, Grant};
+use super::kind::EffectKind;
 use super::lock::package_of_path;
 use super::packages::PackageGrants;
-use super::kind::EffectKind;
 use crate::resolve::{DefKind, ResolvedProgram};
 use crate::source_map::Location;
 
