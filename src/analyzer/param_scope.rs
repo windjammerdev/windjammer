@@ -93,7 +93,12 @@ fn prune_statement<'ast>(name: &str, stmt: &'ast Statement<'ast>) -> Option<&'as
             let new_body = if binds(pattern, name) { Some(Vec::new()) } else { prune_block(name, body) };
             new_body.map(|b| alloc(Statement::For { pattern: pattern.clone(), iterable, body: b, label: label.clone(), location: location.clone() }))
         }
-        Statement::Match { value, arms, location, origin } => {
+        Statement::Match {
+            value,
+            arms,
+            location,
+            origin,
+        } => {
             let mut changed = false;
             let new_arms: Vec<MatchArm<'ast>> = arms
                 .iter()
@@ -121,7 +126,14 @@ fn prune_statement<'ast>(name: &str, stmt: &'ast Statement<'ast>) -> Option<&'as
                     }
                 })
                 .collect();
-            changed.then(|| alloc(Statement::Match { value, arms: new_arms, location: location.clone(), origin: *origin }))
+            changed.then(|| {
+                alloc(Statement::Match {
+                    value,
+                    arms: new_arms,
+                    location: location.clone(),
+                    origin: *origin,
+                })
+            })
         }
         _ => None,
     }

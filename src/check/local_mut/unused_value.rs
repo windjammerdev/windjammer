@@ -94,7 +94,13 @@ impl Walker<'_> {
                     Some(Statement::Match { origin, .. }) => Some(*origin),
                     _ => None,
                 };
-                self.tails.push(Tail { place, at: at.clone(), leaves: Vec::new(), returns, last_origin });
+                self.tails.push(Tail {
+                    place,
+                    at: at.clone(),
+                    leaves: Vec::new(),
+                    returns,
+                    last_origin,
+                });
                 self.tails.len() - 1
             }
         };
@@ -112,10 +118,28 @@ impl Walker<'_> {
 
     /// An `if let` without `else` that is not itself the end of such a block.
     pub(super) fn if_let(&mut self, s: &Statement<'_>) -> Option<Dropped> {
-        let Statement::Match { origin: MatchOrigin::IfLet { else_written: false }, location, .. } = s else { return None };
+        let Statement::Match {
+            origin: MatchOrigin::IfLet {
+                else_written: false,
+            },
+            location,
+            ..
+        } = s
+        else {
+            return None;
+        };
         let returns = self.returns.clone().filter(|_| !self.captures);
-        let at = At { before: self.before.clone(), end: location.clone() };
-        self.tails.push(Tail { place: Place::IfLet, at, leaves: Vec::new(), returns, last_origin: None });
+        let at = At {
+            before: self.before.clone(),
+            end: location.clone(),
+        };
+        self.tails.push(Tail {
+            place: Place::IfLet,
+            at,
+            leaves: Vec::new(),
+            returns,
+            last_origin: None,
+        });
         Some(Dropped::Branch(self.tails.len() - 1))
     }
 
@@ -202,7 +226,10 @@ impl Walker<'_> {
 /// A `loop` the parser made from `while let`.
 pub fn loop_place(body: &[&Statement<'_>]) -> Place {
     match body {
-        [Statement::Match { origin: MatchOrigin::WhileLet, .. }] => Place::WhileLet,
+        [Statement::Match {
+            origin: MatchOrigin::WhileLet,
+            ..
+        }] => Place::WhileLet,
         _ => Place::Loop,
     }
 }
@@ -304,7 +331,12 @@ impl Source<'_> {
         // every arm of a `match` gives a value of one type: the `match` is the value
         let one = values.iter().all(|(l, _)| matches!(&l.ends, Ends::Value(t) if fits(t.as_ref(), first.as_ref())));
         let others = t.leaves.iter().filter(|l| l.ends != Ends::Never).count() > values.len();
-        if t.place != Place::WhileLet && values.len() > 1 && one && !others && t.last_origin == Some(MatchOrigin::Match) {
+        if t.place != Place::WhileLet
+            && values.len() > 1
+            && one
+            && !others
+            && t.last_origin == Some(MatchOrigin::Match)
+        {
             let ty = values.iter().find_map(|(l, _)| match &l.ends {
                 Ends::Value(Some(t)) if *t != Type::Infer => Some(t),
                 _ => None,
