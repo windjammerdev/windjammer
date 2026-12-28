@@ -18,6 +18,9 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 CEILINGS_DEFAULT="$here/test-target-memory-ceilings.txt"
+# Temp files and directories, removed however the script exits (a `die` included).
+tmp_paths=()
+trap 'rm -rf ${tmp_paths[@]+"${tmp_paths[@]}"}' EXIT
 
 # Wrapper mode: cargo runs `$0 RUSTC ARGS...` through RUSTC_WORKSPACE_WRAPPER; one row is appended per compile.
 if [ -n "${WJ_TTM_LOG:-}" ]; then
@@ -35,9 +38,9 @@ if [ -n "${WJ_TTM_LOG:-}" ]; then
   else
     case "$name" in build_script_*) kind=build ;; *) case " $types " in *" bin "*) kind=bin ;; *) kind=lib ;; esac ;; esac
   fi
-  t=$(mktemp)
+  t=$(mktemp); tmp_paths+=("$t")
   /usr/bin/time -f '%M %e' -o "$t" "$rustc" "$@"; rc=$?
-  echo "$kind:$name $(tail -1 "$t")" >> "$WJ_TTM_LOG"; rm -f "$t"
+  echo "$kind:$name $(tail -1 "$t")" >> "$WJ_TTM_LOG"
   exit $rc
 fi
 
@@ -83,17 +86,16 @@ measure() {
   : > "$out"
   # Every unit of the windjammer package (lib, bins, build script, all test targets) compiles again; dependencies are kept.
   cargo clean -q -p windjammer --profile "$profile" || die "cargo clean -p windjammer failed"
-  local log; log=$(mktemp)
+  local log; log=$(mktemp); tmp_paths+=("$log")
   if ! WJ_TTM_LOG=$out RUSTC_WORKSPACE_WRAPPER="$here/$(basename "$0")" cargo test -q -j "$jobs" --profile "$profile" --no-run >"$log" 2>&1; then
-    tail -20 "$log" >&2; rm -f "$log"; die "cargo test --no-run failed"
+    tail -20 "$log" >&2; die "cargo test --no-run failed"
   fi
-  rm -f "$log"
   echo "# sha $(git rev-parse HEAD 2>/dev/null) | $(rustc -V) | profile $profile | -j $jobs | $(nproc) cores" >&2
   sort -k2 -rn "$out" | awk '{ printf "%-36s %6d MB %7.1f s\n", $1, int(($2 + 1023) / 1024), $3 }' >&2
 }
 
 selftest() {
-  local d; d=$(mktemp -d) || die "mktemp -d failed"; local fails=0
+  local d; d=$(mktemp -d) || die "mktemp -d failed"; tmp_paths+=("$d"); local fails=0
   cat > "$d/m" <<'M'
 test:all 2000000
 test:all 1500000
@@ -124,7 +126,6 @@ M
   expect 2 "refused: no measurements"                            -- "$d/empty" "$d/c"
   grep -q 'OVER  test:all .* > ceiling 1000 MB (test:all)' <(check "$d/m" "$d/c" test:all=1000) \
     && echo "pass  the red line names the target, its MB and the ceiling" || { echo "FAIL  red line text"; fails=$((fails + 1)); }
-  rm -rf "$d"
   [ $fails = 0 ] && { echo "selftest: all cases pass"; return 0; }
   echo "selftest: $fails case(s) failed"; return 1
 }
