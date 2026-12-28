@@ -20,6 +20,8 @@ pub struct PkgCrate {
     /// Without a `version`: `write` adds it.
     pub cargo_toml: String,
     pub lib_rs: String,
+    /// The build script: `env!("CARGO_MANIFEST_DIR")` in the mounted files names the package they belong to, as in the package's own build.
+    pub build_rs: String,
     /// Every Rust file the crate mounts (their contents are part of the host key).
     pub inputs: Vec<PathBuf>,
 }
@@ -63,7 +65,7 @@ impl Half {
         let lib_path = self.root.as_ref().map_or("lib.rs".to_string(), |r| r.display().to_string());
         // a root used as it is keeps the edition it was written for
         let edition = self.cargo.get("package").and_then(|p| p.get("edition")).and_then(|e| e.as_str()).filter(|_| self.root.is_some()).unwrap_or("2021");
-        let mut cargo_toml = format!("[package]\nname = \"{dir_name}\"\nedition = \"{edition}\"\npublish = false\n\n[lib]\npath = {lib_path:?}\n\n[dependencies]\n");
+        let mut cargo_toml = format!("[package]\nname = \"{dir_name}\"\nedition = \"{edition}\"\npublish = false\nbuild = \"build.rs\"\n\n[lib]\npath = {lib_path:?}\n\n[dependencies]\n");
         for line in dependency_lines(&self.dir, &self.cargo, &sources) {
             cargo_toml.push_str(&line);
             cargo_toml.push('\n');
@@ -72,7 +74,9 @@ impl Half {
             cargo_toml.push_str(line);
             cargo_toml.push('\n');
         }
-        PkgCrate { dir_name, cargo_toml, lib_rs, inputs: self.inputs }
+        let package_dir = crate::cargo_toml::dependency_management::sanitize_path_for_toml(&std::fs::canonicalize(&self.dir).unwrap_or(self.dir));
+        let build_rs = format!("fn main() {{\n    println!(\"cargo:rerun-if-changed=build.rs\");\n    println!(\"cargo:rustc-env=CARGO_MANIFEST_DIR={{}}\", {package_dir:?});\n}}\n");
+        PkgCrate { dir_name, cargo_toml, lib_rs, build_rs, inputs: self.inputs }
     }
 }
 
@@ -95,6 +99,7 @@ impl PkgHalves {
             s.push_str(&c.dir_name);
             s.push_str(&c.cargo_toml);
             s.push_str(&c.lib_rs);
+            s.push_str(&c.build_rs);
             for f in &c.inputs {
                 s.push_str(&f.display().to_string());
                 s.push_str(&std::fs::read_to_string(f).unwrap_or_default());
@@ -118,6 +123,7 @@ impl PkgHalves {
             let cargo_toml = c.cargo_toml.replacen("[package]\n", &format!("[package]\nversion = \"0.0.0-h{contents:016x}\"\n"), 1);
             std::fs::write(dir.join("Cargo.toml"), cargo_toml).map_err(|e| e.to_string())?;
             std::fs::write(dir.join("lib.rs"), &c.lib_rs).map_err(|e| e.to_string())?;
+            std::fs::write(dir.join("build.rs"), &c.build_rs).map_err(|e| e.to_string())?;
             lines.push(format!("{} = {{ path = \"pkgs/{}\" }}", c.dir_name, c.dir_name));
         }
         Ok(lines)

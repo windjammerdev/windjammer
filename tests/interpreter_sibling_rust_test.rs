@@ -383,3 +383,26 @@ fn an_edit_of_the_sibling_rebuilds_the_host() {
         text(&o)
     );
 }
+
+/// `env!("CARGO_MANIFEST_DIR")` is the package the file belongs to, in the user and in the sibling.
+#[test]
+fn a_rust_half_finds_the_files_of_its_own_package() {
+    let read = |file: &str| {
+        format!(
+            "std::fs::read_to_string(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/{file}\"))\
+             .map_or(0, |t| t.trim().parse::<i64>().unwrap())"
+        )
+    };
+    let tmp = tempfile::TempDir::new().unwrap();
+    package(tmp.path(), "b", &[], RUST_ONLY)
+        .file("size.txt", "40\n")
+        .file(
+            "ffi/mod.rs",
+            &format!("pub fn size() -> i64 {{\n    {}\n}}\n", read("size.txt")),
+        );
+    let body = format!("b::ffi::size() + {}", read("own.txt"));
+    let a = user(tmp.path(), &["b"], "", &body, 43).file("own.txt", "3\n");
+    passes_interpreted(&a, 43);
+    let o = compiled(&a.dir, &[]);
+    assert!(o.status.success(), "{}", text(&o));
+}
