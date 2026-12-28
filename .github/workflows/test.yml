@@ -395,6 +395,11 @@ jobs:
           Remove-Item -Recurse -Force "$env:USERPROFILE\.dotnet" -ErrorAction SilentlyContinue
           Remove-Item -Recurse -Force "$env:ANDROID_HOME" -ErrorAction SilentlyContinue
       
+      - name: Install the wasm32 target (Linux stable leg runs the wasm32 runtime check)
+        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'stable'
+        shell: bash
+        run: rustup target add wasm32-unknown-unknown
+
       - name: Build tests (release mode)
         shell: bash
         # NEVER --all-features here: it enables every *_tests suite feature and compiles out the
@@ -460,6 +465,13 @@ jobs:
           KNOWN_COUNT=$(wc -l < /tmp/known-failures.txt | tr -d ' ')
           echo "✅ No new failures. Known: $KNOWN_COUNT, Actual: $ACTUAL_COUNT"
       
+      - name: Wasm32 runtime check (fails when the target is missing)
+        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'stable'
+        shell: bash
+        env:
+          WJ_REQUIRE_WASM32: "1"
+        run: cargo test --release --test wasm32_runtime_check_test -- --nocapture
+
       - name: Run doctests
         shell: bash
         run: cargo test --release --doc

@@ -17,7 +17,8 @@
 //! (and the browser build) while every native build stays green.
 //!
 //! The check needs the wasm32-unknown-unknown target; where it is not installed the test prints why and returns
-//! (`rustup target add wasm32-unknown-unknown` to run it).
+//! (`rustup target add wasm32-unknown-unknown` to run it). With WJ_REQUIRE_WASM32 set (the Linux CI leg) a missing
+//! target fails the test instead.
 
 use std::path::Path;
 use std::process::Command;
@@ -39,6 +40,10 @@ fn wasm32_installed() -> bool {
 #[test]
 fn the_runtime_checks_for_wasm32_with_default_features() {
     if !wasm32_installed() {
+        assert!(
+            std::env::var_os("WJ_REQUIRE_WASM32").is_none(),
+            "WJ_REQUIRE_WASM32 is set but the wasm32-unknown-unknown target is not installed: the wasm32 dependency gate cannot run"
+        );
         eprintln!(
             "\n!!!!!! SKIPPED !!!!!! the_runtime_checks_for_wasm32_with_default_features: the wasm32-unknown-unknown target is not \
              installed (rustup target add wasm32-unknown-unknown); the wasm32 dependency gate did NOT run\n"
