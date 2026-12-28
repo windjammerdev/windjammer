@@ -10,8 +10,7 @@ pub(crate) fn path_to_toml_string(path: &Path) -> String {
     sanitize_path_for_toml(&abs)
 }
 
-// the TOML writers live in `project_paths` so the package layer can use them too
-pub(crate) use crate::project_paths::{sanitize_path_for_toml, toml_str};
+use crate::project_paths::sanitize_path_for_toml;
 
 /// Find windjammer-runtime path for Cargo.toml dependency
 pub(crate) fn find_windjammer_runtime_path() -> PathBuf {
