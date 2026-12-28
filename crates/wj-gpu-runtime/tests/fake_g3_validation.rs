@@ -157,12 +157,14 @@ fn texture_overflow_is_an_error_in_the_backend_too() {
     let huge = Limits {
         max_buffer_size: u64::MAX,
         max_storage_binding_size: u64::MAX,
+        max_uniform_binding_size: u64::MAX,
         max_texture_dimension: u32::MAX,
         max_workgroups_per_dimension: u32::MAX,
         max_workgroup_size: (u32::MAX, u32::MAX, u32::MAX),
         max_invocations_per_workgroup: u32::MAX,
         max_bind_groups: u32::MAX,
         max_storage_buffers_per_stage: u32::MAX,
+        max_uniform_buffers_per_stage: u32::MAX,
     };
     let mut f = fake().with_limits(huge);
     let desc = TextureDesc { width: u32::MAX, height: u32::MAX, mips: 1, format: wj_gpu::formats::Format::Rgba32Float, render_target: false };
@@ -376,7 +378,11 @@ fn a_workgroup_size_the_device_cannot_read_is_an_error() {
     let wgsl = "override n: u32 = 64;\n@compute @workgroup_size(n) fn main() {}\n";
     let s = d.create_shader(wgsl).unwrap();
     let e = d.create_compute_pipeline(s, "main").unwrap_err();
-    assert!(e.contains("workgroup_size"), "{}", e);
+    assert!(
+        e.contains("workgroup_size") && e.contains("override constant"),
+        "{}",
+        e
+    );
 }
 
 #[test]
@@ -414,4 +420,78 @@ fn storage_buffers_per_stage_are_enforced() {
         "{}",
         e
     );
+}
+
+#[test]
+fn uniform_binding_size_is_enforced() {
+    let mut d = permissive_with(|l| l.max_uniform_binding_size = 64);
+    assert!(d.create_buffer("uniform", 64).is_ok());
+    let e = d.create_buffer("uniform", 65).unwrap_err();
+    assert!(e.contains("uniform binding limit"), "{}", e);
+    assert!(
+        d.create_buffer("storage", 65).is_ok(),
+        "only uniform buffers bind as uniform"
+    );
+}
+
+#[test]
+fn uniform_buffers_per_stage_are_enforced() {
+    let mut d = permissive_with(|l| l.max_uniform_buffers_per_stage = 2);
+    let s = shader_with(&mut d, "1");
+    let p = d.create_compute_pipeline(s, "main").unwrap();
+    let (a, b, c) = (
+        d.create_buffer("uniform", 16).unwrap(),
+        d.create_buffer("uniform", 16).unwrap(),
+        d.create_buffer("uniform", 16).unwrap(),
+    );
+    let st = d.create_buffer("storage", 4).unwrap();
+    assert!(
+        d.dispatch(p, &[(0, 0, a), (0, 1, b), (0, 2, st)], [1, 1, 1])
+            .is_ok(),
+        "a storage buffer does not count"
+    );
+    let e = d
+        .dispatch(p, &[(0, 0, a), (0, 1, b), (0, 2, c)], [1, 1, 1])
+        .unwrap_err();
+    assert!(
+        e.contains("3 uniform buffers") && e.contains("uniform buffers per stage"),
+        "{}",
+        e
+    );
+}
+
+/// WGSL lets whitespace and comments stand between `@`, the attribute name and `(`: an oversized workgroup spelled
+/// that way is refused like any other, and an attribute whose `(` is never closed is an error, never "no size".
+#[test]
+fn workgroup_size_spelled_with_whitespace_or_comments_is_still_enforced() {
+    let mut d = permissive_with(|_| ());
+    for (wgsl, want) in [
+        (
+            "@compute @ workgroup_size(1024) fn main() {}\n",
+            "per-axis limit",
+        ),
+        (
+            "@compute @/*c*/workgroup_size(1024) fn main() {}\n",
+            "per-axis limit",
+        ),
+        ("@compute @workgroup_size(1024 fn main() {}\n", "unclosed"),
+    ] {
+        let s = d.create_shader(wgsl).unwrap();
+        let e = d.create_compute_pipeline(s, "main").unwrap_err();
+        assert!(e.contains(want), "{}: {}", wgsl, e);
+    }
+}
+
+#[test]
+fn a_const_sized_workgroup_is_read_and_checked() {
+    let mut d = permissive_with(|_| ());
+    let s = d
+        .create_shader("const N: u32 = 64u;\n@compute @workgroup_size(N) fn main() {}\n")
+        .unwrap();
+    assert!(d.create_compute_pipeline(s, "main").is_ok());
+    let s = d
+        .create_shader("const N = 512;\n@compute @workgroup_size(N) fn main() {}\n")
+        .unwrap();
+    let e = d.create_compute_pipeline(s, "main").unwrap_err();
+    assert!(e.contains("per-axis limit"), "{}", e);
 }

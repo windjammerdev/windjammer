@@ -231,6 +231,12 @@ fn features_and_limits_are_reported(d: &mut Device) {
         "{:?}",
         l
     );
+    assert!(
+        l.max_uniform_binding_size >= w.max_uniform_binding_size
+            && l.max_uniform_buffers_per_stage >= w.max_uniform_buffers_per_stage,
+        "{:?}",
+        l
+    );
     assert!(!d.adapter_info().name.is_empty());
     // Asking twice gives the same answer: the reports are facts of the open device, not probes.
     assert_eq!(d.features(), d.features());
@@ -473,7 +479,8 @@ mod real_only {
             "{{\n  \"adapter_info\": {{\"name\": {}, \"backend\": {}, \"driver\": {}, \"device_type\": {}, \"vendor_id\": {}, \"device_id\": {}}},\n  \
              \"limits\": {{\"max_buffer_size\": {}, \"max_storage_binding_size\": {}, \"max_texture_dimension\": {}, \
              \"max_workgroups_per_dimension\": {}, \"max_workgroup_size\": [{}, {}, {}], \"max_invocations_per_workgroup\": {}, \
-             \"max_bind_groups\": {}, \"max_storage_buffers_per_stage\": {}}},\n  \
+             \"max_bind_groups\": {}, \"max_storage_buffers_per_stage\": {}, \
+             \"max_uniform_binding_size\": {}, \"max_uniform_buffers_per_stage\": {}}},\n  \
              \"features\": {{\"shader_f16\": {}, \"shader_f64\": {}, \"timestamp_query\": {}, \"precise_math\": {}}}\n}}\n",
             s(&i.name),
             s(&i.backend),
@@ -491,6 +498,8 @@ mod real_only {
             l.max_invocations_per_workgroup,
             l.max_bind_groups,
             l.max_storage_buffers_per_stage,
+            l.max_uniform_binding_size,
+            l.max_uniform_buffers_per_stage,
             f.shader_f16,
             f.shader_f64,
             f.timestamp_query,

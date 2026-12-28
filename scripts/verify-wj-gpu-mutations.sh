@@ -126,6 +126,15 @@ mutants() {
     # G6b: a .wji parameter type drifts from the crate (u32 where the crate takes u64)
     mutant g6b-type $C/wj_gpu.wji 's/offset: u64, len: u64\)/offset: u64, len: u32)/' \
         g6b_the_wji_matches_the_crate_type_for_type --test g6_boundary g6b_the_wji_matches_the_crate_type_for_type
+    # G6b: a public method in a second `impl Device` block (the gate once read only the first block)
+    mutant g6b-impls $C/src/device.rs 's/\z/\nimpl Device {\n    pub fn unlisted(&self) -> u32 {\n        0\n    }\n}\n/' \
+        g6b_the_wji_matches_the_crate_type_for_type --test g6_boundary g6b_the_wji_matches_the_crate_type_for_type
+    # G6b: a `pub const fn` Device method (the gate once matched only the text `pub fn `)
+    mutant g6b-qualified $C/src/device.rs 's/\n(impl Device \{\n)/\n$1    pub const fn unlisted(&self) -> u32 {\n        0\n    }\n/' \
+        g6b_the_wji_matches_the_crate_type_for_type --test g6_boundary g6b_the_wji_matches_the_crate_type_for_type
+    # G6b: a pub fn on the .wji outside `impl Device` (the gate once read only the first `impl Device` block there)
+    mutant g6b-stray $C/wj_gpu.wji 's/\z/\npub fn stray() -> u32\n/' \
+        g6b_the_wji_matches_the_crate_type_for_type --test g6_boundary g6b_the_wji_matches_the_crate_type_for_type
     # G6 (module): the backend module made public
     mutant g6-pubmod $C/src/lib.rs 's/\nmod wgpu_backend;/\npub mod wgpu_backend;/' \
         the_wgpu_backend_module_is_private --test g6_boundary
@@ -150,6 +159,18 @@ mutants() {
     # Limits: the per-axis workgroup size check is gone
     mutant workgroup-axis $C/src/device.rs 's/if x > mx \|\| y > my \|\| z > mz \{/if false {/' \
         workgroup_size_is_enforced_per_axis --test fake_g3_validation workgroup_size_is_enforced_per_axis
+    # Limits: `@ workgroup_size` and `@/*c*/workgroup_size` are not read as the attribute (exact text only)
+    mutant wgsl-attr-ws $C/src/wgsl_scan.rs 's/let name_at = skip_ws\(&src, i \+ p \+ 1\);/let name_at = i + p + 1;/' \
+        workgroup_size_spelled_with_whitespace_or_comments_is_still_enforced --test fake_g3_validation workgroup_size_spelled_with_whitespace_or_comments_is_still_enforced
+    # Limits: an unclosed `@workgroup_size(` reads as "no size" instead of an error
+    mutant wgsl-unclosed $C/src/wgsl_scan.rs 's/let close = matching_paren\(&src, open\)\s*\.ok_or_else\(\|\| "\@workgroup_size has an unclosed `\(`"\.to_string\(\)\)\?;/let Some(close) = matching_paren(&src, open) else { return Ok(None) };/' \
+        workgroup_size_spelled_with_whitespace_or_comments_is_still_enforced --test fake_g3_validation workgroup_size_spelled_with_whitespace_or_comments_is_still_enforced
+    # Limits: a uniform buffer past max_uniform_binding_size is created
+    mutant uniform-binding $C/src/device.rs 's/if kind == BufferKind::Uniform && size > self\.limits\.max_uniform_binding_size \{/if false {/' \
+        uniform_binding_size_is_enforced --test fake_g3_validation uniform_binding_size_is_enforced
+    # Limits: uniform buffers per stage are not counted
+    mutant uniform-count $C/src/device.rs 's/if uniform > self\.limits\.max_uniform_buffers_per_stage \{/if uniform > u32::MAX - 1 {/' \
+        uniform_buffers_per_stage_are_enforced --test fake_g3_validation uniform_buffers_per_stage_are_enforced
     # Limits: invocations per workgroup are not checked
     mutant invocations $C/src/device.rs 's/if invocations > self\.limits\.max_invocations_per_workgroup as u64 \{/if invocations > u64::MAX - 1 {/' \
         invocations_per_workgroup_are_enforced --test fake_g3_validation invocations_per_workgroup_are_enforced
@@ -195,7 +216,7 @@ if [ "${1:-}" = "--self-test" ]; then
     echo "self-test ok: g2 and g3 killed back to back, files restored"
     exit 0
 fi
-IDS="g2 software-ids g3 strand g4 g6 g6-backend g6-wji g6b g6b-type g6-pubmod g11 lifetime cross-device serial-wrap features storage-binding workgroup-axis invocations bind-group storage-count range overflow rowmul threads generation swap substring"
+IDS="g2 software-ids g3 strand g4 g6 g6-backend g6-wji g6b g6b-type g6b-impls g6b-qualified g6b-stray g6-pubmod g11 lifetime cross-device serial-wrap features storage-binding uniform-binding workgroup-axis wgsl-attr-ws wgsl-unclosed invocations bind-group storage-count uniform-count range overflow rowmul threads generation swap substring"
 REAL_IDS="lifecycle-drop lifecycle-open instance-per-open device-leak info-ids depth-always dispatch-short open-admits-software"
 if [ "${1:-}" = "--list" ]; then echo "$IDS"; echo "$REAL_IDS"; exit 0; fi
 if [ "${1:-}" = "--real" ]; then

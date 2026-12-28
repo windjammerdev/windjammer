@@ -275,6 +275,12 @@ impl Device {
                 size, self.limits.max_storage_binding_size
             ));
         }
+        if kind == BufferKind::Uniform && size > self.limits.max_uniform_binding_size {
+            return Err(format!(
+                "uniform buffer of {} bytes exceeds the {} byte uniform binding limit",
+                size, self.limits.max_uniform_binding_size
+            ));
+        }
         let id = self.backend.create_buffer(kind, size)?;
         self.alloc(
             ResourceKind::Buffer,
@@ -474,7 +480,7 @@ impl Device {
 
     fn resolve_binds(&self, binds: &[(u32, u32, Handle)]) -> Result<Vec<BindEntry>, String> {
         let mut out = Vec::new();
-        let mut storage = 0u32;
+        let (mut storage, mut uniform) = (0u32, 0u32);
         for (group, binding, h) in binds {
             if *group >= self.limits.max_bind_groups {
                 return Err(format!(
@@ -490,8 +496,10 @@ impl Device {
                 Some((ResourceKind::Texture, id)) if slot.generation == h.generation => BindTarget::Texture(id),
                 _ => return Err(format!("binding ({},{}) names a released or non-bindable handle", group, binding)),
             };
-            if slot.buf_kind == Some(BufferKind::Storage) {
-                storage += 1;
+            match slot.buf_kind {
+                Some(BufferKind::Storage) => storage += 1,
+                Some(BufferKind::Uniform) => uniform += 1,
+                _ => {}
             }
             out.push(BindEntry { group: *group, binding: *binding, target });
         }
@@ -499,6 +507,12 @@ impl Device {
             return Err(format!(
                 "pass binds {} storage buffers, over the {} storage buffers per stage limit",
                 storage, self.limits.max_storage_buffers_per_stage
+            ));
+        }
+        if uniform > self.limits.max_uniform_buffers_per_stage {
+            return Err(format!(
+                "pass binds {} uniform buffers, over the {} uniform buffers per stage limit",
+                uniform, self.limits.max_uniform_buffers_per_stage
             ));
         }
         Ok(out)

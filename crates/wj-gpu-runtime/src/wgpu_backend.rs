@@ -296,6 +296,7 @@ impl WgpuBackend {
         let limits = Limits {
             max_buffer_size: l.max_buffer_size,
             max_storage_binding_size: l.max_storage_buffer_binding_size,
+            max_uniform_binding_size: l.max_uniform_buffer_binding_size as u64,
             max_texture_dimension: l.max_texture_dimension_2d,
             max_workgroups_per_dimension: l.max_compute_workgroups_per_dimension,
             max_workgroup_size: (
@@ -306,6 +307,7 @@ impl WgpuBackend {
             max_invocations_per_workgroup: l.max_compute_invocations_per_workgroup,
             max_bind_groups: l.max_bind_groups,
             max_storage_buffers_per_stage: l.max_storage_buffers_per_shader_stage,
+            max_uniform_buffers_per_stage: l.max_uniform_buffers_per_shader_stage,
         };
         // Request every optional feature the adapter has among the ones we report, so what `features()` says is on is on.
         let wanted = wgpu::Features::SHADER_F16

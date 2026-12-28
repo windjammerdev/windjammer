@@ -1,7 +1,9 @@
-//! Just enough WGSL reading for `Device` to enforce the workgroup-size limits before a backend sees a pipeline:
-//! the literal `@workgroup_size(x, y, z)` of one entry point. Not a WGSL parser; the backend still validates the shader.
+//! Just enough WGSL reading for `Device` to enforce the workgroup-size limits before a backend sees a pipeline: the
+//! `@workgroup_size(x, y, z)` attribute of one entry point, its arguments integer literals or module-scope `const`s
+//! with literal values. Not a WGSL parser; the backend still validates the shader.
 
-/// Comments removed (`//` to the end of the line, `/* */` nested), so a commented-out attribute is not read.
+/// Comments removed (`//` to the end of the line, `/* */` nested), so a commented-out attribute is not read. A block
+/// comment becomes one space: in WGSL a comment separates tokens like whitespace does.
 fn strip_comments(src: &str) -> String {
     let b = src.as_bytes();
     let mut out = String::with_capacity(src.len());
@@ -41,6 +43,56 @@ fn is_ident_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
 
+/// The byte offset of the first non-whitespace character at or after `at`.
+fn skip_ws(src: &str, at: usize) -> usize {
+    src.len() - src[at..].trim_start().len()
+}
+
+/// The byte offset just past the identifier that starts at `at` (`at` itself when none does).
+fn ident_end(src: &str, at: usize) -> usize {
+    at + src.as_bytes()[at..]
+        .iter()
+        .take_while(|c| is_ident_byte(**c))
+        .count()
+}
+
+/// The offset of the `)` that closes the `(` at `open`, if any.
+fn matching_paren(src: &str, open: usize) -> Option<usize> {
+    let mut depth = 0u32;
+    for (i, c) in src.bytes().enumerate().skip(open) {
+        match c {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Split at commas outside parentheses; empty parts (a trailing comma) dropped.
+fn split_args(args: &str) -> Vec<&str> {
+    let (mut parts, mut depth, mut start) = (Vec::new(), 0i32, 0usize);
+    for (i, c) in args.bytes().enumerate() {
+        match c {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b',' if depth == 0 => {
+                parts.push(args[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(args[start..].trim());
+    parts.retain(|p| !p.is_empty());
+    parts
+}
+
 /// A WGSL integer literal (decimal or `0x` hex, optional `u` / `i` suffix).
 fn literal(arg: &str) -> Option<u32> {
     let t = arg.trim();
@@ -54,54 +106,112 @@ fn literal(arg: &str) -> Option<u32> {
     }
 }
 
+/// How a name used as a workgroup-size argument is declared at module scope.
+enum Decl<'s> {
+    /// `const name [: type] = expr;`, with its initializer.
+    Const(&'s str),
+    /// `override name ...`: its value is set when the pipeline is made, after this check.
+    Override,
+}
+
+fn declaration<'s>(src: &'s str, name: &str) -> Option<Decl<'s>> {
+    let b = src.as_bytes();
+    for keyword in ["const", "override"] {
+        for (at, _) in src.match_indices(keyword) {
+            let end = at + keyword.len();
+            if (at > 0 && is_ident_byte(b[at - 1])) || (end < b.len() && is_ident_byte(b[end])) {
+                continue;
+            }
+            let n = skip_ws(src, end);
+            let n_end = ident_end(src, n);
+            if &src[n..n_end] != name {
+                continue;
+            }
+            if keyword == "override" {
+                return Some(Decl::Override);
+            }
+            let rest = &src[n_end..];
+            let init = rest.find('=')?;
+            let stop = rest[init..]
+                .find(';')
+                .map(|s| init + s)
+                .unwrap_or(rest.len());
+            return Some(Decl::Const(rest[init + 1..stop].trim()));
+        }
+    }
+    None
+}
+
+/// One argument's value: an integer literal, or a module-scope `const` whose initializer is one (followed through
+/// other consts, a few levels deep).
+fn argument(src: &str, entry: &str, arg: &str) -> Result<u32, String> {
+    let mut expr = arg;
+    for _ in 0..8 {
+        if let Some(v) = literal(expr) {
+            return Ok(v);
+        }
+        match declaration(src, expr) {
+            Some(Decl::Const(init)) => expr = init,
+            Some(Decl::Override) => {
+                return Err(format!(
+                    "entry point `{}`: @workgroup_size argument `{}` is an override constant, set only when the \
+                     pipeline is made; wj_gpu checks workgroup sizes against the device limits first, so use an \
+                     integer literal or a const",
+                    entry, arg
+                ))
+            }
+            None => break,
+        }
+    }
+    Err(format!(
+        "entry point `{}`: @workgroup_size argument `{}` is neither an integer literal nor a module-scope const with a \
+         literal value; wj_gpu checks workgroup sizes against the device limits and cannot evaluate it",
+        entry, arg
+    ))
+}
+
+/// The name of the function an attribute belongs to: the first `fn` keyword after it.
+fn function_after(tail: &str) -> Option<&str> {
+    let tb = tail.as_bytes();
+    let mut k = 0usize;
+    loop {
+        let s = k + tail[k..].find("fn")?;
+        let e = s + 2;
+        let before_ok = s == 0 || !is_ident_byte(tb[s - 1]);
+        let after_ok = e < tb.len() && !is_ident_byte(tb[e]);
+        if before_ok && after_ok {
+            let n = skip_ws(tail, e);
+            return Some(&tail[n..ident_end(tail, n)]);
+        }
+        k = e;
+    }
+}
+
 /// The `@workgroup_size` of the entry point `entry`: `Ok(None)` when no function of that name carries one (the backend
-/// reports that), `Err` when its arguments are not integer literals (an override constant cannot be checked here).
+/// reports that), `Err` when an attribute has no closed argument list or its arguments cannot be evaluated here.
+/// Whitespace and comments may stand between `@`, the attribute name and `(`, as WGSL allows.
 pub(crate) fn workgroup_size(wgsl: &str, entry: &str) -> Result<Option<(u32, u32, u32)>, String> {
     let src = strip_comments(wgsl);
-    let mut rest = src.as_str();
-    while let Some(at) = rest.find("@workgroup_size") {
-        let after = &rest[at + "@workgroup_size".len()..];
-        let open = after.trim_start();
-        let Some(args_start) = open.strip_prefix('(') else {
-            rest = after;
-            continue;
-        };
-        let Some(close) = args_start.find(')') else {
-            return Ok(None);
-        };
-        let args = &args_start[..close];
-        let tail = &args_start[close + 1..];
-        rest = tail;
-        // The function this attribute belongs to: the first `fn` keyword after it.
-        let tb = tail.as_bytes();
-        let mut k = 0usize;
-        let name = loop {
-            let Some(p) = tail[k..].find("fn") else {
-                break None;
-            };
-            let s = k + p;
-            let e = s + 2;
-            let before_ok = s == 0 || !is_ident_byte(tb[s - 1]);
-            let after_ok = e < tb.len() && !is_ident_byte(tb[e]);
-            if before_ok && after_ok {
-                let n: String = tail[e..]
-                    .trim_start()
-                    .bytes()
-                    .take_while(|c| is_ident_byte(*c))
-                    .map(char::from)
-                    .collect();
-                break Some(n);
-            }
-            k = e;
-        };
-        if name.as_deref() != Some(entry) {
+    let mut i = 0usize;
+    while let Some(p) = src[i..].find('@') {
+        let name_at = skip_ws(&src, i + p + 1);
+        let name_end = ident_end(&src, name_at);
+        i = name_end.max(i + p + 1);
+        if &src[name_at..name_end] != "workgroup_size" {
             continue;
         }
-        let parts: Vec<&str> = args
-            .split(',')
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-            .collect();
+        let open = skip_ws(&src, name_end);
+        if !src[open..].starts_with('(') {
+            return Err("@workgroup_size has no argument list".to_string());
+        }
+        let close = matching_paren(&src, open)
+            .ok_or_else(|| "@workgroup_size has an unclosed `(`".to_string())?;
+        let args = &src[open + 1..close];
+        i = close + 1;
+        if function_after(&src[i..]) != Some(entry) {
+            continue;
+        }
+        let parts = split_args(args);
         if parts.is_empty() || parts.len() > 3 {
             return Err(format!(
                 "entry point `{}` has a malformed @workgroup_size({})",
@@ -110,14 +220,8 @@ pub(crate) fn workgroup_size(wgsl: &str, entry: &str) -> Result<Option<(u32, u32
             ));
         }
         let mut dims = [1u32; 3];
-        for (i, p) in parts.iter().enumerate() {
-            dims[i] = literal(p).ok_or_else(|| {
-                format!(
-                    "entry point `{}`: @workgroup_size argument `{}` is not an integer literal; wj_gpu checks workgroup sizes \
-                     against the device limits and cannot check an override constant",
-                    entry, p
-                )
-            })?;
+        for (d, p) in parts.iter().enumerate() {
+            dims[d] = argument(&src, entry, p)?;
         }
         return Ok(Some((dims[0], dims[1], dims[2])));
     }
@@ -139,10 +243,58 @@ mod tests {
             workgroup_size("@compute @workgroup_size(4) fn main_x() {}", "main").unwrap(),
             None
         );
-        assert!(workgroup_size(
+        let e = workgroup_size(
             "override n: u32 = 4; @compute @workgroup_size(n) fn main() {}",
-            "main"
+            "main",
         )
-        .is_err());
+        .unwrap_err();
+        assert!(e.contains("override constant"), "{}", e);
+    }
+
+    #[test]
+    fn whitespace_and_comments_inside_the_attribute_are_read() {
+        for src in [
+            "@compute @ workgroup_size(1024) fn main() {}",
+            "@compute @/*c*/workgroup_size(1024) fn main() {}",
+            "@compute @workgroup_size /* x */ (\n  1024 , // y\n) fn main() {}",
+            "@compute @\n\tworkgroup_size\n(1024u,) fn main() {}",
+        ] {
+            assert_eq!(
+                workgroup_size(src, "main").unwrap(),
+                Some((1024, 1, 1)),
+                "{}",
+                src
+            );
+        }
+    }
+
+    #[test]
+    fn an_unclosed_or_missing_argument_list_is_an_error() {
+        for src in [
+            "@compute @workgroup_size(1024 fn main() {}",
+            "@compute @workgroup_size((1024) fn main() {}",
+            "@compute @workgroup_size fn main() {}",
+        ] {
+            assert!(workgroup_size(src, "main").is_err(), "{}", src);
+        }
+    }
+
+    #[test]
+    fn module_consts_are_followed_and_other_names_are_errors() {
+        let src =
+            "const W: u32 = 0x10u;\nconst H = W;\n@compute @workgroup_size(W, H, 2) fn main() {}";
+        assert_eq!(workgroup_size(src, "main").unwrap(), Some((16, 16, 2)));
+        let e = workgroup_size("@compute @workgroup_size(n) fn main() {}", "main").unwrap_err();
+        assert!(
+            e.contains("neither an integer literal nor a module-scope const"),
+            "{}",
+            e
+        );
+        let e = workgroup_size(
+            "const A = B; const B = A; @compute @workgroup_size(A) fn main() {}",
+            "main",
+        )
+        .unwrap_err();
+        assert!(e.contains("neither"), "{}", e);
     }
 }

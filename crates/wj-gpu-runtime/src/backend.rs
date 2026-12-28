@@ -25,6 +25,8 @@ pub struct Limits {
     pub max_buffer_size: u64,
     /// Largest storage buffer: every binding binds a whole buffer, so a storage buffer past this can never be bound.
     pub max_storage_binding_size: u64,
+    /// Largest uniform buffer, for the same reason.
+    pub max_uniform_binding_size: u64,
     /// Largest texture width or height.
     pub max_texture_dimension: u32,
     /// Largest workgroup count of one dispatch, per axis.
@@ -37,6 +39,8 @@ pub struct Limits {
     pub max_bind_groups: u32,
     /// Most storage buffers one pass binds (counted over the whole pass, so it holds for every stage).
     pub max_storage_buffers_per_stage: u32,
+    /// Most uniform buffers one pass binds (counted the same way).
+    pub max_uniform_buffers_per_stage: u32,
 }
 
 impl Limits {
@@ -44,12 +48,14 @@ impl Limits {
     pub const WEBGPU_DEFAULT: Limits = Limits {
         max_buffer_size: 256 * 1024 * 1024,
         max_storage_binding_size: 128 * 1024 * 1024,
+        max_uniform_binding_size: 64 * 1024,
         max_texture_dimension: 8192,
         max_workgroups_per_dimension: 65535,
         max_workgroup_size: (256, 256, 64),
         max_invocations_per_workgroup: 256,
         max_bind_groups: 4,
         max_storage_buffers_per_stage: 8,
+        max_uniform_buffers_per_stage: 12,
     };
 }
 

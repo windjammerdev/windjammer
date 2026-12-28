@@ -16,7 +16,7 @@ logic (validation, readback padding, handle bookkeeping) through the fake. They 
 | G4 render golden | OPEN until a hardware run. The design's case is in place: `conformance::real_only::draw_indexed_37x23_ids_and_depth_at_named_texels` makes one `draw_indexed` of two triangles with distinct ids and depths (near id 22 at 0.25 first, far id 11 at 0.75 second) into 37x23 rgba32float + r32uint + depth32float and checks the exact id, depth bits and color at five named texels: far only, near only, near over far (only the depth test keeps it), and two left at the clear. Every named texel center is at least 2 texels from every edge. Green on lavapipe; mutant `depth-always` (real). `draw_indexed_37x23_into_three_targets` (one triangle, every texel equal; green on the M5 Metal run of #96) still checks every texel and the row-padding strip, which also runs in `fake_g4_readback_padding`. The fake does not rasterize, so the golden is real-only | `draw_indexed` into 37x23 r32uint + rgba32float + depth32float on a real GPU, exact IDs and depth at known pixels |
 | G5 precise math | OPEN, not started | the Metal probe and patch |
 | G6 no leak | CLOSED here: `g6_boundary` scans the whole public surface and the `.wji`, with self-tests and mutants | n/a |
-| G6b surface matches | CLOSED here: `g6_boundary::g6b_the_wji_matches_the_crate_type_for_type` checks the hand-written `wj_gpu.wji` against `impl Device` and the public structs (see below), with self-tests and mutants `g6b`, `g6b-type` | n/a |
+| G6b surface matches | CLOSED here: `g6_boundary::g6b_the_wji_matches_the_crate_type_for_type` checks the hand-written `wj_gpu.wji` against `impl Device` and the public structs (see below), with self-tests and mutants `g6b`, `g6b-type`, `g6b-impls`, `g6b-qualified`, `g6b-stray` | n/a |
 | G11 equivalence | OPEN (`fake_g11_stand_in` is a stand-in: the fake computes its own golden) | each golden runs interpreted and compiled with equal outputs (ADR-0022) |
 
 The wgpu path (`src/wgpu_backend.rs`) implements every `Backend` operation: buffers (aligned and read-modify-write
@@ -31,23 +31,26 @@ A `Handle` is a value `{device, index, generation}`. `device` is the serial of t
 process-wide counter that is an `Err` when spent (never a wrap), so a handle from another device, or a forged one, is an `Err`
 ("belongs to another device"), never another device's resource.
 
-Limits enforced by `Device` (the backend's own limits, so the fake and wgpu agree): buffer size, storage binding size (at
-create, for storage buffers), texture dimension, workgroups per dimension (at dispatch), workgroup size per axis and
-invocations per workgroup (at `create_compute_pipeline`, read from the entry point's literal `@workgroup_size`; an
-override-sized workgroup is an `Err`, not a pass), bind group index, and storage buffers per stage (counted per pass, which is
-conservative: a pass's compute stage is its only stage).
+Limits enforced by `Device` (the backend's own limits, so the fake and wgpu agree): buffer size, storage and uniform binding
+size (at create, for storage and uniform buffers), texture dimension, workgroups per dimension (at dispatch), workgroup size
+per axis and invocations per workgroup (at `create_compute_pipeline`, read from the entry point's `@workgroup_size`: integer
+literals or module-scope `const`s with a literal value, whitespace and comments allowed inside the attribute; an
+`override`-sized workgroup or an unclosed attribute is an `Err`, not a pass), bind group index, and storage and uniform buffers
+per stage (counted per pass, which is conservative: a pass's compute stage is its only stage).
 
 `real_only::profile_dump` writes the adapter's info, limits and features as JSON to `$WJ_GPU_PROFILE_OUT`, else
 `$CARGO_TARGET_TMPDIR/wj_gpu_profile.json`, and prints it.
 
-G6b (`wj_gpu.wji` against the crate): the `.wji` is hand-written. For each method in its `impl Device` the crate must have a
-public `Device` method of that name with the same receiver, parameter names and types, and return type, Rust types read
+G6b (`wj_gpu.wji` against the crate): the `.wji` is hand-written. For each method in its `impl Device` blocks the crate must
+have a public `Device` method (read from every `impl Device` block in every file under `src/`, with any of `const`, `async`,
+`unsafe`, `extern` before `fn`) of that name with the same receiver, parameter names and types, and return type, Rust types read
 under the surface mapping (`&str` and `String` are `string`, `&[T]` is `&Vec<T>`, lifetimes dropped). Each struct with fields
 must have exactly those public fields in the crate, type for type, and no private one; a struct written `{}` must have no
-public field. Every crate struct a signature names must be declared on the `.wji`; no test-only name (`FakeBackend`,
+public field; an enum or type alias on the `.wji` must be one of the crate. No `pub fn` may stand outside `impl Device` on the
+`.wji`. Every crate struct, enum or type alias a signature names must be declared on the `.wji`; no test-only name (`FakeBackend`,
 `open_fake`, `open_allowing_software`, `lifecycle_counters`, `new`, `Backend`, ...) may appear. Every public `Device` method
 must be on the `.wji`, test-only, or on the not-yet-surfaced list (`create_render_pipeline`, `dispatch`, `render`: their
-argument types have no settled surface spelling). G6b does NOT check: doc comments, behaviour, free functions or methods of
+argument types have no settled surface spelling). G6b does NOT check: doc comments, behaviour, the crate's free functions or methods of
 types other than `Device`, generic or `where` clauses, or that the `.wji` is byte-equal to what `wj rust-surface` would
 generate (the generator collects only free `fn` items and `pub use`, not methods or struct fields).
 
@@ -86,6 +89,9 @@ Commands 2 and 3 are required because the fake-backend tests never compile the w
 | g6-wji | a wgpu type on the `.wji` | same |
 | g6b | `pub fn open_fake() -> Result<Device, string>` planted on the `.wji` | `g6_boundary::g6b_the_wji_matches_the_crate_type_for_type` |
 | g6b-type | `read_buffer`'s `len` is `u32` on the `.wji` (the crate takes `u64`) | same |
+| g6b-impls | an unlisted public method in a second `impl Device` block in `device.rs` | same |
+| g6b-qualified | an unlisted `pub const fn` method in `impl Device` | same |
+| g6b-stray | `pub fn stray() -> u32` on the `.wji` outside `impl Device` | same |
 | g6-pubmod | `wgpu_backend` made a public module | `g6_boundary::the_wgpu_backend_module_is_private` |
 | g11 | the iota program is off by one | `fake_g11_stand_in::fake_iota_matches_the_cpu_reference` |
 | lifetime | release does not bump the generation | `lifetime::a_reused_slot_does_not_resurrect_the_old_handle` |
@@ -93,10 +99,14 @@ Commands 2 and 3 are required because the fake-backend tests never compile the w
 | serial-wrap | device serials wrap instead of running out | `device::tests::device_serials_are_an_error_when_spent_never_a_wrap` |
 | features | the fake reports f16 whatever it was built with | `fake_g3_validation::a_fake_without_f16_reports_no_f16` |
 | storage-binding | a storage buffer past `max_storage_binding_size` is created | `fake_g3_validation::storage_binding_size_is_enforced` |
+| uniform-binding | a uniform buffer past `max_uniform_binding_size` is created | `fake_g3_validation::uniform_binding_size_is_enforced` |
 | workgroup-axis | the per-axis workgroup size check is gone | `fake_g3_validation::workgroup_size_is_enforced_per_axis` |
+| wgsl-attr-ws | `@ workgroup_size` and `@/*c*/workgroup_size` are not read as the attribute | `fake_g3_validation::workgroup_size_spelled_with_whitespace_or_comments_is_still_enforced` |
+| wgsl-unclosed | an unclosed `@workgroup_size(` reads as "no size" | same |
 | invocations | invocations per workgroup are not checked | `fake_g3_validation::invocations_per_workgroup_are_enforced` |
 | bind-group | bind group indices past `max_bind_groups` are accepted | `fake_g3_validation::bind_group_index_is_enforced` |
 | storage-count | storage buffers per stage are not counted | `fake_g3_validation::storage_buffers_per_stage_are_enforced` |
+| uniform-count | uniform buffers per stage are not counted | `fake_g3_validation::uniform_buffers_per_stage_are_enforced` |
 | range | `Device` drops its buffer range check | `fake_g3_validation::device_range_checks_do_not_depend_on_the_backend` |
 | overflow | `offset + len` wraps | `fake_g3_validation::buffer_offset_plus_len_overflow_is_an_error` |
 | rowmul | row bytes multiply without a check | `fake_g4_readback_padding::row_arithmetic_overflow_is_an_error_not_a_panic` |

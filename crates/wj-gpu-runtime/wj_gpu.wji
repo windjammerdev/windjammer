@@ -27,12 +27,14 @@ pub struct AdapterInfo {
 pub struct Limits {
     pub max_buffer_size: u64,
     pub max_storage_binding_size: u64,
+    pub max_uniform_binding_size: u64,
     pub max_texture_dimension: u32,
     pub max_workgroups_per_dimension: u32,
     pub max_workgroup_size: (u32, u32, u32),
     pub max_invocations_per_workgroup: u32,
     pub max_bind_groups: u32,
     pub max_storage_buffers_per_stage: u32,
+    pub max_uniform_buffers_per_stage: u32,
 }
 
 pub struct Features {
