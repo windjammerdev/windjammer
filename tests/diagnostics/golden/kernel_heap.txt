@@ -1,0 +1,8 @@
+error[WJ0300]: `Vec<f32>` allocates on the heap, which device code cannot do
+  --> kernel_heap.wj:4:10
+  |
+4 | fn total(xs: Vec<f32>) -> f32 {
+  |          ^^^^^^^^^^^^ heap type in device code
+  = help: use a fixed-size array `[T; N]`, or a `Buffer<T>` parameter for device memory
+  = note: kernels run on the device, where there is no allocator
+  = explain: wj explain WJ0300

@@ -1,0 +1,8 @@
+error[WJ0301]: strings are not available in device code
+  --> kernel_string.wj:5:17
+  |
+5 |     let label = "lane"
+  |                 ^^^^^^ a string in device code
+  = help: pass numbers, or a fixed-size array of codes, and format text on the host
+  = note: a string needs a heap allocation and text handling that the device does not have
+  = explain: wj explain WJ0301

@@ -1,0 +1,15 @@
+// expect: WJ0305
+// oracle: check
+@kernel
+fn steps(n: u32) -> u32 {
+    let mut v = n
+    let mut k = 0u32
+    while v > 1u32 {
+//~@11+8 ERROR WJ0305 a `while` loop is
+        v = v / 2u32
+        k = k + 1u32
+    }
+    k
+}
+
+fn main() {}

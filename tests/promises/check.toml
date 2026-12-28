@@ -452,6 +452,61 @@ exit = 1
 stdout_has = ["\"code\": \"WJ0212\"", "the closure changes its parameter `x`", "return the new value"]
 
 [[case]]
+name = "check rejects a heap type in a kernel (WJ0300)"
+polarity = "negative"
+files = { "k.wj" = "@kernel\nfn total(xs: Vec<f32>) -> f32 {\n    xs[0]\n}\n\nfn main() {}\n" }
+args = ["check", "--json", "{w}/k.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0300\"", "allocates on the heap"]
+
+[[case]]
+name = "check rejects a string in a kernel (WJ0301)"
+polarity = "negative"
+files = { "k.wj" = "@kernel\nfn tag(x: u32) -> u32 {\n    let label = \"lane\"\n    x\n}\n\nfn main() {}\n" }
+args = ["check", "--json", "{w}/k.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0301\"", "strings are not available in device code"]
+
+[[case]]
+name = "check rejects a function pointer in a kernel (WJ0302)"
+polarity = "negative"
+files = { "k.wj" = "@kernel\nfn apply(f: fn(f32) -> f32, x: f32) -> f32 {\n    x\n}\n\nfn main() {}\n" }
+args = ["check", "--json", "{w}/k.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0302\"", "is dispatched at run time"]
+
+[[case]]
+name = "check rejects recursion in device code (WJ0303)"
+polarity = "negative"
+files = { "k.wj" = "@kernel\nfn depth(n: u32) -> u32 {\n    if n == 0u32 {\n        return 0u32\n    }\n    depth(n - 1u32) + 1u32\n}\n\nfn main() {}\n" }
+args = ["check", "--json", "{w}/k.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0303\"", "device code cannot recurse"]
+
+[[case]]
+name = "check rejects a panic in a kernel (WJ0304)"
+polarity = "negative"
+files = { "k.wj" = "@kernel\nfn pick(i: u32) -> u32 {\n    if i > 3u32 {\n        panic(\"lane out of range\")\n    }\n    i\n}\n\nfn main() {}\n" }
+args = ["check", "--json", "{w}/k.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0304\"", "can panic, which device code cannot do"]
+
+[[case]]
+name = "check rejects a `while` loop in a kernel (WJ0305)"
+polarity = "negative"
+files = { "k.wj" = "@kernel\nfn steps(n: u32) -> u32 {\n    let mut v = n\n    let mut k = 0u32\n    while v > 1u32 {\n        v = v / 2u32\n        k = k + 1u32\n    }\n    k\n}\n\nfn main() {}\n" }
+args = ["check", "--json", "{w}/k.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0305\"", "is not part of the device subset"]
+
+[[case]]
+name = "check accepts a kernel in the device subset (WJ0300-WJ0305)"
+polarity = "positive"
+files = { "k.wj" = "fn twice(x: f32) -> f32 {\n    x * 2.0\n}\n\n@kernel\nfn total(xs: [f32; 4]) -> f32 {\n    twice(xs[0]) + xs[3]\n}\n\nfn main() {\n    println(\"${total([1.0, 2.0, 3.0, 4.0])}\")\n}\n" }
+args = ["check", "{w}/k.wj"]
+output_has = ["0 error(s)"]
+
+[[case]]
 name = "check accepts a function that changes nothing of its caller's as a value (WJ0212)"
 polarity = "positive"
 files = { "m.wj" = "struct P { n: int }\n\nfn add(n: int) -> int {\n    n + 1\n}\n\nfn copy(mut n: int) -> int {\n    n += 1\n    n\n}\n\nfn main() {\n    let f = add\n    let g = copy\n    println(\"${f(1)} ${g(1)}\")\n}\n" }

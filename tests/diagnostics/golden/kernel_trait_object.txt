@@ -1,0 +1,8 @@
+error[WJ0302]: `fn(f32) -> f32` is dispatched at run time, which device code cannot do
+  --> kernel_trait_object.wj:4:10
+  |
+4 | fn apply(f: fn(f32) -> f32, x: f32) -> f32 {
+  |          ^^^^^^^^^^^^^^^^^ dynamic dispatch in device code
+  = help: call a concrete device function, or choose between fixed cases with a payload-free enum and `match`
+  = note: device code has no vtables: every call is resolved at compile time
+  = explain: wj explain WJ0302

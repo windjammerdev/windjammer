@@ -728,7 +728,10 @@ fn show(t: &Type) -> String {
         Type::Array(i, n) => format!("[{}; {n}]", show(i)),
         Type::Reference(i) | Type::MutableReference(i) => show(i),
         Type::Tuple(ts) => format!("({})", ts.iter().map(show).collect::<Vec<_>>().join(", ")),
-        Type::FunctionPointer { params, .. } => format!("fn({})", params.iter().map(show).collect::<Vec<_>>().join(", ")),
+        Type::FunctionPointer { params, return_type } => {
+            let ret = return_type.as_ref().map(|r| format!(" -> {}", show(r))).unwrap_or_default();
+            format!("fn({}){ret}", params.iter().map(show).collect::<Vec<_>>().join(", "))
+        }
         Type::ClosureTrait { kind, params, .. } => format!("{kind}({})", params.iter().map(show).collect::<Vec<_>>().join(", ")),
         other => format!("{other:?}"),
     }

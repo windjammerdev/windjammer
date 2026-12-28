@@ -1,0 +1,18 @@
+// expect: none
+@kernel
+fn steps(n: u32) -> u32 {
+    let mut v = n
+    let mut k = 0u32
+    for i in 0u32..32u32 {
+        if v <= 1u32 {
+            break
+        }
+        v = v / 2u32
+        k = i + 1u32
+    }
+    k
+}
+
+fn main() {
+    println("${steps(8u32)}")
+}

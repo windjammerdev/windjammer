@@ -1,0 +1,9 @@
+// expect: WJ0300
+// oracle: check
+@kernel
+fn total(xs: Vec<f32>) -> f32 {
+//~@10+12 ERROR WJ0300 `Vec<f32>` allocates on the
+    xs[0]
+}
+
+fn main() {}
