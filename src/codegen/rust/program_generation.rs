@@ -1505,8 +1505,8 @@ mod import_dedupe_tests {
 
 #[cfg(test)]
 mod shared_stdlib_string_consts_tests {
-    use crate::analyzer::stdlib_string_consts::scan_stdlib_string_const_names;
     use super::CodeGenerator;
+    use crate::analyzer::stdlib_string_consts::scan_stdlib_string_const_names;
     use crate::analyzer::SignatureRegistry;
     use crate::CompilationTarget;
     use std::collections::HashSet;
