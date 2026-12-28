@@ -34,26 +34,50 @@ fn run_tests(src: &str) -> (TempDir, Output) {
 }
 
 fn text(o: &Output) -> String {
-    format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
 }
 
 /// Red before the fix: the type mismatch was never checked, so the test ran, passed, and the exit status was 0.
 #[test]
 fn interpreted_test_with_a_type_mismatch_is_refused_with_the_checkers_diagnostic() {
-    let (dir, out) = run_tests("@test\nfn test_mismatch() {\n    let x: int = \"s\"\n    assert_eq(1, 1)\n}\n");
+    let (dir, out) =
+        run_tests("@test\nfn test_mismatch() {\n    let x: int = \"s\"\n    assert_eq(1, 1)\n}\n");
     let all = text(&out);
-    assert!(!out.status.success(), "a test file the checker refuses must fail the run:\n{all}");
-    assert!(all.contains("error[WJ0003]") && all.contains("mismatched types"), "the checker's diagnostic is printed:\n{all}");
-    assert!(!all.contains("test result: ok") && !all.contains("1 passed"), "no test ran:\n{all}");
+    assert!(
+        !out.status.success(),
+        "a test file the checker refuses must fail the run:\n{all}"
+    );
+    assert!(
+        all.contains("error[WJ0003]") && all.contains("mismatched types"),
+        "the checker's diagnostic is printed:\n{all}"
+    );
+    assert!(
+        !all.contains("test result: ok") && !all.contains("1 passed"),
+        "no test ran:\n{all}"
+    );
     // the same diagnostic `wj check` gives
-    let check = Command::new(WJ).arg("check").arg(dir.path().join("prog_test.wj")).env("NO_COLOR", "1").output().unwrap();
-    assert!(!check.status.success() && text(&check).contains("error[WJ0003]"), "control: wj check refuses it too:\n{}", text(&check));
+    let check = Command::new(WJ)
+        .arg("check")
+        .arg(dir.path().join("prog_test.wj"))
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        !check.status.success() && text(&check).contains("error[WJ0003]"),
+        "control: wj check refuses it too:\n{}",
+        text(&check)
+    );
 }
 
 /// Control: a valid test file still runs and passes.
 #[test]
 fn interpreted_test_the_checker_accepts_still_passes() {
-    let (_dir, out) = run_tests("@test\nfn test_ok() {\n    let x: int = 2\n    assert_eq(x + 1, 3)\n}\n");
+    let (_dir, out) =
+        run_tests("@test\nfn test_ok() {\n    let x: int = 2\n    assert_eq(x + 1, 3)\n}\n");
     let all = text(&out);
     assert!(out.status.success(), "a valid test file passes:\n{all}");
     assert!(!all.contains("error["), "no checker error:\n{all}");
@@ -71,7 +95,13 @@ fn package(test_src: &str) -> (TempDir, Output) {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
     }
-    let out = Command::new(WJ).args(["test", "--interpret"]).current_dir(dir.path()).env("NO_COLOR", "1").env_remove("WJ_AGENT").output().unwrap();
+    let out = Command::new(WJ)
+        .args(["test", "--interpret"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .env_remove("WJ_AGENT")
+        .output()
+        .unwrap();
     (dir, out)
 }
 
@@ -79,9 +109,13 @@ fn package(test_src: &str) -> (TempDir, Output) {
 /// file were checked as a lone script (WJ0006 on `crate::add`).
 #[test]
 fn package_test_importing_from_the_crate_root_passes_the_checker() {
-    let (_dir, out) = package("use crate::add\n\n@test\nfn test_add() {\n    assert_eq(add(1, 2), 3)\n}\n");
+    let (_dir, out) =
+        package("use crate::add\n\n@test\nfn test_add() {\n    assert_eq(add(1, 2), 3)\n}\n");
     let all = text(&out);
-    assert!(out.status.success() && all.contains("1 passed"), "a valid package test passes:\n{all}");
+    assert!(
+        out.status.success() && all.contains("1 passed"),
+        "a valid package test passes:\n{all}"
+    );
     assert!(!all.contains("error["), "no checker error:\n{all}");
 }
 
@@ -92,6 +126,38 @@ fn package_test_with_a_type_error_is_refused() {
     let (_dir, out) = package("use crate::add\n\n@test\nfn test_add() {\n    let x: int = \"s\"\n    assert_eq(add(1, 2), 3)\n}\n");
     let all = text(&out);
     assert!(!out.status.success(), "the run fails:\n{all}");
-    assert!(all.contains("error[WJ0003]") && all.contains("mismatched types"), "the checker's diagnostic:\n{all}");
+    assert!(
+        all.contains("error[WJ0003]") && all.contains("mismatched types"),
+        "the checker's diagnostic:\n{all}"
+    );
     assert!(!all.contains("1 passed"), "no test ran:\n{all}");
+}
+
+/// The static capability pass does not decide an interpreted `wj test`: it resolves `here.txt` against the directory
+/// `wj` was started in (outside the grant `./*.txt`), while the test runs in the manifest's directory, where the grant
+/// holds. Red before the fix: WJ0041 stopped the run before the test ran.
+#[test]
+fn a_grant_the_runtime_allows_does_not_stop_the_run_from_another_directory() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.path().join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("wj.toml"), "[package]\nname = \"g\"\nversion = \"0.1.0\"\n\n[capabilities]\nfs.write = [\"./*.txt\"]\n").unwrap();
+    std::fs::write(project.join("g_test.wj"), "use std::fs\n\n@test\nfn test_write() {\n    assert(fs::write(\"here.txt\", \"x\").is_ok())\n}\n").unwrap();
+    let out = Command::new(WJ)
+        .args(["test", "--interpret", "proj"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .env_remove("WJ_AGENT")
+        .output()
+        .unwrap();
+    let all = text(&out);
+    assert!(
+        out.status.success(),
+        "the grant holds in the project directory:\n{all}"
+    );
+    assert!(!all.contains("WJ0041"), "no static capability stop:\n{all}");
+    assert!(
+        project.join("here.txt").exists(),
+        "the test ran in the project directory:\n{all}"
+    );
 }

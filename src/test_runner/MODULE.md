@@ -11,7 +11,7 @@ human or JSON report.
 
 Before either engine runs a test, `check::build_gates::stop_tests` runs the checks that stop a build over the program of
 the selected test files; the interpreted engine runs `check::build_gates::check_tests` instead, which also runs the whole
-`wj check` (`cli::check::require_clean_program`) once per program of `test_programs` (the package a test runs in, or the
+`wj check` (injected by the caller as `cli::check::require_clean_program`, so the runner stays below `cli`) once per program of `test_programs` (the package a test runs in, or the
 lone file), so it never runs a program the checker refuses and checks exactly what the runner loads (gate:
 tests/interpret_test_runs_checker_test.rs).
 

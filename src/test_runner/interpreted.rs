@@ -44,6 +44,7 @@ pub use super::test_api::discover_specs;
 /// (`--jit-debug`, `--for-mut-lower`, `--jit-inline-step`), applied to every test's interpreter.
 /// `timeout`: `--timeout`, a test still running after it stops the run, naming the test and its file.
 /// `reaching`: `--reaching NAME`, run (or list) only the tests that reach a definition named `NAME`.
+/// `whole_check`: the whole `wj check` over one program of the run, injected by the caller (`cli::check::require_clean_program`).
 pub fn run_interpreted(
     path: Option<&Path>,
     filter: Option<&str>,
@@ -55,6 +56,7 @@ pub fn run_interpreted(
     crates: Option<crate::interpreter::crate_host::CrateHost>,
     switches: crate::interpreter::runner::JitSwitches,
     timeout: Option<std::time::Duration>,
+    whole_check: &dyn Fn(&crate::check::Program) -> Result<()>,
 ) -> Result<()> {
     let test_dir = path.unwrap_or_else(|| Path::new("."));
     if !test_dir.exists() {
@@ -97,10 +99,8 @@ pub fn run_interpreted(
         );
     }
     // what stops the compiled tests before code is generated stops the interpreted ones before any runs
-    crate::check::build_gates::check_tests(specs.iter().map(|s| s.file.as_path()), |program| {
-        // the whole `wj check`, as `wj run --interpret` runs it: the interpreter never runs a program the checker refuses
-        crate::cli::check::require_clean_program(program, crate::diagnostics::render::Format::Human)
-    })?;
+    // `whole_check` is the caller's whole `wj check` over each program (the CLI layer owns it; the runner stays below it)
+    crate::check::build_gates::check_tests(specs.iter().map(|s| s.file.as_path()), whole_check)?;
     let (mut results, timed_out) = crate::interpreter::runner::run_specs_watched(specs, sim, crates, switches, timeout, json);
     // the stopped test is reported as the timeout, not as an ordinary failure
     if let Some(t) = &timed_out {

@@ -97,7 +97,10 @@ pub fn test_programs(files: &[PathBuf]) -> Result<Vec<Program>> {
 
 /// The interpreted `wj test` gate over the programs of `files` ([`test_programs`], the ones the runner loads): the same
 /// build gates as [`stop_tests`], then the whole checker once per program.
-pub fn check_tests<'f>(files: impl Iterator<Item = &'f Path>, mut whole: impl FnMut(&Program) -> Result<()>) -> Result<()> {
+pub fn check_tests<'f>(
+    files: impl Iterator<Item = &'f Path>,
+    mut whole: impl FnMut(&Program) -> Result<()>,
+) -> Result<()> {
     let mut files: Vec<PathBuf> = files.map(Path::to_path_buf).collect();
     files.sort();
     files.dedup();
