@@ -10,20 +10,36 @@ pub use crate::analyzer::stdlib_method_traits::{
 };
 
 mod arg_borrowing;
-mod helpers;
-mod receiver_queries;
+mod arg_kinds;
+mod collection_types;
+mod map_key_queries;
+mod receiver_mutation;
 mod ref_returns;
+mod return_shape;
 mod runtime_borrow;
+mod signature_lookup;
 mod std_imports;
+mod type_predicates;
 
 pub use arg_borrowing::*;
-pub use helpers::*;
-pub use receiver_queries::*;
+pub use arg_kinds::*;
+pub use collection_types::*;
+pub use map_key_queries::*;
+pub use receiver_mutation::*;
 pub use ref_returns::*;
+pub use return_shape::*;
 pub use runtime_borrow::*;
+pub use signature_lookup::*;
 pub use std_imports::*;
+pub use type_predicates::*;
 
 #[cfg(test)]
-mod p3654_crypto_borrow_contract;
+mod arg_borrowing_tests;
 #[cfg(test)]
-mod pattern_registry_tests;
+mod map_key_tests;
+#[cfg(test)]
+mod receiver_mutation_tests;
+#[cfg(test)]
+mod runtime_borrow_tests;
+#[cfg(test)]
+mod std_imports_tests;

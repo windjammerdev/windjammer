@@ -1,177 +1,7 @@
-use super::arg_borrowing::method_is_map_key_qualified;
-use super::helpers::first_arg_ownership;
-use super::ref_returns::is_set_type_name;
-use crate::analyzer::{FunctionSignature, OwnershipMode, SignatureRegistry};
-use crate::parser::{Expression, Type};
+//! Windjammer std import classification, runtime `use` emission and runtime module path resolution.
 
-// ── Convenience wrappers (no receiver type) ──────────────────────────────
-// Used at call sites that lack receiver type context.
-// Driven by stdlib signature consensus — never by expanding method-name lists.
-
-/// Unqualified fallback: unanimous non-`MutBorrowed` self across stdlib `::{method}` keys.
-/// Prefer [`is_known_readonly_qualified`] when receiver type + registry are available.
-///
-/// Delegates to the analyzer helper so both crates share one consensus implementation.
-pub fn is_known_readonly(method: &str) -> bool {
-    crate::analyzer::stdlib_method_traits::is_known_readonly(method)
-}
-
-/// Unqualified fallback: unanimous `MutBorrowed` self across stdlib `::{method}` keys.
-/// Prefer [`method_mutates_receiver_qualified`] when receiver type + registry are available.
-///
-/// Delegates to the analyzer helper so both crates share one consensus implementation.
-pub fn method_mutates_receiver(method: &str) -> bool {
-    crate::analyzer::stdlib_method_traits::method_mutates_receiver(method)
-}
-
-/// HashMap/BTreeMap key methods — name classification for stdlib trait identity only.
-/// Ownership / borrow decisions must use [`method_is_map_key_qualified`],
-/// [`method_arg_expects_borrowed_reference_qualified`], or [`is_collection_key_lookup`].
-pub fn is_map_key_method(method: &str) -> bool {
-    crate::analyzer::stdlib_method_traits::is_map_key_method(method)
-}
-
-/// Deref wrappers whose methods forward to an inner map/set (`MutexGuard<HashMap<…>>`).
-/// Used for signature bridge + map-key consensus — not an ownership oracle by itself.
-pub fn is_map_deref_wrapper_type_name(base: &str) -> bool {
-    matches!(
-        base,
-        "MutexGuard"
-            | "RwLockReadGuard"
-            | "RwLockWriteGuard"
-            | "MappedMutexGuard"
-            | "MappedRwLockReadGuard"
-            | "MappedRwLockWriteGuard"
-            | "MapCell"
-            | "Ref"
-            | "RefMut"
-    )
-}
-
-/// Stdlib `HashMap::{method}` when the receiver is a map / map Deref wrapper, or when
-/// the receiver type is unknown but `method` has conflicting first-arg ownership
-/// (Owned vs Borrowed) across types — multipass `Ok(g)` after `Mutex::lock` often
-/// fails to name `MutexGuard<HashMap<…>>` (P3.576).
-pub fn hashmap_key_method_signature_for_wrapper(
-    method: &str,
-    receiver_type: Option<&str>,
-    project_registry: &SignatureRegistry,
-) -> Option<FunctionSignature> {
-    if !is_map_key_method(method) {
-        return None;
-    }
-    let stdlib = SignatureRegistry::stdlib();
-    match receiver_type {
-        Some(rt) => {
-            let base = rt.split('<').next().unwrap_or(rt);
-            if !is_map_deref_wrapper_type_name(base) && !is_map_type_name(base) {
-                return None;
-            }
-        }
-        None => {
-            // Unknown receiver (multipass `Ok(g)` after lock often untyped):
-            // - `get`/`remove`: bridge when Owned vs Borrowed conflict across types
-            // - map-only key methods (`contains_key`): no Vec Owned homonym, so
-            //   `suffix_has_conflicting…` is false — still bridge via HashMap consensus.
-            let conflicting = project_registry
-                .suffix_has_conflicting_first_arg_ownership(method, 1)
-                || stdlib.suffix_has_conflicting_first_arg_ownership(method, 1);
-            if conflicting {
-                // ok
-            } else if method_is_map_key_qualified(method, Some("HashMap"), stdlib)
-                || method_is_map_key_qualified(method, Some("HashMap"), project_registry)
-            {
-                // Only when no non-map type registers an Owned self-method of this name.
-                let owned_non_map = [project_registry, stdlib].into_iter().any(|reg| {
-                    reg.signatures.iter().any(|(key, sig)| {
-                        key.ends_with(&format!("::{method}"))
-                            && sig.has_self_receiver
-                            && first_arg_ownership(sig) == Some(OwnershipMode::Owned)
-                            && key.rsplit_once("::").is_some_and(|(ty, _)| {
-                                let base = ty
-                                    .rsplit("::")
-                                    .next()
-                                    .unwrap_or(ty)
-                                    .split('<')
-                                    .next()
-                                    .unwrap_or(ty);
-                                !is_map_type_name(base) && !is_set_type_name(base)
-                            })
-                    })
-                });
-                if owned_non_map {
-                    return None;
-                }
-            } else {
-                return None;
-            }
-        }
-    }
-    if !method_is_map_key_qualified(method, Some("HashMap"), project_registry)
-        && !method_is_map_key_qualified(method, Some("HashMap"), stdlib)
-    {
-        return None;
-    }
-    let key = format!("HashMap::{method}");
-    project_registry
-        .get_signature(&key)
-        .cloned()
-        .or_else(|| stdlib.get_signature(&key).cloned())
-}
-
-/// Whether a resolved type name or [`Type`] is a map collection receiver.
-pub fn is_map_type_name(name: &str) -> bool {
-    crate::type_classification::is_map_type_name(name)
-}
-
-pub fn is_map_type(ty: &crate::parser::Type) -> bool {
-    match ty {
-        crate::parser::Type::Parameterized(base, _) if is_map_type_name(base) => true,
-        crate::parser::Type::Reference(inner) | crate::parser::Type::MutableReference(inner) => {
-            is_map_type(inner)
-        }
-        crate::parser::Type::Custom(name) => is_map_type_name(name),
-        _ => false,
-    }
-}
-
-/// Build `Module::method` / `Type::method` for signature/IR lookup at call sites.
-///
-/// Only treat an identifier as a runtime module when it was imported (`use std::…`).
-/// Never match bare lowercase names against a hardcoded/scanned module list — locals
-/// named `json` / `server` must stay instance method calls (`json.find`, `server.serve`).
-pub fn module_qualified_method_name(
-    receiver_type_name: Option<&str>,
-    object: &Expression,
-    method: &str,
-    is_imported_runtime_std_module: impl Fn(&str) -> bool,
-) -> String {
-    if let Expression::Identifier { name, .. } = object {
-        if is_imported_runtime_std_module(name) {
-            return format!("{name}::{method}");
-        }
-        // Multipass may resolve `json.is_array` before import tracking is visible to
-        // this CodeGenerator. When `{name}::{method}` exists in the runtime/stdlib
-        // scanner baseline, prefer that key over a bare method (homonym-safe: full key).
-        if name.chars().next().is_some_and(|c| c.is_ascii_lowercase()) {
-            let key = format!("{name}::{method}");
-            let stdlib = SignatureRegistry::stdlib();
-            if stdlib.get_signature(&key).is_some() || stdlib.get_fallback_signature(&key).is_some()
-            {
-                return key;
-            }
-        }
-        if name.chars().next().is_some_and(|c| c.is_uppercase()) {
-            return format!("{name}::{method}");
-        }
-    }
-    if let Some(tn) = receiver_type_name {
-        if tn.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
-            return format!("{tn}::{method}");
-        }
-    }
-    method.to_string()
-}
+use crate::analyzer::SignatureRegistry;
+use crate::parser::Expression;
 
 /// How a WJ `use std::{module}` should lower to Rust.
 pub enum WjStdImportKind {
@@ -319,18 +149,6 @@ pub fn callee_path_is_runtime_std(name: &str) -> bool {
     name.split("::").any(is_runtime_std_module)
 }
 
-/// `Connection` / `&Connection` — scanned impl type that lives in a runtime module.
-pub fn type_is_runtime_asref_receiver(ty: &Type) -> bool {
-    let bare = match ty {
-        Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
-        other => other,
-    };
-    match bare {
-        Type::Custom(tn) => runtime_std_module_for_type(tn).is_some(),
-        _ => false,
-    }
-}
-
 /// Module segment of a callee path: `strings`, `strings::substring`, `std::strings::len`.
 pub fn runtime_module_segment_from_callee_path(name: &str) -> &str {
     let parts: Vec<&str> = name.split("::").collect();
@@ -344,6 +162,60 @@ pub fn runtime_module_segment_from_callee_path(name: &str) -> &str {
 /// Stdlib struct types that lower to a `windjammer_runtime` module (scanned `impl Type`).
 pub fn runtime_std_module_for_type(type_name: &str) -> Option<&'static str> {
     SignatureRegistry::stdlib().runtime_module_for_type(type_name)
+}
+
+/// Resolve the runtime std module for call-site borrow decisions.
+pub fn resolve_runtime_std_module<'a>(
+    callee_module: &'a str,
+    receiver_type: Option<&str>,
+) -> &'a str {
+    if is_runtime_std_module(callee_module) {
+        return callee_module;
+    }
+    if let Some(tn) = receiver_type {
+        if let Some(m) = runtime_std_module_for_type(tn) {
+            return m;
+        }
+    }
+    callee_module
+}
+
+/// Build `Module::method` / `Type::method` for signature/IR lookup at call sites.
+///
+/// Only treat an identifier as a runtime module when it was imported (`use std::…`).
+/// Never match bare lowercase names against a hardcoded/scanned module list — locals
+/// named `json` / `server` must stay instance method calls (`json.find`, `server.serve`).
+pub fn module_qualified_method_name(
+    receiver_type_name: Option<&str>,
+    object: &Expression,
+    method: &str,
+    is_imported_runtime_std_module: impl Fn(&str) -> bool,
+) -> String {
+    if let Expression::Identifier { name, .. } = object {
+        if is_imported_runtime_std_module(name) {
+            return format!("{name}::{method}");
+        }
+        // Multipass may resolve `json.is_array` before import tracking is visible to
+        // this CodeGenerator. When `{name}::{method}` exists in the runtime/stdlib
+        // scanner baseline, prefer that key over a bare method (homonym-safe: full key).
+        if name.chars().next().is_some_and(|c| c.is_ascii_lowercase()) {
+            let key = format!("{name}::{method}");
+            let stdlib = SignatureRegistry::stdlib();
+            if stdlib.get_signature(&key).is_some() || stdlib.get_fallback_signature(&key).is_some()
+            {
+                return key;
+            }
+        }
+        if name.chars().next().is_some_and(|c| c.is_uppercase()) {
+            return format!("{name}::{method}");
+        }
+    }
+    if let Some(tn) = receiver_type_name {
+        if tn.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+            return format!("{tn}::{method}");
+        }
+    }
+    method.to_string()
 }
 
 /// WJ std stub keys to try when resolving runtime Rust method names (`fs::DirEntry::name`).

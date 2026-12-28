@@ -1,69 +1,9 @@
-use super::arg_borrowing::method_arg_expects_rust_str_ref_qualified;
-use super::helpers::{
-    arg_count, is_closure_type, is_usize_type, lookup_sig, lookup_suffix, return_type_is,
-};
+//! What a method returns: `usize`, iterators, owned-self Option and Result adapters, and type-preserving results.
+
+use super::signature_lookup::{lookup_sig, lookup_suffix, return_type_is};
+use super::type_predicates::{is_closure_type, is_usize_type};
 use crate::analyzer::{FunctionSignature, OwnershipMode, SignatureRegistry};
 use crate::parser::Type;
-
-// ── Primary query functions ──────────────────────────────────────────────
-
-/// Does this method mutate its receiver (`&mut self`)?
-pub fn method_mutates_receiver_qualified(
-    method: &str,
-    receiver_type: Option<&str>,
-    registry: &SignatureRegistry,
-) -> bool {
-    crate::analyzer::stdlib_method_traits::method_mutates_receiver_qualified(
-        method,
-        receiver_type,
-        registry,
-    )
-}
-
-pub fn method_call_mutates_receiver(
-    method: &str,
-    receiver_type_base: Option<&str>,
-    registry: &SignatureRegistry,
-) -> bool {
-    crate::analyzer::stdlib_method_traits::method_call_mutates_receiver(
-        method,
-        receiver_type_base,
-        registry,
-    )
-}
-
-/// Is this method definitely read-only (not `&mut self`)?
-pub fn is_known_readonly_qualified(
-    method: &str,
-    receiver_type: Option<&str>,
-    registry: &SignatureRegistry,
-) -> bool {
-    crate::analyzer::stdlib_method_traits::is_known_readonly_qualified(
-        method,
-        receiver_type,
-        registry,
-    )
-}
-
-/// Clippy-style `len() == 0` → `is_empty()` rewrite is only valid when:
-/// 1. the left-hand method is `len` (or `capacity` on types that also expose `is_empty`)
-/// 2. the *receiver type* has an `is_empty` signature in the registry
-///
-/// Do not use suffix/`usize` consensus here — user methods like
-/// `SimNetwork::pending_count() -> usize` must not become `is_empty()`.
-pub fn method_is_len_like_empty_check(
-    method: &str,
-    receiver_type: Option<&str>,
-    registry: &SignatureRegistry,
-) -> bool {
-    if method != "len" && method != "capacity" {
-        return false;
-    }
-    if !method_returns_usize_qualified(method, receiver_type, registry) {
-        return false;
-    }
-    lookup_sig("is_empty", receiver_type, registry).is_some()
-}
 
 /// Does this method return `usize`?
 pub fn method_returns_usize_qualified(
@@ -212,16 +152,6 @@ pub fn owned_iterator_element_type_qualified(
     }
 }
 
-/// Whether a method argument is a Rust `Pattern`/`&str` slot (from resolved signature).
-pub fn method_arg_is_string_pattern_qualified(
-    method: &str,
-    receiver_type: Option<&str>,
-    registry: &SignatureRegistry,
-    arg_index: usize,
-) -> bool {
-    method_arg_expects_rust_str_ref_qualified(method, receiver_type, registry, arg_index)
-}
-
 pub(super) fn return_type_is_self(sig: &FunctionSignature) -> bool {
     return_type_is(sig, |ty| matches!(ty, Type::Custom(n) if n == "Self"))
 }
@@ -253,34 +183,4 @@ pub fn method_is_type_preserving_qualified(
     }
     // Ambiguous suffix (e.g. `clone` on many std types) — require unanimous `Self`.
     consensus_return_is_self(method, registry)
-}
-
-/// Is this a storage method that moves a parameter into a collection?
-/// Derived from: non-self param is `Owned` (not borrowed) for the stored value.
-pub fn method_is_storage_qualified(
-    method: &str,
-    receiver_type: Option<&str>,
-    registry: &SignatureRegistry,
-) -> bool {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
-    if let Some(s) = sig {
-        if !s.has_self_receiver || arg_count(s) == 0 {
-            return false;
-        }
-        if s.param_ownership[0] != OwnershipMode::MutBorrowed {
-            return false;
-        }
-        let start = 1; // skip self
-        for i in start..s.param_ownership.len() {
-            if s.param_ownership[i] == OwnershipMode::Owned {
-                if let Some(ty) = s.param_types.get(i) {
-                    if !is_usize_type(ty) && !is_closure_type(ty) {
-                        return true;
-                    }
-                }
-            }
-        }
-    }
-    false
 }

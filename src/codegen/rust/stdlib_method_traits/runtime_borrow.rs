@@ -1,13 +1,12 @@
-use super::arg_borrowing::{
-    method_arg_expects_rust_str_ref_from_sig, method_is_map_key_qualified_with_project,
-};
-use super::helpers::formal_is_rust_closure_trait;
-use super::ref_returns::is_set_type_name;
+//! Borrow contracts of runtime std calls: when the scanned Rust signature borrows an argument the Windjammer formal passes owned.
+
+use super::arg_borrowing::method_arg_expects_rust_str_ref_from_sig;
 use super::std_imports::{
-    callee_path_is_runtime_std, is_map_type_name, is_runtime_std_module,
+    callee_path_is_runtime_std, is_runtime_std_module, resolve_runtime_std_module,
     runtime_std_module_for_type,
 };
-use crate::analyzer::{FunctionSignature, OwnershipMode, SignatureRegistry};
+use super::type_predicates::formal_is_rust_closure_trait;
+use crate::analyzer::OwnershipMode;
 use crate::parser::{Expression, Type};
 
 /// Scanned runtime Rust signature borrows this arg while the WJ formal is still owned.
@@ -288,229 +287,6 @@ pub fn runtime_std_param_needs_auto_borrow_resolved(
     false
 }
 
-/// Receiver type for map/set key lookup: prefer inferred receiver, then type-qualified callee.
-pub fn collection_key_receiver_type(
-    callee_name: &str,
-    receiver_type_name: Option<&str>,
-    sig: &FunctionSignature,
-) -> Option<String> {
-    let from_qualified_callee = || {
-        if crate::codegen::rust::call_signature_resolution::is_type_qualified_associated_call(
-            callee_name,
-        ) {
-            callee_name.rsplit_once("::").map(|(ty, _)| {
-                ty.rsplit("::")
-                    .next()
-                    .unwrap_or(ty)
-                    .split('<')
-                    .next()
-                    .unwrap_or(ty)
-                    .to_string()
-            })
-        } else {
-            receiver_type_from_qualified_sig(sig).map(|s| s.to_string())
-        }
-    };
-
-    if let Some(rt) = receiver_type_name {
-        let base = rt.split('<').next().unwrap_or(rt);
-        if is_map_type_name(base) || is_set_type_name(base) {
-            return Some(base.to_string());
-        }
-    }
-
-    from_qualified_callee()
-        .filter(|base| is_map_type_name(base) || is_set_type_name(base))
-        .or_else(|| receiver_type_name.map(|rt| rt.split('<').next().unwrap_or(rt).to_string()))
-}
-
-/// Map/set key lookup: first arg must be borrowed when the receiver is a map/set type.
-/// Driven by signature registry ownership/types — not method name lists.
-pub fn is_collection_key_lookup(
-    sig: &FunctionSignature,
-    arg_index: usize,
-    receiver_type: Option<&str>,
-) -> bool {
-    is_collection_key_lookup_with_project(sig, arg_index, receiver_type, None)
-}
-
-pub fn is_collection_key_lookup_with_project(
-    sig: &FunctionSignature,
-    arg_index: usize,
-    receiver_type: Option<&str>,
-    project_registry: Option<&SignatureRegistry>,
-) -> bool {
-    if arg_index != 0 {
-        return false;
-    }
-    // P3.254 / Phase 5: bare free-fns (`get(text, key)`) are not map/set lookups.
-    // Without a receiver or `Type::method` qualification, falling through to
-    // `method_is_map_key_qualified("get", None)` wrongly forces `&text` into owned
-    // user `string` formals. Signature shape decides — not the simple name.
-    if receiver_type.is_none() && !sig.has_self_receiver && !sig.name.contains("::") {
-        return false;
-    }
-    let registry = SignatureRegistry::stdlib();
-    let method = sig.name.rsplit("::").next().unwrap_or(&sig.name);
-    if let Some((type_prefix, meth)) = sig.name.rsplit_once("::") {
-        let base = type_prefix
-            .rsplit("::")
-            .next()
-            .unwrap_or(type_prefix)
-            .split('<')
-            .next()
-            .unwrap_or(type_prefix);
-        // Map/set qualification is the type prefix. Borrowed-key vs owned-index
-        // comes from that type's signature, not a leaf-name list.
-        if (is_map_type_name(base) || is_set_type_name(base))
-            && (callee_arg_expects_reference_param(sig, arg_index)
-                || method_is_map_key_qualified_with_project(
-                    meth,
-                    Some(base),
-                    registry,
-                    project_registry,
-                ))
-        {
-            return true;
-        }
-    }
-    let receiver_base = receiver_type
-        .map(|rt| rt.split('<').next().unwrap_or(rt))
-        .or_else(|| {
-            sig.name.rsplit_once("::").map(|(ty, _)| {
-                let bare = ty.rsplit("::").next().unwrap_or(ty);
-                bare.split('<').next().unwrap_or(bare)
-            })
-        });
-    if let Some(base) = receiver_base {
-        let base_leaf = base.rsplit("::").next().unwrap_or(base);
-        // P3.644/649: `Vec`/`VecDeque` index methods (`get`/`remove`) are never map-key
-        // lookups — even when a poisoned HashMap::get sig won resolution.
-        if matches!(base_leaf, "Vec" | "VecDeque" | "LinkedList") {
-            return false;
-        }
-        if is_map_type_name(base) || is_set_type_name(base) {
-            if callee_arg_expects_reference_param(sig, arg_index) {
-                return true;
-            }
-            return method_is_map_key_qualified_with_project(
-                method,
-                receiver_type,
-                registry,
-                project_registry,
-            );
-        }
-        // User `NoteStore::get(id: i64)` must not inherit HashMap::get `&K`.
-        // Signature-owned first arg on a non-map receiver is not a key lookup —
-        // unless registry consensus still classifies the receiver as a map-key
-        // wrapper (`MutexGuard` / `MapCell`, P3.576 / wj-sync `g.get(key)`).
-        if !callee_arg_expects_reference_param(sig, arg_index)
-            && !method_is_map_key_qualified_with_project(
-                method,
-                receiver_type,
-                registry,
-                project_registry,
-            )
-        {
-            return false;
-        }
-    }
-    // `g.data.get` / guard-wrapped map fields: callee may be `HashMap::get` while the
-    // inferred receiver name is `MapCell` / `MutexGuard<…>` — still a map key lookup.
-    // Do not require `has_self_receiver`: multipass stubs sometimes omit it on
-    // `HashMap::get` even when the method is map-qualified in `sig.name`.
-    if arg_index == 0 {
-        let from_callee = sig.name.rsplit_once("::").map(|(ty, _)| {
-            ty.rsplit("::")
-                .next()
-                .unwrap_or(ty)
-                .split('<')
-                .next()
-                .unwrap_or(ty)
-        });
-        if from_callee.is_some_and(|b| is_map_type_name(b) || is_set_type_name(b))
-            && (callee_arg_expects_reference_param(sig, arg_index)
-                || method_is_map_key_qualified_with_project(
-                    method,
-                    from_callee,
-                    registry,
-                    project_registry,
-                ))
-        {
-            return true;
-        }
-        // a type-qualified owned formal (`Vec::remove`, `String::remove`,
-        // `NoteStore::get`) is not a map key. Borrowed wrappers (`MapCell::get`)
-        // still fall through to consensus below.
-        if from_callee.is_some_and(|b| !is_map_type_name(b) && !is_set_type_name(b))
-            && !callee_arg_expects_reference_param(sig, arg_index)
-        {
-            return false;
-        }
-    }
-    // P3.644/649/650: `Vec::get` / `Vec::remove` Owned `usize` (and user `get(id: i64)`)
-    // must not inherit HashMap::get `&K` when the receiver type failed to infer —
-    // signature shape (owned Copy index) decides, not the simple name `get`/`remove`.
-    if !callee_arg_expects_reference_param(sig, arg_index)
-        && crate::codegen::rust::call_site_borrow::callee_user_arg_bare_formal_is_copy_pass_by_value(
-            sig, arg_index,
-        )
-    {
-        return false;
-    }
-    // Receiver type unknown at codegen (`map` from `Ok(map)`): registry consensus —
-    // only for method-shaped / self-receiver sigs (guard above).
-    method_is_map_key_qualified_with_project(method, receiver_type, registry, project_registry)
-}
-
-/// Extract `Vec` from `Vec::push` for call-site qualification when local type inference failed.
-pub fn receiver_type_from_qualified_sig(sig: &FunctionSignature) -> Option<&str> {
-    sig.name.rsplit_once("::").map(|(rt, _)| rt)
-}
-
-/// Whether the resolved callee expects a shared or mutable reference at `arg_index`.
-pub fn callee_arg_expects_reference_param(
-    sig: &crate::analyzer::FunctionSignature,
-    arg_index: usize,
-) -> bool {
-    use crate::analyzer::OwnershipMode;
-    use crate::parser::Type;
-
-    let pidx = sig.arg_param_index(arg_index);
-    if sig
-        .param_types
-        .get(pidx)
-        .is_some_and(|t| matches!(t, Type::Reference(_) | Type::MutableReference(_)))
-    {
-        return true;
-    }
-    matches!(
-        crate::codegen::rust::call_signature_resolution::effective_param_ownership_for_arg(
-            sig, arg_index,
-        ),
-        OwnershipMode::Borrowed | OwnershipMode::MutBorrowed
-    ) || matches!(
-        sig.param_ownership.get(pidx),
-        Some(OwnershipMode::Borrowed | OwnershipMode::MutBorrowed)
-    )
-}
-
-/// Resolve the runtime std module for call-site borrow decisions.
-pub fn resolve_runtime_std_module<'a>(
-    callee_module: &'a str,
-    receiver_type: Option<&str>,
-) -> &'a str {
-    if is_runtime_std_module(callee_module) {
-        return callee_module;
-    }
-    if let Some(tn) = receiver_type {
-        if let Some(m) = runtime_std_module_for_type(tn) {
-            return m;
-        }
-    }
-    callee_module
-}
-
 /// Whether a runtime-std call argument needs `&` inserted at the Rust call site.
 ///
 /// Driven by scanned `param_ownership` / resolved signatures — never by module-name lists.
@@ -599,4 +375,16 @@ pub fn runtime_or_str_ref_formal_skips_literal_owned(
                 .param_types
                 .get(pidx)
                 .is_some_and(crate::codegen::rust::string_utilities::param_is_rust_string_ref))
+}
+
+/// `Connection` / `&Connection` — scanned impl type that lives in a runtime module.
+pub fn type_is_runtime_asref_receiver(ty: &Type) -> bool {
+    let bare = match ty {
+        Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref(),
+        other => other,
+    };
+    match bare {
+        Type::Custom(tn) => runtime_std_module_for_type(tn).is_some(),
+        _ => false,
+    }
 }
