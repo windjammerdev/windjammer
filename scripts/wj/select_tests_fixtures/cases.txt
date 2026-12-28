@@ -1,0 +1,123 @@
+name: docs only selects none
+changed: docs/dev/guide.md
+changed: README.md
+changed: src/linter/MODULE.md
+expect: NONE
+---
+name: codegen change selects all
+changed: src/codegen/rust/expr.rs
+expect: ALL
+---
+name: ir change selects all
+changed: src/ir/lower.rs
+expect: ALL
+---
+name: parser change selects all
+changed: src/parser/expr.rs
+expect: ALL
+---
+name: Cargo.lock selects all
+changed: Cargo.lock
+expect: ALL
+---
+name: build script selects all
+changed: build.rs
+expect: ALL
+---
+name: build support selects all
+changed: build_support/test_modules.rs
+expect: ALL
+---
+name: shared runtime crate selects all
+changed: crates/windjammer-runtime/src/lib.rs
+expect: ALL
+---
+name: stdlib source selects all
+changed: std/json.wj
+expect: ALL
+---
+name: shared test support selects all
+changed: tests/common/test_utils.rs
+expect: ALL
+---
+name: sibling rule linter
+changed: src/linter/rules.rs
+expect: %lib,formatter_test::,linter_fix_test::,linter_rules_test::
+covered: yes
+failed: linter_fix_test::fixes_one
+failed: formatter_test::keeps_width
+failed: linter::rules::unit_in_lib
+---
+name: sibling rule one file module
+changed: src/cargo_cache/evict.rs
+expect: %lib,cargo_cache_evict_test::
+---
+name: sibling rule does not drag unrelated tests
+changed: src/formatter.rs
+expect: %lib,formatter_test::
+covered: no
+failed: linter_rules_test::something
+---
+name: a changed test selects itself
+changed: tests/linter_fix_test.rs
+expect: linter_fix_test::
+---
+name: a changed nested test selects its module
+changed: tests/sub/dir/nested.rs
+expect: sub__dir__nested::
+---
+name: a changed target file selects module and target
+changed: tests/span_oracle_suite.rs
+expect: @span_oracle_suite,span_oracle_suite::
+---
+name: a removed test file selects nothing
+changed: tests/gone_test.rs
+expect: NONE
+---
+name: test data named by a test selects that test
+changed: tests/py_ports/case_one/expected.txt
+expect: py_ports_test::
+---
+name: test data nobody names selects all
+changed: tests/orphan_dir/data.txt
+expect: ALL
+---
+name: a script a test names selects that test
+changed: scripts/wj/lock_gate.wj
+expect: ci_scripts_test::
+---
+name: a script no test names selects none
+changed: scripts/wj/disk_janitor.wj
+expect: NONE
+---
+name: another crate selects its package and the tests naming it
+changed: crates/windjammer-lsp/src/server.rs
+expect: lsp_probe_test::,package:windjammer-lsp
+---
+name: a path no rule covers selects all
+changed: Dockerfile
+expect: ALL
+---
+name: one uncovered path among docs selects all
+changed: docs/a.md
+changed: install.sh
+expect: ALL
+---
+name: mixed change unions the rules
+changed: docs/a.md
+changed: src/cargo_cache/evict.rs
+changed: tests/linter_fix_test.rs
+expect: %lib,cargo_cache_evict_test::,linter_fix_test::
+---
+name: replay a miss in codegen cannot happen
+changed: src/codegen/x.rs
+expect: ALL
+covered: yes
+failed: anything_test::whatever
+---
+name: replay a miss is reported
+changed: tests/linter_fix_test.rs
+expect: linter_fix_test::
+covered: no
+failed: linter_fix_test::a
+failed: formatter_test::b

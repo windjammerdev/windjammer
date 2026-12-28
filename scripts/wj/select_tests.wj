@@ -1,0 +1,714 @@
+// Picks the compiler's Rust tests a change can reach, so a pull request or a pre-train run tests what the change touches.
+// The full suite still runs on every train; this selection is the fast lane that gives early red.
+//
+//   wj run scripts/wj/select_tests.wj BASE HEAD [--filters]      the selection for the diff BASE..HEAD (run from the repository root)
+//   wj run scripts/wj/select_tests.wj --replay BASE HEAD --failed NAME,NAME,...
+//                                                                 exit 1 when a test that failed in a train's full run is not selected
+//   wj run scripts/wj/select_tests.wj --selftest [--mutant N|all]  the fixtures; --mutant must turn them red
+//
+// Output: one line per filter, then `selected N of M` and one `reason:` line per rule that fired (--filters prints the filters only).
+// The filters are the names scripts/ci/shard.wj takes with `--kind tests --names`:
+//   `module::`   a module of the consolidated binary: `cargo test --release --test all -- module::` (module = file stem, as build_support/test_modules.rs names it)
+//   `@NAME`      a [[test]] target of Cargo.toml: `cargo test --release --test NAME`
+//   `%lib`       the library unit tests: `cargo test --release --lib`
+//   `package:P`  a workspace member's own tests: `cargo test --release -p P`
+//   `ALL`        no narrowing: run everything
+// An empty selection prints no filter line and `selected 0 of M`.
+//
+// Rules, first match wins (a changed path no rule covers selects ALL: the selector fails open toward testing more):
+//   docs         *.md, docs/**, licenses: none (the train's full suite reads docs gates)
+//   full         Cargo.toml, Cargo.lock, build.rs, build_support/, toolchain files, tests/common/, tests/all.rs, std/, the shared runtime crates,
+//                src/lib.rs, src/main.rs, src/bin/, and the pipeline directories (codegen, ir, parser, lexer, analyzer, type_inference, typing,
+//                resolve, optimizer): ALL
+//   test         tests/NAME.rs selects NAME::; tests/dir/x.rs selects dir__x::; a [[test]] target file also selects @NAME
+//   test data    any other file under tests/: the tests whose source names it (the file, or its first directory below tests/); none names it: ALL
+//   sibling      src/foo.rs and src/foo/: the tests named foo or foo_*, the tests that name `windjammer::foo`, and %lib
+//   crate        crates/c/: package:c and the tests that name the crate
+//   named        scripts/, .github/, tools/, bench*/, examples/, editors/...: the tests whose source names the file; none names it: none
+//
+// Run with the ecosystem checkout the rest of scripts/wj needs (WJ_ECOSYSTEM), from the repository root.
+use std::env
+use std::fs
+use std::process
+use std::strings
+
+// What the selector knows about the tests at HEAD: the module names of the `all` binary, each module's file, the [[test]] targets
+// (name and file), and `mentions`, lines `TOKEN<TAB>MODULE`: a test module whose source contains TOKEN.
+struct Inventory {
+    modules: Vec<string>,
+    module_files: Vec<string>,
+    targets: Vec<string>,
+    target_files: Vec<string>,
+    mentions: Vec<string>,
+}
+
+// One rule's answer for one changed path.
+struct Hit {
+    rule: string,
+    all: bool,
+    filters: Vec<string>,
+    note: string,
+}
+
+struct Selection {
+    all: bool,
+    filters: Vec<string>,
+    rules: Vec<string>,
+    rule_counts: Vec<int>,
+    rule_first: Vec<string>,
+}
+
+// Planted rule breaks for the must-fail check. 0 = the real rules.
+//   1 sibling rule drops its tests   2 an uncovered path selects none   3 the full-expansion rule selects none   4 test-data rule selects none
+const MUTANTS: int = 4
+
+fn contains_str(v: Vec<string>, s: string) -> bool {
+    for x in v {
+        if x == s {
+            return true
+        }
+    }
+    false
+}
+
+fn push_unique(v: Vec<string>, s: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for x in v {
+        out.push(x)
+    }
+    if !contains_str(v, s) {
+        out.push(s)
+    }
+    out
+}
+
+fn first_component(p: string) -> string {
+    let parts = strings.split(p, "/")
+    parts[0]
+}
+
+fn basename(p: string) -> string {
+    let parts = strings.split(p, "/")
+    parts[parts.len() - 1]
+}
+
+fn is_docs(p: string) -> bool {
+    p.ends_with(".md") || p.starts_with("docs/") || p.starts_with("LICENSE") || p == "CODEOWNERS" || p.starts_with(".github/ISSUE_TEMPLATE/")
+}
+
+// the pipeline directories and files whose change reaches nearly every test
+fn is_core_src(stem: string) -> bool {
+    let core = ["codegen", "ir", "parser", "parser_impl", "lexer", "analyzer", "type_inference", "typing", "resolve", "optimizer", "inference", "bin", "main", "lib"]
+    contains_str(core, stem)
+}
+
+fn is_shared_crate(c: string) -> bool {
+    c == "windjammer-runtime" || c == "wj-gpu-runtime" || c == "wj-lane-kernel"
+}
+
+fn is_named_dir(d: string) -> bool {
+    let named = ["scripts", ".github", "tools", "bench", "benches", "benchmarks", "examples", "editors", "vscode-extension", "fuzz", "results"]
+    contains_str(named, d)
+}
+
+// The text a test's source must contain for it to count as naming this path (the lookup keys of Inventory.mentions).
+fn mention_tokens(p: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let top = first_component(p)
+    let parts = strings.split(p, "/")
+    if top == "src" && parts.len() >= 2 {
+        out.push("windjammer::" + src_stem(p))
+    } else if top == "tests" && parts.len() >= 3 {
+        out.push("tests/" + parts[1])
+    } else if top == "crates" && parts.len() >= 2 {
+        out.push(strings.replace(parts[1], "-", "_"))
+    } else {
+        out.push(p)
+        out.push(basename(p))
+        if (top == "examples" || top == "bench" || top == "benchmarks") && parts.len() >= 2 {
+            out.push(top + "/")
+        }
+    }
+    out
+}
+
+// src/foo.rs and src/foo/x.rs are both `foo`
+fn src_stem(p: string) -> string {
+    let parts = strings.split(p, "/")
+    let s = parts[1]
+    if s.ends_with(".rs") {
+        return s[0..s.len() - 3].to_string()
+    }
+    s
+}
+
+fn mentioned_modules(inv: Inventory, tokens: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for line in inv.mentions {
+        let parts = strings.split(line, "\t")
+        if parts.len() == 2 && contains_str(tokens, parts[0]) {
+            out = push_unique(out, parts[1])
+        }
+    }
+    out
+}
+
+fn sibling_modules(inv: Inventory, stem: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for m in inv.modules {
+        if m == stem || m.starts_with(stem + "_") {
+            out.push(m)
+        }
+    }
+    out
+}
+
+fn module_filters(mods: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for m in mods {
+        out.push(m + "::")
+    }
+    out
+}
+
+// the module a file under tests/ is, by the rule of build_support/test_modules.rs; "" when it is none
+fn module_of_file(inv: Inventory, p: string) -> string {
+    let mut i = 0
+    while i < inv.module_files.len() {
+        if inv.module_files[i] == p {
+            return inv.modules[i]
+        }
+        i += 1
+    }
+    ""
+}
+
+fn hit(rule: string, all: bool, filters: Vec<string>, note: string) -> Hit {
+    Hit { rule: rule, all: all, filters: filters, note: note }
+}
+
+fn rule_for(inv: Inventory, p: string, mutant: int) -> Hit {
+    let parts = strings.split(p, "/")
+    let top = parts[0]
+    if is_docs(p) {
+        return hit("docs", false, Vec::new(), "documentation selects no test")
+    }
+    let is_full = p == "Cargo.toml" || p == "Cargo.lock" || p == "build.rs" || p == "rust-toolchain.toml" || p.starts_with("build_support/") || p.starts_with(".cargo/") || p.starts_with("std/") || p == "tests/all.rs" || p.starts_with("tests/common/") || p.starts_with("tests/fixtures/")
+    if is_full {
+        if mutant == 3 {
+            return hit("full", false, Vec::new(), "MUTANT: full expansion dropped")
+        }
+        return hit("full", true, Vec::new(), "build inputs and shared test support select every test")
+    }
+    if top == "crates" && parts.len() >= 3 {
+        let c = parts[1]
+        if is_shared_crate(c) {
+            if mutant == 3 {
+                return hit("full", false, Vec::new(), "MUTANT: full expansion dropped")
+            }
+            return hit("full", true, Vec::new(), "shared runtime crate " + c + " selects every test")
+        }
+        let mut flt: Vec<string> = ["package:" + c]
+        for f in module_filters(mentioned_modules(inv, mention_tokens(p))) {
+            flt.push(f)
+        }
+        return hit("crate", false, flt, "crate " + c + " and the tests that name it")
+    }
+    if top == "src" && parts.len() >= 2 {
+        let stem = src_stem(p)
+        if is_core_src(stem) {
+            if mutant == 3 {
+                return hit("full", false, Vec::new(), "MUTANT: full expansion dropped")
+            }
+            return hit("full", true, Vec::new(), "src/" + stem + " is the compiler pipeline")
+        }
+        if !p.ends_with(".rs") {
+            return uncovered(p, mutant)
+        }
+        let mut flt: Vec<string> = ["%lib"]
+        if mutant != 1 {
+            let mut mods = sibling_modules(inv, stem)
+            for m in mentioned_modules(inv, mention_tokens(p)) {
+                mods = push_unique(mods, m)
+            }
+            for f in module_filters(mods) {
+                flt.push(f)
+            }
+        }
+        return hit("sibling", false, flt, "src/" + stem + ": lib tests, its siblings and the tests that name it")
+    }
+    if top == "tests" && parts.len() >= 2 {
+        let m = module_of_file(inv, p)
+        if m != "" {
+            let mut flt: Vec<string> = [m + "::"]
+            let mut i = 0
+            while i < inv.target_files.len() {
+                if inv.target_files[i] == p {
+                    flt.push("@" + inv.targets[i])
+                }
+                i += 1
+            }
+            return hit("test", false, flt, "a test file selects its own module")
+        }
+        if p.ends_with(".rs") && parts.len() == 2 {
+            // a top-level test file that HEAD no longer has (deleted or renamed away): nothing to run
+            return hit("test", false, Vec::new(), "a removed test file selects nothing")
+        }
+        let named = mentioned_modules(inv, mention_tokens(p))
+        if named.len() == 0 || mutant == 4 {
+            if mutant == 4 {
+                return hit("test data", false, Vec::new(), "MUTANT: test data dropped")
+            }
+            return hit("test data", true, Vec::new(), "no test names this data: every test")
+        }
+        return hit("test data", false, module_filters(named), "the tests whose source names this data")
+    }
+    if parts.len() >= 2 && is_named_dir(top) {
+        return hit("named", false, module_filters(mentioned_modules(inv, mention_tokens(p))), "the tests whose source names this file")
+    }
+    uncovered(p, mutant)
+}
+
+fn uncovered(p: string, mutant: int) -> Hit {
+    if mutant == 2 {
+        return hit("uncovered", false, Vec::new(), "MUTANT: uncovered path selects none")
+    }
+    hit("uncovered", true, Vec::new(), "no rule covers " + p + ": every test")
+}
+
+fn select(inv: Inventory, changed: Vec<string>, mutant: int) -> Selection {
+    let mut sel = Selection { all: false, filters: Vec::new(), rules: Vec::new(), rule_counts: Vec::new(), rule_first: Vec::new() }
+    for p in changed {
+        let h = rule_for(inv, p, mutant)
+        if h.all {
+            sel.all = true
+        }
+        for f in h.filters {
+            sel.filters = push_unique(sel.filters, f)
+        }
+        let label = h.rule + ": " + h.note
+        let mut found = -1
+        let mut i = 0
+        while i < sel.rules.len() {
+            if sel.rules[i] == label {
+                found = i as int
+            }
+            i += 1
+        }
+        if found >= 0 {
+            sel.rule_counts[found as usize] = sel.rule_counts[found as usize] + 1
+        } else {
+            sel.rules.push(label)
+            sel.rule_counts.push(1)
+            sel.rule_first.push(p)
+        }
+    }
+    sel.filters.sort()
+    sel
+}
+
+// the number of units there are to select: every module, every [[test]] target, and the library tests
+fn total_units(inv: Inventory) -> int {
+    (inv.modules.len() + inv.targets.len()) as int + 1
+}
+
+fn selected_units(inv: Inventory, sel: Selection) -> int {
+    if sel.all {
+        return total_units(inv)
+    }
+    sel.filters.len() as int
+}
+
+// A failing test name is covered when everything is selected, or its module (first path segment) or target is, or it is a lib test and %lib is.
+// Names: `module::test`, `@target::test`, or `%lib::path::test`.
+fn missed(inv: Inventory, sel: Selection, failed: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    if sel.all {
+        return out
+    }
+    for name in failed {
+        let t = strings.trim(name)
+        if t == "" {
+            continue
+        }
+        let parts = strings.split(t, "::")
+        let first = parts[0]
+        let mut covered = false
+        if first.starts_with("@") {
+            covered = contains_str(sel.filters, first)
+        } else if first == "%lib" {
+            covered = contains_str(sel.filters, "%lib")
+        } else if contains_str(inv.modules, first) {
+            covered = contains_str(sel.filters, first + "::")
+        } else {
+            covered = contains_str(sel.filters, "%lib")
+        }
+        if !covered {
+            out.push(t)
+        }
+    }
+    out
+}
+
+fn render(inv: Inventory, sel: Selection, filters_only: bool) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    if sel.all {
+        out.push("ALL")
+    } else {
+        for f in sel.filters {
+            out.push(f)
+        }
+    }
+    if filters_only {
+        return out
+    }
+    let total = total_units(inv)
+    out.push("selected " + selected_units(inv, sel).to_string() + " of " + total.to_string())
+    let mut i = 0
+    while i < sel.rules.len() {
+        out.push("reason: " + sel.rules[i] + " (" + sel.rule_counts[i].to_string() + " path(s), first " + sel.rule_first[i] + ")")
+        i += 1
+    }
+    if sel.rules.len() == 0 {
+        out.push("reason: no changed path")
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The real inventory, from the git tree at HEAD
+
+fn sh(cmd: string) -> string {
+    match process.run_with_output("sh", ["-c", cmd]) {
+        Ok(o) => o.stdout,
+        Err(_) => "",
+    }
+}
+
+fn shell_quote(s: string) -> string {
+    "'" + strings.replace(s, "'", "'\\''") + "'"
+}
+
+fn file_module(rel: string, has_test: bool) -> string {
+    // rel is below tests/
+    if !rel.ends_with(".rs") || rel.ends_with(".expected.rs") {
+        return ""
+    }
+    let parts = strings.split(rel, "/")
+    if parts.len() == 1 {
+        let stem = rel[0..rel.len() - 3].to_string()
+        if stem == "all" {
+            return ""
+        }
+        return stem
+    }
+    let mut i = 0
+    while i < parts.len() - 1 {
+        if parts[i].starts_with(".") || parts[i] == "common" || parts[i] == "fixtures" {
+            return ""
+        }
+        i += 1
+    }
+    if !has_test {
+        return ""
+    }
+    let stem = rel[0..rel.len() - 3].to_string()
+    let joined = strings.replace(stem, "/", "__")
+    let mut out = ""
+    for c in strings.chars(joined) {
+        if c.is_alphanumeric() || c == '_' {
+            out = out + c.to_string()
+        } else {
+            out = out + "_"
+        }
+    }
+    out
+}
+
+fn git_inventory(head: string, changed: Vec<string>) -> Inventory {
+    let h = shell_quote(head)
+    let with_test = strings.split_lines(sh("git grep -l -F -e '#[test]' " + h + " -- tests"))
+    let mut tests_with: Vec<string> = Vec::new()
+    for l in with_test {
+        // lines are `REV:tests/x.rs`
+        let at = l.find(":tests/")
+        if at >= 0 {
+            tests_with.push(l[(at as usize + 7)..l.len()].to_string())
+        }
+    }
+    let mut inv = Inventory { modules: Vec::new(), module_files: Vec::new(), targets: Vec::new(), target_files: Vec::new(), mentions: Vec::new() }
+    for l in strings.split_lines(sh("git ls-tree -r --name-only " + h + " -- tests")) {
+        if !l.starts_with("tests/") {
+            continue
+        }
+        let rel = l[6..l.len()].to_string()
+        let m = file_module(rel, contains_str(tests_with, rel))
+        if m != "" {
+            inv.modules.push(m)
+            inv.module_files.push(l)
+        }
+    }
+    // [[test]] targets: `name = "x"` and `path = "tests/x.rs"` under a `[[test]]` header
+    let mut in_test = false
+    let mut cur_name = ""
+    for l in strings.split_lines(sh("git show " + h + ":Cargo.toml")) {
+        let t = strings.trim(l)
+        if t.starts_with("[") {
+            in_test = t == "[[test]]"
+            cur_name = ""
+        } else if in_test && t.starts_with("name") {
+            cur_name = strings.trim(strings.replace(strings.split(t, "=")[1], "\"", ""))
+        } else if in_test && t.starts_with("path") && cur_name != "" {
+            inv.targets.push(cur_name)
+            inv.target_files.push(strings.trim(strings.replace(strings.split(t, "=")[1], "\"", "")))
+        }
+    }
+    // the mention index, only for the tokens the changed paths ask for
+    let mut asked: Vec<string> = Vec::new()
+    for p in changed {
+        let top = first_component(p)
+        if top == "tests" || top == "src" || top == "crates" || is_named_dir(top) {
+            for t in mention_tokens(p) {
+                asked = push_unique(asked, t)
+            }
+        }
+    }
+    for tok in asked {
+        for l in strings.split_lines(sh("git grep -l -F -e " + shell_quote(tok) + " " + h + " -- tests")) {
+            let at = l.find(":tests/")
+            if at >= 0 {
+                let path = l[(at as usize + 1)..l.len()].to_string()
+                let m = module_of_file(inv, path)
+                if m != "" {
+                    inv.mentions.push(tok + "\t" + m)
+                }
+            }
+        }
+    }
+    inv
+}
+
+fn changed_files(base: string, head: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for l in strings.split_lines(sh("git diff --name-only --no-renames " + shell_quote(base) + " " + shell_quote(head))) {
+        let t = strings.trim(l)
+        if t != "" {
+            out.push(t)
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Fixtures: scripts/wj/select_tests_fixtures/inventory.txt (`module NAME FILE`, `target NAME FILE`, `mention TOKEN MODULE`)
+// and cases.txt (blocks separated by `---`: `name:`, `changed:` lines, then `expect:` ALL, NONE or comma-separated filters,
+// and optionally `failed:` NAME and `covered:` yes|no for the replay check).
+
+const FIXTURE_DIR: string = "scripts/wj/select_tests_fixtures"
+
+fn load_inventory(path: string) -> Inventory {
+    let mut inv = Inventory { modules: Vec::new(), module_files: Vec::new(), targets: Vec::new(), target_files: Vec::new(), mentions: Vec::new() }
+    for l in strings.split_lines(fs.read_to_string(path) ?? "") {
+        let w = strings.split_whitespace(l)
+        if w.len() == 3 && w[0] == "module" {
+            inv.modules.push(w[1])
+            inv.module_files.push(w[2])
+        } else if w.len() == 3 && w[0] == "target" {
+            inv.targets.push(w[1])
+            inv.target_files.push(w[2])
+        } else if w.len() == 3 && w[0] == "mention" {
+            inv.mentions.push(w[1] + "\t" + w[2])
+        }
+    }
+    inv
+}
+
+struct Case {
+    name: string,
+    changed: Vec<string>,
+    expect: string,
+    failed: Vec<string>,
+    covered: string,
+}
+
+fn load_cases(path: string) -> Vec<Case> {
+    let mut out: Vec<Case> = Vec::new()
+    let mut cur = Case { name: "", changed: Vec::new(), expect: "", failed: Vec::new(), covered: "" }
+    let mut open = false
+    for l in strings.split_lines((fs.read_to_string(path) ?? "") + "\n---") {
+        let t = strings.trim(l)
+        if t == "---" {
+            if open {
+                out.push(cur)
+            }
+            cur = Case { name: "", changed: Vec::new(), expect: "", failed: Vec::new(), covered: "" }
+            open = false
+        } else if t.starts_with("name:") {
+            cur.name = strings.trim(t[5..t.len()].to_string())
+            open = true
+        } else if t.starts_with("changed:") {
+            cur.changed.push(strings.trim(t[8..t.len()].to_string()))
+        } else if t.starts_with("expect:") {
+            cur.expect = strings.trim(t[7..t.len()].to_string())
+        } else if t.starts_with("failed:") {
+            cur.failed.push(strings.trim(t[7..t.len()].to_string()))
+        } else if t.starts_with("covered:") {
+            cur.covered = strings.trim(t[8..t.len()].to_string())
+        }
+    }
+    out
+}
+
+fn selection_text(sel: Selection) -> string {
+    if sel.all {
+        return "ALL"
+    }
+    if sel.filters.len() == 0 {
+        return "NONE"
+    }
+    strings.join(sel.filters, ",")
+}
+
+// the number of failing checks
+fn run_fixtures(mutant: int, quiet: bool) -> int {
+    let inv = load_inventory(FIXTURE_DIR + "/inventory.txt")
+    let cases = load_cases(FIXTURE_DIR + "/cases.txt")
+    let mut bad = 0
+    for c in cases {
+        let sel = select(inv, c.changed, mutant)
+        let got = selection_text(sel)
+        let mut want_parts: Vec<string> = Vec::new()
+        for x in strings.split(c.expect, ",") {
+            want_parts.push(strings.trim(x))
+        }
+        want_parts.sort()
+        let want = strings.join(want_parts, ",")
+        if got != want {
+            bad += 1
+            if !quiet {
+                println("FAIL " + c.name + ": selected " + got + ", expected " + want)
+            }
+        } else if !quiet {
+            println("ok   " + c.name)
+        }
+        if c.covered != "" {
+            let miss = missed(inv, sel, c.failed)
+            let is_cov = if miss.len() == 0 { "yes" } else { "no" }
+            if is_cov != c.covered {
+                bad += 1
+                if !quiet {
+                    println("FAIL " + c.name + " (replay): covered " + is_cov + ", expected " + c.covered)
+                }
+            } else if !quiet {
+                println("ok   " + c.name + " (replay)")
+            }
+        }
+    }
+    if !quiet {
+        println("fixtures: " + cases.len().to_string() + " cases, " + bad.to_string() + " failing check(s), mutant " + mutant.to_string())
+    }
+    bad
+}
+
+fn selftest(mutant_arg: string) -> int {
+    if mutant_arg == "" {
+        let bad = run_fixtures(0, false)
+        if bad > 0 {
+            return 1
+        }
+        println("selftest ok")
+        return 0
+    }
+    // must-fail: every planted break must turn at least one fixture red
+    let mut which: Vec<int> = Vec::new()
+    if mutant_arg == "all" {
+        let mut m = 1
+        while m <= MUTANTS {
+            which.push(m)
+            m += 1
+        }
+    } else {
+        which.push(mutant_arg.parse::<int>().unwrap_or(0))
+    }
+    let mut survived = 0
+    for m in which {
+        if m < 1 || m > MUTANTS {
+            println("unknown mutant " + m.to_string())
+            return 2
+        }
+        let bad = run_fixtures(m, true)
+        if bad == 0 {
+            println("mutant " + m.to_string() + ": SURVIVED (no fixture went red)")
+            survived += 1
+        } else {
+            println("mutant " + m.to_string() + ": caught by " + bad.to_string() + " check(s)")
+        }
+    }
+    if survived > 0 {
+        return 1
+    }
+    println("must-fail ok: every planted break turned a fixture red")
+    0
+}
+
+fn arg_value(args: Vec<string>, name: string, default: string) -> string {
+    let mut i = 1
+    while i + 1 < args.len() {
+        if args[i] == name {
+            return args[i + 1]
+        }
+        i += 1
+    }
+    default
+}
+
+fn has_flag(args: Vec<string>, name: string) -> bool {
+    contains_str(args, name)
+}
+
+// positional arguments: those that are not an option or an option's value
+fn positionals(args: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let mut i = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "--failed" || a == "--mutant" {
+            i += 2
+        } else if a.starts_with("--") {
+            i += 1
+        } else {
+            out.push(a)
+            i += 1
+        }
+    }
+    out
+}
+
+fn main() {
+    let args = env.args()
+    let pos = positionals(args)
+    if has_flag(args, "--selftest") {
+        process.exit(selftest(arg_value(args, "--mutant", "")))
+    }
+    if pos.len() != 2 {
+        println("usage: select_tests.wj BASE HEAD [--filters] | --replay BASE HEAD --failed NAME,NAME | --selftest [--mutant N|all]")
+        process.exit(2)
+    }
+    let base = pos[0]
+    let head = pos[1]
+    let changed = changed_files(base, head)
+    let inv = git_inventory(head, changed)
+    let sel = select(inv, changed, 0)
+    if has_flag(args, "--replay") {
+        let failed = strings.split(arg_value(args, "--failed", ""), ",")
+        let miss = missed(inv, sel, failed)
+        println("replay " + base + ".." + head + ": " + failed.len().to_string() + " failing test(s), " + miss.len().to_string() + " not selected, " + selection_text(sel))
+        for m in miss {
+            println("MISSED " + m)
+        }
+        process.exit(if miss.len() == 0 { 0 } else { 1 })
+    }
+    for l in render(inv, sel, has_flag(args, "--filters")) {
+        println(l)
+    }
+}
