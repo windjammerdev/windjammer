@@ -23,6 +23,9 @@
 //! Also: the main context pack stays within its token budget, the `wj docs` CLI answers real queries
 //! from the embedded index, and the agent-tool instruction files agree with the CLI.
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -88,7 +91,7 @@ fn all_blocks() -> Vec<Block> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     files
         .iter()
-        .flat_map(|f| extract(&fs::read_to_string(f).unwrap(), &f.strip_prefix(root).unwrap().to_string_lossy()))
+        .flat_map(|f| extract(&fs::read_to_string(f).unwrap(), &rel_key(f.strip_prefix(root).unwrap())))
         .collect()
 }
 
@@ -373,4 +376,68 @@ fn skill_and_templates_describe_the_real_loop() {
         assert!(t.contains("wj check --json") && t.contains("wj run --interpret"), "{} must state the loop", f);
         assert!(!t.to_lowercase().contains(concat!("co-", "authored-by")), "{} must not embed vendor attribution", f);
     }
+}
+
+/// The skill's own code block is executed like every other block under `docs/agent/` (`every_code_block_in_agent_docs_is_checked`),
+/// so what `wj new` installs cannot teach code that does not run.
+#[test]
+fn the_shipped_skill_carries_an_executed_block_and_the_lessons() {
+    let skill = fs::read_to_string(docs_dir().join("claude-skill/SKILL.md")).unwrap();
+    let blocks = extract(&skill, "claude-skill/SKILL.md");
+    assert!(blocks.iter().any(|b| b.kind == "windjammer"), "SKILL.md must carry an executed program block");
+    assert!(blocks.iter().all(|b| check_block(b).is_none()), "every code block in SKILL.md must pass");
+    for needle in ["wj run --verify", "wj run --compiled", "wj explain", "wj version", "defer", "Look things up"] {
+        assert!(skill.contains(needle), "SKILL.md must mention `{needle}`");
+    }
+    assert!(skill.len() <= 6_000, "SKILL.md is {} bytes: keep it tight", skill.len());
+    assert!(!skill.contains(".cursor"), "SKILL.md must not point at editor-specific paths");
+}
+
+fn wj_in(dir: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(WJ).current_dir(dir).args(args).output().unwrap()
+}
+
+#[test]
+fn wj_new_writes_the_agent_files_byte_equal_to_the_sources() {
+    let d = TempDir::new().unwrap();
+    for template in ["cli", "lib", "web", "wasm"] {
+        let name = format!("proj-{template}");
+        let o = wj_in(d.path(), &["new", &name, "--template", template]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let root = d.path().join(&name);
+        assert_eq!(fs::read(root.join("AGENTS.md")).unwrap(), fs::read(docs_dir().join("templates/AGENTS.md")).unwrap(), "{template}");
+        assert_eq!(
+            fs::read(root.join(".claude/skills/windjammer/SKILL.md")).unwrap(),
+            fs::read(docs_dir().join("claude-skill/SKILL.md")).unwrap(),
+            "{template}"
+        );
+    }
+    let o = wj_in(d.path(), &["new", "bare", "--no-agent-files"]);
+    assert!(o.status.success());
+    assert!(!d.path().join("bare/AGENTS.md").exists() && !d.path().join("bare/.claude").exists());
+}
+
+#[test]
+fn wj_agent_install_is_idempotent_and_respects_an_edited_agents_md() {
+    let d = TempDir::new().unwrap();
+    let out = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).to_string();
+    let first = wj_in(d.path(), &["agent", "install"]);
+    assert!(first.status.success() && out(&first).contains("created"), "{}", out(&first));
+    let snapshot = |p: &str| fs::read(d.path().join(p)).unwrap();
+    let before = (snapshot("AGENTS.md"), snapshot(".claude/skills/windjammer/SKILL.md"));
+    let second = wj_in(d.path(), &["agent", "install"]);
+    assert!(second.status.success());
+    assert!(out(&second).contains("unchanged") && !out(&second).contains("created") && !out(&second).contains("updated"), "{}", out(&second));
+    assert_eq!(before, (snapshot("AGENTS.md"), snapshot(".claude/skills/windjammer/SKILL.md")), "a second install must change nothing");
+
+    fs::write(d.path().join("AGENTS.md"), "my rules\n").unwrap();
+    fs::write(d.path().join(".claude/skills/windjammer/SKILL.md"), "stale\n").unwrap();
+    let third = wj_in(d.path(), &["agent", "install"]);
+    assert!(out(&third).contains("kept"), "{}", out(&third));
+    assert_eq!(snapshot("AGENTS.md"), b"my rules\n");
+    assert_eq!(snapshot(".claude/skills/windjammer/SKILL.md"), before.1, "the skill is always refreshed");
+    assert!(wj_in(d.path(), &["agent", "install", "--force"]).status.success());
+    assert_eq!(snapshot("AGENTS.md"), before.0);
+
+    assert!(!wj_in(d.path(), &["agent", "install", "missing-dir"]).status.success());
 }
