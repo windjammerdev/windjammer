@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Peak memory of each compile in `cargo test --no-run`, against named per-target ceilings.
 #
-#   test-target-memory.sh measure [--jobs N] [--out FILE]   rebuild the windjammer package's targets, write one row per compile
+#   test-target-memory.sh measure [--jobs N] [--profile P] [--out FILE]   rebuild the windjammer package's targets (profile P,
+#                                                         default dev; CI builds release), write one row per compile
 #   test-target-memory.sh check --measured FILE [--ceilings FILE] [--ceiling KEY=MB]...
-#   test-target-memory.sh run [--jobs N] [--ceiling KEY=MB]...   measure, then check
+#   test-target-memory.sh run [--jobs N] [--profile P] [--ceiling KEY=MB]...   measure, then check
 #   test-target-memory.sh --selftest                          check-only cases, with must-fail ones; no build
 #
 # A row is `KEY RSS_KB SECONDS` (SECONDS, the compile's wall time, is reported, not checked). KEY is KIND:NAME, KIND one of lib, bin, build, test (a tests/ target), lib-test, bin-test
@@ -74,20 +75,20 @@ check() {
 }
 
 measure() {
-  local jobs=$1 out=$2
+  local jobs=$1 out=$2 profile=$3
   /usr/bin/time -f %M -o /dev/null true 2>/dev/null || die "needs GNU time at /usr/bin/time"
   [ -z "${RUSTC_WRAPPER:-}" ] || die "RUSTC_WRAPPER is set; unset it (its own memory would not be measured the same way)"
   case "$out" in /*) ;; *) out=$PWD/$out ;; esac
   cd "$root" || die "no repository root"
   : > "$out"
   # Every unit of the windjammer package (lib, bins, build script, all test targets) compiles again; dependencies are kept.
-  cargo clean -q -p windjammer || die "cargo clean -p windjammer failed"
+  cargo clean -q -p windjammer --profile "$profile" || die "cargo clean -p windjammer failed"
   local log; log=$(mktemp)
-  if ! WJ_TTM_LOG=$out RUSTC_WORKSPACE_WRAPPER="$here/$(basename "$0")" cargo test -q -j "$jobs" --no-run >"$log" 2>&1; then
+  if ! WJ_TTM_LOG=$out RUSTC_WORKSPACE_WRAPPER="$here/$(basename "$0")" cargo test -q -j "$jobs" --profile "$profile" --no-run >"$log" 2>&1; then
     tail -20 "$log" >&2; rm -f "$log"; die "cargo test --no-run failed"
   fi
   rm -f "$log"
-  echo "# sha $(git rev-parse HEAD 2>/dev/null) | $(rustc -V) | -j $jobs | $(nproc) cores" >&2
+  echo "# sha $(git rev-parse HEAD 2>/dev/null) | $(rustc -V) | profile $profile | -j $jobs | $(nproc) cores" >&2
   sort -k2 -rn "$out" | awk '{ printf "%-36s %6d MB %7.1f s\n", $1, int(($2 + 1023) / 1024), $3 }' >&2
 }
 
@@ -129,10 +130,11 @@ M
 }
 
 cmd=${1:-}; [ $# -gt 0 ] && shift
-jobs=4; out=""; measured=""; ceilings=$CEILINGS_DEFAULT; overrides=()
+jobs=4; profile=dev; out=""; measured=""; ceilings=$CEILINGS_DEFAULT; overrides=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --jobs) jobs=${2:?}; shift 2 ;;
+    --profile) profile=${2:?}; shift 2 ;;
     --out) out=${2:?}; shift 2 ;;
     --measured) measured=${2:?}; shift 2 ;;
     --ceilings) ceilings=${2:?}; shift 2 ;;
@@ -141,9 +143,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$cmd" in
-  measure) measure "$jobs" "${out:-$root/target/test-target-memory.txt}" ;;
+  measure) measure "$jobs" "${out:-$root/target/test-target-memory.txt}" "$profile" ;;
   check) [ -n "$measured" ] || die "check needs --measured FILE"; check "$measured" "$ceilings" ${overrides[@]+"${overrides[@]}"} ;;
-  run) out=${out:-$root/target/test-target-memory.txt}; measure "$jobs" "$out" || exit $?; check "$out" "$ceilings" ${overrides[@]+"${overrides[@]}"} ;;
+  run) out=${out:-$root/target/test-target-memory.txt}; measure "$jobs" "$out" "$profile" || exit $?; check "$out" "$ceilings" ${overrides[@]+"${overrides[@]}"} ;;
   --selftest) selftest ;;
-  *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

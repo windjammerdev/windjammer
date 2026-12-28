@@ -41,7 +41,7 @@ step() {
 t() {
   local log rc
   log=$(mktemp "$tmpd/merge-gate.XXXXXX") || return 2
-  cargo test --release --test all -q -- "$@" >"$log" 2>&1; rc=$?
+  cargo test --release --test 'all*' -q -- "$@" >"$log" 2>&1; rc=$?
   cat "$log"
   [ $rc -eq 0 ] && { tc_require "$log"; rc=$?; }
   rm -f "$log"
@@ -57,7 +57,7 @@ export PATH="$WJ_BIN_DIR:$PATH"
 step "toolchain freshness (first wj on PATH is built from HEAD)" "$WJ_BIN_DIR/wj" doctor --expect-head
 step "library builds without default features (plugins depend on it this way)" cargo check --release --lib --no-default-features --features cli -q
 step "rustfmt" cargo fmt --all -- --check
-step "test binary" cargo test --release --test all --no-run -q
+step "test binary" cargo test --release --test 'all*' --no-run -q
 step "architecture" t architecture::
 step "ratchets only lower (ceilings vs the merge-base; raise needs a marker)" t ratchet_guard_test::
 step "docs-truth" t docs_truth
@@ -101,7 +101,7 @@ fi
 if [ $full = 1 ]; then
   step "drift gate, compiled side re-run now (the default step compares with the recorded baseline)" "$WJ" run scripts/wj/drift_gate.wj --wj "$WJ" --fast --compiled live
   step "backend conformance" t backend_conformance_test::
-  step "whole suite (ratchet: only new failures)" "$WJ" run scripts/wj/check_test_ratchet.wj --release --test all
+  step "whole suite (ratchet: only new failures)" "$WJ" run scripts/wj/check_test_ratchet.wj --release --no-fail-fast --test 'all*'
 fi
 
 echo

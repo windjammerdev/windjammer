@@ -1,5 +1,5 @@
 # windjammer-runtime public free fns and consts (as `module::name`) with no interpreter builtin. Ratchet: only shrinks.
-# Regenerate: WJ_UPDATE_STD_GATE=1 cargo test --test all std_interpreter_agreement
+# Regenerate: WJ_UPDATE_STD_GATE=1 cargo test --test 'all*' std_interpreter_agreement
 async::sleep
 cli::arg
 cli::flag

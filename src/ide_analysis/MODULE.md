@@ -24,4 +24,4 @@ Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 
 ## Tests
 tests/ide_analysis_test.rs.
-Run: `cargo test --release --test all <filter>`; architecture rules: `cargo test --release --test all architecture`.
+Run: `cargo test --release --test 'all*' <filter>`; architecture rules: `cargo test --release --test 'all*' architecture`.

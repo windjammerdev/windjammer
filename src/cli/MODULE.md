@@ -39,4 +39,4 @@ compiled fallback on a preflight hit, `--compiled`/`--release`, ADR-0019); `watc
 
 ## Tests
 tests/installed_binary_smoke_test.rs (installed-binary matrix), tests/cli_lint_test.rs and assert_cmd tests of the `wj` binary.
-Run: `cargo test --release --test all <filter>`; architecture rules: `cargo test --release --test all architecture`.
+Run: `cargo test --release --test 'all*' <filter>`; architecture rules: `cargo test --release --test 'all*' architecture`.

@@ -20,7 +20,7 @@ cd "$(dirname "$0")/.."
 . "$(pwd)/scripts/lib/test-count.sh"
 if [ "${1:-}" = "--check" ]; then
   log=$(mktemp "$tmpd/ratchet-check.XXXXXX")
-  cargo test --release --test all ratchet_guard_test:: >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
+  cargo test --release --test 'all*' ratchet_guard_test:: >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
   tc_require "$log" || { rm -f "$log"; exit 1; }
   rm -f "$log"; echo "ratchet guards pass against ${WJ_RATCHET_BASE:-<no base: ceiling files only>}"; exit 0
 fi
@@ -35,12 +35,12 @@ for t in bare_name_lookup_ratchet_test::regenerate_bare_name_lookup_baseline \
          location_dependence_ratchet_test::regenerate \
          heuristic_surface_test::regenerate_heuristic_baseline; do
   log=$(mktemp "$tmpd/ratchet-tighten.XXXXXX")
-  cargo test --release --test all "$t" -- --ignored >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
+  cargo test --release --test 'all*' "$t" -- --ignored >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
   tc_require "$log" || { rm -f "$log"; exit 1; }
   rm -f "$log"
 done
 log=$(mktemp "$tmpd/ratchet-tighten.XXXXXX")
-REACH_BLESS=1 cargo test --release --test all capability_reachability_test:: >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
+REACH_BLESS=1 cargo test --release --test 'all*' capability_reachability_test:: >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
 rm -f "$log"
 git --no-pager diff --stat -- docs tests/ledgers || true
 echo "Ceilings lowered. Review the diff; the guard (scripts/ratchet-tighten.sh --check) proves nothing rose."

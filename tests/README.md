@@ -7,7 +7,7 @@ runner reaches fails CI (`scripts/wj/check_orphan_tests.wj`).
 
 | File | Reached by |
 |------|-----------|
-| `tests/*.rs` | `build.rs` generates one `mod` per file into the single `all` binary (`tests/all.rs` `include!`s the list). |
+| `tests/*.rs` | `build.rs` generates one `mod` per file into one of the four shard binaries `all`, `all_1`, `all_2`, `all_3` (a hash of the module name picks the shard; `tests/all.rs` and the others `include!` their lists). `--test 'all*'` runs them all. |
 | `tests/<dir>/**` data files (`.wj`, `.rs`) | Reached when a runner names the directory in a quoted `"tests/<dir>"` literal (a walker; `"tests/<dir>/{name}.wj"` names `tests/<dir>`). Rust sub-modules are reached when their `mod.rs` is reached and declares them. Scripts (`.sh`) need a reference. |
 | `tests/<dir>/**/*.rs` containing `#[test]` | Same, module named by path: `a/b_test.rs` under `tests/` is `a__b_test`. |
 | `tests/common/`, `tests/fixtures/`, `*.expected.rs` | Never modules: shared helpers (`#[path = ...] mod ...;`) and data. |
@@ -22,11 +22,11 @@ or delete the test.
 ## Commands
 
 ```bash
-cargo test --release --test all                         # whole compiler suite
-cargo test --release --test all -- ownership_method     # one module / test
+cargo test --release --no-fail-fast --test 'all*'          # whole compiler suite (every shard target)
+cargo test --release --test 'all*' -- ownership_method     # one module / test, whichever shard holds it
 cargo test --release --workspace                        # + crates/*/tests and unit tests
 wj run scripts/wj/check_orphan_tests.wj                           # fail on unreached test files
-wj run scripts/wj/check_test_ratchet.wj --release --test all      # fail only on NEW failures
+wj run scripts/wj/check_test_ratchet.wj --release --no-fail-fast --test 'all*'      # fail only on NEW failures
 ```
 
 **Never run tests with `--all-features`.** See "Feature groups" below; use `--all-features`
@@ -62,6 +62,6 @@ path-derived module names (`a/util_test.wj` and `b/util_test.wj` become `a__util
 ```bash
 cargo fmt --all
 cargo clippy --all-targets --all-features -- -D warnings
-cargo test --release --test all
+cargo test --release --no-fail-fast --test 'all*'
 wj run scripts/wj/check_orphan_tests.wj
 ```

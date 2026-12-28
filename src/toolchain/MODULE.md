@@ -27,4 +27,4 @@ Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 
 ## Tests
 Inline unit tests per file; tests/toolchain_identity_test.rs, tests/toolchain_pin_test.rs, tests/toolchain_stale_test.rs, tests/toolchain_doctor_test.rs, tests/toolchain_install_test.rs (the `wj` binary end to end).
-Run: `cargo test --release --test all toolchain`; architecture rules: `cargo test --release --test all architecture`.
+Run: `cargo test --release --test 'all*' toolchain`; architecture rules: `cargo test --release --test 'all*' architecture`.

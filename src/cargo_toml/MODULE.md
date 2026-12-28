@@ -25,4 +25,4 @@ Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 
 ## Tests
 Inline unit tests; exercised by build tests in tests/compiler_*.
-Run: `cargo test --release --test all <filter>`; architecture rules: `cargo test --release --test all architecture`.
+Run: `cargo test --release --test 'all*' <filter>`; architecture rules: `cargo test --release --test 'all*' architecture`.

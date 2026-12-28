@@ -17,7 +17,7 @@ case "${1:-}" in
 esac
 . "$(pwd)/scripts/lib/test-count.sh"
 log=$(mktemp "$tmpd/arch-baselines.XXXXXX")
-cargo test --release --test all "architecture::${test_name}" -- --ignored >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
+cargo test --release --test 'all*' "architecture::${test_name}" -- --ignored >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
 cat "$log"
 tc_require "$log" || { rm -f "$log"; exit 1; }
 rm -f "$log"

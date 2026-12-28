@@ -11,6 +11,7 @@ mkdir -p "$T/fake" && trap 'rm -rf "$T"' EXIT
 cp "$D/cargo.sh" "$T/fake/cargo.sh"
 names=${1:-$D/partition/overlap.txt}; n=${2:-3}
 cp "$names" "$T/fake/tests.txt"
+printf '[[test]]\nname = "all"\npath = "tests/all.rs"\n' > "$T/Cargo.toml"
 total=$(grep -c . "$T/fake/tests.txt")
 k=0
 : > "$T/all.txt"

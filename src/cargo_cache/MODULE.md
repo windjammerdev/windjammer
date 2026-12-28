@@ -36,4 +36,4 @@ Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 
 ## Tests
 Inline unit tests in src/cargo_cache/mod.rs; tests/cargo_cache_evict_test.rs, tests/cargo_cache_active_test.rs, tests/cache_machine_gc_test.rs.
-Run: `cargo test --release --test all <filter>`; architecture rules: `cargo test --release --test all architecture`.
+Run: `cargo test --release --test 'all*' <filter>`; architecture rules: `cargo test --release --test 'all*' architecture`.

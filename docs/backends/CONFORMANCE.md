@@ -115,4 +115,4 @@ statements, wrap in blocks, split into temporaries, extract through a helper) an
    `wj run scripts/wj/regen_conformance_vectors.wj`.
 2. If a backend cannot run it, add a `[[unsupported]]` entry to `SUPPORT.toml` with the missing capability as the reason.
 3. Make sure any new method/AST kind is listed in `FEATURES.toml`.
-4. `cargo test --release --test all backend_conformance`.
+4. `cargo test --release --test 'all*' backend_conformance`.

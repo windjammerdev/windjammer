@@ -21,7 +21,7 @@ measurements in [inference-divergences.md](inference-divergences.md). The WP num
    change must be explained by a divergence ID in the commit message.
 2. **rustc-accepts corpus.** For every golden file run `rustc --edition 2021 --emit=metadata` (no cargo). Ratchet the
    failing set in `tests/wj_corpus_known_failures.txt`-style file; it may only shrink. This is the independent oracle.
-3. **Differential harness at depth.** `WJ_INFER_SEEDS=300 cargo test --release --test all inference_differential`
+3. **Differential harness at depth.** `WJ_INFER_SEEDS=300 cargo test --release --test 'all*' inference_differential`
    (seeded, shrinking; `tests/inference_differential_test.rs`). Run per step; seeds must stay green. Add templates
    to the generator for each rule you touch (the generator is the executable form of `inference.md`).
 4. **Explain ratchet.** Add an explain-ratchet test (to be added under tests/): run `explain_source` (with emitted Rust) over the corpus and

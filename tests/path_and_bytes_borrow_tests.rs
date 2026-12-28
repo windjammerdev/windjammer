@@ -2,7 +2,7 @@
 //!
 //! **Run:**
 //! ```bash
-//! cd windjammer && unset CARGO_TARGET_DIR && cargo test --release --test all path_bytes_
+//! cd windjammer && unset CARGO_TARGET_DIR && cargo test --release --test 'all*' path_bytes_
 //! ```
 //!
 //! **Fix target:** `windjammer/src/codegen/rust/` — call-site borrow insertion when resolved

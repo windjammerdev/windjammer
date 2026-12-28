@@ -45,5 +45,5 @@ Owns: identity and lexical resolution. Never decides: types of expressions, owne
 `resolve_program`, `module_path_from_file`; `collect_scopes` (the module scopes alone, for a pass that resolves paths as written, such as `check::std_calls`; `Collected::module_at`, `child_module_named` place a file or a `mod` in them); driver hook: `compiler::resolve_project_shadow`.
 
 ## Testing
-`cargo test --release --test all resolve_` (core, imports, fixtures, shadow). Shadow diffs:
+`cargo test --release --test 'all*' resolve_` (core, imports, fixtures, shadow). Shadow diffs:
 `docs/resolve-shadow-diffs.md` (regenerate via the ignored `write_shadow_diffs_doc` test).

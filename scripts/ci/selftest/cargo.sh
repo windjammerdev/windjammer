@@ -20,6 +20,10 @@
 case "$*" in
 *mutants*) echo "${FAKE_MUTANTS:-0} mutants tested in 1m: 0 missed"; exit 0 ;;
 esac
+# FAKE_SHARD_DIR=DIR: a split test crate; `--test TARGET` lists and runs DIR/TARGET.txt when it exists (one shard target each)
+if [ -n "${FAKE_SHARD_DIR:-}" ]; then
+    prev=""; for a in "$@"; do [ "$prev" = "--test" ] && [ -f "$FAKE_SHARD_DIR/$a.txt" ] && FAKE_TESTS="$FAKE_SHARD_DIR/$a.txt" && shardfile=1; prev=$a; done
+fi
 # FAKE_BUILD_FAIL=TARGET: `--test TARGET` does not build (exit 101, nothing on stdout)
 case " $* " in *" --test ${FAKE_BUILD_FAIL:-@@} "*) echo "error: could not compile" >&2; exit 101 ;; esac
 if echo "$*" | grep -q -- "--list"; then
@@ -27,7 +31,7 @@ if echo "$*" | grep -q -- "--list"; then
     for a in "$@"; do [ "$prev" = "--test" ] && tgt=$a; prev=$a; done
     flt=""; seen=0
     for a in "$@"; do if [ "$seen" = 1 ]; then case "$a" in -*) ;; *) flt=$a ;; esac; fi; [ "$a" = "--list" ] && seen=1; done
-    if echo "$*" | grep -q -- "--lib"; then grep -F -- "$flt" "$FAKE_TESTS" | sed "s/\$/: test/"; elif [ -n "$tgt" ] && [ "$tgt" != all ]; then grep "^$tgt::" "$FAKE_TESTS" | sed "s/\$/: test/"; else sed "s/\$/: test/" "$FAKE_TESTS"; fi; [ -z "${FAKE_LIST_DUP:-}" ] || echo "$FAKE_LIST_DUP: test"; echo; echo "$(wc -l < "$FAKE_TESTS" | tr -d " ") tests, 0 benchmarks"; exit 0
+    if echo "$*" | grep -q -- "--lib"; then grep -F -- "$flt" "$FAKE_TESTS" | sed "s/\$/: test/"; elif [ -n "$tgt" ] && [ "$tgt" != all ] && [ -z "${shardfile:-}" ]; then grep "^$tgt::" "$FAKE_TESTS" | sed "s/\$/: test/"; else sed "s/\$/: test/" "$FAKE_TESTS"; fi; [ -z "${FAKE_LIST_DUP:-}" ] || echo "$FAKE_LIST_DUP: test"; echo; echo "$(wc -l < "$FAKE_TESTS" | tr -d " ") tests, 0 benchmarks"; exit 0
 fi
 echo "$*" >> "${FAKE_ARGS_LOG:-/dev/null}"
 runno=1

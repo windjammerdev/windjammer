@@ -367,20 +367,27 @@ fn watched_literals(src: &str) -> Vec<String> {
 }
 
 /// build.rs no longer watches `tests/` as a whole (test output files made every build dirty), so a test
-/// file added after the last build-script run is not in the `all` binary yet. This is the loud signal.
+/// file added after the last build-script run is not in its shard binary yet. This is the loud signal.
 #[test]
-fn every_test_file_is_part_of_the_generated_all_binary() {
-    const GENERATED: &str = include_str!(concat!(env!("OUT_DIR"), "/all_tests_generated.rs"));
+fn every_test_file_is_part_of_its_generated_shard_binary() {
+    // one per `test_modules::SHARD_ENTRIES`, in that order
+    const GENERATED: [&str; 4] = [
+        include_str!(concat!(env!("OUT_DIR"), "/all_tests_generated.rs")),
+        include_str!(concat!(env!("OUT_DIR"), "/all_1_tests_generated.rs")),
+        include_str!(concat!(env!("OUT_DIR"), "/all_2_tests_generated.rs")),
+        include_str!(concat!(env!("OUT_DIR"), "/all_3_tests_generated.rs")),
+    ];
+    assert_eq!(GENERATED.len(), test_modules::SHARD_ENTRIES.len(), "include one generated file per shard entry");
     let tests_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let missing: Vec<String> = test_modules::discover_test_modules(&tests_dir)
         .unwrap()
         .into_iter()
-        .filter(|m| !GENERATED.contains(&format!("/tests/{}\"", m.rel_path)))
+        .filter(|m| !GENERATED[test_modules::shard_of(&m.name)].contains(&format!("/tests/{}\"", m.rel_path)))
         .map(|m| format!("tests/{}", m.rel_path))
         .collect();
     assert!(
         missing.is_empty(),
-        "{missing:?} not in the `all` test binary yet. cargo only rescans tests/ when build.rs or a known test \
+        "{missing:?} not in their test shard binary yet. cargo only rescans tests/ when build.rs or a known test \
          file changes (watching the whole directory made every test run dirty the next build). Run `touch build.rs` once."
     );
 }

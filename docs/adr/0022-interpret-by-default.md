@@ -39,7 +39,7 @@ identical behavior.
 | Feature registry | `cargo test --release --test interpreter_features` | every `Supported` probe prints its expected output; every `Unsupported` probe is rejected **at load time** by the preflight (so it triggers the fallback), and no `Supported` probe is |
 | Project fixtures | `cargo test --release --test interpreter_projects` | each fixture in `tests/interpreter_projects/` matches its hand-written stdout/exit/stderr interpreted, with the default `wj run` (and never falls back), and compiled (`WJ_PROJECT_COMPILED=1`) |
 | Module fuzzer | same binary, `fuzz_*` | 40 seeded random module trees (nesting, `mod.wj`, aliases, groups, globs, `crate`/`super` paths, same-name functions) match the generator's independent model interpreted; the first seeds also compiled (`WJ_PROJECT_COMPILED=1`) |
-| Differential corpus | `cargo test --release --test all interpreter_differential` | conformance programs: interpreter == Python reference models == compiled Rust |
+| Differential corpus | `cargo test --release --test 'all*' interpreter_differential` | conformance programs: interpreter == Python reference models == compiled Rust |
 | No cargo in the loop | `interpreter_cli_test` | the interpreted path never spawns cargo/rustc |
 
 A runtime `Unsupported` that the preflight did not anticipate exits 2 with the feature named and

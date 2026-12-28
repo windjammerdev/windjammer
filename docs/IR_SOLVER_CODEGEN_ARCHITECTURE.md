@@ -139,8 +139,8 @@ For every coercion rule or constraint change:
 1. Failing unit test in `src/ir/` (constraint or coercion)
 2. Failing integration test in `tests/typed_lowering_test.rs` or `tests/ir_shadow_validation_test.rs`
 3. Minimal implementation
-4. Full suite: `cargo test --release --lib` + `cargo test --release --test all`
-5. Cross-backend: `cargo test --release --test all --features conformance_tests`
+4. Full suite: `cargo test --release --lib` + `cargo test --release --no-fail-fast --test 'all*'`
+5. Cross-backend: `cargo test --release --no-fail-fast --test 'all*' --features conformance_tests`
 
 **Banned:** New `matches!(method, ...)` lists for ownership decisions. Use signature-driven constraints instead (see `.cursor/rules/no-hardcoded-method-names.mdc`).
 
@@ -200,6 +200,6 @@ For every coercion rule or constraint change:
 
 - Zero heuristic method-name lists for ownership/coercion
 - All backends run `IrPipeline` and use `encode_call_argument`
-- `cargo test --release --test all` green; conformance 26/26 green
+- `cargo test --release --no-fail-fast --test 'all*'` green; conformance 26/26 green
 - dogfood + a game project ownership E0308 errors eliminated
 - Legacy `call_site_borrow` / `correct_legacy_output` deleted

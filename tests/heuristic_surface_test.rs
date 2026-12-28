@@ -239,7 +239,7 @@ fn g(n: &str) -> bool { n == "Beta" || foo("Gamma", 1) }
 }
 
 /// Print the uncounted forms per file and in total. Never fails: stage 9 enforces them with the baseline this
-/// prints (`cargo test --test all heuristic_surface_test::report_uncounted_name_forms -- --nocapture`).
+/// prints (`cargo test --test 'all*' heuristic_surface_test::report_uncounted_name_forms -- --nocapture`).
 #[test]
 fn report_uncounted_name_forms() {
     let ex = exempt(&load_allowlist());
@@ -398,7 +398,7 @@ fn regenerate_heuristic_baseline() {
     let mut s = String::from(
         "# Heuristic-surface ratchet CEILINGS. Read by tests/heuristic_surface_test.rs: measured <= ceiling.\n\
          # Raising a row needs `# ratchet-raise <value>: <reason>` above it. Lower them after a deletion with\n\
-         #   cargo test --test all heuristic_surface_test::regenerate_heuristic_baseline -- --ignored\n\
+         #   cargo test --test 'all*' heuristic_surface_test::regenerate_heuristic_baseline -- --ignored\n\
          # and update the published totals in docs/spec/convergence-burndown.md.\n\
          # [conventions]: names a literal may spell without counting; each must be documented\n\
          # (in backticks) in the doc it points to.\n\n[conventions]\n",

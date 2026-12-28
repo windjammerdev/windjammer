@@ -26,4 +26,4 @@ Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 
 ## Tests
 tests/codegen_*_test.rs (~220 files) via `tests/common/test_utils.rs::compile_single`; backend-specific suites for wgsl/go/js.
-Run: `cargo test --release --test all <filter>`; architecture rules: `cargo test --release --test all architecture`.
+Run: `cargo test --release --test 'all*' <filter>`; architecture rules: `cargo test --release --test 'all*' architecture`.

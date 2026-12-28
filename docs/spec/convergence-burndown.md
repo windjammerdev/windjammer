@@ -223,7 +223,7 @@ test files excluded):
 Literals that spell a language keyword, a primitive type, a Rust std module or a Windjammer std module (`std/`) are
 exempt; any other exemption is a `[conventions]` entry in `docs/heuristic-allowlist.toml` that must point at the doc
 defining it. Every per-file number may only fall; a new file may not appear; the allow-list may not be higher than
-reality (lower it with `cargo test --test all heuristic_surface_test::regenerate_heuristic_baseline -- --ignored`); a
+reality (lower it with `cargo test --test 'all*' heuristic_surface_test::regenerate_heuristic_baseline -- --ignored`); a
 mutation check adds one guess of each kind to a real file and requires all three sections to fail. The gate also
 fails when the line below does not match the allow-list.
 
@@ -232,7 +232,7 @@ Current totals (2026-12-22, after the uncalled argument-borrow pass in `method_c
 
 Forms the three counts do not see (report-only; stage 9 of the std-surface plan enforces them): a name literal in a tuple
 pattern of a match arm (`("insert", 0) =>`) and a name literal in a `matches!(x, "a" | "b")` list. Measured 2026-11-23 over
-the same files by `cargo test --test all heuristic_surface_test::report_uncounted_name_forms -- --nocapture`:
+the same files by `cargo test --test 'all*' heuristic_surface_test::report_uncounted_name_forms -- --nocapture`:
 `tuple_pattern_names` 172, `matches_list_names` 452 (sum 624). Of these, `portable/builtins.rs` holds 108 + 12,
 `go/emit/builtin.rs` 10 + 21, `javascript/emit/builtin.rs` 10 + 3 and `portable/ordering.rs` 16 + 3: the families the plan retires.
 

@@ -12,7 +12,7 @@
 //! Each test mirrors a shim documented in `dogfood workaround notes`.
 //! Fix in `windjammer/` → revert the corresponding shim → test passes.
 //!
-//! Run: `cargo test --release --test all ownership_workaround_regression`
+//! Run: `cargo test --release --test 'all*' ownership_workaround_regression`
 
 #[path = "common/integration_test_helpers.rs"]
 mod integration_test_helpers;

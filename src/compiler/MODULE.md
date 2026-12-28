@@ -49,4 +49,4 @@ Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 
 ## Tests
 tests/compiler_test.rs, tests/compiler_tests.rs, tests/compiler_improvements_integration_test.rs and every end-to-end test using `build_project`.
-Run: `cargo test --release --test all <filter>`; architecture rules: `cargo test --release --test all architecture`.
+Run: `cargo test --release --test 'all*' <filter>`; architecture rules: `cargo test --release --test 'all*' architecture`.

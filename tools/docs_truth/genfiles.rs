@@ -54,7 +54,7 @@ fn header(name: &str) -> String {
     if name == "deps_dot" {
         return format!("// {HEADER_MARK}. Generator: `{name}` (wj-docs gen --out, tools/docs_truth/).\n");
     }
-    format!("<!-- {HEADER_MARK}. Generator: `{name}` (scripts/docs_gen.sh, tools/docs_truth/). Checked by `cargo test --test all docs_truth`. -->\n\n")
+    format!("<!-- {HEADER_MARK}. Generator: `{name}` (scripts/docs_gen.sh, tools/docs_truth/). Checked by `cargo test --test 'all*' docs_truth`. -->\n\n")
 }
 
 /// Body of a generator, without header.

@@ -44,4 +44,4 @@ Contract: docs/MODULE_MAP.toml.
 `windjammer-runtime-host` (`transpile_wjsl[_with_includes]`).
 
 ## Test
-`cargo test --release --test all wgsl_golden wjsl shader wgsl`
+`cargo test --release --test 'all*' wgsl_golden wjsl shader wgsl`

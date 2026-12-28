@@ -112,6 +112,6 @@ def measure(ctx, cargo_gates=False):
 
 
 def run_cargo_gates(ctx):
-    r = ctx.runner(["cargo", "test", "--test", "all", "--", "interpreter_check_parity", "check_build_differential"],
+    r = ctx.runner(["cargo", "test", "--test", "all*", "--", "interpreter_check_parity", "check_build_differential"],
                    timeout=3600, cwd=ctx.root)
     return {"ok": r.rc == 0, "summary": (r.err.strip().splitlines() or [""])[-1][:160] if r.rc else "green"}

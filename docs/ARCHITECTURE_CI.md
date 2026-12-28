@@ -1,7 +1,7 @@
 # Architecture fitness in CI
 
 The fitness tests live in `tests/architecture.rs` (helpers: `tests/common/arch_scan.rs`) and run as part of
-`cargo test --release --test all`. They need no extra tooling, so the main test job already covers them. A
+`cargo test --release --test 'all*'`. They need no extra tooling, so the main test job already covers them. A
 dedicated fast job gives earlier feedback and a clearer failure message.
 
 ## Step to add to `.github/workflows/` (owned by another agent; not edited here)
@@ -15,7 +15,7 @@ dedicated fast job gives earlier feedback and a clearer failure message.
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Architecture ratchets, MODULE.md and generated graph freshness
-        run: cargo test --release --test all architecture
+        run: cargo test --release --test 'all*' architecture
 ```
 
 The filter `architecture` matches every test in `tests/architecture.rs` and the scanner unit tests.
@@ -35,9 +35,9 @@ The filter `architecture` matches every test in `tests/architecture.rs` and the 
 
 ## Local workflow
 
-- Check: `cargo test --release --test all architecture`
+- Check: `cargo test --release --test 'all*' architecture`
 - After shrinking a number: `scripts/ratchet-tighten.sh` lowers every ceiling to the measurement (it never raises one). `scripts/update-architecture-baselines.sh` does the architecture file alone.
-- Heuristic surface: `cargo test --release --test all heuristic_surface_test` (baseline `docs/heuristic-allowlist.toml`).
+- Heuristic surface: `cargo test --release --test 'all*' heuristic_surface_test` (baseline `docs/heuristic-allowlist.toml`).
 - Baselines: `docs/architecture-allowlist.toml`; contracts: `docs/MODULE_MAP.toml`; graph: `deps.md`, `deps.dot`, built on demand by `scripts/docs_gen.sh --out` into `target/docs-gen/` (not committed).
 
 ## Ratchets are inequalities

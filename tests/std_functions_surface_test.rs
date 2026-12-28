@@ -273,7 +273,7 @@ fn std_function_table_is_fresh() {
         .collect();
     assert!(
         have_items == want_items,
-        "src/stdlib_surface/std_functions_table.rs is stale; regenerate: WJ_UPDATE_STD_FUNCTIONS=1 cargo test --release --test all std_function_table_is_fresh"
+        "src/stdlib_surface/std_functions_table.rs is stale; regenerate: WJ_UPDATE_STD_FUNCTIONS=1 cargo test --release --test 'all*' std_function_table_is_fresh"
     );
     let have: BTreeMap<String, BTreeSet<String>> = windjammer::stdlib_surface::std_functions::STD_FUNCTIONS
         .iter()
@@ -281,7 +281,7 @@ fn std_function_table_is_fresh() {
         .collect();
     assert!(
         have == want,
-        "src/stdlib_surface/std_functions_table.rs is stale; regenerate: WJ_UPDATE_STD_FUNCTIONS=1 cargo test --release --test all std_function_table_is_fresh"
+        "src/stdlib_surface/std_functions_table.rs is stale; regenerate: WJ_UPDATE_STD_FUNCTIONS=1 cargo test --release --test 'all*' std_function_table_is_fresh"
     );
 }
 

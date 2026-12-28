@@ -1,7 +1,10 @@
 # Peak resident memory ceilings in MB for scripts/ci/test-target-memory.sh (KEY MB; `*` covers every target not named).
 # Measured at 1fbe11ea: debug `cargo test -j 4 --no-run`, rustc 1.100.1, 4 cores. Each ceiling is about 12% over its measurement;
-# lower one when its target shrinks.
-test:all 7600
+# lower one when its target shrinks. The four test shards (`all`, `all_1`, ...) were measured the same way after the split.
+test:all 2170
+test:all_1 2500
+test:all_2 1960
+test:all_3 1930
 lib-test:windjammer 3850
 bin-test:windjammer 3700
 lib:windjammer 3650

@@ -2,7 +2,7 @@
 //! enclosing `mod.wj` / `mod.rs` module tree), never by what the output directory is called. The same crate built into
 //! `out/`, `x/src/y/` and `src/` writes identical results when nothing in the layout says otherwise; a manifest or a
 //! module tree around the output is the documented, only reason for a difference.
-//! Run: cargo test --test all -- output_layout_location_free
+//! Run: cargo test --test 'all*' -- output_layout_location_free
 
 use std::collections::BTreeSet;
 use std::fs;

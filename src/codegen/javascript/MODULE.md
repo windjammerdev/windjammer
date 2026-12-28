@@ -53,4 +53,4 @@ Typing or ownership (the portable layer does).
 
 
 ## Test
-`cargo test --release --test all backend_conformance`; needs `node` (skips are loud).
+`cargo test --release --test 'all*' backend_conformance`; needs `node` (skips are loud).

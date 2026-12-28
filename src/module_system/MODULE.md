@@ -40,4 +40,4 @@ modules up (a crate root owns its directory; a script also reaches its package),
 
 ## Tests
 tests/module_declaration*_test.rs and inline tests.
-Run: `cargo test --release --test all <filter>`; architecture rules: `cargo test --release --test all architecture`.
+Run: `cargo test --release --test 'all*' <filter>`; architecture rules: `cargo test --release --test 'all*' architecture`.

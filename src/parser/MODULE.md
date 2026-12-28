@@ -25,7 +25,7 @@ Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 
 ## Tests
 tests/parser_*_test.rs and tests/ast_builders_tests.rs.
-Run: `cargo test --release --test all <filter>`; architecture rules: `cargo test --release --test all architecture`.
+Run: `cargo test --release --test 'all*' <filter>`; architecture rules: `cargo test --release --test 'all*' architecture`.
 
 ## Pipe operator
 `pipe_parser.rs` is the single desugaring site for `|>` and `|>?` (spec:
