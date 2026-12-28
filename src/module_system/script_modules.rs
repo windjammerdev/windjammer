@@ -413,10 +413,12 @@ pub fn missing_crate_modules_given<'p>(entry: &Path, given: impl Fn(&Path) -> Op
                 return Ok(Some(Loaded::Given(items)));
             }
             // the entry names the root module's items: it is parsed even when it names no module itself
-            Ok(Some(Loaded::Read(Box::new(match std::fs::read_to_string(&s.file) {
-                Ok(text) if same_file(&s.file, entry) => ParsedItems::parse(&s.file, text),
-                _ => ParsedItems::read(&s.file),
-            }))))
+            Ok(Some(Loaded::Read(Box::new(
+                match std::fs::read_to_string(&s.file) {
+                    Ok(text) if same_file(&s.file, entry) => ParsedItems::parse(&s.file, text),
+                    _ => ParsedItems::read(&s.file),
+                },
+            ))))
         })
     });
     let Ok(found) = found;
