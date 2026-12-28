@@ -23,7 +23,6 @@ pub mod solver_widths;
 pub mod assignment_target_type;
 pub mod auto_super_type_imports;
 pub mod backend;
-mod checked_casts;
 pub mod binary_expression_generation;
 pub mod block_generation;
 mod param_shadow_scope;
@@ -141,6 +140,8 @@ pub mod typed_lowering;
 pub mod types;
 mod usize_expression_type_inference;
 pub mod variable_analysis;
+
+mod checked_casts;
 
 // Re-export the main CodeGenerator for backward compatibility
 pub use generator::CodeGenerator;

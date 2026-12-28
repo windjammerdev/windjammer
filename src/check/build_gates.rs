@@ -30,9 +30,13 @@ pub fn stop(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
     gate(&super::iterator_as_list(program), true, emit, |n, rest| {
         format!("{n} iterator(s) used as a list (WJ0035): {rest} (`wj check --fix` adds the `.collect()`)")
     })?;
-    gate(&super::for_iterable(program), true, emit, |n, _| format!("{n} `for` loop(s) over a value that is not iterable (WJ0210)"))?;
+    gate(&super::for_iterable(program), true, emit, |n, _| {
+        format!("{n} `for` loop(s) over a value that is not iterable (WJ0210)")
+    })?;
     number_types(program, emit)?;
-    gate(&super::taint_findings(program), true, emit, |n, _| format!("{n} flow(s) of untrusted data into a command, file path or query (WJ0173)"))
+    gate(&super::taint_findings(program), true, emit, |n, _| {
+        format!("{n} flow(s) of untrusted data into a command, file path or query (WJ0173)")
+    })
 }
 
 /// ADR-0015: a number of one type given to a place of another, without a cast.
