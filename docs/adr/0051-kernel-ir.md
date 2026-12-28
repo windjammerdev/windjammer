@@ -84,7 +84,8 @@ Cooperative operations need uniform control flow: a `barrier` (`barrier-divergen
 enclosing `if` condition and loop bound is uniform across the group. Uniform values are constants, parameters,
 group-level builtins, loads from constant memory at a uniform index, and values computed only from those; an `if`
 result is uniform when its condition and both yielded values are. The analysis is conservative: loop-carried values
-and loop results are treated as non-uniform, and uniform across the group is asked even where the subgroup would do.
+and loop results are treated as non-uniform, and uniform across the group is asked even where the subgroup would do. A subgroup `broadcast` also needs a uniform source
+lane (`subgroup-broadcast-lane`), so every lane reads the same one.
 
 ### Text form
 The IR has one canonical text form. `print` and `parse` round-trip exactly: `print(parse(t)) == t` for every text

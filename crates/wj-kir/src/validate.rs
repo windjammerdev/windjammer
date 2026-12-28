@@ -121,6 +121,8 @@ rules! {
     BarrierDivergent = "barrier-divergent",
     /// A subgroup operation is reached by every lane of its group, as a barrier is.
     SubgroupDivergent = "subgroup-divergent",
+    /// A subgroup `broadcast` reads a source lane that is the same in every lane (uniform, such as a constant).
+    SubgroupBroadcastLane = "subgroup-broadcast-lane",
     /// A fragment load, fill, store or `mma` is reached by every lane of its group, as a barrier is.
     FragmentDivergent = "fragment-divergent",
     /// A loop's step is at least 1.
@@ -249,10 +251,13 @@ impl Validator<'_> {
                 .all(|c| c.is_ascii_alphanumeric() || c == '_');
         ensure(Rule::KernelName, name_ok)?;
         let [x, y, z] = k.group;
-        let lanes = u64::from(x) * u64::from(y) * u64::from(z);
+        // Checked: three u32 axes can multiply past u64 (4194304^3 = 2^66), which must be rejected, not wrapped.
+        let lanes = u64::from(x)
+            .checked_mul(u64::from(y))
+            .and_then(|l| l.checked_mul(u64::from(z)));
         ensure(
             Rule::GroupSize,
-            x >= 1 && y >= 1 && z >= 1 && lanes <= MAX_GROUP_LANES,
+            x >= 1 && y >= 1 && z >= 1 && lanes.is_some_and(|l| l <= MAX_GROUP_LANES),
         )?;
         if let Some(n) = k.subgroup {
             ensure(
@@ -768,11 +773,15 @@ impl Validator<'_> {
                 ensure(Rule::SubgroupDivergent, self.divergent == 0)?;
                 (scalar(U64), false, None)
             }
-            Op::SgLane(_, a, lane) => {
+            Op::SgLane(kind, a, lane) => {
                 let t = self.arith(a)?;
                 let tl = self.ty(lane)?;
                 ensure(Rule::OperandType, tl == scalar(U32))?;
                 ensure(Rule::SubgroupDivergent, self.divergent == 0)?;
+                ensure(
+                    Rule::SubgroupBroadcastLane,
+                    kind != SgLane::Broadcast || self.uniform(lane),
+                )?;
                 (scalar(t), false, None)
             }
             Op::FragLoad {

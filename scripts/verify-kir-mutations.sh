@@ -79,7 +79,8 @@ branch_mutant() {
 # Every branch mutant id, in run order.
 BRANCH_IDS="barrier-carry-uniform barrier-loop-bounds barrier-device-load barrier-if-result subgroup-reduce
 subgroup-ballot subgroup-shuffle fragment-load fragment-fill fragment-mma fragment-store scope-barrier scope-atomic
-ordering-fence ordering-atomic-load ordering-atomic-store stochastic-packed-int profile-reduction-int-exact"
+ordering-fence ordering-atomic-load ordering-atomic-store stochastic-packed-int profile-reduction-int-exact
+group-size-overflow"
 
 branch() {
     case $1 in
@@ -104,6 +105,8 @@ branch() {
     ordering-atomic-store) branch_mutant "$1" ordering 's/!matches!\(order, Order::Acquire \| Order::AcqRel\)/true/' ;;
     stochastic-packed-int) branch_mutant "$1" conversion-mode 's/to\.is_int\(\) \|\| matches!\(to, I4 \| U4\)/to.is_int()/' ;;
     profile-reduction-int-exact) branch_mutant "$1" profile-reduction 's/Profile::Exact \| Profile::IntExact\);/Profile::Exact);/' ;;
+    # The group's lane count wraps instead of overflowing (what an unchecked u64 product does in release builds).
+    group-size-overflow) branch_mutant "$1" group-size 's/let lanes = u64::from\(x\)\s*\.checked_mul\(u64::from\(y\)\)\s*\.and_then\(\|l\| l\.checked_mul\(u64::from\(z\)\)\);/let lanes = Some(u64::from(x).wrapping_mul(u64::from(y)).wrapping_mul(u64::from(z)));/' ;;
     *) return 1 ;;
     esac
 }

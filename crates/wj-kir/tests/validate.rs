@@ -101,6 +101,7 @@ rule_tests! {
     validate_rule_scope => Scope,
     validate_rule_barrier_divergent => BarrierDivergent,
     validate_rule_subgroup_divergent => SubgroupDivergent,
+    validate_rule_subgroup_broadcast_lane => SubgroupBroadcastLane,
     validate_rule_fragment_divergent => FragmentDivergent,
     validate_rule_loop_step => LoopStep,
     validate_rule_yield_mismatch => YieldMismatch,
