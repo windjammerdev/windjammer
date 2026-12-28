@@ -625,6 +625,8 @@ pub fn build_order(root: &Path) -> Result<Vec<BuildStep>, String> {
 /// The graph of [`build_order`] with the project's own declarations. `with_dev`: the project's `[dev-dependencies]`
 /// join its `[dependencies]` (what its tests see; a dependency's own dev-dependencies are never part of a build).
 /// Each manifest's paths resolve against its own directory, and git checkouts share the project's cache and lock.
+/// A cycle is an error whose chain names each package by the key it was declared under (the project by its
+/// `[package]` name), as `wj.lock`'s cycle error does, then the canonical directory of the package depended on again.
 pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String> {
     fn key(dir: &Path) -> PathBuf {
         std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
@@ -634,7 +636,8 @@ pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String
         lock: BTreeMap<String, LockEntry>,
         dirty: bool,
         seen: Vec<PathBuf>,
-        stack: Vec<PathBuf>,
+        /// The packages being visited, root first: canonical directory and the name declared for it.
+        stack: Vec<(PathBuf, String)>,
         out: Vec<BuildStep>,
     }
     fn visit(w: &mut Walk<'_>, mut direct: Vec<DepNode>) -> Result<Vec<PathBuf>, String> {
@@ -643,18 +646,13 @@ pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String
         for node in direct.into_iter().filter(|n| n.kind == DepKind::Windjammer) {
             let Some(dep_root) = node.root.clone() else { continue };
             let k = key(&dep_root);
-            if let Some(at) = w.stack.iter().position(|d| *d == k) {
-                // the chain of package directories from the one depended on again back to it
-                let name = |d: &PathBuf| {
-                    d.file_name().map_or_else(
-                        || d.display().to_string(),
-                        |n| n.to_string_lossy().to_string(),
-                    )
-                };
+            if let Some(at) = w.stack.iter().position(|(d, _)| *d == k) {
+                // the chain of declared names from the package depended on again back to it
                 let chain: Vec<String> = w.stack[at..]
                     .iter()
-                    .chain([&k])
-                    .map(|d| format!("`{}`", name(d)))
+                    .map(|(_, name)| name)
+                    .chain([&node.name])
+                    .map(|name| format!("`{name}`"))
                     .collect();
                 return Err(format!(
                     "dependency cycle through `{}`: {} ({})",
@@ -668,7 +666,7 @@ pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String
                 continue;
             }
             w.seen.push(k.clone());
-            w.stack.push(k.clone());
+            w.stack.push((k.clone(), node.name.clone()));
             let declares = resolve_in(w.cache_root, &dep_root, &mut w.lock, Policy::Follow, &mut w.dirty);
             let depends_on = declares.clone().and_then(|d| visit(w, d));
             w.stack.pop();
@@ -676,7 +674,24 @@ pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String
         }
         Ok(roots)
     }
-    let mut w = Walk { cache_root: root, lock: lock::read(root), dirty: false, seen: Vec::new(), stack: vec![key(root)], out: Vec::new() };
+    let root_name = std::fs::read_to_string(root.join("wj.toml"))
+        .ok()
+        .and_then(|t| t.parse::<toml::Value>().ok())
+        .and_then(|v| v.get("package")?.get("name")?.as_str().map(str::to_string))
+        .unwrap_or_else(|| {
+            key(root).file_name().map_or_else(
+                || root.display().to_string(),
+                |n| n.to_string_lossy().to_string(),
+            )
+        });
+    let mut w = Walk {
+        cache_root: root,
+        lock: lock::read(root),
+        dirty: false,
+        seen: Vec::new(),
+        stack: vec![(key(root), root_name)],
+        out: Vec::new(),
+    };
     let mut declares = resolve_in(root, root, &mut w.lock, Policy::Follow, &mut w.dirty)?;
     if with_dev {
         for dev in resolve_table_in(root, root, &mut w.lock, Policy::Follow, &mut w.dirty, "dev-dependencies")? {

@@ -1050,3 +1050,36 @@ fn a_cargo_dependency_sharing_the_key_of_a_hosted_sibling_the_rust_names_is_a_lo
         "{found}"
     );
 }
+
+#[test]
+fn a_key_toml_must_quote_is_one_quoted_dependency_table() {
+    // a key with a dot (or a quote) is not a bare TOML key: unquoted, `my.sib` would be the table
+    // `sib` inside a table `my`
+    assert_eq!(dependency_header("my.sib"), "[dependencies.\"my.sib\"]\n");
+    assert_eq!(dependency_header("my_sib-2"), "[dependencies.my_sib-2]\n");
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "sib");
+    for key in ["my.sib", "my\"sib"] {
+        let sib = Sibling {
+            key: key.into(),
+            dir: std::fs::canonicalize(tmp.path().join("sib")).unwrap(),
+        };
+        let mut manifest = "[package]\nname = \"app\"\n".to_string();
+        add_dependency(&mut manifest, key, &sibling_table(&sib).unwrap()).unwrap();
+        let parsed: toml::Value = manifest
+            .parse()
+            .unwrap_or_else(|e| panic!("not valid TOML ({e}): {manifest}"));
+        let deps = parsed["dependencies"].as_table().unwrap();
+        assert_eq!(deps.keys().collect::<Vec<_>>(), [key], "{manifest}");
+        assert_eq!(deps[key]["package"].as_str(), Some("sib"), "{manifest}");
+        assert!(
+            deps[key]["path"].as_str().unwrap().ends_with("sib/gen"),
+            "{manifest}"
+        );
+        // the key is taken, so a second link under it is the collision error, not a second entry
+        assert!(
+            add_dependency(&mut manifest, key, "").is_err(),
+            "{manifest}"
+        );
+    }
+}
