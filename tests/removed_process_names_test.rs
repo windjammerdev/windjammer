@@ -1,7 +1,7 @@
 //! `process::run(line)`, `process::run_with_output(..)` and `process::run_in_dir(..)` left std for one spelling,
 //! `process::run_with_args(program, args)`, or `process::command(program, args).cwd(dir).run()` for another directory.
 //! A tool script is not compiled by the suite, so a call that comes back with a merge would only fail when somebody
-//! runs the script. This test reads every tracked `.wj` and `.md` file instead. `CHANGELOG.md` may name them.
+//! runs the script. This test reads every tracked `.wj` and `.md` file instead. The changelog may name them.
 
 use std::path::Path;
 use std::process::Command;
@@ -15,6 +15,12 @@ fn names_a_removed_call(line: &str) -> bool {
             .any(|(at, _)| !line[..at].chars().next_back().is_some_and(is_word))
     };
     calls("process::run(") || calls("process.run(") || calls("run_with_output") || calls("run_in_dir")
+}
+
+/// True for the changelog, which records what was removed and so names it: `CHANGELOG.md` and its fragments in
+/// `changelog.d/`.
+fn is_changelog(file: &str) -> bool {
+    file == "CHANGELOG.md" || file.starts_with("changelog.d/")
 }
 
 #[test]
@@ -32,7 +38,7 @@ fn no_tracked_script_or_doc_uses_a_removed_process_name() {
     let listed = String::from_utf8_lossy(&out.stdout);
     let mut read = 0;
     let mut found = Vec::new();
-    for file in listed.split('\0').filter(|f| !f.is_empty() && *f != "CHANGELOG.md") {
+    for file in listed.split('\0').filter(|f| !f.is_empty() && !is_changelog(f)) {
         let Ok(text) = std::fs::read(root.join(file)) else {
             continue; // deleted in the working tree
         };
@@ -75,5 +81,15 @@ fn the_check_sees_each_removed_form_and_nothing_else() {
         "fn my_run_in_dir() {",
     ] {
         assert!(!names_a_removed_call(fine), "{fine}");
+    }
+}
+
+#[test]
+fn the_changelog_and_its_fragments_may_name_removed_forms() {
+    for file in ["CHANGELOG.md", "changelog.d/process-command-output.md"] {
+        assert!(is_changelog(file), "{file}");
+    }
+    for file in ["docs/changelog.md", "std/process.wj", "scripts/changelog.d.wj", "crates/x/CHANGELOG.md"] {
+        assert!(!is_changelog(file), "{file}");
     }
 }
