@@ -63,6 +63,13 @@ pub(crate) struct IdiomScratch {
     /// Free functions this file declares at top level: a bare call names one of them before a same-named
     /// function of any other module (lexical scope beats imports and other files).
     pub(crate) file_scope_fn_names: HashSet<String>,
+    /// The function of this file the program starts at ([`entry_function`]), by its name among the file's own functions.
+    ///
+    /// [`entry_function`]: crate::module_system::script_modules::entry_function
+    pub(crate) entry_function: Option<String>,
+    /// Per emitted free function, which of its Rust formals are `String` (an owned text parameter that did not become
+    /// `&str` or `impl Into<String>`); recorded with `preregistered_free_function_emitted_params`.
+    pub(crate) free_fn_string_formals: std::collections::HashMap<String, Vec<bool>>,
     /// Functions of the standard library this file imports by name or through a glob
     /// (`use std::log::*` brings `debug`): they shadow a language intrinsic of the same name (ADR-0014).
     pub(crate) imported_std_fn_names: HashSet<String>,
@@ -119,6 +126,8 @@ impl<'ast> CodeGenerator<'ast> {
                 .unwrap_or_default()
         };
         idiom.file_scope_fn_names.clear();
+        idiom.entry_function = crate::module_system::script_modules::entry_function(&program.items)
+            .map(|main| main.name.clone());
         idiom.file_scope_is_open = false;
         idiom.imported_std_fn_names.clear();
         for item in &program.items {

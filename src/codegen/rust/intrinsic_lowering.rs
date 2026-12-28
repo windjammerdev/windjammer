@@ -174,4 +174,12 @@ impl<'ast> CodeGenerator<'ast> {
         }
         format!("dbg!({inner})")
     }
+
+    /// Std's own `assert` that this file imports (`use std::test::assert`) is the intrinsic. The program's own function
+    /// of that name is a call like any other.
+    pub(in crate::codegen::rust) fn calls_imported_std_assert(&self, func_name: &str) -> bool {
+        Intrinsic::from_call_name(func_name) == Some(Intrinsic::Assert)
+            && !self.bare_callee_is_declared_free_fn(func_name)
+            && self.std_callee(func_name).runtime.is_some()
+    }
 }

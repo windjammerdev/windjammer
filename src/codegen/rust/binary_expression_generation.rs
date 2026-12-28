@@ -1334,8 +1334,30 @@ impl<'ast> CodeGenerator<'ast> {
 }
 
 impl<'ast> CodeGenerator<'ast> {
-    /// One operand of `left op right`, in parentheses where Rust reads the nested operator differently.
-    fn generate_binary_operand(&mut self, op: &BinaryOp, operand: &Expression<'ast>, is_right: bool, parent_is_cmp: bool) -> String {
+    /// One operand of `left op right`. In `check(items[0] == name, ..)` the argument is the comparison's `bool`: what it
+    /// compares is only read, and gets no copy that an owned parameter would need.
+    fn generate_binary_operand(
+        &mut self,
+        op: &BinaryOp,
+        operand: &Expression<'ast>,
+        is_right: bool,
+        parent_is_cmp: bool,
+    ) -> String {
+        let in_call_argument = self.in_call_argument_generation;
+        self.in_call_argument_generation = in_call_argument && !parent_is_cmp;
+        let text = self.binary_operand_text(op, operand, is_right, parent_is_cmp);
+        self.in_call_argument_generation = in_call_argument;
+        text
+    }
+
+    /// The operand's text, in parentheses where Rust reads the nested operator differently.
+    fn binary_operand_text(
+        &mut self,
+        op: &BinaryOp,
+        operand: &Expression<'ast>,
+        is_right: bool,
+        parent_is_cmp: bool,
+    ) -> String {
         let Expression::Binary { op: child, .. } = operand else {
             return if is_right { self.generate_value_operand(operand) } else { self.generate_left_operand(operand) };
         };

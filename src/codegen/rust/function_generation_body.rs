@@ -19,16 +19,21 @@ impl<'ast> CodeGenerator<'ast> {
                     return_type,
                 ));
             } else {
-                let rendered = self.type_to_rust(return_type);
-                // A returned `fn(A) -> B` is usually a capturing closure; a Rust fn pointer cannot be one.
-                match rendered.strip_prefix("fn(") {
-                    Some(rest)
-                        if matches!(return_type, Type::FunctionPointer { .. }) && !func.is_extern =>
-                    {
-                        output.push_str("impl Fn(");
-                        output.push_str(rest);
+                match return_type {
+                    // A returned `fn(A) -> B` is usually a capturing closure; a Rust fn pointer cannot be one.
+                    Type::FunctionPointer {
+                        params,
+                        return_type,
+                    } if !func.is_extern => {
+                        let closure = Type::ClosureTrait {
+                            kind: "Fn".to_string(),
+                            params: params.clone(),
+                            return_type: return_type.clone(),
+                            dynamic: false,
+                        };
+                        output.push_str(&self.type_to_rust(&closure));
                     }
-                    _ => output.push_str(&rendered),
+                    _ => output.push_str(&self.type_to_rust(return_type)),
                 }
             }
         }
@@ -90,7 +95,12 @@ impl<'ast> CodeGenerator<'ast> {
     /// compiler could not prove every sink call inside the grant (computed paths, hosts, names).
     pub(in crate::codegen::rust) fn capability_install_statement(&self, func: &FunctionDecl<'ast>) -> Option<String> {
         let install = self.config.capability_install.as_ref()?;
-        (func.name == "main" && !self.is_module).then(|| format!("{}{};\n", self.indent(), install))
+        // A method or a function of an inline module may be called `main` too; the program does not start there.
+        let starts_the_program = !self.is_module
+            && self.current_module_path.is_empty()
+            && func.parent_type.is_none()
+            && self.idiom.entry_function.as_ref() == Some(&func.name);
+        starts_the_program.then(|| format!("{}{};\n", self.indent(), install))
     }
 
     /// Same, for a `main` that has wrapping decorators (`@timeout`, `@bench`, ...).
