@@ -1,10 +1,10 @@
 //! Effects against a grant and against declarations: the findings behind WJ0040, WJ0041, WJ0042, WJ0044.
 
 use super::analysis::{EffectFacts, EffectRef, FnEffects, Resource};
-use super::grant::Denial;
+use super::grant::{Denial, Grant};
+use super::kind::EffectKind;
 use super::lock::package_of_path;
 use super::packages::PackageGrants;
-use super::kind::EffectKind;
 use crate::resolve::{DefKind, ResolvedProgram};
 use crate::source_map::Location;
 
@@ -20,6 +20,22 @@ pub enum Finding {
 
 fn has_body(r: &ResolvedProgram<'_>, f: &FnEffects) -> bool {
     matches!(r.defs().get(f.def).kind, DefKind::Fn | DefKind::Method { .. } | DefKind::AssocFn { .. }) && r.collected.decls.contains_key(&f.def)
+}
+
+/// A literal resource against `g`, as the runtime sees it from the project: a relative file path means a path under the
+/// directory the grant is anchored to (the manifest's), never the directory `wj` was started in.
+pub(crate) fn check_literal(g: &Grant, kind: &EffectKind, res: Option<&str>) -> Result<(), Denial> {
+    match res {
+        Some(r)
+            if matches!(kind, EffectKind::FsRead | EffectKind::FsWrite)
+                && !std::path::Path::new(r).is_absolute()
+                && !r.starts_with('/') =>
+        {
+            let abs = super::scope_match::lexical_abs(r, g.root());
+            g.check(kind, Some(&abs.to_string_lossy()))
+        }
+        _ => g.check(kind, res),
+    }
 }
 
 /// Check every function against the grant of the package it belongs to and against its own declaration.
@@ -43,7 +59,7 @@ pub fn check(r: &ResolvedProgram<'_>, facts: &EffectFacts, grants: &PackageGrant
                     // a capability value for an effect the package may not have simply carries no such ability
                     Resource::MintedOptional => Ok(()),
                     Resource::Computed => g.granted_at_all(&e.kind),
-                    _ => g.check(&e.kind, res),
+                    _ => check_literal(g, &e.kind, res),
                 };
                 if let Err(denial) = verdict {
                     if matches!(e.kind, EffectKind::Ffi) {
