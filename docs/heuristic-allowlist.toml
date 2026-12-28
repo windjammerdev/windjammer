@@ -667,9 +667,7 @@
 
 "src/codegen/rust/call_expression_generation/argument_generation/mod.rs" = 1
 
-"src/codegen/rust/call_expression_generation/argument_generation/regular_call_arguments.rs" = 1
-
-"src/codegen/rust/call_expression_generation/function_call_generation.rs" = 11
+"src/codegen/rust/call_expression_generation/function_call_generation.rs" = 4
 
 "src/codegen/rust/call_expression_generation/trait_call_generation.rs" = 1
 
@@ -1105,9 +1103,6 @@
 
 # ratchet-raise 11: newly counted form; the sites were there before
 "src/interpreter/resolved/jit/lower.rs::SAFE_CALLS" = 11
-
-# ratchet-raise 23: newly counted form; the sites were there before
-"src/interpreter/virtual_cwd.rs::PATH_ARGS" = 23
 
 # ratchet-raise 2: newly counted form; the sites were there before
 "src/intrinsics/option_fix.rs::[inline]" = 2
