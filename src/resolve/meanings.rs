@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::collect::Collected;
 use super::def::{DefId, DefKind};
-use super::lookup::{accepts, Found, Ns, EXTERN_ROOTS};
+use super::lookup::{accepts, Found, Guard, Ns, EXTERN_ROOTS};
 use super::uses::Binding;
 
 type Key = (DefId, String, Ns);
@@ -170,6 +170,9 @@ impl<'c, 'a> Meanings<'c, 'a> {
                 add(&mut guessed, at_root.guessed);
             }
         }
+        // a path written from `crate`/`self`/`super` names the program's own modules and items: a glob of a module outside the
+        // program brings in only what that module declares, so a name it does not declare is missing from the crate
+        let from_program = matches!(first.as_str(), "crate" | "self" | "super");
         let is_crate = EXTERN_ROOTS.contains(&first.as_str()) || self.crates.contains(first);
         if cur.is_empty() && !is_crate {
             if asked.known_only {
@@ -186,7 +189,7 @@ impl<'c, 'a> Meanings<'c, 'a> {
             let mut next = Vec::new();
             for f in cur {
                 match f {
-                    Found::Def(d) => add(&mut next, self.member(d, seg, if last { ns } else { Ns::Type }, asked)),
+                    Found::Def(d) => add(&mut next, self.member(d, seg, if last { ns } else { Ns::Type }, from_program, asked)),
                     Found::External(p) => add(&mut next, [self.below(p, seg)]),
                 }
             }
@@ -211,12 +214,25 @@ impl<'c, 'a> Meanings<'c, 'a> {
         guessed
     }
 
-    fn member(&self, def: DefId, name: &str, ns: Ns, asked: &mut Asked) -> Vec<Found> {
+    /// Of the guesses, those in a crate that is not known here: a glob of a module that does not declare the name cannot be
+    /// where a path written from `crate` finds it.
+    fn in_unknown_crates(&self, mut guessed: Vec<Found>) -> Vec<Found> {
+        guessed.retain(|f| matches!(f, Found::External(p) if (self.judge)(p) == Outside::Unknown));
+        guessed
+    }
+
+    fn member(&self, def: DefId, name: &str, ns: Ns, from_program: bool, asked: &mut Asked) -> Vec<Found> {
         let d = self.scopes.defs.get(def);
         match (&d.kind, &d.alias_target) {
             (DefKind::Module, _) => {
                 let Name { found, guessed } = self.value_or_type(def, name, ns, asked);
-                if found.is_empty() && !asked.known_only { self.best(guessed) } else { found }
+                if !found.is_empty() || asked.known_only {
+                    found
+                } else if from_program {
+                    self.in_unknown_crates(guessed)
+                } else {
+                    self.best(guessed)
+                }
             }
             (DefKind::Enum, _) if ns == Ns::Value => self.scopes.variant_named(def, name),
             (DefKind::TypeAlias, Some(target)) => {
@@ -289,7 +305,7 @@ impl<'c, 'a> Meanings<'c, 'a> {
                             next.push(*d);
                         }
                     }
-                    Found::Def(d) => add(&mut found, self.member(*d, name, ns, asked)),
+                    Found::Def(d) => add(&mut found, self.member(*d, name, ns, false, asked)),
                     // an external crate does not export the crate roots of the extern prelude (`lookup_globs`)
                     Found::External(_) if EXTERN_ROOTS.contains(&name) => {}
                     Found::External(p) => {
@@ -303,7 +319,11 @@ impl<'c, 'a> Meanings<'c, 'a> {
         }
         if !has_def(&found) {
             for module in searched {
-                add(&mut found, self.scopes.lookup_child_reexports(module, name, ns, &mut Vec::new()));
+                add(
+                    &mut found,
+                    self.scopes
+                        .lookup_child_reexports(module, name, ns, &mut Guard::default()),
+                );
             }
         }
         let own_name = ns == Ns::Type && self.scopes.own_name.as_deref() == Some(name);
