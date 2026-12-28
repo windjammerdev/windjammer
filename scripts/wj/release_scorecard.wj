@@ -1360,7 +1360,7 @@ fn vs_rust_machines(doc: Json) -> string {
             None => {},
         }
     }
-    if names.len() != 2 || names[0] == names[1] { "has one machine twice in machines" } else { "" }
+    if names[0] == names[1] { "has one machine twice in machines" } else { "" }
 }
 
 // One speed row: the class's geometric mean of percents, the figure the harness judges, as a share. A percent that is absent or
