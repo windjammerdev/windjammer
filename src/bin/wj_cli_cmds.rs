@@ -1,6 +1,6 @@
 //! Dispatch handlers for the `wj` binary (`cargo`-friendly shim crate splits parsing vs logic).
 
-use crate::wj_cli_args::{CacheCommand, Cli, Commands, LockCommand, McpCommand};
+use crate::wj_cli_args::{AgentCommand, CacheCommand, Cli, Commands, LockCommand, McpCommand};
 use anyhow::Result;
 
 /// Directory whose pin governs a build/run/test/check invocation.
@@ -21,6 +21,9 @@ fn run_toolchain(cmd: &Commands) {
         windjammer::metadata::set_program_entry(&start);
         if let Err(msg) = toolchain::pin::enforce(&start) {
             eprintln!("{msg}");
+            if matches!(cmd, Commands::Test { .. }) {
+                eprintln!("wj test: no tests ran (refused before compiling anything); exit status 1");
+            }
             std::process::exit(1);
         }
     }
@@ -185,12 +188,23 @@ fn cmd_optimize(file: Option<&std::path::Path>, pass: Option<&str>, list: bool, 
 }
 
 pub fn run(cli: Cli) -> Result<()> {
+    // Held to the end of the command: the machine-wide GC leaves a leased cache root alone. Not for `wj cache` (the
+    // GC itself must not lease the root it collects) nor for the commands that write nothing.
+    let _cache_root_lease = match cli.command {
+        Commands::Cache { .. } | Commands::Doctor { .. } | Commands::Version { .. } | Commands::InstallDev { .. } | Commands::SelfInstall { dry_run: true } => None,
+        _ => windjammer::cli::cache_gc::on_invocation(),
+    };
     if let Some(done) = toolchain_pre(&cli.command) { return done }
     match cli.command {
-        Commands::New { name, template } => {
-            windjammer::cli::new::handle_new_command(&name, &template)
+        Commands::New { name, template, no_agent_files } => {
+            windjammer::cli::new::handle_new_command(&name, &template, !no_agent_files)
                 .map_err(|e| anyhow::anyhow!("{}", e))?;
         }
+        Commands::Agent { action } => match action {
+            AgentCommand::Install { path, force } => {
+                windjammer::cli::agent_files::execute_install(&path, force).map_err(|e| anyhow::anyhow!("{}", e))?
+            }
+        },
         Commands::Build {
             path,
             output,
@@ -460,6 +474,8 @@ pub fn run(cli: Cli) -> Result<()> {
         Commands::Cache { action } => match action {
             CacheCommand::Path { verify } => windjammer::cli::cache::execute_path(verify)?,
             CacheCommand::Status => windjammer::cli::cache::execute_status()?,
+            CacheCommand::Gc { dry_run, adopt } => windjammer::cli::cache_gc::execute_gc(dry_run, &adopt)?,
+            CacheCommand::GcDaily => windjammer::cli::cache_gc::execute_daily_gc(),
             CacheCommand::Prune { aggressive, force, wait } => windjammer::cli::cache::execute_prune(aggressive, force, wait)?,
             CacheCommand::Warm => windjammer::cli::cache::execute_warm()?,
             CacheCommand::Setup => windjammer::cli::cache::execute_setup()?,
