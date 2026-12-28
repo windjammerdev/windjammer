@@ -75,13 +75,11 @@ fn a_declared_sibling_the_rust_half_names_is_a_host_dependency() {
         &format!("use types::Key;\n{}", NEXT_ID_VIA.replace("KEY", "Key")),
     );
     let cargo = host_cargo_toml(&app);
-    let dep = cargo
-        .lines()
-        .find(|l| l.starts_with("types = "))
-        .unwrap_or_else(|| panic!("{cargo}"));
-    assert!(
-        dep.contains(&gen_path_for_toml(tmp.path(), "types")),
-        "{dep}"
+    let dep = host_dep(&cargo, "types").unwrap_or_else(|| panic!("{cargo}"));
+    assert_eq!(
+        dep["path"].as_str(),
+        Some(gen_path(tmp.path(), "types").as_str()),
+        "{cargo}"
     );
 }
 
@@ -100,7 +98,7 @@ fn a_sibling_that_is_not_declared_or_only_mentioned_is_not_a_host_dependency() {
     );
     let app = app_with(tmp.path(), &["types", "unused"], &rs);
     let cargo = host_cargo_toml(&app);
-    assert!(cargo.lines().any(|l| l.starts_with("types = ")), "{cargo}");
+    assert!(host_dep(&cargo, "types").is_some(), "{cargo}");
     assert!(
         !cargo.contains("other") && !cargo.contains("unused"),
         "{cargo}"
@@ -118,8 +116,8 @@ fn two_siblings_defining_one_name_are_told_apart_by_the_path_the_code_writes() {
         &format!("use shapes::Key;\n{}", NEXT_ID_VIA.replace("KEY", "Key")),
     );
     let cargo = host_cargo_toml(&app);
-    assert!(cargo.lines().any(|l| l.starts_with("shapes = ")), "{cargo}");
-    assert!(!cargo.lines().any(|l| l.starts_with("types = ")), "{cargo}");
+    assert!(host_dep(&cargo, "shapes").is_some(), "{cargo}");
+    assert!(host_dep(&cargo, "types").is_none(), "{cargo}");
 }
 
 /// What the compiled build writes for a sibling's `gen/Cargo.toml`: the crate is named with `-`
@@ -134,14 +132,33 @@ fn generated_crate(root: &Path, dir: &str, crate_name: &str) {
     );
 }
 
-/// The quoted `path` value a host Cargo.toml must hold for the `gen/` of `root/dir`: the form
-/// the compiled build writes (forward slashes, no `\\?\` prefix), whatever the platform.
-fn gen_path_for_toml(root: &Path, dir: &str) -> String {
+/// The `path` a host Cargo.toml must give for the `gen/` of `root/dir`: the form the compiled
+/// build writes (forward slashes, no `\\?\` prefix), whatever the platform.
+fn gen_path(root: &Path, dir: &str) -> String {
     let gen = std::fs::canonicalize(root.join(dir)).unwrap().join("gen");
-    format!(
-        "path = \"{}\"",
-        crate::project_paths::sanitize_path_for_toml(&gen)
-    )
+    crate::project_paths::sanitize_path_for_toml(&gen)
+}
+
+/// The `[dependencies]` entry `key` of the package crate manifest `cargo`.
+fn host_dep(cargo: &str, key: &str) -> Option<toml::Value> {
+    host_deps(cargo, |k| k == key).pop()
+}
+
+/// The `[dependencies]` entries of the package crate manifest `cargo` whose keys `keep`.
+fn host_deps(cargo: &str, keep: impl Fn(&str) -> bool) -> Vec<toml::Value> {
+    let parsed: toml::Value = cargo
+        .parse()
+        .unwrap_or_else(|e| panic!("not valid TOML ({e}): {cargo}"));
+    parsed
+        .get("dependencies")
+        .and_then(|d| d.as_table())
+        .map(|d| {
+            d.iter()
+                .filter(|(k, _)| keep(k))
+                .map(|(_, v)| v.clone())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[test]
@@ -154,16 +171,16 @@ fn a_sibling_directory_with_a_character_debug_escapes_is_linked_by_a_valid_toml_
         key: "types".into(),
         dir: std::fs::canonicalize(tmp.path().join(dir)).unwrap(),
     };
-    let line = sibling_line(&sib).unwrap();
+    let line = sibling_table(&sib).unwrap();
     let parsed: toml::Value = line
         .parse()
         .unwrap_or_else(|e| panic!("not valid TOML ({e}): {line}"));
-    let path = parsed["types"]["path"].as_str().unwrap();
+    let path = parsed["dependencies"]["types"]["path"].as_str().unwrap();
     assert!(path.ends_with("ty\u{301}pes/gen"), "{line}");
     // the renamed package round-trips: the value read back is the name the generated crate
     // declares
     assert_eq!(
-        parsed["types"]["package"].as_str(),
+        parsed["dependencies"]["types"]["package"].as_str(),
         Some("ty\u{301}pes"),
         "{line}"
     );
@@ -190,13 +207,16 @@ fn a_sibling_directory_with_a_character_debug_escapes_links_by_a_valid_toml_path
         key: "types".into(),
         dir: std::fs::canonicalize(tmp.path().join(dir)).unwrap(),
     };
-    let line = sibling_line(&sib).unwrap();
+    let line = sibling_table(&sib).unwrap();
     let parsed: toml::Value = line
         .parse()
         .unwrap_or_else(|e| panic!("not valid TOML ({e}): {line}"));
-    assert!(parsed["types"].get("package").is_none(), "{line}");
     assert!(
-        parsed["types"]["path"]
+        parsed["dependencies"]["types"].get("package").is_none(),
+        "{line}"
+    );
+    assert!(
+        parsed["dependencies"]["types"]["path"]
             .as_str()
             .unwrap()
             .ends_with("ty\u{301}pes/gen"),
@@ -229,17 +249,15 @@ fn a_manifest_naming_the_hyphenated_sibling_gets_the_host_link_from_the_generate
         halves.crates[0].siblings
     );
     let cargo = host_cargo_toml(&app);
-    let deps: Vec<&str> = cargo
-        .lines()
-        .filter(|l| l.starts_with("key_types = ") || l.starts_with("key-types"))
-        .collect();
+    let deps = host_deps(&cargo, |k| k == "key_types" || k == "key-types");
     assert_eq!(
         deps.len(),
         1,
         "one link, from the generated manifest: {cargo}"
     );
-    assert!(
-        deps[0].contains(&gen_path_for_toml(tmp.path(), "key-types")),
+    assert_eq!(
+        deps[0]["path"].as_str(),
+        Some(gen_path(tmp.path(), "key-types").as_str()),
         "{cargo}"
     );
     assert!(
@@ -273,17 +291,15 @@ fn a_manifest_naming_sibling_in_a_target_table_gets_the_host_link_from_the_gener
         halves.crates[0].siblings
     );
     let cargo = host_cargo_toml(&app);
-    let deps: Vec<&str> = cargo
-        .lines()
-        .filter(|l| l.starts_with("types = ") || l.starts_with("types"))
-        .collect();
+    let deps = host_deps(&cargo, |k| k.starts_with("types"));
     assert_eq!(
         deps.len(),
         1,
         "one link, from the generated manifest: {cargo}"
     );
-    assert!(
-        deps[0].contains(&gen_path_for_toml(tmp.path(), "types")),
+    assert_eq!(
+        deps[0]["path"].as_str(),
+        Some(gen_path(tmp.path(), "types").as_str()),
         "{cargo}"
     );
     assert!(
@@ -632,17 +648,15 @@ fn a_manifest_naming_sibling_under_a_build_path_gets_the_host_link_from_the_gene
         halves.crates[0].siblings
     );
     let cargo = host_cargo_toml(&app);
-    let deps: Vec<&str> = cargo
-        .lines()
-        .filter(|l| l.starts_with("types = ") || l.starts_with("types"))
-        .collect();
+    let deps = host_deps(&cargo, |k| k.starts_with("types"));
     assert_eq!(
         deps.len(),
         1,
         "one link, from the generated manifest: {cargo}"
     );
-    assert!(
-        deps[0].contains(&gen_path_for_toml(tmp.path(), "types")),
+    assert_eq!(
+        deps[0]["path"].as_str(),
+        Some(gen_path(tmp.path(), "types").as_str()),
         "{cargo}"
     );
     assert!(
@@ -662,16 +676,18 @@ fn a_hyphenated_sibling_is_linked_under_the_name_its_generated_crate_declares() 
         &format!("use key_types::Key;\n{}", NEXT_ID_VIA.replace("KEY", "Key")),
     );
     let cargo = host_cargo_toml(&app);
-    let dep = cargo
-        .lines()
-        .find(|l| l.starts_with("key_types = "))
-        .unwrap_or_else(|| panic!("{cargo}"));
+    let dep = host_dep(&cargo, "key_types").unwrap_or_else(|| panic!("{cargo}"));
     // the key is the crate the Rust names; the package is what the generated Cargo.toml calls
     // itself
-    assert!(!dep.contains("package = \"key-types\""), "{dep}");
-    assert!(
-        dep.contains(&gen_path_for_toml(tmp.path(), "key-types")),
-        "{dep}"
+    assert_ne!(
+        dep.get("package").and_then(|p| p.as_str()),
+        Some("key-types"),
+        "{cargo}"
+    );
+    assert_eq!(
+        dep["path"].as_str(),
+        Some(gen_path(tmp.path(), "key-types").as_str()),
+        "{cargo}"
     );
 }
 
@@ -687,11 +703,8 @@ fn a_sibling_whose_generated_crate_has_another_name_is_linked_as_that_package() 
         &format!("use types::Key;\n{}", NEXT_ID_VIA.replace("KEY", "Key")),
     );
     let cargo = host_cargo_toml(&app);
-    let dep = cargo
-        .lines()
-        .find(|l| l.starts_with("types = "))
-        .unwrap_or_else(|| panic!("{cargo}"));
-    assert!(dep.contains("package = \"renamed_types\""), "{dep}");
+    let dep = host_dep(&cargo, "types").unwrap_or_else(|| panic!("{cargo}"));
+    assert_eq!(dep["package"].as_str(), Some("renamed_types"), "{cargo}");
 }
 
 /// `app` -> `types` -> `base`: the Rust half of `app` names `types::Key`; `base` is `types`'s
@@ -804,5 +817,151 @@ fn a_package_without_siblings_has_a_key_that_ignores_the_compiler() {
     assert_eq!(
         halves.key_text_with("compiler-a"),
         halves.key_text_with("compiler-b")
+    );
+}
+
+/// The host crate of the package at `/p/<name>` with `cargo_toml` as its manifest so far, naming
+/// `hosted` (key, package dir) siblings.
+fn host_crate(name: &str, cargo_toml: &str, hosted: &[(&str, &str)]) -> PkgCrate {
+    PkgCrate {
+        dir_name: format!("wj_pkg_{name}"),
+        cargo_toml: cargo_toml.into(),
+        lib_rs: String::new(),
+        inputs: Vec::new(),
+        siblings: Vec::new(),
+        pkg_dir: PathBuf::from(format!("/p/{name}")),
+        hosted: hosted
+            .iter()
+            .map(|(key, d)| Sibling {
+                key: (*key).into(),
+                dir: PathBuf::from(d),
+            })
+            .collect(),
+    }
+}
+
+/// The manifest so far of a package crate with a `libc` dependency and then `tail`.
+fn manifest_ending_in(name: &str, tail: &str) -> String {
+    format!(
+        "[package]\nname = \"wj_pkg_{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
+        publish = false\n\n[lib]\npath = \"lib.rs\"\n\n[dependencies]\nlibc = \"0.2\"\n{tail}"
+    )
+}
+
+/// The `Cargo.toml` that `write` wrote for `crate_dir` under `host`, parsed.
+fn written_manifest(host: &Path, crate_dir: &str) -> toml::Value {
+    std::fs::read_to_string(host.join("pkgs").join(crate_dir).join("Cargo.toml"))
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+#[test]
+fn a_hosted_sibling_is_a_dependency_of_a_crate_whose_manifest_ends_in_features() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut out = PkgHalves {
+        crates: vec![
+            host_crate(
+                "app",
+                &manifest_ending_in("app", "\n[features]\nfast = []\n"),
+                &[("sib", "/p/sib")],
+            ),
+            host_crate("sib", &manifest_ending_in("sib", ""), &[]),
+        ],
+        ..Default::default()
+    };
+    link_hosted(&mut out);
+    assert!(out.problems.is_empty(), "{:?}", out.problems);
+    out.write(tmp.path()).unwrap();
+    let m = written_manifest(tmp.path(), "wj_pkg_app");
+    let sib = &m["dependencies"]["sib"];
+    assert_eq!(sib["package"].as_str(), Some("wj_pkg_sib"), "{m}");
+    assert_eq!(sib["path"].as_str(), Some("../wj_pkg_sib"), "{m}");
+    assert!(m["dependencies"].get("libc").is_some(), "{m}");
+    assert_eq!(
+        m["features"].as_table().unwrap().keys().collect::<Vec<_>>(),
+        ["fast"],
+        "{m}"
+    );
+}
+
+#[test]
+fn a_gen_sibling_is_a_dependency_of_a_crate_whose_manifest_ends_in_a_target_table() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    let dir = std::fs::canonicalize(tmp.path().join("types")).unwrap();
+    let mut app = host_crate(
+        "app",
+        &manifest_ending_in(
+            "app",
+            "\n[target.\"cfg(unix)\".dependencies]\nnix = \"0.29\"\n",
+        ),
+        &[],
+    );
+    app.siblings = vec![Sibling {
+        key: "types".into(),
+        dir,
+    }];
+    let halves = PkgHalves {
+        crates: vec![app],
+        ..Default::default()
+    };
+    halves.write(&tmp.path().join("host")).unwrap();
+    let m = written_manifest(&tmp.path().join("host"), "wj_pkg_app");
+    let types = &m["dependencies"]["types"];
+    assert!(
+        types["path"]
+            .as_str()
+            .is_some_and(|p| p.ends_with("types/gen")),
+        "{m}"
+    );
+    let unix = &m["target"]["cfg(unix)"]["dependencies"];
+    assert_eq!(
+        unix.as_table().unwrap().keys().collect::<Vec<_>>(),
+        ["nix"],
+        "{m}"
+    );
+}
+
+#[test]
+fn a_cargo_dependency_sharing_a_hosted_siblings_key_is_an_error_not_a_second_entry() {
+    let mut out = PkgHalves {
+        crates: vec![
+            host_crate(
+                "app",
+                &manifest_ending_in("app", "sib = \"1\"\n"),
+                &[("sib", "/p/sib")],
+            ),
+            host_crate("sib", &manifest_ending_in("sib", ""), &[]),
+        ],
+        ..Default::default()
+    };
+    link_hosted(&mut out);
+    assert_eq!(out.problems.len(), 1, "{:?}", out.problems);
+    let p = &out.problems[0];
+    assert!(
+        p.contains("wj_pkg_app") && p.contains("`sib`") && p.contains("share a key"),
+        "{p}"
+    );
+    assert_eq!(out.crates[0].cargo_toml.matches("sib =").count(), 1);
+}
+
+#[test]
+fn a_cargo_dependency_sharing_a_gen_siblings_key_is_an_error_not_a_second_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    let mut app = host_crate("app", &manifest_ending_in("app", "types = \"1\"\n"), &[]);
+    app.siblings = vec![Sibling {
+        key: "types".into(),
+        dir: std::fs::canonicalize(tmp.path().join("types")).unwrap(),
+    }];
+    let halves = PkgHalves {
+        crates: vec![app],
+        ..Default::default()
+    };
+    let e = halves.write(&tmp.path().join("host")).unwrap_err();
+    assert!(
+        e.contains("wj_pkg_app") && e.contains("`types`") && e.contains("share a key"),
+        "{e}"
     );
 }
