@@ -135,6 +135,10 @@ impl<'ast> CodeGenerator<'ast> {
             .iter()
             .any(|scope| scope.contains(name));
 
+        if !is_parameter && !is_local_variable && self.lazy_static_consts.contains(name) {
+            return format!("{name}.clone()");
+        }
+
         let is_implicit_self_field = self.in_impl_block
             && !is_parameter
             && !is_local_variable

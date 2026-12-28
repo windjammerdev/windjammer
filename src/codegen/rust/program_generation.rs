@@ -1383,6 +1383,9 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
                 name, type_, value, ..
             } => {
                 self.module_const_types.insert(name.clone(), type_.clone());
+                if crate::codegen::rust::const_static_generation::is_heap_list_type(type_) {
+                    self.lazy_static_consts.insert(name.clone());
+                }
                 if crate::codegen::rust::types::is_windjammer_text_type(type_)
                     && matches!(
                         value,
