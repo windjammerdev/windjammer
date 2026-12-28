@@ -19,9 +19,11 @@ fn write(path: &Path, body: &str) {
 
 /// A project that depends on three packages under `${VAR}`, which is set to a folder that does not exist, and calls
 /// into each of them from four functions.
+/// The manifest carries a `[capabilities]` table: effect enforcement (and so WJ0044) is opt-in on that table, and without
+/// it an extern or a call into a package is not checked at all (`ir::effect_facts::packages`).
 fn project(dir: &Path) {
     let deps: String = PACKAGES.iter().map(|p| format!("{p} = {{ path = \"${{{VAR}}}/{p}\" }}\n")).collect();
-    write(&dir.join("wj.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}"));
+    write(&dir.join("wj.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[capabilities]\n\n[dependencies]\n{deps}"));
     let mut src = String::new();
     for p in PACKAGES {
         src.push_str(&format!("use {p}::f\n"));
@@ -65,7 +67,7 @@ fn a_missing_package_is_one_finding_not_one_per_call() {
 fn an_extern_that_resolved_is_still_a_wj0044() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    write(&d.join("wj.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n");
+    write(&d.join("wj.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[capabilities]\n");
     write(&d.join("src/main.wj"), "extern fn host_thing(x: int) -> int\n\nfn main() {\n    println(\"${host_thing(1)}\")\n}\n");
     let text = all(&check(d, &d.join("unused")));
     assert!(text.contains("WJ0044") && text.contains("host_thing"), "an extern with no declared effects is still refused\n{text}");
