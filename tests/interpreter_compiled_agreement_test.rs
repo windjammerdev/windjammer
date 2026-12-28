@@ -263,7 +263,10 @@ fn a_modules_own_type_over_a_std_glob_is_refused() {
         "use std::json\nuse std::json::*\n\nstruct Value {{ z: int }}\n{VALUE_AND_JSON_VALUE}"
     );
     let (code, out, err) = run("own-type-over-glob", &src);
-    assert!(code != 0 && out.is_empty(), "refused before it runs: {out}{err}");
+    assert!(
+        code != 0 && out.is_empty(),
+        "refused before it runs: {out}{err}"
+    );
     assert!(format!("{out}{err}").contains("WJ0215"), "{out}{err}");
 }
 
@@ -305,7 +308,10 @@ fn main() {
         "body-use-own-type",
         &format!("{head}struct Value {{ z: int }}\n{main}"),
     );
-    assert!(code != 0 && out.is_empty(), "refused before it runs: {out}{err}");
+    assert!(
+        code != 0 && out.is_empty(),
+        "refused before it runs: {out}{err}"
+    );
     assert!(format!("{out}{err}").contains("WJ0215"), "{out}{err}");
 }
 
