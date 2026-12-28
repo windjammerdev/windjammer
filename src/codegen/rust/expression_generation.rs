@@ -466,12 +466,17 @@ impl<'ast> CodeGenerator<'ast> {
                 self.maybe_cast_index_to_usize(&mut idx_str, index);
                 format!("{}[{}]", self.generate_immut_receiver(object), idx_str)
             }
-            Expression::Cast { expr: inner, type_, .. } => {
+            Expression::Cast {
+                expr: inner, type_, ..
+            } => {
                 let operand = self.generate_immut_receiver(inner);
                 format!("{} as {}", operand, self.type_to_rust(type_))
             }
             Expression::Tuple { elements, .. } => {
-                let parts: Vec<String> = elements.iter().map(|e| self.generate_expression_immut(e)).collect();
+                let parts: Vec<String> = elements
+                    .iter()
+                    .map(|e| self.generate_expression_immut(e))
+                    .collect();
                 if parts.len() == 1 {
                     format!("({},)", parts[0])
                 } else {
@@ -479,10 +484,18 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
             Expression::Array { elements, .. } => {
-                let parts: Vec<String> = elements.iter().map(|e| self.generate_expression_immut(e)).collect();
+                let parts: Vec<String> = elements
+                    .iter()
+                    .map(|e| self.generate_expression_immut(e))
+                    .collect();
                 format!("[{}]", parts.join(", "))
             }
-            Expression::Range { start, end, inclusive, .. } => {
+            Expression::Range {
+                start,
+                end,
+                inclusive,
+                ..
+            } => {
                 let dots = if *inclusive { "..=" } else { ".." };
                 format!(
                     "{}{}{}",
@@ -1514,8 +1527,9 @@ impl<'ast> CodeGenerator<'ast> {
                             .get(name)
                             .map(|ty| {
                                 let inner = match ty {
-                                    Type::Reference(inner)
-                                    | Type::MutableReference(inner) => inner.as_ref(),
+                                    Type::Reference(inner) | Type::MutableReference(inner) => {
+                                        inner.as_ref()
+                                    }
                                     other => other,
                                 };
                                 self.is_type_copy(inner)
