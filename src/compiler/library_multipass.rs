@@ -1011,7 +1011,10 @@ pub(crate) fn build_library_multipass(
     {
         use crate::ir::pipeline::{DiagnosticSeverity, IrPipeline};
         let mut pipeline = IrPipeline::new();
-        let mut library_fields = library_field_types(&global_struct_fields, &parsed_programs);
+        let mut library_fields =
+            library_field_types(&global_struct_fields, &parsed_programs, |i| {
+                std_stubs.is_stub(&sources[i].0)
+            });
         // Rounds until callers and callees agree on value-formal modes (value_formal_fixed_point).
         for round in 1..=super::value_formal_fixed_point::MAX_ROUNDS {
             let mut ir_errors = Vec::new();
@@ -1800,14 +1803,49 @@ type FieldTypes = HashMap<String, HashMap<String, crate::parser::ast::types::Typ
 
 /// Field and variant-payload types of every file of the library (an enum declared in another module types
 /// `Shape::Sphere(0.5)`), over the merged struct fields; the first declaration of a name is kept.
-fn library_field_types(global: &FieldTypes, programs: &[crate::parser::Program<'static>]) -> FieldTypes {
+///
+/// A `std/<module>.wj` stub's placeholder struct under a core surface name (`struct HashMap<K, V> { inner: .. }`)
+/// is not a program declaration: the name is std's surface type, as in a single-file build
+/// (`FileCompiler::register_struct_field_types`). Left in the table, it read as a program homonym, so
+/// `HashMap::new()` lost its core-surface typing and the map's values were opaque to width inference. The stub
+/// file itself still sees its own declarations (`with_file_field_types`).
+fn library_field_types(
+    global: &FieldTypes,
+    programs: &[crate::parser::Program<'static>],
+    is_std_stub: impl Fn(usize) -> bool,
+) -> FieldTypes {
     let mut out = global.clone();
-    for p in programs {
+    let mut program_declared: HashSet<String> = HashSet::new();
+    let mut std_placeholders: Vec<(String, HashMap<String, crate::parser::ast::types::Type>)> =
+        Vec::new();
+    for (i, p) in programs.iter().enumerate() {
+        let std_stub = is_std_stub(i);
         for (k, v) in crate::type_inference::struct_field_registry::local_struct_field_table(p) {
+            if std_stub && is_core_surface_name(&k) {
+                std_placeholders.push((k, v));
+                continue;
+            }
+            if !std_stub {
+                program_declared.insert(k.clone());
+            }
             out.entry(k).or_insert(v);
         }
     }
+    for (name, fields) in std_placeholders {
+        if !program_declared.contains(&name) && out.get(&name) == Some(&fields) {
+            out.remove(&name);
+        }
+    }
     out
+}
+
+/// Whether a bare type name is a core surface type (`HashMap`, `Duration`, `Vec`).
+fn is_core_surface_name(name: &str) -> bool {
+    crate::typing::core_surface::surface_type_name(&crate::parser::ast::types::Type::Parameterized(
+        name.to_string(),
+        Vec::new(),
+    ))
+    .is_some()
 }
 
 /// The field types one file's IR is lowered with: the library's, with the file's own declarations winning over a
