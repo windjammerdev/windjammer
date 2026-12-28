@@ -23,6 +23,8 @@ Repository tooling written in interpreted Windjammer (`wj run scripts/wj/<script
 - `us_english_gate.wj` (owner rule 2026-12-08, no original): fails on British spellings (the -our words, the -ise verbs, and the single-word cases the script lists) in tracked and new text files, identifiers included; exceptions live in `us_english_allow.txt` (`path | word | reason`; an entry without a reason or matching nothing fails). `--fix` rewrites in place, `--selftest` checks the detector on planted forms. A merge-gate step.
 
 - `disk_janitor.wj` (docs/dev/disk-hygiene.md): `report` / `clean --dry-run|--apply` / `gate --floor-gb N` for build output and scratch we created (shared cargo target, worktree targets, `wj-*` temp dirs); never deletes another session's dirs or a target a cargo/rustc process uses; `--selftest` includes a mutation check. `scripts/slot_gate.sh` is its shell front door for builds.
+- `changelog_collect.wj` (no original): folds `changelog.d/*.md` fragments into `[Unreleased]` of `CHANGELOG.md` and deletes them; `--check` validates fragment format, `--dry-run` previews, `--selftest` runs `tests/changelog_fragments` (valid and malformed fixtures, expected output) and `--selftest --mutant` drops a fragment and must exit 1.
+
 ## Invariants
 - Run from the repository root; paths are relative to it.
 - A script that starts a program names it through `env` or `sh` (a package grant cannot name an arbitrary path), so those two are the only broad process grants.

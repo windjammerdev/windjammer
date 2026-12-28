@@ -53,7 +53,7 @@ Design: [docs/superpowers/specs/2026-09-04-shared-cargo-cache-design.md](docs/su
    downstream project's code or name.
 6. Minimal repros, one bug each; delete duplicates a broader test subsumes.
 7. Tests write to temp dirs only; no `*.rlib`, `tmp_*`, binaries or archives in the repo.
-8. No status/session docs in the repo; user-visible changes go in `CHANGELOG.md`.
+8. No status/session docs in the repo; user-visible changes go in a new file in `changelog.d/` (see its README), never in `CHANGELOG.md` itself.
 9. Gates before commit: `cargo fmt --check`, `cargo clippy -- -D warnings`, targeted tests, `tests/architecture.rs`.
 10. Docs honesty: README and CLI help claim only what exists and is tested. Mark experimental backends (JS, Go, WASM,
     interpreter) as such.
