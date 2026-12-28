@@ -1,11 +1,13 @@
 ---
 status: proposal
-last_verified: c3ab966c18f9
+last_verified: 1fbe11ea8302
 ---
 # Heuristics to zero: every decision read from a declaration
 
-> **Proposal: not implemented.** A plan for the whole compiler and the interpreter. The counts and the program results
-> are measured at `c3ab966c18f9` (`next/v0.50.0`); the pull requests, ids and gates marked *new* do not exist yet.
+> **Proposal: not implemented.** A plan for the whole compiler and the interpreter. The counts per family, pull request
+> and file are those of `c3ab966c18f9` (`next/v0.50.0`). At `1fbe11ea8302` the programs of section 2 give the same results,
+> the compiler's allow-list still sums to 646 and the interpreter has 560 sites; the missing forms of section 1 are
+> measured there. The pull requests, ids and gates marked *new* do not exist yet.
 > [table-driven-std-surface.md](table-driven-std-surface.md) is the finished first part of this work (the portable
 > backends' std tables), and [convergence-burndown.md](../spec/convergence-burndown.md) publishes the running total.
 
@@ -16,8 +18,8 @@ that every name is looked up **once**, against a declaration, and every later st
 
 **In short.** There are 1,205 counted sites: 646 in the compiler's deciding directories and 559 in the interpreter.
 Eleven families cover all of them, and 29 pull requests remove them. Two families, std calls and built-in types, hold
-more than half. The scan does not see every guess, so the first pull request widens the scan. The compiler's guesses
-already make accepted programs fail, and two of them change a program's result without any message (section 2), so
+more than half. The scan does not see every guess, so the first pull request widens the scan (measured: 5,478 sites).
+The compiler's guesses already make accepted programs fail, and two of them change a program's result without any message (section 2), so
 those families go before the ones that only remove more sites. Three more pull requests give one rule to a program that
 reuses a std name: a name imported by name is an error, an always-available name or one from a `*` import is a warning
 (section 3).
@@ -60,24 +62,31 @@ To repeat them:
 
 ### What the scans do not count
 
-Zero on these counters would not yet mean zero guesses.
+Zero on these counters would not yet mean zero guesses. The first pull request (section 7) counts every form. At
+`1fbe11ea8302` it measures:
 
-| form | compiler | interpreter |
-|---|---|---|
-| a name in a `matches!(x, "a" \| "b")` list | 384 | 24 |
-| a name in a tuple pattern, `("insert", 0) =>` | 24 | 14 |
-| a name in a constant list of strings that code searches | 493 names in 31 lists | 118 names in 9 lists |
-| a call to a name test that lives outside the counted directories | 76 | not measured |
+| form | compiler | interpreter | shared modules |
+|---|---|---|---|
+| the three forms above | 645 | 562 | 79 |
+| a name in a `matches!(x, "a" \| "b")` list, also inside `Some(..)` or a tuple | 413 | 24 | 158 |
+| a name inside a larger pattern, `("insert", 0) =>` | 23 | 18 | 7 |
+| a name in a list that code searches: a constant, a local or inline array, a table filled by `insert` | 669 | 187 | 993 |
+| a name compared another way: `== Some("x")`, a constant, `trim_end_matches("x")`, a function that compares its argument | 31 | 166 | 6 |
+| a call to a name test: `is_map_type_name`, `is_set_type_name`, `is_map_or_set_type_name`, `Type::builtin_container` | 79 | 0 | 10 |
+| a search of generated Rust text for something that is no name, `ends_with(".take()")`, in `src/codegen/rust/` | 1,408 | | |
+| **all forms** | **3,268** | **957** | **1,253** |
 
-The first two rows come from `uncounted_forms` in `tests/common/heuristic_scan.rs`, which
-`heuristic_surface_test::report_uncounted_name_forms` prints for the compiler; the interpreter column is the same
-function run over `src/interpreter/`. The third row counts string-slice constants with at least two names and is a lower
-bound (it misses arrays written inside a function). Not every list is a guess: the reserved words of Go and JavaScript
-(86 and 71 names) are data. The last row counts calls to `is_map_type_name`, `is_set_type_name` and
-`is_map_or_set_type_name` in `src/type_classification.rs`. The same is true of `Type::builtin_container` in
-`src/parser/ast/types.rs`: it gives the families one view, which is right, but it still answers from the spelling.
+Together **5,478** sites. The shared modules are `src/stdlib_surface/`, `src/resolve/`, `src/intrinsics/`,
+`src/parser/ast/` and `src/type_classification.rs`, which both engines ask. The interpreter has two more sites of the old
+forms than the results file says, because a production file was left out for its name (`property_test.rs`). The families of
+section 4 and the appendix hold only the first row's sites at `c3ab966c18f9`: a pull request also removes the newly
+counted forms of the lists and functions it deletes, and its own row in the allow-list says how many.
 
-Two more gaps in the gate:
+Not every list is a guess: the reserved words of Go and JavaScript are data, and so are the kind names that the interpreter
+prints. A call to `Type::builtin_container` is counted because it gives the families one view, which is right, but still
+answers from the spelling.
+
+Two more gaps in the gate, which the first pull request closes:
 
 * **No pull request check holds the interpreter's number.** `COUNTED_DIRS` in `tests/heuristic_surface_test.rs` leaves
   `src/interpreter/` out, and only the scorecard reads the results file.
@@ -372,11 +381,13 @@ mechanism.
 
 ## 7. The gate
 
-**First pull request: count every form.** `tests/heuristic_surface_test.rs` gets three sections more: `matches!` lists,
-tuple patterns and constant name lists. `COUNTED_DIRS` gains `src/interpreter/`, `src/stdlib_surface/`, `src/resolve/`,
-`src/intrinsics/`, `src/type_classification.rs` and `src/parser/ast/`, where names could move to escape the count. Each new
-section starts at what it measures and may only fall, and each has a planted guess that must fail it. The published total
-goes up on that day although no guess was added, so the burn-down keeps the old and the new total side by side.
+**First pull request: count every form.** `tests/heuristic_surface_test.rs` gets six sections more, one per form of the
+second table in section 1, and `COUNTED_DIRS` gains `src/interpreter/`, `src/stdlib_surface/`, `src/resolve/`,
+`src/intrinsics/`, `src/type_classification.rs` and `src/parser/ast/`. Each list of names has a row of its own, so a list can
+only get shorter. Each new section starts at what it measures and may only fall, and each has a planted guess that must
+fail it. The rest of `src/` gets one ceiling per file for all forms together (1,702 sites), outside the published total, so
+that a comparison cannot move there. The published total goes up on that day although no guess was added, so the burn-down
+keeps the old and the new total side by side.
 
 **Last pull request: zero is the only number accepted.** The count sections leave `docs/heuristic-allowlist.toml`. Two
 tables stay, both short and reviewed by hand:
@@ -401,8 +412,8 @@ tables stay, both short and reviewed by hand:
 
 **Settled on 2026-12-28:**
 
-* The published total may rise once, when the missing forms are counted. Reaching zero on the present counters would
-  leave 408 name literals and 31 name lists in the compiler alone.
+* The published total may rise once, when the missing forms are counted: from 1,205 to 5,478. Reaching zero on the present
+  counters would leave more than 4,000 sites.
 * A program that reuses a std name: the rule of section 3.
 
 **Open:**
@@ -424,6 +435,10 @@ tables stay, both short and reviewed by hand:
 | `dbg` and `vec` | the interpreter refuses `dbg(x)`, and `wj check` refuses `vec(x)`, although each is on one of today's lists | make `dbg` work in the interpreter, and take the plain name `vec` off the list: only `vec![..]` is built in |
 | an own name that comes from another module or a package, `use shapes::Option` | the own one is used in both engines, without a message | keep it: the warning stands once, at the declaration |
 | who sees the warning | there is none | only the package that is built: not std's own `std/log.wj`, and not a dependency |
+
+4. **Do the 1,702 sites in the rest of `src/` go to zero too?** They hold command-line flags, file extensions, linter words
+   and real guesses, and no pull request of this plan covers them. Recommended: only the real guesses, sorted out after
+   step 1.
 
 ## Appendix: every file, by pull request
 
