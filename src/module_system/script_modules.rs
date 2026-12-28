@@ -414,6 +414,29 @@ pub fn missing_crate_modules(entry: &Path) -> Vec<MissingCrateModule> {
     missing_crate_modules_in(entry, &start, &found)
 }
 
+/// [`missing_crate_modules`] for `wj check <dir>` with no `wj.toml`: `crate::` means `dir`, so each `.wj` file directly in it
+/// is looked at as an entry, and a name some other top-level file declares is not reported.
+pub fn missing_crate_modules_in_dir(dir: &Path) -> Vec<MissingCrateModule> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut files: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "wj")).collect();
+    files.sort();
+    let declared_in = |f: &Path| -> HashSet<String> {
+        let Ok(text) = std::fs::read_to_string(f) else { return HashSet::new() };
+        let parsed = ParsedItems::parse(f, text);
+        parsed.items().iter().filter_map(|i| declared_name(i).map(str::to_string)).collect()
+    };
+    let declared: Vec<(PathBuf, HashSet<String>)> = files.iter().map(|f| (f.clone(), declared_in(f))).collect();
+    let mut out = Vec::new();
+    for f in &files {
+        for m in missing_crate_modules(f) {
+            if !declared.iter().any(|(o, names)| !same_file(o, f) && names.contains(&m.name)) {
+                out.push(m);
+            }
+        }
+    }
+    out
+}
+
 /// [`missing_crate_modules`] over the files a walk from `entry` already loaded (entry first).
 pub fn missing_crate_modules_in<T: Walked>(entry: &Path, start: &Start, found: &[(SourceFile, T)]) -> Vec<MissingCrateModule> {
     if project::find_manifest_dir(entry).is_some() {

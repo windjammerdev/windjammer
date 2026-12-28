@@ -510,8 +510,15 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
     }
     // WJ0006: `use crate::name` with no wj.toml above the file to mark the crate root (the interpreter refuses the same
     // path when it loads the program: `interpreter::project::script_sources`)
-    if root.is_file() {
-        for m in crate::module_system::script_modules::missing_crate_modules(root) {
+    {
+        let missing = if root.is_file() {
+            crate::module_system::script_modules::missing_crate_modules(root)
+        } else if root.is_dir() {
+            crate::module_system::script_modules::missing_crate_modules_in_dir(root)
+        } else {
+            Vec::new()
+        };
+        for m in missing {
             let mut d = Diagnostic::error("WJ0006", m.message());
             let at = Some(crate::source_map::Location { file: m.file.clone(), line: m.location.line, column: m.location.column });
             let sp = span_for(&at, &m.name).or_else(|| {
