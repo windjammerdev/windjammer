@@ -1,0 +1,8 @@
+error[WJ0003]: mismatched types: expected `Vec<f32>`, found `[f32; 2]` in argument of `total`
+  --> array_into_list_argument.wj:24:22
+   |
+24 |     println("${total(v.pair())}")
+   |                      ^^^^^^^^ expected `Vec<f32>`, found `[f32; 2]`
+  = help: a fixed-size array is not a list: `Vec::from(v.pair())` makes a list of its items, or declare `Vec<f32>` where `[f32; 2]` is declared
+  = fix (auto-fixable): make a list of the array's items with `Vec::from(..)`
+  = explain: wj explain WJ0003

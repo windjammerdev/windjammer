@@ -1,0 +1,26 @@
+// expect: WJ0003
+// oracle: check
+struct V {
+    x: f32,
+    y: f32,
+}
+
+impl V {
+    fn pair(self) -> [f32; 2] {
+        [self.x, self.y]
+    }
+}
+
+fn total(v: Vec<f32>) -> f32 {
+    let mut t = 0.0
+    for x in v {
+        t += x
+    }
+    t
+}
+
+fn main() {
+    let v = V { x: 1.0, y: 2.0 }
+    println("${total(v.pair())}")
+//~@22+8 ERROR WJ0003 mismatched types: expected `Vec<f32>`,
+}

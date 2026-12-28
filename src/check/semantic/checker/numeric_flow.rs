@@ -85,7 +85,7 @@ impl Checker<'_, '_, '_> {
     }
 
     /// The user struct a field-access receiver has by declaration (`self`, a parameter or an annotated binding).
-    fn struct_of(&self, object: &Expression<'_>) -> Option<String> {
+    pub(super) fn struct_of(&self, object: &Expression<'_>) -> Option<String> {
         let Expression::Identifier { name, .. } = object else { return None };
         if name == "self" {
             self.self_ty.clone()
@@ -100,7 +100,7 @@ impl Checker<'_, '_, '_> {
     }
 
     /// The project functions named `name`, unless a local or another crate's import is what the name means here.
-    fn project_fn(&self, name: &str) -> Option<&[super::super::index::FnInfo]> {
+    pub(super) fn project_fn(&self, name: &str) -> Option<&[super::super::index::FnInfo]> {
         if self.locals.contains(name) || self.cx.names.foreign.contains(name) {
             return None;
         }
@@ -174,7 +174,7 @@ impl Checker<'_, '_, '_> {
     }
 
     /// The source span of `e` when it is a plain expression whose first and last token can be found.
-    fn expr_span(&self, e: &Expression<'_>) -> Option<Span> {
+    pub(super) fn expr_span(&self, e: &Expression<'_>) -> Option<Span> {
         let ix = &self.cx.loc.ix;
         let text = ix.text();
         let span = match e {
@@ -220,7 +220,7 @@ impl Checker<'_, '_, '_> {
     }
 
     /// The leftmost name or literal of `e`, to anchor a diagnostic when the whole expression has no span.
-    fn first_leaf_span(&self, e: &Expression<'_>) -> Option<Span> {
+    pub(super) fn first_leaf_span(&self, e: &Expression<'_>) -> Option<Span> {
         match e {
             Expression::Binary { left, .. } => self.first_leaf_span(left),
             Expression::Cast { expr, .. } => self.first_leaf_span(expr),

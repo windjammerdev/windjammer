@@ -10,6 +10,7 @@ use super::mismatch::check_literal;
 use super::rules::{self, Kind};
 use super::visit::{walk_block, walk_expr, walk_pattern, walk_stmt, Visitor};
 
+mod array_list;
 mod iter_use;
 mod numeric_flow;
 use iter_use::Use;
@@ -184,12 +185,28 @@ impl Cx<'_, '_> {
             if let Some(k) = rules::type_kind(&p.type_) {
                 col.scalars.insert(p.name.clone(), (k, true));
             }
+            if array_list::shape(&p.type_).is_some() {
+                col.sequences.insert(p.name.clone(), p.type_.clone());
+            }
             if let Some(t) = crate::ir::stdlib_tables::surface_type_name(&p.type_) {
                 col.surface_of.insert(p.name.clone(), t);
             }
         }
         walk_block(&mut col, body);
-        let Collect { names, counts, mut let_types, scalars, iter_locals, surface_of, uses, elems, closure_args, .. } = col;
+        let Collect {
+            names,
+            counts,
+            mut let_types,
+            scalars,
+            iter_locals,
+            surface_of,
+            uses,
+            elems,
+            closure_args,
+            sequences,
+            literal_lists,
+            ..
+        } = col;
         // an untyped closure parameter has the type its calls give it (`let f = |a, b| ..` then `f(V { .. }, w)`)
         for (n, t) in closure_args.into_iter().filter_map(|(n, t)| Some((n, t?))) {
             let_types.entry(n).or_insert(t);
@@ -211,6 +228,10 @@ impl Cx<'_, '_> {
             .filter(|(n, _)| counts.get(n).copied().unwrap_or(0) == 1)
             .collect();
         typed.retain(|n, _| counts.get(n).copied().unwrap_or(0) <= 1);
+        let sequences: HashMap<String, Type> = sequences
+            .into_iter()
+            .filter(|(n, _)| counts.get(n).copied().unwrap_or(0) == 1)
+            .collect();
         for (n, t) in let_types {
             if counts.get(&n).copied().unwrap_or(0) == 1 {
                 typed.insert(n, t);
@@ -224,6 +245,8 @@ impl Cx<'_, '_> {
         ck.iter_locals = iter_locals;
         ck.surface_of = surface_of;
         ck.name_uses = uses;
+        ck.sequences = sequences;
+        ck.literal_lists = literal_lists;
         walk_block(&mut ck, body);
         for (name, location) in iter_use::reuse_after_consumption(body, &ck.iter_locals) {
             let at = Expression::Identifier { name, location: location.clone() };
@@ -235,6 +258,7 @@ impl Cx<'_, '_> {
         if let (Some(Statement::Expression { expr, .. }), Some(ty)) = (body.last().map(|s| &**s), ret) {
             ck.wrapper_mismatch(ty, expr, " in return value");
             ck.numeric_into_type(ty, expr, " in return value");
+            ck.sequence_into(ty, expr, " in return value");
         }
         // A literal tail expression is the return value too.
         if let (Some(Statement::Expression { expr: Expression::Literal { value, location }, .. }), Some(ty)) =
@@ -273,6 +297,10 @@ struct Collect<'i> {
     /// Bindings declared with a std surface type (`let m: HashMap<string, int>`, a `&Vec<int>` parameter).
     surface_of: HashMap<String, &'static str>,
     uses: HashMap<String, usize>,
+    /// Bindings declared as an owned array or list (`a: [f32; 4]`, `let v: Vec<int>`), with the declared type.
+    sequences: HashMap<String, Type>,
+    /// Bindings initialized with a list literal (`let v = [1, 2]`).
+    literal_lists: HashSet<String>,
 }
 
 impl<'i> Collect<'i> {
@@ -292,6 +320,8 @@ impl<'i> Collect<'i> {
             iter_locals: HashMap::new(),
             surface_of: HashMap::new(),
             uses: HashMap::new(),
+            sequences: HashMap::new(),
+            literal_lists: HashSet::new(),
         }
     }
 
@@ -455,6 +485,19 @@ impl Visitor for Collect<'_> {
             if let Some(st) = crate::ir::stdlib_tables::surface_type_name(t) {
                 self.surface_of.insert(n.clone(), st);
             }
+            if array_list::shape(t).is_some() {
+                self.sequences.insert(n.clone(), t.clone());
+            }
+        }
+        if let Statement::Let {
+            pattern: Pattern::Identifier(n) | Pattern::MutBinding(n),
+            value,
+            ..
+        } = s
+        {
+            if matches!(value, Expression::Array { .. }) {
+                self.literal_lists.insert(n.clone());
+            }
         }
         if let Statement::Let { pattern: Pattern::Identifier(n) | Pattern::MutBinding(n), type_: None, value, .. } = s {
             let recv = |e: &Expression<'_>| iterators::receiver_type(e, &self.surface_of).or_else(|| matches!(e, Expression::Identifier { name, .. } if self.scalars.get(name).is_some_and(|k| k.0 == Kind::Str)).then_some("String"));
@@ -556,6 +599,10 @@ struct Checker<'c, 'a, 'o> {
     macro_locs: Vec<SourceLocation>,
     /// The function's type parameters and their bounds (impl and method `<T: ..>` and `where` clauses).
     generics: HashMap<String, Vec<String>>,
+    /// Bindings declared as an owned array or list, bound once, with the declared type.
+    sequences: HashMap<String, Type>,
+    /// Bindings initialized with a list literal: the Rust backend converts one stored into an array field.
+    literal_lists: HashSet<String>,
 }
 
 impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
@@ -580,6 +627,8 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
             skip: HashSet::new(),
             macro_locs: Vec::new(),
             generics: HashMap::new(),
+            sequences: HashMap::new(),
+            literal_lists: HashSet::new(),
         }
     }
 
@@ -1398,6 +1447,7 @@ impl Visitor for Checker<'_, '_, '_> {
                     self.generic_call_bounds(name, arguments);
                     self.call_literals(name, arguments);
                     self.numeric_arguments(Callee::Fn(name), arguments);
+                    self.sequence_arguments(Callee::Fn(name), arguments);
                     if name.contains("::") {
                         let loc = self.effective(location);
                         self.variant_path(name, &loc);
@@ -1417,6 +1467,7 @@ impl Visitor for Checker<'_, '_, '_> {
                 let loc = self.effective(location);
                 self.struct_literal(name, fields, &loc);
                 self.numeric_fields(name, fields);
+                self.sequence_fields(name, fields);
             }
             Expression::FieldAccess { object, field, location } => {
                 let loc = self.effective(location);
@@ -1439,6 +1490,7 @@ impl Visitor for Checker<'_, '_, '_> {
                 }
                 self.method_call(object, method, &loc);
                 self.numeric_arguments(Callee::Method(object, method), arguments);
+                self.sequence_arguments(Callee::Method(object, method), arguments);
             }
             _ => {}
         }
@@ -1456,12 +1508,14 @@ impl Visitor for Checker<'_, '_, '_> {
                 if compound_op.is_none() {
                     self.assignment(target, value);
                     self.numeric_assignment(target, value);
+                    self.sequence_assignment(target, value);
                 }
             }
             Statement::Let { type_: Some(ty), value, location, .. } => {
                 self.let_from_call(ty, value);
                 self.numeric_into_type(ty, value, " in initializer");
                 self.numeric_elements(ty, value, " in initializer");
+                self.sequence_into(ty, value, " in initializer");
                 self.annotation(ty, location);
             }
             _ => {}
@@ -1480,6 +1534,7 @@ impl Visitor for Checker<'_, '_, '_> {
             self.returned_iterator(v, location);
             if let Some(ty) = self.ret_ty.clone() {
                 self.numeric_into_type(&ty, v, " in return value");
+                self.sequence_into(&ty, v, " in return value");
             }
         }
         if let (Statement::Return { value: Some(Expression::Literal { value, location }), .. }, Some(ty)) =
