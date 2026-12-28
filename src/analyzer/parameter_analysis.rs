@@ -9,6 +9,106 @@ use crate::parser::*;
 use super::{Analyzer, OwnershipMode, SignatureRegistry};
 
 impl<'ast> Analyzer<'ast> {
+    /// What a `for` over the parameter decides, if anything. A loop that dereferences its elements (`*i`) borrows the
+    /// collection. A scan of `Copy` elements or of a map, or one whose loops only read each element (OWN-READONLY),
+    /// decides nothing: later rules lend it. Any other loop consumes a non-Copy collection.
+    fn looped_list_ownership(
+        &self,
+        param_name: &str,
+        param_type: &Type,
+        body: &[&'ast Statement<'ast>],
+        registry: &SignatureRegistry,
+        current_func_name: &str,
+        func: &FunctionDecl<'ast>,
+    ) -> Option<OwnershipMode> {
+        if !self.is_iterated_over(param_name, body) {
+            return None;
+        }
+        if self.for_loop_over_param_dereferences_element(param_name, body) {
+            return Some(OwnershipMode::Borrowed);
+        }
+        let scan = self.collection_of_copy_elements(param_type)
+            || Self::is_map_collection_param_type(param_type)
+            || self.is_copy_type(param_type)
+            || self.loops_only_read_elements(
+                param_name,
+                param_type,
+                body,
+                registry,
+                current_func_name,
+                func,
+            );
+        (!scan).then_some(OwnershipMode::Owned)
+    }
+
+    /// Whether every `for x in LIST` over the parameter only reads fields of `x`, and moves none of them: inferred like
+    /// a parameter of the loop body, `x` would be lent. An `x` handed on whole may go to a callee that keeps it, which
+    /// is not known here, so that loop still consumes the list.
+    fn loops_only_read_elements(
+        &self,
+        param_name: &str,
+        param_type: &Type,
+        body: &[&'ast Statement<'ast>],
+        registry: &SignatureRegistry,
+        current_func_name: &str,
+        func: &FunctionDecl<'ast>,
+    ) -> bool {
+        let Type::Vec(element) = param_type else {
+            return false;
+        };
+        let all_read = |stmts: &[&'ast Statement<'ast>]| {
+            self.loops_only_read_elements(
+                param_name,
+                param_type,
+                stmts,
+                registry,
+                current_func_name,
+                func,
+            )
+        };
+        body.iter().all(|stmt| match stmt {
+            Statement::For {
+                pattern,
+                iterable,
+                body: loop_body,
+                ..
+            } => {
+                let over_param =
+                    matches!(iterable, Expression::Identifier { name, .. } if name == param_name);
+                let element_read = match pattern {
+                    Pattern::Identifier(x) => {
+                        self.is_field_access_only_param_usage(x, loop_body)
+                            && matches!(
+                                self.infer_parameter_ownership(
+                                    x,
+                                    element,
+                                    loop_body,
+                                    &func.return_type,
+                                    registry,
+                                    current_func_name,
+                                    func
+                                ),
+                                Ok(OwnershipMode::Borrowed)
+                            )
+                    }
+                    _ => false,
+                };
+                (!over_param || element_read) && all_read(loop_body)
+            }
+            Statement::If {
+                then_block,
+                else_block,
+                ..
+            } => all_read(then_block) && else_block.as_ref().is_none_or(|b| all_read(b)),
+            Statement::While { body, .. } | Statement::Loop { body, .. } => all_read(body),
+            Statement::Match { arms, .. } => arms.iter().all(|arm| match arm.body {
+                Expression::Block { statements, .. } => all_read(statements),
+                _ => true,
+            }),
+            _ => true,
+        })
+    }
+
     #[allow(clippy::too_many_arguments)] // Inference needs full function context
     pub(crate) fn infer_parameter_ownership(
         &self,
@@ -214,23 +314,16 @@ impl<'ast> Analyzer<'ast> {
             return Ok(OwnershipMode::Owned);
         }
 
-        // 6. For-loop iteration: if the loop dereferences elements (`*i`), the collection is
-        // borrowed (`for i in &items`); otherwise consuming iteration uses owned param.
-        // P3.528: Vec/Array of Copy elements — `for v in applied { v == x }` is a shared
-        // scan (`for v in &applied`), not a consume of the Vec.
-        // P3.570: HashMap/BTreeMap/`Map` scans (`lookup_note`) match impl `&self.notes`
-        // for-in — borrow the map; codegen clones values on return.
-        if self.is_iterated_over(param_name, body) {
-            if self.for_loop_over_param_dereferences_element(param_name, body) {
-                return Ok(OwnershipMode::Borrowed);
-            }
-            if self.collection_of_copy_elements(param_type)
-                || Self::is_map_collection_param_type(param_type)
-            {
-                // fall through — prefer Borrowed for Copy-element / map scans
-            } else if !self.is_copy_type(param_type) {
-                return Ok(OwnershipMode::Owned);
-            }
+        // 6. For-loop iteration
+        if let Some(mode) = self.looped_list_ownership(
+            param_name,
+            param_type,
+            body,
+            registry,
+            current_func_name,
+            func,
+        ) {
+            return Ok(mode);
         }
 
         // 6b. TDD: Check if parameter calls a method that takes `self` by value (consuming).

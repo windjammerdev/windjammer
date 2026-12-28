@@ -230,8 +230,8 @@ impl<'ast> CodeGenerator<'ast> {
                 // TDD FIX: Generate comparison without adding incorrect dereferences
                 // When comparing &String == &String, both sides are already borrowed - no deref needed!
                 // Rust's PartialEq trait handles comparisons correctly for references.
-                let mut left_str = self.generate_expression_immut(left);
-                let mut right_str = self.generate_expression_immut(right);
+                let mut left_str = self.generate_immut_binary_operand(op, left, false);
+                let mut right_str = self.generate_immut_binary_operand(op, right, true);
 
                 // Auto-deref borrowed Copy operands in logical/comparison/arithmetic ops.
                 // Rust match ergonomics on `&self` bind `HasGold(amount)` as `&i32`;
@@ -1507,5 +1507,30 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         false
+    }
+}
+
+impl<'ast> CodeGenerator<'ast> {
+    /// One operand of a const/static/attribute `left op right`, parenthesized by the same rule as statements.
+    fn generate_immut_binary_operand(
+        &self,
+        parent: &BinaryOp,
+        operand: &Expression,
+        is_right: bool,
+    ) -> String {
+        use crate::parser::ast::operators::BinaryOp;
+        let text = self.generate_expression_immut(operand);
+        let Expression::Binary { op: child, .. } = operand else {
+            return text;
+        };
+        let parent_is_cmp = matches!(
+            parent,
+            BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+        );
+        if super::operators::binary_operand_needs_parens(parent, child, is_right, parent_is_cmp) {
+            format!("({text})")
+        } else {
+            text
+        }
     }
 }
