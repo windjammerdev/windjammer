@@ -131,6 +131,18 @@ pub fn source_root_for(entry: &Path, project_root: Option<&Path>) -> PathBuf {
         .unwrap_or(parent)
 }
 
+/// The directory `wj build <dir>` translates: a package directory (one holding `wj.toml`) whose `src/` holds a
+/// `main.wj` or `lib.wj` builds that `src/`, the source root `wj run <dir>` uses, so the generated crate's root
+/// files (`main.rs`, `lib.rs`) sit at the top of the output beside its `Cargo.toml`. Any other path is itself.
+pub fn build_input_dir(path: &Path) -> PathBuf {
+    let src = path.join(PACKAGE_SOURCE_DIR);
+    let is_package = path.is_dir() && path.join(MANIFEST).is_file();
+    if is_package && ["main.wj", "lib.wj"].iter().any(|f| src.join(f).is_file()) {
+        return src;
+    }
+    path.to_path_buf()
+}
+
 /// Whether `entry` is the crate root of its own module tree: a `main.wj` / `lib.wj`, or a binary the project
 /// declares (`bin_targets`). Any other file given to `wj run` / `wj build` is a script.
 pub fn is_crate_root_entry(entry: &Path) -> bool {
