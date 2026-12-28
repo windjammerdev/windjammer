@@ -243,7 +243,7 @@ fn the_compiled_build_refuses_a_directory_outside_the_grant() {
 
 #[test]
 fn the_compiled_build_accepts_a_directory_inside_the_grant_and_guards_a_computed_one() {
-    let (o, rs) = build("use std::process\nfn main() {\n    let o = process::command(\"pwd\", []).cwd(\"data\").run()\n    println(o.unwrap().stdout)\n}\n");
+    let (o, rs) = build("use std::process\nfn main() {\n    match process::command(\"pwd\", []).cwd(\"data\").run() {\n        Ok(o) => println(o.stdout),\n        Err(e) => println(\"error: ${e}\"),\n    }\n}\n");
     assert!(o.status.success(), "{}", text(&o));
     assert!(rs.contains(".cwd("), "{rs}");
     assert!(!rs.contains("caps::install"), "a directory proven inside the grant needs no guard:\n{rs}");
