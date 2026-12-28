@@ -81,8 +81,6 @@ pub struct Collected<'a> {
     /// root again, because the script's directory is its module and the files beside it are `super::`'s siblings (a test
     /// file `src/c/foo_test.wj` with `use super::foo::Foo`). The interpreter's own binder is lenient the same way.
     pub script_root: bool,
-    /// While set, lookups skip the implicit child re-export rule (ADR-0040); `reexports.rs` flips it to find reliance.
-    pub(crate) explicit_only: std::cell::Cell<bool>,
 }
 
 pub fn collect<'a>(files: &[ParsedFile<'a>]) -> Collected<'a> {
@@ -105,7 +103,6 @@ pub fn collect<'a>(files: &[ParsedFile<'a>]) -> Collected<'a> {
         crate_roots: std::collections::HashSet::new(),
         own_name: None,
         script_root: false,
-        explicit_only: std::cell::Cell::new(false),
     };
     for f in files {
         let m = c.module_for_path(&f.module_path);
@@ -147,6 +144,16 @@ fn join(prefix: &str, name: &str) -> String {
 impl<'a> Collected<'a> {
     pub fn module_path_of(&self, module: DefId) -> &str {
         &self.defs.get(module).path
+    }
+
+    /// The module declared (by a file or a `mod` item) at `path` under the root, without creating it.
+    pub fn module_at(&self, path: &[String]) -> Option<DefId> {
+        path.iter().try_fold(self.root, |cur, seg| self.child_module_named(cur, seg))
+    }
+
+    /// The module `name` declared directly in `parent` (`mod name` or the file placed there).
+    pub fn child_module_named(&self, parent: DefId, name: &str) -> Option<DefId> {
+        self.modules.get(&parent)?.items.get(name)?.iter().copied().find(|d| self.defs.get(*d).kind == DefKind::Module)
     }
 
     pub(crate) fn module_for_path(&mut self, path: &[String]) -> DefId {

@@ -9,8 +9,10 @@ use super::value::Value;
 use crate::ir::effect_facts::grant::Grant;
 use crate::ir::effect_facts::sinks::{self, Res};
 use crate::ir::effect_facts::{CapLock, EffectKind, PackageGrants};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CapMode {
@@ -47,8 +49,9 @@ pub struct CapGate {
     /// `console` is granted without a scope: printing skips the check (only `seen` is recorded).
     console_open: bool,
     console_seen: bool,
-    /// Nonzero while a capability value performs an operation it already validated (`std::cap`).
-    pub(crate) bypass: u32,
+    /// Nonzero while a capability value performs an operation it already validated (`std::cap`). Raised and lowered
+    /// only by `Interpreter::cap_bypass` (shared so its guard can lower it again on unwind).
+    pub(crate) bypass: Rc<Cell<u32>>,
     /// No `[capabilities]`, `--sandbox` or `--allow`: the project-directory default is in force (messages explain it).
     local_profile: bool,
     /// `wj test`: there are no `--allow` / `WJ_CAPS` knobs there, so messages offer only the `wj.toml` fix.
@@ -84,8 +87,23 @@ impl CapGate {
 
     pub fn new(grant: Grant, mode: CapMode) -> CapGate {
         let console_open = grant.check(&EffectKind::Console, None).is_ok()
-            && grant.scope(&EffectKind::Console).is_none_or(|s| matches!(s, crate::ir::effect_facts::Scope::Any));
-        CapGate { grant, deps: BTreeMap::new(), default_dep: None, mode, warned: HashSet::new(), seen: BTreeSet::new(), console_open, console_seen: false, bypass: 0, local_profile: false, for_tests: false, scratch: None }
+            && grant
+                .scope(&EffectKind::Console)
+                .is_none_or(|s| matches!(s, crate::ir::effect_facts::Scope::Any));
+        CapGate {
+            grant,
+            deps: BTreeMap::new(),
+            default_dep: None,
+            mode,
+            warned: HashSet::new(),
+            seen: BTreeSet::new(),
+            console_open,
+            console_seen: false,
+            bypass: Rc::new(Cell::new(0)),
+            local_profile: false,
+            for_tests: false,
+            scratch: None,
+        }
     }
 
     /// Per-package grants: each dependency's code is checked against its own grant (lexical attribution).
@@ -194,12 +212,34 @@ fn expand_allow_temp(spec: &str) -> Vec<String> {
 /// A fresh private directory under the system temp directory, removed when the guard is dropped.
 pub struct Scratch(PathBuf);
 
+/// The system temporary directory as the interpreter reports it: the virtual `/tmp` on wasm32, where
+/// `std::env::temp_dir` panics (the runtime's `env::temp_dir` and `std/env/mod.wj` declare the same `/tmp`, so the
+/// playground and the compiled path agree). `native` is only called off wasm32.
+pub(crate) fn temp_dir_on(wasm32: bool, native: impl FnOnce() -> PathBuf) -> PathBuf {
+    if wasm32 {
+        PathBuf::from("/tmp")
+    } else {
+        native()
+    }
+}
+
+/// [`temp_dir_on`] for the target this interpreter was built for.
+pub(crate) fn system_temp_dir() -> PathBuf {
+    temp_dir_on(cfg!(target_arch = "wasm32"), std::env::temp_dir)
+}
+
 impl Scratch {
     pub fn new() -> Option<Scratch> {
         // `create_dir` fails when the name exists, so a clash retries with another name; no shared counter needed
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
         let dir = (0..32u32)
-            .map(|i| std::env::temp_dir().join(format!("wj-scratch-{}-{:x}", std::process::id(), nanos.wrapping_add(i.wrapping_mul(7919)))))
+            .map(|i| {
+                system_temp_dir().join(format!(
+                    "wj-scratch-{}-{:x}",
+                    std::process::id(),
+                    nanos.wrapping_add(i.wrapping_mul(7919))
+                ))
+            })
             .find(|d| std::fs::create_dir(d).is_ok())?;
         crate::platform::restrict_dir_to_owner(&dir);
         // the canonical form: grants compare canonical paths (macOS /var is /private/var)
@@ -277,15 +317,19 @@ impl Interpreter {
     }
 
     /// Run `f` with the ambient gate bypassed: a capability value already checked the operation against its own scope.
+    /// The gate comes back when `f` returns or unwinds.
     pub(crate) fn cap_bypass<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        if let Some(g) = self.caps.as_mut() {
-            g.bypass += 1;
+        struct Restore(Rc<Cell<u32>>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() - 1);
+            }
         }
-        let r = f(self);
-        if let Some(g) = self.caps.as_mut() {
-            g.bypass -= 1;
-        }
-        r
+        let _restore = self.caps.as_ref().map(|g| {
+            g.bypass.set(g.bypass.get() + 1);
+            Restore(Rc::clone(&g.bypass))
+        });
+        f(self)
     }
 
     /// Gate a call into a host-bridge `extern fn` (effect `ffi`, resource = the function name).
@@ -371,7 +415,7 @@ impl Interpreter {
         if !gate.seen.contains(effect) {
             gate.seen.insert(effect.clone());
         }
-        if gate.bypass > 0 {
+        if gate.bypass.get() > 0 {
             return Ok(());
         }
         // only in the default local profile: an explicit grant (a [capabilities] table, --allow) keeps governing mocked calls too
@@ -454,7 +498,7 @@ impl Interpreter {
         if !gate.seen.contains(&EffectKind::FsWrite) {
             gate.seen.insert(EffectKind::FsWrite);
         }
-        if gate.bypass > 0 {
+        if gate.bypass.get() > 0 {
             return Ok(WriteOpen::ByName);
         }
         match run(gate.grant_for(package.as_deref())) {
@@ -480,7 +524,7 @@ impl Interpreter {
         if !gate.seen.contains(&EffectKind::FsRead) {
             gate.seen.insert(EffectKind::FsRead);
         }
-        if gate.bypass > 0 {
+        if gate.bypass.get() > 0 {
             return Ok(None);
         }
         match gate.grant_for(package.as_deref()).open_read(path) {
@@ -505,6 +549,25 @@ fn arg_text(v: Option<&Value>) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// wasm32 reports the virtual `/tmp` and never asks the host (`std::env::temp_dir` panics there): the closure
+    /// panics, so a call through it fails the test. Off wasm32 the host's answer is used as is.
+    #[test]
+    fn temp_dir_on_wasm32_is_the_virtual_tmp_and_never_asks_the_host() {
+        assert_eq!(
+            temp_dir_on(true, || panic!("std::env::temp_dir panics on wasm32")),
+            PathBuf::from("/tmp")
+        );
+        assert_eq!(
+            temp_dir_on(false, || PathBuf::from("/host/tmp")),
+            PathBuf::from("/host/tmp")
+        );
+        assert_eq!(
+            system_temp_dir(),
+            std::env::temp_dir(),
+            "this test target is not wasm32"
+        );
+    }
+
     use super::*;
     use crate::interpreter::builtins::Registry;
 

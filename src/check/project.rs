@@ -85,7 +85,8 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     super::rust_calls::run(&crates, &idx, parsed, out);
     crate::debug_env::phase("check-calls-rust");
     // a call to a function a std module does not provide (`strings.index_of`)
-    super::std_calls::run(parsed, out);
+    super::std_calls::run(root, parsed, out);
+    super::std_calls::dependency_refusals(root, out);
     crate::debug_env::phase("check-calls-std");
     // a `match` whose arms name the other wrapper's variants (`Some` against a `Result`)
     super::match_variants::run(parsed, &idx, out);
@@ -294,7 +295,8 @@ fn missing_module_imports(root: &Path, parsed: &[&Parsed], by_file: &HashMap<Str
             out.push(d);
         }
     }
-    let _ = parsed;
+    // `std::caps` (internal) under any spelling, here or in a dependency; `use std::<name>` std does not have
+    super::internal_std::run(root, parsed, true, out);
 }
 
 /// Only the unresolved bare module imports of the program at these files (`wj build` and `wj run` stop on them).
@@ -504,6 +506,27 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
                 d = d.at(sp.with_label("no such module or item"));
             }
             out.push(d.with_help("check the path, or create / declare the module"));
+        }
+    }
+    // WJ0006: `use crate::name` with no wj.toml above the file to mark the crate root (the interpreter refuses the same
+    // path when it loads the program: `interpreter::project::script_sources`)
+    if root.is_file() {
+        // the files this check parsed are walked as parsed, not parsed again (the stage ledger: tests/stage_counters_test.rs)
+        let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let items: HashMap<std::path::PathBuf, &'a [crate::parser::Item<'static>]> =
+            parsed.iter().copied().map(|p: &'a Parsed| (canon(Path::new(&p.file)), &p.program.items[..])).collect();
+        for m in crate::module_system::script_modules::missing_crate_modules_given(root, |f| items.get(f).copied()) {
+            let mut d = Diagnostic::error("WJ0006", m.message());
+            let at = Some(crate::source_map::Location { file: m.file.clone(), line: m.location.line, column: m.location.column });
+            let sp = span_for(&at, &m.name).or_else(|| {
+                let p = by_file.values().find(|p| crate::module_system::script_modules::same_file(Path::new(&p.file), &m.file))?;
+                let ix = SourceIndex::new(p.file.clone(), &p.text);
+                Locator::new(&ix).first_use(&m.name)
+            });
+            if let Some(sp) = sp {
+                d = d.at(sp.with_label("no module or item of this name beside the file"));
+            }
+            out.push(d.with_help(m.help()));
         }
     }
     // WJ0006: an import of an item a Windjammer source dependency does not declare (`dep_imports.rs`)

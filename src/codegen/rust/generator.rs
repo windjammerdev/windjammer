@@ -114,6 +114,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) trivial_copy_field_accessors: std::collections::HashSet<String>,
     /// Generic type parameter names from the current impl block (for per-method where clauses).
     pub(crate) current_impl_generic_type_params: Vec<String>,
+    /// The bounds the current `impl` block declares itself (`impl<T: Eq> ..`, its `where` clause), `(param, traits)`.
+    pub(crate) current_impl_declared_bounds: Vec<(String, Vec<String>)>,
     pub(crate) in_impl_block: bool, // true if currently generating code for an impl block
     // USIZE DETECTION: Track which struct fields have type usize (for auto-casting)
     pub(crate) usize_struct_fields:
@@ -188,6 +190,9 @@ pub struct CodeGenerator<'ast> {
     pub(crate) explicit_wj_int_annotated_locals: std::collections::HashSet<String>,
     /// Module-level `const NAME: string = "…"` identifiers (lower to `&'static str` in Rust).
     pub(crate) module_string_consts: std::collections::HashSet<String>,
+    /// Stdlib `const string` names a caller scanned once and shares (`wj check` session); `None`: `generate_program` scans.
+    pub(crate) shared_stdlib_string_consts:
+        Option<std::sync::Arc<std::collections::HashSet<String>>>,
     /// Module-level `const` / `static` name → type (for identifier inference in expressions).
     pub(crate) module_const_types: std::collections::HashMap<String, Type>,
     // Nesting depth of loop bodies — explicit `.clone()` in loops must be preserved.
@@ -518,6 +523,7 @@ impl<'ast> CodeGenerator<'ast> {
             current_impl_consuming_self_methods: std::collections::HashSet::new(),
             trivial_copy_field_accessors: std::collections::HashSet::new(),
             current_impl_generic_type_params: Vec::new(),
+            current_impl_declared_bounds: Vec::new(),
             in_impl_block: false,
             usize_struct_fields: std::collections::HashMap::new(),
             method_return_types: std::collections::HashMap::new(),
@@ -544,6 +550,7 @@ impl<'ast> CodeGenerator<'ast> {
             literal_init_wj_int_loop_counters: std::collections::HashSet::new(),
             explicit_wj_int_annotated_locals: std::collections::HashSet::new(),
             module_string_consts: std::collections::HashSet::new(),
+            shared_stdlib_string_consts: None,
             module_const_types: std::collections::HashMap::new(),
             loop_body_depth: 0,
             unused_let_bindings: std::collections::HashSet::new(),
