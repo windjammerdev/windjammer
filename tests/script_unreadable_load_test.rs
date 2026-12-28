@@ -121,8 +121,12 @@ fn run_interp_vs_rust(eco: &Path, work: &Path, extra: &[&str]) -> (i32, String, 
         "cargo",
         "git",
         "uname",
-        "hostname",
+        "cat",
+        "find",
+        "ioreg",
+        "pmset",
         &format!("{w}/bin/ivr_exe"),
+        &format!("{w}/bin/ivr_wj"),
     ]
     .iter()
     .map(|p| format!("process={p}"))

@@ -1,35 +1,43 @@
 // Interpreted-vs-compiled measurement harness: scorecard rows `ib_compute_vs_rust` and `ib_io_vs_rust` (docs/design/interpreter-beta-definition.md).
 // Their GREEN bars (owner 2026-12-22 and 2026-12-14) are 0.50 for compute after warm-up and 0.80 for library/IO, as Rust time over
-// interpreter time; the scorecard reads the per-class keys values.compute_*_s and values.io_*_s (results/README.md). The ladder
-// here (--check-ladder, --replay, --verdict) judges the same two bars on each class's geometric mean, plus: no compute row
+// interpreter time; the scorecard reads values.compute_pct_of_rust and values.library_pct_of_rust (results/README.md), each class's
+// geometric mean. The ladder here (--check-ladder, --replay, --verdict) judges the same two figures, plus: no compute row
 // slower than Node.
 // Pinned wj: the repository has no wj pin file; the scripts run on the wj built from the same checkout (`wj install-dev`, which
 // warns when the installed wj is from other sources).
 //
-// What is measured: steady speed. Every row is three programs with one kernel (bench/interp/steady/NAME.wj, twins/NAME.rs,
-// twins/NAME.mjs) and one protocol:
+// What is measured: steady speed. Every row is one kernel in three sources (bench/interp/steady/NAME.wj, twins/NAME.rs,
+// twins/NAME.mjs) run as four programs: the .wj interpreted, the same .wj compiled (`wj build`, then a release build), the Rust
+// twin and the Node twin, all under one protocol:
 //   * the program is started as `<iterations> <size> <seed> [<dir>]` and runs its kernel ITERATIONS times in one process, printing
 //     `ITER_NS <k> <ns> <checksum>` to stderr for each, timed with its own monotonic clock;
 //   * an iteration's input comes from the checksum of the one before it, and its whole result goes into its own checksum, so no
-//     compiler can skip or reuse one. The three programs must print the same checksums;
+//     compiler can skip or reuse one. The four programs must print the same checksums, so the run also holds the compiled
+//     program to what the interpreted one computes;
 //   * iterations 1 to WARMUP are warm-up and count for nothing. A process's figure is the median of the rest, an engine's
 //     figure the median of its PROCESSES processes, each started from another seed. The engines take turns, process by process;
-//   * a row is refused, and with it the run, when a measured iteration of the compiled program is under MIN_RUST_ITER_MS, when the
-//     measured iterations of any process spread more than STEADY_SPREAD_PCT ((max - min) / median), or when the checksums
-//     repeat, ignore the seed or differ. All processes count: there is no retry.
+//   * a row is refused, and with it the run, when a measured iteration of the Rust twin or of compiled Windjammer is under
+//     MIN_RUST_ITER_MS, when an iteration has no positive time, when the measured iterations of any process spread more than
+//     STEADY_SPREAD_PCT ((max - min) / median), or when the checksums repeat, ignore the seed or differ. All processes count:
+//     there is no retry.
 // Compile time is a column of its own, never part of a steady figure: for the interpreter the seconds a process spends outside
-// its iterations (start, parse, check, resolve), for Rust the `cargo build --release` of the twin. Machine code the
-// interpreter makes while an iteration runs is inside that iteration's time.
+// its iterations (start, parse, check, resolve), for Rust the `cargo build --release` of the twin, for compiled Windjammer
+// `wj build` and the `cargo build --release` of what it wrote. Machine code the interpreter makes while an iteration runs is
+// inside that iteration's time.
 //
-// The Rust twin is written by hand (idiomatic, one thread, the default release profile), so the bar is Rust, not our own
-// generated Rust.
+// Two percents are reported. The bar is the Rust twin, written by hand (idiomatic, one thread, the default release profile);
+// only it decides the ladder. The percent of compiled Windjammer stands beside it, and with it how fast the compiled program is
+// against the twin: a row where that is low is one the compiler can win.
 //
 // The command line grants each program and the work dir: --allow process=WJ
-// --allow process=node --allow process=cargo --allow process=git --allow process=uname --allow process=hostname --allow process=powershell
-// --allow process=WORK/bin/ivr_exe --allow process=WORK/bin/ivr_exe.exe --allow fs.write=WORK/** --allow fs.read=WORK/**
-// (+ fs.read of the cargo target dir when --cargo-prefix gates it elsewhere).
+// --allow process=node --allow process=cargo --allow process=git --allow process=uname
+// --allow process=WORK/bin/ivr_exe --allow process=WORK/bin/ivr_wj (both with .exe on Windows) --allow fs.write=WORK/** --allow fs.read=WORK/**
+// (+ fs.read of the cargo target dir when --cargo-prefix gates it elsewhere), and the programs that tell the power source and the
+// machine: --allow process=pmset --allow process=ioreg on macOS, --allow process=find --allow process=cat on Linux,
+// --allow process=powershell on Windows.
 //   wj run --interpret scripts/wj/interp_vs_rust.wj -- --wj WJ --work WORK [--out FILE] [--only NAME] [--processes 3]
-//                                                      [--smoke | --fixture NAME] [--no-node] [--cargo-prefix "CMD ARGS --"]
+//                                                      [--smoke | --fixture NAME] [--no-node] [--cargo-prefix "CMD ARGS --"]...
+//   wj run --interpret scripts/wj/interp_vs_rust.wj -- --machine-id
 //   wj run --interpret scripts/wj/interp_vs_rust.wj -- --selftest
 //   wj run --interpret scripts/wj/interp_vs_rust.wj -- --replay FILE
 //   wj run --interpret scripts/wj/interp_vs_rust.wj -- --verdict FILE FILE [--out results/interp-vs-rust.json]
@@ -41,8 +49,16 @@
 //
 // One machine gives a measurement, two give a verdict. A run writes results/interp-vs-rust-OS.json (macos, linux, windows).
 // --verdict reads two such files and judges them only when both are valid, of the same commit, one from macOS and one from Linux
-// or Windows, on different machines. Each has to meet the ladder on its own; they are never averaged. With --out it writes the
-// file the scorecard reads, whose per-class figures are those of the machine with the lower share. Exit status as --replay.
+// or Windows, on two machines that BENCH_MACHINES lists. Each has to meet the ladder on its own; they are never averaged. With
+// --out it writes the file the scorecard reads, whose per-class figures are those of the machine with the lower share. Exit
+// status as --replay. No other mode may write that file name (out_problem).
+//
+// The machines: BENCH_MACHINES. A file names its machine by the label there, or `unlisted-` and the start of its id, and never by
+// its host name; the id is a one-way hash (--machine-id prints it as a line for the list). An unlisted machine can measure and
+// --compare, but no verdict takes its file.
+//
+// A measurement needs AC power, at the start and at the end: `pmset` on macOS, /sys/class/power_supply on Linux (a machine without
+// a battery passes), PowerLineStatus on Windows. On battery, or when it cannot be read, the run is invalid.
 //
 // --check-ladder: after a run with no problems (a valid measurement, or a --smoke or --fixture run that kept the protocol), exit 3
 // when a class misses the ladder (the threshold check; the file is still written, since a slow interpreter is a result, not a
@@ -51,7 +67,9 @@
 // recorded iterations through the same code (the protocol's checks, every workload's percents, and the values.* / classes.*
 // figures the scorecard reads) and runs the same check. --replay exit status: 0 ladder met; 3 (LADDER_EXIT) a class
 // misses it; 1 the file is not judged: unreadable, not a valid measurement ("valid" true and "mode" "measurement", as
-// release_scorecard.wj requires), missing a workload's runs, breaking the protocol, or a recorded figure its own runs do not give.
+// release_scorecard.wj requires), missing a workload's runs, not on AC power, breaking the protocol, or a recorded figure its own
+// runs do not give. A file --verdict wrote is judged as that verdict, and every figure at its top must be the one its two
+// machines give.
 //
 // --compare OLD NEW: two files of one machine, before and after a change (partial --only runs are fine, and so are runs refused as
 // not steady: compare says how many processes were). It looks at the fastest measured iteration, which other work on the
@@ -62,6 +80,7 @@
 // --selftest also runs generated --replay, --verdict and --compare files and asserts their exit status; with
 // `--wj WJ --work DIR [--script PATH]` and grants `--allow process=WJ --allow fs.write=DIR/** --allow fs.read=DIR/**`
 // it does so through the real `wj run --interpret` process (tests/interp_vs_rust_script_test.rs runs it that way).
+// --fixture-machines puts FIXTURE_MACHINES in place of BENCH_MACHINES for those files, and never writes the scorecard's file.
 // --fixture NAME measures one planted row (fixtures() below) through main() itself.
 //
 // --smoke: small inputs, 2 processes, writes <work>/interp-vs-rust.smoke.json with "mode":"smoke" (never the results file); the
@@ -70,14 +89,17 @@
 // 1-minute load average at start and end is recorded (wj_proc::load_avg: `uptime` on macOS and Linux; on Windows busy cores
 // plus the processor queue over a 5-second CIM sample, read through powershell), and a loaded start makes the run invalid.
 // A load that cannot be read (no `uptime`, no powershell) also makes it invalid: it is never taken as a quiet 0.
-// Every twin is built before the first timed process, so no build runs beside a measurement.
-// A run that is not a valid measurement (a failed workload, a broken protocol, a loaded start, fewer than all workloads, --only)
+// Every program is built before the first timed process, so no build runs beside a measurement.
+// A run that is not a valid measurement (a failed workload, a broken protocol, a loaded start, battery power, fewer than all workloads, --only)
 // never writes the results path: the file goes to <name>.invalid.json with "valid": false and "invalid_reasons", the exit
 // status is 1, and the scorecard refuses a file with "valid": false or a mode other than "measurement".
-// --cargo-prefix puts a gate in front of the cargo step (the Mac build slot: `slot2.sh run -k KEY --`).
+// --cargo-prefix puts a gate in front of the cargo steps (a build slot: `slot.sh run -k KEY --`). One value is split on spaces, with
+// no quoting. For a word with a space in it give the flag once per word: --cargo-prefix "/my tools/slot.sh" --cargo-prefix run
+// --cargo-prefix --.
 // Portable: no hardcoded paths, no sh, no /usr/bin/time; the program names come from flags and PATH.
 use std::env
 use std::fs
+use std::crypto
 use std::process
 use std::time
 use std::time::Instant
@@ -113,6 +135,65 @@ const MIN_RUST_ITER_MS: f64 = 50.0
 // --compare: a smaller change is not told apart from noise.
 const COMPARE_PCT: f64 = 5.0
 
+// ---------------------------------------------------------------- the benchmark machines
+
+// One machine a verdict may come from. `label` is what files and messages call it, never a host name; `os` is macos, linux
+// or windows; `id` is what --machine-id prints there: the SHA-256 of the random id the operating system gave that
+// installation. The random id cannot be worked out from it, so nothing here tells which computer it is.
+@derive(Clone)
+struct Machine {
+    label: string,
+    os: string,
+    id: string,
+}
+
+// The machines --verdict and --replay accept a verdict from. To add one, run --machine-id on it and put the line it prints in the
+// brackets (and the new count in the type). With no line here every verdict is refused.
+const BENCH_MACHINES: [Machine; 0] = []
+
+// What --fixture-machines puts in place of BENCH_MACHINES, for the generated files of --selftest. No real id looks like these,
+// and a run with that flag cannot write the file the scorecard reads (out_problem).
+const FIXTURE_MACHINES: [Machine; 5] = [
+    Machine { label: "host-a", os: "macos", id: "fixture host-a" },
+    Machine { label: "host-a", os: "linux", id: "fixture host-a" },
+    Machine { label: "host-b", os: "linux", id: "fixture host-b" },
+    Machine { label: "host-c", os: "linux", id: "fixture host-c" },
+    Machine { label: "host-c", os: "windows", id: "fixture host-c" },
+]
+
+fn known_machines(planted: bool) -> Vec<Machine> {
+    let mut out: Vec<Machine> = Vec::new()
+    if planted {
+        for m in FIXTURE_MACHINES {
+            out.push(m)
+        }
+    } else {
+        for m in BENCH_MACHINES {
+            out.push(m)
+        }
+    }
+    out
+}
+
+fn is_listed(known: Vec<Machine>, os: string, id: string) -> bool {
+    for m in known {
+        if m.os == os && m.id == id {
+            return true
+        }
+    }
+    false
+}
+
+// What a results file calls the machine: its label when it is listed, else the start of its id; "" when it has none.
+fn machine_label(known: Vec<Machine>, os: string, id: string) -> string {
+    for m in known {
+        if m.os == os && m.id == id {
+            return m.label
+        }
+    }
+    if id.len() < 12 { "" } else { "unlisted-" + id.substring(0, 12) }
+}
+
 // ---------------------------------------------------------------- the workload set
 
 // The producer this harness stamps; release_scorecard.wj (VS_RUST_HARNESS) reads interp-vs-rust.json only from a registered one.
@@ -120,12 +201,14 @@ const PRODUCER: string = "scripts/wj/interp_vs_rust.wj"
 
 // One row: three programs with the same kernel and the same protocol. `size` is what the measured runs pass (one compiled
 // iteration must take MIN_RUST_ITER_MS or more on every machine that gives a verdict: raise it here when a faster machine
-// refuses the row), `smoke_size` what --smoke passes. `dir`: the program also takes a directory it may write in.
+// refuses the row), `smoke_size` what --smoke passes. `compiled` is the source `wj build` compiles: the interpreted one, except in
+// a planted row. `dir`: the program also takes a directory it may write in.
 @derive(Clone)
 struct Workload {
     class: string,
     name: string,
     wj: string,
+    compiled: string,
     rust: string,
     node: string,
     size: int,
@@ -140,6 +223,7 @@ fn row(class: string, name: string, size: int, smoke_size: int) -> Workload {
         class: class,
         name: name,
         wj: "${STEADY_DIR}/${name}.wj",
+        compiled: "${STEADY_DIR}/${name}.wj",
         rust: "${STEADY_DIR}/twins/${name}.rs",
         node: "${STEADY_DIR}/twins/${name}.mjs",
         size: size,
@@ -174,25 +258,28 @@ fn workloads() -> Vec<Workload> {
 //   short_input   the Rust twin takes 5 ms an iteration                      exit 1, "input too small"
 //   drift         the wj program's iterations 4 to 10 grow by 30%            exit 1, "not steady"
 //   cached_result the Rust twin computes once and repeats the result         exit 1, "checksum chain broken"
-//   ignored_seed  the wj program ignores the seed it is given                exit 1, "checksum mismatch"
+//   ignored_seed  the wj program ignores the seed it is given                exit 1, "checksum mismatch: interpreted"
+//   compiled_differs  the compiled wj program is not the interpreted one     exit 1, "checksum mismatch: compiled Windjammer"
 //   below_target  the wj program runs at 40% of compiled                     exit 3 with --check-ladder
 fn fixtures() -> Vec<Workload> {
     let d = "${STEADY_DIR}/fixtures"
     let mut out: Vec<Workload> = Vec::new()
     for f in [
-        ("met", "good.wj", "good.rs"),
-        ("short_input", "good.wj", "short_input.rs"),
-        ("drift", "drift.wj", "good.rs"),
-        ("cached_result", "good.wj", "cached_result.rs"),
-        ("ignored_seed", "ignored_seed.wj", "good.rs"),
-        ("below_target", "below_target.wj", "good.rs"),
+        ("met", "good.wj", "good.wj", "good.rs"),
+        ("short_input", "good.wj", "good.wj", "short_input.rs"),
+        ("drift", "drift.wj", "good.wj", "good.rs"),
+        ("cached_result", "good.wj", "good.wj", "cached_result.rs"),
+        ("ignored_seed", "ignored_seed.wj", "good.wj", "good.rs"),
+        ("compiled_differs", "good.wj", "other_result.wj", "good.rs"),
+        ("below_target", "below_target.wj", "good.wj", "good.rs"),
     ] {
         out.push(
             Workload {
                 class: COMPUTE,
                 name: f.0,
                 wj: "${d}/${f.1}",
-                rust: "${d}/${f.2}",
+                compiled: "${d}/${f.2}",
+                rust: "${d}/${f.3}",
                 node: "${d}/good.mjs",
                 size: 1000,
                 smoke_size: 1000,
@@ -256,14 +343,10 @@ fn spread_pct(xs: Vec<f64>) -> f64 {
     if m <= 0.0 { 0.0 } else { (max_of(xs) - min_of(xs)) / m * 100.0 }
 }
 
-// The interpreter's speed as a percent of compiled Rust's: a run that takes twice as long is 50%.
-fn pct_of_rust(interp_s: f64, rust_s: f64) -> f64 {
-    if interp_s <= 0.0 { 0.0 } else { rust_s / interp_s * 100.0 }
-}
-
-// The same percent against Node: below 100 means the interpreter is slower than Node.
-fn pct_of_node(interp_s: f64, node_s: f64) -> f64 {
-    if interp_s <= 0.0 { 0.0 } else { node_s / interp_s * 100.0 }
+// One program's speed as a percent of another's on the same row: one that takes twice as long is at 50%. For the
+// interpreter against Node, below 100 means it is slower than Node.
+fn pct_of(own_s: f64, other_s: f64) -> f64 {
+    if own_s <= 0.0 { 0.0 } else { other_s / own_s * 100.0 }
 }
 
 fn geomean(xs: Vec<f64>) -> f64 {
@@ -291,6 +374,16 @@ struct Proc {
     wall_s: f64,
     iter_ns: Vec<f64>,
     checksums: Vec<string>,
+}
+
+// Every process of one row: the program interpreted, its hand-written Rust twin, the program compiled by `wj build`, and its Node
+// twin (empty when Node did not run).
+@derive(Clone)
+struct Runs {
+    interp: Vec<Proc>,
+    rust: Vec<Proc>,
+    compiled: Vec<Proc>,
+    node: Vec<Proc>,
 }
 
 // The iterations a program printed: `ITER_NS <k> <ns> <checksum>` for k = 1 to ITERATIONS, in order, each exactly once.
@@ -389,15 +482,21 @@ fn settled_at(p: Proc) -> int {
 
 // ---------------------------------------------------------------- the protocol's checks
 
+const INTERPRETED: string = "interpreted"
+const TWIN: string = "Rust twin"
+const COMPILED: string = "compiled Windjammer"
+const NODE: string = "node"
+
 // What makes one row's recorded iterations no measurement (empty = none). It runs on every row before a figure is judged,
-// in main() and again in --replay. `full` is false for a smoke run, whose inputs are small on purpose: it skips the
-// process count, the 50 ms bar and the steady check, and keeps every check on the results.
-fn protocol_problems(interp: Vec<Proc>, rust: Vec<Proc>, node: Vec<Proc>, full: bool) -> Vec<string> {
+// in main() and again in --replay. `full` is false for a smoke run, whose inputs are small on purpose, and for --compare: it
+// skips the process count, the 50 ms bar and the steady check, and keeps every check on the results. Compiled Windjammer is held
+// to the rules of the Rust twin, since both are what a percent is taken of.
+fn protocol_problems(runs: Runs, full: bool) -> Vec<string> {
     let mut bad: Vec<string> = Vec::new()
-    for e in [("interpreted", interp), ("compiled", rust), ("node", node)] {
+    for e in [(INTERPRETED, runs.interp), (TWIN, runs.rust), (COMPILED, runs.compiled), (NODE, runs.node)] {
         let who = e.0
         let procs = e.1
-        if who == "node" && procs.len() == 0 {
+        if procs.len() == 0 && (who == NODE || who == COMPILED && !full) {
             continue
         }
         if procs.len() == 0 || full && procs.len() != PROCESSES as usize {
@@ -410,6 +509,10 @@ fn protocol_problems(interp: Vec<Proc>, rust: Vec<Proc>, node: Vec<Proc>, full: 
             if p.iter_ns.len() != ITERATIONS as usize || p.checksums.len() != ITERATIONS as usize {
                 bad.push("${who} process ${n}: ${p.iter_ns.len()} times and ${p.checksums.len()} checksums, ${ITERATIONS} of each needed")
                 continue
+            }
+            let z = without_time(p.iter_ns)
+            if z > 0 {
+                bad.push("no positive time: ${who} process ${n} records ${p.iter_ns[z as usize - 1]} ns for iteration ${z}")
             }
             let r = repeated(p.checksums)
             if r.0 > 0 {
@@ -430,24 +533,37 @@ fn protocol_problems(interp: Vec<Proc>, rust: Vec<Proc>, node: Vec<Proc>, full: 
                 bad.push("not steady: ${who} process ${n}, iterations ${WARMUP + 1} to ${ITERATIONS} spread ${fixed(spread, 1)}% (at most ${STEADY_SPREAD_PCT}%)")
             }
             let least = min_of(measured_ns(p)) / 1.0e6
-            if who == "compiled" && least < MIN_RUST_ITER_MS {
-                bad.push("input too small: compiled process ${n} has a measured iteration of ${fixed(least, 1)} ms (at least ${MIN_RUST_ITER_MS} ms needed)")
+            if (who == TWIN || who == COMPILED) && least < MIN_RUST_ITER_MS {
+                bad.push("input too small: ${who} process ${n} has a measured iteration of ${fixed(least, 1)} ms (at least ${MIN_RUST_ITER_MS} ms needed)")
             }
         }
     }
-    for e in [("interpreted", interp), ("node", node)] {
+    let rust = runs.rust
+    for e in [(INTERPRETED, runs.interp), (COMPILED, runs.compiled), (NODE, runs.node)] {
         let mut n = 0
         while n < e.1.len() && n < rust.len() {
             let k = first_difference(e.1[n].checksums, rust[n].checksums)
             if e.1[n].seed != rust[n].seed {
-                bad.push("${e.0} process ${n + 1} started from seed ${e.1[n].seed}, the compiled one from ${rust[n].seed}")
+                bad.push("${e.0} process ${n + 1} started from seed ${e.1[n].seed}, the Rust twin from ${rust[n].seed}")
             } else if k > 0 {
-                bad.push("checksum mismatch: ${e.0} process ${n + 1} differs from the compiled one from iteration ${k}")
+                bad.push("checksum mismatch: ${e.0} process ${n + 1} differs from the Rust twin from iteration ${k}")
             }
             n += 1
         }
     }
     bad
+}
+
+// The first iteration (1-based) whose time is not above zero, or 0.
+fn without_time(ns: Vec<f64>) -> int {
+    let mut k = 0
+    while k < ns.len() {
+        if !(ns[k] > 0.0) {
+            return k as int + 1
+        }
+        k += 1
+    }
+    0
 }
 
 // The first two iterations (1-based) with the same checksum, or (0, 0).
@@ -500,22 +616,25 @@ fn fixed(x: f64, digits: int) -> string {
 
 // ---------------------------------------------------------------- rows, classes and the ladder
 
-// One measured workload: class, medians in seconds (node < 0 = no Node twin).
+// One measured workload: class, medians in seconds (below 0 = that program did not run). `rust_s` is the hand-written twin,
+// which the ladder is judged against; `compiled_s` the same Windjammer program compiled, which no verdict reads.
 @derive(Clone)
 struct Row {
     class: string,
     name: string,
     interp_s: f64,
     rust_s: f64,
+    compiled_s: f64,
     node_s: f64,
 }
 
-// One class: geometric mean of the per-workload percents (the figure judged against the ladder), the worst workload,
-// the summed run times (the keys the scorecard reads), and how many workloads lose to Node.
+// One class: geometric mean of the per-workload percents (the figure judged against the ladder, here and on the scorecard), the
+// same mean against compiled Windjammer, the worst workload, the summed run times, and how many workloads lose to Node.
 @derive(Clone)
 struct ClassStat {
     n: int,
     geomean_pct: f64,
+    compiled_pct: f64,
     worst_pct: f64,
     interp_total_s: f64,
     rust_total_s: f64,
@@ -524,6 +643,7 @@ struct ClassStat {
 
 fn class_stat(rows: Vec<Row>, class: string) -> ClassStat {
     let mut pcts: Vec<f64> = Vec::new()
+    let mut of_compiled: Vec<f64> = Vec::new()
     let mut it = 0.0
     let mut rt = 0.0
     let mut slow = 0
@@ -531,7 +651,8 @@ fn class_stat(rows: Vec<Row>, class: string) -> ClassStat {
     for r in rows {
         if r.class == class {
             n += 1
-            pcts.push(pct_of_rust(r.interp_s, r.rust_s))
+            pcts.push(pct_of(r.interp_s, r.rust_s))
+            of_compiled.push(pct_of(r.interp_s, r.compiled_s))
             it += r.interp_s
             rt += r.rust_s
             if loses_to_node(r.interp_s, r.node_s) {
@@ -539,12 +660,12 @@ fn class_stat(rows: Vec<Row>, class: string) -> ClassStat {
             }
         }
     }
-    ClassStat { n: n, geomean_pct: geomean(pcts), worst_pct: min_of(pcts), interp_total_s: it, rust_total_s: rt, slower_than_node: slow }
+    ClassStat { n: n, geomean_pct: geomean(pcts), compiled_pct: geomean(of_compiled), worst_pct: min_of(pcts), interp_total_s: it, rust_total_s: rt, slower_than_node: slow }
 }
 
 // The interpreter loses to Node only when it is strictly slower: a tie (100% of Node) is not a loss. node_s < 0 = no twin.
 fn loses_to_node(interp_s: f64, node_s: f64) -> bool {
-    node_s >= 0.0 && pct_of_node(interp_s, node_s) < 100.0
+    node_s >= 0.0 && pct_of(interp_s, node_s) < 100.0
 }
 
 // A start at or below LOAD_QUIET is quiet; above it the run is not a measurement.
@@ -560,12 +681,89 @@ fn load_quiet(r: Result<f64, string>) -> bool {
     }
 }
 
+// Where the machine's power came from: PLUGGED_IN or ON_BATTERY. A desktop is always PLUGGED_IN.
+const PLUGGED_IN: string = "ac"
+const ON_BATTERY: string = "battery"
+
+// Why the power supply makes a run no measurement (empty = it does not). `when` is start or end. On battery the
+// system slows the processor down; a source that cannot be read is never taken for mains power.
+fn power_reasons(power: Result<string, string>, when: string) -> Vec<string> {
+    match power {
+        Ok(p) => if p == PLUGGED_IN { Vec::new() } else { ["the machine was not on AC power at the ${when} of the run (power: ${p})"] },
+        Err(e) => ["the power source could not be read at the ${when} of the run, so it cannot be shown to be AC power: ${e}"],
+    }
+}
+
+// macOS: the first line of `pmset -g batt`, "Now drawing from 'AC Power'".
+fn power_of_pmset(text: string) -> Result<string, string> {
+    let first = text.lines().next().unwrap_or("")
+    if first.contains("'AC Power'") {
+        return Ok(PLUGGED_IN)
+    }
+    if first.contains("'Battery Power'") || first.contains("'UPS Power'") {
+        return Ok(ON_BATTERY)
+    }
+    Err("pmset names no power source: `${first}`")
+}
+
+// Linux: `<path>/<supply>/<key>:<value>` lines, the type, scope and online files of every power supply. A battery of a
+// mouse or headset (scope Device) does not count; a machine with no battery of its own runs on mains power.
+fn power_of_supplies(text: string) -> Result<string, string> {
+    let mut batteries: Vec<string> = Vec::new()
+    let mut mains: Vec<string> = Vec::new()
+    let mut devices: Vec<string> = Vec::new()
+    let mut online: Vec<string> = Vec::new()
+    for line in text.lines() {
+        let colon = line.rfind(":").unwrap_or(0)
+        let path = line.substring(0, colon)
+        let value = if colon == 0 { "" } else { line.substring(colon + 1, line.len()) }
+        let slash = path.rfind("/").unwrap_or(0)
+        if colon == 0 || slash == 0 {
+            return Err("not a power supply line: `${line}`")
+        }
+        let supply = path.substring(0, slash)
+        let key = path.substring(slash + 1, path.len())
+        if key == "type" && value == "Battery" {
+            batteries.push(supply)
+        } else if key == "type" && value != "UPS" {
+            mains.push(supply)
+        } else if key == "scope" && value == "Device" {
+            devices.push(supply)
+        } else if key == "online" && value != "0" {
+            online.push(supply)
+        }
+    }
+    let mut own = 0
+    for b in batteries {
+        if !devices.contains(b) {
+            own += 1
+        }
+    }
+    if own == 0 {
+        return Ok(PLUGGED_IN)
+    }
+    for m in mains {
+        if online.contains(m) {
+            return Ok(PLUGGED_IN)
+        }
+    }
+    Ok(ON_BATTERY)
+}
+
+// Windows: PowerLineStatus, Online or Offline.
+fn power_of_windows(text: string) -> Result<string, string> {
+    let t = trim_nl(text)
+    if t == "Online" { Ok(PLUGGED_IN) } else if t == "Offline" { Ok(ON_BATTERY) } else { Err("the power line status is `${t}`") }
+}
+
 // Why a run is not a valid measurement (empty = valid): a failed workload or one that breaks the protocol (note_count), a
-// loaded start, fewer workloads measured than the suite has, a partial --only run, or another number of processes. The results file is written only when this is
+// loaded start, a machine that has no id (no verdict could ever take the file), fewer workloads measured than the suite has, a
+// partial --only run, or another number of processes. main() adds the power supply's reasons. The results file is written only when this is
 // empty; otherwise it goes to <name>.invalid.json with "valid": false, and the scorecard refuses it either way.
 fn invalid_reasons(
     note_count: int,
     load0: Result<f64, string>,
+    machine: string,
     measured: int,
     expected: int,
     only: string,
@@ -580,6 +778,9 @@ fn invalid_reasons(
             why.push("machine was loaded at start (1-minute load ${x} > ${LOAD_QUIET})")
         },
         Err(e) => why.push("the machine load could not be read at start, so the run cannot be shown to be quiet: ${e}"),
+    }
+    if machine.len() == 0 {
+        why.push("the machine has no id that could be read, so no verdict could name it (see --machine-id)")
     }
     if only.len() > 0 {
         why.push("partial run (--only ${only})")
@@ -604,6 +805,22 @@ fn invalid_path(path: string) -> string {
     ) + ".invalid.json" } else { path + ".invalid.json" }
 }
 
+// The file name the scorecard reads. Only --verdict writes it, whatever the folder and the letter case.
+const VERDICT_FILE: string = "interp-vs-rust.json"
+
+// Why --out must not be written in this mode ("" = it may). `planted` is a --verdict with --fixture-machines.
+fn out_problem(path: string, verdict: bool, planted: bool) -> string {
+    let slashed = path.replace("\\", "/")
+    let name = match slashed.rfind("/") {
+        Some(i) => slashed.substring(i + 1, slashed.len()),
+        None => slashed,
+    }
+    if name.to_lowercase() != VERDICT_FILE || verdict && !planted {
+        return ""
+    }
+    "--out ${path}: ${VERDICT_FILE} is the scorecard's file, and only --verdict on two benchmark machines' files writes it"
+}
+
 fn meets(class: string, s: ClassStat) -> bool {
     if s.n == 0 {
         return false
@@ -618,18 +835,19 @@ fn meets(class: string, s: ClassStat) -> bool {
 // One workload's Row from its recorded processes. This is the only place a measured run becomes a figure: main() and
 // --replay both go through it, and the selftest drives it with planted processes, so a slip here (warm-up counted, a wrong
 // median, a scaled time) turns the selftest red. An empty Node list means no twin ran.
-fn row_from_runs(
-    class: string,
-    name: string,
-    interp: Vec<Proc>,
-    rust: Vec<Proc>,
-    node: Vec<Proc>,
-) -> Row {
-    Row { class: class, name: name, interp_s: steady_s(interp), rust_s: steady_s(rust), node_s: steady_s(node) }
+fn row_from_runs(class: string, name: string, runs: Runs) -> Row {
+    Row {
+        class: class,
+        name: name,
+        interp_s: steady_s(runs.interp),
+        rust_s: steady_s(runs.rust),
+        compiled_s: steady_s(runs.compiled),
+        node_s: steady_s(runs.node),
+    }
 }
 
-// The scorecard-facing figures, built from the Rows only: the summed steady seconds the scorecard reads, the class geomeans and
-// the counts. main() writes these and --replay rebuilds them from a file's recorded runs to compare (figure_problems).
+// The scorecard-facing figures, built from the Rows only: the class geomeans the scorecard reads (*_pct_of_rust), the summed steady
+// seconds and the counts. main() writes these and --replay rebuilds them from a file's recorded runs to compare (figure_problems).
 fn values_json(rows: Vec<Row>) -> Json {
     let lib = class_stat(rows, LIBRARY)
     let cmp = class_stat(rows, COMPUTE)
@@ -639,13 +857,15 @@ fn values_json(rows: Vec<Row>) -> Json {
         from_float(lib.interp_total_s + cmp.interp_total_s),
     )
     v = with(v, "rust_total_s", from_float(lib.rust_total_s + cmp.rust_total_s))
-    // per-class totals for the scorecard rows ib_io_vs_rust and ib_compute_vs_rust (results/README.md); "io" is the LIBRARY class
+    // per-class sums, for people: the slowest rows decide them, so nothing is judged on them. "io" is the LIBRARY class
     v = with(v, "io_interp_s", from_float(lib.interp_total_s))
     v = with(v, "io_rust_s", from_float(lib.rust_total_s))
     v = with(v, "compute_interp_s", from_float(cmp.interp_total_s))
     v = with(v, "compute_rust_s", from_float(cmp.rust_total_s))
     v = with(v, "library_pct_of_rust", from_float(lib.geomean_pct))
     v = with(v, "compute_pct_of_rust", from_float(cmp.geomean_pct))
+    v = with(v, "library_pct_of_compiled_wj", from_float(lib.compiled_pct))
+    v = with(v, "compute_pct_of_compiled_wj", from_float(cmp.compiled_pct))
     v = with(v, "compute_slower_than_node", from_int(cmp.slower_than_node as i64))
     with(v, "workloads_measured", from_int(rows.len() as i64))
 }
@@ -656,6 +876,7 @@ fn classes_json(rows: Vec<Row>) -> Json {
         let s = class_stat(rows, pair.0)
         let mut c = with(object(), "workloads", from_int(s.n as i64))
         c = with(c, "geomean_pct_of_rust", from_float(s.geomean_pct))
+        c = with(c, "geomean_pct_of_compiled_wj", from_float(s.compiled_pct))
         c = with(c, "worst_pct_of_rust", from_float(s.worst_pct))
         c = with(c, "target_pct", from_float(pair.1))
         c = with(c, "meets_ladder", Json::Bool(meets(pair.0, s)))
@@ -698,7 +919,7 @@ fn same_figure(a: f64, b: f64) -> bool {
 
 // Problems between the figures a document records (values.*, classes.*) and the ones its rows give. `rows` are the
 // rows re-derived from the document's own recorded runs, so a figure main() scaled or a file edited by hand after
-// measuring shows up here, including the ones the scorecard reads (values.interp_total_s / rust_total_s).
+// measuring shows up here, including the ones the scorecard reads (values.*_pct_of_rust).
 fn figure_problems(doc: Json, rows: Vec<Row>) -> Vec<string> {
     let mut bad: Vec<string> = Vec::new()
     let want_v = values_json(rows)
@@ -712,6 +933,8 @@ fn figure_problems(doc: Json, rows: Vec<Row>) -> Vec<string> {
         "compute_rust_s",
         "library_pct_of_rust",
         "compute_pct_of_rust",
+        "library_pct_of_compiled_wj",
+        "compute_pct_of_compiled_wj",
         "compute_slower_than_node",
         "workloads_measured",
     ] {
@@ -727,6 +950,7 @@ fn figure_problems(doc: Json, rows: Vec<Row>) -> Vec<string> {
         for k in [
             "workloads",
             "geomean_pct_of_rust",
+            "geomean_pct_of_compiled_wj",
             "worst_pct_of_rust",
             "target_pct",
             "slower_than_node",
@@ -830,6 +1054,15 @@ fn procs_of(entry: Json, engine: string) -> Vec<Proc> {
     out
 }
 
+fn runs_of(entry: Json) -> Runs {
+    Runs {
+        interp: procs_of(entry, "interp"),
+        rust: procs_of(entry, "rust"),
+        compiled: procs_of(entry, "compiled_wj"),
+        node: procs_of(entry, "node"),
+    }
+}
+
 fn list_at(obj: Json, key: string) -> Vec<Json> {
     match get(obj, key) {
         Some(l) => items(l),
@@ -837,34 +1070,33 @@ fn list_at(obj: Json, key: string) -> Vec<Json> {
     }
 }
 
-// A workload's entry in the results file, from its three engines' processes.
-fn workload_json(
-    w: Workload,
-    size: int,
-    interp: Vec<Proc>,
-    rust: Vec<Proc>,
-    node: Vec<Proc>,
-    cargo_s: f64,
-) -> Json {
+// The seconds the two builds of a row took: `cargo build --release` of the twin, `wj build` of the Windjammer program, and the
+// `cargo build --release` of what that wrote. They are columns of their own and in no steady figure.
+@derive(Clone)
+struct BuildTimes {
+    twin_cargo_s: f64,
+    wj_build_s: f64,
+    wj_cargo_s: f64,
+}
+
+// A workload's entry in the results file, from its programs' processes.
+fn workload_json(w: Workload, size: int, runs: Runs, built: BuildTimes) -> Json {
     // every figure comes from the Row, built by the function the selftest checks
-    let r = row_from_runs(w.class, w.name, interp, rust, node)
+    let r = row_from_runs(w.class, w.name, runs)
     let mut e = with(with(object(), "class", from_str(w.class)), "source", from_str(w.wj))
     e = with(with(e, "rust_source", from_str(w.rust)), "size", from_int(size as i64))
-    e = with(with(e, "interp", engine_json(interp)), "rust", engine_json(rust))
-    if node.len() > 0 {
-        e = with(with(e, "node_source", from_str(w.node)), "node", engine_json(node))
-        e = with(e, "interp_pct_of_node", from_float(pct_of_node(r.interp_s, r.node_s)))
+    e = with(with(e, "interp", engine_json(runs.interp)), "rust", engine_json(runs.rust))
+    e = with(e, "compiled_wj", engine_json(runs.compiled))
+    if runs.node.len() > 0 {
+        e = with(with(e, "node_source", from_str(w.node)), "node", engine_json(runs.node))
+        e = with(e, "interp_pct_of_node", from_float(pct_of(r.interp_s, r.node_s)))
     }
-    e = with(e, "interp_pct_of_rust", from_float(pct_of_rust(r.interp_s, r.rust_s)))
-    with(
-        e,
-        "compile",
-        with(
-            with(object(), "interp_front_end_s", from_float(outside_s(interp))),
-            "cargo_release_s",
-            from_float(cargo_s),
-        ),
-    )
+    e = with(e, "interp_pct_of_rust", from_float(pct_of(r.interp_s, r.rust_s)))
+    e = with(e, "interp_pct_of_compiled_wj", from_float(pct_of(r.interp_s, r.compiled_s)))
+    e = with(e, "compiled_wj_pct_of_rust", from_float(pct_of(r.compiled_s, r.rust_s)))
+    let mut c = with(object(), "interp_front_end_s", from_float(outside_s(runs.interp)))
+    c = with(with(c, "cargo_release_s", from_float(built.twin_cargo_s)), "wj_build_s", from_float(built.wj_build_s))
+    with(e, "compile", with(c, "wj_cargo_release_s", from_float(built.wj_cargo_s)))
 }
 
 // ---------------------------------------------------------------- selftest
@@ -889,11 +1121,25 @@ fn planted(steady: f64) -> Vec<Proc> {
     out
 }
 
+// The four programs of a row with steady figures of `interp`, `rust`, `compiled` and `node` seconds (node 0 = no Node twin).
+fn planted_runs(interp: f64, rust: f64, compiled: f64, node: f64) -> Runs {
+    let n: Vec<Proc> = if node > 0.0 { planted(node) } else { Vec::new() }
+    Runs { interp: planted(interp), rust: planted(rust), compiled: planted(compiled), node: n }
+}
+
+fn four(interp: Vec<Proc>, rust: Vec<Proc>, compiled: Vec<Proc>, node: Vec<Proc>) -> Runs {
+    Runs { interp: interp, rust: rust, compiled: compiled, node: node }
+}
+
+fn built() -> BuildTimes {
+    BuildTimes { twin_cargo_s: 1.0, wj_build_s: 0.1, wj_cargo_s: 2.0 }
+}
+
 // Raw processes for one library and one compute workload, interpreted times scaled by `slow` (1.0 = exactly at the ladder).
 fn main_path_rows(slow: f64) -> Vec<Row> {
     [
-        row_from_runs(LIBRARY, "lib", planted(1.25 * slow), planted(1.0), Vec::new()),
-        row_from_runs(COMPUTE, "cmp", planted(2.0 * slow), planted(1.0), planted(2.4)),
+        row_from_runs(LIBRARY, "lib", planted_runs(1.25 * slow, 1.0, 1.1, 0.0)),
+        row_from_runs(COMPUTE, "cmp", planted_runs(2.0 * slow, 1.0, 1.6, 2.4)),
     ]
 }
 
@@ -901,12 +1147,12 @@ fn main_path_ok(rows: Vec<Row>) -> bool {
     let mut ok = true
     let l = rows[0]
     let c = rows[1]
-    if !near(l.interp_s, 1.25) || !near(l.rust_s, 1.0) || !near(l.node_s, -1.0) || !near(c.interp_s, 2.0) || !near(c.rust_s, 1.0) || !near(c.node_s, 2.4) {
-        println("FAIL row_from_runs medians: library ${l.interp_s}/${l.rust_s}/${l.node_s}, compute ${c.interp_s}/${c.rust_s}/${c.node_s}")
+    if !near(l.interp_s, 1.25) || !near(l.rust_s, 1.0) || !near(l.node_s, -1.0) || !near(c.interp_s, 2.0) || !near(c.rust_s, 1.0) || !near(c.node_s, 2.4) || !near(l.compiled_s, 1.1) || !near(c.compiled_s, 1.6) {
+        println("FAIL row_from_runs medians: library ${l.interp_s}/${l.rust_s}/${l.node_s}, compute ${c.interp_s}/${c.rust_s}/${c.node_s}, compiled Windjammer ${l.compiled_s}/${c.compiled_s}")
         ok = false
     }
-    if !near(pct_of_rust(l.interp_s, l.rust_s), 80.0) || !near(pct_of_rust(c.interp_s, c.rust_s), 50.0) {
-        println("FAIL measured path percents: library ${pct_of_rust(l.interp_s, l.rust_s)} != 80, compute ${pct_of_rust(c.interp_s, c.rust_s)} != 50")
+    if !near(pct_of(l.interp_s, l.rust_s), 80.0) || !near(pct_of(c.interp_s, c.rust_s), 50.0) {
+        println("FAIL measured path percents: library ${pct_of(l.interp_s, l.rust_s)} != 80, compute ${pct_of(c.interp_s, c.rust_s)} != 50")
         ok = false
     }
     for b in ladder_failures(rows) {
@@ -923,10 +1169,10 @@ fn near(a: f64, b: f64) -> bool {
 
 fn fixture() -> Vec<Row> {
     [
-        Row { class: LIBRARY, name: "lib_a", interp_s: 2.0, rust_s: 1.0, node_s: 1.0 },
-        Row { class: LIBRARY, name: "lib_b", interp_s: 1.25, rust_s: 1.0, node_s: -1.0 },
-        Row { class: COMPUTE, name: "cmp_a", interp_s: 10.0, rust_s: 1.0, node_s: 20.0 },
-        Row { class: COMPUTE, name: "cmp_b", interp_s: 20.0, rust_s: 1.0, node_s: 10.0 },
+        Row { class: LIBRARY, name: "lib_a", interp_s: 2.0, rust_s: 1.0, compiled_s: 1.0, node_s: 1.0 },
+        Row { class: LIBRARY, name: "lib_b", interp_s: 1.25, rust_s: 1.0, compiled_s: 1.0, node_s: -1.0 },
+        Row { class: COMPUTE, name: "cmp_a", interp_s: 10.0, rust_s: 1.0, compiled_s: 1.0, node_s: 20.0 },
+        Row { class: COMPUTE, name: "cmp_b", interp_s: 20.0, rust_s: 1.0, compiled_s: 1.0, node_s: 10.0 },
     ]
 }
 
@@ -969,13 +1215,12 @@ fn check_fixture(rows: Vec<Row>, lib_geo: f64, cmp_geo: f64) -> Vec<string> {
 
 // A whole results document, built the way main() builds one (workload_json from raw processes, values_json and classes_json from
 // the rows): compiled iterations of 100 ms, library workloads at `lib_pct` percent of Rust, compute at `cmp_pct`, Node at 200 ms on
-// compute and absent on library.
+// compute and absent on library, compiled Windjammer at 125 ms.
 fn gen_doc(lib_pct: f64, cmp_pct: f64, valid: bool, mode: string) -> Json {
     let mut ws = object()
     for w in workloads() {
         let pct = if w.class == LIBRARY { lib_pct } else { cmp_pct }
-        let node: Vec<Proc> = if w.class == LIBRARY { Vec::new() } else { planted(0.2) }
-        ws = with(ws, w.name, workload_json(w, w.size, planted(10.0 / pct), planted(0.1), node, 1.0))
+        ws = with(ws, w.name, workload_json(w, w.size, planted_runs(10.0 / pct, 0.1, 0.125, if w.class == LIBRARY { 0.0 } else { 0.2 }), built()))
     }
     finish_doc(ws, valid, mode)
 }
@@ -983,7 +1228,8 @@ fn gen_doc(lib_pct: f64, cmp_pct: f64, valid: bool, mode: string) -> Json {
 fn finish_doc(ws: Json, valid: bool, mode: string) -> Json {
     let rows = rederive(ws, workloads(), true, false).0
     let mut doc = with(with(object(), "schema", from_int(1)), "mode", from_str(mode))
-    doc = with(with(doc, "machine", from_str("host-a")), "os", from_str("Darwin"))
+    doc = on_machine(doc, "Darwin", "host-a")
+    doc = with(with(doc, "power_start", from_str("ac")), "power_end", from_str("ac"))
     doc = with(with(doc, "commit", from_str("c1")), "generated_epoch", from_int(1000))
     doc = with(with(doc, "quiet", Json::Bool(true)), "load_avg_start", from_float(0.4))
     doc = with(with(doc, "load_avg_end", from_float(0.6)), "valid", Json::Bool(valid))
@@ -992,10 +1238,10 @@ fn finish_doc(ws: Json, valid: bool, mode: string) -> Json {
 }
 
 // The met document with one workload's processes replaced, figures recomputed: only the protocol's checks can refuse it.
-fn with_row(name: string, interp: Vec<Proc>, rust: Vec<Proc>, node: Vec<Proc>) -> Json {
+fn with_row(name: string, runs: Runs) -> Json {
     let ws = obj_at(gen_doc(100.0, 60.0, true, "measurement"), "workloads")
     let w = named(workloads(), name)[0]
-    finish_doc(with(ws, name, workload_json(w, w.size, interp, rust, node, 1.0)), true, "measurement")
+    finish_doc(with(ws, name, workload_json(w, w.size, runs, built())), true, "measurement")
 }
 
 // The planted processes with the checksums of every one replaced by `sums`.
@@ -1116,7 +1362,10 @@ fn replay_cases() -> Vec<(string, Json, int)> {
     let other = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     let i = planted(0.15)
     let r = planted(0.1)
+    let c = planted(0.125)
     let n = planted(0.2)
+    let none: Vec<Proc> = Vec::new()
+    let fib = obj_at(obj_at(met, "workloads"), "fib30")
     [
         ("met", met, 0),
         ("compute-51", gen_doc(100.0, 51.0, true, "measurement"), 0),
@@ -1132,23 +1381,79 @@ fn replay_cases() -> Vec<(string, Json, int)> {
         ("smoke-invalid", gen_doc(100.0, 60.0, false, "smoke"), 1),
         ("invalid-measurement", gen_doc(100.0, 60.0, false, "measurement"), 1),
         ("smoke-valid", gen_doc(100.0, 60.0, true, "smoke"), 1),
-        ("row-as-measured", with_row("fib30", i, r, n), 0),
-        ("short-input", with_row("fib30", planted(0.0075), planted(0.005), n), 1),
-        ("drift-30", with_row("fib30", drifting(0.15, 30.0), r, n), 1),
-        ("drift-10", with_row("fib30", drifting(0.15, 10.0), r, n), 0),
-        ("cached-result", with_row("fib30", with_sums(i, same), with_sums(r, same), with_sums(n, same)), 1),
-        ("ignored-seed", with_row("fib30", with_sums(i, other), r, n), 1),
-        ("node-differs", with_row("fib30", i, r, with_sums(n, other)), 1),
-        ("two-processes", with_row("fib30", i, two, n), 1),
-        ("iterations-over-wall", with_row("fib30", i, short_wall, n), 1),
+        ("row-as-measured", with_row("fib30", four(i, r, c, n)), 0),
+        ("short-input", with_row("fib30", four(planted(0.0075), planted(0.005), c, n)), 1),
+        ("drift-30", with_row("fib30", four(drifting(0.15, 30.0), r, c, n)), 1),
+        ("drift-10", with_row("fib30", four(drifting(0.15, 10.0), r, c, n)), 0),
+        ("cached-result", with_row("fib30", four(with_sums(i, same), with_sums(r, same), with_sums(c, same), with_sums(n, same))), 1),
+        ("ignored-seed", with_row("fib30", four(with_sums(i, other), r, c, n)), 1),
+        ("node-differs", with_row("fib30", four(i, r, c, with_sums(n, other))), 1),
+        ("two-processes", with_row("fib30", four(i, two, c, n)), 1),
+        ("iterations-over-wall", with_row("fib30", four(i, short_wall, c, n)), 1),
+        ("compiled-differs", with_row("fib30", four(i, r, with_sums(c, other), n)), 1),
+        ("compiled-missing", with_row("fib30", four(i, r, none, n)), 1),
+        ("compiled-drift-30", with_row("fib30", four(i, r, drifting(0.125, 30.0), n)), 1),
+        ("compiled-short", with_row("fib30", four(i, r, planted(0.04), n)), 1),
+        ("compiled-figure", with_value(met, "compute_pct_of_compiled_wj", 100.0), 1),
+        (
+            "compiled-row-figure",
+            with(met, "workloads", with(obj_at(met, "workloads"), "fib30", with(fib, "interp_pct_of_compiled_wj", from_float(100.0)))),
+            1,
+        ),
+        ("zero-warm-up", with_row("fib30", four(first_ns(i, 0.0), r, c, n)), 1),
+        ("negative-warm-up", with_row("fib30", four(i, first_ns(r, -5.0), c, n)), 1),
+        ("node-without-time", with_row("fib30", four(i, r, c, first_ns(n, 0.0))), 1),
+        ("battery-at-start", with(met, "power_start", from_str("battery")), 1),
+        ("battery-at-end", with(met, "power_end", from_str("battery")), 1),
+        ("power-unknown", with(met, "power_start", Json::Null), 1),
+        ("power-not-recorded", without(met, "power_end"), 1),
     ]
 }
 
-fn on_machine(doc: Json, os: string, machine: string) -> Json {
-    with(with(doc, "os", from_str(os)), "machine", from_str(machine))
+// The planted processes with the first warm-up iteration of each at `ns` nanoseconds: it counts for no figure.
+fn first_ns(procs: Vec<Proc>, ns: f64) -> Vec<Proc> {
+    let mut out: Vec<Proc> = Vec::new()
+    for p in procs {
+        let mut xs = p.iter_ns
+        xs[0] = ns
+        out.push(Proc { seed: p.seed, wall_s: p.wall_s, iter_ns: xs, checksums: p.checksums })
+    }
+    out
 }
 
-// The generated --verdict cases: never one machine, never two of one kind, never two commits, each machine on its own.
+// The generated --replay cases on a file --verdict wrote: what its top says (which is what the scorecard reads) has to be what
+// the two machines in it give.
+fn verdict_file_cases() -> Vec<(string, Json, int)> {
+    let mac = gen_doc(100.0, 60.0, true, "measurement")
+    let linux = on_machine(gen_doc(90.0, 70.0, true, "measurement"), "Linux", "host-b")
+    let v = verdict_doc(mac, linux)
+    let values = obj_at(v, "values")
+    [
+        ("verdict", v, 0),
+        ("verdict-compute-interp-halved", with_value(v, "compute_interp_s", num_at(values, "compute_interp_s") / 2.0), 1),
+        ("verdict-stronger-machine", with_value(v, "compute_pct_of_rust", 70.0), 1),
+        ("verdict-library-of-compiled", with_value(v, "library_pct_of_compiled_wj", 200.0), 1),
+        ("verdict-no-values", with(v, "values", object()), 1),
+        ("verdict-one-machine", with(v, "machines", push(array(), mac)), 1),
+        ("verdict-other-commit", with(v, "commit", from_str("c2")), 1),
+        ("verdict-newer", with(v, "generated_epoch", from_int(2000)), 1),
+        ("verdict-quieter", with(v, "load_avg_end", from_float(0.0)), 1),
+        ("verdict-not-valid", with(v, "valid", Json::Bool(false)), 1),
+    ]
+}
+
+// The document as FIXTURE_MACHINES' `machine` would have written it.
+fn on_machine(doc: Json, os: string, machine: string) -> Json {
+    with(with(with(doc, "os", from_str(os)), "machine", from_str(machine)), "machine_id", from_str("fixture ${machine}"))
+}
+
+// The document without `key`.
+fn without(doc: Json, key: string) -> Json {
+    with(doc, key, Json::Null)
+}
+
+// The generated --verdict cases: never one machine, never two of one kind, never two commits, never a machine without a name or
+// one that is not listed, each machine on its own.
 fn verdict_cases() -> Vec<(string, Json, Json, int)> {
     let mac = gen_doc(100.0, 60.0, true, "measurement")
     let linux = on_machine(mac, "Linux", "host-b")
@@ -1160,27 +1465,35 @@ fn verdict_cases() -> Vec<(string, Json, Json, int)> {
         ("one-at-49", mac, slow, 3),
         ("one-machine-twice", mac, mac, 1),
         ("one-machine-two-systems", mac, on_machine(mac, "Linux", "host-a"), 1),
+        ("one-machine-two-names", mac, with(on_machine(mac, "Linux", "host-a"), "machine", from_str("host-b")), 1),
         ("two-linux", linux, on_machine(mac, "Linux", "host-c"), 1),
         ("two-commits", mac, with(linux, "commit", from_str("c2")), 1),
         ("one-invalid", mac, with(linux, "valid", Json::Bool(false)), 1),
+        ("first-without-a-name", with(mac, "machine", from_str("")), linux, 1),
+        ("second-without-a-name", mac, without(linux, "machine"), 1),
+        ("first-not-listed", on_machine(mac, "Darwin", "host-z"), linux, 1),
+        ("second-not-listed", mac, on_machine(mac, "Linux", "host-z"), 1),
+        ("listed-under-another-system", mac, on_machine(mac, "MINGW64_NT-10.0", "host-b"), 1),
+        ("second-without-an-id", mac, without(linux, "machine_id"), 1),
     ]
 }
 
 // The generated --compare cases: a slower interpreter is found, also in a noisy file; a slower machine, a small change, a faster
 // interpreter and noise alone are not.
 fn compare_cases() -> Vec<(string, Json, Json, int)> {
-    let old = with_row("fib30", planted(0.2), planted(0.1), planted(0.2))
+    let old = with_row("fib30", planted_runs(0.2, 0.1, 0.125, 0.2))
     let own = numbered(planted(0.1), -1)
     [
         ("same", old, old, 0),
-        ("interp-10-slower", old, with_row("fib30", planted(0.22), planted(0.1), planted(0.2)), 4),
-        ("interp-10-slower-noisy", old, with_row("fib30", disturbed(0.22), disturbed(0.1), planted(0.2)), 4),
-        ("interp-4-slower", old, with_row("fib30", planted(0.208), planted(0.1), planted(0.2)), 0),
-        ("interp-faster", old, with_row("fib30", planted(0.15), planted(0.1), planted(0.2)), 0),
-        ("machine-20-slower", old, with_row("fib30", planted(0.24), planted(0.12), planted(0.2)), 0),
-        ("noise-alone", old, with_row("fib30", disturbed(0.2), planted(0.1), planted(0.2)), 0),
+        ("interp-10-slower", old, with_row("fib30", planted_runs(0.22, 0.1, 0.125, 0.2)), 4),
+        ("interp-10-slower-noisy", old, with_row("fib30", four(disturbed(0.22), disturbed(0.1), planted(0.125), planted(0.2))), 4),
+        ("interp-4-slower", old, with_row("fib30", planted_runs(0.208, 0.1, 0.125, 0.2)), 0),
+        ("interp-faster", old, with_row("fib30", planted_runs(0.15, 0.1, 0.125, 0.2)), 0),
+        ("machine-20-slower", old, with_row("fib30", planted_runs(0.24, 0.12, 0.15, 0.2)), 0),
+        ("noise-alone", old, with_row("fib30", four(disturbed(0.2), planted(0.1), planted(0.125), planted(0.2))), 0),
         ("other-machine", old, on_machine(old, "Darwin", "host-z"), 1),
-        ("broken-chain", old, with_row("fib30", own, own, own), 1),
+        ("relabeled-machine", old, with(old, "machine", from_str("macos-1")), 0),
+        ("broken-chain", old, with_row("fib30", four(own, own, own, own)), 1),
         ("other-size", old, with(old, "workloads", with(obj_at(old, "workloads"), "fib30", with(obj_at(obj_at(old, "workloads"), "fib30"), "size", from_int(40)))), 1),
     ]
 }
@@ -1204,17 +1517,22 @@ fn disturbed(steady: f64) -> Vec<Proc> {
 
 // The exit-status contract of --replay, --verdict and --compare, in two layers: the status functions on every generated case
 // (always), and, when --wj is given, the real `wj run --interpret <script> -- --replay FILE` process on the same files,
-// checking the process exit status (so a LADDER_EXIT or die() that stops reaching the shell is caught).
+// checking the process exit status, --verdict's own file included (so a LADDER_EXIT or die() that stops reaching the shell is caught).
 fn file_contract(wj: string, script: string, work: string) -> bool {
     if wj.len() > 0 && work.len() == 0 {
         println("FAIL --selftest with --wj needs --work DIR (a directory of this run's own)")
         return false
     }
     let dir = work + "/replay-cases"
+    let planted = known_machines(true)
     let mut ok = true
     let mut n = 0
-    for c in replay_cases() {
-        let got = replay_status(c.1, c.0)
+    let mut files = replay_cases()
+    for c in verdict_file_cases() {
+        files.push(c)
+    }
+    for c in files {
+        let got = replay_status(c.1, c.0, planted)
         if got != c.2 {
             println("FAIL replay_status(${c.0}) = ${got}, want ${c.2}")
             ok = false
@@ -1225,13 +1543,13 @@ fn file_contract(wj: string, script: string, work: string) -> bool {
         }
     }
     for c in verdict_cases() {
-        let got = verdict_status(c.1, c.2, "${c.0} a", "${c.0} b")
+        let got = verdict_status(c.1, c.2, "${c.0} a", "${c.0} b", planted)
         if got != c.3 {
             println("FAIL verdict_status(${c.0}) = ${got}, want ${c.3}")
             ok = false
         }
         // a judged pair, written as one file, is judged the same way again
-        if c.3 != 1 && replay_status(verdict_doc(c.1, c.2), c.0) != c.3 {
+        if c.3 != 1 && replay_status(verdict_doc(c.1, c.2), c.0, planted) != c.3 {
             println("FAIL replay_status of the file --verdict writes for ${c.0} is not ${c.3}")
             ok = false
         }
@@ -1239,6 +1557,16 @@ fn file_contract(wj: string, script: string, work: string) -> bool {
             ok = real_status(wj, script, dir, "--verdict", c.0, [c.1, c.2], c.3) && ok
             n += 1
         }
+    }
+    // the planted machines count only with --fixture-machines: a verdict without it reads BENCH_MACHINES
+    let pair = verdict_cases()[0]
+    if verdict_status(pair.1, pair.2, "a", "b", known_machines(false)) != 1 {
+        println("FAIL verdict_status accepts the planted machines without --fixture-machines")
+        ok = false
+    }
+    if wj.len() > 0 {
+        ok = verdict_files(wj, script, dir, pair.1, pair.2) && ok
+        n += 5
     }
     for c in compare_cases() {
         let got = compare_status(c.1, c.2)
@@ -1261,6 +1589,51 @@ fn file_contract(wj: string, script: string, work: string) -> bool {
     ok
 }
 
+// --verdict through the real process on two files that meet the ladder: without --fixture-machines the planted machines are
+// refused and nothing is written, with it the scorecard's file name is refused, and another name is written and replays.
+fn verdict_files(wj: string, script: string, dir: string, a: Json, b: Json) -> bool {
+    let fa = dir + "/pair-a.json"
+    let fb = dir + "/pair-b.json"
+    for f in [(fa, a), (fb, b)] {
+        if fs::write(f.0, dumps(f.1, 1, false) + "\n").is_err() {
+            println("FAIL cannot write ${f.0}")
+            return false
+        }
+    }
+    let out = dir + "/verdict-out.json"
+    let official = "${dir}/${VERDICT_FILE}"
+    let mut ok = true
+    for t in [
+        ("not listed", ["--verdict", fa, fb, "--out", out], 1, out, false),
+        ("the scorecard's file name", ["--verdict", fa, fb, "--fixture-machines", "--out", official], 1, official, false),
+        ("written", ["--verdict", fa, fb, "--fixture-machines", "--out", out], 0, out, true),
+        ("replayed", ["--replay", out, "--fixture-machines"], 0, out, true),
+        ("replayed, not listed", ["--replay", out], 1, out, true),
+    ] {
+        let status = script_status(wj, script, dir, t.1)
+        if status != t.2 || fs::exists(t.3) != t.4 {
+            println("FAIL --verdict and its file, ${t.0}: process exit ${status}, want ${t.2}; ${t.3} written: ${fs::exists(t.3)}, want ${t.4}")
+            ok = false
+        }
+    }
+    ok
+}
+
+// The exit status of this script run by the real process with `args`; -1 when it cannot be started.
+fn script_status(wj: string, script: string, dir: string, args: Vec<string>) -> int {
+    let mut all: Vec<string> = ["run", "--interpret", "--allow", "fs.read=${dir}/**", "--allow", "fs.write=${dir}/**", script, "--"]
+    for x in args {
+        all.push(x)
+    }
+    match capture(wj, all) {
+        Ok(o) => o.status,
+        Err(e) => {
+            println("FAIL cannot run ${wj}: ${e}")
+            -1
+        },
+    }
+}
+
 // Runs one generated case through the real process and checks its exit status.
 fn real_status(
     wj: string,
@@ -1272,7 +1645,7 @@ fn real_status(
     want: int,
 ) -> bool {
     let _ = fs::create_dir_all(dir)
-    let mut args: Vec<string> = ["run", "--interpret", "--allow", "fs.read=${dir}/**", script, "--", mode]
+    let mut args: Vec<string> = [mode]
     let mut k = 0
     for d in docs {
         k += 1
@@ -1285,13 +1658,8 @@ fn real_status(
             },
         }
     }
-    let status = match capture(wj, args) {
-        Ok(o) => o.status,
-        Err(e) => {
-            println("FAIL cannot run ${wj}: ${e}")
-            -1
-        },
-    }
+    args.push("--fixture-machines")
+    let status = script_status(wj, script, dir, args)
     if status != want {
         println("FAIL ${mode} ${label}: process exit ${status}, want ${want}")
     }
@@ -1313,6 +1681,103 @@ fn with_ns(p: Proc, ms: Vec<f64>) -> Proc {
     Proc { seed: p.seed, wall_s: p.wall_s * 2.0, iter_ns: ns, checksums: p.checksums }
 }
 
+// The power supply's reasons and the three readers, on what the programs print.
+fn power_ok() -> bool {
+    let mut ok = true
+    for when in ["start", "end"] {
+        if power_reasons(Ok(PLUGGED_IN), when).len() != 0 || power_reasons(Ok(ON_BATTERY), when).len() != 1 || power_reasons(Err("no pmset"), when).len() != 1 {
+            println("FAIL power at the ${when}: AC power must pass, a battery or an unreadable source must not")
+            ok = false
+        }
+    }
+    let d = "/sys/class/power_supply"
+    let laptop = "${d}/BAT0/type:Battery\n${d}/AC/type:Mains\n"
+    for t in [
+        ("macOS on mains", power_of_pmset("Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t100%; charged"), PLUGGED_IN),
+        ("macOS on battery", power_of_pmset("Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t80%; discharging"), ON_BATTERY),
+        ("macOS on a UPS", power_of_pmset("Now drawing from 'UPS Power'\n"), ON_BATTERY),
+        ("macOS, nothing printed", power_of_pmset(""), "unreadable"),
+        ("Linux without supplies", power_of_supplies(""), PLUGGED_IN),
+        ("Linux laptop on mains", power_of_supplies(laptop + "${d}/AC/online:1\n"), PLUGGED_IN),
+        ("Linux laptop on battery", power_of_supplies(laptop + "${d}/AC/online:0\n"), ON_BATTERY),
+        ("Linux laptop, no mains listed", power_of_supplies("${d}/BAT0/type:Battery\n"), ON_BATTERY),
+        ("Linux laptop on a UPS", power_of_supplies("${d}/BAT0/type:Battery\n${d}/U/type:UPS\n${d}/U/online:1\n"), ON_BATTERY),
+        ("Linux desktop with a mouse battery", power_of_supplies("${d}/hid/type:Battery\n${d}/hid/scope:Device\n${d}/hid/online:1\n"), PLUGGED_IN),
+        ("Linux, something else printed", power_of_supplies("no such line\n"), "unreadable"),
+        ("Windows on mains", power_of_windows("Online\r\n"), PLUGGED_IN),
+        ("Windows on battery", power_of_windows("Offline\r\n"), ON_BATTERY),
+        ("Windows, unknown", power_of_windows("Unknown\r\n"), "unreadable"),
+    ] {
+        let got = t.1.unwrap_or("unreadable")
+        if got != t.2 {
+            println("FAIL power of ${t.0}: ${got}, want ${t.2}")
+            ok = false
+        }
+    }
+    ok
+}
+
+// BENCH_MACHINES holds what --machine-id prints and nothing that names a computer, each machine once.
+fn machines_ok() -> bool {
+    let mut ok = true
+    let mut seen: Vec<string> = Vec::new()
+    for m in known_machines(false) {
+        let mut hex = m.id.len() == 64
+        for c in m.id.chars() {
+            hex = hex && "0123456789abcdef".contains(c.to_string())
+        }
+        if !hex || !["macos", "linux", "windows"].contains(m.os) || !m.label.starts_with(m.os + "-") {
+            println("FAIL BENCH_MACHINES: ${m.label} is not a line --machine-id prints")
+            ok = false
+        }
+        if seen.contains(m.id) || seen.contains(m.label) {
+            println("FAIL BENCH_MACHINES: ${m.label} is listed twice")
+            ok = false
+        }
+        seen.push(m.id)
+        seen.push(m.label)
+    }
+    let known = known_machines(true)
+    let long = "0123456789abcdef0123"
+    if machine_label(known, "linux", "fixture host-b") != "host-b" || machine_label(known, "macos", long) != "unlisted-0123456789ab" || machine_label(known, "linux", "") != "" {
+        println("FAIL machine_label")
+        ok = false
+    }
+    if platform_uuid_line("  {\n    \"IOPlatformSerialNumber\" = \"X\"\n    \"IOPlatformUUID\" = \"AB-1\"\n") != "    \"IOPlatformUUID\" = \"AB-1\"" {
+        println("FAIL platform_uuid_line")
+        ok = false
+    }
+    ok
+}
+
+// --cargo-prefix and --out.
+fn arguments_ok() -> bool {
+    let mut ok = true
+    let one = prefix_words(flags(["--cargo-prefix", "gate run -k KEY --", "--smoke"], "--cargo-prefix"))
+    let many = prefix_words(flags(["--cargo-prefix", "/a dir/gate", "--smoke", "--cargo-prefix", "-k", "--cargo-prefix", "--"], "--cargo-prefix"))
+    if one.join("|") != "gate|run|-k|KEY|--" || many.join("|") != "/a dir/gate|-k|--" || prefix_words(flags(["--smoke"], "--cargo-prefix")).len() != 0 {
+        println("FAIL --cargo-prefix: ${one.join("|")} and ${many.join("|")}")
+        ok = false
+    }
+    for t in [
+        ("results/interp-vs-rust.json", false, false, true),
+        ("interp-vs-rust.json", false, false, true),
+        ("./results//Interp-vs-Rust.JSON", false, false, true),
+        ("C:\\repo\\results\\interp-vs-rust.json", false, false, true),
+        ("results/interp-vs-rust-linux.json", false, false, false),
+        ("w/interp-vs-rust.smoke.json", false, false, false),
+        ("results/interp-vs-rust.json", true, false, false),
+        ("results/interp-vs-rust.json", true, true, true),
+        ("v.json", true, true, false),
+    ] {
+        if (out_problem(t.0, t.1, t.2).len() > 0) != t.3 {
+            println("FAIL --out ${t.0} (verdict ${t.1}, planted machines ${t.2}): want refused ${t.3}")
+            ok = false
+        }
+    }
+    ok
+}
+
 fn selftest(args: Vec<string>) -> bool {
     let rows = fixture()
     let mut ok = true
@@ -1326,7 +1791,7 @@ fn selftest(args: Vec<string>) -> bool {
         ok = false
     }
     // pct: interpreter twice as slow as Rust is 50%; quarter speed of Node is 25%
-    if !near(pct_of_rust(2.0, 1.0), 50.0) || !near(pct_of_node(4.0, 1.0), 25.0) {
+    if !near(pct_of(2.0, 1.0), 50.0) || !near(pct_of(4.0, 1.0), 25.0) {
         println("FAIL pct_of_rust / pct_of_node")
         ok = false
     }
@@ -1342,19 +1807,19 @@ fn selftest(args: Vec<string>) -> bool {
     }
     // ladder boundaries are inclusive and exact: 80.0 and 50.0 meet, just under does not; a tie with Node is not a loss
     let lib_80 = class_stat(
-        [Row { class: LIBRARY, name: "x", interp_s: 1.25, rust_s: 1.0, node_s: -1.0 }],
+        [Row { class: LIBRARY, name: "x", interp_s: 1.25, rust_s: 1.0, compiled_s: 1.0, node_s: -1.0 }],
         LIBRARY,
     )
     let lib_79 = class_stat(
-        [Row { class: LIBRARY, name: "x", interp_s: 1.26, rust_s: 1.0, node_s: -1.0 }],
+        [Row { class: LIBRARY, name: "x", interp_s: 1.26, rust_s: 1.0, compiled_s: 1.0, node_s: -1.0 }],
         LIBRARY,
     )
     let cmp_50 = class_stat(
-        [Row { class: COMPUTE, name: "y", interp_s: 2.0, rust_s: 1.0, node_s: 2.0 }],
+        [Row { class: COMPUTE, name: "y", interp_s: 2.0, rust_s: 1.0, compiled_s: 1.0, node_s: 2.0 }],
         COMPUTE,
     )
     let cmp_49 = class_stat(
-        [Row { class: COMPUTE, name: "y", interp_s: 2.03, rust_s: 1.0, node_s: 4.0 }],
+        [Row { class: COMPUTE, name: "y", interp_s: 2.03, rust_s: 1.0, compiled_s: 1.0, node_s: 4.0 }],
         COMPUTE,
     )
     if !near(lib_80.geomean_pct, 80.0) || !meets(LIBRARY, lib_80) || meets(LIBRARY, lib_79) {
@@ -1385,23 +1850,30 @@ fn selftest(args: Vec<string>) -> bool {
         ok = false
     }
     // a load that cannot be read is never a quiet start (t-23a1a2: Git for Windows has no `uptime`, read as 0.0 before)
-    if invalid_reasons(0, Err("no uptime"), 10, 10, "", 3).len() != 1 {
+    if invalid_reasons(0, Err("no uptime"), "m", 10, 10, "", 3).len() != 1 {
         println("FAIL a start whose machine load cannot be read must be invalid")
         ok = false
     }
-    if invalid_reasons(0, Ok(0.5), 10, 10, "", 3).len() != 0 {
+    if invalid_reasons(0, Ok(0.5), "m", 10, 10, "", 3).len() != 0 {
         println("FAIL a clean, complete, quiet run must be valid")
         ok = false
     }
     // must-fail fixtures: each of these must not produce a valid result file
-    if invalid_reasons(note_count(two), Ok(0.5), 8, 10, "", 3).len() != 2 {
+    if invalid_reasons(note_count(two), Ok(0.5), "m", 8, 10, "", 3).len() != 2 {
         println("FAIL a run with failed workloads (notes, 8 of 10) must be invalid")
         ok = false
     }
-    if invalid_reasons(0, Ok(1.6), 10, 10, "", 3).len() != 1 || invalid_reasons(0, Ok(0.5), 9, 10, "", 3).len() != 1 || invalid_reasons(0, Ok(0.5), 1, 10, "sort_vec", 3).len() != 1 || invalid_reasons(0, Ok(0.5), 10, 10, "", 1).len() != 1 {
+    if invalid_reasons(0, Ok(1.6), "m", 10, 10, "", 3).len() != 1 || invalid_reasons(0, Ok(0.5), "m", 9, 10, "", 3).len() != 1 || invalid_reasons(0, Ok(0.5), "m", 1, 10, "sort_vec", 3).len() != 1 || invalid_reasons(0, Ok(0.5), "m", 10, 10, "", 1).len() != 1 {
         println("FAIL loaded start / missing workload / partial run / one process must each be invalid")
         ok = false
     }
+    if invalid_reasons(0, Ok(0.5), "", 10, 10, "", 3).len() != 1 {
+        println("FAIL a run on a machine without an id must be invalid")
+        ok = false
+    }
+    ok = power_ok() && ok
+    ok = machines_ok() && ok
+    ok = arguments_ok() && ok
     if invalid_path("results/interp-vs-rust.json") != "results/interp-vs-rust.invalid.json" {
         println("FAIL invalid_path")
         ok = false
@@ -1414,15 +1886,15 @@ fn selftest(args: Vec<string>) -> bool {
     }
     // ladder verdicts on constructed classes
     let pass_lib = class_stat(
-        [Row { class: LIBRARY, name: "x", interp_s: 1.2, rust_s: 1.0, node_s: -1.0 }],
+        [Row { class: LIBRARY, name: "x", interp_s: 1.2, rust_s: 1.0, compiled_s: 1.0, node_s: -1.0 }],
         LIBRARY,
     )
     let pass_cmp = class_stat(
-        [Row { class: COMPUTE, name: "y", interp_s: 1.8, rust_s: 1.0, node_s: 2.0 }],
+        [Row { class: COMPUTE, name: "y", interp_s: 1.8, rust_s: 1.0, compiled_s: 1.0, node_s: 2.0 }],
         COMPUTE,
     )
     let node_loss = class_stat(
-        [Row { class: COMPUTE, name: "z", interp_s: 1.8, rust_s: 1.0, node_s: 1.5 }],
+        [Row { class: COMPUTE, name: "z", interp_s: 1.8, rust_s: 1.0, compiled_s: 1.0, node_s: 1.5 }],
         COMPUTE,
     )
     if !meets(LIBRARY, pass_lib) || !meets(COMPUTE, pass_cmp) || meets(COMPUTE, node_loss) {
@@ -1481,24 +1953,30 @@ fn selftest(args: Vec<string>) -> bool {
     let r3 = planted(0.1)
     let at_limit = [with_ns(r3[0], [95.0, 100.0, 110.0]), with_ns(r3[1], [95.0, 100.0, 110.0]), with_ns(r3[2], [95.0, 100.0, 110.0])]
     let over = [with_ns(r3[0], [94.0, 100.0, 110.0]), r3[1], r3[2]]
-    if protocol_problems(at_limit, r3, Vec::new(), true).len() != 0 || protocol_problems(over, r3, Vec::new(), true).len() != 1 {
-        println("FAIL steady limit: ${protocol_problems(at_limit, r3, Vec::new(), true).join("; ")} / ${protocol_problems(over, r3, Vec::new(), true).join("; ")}")
+    if protocol_problems(four(at_limit, r3, r3, Vec::new()), true).len() != 0 || protocol_problems(four(over, r3, r3, Vec::new()), true).len() != 1 {
+        println("FAIL steady limit: ${protocol_problems(four(at_limit, r3, r3, Vec::new()), true).join("; ")} / ${protocol_problems(four(over, r3, r3, Vec::new()), true).join("; ")}")
         ok = false
     }
-    if protocol_problems(over, planted(0.001), Vec::new(), false).len() != 0 {
+    if protocol_problems(four(over, planted(0.001), planted(0.001), Vec::new()), false).len() != 0 {
         println("FAIL a smoke run must not be held to the steady limit or the 50 ms bar")
         ok = false
     }
     // each check on the results alone finds its fault: every other one passes on these processes
     let own = numbered(r3, 0)
+    let chain = numbered(r3, -1)
+    let unseeded = with_sums(r3, own[0].checksums)
+    let moved = numbered(r3, 50)
     for t in [
-        ("checksum chain broken", numbered(r3, -1), numbered(r3, -1), numbered(r3, -1)),
-        ("starting seed ignored", with_sums(r3, own[0].checksums), with_sums(r3, own[0].checksums), with_sums(r3, own[0].checksums)),
-        ("checksum mismatch: interpreted", numbered(r3, 50), own, own),
-        ("checksum mismatch: node", own, own, numbered(r3, 50)),
-        ("node process 1 started from seed 1, the compiled one from 2", [own[1]], [own[1]], [own[0]]),
+        ("checksum chain broken", four(chain, chain, chain, chain)),
+        ("starting seed ignored", four(unseeded, unseeded, unseeded, unseeded)),
+        ("checksum mismatch: interpreted", four(moved, own, own, own)),
+        ("checksum mismatch: compiled Windjammer", four(own, own, moved, own)),
+        ("checksum mismatch: node", four(own, own, own, moved)),
+        ("node process 1 started from seed 1, the Rust twin from 2", four([own[1]], [own[1]], [own[1]], [own[0]])),
+        ("no positive time: interpreted process 1 records 0 ns for iteration 1", four(first_ns([own[0]], 0.0), [own[0]], [own[0]], [own[0]])),
+        ("no positive time: compiled Windjammer process 1 records -5 ns for iteration 1", four([own[0]], [own[0]], first_ns([own[0]], -5.0), [own[0]])),
     ] {
-        let found = protocol_problems(t.1, t.2, t.3, false)
+        let found = protocol_problems(t.1, false)
         let mut other = found.len() == 0
         for p in found {
             other = other || !p.contains(t.0)
@@ -1508,8 +1986,8 @@ fn selftest(args: Vec<string>) -> bool {
             ok = false
         }
     }
-    if protocol_problems(own, own, own, false).len() != 0 {
-        println("FAIL protocol checks refuse equal, chained checksums: ${protocol_problems(own, own, own, false).join("; ")}")
+    if protocol_problems(four(own, own, own, own), false).len() != 0 {
+        println("FAIL protocol checks refuse equal, chained checksums: ${protocol_problems(four(own, own, own, own), false).join("; ")}")
         ok = false
     }
     if fixed(12.345, 1) != "12.3" || fixed(-0.06, 1) != "-0.1" || fixed(3.0, 0) != "3" || fixed(1.005, 3) != "1.005" {
@@ -1529,8 +2007,8 @@ fn selftest(args: Vec<string>) -> bool {
         ok = false
     }
     let node_win = [
-        row_from_runs(LIBRARY, "lib", planted(1.25), planted(1.0), Vec::new()),
-        row_from_runs(COMPUTE, "cmp", planted(2.0), planted(1.0), planted(1.8)),
+        row_from_runs(LIBRARY, "lib", planted_runs(1.25, 1.0, 1.1, 0.0)),
+        row_from_runs(COMPUTE, "cmp", planted_runs(2.0, 1.0, 1.6, 1.8)),
     ]
     if ladder_failures(node_win).len() != 1 {
         println("FAIL threshold check: a compute class slower than Node must miss its ladder")
@@ -1543,8 +2021,14 @@ fn selftest(args: Vec<string>) -> bool {
     // the figure check main() runs on what it writes: a document whose recorded percent matches its runs passes, one that
     // records half of it (a time scaled between measuring and writing) is a problem, and so is a missing workload
     let mm = named(workloads(), "matmul")[0]
-    let entry = workload_json(mm, mm.size, planted(1.0), planted(0.5), Vec::new(), 1.0)
+    let entry = workload_json(mm, mm.size, planted_runs(1.0, 0.5, 0.8, 0.0), built())
     let fine = with(object(), "matmul", entry)
+    // the compile times are columns of their own: other ones change no other figure
+    let slow_build = BuildTimes { twin_cargo_s: 900.0, wj_build_s: 900.0, wj_cargo_s: 900.0 }
+    if dumps(without(workload_json(mm, mm.size, planted_runs(1.0, 0.5, 0.8, 0.0), slow_build), "compile"), 0, false) != dumps(without(entry, "compile"), 0, false) {
+        println("FAIL the compile times changed a figure")
+        ok = false
+    }
     let halved = with(object(), "matmul", with(entry, "interp_pct_of_rust", from_float(25.0)))
     if rederive(fine, workloads(), false, true).1.len() != 0 || !near(rederive(fine, workloads(), false, true).0[0].rust_s, 0.5) {
         println("FAIL figure check: a document consistent with its runs was refused")
@@ -1572,7 +2056,7 @@ fn selftest(args: Vec<string>) -> bool {
     // the generated document's scorecard figures against hand-computed ones (not through values_json, which built them):
     // 5 library rows at 0.1 s and 10 compute rows at 0.1 s / 0.6
     let gv = obj_at(good_doc, "values")
-    if !near(num_at(gv, "rust_total_s"), 1.5) || !near(num_at(gv, "interp_total_s"), 0.5 + 1.66667) || !near(num_at(gv, "library_pct_of_rust"), 100.0) || !near(num_at(gv, "compute_pct_of_rust"), 60.0) || !near(num_at(gv, "workloads_measured"), 15.0) || !near(num_at(gv, "compute_slower_than_node"), 0.0) {
+    if !near(num_at(gv, "rust_total_s"), 1.5) || !near(num_at(gv, "interp_total_s"), 0.5 + 1.66667) || !near(num_at(gv, "library_pct_of_rust"), 100.0) || !near(num_at(gv, "compute_pct_of_rust"), 60.0) || !near(num_at(gv, "library_pct_of_compiled_wj"), 125.0) || !near(num_at(gv, "compute_pct_of_compiled_wj"), 75.0) || !near(num_at(gv, "workloads_measured"), 15.0) || !near(num_at(gv, "compute_slower_than_node"), 0.0) {
         println("FAIL values.* of the generated document: " + dumps(gv, 0, false))
         ok = false
     }
@@ -1629,11 +2113,17 @@ fn selftest(args: Vec<string>) -> bool {
         println("FAIL figure check: a wrong interp_pct_of_node was not caught")
         ok = false
     }
-    // the file --verdict writes carries the weaker machine's figures per class, never a mean: compute from the machine at 49%
-    let v = verdict_doc(good_doc, on_machine(gen_doc(120.0, 49.0, true, "measurement"), "Linux", "host-b"))
+    // the file --verdict writes carries the figures of the machine with the lower geometric mean per class, never a mean of
+    // two: compute from the one at 48.9%, though its summed seconds make the better share of the two
+    let mut ws = obj_at(gen_doc(120.0, 47.0, true, "measurement"), "workloads")
+    let heavy = named(workloads(), "matmul")[0]
+    ws = with(ws, heavy.name, workload_json(heavy, heavy.size, planted_runs(10.0, 7.0, 9.0, 11.0), built()))
+    let uneven = on_machine(finish_doc(ws, true, "measurement"), "Linux", "host-b")
+    let v = verdict_doc(good_doc, uneven)
     let vv = obj_at(v, "values")
-    if !near(num_at(vv, "compute_rust_s") / num_at(vv, "compute_interp_s"), 0.49) || !near(num_at(vv, "io_rust_s") / num_at(vv, "io_interp_s"), 1.0) {
-        println("FAIL verdict file values: " + dumps(vv, 0, false))
+    let lower = geomean([47.0, 47.0, 47.0, 47.0, 47.0, 47.0, 47.0, 47.0, 47.0, 70.0])
+    if !near(num_at(vv, "compute_pct_of_rust"), lower) || num_at(vv, "compute_rust_s") / num_at(vv, "compute_interp_s") < 0.6 || !near(num_at(vv, "library_pct_of_rust"), 100.0) || !near(num_at(vv, "io_rust_s") / num_at(vv, "io_interp_s"), 1.0) {
+        println("FAIL verdict file values, want compute ${lower}: " + dumps(vv, 0, false))
         ok = false
     }
     if !file_contract(
@@ -1656,7 +2146,7 @@ struct Out {
 }
 
 // The program is named directly (no sh, no /usr/bin/time), so the script's own process grant applies: the command
-// line passes --allow process=NAME for each program (wj, node, cargo, git, uname, hostname).
+// line passes --allow process=NAME for each program (wj, node, cargo, git, uname, ...; see the header).
 fn capture(program: string, args: Vec<string>) -> Result<Out, string> {
     match process.run_with_output(program, args) {
         Ok(o) => Ok(Out { status: o.status as int, stdout: o.stdout, stderr: o.stderr }),
@@ -1751,9 +2241,76 @@ fn words(s: string) -> Vec<string> {
     out
 }
 
-struct Built {
+// Every value of a flag that may be given more than once, in order.
+fn flags(args: Vec<string>, name: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let mut i = 0
+    while i < args.len() {
+        if args[i] == name && i + 1 < args.len() {
+            out.push(args[i + 1])
+            i += 1
+        }
+        i += 1
+    }
+    out
+}
+
+// The command in front of cargo, from the --cargo-prefix values. One value is split on spaces and has no quoting; with two or
+// more each is one word as given, so a path or an argument with a space in it can be named.
+fn prefix_words(values: Vec<string>) -> Vec<string> {
+    if values.len() == 1 { words(values[0]) } else { values }
+}
+
+struct CargoOut {
     exe: string,
-    cargo_s: f64,
+    secs: f64,
+}
+
+struct Built {
+    twin_exe: string,
+    wj_exe: string,
+    times: BuildTimes,
+}
+
+// `cargo build --release` of the project in `dir`: the executable it made and the seconds it took.
+fn cargo_release(dir: string, prefix: Vec<string>, target_dir: string) -> Result<CargoOut, string> {
+    let mut program = "cargo"
+    let mut cargs: Vec<string> = Vec::new()
+    if prefix.len() > 0 {
+        program = prefix[0]
+        let mut i = 1
+        while i < prefix.len() {
+            cargs.push(prefix[i])
+            i += 1
+        }
+        cargs.push("cargo")
+    }
+    for a in [
+        "build",
+        "--release",
+        "--quiet",
+        "--message-format=json",
+        "--manifest-path",
+        dir + "/Cargo.toml",
+    ] {
+        cargs.push(a)
+    }
+    // behind a gate the gate owns the target dir (its own env var wins over a flag here, and must not be fought)
+    if prefix.len() == 0 && env.get_or("CARGO_TARGET_DIR", "").len() == 0 {
+        cargs.push("--target-dir")
+        cargs.push(target_dir)
+    }
+    let t0 = Instant::now()
+    let cb = capture(program, cargs)?
+    let secs = t0.elapsed().as_secs_f64()
+    if cb.status != 0 {
+        return Err("cargo build --release failed: ${trim_nl(cb.stderr)}")
+    }
+    let exe = exe_from_cargo_json(cb.stdout)
+    if exe.len() == 0 {
+        return Err("cargo built no executable")
+    }
+    Ok(CargoOut { exe: exe, secs: secs })
 }
 
 // The Cargo project of one Rust twin: its source as src/main.rs and nothing else, on the default release profile. Only the
@@ -1768,52 +2325,36 @@ fn write_twin_project(w: Workload, gen_dir: string) -> Result<bool, string> {
     Ok(true)
 }
 
-fn build_release(w: Workload, gen_dir: string, prefix: string, target_dir: string) -> Result<Built, string> {
-    let _ = write_twin_project(w, gen_dir)?
-    let mut cmd = words(prefix)
-    let mut program = "cargo"
-    let mut cargs: Vec<string> = Vec::new()
-    if cmd.len() > 0 {
-        program = cmd[0]
-        let mut i = 1
-        while i < cmd.len() {
-            cargs.push(cmd[i])
-            i += 1
-        }
-        cargs.push("cargo")
+// The two programs of a row that are compiled: the twin, and the row's own Windjammer program as `wj build` writes it, with the
+// profile it writes (a user's release build).
+fn build_row(w: Workload, wj: string, gen_dir: string, prefix: Vec<string>, target_dir: string) -> Result<Built, string> {
+    let _ = write_twin_project(w, gen_dir + "/twin")?
+    let twin = match cargo_release(gen_dir + "/twin", prefix, target_dir) {
+        Ok(b) => b,
+        Err(e) => return Err("${TWIN}: ${e}"),
     }
-    for a in [
-        "build",
-        "--release",
-        "--quiet",
-        "--message-format=json",
-        "--manifest-path",
-        gen_dir + "/Cargo.toml",
-    ] {
-        cargs.push(a)
+    let t0 = Instant::now()
+    let tr = capture(wj, ["build", "--no-cargo", "-o", gen_dir + "/wj", w.compiled])?
+    let wj_build_s = t0.elapsed().as_secs_f64()
+    if tr.status != 0 {
+        return Err("${COMPILED}: wj build --no-cargo failed: ${trim_nl(tr.stderr)}")
     }
-    // behind a gate the gate owns the target dir (its own env var wins over a flag here, and must not be fought)
-    if prefix.len() == 0 && env.get_or("CARGO_TARGET_DIR", "").len() == 0 {
-        cargs.push("--target-dir")
-        cargs.push(target_dir)
+    let own = match cargo_release(gen_dir + "/wj", prefix, target_dir) {
+        Ok(b) => b,
+        Err(e) => return Err("${COMPILED}: ${e}"),
     }
-    let t1 = Instant::now()
-    let cb = capture(program, cargs)?
-    let cargo_s = t1.elapsed().as_secs_f64()
-    if cb.status != 0 {
-        return Err("cargo build --release failed: ${trim_nl(cb.stderr)}")
-    }
-    let exe = exe_from_cargo_json(cb.stdout)
-    if exe.len() == 0 {
-        return Err("cargo built no executable")
-    }
-    Ok(Built { exe: exe, cargo_s: cargo_s })
+    Ok(Built {
+        twin_exe: twin.exe,
+        wj_exe: own.exe,
+        times: BuildTimes { twin_cargo_s: twin.secs, wj_build_s: wj_build_s, wj_cargo_s: own.secs },
+    })
 }
 
 // A process grant names one exact path and cargo's output path is not known in advance, so every release executable is
-// copied to the one fixed path the command line grants: <work>/bin/ivr_exe (ivr_exe.exe on Windows).
-fn stage_exe(exe: string, work: string) -> Result<string, string> {
-    let dest = if exe.ends_with(".exe") { work + "/bin/ivr_exe.exe" } else { work + "/bin/ivr_exe" }
+// copied to a fixed path the command line grants: <work>/bin/ivr_exe for the twin and <work>/bin/ivr_wj for the compiled
+// Windjammer program (with .exe on Windows).
+fn stage_exe(exe: string, work: string, name: string) -> Result<string, string> {
+    let dest = if exe.ends_with(".exe") { "${work}/bin/${name}.exe" } else { "${work}/bin/${name}" }
     let _ = fs::create_dir_all(work + "/bin")
     let _ = fs::remove_file(dest)
     match fs::copy(exe, dest) {
@@ -1871,18 +2412,85 @@ fn os_key(os: string) -> string {
     if os == "Darwin" { "macos" } else if os == "Linux" { "linux" } else { "windows" }
 }
 
-// One workload measured under the protocol: PROCESSES rounds of compiled, interpreted, Node, each round from its own seed.
+// The random id the operating system gave this installation, in lower case, or why it cannot be read.
+fn os_id(os: string) -> Result<string, string> {
+    let text = if os == "macos" {
+        let line = platform_uuid_line(out_of("ioreg", ["-rd1", "-c", "IOPlatformExpertDevice"])?)
+        line.split("\"").collect::<Vec<string>>().get(3).unwrap_or("").to_string()
+    } else if os == "linux" {
+        out_of("cat", ["/etc/machine-id"])?
+    } else {
+        out_of("powershell", ["-NoProfile", "-Command", "(Get-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Cryptography).MachineGuid"])?
+    }
+    let id = trim_nl(text).trim().to_lowercase()
+    if id.replace("-", "").len() != 32 {
+        return Err("the system's id is not 32 hex digits")
+    }
+    Ok(id)
+}
+
+fn platform_uuid_line(text: string) -> string {
+    for line in text.lines() {
+        if line.contains("\"IOPlatformUUID\"") {
+            return line
+        }
+    }
+    ""
+}
+
+// The id a results file and BENCH_MACHINES carry: a one-way hash, so neither publishes the system's own id.
+fn machine_id(os: string) -> Result<string, string> {
+    let id = os_id(os)?
+    Ok(crypto::sha256("interp_vs_rust benchmark machine ${id}"))
+}
+
+// What a program printed, or why it did not run.
+fn out_of(program: string, args: Vec<string>) -> Result<string, string> {
+    let o = capture(program, args)?
+    if o.status != 0 {
+        return Err("`${program}` exited ${o.status}: ${trim_nl(o.stderr)}")
+    }
+    Ok(o.stdout)
+}
+
+fn power_source(os: string) -> Result<string, string> {
+    if os == "macos" {
+        return power_of_pmset(out_of("pmset", ["-g", "batt"])?)
+    }
+    if os == "linux" {
+        // the entries are links into /sys/devices, so find follows them; a desktop or a virtual machine has none
+        return power_of_supplies(out_of(
+            "find",
+            ["-L", "/sys/class/power_supply", "-mindepth", "2", "-maxdepth", "2", "(", "-name", "type", "-o", "-name", "scope", "-o", "-name", "online", ")", "-exec", "grep", "-H", ".", "{}", "+"],
+        )?)
+    }
+    power_of_windows(out_of(
+        "powershell",
+        ["-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus"],
+    )?)
+}
+
+fn power_json(p: Result<string, string>) -> Json {
+    match p {
+        Ok(x) => from_str(x),
+        Err(_) => Json::Null,
+    }
+}
+
+// One workload measured under the protocol: PROCESSES rounds of the Rust twin, compiled Windjammer, interpreted, Node, each round
+// from its own seed.
 fn measure(
     w: Workload,
     wj: string,
-    exe: string,
+    twin_exe: string,
+    wj_exe: string,
     size: int,
     processes: int,
     work: string,
     use_node: bool,
-) -> Result<(Vec<Proc>, Vec<Proc>, Vec<Proc>), string> {
+) -> Result<Runs, string> {
     let mut ia: Vec<string> = ["run", "--interpret"]
-    // a workload that needs a writable directory takes it as its last argument, the same in all three engines: the work
+    // a workload that needs a writable directory takes it as its last argument, the same in all four programs: the work
     // dir, never the shared OS temp dir (the workload's file names are fixed)
     let dir = if w.dir { work } else { "" }
     if w.dir {
@@ -1895,12 +2503,17 @@ fn measure(
     let none: Vec<string> = Vec::new()
     let mut interp: Vec<Proc> = Vec::new()
     let mut rust: Vec<Proc> = Vec::new()
+    let mut compiled: Vec<Proc> = Vec::new()
     let mut node: Vec<Proc> = Vec::new()
     let mut seed = 1
     while seed <= processes {
-        match run_process(exe, none, size, seed, dir) {
+        match run_process(twin_exe, none, size, seed, dir) {
             Ok(p) => rust.push(p),
-            Err(e) => return Err("compiled run failed: ${e}"),
+            Err(e) => return Err("Rust twin run failed: ${e}"),
+        }
+        match run_process(wj_exe, none, size, seed, dir) {
+            Ok(p) => compiled.push(p),
+            Err(e) => return Err("compiled Windjammer run failed: ${e}"),
         }
         match run_process(wj, ia, size, seed, dir) {
             Ok(p) => interp.push(p),
@@ -1914,7 +2527,7 @@ fn measure(
         }
         seed += 1
     }
-    Ok((interp, rust, node))
+    Ok(Runs { interp: interp, rust: rust, compiled: compiled, node: node })
 }
 
 fn main() {
@@ -1922,6 +2535,14 @@ fn main() {
     if has(args, "--selftest") {
         if !selftest(args) {
             process.exit(1)
+        }
+        return
+    }
+    if has(args, "--machine-id") {
+        let os = os_key(os_name())
+        match machine_id(os) {
+            Ok(id) => println("    Machine { label: \"${os}-1\", os: \"${os}\", id: \"${id}\" },"),
+            Err(e) => die("this machine's id cannot be read: ${e}"),
         }
         return
     }
@@ -1950,7 +2571,7 @@ fn main() {
     if todo.len() == 0 {
         die("no such workload or fixture: ${only}${fixture}")
     }
-    let prefix = flag(args, "--cargo-prefix", "")
+    let prefix = prefix_words(flags(args, "--cargo-prefix"))
     let use_node = !has(args, "--no-node")
     let work = flag(args, "--work", "")
     if work.len() == 0 {
@@ -1962,18 +2583,35 @@ fn main() {
         "--out",
         if mode == "measurement" { "results/interp-vs-rust-${os_key(os)}.json" } else { "${work}/interp-vs-rust.${mode}.json" },
     )
+    let refused_out = out_problem(out_path, false, false)
+    if refused_out.len() > 0 {
+        die(refused_out)
+    }
     let _ = fs::create_dir_all(work)
     let load0 = load_avg()
-    println("interp_vs_rust: wj=${wj} mode=${mode} processes=${processes} iterations=${ITERATIONS} (${WARMUP} warm-up) load=${load_text(load0)}")
+    let power0 = power_source(os_key(os))
+    let id = machine_id(os_key(os)).unwrap_or("")
+    let known = known_machines(false)
+    let machine = machine_label(known, os_key(os), id)
+    println("interp_vs_rust: wj=${wj} mode=${mode} processes=${processes} iterations=${ITERATIONS} (${WARMUP} warm-up) load=${load_text(load0)} power=${power0.unwrap_or("unknown")} machine=${machine}")
+    if mode == "measurement" {
+        // said now, not after the hour a full run takes
+        for r in power_reasons(power0, "start") {
+            eprintln("interp_vs_rust: this run will be invalid: ${r}")
+        }
+        if !is_listed(known, os_key(os), id) {
+            eprintln("interp_vs_rust: this machine is not in BENCH_MACHINES, so no verdict will take its file (--compare will)")
+        }
+    }
 
     let mut notes = array()
     // every build comes before the first timed process
     let mut builds: Vec<(Workload, Built)> = Vec::new()
     for w in todo {
-        match build_release(w, "${work}/gen/${w.name}", prefix, work + "/target") {
+        match build_row(w, wj, "${work}/gen/${w.name}", prefix, work + "/target") {
             Ok(b) => builds.push((w, b)),
             Err(e) => {
-                notes = push(notes, from_str("${w.name}: compiled build failed: ${e}"))
+                notes = push(notes, from_str("${w.name}: build failed: ${e}"))
                 println("  ${w.name}: build FAILED ${e}")
             },
         }
@@ -1983,10 +2621,9 @@ fn main() {
     for wb in builds {
         let w = wb.0
         let size = if smoke { w.smoke_size } else { w.size }
-        let got = match stage_exe(
-            wb.1.exe,
-            work,
-        ).and_then(|exe| measure(w, wj, exe, size, processes, work, use_node)) {
+        let got = match stage_exe(wb.1.twin_exe, work, "ivr_exe").and_then(
+            |twin| stage_exe(wb.1.wj_exe, work, "ivr_wj").and_then(|own| measure(w, wj, twin, own, size, processes, work, use_node)),
+        ) {
             Ok(r) => r,
             Err(e) => {
                 notes = push(notes, from_str("${w.name}: ${e}"))
@@ -1994,7 +2631,7 @@ fn main() {
                 continue
             },
         }
-        for p in protocol_problems(got.0, got.1, got.2, !smoke) {
+        for p in protocol_problems(got, !smoke) {
             // the process count is a reason of its own (--processes), not a problem of each row
             if processes != PROCESSES && p.contains("process(es) recorded") {
                 continue
@@ -2002,14 +2639,15 @@ fn main() {
             notes = push(notes, from_str("${w.name}: ${p}"))
             println("  ${w.name}: REFUSED ${p}")
         }
-        wdoc = with(wdoc, w.name, workload_json(w, size, got.0, got.1, got.2, wb.1.cargo_s))
-        let row = row_from_runs(w.class, w.name, got.0, got.1, got.2)
+        wdoc = with(wdoc, w.name, workload_json(w, size, got, wb.1.times))
+        let row = row_from_runs(w.class, w.name, got)
         rows.push(row)
-        println(row_line(row, got.0, wb.1.cargo_s))
+        println(row_line(row, got.interp, wb.1.times))
     }
 
     let epoch = time::now_unix()
     let load1 = load_avg()
+    let power1 = power_source(os_key(os))
     let mut doc = with(
         with(
             with(with(object(), "schema", from_int(1)), "producer", from_str(PRODUCER)),
@@ -2020,7 +2658,8 @@ fn main() {
         from_str(first_line("git", ["rev-parse", "HEAD"])),
     )
     doc = with(with(doc, "mode", from_str(mode)), "date", from_str(civil_date(epoch)))
-    doc = with(doc, "machine", from_str(first_line("hostname", Vec::new())))
+    doc = with(with(doc, "machine", from_str(machine)), "machine_id", from_str(id))
+    doc = with(with(doc, "power_start", power_json(power0)), "power_end", power_json(power1))
     doc = with(with(doc, "os", from_str(os)), "arch", from_str(first_line("uname", ["-m"])))
     doc = with(doc, "wj", from_str(first_line(wj, ["--version"])))
     doc = with(
@@ -2045,10 +2684,10 @@ fn main() {
     doc = with(with(doc, "kernels", kernels_json()), "values", values_json(rows))
     doc = with(with(doc, "classes", classes_json(rows)), "workloads", wdoc)
     // the written figures must be the ones the written runs give (the check --replay runs on a file)
-    // test hook (tests/interp_vs_rust_script_test.rs): --plant-figure-error halves the written values.rust_total_s, which the
+    // test hook (tests/interp_vs_rust_script_test.rs): --plant-figure-error halves the written values.library_pct_of_rust, which the
     // figure check below must catch (the run is then invalid and exits 1); a main() that ignores the check turns that test red
     if has(args, "--plant-figure-error") {
-        doc = with_value(doc, "rust_total_s", num_at(obj_at(doc, "values"), "rust_total_s") / 2.0)
+        doc = with_value(doc, "library_pct_of_rust", num_at(obj_at(doc, "values"), "library_pct_of_rust") / 2.0)
     }
     for p in rederive_doc(doc, todo, false, false).1 {
         notes = push(notes, from_str("figure check: ${p}"))
@@ -2060,13 +2699,21 @@ fn main() {
     let measurement = mode == "measurement"
     let total = workloads().len() as int
     let mut why = if measurement {
-        invalid_reasons(note_count(notes), load0, rows.len() as int, total, only, processes)
+        invalid_reasons(note_count(notes), load0, machine, rows.len() as int, total, only, processes)
     } else {
-        invalid_reasons(note_count(notes), Ok(0.0), total, total, "", PROCESSES)
+        invalid_reasons(note_count(notes), Ok(0.0), "any", total, total, "", PROCESSES)
     }
     // the file says quiet only when the load stayed low to the end: a run that ended loaded is not a measurement either
     if measurement && !load_quiet(load1) {
         why.push("machine not quiet at the end of the run: 1-minute load average ${load_text(load1)}")
+    }
+    if measurement {
+        for r in power_reasons(power0, "start") {
+            why.push(r)
+        }
+        for r in power_reasons(power1, "end") {
+            why.push(r)
+        }
     }
     let mut reasons = array()
     for r in why {
@@ -2097,14 +2744,17 @@ fn main() {
     }
 }
 
-// One printed line per row: steady milliseconds, percents, when the interpreter settled, and the two compile times.
-fn row_line(r: Row, interp: Vec<Proc>, cargo_s: f64) -> string {
+// One printed line per row: steady milliseconds, percents, when the interpreter settled, and the compile times.
+fn row_line(r: Row, interp: Vec<Proc>, built: BuildTimes) -> string {
     let mut settled: Vec<f64> = Vec::new()
     for p in interp {
         settled.push(settled_at(p) as f64)
     }
     let node = if r.node_s < 0.0 { "no node" } else { "node ${fixed(r.node_s * 1000.0, 1)} ms" }
-    "  ${r.name} (${r.class}): steady interpreted ${fixed(r.interp_s * 1000.0, 1)} ms, compiled ${fixed(r.rust_s * 1000.0, 1)} ms, ${node} -> ${fixed(pct_of_rust(r.interp_s, r.rust_s), 1)}% of Rust; settled at iteration ${fixed(max_of(settled), 0)}; front end ${fixed(outside_s(interp), 2)} s, cargo ${fixed(cargo_s, 2)} s"
+    let ms = "steady interpreted ${fixed(r.interp_s * 1000.0, 1)} ms, Rust twin ${fixed(r.rust_s * 1000.0, 1)} ms, compiled Windjammer ${fixed(r.compiled_s * 1000.0, 1)} ms, ${node}"
+    let pct = "${fixed(pct_of(r.interp_s, r.rust_s), 1)}% of Rust, ${fixed(pct_of(r.interp_s, r.compiled_s), 1)}% of compiled Windjammer (itself ${fixed(pct_of(r.compiled_s, r.rust_s), 1)}% of Rust)"
+    let made = "front end ${fixed(outside_s(interp), 2)} s, cargo ${fixed(built.twin_cargo_s, 2)} s, wj build ${fixed(built.wj_build_s, 2)} s + cargo ${fixed(built.wj_cargo_s, 2)} s"
+    "  ${r.name} (${r.class}): ${ms} -> ${pct}; settled at iteration ${fixed(max_of(settled), 0)}; ${made}"
 }
 
 fn kernels_json() -> Json {
@@ -2135,7 +2785,7 @@ fn print_classes(rows: Vec<Row>) {
         if s.n == 0 {
             println("${pair.0}: no workloads measured")
         } else {
-            println("${pair.0}: ${fixed(s.geomean_pct, 2)}% of Rust (target ${pair.1}), worst ${fixed(s.worst_pct, 2)}%, ${s.slower_than_node} of ${s.n} slower than Node")
+            println("${pair.0}: ${fixed(s.geomean_pct, 2)}% of Rust (target ${pair.1}), ${fixed(s.compiled_pct, 2)}% of compiled Windjammer, worst ${fixed(s.worst_pct, 2)}%, ${s.slower_than_node} of ${s.n} slower than Node")
         }
     }
 }
@@ -2170,36 +2820,37 @@ fn rederive(ws: Json, known: Vec<Workload>, complete: bool, protocol: bool) -> (
                 continue
             },
         }
-        let ip = procs_of(entry, "interp")
-        let rp = procs_of(entry, "rust")
-        let np = procs_of(entry, "node")
-        if ip.len() == 0 || rp.len() == 0 {
-            problems.push("${w.name}: no interpreted or compiled runs recorded")
+        let runs = runs_of(entry)
+        if runs.interp.len() == 0 || runs.rust.len() == 0 {
+            problems.push("${w.name}: no interpreted or Rust runs recorded")
             continue
         }
         if protocol {
-            for p in protocol_problems(ip, rp, np, true) {
+            for p in protocol_problems(runs, true) {
                 problems.push("${w.name}: ${p}")
             }
         }
-        let row = row_from_runs(w.class, w.name, ip, rp, np)
-        for e in [("interp", row.interp_s), ("rust", row.rust_s), ("node", row.node_s)] {
+        let row = row_from_runs(w.class, w.name, runs)
+        for e in [("interp", row.interp_s), ("rust", row.rust_s), ("compiled_wj", row.compiled_s), ("node", row.node_s)] {
             if e.1 >= 0.0 && !same_figure(num_at(obj_at(entry, e.0), "steady_s"), e.1) {
                 problems.push("${w.name}: ${e.0} steady_s ${num_at(obj_at(entry, e.0), "steady_s")} recorded, its runs give ${e.1}")
             }
         }
-        let pct = pct_of_rust(row.interp_s, row.rust_s)
-        if !same_figure(num_at(entry, "interp_pct_of_rust"), pct) {
-            problems.push("${w.name}: ${num_at(entry, "interp_pct_of_rust")}% of Rust recorded, its runs give ${pct}%")
-        }
-        let rec_node = num_at(entry, "interp_pct_of_node")
-        if row.node_s >= 0.0 {
-            let want = pct_of_node(row.interp_s, row.node_s)
-            if !same_figure(rec_node, want) {
-                problems.push("${w.name}: ${rec_node}% of Node recorded, its runs give ${want}%")
+        for t in [
+            ("interp_pct_of_rust", row.interp_s, row.rust_s),
+            ("interp_pct_of_compiled_wj", row.interp_s, row.compiled_s),
+            ("compiled_wj_pct_of_rust", row.compiled_s, row.rust_s),
+            ("interp_pct_of_node", row.interp_s, row.node_s),
+        ] {
+            let got = num_at(entry, t.0)
+            if t.1 >= 0.0 && t.2 >= 0.0 {
+                let want = pct_of(t.1, t.2)
+                if !same_figure(got, want) {
+                    problems.push("${w.name}: ${t.0} ${got} recorded, its runs give ${want}")
+                }
+            } else if got > 0.0 {
+                problems.push("${w.name}: ${t.0} ${got} recorded, but no such runs")
             }
-        } else if rec_node >= 0.0 {
-            problems.push("${w.name}: ${rec_node}% of Node recorded, but no Node runs")
         }
         rows.push(row)
     }
@@ -2231,9 +2882,10 @@ fn str_at(obj: Json, key: string) -> string {
 
 // The status --replay exits with for a parsed results document, and what it says: 1 unless the file is a valid
 // measurement ("valid" true and "mode" "measurement": the rule release_scorecard.wj applies, stricter in that both keys
-// must be present), 1 when it breaks the protocol or its figures disagree with its runs, LADDER_EXIT when a class misses the
-// ladder, 0 when met. A file --verdict wrote holds two machines' documents and is judged as a verdict.
-fn replay_status(doc: Json, label: string) -> int {
+// must be present), 1 when it was not on AC power, breaks the protocol or its figures disagree with its runs, LADDER_EXIT when a class misses the
+// ladder, 0 when met. A file --verdict wrote holds two machines' documents: it is judged as a verdict, and what it says at the top
+// has to be what those two give.
+fn replay_status(doc: Json, label: string, known: Vec<Machine>) -> int {
     match get(doc, "machines") {
         Some(m) => {
             let two = items(m)
@@ -2241,7 +2893,12 @@ fn replay_status(doc: Json, label: string) -> int {
                 eprintln("interp_vs_rust: ${label} holds ${two.len()} machine(s), a verdict needs two")
                 return 1
             }
-            return verdict_status(two[0], two[1], "${label} (first machine)", "${label} (second machine)")
+            let status = verdict_status(two[0], two[1], "${label} (first machine)", "${label} (second machine)", known)
+            let bad = verdict_problems(doc, two[0], two[1])
+            for p in bad {
+                eprintln("interp_vs_rust: ${label}: ${p}")
+            }
+            return if bad.len() > 0 { 1 } else { status }
         },
         None => {},
     }
@@ -2259,6 +2916,12 @@ fn replay_status(doc: Json, label: string) -> int {
     if mode != "measurement" {
         eprintln("interp_vs_rust: ${label} is a \"${mode}\" run, not a measurement: not judged")
         return 1
+    }
+    for k in ["power_start", "power_end"] {
+        if str_at(doc, k) != PLUGGED_IN {
+            eprintln("interp_vs_rust: ${label} does not say it ran on AC power (${k} is \"${str_at(doc, k)}\"): not judged")
+            return 1
+        }
     }
     if get(doc, "workloads").is_none() {
         eprintln("interp_vs_rust: ${label} has no workloads")
@@ -2280,16 +2943,25 @@ fn replay_status(doc: Json, label: string) -> int {
 }
 
 // Why two results documents cannot give a verdict together (empty = they can): it takes the same commit measured on macOS
-// and on Linux or Windows, on two machines.
-fn pair_problems(a: Json, b: Json) -> Vec<string> {
+// and on Linux or Windows, on two machines, both named and both in `known`.
+fn pair_problems(a: Json, b: Json, known: Vec<Machine>) -> Vec<string> {
     let mut bad: Vec<string> = Vec::new()
     let ka = os_key(str_at(a, "os"))
     let kb = os_key(str_at(b, "os"))
     if str_at(a, "os") == "" || str_at(b, "os") == "" || (ka == "macos") == (kb == "macos") {
         bad.push("a verdict needs one file from macOS and one from Linux or Windows, got \"${str_at(a, "os")}\" and \"${str_at(b, "os")}\"")
     }
-    if str_at(a, "machine") == "" || str_at(a, "machine") == str_at(b, "machine") {
-        bad.push("a verdict needs two machines, got \"${str_at(a, "machine")}\" and \"${str_at(b, "machine")}\"")
+    let na = str_at(a, "machine")
+    let nb = str_at(b, "machine")
+    if na == "" || nb == "" {
+        bad.push("a verdict needs a machine name in both files, got \"${na}\" and \"${nb}\"")
+    } else if na == nb || str_at(a, "machine_id") == str_at(b, "machine_id") {
+        bad.push("a verdict needs two machines, got \"${na}\" and \"${nb}\"")
+    }
+    for d in [a, b] {
+        if !is_listed(known, os_key(str_at(d, "os")), str_at(d, "machine_id")) {
+            bad.push("\"${str_at(d, "machine")}\" is not a benchmark machine: BENCH_MACHINES lists ${known.len()}, and none is this ${os_key(str_at(d, "os"))} one (see --machine-id)")
+        }
     }
     if str_at(a, "commit") == "" || str_at(a, "commit") != str_at(b, "commit") {
         bad.push("the two files measure different commits: \"${str_at(a, "commit")}\" and \"${str_at(b, "commit")}\"")
@@ -2297,17 +2969,47 @@ fn pair_problems(a: Json, b: Json) -> Vec<string> {
     bad
 }
 
+// Problems between what a verdict file says at the top (what the scorecard reads) and what the two documents in it give.
+fn verdict_problems(doc: Json, a: Json, b: Json) -> Vec<string> {
+    let mut bad: Vec<string> = Vec::new()
+    let want = verdict_doc(a, b)
+    for class in [LIBRARY, COMPUTE] {
+        for key in class_keys(class) {
+            let got = num_at(obj_at(doc, "values"), key)
+            if !same_figure(got, num_at(obj_at(want, "values"), key)) {
+                bad.push("values.${key}: ${got} recorded, its two machines give ${num_at(obj_at(want, "values"), key)}")
+            }
+        }
+    }
+    for k in ["producer", "commit", "mode", "machine"] {
+        if str_at(doc, k) != str_at(want, k) {
+            bad.push("${k}: \"${str_at(doc, k)}\" recorded, its two machines give \"${str_at(want, k)}\"")
+        }
+    }
+    for k in ["valid", "quiet"] {
+        if bool_at(doc, k) != bool_at(want, k) {
+            bad.push("${k}: ${bool_at(doc, k)} recorded, its two machines give ${bool_at(want, k)}")
+        }
+    }
+    for k in ["generated_epoch", "load_avg_start", "load_avg_end"] {
+        if num_at(doc, k) != num_at(want, k) {
+            bad.push("${k}: ${num_at(doc, k)} recorded, its two machines give ${num_at(want, k)}")
+        }
+    }
+    bad
+}
+
 // The status --verdict exits with: 1 when either file is not judged or the two do not belong together, LADDER_EXIT when either
 // machine misses the ladder, 0 when each meets it on its own.
-fn verdict_status(a: Json, b: Json, la: string, lb: string) -> int {
-    let bad = pair_problems(a, b)
+fn verdict_status(a: Json, b: Json, la: string, lb: string, known: Vec<Machine>) -> int {
+    let bad = pair_problems(a, b, known)
     for p in bad {
         eprintln("interp_vs_rust: ${p}")
     }
     println("${la}:")
-    let sa = replay_status(a, la)
+    let sa = replay_status(a, la, known)
     println("${lb}:")
-    let sb = replay_status(b, lb)
+    let sb = replay_status(b, lb, known)
     if bad.len() > 0 || sa == 1 || sb == 1 {
         eprintln("interp_vs_rust: no verdict")
         return 1
@@ -2320,18 +3022,24 @@ fn verdict_status(a: Json, b: Json, la: string, lb: string) -> int {
     0
 }
 
-// The file the scorecard reads, from two judged documents: per class the summed seconds of the machine with the lower share
+// The per-class keys of values.* a verdict file carries.
+fn class_keys(class: string) -> Vec<string> {
+    let sums = if class == LIBRARY { "io" } else { class }
+    ["${class}_pct_of_rust", "${class}_pct_of_compiled_wj", "${sums}_interp_s", "${sums}_rust_s"]
+}
+
+// The file the scorecard reads, from two judged documents: per class the figures of the machine with the lower share of Rust
 // (never an average), the higher of the two loads, the older of the two times, and both documents whole.
 fn verdict_doc(a: Json, b: Json) -> Json {
     let va = obj_at(a, "values")
     let vb = obj_at(b, "values")
     let mut v = object()
-    for c in ["compute", "io"] {
-        let sa = num_at(va, c + "_rust_s") / num_at(va, c + "_interp_s")
-        let sb = num_at(vb, c + "_rust_s") / num_at(vb, c + "_interp_s")
-        let low = if sa <= sb { va } else { vb }
-        v = with(v, c + "_interp_s", from_float(num_at(low, c + "_interp_s")))
-        v = with(v, c + "_rust_s", from_float(num_at(low, c + "_rust_s")))
+    for class in [COMPUTE, LIBRARY] {
+        let share = class + "_pct_of_rust"
+        let low = if num_at(va, share) <= num_at(vb, share) { va } else { vb }
+        for key in class_keys(class) {
+            v = with(v, key, from_float(num_at(low, key)))
+        }
     }
     let mut d = with(with(object(), "schema", from_int(1)), "producer", from_str(PRODUCER))
     d = with(
@@ -2378,7 +3086,8 @@ fn unsteady(procs: Vec<Proc>) -> int {
 
 // The status --compare exits with (see the header).
 fn compare_status(old: Json, new: Json) -> int {
-    if str_at(old, "machine") == "" || str_at(old, "machine") != str_at(new, "machine") {
+    // by id: a machine's label changes when it is added to BENCH_MACHINES
+    if str_at(old, "machine_id") == "" || str_at(old, "machine_id") != str_at(new, "machine_id") {
         eprintln("interp_vs_rust: --compare needs two files of one machine, got \"${str_at(old, "machine")}\" and \"${str_at(new, "machine")}\"")
         return 1
     }
@@ -2394,13 +3103,15 @@ fn compare_status(old: Json, new: Json) -> int {
             Some(e) => e,
             None => continue,
         }
-        let ai = procs_of(a, "interp")
-        let ar = procs_of(a, "rust")
-        let bi = procs_of(b, "interp")
-        let br = procs_of(b, "rust")
+        let ra = runs_of(a)
+        let rb = runs_of(b)
+        let ai = ra.interp
+        let ar = ra.rust
+        let bi = rb.interp
+        let br = rb.rust
         // the checks on the results hold here too; a noisy process is only counted, since the fastest iteration is what is compared
-        let mut bad = protocol_problems(ai, ar, Vec::new(), false)
-        for p in protocol_problems(bi, br, Vec::new(), false) {
+        let mut bad = protocol_problems(ra, false)
+        for p in protocol_problems(rb, false) {
             bad.push(p)
         }
         if num_at(a, "size") != num_at(b, "size") {
@@ -2418,7 +3129,7 @@ fn compare_status(old: Json, new: Json) -> int {
         compared += 1
         let noisy = unsteady(ai) + unsteady(ar) + unsteady(bi) + unsteady(br)
         let note = if noisy > 0 { " (${noisy} of ${ai.len() + ar.len() + bi.len() + br.len()} processes not steady)" } else { "" }
-        println("  ${w.name}: fastest ${fixed(fastest_ms(ai), 1)} ms -> ${fixed(fastest_ms(bi), 1)} ms, ${if c >= 0.0 { "+" } else { "" }}${fixed(c, 1)}% against the compiled twin${if c > COMPARE_PCT { ": SLOWER" } else { "" }}${note}")
+        println("  ${w.name}: fastest ${fixed(fastest_ms(ai), 1)} ms -> ${fixed(fastest_ms(bi), 1)} ms, ${if c >= 0.0 { "+" } else { "" }}${fixed(c, 1)}% against the Rust twin${if c > COMPARE_PCT { ": SLOWER" } else { "" }}${note}")
     }
     println("${compared} row(s) compared, ${slower} slower, ${refused} not compared")
     if slower > 0 {
@@ -2463,14 +3174,21 @@ fn file_mode(mode: string, args: Vec<string>) -> int {
         eprintln("interp_vs_rust: ${mode} takes ${want} file(s)")
         return 1
     }
+    let planted = has(args, "--fixture-machines")
+    let known = known_machines(planted)
     if mode == "--replay" {
-        return replay_status(docs[0], paths[0])
+        return replay_status(docs[0], paths[0], known)
     }
     if mode == "--compare" {
         return compare_status(docs[0], docs[1])
     }
-    let status = verdict_status(docs[0], docs[1], paths[0], paths[1])
     let out = flag(args, "--out", "")
+    let refused = out_problem(out, true, planted)
+    if refused.len() > 0 {
+        eprintln("interp_vs_rust: ${refused}")
+        return 1
+    }
+    let status = verdict_status(docs[0], docs[1], paths[0], paths[1], known)
     if status != 1 && out.len() > 0 {
         write_doc(out, verdict_doc(docs[0], docs[1]))
     }
