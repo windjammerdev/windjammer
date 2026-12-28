@@ -872,6 +872,16 @@ fn a_helper_that_cannot_be_finished_leaves_the_rest_of_the_unit_compiled() {
         "{}",
         r.err
     );
+    // the loop of `main` (line 43): only the three calls left out run in the closures, `half` and `i += 1` stay
+    // machine code
+    let verdict = "jit_inline_pure_left_out.wj:43: outside the subset: 3 of its 5 statements run in the closures";
+    assert!(
+        r.err
+            .lines()
+            .any(|l| l.starts_with("[jit] loop") && l.ends_with(verdict)),
+        "the statements beside the left-out calls are not machine code:\n{}",
+        r.err
+    );
     assert_eq!(counter(&r.err, "purereturn"), 0, "{}", r.err);
 }
 
