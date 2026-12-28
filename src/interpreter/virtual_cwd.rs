@@ -35,6 +35,7 @@ const PATH_ARGS: &[(&str, &[usize])] = &[
     ("fs::write_bytes", &[0]),
     ("fs::write_string", &[0]),
     ("path::canonicalize", &[0]),
+    ("process::run_in_dir", &[0]),
 ];
 
 impl Interpreter {
