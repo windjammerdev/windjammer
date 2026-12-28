@@ -1,0 +1,156 @@
+#![cfg(any(
+    not(any(
+        feature = "parser_tests",
+        feature = "analyzer_tests",
+        feature = "codegen_tests",
+        feature = "interpreter_tests",
+        feature = "conformance_tests",
+        feature = "integration_tests",
+    )),
+    feature = "integration_tests",
+))]
+
+//! WJ0215: a program definition that clashes with a name a module-level std glob brings in (`use std::math::*` and a
+//! `fn sqrt` of the same module) is an error in every engine. Before, the resolver silently took the program's item, so
+//! which `sqrt` a call meant depended on a rule the reader could not see in the file.
+//!
+//! The rule lives in the shared resolver (`resolve::std_glob_clashes`) and is reported by the std path check, so
+//! `wj check`, `wj build` (every backend) and `wj run --interpret` stop on the same diagnostic.
+//!
+//! Controls:
+//! - the same program without the glob compiles;
+//! - an explicit named import (`use std::math::sqrt`) next to a local `sqrt` is not this rule: an explicit import is not
+//!   a glob, and today the resolver takes the program's item for it, as it did before (this test pins that rule);
+//! - a glob in a function body is not judged (the body is its own innermost scope).
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+const WJ: &str = env!("CARGO_BIN_EXE_wj");
+
+const FN_CLASH: &str = "use std::math::*\n\nfn sqrt(x: float) -> float {\n    x\n}\n\nfn main() {\n    println(\"${sqrt(4.0)}\")\n}\n";
+const STRUCT_CLASH: &str = "use std::json::*\n\nstruct Value {\n    z: int,\n}\n\nfn main() {\n    let v = Value { z: 1 }\n    println(\"${v.z}\")\n}\n";
+
+fn wj(dir: &Path, args: &[&str]) -> (bool, String) {
+    let o = Command::new(WJ)
+        .args(args)
+        .current_dir(dir)
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+}
+
+fn lone(source: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("main.wj"), source).unwrap();
+    dir
+}
+
+fn assert_refused(what: &str, (ok, out): (bool, String), at: &str, std_path: &str) {
+    assert!(!ok, "{what} must refuse the clash:\n{out}");
+    assert!(out.contains("WJ0215"), "{what} names the code:\n{out}");
+    assert!(out.contains(at), "{what} names the program's definition ({at}):\n{out}");
+    assert!(out.contains(std_path), "{what} names the std path ({std_path}):\n{out}");
+}
+
+#[test]
+fn a_function_clashing_with_a_std_glob_fails_check() {
+    let dir = lone(FN_CLASH);
+    assert_refused("wj check", wj(dir.path(), &["check", "main.wj"]), "main.wj:3", "std::math::sqrt");
+}
+
+#[test]
+fn a_struct_clashing_with_a_std_glob_fails_check() {
+    let dir = lone(STRUCT_CLASH);
+    assert_refused("wj check", wj(dir.path(), &["check", "main.wj"]), "main.wj:3", "std::json::Value");
+}
+
+#[test]
+fn the_clash_fails_wj_build_before_anything_is_generated() {
+    for (name, src, std_path) in [("fn", FN_CLASH, "std::math::sqrt"), ("struct", STRUCT_CLASH, "std::json::Value")] {
+        let dir = lone(src);
+        let res = wj(dir.path(), &["build", "main.wj", "-o", "out", "--no-cargo"]);
+        assert_refused(&format!("wj build ({name})"), res, "main.wj:3", std_path);
+        assert!(!dir.path().join("out").join("main.rs").exists(), "{name}: nothing is generated");
+    }
+}
+
+#[test]
+fn the_interpreter_refuses_the_clash_too() {
+    let dir = lone(FN_CLASH);
+    let (ok, out) = wj(dir.path(), &["run", "--interpret", "--no-lint", "main.wj"]);
+    assert!(!ok && !out.contains("\n4\n") && !out.starts_with('4'), "the interpreter runs only what the checker accepts:\n{out}");
+    assert!(out.contains("WJ0215"), "{out}");
+}
+
+#[test]
+fn a_clash_in_a_project_module_names_that_file() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("wj.toml"), "[package]\nname = \"clash\"\nversion = \"0.1.0\"\n").unwrap();
+    fs::create_dir_all(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/main.wj"), "mod server\n\nfn main() {\n    server::start()\n}\n").unwrap();
+    fs::write(
+        dir.path().join("src/server.wj"),
+        "use std::http::*\n\npub fn serve(port: int) -> int {\n    port\n}\n\npub fn start() {\n    println(\"${serve(8080)}\")\n}\n",
+    )
+    .unwrap();
+    assert_refused("wj check", wj(dir.path(), &["check"]), "server.wj:3", "std::http::serve");
+}
+
+#[test]
+fn a_name_another_program_glob_brings_in_clashes_too() {
+    let src = "mod shapes {\n    pub fn sqrt(x: float) -> float {\n        x\n    }\n}\n\nuse shapes::*\nuse std::math::*\n\nfn main() {\n    println(\"${sqrt(4.0)}\")\n}\n";
+    let dir = lone(src);
+    assert_refused("wj check", wj(dir.path(), &["check", "main.wj"]), "main.wj:2", "std::math::sqrt");
+}
+
+#[test]
+fn control_without_the_glob_compiles() {
+    for src in [FN_CLASH, STRUCT_CLASH] {
+        let dir = lone(&src.replacen("use std::math::*\n\n", "", 1).replacen("use std::json::*\n\n", "", 1));
+        let (ok, out) = wj(dir.path(), &["check", "main.wj"]);
+        assert!(ok && !out.contains("WJ0215"), "{out}");
+        let (ok, out) = wj(dir.path(), &["build", "main.wj", "-o", "out", "--no-cargo"]);
+        assert!(ok && !out.contains("WJ0215"), "{out}");
+    }
+}
+
+#[test]
+fn control_a_glob_with_no_clashing_name_compiles() {
+    let dir = lone("use std::math::*\n\nfn area(r: float) -> float {\n    PI * pow(r, 2.0)\n}\n\nfn main() {\n    println(\"${area(1.0)}\")\n}\n");
+    let (ok, out) = wj(dir.path(), &["check", "main.wj"]);
+    assert!(ok && !out.contains("WJ0215"), "{out}");
+}
+
+/// An explicit named import is not a glob: `use std::math::sqrt` next to a local `fn sqrt` follows the existing rule,
+/// which takes the program's item and reports nothing here.
+#[test]
+fn control_an_explicit_named_import_keeps_the_existing_rule() {
+    let dir = lone(&FN_CLASH.replacen("use std::math::*", "use std::math::sqrt", 1));
+    let (ok, out) = wj(dir.path(), &["check", "main.wj"]);
+    assert!(ok && !out.contains("WJ0215"), "{out}");
+}
+
+/// An explicit named import next to the glob binds the name explicitly, so the glob brings in nothing of that name.
+#[test]
+fn control_a_named_import_of_a_program_item_over_a_std_glob_compiles() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("models.wj"), "pub struct Value {\n    pub z: int,\n}\n").unwrap();
+    fs::write(
+        dir.path().join("main.wj"),
+        "mod models\nuse models::Value\nuse std::json::*\n\nfn main() {\n    let v = Value { z: 1 }\n    println(\"${v.z}\")\n}\n",
+    )
+    .unwrap();
+    let (ok, out) = wj(dir.path(), &["check", "main.wj"]);
+    assert!(ok && !out.contains("WJ0215"), "{out}");
+}
+
+#[test]
+fn control_a_glob_in_a_function_body_is_not_judged() {
+    let dir = lone("fn sqrt(x: float) -> float {\n    x\n}\n\nfn main() {\n    use std::math::*\n    println(\"${PI}\")\n}\n");
+    let (_, out) = wj(dir.path(), &["check", "main.wj"]);
+    assert!(!out.contains("WJ0215"), "{out}");
+}
