@@ -99,7 +99,8 @@ impl<'ast> Analyzer<'ast> {
         }
     }
 
-    /// Param appears in a string `+` expression (either operand).
+    /// Param appears in a string `+` expression (either operand). Test-only: no production caller.
+    #[cfg(test)]
     pub(crate) fn param_used_in_string_concat_expression(
         &self,
         param_name: &str,
@@ -266,6 +267,7 @@ impl<'ast> Analyzer<'ast> {
         }
     }
 
+    #[cfg(test)]
     fn stmt_uses_param_in_string_concat(&self, param_name: &str, stmt: &Statement) -> bool {
         match stmt {
             Statement::Return {
@@ -292,6 +294,7 @@ impl<'ast> Analyzer<'ast> {
         }
     }
 
+    #[cfg(test)]
     fn expr_uses_param_in_string_concat(&self, param_name: &str, expr: &Expression) -> bool {
         match expr {
             Expression::Binary {
