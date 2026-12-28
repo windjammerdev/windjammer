@@ -144,21 +144,4 @@ impl<'ast> Analyzer<'ast> {
             _ => false,
         }
     }
-
-    /// Module-level plain `string` params stay owned when only forwarded to
-    /// non-string-runtime callees (collections, domain helpers, etc.).
-    #[allow(dead_code)]
-    fn module_param_keeps_owned_string_api(
-        &self,
-        param_name: &str,
-        body: &[&Statement],
-        _registry: &super::SignatureRegistry,
-    ) -> bool {
-        for stmt in body {
-            if self.statement_uses_param_in_string_runtime_module(param_name, stmt) {
-                return false;
-            }
-        }
-        true
-    }
 }

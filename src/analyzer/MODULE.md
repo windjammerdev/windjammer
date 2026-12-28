@@ -14,10 +14,10 @@ In: `parser::Program` (+ global/external `SignatureRegistry`). Out: `Vec<Analyze
 - `signature_registry.rs` is the only place that should look signatures up by name (`get_signature(&str)` is ratcheted).
 - Identity (C3, docs/spec/c3-inventory.md): an inline-module item is registered under its module-qualified path (`a::take`, `a::Counter::new`) as well as the legacy bare key; `AnalyzedFunction::module_path` and `is_analysis_of` (shared arena body) identify a definition. A bare call inside `mod m` resolves to `m::f` first (`SignatureRegistry::scoped_key`); a bare call to a name the file imports with `use` resolves to that path (`parser::use_imports`, `AnalyzedFunction::imported_paths`, `SignatureRegistry::imported_free_function` in `signature_registry/identity.rs`), never to a same-named method. Suffix searches never pick the first of several homonyms.
 - `signature_registry/runtime_std.rs` owns the scanned runtime std module names (`register_runtime_std_module`, `runtime_std_module_names`: sorted, deduplicated, all layers via `layers()`); the set is a `BTreeSet`, so no hash iteration.
+- `string_optimization.rs` is a hub: its methods are split by concern into `string_optimization/`, each file adding methods to `Analyzer`; methods that read signatures by name stay in the hub file, where the per-file ratchet rows count them.
 
 ## Owns
 Parameter ownership inference (`parameter_analysis`, `borrow_analysis`, `passthrough_inference`), self receiver inference (`self_*`), mutation detection, signature registry, type/trait collection, optimization detectors (`optimization_detectors/`), usage tracking (`usage_tracking/`), the `std::arena` escape check and feature gate (`arena_escape.rs`, WJ0160/WJ0161, ADR-0025; also run by the interpreter loader), the structured-concurrency check (`task_structure.rs`, WJ0190, ADR-0004: every task is waited on; also run by the interpreter loader, reported with a fix by `check/tasks.rs`).
-`string_optimization.rs` is a hub: its methods are split by concern into `string_optimization/`, each file adding methods to `Analyzer`; methods that read signatures by name stay in the hub file, where the per-file ratchet rows count them.
 
 ## Never decides
 Rust text generation, numeric widths (`type_inference`/`ir::numeric_solver`), call-site coercion, name resolution to DefIds (not yet built).

@@ -164,7 +164,7 @@ impl<'ast> Analyzer<'ast> {
     /// Callee string param uses &String (Borrowed + not Phase-2 &str).
     pub(super) fn callee_string_param_uses_rust_string_ref(
         &self,
-        sig: &super::FunctionSignature,
+        sig: &crate::analyzer::FunctionSignature,
         arg_idx: usize,
         param_type: &Type,
         _method: &str,
@@ -172,7 +172,7 @@ impl<'ast> Analyzer<'ast> {
         // Owned formals are never `&String` — signature ownership is authoritative.
         if matches!(
             sig.param_ownership_for_arg(arg_idx),
-            Some(super::OwnershipMode::Owned)
+            Some(crate::analyzer::OwnershipMode::Owned)
         ) {
             return false;
         }
@@ -180,6 +180,6 @@ impl<'ast> Analyzer<'ast> {
             && !self.is_phase2_str_ref_param_type(param_type)
             && sig
                 .param_ownership_for_arg(arg_idx)
-                .is_some_and(|o| matches!(o, super::OwnershipMode::Borrowed))
+                .is_some_and(|o| matches!(o, crate::analyzer::OwnershipMode::Borrowed))
     }
 }
