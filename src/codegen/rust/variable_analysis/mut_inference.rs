@@ -1,5 +1,4 @@
 use crate::analyzer::OwnershipMode;
-use crate::codegen::rust::ast_utilities;
 use crate::parser::Type as WjType;
 use crate::parser::*;
 
@@ -271,7 +270,7 @@ impl<'ast> CodeGenerator<'ast> {
         arguments: &[(Option<String>, &Expression)],
         var_name: &str,
     ) -> bool {
-        let func_name = ast_utilities::extract_function_name(function);
+        let func_name = self.callee_link_name(function);
         if func_name.is_empty() {
             return false;
         }

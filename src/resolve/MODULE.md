@@ -1,6 +1,6 @@
 # resolve
 
-Identity-based name resolution, run in **shadow mode** for diagnostics; the interpreter loader binds names with it, and codegen asks it two questions today: `same_crate_callee_key` (is this qualified callee a same-crate definition, through `use` aliases, `self::`, `super::`) and `Collected::constant_named` (is this bare name in a pattern a constant in scope).
+Identity-based name resolution, run in **shadow mode** for diagnostics; the interpreter loader binds names with it, and codegen asks it three questions today: `same_crate_callee_key` (is this qualified callee a same-crate definition, through `use` aliases, `self::`, `super::`), `Collected::constant_named` (is this bare name in a pattern a constant in scope) and, with the analyzer and `wj check`'s semantic pass, `call_facts` (does this call name a local value; which declared type is this method's receiver).
 
 ## Purpose
 Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def(DefId)`, `Local`,
@@ -20,6 +20,7 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
    `constants.rs` - which `const` a bare name in a pattern denotes in a module (`constant_named`), and the enum it is a value of; codegen asks it before it takes the name for an enum's variant.
 3. `paths.rs`   - callee paths: `f`, `mod::f`, `Type::assoc`, `Self::assoc`, `Trait::m`, `Enum::V`.
 4. `walk.rs`    - walks bodies, tracks locals (shadowing), emits `CallResolution`s.
+   `local_calls.rs` - `call_facts`: per file, the callees that name a local value (a closure, a parameter) and the declared type of each method receiver. A pass that links a call to a signature asks this first, so a call is never linked by a name that something else also has.
 5. `visibility.rs` - Rust's privacy rule (`private_uses`): a private item called, imported (`use`) or re-exported (`pub use`) outside its module and that module's descendants. The one check `wj check`, `wj build` and the interpreter share (WJ0019).
 6. `reexports.rs` - ADR-0040: `implicit_reexports` resolves every `use` and resolved path call a second time with the implicit child re-export rule switched off (`Guard::explicit_only`) and reports each step the two resolutions disagree on (WJ0194, with the `pub use` line that fixes it). Decided by declaration: the declaring module and its parent, never names.
 `def.rs` / `res.rs` / `uses.rs` / `prelude.rs` are data + normalization.

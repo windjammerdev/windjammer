@@ -174,6 +174,9 @@ pub struct Interpreter {
     /// (`resolve::OpenTraitCall`), by the call expression's address: those traits' keys and paths. The call is E0034 when
     /// the receiver's type implements two of them and has no inherent `m` (the rule `wj check` applies as WJ0214).
     pub(crate) open_trait_calls: HashMap<usize, Vec<(String, String)>>,
+    /// The type key of each method receiver whose type the declarations fix, by the receiver expression's address: the
+    /// call is that type's method, whatever other types declare one of the same name (`analysis.rs`).
+    pub(crate) receiver_types: HashMap<usize, String>,
     /// `impl From<S> for T`: every impl of a target type with its source type (several coexist; see `from_impls.rs`).
     /// The synthesized `{ ... }` block of each `thread {}` / `async {}` statement, by statement address.
     /// Struct, enum and trait names declared in several modules, and the key (`module::Name`) of each declaration
@@ -390,6 +393,7 @@ impl Interpreter {
             methods: HashMap::new(),
             extensions: Default::default(),
             open_trait_calls: HashMap::new(),
+            receiver_types: HashMap::new(),
             from_impls: HashMap::new(),
             op_impls: HashMap::new(),
             dup_types: Default::default(),

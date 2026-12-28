@@ -299,7 +299,7 @@ impl<'ast> CodeGenerator<'ast> {
                 }
 
                 let func_name = match function {
-                    Expression::Identifier { name, .. } => Some(name.as_str()),
+                    Expression::Identifier { name, .. } => Some(self.link_name(function, name)),
                     Expression::FieldAccess { object, field, .. } => {
                         if let Expression::Identifier {
                             name: type_name, ..
@@ -320,7 +320,7 @@ impl<'ast> CodeGenerator<'ast> {
                 };
 
                 let resolved_sig = match function {
-                    Expression::Identifier { name, .. } => self.resolve_bare_free_call_signature(name, arguments.len()),
+                    Expression::Identifier { name, .. } => self.resolve_bare_free_call_signature(self.link_name(function, name), arguments.len()),
                     Expression::FieldAccess { object, field, .. } => {
                         if let Expression::Identifier {
                             name: type_name, ..

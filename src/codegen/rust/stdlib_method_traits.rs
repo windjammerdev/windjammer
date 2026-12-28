@@ -32,15 +32,13 @@ fn lookup_sig<'a>(
     crate::analyzer::stdlib_method_traits::lookup_method_signature(method, receiver_type, registry)
 }
 
-/// Suffix lookup fallback: finds signatures registered as `Type::method`
-/// when the receiver type is unknown. Only returns a result when there is
-/// exactly one candidate — if multiple types define the same method name,
-/// we cannot disambiguate and must use default behavior.
+/// Fallback when the receiver type is unknown: the only method of that name. Several types with such a method
+/// cannot be told apart and take the default behavior; a free function of that name is not a candidate.
 fn lookup_suffix<'a>(
     method: &str,
     registry: &'a SignatureRegistry,
 ) -> Option<&'a FunctionSignature> {
-    registry.find_unique_signature_ending_with(method)
+    registry.only_method_named(method)
 }
 
 /// Get the first non-self parameter ownership mode.

@@ -121,6 +121,7 @@ impl<'ast> Analyzer<'ast> {
         global_signatures: &std::sync::Arc<SignatureRegistry>,
     ) -> Result<ProgramAnalysisResult<'ast>, String> {
         crate::debug_env::count(crate::debug_env::Stage::AnalyzerPass);
+        self.call_facts = std::sync::Arc::new(crate::resolve::call_facts(program));
         // THE PROPER SOLUTION: Multi-pass ownership analysis
         // Iterate until convergence - no workarounds, no heuristics, just correctness
 

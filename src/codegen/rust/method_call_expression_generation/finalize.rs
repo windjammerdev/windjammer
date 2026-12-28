@@ -415,13 +415,7 @@ impl<'ast> CodeGenerator<'ast> {
                     ) {
                         ownership = OwnershipMode::MutBorrowed;
                     } else if let Some(rt) = receiver_type_name.as_deref() {
-                        let qualified = format!("{rt}::{method}");
-                        if self
-                            .function_emitted_mut_arg_indices
-                            .get(&qualified)
-                            .or_else(|| self.function_emitted_mut_arg_indices.get(method))
-                            .is_some_and(|indices| indices.contains(&i))
-                        {
+                        if self.method_emits_mut_slot(rt, method, i) {
                             ownership = OwnershipMode::MutBorrowed;
                         }
                     }
@@ -710,13 +704,7 @@ impl<'ast> CodeGenerator<'ast> {
                                 )
                             });
                             let defining_module_emits_mut =
-                                receiver_type_name.as_deref().is_some_and(|rt| {
-                                    let qualified = format!("{rt}::{method}");
-                                    self.function_emitted_mut_arg_indices
-                                        .get(&qualified)
-                                        .or_else(|| self.function_emitted_mut_arg_indices.get(method))
-                                        .is_some_and(|indices| indices.contains(&i))
-                                });
+                                receiver_type_name.as_deref().is_some_and(|rt| self.method_emits_mut_slot(rt, method, i));
                             if is_collection_key || !can_mut {
                                 // `&mut T` formals reborrow bare — never stack shared `&`
                                 // (`take_edges(&csr)` → `&&mut DenseCsr`).

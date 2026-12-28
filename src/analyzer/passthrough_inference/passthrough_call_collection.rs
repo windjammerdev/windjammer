@@ -1,17 +1,18 @@
 //! Collects calls that forward a parameter to another function.
 
+use crate::analyzer::callee_links::CalleeForm;
 use crate::analyzer::Analyzer;
 use crate::parser::*;
 
 impl<'ast> Analyzer<'ast> {
     /// Helper: Collect all function calls where param is passed as an argument
-    /// Returns (function_name, argument_position, is_self_field_call)
+    /// Returns (function_name, argument_position, is_self_field_call, form)
     pub(crate) fn collect_passthrough_calls(
         &self,
         param_name: &str,
         body: &[&'ast Statement<'ast>],
         func: &FunctionDecl<'ast>,
-        results: &mut Vec<(String, usize, bool, bool)>,
+        results: &mut Vec<(String, usize, bool, CalleeForm)>,
     ) {
         for stmt in body {
             self.collect_passthrough_from_stmt(param_name, stmt, func, results);
@@ -23,7 +24,7 @@ impl<'ast> Analyzer<'ast> {
         param_name: &str,
         stmt: &Statement,
         func: &FunctionDecl<'ast>,
-        results: &mut Vec<(String, usize, bool, bool)>,
+        results: &mut Vec<(String, usize, bool, CalleeForm)>,
     ) {
         match stmt {
             Statement::Expression {

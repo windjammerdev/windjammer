@@ -28,6 +28,10 @@ pub use res::{
     ResolveReport,
 };
 
+mod local_calls;
+pub use local_calls::{call_facts, CallFacts, ReceiverType};
+pub use res::ReceiverTy;
+
 use crate::parser::ast::core::Program;
 use std::path::{Path, PathBuf};
 

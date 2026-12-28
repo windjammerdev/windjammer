@@ -126,6 +126,7 @@ impl<'ast> CodeGenerator<'ast> {
     ) -> Option<crate::analyzer::FunctionSignature> {
         let global = self.global_signature_registry.as_ref()?;
         match function {
+            _ if self.calls_local_value(function) => None,
             Expression::Identifier { name, .. } => global
                 .get_signature(name)
                 .or_else(|| global.find_unique_signature_ending_with(name))
@@ -174,7 +175,7 @@ impl<'ast> CodeGenerator<'ast> {
                         if let Some(mut sig) = sig {
                             // P3.669: rewrite bare `get` → `json::get` for runtime-std
                             // oracle in demotion visitors (multipass MethodCall resolve).
-                            let qualified = self.qualified_method_key(None, object, method);
+                            let qualified = self.declared_method_key(object, method);
                             if qualified.contains("::") && sig.name != qualified {
                                 sig.name = qualified;
                             }
@@ -516,11 +517,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
         // Cross-file: defining module recorded emitted `&mut T` for this user-arg slot.
         // Indices are user-param positions (excluding `self`), matching call-site `arg_index`.
-        if self
-            .function_emitted_mut_arg_indices
-            .get(sig.name.as_str())
-            .is_some_and(|set| set.contains(&arg_index))
-        {
+        if self.callee_emits_mut_slot(sig.name.as_str(), Some(sig), arg_index) {
             return true;
         }
         // Owned `mut T` AppDeps formals also analyze as MutBorrowed — they are not
@@ -534,10 +531,12 @@ impl<'ast> CodeGenerator<'ast> {
         )
     }
 
-
-    pub(super) fn callee_name_from_call_function(&self, function: &Expression<'ast>) -> Option<String> {
+    pub(super) fn callee_name_from_call_function(
+        &self,
+        function: &Expression<'ast>,
+    ) -> Option<String> {
         match function {
-            Expression::Identifier { name, .. } => Some(name.clone()),
+            Expression::Identifier { name, .. } => Some(self.link_name(function, name).to_string()),
             Expression::FieldAccess { object, field, .. } => {
                 if let Some(prefix) = self.callee_name_from_call_function(object) {
                     Some(format!("{}::{}", prefix, field))
@@ -559,8 +558,7 @@ impl<'ast> CodeGenerator<'ast> {
     ) -> bool {
         // P3.669: runtime-std shared-ref slots are not owned method args for demotion.
         if let Some(sig) = self.method_call_signature_for_arg(object, method, arg_index, func) {
-            let runtime_key =
-                self.qualified_method_key(None, object, method);
+            let runtime_key = self.declared_method_key(object, method);
             if crate::codegen::rust::stdlib_method_traits::runtime_std_param_needs_auto_borrow_resolved(
                 &self.signature_registry,
                 &runtime_key,
@@ -571,7 +569,6 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         if let Some(rt) = self.mc_infer_method_receiver_type_name(object) {
-            let qualified = format!("{rt}::{method}");
             // Field-mutating / emitted `&mut T` slots are not owned contracts
             // (`Host::take_edges(csr: DenseCsr)` → `csr: &mut DenseCsr`).
             let ast_field_written = self
@@ -581,14 +578,7 @@ impl<'ast> CodeGenerator<'ast> {
                 .and_then(|flags| flags.get(arg_index))
                 .copied()
                 == Some(true);
-            let emitted_mut = self
-                .function_emitted_mut_arg_indices
-                .get(qualified.as_str())
-                .is_some_and(|set| set.contains(&arg_index))
-                || self
-                    .function_emitted_mut_arg_indices
-                    .get(method)
-                    .is_some_and(|set| set.contains(&arg_index));
+            let emitted_mut = self.method_emits_mut_slot(&rt, method, arg_index);
             if ast_field_written || emitted_mut {
                 return false;
             }

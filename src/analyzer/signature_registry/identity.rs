@@ -3,6 +3,8 @@
 use super::{FunctionSignature, SignatureRegistry};
 use std::collections::HashMap;
 
+mod call_links;
+
 /// Every declaration of a key that two impls of one type share with different formals (`impl Mul<f32> for V` and
 /// `impl Mul<V> for V` both define `V::mul`): `signatures` holds the last, this holds all, so a call is resolved by
 /// its arguments' types. Not part of the metadata snapshot: a dependency's overloads fall back to the last one.
