@@ -34,7 +34,8 @@ impl Format {
     }
 }
 
-/// One line: `file:line:col: level CODE: message | help: .. | fix: .. => `replacement``.
+/// One line: `file:line:col: level CODE: message | help: .. | fix: .. => `replacement``. The replacement is left out
+/// when the fix's text already quotes it.
 pub fn render_agent(d: &Diagnostic) -> String {
     let at = d.primary_span.as_ref().map(|s| format!("{}:{}:{}: ", s.file, s.line_start, s.col_start)).unwrap_or_default();
     let mut out = format!("{at}{} {}: {}", level(d.severity), d.code, d.message.replace('\n', " "));
@@ -48,10 +49,16 @@ pub fn render_agent(d: &Diagnostic) -> String {
             if !e.replacement.contains('\n') && e.replacement.len() <= 80 {
                 if e.span.byte_start == e.span.byte_end && !e.replacement.is_empty() {
                     // an insertion says where: `mut ` before the name is not obvious from the bare replacement
-                    out.push_str(&format!(" => insert `{}` at {}:{}", e.replacement, e.span.line_start, e.span.col_start));
+                    out.push_str(&format!(
+                        " => insert `{}` at {}:{}",
+                        e.replacement, e.span.line_start, e.span.col_start
+                    ));
                 } else if e.replacement.is_empty() {
-                    out.push_str(&format!(" => delete {}:{}-{}:{}", e.span.line_start, e.span.col_start, e.span.line_end, e.span.col_end));
-                } else {
+                    out.push_str(&format!(
+                        " => delete {}:{}-{}:{}",
+                        e.span.line_start, e.span.col_start, e.span.line_end, e.span.col_end
+                    ));
+                } else if !f.description.contains(&format!("`{}`", e.replacement)) {
                     out.push_str(&format!(" => `{}`", e.replacement));
                 }
             }
@@ -186,7 +193,12 @@ pub fn render(d: &Diagnostic, source_of: &dyn Fn(&str) -> Option<String>) -> Str
             super::model::Applicability::MachineApplicable => "auto-fixable",
             _ => "suggested",
         };
-        out.push_str(&format!("  = fix ({tag}): {}\n", f.description));
+        let text = if d.help.contains(&f.description) {
+            "the help above"
+        } else {
+            &f.description
+        };
+        out.push_str(&format!("  = fix ({tag}): {text}\n"));
     }
     out.push_str(&format!("  = explain: {}\n", d.docs.explain));
     out
@@ -221,6 +233,68 @@ fn excerpt(span: &Span, primary: bool, source_of: &dyn Fn(&str) -> Option<String
     }
     out.push('\n');
     out
+}
+
+#[cfg(test)]
+mod fix_text_tests {
+    use super::super::model::{Applicability, Diagnostic, Edit, Fix, Span};
+    use super::{render, render_agent};
+
+    fn with_fix(description: &str, help: &str) -> Diagnostic {
+        let span = Span {
+            file: "m.wj".to_string(),
+            byte_start: 0,
+            byte_end: 1,
+            line_start: 1,
+            col_start: 1,
+            line_end: 1,
+            col_end: 2,
+            label: None,
+        };
+        let edits = vec![Edit {
+            span,
+            replacement: "b".to_string(),
+        }];
+        Diagnostic::warning("W0008", "m")
+            .with_help(help)
+            .with_fix(Fix {
+                description: description.to_string(),
+                applicability: Applicability::MachineApplicable,
+                edits,
+            })
+    }
+
+    #[test]
+    fn a_replacement_the_fix_already_quotes_is_not_said_again() {
+        let quoted = render_agent(&with_fix("replace `a` with `b`", "replace `a` with `b`"));
+        assert_eq!(
+            quoted,
+            "warning W0008: m | fix(auto: wj check --fix): replace `a` with `b`\n"
+        );
+        let unquoted = render_agent(&with_fix("use the other name", "h"));
+        assert!(
+            unquoted.ends_with(": use the other name => `b`\n"),
+            "{unquoted}"
+        );
+    }
+
+    #[test]
+    fn a_fix_the_help_already_spells_out_points_at_it() {
+        let same = render(
+            &with_fix("replace `a` with `b`", "replace `a` with `b`"),
+            &|_| None,
+        );
+        assert_eq!(same.matches("replace `a` with `b`").count(), 1, "{same}");
+        assert!(
+            same.contains("  = fix (auto-fixable): the help above\n"),
+            "{same}"
+        );
+        let other = render(&with_fix("use the other name", "h"), &|_| None);
+        assert!(
+            other.contains("  = fix (auto-fixable): use the other name\n"),
+            "{other}"
+        );
+    }
 }
 
 #[cfg(test)]
