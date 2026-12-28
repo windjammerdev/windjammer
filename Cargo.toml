@@ -44,6 +44,11 @@ include = [
     "docs/error_catalog_style.css",
     "examples/verified/*.wj",
     "templates/**/*",
+    # wj-docs (default `cli` build) pulls these in through #[path] modules
+    "tools/docs_truth/**/*",
+    "tests/common/arch_scan.rs",
+    "tests/common/plain_paths.rs",
+    "tests/effects/durable_vectors.json",
     "crates/windjammer-runtime/Cargo.toml",
     "crates/windjammer-runtime/src/**/*",
     "build_support/**/*",

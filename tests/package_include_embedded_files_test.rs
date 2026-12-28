@@ -49,8 +49,12 @@ fn glob_match(pat: &str, path: &str) -> bool {
     }
     let p: Vec<&str> = pat.trim_start_matches("./").split('/').collect();
     let s: Vec<&str> = path.split('/').collect();
-    // A pattern naming a directory covers everything below it, as cargo's `include` does.
-    segs(&p, &s) || (1..s.len()).any(|n| segs(&p, &s[..n]))
+    // A pattern naming a directory covers everything below it, as cargo's `include` does; a pattern without
+    // a slash matches at any depth.
+    let starts: Vec<usize> = if p.len() == 1 { (0..s.len()).collect() } else { vec![0] };
+    starts
+        .iter()
+        .any(|&k| segs(&p, &s[k..]) || (k + 1..s.len()).any(|n| segs(&p, &s[k..n])))
 }
 
 fn include_globs() -> Vec<String> {
@@ -101,22 +105,91 @@ fn resolve(base_dir: &Path, rel: &str) -> PathBuf {
     out
 }
 
-/// Every `include_str!("lit")` / `include_bytes!("lit")` in `src`, as `(file, literal)`.
-fn literal_embeds(text: &str) -> Vec<String> {
+/// Quoted literal right after `prefix` (whitespace allowed) at each occurrence of `prefix` in `text`.
+fn literals_after(text: &str, prefix: &str, close: &str) -> Vec<String> {
     let mut found = Vec::new();
-    for mac in ["include_str!(", "include_bytes!("] {
-        let mut rest = text;
-        while let Some(i) = rest.find(mac) {
-            rest = &rest[i + mac.len()..];
-            let t = rest.trim_start();
-            if let Some(body) = t.strip_prefix('"') {
-                if let Some(end) = body.find('"') {
+    let mut rest = text;
+    while let Some(i) = rest.find(prefix) {
+        rest = &rest[i + prefix.len()..];
+        let t = rest.trim_start();
+        let t = t.strip_prefix('=').map_or(t, str::trim_start);
+        if let Some(body) = t.strip_prefix('"') {
+            if let Some(end) = body.find('"') {
+                if body[end + 1..].trim_start().starts_with(close) {
                     found.push(body[..end].to_string());
                 }
             }
         }
     }
     found
+}
+
+/// Names declared by `mod name;` (out-of-line modules).
+fn mod_decls(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut t = line.trim();
+        if let Some(r) = t.strip_prefix("pub") {
+            t = r.trim_start();
+            if t.starts_with('(') {
+                t = t.split_once(')').map_or("", |x| x.1).trim_start();
+            }
+        }
+        if let Some(name) = t.strip_prefix("mod ").and_then(|r| r.trim_end().strip_suffix(';')) {
+            let name = name.trim();
+            if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Every file the package build reaches from `roots` through `include!`, `#[path = ".."]` and out-of-line `mod`
+/// children, plus every `include_str!`/`include_bytes!` target found along the way: `(path, why)`.
+fn reached_files(roots: &[PathBuf]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut seen: std::collections::BTreeSet<PathBuf> = Default::default();
+    let mut queue: Vec<PathBuf> = roots.to_vec();
+    while let Some(file) = queue.pop() {
+        if !seen.insert(file.clone()) || !file.is_file() {
+            continue;
+        }
+        let text = fs::read_to_string(&file).unwrap_or_default();
+        let dir = file.parent().unwrap().to_path_buf();
+        let from = rel_to_manifest(&file);
+        for mac in ["include_str!(", "include_bytes!("] {
+            for lit in literals_after(&text, mac, ")") {
+                if !Path::new(&lit).is_absolute() {
+                    out.push((rel_to_manifest(&resolve(&dir, &lit)), format!("{mac}) in {from}")));
+                }
+            }
+        }
+        for lit in literals_after(&text, "include!(", ")") {
+            let p = resolve(&dir, &lit);
+            out.push((rel_to_manifest(&p), format!("include! in {from}")));
+            queue.push(p);
+        }
+        for lit in literals_after(&text, "#[path", "]") {
+            let p = resolve(&dir, &lit);
+            out.push((rel_to_manifest(&p), format!("#[path] in {from}")));
+            queue.push(p);
+        }
+        // Children of a module file: `dir/name.rs` or `dir/name/mod.rs`, next to it (mod.rs-style and
+        // `#[path]` files) or under `dir/<stem>/` (ordinary files).
+        let stem = file.file_stem().unwrap().to_string_lossy().into_owned();
+        for name in mod_decls(&text) {
+            for base in [dir.clone(), dir.join(&stem)] {
+                for c in [base.join(format!("{name}.rs")), base.join(&name).join("mod.rs")] {
+                    if c.is_file() {
+                        out.push((rel_to_manifest(&c), format!("mod {name}; in {from}")));
+                        queue.push(c);
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 fn rel_to_manifest(p: &Path) -> String {
@@ -132,23 +205,14 @@ fn every_embedded_file_is_covered_by_cargo_include() {
     let globs = include_globs();
     let mut embedded: Vec<(String, String)> = Vec::new(); // (path, why)
 
-    let mut sources = vec![root.join("build.rs")];
-    rs_files(&root.join("src"), &mut sources);
-    for file in &sources {
-        let text = fs::read_to_string(file).unwrap_or_default();
-        let dir = file.parent().unwrap();
-        for lit in literal_embeds(&text) {
-            // `include_str!(concat!(env!(..), ..))` and generated absolute paths are not literals here.
-            if Path::new(&lit).is_absolute() || lit.contains('{') {
-                continue;
-            }
-            let p = resolve(dir, &lit);
-            embedded.push((
-                rel_to_manifest(&p),
-                format!("include in {}", rel_to_manifest(file)),
-            ));
-        }
-    }
+    // build.rs itself is added by cargo; everything it and the crate reach must be in `include`.
+    let mut roots = vec![root.join("build.rs")];
+    rs_files(&root.join("src"), &mut roots);
+    embedded.extend(
+        reached_files(&roots)
+            .into_iter()
+            .filter(|(p, _)| p != "build.rs"),
+    );
 
     // Paths build.rs generates `include_str!`/`include_bytes!` for, from build_support/watched.rs.
     for &(_, dir, ext) in watched::DOCS_SOURCES {
@@ -208,5 +272,31 @@ fn glob_matcher_semantics() {
     assert!(!glob_match("docs/agent/*.md", "docs/error_catalog_style.css"));
     assert!(glob_match("docs/error_catalog_style.css", "docs/error_catalog_style.css"));
     assert!(glob_match("Cargo.toml", "Cargo.toml"));
-    assert!(!glob_match("Cargo.toml", "crates/windjammer-runtime/Cargo.toml"));
+    assert!(glob_match("Cargo.toml", "crates/windjammer-runtime/Cargo.toml"));
+    assert!(!glob_match("tools/docs_truth/**/*", "tests/common/arch_scan.rs"));
+    assert!(glob_match("tools/docs_truth/**/*", "tools/docs_truth/mod.rs"));
+}
+
+#[test]
+fn path_modules_and_include_are_followed() {
+    // Pins the transitive scan: src/bin/wj-docs.rs pulls in tools/docs_truth/mod.rs through #[path], its
+    // children through `mod`, and gen_deps.rs reaches tests/common/arch_scan.rs through another #[path].
+    let root = manifest_dir();
+    let reached: Vec<String> = reached_files(&[root.join("src/bin/wj-docs.rs")])
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect();
+    for want in [
+        "tools/docs_truth/mod.rs",
+        "tools/docs_truth/gen_deps.rs",
+        "tests/common/arch_scan.rs",
+    ] {
+        assert!(reached.iter().any(|p| p == want), "not reached: {want}");
+    }
+    // Removing the tools/docs_truth entry must leave those files uncovered.
+    let globs: Vec<String> = include_globs()
+        .into_iter()
+        .filter(|g| !g.starts_with("tools/docs_truth"))
+        .collect();
+    assert!(!globs.iter().any(|g| glob_match(g, "tools/docs_truth/mod.rs")));
 }
