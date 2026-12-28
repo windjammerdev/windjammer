@@ -26,7 +26,7 @@ fn validate_package_name(name: &str) -> Result<(), String> {
     ))
 }
 
-pub fn handle_new_command(name: &str, template: &str) -> Result<(), String> {
+pub fn handle_new_command(name: &str, template: &str, agent_files: bool) -> Result<(), String> {
     // Validate project name
     if name.is_empty() {
         return Err("Project name cannot be empty".to_string());
@@ -58,7 +58,7 @@ pub fn handle_new_command(name: &str, template: &str) -> Result<(), String> {
     crate::nprintln!();
 
     // Create project from template
-    create_project(name, template)?;
+    create_project(name, template, agent_files)?;
 
     crate::nprintln!();
     crate::nprintln!("✓ Project created successfully!");
@@ -79,7 +79,7 @@ pub fn handle_new_command(name: &str, template: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn create_project(name: &str, template: &str) -> Result<(), String> {
+fn create_project(name: &str, template: &str, agent_files: bool) -> Result<(), String> {
     let project_path = Path::new(name);
     fs::create_dir_all(project_path.join("src"))
         .map_err(|e| format!("Failed to create project directory: {}", e))?;
@@ -100,15 +100,26 @@ fn create_project(name: &str, template: &str) -> Result<(), String> {
         crate::nprintln!("  ✓ Created {}", rel);
     }
 
+    if agent_files {
+        // One source (docs/agent), embedded: the same bytes `wj agent install` writes.
+        for (rel, body) in super::agent_files::FILES {
+            let dest = project_path.join(rel);
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed to create {}: {}", parent.display(), e))?;
+            }
+            fs::write(&dest, body).map_err(|e| format!("Failed to write {}: {}", rel, e))?;
+            crate::nprintln!("  ✓ Created {}", rel);
+        }
+    }
+
     init_git_repo(name)?;
     Ok(())
 }
 
 fn init_git_repo(project_name: &str) -> Result<(), String> {
-    use std::process::Command;
-
     // Check if git is available
-    let git_check = Command::new("git").arg("--version").output();
+    let git_check = crate::git::command(["--version"], None).output();
 
     if git_check.is_err() {
         // Git not available, skip
@@ -116,9 +127,7 @@ fn init_git_repo(project_name: &str) -> Result<(), String> {
     }
 
     // Initialize git repository
-    let output = Command::new("git")
-        .arg("init")
-        .current_dir(project_name)
+    let output = crate::git::command(["init"], Some(Path::new(project_name)))
         .output()
         .map_err(|e| format!("Failed to initialize git repository: {}", e))?;
 
