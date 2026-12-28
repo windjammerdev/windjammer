@@ -723,6 +723,43 @@ mod tests {
         assert!(open.cap_gate_ffi("anything").is_ok());
     }
 
+    /// A dependency's extern (the crate host's `call_crate_fn` asks `cap_decide(Ffi, name)`) is decided by the
+    /// dependency's own grant, never the application's. Reaches the runtime gate directly, past the static check.
+    #[test]
+    fn a_dependency_extern_is_decided_by_the_dependency_grant_at_run_time() {
+        let root = std::env::current_dir().unwrap();
+        let decide = |manifest: &str| {
+            let grants =
+                crate::ir::effect_facts::PackageGrants::from_manifest_text(manifest, &root, None)
+                    .unwrap();
+            let mut it = Interpreter::new_capturing();
+            it.dep_crates.insert("sib".to_string());
+            it.scope.module = it.module_at_for_test(&["sib", "twice"]);
+            it.set_caps(CapGate::with_packages(grants, CapMode::Enforce));
+            it.cap_decide(&EffectKind::Ffi, Some("sib_twice_ffi"))
+                .map_err(|e| format!("{e:?}"))
+        };
+        let app_only = "[capabilities]\nffi = [\"sib_twice_ffi\"]\n";
+        let text = decide(app_only).unwrap_err();
+        assert!(
+            text.contains("capability denied: ffi(sib_twice_ffi)")
+                && text.contains("(dependency `sib`)"),
+            "{text}"
+        );
+        let granted =
+            format!("{app_only}\n[capabilities.dependencies.sib]\nffi = [\"sib_twice_ffi\"]\n");
+        assert!(
+            decide(&granted).is_ok(),
+            "the dependency's own grant allows it"
+        );
+        let other =
+            format!("{app_only}\n[capabilities.dependencies.sib]\nffi = [\"sib_other_ffi\"]\n");
+        assert!(
+            decide(&other).is_err(),
+            "a dependency grant for another symbol does not cover it"
+        );
+    }
+
     #[test]
     fn console_gate_is_free_when_open_and_denies_when_revoked() {
         let mut it = Interpreter::new_capturing();

@@ -218,8 +218,10 @@ pub fn run(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, 
                 }
                 let pkg = crate::ir::effect_facts::lock::package_of_path(&function, &a.dep_names);
                 let help = if !pkg.is_empty() {
-                    // a dependency's code runs under the dependency's own grant, never the application's
-                    format!("review the dependency, then add `ffi = [\"{callee}\"]` under [capabilities.dependencies.{pkg}] in wj.toml (or record it with `wj caps approve`), or declare what the extern does with `@uses(..)` / `@pure`")
+                    // a dependency's code runs under the dependency's own grant, never the application's; a Rust crate
+                    // call is granted by the crate head (ADR-0026), an `extern fn` by its name
+                    let entry = if krate { head } else { callee.as_str() };
+                    format!("review the dependency, then add `ffi = [\"{entry}\"]` under [capabilities.dependencies.{pkg}] in wj.toml (or record it with `wj caps approve`), or declare what the extern does with `@uses(..)` / `@pure`")
                 } else if krate {
                     format!("add `ffi = [\"{head}\"]` under [capabilities] in wj.toml, or declare what `{last}` does in rust/{head}.wji with `@uses(..)` / `@pure`")
                 } else {
