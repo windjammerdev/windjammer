@@ -200,19 +200,27 @@ impl Packed {
         // elements are `f64` (`i64`), so the packing takes that tag instead of unpacking. Only the 64-bit types: every
         // literal is one of their values with the same bits (vecretag.md, item 6).
         match (&mut *self, x) {
-            (Packed::Float(_, t @ FloatTy::Lit), Value::Float(_, FloatTy::F64)) => *t = FloatTy::F64,
+            (Packed::Float(_, t @ FloatTy::Lit), Value::Float(_, FloatTy::F64)) => {
+                *t = FloatTy::F64
+            }
             (Packed::Int(_, t @ IntTy::Lit), Value::Int(_, IntTy::I64)) => *t = IntTy::I64,
             _ => {}
         }
         match (self, x) {
             (Packed::Bool(v), Value::Bool(b)) => at(v, i, *b),
             // an untyped literal stored into a packing of typed elements is one of them (vecretag.md, item 6)
-            (Packed::Int(v, t), Value::Int(n, u)) if t == u || (*u == IntTy::Lit && t.fits(*n)) => match i64::try_from(*n) {
-                Ok(n) => at(v, i, n),
-                Err(_) => false,
-            },
+            (Packed::Int(v, t), Value::Int(n, u)) if t == u || (*u == IntTy::Lit && t.fits(*n)) => {
+                match i64::try_from(*n) {
+                    Ok(n) => at(v, i, n),
+                    Err(_) => false,
+                }
+            }
             // an untyped float literal stored into an `f64` packing is an `f64` element (vecretag.md, item 6)
-            (Packed::Float(v, t), Value::Float(f, u)) if t == u || (*t == FloatTy::F64 && *u == FloatTy::Lit) => at(v, i, *f),
+            (Packed::Float(v, t), Value::Float(f, u))
+                if t == u || (*t == FloatTy::F64 && *u == FloatTy::Lit) =>
+            {
+                at(v, i, *f)
+            }
             (Packed::Bytes(v), Value::Int(n, IntTy::U8)) => match u8::try_from(*n) {
                 Ok(n) => at(v, i, n),
                 Err(_) => false,
@@ -282,7 +290,9 @@ impl VecBody {
 
     /// The body of a list literal: packed when every element is a scalar the first one's packing holds.
     pub fn of_literal(items: Vec<Value>) -> VecBody {
-        let Some(mut p) = items.first().and_then(Packed::for_value) else { return items.into() };
+        let Some(mut p) = items.first().and_then(Packed::for_value) else {
+            return items.into();
+        };
         if items.iter().enumerate().all(|(i, x)| p.put(i, x)) {
             VecBody::from_packed(p)
         } else {
@@ -456,7 +466,10 @@ impl VecBody {
     pub fn keep_types_for(&mut self, x: &Value) {
         let takes = matches!(
             (self.packed(), x),
-            (Some(Packed::Float(_, FloatTy::Lit)), Value::Float(_, FloatTy::F64)) | (Some(Packed::Int(_, IntTy::Lit)), Value::Int(_, IntTy::I64))
+            (
+                Some(Packed::Float(_, FloatTy::Lit)),
+                Value::Float(_, FloatTy::F64)
+            ) | (Some(Packed::Int(_, IntTy::Lit)), Value::Int(_, IntTy::I64))
         );
         if takes {
             self.unpack_in_place();

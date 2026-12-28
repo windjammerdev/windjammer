@@ -466,33 +466,95 @@ type MutantRow = (&'static str, &'static str, &'static str, fn(&str) -> bool);
 const SHADOW_MUTANTS: &[MutantRow] = &[
     // a typed store gives a vector of untyped literals its type in the middle of the call: the next read, compiled for
     // literals, leaves the call after it changed state
-    ("steptypes", "step_inline_early_return.wj", "the call is inlined", |e| counter(e, "stepinline") > 0),
+    (
+        "steptypes",
+        "step_inline_early_return.wj",
+        "the call is inlined",
+        |e| counter(e, "stepinline") > 0,
+    ),
     // an assignment's store is left out (a `let`'s stays): the other branch's or the previous step's value is in the
     // buffer at the exit
-    ("dropstore", "step_inline_shadow_stale.wj", "an exit inside the inlined call is taken", |e| counter(e, "calleeexit") > 0),
+    (
+        "dropstore",
+        "step_inline_shadow_stale.wj",
+        "an exit inside the inlined call is taken",
+        |e| counter(e, "calleeexit") > 0,
+    ),
     // the callee's second variable gets the first one's slot: `p` and `q` share it
-    ("reuseslot", "step_inline_shadow_two_live.wj", "an exit inside the inlined call is taken", |e| counter(e, "calleeexit") > 0),
+    (
+        "reuseslot",
+        "step_inline_shadow_two_live.wj",
+        "an exit inside the inlined call is taken",
+        |e| counter(e, "calleeexit") > 0,
+    ),
     // pass B's prune drops the assignments' stores it keeps: `v`'s branch value is missing at the exit of the unit
     // whose callee loop is versioned
-    ("dropkeptb", "step_inline_shadow_passb.wj", "a versioned loop runs and an exit inside the inlined call is taken", |e| {
-        counter(e, "calleeexit") > 0 && counter(e, "hoisted") > 0 && e.contains("shadow stores (pass B)")
-    }),
+    (
+        "dropkeptb",
+        "step_inline_shadow_passb.wj",
+        "a versioned loop runs and an exit inside the inlined call is taken",
+        |e| {
+            counter(e, "calleeexit") > 0
+                && counter(e, "hoisted") > 0
+                && e.contains("shadow stores (pass B)")
+        },
+    ),
     // the callee's exit lists the variables of a helper inlined into it, which belong to the nested frame
-    ("inlpurepath", "step_inline_resume_helper.wj", "an exit inside the inlined call is taken with a helper inlined in it", |e| counter(e, "calleeexit") > 0),
+    (
+        "inlpurepath",
+        "step_inline_resume_helper.wj",
+        "an exit inside the inlined call is taken with a helper inlined in it",
+        |e| counter(e, "calleeexit") > 0,
+    ),
     // the parameter table's mutated struct: its first two fields read from each other's variables
-    ("inlstructfield", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
+    (
+        "inlstructfield",
+        "step_inline_resume_matrix.wj",
+        "an exit with every kind of parameter is taken",
+        |e| counter(e, "paramcheck") > 0,
+    ),
     // an integer parameter rebuilt as an i64 whatever its declared width
-    ("inlwidth", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
+    (
+        "inlwidth",
+        "step_inline_resume_matrix.wj",
+        "an exit with every kind of parameter is taken",
+        |e| counter(e, "paramcheck") > 0,
+    ),
     // an f32 parameter rebuilt as an f64
-    ("inlf32as64", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
+    (
+        "inlf32as64",
+        "step_inline_resume_matrix.wj",
+        "an exit with every kind of parameter is taken",
+        |e| counter(e, "paramcheck") > 0,
+    ),
     // a scalar place parameter's cell is the caller's variable (the table and the callee's scope disagree)
-    ("inlplacecell", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
+    (
+        "inlplacecell",
+        "step_inline_resume_matrix.wj",
+        "an exit with every kind of parameter is taken",
+        |e| counter(e, "paramcheck") > 0,
+    ),
     // the table leaves out a mutated struct's last field: the table is incomplete, not wrong in any cell it has
-    ("inlfieldcell", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
+    (
+        "inlfieldcell",
+        "step_inline_resume_matrix.wj",
+        "an exit with every kind of parameter is taken",
+        |e| counter(e, "paramcheck") > 0,
+    ),
     // the table has no entry for one of several scalar parameters passed by value (`small`, `scale`, `k`)
-    ("inlentry", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
+    (
+        "inlentry",
+        "step_inline_resume_matrix.wj",
+        "an exit with every kind of parameter is taken",
+        |e| counter(e, "paramcheck") > 0,
+    ),
     // the callee declares a parameter its parameter scope does not bind: the check reports it, it is not skipped
-    ("inlmissingparam", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
+    (
+        "inlmissingparam",
+        "step_inline_resume_matrix.wj",
+        "an exit with every kind of parameter is taken",
+        |e| counter(e, "paramcheck") > 0,
+    ),
 ];
 
 #[cfg(debug_assertions)]

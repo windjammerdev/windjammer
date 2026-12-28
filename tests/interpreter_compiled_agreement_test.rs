@@ -336,5 +336,9 @@ fn json_target_types_come_from_a_std_glob_in_the_function_body() {
 fn a_usize_stored_in_a_list_or_map_of_int_is_an_int() {
     let src = include_str!("engine_parity/stored_usize_converts.wj");
     let (code, out, err) = run("stored-usize", src);
-    assert_eq!((code, out.as_str()), (0, "-5 [0, 1, 1, 2, 2, 3, 3, 1]\n-9\n-19\n"), "{err}");
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "-5 [0, 1, 1, 2, 2, 3, 3, 1]\n-9\n-19\n"),
+        "{err}"
+    );
 }

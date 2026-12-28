@@ -89,9 +89,48 @@ fn stop_addr(it: *mut Interpreter) -> i64 {
 }
 
 impl Ctx {
-    pub(crate) fn new(it: *mut Interpreter, base: usize, plan: *const super::lower::Plan, reg: *const crate::interpreter::resolved::osr::Reg) -> Ctx {
+    pub(crate) fn new(
+        it: *mut Interpreter,
+        base: usize,
+        plan: *const super::lower::Plan,
+        reg: *const crate::interpreter::resolved::osr::Reg,
+    ) -> Ctx {
         let (rows, row_tbls) = (Default::default(), Default::default());
-        Ctx { it, base, fail: 0, stop: stop_addr(it), plan, reg, raised: None, cells: Vec::new(), cell_hit: [(0, 0); CELL_HITS], views: Default::default(), view_stores: 0, rows, row_tbls, row_credit: super::rows::CREDIT_START, grids: Default::default(), grid_hits: 0, row_hits: 0, hoisted: 0, hoistfail: 0, bounds_slow: 0, found: 0, lean_gets: 0, view_reads: 0, lean_inss: 0, lean_typed: 0, pk: 0, pptr: 0, plen: 0, pcap: 0, pvec: 0, pkind: 0, push_inl: 0, push_flush: 0 }
+        Ctx {
+            it,
+            base,
+            fail: 0,
+            stop: stop_addr(it),
+            plan,
+            reg,
+            raised: None,
+            cells: Vec::new(),
+            cell_hit: [(0, 0); CELL_HITS],
+            views: Default::default(),
+            view_stores: 0,
+            rows,
+            row_tbls,
+            row_credit: super::rows::CREDIT_START,
+            grids: Default::default(),
+            grid_hits: 0,
+            row_hits: 0,
+            hoisted: 0,
+            hoistfail: 0,
+            bounds_slow: 0,
+            found: 0,
+            lean_gets: 0,
+            view_reads: 0,
+            lean_inss: 0,
+            lean_typed: 0,
+            pk: 0,
+            pptr: 0,
+            plen: 0,
+            pcap: 0,
+            pvec: 0,
+            pkind: 0,
+            push_inl: 0,
+            push_flush: 0,
+        }
     }
 
     /// Whether a store must leave the elements of a vector of untyped literals as they are: the unit inlines a call that
@@ -99,7 +138,10 @@ impl Ctx {
     pub(crate) fn keeps_types(&self) -> bool {
         // SAFETY: the plan outlives the run (a unit test's context may have none).
         // Test-only mutant `steptypes` (debug builds): the vector takes the stored type in the middle of the call.
-        unsafe { self.plan.as_ref().is_some_and(|p| p.stepinl) && !super::kinds::mutant(&*self.it, "steptypes") }
+        unsafe {
+            self.plan.as_ref().is_some_and(|p| p.stepinl)
+                && !super::kinds::mutant(&*self.it, "steptypes")
+        }
     }
 
     /// Write the pending length of an armed inline push into the vector (idempotent). Called before EVERY helper
@@ -150,7 +192,8 @@ pub(crate) const STOP: i32 = std::mem::offset_of!(Ctx, stop) as i32;
 pub(crate) const VIEW_AT: i32 = std::mem::offset_of!(Ctx, views) as i32;
 pub(crate) const VIEW_READS: i32 = std::mem::offset_of!(Ctx, view_reads) as i32;
 pub(crate) const VIEW_STORES: i32 = std::mem::offset_of!(Ctx, view_stores) as i32;
-pub(crate) const GRID_AT: i32 = (std::mem::offset_of!(Ctx, grids) + std::mem::offset_of!(super::grid::Grids, views)) as i32;
+pub(crate) const GRID_AT: i32 =
+    (std::mem::offset_of!(Ctx, grids) + std::mem::offset_of!(super::grid::Grids, views)) as i32;
 pub(crate) const GRID_HITS: i32 = std::mem::offset_of!(Ctx, grid_hits) as i32;
 pub(crate) const ROW_AT: i32 = std::mem::offset_of!(Ctx, rows) as i32;
 pub(crate) const ROW_HITS: i32 = std::mem::offset_of!(Ctx, row_hits) as i32;
@@ -453,7 +496,12 @@ pub(crate) unsafe extern "C" fn index_set(c: *mut Ctx, slot: i64, i: i64, it: i6
         (*c).clear_rows();
         clear_grids_behind(c, slot);
     }
-    let (direct_off, view_off) = unsafe { ((*(*c).it).fast_off("packedidx"), (*(*c).it).fast_off("packedstore")) };
+    let (direct_off, view_off) = unsafe {
+        (
+            (*(*c).it).fast_off("packedidx"),
+            (*(*c).it).fast_off("packedstore"),
+        )
+    };
     let keep = unsafe { (*c).keeps_types() };
     let mut direct = None;
     let r = unsafe {
@@ -1119,7 +1167,11 @@ unsafe fn clear_grids_behind(c: *mut Ctx, slot: i64) {
 }
 
 /// `with_slot` for a read of a local that may sit behind references: through its resolved cell when it has one.
-pub(super) unsafe fn with_cell(c: *mut Ctx, slot: i64, f: impl FnOnce(&Value) -> Option<i64>) -> i64 {
+pub(super) unsafe fn with_cell(
+    c: *mut Ctx,
+    slot: i64,
+    f: impl FnOnce(&Value) -> Option<i64>,
+) -> i64 {
     match unsafe { local_cell(c, slot) } {
         Some(i) => {
             // SAFETY: as in `with_slot`; `f` sees only the value, never the context.
@@ -1154,7 +1206,11 @@ pub(super) unsafe fn with_value_mut(c: *mut Ctx, slot: i64, f: impl FnOnce(&mut 
 }
 
 /// `with_slot` for a write through a local that may sit behind references (see `with_cell`).
-pub(super) unsafe fn with_cell_mut(c: *mut Ctx, slot: i64, f: impl FnOnce(&mut Value) -> Option<i64>) -> i64 {
+pub(super) unsafe fn with_cell_mut(
+    c: *mut Ctx,
+    slot: i64,
+    f: impl FnOnce(&mut Value) -> Option<i64>,
+) -> i64 {
     match unsafe { local_cell(c, slot) } {
         Some(i) => {
             // SAFETY: as in `with_slot`; `f` sees only the value, never the context.

@@ -91,7 +91,11 @@ fn program(seed: u64, packed: bool) -> String {
         }
         // every step starts from a freshly packed vector whose read cache is filled (`{v:?}`), then reads
         // the result both through the cache and element by element (the packed form)
-        let repack = if packed { "    v = repack(v)\n" } else { "    v.reverse()\n    v.reverse()\n" };
+        let repack = if packed {
+            "    v = repack(v)\n"
+        } else {
+            "    v.reverse()\n    v.reverse()\n"
+        };
         body += &format!("{repack}    println(\"${{v:?}}\")\n    {op}\n    println(\"${{v:?}} ${{v.len()}}\")\n    if v.len() > 0 {{ println(\"${{v[0]}} ${{v[v.len() - 1]}}\") }}\n");
     }
     // a packed vector read element by element in a hot loop, then written by reference

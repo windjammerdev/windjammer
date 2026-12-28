@@ -657,7 +657,9 @@ impl Lo<'_, '_> {
         if method != "push" {
             return None;
         }
-        let Bind::Handle(slot, Class::Vec(elem)) = self.lookup(name)?.clone() else { return None };
+        let Bind::Handle(slot, Class::Vec(elem)) = self.lookup(name)?.clone() else {
+            return None;
+        };
         let x = self.stored_arg(arg)?;
         // an untyped literal pushed among typed elements is one of them, as it is for the packing (`Packed::put`)
         let x = match (&elem, x.ty) {
@@ -665,7 +667,9 @@ impl Lo<'_, '_> {
             _ => x,
         };
         let bits = self.to_bits(x.v, x.ty);
-        let inline = self.pushfunnel && self.loops.last().is_some_and(|l| l.push_ok) && !self.it.fast_off("pushinl");
+        let inline = self.pushfunnel
+            && self.loops.last().is_some_and(|l| l.push_ok)
+            && !self.it.fast_off("pushinl");
         let size = if inline { rt::view_elem(x.ty) } else { None };
         let s = self.k(slot as i64);
         let Some(size) = size else {
@@ -722,8 +726,19 @@ impl Lo<'_, '_> {
             _ => None,
         };
         Some(match e {
-            Expression::Index { object: Expression::Index { object, index: outer, .. }, index: inner, .. } => {
-                let (slot, Class::Vec(Elem::Row(ty))) = handle(self, object)? else { return None };
+            Expression::Index {
+                object:
+                    Expression::Index {
+                        object,
+                        index: outer,
+                        ..
+                    },
+                index: inner,
+                ..
+            } => {
+                let (slot, Class::Vec(Elem::Row(ty))) = handle(self, object)? else {
+                    return None;
+                };
                 let (i, j) = (self.expr(outer)?, self.expr(inner)?);
                 matches!((i.ty, j.ty), (Ty::Int(_), Ty::Int(_))).then_some(())?;
                 Target::Grid(self.grid_cell(slot, ty, i, j))
@@ -952,10 +967,18 @@ impl Lo<'_, '_> {
         self.b.switch_to_block(fast);
         self.b.seal_block(fast);
         // test-only mutant `viewreadidx` (debug builds): every element read at index 0 (inside the vector)
-        let k = if mutant(self.it, "viewreadidx") { self.b.ins().iconst(types::I64, 0) } else { i.v };
+        let k = if mutant(self.it, "viewreadidx") {
+            self.b.ins().iconst(types::I64, 0)
+        } else {
+            i.v
+        };
         let off = self.b.ins().imul_imm(k, size);
         let addr = self.b.ins().iadd(ptr, off);
-        let x = if size == 1 { self.b.ins().uload8(types::I64, flags, addr, 0) } else { self.b.ins().load(types::I64, flags, addr, 0) };
+        let x = if size == 1 {
+            self.b.ins().uload8(types::I64, flags, addr, 0)
+        } else {
+            self.b.ins().load(types::I64, flags, addr, 0)
+        };
         self.count_hit(rt::VIEW_READS);
         self.b.ins().jump(join, &[x.into()]);
         self.b.switch_to_block(slow);

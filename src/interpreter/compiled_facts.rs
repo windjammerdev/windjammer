@@ -25,9 +25,9 @@
 
 use super::engine::{FuncDef, Interpreter};
 use super::int::IntTy;
-use crate::source_map::Location;
 use crate::ir::explain::emitted::{parse_emitted, EmittedMode};
 use crate::ir::numeric_facts::{conversion_key, ConversionKey};
+use crate::source_map::Location;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -169,7 +169,10 @@ pub(super) fn encode_widths(widths: Option<&LiteralWidths>) -> String {
     out.extend(f.iter().map(|(l, c)| format!("{l}:{c}:f32\n")));
     let mut s: Vec<(&ConversionKey, &IntTy)> = w.stores.iter().collect();
     s.sort_by_key(|(k, _)| **k);
-    out.extend(s.iter().map(|((l, c, kind, (sl, sc)), t)| format!("{l}:{c}:{}:{kind}:{sl}:{sc}\n", t.name())));
+    out.extend(
+        s.iter()
+            .map(|((l, c, kind, (sl, sc)), t)| format!("{l}:{c}:{}:{kind}:{sl}:{sc}\n", t.name())),
+    );
     out
 }
 
@@ -180,10 +183,15 @@ fn decode_widths(text: &str) -> Option<Option<LiteralWidths>> {
     let mut out = LiteralWidths::new();
     for line in text.lines() {
         let mut it = line.split(':');
-        let (l, c, t): (usize, usize, &str) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?);
+        let (l, c, t): (usize, usize, &str) = (
+            it.next()?.parse().ok()?,
+            it.next()?.parse().ok()?,
+            it.next()?,
+        );
         if let Some(kind) = it.next() {
             let (sl, sc) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?);
-            out.stores.insert((l, c, kind.parse().ok()?, (sl, sc)), IntTy::from_name(t)?);
+            out.stores
+                .insert((l, c, kind.parse().ok()?, (sl, sc)), IntTy::from_name(t)?);
         } else if t == "f32" {
             out.f32s.insert((l, c));
         } else {
@@ -268,9 +276,14 @@ fn stored_width(b: &crate::ir::safety_type::BaseType) -> Option<IntTy> {
 }
 
 /// `v as t` of an integer (any other value as it is): the conversion of a stored width.
-pub(crate) fn convert_stored(v: crate::interpreter::value::Value, t: IntTy) -> crate::interpreter::value::Value {
+pub(crate) fn convert_stored(
+    v: crate::interpreter::value::Value,
+    t: IntTy,
+) -> crate::interpreter::value::Value {
     match v {
-        crate::interpreter::value::Value::Int(i, _) => crate::interpreter::value::Value::Int(t.wrap(i), t),
+        crate::interpreter::value::Value::Int(i, _) => {
+            crate::interpreter::value::Value::Int(t.wrap(i), t)
+        }
         v => v,
     }
 }
@@ -464,7 +477,11 @@ impl Interpreter {
     }
 
     /// The width the compiled program converts the std method argument `e` to where it is stored (module docs).
-    pub(crate) fn stored_width(&mut self, module: usize, e: &crate::parser::Expression<'_>) -> Option<IntTy> {
+    pub(crate) fn stored_width(
+        &mut self,
+        module: usize,
+        e: &crate::parser::Expression<'_>,
+    ) -> Option<IntTy> {
         if !self.literal_widths_on || matches!(e, crate::parser::Expression::Literal { .. }) {
             return None;
         }
@@ -473,7 +490,9 @@ impl Interpreter {
             self.compute_literal_widths(module);
         }
         match self.lit_widths.get(module) {
-            Some(LitWidths::Known(m)) if !m.stores.is_empty() => m.stores.get(&conversion_key(e)?).copied(),
+            Some(LitWidths::Known(m)) if !m.stores.is_empty() => {
+                m.stores.get(&conversion_key(e)?).copied()
+            }
             _ => None,
         }
     }

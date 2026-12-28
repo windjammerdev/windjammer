@@ -14,15 +14,17 @@
 //! engine). A `for` loop's counter and end are hidden variables: an exit inside its body hands them
 //! to the closure engine, which runs the remaining iterations.
 
-use super::rt;
 use super::kinds::{int_ok, unsigned_repr, Class, Shape, Ty};
-use crate::interpreter::int::IntTy;
-use crate::interpreter::value::FloatTy;
+use super::rt;
 use crate::interpreter::engine::Interpreter;
+use crate::interpreter::int::IntTy;
 use crate::interpreter::resolved::osr::{loc, Reg};
+use crate::interpreter::value::FloatTy;
 use crate::parser::{Expression, Pattern, Statement};
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{types, AbiParam, Block, Function, InstBuilder, MemFlags, SigRef, Type as CTy, Value as V};
+use cranelift_codegen::ir::{
+    types, AbiParam, Block, Function, InstBuilder, MemFlags, SigRef, Type as CTy, Value as V,
+};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use std::collections::HashMap;
 
@@ -278,7 +280,20 @@ pub(super) struct HIdx {
 // index_set is deliberately absent and adding it is an EQUIVALENT mutant (docs/design/interp-soundness/hoist.md 7): whole-element stores
 // are closure-run statements (run_stmt, the disqualified case), and the stores that do call it (narrow-scalar and packed
 // slow paths) only clear row keys (tables stay allocated) of vecs that are never row vecs, so a hoisted loop stays valid.
-pub(super) const SAFE_CALLS: [&str; 12] = ["index_get", "grid_get", "index_field_get", "index_nested_get", "field_get", "len", "map_get", "int_op", "fmod", "round", "row_build", "vec_bind_ok"];
+pub(super) const SAFE_CALLS: [&str; 12] = [
+    "index_get",
+    "grid_get",
+    "index_field_get",
+    "index_nested_get",
+    "field_get",
+    "len",
+    "map_get",
+    "int_op",
+    "fmod",
+    "round",
+    "row_build",
+    "vec_bind_ok",
+];
 
 pub(crate) struct Plan {
     /// Scalars read from their slots at entry: (spill buffer index, slot, type).
@@ -571,8 +586,24 @@ fn lower_versioned(
     // `hoisted`/`hoistfail` count the fast/slow copies of the versioned loops; the switch is `hoist` (all three names are accepted, so the firing gate can name the counter)
     let versioning = !(it.fast_off("hoist") || it.fast_off("hoisted") || it.fast_off("hoistfail"));
     let sig = func.signature.clone();
-    let mode = if versioning { Mode::Analyze } else { Mode::Plain };
-    let (plan, info, _) = lower_pass(func, fctx, it, root, reg, refs, ptr, mode, Info::new(), step_ok, widths)?;
+    let mode = if versioning {
+        Mode::Analyze
+    } else {
+        Mode::Plain
+    };
+    let (plan, info, _) = lower_pass(
+        func,
+        fctx,
+        it,
+        root,
+        reg,
+        refs,
+        ptr,
+        mode,
+        Info::new(),
+        step_ok,
+        widths,
+    )?;
     // a loop with hoistable vector guards (`hoist.rs::vbind_enter`; switch `nofast-vbindhoist`) also needs pass B
     let any = super::kinds::mutant(it, "vbindany");
     let vbind = !it.fast_off("vbindhoist");
@@ -581,7 +612,19 @@ fn lower_versioned(
     }
     let mut f2 = Function::new();
     f2.signature = sig;
-    match lower_pass(&mut f2, fctx, it, root, reg, refs, ptr, Mode::Version, info, step_ok, widths) {
+    match lower_pass(
+        &mut f2,
+        fctx,
+        it,
+        root,
+        reg,
+        refs,
+        ptr,
+        Mode::Version,
+        info,
+        step_ok,
+        widths,
+    ) {
         Ok((plan2, _, false)) => {
             *func = f2;
             Ok(plan2)
@@ -741,10 +784,41 @@ fn lower_pass(
     lo.b.seal_all_blocks();
     lo.b.finalize();
     let shadow = std::mem::take(&mut lo.shadow);
-    let debug = lo.it.jit_debug.then_some(if mode == Mode::Analyze { "pass A" } else { "pass B" });
+    let debug = lo.it.jit_debug.then_some(if mode == Mode::Analyze {
+        "pass A"
+    } else {
+        "pass B"
+    });
     let base = lo.shadow_base;
-    let nbuf = if base > 0 { 2 * base + 1 } else { lo.vars.len() };
-    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, ovfelide: lo.ovfelide, boundselide: lo.bnd.elided, nextelide: lo.nextelide, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf, shadow: base, widened: false, grids: lo.grids, exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
+    let nbuf = if base > 0 {
+        2 * base + 1
+    } else {
+        lo.vars.len()
+    };
+    let plan = Plan {
+        live,
+        live_structs,
+        inlines: lo.inlines,
+        stepinl: lo.stepinl,
+        retinl: lo.retinl,
+        pureinl: lo.pureinl,
+        ovfelide: lo.ovfelide,
+        boundselide: lo.bnd.elided,
+        nextelide: lo.nextelide,
+        vbindhoist: lo.vbindhoist,
+        argexpr: lo.argexpr,
+        mutparam: lo.mutparam,
+        f32ops: lo.f32ops,
+        f32cell: lo.f32cell,
+        counter,
+        nbuf,
+        shadow: base,
+        widened: false,
+        grids: lo.grids,
+        exits: lo.exits,
+        stmts: lo.stmts,
+        row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect(),
+    };
     let (info, broken) = (lo.info, lo.broken);
     // mutant `dropkeptb`: pass B's prune drops the assignments' stores it keeps
     let drop_assign = mode == Mode::Version && lo.it.mutant("dropkeptb");
@@ -782,9 +856,19 @@ impl Lo<'_, '_> {
 
     pub(super) fn new_var(&mut self, slot: usize, ty: Ty, fresh: bool) -> usize {
         // a callee's slots are its frame's: kept apart from the loop's own for the hoisting analysis
-        let slot = if self.inl.is_some() && slot != NO_SLOT { slot + super::inline_step::SLOTS } else { slot };
+        let slot = if self.inl.is_some() && slot != NO_SLOT {
+            slot + super::inline_step::SLOTS
+        } else {
+            slot
+        };
         let var = self.b.declare_var(cty(ty));
-        self.vars.push(Var { var, slot, ty, fresh, origin: Origin::Other });
+        self.vars.push(Var {
+            var,
+            slot,
+            ty,
+            fresh,
+            origin: Origin::Other,
+        });
         self.vars.len() - 1
     }
 
@@ -832,8 +916,16 @@ impl Lo<'_, '_> {
         }
         for (i, (a, b)) in a.iter().zip(b).enumerate() {
             let ty = match (*a, *b) {
-                (Ty::Int(IntTy::Lit), Ty::Int(t)) | (Ty::Int(t), Ty::Int(IntTy::Lit)) if t != IntTy::Lit => Ty::Int(t),
-                (Ty::Flt(FloatTy::Lit), Ty::Flt(t)) | (Ty::Flt(t), Ty::Flt(FloatTy::Lit)) if t != FloatTy::Lit => Ty::Flt(t),
+                (Ty::Int(IntTy::Lit), Ty::Int(t)) | (Ty::Int(t), Ty::Int(IntTy::Lit))
+                    if t != IntTy::Lit =>
+                {
+                    Ty::Int(t)
+                }
+                (Ty::Flt(FloatTy::Lit), Ty::Flt(t)) | (Ty::Flt(t), Ty::Flt(FloatTy::Lit))
+                    if t != FloatTy::Lit =>
+                {
+                    Ty::Flt(t)
+                }
                 _ => continue,
             };
             self.widths.learn(self.vars[i].origin, ty);

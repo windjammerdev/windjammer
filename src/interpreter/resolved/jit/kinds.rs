@@ -132,7 +132,9 @@ pub(crate) fn class_of_is(v: &Value, c: &Class) -> bool {
                     (Some(_), _) => false,
                     (None, Elem::Struct(sh)) => shape_is(&x, sh),
                     (None, Elem::Row(t)) => row_elem(&x) == Some(*t),
-                    (None, Elem::Unknown) => !matches!(x, Value::Struct(_)) && row_elem(&x).is_none(),
+                    (None, Elem::Unknown) => {
+                        !matches!(x, Value::Struct(_)) && row_elem(&x).is_none()
+                    }
                     (None, Elem::Scalar(_)) => false,
                 },
             }
