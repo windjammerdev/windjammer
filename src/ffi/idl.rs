@@ -231,6 +231,7 @@ mod tests {
                 is_extern: true,
                 forwarding_borrow_params: None,
                 is_trait_method: false,
+                trait_impl_of: None,
             },
         );
 
@@ -263,6 +264,7 @@ mod tests {
                 is_extern: false,
                 forwarding_borrow_params: None,
                 is_trait_method: false,
+                trait_impl_of: None,
             },
         );
 

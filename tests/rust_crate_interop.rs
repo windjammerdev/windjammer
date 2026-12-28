@@ -175,6 +175,106 @@ fn check_follows_a_direct_import() {
     let (ok, out) = p.check();
     assert!(!ok && out.contains("error[WJ0013]"), "{out}");
 }
+/// An opaque crate type with an associated function, `&mut self` / `&self` methods (ADR-0031). `wj check` only
+/// reads the surface, so the crate need not provide these items.
+const TYPED_SURFACE: &str = "\
+@pure
+pub fn levenshtein(a: string, b: string) -> usize
+
+pub struct Counter {}
+
+impl Counter {
+    pub fn new(start: i64) -> Counter
+    pub fn bump(&mut self, by: i64) -> i64
+    pub fn label(&self) -> string
+}
+";
+
+fn typed_check(main: &str) -> (bool, String) {
+    Project::new("", main, Some(TYPED_SURFACE)).check()
+}
+
+#[test]
+fn check_accepts_declared_methods_of_a_crate_type() {
+    let main = "use strsim\nuse strsim::Counter\n\nstruct Local {\n    n: int,\n}\n\nimpl Local {\n    fn bump(self) -> int {\n        self.n\n    }\n}\n\nfn total(c: Counter) -> i64 {\n    c.bump(2)\n}\n\nfn main() {\n    let mut c = strsim::Counter::new(1)\n    let mut d = Counter::new(5)\n    println(\"${c.bump(1)} ${total(d)} ${d.label()}\")\n    let l = Local { n: 3 }\n    println(\"${l.bump()}\")\n}\n";
+    let (ok, out) = typed_check(main);
+    assert!(ok, "{out}");
+    assert!(!out.contains("WJ0050") && !out.contains("WJ0013"), "{out}");
+}
+
+#[test]
+fn check_rejects_an_undeclared_associated_function_by_path() {
+    let (ok, out) =
+        typed_check("use strsim\n\nfn main() {\n    let c = strsim::Counter::create(1)\n}\n");
+    assert!(!ok, "{out}");
+    assert!(out.contains("error[WJ0050]") && out.contains("`strsim::Counter::create` is not declared in the signature surface of Rust crate `strsim`"), "{out}");
+    assert!(out.contains("main.wj:4"), "location expected: {out}");
+}
+
+#[test]
+fn check_rejects_wrong_argument_count_through_an_imported_type() {
+    let (ok, out) =
+        typed_check("use strsim::Counter\n\nfn main() {\n    let c = Counter::new(1, 2)\n}\n");
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("error[WJ0013]")
+            && out.contains("`strsim::Counter::new` takes 1 argument but 2 were supplied"),
+        "{out}"
+    );
+}
+
+#[test]
+fn check_rejects_an_undeclared_method_on_a_crate_value() {
+    let (ok, out) = typed_check("use strsim\n\nfn main() {\n    let mut c = strsim::Counter::new(1)\n    println(\"${c.bumpp(1)}\")\n}\n");
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("error[WJ0050]") && out.contains("`strsim::Counter::bumpp` is not declared"),
+        "{out}"
+    );
+    assert!(
+        out.contains("`strsim::Counter::bump`"),
+        "suggestion expected: {out}"
+    );
+}
+
+#[test]
+fn check_checks_method_arguments_on_a_crate_parameter() {
+    let main = "use strsim::Counter\n\nfn f(c: Counter) -> i64 {\n    c.bump(\"two\")\n}\n\nfn g(c: Counter) -> string {\n    c.label(1)\n}\n\nfn main() {\n}\n";
+    let (ok, out) = typed_check(main);
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("error[WJ0003]") && out.contains("strsim::Counter::bump"),
+        "{out}"
+    );
+    assert!(
+        out.contains("error[WJ0013]")
+            && out.contains("`strsim::Counter::label` takes 0 arguments but 1 was supplied"),
+        "{out}"
+    );
+}
+
+#[test]
+fn check_rejects_an_associated_function_called_on_a_value() {
+    let (ok, out) = typed_check(
+        "use strsim\n\nfn main() {\n    let c = strsim::Counter::new(1)\n    let d = c.new(2)\n}\n",
+    );
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("error[WJ0050]")
+            && out.contains("`strsim::Counter::new` has no `self` receiver"),
+        "{out}"
+    );
+}
+
+#[test]
+fn check_leaves_a_rebound_name_unchecked() {
+    // `c` is bound twice (a crate value, then a local struct): the receiver's type is not certain, so no report
+    let main = "use strsim\n\nstruct Other {\n    n: int,\n}\n\nimpl Other {\n    fn zap(self) -> int {\n        self.n\n    }\n}\n\nfn main() {\n    let c = strsim::Counter::new(1)\n    if true {\n        let c = Other { n: 1 }\n        println(\"${c.zap()}\")\n    }\n}\n";
+    let (ok, out) = typed_check(main);
+    assert!(!out.contains("WJ0050"), "{out}");
+    assert!(ok, "{out}");
+}
+
 
 #[test]
 fn check_rejects_a_surface_function_with_a_body() {

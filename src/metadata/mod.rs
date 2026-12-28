@@ -674,6 +674,7 @@ pub fn collect_ast_skeleton_metadata(program: &crate::parser::Program) -> Module
                         has_self_receiver: false,
                         is_extern: decl.is_extern,
                         is_trait_method: false,
+                        trait_impl_of: None,
                     },
                 );
             }
@@ -711,6 +712,7 @@ pub fn collect_ast_skeleton_metadata(program: &crate::parser::Program) -> Module
                             has_self_receiver: false,
                             is_extern: false,
                             is_trait_method: false,
+                            trait_impl_of: None,
                         },
                     );
                 }
