@@ -2,17 +2,25 @@
 
 use super::names::ident;
 use super::num;
+use super::type_args::MethodCall;
 use super::Go;
-use crate::codegen::portable::template::{self, Operands, TypeRef};
-use crate::stdlib_surface::lowering::{CoreType, Fact, Guard, Hook, Modifier, Rule, Target, Widen};
-use crate::codegen::portable::ir::*;
 use crate::codegen::portable::env::core_type;
+use crate::codegen::portable::ir::*;
+use crate::codegen::portable::template::{self, Operands, TypeRef};
 use crate::codegen::portable::ty::{IntKind, Ty};
+use crate::stdlib_surface::lowering::{CoreType, Fact, Guard, Hook, Modifier, Rule, Target, Widen};
 
 impl<'m> Go<'m> {
-    pub fn method(&mut self, recv: &PExpr, name: &str, args: &[PExpr], res: &Resolution, ty: &Ty) -> PResult<String> {
+    pub fn method(
+        &mut self,
+        recv: &PExpr,
+        name: &str,
+        args: &[PExpr],
+        res: &Resolution,
+        ty: &Ty,
+    ) -> PResult<String> {
         if let Resolution::User { owner } = res {
-            return self.user_method(recv, owner, name, args);
+            return self.user_method(recv, owner, name, args, ty);
         }
         let m = self.m;
         let found = m.lowering.lookup(core_type(&recv.ty), name);
@@ -32,14 +40,41 @@ impl<'m> Go<'m> {
         }
     }
 
-    fn user_method(&mut self, recv: &PExpr, owner: &str, name: &str, args: &[PExpr]) -> PResult<String> {
+    fn user_method(
+        &mut self,
+        recv: &PExpr,
+        owner: &str,
+        name: &str,
+        args: &[PExpr],
+        ret: &Ty,
+    ) -> PResult<String> {
         let f = self.find_fn(Some(owner), name);
         let a = self.args_for(f, args)?;
         if self.is_enum(owner) || f.is_some_and(|f| !f.type_params.is_empty()) {
             let mode = f.and_then(|f| f.recv).unwrap_or(ParamMode::Ref);
-            let r = if mode == ParamMode::MutRef { self.addr(recv)? } else { self.expr(recv)? };
+            let r = if mode == ParamMode::MutRef {
+                self.addr(recv)?
+            } else {
+                self.expr(recv)?
+            };
             let sep = if a.is_empty() { "" } else { ", " };
-            return Ok(format!("{}_{}({r}{sep}{a})", ident(owner), ident(name)));
+            let targs = f
+                .map(|f| {
+                    self.method_type_args(&MethodCall {
+                        f,
+                        owner,
+                        recv: &recv.ty,
+                        args,
+                        ret,
+                    })
+                })
+                .transpose()?
+                .unwrap_or_default();
+            return Ok(format!(
+                "{}_{}{targs}({r}{sep}{a})",
+                ident(owner),
+                ident(name)
+            ));
         }
         let r = self.base(recv)?;
         Ok(format!("{r}.{}({a})", ident(name)))

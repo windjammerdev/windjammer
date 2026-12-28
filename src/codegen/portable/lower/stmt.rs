@@ -4,6 +4,7 @@ use super::{LoopCtx, Lowerer, PResult};
 use crate::codegen::portable::ir::*;
 use crate::codegen::portable::ty::{from_ast, Ty};
 use crate::parser::{CompoundOp, Expression, MatchArm, Pattern, Statement, UnaryOp};
+use crate::stdlib_surface::lowering::Form;
 
 fn compound_kind(op: &CompoundOp) -> BinKind {
     match op {
@@ -243,18 +244,48 @@ impl<'e> Lowerer<'e> {
                 return Ok(stmts);
             }
         }
-        let declared = ty.map(|t| from_ast(t, &self.generics, &self.env.aliases)).map(|t| self.freshen(&t));
-        let mut init = self.expr(value, declared.as_ref())?;
-        // `let p = arena.get_mut(h)`: `p` aliases the arena slot (the prelude's `get_mut` lowers to a place).
-        if let (Expression::MethodCall { method, .. }, Pattern::Identifier(name) | Pattern::MutBinding(name)) = (value, pattern) {
-            if method == "get_mut" && init.is_place() && super::arena::is_slot_place(&init) {
-                let ty = init.ty.clone();
-                let out = self.declare(name, ty.clone(), true);
-                let line = init.line;
-                let init = PExpr::new(ty.clone(), PK::BorrowMut(init)).at(line);
-                return Ok(vec![PStmt::Let { name: out, ty, mutable: false, init: Some(init) }]);
+        let declared = ty
+            .map(|t| from_ast(t, &self.generics, &self.env.aliases))
+            .map(|t| self.freshen(&t));
+        let mut init = match value {
+            // `let p = pool.slot(i)` of a method declared `-> &mut T`: `p` aliases the place the call is
+            Expression::MethodCall {
+                object,
+                method,
+                type_args,
+                arguments,
+                ..
+            } => {
+                self.line = value
+                    .location()
+                    .as_ref()
+                    .map_or(self.line, |l| l.line as u32);
+                let line = self.line;
+                let call = self
+                    .method_result(
+                        object,
+                        method,
+                        type_args.as_deref(),
+                        arguments,
+                        declared.as_ref(),
+                    )?
+                    .at(line);
+                if let (PK::BorrowMut(_), Pattern::Identifier(name) | Pattern::MutBinding(name)) =
+                    (&*call.kind, pattern)
+                {
+                    let ty = call.ty.clone();
+                    let out = self.declare(name, ty.clone(), true);
+                    return Ok(vec![PStmt::Let {
+                        name: out,
+                        ty,
+                        mutable: false,
+                        init: Some(call),
+                    }]);
+                }
+                super::lent::value_of(call)
             }
-        }
+            _ => self.expr(value, declared.as_ref())?,
+        };
         if let Some(d) = &declared {
             self.constrain(d, &init.ty);
         }
@@ -310,30 +341,64 @@ impl<'e> Lowerer<'e> {
         let v = self.expr(value, Some(&want).filter(|w| !w.is_unknown()))?;
         self.constrain(&t.ty, &v.ty);
         let v = if op.is_none() { self.own(v) } else { v };
-        Ok(vec![PStmt::Assign { target: t, op: op.map(compound_kind), value: v }])
+        Ok(vec![PStmt::Assign {
+            target: t,
+            op: op.map(compound_kind),
+            value: v,
+        }])
     }
 
-    /// `*map.entry(k).or_insert(d) += v` => `if !map.contains_key(k) { map.insert(k, d) }; map[k] += v`.
-    fn try_entry_assignment(&mut self, target: &Expression, value: &Expression, op: Option<&CompoundOp>) -> PResult<Option<Vec<PStmt>>> {
+    /// `*map.entry(k).or_insert(d) += v` => `if !map.contains_key(k) { map.insert(k, d) }; map[k] += v`. Which calls these are is what
+    /// `trait HashMap` and `trait Entry` of `std/rust_core.wji` declare (`@lowers`).
+    fn try_entry_assignment(
+        &mut self,
+        target: &Expression,
+        value: &Expression,
+        op: Option<&CompoundOp>,
+    ) -> PResult<Option<Vec<PStmt>>> {
         let inner = match target {
-            Expression::Unary { op: UnaryOp::Deref, operand, .. } => *operand,
+            Expression::Unary {
+                op: UnaryOp::Deref,
+                operand,
+                ..
+            } => *operand,
             other => other,
         };
-        let Expression::MethodCall { object, method, arguments, .. } = inner else { return Ok(None) };
-        if method != "or_insert" && method != "or_default" {
+        let Expression::MethodCall {
+            object,
+            method,
+            arguments,
+            ..
+        } = inner
+        else {
             return Ok(None);
-        }
-        let Expression::MethodCall { object: map_e, method: m2, arguments: kargs, .. } = *object else { return Ok(None) };
-        if m2 != "entry" || kargs.len() != 1 {
-            return Ok(None);
-        }
-        let map = self.expr(map_e, None)?;
-        let Ty::Map(kt, vt) = map.ty.clone() else { return self.err("entry() on non-map") };
-        let key = self.expr(kargs[0].1, Some(&kt))?;
-        let default = match arguments.first() {
-            Some((_, d)) => self.expr(d, Some(&vt))?,
-            None => return self.err("or_default() entries are not supported"),
         };
+        let Expression::MethodCall {
+            object: map_e,
+            method: entry,
+            arguments: kargs,
+            ..
+        } = *object
+        else {
+            return Ok(None);
+        };
+        let ([(_, key_e)], [(_, default_e)]) = (kargs.as_slice(), arguments.as_slice()) else {
+            return Ok(None);
+        };
+        let map = self.expr(map_e, None)?;
+        let Ty::Map(kt, vt) = self.resolve_for_dispatch(&map.ty) else {
+            return Ok(None);
+        };
+        if self
+            .env
+            .surface
+            .chained_form(&Ty::Map(kt.clone(), vt.clone()), entry, method)
+            != Some(Form::EntryPlace)
+        {
+            return Ok(None);
+        }
+        let key = self.expr(key_e, Some(&kt))?;
+        let default = self.expr(default_e, Some(&vt))?;
         let tmp = self.fresh("k");
         let key_ty = (*kt).clone();
         let key_local = PExpr::new(key_ty.clone(), PK::Local(tmp.clone()));

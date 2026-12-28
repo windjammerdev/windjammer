@@ -804,7 +804,7 @@ go	conformance	stdlib/json_operations	build
 go	conformance	stdlib/string_operations	pass
 go	conformance	stdlib/subprocess_echo	build
 go	conformance	stdlib/vec_operations	pass
-go	conformance	types/enums_and_matching	build
+go	conformance	types/enums_and_matching	pass
 go	conformance	types/structs_and_methods	pass
 go	conformance	types/traits_and_generics	pass
 go	conformance	values/clone_semantics	pass

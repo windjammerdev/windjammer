@@ -69,7 +69,6 @@ go	conformance	control_flow/control_flow	go vet or go build rejected the generat
 go	conformance	stdlib/async_runtime	Error: unsupported on this backend: unknown associated function `async_runtime::sleep_ms_blocking` (line 10)
 go	conformance	stdlib/json_operations	Error: unsupported on this backend: unknown associated function `json::parse` (line 13)
 go	conformance	stdlib/subprocess_echo	Error: unsupported on this backend: unknown associated function `subprocess::spawn` (line 11)
-go	conformance	types/enums_and_matching	Error: unsupported on this backend: a type could not be inferred (add a type annotation)
 go	spec	attributes/SPEC-ATTR-002	Error: unsupported on this backend: unknown associated function `Cfg::default` (line 7)
 go	spec	collections/SPEC-COLL-012	Error: unsupported on this backend: built-in method `Iter<Vec<_>>::flatten` is not supported (line 40)
 go	spec	concurrency/SPEC-CONC-001	Error: unsupported on this backend: async/await/spawn (line 5)

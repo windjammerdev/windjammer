@@ -7,6 +7,7 @@ use crate::codegen::portable::ir::*;
 use crate::codegen::portable::ty::{from_ast, Ty};
 use crate::intrinsics::Intrinsic;
 use crate::parser::{Expression, Type};
+use crate::stdlib_surface::lowering::{ContextKind, Form};
 
 type Args<'a> = [(Option<String>, &'a Expression<'a>)];
 
@@ -146,7 +147,13 @@ impl<'e> Lowerer<'e> {
     }
 
     /// Lower arguments against a signature, inferring generics; returns (args, return type).
-    fn lower_args_sig(&mut self, sig: &FnSig, args: &Args, want: Option<&Ty>, skip_self: bool) -> PResult<(Vec<PExpr>, Ty)> {
+    pub(super) fn lower_args_sig(
+        &mut self,
+        sig: &FnSig,
+        args: &Args,
+        want: Option<&Ty>,
+        skip_self: bool,
+    ) -> PResult<(Vec<PExpr>, Ty)> {
         let _ = skip_self;
         let mut bound = vec![Ty::Unknown; sig.type_params.len()];
         if let Some(w) = want {
@@ -171,10 +178,13 @@ impl<'e> Lowerer<'e> {
         }
         let owner = self.env.aliases.strip_modules(&owner).unwrap_or(owner);
         let owner = self.env.aliases.nominal(&owner).unwrap_or(owner);
-        // `Box<T>` / `Rc<T>` / `Arc<T>` are erased to `T` (values are already heap objects or
-        // copied by value semantics), so `Box::new(x)` is `x`.
-        if matches!(owner.as_str(), "Box" | "Rc" | "Arc") && name == "new" && args.len() == 1 && !self.env.structs.contains_key(&owner) {
-            let v = self.expr(args[0].1, want)?;
+        // `Box<T>` is erased to `T` (`@transparent` in `std/rust_core.wji`), so its constructor `Box::new(x)` is `x`.
+        if let ([(_, value)], true) = (
+            args,
+            self.env.aliases.std_type(&owner).is_some()
+                && self.env.surface.is_identity(&owner, name),
+        ) {
+            let v = self.expr(value, want)?;
             return Ok(self.own(v));
         }
         let module = owner.rsplit("::").next().unwrap_or(&owner).to_string();
@@ -319,26 +329,42 @@ impl<'e> Lowerer<'e> {
         }
     }
 
-    pub(super) fn method_call(&mut self, object: &Expression, method: &str, turbofish: Option<&[Type]>, args: &Args, want: Option<&Ty>) -> PResult<PExpr> {
+    pub(super) fn method_call(
+        &mut self,
+        object: &Expression,
+        method: &str,
+        turbofish: Option<&[Type]>,
+        args: &Args,
+        want: Option<&Ty>,
+    ) -> PResult<PExpr> {
+        self.method_result(object, method, turbofish, args, want)
+            .map(super::lent::value_of)
+    }
+
+    /// A method call; one of a method declared `-> &mut T` is a borrow of the place it names (`PK::BorrowMut`), which `let` binds
+    /// as an alias and every other use reads or writes ([`Self::method_call`]).
+    pub(super) fn method_result(
+        &mut self,
+        object: &Expression,
+        method: &str,
+        turbofish: Option<&[Type]>,
+        args: &Args,
+        want: Option<&Ty>,
+    ) -> PResult<PExpr> {
         // Quirk of the `match`-head parser: `recv.name::<T>(..)` arrives as `MethodCall { method: "", object: FieldAccess }`.
         if method.is_empty() {
-            if let Expression::FieldAccess { object: inner, field, .. } = object {
-                return self.method_call(inner, field, turbofish, args, want);
+            if let Expression::FieldAccess {
+                object: inner,
+                field,
+                ..
+            } = object
+            {
+                return self.method_result(inner, field, turbofish, args, want);
             }
         }
         let recv = self.expr(object, None)?;
         let rty = self.resolve_for_dispatch(&recv.ty);
         let recv = PExpr { ty: rty, ..recv };
-        // `x.into()` where the expected type has `impl From<X>`: that impl's `from`.
-        if method == "into" && args.is_empty() {
-            if let Some(Ty::Adt(target, _)) = want.map(|w| self.resolve(w)) {
-                if let Some(m) = self.pick_impl(&target, "from", Some(recv.ty.clone())) {
-                    let ty = want.cloned().unwrap_or(Ty::Unknown);
-                    let recv = self.own(recv);
-                    return Ok(PExpr::new(ty, PK::StaticCall { owner: target, name: m, args: vec![recv] }));
-                }
-            }
-        }
         if method == crate::parser::optional_chain::OPT_CHAIN {
             return self.optional_chain(recv, args);
         }
@@ -348,21 +374,24 @@ impl<'e> Lowerer<'e> {
         };
         let builtin_ordering = crate::codegen::portable::ordering::is_ordering(&recv.ty) && !self.env.enums.contains_key(crate::codegen::portable::ordering::NAME);
         if let Some((owner, targs)) = owner_ty.filter(|_| !builtin_ordering) {
-            // `Scratch::new_list()` is `Vec::new()` (Go cannot infer a type argument that only the return type mentions).
-            if method == "new_list" && args.is_empty() && super::arena::is_prelude_scratch(self.env, &owner) {
-                return self.path_call("Vec", "new", args, want);
-            }
-            if method == "get_mut" && args.len() == 1 && super::arena::is_prelude_arena(self.env, &owner) {
-                return self.arena_slot(recv, &targs, args);
-            }
             if let Some(sig) = self.env.method(&owner, method).cloned() {
                 return self.user_method(recv, &owner, &targs, method, &sig, args, want);
             }
-            if method == "clone" {
-                let ty = recv.ty.clone();
-                return Ok(PExpr::new(ty, PK::Copy(recv)));
+            // a method of a generic trait's impl (`impl Into<Label> for Meters`), registered under the impl's own name
+            if let Some(emitted) = self.pick_impl(&owner, method, want.cloned()) {
+                if let Some(sig) = self
+                    .env
+                    .method(&owner, &emitted)
+                    .filter(|s| s.recv.is_some())
+                    .cloned()
+                {
+                    return self.user_method(recv, &owner, &targs, &emitted, &sig, args, want);
+                }
             }
-            return self.err(format!("no method `{method}` on `{owner}`"));
+            return match self.std_form(&recv, method, args, want)? {
+                Some(value) => Ok(value),
+                None => self.err(format!("no method `{method}` on `{owner}`")),
+            };
         }
         if let Ty::Param(p) = &recv.ty {
             let traits = self.bounds.get(p).cloned().unwrap_or_default();
@@ -371,15 +400,15 @@ impl<'e> Lowerer<'e> {
                     return self.user_method(recv, &t, &[], method, &sig, args, want);
                 }
             }
-            if method == "clone" {
-                let ty = recv.ty.clone();
-                return Ok(PExpr::new(ty, PK::Copy(recv)));
-            }
             // `t.into()` for `T: Into<string>`: the std types that convert into a string are
             // the string types themselves (and `char`, a one-character string on JS), so it is
             // a checked conversion of the generic value to `string`.
-            let into_string = self.bounds.get(p).is_some_and(|b| b.iter().any(|t| t.replace(' ', "") == "Into<string>" || t.replace(' ', "") == "Into<String>"));
-            if method == "into" && args.is_empty() && into_string {
+            let converted = self.bounds.get(p).into_iter().flatten().find_map(|b| {
+                self.env
+                    .surface
+                    .bound_conversion(&super::expr::type_from_str(b)?, method)
+            });
+            if converted == Some(Ty::Str) && args.is_empty() {
                 return Ok(PExpr::new(Ty::Str, PK::Cast(self.own(recv), Ty::Str)));
             }
         }
@@ -391,36 +420,111 @@ impl<'e> Lowerer<'e> {
         let mut sig = sig.clone();
         let tp = self.env.structs.get(owner).map(|s| s.type_params.clone()).or_else(|| self.env.enums.get(owner).map(|e| e.type_params.clone())).unwrap_or_default();
         if !targs.is_empty() {
-            sig.params = sig.params.iter().map(|(n, t, m)| (n.clone(), t.subst(&tp, targs), *m)).collect();
+            sig.params = sig
+                .params
+                .iter()
+                .map(|(n, t, m)| (n.clone(), t.subst(&tp, targs), *m))
+                .collect();
             sig.ret = sig.ret.subst(&tp, targs);
         }
-        let recv = if sig.recv == Some(ParamMode::Value) { self.own(recv) } else { recv };
+        if sig.lends {
+            return self.lent_call(recv, owner, method, &sig, (&tp, targs), args);
+        }
+        let recv = if sig.recv == Some(ParamMode::Value) {
+            self.own(recv)
+        } else {
+            recv
+        };
         let (a, ret) = self.lower_args_sig(&sig, args, want, true)?;
-        Ok(PExpr::new(ret, PK::Method { recv, name: method.to_string(), args: a, res: Resolution::User { owner: owner.to_string() } }))
+        Ok(PExpr::new(
+            ret,
+            PK::Method {
+                recv,
+                name: method.to_string(),
+                args: a,
+                res: Resolution::User {
+                    owner: owner.to_string(),
+                },
+            },
+        ))
     }
 
-    fn builtin_method(&mut self, recv: PExpr, method: &str, turbofish: Option<&[Type]>, args: &Args, want: Option<&Ty>) -> PResult<PExpr> {
+    /// A call that the declaration it finds says is a form of the language, not a call (`@lowers` in `std/rust_core.wji`): a copy,
+    /// a range index, a conversion. `None` for any other call.
+    fn std_form(
+        &mut self,
+        recv: &PExpr,
+        method: &str,
+        args: &Args,
+        want: Option<&Ty>,
+    ) -> PResult<Option<PExpr>> {
+        let Some(form) = self.env.surface.form(&recv.ty, method) else {
+            return Ok(None);
+        };
+        let ty = recv.ty.clone();
+        Ok(match (form, args) {
+            // an iterator is a position in a sequence, not a value to copy
+            (Form::Copy, []) if !matches!(ty, Ty::Iter(_)) => {
+                Some(PExpr::new(ty, PK::Copy(recv.clone())))
+            }
+            // `v[a..b]` / `s[a..]` (the parser's `.slice(a, b)`): byte offsets on strings
+            (Form::RangeIndex, [(_, start), (_, end)]) => {
+                let (a, b) = (
+                    self.expr(start, Some(&Ty::usize()))?,
+                    self.expr(end, Some(&Ty::usize()))?,
+                );
+                let (a, b) = (self.ensure_usize(a), self.ensure_usize(b));
+                let range = PExpr::new(
+                    Ty::Range(Box::new(Ty::usize())),
+                    PK::Range {
+                        start: a,
+                        end: b,
+                        inclusive: false,
+                    },
+                );
+                Some(PExpr::new(ty, PK::Index(recv.clone(), range)))
+            }
+            // `x.into()` where the expected type has `impl From<X>`: that impl's `from`
+            (Form::Conversion, []) => {
+                let Some(Ty::Adt(target, _)) = want.map(|w| self.resolve(w)) else {
+                    return Ok(None);
+                };
+                let Some(from) = self.pick_impl(&target, "from", Some(ty)) else {
+                    return Ok(None);
+                };
+                let value = self.own(recv.clone());
+                Some(PExpr::new(
+                    want.cloned().unwrap_or(Ty::Unknown),
+                    PK::StaticCall {
+                        owner: target,
+                        name: from,
+                        args: vec![value],
+                    },
+                ))
+            }
+            _ => None,
+        })
+    }
+
+    fn builtin_method(
+        &mut self,
+        recv: PExpr,
+        method: &str,
+        turbofish: Option<&[Type]>,
+        args: &Args,
+        want: Option<&Ty>,
+    ) -> PResult<PExpr> {
         if recv.ty.is_unknown() {
             return self.err(format!("cannot infer receiver type for `.{method}()` (annotate the variable or closure parameter)"));
         }
-        if matches!(method, "clone" | "to_owned") && !matches!(recv.ty, Ty::Iter(_)) {
-            let ty = recv.ty.clone();
-            return Ok(PExpr::new(ty, PK::Copy(recv)));
+        if let Some(value) = self.std_form(&recv, method, args, want)? {
+            return Ok(value);
         }
-        // `v[a..b]` / `s[a..]` (the parser's `.slice(a, b)`): a range index (byte offsets on strings).
-        if method == "slice" && args.len() == 2 && matches!(recv.ty, Ty::Vec(_) | Ty::Str) {
-            let (a, b) = (self.expr(args[0].1, Some(&Ty::usize()))?, self.expr(args[1].1, Some(&Ty::usize()))?);
-            let (a, b) = (self.ensure_usize(a), self.ensure_usize(b));
-            let range = PExpr::new(Ty::Range(Box::new(Ty::usize())), PK::Range { start: a, end: b, inclusive: false });
-            let ty = recv.ty.clone();
-            return Ok(PExpr::new(ty, PK::Index(recv, range)));
-        }
-        let tf = turbofish.and_then(|t| t.first()).map(|t| from_ast(t, &self.generics, &self.env.aliases));
-        let want_for_ret: Option<Ty> = match (method, &tf) {
-            ("parse", Some(t)) => Some(Ty::Result(Box::new(t.clone()), Box::new(Ty::Str))),
-            ("collect", Some(t)) | ("sum", Some(t)) | ("product", Some(t)) => Some(t.clone()),
-            _ => want.cloned(),
-        };
+        let tf = turbofish
+            .and_then(|t| t.first())
+            .map(|t| from_ast(t, &self.generics, &self.env.aliases));
+        let given = tf.and_then(|t| self.env.surface.turbofish_ret(&recv.ty, method, &t));
+        let want_for_ret: Option<Ty> = given.or_else(|| want.cloned());
         let mut lowered: Vec<PExpr> = Vec::new();
         for (i, (_, a)) in args.iter().enumerate() {
             let w = builtins::arg_want(&self.env.surface, &recv.ty, method, i, &lowered);
@@ -428,22 +532,52 @@ impl<'e> Lowerer<'e> {
             if let Some(w) = &w {
                 self.constrain(w, &v.ty);
             }
-            lowered.push(if builtins::stores_arg(&self.env.surface, &recv.ty, method, i) { self.own(v) } else { v });
+            lowered.push(
+                if builtins::stores_arg(&self.env.surface, &recv.ty, method, i) {
+                    self.own(v)
+                } else {
+                    v
+                },
+            );
         }
-        let ty = builtins::ret_ty(&self.env.surface, &recv.ty, method, &lowered, want_for_ret.as_ref());
-        let Some(mut ty) = ty else { return self.err(format!("built-in method `{}::{method}` is not supported", recv.ty.describe())) };
-        if method == "collect" && ty == Ty::Vec(Box::new(Ty::Unknown)) {
-            ty = Ty::Vec(Box::new(recv.ty.elem().unwrap_or(Ty::Unknown)));
-        }
-        if method == "collect" {
+        let ty = builtins::ret_ty(
+            &self.env.surface,
+            &recv.ty,
+            method,
+            &lowered,
+            want_for_ret.as_ref(),
+        );
+        let Some(mut ty) = ty else {
+            return self.err(format!(
+                "built-in method `{}::{method}` is not supported",
+                recv.ty.describe()
+            ));
+        };
+        let row = self.env.surface.row(&recv.ty, method);
+        // gathered into a collection (`collect`): its elements are the receiver's
+        if row.is_some_and(|r| r.from_context == Some(ContextKind::Collection)) {
+            if ty == Ty::Vec(Box::new(Ty::Unknown)) {
+                ty = Ty::Vec(Box::new(recv.ty.elem().unwrap_or(Ty::Unknown)));
+            }
             if let (Some(src), Some(dst)) = (recv.ty.elem(), ty.elem()) {
                 self.constrain(&dst, &src);
             }
         }
-        let ty = refine_container(ty, &recv, method, &lowered);
-        // SPEC-NUM-014: a length is usable as `int` (`i < v.len()` with `i: int`, `-> int { v.len() }`).
-        let ty = if matches!(method, "len" | "count" | "capacity") && ty == Ty::usize() { self.len_var() } else { ty };
-        Ok(PExpr::new(ty, PK::Method { recv, name: method.to_string(), args: lowered, res: Resolution::Builtin }))
+        // SPEC-NUM-014: a length (declared `-> usize`) is usable as `int` (`i < v.len()` with `i: int`, `-> int { v.len() }`).
+        let ty = if row.is_some_and(|r| r.returns_usize) {
+            self.len_var()
+        } else {
+            ty
+        };
+        Ok(PExpr::new(
+            ty,
+            PK::Method {
+                recv,
+                name: method.to_string(),
+                args: lowered,
+                res: Resolution::Builtin,
+            },
+        ))
     }
 
     /// Deprecated `name!(..)` macro nodes the parser left in the AST (`format!`, `vec![..]`, and
@@ -452,17 +586,6 @@ impl<'e> Lowerer<'e> {
         match Intrinsic::from_macro_name(name) {
             Some(intr) => self.intrinsic(intr, args, is_repeat, want),
             None => self.err(format!("macro `{name}!`")),
-        }
-    }
-}
-
-/// Fill `Unknown` holes of a builtin result type from the receiver/args (e.g. `Vec::new()` elem).
-fn refine_container(ty: Ty, recv: &PExpr, method: &str, args: &[PExpr]) -> Ty {
-    match (&ty, method) {
-        (Ty::Option(inner), "get" | "first" | "last") if inner.is_unknown() => recv.ty.elem().map(|t| Ty::Option(Box::new(t))).unwrap_or(ty),
-        _ => {
-            let _ = args;
-            ty
         }
     }
 }

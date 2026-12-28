@@ -1,12 +1,14 @@
 //! Program-wide symbol tables used while lowering (types of items, never of locals).
 
 use super::alias::Aliases;
-use super::ir::{PExpr, ParamMode};
+use super::ir::{PExpr, PResult, ParamMode};
 use super::ty::{from_ast, Ty};
 use crate::analyzer::{OwnershipMode, SignatureRegistry};
-use crate::parser::{EnumVariantData, FunctionDecl, Item, Program};
 use crate::ir::stdlib_tables::CoreSurface;
-use crate::stdlib_surface::lowering::{ContextKind, CoreType, LoweringTable};
+use crate::parser::{EnumVariantData, FunctionDecl, Item, Program};
+use crate::stdlib_surface::lowering::{
+    ContextKind, CoreType, Form, LoweringTable, PortableType, Row,
+};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
@@ -15,6 +17,8 @@ pub struct FnSig {
     pub recv: Option<ParamMode>,
     pub params: Vec<(String, Ty, ParamMode)>,
     pub ret: Ty,
+    /// Declared `-> &mut T`: a call is the place the body names, not a value (`lower::lent`).
+    pub lends: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -46,7 +50,99 @@ pub struct StdSurface {
 
 impl StdSurface {
     pub fn shared() -> StdSurface {
-        StdSurface { core: crate::ir::stdlib_tables::shared_core_surface(), lowering: crate::ir::stdlib_tables::shared_lowering() }
+        StdSurface {
+            core: crate::ir::stdlib_tables::shared_core_surface(),
+            lowering: crate::ir::stdlib_tables::shared_lowering(),
+        }
+    }
+
+    /// The names of this surface alone: a declaration of std is read without any program in scope.
+    fn names(&self) -> Aliases {
+        Aliases::of_std(self.lowering)
+    }
+
+    /// What `recv.name(..)` is when the lowering rewrites the call itself (`@lowers` on the declaration the call finds).
+    pub fn form(&self, recv: &Ty, name: &str) -> Option<Form> {
+        self.lowering.form(core_type(recv), name)
+    }
+
+    /// What `recv.first(..).second(..)` is when `first` is a form that gives a value only `second` consumes (`m.entry(k).or_insert(v)`):
+    /// the form of `second` on the type `first` is declared to give.
+    pub fn chained_form(&self, recv: &Ty, first: &str, second: &str) -> Option<Form> {
+        if self.form(recv, first)? != Form::MapEntry {
+            return None;
+        }
+        let (owner, _) = self.owner_of(recv, first)?;
+        let (.., ret) = self.core.declared(owner.trait_name(), first)?;
+        match ret? {
+            crate::parser::Type::Parameterized(given, _) => self.lowering.form_on(&given, second),
+            _ => None,
+        }
+    }
+
+    /// The type a value of `T: bound` is converted to by `name` (`into` of `T: Into<string>`): the bound's trait declares it as a
+    /// conversion that gives the trait's own argument.
+    pub fn bound_conversion(&self, bound: &crate::parser::Type, name: &str) -> Option<Ty> {
+        let crate::parser::Type::Parameterized(trait_name, args) = bound else {
+            return None;
+        };
+        if self.lowering.form_on(trait_name, name)? != Form::Conversion {
+            return None;
+        }
+        let (type_generics, _, _, ret) = self.core.declared(trait_name, name)?;
+        let args: Vec<Ty> = args
+            .iter()
+            .map(|a| from_ast(a, &[], &self.names()))
+            .collect();
+        Some(from_ast(&ret?, &type_generics, &self.names()).subst(&type_generics, &args))
+    }
+
+    /// Whether `owner::name(x)` is `x`: a constructor of a type whose values are those of its argument (`@transparent`), declared to
+    /// take that argument (`fn new(value: T) -> Box<T>`).
+    pub fn is_identity(&self, owner: &str, name: &str) -> bool {
+        if self.lowering.portable_type(owner) != Some(PortableType::Transparent) {
+            return false;
+        }
+        let Some((type_generics, method_generics, params, Some(ret))) =
+            self.core.declared_static(owner, name)
+        else {
+            return false;
+        };
+        let ty = |t| from_ast(t, &type_generics, &self.names());
+        method_generics.is_empty() && matches!(params.as_slice(), [p] if ty(p) == ty(&ret))
+    }
+
+    /// The row of `recv.name(..)`: the declaration the call finds, with its shape and rules.
+    pub fn row(&self, recv: &Ty, name: &str) -> Option<&'static Row> {
+        self.lowering
+            .lookup(core_type(recv), name)
+            .map(|(_, row)| row)
+    }
+
+    /// The result type that the turbofish of `recv.name::<F>()` fixes: `F` itself for a call that takes its type from the context
+    /// (`collect::<Vec<i32>>()`), else the declared result with the method's own generic given (`parse::<i32>()` is a
+    /// `Result<i32, string>`). `None` when the declaration has nothing to give it to.
+    pub fn turbofish_ret(&self, recv: &Ty, name: &str, given: &Ty) -> Option<Ty> {
+        if self.row(recv, name)?.from_context.is_some() {
+            return Some(given.clone());
+        }
+        let (owner, recv_args) = self.owner_of(recv, name)?;
+        let (type_generics, method_generics, _, ret) =
+            self.core.declared(owner.trait_name(), name)?;
+        let generic = method_generics.first()?;
+        let generics: Vec<String> = type_generics
+            .iter()
+            .chain(&method_generics)
+            .cloned()
+            .collect();
+        let ret = from_ast(&ret?, &generics, &self.names());
+        if !mentions(&ret, generic) {
+            return None;
+        }
+        Some(
+            ret.subst(std::slice::from_ref(generic), std::slice::from_ref(given))
+                .subst(&type_generics, &recv_args),
+        )
     }
 
     /// The result type the declaration in `std/rust_core.wji` gives `recv.name(args)` for a float, integer, char, string,
@@ -54,11 +150,19 @@ impl StdSurface {
     /// `E`); `None` when the surface declares no such method. A method generic is bound from the arguments (`map<U>`
     /// takes `U` from the closure's result type) and then from the expected result `want` (`parse<F>`: `Result<i32, string>`
     /// binds `F = i32`).
-    pub fn declared_ret(&self, recv: &Ty, name: &str, args: &[PExpr], want: Option<&Ty>) -> Option<Ty> {
+    pub fn declared_ret(
+        &self,
+        recv: &Ty,
+        name: &str,
+        args: &[PExpr],
+        want: Option<&Ty>,
+    ) -> Option<Ty> {
         // Only a numeric method with a row: the width traits (`f32::to_bits`) are declared too, but have no lowering yet.
-        if let Some((receiver, _core_type)) = numeric_receiver(recv).filter(|(_, ct)| self.lowering.row(*ct, name).is_some()) {
+        if let Some((receiver, _core_type)) =
+            numeric_receiver(recv).filter(|(_, ct)| self.lowering.row(*ct, name).is_some())
+        {
             let ret = self.core.method_signature(&receiver, name, &[])?.ret?;
-            return Some(from_ast(&ret, &[], &Aliases::default()));
+            return Some(from_ast(&ret, &[], &self.names()));
         }
         // the type's own rows, the types it adapts (a list has the iterator's), then what every value has (`Any<T>`, `T` the receiver)
         let (owner, recv_args) = self.owner_of(recv, name)?;
@@ -82,23 +186,37 @@ impl StdSurface {
 
     /// [`Self::declared_arg`] with the arguments before `index` known: a method generic they fix (`fold<A>(init: A, f: fn(A, T) -> A)`:
     /// `A` is the type of `init`) is fixed in the parameter's type too.
-    pub fn declared_arg_after(&self, recv: &Ty, name: &str, index: usize, prev: &[PExpr]) -> Option<Ty> {
+    pub fn declared_arg_after(
+        &self,
+        recv: &Ty,
+        name: &str,
+        index: usize,
+        prev: &[PExpr],
+    ) -> Option<Ty> {
         if *recv == Ty::Str && self.lowering.row(CoreType::String, name).is_some() {
-            let (_, generics, params, _) = self.core.declared(CoreType::String.trait_name(), name)?;
-            return Some(from_ast(params.get(index)?, &generics, &Aliases::default()));
+            let (_, generics, params, _) =
+                self.core.declared(CoreType::String.trait_name(), name)?;
+            return Some(from_ast(params.get(index)?, &generics, &self.names()));
         }
-        if let Some((receiver, _)) = numeric_receiver(recv).filter(|(_, ct)| self.lowering.row(*ct, name).is_some()) {
+        if let Some((receiver, _)) =
+            numeric_receiver(recv).filter(|(_, ct)| self.lowering.row(*ct, name).is_some())
+        {
             // a numeric method's parameter is the receiver's own type or the type it declares (`pow` takes a `u32`)
             let sig = self.core.method_signature(&receiver, name, &[])?;
-            return Some(from_ast(sig.params.get(index)?, &[], &Aliases::default()));
+            return Some(from_ast(sig.params.get(index)?, &[], &self.names()));
         }
         let (core_type, recv_args) = self.owner_of(recv, name)?;
         if core_type == CoreType::Char {
             return None;
         }
-        let (type_generics, method_generics, params, _) = self.core.declared(core_type.trait_name(), name)?;
-        let generics: Vec<String> = type_generics.iter().chain(&method_generics).cloned().collect();
-        let want = from_ast(params.get(index)?, &generics, &Aliases::default());
+        let (type_generics, method_generics, params, _) =
+            self.core.declared(core_type.trait_name(), name)?;
+        let generics: Vec<String> = type_generics
+            .iter()
+            .chain(&method_generics)
+            .cloned()
+            .collect();
+        let want = from_ast(params.get(index)?, &generics, &self.names());
         if matches!(&want, Ty::Param(n) if method_generics.contains(n)) {
             return None;
         }
@@ -108,11 +226,25 @@ impl StdSurface {
         // information: it makes `if c { Some(x) } else { None }` an untypable body).
         let mut bound: Vec<Option<Ty>> = vec![None; generics.len()];
         for (param, arg) in params.iter().zip(prev) {
-            bind_generics(&from_ast(param, &generics, &Aliases::default()), &arg.ty, &generics, &mut bound, true);
+            bind_generics(
+                &from_ast(param, &generics, &self.names()),
+                &arg.ty,
+                &generics,
+                &mut bound,
+                true,
+            );
         }
-        let fixed: Vec<(String, Ty)> = generics.iter().zip(bound).skip(type_generics.len()).filter_map(|(g, b)| Some((g.clone(), b.filter(informs)?))).collect();
+        let fixed: Vec<(String, Ty)> = generics
+            .iter()
+            .zip(bound)
+            .skip(type_generics.len())
+            .filter_map(|(g, b)| Some((g.clone(), b.filter(informs)?)))
+            .collect();
         let ty = want.subst(&type_generics, &recv_args);
-        let ty = ty.subst(&fixed.iter().map(|(g, _)| g.clone()).collect::<Vec<_>>(), &fixed.iter().map(|(_, t)| t.clone()).collect::<Vec<_>>());
+        let ty = ty.subst(
+            &fixed.iter().map(|(g, _)| g.clone()).collect::<Vec<_>>(),
+            &fixed.iter().map(|(_, t)| t.clone()).collect::<Vec<_>>(),
+        );
         let open = |t: &Ty| {
             if !method_generics.iter().any(|g| mentions(t, g)) {
                 return t.clone();
@@ -144,19 +276,40 @@ impl StdSurface {
     /// owner when it is a primitive (`Integer<T>` of `i64`: `T` is `i64`), else from the expected type (`HashMap<K, V>`
     /// against `Map<string, i32>`), and stay unknown when nothing says (`Vec::new()` alone is a `Vec<?>`); the function's own
     /// generics from the arguments. `None` when the surface declares no such function with rules.
-    pub fn declared_static_ret(&self, owner: &str, name: &str, args: &[PExpr], want: Option<&Ty>) -> Option<Ty> {
+    pub fn declared_static_ret(
+        &self,
+        owner: &str,
+        name: &str,
+        args: &[PExpr],
+        want: Option<&Ty>,
+    ) -> Option<Ty> {
         let (trait_name, _) = self.lowering.static_row(owner, name)?;
-        let (type_generics, method_generics, params, ret) = self.core.declared_static(trait_name, name)?;
+        let (type_generics, method_generics, params, ret) =
+            self.core.declared_static(trait_name, name)?;
         let ret = ret.unwrap_or(crate::parser::Type::Tuple(vec![]));
-        let generics: Vec<String> = type_generics.iter().chain(&method_generics).cloned().collect();
-        let ty = from_ast(&ret, &generics, &Aliases::default());
+        let generics: Vec<String> = type_generics
+            .iter()
+            .chain(&method_generics)
+            .cloned()
+            .collect();
+        let ty = from_ast(&ret, &generics, &self.names());
         let mut bound: Vec<Option<Ty>> = vec![None; generics.len()];
-        let owner_ty = from_ast(&crate::parser::Type::Custom(owner.to_string()), &[], &Aliases::default());
+        let owner_ty = from_ast(
+            &crate::parser::Type::Custom(owner.to_string()),
+            &[],
+            &self.names(),
+        );
         if type_generics.len() == 1 && !matches!(owner_ty, Ty::Adt(..)) {
             bound[0] = Some(owner_ty);
         }
         for (param, arg) in params.iter().zip(args) {
-            bind_generics(&from_ast(param, &generics, &Aliases::default()), &arg.ty, &generics, &mut bound, true);
+            bind_generics(
+                &from_ast(param, &generics, &self.names()),
+                &arg.ty,
+                &generics,
+                &mut bound,
+                true,
+            );
         }
         if let Some(want) = want {
             bind_generics(&ty, want, &generics, &mut bound, false);
@@ -166,13 +319,21 @@ impl StdSurface {
     }
 
     /// The expected type of argument `index` of `owner::name(..)` as the declaration gives it (`String::from` takes a string,
-    /// `from_str_radix` a `u32` radix); `None` for a bare function generic (`i64::from(x)` takes anything) or no such function.
+    /// `from_str_radix` a `u32` radix); `None` for a bare generic (`i64::from(x)` takes anything) or no such function.
     pub fn declared_static_arg(&self, owner: &str, name: &str, index: usize) -> Option<Ty> {
         let (trait_name, _) = self.lowering.static_row(owner, name)?;
-        let (type_generics, method_generics, params, _) = self.core.declared_static(trait_name, name)?;
-        let generics: Vec<String> = type_generics.iter().chain(&method_generics).cloned().collect();
-        let want = from_ast(params.get(index)?, &generics, &Aliases::default());
-        (!matches!(&want, Ty::Param(_))).then_some(want).map(|t| t.subst(&generics, &vec![Ty::Unknown; generics.len()])).filter(informs)
+        let (type_generics, method_generics, params, _) =
+            self.core.declared_static(trait_name, name)?;
+        let generics: Vec<String> = type_generics
+            .iter()
+            .chain(&method_generics)
+            .cloned()
+            .collect();
+        let want = from_ast(params.get(index)?, &generics, &self.names());
+        (!matches!(&want, Ty::Param(_)))
+            .then_some(want)
+            .map(|t| t.subst(&generics, &vec![Ty::Unknown; generics.len()]))
+            .filter(informs)
     }
 
     /// The declared result of `name` on a type of `std/rust_core.wji` whose generics (`recv_args` for the trait's, then
@@ -191,12 +352,21 @@ impl StdSurface {
                 return Some(want.clone());
             }
         }
-        let (type_generics, method_generics, params, ret) = self.core.declared(core_type.trait_name(), name)?;
-        let Some(ret) = ret else { return Some(Ty::Unit) };
-        let generics: Vec<String> = type_generics.iter().chain(&method_generics).cloned().collect();
-        let ty = match from_ast(&ret, &generics, &Aliases::default()) {
+        let (type_generics, method_generics, params, ret) =
+            self.core.declared(core_type.trait_name(), name)?;
+        let Some(ret) = ret else {
+            return Some(Ty::Unit);
+        };
+        let generics: Vec<String> = type_generics
+            .iter()
+            .chain(&method_generics)
+            .cloned()
+            .collect();
+        let ty = match from_ast(&ret, &generics, &self.names()) {
             // `Iterator<T>` is the portable type of a lazy sequence
-            Ty::Adt(n, mut args) if n == crate::ir::stdlib_tables::ITERATOR && args.len() == 1 => Ty::Iter(Box::new(args.remove(0))),
+            Ty::Adt(n, mut args) if n == crate::ir::stdlib_tables::ITERATOR && args.len() == 1 => {
+                Ty::Iter(Box::new(args.remove(0)))
+            }
             other => other,
         };
         if generics.is_empty() {
@@ -207,7 +377,13 @@ impl StdSurface {
             *slot = Some(t.clone());
         }
         for (param, arg) in params.iter().zip(args) {
-            bind_generics(&from_ast(param, &generics, &Aliases::default()), &arg.ty, &generics, &mut bound, true);
+            bind_generics(
+                &from_ast(param, &generics, &self.names()),
+                &arg.ty,
+                &generics,
+                &mut bound,
+                true,
+            );
         }
         if let Some(want) = want {
             bind_generics(&ty, want, &generics, &mut bound, false);
@@ -273,7 +449,13 @@ pub fn iterated(t: &Ty) -> Option<Ty> {
 /// `Result<i32, string>` binds `F = i32`; `fn(T) -> U` against a closure type binds `U` to its result). The first binding
 /// of a generic wins. `lenient`: an argument whose type is not known yet (`Unknown`) binds every generic the pattern mentions
 /// to `Unknown` (a closure whose result is not known types the call as not known, it does not make it untypable).
-fn bind_generics(pattern: &Ty, found: &Ty, generics: &[String], bound: &mut [Option<Ty>], lenient: bool) {
+pub(crate) fn bind_generics(
+    pattern: &Ty,
+    found: &Ty,
+    generics: &[String],
+    bound: &mut [Option<Ty>],
+    lenient: bool,
+) {
     if lenient && *found == Ty::Unknown && !matches!(pattern, Ty::Param(_)) {
         let mut names = Vec::new();
         mentioned(pattern, &mut names);
@@ -317,6 +499,14 @@ fn bind_generics(pattern: &Ty, found: &Ty, generics: &[String], bound: &mut [Opt
             }
             bind_generics(pr, wr, generics, bound, lenient);
         }
+        (Ty::Tuple(ps), Ty::Tuple(ws)) if ps.len() == ws.len() => ps
+            .iter()
+            .zip(ws)
+            .for_each(|(p, w)| bind_generics(p, w, generics, bound, lenient)),
+        (Ty::Adt(n, ps), Ty::Adt(m, ws)) if n == m => ps
+            .iter()
+            .zip(ws)
+            .for_each(|(p, w)| bind_generics(p, w, generics, bound, lenient)),
         _ => {}
     }
 }
@@ -334,7 +524,7 @@ fn informs(t: &Ty) -> bool {
 }
 
 /// Whether a type mentions the generic `name`.
-fn mentions(t: &Ty, name: &str) -> bool {
+pub(crate) fn mentions(t: &Ty, name: &str) -> bool {
     let mut names = Vec::new();
     mentioned(t, &mut names);
     names.iter().any(|n| n == name)
@@ -381,6 +571,16 @@ pub struct ItemEnv {
     pub std_modules: crate::codegen::portable::std_modules::StdModules,
     /// `type` aliases and module names of the program (explicit state for `ty::from_ast`).
     pub aliases: Aliases,
+    /// The place each method declared `-> &mut T` names, by (owner, method): what a call of it is lowered to.
+    pub places: HashMap<(String, String), PResult<LentPlace>>,
+}
+
+/// The place a method declared `-> &mut T` names, in terms of its `self` and parameters (locals of `place`).
+#[derive(Debug, Clone)]
+pub struct LentPlace {
+    /// The local names of the parameters, in order.
+    pub params: Vec<String>,
+    pub place: PExpr,
 }
 
 /// Emitted name of a method of a generic-trait impl: `from` in `impl From<string> for E` is
@@ -443,7 +643,19 @@ fn modes_for(key: &str, decl: &FunctionDecl, reg: Option<&SignatureRegistry>) ->
     (recv, modes)
 }
 
-fn sig_of(decl: &FunctionDecl, key: &str, reg: Option<&SignatureRegistry>, outer: &[String], self_ty: Option<&Ty>, al: &Aliases) -> FnSig {
+/// Declared to return a mutable reference.
+fn lends(ret: Option<&crate::parser::Type>) -> bool {
+    matches!(ret, Some(crate::parser::Type::MutableReference(_)))
+}
+
+fn sig_of(
+    decl: &FunctionDecl,
+    key: &str,
+    reg: Option<&SignatureRegistry>,
+    outer: &[String],
+    self_ty: Option<&Ty>,
+    al: &Aliases,
+) -> FnSig {
     let mut generics: Vec<String> = outer.to_vec();
     generics.extend(decl.type_params.iter().map(|t| t.name.clone()));
     let (recv, modes) = modes_for(key, decl, reg);
@@ -452,10 +664,26 @@ fn sig_of(decl: &FunctionDecl, key: &str, reg: Option<&SignatureRegistry>, outer
         .iter()
         .enumerate()
         .filter(|(_, p)| p.name != "self")
-        .map(|(i, p)| (p.name.clone(), fix_self(from_ast(&p.type_, &generics, al), self_ty), modes[i]))
+        .map(|(i, p)| {
+            (
+                p.name.clone(),
+                fix_self(from_ast(&p.type_, &generics, al), self_ty),
+                modes[i],
+            )
+        })
         .collect();
-    let ret = decl.return_type.as_ref().map(|t| fix_self(from_ast(t, &generics, al), self_ty)).unwrap_or(Ty::Unit);
-    FnSig { type_params: generics, recv, params, ret }
+    let ret = decl
+        .return_type
+        .as_ref()
+        .map(|t| fix_self(from_ast(t, &generics, al), self_ty))
+        .unwrap_or(Ty::Unit);
+    FnSig {
+        type_params: generics,
+        recv,
+        params,
+        ret,
+        lends: lends(decl.return_type.as_ref()),
+    }
 }
 
 impl ItemEnv {
@@ -477,7 +705,8 @@ impl ItemEnv {
             without_facts: false,
             trait_impls: HashMap::new(),
             std_modules: Default::default(),
-            aliases: Aliases::from_program(program),
+            places: HashMap::new(),
+            aliases: Aliases::from_program(program, surface.lowering),
         };
         // Traits first so impls can inherit default-method signatures regardless of source order.
         for item in &program.items {
@@ -612,9 +841,29 @@ fn trait_sig(m: &crate::parser::TraitMethod, trait_name: &str, al: &Aliases) -> 
     };
     FnSig {
         type_params: vec![],
-        recv: if has_self { Some(mode(&m.parameters[0])) } else { None },
-        params: m.parameters.iter().filter(|p| p.name != "self").map(|p| (p.name.clone(), fix_self(from_ast(&p.type_, &[], al), Some(&self_ty)), ParamMode::Value)).collect(),
-        ret: m.return_type.as_ref().map(|t| fix_self(from_ast(t, &[], al), Some(&self_ty))).unwrap_or(Ty::Unit),
+        recv: if has_self {
+            Some(mode(&m.parameters[0]))
+        } else {
+            None
+        },
+        params: m
+            .parameters
+            .iter()
+            .filter(|p| p.name != "self")
+            .map(|p| {
+                (
+                    p.name.clone(),
+                    fix_self(from_ast(&p.type_, &[], al), Some(&self_ty)),
+                    ParamMode::Value,
+                )
+            })
+            .collect(),
+        ret: m
+            .return_type
+            .as_ref()
+            .map(|t| fix_self(from_ast(t, &[], al), Some(&self_ty)))
+            .unwrap_or(Ty::Unit),
+        lends: lends(m.return_type.as_ref()),
     }
 }
 

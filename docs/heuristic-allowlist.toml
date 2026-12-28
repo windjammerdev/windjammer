@@ -63,14 +63,6 @@
 
 "src/codegen/javascript/emit/names.rs" = 3
 
-"src/codegen/portable/lower/arena.rs" = 5
-
-"src/codegen/portable/lower/call.rs" = 7
-
-"src/codegen/portable/lower/stmt.rs" = 4
-
-"src/codegen/portable/prelude.rs" = 2
-
 "src/codegen/rust/assignment_statement_generation.rs" = 2
 
 "src/codegen/rust/block_generation.rs" = 1
@@ -275,12 +267,6 @@
 "src/codegen/backend.rs" = 11
 
 "src/codegen/javascript/emit/refs.rs" = 2
-
-"src/codegen/portable/lower/call.rs" = 3
-
-"src/codegen/portable/lower/fmt.rs" = 6
-
-"src/codegen/portable/ty.rs" = 15
 
 "src/codegen/rust/backend.rs" = 1
 

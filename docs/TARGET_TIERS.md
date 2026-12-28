@@ -10,7 +10,7 @@ What each backend can run today, measured by the conformance programs (`tests/co
 | rust | Tier 2 | 27/28 | 222/231 | 10 | 0 |
 | javascript | Tier 2 | 20/28 | 204/231 | 35 | 0 |
 | typescript | Tier 2 | 20/28 | 204/231 | 35 | 0 |
-| go | Tier 2 | 18/28 | 197/231 | 44 | 0 |
+| go | Tier 2 | 19/28 | 197/231 | 43 | 0 |
 | wasm | Tier 2 | 21/28 | 201/231 | 37 | 0 |
 | interpreter | Tier 2 | 26/28 | 231/231 | 2 | 0 |
 
@@ -118,7 +118,6 @@ The ledger is `tests/conformance/backend_ledger.tsv`: it only shrinks (`target_t
 - `conformance/stdlib/async_runtime` (build): Error: unsupported on this backend: unknown associated function `async_runtime::sleep_ms_blocking` (line 10)
 - `conformance/stdlib/json_operations` (build): Error: unsupported on this backend: unknown associated function `json::parse` (line 13)
 - `conformance/stdlib/subprocess_echo` (build): Error: unsupported on this backend: unknown associated function `subprocess::spawn` (line 11)
-- `conformance/types/enums_and_matching` (build): Error: unsupported on this backend: a type could not be inferred (add a type annotation)
 - `spec/attributes/SPEC-ATTR-002` (build): Error: unsupported on this backend: unknown associated function `Cfg::default` (line 7)
 - `spec/collections/SPEC-COLL-012` (build): Error: unsupported on this backend: built-in method `Iter<Vec<_>>::flatten` is not supported (line 40)
 - `spec/concurrency/SPEC-CONC-001` (build): Error: unsupported on this backend: async/await/spawn (line 5)

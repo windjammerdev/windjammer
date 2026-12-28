@@ -13,6 +13,7 @@ mod names;
 mod num;
 mod pat;
 mod stmt;
+mod type_args;
 mod types;
 
 use crate::codegen::portable::ir::*;
