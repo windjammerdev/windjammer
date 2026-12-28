@@ -142,7 +142,7 @@ See [docs/CONTRIBUTING-docs.md](docs/CONTRIBUTING-docs.md) section 7 for the det
 
 4. **Update documentation**
    - Update README.md if needed
-   - Update CHANGELOG.md for user-facing changes
+   - Add a `changelog.d/<name>.md` fragment for user-facing changes (see `changelog.d/README.md`); do not edit CHANGELOG.md
    - Add/update inline documentation
 
 5. **Push and create PR**

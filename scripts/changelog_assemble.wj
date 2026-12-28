@@ -1,0 +1,231 @@
+// Assembles the CHANGELOG fragments in changelog.d/ into the "Unreleased" section of CHANGELOG.md.
+// Every change that users see adds ONE new file there instead of editing CHANGELOG.md, so two pull requests never
+// touch the same lines. A fragment is a file `changelog.d/<name>.md`: the first line is the section heading
+// (`### Added`, `### Changed`, `### Fixed`, `### Removed`, `### Tests` or `### Improved`), the rest is one or more
+// bullets (`- **What changed.** Why it matters.`).
+// Usage: wj run --interpret --allow 'fs.read=**' --allow "fs.write=$PWD/CHANGELOG.md" --allow "fs.write=$PWD/changelog.d/**" \
+//          scripts/changelog_assemble.wj [--check | --print | --write] [repo-dir]
+//   --check  (default) validates every fragment; exit 1 on a bad one, 0 otherwise.
+//   --print  prints the assembled CHANGELOG.md to stdout, files untouched.
+//   --write  folds the fragments into CHANGELOG.md and removes them (the release step).
+use std::env
+use std::fs
+use std::process
+use std::strings
+
+const SECTIONS: Vec<string> = ["### Added", "### Changed", "### Fixed", "### Removed", "### Tests", "### Improved"]
+
+struct Fragment {
+    name: string,
+    heading: string,
+    body: Vec<string>,
+}
+
+fn load(dir: string) -> Vec<Fragment> {
+    let mut names: Vec<string> = Vec::new()
+    match fs.read_dir(dir + "/changelog.d") {
+        Ok(entries) => {
+            for e in entries {
+                let p = e.path()
+                if p.ends_with(".md") && e.is_file() && !p.ends_with("README.md") {
+                    names.push(p)
+                }
+            }
+        },
+        Err(_) => {},
+    }
+    names.sort()
+    let mut out: Vec<Fragment> = Vec::new()
+    for p in names {
+        let text = fs.read_to_string(p) ?? ""
+        let lines = strings.split_lines(text)
+        let mut heading = ""
+        let mut body: Vec<string> = Vec::new()
+        let mut i = 0
+        for line in lines {
+            if i == 0 {
+                heading = strings.trim(line)
+            } else {
+                body.push(line)
+            }
+            i = i + 1
+        }
+        out.push(Fragment { name: p, heading: heading, body: body })
+    }
+    out
+}
+
+fn trimmed_body(f: Fragment) -> Vec<string> {
+    let mut lines: Vec<string> = Vec::new()
+    for l in f.body {
+        lines.push(l)
+    }
+    while lines.len() > 0 && strings.trim(lines[0]).len() == 0 {
+        lines.remove(0)
+    }
+    while lines.len() > 0 && strings.trim(lines[lines.len() - 1]).len() == 0 {
+        lines.pop()
+    }
+    lines
+}
+
+fn problems(frags: Vec<Fragment>) -> Vec<string> {
+    let mut bad: Vec<string> = Vec::new()
+    for f in frags {
+        if !SECTIONS.contains(f.heading) {
+            bad.push("${f.name}: first line must be one of ### Added, ### Changed, ### Fixed, ### Removed, ### Tests, ### Improved (found `${f.heading}`)")
+        }
+        let body = trimmed_body(f)
+        if body.len() == 0 {
+            bad.push("${f.name}: no bullet after the heading")
+        } else if !body[0].starts_with("- ") {
+            bad.push("${f.name}: the text after the heading must start with `- `")
+        }
+    }
+    bad
+}
+
+fn is_h2(line: string) -> bool {
+    line.starts_with("## ")
+}
+
+fn assemble(text: string, frags: Vec<Fragment>) -> string {
+    let mut lines: Vec<string> = strings.split_lines(text)
+    for heading in SECTIONS {
+        let mut add: Vec<string> = Vec::new()
+        for f in frags {
+            if f.heading == heading {
+                for l in trimmed_body(f) {
+                    add.push(l)
+                }
+            }
+        }
+        if add.len() == 0 {
+            continue
+        }
+        // Unreleased range: [start, end).
+        let mut start: int = 0
+        let mut found = false
+        let mut idx: int = 0
+        for l in lines {
+            if !found && l.starts_with("## [Unreleased]") {
+                start = idx
+                found = true
+            }
+            idx = idx + 1
+        }
+        if !found {
+            println("changelog: no `## [Unreleased]` section in CHANGELOG.md")
+            process.exit(2)
+        }
+        let mut end: int = lines.len() as int
+        let mut j: int = start + 1
+        while j < lines.len() as int {
+            if is_h2(lines[j]) {
+                end = j
+                break
+            }
+            j = j + 1
+        }
+        // First group of this heading inside the range.
+        let mut group: int = -1
+        let mut k: int = start + 1
+        while k < end {
+            if lines[k] == heading {
+                group = k
+                break
+            }
+            k = k + 1
+        }
+        let mut at: int = end
+        let mut block: Vec<string> = Vec::new()
+        if group >= 0 {
+            // End of the group: the next `### ` or `## ` line, minus its trailing blank lines.
+            let mut e: int = group + 1
+            while e < end && !lines[e].starts_with("### ") {
+                e = e + 1
+            }
+            while e > group + 1 && strings.trim(lines[e - 1]).len() == 0 {
+                e = e - 1
+            }
+            at = e
+            for l in add {
+                block.push(l)
+            }
+        } else {
+            while at > start + 1 && strings.trim(lines[at - 1]).len() == 0 {
+                at = at - 1
+            }
+            block.push("")
+            block.push(heading)
+            for l in add {
+                block.push(l)
+            }
+        }
+        let mut next: Vec<string> = Vec::new()
+        let mut m: int = 0
+        for l in lines {
+            if m == at {
+                for b in block {
+                    next.push(b)
+                }
+            }
+            next.push(l)
+            m = m + 1
+        }
+        if at >= lines.len() as int {
+            for b in block {
+                next.push(b)
+            }
+        }
+        lines = next
+    }
+    lines.join("\n") + "\n"
+}
+
+fn main() {
+    let args = env::args()
+    let mut mode = "--check"
+    let mut dir = "."
+    let mut i = 1
+    while i < args.len() {
+        if args[i].starts_with("--") {
+            mode = args[i]
+        } else {
+            dir = args[i]
+        }
+        i = i + 1
+    }
+    let frags = load(dir)
+    let bad = problems(frags)
+    if bad.len() > 0 {
+        for b in bad {
+            println("changelog: ${b}")
+        }
+        process.exit(1)
+    }
+    if mode == "--check" {
+        println("changelog: ${frags.len()} fragment(s) valid")
+        return
+    }
+    let text = fs.read_to_string(dir + "/CHANGELOG.md") ?? ""
+    if text.len() == 0 {
+        println("changelog: cannot read ${dir}/CHANGELOG.md")
+        process.exit(2)
+    }
+    let out = assemble(text, frags)
+    if mode == "--print" {
+        print(out)
+        return
+    }
+    if mode == "--write" {
+        let _ = fs.write(dir + "/CHANGELOG.md", out)
+        for f in frags {
+            let _ = fs.remove_file(f.name)
+        }
+        println("changelog: folded ${frags.len()} fragment(s) into CHANGELOG.md")
+        return
+    }
+    println("changelog: unknown mode ${mode}")
+    process.exit(2)
+}

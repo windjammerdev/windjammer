@@ -53,3 +53,14 @@ if grep -q "## \[$WORKSPACE_VERSION\] - In Progress" CHANGELOG.md; then
 fi
 
 echo "✅ CHANGELOG.md has entry for version $WORKSPACE_VERSION"
+
+# Fragments in changelog.d/ are folded into CHANGELOG.md at release (scripts/changelog_assemble.wj --write); a malformed
+# one would break that step, so the check runs here. Fails closed when fragments exist and no `wj` can run the script.
+if ls changelog.d/*.md 2>/dev/null | grep -qv 'README.md'; then
+  WJ_BIN="${WJ:-wj}"
+  if ! command -v "$WJ_BIN" >/dev/null 2>&1; then
+    echo "❌ changelog.d/ has fragments but '$WJ_BIN' is not on PATH to validate them (set WJ=/path/to/wj)"
+    exit 1
+  fi
+  "$WJ_BIN" run --interpret --allow 'fs.read=**' scripts/changelog_assemble.wj --check || exit 1
+fi
