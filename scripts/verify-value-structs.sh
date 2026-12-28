@@ -1,6 +1,9 @@
 #!/bin/sh
 # verify-value-structs.sh: ADR-0031 "Value structs" (surface structs with fields cross as their fields).
 # Run from anywhere: scripts/verify-value-structs.sh   (ONE slot2 invocation, one private cargo target; no build outside it)
+#   Without slot2.sh (not on PATH, no WJ_SLOT2_BIN), or with WJ_VERIFY_NO_SLOT2=1 (a CI lane or a machine of its own),
+#   the steps run directly in this checkout, after a printed note. `sh scripts/verify-value-structs.sh --inner` runs
+#   them directly too: it is the call slot2 makes.
 #   1. build and run the targeted tests: the crate_host and rust_surface lib suites and the interpreter_rust_crates
 #      integration target (value struct round trips, interpreted == compiled; the field-mismatch build error; opaque handles)
 #   2. mutation check: each mutation must make a SPECIFIC test report "test result: FAILED" by assertion. The tree is
@@ -14,12 +17,14 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)   # the repository root: this file lives 
 if [ "${1:-}" != "--inner" ]; then
   SLOT2=${WJ_SLOT2_BIN:-}
   [ -n "$SLOT2" ] || SLOT2=$(command -v slot2.sh 2>/dev/null || true)
-  if [ -z "$SLOT2" ] || [ ! -x "$SLOT2" ]; then
-    echo "verify-value-structs.sh: slot2.sh not found: set WJ_SLOT2_BIN to its path or put it on PATH" >&2
-    exit 2
+  if [ -n "${WJ_VERIFY_NO_SLOT2:-}" ]; then
+    echo "verify-value-structs.sh: note: WJ_VERIFY_NO_SLOT2 is set; running the steps directly (cargo target: ${CARGO_TARGET_DIR:-target})" >&2
+  elif [ -z "$SLOT2" ] || [ ! -x "$SLOT2" ]; then
+    echo "verify-value-structs.sh: note: slot2.sh not found (WJ_SLOT2_BIN or PATH); running the steps directly (cargo target: ${CARGO_TARGET_DIR:-target})" >&2
+  else
+    export WJ_VERIFY_ROOT="$ROOT"
+    exec "$SLOT2" run -k value-structs -- sh "$ROOT/scripts/verify-value-structs.sh" --inner
   fi
-  export WJ_VERIFY_ROOT="$ROOT"
-  exec "$SLOT2" run -k value-structs -- sh "$ROOT/scripts/verify-value-structs.sh" --inner
 fi
 
 . "$ROOT/scripts/lib/test-count.sh"
@@ -43,8 +48,9 @@ grep -q "a_value_struct_crosses_as_a_tuple_of_its_fields_in_declaration_order" "
 cargo test --release --test interpreter_rust_crates >"$T/it.log" 2>&1; tail -5 "$T/it.log"
 tc_require "$T/it.log" && grep -q "test result: ok" "$T/it.log" && ! grep -q "test result: FAILED" "$T/it.log" || { echo "FAIL: interpreter_rust_crates"; fail=1; }
 
-cargo test --release --test int_inference_crate_surface_literals_test >"$T/ii.log" 2>&1; tail -5 "$T/ii.log"
+cargo test --release --test all -- int_inference_crate_surface_literals_test:: >"$T/ii.log" 2>&1; tail -5 "$T/ii.log"
 tc_require "$T/ii.log" && grep -q "test result: ok" "$T/ii.log" && ! grep -q "test result: FAILED" "$T/ii.log" || { echo "FAIL: int_inference_crate_surface_literals_test"; fail=1; }
+grep -q "the_build_types_crate_call_and_struct_literals_from_the_surface \.\.\. ok" "$T/ii.log" || { echo "FAIL: the real-build literal width test did not run"; fail=1; }
 
 # mutate NAME FILE FROM TO TARGET-ARGS EXPECT   (EXPECT: a test name that must be among the failures)
 mutate() {

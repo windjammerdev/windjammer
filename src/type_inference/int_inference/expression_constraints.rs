@@ -369,6 +369,23 @@ impl IntInference {
                 }
             }
             Expression::StructLiteral { name, fields, .. } => {
+                if let Some(candidates) = self.ambiguous_glob_struct(name).cloned() {
+                    let (line, col) = expr
+                        .location()
+                        .map(|l| (l.line, l.column))
+                        .unwrap_or((0, 0));
+                    let error = format!(
+                        "{}:{}:{}: `{name}` is ambiguous: glob imports bring in {}; import the one you mean by name (`use {}`) or write its path",
+                        self.current_file_name,
+                        line,
+                        crate::source_map::display_column(col),
+                        candidates.join(" and "),
+                        candidates[0],
+                    );
+                    if !self.errors.contains(&error) {
+                        self.errors.push(error);
+                    }
+                }
                 // Two-phase to avoid borrow checker: collect field types first, then iterate
                 let field_data: Vec<(&'ast Expression<'ast>, IntType, String, Option<Type>)> = self
                     .lookup_struct_fields(name)

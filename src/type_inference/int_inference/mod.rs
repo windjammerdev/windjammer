@@ -54,6 +54,17 @@ pub enum IntConstraint {
     MustMatch(ExprId, ExprId, String),
 }
 
+/// The struct names one file's `use` items bring in, gathered before `IntInference::bind_glob_imports` orders them.
+#[derive(Default)]
+struct GlobImports {
+    /// Project module globs (`use super::*`), in source order: bare name -> qualified key.
+    project: Vec<(String, String)>,
+    /// Dependency crate globs (`use vs::*`): bare name -> the crates whose metadata declares a struct of that name.
+    crates: HashMap<String, std::collections::BTreeSet<String>>,
+    /// Names a `use` brings in by name.
+    explicit: std::collections::HashSet<String>,
+}
+
 /// Integer type inference state
 #[derive(Clone)]
 pub struct IntInference {
@@ -77,6 +88,8 @@ pub struct IntInference {
     struct_defining_module_paths: HashMap<String, Vec<Vec<String>>>,
     /// `use` resolution: bare imported type → fully qualified registry key.
     imported_type_registry_keys: HashMap<String, String>,
+    /// Per source file: bare struct names two of its glob imports bring in as different structs -> those structs.
+    ambiguous_glob_structs: HashMap<String, HashMap<String, Vec<String>>>,
     /// `pub use` from each module (`module_path` as `a::b` or `""` for crate root) → exported name → qualified struct key.
     module_re_exports: HashMap<String, HashMap<String, String>>,
     /// External crate → directory (or file) containing `metadata.json` for cross-crate formals.
@@ -116,6 +129,7 @@ impl IntInference {
             current_file_module_path: Vec::new(),
             struct_defining_module_paths: HashMap::new(),
             imported_type_registry_keys: HashMap::new(),
+            ambiguous_glob_structs: HashMap::new(),
             module_re_exports: HashMap::new(),
             external_crate_metadata_paths: HashMap::new(),
             external_crate_consts: HashMap::new(),
@@ -375,6 +389,7 @@ impl IntInference {
     /// Clear cross-file import registry before a multi-file inference pass.
     pub fn reset_imported_type_registry(&mut self) {
         self.imported_type_registry_keys.clear();
+        self.ambiguous_glob_structs.clear();
     }
 
     /// Main entry point: Infer integer types for a program
@@ -479,6 +494,9 @@ impl IntInference {
     }
 
     fn lookup_struct_fields(&self, type_name: &str) -> Option<&HashMap<String, Type>> {
+        if self.ambiguous_glob_struct(type_name).is_some() {
+            return None;
+        }
         struct_field_registry::lookup_struct_field_map(
             &self.struct_field_types,
             type_name,
@@ -531,18 +549,31 @@ impl IntInference {
         }
     }
 
+    /// Bind the struct names this file's `use` items bring in, by Rust's rules: a struct the file declares, then a
+    /// name imported by name (`use vs::Eight`, `use a::{X, Y}`), then a glob (`use vs::*`). A dependency crate's glob
+    /// binds the structs its `metadata.json` declares; two globs that bring in different structs of one name leave
+    /// the name ambiguous, and a literal of it is refused (`ambiguous_glob_struct`), never guessed.
     fn register_use_imports_from_items<'ast>(&mut self, items: &[Item<'ast>]) {
+        let mut globs = GlobImports::default();
+        self.collect_use_imports(items, &mut globs);
+        self.bind_glob_imports(items, globs);
+    }
+
+    fn collect_use_imports<'ast>(&mut self, items: &[Item<'ast>], globs: &mut GlobImports) {
         for item in items {
             match item {
                 Item::Use { path, alias, .. } => {
                     if path.len() == 1 && path[0].contains("::{") {
+                        let mut named = HashMap::new();
                         struct_field_registry::register_braced_use_imports(
                             &path[0],
                             &self.current_file_module_path,
                             &self.struct_field_types,
                             &self.struct_defining_module_paths,
-                            &mut self.imported_type_registry_keys,
+                            &mut named,
                         );
+                        globs.explicit.extend(named.keys().cloned());
+                        self.imported_type_registry_keys.extend(named);
                         continue;
                     }
                     if path.last().map(|s| s.as_str()) == Some("*") {
@@ -552,14 +583,26 @@ impl IntInference {
                                 path, self.current_file_module_path
                             );
                         }
+                        if let Some(crate_key) = self.dependency_glob_crate(path) {
+                            for name in self.dependency_struct_names(&crate_key) {
+                                globs
+                                    .crates
+                                    .entry(name)
+                                    .or_default()
+                                    .insert(crate_key.clone());
+                            }
+                            continue;
+                        }
+                        let mut found = HashMap::new();
                         struct_field_registry::expand_glob_import(
                             path,
                             &self.current_file_module_path,
                             &self.struct_field_types,
                             &self.struct_defining_module_paths,
                             &self.module_re_exports,
-                            &mut self.imported_type_registry_keys,
+                            &mut found,
                         );
+                        globs.project.extend(found);
                         continue;
                     }
                     if path.len() < 2 {
@@ -574,13 +617,88 @@ impl IntInference {
                         let imported_name = alias
                             .clone()
                             .unwrap_or_else(|| path.last().cloned().unwrap_or_default());
+                        globs.explicit.insert(imported_name.clone());
                         self.imported_type_registry_keys.insert(imported_name, key);
                     }
                 }
-                Item::Mod { items, .. } => self.register_use_imports_from_items(items),
+                Item::Mod { items, .. } => self.collect_use_imports(items, globs),
                 _ => {}
             }
         }
+    }
+
+    /// `use vs::*` where `vs` is a dependency crate with metadata: its key.
+    fn dependency_glob_crate(&self, path: &[String]) -> Option<String> {
+        let [krate, star] = path else { return None };
+        let key = krate.replace('-', "_");
+        (star == "*" && self.external_crate_metadata_paths.contains_key(&key)).then_some(key)
+    }
+
+    /// The structs a dependency crate's `metadata.json` declares at its root.
+    fn dependency_struct_names(&self, crate_key: &str) -> Vec<String> {
+        let Some(dir) = self.external_crate_metadata_paths.get(crate_key) else {
+            return Vec::new();
+        };
+        crate::metadata::load_struct_fields_from_metadata(dir)
+            .into_keys()
+            .filter(|name| !name.contains("::"))
+            .collect()
+    }
+
+    fn bind_glob_imports<'ast>(&mut self, items: &[Item<'ast>], globs: GlobImports) {
+        let declared: std::collections::HashSet<&str> = items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Struct { decl, .. } => Some(decl.name.as_str()),
+                _ => None,
+            })
+            .collect();
+        let mut bound: HashMap<String, String> = globs.project.into_iter().collect();
+        let mut ambiguous: HashMap<String, Vec<String>> = HashMap::new();
+        for (name, crates) in globs.crates {
+            let mut keys: std::collections::BTreeSet<String> =
+                crates.iter().map(|c| format!("{c}::{name}")).collect();
+            // A project module's struct of the same name (`use util::*` with `util::Eight`) is a second candidate.
+            if let Some(project_key) = bound.get(&name) {
+                let of_dependency = project_key
+                    .split("::")
+                    .next()
+                    .is_some_and(|root| self.external_crate_metadata_paths.contains_key(root));
+                if project_key.contains("::") && !of_dependency {
+                    keys.insert(project_key.clone());
+                }
+            }
+            if keys.len() == 1 {
+                bound.insert(name, keys.into_iter().next().unwrap_or_default());
+            } else {
+                bound.remove(&name);
+                ambiguous.insert(name, keys.into_iter().collect());
+            }
+        }
+        let shadowed = |name: &str| declared.contains(name) || globs.explicit.contains(name);
+        for (name, key) in bound {
+            if !shadowed(&name) {
+                self.imported_type_registry_keys.insert(name, key);
+            }
+        }
+        ambiguous.retain(|name, _| !shadowed(name));
+        if ambiguous.is_empty() {
+            self.ambiguous_glob_structs.remove(&self.current_file_name);
+        } else {
+            self.ambiguous_glob_structs
+                .insert(self.current_file_name.clone(), ambiguous);
+        }
+    }
+
+    /// The structs a bare `type_name` could be in this file when two glob imports bring in different ones.
+    pub(crate) fn ambiguous_glob_struct(&self, type_name: &str) -> Option<&Vec<String>> {
+        let base = type_name.split('<').next().unwrap_or(type_name);
+        if base.contains("::") {
+            return None;
+        }
+        self.ambiguous_glob_structs
+            .get(&self.current_file_name)?
+            .get(base)
     }
 
     fn register_function_signature<'ast>(&mut self, item: &Item<'ast>) {

@@ -31,9 +31,16 @@ fn merge_external_metadata_paths(
     for (k, v) in discover_wj_import_dependency_metadata(build_path) {
         external_paths.entry(k).or_insert(v);
     }
-    // ADR-0026: Rust crate signature surfaces (`rust/<crate>.wji`) as crate metadata
+    // ADR-0026: Rust crate signature surfaces (`rust/<crate>.wji`) as crate metadata. A surface is the crate's
+    // declaration, so it replaces a path dependency found only by its `lib.rs` (Rust signatures read back, `u32`
+    // as `uint`, no value structs); a `metadata.json` a compiler wrote for that dependency is a declaration and stays.
     for (k, v) in super::rust_surface_metadata::surface_metadata_paths(build_path) {
-        external_paths.entry(k).or_insert(v);
+        if !external_paths
+            .get(&k)
+            .is_some_and(|p| p.join("metadata.json").is_file())
+        {
+            external_paths.insert(k, v);
+        }
     }
     for (name, p) in external_metadata {
         external_paths.insert(name.replace('-', "_"), (*p).to_path_buf());

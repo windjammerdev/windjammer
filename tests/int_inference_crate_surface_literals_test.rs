@@ -195,3 +195,222 @@ fn same_named_structs_of_two_crates_keep_their_own_field_types() {
     assert!(rust.contains("5_u32"), "a::Point.x is u32; got:\n{rust}");
     assert!(rust.contains("6_u8"), "b::Point.x is u8; got:\n{rust}");
 }
+
+// ---- the real build entry (`build_project_with_config`): IR solver attached, crate found through `wj.toml` ----
+
+/// A Rust crate as `wj build` meets it: a `path` dependency with its own `Cargo.toml` and `src/lib.rs`.
+fn write_rust_crate(root: &std::path::Path, name: &str, lib_rs: &str) {
+    let dir = root.join(name);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/lib.rs"), lib_rs).unwrap();
+}
+
+const VS_LIB: &str = "\
+pub struct Pair { pub a: u32, pub b: String }
+pub struct Eight { pub a: u8, pub b: i64, pub h: Option<i32> }
+pub fn two_make(x: u32, y: u32) -> Pair { Pair { a: x, b: y.to_string() } }
+pub fn make_pair(a: u32, b: &str) -> Pair { Pair { a, b: b.to_string() } }
+pub fn nest(p: Pair, n: u32) -> Pair { Pair { a: p.a + n, b: p.b } }
+";
+
+const VS_SURFACE: &str = "\
+pub struct Pair {
+    a: u32,
+    b: string,
+}
+
+pub struct Eight {
+    a: u8,
+    b: i64,
+    h: Option<i32>,
+}
+
+pub fn two_make(x: u32, y: u32) -> Pair
+pub fn make_pair(a: u32, b: &str) -> Pair
+pub fn nest(p: Pair, n: u32) -> Pair
+";
+
+/// Lay out `app` (depending on the given crates, each with `src/lib.rs` and the surface `rust/<crate>.wji`) with
+/// `main_wj` as `src/main.wj`, build it with the compiler's real entry, and return the build's result and its Rust.
+fn build_app(
+    crates: &[(&str, &str, &str)],
+    main_wj: &str,
+) -> (anyhow::Result<()>, String, tempfile::TempDir) {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::create_dir_all(app.join("rust")).unwrap();
+    let mut deps = String::new();
+    for (name, lib_rs, surface) in crates {
+        write_rust_crate(tmp.path(), name, lib_rs);
+        std::fs::write(app.join("rust").join(format!("{name}.wji")), surface).unwrap();
+        deps.push_str(&format!("{name} = {{ path = \"../{name}\" }}\n"));
+    }
+    std::fs::write(
+        app.join("wj.toml"),
+        format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}"),
+    )
+    .unwrap();
+    std::fs::write(app.join("src/main.wj"), main_wj).unwrap();
+    let out = app.join("out");
+    let built = windjammer::build_project_with_config(
+        &app.join("src/main.wj"),
+        &out,
+        CompilationTarget::Rust,
+        false,
+        false,
+        &[],
+        &windjammer::compiler_config::CompilerConfig::default(),
+    );
+    let mut rust = String::new();
+    let mut stack = vec![out];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                rust.push_str(&std::fs::read_to_string(&path).unwrap_or_default());
+            }
+        }
+    }
+    (built, rust, tmp)
+}
+
+/// The integration program's shape on `wj build`: `use vs::*`, qualified calls with `u32` formals and a crate struct
+/// literal. The crate's surface is its declaration, so it is the metadata the build reads, not the crate's `lib.rs`
+/// read back (which types `u32` formals as `uint`, `_u64` literals, and declares no value structs).
+#[test]
+fn the_build_types_crate_call_and_struct_literals_from_the_surface() {
+    let main = "use vs::*\n\nfn main() {\n    let u = vs::two_make(9, 4)\n    let m = vs::make_pair(3, \"x\")\n    let n = vs::nest(m, 2)\n    let e = Eight { a: 255, b: 7, h: Some(-4) }\n}\n";
+    let (built, rust, _tmp) = build_app(&[("vs", VS_LIB, VS_SURFACE)], main);
+    built.expect("the program builds");
+    for want in [
+        "9_u32",
+        "4_u32",
+        "3_u32",
+        "2_u32",
+        "255_u8",
+        "7_i64",
+        "Some(-4_i32)",
+    ] {
+        assert!(
+            rust.contains(want),
+            "`{want}`: the surface declares the width; got:\n{rust}"
+        );
+    }
+    assert!(
+        !rust.contains("9_u64") && !rust.contains("4_u64"),
+        "no literal is read as `uint` from the crate's `lib.rs`; got:\n{rust}"
+    );
+}
+
+/// `use vs::*` with a bare `Eight { .. }` names the crate's struct, which the glob brings in by the crate's declared
+/// struct list; a project module's own `Eight` (other field types) is not in scope and decides nothing.
+#[test]
+fn a_glob_imported_crate_struct_is_not_taken_from_a_project_module_of_the_same_name() {
+    let main = "use vs::*\n\nmod foo {\n    pub struct Eight {\n        pub h: Option<i64>,\n        pub b: u8,\n    }\n}\n\nfn main() {\n    let e = Eight { a: 255, b: 7, h: Some(-4) }\n}\n";
+    let (built, rust, _tmp) = build_app(&[("vs", VS_LIB, VS_SURFACE)], main);
+    built.expect("the program builds");
+    assert!(
+        rust.contains("7_i64") && rust.contains("Some(-4_i32)"),
+        "vs::Eight decides; got:\n{rust}"
+    );
+    assert!(
+        !rust.contains("7_u8") && !rust.contains("-4_i64"),
+        "foo::Eight decides nothing; got:\n{rust}"
+    );
+}
+
+/// Two crates whose globs both bring in an `Eight`: a bare `Eight { .. }` could be either, so the build refuses it.
+#[test]
+fn a_struct_two_crate_globs_bring_in_stops_the_build() {
+    let ws_lib = "pub struct Eight { pub a: u16, pub b: u8, pub h: Option<i64> }\n";
+    let ws_surface = "pub struct Eight {\n    a: u16,\n    b: u8,\n    h: Option<i64>,\n}\n";
+    let main =
+        "use vs::*\nuse ws::*\n\nfn main() {\n    let e = Eight { a: 1, b: 2, h: Some(-4) }\n}\n";
+    let (built, rust, _tmp) = build_app(
+        &[("vs", VS_LIB, VS_SURFACE), ("ws", ws_lib, ws_surface)],
+        main,
+    );
+    let err = built.expect_err("an ambiguous struct literal is refused");
+    assert!(
+        format!("{err:#}").contains("type inference failed"),
+        "refused by the numeric pass: {err:#}; Rust so far:\n{rust}"
+    );
+}
+
+// ---- glob imports of crate structs, by Rust's rules (IntInference) ----
+
+/// The errors IntInference reports for `source` with the given crates.
+fn inference_errors(source: &str, crates: &[(&str, &tempfile::TempDir)]) -> Vec<String> {
+    let tokens = lexer::Lexer::new(source).tokenize_with_locations();
+    let program =
+        parser::Parser::new_with_source(tokens, "main.wj".to_string(), source.to_string())
+            .parse()
+            .expect("parse");
+    let mut int_inference = type_inference::IntInference::new();
+    int_inference.set_external_crate_metadata_paths(
+        &crates
+            .iter()
+            .map(|(k, d)| ((*k).to_string(), d.path().to_path_buf()))
+            .collect::<HashMap<_, _>>(),
+    );
+    int_inference.infer_program(&program);
+    int_inference.errors
+}
+
+#[test]
+fn a_bare_struct_two_crate_globs_bring_in_is_ambiguous() {
+    let vs = surface_dir_with(&[("Eight", "h", Type::Option(Box::new(i32_t())))]);
+    let ws = surface_dir_with(&[(
+        "Eight",
+        "h",
+        Type::Option(Box::new(Type::Custom("i64".into()))),
+    )]);
+    let crates = [("vs", &vs), ("ws", &ws)];
+    let body = "fn main() {\n    let e = Eight { h: Some(-4) }\n}\n";
+
+    let errors = inference_errors(&format!("use vs::*\nuse ws::*\n\n{body}"), &crates);
+    assert!(
+        errors.iter().any(|e| e.contains("`Eight` is ambiguous")
+            && e.contains("vs::Eight")
+            && e.contains("ws::Eight")),
+        "both candidates are named: {errors:#?}"
+    );
+
+    // Imported by name, or declared by the file, the name is no longer ambiguous (Rust's precedence over globs).
+    let named = inference_errors(
+        &format!("use vs::*\nuse ws::*\nuse vs::Eight\n\n{body}"),
+        &crates,
+    );
+    assert!(named.is_empty(), "{named:#?}");
+    let declared = inference_errors(
+        &format!("use vs::*\nuse ws::*\n\nstruct Eight {{\n    h: Option<i32>,\n}}\n\n{body}"),
+        &crates,
+    );
+    assert!(declared.is_empty(), "{declared:#?}");
+}
+
+/// A name imported by name wins over a glob whichever comes first: `use vs::Eight` then `use ws::*` keeps vs's.
+#[test]
+fn a_named_import_beats_a_later_glob() {
+    let vs = surface_dir_with(&[("Eight", "h", Type::Option(Box::new(i32_t())))]);
+    let ws = surface_dir_with(&[(
+        "Eight",
+        "h",
+        Type::Option(Box::new(Type::Custom("u8".into()))),
+    )]);
+    let source = "use vs::Eight\nuse ws::*\n\nfn main() {\n    let e = Eight { h: Some(4) }\n}\n";
+    let rust = rust_for(source, &[("vs", &vs), ("ws", &ws)]);
+    assert!(rust.contains("4_i32"), "vs::Eight decides; got:\n{rust}");
+    assert!(!rust.contains("4_u8"), "got:\n{rust}");
+}
