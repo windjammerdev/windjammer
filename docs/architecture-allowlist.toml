@@ -92,15 +92,33 @@
 
 "analyzer->codegen src/analyzer/passthrough_inference.rs" = 1
 
-"analyzer->codegen src/analyzer/signature_registry.rs" = 24
+# ratchet-raise 1: moved unchanged from signature_registry.rs by the module split; the section total is the same
+"analyzer->codegen src/analyzer/signature_registry/declarations.rs" = 1
+
+# ratchet-raise 1: moved unchanged from signature_registry.rs by the module split; the section total is the same
+"analyzer->codegen src/analyzer/signature_registry/insertion.rs" = 1
+
+# ratchet-raise 2: moved unchanged from signature_registry.rs by the module split; the section total is the same
+"analyzer->codegen src/analyzer/signature_registry/lookup.rs" = 2
+
+# ratchet-raise 11: moved unchanged from signature_registry.rs by the module split; the section total is the same
+"analyzer->codegen src/analyzer/signature_registry/merge.rs" = 11
+
+# ratchet-raise 9: moved unchanged from signature_registry.rs by the module split; the section total is the same
+"analyzer->codegen src/analyzer/signature_registry/tests.rs" = 9
 
 "analyzer->codegen src/analyzer/string_optimization.rs" = 3
 
-"analyzer->ir src/analyzer/signature_registry.rs" = 6
+# ratchet-raise 3: moved unchanged from signature_registry.rs by the module split; the section total is the same
+"analyzer->ir src/analyzer/signature_registry/lookup.rs" = 3
+
+# ratchet-raise 3: moved unchanged from signature_registry.rs by the module split; the section total is the same
+"analyzer->ir src/analyzer/signature_registry/merge.rs" = 3
 
 "analyzer->ir src/analyzer/usage_tracking/storage_tracking.rs" = 6
 
-"analyzer->metadata src/analyzer/signature_registry.rs" = 1
+# ratchet-raise 1: moved unchanged from signature_registry.rs by the module split; the section total is the same
+"analyzer->metadata src/analyzer/signature_registry/insertion.rs" = 1
 
 "auto_clone->codegen src/auto_clone.rs" = 3
 
@@ -220,7 +238,20 @@
 
 "src/analyzer/self_return_and_consumption.rs" = 7
 
-"src/analyzer/signature_registry.rs" = 29
+# ratchet-raise 3: moved unchanged from signature_registry.rs by the module split; the section total is the same
+"src/analyzer/signature_registry/insertion.rs" = 3
+
+# ratchet-raise 10: moved unchanged from signature_registry.rs by the module split; the section total is the same
+"src/analyzer/signature_registry/lookup.rs" = 10
+
+# ratchet-raise 2: moved unchanged from signature_registry.rs by the module split; the section total is the same
+"src/analyzer/signature_registry/merge.rs" = 2
+
+# ratchet-raise 2: moved unchanged from signature_registry.rs by the module split; the section total is the same
+"src/analyzer/signature_registry/runtime_registry.rs" = 2
+
+# ratchet-raise 12: moved unchanged from signature_registry.rs by the module split; the section total is the same
+"src/analyzer/signature_registry/tests.rs" = 12
 
 "src/analyzer/stdlib_method_traits.rs" = 6
 
@@ -427,8 +458,6 @@
 
 [long_files]
 
-"src/analyzer/signature_registry.rs" = 2442
-
 "src/codegen/rust/int_promotion_type_inference.rs" = 2135
 
 # ratchet-raise 3781: split out of ir_call_site.rs, whose 10377-line row is gone; no code added
@@ -632,7 +661,8 @@
 
 "src/analyzer/self_return_and_consumption.rs" = 4
 
-"src/analyzer/signature_registry.rs" = 10
+# ratchet-raise 10: moved unchanged from signature_registry.rs by the module split; the section total is the same
+"src/analyzer/signature_registry/lookup.rs" = 10
 
 "src/analyzer/stdlib_method_traits.rs" = 6
 
