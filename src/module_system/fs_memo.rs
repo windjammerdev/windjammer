@@ -18,7 +18,7 @@ use std::rc::Rc;
 /// How much work a memo did: each count is a miss, a question that reached the file system.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WorkCounts {
-    /// Files read from disk and lexed or parsed.
+    /// Files read from disk: each once per memo, however it is asked for (text, module items or in full).
     pub file_reads: usize,
     /// `canonicalize` calls.
     pub canonicalizes: usize,
@@ -148,20 +148,20 @@ impl FsMemo {
         .find(|p| self.is_file(p))
     }
 
-    /// `file` read and parsed for the modules it names (not parsed when it names none), once.
+    /// `file` parsed for the modules it names (not parsed when it names none), once. The text comes from [`Self::text`],
+    /// so the file is read from disk once however it is asked for.
     pub fn items(&self, file: &Path) -> Rc<ParsedItems> {
-        self.parsed_once(&self.named, file, ParsedItems::read)
+        self.parsed_once(&self.named, file, ParsedItems::named_in)
     }
 
-    /// `file` read and parsed in full, once (the walk's entry, asked whether it declares `fn main`).
+    /// `file` parsed in full, once (the walk's entry, asked whether it declares `fn main`). Read through
+    /// [`Self::text`], like [`Self::items`].
     pub fn whole(&self, file: &Path) -> Rc<ParsedItems> {
-        self.parsed_once(&self.whole, file, |f| match std::fs::read_to_string(f) {
-            Ok(text) => ParsedItems::parse(f, text),
-            Err(_) => ParsedItems::empty(),
-        })
+        self.parsed_once(&self.whole, file, |f, text| ParsedItems::parse(f, text.to_string()))
     }
 
-    /// The text of `file` (`None` when it cannot be read), read once.
+    /// The text of `file` (`None` when it cannot be read), read once: the one place a memo reads a file, so
+    /// `file_reads` counts each file once whether it was asked for its text, its module items or in full.
     pub fn text(&self, file: &Path) -> Option<Rc<str>> {
         let key = self.canon(file);
         if let Some(t) = self.texts.borrow().get(&key) {
@@ -177,14 +177,16 @@ impl FsMemo {
         &self,
         cache: &RefCell<HashMap<PathBuf, Rc<ParsedItems>>>,
         file: &Path,
-        parse: impl FnOnce(&Path) -> ParsedItems,
+        parse: impl FnOnce(&Path, &str) -> ParsedItems,
     ) -> Rc<ParsedItems> {
         let key = self.canon(file);
         if let Some(p) = cache.borrow().get(&key) {
             return p.clone();
         }
-        self.file_reads.set(self.file_reads.get() + 1);
-        let parsed = Rc::new(parse(file));
+        let parsed = Rc::new(match self.text(file) {
+            Some(text) => parse(file, &*text),
+            None => ParsedItems::empty(),
+        });
         cache.borrow_mut().insert(key, parsed.clone());
         parsed
     }

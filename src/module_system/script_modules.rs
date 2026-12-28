@@ -191,6 +191,15 @@ impl ParsedItems {
         }
     }
 
+    /// [`Self::read`] for text already read (`FsMemo::items`, which reads each file once).
+    pub(super) fn named_in(file: &Path, text: &str) -> Self {
+        if names_a_module(text) {
+            Self::parse(file, text.to_string())
+        } else {
+            Self(None)
+        }
+    }
+
     /// A file with no items (one that cannot be read).
     pub(super) fn empty() -> Self {
         Self(None)
