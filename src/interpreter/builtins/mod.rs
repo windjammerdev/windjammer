@@ -67,7 +67,6 @@ pub enum Kind {
     Option,
     Result,
     Ordering,
-    Entry,
     Struct,
     Enum,
     Func,
@@ -92,13 +91,12 @@ impl Kind {
             Value::Set(_) => Kind::Set,
             Value::Range(..) => Kind::Range,
             Value::Iter(_) => Kind::Iter,
-            Value::Enum(e) => match &*e.ty {
-                "Option" => Kind::Option,
-                "Result" => Kind::Result,
-                "Ordering" => Kind::Ordering,
+            Value::Enum(e) => match e.core() {
+                Some(CoreType::Option) => Kind::Option,
+                Some(CoreType::Result) => Kind::Result,
+                Some(CoreType::Ordering) => Kind::Ordering,
                 _ => Kind::Enum,
             },
-            Value::Struct(s) if &*s.name == "__Entry" => Kind::Entry,
             Value::Struct(_) => Kind::Struct,
             Value::Func(_) => Kind::Func,
             Value::Formatter(_) => Kind::Formatter,
@@ -391,15 +389,19 @@ pub(crate) fn new_iter(items: Vec<Value>) -> Value {
 
 pub(crate) fn ordering(o: std::cmp::Ordering) -> Value {
     match o {
-        std::cmp::Ordering::Less => Value::std_enum("Ordering", "Less", 0, Payload::Unit),
-        std::cmp::Ordering::Equal => Value::std_enum("Ordering", "Equal", 1, Payload::Unit),
-        std::cmp::Ordering::Greater => Value::std_enum("Ordering", "Greater", 2, Payload::Unit),
+        std::cmp::Ordering::Less => Value::core_enum(CoreType::Ordering, "Less", 0, Payload::Unit),
+        std::cmp::Ordering::Equal => {
+            Value::core_enum(CoreType::Ordering, "Equal", 1, Payload::Unit)
+        }
+        std::cmp::Ordering::Greater => {
+            Value::core_enum(CoreType::Ordering, "Greater", 2, Payload::Unit)
+        }
     }
 }
 
 pub(crate) fn ordering_of(v: &Value) -> Option<std::cmp::Ordering> {
     match v {
-        Value::Enum(e) if &*e.ty == "Ordering" => Some(match e.idx {
+        Value::Enum(e) if e.core() == Some(CoreType::Ordering) => Some(match e.idx {
             0 => std::cmp::Ordering::Less,
             1 => std::cmp::Ordering::Equal,
             _ => std::cmp::Ordering::Greater,

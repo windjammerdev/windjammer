@@ -13,6 +13,7 @@ use super::super::engine::Interpreter;
 use super::super::error::Ctl;
 use super::super::int::IntTy;
 use super::super::sched::Wait;
+use super::super::type_keys::display_type_name;
 use super::super::value::Value;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
@@ -37,8 +38,13 @@ macro_rules! socket_ops {
                 }
             }
 
+            /// The operation's name as its declaration spells it: the last part of `key`.
+            pub(crate) fn name(self) -> &'static str {
+                display_type_name(self.key()).rsplit('.').next().unwrap_or_default()
+            }
+
             #[cfg(test)]
-            const ALL: &'static [SocketOp] = &[$(SocketOp::$op,)*];
+            pub(crate) const ALL: &'static [SocketOp] = &[$(SocketOp::$op,)*];
         }
     };
 }

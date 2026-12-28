@@ -219,6 +219,8 @@ impl SiteCache {
         };
         let ty: &str = match recv {
             Value::Struct(s) => &s.name,
+            // std's own `Option` never shares a cache line with a program's enum of that name
+            Value::Enum(e) if e.core().is_some() => return None,
             Value::Enum(e) => &e.ty,
             _ => return it.find_user_method(recv, method),
         };

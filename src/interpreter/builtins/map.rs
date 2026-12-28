@@ -3,6 +3,8 @@
 //! Maps are ordered by key (a valid HashMap iteration order; programs must not depend on it).
 
 use super::*;
+use crate::interpreter::native::{downcast, Native};
+use std::any::Any;
 use std::borrow::Cow;
 
 type M = KMap;
@@ -21,23 +23,42 @@ fn map_mut(v: &mut Value) -> &mut M {
     }
 }
 
-fn entry_parts(v: &Value) -> R<(Place, Value)> {
-    if let Value::Struct(s) = v {
-        if &*s.name == "__Entry" {
-            if let (Value::Ref(p), k) = (&s.fields[0].1, &s.fields[1].1) {
-                return Ok((*p.clone(), k.clone()));
-            }
-        }
+/// `map.entry(key)`: the map's place and the key.
+struct MapEntry {
+    /// Always a `Value::Ref` (kept as a value, so what it borrows stays reachable).
+    map: Value,
+    key: Value,
+}
+
+impl Native for MapEntry {
+    fn type_name(&self) -> &'static str {
+        ENTRY
     }
-    Err(semantic("not a map entry"))
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn for_each_value(&self, f: &mut dyn FnMut(&Value)) {
+        f(&self.map);
+        f(&self.key);
+    }
+}
+
+const ENTRY: &str = "Entry";
+
+fn entry_parts(v: &Value) -> R<(Place, Value)> {
+    match downcast::<MapEntry>(v) {
+        Some(MapEntry {
+            map: Value::Ref(p),
+            key,
+        }) => Ok((*p.clone(), key.clone())),
+        _ => Err(semantic("not a map entry")),
+    }
 }
 
 fn entry_value(map: Place, key: Value) -> Value {
-    Value::Struct(Rc::new(StructVal {
-        name: Rc::from("__Entry"),
-        fields: vec![(Rc::from("map"), Value::Ref(Box::new(map))), (Rc::from("key"), key)],
-        copy: false,
-        uid: 0,
+    Value::Native(Rc::new(MapEntry {
+        map: Value::Ref(Box::new(map)),
+        key,
     }))
 }
 
@@ -46,6 +67,12 @@ fn tup(k: &Key, v: &Value) -> Value {
 }
 
 pub fn register(r: &mut Registry) {
+    // the maps that `std/map.wj` declares around a `HashMap`
+    for new in ["Map::new", "SlotMap::new", "ConcurrentMap::new"] {
+        r.func(new, |_, _| {
+            Ok(Value::hash_map(std::collections::BTreeMap::new()))
+        });
+    }
     // ---------------- Map ----------------
     r.pure(Kind::Map, "len", |_, v, _| Ok(Value::usize(map_of(v).len())));
     r.pure(Kind::Map, "is_empty", |_, v, _| Ok(Value::Bool(map_of(v).is_empty())));
@@ -133,7 +160,7 @@ pub fn register(r: &mut Registry) {
     });
 
     // ---------------- Entry ----------------
-    r.pure(Kind::Entry, "or_insert", |_, v, a| {
+    r.native(ENTRY, "or_insert", |_, v, a| {
         let (map, key) = entry_parts(v)?;
         let present = map_of(&map.read()?).contains_key(&Key(key.clone()));
         if !present {
@@ -145,7 +172,7 @@ pub fn register(r: &mut Registry) {
         }
         Ok(Value::Ref(Box::new(map.proj(Proj::Key(key)))))
     });
-    r.pure(Kind::Entry, "or_insert_with", |it, v, a| {
+    r.native(ENTRY, "or_insert_with", |it, v, a| {
         let (map, key) = entry_parts(v)?;
         let present = map_of(&map.read()?).contains_key(&Key(key.clone()));
         if !present {
@@ -158,7 +185,7 @@ pub fn register(r: &mut Registry) {
         }
         Ok(Value::Ref(Box::new(map.proj(Proj::Key(key)))))
     });
-    r.pure(Kind::Entry, "or_default", |it, v, _| {
+    r.native(ENTRY, "or_default", |it, v, _| {
         let (map, key) = entry_parts(v)?;
         let present = map_of(&map.read()?).contains_key(&Key(key.clone()));
         if !present {
@@ -173,7 +200,7 @@ pub fn register(r: &mut Registry) {
         }
         Ok(Value::Ref(Box::new(map.proj(Proj::Key(key)))))
     });
-    r.pure(Kind::Entry, "and_modify", |it, v, a| {
+    r.native(ENTRY, "and_modify", |it, v, a| {
         let (map, key) = entry_parts(v)?;
         let present = map_of(&map.read()?).contains_key(&Key(key.clone()));
         if present {
@@ -182,7 +209,7 @@ pub fn register(r: &mut Registry) {
         }
         Ok(v.clone())
     });
-    r.pure(Kind::Entry, "key", |_, v, _| Ok(entry_parts(v)?.1));
+    r.native(ENTRY, "key", |_, v, _| Ok(entry_parts(v)?.1));
 
     // ---------------- Set ----------------
     r.pure(Kind::Set, "len", |_, v, _| Ok(Value::usize(map_of(v).len())));

@@ -1,0 +1,2 @@
+### Fixed
+- **Interpreter: `json.parse_string` reads into the type a name means.** An own generic struct whose name ends in `Map` was read as a map and an own `struct VecDeque` as a list. `HashSet`, `BTreeSet` and a type alias are read now, as in the compiled program, and an `OrderedMap` keeps the order of the text. `Map::new()`, `SlotMap::new()` and `ConcurrentMap::new()` of `std::map` work interpreted.

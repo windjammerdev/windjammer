@@ -82,6 +82,8 @@ mod tests {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DerivableTrait {
     Copy,
+    Ord,
+    PartialOrd,
 }
 
 impl DerivableTrait {
@@ -89,7 +91,19 @@ impl DerivableTrait {
     pub fn name(self) -> &'static str {
         match self {
             DerivableTrait::Copy => "Copy",
+            DerivableTrait::Ord => "Ord",
+            DerivableTrait::PartialOrd => "PartialOrd",
         }
+    }
+
+    /// The trait `name` spells, where `name` is known to be std's.
+    pub fn from_name(name: &str) -> Option<DerivableTrait> {
+        const ALL: [DerivableTrait; 3] = [
+            DerivableTrait::Copy,
+            DerivableTrait::Ord,
+            DerivableTrait::PartialOrd,
+        ];
+        ALL.into_iter().find(|t| t.name() == name)
     }
 
     /// Does this list of trait names (from `@derive(..)` or an inferred set) contain the trait?

@@ -177,8 +177,13 @@ impl Interpreter {
         };
         let written = written.split('<').next().unwrap_or(written).trim();
         let name = display_type_name(written);
-        if let TypeHome::Std(path) = self.type_home(module, written) {
-            return core(display_type_name(&path)).unwrap_or(TypeDecl::Other);
+        match self.type_home(module, written) {
+            TypeHome::Std(path) => {
+                return core(display_type_name(&path)).unwrap_or(TypeDecl::Other)
+            }
+            // no module has that path: not the type of that name which this module may declare
+            TypeHome::Unknown => return TypeDecl::Other,
+            TypeHome::Program => {}
         }
         let key = self.trait_key(module, written);
         let std = core(name).filter(|_| name == written);

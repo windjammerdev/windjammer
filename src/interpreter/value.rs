@@ -8,6 +8,7 @@
 use super::int::IntTy;
 pub use super::iter::{Iter, IterState};
 use crate::parser::{Expression, Type};
+pub use crate::stdlib_surface::lowering::CoreType;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -100,6 +101,8 @@ pub struct EnumVal {
 /// name), a program's are interned in its definitions (`EnumDef`).
 #[derive(Clone, Debug)]
 pub enum Name {
+    /// The type is an enum that `std/rust_core.wji` declares: the id of its declaration.
+    Core(CoreType),
     Static(&'static str),
     Shared(Rc<str>),
 }
@@ -109,8 +112,21 @@ impl std::ops::Deref for Name {
     #[inline]
     fn deref(&self) -> &str {
         match self {
+            Name::Core(t) => t.trait_name(),
             Name::Static(s) => s,
             Name::Shared(s) => s,
+        }
+    }
+}
+
+impl EnumVal {
+    /// The enum of `std/rust_core.wji` this is a value of (`Option`, `Result`, `Ordering`): the one its maker named, so a
+    /// program's own `enum Option` is none of them.
+    #[inline]
+    pub fn core(&self) -> Option<CoreType> {
+        match self.ty {
+            Name::Core(t) => Some(t),
+            Name::Static(_) | Name::Shared(_) => None,
         }
     }
 }
@@ -370,16 +386,25 @@ impl Value {
         Value::Enum(Rc::new(EnumVal { ty: Name::Static(ty), variant: Name::Static(variant), idx, payload }))
     }
     pub fn some(v: Value) -> Value {
-        Value::std_enum("Option", "Some", 1, Payload::Tuple(vec![v]))
+        Value::core_enum(CoreType::Option, "Some", 1, Payload::Tuple(vec![v]))
     }
     pub fn none() -> Value {
-        Value::std_enum("Option", "None", 0, Payload::Unit)
+        Value::core_enum(CoreType::Option, "None", 0, Payload::Unit)
     }
     pub fn ok(v: Value) -> Value {
-        Value::std_enum("Result", "Ok", 0, Payload::Tuple(vec![v]))
+        Value::core_enum(CoreType::Result, "Ok", 0, Payload::Tuple(vec![v]))
     }
     pub fn err(v: Value) -> Value {
-        Value::std_enum("Result", "Err", 1, Payload::Tuple(vec![v]))
+        Value::core_enum(CoreType::Result, "Err", 1, Payload::Tuple(vec![v]))
+    }
+    /// A value of an enum that `std/rust_core.wji` declares.
+    pub fn core_enum(ty: CoreType, variant: &'static str, idx: u32, payload: Payload) -> Value {
+        Value::Enum(Rc::new(EnumVal {
+            ty: Name::Core(ty),
+            variant: Name::Static(variant),
+            idx,
+            payload,
+        }))
     }
     pub fn option(v: Option<Value>) -> Value {
         match v {
@@ -391,7 +416,7 @@ impl Value {
     /// Option/Result payload views.
     pub fn as_option(&self) -> Option<Option<&Value>> {
         match self {
-            Value::Enum(e) if &*e.ty == "Option" => match &e.payload {
+            Value::Enum(e) if e.core() == Some(CoreType::Option) => match &e.payload {
                 Payload::Tuple(v) if e.idx == 1 => Some(v.first()),
                 _ => Some(None),
             },

@@ -120,9 +120,10 @@ impl Interpreter {
             Value::Set(m) => Value::Set(Rc::new(m.empty_like())),
             Value::Char(_) => Value::Char('\0'),
             Value::Enum(e) => match &e.ty {
-                Name::Static(std) => self
-                    .default_of_core(std)
-                    .unwrap_or_else(|| Err(no_default(std)))?,
+                Name::Core(std) => self
+                    .default_of_core(std.trait_name())
+                    .unwrap_or_else(|| Err(no_default(std.trait_name())))?,
+                Name::Static(std) => return Err(no_default(std)),
                 Name::Shared(key) => self.default_of_own(key)?,
             },
             Value::Struct(s) => self.default_of_own(&s.name)?,

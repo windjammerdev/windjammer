@@ -2,8 +2,9 @@
 
 use super::engine::*;
 use super::error::RuntimeError;
+use super::type_keys::{display_type_name, TypeHome};
 use crate::parser::{
-    EnumVariantData, FunctionDecl, ImplBlock, Item, Program, TraitMethod, Type,
+    DerivableTrait, EnumVariantData, FunctionDecl, ImplBlock, Item, Program, TraitMethod, Type,
 };
 use std::cell::OnceCell;
 use std::rc::Rc;
@@ -118,6 +119,16 @@ fn has_copy_derive(decl: &crate::parser::StructDecl<'static>) -> bool {
                     || matches!(v, crate::parser::Expression::Identifier { name, .. } if name == "Copy")
             })
     })
+}
+
+/// One `impl Trait for Type`, until every definition is known (`finish_registration`).
+pub(crate) struct TraitImpl {
+    ty: String,
+    /// The key of the trait, as its declaration is keyed.
+    key: String,
+    /// The module of the block and the trait's name as written there.
+    module: usize,
+    written: &'static str,
 }
 
 /// The traits a struct lists in `@derive(..)` / `@auto(..)` (the same reading as the Rust backend's derive list).
@@ -248,9 +259,7 @@ impl Interpreter {
                     let allow_unknown = crate::parser::json_allows_unknown(&decl.decorators);
                     let key = self.declared_type_key(module, &decl.name);
                     self.extensions.type_modules.insert(key.clone(), module);
-                    for tr in derived_traits(decl) {
-                        self.declared_traits.insert((key.clone(), tr));
-                    }
+                    self.note_derives(&key, derived_traits(decl));
                     self.structs.insert(
                         key.clone(),
                         StructDef {
@@ -283,6 +292,7 @@ impl Interpreter {
                     let rc_variants = variants.iter().map(|v| Rc::from(v.name)).collect();
                     let key = self.declared_type_key(module, &decl.name);
                     self.extensions.type_modules.insert(key.clone(), module);
+                    self.note_derives(&key, decl.derives.clone());
                     self.enums.insert(
                         key.clone(),
                         EnumDef {
@@ -433,10 +443,48 @@ impl Interpreter {
                 self.methods.insert(key, f);
             }
         }
-        if let Some(tr) = tr_key {
-            self.trait_impls.push((ty.clone(), tr.clone()));
-            self.declared_traits.insert((ty.clone(), tr));
+        if let (Some(key), Some(written)) = (tr_key, block.trait_name.as_deref()) {
+            self.declared_traits.insert((ty.clone(), key.clone()));
+            self.trait_impls.push(TraitImpl {
+                ty,
+                key,
+                module,
+                written,
+            });
         }
+    }
+
+    /// The traits type `ty` derives: a derive always names std's trait, whatever traits the program declares.
+    fn note_derives(&mut self, ty: &str, traits: Vec<String>) {
+        for tr in traits {
+            if let Some(std) = DerivableTrait::from_name(&tr) {
+                self.std_traits.insert((ty.to_string(), std), tr.clone());
+            }
+            self.declared_traits.insert((ty.to_string(), tr));
+        }
+    }
+
+    /// The std trait that the trait name `written` means in `module`: not one the program declares and the module sees.
+    fn std_trait(&self, module: usize, written: &str) -> Option<DerivableTrait> {
+        let written = written.split('<').next().unwrap_or(written).trim();
+        let name = display_type_name(written);
+        let name = match self.type_home(module, written) {
+            TypeHome::Std(path) => display_type_name(&path).to_string(),
+            TypeHome::Unknown => return None,
+            TypeHome::Program => {
+                let own = name != written
+                    || self.modules[module].imports.contains_key(name)
+                    || self
+                        .trait_methods
+                        .get(&*self.trait_key(module, name))
+                        .is_some_and(|(home, _)| *home == self.enclosing_module(module));
+                if own {
+                    return None;
+                }
+                name.to_string()
+            }
+        };
+        DerivableTrait::from_name(&name)
     }
 
     /// After all definitions are known: fill trait default methods, compute mutating-method names.
@@ -448,8 +496,16 @@ impl Interpreter {
             ));
         }
         // supertrait defaults are inherited by the implementor only if it implements them itself
-        let impls = self.trait_impls.clone();
-        for (ty, tr) in impls {
+        for TraitImpl {
+            ty,
+            key: tr,
+            module,
+            written,
+        } in std::mem::take(&mut self.trait_impls)
+        {
+            if let Some(std) = self.std_trait(module, written) {
+                self.std_traits.insert((ty.clone(), std), tr.clone());
+            }
             let Some((trait_module, ms)) = self.trait_methods.get(&tr).cloned() else { continue };
             for m in ms {
                 // the trait-qualified key: two traits of one type may both provide a default of this name
@@ -463,7 +519,6 @@ impl Interpreter {
                 }
             }
         }
-        self.trait_impls.clear();
         Ok(())
     }
 }

@@ -166,11 +166,14 @@ pub struct Interpreter {
     pub(crate) enums: HashMap<String, EnumDef>,
     pub(crate) traits: HashMap<String, TraitDef>,
     /// Trait key -> the module that declares it and its methods (default bodies run in that module).
-    pub(crate) trait_methods: HashMap<String, (usize, Vec<&'static crate::parser::TraitMethod<'static>>)>,
-    pub(crate) trait_impls: Vec<(String, String)>,
-    /// `(type, trait)` for every trait a user type derives (`@derive(..)` / `@auto(..)`) or implements (`impl T for X`):
-    /// the declarations that decide whether its values have the `Ord` / `PartialOrd` methods (`builtins/option.rs`).
+    pub(crate) trait_methods:
+        HashMap<String, (usize, Vec<&'static crate::parser::TraitMethod<'static>>)>,
+    pub(crate) trait_impls: Vec<super::register::TraitImpl>,
+    /// `(type, trait)` for every trait a user type derives (`@derive(..)` / `@auto(..)`) or implements (`impl T for X`).
     pub(crate) declared_traits: HashSet<(String, String)>,
+    /// The std traits a user type has, derived or implemented, and the key of each: the declarations that decide whether its
+    /// values have the `Ord` / `PartialOrd` methods (`builtins/option.rs`). A program's own `trait Ord` is not one of them.
+    pub(crate) std_traits: HashMap<(String, crate::parser::DerivableTrait), String>,
     pub(crate) methods: HashMap<(String, String), Rc<FuncDef>>,
     /// Methods packages add to a type another package declares, and which modules import which package (`register.rs`).
     pub(crate) extensions: super::register::Extensions,
@@ -388,6 +391,7 @@ impl Interpreter {
             trait_methods: HashMap::new(),
             trait_impls: Vec::new(),
             declared_traits: HashSet::new(),
+            std_traits: HashMap::new(),
             methods: HashMap::new(),
             extensions: Default::default(),
             open_trait_calls: HashMap::new(),

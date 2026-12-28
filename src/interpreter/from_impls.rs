@@ -169,7 +169,7 @@ impl Interpreter {
                         fit.min(Fit::Unlikely)
                     }
                 }
-                (Value::Enum(e), _) if matches!(e.ty, Name::Static(ty) if ty == std) => {
+                (Value::Enum(e), _) if e.core().is_some_and(|ty| ty.trait_name() == std) => {
                     // `Option<T>` holds a `T`, `Result<T, E>` one of the two
                     let held = if args.len() > 1 {
                         args.get(e.idx as usize)

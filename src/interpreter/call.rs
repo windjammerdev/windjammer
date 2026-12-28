@@ -1085,7 +1085,7 @@ impl Interpreter {
             return Ok(recv); // Rc::clone: another handle to the same allocation
         }
         let recv = deref_value(recv)?;
-        if method == crate::parser::optional_chain::OPT_CHAIN && matches!(&recv, Value::Enum(e) if &*e.ty == "Result") {
+        if method == crate::parser::optional_chain::OPT_CHAIN && Kind::of(&recv) == Kind::Result {
             return self.result_member_chain(recv, arguments, loc);
         }
         // which user method (if any) will run? decides argument ref-ness
@@ -1128,8 +1128,8 @@ impl Interpreter {
     /// The key of the user type of `recv` (`None` for builtin values).
     fn user_type_key(recv: &Value) -> Option<String> {
         match recv {
-            Value::Struct(s) if &*s.name != "__Entry" => Some(s.name.to_string()),
-            Value::Enum(e) if !matches!(&*e.ty, "Option" | "Result" | "Ordering") => Some(e.ty.to_string()),
+            Value::Struct(s) => Some(s.name.to_string()),
+            Value::Enum(e) if e.core().is_none() => Some(e.ty.to_string()),
             _ => None,
         }
     }

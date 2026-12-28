@@ -53,8 +53,43 @@ struct ReceiverObj {
     chan: Rc<Chan>,
     _token: Rc<EndToken>,
 }
-/// Error values with a fixed Debug/Display text.
-struct ErrObj(&'static str, &'static str);
+
+/// An error of `std::sync::mpsc` without a payload a program can take out, with the texts Rust gives it.
+#[derive(Clone, Copy)]
+enum ChanErr {
+    Send,
+    TrySendFull,
+    TrySendDisconnected,
+    Recv,
+}
+
+impl ChanErr {
+    /// Its type, `{:?}` and `{}`.
+    fn texts(self) -> [&'static str; 3] {
+        match self {
+            ChanErr::Send => [
+                "SendError",
+                "SendError { .. }",
+                "sending on a closed channel",
+            ],
+            ChanErr::TrySendFull => [
+                "TrySendError",
+                "TrySendError::Full(..)",
+                "sending on a full channel",
+            ],
+            ChanErr::TrySendDisconnected => [
+                "TrySendError",
+                "TrySendError::Disconnected(..)",
+                "sending on a closed channel",
+            ],
+            ChanErr::Recv => ["RecvError", "RecvError", "receiving on a closed channel"],
+        }
+    }
+
+    fn value(self) -> Value {
+        Value::err(Value::Native(Rc::new(self)))
+    }
+}
 
 macro_rules! native_impl {
     ($t:ty, $name:literal) => {
@@ -76,27 +111,19 @@ macro_rules! native_impl {
 native_impl!(SenderObj, "Sender");
 native_impl!(ReceiverObj, "Receiver");
 
-impl Native for ErrObj {
+impl Native for ChanErr {
     fn type_name(&self) -> &'static str {
-        self.0
+        self.texts()[0]
     }
     fn as_any(&self) -> &dyn Any {
         self
     }
     fn debug(&self) -> String {
-        self.1.to_string()
+        self.texts()[1].to_string()
     }
     fn display(&self) -> Option<String> {
-        match self.0 {
-            "RecvError" => Some("receiving on a closed channel".into()),
-            "SendError" => Some("sending on a closed channel".into()),
-            _ => None,
-        }
+        Some(self.texts()[2].to_string())
     }
-}
-
-fn err_obj(name: &'static str, debug: &'static str) -> Value {
-    Value::Native(Rc::new(ErrObj(name, debug)))
 }
 
 fn new_sender(chan: &Rc<Chan>) -> Value {
@@ -153,17 +180,22 @@ fn send(it: &mut Interpreter, tx: &Value, a: &[Value], blocking: bool) -> R {
         if chan.wj {
             return Err(panic_ctl("sending on a closed channel"));
         }
-        return Ok(Value::err(err_obj("SendError", "SendError { .. }")));
+        let closed = if blocking {
+            ChanErr::Send
+        } else {
+            ChanErr::TrySendDisconnected
+        };
+        return Ok(closed.value());
     }
     let wj = chan.wj;
     match chan.cap {
         Some(c) if !chan.has_room() => {
             if !blocking {
-                return Ok(Value::err(err_obj("TrySendError", "Full(..)")));
+                return Ok(ChanErr::TrySendFull.value());
             }
             it.block_on(Wait::Room(chan.clone()))?;
             if !chan.receiver_alive() {
-                return Ok(Value::err(err_obj("SendError", "SendError { .. }")));
+                return Ok(ChanErr::Send.value());
             }
             chan.q.borrow_mut().push_back(v);
             let _ = c;
@@ -220,15 +252,22 @@ pub fn register(r: &mut Registry) {
             (Some(x), true) => x,
             (None, true) => return Err(panic_ctl("receiving on a closed channel")),
             (Some(x), false) => Value::ok(x),
-            (None, false) => Value::err(err_obj("RecvError", "RecvError")),
+            (None, false) => ChanErr::Recv.value(),
         })
     });
     r.native("Receiver", "try_recv", |it, v, _| {
         let (chan, _) = chan_of(v)?;
         Ok(match it.chan_recv_item(&chan, true)? {
             Some(x) => Value::ok(x),
-            None if chan.senders_alive() => Value::err(Value::enum_val("TryRecvError", "Empty", 0, Payload::Unit)),
-            None => Value::err(Value::enum_val("TryRecvError", "Disconnected", 1, Payload::Unit)),
+            None if chan.senders_alive() => {
+                Value::err(Value::std_enum("TryRecvError", "Empty", 0, Payload::Unit))
+            }
+            None => Value::err(Value::std_enum(
+                "TryRecvError",
+                "Disconnected",
+                1,
+                Payload::Unit,
+            )),
         })
     });
     r.native("Receiver", "recv_timeout", |it, v, a| {
@@ -240,8 +279,18 @@ pub fn register(r: &mut Registry) {
         let msg = chan.q.borrow_mut().pop_front();
         Ok(match msg {
             Some(x) => Value::ok(x),
-            None if chan.senders_alive() => Value::err(Value::enum_val("RecvTimeoutError", "Timeout", 0, Payload::Unit)),
-            None => Value::err(Value::enum_val("RecvTimeoutError", "Disconnected", 1, Payload::Unit)),
+            None if chan.senders_alive() => Value::err(Value::std_enum(
+                "RecvTimeoutError",
+                "Timeout",
+                0,
+                Payload::Unit,
+            )),
+            None => Value::err(Value::std_enum(
+                "RecvTimeoutError",
+                "Disconnected",
+                1,
+                Payload::Unit,
+            )),
         })
     });
     for n in ["iter", "into_iter"] {
