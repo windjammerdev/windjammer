@@ -1,0 +1,6 @@
+[[case]]
+name = "new --no-agent-files still rejects a bad name"
+polarity = "negative"
+args = ["new", "Bad Name", "--no-agent-files"]
+exit = 1
+absent = ["Bad Name"]

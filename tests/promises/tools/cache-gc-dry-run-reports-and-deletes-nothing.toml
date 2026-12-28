@@ -1,0 +1,8 @@
+[[case]]
+name = "cache gc --dry-run reports and deletes nothing"
+polarity = "positive"
+files = { "cache/host/blob" = "x" }
+env = { WJ_CARGO_TARGET_ROOT = "{w}/cache" }
+args = ["cache", "gc", "--dry-run"]
+stdout_has = ["dry run:"]
+creates = ["cache/host/blob"]

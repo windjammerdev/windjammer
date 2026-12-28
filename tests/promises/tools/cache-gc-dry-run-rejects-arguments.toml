@@ -1,0 +1,5 @@
+[[case]]
+name = "cache gc --dry-run rejects arguments"
+polarity = "negative"
+args = ["cache", "gc", "--dry-run", "extra"]
+exit = 2

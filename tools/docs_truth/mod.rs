@@ -38,6 +38,9 @@ pub mod regions;
 pub mod spec_grammar;
 pub mod spec_random;
 pub mod util;
+/// The one-file-per-entry registry loader (registry/README.md), shared with build.rs and the tests.
+#[path = "../../build_support/fragments.rs"]
+pub mod fragments;
 
 use std::path::PathBuf;
 

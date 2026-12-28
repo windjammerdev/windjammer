@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj new --no-agent-files"
+statement = "Do not write AGENTS.md and the `windjammer` agent skill into the new project"

@@ -1,0 +1,6 @@
+[[case]]
+name = "new writes AGENTS.md and the windjammer skill"
+polarity = "positive"
+args = ["new", "app"]
+creates = ["app/AGENTS.md", "app/.claude/skills/windjammer/SKILL.md"]
+file_has = { "app/AGENTS.md" = "wj check --json", "app/.claude/skills/windjammer/SKILL.md" = "name: windjammer" }

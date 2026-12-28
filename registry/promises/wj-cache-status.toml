@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj cache status"
+statement = "Show this cache's sizes, then every cache root on the machine, their total, the budget and free disk"

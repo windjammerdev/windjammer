@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj cache gc"
+statement = "Bring every cache root on the machine under the budget now (runs by itself once a day; never touches a root a build is using)"

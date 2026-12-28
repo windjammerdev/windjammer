@@ -23,7 +23,7 @@ pub const ARTIFACTS: [&str; 6] = [
 /// Fresh render of one artifact in [`ARTIFACTS`].
 pub fn render_artifact(name: &str) -> Result<serde_json::Value> {
     Ok(match name {
-        "errors.json" => errors_json(),
+        "errors.json" => crate::diagnostics::pages::errors_json(),
         "effects_taint.json" => generate_effects_taint_surface(),
         "stdlib.json" => generate_stdlib_index()?,
         "spec.json" => generate_spec_index()?,
@@ -81,35 +81,10 @@ pub fn index_meta() -> serde_json::Value {
     })
 }
 
-/// Every registry code, keyed by code (the `errors.json` artifact).
-pub fn errors_json() -> serde_json::Value {
-    let registry = crate::error_codes::get_registry();
-    let errors: serde_json::Map<String, serde_json::Value> = registry
-        .all_codes()
-        .into_iter()
-        .map(|code| {
-            (
-                code.code.clone(),
-                json!({
-                    "code": code.code,
-                    "title": code.title,
-                    "explanation": code.explanation,
-                    "causes": code.causes,
-                    "solutions": code.solutions,
-                    "example": code.example,
-                    "rust_codes": code.rust_codes,
-                    "maturity": format!("{:?}", code.maturity),
-                }),
-            )
-        })
-        .collect();
-    json!(errors)
-}
-
 pub fn generate_agent_index(output: &Path) -> Result<()> {
     fs::create_dir_all(output).context("create agent_index output dir")?;
 
-    write_json(output.join("errors.json"), &errors_json())?;
+    write_errors_json(output)?;
 
     for name in ARTIFACTS {
         write_json(output.join(name), &render_artifact(name)?)?;
@@ -133,6 +108,13 @@ pub fn generate_agent_index(output: &Path) -> Result<()> {
 
     crate::nprintln!("Agent index written to {}", output.display());
     Ok(())
+}
+
+/// Write `errors.json` into `output` (`wj agent-index` and `wj docs --format json` write the same file); returns its path.
+pub fn write_errors_json(output: &Path) -> Result<PathBuf> {
+    let path = output.join("errors.json");
+    write_json(path.clone(), &crate::diagnostics::pages::errors_json())?;
+    Ok(path)
 }
 
 fn write_json(path: PathBuf, value: &serde_json::Value) -> Result<()> {

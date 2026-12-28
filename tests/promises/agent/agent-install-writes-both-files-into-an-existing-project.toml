@@ -1,0 +1,7 @@
+[[case]]
+name = "agent install writes both files into an existing project"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n" }
+args = ["agent", "install"]
+output_has = ["created"]
+creates = ["AGENTS.md", ".claude/skills/windjammer/SKILL.md"]

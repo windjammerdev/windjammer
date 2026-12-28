@@ -7,7 +7,7 @@
 //!   wj-docs i18n-hash FILE     print the source_hash a translation of the English FILE records
 //!   wj-docs book-extract DIR  write the book's runnable samples (scripts/book/book_samples.wj runs them)
 //!   wj-docs book-regen [--wj PATH]  rewrite every `rust,generated` fence from real `wj build --no-cargo` output, and the Run links
-//!   wj-docs book-uncovered     promises (docs/promises.toml) no book page mentions yet
+//!   wj-docs book-uncovered     promises (registry/promises/) no book page mentions yet
 //!   wj-docs update-baseline    lower ratchet baselines to the current counts; refuses to raise or add any
 //!   wj-docs stamp FILE [STATUS]  set front matter `last_verified` to HEAD
 
@@ -94,7 +94,7 @@ fn main() {
     std::process::exit(code);
 }
 
-/// `build`: write the published pages (reference pages, book reference pages, llms*.txt, the error catalog) in place.
+/// `build`: write the published pages (reference pages, book reference pages, llms*.txt, the error-code page) in place.
 /// They are listed in `.gitignore`; documents link to them and other checks read them, so every pipeline runs this first.
 fn build(ctx: &Ctx) -> i32 {
     match genfiles::build_in_place(ctx) {
