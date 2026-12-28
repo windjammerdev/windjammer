@@ -2322,10 +2322,19 @@
 "src/rust_integration_tests.rs" = 6
 
 # ratchet-raise 28: newly counted outside the counted directories; the sites were there before
-"src/stdlib_scanner.rs" = 28
+"src/stdlib_scanner.rs" = 9
 
 # ratchet-raise 2: newly counted outside the counted directories; the sites were there before
 "src/stdlib_scanner/embedded_sources.rs" = 2
+
+# ratchet-raise 4: moved unchanged from stdlib_scanner.rs by the module split; the section total is the same
+"src/stdlib_scanner/module_names.rs" = 4
+
+# ratchet-raise 13: moved unchanged from stdlib_scanner.rs by the module split; the section total is the same
+"src/stdlib_scanner/signature_parser.rs" = 13
+
+# ratchet-raise 2: moved unchanged from stdlib_scanner.rs by the module split; the section total is the same
+"src/stdlib_scanner/type_declarations.rs" = 2
 
 # ratchet-raise 11: newly counted outside the counted directories; the sites were there before
 "src/test_module_gate.rs" = 11
