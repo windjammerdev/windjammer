@@ -169,11 +169,17 @@ fn host_bridge(t: &RunTarget) -> Result<Option<(PathBuf, Vec<crate::interpreter:
 
 /// Generate the signature surfaces of Rust crate dependencies that have none, as `wj build` does before its check.
 fn refresh_surfaces(t: &RunTarget) {
-    let Some(root) = t.project_root.as_deref() else { return };
+    let Some(root) = t.project_root.as_deref() else {
+        return;
+    };
     if crate::package::rust_surface::load(root).is_empty() {
         return;
     }
-    for note in crate::package::rust_surface_gen::cache::ensure(root, None, crate::toolchain::install::cargo_home().as_deref()) {
+    for note in crate::package::rust_surface_gen::cache::ensure(
+        root,
+        None,
+        crate::toolchain::install::cargo_home().as_deref(),
+    ) {
         crate::neprintln!("note: {note}");
     }
 }

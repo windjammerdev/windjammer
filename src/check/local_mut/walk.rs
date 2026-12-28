@@ -364,8 +364,14 @@ impl<'f> Walker<'f> {
                 if let Some(b) = else_block {
                     self.block(b, None);
                 }
-                let closure = self.closure_type.take().filter(|_| matches!(value, Expression::Closure { .. }));
-                let ty = type_.clone().or_else(|| types::type_of(self.facts, self, value)).or(closure);
+                let closure = self
+                    .closure_type
+                    .take()
+                    .filter(|_| matches!(value, Expression::Closure { .. }));
+                let ty = type_
+                    .clone()
+                    .or_else(|| types::type_of(self.facts, self, value))
+                    .or(closure);
                 self.bind_pattern(pattern, ty, Kind::Let, *mutable, location);
             }
             Statement::Const { name, value, .. } | Statement::Static { name, value, .. } => {
@@ -629,7 +635,12 @@ impl<'f> Walker<'f> {
                 self.capturing(body);
                 self.closure_depth -= 1;
                 // with its parameters bound, so the body never reads an outer binding of the same name
-                self.closure_type = self.closure_result(body).map(|return_type| Type::FunctionPointer { params: vec![Type::Infer; parameters.len()], return_type });
+                self.closure_type =
+                    self.closure_result(body)
+                        .map(|return_type| Type::FunctionPointer {
+                            params: vec![Type::Infer; parameters.len()],
+                            return_type,
+                        });
                 self.scopes.pop();
             }
             Expression::Block { statements, .. } => self.block(statements, None),

@@ -63,14 +63,24 @@ fn surface_problems(s: &Surface, out: &mut Vec<Diagnostic>) {
 }
 
 /// Bare names imported from surfaced crates: `use strsim::levenshtein` (alias honored) and `use strsim::*`.
-pub(crate) fn imports(crates: &RustCrates, items: &[Item<'_>]) -> HashMap<String, (String, String)> {
+pub(crate) fn imports(
+    crates: &RustCrates,
+    items: &[Item<'_>],
+) -> HashMap<String, (String, String)> {
     let mut out = HashMap::new();
     for item in items {
-        let Item::Use { path, alias, .. } = item else { continue };
-        let (Some(head), Some(last)) = (path.first(), path.last()) else { continue };
+        let Item::Use { path, alias, .. } = item else {
+            continue;
+        };
+        let (Some(head), Some(last)) = (path.first(), path.last()) else {
+            continue;
+        };
         let Some(s) = crates.surface(head) else {
             if crates.is_rust_crate(head) && path.len() == 2 && last != "*" {
-                out.insert(alias.clone().unwrap_or_else(|| last.clone()), (head.clone(), last.clone()));
+                out.insert(
+                    alias.clone().unwrap_or_else(|| last.clone()),
+                    (head.clone(), last.clone()),
+                );
             }
             continue;
         };

@@ -15,9 +15,9 @@ use super::walk::Walker;
 use crate::check::front::Parsed;
 use crate::check::locate::masked_ranges;
 use crate::diagnostics::{Applicability, Diagnostic, Edit, Fix, SourceIndex};
+use crate::package::rust_surface::RustCrates;
 use crate::parser::ast::core::{Expression, Item, MatchOrigin, Statement};
 use crate::parser::{BinaryOp, Literal, SourceLocation, Type};
-use crate::package::rust_surface::RustCrates;
 use crate::resolve::{prelude_result, PreludeResult};
 use std::collections::{HashMap, HashSet};
 
@@ -339,7 +339,13 @@ pub fn loop_place(body: &[&Statement<'_>]) -> Place {
 
 /// WJ0003 for every tail of the program's functions (`walked`: per file, what the walk found) and of the default
 /// methods of its traits.
-pub fn run(p: &Parsed, facts: &Facts, crates: &RustCrates, mut tails: Vec<Tail>, out: &mut Vec<Diagnostic>) {
+pub fn run(
+    p: &Parsed,
+    facts: &Facts,
+    crates: &RustCrates,
+    mut tails: Vec<Tail>,
+    out: &mut Vec<Diagnostic>,
+) {
     let mut w = Walker::new(facts);
     trait_bodies(&p.program.items, &mut w);
     tails.append(&mut w.tails);
@@ -394,10 +400,16 @@ impl Names {
         let mut crate_fns = HashMap::new();
         for s in &crates.surfaces {
             for f in &s.fns {
-                crate_fns.insert(format!("{}::{}", s.crate_name, f.name), f.return_type.clone());
+                crate_fns.insert(
+                    format!("{}::{}", s.crate_name, f.name),
+                    f.return_type.clone(),
+                );
             }
             for (t, f) in &s.methods {
-                crate_fns.insert(format!("{}::{t}::{}", s.crate_name, f.name), f.return_type.clone());
+                crate_fns.insert(
+                    format!("{}::{t}::{}", s.crate_name, f.name),
+                    f.return_type.clone(),
+                );
             }
         }
         for (name, (krate, f)) in crate::check::rust_calls::imports(crates, items) {
@@ -417,7 +429,10 @@ impl Names {
         let Some(path) = &l.path else { return };
         let head = path.split("::").next().unwrap_or(path);
         let undeclared = l.undeclared.take();
-        let crate_fn = self.crate_fns.get(path.as_str()).filter(|_| l.ends == Ends::Unknown);
+        let crate_fn = self
+            .crate_fns
+            .get(path.as_str())
+            .filter(|_| l.ends == Ends::Unknown);
         if let Some(ret) = crate_fn {
             l.ends = match ret {
                 None => Ends::Nothing,
