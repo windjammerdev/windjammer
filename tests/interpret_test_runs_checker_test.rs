@@ -441,7 +441,7 @@ fn the_project_directory_is_the_base_with_enforcement_off() {
 }
 
 /// Pin: an interpreted project run started elsewhere reports the manifest directory from `fs::current_dir()` and reads a
-/// relative path from under it (the compiled binary keeps the caller's directory: a known gap, ADR-0021). Red if
+/// relative path from under it (compiled builds still use the process working directory; aligning them is separate design work). Red if
 /// `run_entry` stops setting the program's directory.
 #[test]
 fn an_interpreted_project_run_has_the_manifest_directory_as_its_working_directory() {
@@ -455,4 +455,18 @@ fn an_interpreted_project_run_has_the_manifest_directory_as_its_working_director
         "{all}"
     );
     assert!(all.contains("input=from-project"), "{all}");
+}
+
+/// An empty database name stays out of the rebase, like `:memory:`: it still opens in a project run.
+#[test]
+fn an_empty_database_name_still_opens_in_a_project_run() {
+    let (dir, project) = run_project("use std::db\n\nfn main() {\n    match db::connect(\"\") {\n        Ok(_) => println(\"opened\"),\n        Err(e) => println(\"failed ${e}\"),\n    }\n}\n");
+    let out = wj_from(dir.path(), &["run", "--interpret", "proj/main.wj"]);
+    let all = text(&out);
+    assert!(out.status.success() && all.contains("opened"), "{all}");
+    assert_eq!(
+        std::fs::read_dir(&project).unwrap().count(),
+        2,
+        "no file created in the project: {all}"
+    );
 }

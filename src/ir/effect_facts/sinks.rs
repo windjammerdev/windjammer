@@ -291,7 +291,8 @@ pub fn is_not_sink(path: &str) -> bool {
 }
 
 /// Every row of the sink table (path, uses).
-pub fn rows() -> impl Iterator<Item = (&'static str, &'static [SinkUse])> {
+#[cfg(test)]
+pub(crate) fn rows() -> impl Iterator<Item = (&'static str, &'static [SinkUse])> {
     SINKS.iter().map(|(n, u)| (*n, *u))
 }
 

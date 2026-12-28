@@ -104,14 +104,15 @@ impl Interpreter {
                         .unwrap_or(("", u)),
                     (_, u) => ("", u),
                 };
-                let (file, query) = rest.split_once('?').map_or((rest, ""), |(f, q)| (f, q));
+                let (file, query) = rest.split_once('?').unwrap_or((rest, ""));
                 let (file, query) = if spelled == "db::connect" {
                     (file, query)
                 } else {
                     (rest, "")
                 };
                 let p = Path::new(file);
-                if !p.is_absolute() && file != ":memory:" {
+                // `:memory:` and an empty name open no file the program named: they stay as written
+                if !p.is_absolute() && !file.is_empty() && file != ":memory:" {
                     let abs = self.resolve_in_cwd(p).to_string_lossy().to_string();
                     let q = if query.is_empty() {
                         String::new()

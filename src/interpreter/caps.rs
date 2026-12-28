@@ -651,10 +651,11 @@ mod tests {
         CapGate::new(g, CapMode::Enforce)
     }
 
-    /// The runtime decides a relative file path against the grant's own directory (the manifest's), whatever directory the
-    /// process runs in, so it gives the static pass's verdict. Reaches the runtime gate directly, past the static check.
+    /// The runtime decides a relative file path against the program's working directory (the manifest directory in a
+    /// project run), whatever directory the process runs in, so it gives the static pass's verdict. Reaches the runtime
+    /// gate directly, past the static check.
     #[test]
-    fn relative_paths_are_decided_against_the_grant_directory_not_the_process_directory() {
+    fn relative_paths_are_decided_against_the_program_working_directory() {
         let tmp = tempfile::TempDir::new().unwrap();
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         assert_ne!(
