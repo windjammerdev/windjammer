@@ -240,10 +240,9 @@ impl IntInference {
             for (func_name, sig) in
                 crate::metadata::load_function_signatures_from_metadata(meta_dir)
             {
-                if !func_name.contains("::") {
-                    self.function_signatures
-                        .entry(format!("{crate_key}::{func_name}"))
-                        .or_insert(sig);
+                let key = format!("{crate_key}::{func_name}");
+                if !func_name.contains("::") && !self.function_signatures.contains_key(&key) {
+                    self.function_signatures.insert(key, sig);
                 }
             }
             for (name, fields) in crate::metadata::load_struct_fields_from_metadata(meta_dir) {
