@@ -8,8 +8,10 @@ name: GPU runtime and merge-base gates
 # other workspace member), so the `changes` job lists every input they read. Every other event runs them all.
 
 on:
+  push:
+    branches: [ 'next/**' ]
   pull_request:
-    branches: [ main, 'next/**' ]
+    branches: [ main ]
   workflow_dispatch:
 
 concurrency:
