@@ -108,15 +108,19 @@ fn bucket_modules(listed: Vec<string>, k: int, n: int) -> Vec<string> {
             continue
         }
         seen.insert(prefix)
-        let own = *idx.get(parts[0]).unwrap()
+        // every listed test's module was indexed above, so the lookup always finds it
+        let own = match idx.get(parts[0]) {
+            Some(o) => *o,
+            None => continue,
+        }
         let mut si = 0
         while si < parts.len() - 1 {
             let seg = parts[si]
             let mut p = 0
             while p < seg.len() {
                 let cand = seg[p..seg.len()].to_string()
-                if idx.contains_key(cand) {
-                    let ra = uf_find(parent, *idx.get(cand).unwrap())
+                if let Some(c) = idx.get(cand) {
+                    let ra = uf_find(parent, *c)
                     let rb = uf_find(parent, own)
                     if ra != rb {
                         parent[ra as usize] = rb
@@ -399,9 +403,9 @@ fn final_counts(lines: Vec<string>) -> Counts {
 // same rule as final_counts' last result line). A third source, independent of the per-test lines and of the results file.
 fn failures_list(lines: Vec<string>) -> Vec<string> {
     let mut out: Vec<string> = Vec::new()
-    let mut start = -1
-    let mut i = 0
-    while i < lines.len() {
+    let mut start: int = -1
+    let mut i: int = 0
+    while i < lines.len() as int {
         if lines[i] == "failures:" {
             start = i
         }
@@ -410,8 +414,8 @@ fn failures_list(lines: Vec<string>) -> Vec<string> {
     if start < 0 {
         return out
     }
-    let mut j = start + 1
-    while j < lines.len() && lines[j].starts_with("    ") && strings.trim(lines[j]).len() > 0 {
+    let mut j: int = start + 1
+    while j < lines.len() as int && lines[j].starts_with("    ") && strings.trim(lines[j]).len() > 0 {
         let nm = strings.trim(lines[j])
         if !out.contains(nm) {
             out.push(nm)
