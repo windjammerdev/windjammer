@@ -697,8 +697,8 @@ fn exec(
     cwd: Option<&str>,
 ) -> Result<(i32, String, String), String> {
     let mut cmd = match cwd {
-        // a relative directory, and a program given as a relative path, are relative to the program's working directory,
-        // as in the compiled runtime
+        // a relative directory is relative to the program's working directory, and a relative program path with a
+        // separator is refused, as in the compiled runtime
         Some(dir) => {
             let here = it
                 .current_dir_io()
