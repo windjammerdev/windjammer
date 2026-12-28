@@ -27,7 +27,10 @@ pub fn fake() -> FakeBackend {
         )
         .with_shader(
             STRAND_WGSL,
-            &[("strand_step", FakeEntry::Compute(FakeProgram::StrandStepVec4F32))],
+            &[(
+                "strand_step",
+                FakeEntry::Compute(FakeProgram::StrandStepVec4F32),
+            )],
         )
         .with_shader(
             RENDER_WGSL,
@@ -118,7 +121,8 @@ pub fn strand_points(n: u32) -> Vec<[f32; 4]> {
         .map(|i| {
             let mut lanes = [0f32; 4];
             for (k, lane) in lanes.iter_mut().enumerate() {
-                let h = (i.wrapping_mul(4).wrapping_add(k as u32)).wrapping_mul(2_654_435_761) ^ 0x9E37_79B9;
+                let h = (i.wrapping_mul(4).wrapping_add(k as u32)).wrapping_mul(2_654_435_761)
+                    ^ 0x9E37_79B9;
                 let h = h ^ (h >> 15);
                 let sign = (h >> 31) << 31;
                 let exponent = (127 - 20 + (h >> 23) % 41) << 23;
@@ -135,7 +139,10 @@ pub fn strand_step_cpu(p: [f32; 4]) -> [f32; 4] {
 }
 
 pub fn f32x4_bytes(points: &[[f32; 4]]) -> Vec<u8> {
-    points.iter().flat_map(|p| p.iter().flat_map(|v| v.to_le_bytes())).collect()
+    points
+        .iter()
+        .flat_map(|p| p.iter().flat_map(|v| v.to_le_bytes()))
+        .collect()
 }
 
 /// True when the owner or CI demands a real GPU: a missing adapter is then a FAILURE, not a skip.

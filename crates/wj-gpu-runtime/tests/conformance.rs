@@ -78,7 +78,10 @@ fn compute_golden_434k_strand_points(d: &mut Device) {
     assert_eq!(n.div_ceil(64), 6_782);
     d.dispatch(p, &[(0, 0, b)], [n.div_ceil(64), 1, 1]).unwrap();
     let got = u32s(&d.read_buffer(b, 0, bytes).unwrap());
-    let want: Vec<u32> = input.iter().flat_map(|p| strand_step_cpu(*p).map(f32::to_bits)).collect();
+    let want: Vec<u32> = input
+        .iter()
+        .flat_map(|p| strand_step_cpu(*p).map(f32::to_bits))
+        .collect();
     assert_eq!(got.len(), want.len());
     if let Some(i) = got.iter().zip(&want).position(|(a, b)| a != b) {
         panic!(
@@ -474,7 +477,7 @@ struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\
     /// depth32float, checked at named texels. The NEAR triangle (id 22, depth 0.25) comes first in the index buffer
     /// and the FAR one (id 11, depth 0.75) second, so at the texel they share only the depth test keeps the near one.
     /// In texel space the far triangle covers `x + y < 28`, the near one `x > 8, y > 8, x + y < 48`; every named
-    /// texel centre sits at least 2 texels from every edge, so no rasterization rule can move it. Both depths are
+    /// texel center sits at least 2 texels from every edge, so no rasterization rule can move it. Both depths are
     /// constant across their triangle and exact in f32.
     #[test]
     fn draw_indexed_37x23_ids_and_depth_at_named_texels() {
@@ -520,8 +523,15 @@ struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\
         let b = d.create_texture(w, h, 1, "r32uint", true).unwrap();
         let z = d.create_texture(w, h, 1, "depth32float", true).unwrap();
         let vb = d.create_buffer("vertex", 6 * 16).unwrap();
-        d.write_buffer(vb, 0, &verts.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>())
-            .unwrap();
+        d.write_buffer(
+            vb,
+            0,
+            &verts
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect::<Vec<u8>>(),
+        )
+        .unwrap();
         let ib = d.create_buffer("index", 6 * 4).unwrap();
         d.write_buffer(ib, 0, &le(&[0, 1, 2, 3, 4, 5])).unwrap();
         let spec = RenderPassSpec {
@@ -533,20 +543,38 @@ struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\
         };
         d.render(&spec).unwrap();
         let f32s = |bytes: Vec<u8>| -> Vec<f32> {
-            bytes.chunks(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+            bytes
+                .chunks(4)
+                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect()
         };
         let ids = u32s(&d.read_texture(b, 0).unwrap());
         let depth = f32s(d.read_texture(z, 0).unwrap());
         let color = f32s(d.read_texture(a, 0).unwrap());
-        assert_eq!((ids.len(), depth.len(), color.len()), ((w * h) as usize, (w * h) as usize, (w * h * 4) as usize));
+        assert_eq!(
+            (ids.len(), depth.len(), color.len()),
+            ((w * h) as usize, (w * h) as usize, (w * h * 4) as usize)
+        );
         for (x, y, what, (id, dz)) in TEXELS {
             let i = (y * w + x) as usize;
             let got = (ids[i], depth[i], &color[i * 4..i * 4 + 4]);
-            let want_color: [f32; 4] = if id == 0 { [0.0; 4] } else { [id as f32, dz, 0.0, 1.0] };
+            let want_color: [f32; 4] = if id == 0 {
+                [0.0; 4]
+            } else {
+                [id as f32, dz, 0.0, 1.0]
+            };
             assert!(
                 got.0 == id && got.1.to_bits() == dz.to_bits() && got.2 == want_color,
                 "texel ({}, {}) [{}]: id {} depth {} color {:?}, want id {} depth {} color {:?}",
-                x, y, what, got.0, got.1, got.2, id, dz, want_color
+                x,
+                y,
+                what,
+                got.0,
+                got.1,
+                got.2,
+                id,
+                dz,
+                want_color
             );
         }
     }
