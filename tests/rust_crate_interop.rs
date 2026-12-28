@@ -267,12 +267,106 @@ fn check_rejects_an_associated_function_called_on_a_value() {
 }
 
 #[test]
-fn check_leaves_a_rebound_name_unchecked() {
-    // `c` is bound twice (a crate value, then a local struct): the receiver's type is not certain, so no report
+fn check_resolves_a_receiver_to_its_innermost_binding() {
+    // the inner `let c` (a local struct) hides the crate value in its block
     let main = "use strsim\n\nstruct Other {\n    n: int,\n}\n\nimpl Other {\n    fn zap(self) -> int {\n        self.n\n    }\n}\n\nfn main() {\n    let c = strsim::Counter::new(1)\n    if true {\n        let c = Other { n: 1 }\n        println(\"${c.zap()}\")\n    }\n}\n";
     let (ok, out) = typed_check(main);
     assert!(!out.contains("WJ0050"), "{out}");
     assert!(ok, "{out}");
+}
+
+/// A local struct whose method a crate type does not have: a receiver bound to it must not be checked as the crate
+/// type a binding of the same name has elsewhere.
+const OTHER: &str = "struct Other {\n    n: int,\n}\n\nimpl Other {\n    fn zap(self) -> int {\n        self.n\n    }\n}\n\nfn main() {\n}\n";
+
+fn accepted(main: &str) {
+    let (ok, out) = typed_check(main);
+    assert!(!out.contains("WJ0050") && !out.contains("WJ0013"), "{out}");
+    assert!(ok, "{out}");
+}
+
+#[test]
+fn check_binds_a_variant_payload_in_its_arm() {
+    accepted(&format!("use strsim::Counter\n\n{OTHER}\nfn f(c: Counter, o: Option<Other>) -> int {{\n    match o {{\n        Some(c) => c.zap(),\n        None => 0,\n    }}\n}}\n"));
+    accepted(&format!("use strsim::Counter\n\n{OTHER}\nfn f(c: Counter, o: Option<Other>) -> int {{\n    if let Some(c) = o {{\n        return c.zap()\n    }}\n    0\n}}\n"));
+}
+
+#[test]
+fn check_binds_closure_parameters_by_name() {
+    accepted(&format!("use strsim::Counter\n\n{OTHER}\nfn f(c: Counter) -> int {{\n    let g = |c: Other| c.zap()\n    g(Other {{ n: 1 }})\n}}\n"));
+    accepted(&format!("use strsim::Counter\n\n{OTHER}\nfn f(c: Counter) -> int {{\n    let g = |(k, c)| c.zap()\n    g((1, Other {{ n: 1 }}))\n}}\n"));
+}
+
+#[test]
+fn check_binds_destructured_parameters() {
+    accepted(&format!("use strsim::Counter\n\n{OTHER}\nfn f(c: Counter) -> i64 {{\n    c.bump(1)\n}}\n\nfn g((k, c): (int, Other)) -> int {{\n    c.zap()\n}}\n"));
+}
+
+/// A binding ends with its scope, and a typed closure parameter is itself a crate value: both are still checked.
+#[test]
+fn check_still_checks_the_outer_binding_and_typed_closure_parameters() {
+    let main = format!("use strsim::Counter\n\n{OTHER}\nfn f(c: Counter, o: Option<Other>) -> i64 {{\n    let n = match o {{\n        Some(c) => c.zap(),\n        None => 0,\n    }}\n    c.bumpp(1)\n}}\n\nfn g() -> i64 {{\n    let h = |d: Counter| d.labell()\n    0\n}}\n");
+    let (ok, out) = typed_check(&main);
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("`strsim::Counter::bumpp` is not declared"),
+        "{out}"
+    );
+    assert!(
+        out.contains("`strsim::Counter::labell` is not declared"),
+        "{out}"
+    );
+    assert!(!out.contains("zap"), "{out}");
+}
+
+/// A second crate with a type of the same name (`Counter`) and different methods.
+const SHLEX_SURFACE: &str = "pub struct Counter {}\n\nimpl Counter {\n    pub fn new() -> Counter\n    pub fn reset(&mut self)\n}\n";
+
+fn two_crate_check(main: &str) -> (bool, String) {
+    let p = Project::new("shlex = \"1\"\n", main, Some(TYPED_SURFACE));
+    std::fs::write(p.root.join("rust/shlex.wji"), SHLEX_SURFACE).unwrap();
+    p.check()
+}
+
+#[test]
+fn check_prefers_an_explicit_import_to_a_glob_in_either_order() {
+    let body = "\nfn f(c: Counter) {\n    c.reset()\n}\n\nfn main() {\n    let c = Counter::new()\n    f(c)\n}\n";
+    for uses in [
+        "use shlex::Counter\nuse strsim::*\n",
+        "use strsim::*\nuse shlex::Counter\n",
+    ] {
+        let (ok, out) = two_crate_check(&format!("{uses}{body}"));
+        assert!(
+            !out.contains("WJ0050") && !out.contains("WJ0013"),
+            "{uses}: {out}"
+        );
+        assert!(ok, "{uses}: {out}");
+    }
+    // and the explicit import is the one checked
+    let (ok, out) = two_crate_check(
+        "use strsim::*\nuse shlex::Counter\n\nfn main() {\n    let c = Counter::new(1)\n}\n",
+    );
+    assert!(
+        !ok && out.contains("`shlex::Counter::new` takes 0 arguments but 1 was supplied"),
+        "{out}"
+    );
+}
+
+#[test]
+fn check_lets_a_local_item_hide_a_glob() {
+    accepted("use strsim::*\n\nstruct Counter {\n    n: int,\n}\n\nimpl Counter {\n    fn new() -> Counter {\n        Counter { n: 0 }\n    }\n\n    fn zap(self) -> int {\n        self.n\n    }\n}\n\nfn f(c: Counter) -> int {\n    c.zap()\n}\n\nfn levenshtein(a: string) -> int {\n    0\n}\n\nfn main() {\n    let c = Counter::new()\n    let d = levenshtein(\"a\")\n}\n");
+}
+
+#[test]
+fn check_gives_each_inline_mod_its_own_imports() {
+    let (ok, out) = two_crate_check("use strsim::Counter\n\nmod inner {\n    use shlex::Counter\n\n    pub fn f(c: Counter) {\n        c.reset()\n    }\n\n    pub fn g() {\n        let c = Counter::new()\n    }\n}\n\nfn main() {\n    let c = Counter::new(1)\n}\n");
+    assert!(!out.contains("WJ0050") && !out.contains("WJ0013"), "{out}");
+    assert!(ok, "{out}");
+}
+
+#[test]
+fn check_lets_a_generic_parameter_hide_an_imported_type() {
+    accepted("use strsim::Counter\n\ntrait Zap {\n    fn zap(&self) -> int\n}\n\nfn f<Counter: Zap>(c: Counter) -> int {\n    c.zap()\n}\n\nfn main() {\n}\n");
 }
 
 

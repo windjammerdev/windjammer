@@ -4,20 +4,25 @@
 //! malformed surface), `WJ0013` for a wrong argument count, `WJ0003` for a literal of the wrong kind. Calls are
 //! `crate::f(..)` or `f(..)` brought in by `use crate::f` / `use crate::*`. Methods of opaque crate types (ADR-0031)
 //! are checked the same way when called by path (`crate::T::m(..)`, or `T::m(..)` after `use crate::T`) or on a
-//! value whose crate type is certain: a parameter, an annotated `let`, or a `let` bound to a surfaced call, when
-//! the name is bound once in the function (anything less certain is left unchecked). A call into a crate with no
-//! surface at all (hand-written or generated into `.wj-cache`) is `W0014` with the exact `wj rust-surface`
-//! command; the effect pass still attributes it (`ir::effect_facts`). Stale generated surfaces: `rust_surface_health`.
+//! value whose crate type is certain: a parameter, a typed closure parameter, an annotated `let`, or a `let` bound
+//! to a surfaced call. A receiver is the binding that declares it in the innermost enclosing scope, so a pattern,
+//! closure parameter or `let` of the same name hides it where it is in scope (anything less certain is left
+//! unchecked). A bare name means, in order: an explicit `use krate::X` of its module, then the module's own items,
+//! then a `use krate::*` (a name two globs supply is left unchecked); each inline `mod` has its own imports, and a
+//! generic parameter hides an imported type. A call into a crate with no surface at all (hand-written or generated
+//! into `.wj-cache`) is `W0014` with the exact `wj rust-surface` command; the effect pass still attributes it
+//! (`ir::effect_facts`). Stale generated surfaces: `rust_surface_health`.
 
 use super::front::Parsed;
 use super::locate::Locator;
-use super::semantic::{check_literal, walk_block, walk_expr, Index, Visitor};
+use super::semantic::{check_literal, walk_block, walk_expr, walk_function, Index, Visitor};
 use crate::diagnostics::{Diagnostic, SourceIndex, Span};
 use crate::package::rust_surface::{RustCrates, Surface};
-use crate::parser::ast::core::{Expression, FunctionDecl, Item, Pattern, Statement};
-use crate::parser::Type;
+use crate::parser::ast::core::{Expression, FunctionDecl, Item, Parameter, Pattern, Statement};
+use crate::parser::ast::types::TypeParam;
+use crate::parser::{EnumPatternBinding, Type};
 use crate::source_map::Location;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Crate -> (functions called, first call site), for crates that have no surface.
 type Missing = BTreeMap<String, (Vec<String>, Option<Span>)>;
@@ -31,9 +36,20 @@ pub fn run(crates: &RustCrates, idx: &Index, parsed: &[&Parsed], out: &mut Vec<D
     }
     let mut missing = Missing::new();
     for p in parsed {
-        let imports = imports(crates, &p.program.items);
+        let imports = Imports::of(crates, &p.program.items);
         let six = SourceIndex::new(p.file.clone(), &p.text);
-        let mut v = Calls { crates, idx, imports, loc: Locator::new(&six), macro_locs: Vec::new(), missing: &mut missing, out: &mut *out, locals: HashMap::new(), binds: HashMap::new() };
+        let mut v = Calls {
+            crates,
+            idx,
+            imports,
+            loc: Locator::new(&six),
+            macro_locs: Vec::new(),
+            missing: &mut missing,
+            out: &mut *out,
+            generics: Vec::new(),
+            scopes: Vec::new(),
+            pending: HashMap::new(),
+        };
         v.items(&p.program.items);
     }
     for (krate, (fns, span)) in missing {
@@ -66,108 +82,228 @@ fn surface_problems(s: &Surface, out: &mut Vec<Diagnostic>) {
     }
 }
 
-/// Bare names imported from surfaced crates: `use strsim::levenshtein` (alias honored) and `use strsim::*`.
-fn imports(crates: &RustCrates, items: &[Item<'_>]) -> HashMap<String, (String, String)> {
-    let mut out = HashMap::new();
-    for item in items {
-        let Item::Use { path, alias, .. } = item else { continue };
-        let (Some(head), Some(last)) = (path.first(), path.last()) else { continue };
+/// What the bare names of one module scope mean in surfaced crates.
+#[derive(Default)]
+struct Imports {
+    /// `use strsim::levenshtein` (alias honored): wins over everything else.
+    explicit: HashMap<String, (String, String)>,
+    /// The module's own items: they hide a glob.
+    own: HashSet<String>,
+    /// `use strsim::*`; `None` when two globs supply the name.
+    globs: HashMap<String, Option<(String, String)>>,
+}
+
+impl Imports {
+    fn of(crates: &RustCrates, items: &[Item<'_>]) -> Self {
+        let mut out = Imports::default();
+        for item in items {
+            match item {
+                Item::Use { path, alias, .. } => out.add_use(crates, path, alias),
+                _ => {
+                    if let Some(n) = item_name(item) {
+                        out.own.insert(n.to_string());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn add_use(&mut self, crates: &RustCrates, path: &[String], alias: &Option<String>) {
+        let [head, last] = path else { return };
+        if last != "*" {
+            if crates.surface(head).is_some() || crates.is_rust_crate(head) {
+                self.explicit.insert(
+                    alias.clone().unwrap_or_else(|| last.clone()),
+                    (head.clone(), last.clone()),
+                );
+            }
+            return;
+        }
         let Some(s) = crates.surface(head) else {
-            if crates.is_rust_crate(head) && path.len() == 2 && last != "*" {
-                out.insert(alias.clone().unwrap_or_else(|| last.clone()), (head.clone(), last.clone()));
-            }
-            continue;
+            return;
         };
-        if path.len() == 2 && last == "*" {
-            for f in &s.fns {
-                out.insert(f.name.clone(), (head.clone(), f.name.clone()));
-            }
-            for t in &s.types {
-                out.insert(t.clone(), (head.clone(), t.clone()));
-            }
-        } else if path.len() == 2 {
-            out.insert(alias.clone().unwrap_or_else(|| last.clone()), (head.clone(), last.clone()));
+        for n in s.fns.iter().map(|f| &f.name).chain(&s.types) {
+            let meaning = (head.clone(), n.clone());
+            self.globs
+                .entry(n.clone())
+                .and_modify(|m| {
+                    if m.as_ref() != Some(&meaning) {
+                        *m = None;
+                    }
+                })
+                .or_insert(Some(meaning));
         }
     }
-    out
+
+    fn get(&self, name: &str) -> Option<&(String, String)> {
+        if let Some(m) = self.explicit.get(name) {
+            return Some(m);
+        }
+        if self.own.contains(name) {
+            return None;
+        }
+        self.globs.get(name)?.as_ref()
+    }
 }
+
+/// The name an item declares in its module's namespace.
+fn item_name<'i>(item: &'i Item<'_>) -> Option<&'i str> {
+    match item {
+        Item::Function { decl, .. } => Some(&decl.name),
+        Item::Struct { decl, .. } => Some(&decl.name),
+        Item::Enum { decl, .. } => Some(&decl.name),
+        Item::Trait { decl, .. } => Some(&decl.name),
+        Item::Const { name, .. }
+        | Item::Static { name, .. }
+        | Item::ExternLet { name, .. }
+        | Item::Mod { name, .. }
+        | Item::BoundAlias { name, .. }
+        | Item::TypeAlias { name, .. } => Some(name),
+        Item::Impl { .. } | Item::Macro { .. } | Item::Use { .. } => None,
+    }
+}
+
+/// A pattern's identity while it is walked: the binding a `let` or a parameter declares is typed before its pattern
+/// is reached.
+fn addr(p: &Pattern<'_>) -> usize {
+    p as *const Pattern<'_> as usize
+}
+
+/// A crate type: `(crate, type)`.
+type CrateTy = (String, String);
 
 struct Calls<'a, 'o> {
     crates: &'a RustCrates,
     idx: &'a Index,
-    imports: HashMap<String, (String, String)>,
+    imports: Imports,
     loc: Locator<'a>,
     macro_locs: Vec<Option<Location>>,
     missing: &'o mut Missing,
     out: &'o mut Vec<Diagnostic>,
-    /// Locals of the function being walked whose crate type is certain: name -> `(crate, type)`.
-    locals: HashMap<String, (String, String)>,
-    /// How many times each name is bound in the function being walked (parameters, patterns, closure parameters).
-    binds: HashMap<String, usize>,
+    /// The generic parameters in scope: one hides an imported type of the same name.
+    generics: Vec<Vec<String>>,
+    /// Local bindings, one map per scope (innermost last): the crate type of a binding when it is certain, `None` for
+    /// any other binding.
+    scopes: Vec<HashMap<String, Option<CrateTy>>>,
+    /// The crate type of a `let` or parameter pattern not yet reached, by `addr`.
+    pending: HashMap<usize, CrateTy>,
 }
 
 impl Calls<'_, '_> {
     fn items(&mut self, items: &[Item<'_>]) {
         for item in items {
             match item {
-                Item::Function { decl, .. } => self.function(decl),
-                Item::Impl { block, .. } => block.functions.iter().for_each(|f| self.function(f)),
+                Item::Function { decl, location } => self.function(&[], decl, location),
+                Item::Impl { block, location } => block
+                    .functions
+                    .iter()
+                    .for_each(|f| self.function(&block.type_params, f, location)),
                 Item::Trait { decl, .. } => {
-                    // no crate-typed locals in default trait bodies: receiver calls there stay unchecked
-                    self.locals.clear();
-                    self.binds.clear();
-                    decl.methods.iter().filter_map(|m| m.body.as_ref()).for_each(|b| walk_block(self, b))
+                    self.generics.push(
+                        decl.generics
+                            .iter()
+                            .map(|g| g.split(':').next().unwrap_or(g).trim().to_string())
+                            .collect(),
+                    );
+                    for m in &decl.methods {
+                        let Some(body) = &m.body else { continue };
+                        self.generics
+                            .push(m.type_params.iter().map(|p| p.name.clone()).collect());
+                        self.function_enter(&m.parameters);
+                        walk_block(self, body);
+                        self.function_exit();
+                        self.generics.pop();
+                    }
+                    self.generics.pop();
                 }
-                Item::Mod { items, .. } => self.items(items),
+                Item::Mod { items, .. } => {
+                    let outer =
+                        std::mem::replace(&mut self.imports, Imports::of(self.crates, items));
+                    self.items(items);
+                    self.imports = outer;
+                }
                 Item::Const { value, .. } | Item::Static { value, .. } => walk_expr(self, value),
                 _ => {}
             }
         }
     }
 
-    fn function(&mut self, decl: &FunctionDecl<'_>) {
-        let mut b = Binds::default();
-        decl.parameters.iter().for_each(|p| b.add(&p.name));
-        walk_block(&mut b, &decl.body);
-        self.binds = b.0;
-        self.locals.clear();
-        for p in &decl.parameters {
-            if let Some(t) = self.crate_type(&p.type_) {
-                self.bind(&p.name, t);
-            }
-        }
-        walk_block(self, &decl.body);
-        self.locals.clear();
+    fn function(&mut self, outer: &[TypeParam], decl: &FunctionDecl<'_>, loc: &Option<Location>) {
+        self.generics.push(
+            outer
+                .iter()
+                .chain(&decl.type_params)
+                .map(|p| p.name.clone())
+                .collect(),
+        );
+        walk_function(self, decl, loc);
+        self.generics.pop();
     }
 
-    /// Record `name: (crate, type)` when the name is bound exactly once in the function.
-    fn bind(&mut self, name: &str, t: (String, String)) {
-        if self.binds.get(name) == Some(&1) {
-            self.locals.insert(name.to_string(), t);
+    fn bind(&mut self, name: &str, t: Option<CrateTy>) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_string(), t);
         }
+    }
+
+    /// The innermost binding of `name`: `Some(None)` for a local that is not certainly of a crate type.
+    fn local(&self, name: &str) -> Option<&Option<CrateTy>> {
+        self.scopes.iter().rev().find_map(|s| s.get(name))
+    }
+
+    /// What an imported type name means: nothing when a generic parameter of the same name is in scope.
+    fn imported_type(&self, name: &str) -> Option<&CrateTy> {
+        if self.generics.iter().flatten().any(|g| g == name) {
+            return None;
+        }
+        self.imports.get(name)
     }
 
     /// `(crate, type)` when `t` names an opaque type of a surfaced crate: `krate::T`, or `T` imported from one.
-    fn crate_type(&self, t: &Type) -> Option<(String, String)> {
-        let name = match t {
-            Type::Reference(inner) | Type::MutableReference(inner) => return self.crate_type(inner),
-            Type::Custom(n) => n,
-            _ => return None,
-        };
+    fn crate_type(&self, t: &Type) -> Option<CrateTy> {
+        match t {
+            Type::Reference(inner) | Type::MutableReference(inner) => self.crate_type(inner),
+            Type::Custom(n) => self.crate_type_named(n),
+            _ => None,
+        }
+    }
+
+    /// A type as text (a closure parameter's annotation).
+    fn crate_type_text(&self, text: &str) -> Option<CrateTy> {
+        let t = text.trim().trim_start_matches('&').trim_start();
+        let t = t.strip_prefix("mut ").unwrap_or(t).trim();
+        t.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':')
+            .then(|| self.crate_type_named(t))?
+    }
+
+    fn crate_type_named(&self, name: &str) -> Option<CrateTy> {
         let (krate, ty) = match name.split_once("::") {
             Some((k, t)) if !t.contains("::") => (k.to_string(), t.to_string()),
             Some(_) => return None,
-            None => self.imports.get(name.as_str())?.clone(),
+            None => self.imported_type(name)?.clone(),
         };
-        self.crates.surface(&krate)?.types.contains(&ty).then_some((krate, ty))
+        self.crates
+            .surface(&krate)?
+            .types
+            .contains(&ty)
+            .then_some((krate, ty))
     }
 
     /// The crate type `e` evaluates to, when it is a surfaced call whose declared return is an opaque crate type.
-    fn value_type(&self, e: &Expression<'_>) -> Option<(String, String)> {
+    fn value_type(&self, e: &Expression<'_>) -> Option<CrateTy> {
         let (krate, key) = match e {
-            Expression::Call { function: Expression::Identifier { name, .. }, .. } => self.resolve(name)?,
-            Expression::MethodCall { object: Expression::Identifier { name, .. }, method, .. } => {
-                let (krate, ty) = self.locals.get(name)?;
+            Expression::Call {
+                function: Expression::Identifier { name, .. },
+                ..
+            } => self.resolve(name)?,
+            Expression::MethodCall {
+                object: Expression::Identifier { name, .. },
+                method,
+                ..
+            } => {
+                let (krate, ty) = self.local(name)?.as_ref()?;
                 (krate.clone(), format!("{ty}::{method}"))
             }
             _ => return None,
@@ -184,15 +320,23 @@ impl Calls<'_, '_> {
     /// a Rust crate.
     fn resolve(&self, written: &str) -> Option<(String, String)> {
         let parts: Vec<&str> = written.split("::").collect();
-        let declared = |krate: &str, ty: &str| self.crates.surface(krate).is_some_and(|s| s.types.iter().any(|t| t == ty));
+        let declared = |krate: &str, ty: &str| {
+            self.crates
+                .surface(krate)
+                .is_some_and(|s| s.types.iter().any(|t| t == ty))
+        };
         match parts.as_slice() {
-            [name] => self.imports.get(*name).cloned(),
+            // a local (a closure, a function value) hides an imported function
+            [name] if self.local(name).is_some() => None,
+            [name] => self.imports.get(name).cloned(),
             [h, f] if self.crates.is_rust_crate(h) => Some((h.to_string(), f.to_string())),
             [t, m] => {
-                let (krate, ty) = self.imports.get(*t)?;
+                let (krate, ty) = self.imported_type(t)?;
                 declared(krate, ty).then(|| (krate.clone(), format!("{ty}::{m}")))
             }
-            [h, t, m] if self.crates.is_rust_crate(h) => declared(h, t).then(|| (h.to_string(), format!("{t}::{m}"))),
+            [h, t, m] if self.crates.is_rust_crate(h) => {
+                declared(h, t).then(|| (h.to_string(), format!("{t}::{m}")))
+            }
             _ => None,
         }
     }
@@ -205,12 +349,22 @@ impl Calls<'_, '_> {
         self.loc.word(&loc, word).or_else(|| self.loc.first_use(word))
     }
 
-    fn call(&mut self, written: &str, loc: &Option<Location>, arguments: &[(Option<String>, &Expression<'_>)]) {
-        let Some((krate, key)) = self.resolve(written) else { return };
+    fn call(
+        &mut self,
+        written: &str,
+        loc: &Option<Location>,
+        arguments: &[(Option<String>, &Expression<'_>)],
+    ) {
+        let Some((krate, key)) = self.resolve(written) else {
+            return;
+        };
         let last = written.rsplit("::").next().unwrap_or(written);
         let Some(s) = self.crates.surface(&krate) else {
             let span = self.span(loc, last);
-            let entry = self.missing.entry(krate).or_insert_with(|| (Vec::new(), span));
+            let entry = self
+                .missing
+                .entry(krate)
+                .or_insert_with(|| (Vec::new(), span));
             if !entry.0.contains(&key) {
                 entry.0.push(key);
             }
@@ -220,9 +374,26 @@ impl Calls<'_, '_> {
     }
 
     /// `value.method(..)` where `value` is a local of crate type `krate::ty`.
-    fn method(&mut self, krate: &str, ty: &str, method: &str, loc: &Option<Location>, arguments: &[(Option<String>, &Expression<'_>)]) {
-        let Some(s) = self.crates.surface(krate) else { return };
-        self.check(s, krate, &format!("{ty}::{method}"), method, loc, arguments, true);
+    fn method(
+        &mut self,
+        krate: &str,
+        ty: &str,
+        method: &str,
+        loc: &Option<Location>,
+        arguments: &[(Option<String>, &Expression<'_>)],
+    ) {
+        let Some(s) = self.crates.surface(krate) else {
+            return;
+        };
+        self.check(
+            s,
+            krate,
+            &format!("{ty}::{method}"),
+            method,
+            loc,
+            arguments,
+            true,
+        );
     }
 
     /// One call of surface item `key` (`f` or `T::m`) of `krate`; `receiver` when called as `value.m(..)`.
@@ -252,7 +423,14 @@ impl Calls<'_, '_> {
             }
             // candidates: the free functions, or the methods of the same type
             let (owner, names): (Option<&str>, Vec<&str>) = match key.split_once("::") {
-                Some((ty, _)) => (Some(ty), s.methods.iter().filter(|(t, _)| t == ty).map(|(_, f)| f.name.as_str()).collect()),
+                Some((ty, _)) => (
+                    Some(ty),
+                    s.methods
+                        .iter()
+                        .filter(|(t, _)| t == ty)
+                        .map(|(_, f)| f.name.as_str())
+                        .collect(),
+                ),
                 None => (None, s.fns.iter().map(|f| f.name.as_str()).collect()),
             };
             let best = names
@@ -278,11 +456,18 @@ impl Calls<'_, '_> {
             if let Some(sp) = self.span(loc, last) {
                 d = d.at(sp.with_label("called on a value"));
             }
-            self.out.push(d.with_help(format!("call it as `{ty}::{last}(..)` (declared in {})", s.path.display())));
+            self.out.push(d.with_help(format!(
+                "call it as `{ty}::{last}(..)` (declared in {})",
+                s.path.display()
+            )));
             return;
         }
         // on a value the receiver is the value; by path it is the first argument (`T::bump(c, 1)`)
-        let params: Vec<_> = decl.parameters.iter().filter(|p| !(receiver && p.name == "self")).collect();
+        let params: Vec<_> = decl
+            .parameters
+            .iter()
+            .filter(|p| !(receiver && p.name == "self"))
+            .collect();
         if params.len() != arguments.len() {
             let n = params.len();
             let mut d = Diagnostic::error(
@@ -314,48 +499,114 @@ impl Calls<'_, '_> {
     }
 }
 
-/// How many times each name is bound in a function body (`let`, `for` and `match` patterns, closure parameters).
-#[derive(Default)]
-struct Binds(HashMap<String, usize>);
-
-impl Binds {
-    fn add(&mut self, name: &str) {
-        *self.0.entry(name.to_string()).or_default() += 1;
-    }
-}
-
-impl Visitor for Binds {
-    fn pattern(&mut self, p: &Pattern<'_>) {
-        if let Pattern::Identifier(n) | Pattern::Ref(n) | Pattern::RefMut(n) | Pattern::MutBinding(n) = p {
-            self.add(n);
-        }
-    }
-
-    fn closure(&mut self, params: &[String]) {
-        params.iter().for_each(|n| self.add(n));
-    }
-}
-
 impl Visitor for Calls<'_, '_> {
     fn stmt(&mut self, st: &Statement<'_>) {
-        let Statement::Let { pattern: Pattern::Identifier(name) | Pattern::MutBinding(name), type_, value, .. } = st else { return };
+        let Statement::Let {
+            pattern,
+            type_,
+            value,
+            ..
+        } = st
+        else {
+            return;
+        };
+        if !matches!(pattern, Pattern::Identifier(_) | Pattern::MutBinding(_)) {
+            return;
+        }
+        // typed now, bound when the pattern is reached: after the value, which still sees the outer binding
         let t = match type_ {
             Some(t) => self.crate_type(t),
             None => self.value_type(value),
         };
         if let Some(t) = t {
-            self.bind(name, t);
+            self.pending.insert(addr(pattern), t);
         }
+    }
+
+    fn pattern(&mut self, p: &Pattern<'_>) {
+        let name = match p {
+            Pattern::Identifier(n)
+            | Pattern::Ref(n)
+            | Pattern::RefMut(n)
+            | Pattern::MutBinding(n) => n,
+            Pattern::EnumVariant(_, EnumPatternBinding::Single(n)) => n,
+            _ => return,
+        };
+        let t = self.pending.remove(&addr(p));
+        self.bind(name, t);
+    }
+
+    /// `c`, `c: krate::T`, `(a, b)`, `_` (the parser keeps closure parameters as text).
+    fn closure(&mut self, params: &[String]) {
+        for p in params {
+            let (pat, ty) = match p.split_once(':') {
+                Some((pat, ty)) => (pat.trim(), self.crate_type_text(ty)),
+                None => (p.trim(), None),
+            };
+            match pat.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+                Some(parts) => parts
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty() && *n != "_")
+                    .for_each(|n| self.bind(n, None)),
+                None if pat != "_" => self.bind(pat, ty),
+                None => {}
+            }
+        }
+    }
+
+    fn function_enter(&mut self, params: &[Parameter<'_>]) {
+        self.scopes.push(HashMap::new());
+        for p in params {
+            let t = self.crate_type(&p.type_);
+            match (&p.pattern, t) {
+                (None, t) => self.bind(&p.name, t),
+                (Some(pat), Some(t)) => {
+                    self.pending.insert(addr(pat), t);
+                }
+                (Some(_), None) => {}
+            }
+        }
+    }
+
+    fn function_exit(&mut self) {
+        self.scopes.pop();
+    }
+
+    fn block_enter(&mut self, _stmts: &[&Statement<'_>]) {
+        self.scopes.push(HashMap::new());
+    }
+
+    fn block_exit(&mut self) {
+        self.scopes.pop();
+    }
+
+    fn bindings_enter(&mut self) {
+        self.scopes.push(HashMap::new());
+    }
+
+    fn bindings_exit(&mut self) {
+        self.scopes.pop();
     }
 
     fn expr(&mut self, e: &Expression<'_>) {
         match e {
-            Expression::Call { function: Expression::Identifier { name, location }, arguments, .. } => {
+            Expression::Call {
+                function: Expression::Identifier { name, location },
+                arguments,
+                ..
+            } => {
                 let (name, location) = (name.clone(), location.clone());
                 self.call(&name, &location, arguments);
             }
-            Expression::MethodCall { object: Expression::Identifier { name, .. }, method, arguments, location, .. } => {
-                if let Some((krate, ty)) = self.locals.get(name).cloned() {
+            Expression::MethodCall {
+                object: Expression::Identifier { name, .. },
+                method,
+                arguments,
+                location,
+                ..
+            } => {
+                if let Some(Some((krate, ty))) = self.local(name).cloned() {
                     self.method(&krate, &ty, method, location, arguments);
                 }
             }

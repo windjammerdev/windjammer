@@ -62,7 +62,6 @@ fn add_surface(meta: &mut CrateMetadata, surface: &Surface, prefix: &str) {
             has_self_receiver: f.parameters.first().is_some_and(|p| p.name == "self"),
             is_extern: false,
             is_trait_method: false,
-            trait_impl_of: None,
         };
         let key = match ty {
             Some(t) => format!("{prefix}{t}::{}", f.name),

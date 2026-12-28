@@ -244,7 +244,6 @@ fn metadata_import_populates_formal_param_types_from_params() {
         has_self_receiver: true,
         is_extern: false,
         is_trait_method: false,
-        trait_impl_of: None,
     };
 
     let sig = try_analyzer_signature_from_metadata("QuestManager::is_quest_active", &meta)

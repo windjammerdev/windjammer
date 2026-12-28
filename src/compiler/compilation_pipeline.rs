@@ -488,7 +488,6 @@ mod tests {
                 has_self_receiver: false,
                 is_extern: false,
                 is_trait_method: false,
-                trait_impl_of: None,
             },
         );
         let meta = CrateMetadata {

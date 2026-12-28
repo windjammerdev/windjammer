@@ -73,12 +73,6 @@ pub struct FunctionSignature {
     /// multipass call sites can apply the trait owned-`string` contract (E0053).
     #[serde(default)]
     pub is_trait_method: bool,
-
-    /// For a method of a trait implementation on an opaque Rust-crate type (ADR-0031): the
-    /// trait's crate path (`krate::Trait`). Such a method is called by its fully qualified
-    /// path and is not a trait declaration method, so `is_trait_method` stays false.
-    #[serde(default)]
-    pub trait_impl_of: Option<String>,
 }
 
 /// Build metadata JSON signature from an analyzer registry entry (post-inference).
@@ -116,7 +110,6 @@ pub fn metadata_function_sig_from_analyzer(
         has_self_receiver: sig.has_self_receiver,
         is_extern: sig.is_extern,
         is_trait_method: false,
-        trait_impl_of: None,
     }
 }
 

@@ -82,7 +82,6 @@ fn external_metadata_string_const_into_owned_formal_must_own() {
             has_self_receiver: false,
             is_extern: false,
             is_trait_method: false,
-            trait_impl_of: None,
         },
     );
     let meta = CrateMetadata {
