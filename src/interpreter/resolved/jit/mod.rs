@@ -255,6 +255,24 @@ fn calls_in(e: E, out: &mut Vec<&'static str>) {
     }
 }
 
+/// One stop poll: the interpreter's stop flag, whose address is at `base + at`. The address is fixed while the code runs, so
+/// its load may leave a loop. The flag is set by another thread, so its load is atomic: the optimizer takes an ordinary
+/// load for one of memory nothing in the code writes, and reuses the value an enclosing loop's poll (or the function's
+/// entry poll) read, so a loop that stores, calls and traps nothing would never see the stop.
+/// `plain`: mutant `stopreuse` (debug builds), the ordinary load.
+fn stop_is_set(b: &mut FunctionBuilder, base: V, at: i32, plain: bool) -> V {
+    let flag = b.ins().load(
+        types::I64,
+        MemFlags::trusted().with_readonly().with_can_move(),
+        base,
+        at,
+    );
+    if plain {
+        return b.ins().load(types::I8, MemFlags::trusted(), flag, 0);
+    }
+    b.ins().atomic_load(types::I8, MemFlags::trusted(), flag)
+}
+
 /// A translated expression: an `i64`, or a condition (`i8`).
 enum T {
     Int(V),
@@ -269,6 +287,8 @@ struct Tr<'a> {
     fns: HashMap<&'static str, FuncRef>,
     /// The current block already ended (after `return`): further code goes to a dead block.
     ended: bool,
+    /// Mutant `stopreuse` (`stop_is_set`).
+    stop_plain: bool,
     /// Literals of the function's module the compiled program types other than `int` (`compiled_facts.rs`).
     wide: Option<std::rc::Rc<crate::interpreter::compiled_facts::LiteralWidths>>,
 }
@@ -298,7 +318,17 @@ fn translate(
     let n = f.params.len();
     let (depth, status) = (p[n], p[n + 1]);
     let wide = it.literal_widths_of(f.module);
-    let mut tr = Tr { b, scopes: vec![Vec::new()], depth, status, fns, ended: false, wide };
+    let stop_plain = kinds::mutant(it, "stopreuse");
+    let mut tr = Tr {
+        b,
+        scopes: vec![Vec::new()],
+        depth,
+        status,
+        fns,
+        ended: false,
+        stop_plain,
+        wide,
+    };
     // recursion budget
     let too_deep = tr.b.ins().icmp_imm(IntCC::SignedGreaterThan, depth, MAX_DEPTH);
     tr.bail_if(too_deep);
@@ -349,8 +379,7 @@ impl Tr<'_> {
 
     /// `if *stop_flag { *status = 1; return 0 }`: the stop flag's address sits after the status word.
     fn poll_stop(&mut self) {
-        let at = self.b.ins().load(types::I64, MemFlags::trusted(), self.status, 8);
-        let set = self.b.ins().load(types::I8, MemFlags::trusted(), at, 0);
+        let set = stop_is_set(&mut self.b, self.status, 8, self.stop_plain);
         self.bail_if(set);
     }
 

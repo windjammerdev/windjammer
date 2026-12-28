@@ -478,6 +478,8 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
         Some(crate::interpreter::error::semantic(
             "internal: WJ_JIT_INLINE_STEP: machine code left an inlined call after it changed state (resuming inside the callee is stage 3); run without the switch",
         ))
+    } else if e.stop {
+        Some(Interpreter::stop_ctl())
     } else {
         raised
     };
