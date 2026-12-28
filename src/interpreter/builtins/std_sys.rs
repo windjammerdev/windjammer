@@ -381,7 +381,13 @@ fn register_process_and_random(r: &mut Registry) {
             .iter()
             .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
             .collect();
-        let out = std::process::Command::new(arg_str(&a, 1, "run_in_dir")?.as_str())
+        // a relative program with a separator would run from `dir`, not from where the `process` grant matched it
+        let program = arg_str(&a, 1, "run_in_dir")?;
+        let has_sep = program.contains('/') || (cfg!(windows) && program.contains('\\'));
+        if has_sep && !std::path::Path::new(program.as_str()).is_absolute() {
+            return Ok(Value::err(Value::str(format!("run_in_dir: the relative program `{program}` would resolve inside the child's directory; pass an absolute path or a bare program name"))));
+        }
+        let out = std::process::Command::new(program.as_str())
             .current_dir(arg_str(&a, 0, "run_in_dir")?.as_str())
             .args(&args)
             .output();

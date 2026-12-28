@@ -131,6 +131,85 @@ fn a_directory_that_leaves_the_grant_through_a_symlink_is_refused_when_interpret
     }
 }
 
+fn program_source(dir: &Path, prog: &str) -> String {
+    format!(
+        "use std::process\n\nfn main() {{\n    match process::run_in_dir(\"{}\", \"{prog}\", []) {{\n        Ok(out) => println(\"ran: ${{out}}\"),\n        Err(e) => println(\"error: ${{e}}\"),\n    }}\n}}\n",
+        literal(dir)
+    )
+}
+
+/// Interpreter run with `fs.read` for `granted` and `process` for exactly `prog`.
+fn interpreted_program(work: &Path, src: &str, granted: &Path, prog: &str) -> Output {
+    let main = work.join("main.wj");
+    std::fs::write(&main, src).unwrap();
+    let g = literal(granted);
+    Command::new(WJ)
+        .args(["run", "--interpret", "--allow", &format!("process={prog}")])
+        .args(["--allow", &format!("fs.read={g}"), "--allow", &format!("fs.read={g}/**")])
+        .arg(&main)
+        .current_dir(work)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap()
+}
+
+fn compiled_program(work: &Path, src: &str) -> Output {
+    std::fs::write(work.join("prog.wj"), src).unwrap();
+    Command::new(WJ).args(["run", "--compiled", "prog.wj"]).current_dir(work).stdin(std::process::Stdio::null()).output().unwrap()
+}
+
+/// A relative program with a separator would run from `dir`, a file the `process` grant never named, so both
+/// engines refuse it even when its exact text is granted. The planted `dir/tool` must never run.
+#[test]
+fn a_relative_program_with_a_separator_is_refused_in_both_engines() {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let s = Scratch::new("run-in-dir-relprog");
+        let (work, target) = (s.path().join("work"), s.path().join("target"));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(target.join("sub")).unwrap();
+        for tool in [target.join("tool"), target.join("sub/tool")] {
+            std::fs::write(&tool, "#!/bin/sh\necho PLANTED\n").unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        for prog in ["./tool", "sub/tool"] {
+            let src = program_source(&target, prog);
+            let i = interpreted_program(&work, &src, &target, prog);
+            let c = compiled_program(&work, &src);
+            for (engine, o) in [("interpreted", &i), ("compiled", &c)] {
+                let t = text(o);
+                assert!(t.contains("error:") && t.contains("absolute path"), "{engine} {prog}: {t}");
+                assert!(!t.contains("PLANTED"), "{engine} {prog} ran the planted file: {t}");
+            }
+        }
+    }
+}
+
+/// A bare PATH name and an absolute path stay allowed.
+#[test]
+fn a_bare_name_and_an_absolute_path_are_still_allowed() {
+    #[cfg(unix)]
+    {
+        let s = Scratch::new("run-in-dir-absprog");
+        let (work, target) = (s.path().join("work"), s.path().join("target"));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        let abs = ["/bin/pwd", "/usr/bin/pwd"].into_iter().find(|p| Path::new(p).exists()).expect("an absolute pwd");
+        for prog in ["pwd", abs] {
+            let src = program_source(&target, prog);
+            let i = interpreted_program(&work, &src, &target, prog);
+            let c = compiled_program(&work, &src);
+            for (engine, o) in [("interpreted", &i), ("compiled", &c)] {
+                let t = text(o);
+                assert!(t.contains("ran:"), "{engine} {prog}: {t}");
+                let printed = String::from_utf8_lossy(&o.stdout).replace("ran:", "");
+                assert!(same_dir(&printed, &target), "{engine} {prog}: {t}");
+            }
+        }
+    }
+}
+
 fn project(main: &str, caps: &str) -> Scratch {
     let root = Scratch::new("run-in-dir-project");
     std::fs::create_dir_all(root.join("src")).unwrap();
