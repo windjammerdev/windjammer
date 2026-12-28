@@ -47,6 +47,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) needs_js_imports: bool,
     pub(crate) needs_serde_imports: bool,   // For JSON support
     pub(crate) serde_available: bool, // Project-level: serde dependency exists (auto-derive Serialize)
+    /// Set where a type is given the serde derive (structs and enums): the file then needs the serde import.
+    pub(crate) emits_serde_derive: Cell<bool>,
     pub(crate) needs_write_import: bool, // For string capacity optimization (write! macro)
     pub(crate) needs_smallvec_import: bool, // For Phase 8 SmallVec optimization
     pub(crate) needs_cow_import: bool, // For Phase 9 Cow optimization
@@ -475,6 +477,7 @@ impl<'ast> CodeGenerator<'ast> {
             needs_js_imports: false,
             needs_serde_imports: false,
             serde_available: false,
+            emits_serde_derive: Cell::new(false),
             needs_write_import: false,
             needs_smallvec_import: false,
             needs_cow_import: false,

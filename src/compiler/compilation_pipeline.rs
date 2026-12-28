@@ -120,6 +120,45 @@ pub fn build_project_ext(
     )
 }
 
+/// A type the analyzer took for `Copy` stays so only when every field it holds is `Copy` in this build.
+fn unregister_non_copy_local_types(program: &crate::parser::Program<'_>, analyzer: &mut Analyzer) {
+    for item in &program.items {
+        match item {
+            Item::Struct { decl, .. } => {
+                let struct_name = &decl.name;
+
+                if analyzer.is_copy_struct(struct_name) {
+                    let is_local_copy = decl.fields.is_empty()
+                        || decl
+                            .fields
+                            .iter()
+                            .all(|f| is_type_copy_for_single_file_build(&f.field_type, &analyzer));
+
+                    if !is_local_copy {
+                        analyzer.unregister_copy_struct(struct_name);
+                    }
+                }
+            }
+            Item::Enum { decl, .. } if analyzer.is_copy_struct(&decl.name) => {
+                use crate::parser::ast::EnumVariantData;
+                let all_copy = decl.variants.iter().all(|v| match &v.data {
+                    EnumVariantData::Unit => true,
+                    EnumVariantData::Tuple(types) => types
+                        .iter()
+                        .all(|t| is_type_copy_for_single_file_build(t, &analyzer)),
+                    EnumVariantData::Struct(fields) => fields
+                        .iter()
+                        .all(|(_, ft)| is_type_copy_for_single_file_build(ft, &analyzer)),
+                });
+                if !all_copy {
+                    analyzer.unregister_copy_struct(&decl.name);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Build with an explicit [`CompilerConfig`] (built once at the driver edge).
 pub fn build_project_with_config(
     path: &Path,
@@ -161,14 +200,24 @@ pub fn build_project_with_config(
     }
 
     let mut deferred_lint_errors: Vec<String> = Vec::new();
-    let build_files = super::lone_script_modules::lone_script_files(path, &wj_files, library, config)?;
+    let build_files =
+        super::lone_script_modules::lone_script_files(path, &wj_files, library, config)?;
     // serde derives are decided over the whole program, not the file being generated (a module without
     // `use std::json` still derives when `main.wj` uses it, and `main.wj` sees the shape of the modules' types)
-    let shapes = super::serde_scope::shapes_of(&build_files, path, &wj_files, library, config);
-    for file in &build_files {
-        let source = std::fs::read_to_string(file)?;
-        let (_parser, program) = super::lone_script_modules::parse_lone_script(file, &source, path, &wj_files, library, config)?;
-        if let Err(e) = super::emit_parser_warnings(&_parser) {
+    let parsed = build_files
+        .iter()
+        .map(|file| {
+            let source = std::fs::read_to_string(file)?;
+            let (parser, program) = super::lone_script_modules::parse_lone_script(
+                file, &source, path, &wj_files, library, config,
+            )?;
+            Ok((file, parser, program))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let shapes = super::serde_scope::shapes_of(parsed.iter().map(|(_, _, program)| program));
+    for (file, _parser, program) in &parsed {
+        let file: &PathBuf = file;
+        if let Err(e) = super::emit_parser_warnings(_parser) {
             deferred_lint_errors.push(format!("{}", e));
         }
 
@@ -203,41 +252,7 @@ pub fn build_project_with_config(
             );
         }
 
-        for item in &program.items {
-            match item {
-                Item::Struct { decl, .. } => {
-                    let struct_name = &decl.name;
-
-                    if analyzer.is_copy_struct(struct_name) {
-                        let is_local_copy = decl.fields.is_empty()
-                            || decl.fields.iter().all(|f| {
-                                is_type_copy_for_single_file_build(&f.field_type, &analyzer)
-                            });
-
-                        if !is_local_copy {
-                            analyzer.unregister_copy_struct(struct_name);
-                        }
-                    }
-                }
-                Item::Enum { decl, .. }
-                    if analyzer.is_copy_struct(&decl.name) => {
-                        use crate::parser::ast::EnumVariantData;
-                        let all_copy = decl.variants.iter().all(|v| match &v.data {
-                            EnumVariantData::Unit => true,
-                            EnumVariantData::Tuple(types) => types
-                                .iter()
-                                .all(|t| is_type_copy_for_single_file_build(t, &analyzer)),
-                            EnumVariantData::Struct(fields) => fields
-                                .iter()
-                                .all(|(_, ft)| is_type_copy_for_single_file_build(ft, &analyzer)),
-                        });
-                        if !all_copy {
-                            analyzer.unregister_copy_struct(&decl.name);
-                        }
-                    }
-                _ => {}
-            }
-        }
+        unregister_non_copy_local_types(program, &mut analyzer);
 
         let (_, first_pass_registry, _) = analyzer
             .analyze_program_with_global_signatures(&program, &global_signatures)

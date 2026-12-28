@@ -195,6 +195,7 @@ impl CodeGenerator<'_> {
             && (self.serde_available || self.needs_serde_imports)
             && all_types.iter().all(|t| self.type_is_serde_derivable(t, &mut seen))
         {
+            self.emits_serde_derive.set(true);
             traits.push("Serialize".to_string());
             traits.push("Deserialize".to_string());
         }

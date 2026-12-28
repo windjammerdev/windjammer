@@ -1051,12 +1051,8 @@ impl<'ast> CodeGenerator<'ast> {
         if self.needs_js_imports {
             implicit_imports.push_str("use js_sys::*;\n");
         }
-        // The import follows the derives actually emitted (structs and enums alike), never a separate guess.
-        let emits_serde_derive = body.lines().any(|l| {
-            let l = l.trim_start();
-            l.starts_with("#[derive(") && (l.contains("Serialize") || l.contains("Deserialize"))
-        });
-        if self.needs_serde_imports || emits_serde_derive {
+        // The import follows the derives decided by declaration (structs and enums alike), never a scan of the text.
+        if self.needs_serde_imports || self.emits_serde_derive.get() {
             implicit_imports.push_str("use serde::{Serialize, Deserialize};\n");
         }
         if self.needs_smallvec_import {

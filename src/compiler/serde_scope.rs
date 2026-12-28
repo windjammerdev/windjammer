@@ -4,7 +4,6 @@
 
 use crate::parser::{Item, Program, Type};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 
 type FieldTypes = HashMap<String, HashMap<String, Type>>;
 
@@ -28,32 +27,26 @@ pub(crate) struct ProgramShapes {
     pub enum_variants: HashMap<String, Vec<Type>>,
 }
 
-/// The shapes of `files` (the build's modules and entry); a file that does not parse is left to the build's own
-/// error report.
-pub(crate) fn shapes_of(
-    files: &[PathBuf],
-    path: &Path,
-    wj_files: &[PathBuf],
-    library: bool,
-    config: &crate::compiler_config::CompilerConfig,
+/// The shapes of a single-file build's programs (its modules and entry), each parsed once by the build itself.
+pub(crate) fn shapes_of<'p>(
+    programs: impl Iterator<Item = &'p Program<'static>> + Clone,
 ) -> ProgramShapes {
-    let mut parsed = Vec::new();
-    for file in files {
-        let Ok(source) = std::fs::read_to_string(file) else { continue };
-        let Ok((parser, program)) = super::lone_script_modules::parse_lone_script(file, &source, path, wj_files, library, config) else { continue };
-        parsed.push((parser, program));
-    }
-    let mut shapes = ProgramShapes { uses_json: parsed.iter().any(|(_, p)| uses_std_json(p)), ..Default::default() };
+    let mut shapes = ProgramShapes {
+        uses_json: programs.clone().any(uses_std_json),
+        ..Default::default()
+    };
     if !shapes.uses_json {
         return shapes;
     }
-    for (_, program) in &parsed {
-        for (name, fields) in crate::type_inference::struct_field_registry::local_struct_field_table(program) {
+    for program in programs.clone() {
+        for (name, fields) in
+            crate::type_inference::struct_field_registry::local_struct_field_table(program)
+        {
             shapes.struct_fields.entry(name).or_insert(fields);
         }
     }
-    // `parsed` keeps each program's parser (its arenas) alive until here
-    let programs: Vec<Program<'static>> = parsed.iter().map(|(_, p)| p.clone()).collect();
-    shapes.enum_variants = super::library_copy_registry::collect_global_enum_variant_types_for_library(&programs);
+    let programs: Vec<Program<'static>> = programs.cloned().collect();
+    shapes.enum_variants =
+        super::library_copy_registry::collect_global_enum_variant_types_for_library(&programs);
     shapes
 }
