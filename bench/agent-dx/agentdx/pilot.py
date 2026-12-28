@@ -36,7 +36,7 @@ class ClaudeAgent:
         if A.ARMS[arm].get("mcp"):
             cfg = os.path.join(os.path.dirname(shim_dir), "mcp.json")
             with open(cfg, "w") as f:
-                f.write(A.mcp_config(os.environ["WJ_MCP_BIN"]))
+                f.write(A.mcp_config(wj_bin()))
         use_stream = bool(self.stream)
         argv = A.claude_argv(arm, task, self.model, self.max_turns, self.max_trial_usd, self.claude_bin, cfg, use_stream)
         env = dict(os.environ, PATH=shim_dir + os.pathsep + os.environ.get("PATH", ""),
