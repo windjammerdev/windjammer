@@ -14,7 +14,9 @@ pub fn dump(units: &[KUnit]) -> String {
 }
 
 fn ty(t: &Option<KType>) -> String {
-    t.as_ref().map(|t| t.to_string()).unwrap_or_else(|| "?".to_string())
+    t.as_ref()
+        .map(|t| t.to_string())
+        .unwrap_or_else(|| "?".to_string())
 }
 
 fn unit(out: &mut String, u: &KUnit) {
@@ -59,12 +61,23 @@ fn block(out: &mut String, stmts: &[KStmt], depth: usize) {
 fn stmt(out: &mut String, s: &KStmt, depth: usize) {
     indent(out, depth);
     match s {
-        KStmt::Let { name, mutable, ty: t, value } => {
+        KStmt::Let {
+            name,
+            mutable,
+            ty: t,
+            value,
+        } => {
             let m = if *mutable { "mut " } else { "" };
             let _ = writeln!(out, "let {m}{name}: {} = {}", ty(t), expr(value));
         }
         KStmt::Assign { target, op, value } => {
-            let _ = writeln!(out, "{} {}= {}", expr(target), op.as_deref().unwrap_or(""), expr(value));
+            let _ = writeln!(
+                out,
+                "{} {}= {}",
+                expr(target),
+                op.as_deref().unwrap_or(""),
+                expr(value)
+            );
         }
         KStmt::If { cond, then, els } => {
             let _ = writeln!(out, "if {}", expr(cond));
@@ -75,7 +88,13 @@ fn stmt(out: &mut String, s: &KStmt, depth: usize) {
                 block(out, e, depth + 1);
             }
         }
-        KStmt::For { var, start, end, inclusive, body } => {
+        KStmt::For {
+            var,
+            start,
+            end,
+            inclusive,
+            body,
+        } => {
             let range = if *inclusive { "..=" } else { ".." };
             let _ = writeln!(out, "for {var} in {}{range}{}", expr(start), expr(end));
             block(out, body, depth + 1);
@@ -124,15 +143,24 @@ fn expr(e: &KExpr) -> String {
                 Callee::Builtin => "builtin",
                 Callee::Device => "device",
             };
-            format!("{tag} {name}({})", args.iter().map(expr).collect::<Vec<_>>().join(", "))
+            format!(
+                "{tag} {name}({})",
+                args.iter().map(expr).collect::<Vec<_>>().join(", ")
+            )
         }
         KExprKind::Cast(x) => format!("{} as {}", expr(x), ty(&e.ty)),
         KExprKind::Variant(en, v) => format!("{en}::{v}"),
         KExprKind::StructLit(name, fields) => {
-            let fs: Vec<String> = fields.iter().map(|(n, v)| format!("{n}: {}", expr(v))).collect();
+            let fs: Vec<String> = fields
+                .iter()
+                .map(|(n, v)| format!("{n}: {}", expr(v)))
+                .collect();
             format!("{name} {{ {} }}", fs.join(", "))
         }
-        KExprKind::ArrayLit(items) => format!("[{}]", items.iter().map(expr).collect::<Vec<_>>().join(", ")),
+        KExprKind::ArrayLit(items) => format!(
+            "[{}]",
+            items.iter().map(expr).collect::<Vec<_>>().join(", ")
+        ),
         KExprKind::Block(stmts) => format!("{{ {} statements }}", stmts.len()),
         KExprKind::Rejected => "<rejected>".to_string(),
     };

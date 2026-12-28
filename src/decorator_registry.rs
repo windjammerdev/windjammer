@@ -113,11 +113,35 @@ impl DecoratorRegistry {
         let names = |kinds: &[K]| kinds.iter().map(|k| k.name()).collect::<Vec<_>>();
         Self {
             gpu_decorators: names(&[K::Vertex, K::Fragment, K::Compute]),
-            framework_decorators: names(&[K::Component, K::Game, K::Init, K::Update, K::Render, K::Render3d, K::Input, K::Cleanup]),
-            wrapping_decorators: names(&[K::Timeout, K::Bench, K::Profile, K::Requires, K::Ensures, K::PropertyTest, K::Invariant]),
+            framework_decorators: names(&[
+                K::Component,
+                K::Game,
+                K::Init,
+                K::Update,
+                K::Render,
+                K::Render3d,
+                K::Input,
+                K::Cleanup,
+            ]),
+            wrapping_decorators: names(&[
+                K::Timeout,
+                K::Bench,
+                K::Profile,
+                K::Requires,
+                K::Ensures,
+                K::PropertyTest,
+                K::Invariant,
+            ]),
             wasm_only_decorators: names(&[K::Export]),
             // consumed by the compiler: `@pure` / `@uses(..)` declare effects (ADR-0021), never Rust attributes
-            internal_decorators: names(&[K::Async, K::Durable, K::Pure, K::Uses, K::Kernel, K::Tile]),
+            internal_decorators: names(&[
+                K::Async,
+                K::Durable,
+                K::Pure,
+                K::Uses,
+                K::Kernel,
+                K::Tile,
+            ]),
         }
     }
 
@@ -229,10 +253,19 @@ mod tests {
         let reg = DecoratorRegistry::new();
         for name in ["kernel", "tile"] {
             assert!(reg.is_internal_decorator(name), "{name}");
-            assert!(!reg.is_gpu_decorator(name), "{name} must not route a file to the WGSL path");
-            assert!(reg.should_skip_for_backend(name, CompilationTarget::Rust), "{name}");
+            assert!(
+                !reg.is_gpu_decorator(name),
+                "{name} must not route a file to the WGSL path"
+            );
+            assert!(
+                reg.should_skip_for_backend(name, CompilationTarget::Rust),
+                "{name}"
+            );
         }
-        assert_eq!(DecoratorKind::from_name("kernel"), Some(DecoratorKind::Kernel));
+        assert_eq!(
+            DecoratorKind::from_name("kernel"),
+            Some(DecoratorKind::Kernel)
+        );
         assert_eq!(DecoratorKind::from_name("tile"), Some(DecoratorKind::Tile));
     }
 

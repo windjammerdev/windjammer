@@ -17,10 +17,20 @@ impl Facts {
         let run = || {
             let mut analyzer = crate::analyzer::Analyzer::new();
             analyzer.analyze_program(program).map(|(functions, _, _)| {
-                functions.into_iter().map(|f| (f.decl.name.clone(), f.mutated_parameters.into_iter().collect::<BTreeSet<_>>())).collect::<BTreeMap<_, _>>()
+                functions
+                    .into_iter()
+                    .map(|f| {
+                        (
+                            f.decl.name.clone(),
+                            f.mutated_parameters.into_iter().collect::<BTreeSet<_>>(),
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>()
             })
         };
-        let result = crate::quiet_panics::quietly(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)));
+        let result = crate::quiet_panics::quietly(|| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+        });
         match result {
             Ok(Ok(written)) => Facts { written },
             _ => Facts::default(),

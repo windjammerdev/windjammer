@@ -56,16 +56,27 @@ impl Prelude {
     pub fn load() -> Prelude {
         let tokens = crate::lexer::Lexer::new(SOURCE).tokenize_with_locations();
         let mut parser = crate::parser::Parser::new(tokens);
-        let program = parser.parse().unwrap_or_else(|e| panic!("the kernel prelude does not parse: {e}"));
+        let program = parser
+            .parse()
+            .unwrap_or_else(|e| panic!("the kernel prelude does not parse: {e}"));
         let mut p = Prelude::default();
         for item in &program.items {
             match item {
                 Item::Function { decl, .. } => {
                     let params = decl.parameters.iter().map(|q| q.type_.clone()).collect();
-                    p.fns.insert(decl.name.clone(), Builtin { params, ret: decl.return_type.clone() });
+                    p.fns.insert(
+                        decl.name.clone(),
+                        Builtin {
+                            params,
+                            ret: decl.return_type.clone(),
+                        },
+                    );
                 }
                 Item::Enum { decl, .. } => {
-                    p.enums.insert(decl.name.clone(), decl.variants.iter().map(|v| v.name.clone()).collect());
+                    p.enums.insert(
+                        decl.name.clone(),
+                        decl.variants.iter().map(|v| v.name.clone()).collect(),
+                    );
                 }
                 Item::Struct { decl, .. } if decl.is_extern && decl.type_params.len() == 1 => {
                     p.memory.insert(decl.name.clone());
@@ -84,10 +95,19 @@ mod tests {
     #[test]
     fn the_prelude_declares_the_core_builtins() {
         let p = Prelude::load();
-        for f in ["lane_id", "group_id", "lane_in_group", "group_size", "barrier"] {
+        for f in [
+            "lane_id",
+            "group_id",
+            "lane_in_group",
+            "group_size",
+            "barrier",
+        ] {
             assert!(p.fns.contains_key(f), "{f}");
         }
-        assert_eq!(p.enums.get("Scope"), Some(&vec!["Group".to_string(), "Device".to_string()]));
+        assert_eq!(
+            p.enums.get("Scope"),
+            Some(&vec!["Group".to_string(), "Device".to_string()])
+        );
         assert!(p.memory.contains("Buffer"));
         assert_eq!(p.fns["barrier"].params.len(), 1);
         assert_eq!(p.fns["barrier"].ret, None);

@@ -23,7 +23,12 @@ pub fn device_subset(p: &Parsed, ix: &SourceIndex, out: &mut Vec<Diagnostic>) {
             Some(s) => ix.span(s.byte_start, s.byte_end),
             None => ix.word_span_at(f.line.max(1), f.column.max(1)),
         };
-        out.push(Diagnostic::error(f.code, f.message).at(at.with_label(f.label)).with_help(f.help).with_note(f.note));
+        out.push(
+            Diagnostic::error(f.code, f.message)
+                .at(at.with_label(f.label))
+                .with_help(f.help)
+                .with_note(f.note),
+        );
     }
 }
 
@@ -44,7 +49,11 @@ impl DeviceLines {
             .map(|p| (p.file.clone(), (unit_lines(p), p.text.clone())))
             .filter(|(_, (r, _))| !r.is_empty())
             .collect();
-        let prelude = if files.is_empty() { BTreeSet::new() } else { prelude_names() };
+        let prelude = if files.is_empty() {
+            BTreeSet::new()
+        } else {
+            prelude_names()
+        };
         DeviceLines { files, prelude }
     }
 
@@ -62,10 +71,19 @@ impl DeviceLines {
         if !UNRESOLVED_NAME.contains(&d.code.as_str()) {
             return false;
         }
-        let Some(s) = d.primary_span.as_ref() else { return false };
-        let Some((units, text)) = self.files.get(&s.file) else { return false };
-        let inside = units.iter().any(|&(a, b)| a <= s.line_start && s.line_start <= b);
-        inside && text.get(s.byte_start..s.byte_end).is_some_and(|name| self.prelude.contains(name))
+        let Some(s) = d.primary_span.as_ref() else {
+            return false;
+        };
+        let Some((units, text)) = self.files.get(&s.file) else {
+            return false;
+        };
+        let inside = units
+            .iter()
+            .any(|&(a, b)| a <= s.line_start && s.line_start <= b);
+        inside
+            && text
+                .get(s.byte_start..s.byte_end)
+                .is_some_and(|name| self.prelude.contains(name))
     }
 }
 
@@ -78,7 +96,11 @@ pub(super) fn host_only(parsed: &[&Parsed], mut found: Vec<Diagnostic>) -> Vec<D
 /// Every name the kernel prelude declares: its builtin functions, its enums and its device memory types.
 fn prelude_names() -> BTreeSet<String> {
     let p = crate::kernel::prelude::Prelude::load();
-    p.fns.into_keys().chain(p.enums.into_keys()).chain(p.memory).collect()
+    p.fns
+        .into_keys()
+        .chain(p.enums.into_keys())
+        .chain(p.memory)
+        .collect()
 }
 
 /// The line ranges of `p`'s device units. Which functions are device units is the front end's decision
@@ -88,8 +110,11 @@ fn unit_lines(p: &Parsed) -> Vec<(usize, usize)> {
     if !crate::kernel::has_kernels(&p.program) {
         return Vec::new();
     }
-    let device: BTreeSet<String> =
-        crate::kernel::check(&p.program, &SpanSnapshot::default(), None).units.into_iter().map(|u| u.name).collect();
+    let device: BTreeSet<String> = crate::kernel::check(&p.program, &SpanSnapshot::default(), None)
+        .units
+        .into_iter()
+        .map(|u| u.name)
+        .collect();
     let extents = p.parser.item_spans();
     if extents.len() != p.program.items.len() {
         // no extents (span logging off): nothing is explained, so every host finding stays
@@ -100,7 +125,9 @@ fn unit_lines(p: &Parsed) -> Vec<(usize, usize)> {
         .iter()
         .zip(extents)
         .filter_map(|(item, extent)| match (item, extent) {
-            (Item::Function { decl, .. }, Some(e)) if device.contains(&decl.name) => Some((e.line, e.end_line)),
+            (Item::Function { decl, .. }, Some(e)) if device.contains(&decl.name) => {
+                Some((e.line, e.end_line))
+            }
             _ => None,
         })
         .collect()

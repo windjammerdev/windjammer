@@ -140,12 +140,34 @@ pub enum KPat {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum KStmt {
-    Let { name: String, mutable: bool, ty: Option<KType>, value: KExpr },
-    Assign { target: KExpr, op: Option<String>, value: KExpr },
-    If { cond: KExpr, then: Vec<KStmt>, els: Option<Vec<KStmt>> },
+    Let {
+        name: String,
+        mutable: bool,
+        ty: Option<KType>,
+        value: KExpr,
+    },
+    Assign {
+        target: KExpr,
+        op: Option<String>,
+        value: KExpr,
+    },
+    If {
+        cond: KExpr,
+        then: Vec<KStmt>,
+        els: Option<Vec<KStmt>>,
+    },
     /// Counted loop: `for var in start..end` (or `..=`).
-    For { var: String, start: KExpr, end: KExpr, inclusive: bool, body: Vec<KStmt> },
-    Match { value: KExpr, arms: Vec<(KPat, Vec<KStmt>)> },
+    For {
+        var: String,
+        start: KExpr,
+        end: KExpr,
+        inclusive: bool,
+        body: Vec<KStmt>,
+    },
+    Match {
+        value: KExpr,
+        arms: Vec<(KPat, Vec<KStmt>)>,
+    },
     Expr(KExpr),
     Return(Option<KExpr>),
     Break,
@@ -185,6 +207,9 @@ impl KExpr {
         KExpr { kind, ty }
     }
     pub fn rejected() -> KExpr {
-        KExpr { kind: KExprKind::Rejected, ty: None }
+        KExpr {
+            kind: KExprKind::Rejected,
+            ty: None,
+        }
     }
 }

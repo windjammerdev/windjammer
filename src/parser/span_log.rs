@@ -117,7 +117,11 @@ impl Parser {
     pub(crate) fn record_item_span(&self, start: usize) {
         let mut guard = self.span_log.borrow_mut();
         let Some(log) = guard.as_mut() else { return };
-        let real = |i: &usize| self.tokens.get(*i).is_some_and(|t| !matches!(t.token, crate::lexer::Token::Newline));
+        let real = |i: &usize| {
+            self.tokens
+                .get(*i)
+                .is_some_and(|t| !matches!(t.token, crate::lexer::Token::Newline))
+        };
         let first = (start..self.position).find(real);
         let last = (start..self.position).rev().find(real);
         let span = first.zip(last).and_then(|(a, b)| {
@@ -138,7 +142,11 @@ impl Parser {
     /// The extent of each top-level item of the program `parse()` returned, in `Program::items` order (empty if
     /// logging was off).
     pub fn item_spans(&self) -> Vec<Option<NodeSpan>> {
-        self.span_log.borrow().as_ref().map(|l| l.items.clone()).unwrap_or_default()
+        self.span_log
+            .borrow()
+            .as_ref()
+            .map(|l| l.items.clone())
+            .unwrap_or_default()
     }
 
     /// Start recording node spans (see module docs). Call before `parse()`.

@@ -30,12 +30,13 @@ pub mod run_cache;
 pub mod shared_cache;
 mod std_calls;
 pub mod taint;
-mod kernels;
 mod loop_mutation;
 mod tasks;
 mod semantic;
 pub mod watch;
 pub mod widths;
+
+mod kernels;
 
 use crate::diagnostics::{Diagnostic, Report};
 use anyhow::Result;
@@ -332,10 +333,21 @@ pub fn local_mutability_sources(sources: &[(String, String)]) -> Vec<Diagnostic>
 fn local_mutability_at(sources: &[(String, String)], root: Option<&Path>) -> Vec<Diagnostic> {
     let found = silent(|| {
         let mut sink = Vec::new();
-        let parsed: Vec<front::Parsed> = sources.iter().filter_map(|(f, t)| front::parse(f, t, &mut sink)).collect();
+        let parsed: Vec<front::Parsed> = sources
+            .iter()
+            .filter_map(|(f, t)| front::parse(f, t, &mut sink))
+            .collect();
         let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
         let tables = std::sync::Arc::new(crate::ir::stdlib_tables::StdlibTables::load_or_compute());
-        kernels::host_only(&refs, local_mut::run(&refs, tables, &crate::program_analysis::ProgramAnalysis::new(analysis_mode()), root))
+        kernels::host_only(
+            &refs,
+            local_mut::run(
+                &refs,
+                tables,
+                &crate::program_analysis::ProgramAnalysis::new(analysis_mode()),
+                root,
+            ),
+        )
     });
     finish(found)
 }
