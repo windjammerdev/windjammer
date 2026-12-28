@@ -18,6 +18,9 @@
 // Placeholders in cmd lines: $ORIG (the commit holding the original scripts, from tests/py_ports/ORIGIN), $WJ (the wj binary), $SCRIPTS (scripts/wj), $REPO (repository root), $W (scratch dir),
 // $ALLOW (--allow flags granting the scratch dir).
 //
+// Every case runs with a hermetic git (`hermetic_shell`): no system or global config, an XDG config directory inside $W
+// and none of the caller's GIT_* variables, so the machine's git setup cannot reach a recorded result.
+//
 // `--time N` measures CPU time instead: each case is run N times as the original and as the port (the audit table).
 //
 //   wj run scripts/wj/port_gates.wj --wj PATH [--cases DIR] [--port NAME] [--case NAME] [--record | --time N]       (run from the repository root)
@@ -137,6 +140,17 @@ fn chomp_slash(s: string) -> string {
     if strings.ends_with(s, "/") && s.len() > 1 { strings.substring(s, 0, s.len() - 1) } else { s }
 }
 
+// The shell line that runs a case's command in its scratch directory `w` with a hermetic git: every GIT_* variable of the
+// caller is dropped (a repository to work in, injected config, tracing), system and global config are off, and the XDG
+// config directory is inside `w`. So the machine's git setup (a core.excludesFile, an unreadable ~/.config/git/ignore)
+// never changes what a case prints, and a recorded case replays the same everywhere. /dev/null is right on Windows too:
+// this runs in `sh`, and Git for Windows opens /dev/null as NUL.
+fn hermetic_shell(w: string, line: string) -> string {
+    let drop_caller = "unset $(env | sed -n 's/^\\(GIT_[A-Za-z0-9_]*\\)=.*/\\1/p')"
+    let git_env = "export GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null XDG_CONFIG_HOME=" + quote(w + "/.config")
+    drop_caller + "; " + git_env + "; cd " + quote(w) + " && (" + line + ")"
+}
+
 fn run_case(case_dir: string, wj: string, repo: string, cases_root: string, record: bool) -> Vec<string> {
     let mut problems: Vec<string> = Vec::new()
     let tmp = chomp_slash(env.get_or("TMPDIR", "/tmp"))
@@ -150,7 +164,7 @@ fn run_case(case_dir: string, wj: string, repo: string, cases_root: string, reco
         return problems
     }
     let line = expand(strings.trim(read(cmd_file)), wj, repo, w, cases_root)
-    let ran = sh("cd " + quote(w) + " && (" + line + ")")
+    let ran = sh(hermetic_shell(w, line))
     let (code, out, err) = match ran {
         Ok(o) => (o.status, o.stdout, o.stderr),
         Err(e) => (127, "", e),
@@ -228,7 +242,7 @@ fn time_case(case_dir: string, wj: string, repo: string, cases_root: string, ori
         copy_tree(case_dir + "/tree", w)
         let file = if original { case_dir + "/cmd.record" } else { case_dir + "/cmd" }
         let line = expand(strings.trim(read(file)), wj, repo, w, cases_root)
-        match timed("sh", ["-c", "cd " + quote(w) + " && (" + line + ") >/dev/null 2>&1"]) {
+        match timed("sh", ["-c", hermetic_shell(w, line) + " >/dev/null 2>&1"]) {
             Ok(t) => samples.push(t.user + t.sys),
             Err(_) => samples.push(0.0),
         }

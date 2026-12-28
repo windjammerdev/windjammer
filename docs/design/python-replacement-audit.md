@@ -30,6 +30,8 @@ original on the same inputs. `scripts/wj/port_gates.wj` checks exactly that:
   (`cmd.record`), the input tree, and the recorded `expected.stdout`, `expected.stderr`, `expected.code` and `expected_tree/`;
 * `--record` re-derives the expectations by running the *original* (`cmd.record` reads it from the commit named in
   `tests/py_ports/ORIGIN`), so the expectations are never produced by the port;
+* every case runs with a hermetic git: no system or global config, an XDG config directory inside the scratch directory and
+  none of the caller's `GIT_*` variables, so a developer's or a sandbox's git setup never reaches a recorded result;
 * anything that may legitimately differ is declared next to the case (`normalize` patterns for timings and process ids,
   `ignore_stdout` / `ignore_stderr` with a written reason for the few reviewed divergences);
 * tools that measure (benchmarks) run against a stand-in `wj`/`rustc`/`cargo` that burns a little CPU, so the gate checks
