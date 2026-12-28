@@ -262,7 +262,11 @@ fn register_misc(r: &mut Registry) {
             .collect();
         it.flush();
         let program = arg_str(&a, 0, "run_inherit")?;
-        let exe = match crate::interpreter::process_core::program_to_run(it.current_dir_io().ok().as_deref(), program.as_str(), &args) {
+        let exe = match crate::interpreter::process_core::program_to_run(
+            it.current_dir_io().ok().as_deref(),
+            program.as_str(),
+            &args,
+        ) {
             Ok(p) => p,
             Err(e) => return Ok(Value::err(s(&e))),
         };

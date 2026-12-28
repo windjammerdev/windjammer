@@ -22,7 +22,16 @@ pub mod caps_core;
 pub mod durable;
 #[cfg(feature = "base")]
 pub mod durable_core;
+pub mod fs;
+#[cfg(feature = "net")]
+pub mod http;
 pub mod http_core;
+#[cfg(feature = "base")]
+pub mod json;
+#[cfg(feature = "jwt")]
+pub mod jwt;
+#[cfg(feature = "base")]
+pub mod mime;
 #[cfg(feature = "base")]
 pub mod mime_core;
 pub mod net_core;
@@ -30,15 +39,6 @@ pub(crate) mod platform_core;
 pub mod process_core;
 #[cfg(feature = "base")]
 pub mod url_core;
-pub mod fs;
-#[cfg(feature = "net")]
-pub mod http;
-#[cfg(feature = "base")]
-pub mod json;
-#[cfg(feature = "jwt")]
-pub mod jwt;
-#[cfg(feature = "base")]
-pub mod mime;
 
 // Profiling (Tracy zones; optional `tracy` feature)
 pub mod profiling;

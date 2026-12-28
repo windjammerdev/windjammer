@@ -107,6 +107,60 @@ local profile of that folder. Interpreted and compiled tests agree.
 `wj run` and `wj build` do not move: a program started with `wj run` keeps the directory you started it from, like `cargo run`.
 Inside a program, `fs::set_current_dir` changes where relative paths and later `process::run_with_args` calls start.
 
+## Running the tests that reach a definition
+
+After a change to one function, `--reaching NAME` runs only the tests that can reach it: the tests that call it, use it
+or name it, directly or through what they call. `NAME` is a function, method, type, trait, constant or static, given by
+its name, by the end of its path (`Square::area`) or by its whole path. It works with `--list`, with `--interpret` and
+compiled:
+
+```sh,verify
+$ mkdir shapes && cd shapes
+$ cat > shapes_test.wj <<'EOF'
+const SCALE: int = 10
+
+struct Square {
+    side: int,
+}
+
+impl Square {
+    fn area(self) -> int {
+        self.side * self.side
+    }
+}
+
+fn scaled(s: Square) -> int {
+    s.area() * SCALE
+}
+
+@test
+fn area_of_a_square() {
+    assert_eq(Square { side: 3 }.area(), 9)
+}
+
+@test
+fn scaled_area() {
+    assert_eq(scaled(Square { side: 1 }), 10)
+}
+
+@test
+fn addition() {
+    assert_eq(1 + 1, 2)
+}
+EOF
+$ wj test --list --reaching SCALE .
+scaled_area
+1 test(s) in 1 file(s)
+$ wj test --interpret --reaching Square::area .
+area_of_a_square ... ok
+scaled_area ... ok
+test result: ok. 2 passed; 0 failed
+```
+
+The selection errs toward running a test: a test reaches every method of a type it uses through a trait, such as an
+operator or `Display`, since those run without a call that names them. When no test reaches `NAME`, `wj test` fails
+and says so; `--allow-empty` makes that a success.
+
 ## Examples in documentation comments
 
 A fenced example inside a `///` doc comment is a test too. `wj test` runs every one, in the module they document, so an

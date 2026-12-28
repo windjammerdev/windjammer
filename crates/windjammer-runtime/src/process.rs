@@ -188,15 +188,25 @@ mod tests {
     fn test_cwd_refuses_a_relative_program_with_a_separator() {
         for prog in ["./tool", "sub/tool"] {
             let e = command(prog, &[]).cwd(".").run().unwrap_err();
-            assert!(e.starts_with(&format!("cannot start `{prog}`: ")) && e.contains("absolute path"), "{e}");
+            assert!(
+                e.starts_with(&format!("cannot start `{prog}`: ")) && e.contains("absolute path"),
+                "{e}"
+            );
         }
-        assert!(command("definitely-not-a-program-xyz", &[]).cwd(".").run().unwrap_err().starts_with("cannot start"));
+        assert!(command("definitely-not-a-program-xyz", &[])
+            .cwd(".")
+            .run()
+            .unwrap_err()
+            .starts_with("cannot start"));
     }
 
     #[test]
     fn test_cwd_that_does_not_exist_is_an_error() {
         #[cfg(unix)]
-        assert!(command("pwd", &[]).cwd("/definitely/not/a/dir").run().is_err());
+        assert!(command("pwd", &[])
+            .cwd("/definitely/not/a/dir")
+            .run()
+            .is_err());
     }
 
     #[test]

@@ -239,14 +239,30 @@ mod tests {
             assert!(g.check(&EffectKind::Process, Some(ok)).is_ok(), "{ok}");
         }
         let denied = [
-            "echo /../../bin/sh", "echo\t/../bin/sh", "echo ", " echo", "echo hi", "/opt/my", "",
-            "git /../bin/sh", "git/../sh", "git\\..\\..\\cmd.exe", "git\\cmd.exe", ".\\git", "git:cmd.exe", "C:git",
+            "echo /../../bin/sh",
+            "echo\t/../bin/sh",
+            "echo ",
+            " echo",
+            "echo hi",
+            "/opt/my",
+            "",
+            "git /../bin/sh",
+            "git/../sh",
+            "git\\..\\..\\cmd.exe",
+            "git\\cmd.exe",
+            ".\\git",
+            "git:cmd.exe",
+            "C:git",
         ];
         for bad in denied {
             let d = g.check(&EffectKind::Process, Some(bad)).expect_err(bad);
             assert_eq!(d.subject(), format!("process({bad})"));
         }
-        assert!(g.derive_scope(&EffectKind::Process, Some(&["echo /../bin/sh".to_string()])).is_err(), "narrowing cannot widen");
+        assert!(
+            g.derive_scope(&EffectKind::Process, Some(&["echo /../bin/sh".to_string()]))
+                .is_err(),
+            "narrowing cannot widen"
+        );
     }
 
     #[test]

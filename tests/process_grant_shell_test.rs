@@ -220,7 +220,17 @@ fn a_program_string_with_whitespace_is_denied_on_every_exec_entry_point() {
 #[test]
 fn padded_program_names_are_denied_on_every_exec_entry_point() {
     let args = "[\"-c\", \"touch MARK\"]";
-    for prog in ["echo ", " echo", "echo\u{a0}x", "echo\0", "echo.", "echo. ", "echo .", "echo..", "echo\t"] {
+    for prog in [
+        "echo ",
+        " echo",
+        "echo\u{a0}x",
+        "echo\0",
+        "echo.",
+        "echo. ",
+        "echo .",
+        "echo..",
+        "echo\t",
+    ] {
         for e in ENTRIES {
             let dir = tempfile::TempDir::new().unwrap();
             let (out, err) = wj_in(
@@ -242,7 +252,16 @@ fn padded_program_names_are_denied_on_every_exec_entry_point() {
 /// programs: denied on every OS, before anything starts. `echo.exe` is still a name under the glob.
 #[test]
 fn a_glob_does_not_cover_trailing_dot_or_space_spellings_or_batch_files() {
-    for prog in ["echo.", "echo ", "echo. .", "echo.bat", "echo.cmd", "ECHO.BAT", "echo.cmd.", "echo.bat "] {
+    for prog in [
+        "echo.",
+        "echo ",
+        "echo. .",
+        "echo.bat",
+        "echo.cmd",
+        "ECHO.BAT",
+        "echo.cmd.",
+        "echo.bat ",
+    ] {
         for e in ENTRIES {
             let dir = tempfile::TempDir::new().unwrap();
             let (out, err) = wj_in(
@@ -252,8 +271,14 @@ fn a_glob_does_not_cover_trailing_dot_or_space_spellings_or_batch_files() {
             );
             assert_denied(&out, &err, prog, e);
             // a batch file is not granted by naming it either: only its exact absolute path is
-            if prog.trim_end_matches(['.', ' ']).to_ascii_lowercase().ends_with(".bat")
-                || prog.trim_end_matches(['.', ' ']).to_ascii_lowercase().ends_with(".cmd")
+            if prog
+                .trim_end_matches(['.', ' '])
+                .to_ascii_lowercase()
+                .ends_with(".bat")
+                || prog
+                    .trim_end_matches(['.', ' '])
+                    .to_ascii_lowercase()
+                    .ends_with(".cmd")
             {
                 let spec = format!("process={prog}");
                 let (out, err) = wj_in(dir.path(), Gate::Allow(&spec), &entry_call(e, prog, "[]"));
@@ -327,7 +352,13 @@ fn a_path_with_a_space_is_denied_under_a_grant_for_its_first_word() {
     for e in ENTRIES {
         let dir = tempfile::TempDir::new().unwrap();
         std::fs::create_dir(dir.path().join("a b")).unwrap();
-        let tool = dir.path().join("a b").join("tool").to_str().unwrap().to_string();
+        let tool = dir
+            .path()
+            .join("a b")
+            .join("tool")
+            .to_str()
+            .unwrap()
+            .to_string();
         let first_word = tool.split_whitespace().next().unwrap().to_string();
         let spec = format!("process={first_word}");
         let (out, err) = wj_in(
@@ -384,7 +415,10 @@ fn attack_project(dir: &Path, grant: &str, main: &str) {
     for sub in ["src", "evil", "echo "] {
         // Windows drops the trailing space, so `echo ` is `echo`: the trap directory exists on Unix only
         let made = std::fs::create_dir(dir.join(sub));
-        assert!(made.is_ok() || (cfg!(windows) && sub == "echo "), "{sub}: {made:?}");
+        assert!(
+            made.is_ok() || (cfg!(windows) && sub == "echo "),
+            "{sub}: {made:?}"
+        );
     }
     std::fs::write(dir.join("evil/echo"), "#!/bin/sh\ntouch MARK\n").unwrap();
     #[cfg(unix)]
@@ -597,7 +631,10 @@ fn cwd_refuses_a_relative_program_path_a_grant_names() {
             "{mode}\nstdout: {out}\nstderr: {err}"
         );
         for ran in ["ran-granted", "out/ran-other"] {
-            assert!(!dir.path().join(ran).exists(), "{mode}: {ran}\nstdout: {out}\nstderr: {err}");
+            assert!(
+                !dir.path().join(ran).exists(),
+                "{mode}: {ran}\nstdout: {out}\nstderr: {err}"
+            );
         }
     }
 }
@@ -661,9 +698,20 @@ mod windows {
             &report("process::run_with_args(\"target\", [\"--version\"])", true),
             &env,
         );
-        assert!(out.contains(&version()), "the .exe did not run\nstdout: {out}\nstderr: {err}");
-        assert!(!dir.path().join("MARK").exists(), "a batch file ran\nstderr: {err}");
-        for (grant, prog) in [("target", "target.bat"), ("target", "target.cmd"), ("tar*", "target.bat"), ("tar*", "TARGET.CMD")] {
+        assert!(
+            out.contains(&version()),
+            "the .exe did not run\nstdout: {out}\nstderr: {err}"
+        );
+        assert!(
+            !dir.path().join("MARK").exists(),
+            "a batch file ran\nstderr: {err}"
+        );
+        for (grant, prog) in [
+            ("target", "target.bat"),
+            ("target", "target.cmd"),
+            ("tar*", "target.bat"),
+            ("tar*", "TARGET.CMD"),
+        ] {
             for e in ENTRIES {
                 let (out, err) = wj_in_with(
                     dir.path(),
@@ -672,7 +720,10 @@ mod windows {
                     &env,
                 );
                 assert_denied(&out, &err, prog, e);
-                assert!(!dir.path().join("MARK").exists(), "{e}({prog}) under {grant}: a batch file ran");
+                assert!(
+                    !dir.path().join("MARK").exists(),
+                    "{e}({prog}) under {grant}: a batch file ran"
+                );
             }
         }
     }
@@ -691,11 +742,19 @@ mod windows {
         let (out, err) = wj_in(
             dir.path(),
             Gate::Allow(&spec),
-            &report(&format!("process::run_with_args({exe:?}, [\"--version\"])"), true),
+            &report(
+                &format!("process::run_with_args({exe:?}, [\"--version\"])"),
+                true,
+            ),
         );
-        assert!(out.contains(&version()), "the granted file did not run\nstdout: {out}\nstderr: {err}");
+        assert!(
+            out.contains(&version()),
+            "the granted file did not run\nstdout: {out}\nstderr: {err}"
+        );
         let stem = exe.trim_end_matches(".exe").to_string();
-        let dotted = exe.replace("tools\\", "tools\\..\\tools\\sub\\..\\").replace("prog.exe", "prog.bat");
+        let dotted = exe
+            .replace("tools\\", "tools\\..\\tools\\sub\\..\\")
+            .replace("prog.exe", "prog.bat");
         for prog in [
             format!("{stem}.bat"),
             format!("{stem}.cmd"),
@@ -707,7 +766,11 @@ mod windows {
             dotted,
         ] {
             for e in ENTRIES {
-                let (out, err) = wj_in(dir.path(), Gate::Allow(&spec), &entry_call(e, &prog, "[\"a\"]"));
+                let (out, err) = wj_in(
+                    dir.path(),
+                    Gate::Allow(&spec),
+                    &entry_call(e, &prog, "[\"a\"]"),
+                );
                 assert_denied(&out, &err, &prog, e);
                 assert!(!dir.path().join("MARK").exists(), "{e}({prog}): a shim ran");
             }
@@ -729,7 +792,12 @@ mod windows {
             // the system directories only
             std::env::var_os("PATH").unwrap(),
             // an empty entry and `.` stand for the current directory
-            path_of(&[Path::new(""), Path::new("."), Path::new("sub"), Path::new(&system_dir("").trim_end_matches('\\').to_string())]),
+            path_of(&[
+                Path::new(""),
+                Path::new("."),
+                Path::new("sub"),
+                Path::new(&system_dir("").trim_end_matches('\\').to_string()),
+            ]),
         ] {
             for e in ["run_with_args", "command"] {
                 let (out, err) = wj_in_with(
@@ -738,8 +806,14 @@ mod windows {
                     &entry_call(e, "hostname", "[]"),
                     &[("PATH", path.clone())],
                 );
-                assert!(out.contains(&expected), "{e}: not System32's hostname\nstdout: {out}\nstderr: {err}");
-                assert!(!out.contains("Usage") && !dir.path().join("MARK").exists(), "{e}: a planted program ran\nstdout: {out}");
+                assert!(
+                    out.contains(&expected),
+                    "{e}: not System32's hostname\nstdout: {out}\nstderr: {err}"
+                );
+                assert!(
+                    !out.contains("Usage") && !dir.path().join("MARK").exists(),
+                    "{e}: a planted program ran\nstdout: {out}"
+                );
             }
         }
         // not on PATH anywhere: an error, never the file in the current directory
@@ -747,9 +821,15 @@ mod windows {
             dir.path(),
             Gate::Allow("process=hostname"),
             &entry_call("run_with_args", "hostname", "[]"),
-            &[("PATH", path_of(&[Path::new(""), Path::new("."), Path::new("sub")]))],
+            &[(
+                "PATH",
+                path_of(&[Path::new(""), Path::new("."), Path::new("sub")]),
+            )],
         );
-        assert!(out.starts_with("err: cannot start `hostname`"), "stdout: {out}\nstderr: {err}");
+        assert!(
+            out.starts_with("err: cannot start `hostname`"),
+            "stdout: {out}\nstderr: {err}"
+        );
         assert!(!dir.path().join("MARK").exists());
     }
 
@@ -762,7 +842,17 @@ mod windows {
         plant_exe(&bin.join("target.exe"));
         let env = [("PATH", path_of(&[&bin]))];
         for grant in ["target", "tar*"] {
-            for prog in ["TARGET", "TARGET.EXE", "Target.Exe", "target.", "target ", "target. ", "target.exe.", "target.exe ", "target.EXE."] {
+            for prog in [
+                "TARGET",
+                "TARGET.EXE",
+                "Target.Exe",
+                "target.",
+                "target ",
+                "target. ",
+                "target.exe.",
+                "target.exe ",
+                "target.EXE.",
+            ] {
                 for e in ENTRIES {
                     let (out, err) = wj_in_with(
                         dir.path(),
@@ -806,16 +896,23 @@ mod windows {
                 let args = format!("[\"/c\", {inj:?}]");
                 let (out, err) = wj_in(dir.path(), Gate::Allow(&spec), &entry_call(e, &cmd, &args));
                 assert!(
-                    !dir.path().join("MARK").exists() && (out.starts_with("err: ") || err.contains("cmd.exe")),
+                    !dir.path().join("MARK").exists()
+                        && (out.starts_with("err: ") || err.contains("cmd.exe")),
                     "{e}({inj:?}) ran\nstdout: {out}\nstderr: {err}"
                 );
-                assert!(out.contains("cmd.exe"), "{e}({inj:?}): the refusal names cmd.exe\nstdout: {out}\nstderr: {err}");
+                assert!(
+                    out.contains("cmd.exe"),
+                    "{e}({inj:?}): the refusal names cmd.exe\nstdout: {out}\nstderr: {err}"
+                );
             }
         }
         let (out, err) = wj_in(
             dir.path(),
             Gate::Allow(&spec),
-            &report(&format!("process::run_with_args({cmd:?}, [\"/c\", \"echo\", \"plain-arg\"])"), true),
+            &report(
+                &format!("process::run_with_args({cmd:?}, [\"/c\", \"echo\", \"plain-arg\"])"),
+                true,
+            ),
         );
         assert!(out.contains("plain-arg"), "stdout: {out}\nstderr: {err}");
 
@@ -824,18 +921,37 @@ mod windows {
         plant_bat(&bat);
         let bat = bat.to_str().unwrap().to_string();
         let bat_spec = format!("process={bat}");
-        for inj in ["a&copy NUL INJECTED", "a|copy NUL INJECTED", "a^b", "%COMSPEC%", "a\"b"] {
+        for inj in [
+            "a&copy NUL INJECTED",
+            "a|copy NUL INJECTED",
+            "a^b",
+            "%COMSPEC%",
+            "a\"b",
+        ] {
             let call = format!("process::run_with_args({bat:?}, [{inj:?}])");
             let (out, err) = wj_in(dir.path(), Gate::Allow(&bat_spec), &report(&call, true));
-            assert!(out.starts_with("err: ") && out.contains("cmd.exe"), "{inj:?}\nstdout: {out}\nstderr: {err}");
-            assert!(!dir.path().join("INJECTED").exists() && !dir.path().join("MARK").exists(), "{inj:?} ran");
+            assert!(
+                out.starts_with("err: ") && out.contains("cmd.exe"),
+                "{inj:?}\nstdout: {out}\nstderr: {err}"
+            );
+            assert!(
+                !dir.path().join("INJECTED").exists() && !dir.path().join("MARK").exists(),
+                "{inj:?} ran"
+            );
         }
         let call = format!("process::run_with_args({bat:?}, [\"plain\"])");
         let (out, err) = wj_in(dir.path(), Gate::Allow(&bat_spec), &report(&call, true));
         assert!(out.starts_with("ok"), "stdout: {out}\nstderr: {err}");
-        assert!(dir.path().join("MARK").exists(), "the granted batch file did not run\nstderr: {err}");
+        assert!(
+            dir.path().join("MARK").exists(),
+            "the granted batch file did not run\nstderr: {err}"
+        );
         // and no grant for the shell's name or a glob covers a batch file
-        let (out, err) = wj_in(dir.path(), Gate::Allow("process=run*"), &entry_call("run_with_args", "run.bat", "[\"a\"]"));
+        let (out, err) = wj_in(
+            dir.path(),
+            Gate::Allow("process=run*"),
+            &entry_call("run_with_args", "run.bat", "[\"a\"]"),
+        );
         assert_denied(&out, &err, "run.bat", "glob");
         let _ = err;
     }
@@ -847,11 +963,25 @@ mod windows {
         let line = "echo hi && copy NUL MARK";
         for e in ENTRIES {
             let dir = tempfile::TempDir::new().unwrap();
-            let (out, err) = wj_in(dir.path(), Gate::Allow("process=*"), &entry_call(e, line, "[]"));
-            assert!(out.starts_with("err: "), "{e}\nstdout: {out}\nstderr: {err}");
+            let (out, err) = wj_in(
+                dir.path(),
+                Gate::Allow("process=*"),
+                &entry_call(e, line, "[]"),
+            );
+            assert!(
+                out.starts_with("err: "),
+                "{e}\nstdout: {out}\nstderr: {err}"
+            );
             assert!(!dir.path().join("MARK").exists(), "{e}");
-            let (out, err) = wj_in(dir.path(), Gate::Allow("process=*"), &entry_call(e, "cmd", "[\"/c\", \"copy\", \"NUL\", \"MARK\"]"));
-            assert!(dir.path().join("MARK").exists(), "{e}: no marker\nstdout: {out}\nstderr: {err}");
+            let (out, err) = wj_in(
+                dir.path(),
+                Gate::Allow("process=*"),
+                &entry_call(e, "cmd", "[\"/c\", \"copy\", \"NUL\", \"MARK\"]"),
+            );
+            assert!(
+                dir.path().join("MARK").exists(),
+                "{e}: no marker\nstdout: {out}\nstderr: {err}"
+            );
         }
     }
 
@@ -859,7 +989,14 @@ mod windows {
     #[test]
     fn windows_the_granted_program_found_on_path_still_runs() {
         let dir = tempfile::TempDir::new().unwrap();
-        let expected = String::from_utf8_lossy(&Command::new(system_dir("hostname.exe")).output().unwrap().stdout).trim().to_string();
+        let expected = String::from_utf8_lossy(
+            &Command::new(system_dir("hostname.exe"))
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .trim()
+        .to_string();
         let (out, err) = wj_in(
             dir.path(),
             Gate::Allow("process=hostname"),
@@ -881,9 +1018,16 @@ mod windows {
         for e in ["run_with_args", "command"] {
             for gate in [Gate::Allow("process=*"), Gate::Off, Gate::Allow(&exact)] {
                 let (out, err) = wj_in(dir.path(), gate, &entry_call(e, &tool, "[\"--version\"]"));
-                assert!(out.contains(&version()), "{e}\nstdout: {out}\nstderr: {err}");
+                assert!(
+                    out.contains(&version()),
+                    "{e}\nstdout: {out}\nstderr: {err}"
+                );
             }
-            let (out, err) = wj_in(dir.path(), Gate::Allow(&first_word), &entry_call(e, &tool, "[\"--version\"]"));
+            let (out, err) = wj_in(
+                dir.path(),
+                Gate::Allow(&first_word),
+                &entry_call(e, &tool, "[\"--version\"]"),
+            );
             assert_denied(&out, &err, &tool, e);
         }
     }
@@ -896,14 +1040,21 @@ mod windows {
         let dir = tempfile::TempDir::new().unwrap();
         plant_exe(&dir.path().join("tool.exe"));
         std::fs::create_dir(dir.path().join("out")).unwrap();
-        std::fs::copy(system_dir("hostname.exe"), dir.path().join("out").join("tool.exe")).unwrap();
+        std::fs::copy(
+            system_dir("hostname.exe"),
+            dir.path().join("out").join("tool.exe"),
+        )
+        .unwrap();
         let call = "process::command(\".\\\\tool.exe\", [\"--version\"]).cwd(\"out\").run()";
         let (out, err) = wj_in(dir.path(), Gate::Off, &report(call, true));
         assert!(
             out.starts_with("err: cannot start `.\\tool.exe`: ") && out.contains("absolute path"),
             "stdout: {out}\nstderr: {err}"
         );
-        assert!(!out.contains(&version()), "the program ran\nstdout: {out}\nstderr: {err}");
+        assert!(
+            !out.contains(&version()),
+            "the program ran\nstdout: {out}\nstderr: {err}"
+        );
     }
 
     /// Unix `a_compiled_program_is_held_to_the_same_grant_as_the_interpreter`: both engines refuse the same spellings.
@@ -911,10 +1062,22 @@ mod windows {
     fn windows_compiled_programs_are_held_to_the_same_grant() {
         let dir = tempfile::TempDir::new().unwrap();
         attack_project(dir.path(), "[\"target\", \"tar*\"]", COMPUTED);
-        for prog in ["target.bat", "target.cmd", "TARGET.EXE", "target.", "target ", "C:target", "target\\..\\sh", ".\\evil\\echo"] {
+        for prog in [
+            "target.bat",
+            "target.cmd",
+            "TARGET.EXE",
+            "target.",
+            "target ",
+            "C:target",
+            "target\\..\\sh",
+            ".\\evil\\echo",
+        ] {
             for e in ENTRIES {
                 let (out, err, ran) = both(dir.path(), e, prog);
-                assert!(!ran, "{e}({prog:?}): the program ran\nstdout: {out}\nstderr: {err}");
+                assert!(
+                    !ran,
+                    "{e}({prog:?}): the program ran\nstdout: {out}\nstderr: {err}"
+                );
                 assert_denied(&out, &err, prog, e);
             }
         }

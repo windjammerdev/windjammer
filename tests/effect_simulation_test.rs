@@ -183,7 +183,12 @@ fn a_described_child_is_answered_like_run_with_args() {
             1,
             0.0,
             // `.cwd("/")` reads `/` under the file-system grant (the gate still decides in a simulation)
-            &["--allow".to_string(), "process=echo".to_string(), "--allow".to_string(), "fs.read=/".to_string()],
+            &[
+                "--allow".to_string(),
+                "process=echo".to_string(),
+                "--allow".to_string(),
+                "fs.read=/".to_string(),
+            ],
         )
     };
     let direct = run("process::run_with_args(\"echo\", [\"hi\"])");
