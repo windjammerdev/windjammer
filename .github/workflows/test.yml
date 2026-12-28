@@ -600,43 +600,25 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Validate CHANGELOG entry exists for current version
+      - name: Check out the ecosystem packages (changelog_collect.wj imports them)
+        uses: actions/checkout@v6
+        with:
+          repository: jeffreyfriedman/windjammer-ecosystem
+          path: windjammer-ecosystem
+
+      - name: Install the pinned prerelease wj (tag and sha256, fails closed)
         run: |
-          WORKSPACE_VERSION=$(grep '^version = "' Cargo.toml | head -1 | sed 's/version = "\(.*\)"/\1/')
+          set -euo pipefail
+          TAG=v0.50.0-rc.5
+          SHA256=ce28427382c1bf18e20bb125503d1721e47cbde1cecc059745409f096885d133
+          mkdir -p "$RUNNER_TEMP/wj-bin"
+          curl -fsSL -o "$RUNNER_TEMP/wj.tar.gz" "https://github.com/windjammerdev/windjammer/releases/download/$TAG/wj-linux-x86_64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/wj.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/wj.tar.gz" -C "$RUNNER_TEMP/wj-bin"
+          echo "WJ=$RUNNER_TEMP/wj-bin/wj" >> "$GITHUB_ENV"
 
-          if [ -z "$WORKSPACE_VERSION" ]; then
-            echo "❌ Could not find version in Cargo.toml"
-            exit 1
-          fi
-
-          echo "📦 Workspace version: $WORKSPACE_VERSION"
-
-          if [ ! -f CHANGELOG.md ]; then
-            echo "❌ CHANGELOG.md not found"
-            exit 1
-          fi
-
-          if ! grep -q "## \[$WORKSPACE_VERSION\]" CHANGELOG.md; then
-            echo "❌ No CHANGELOG.md entry for version $WORKSPACE_VERSION"
-            echo ""
-            echo "Add an entry like this to the top of CHANGELOG.md:"
-            echo ""
-            echo "  ## [$WORKSPACE_VERSION] - $(date +%Y-%m-%d)"
-            echo "  ### Changed"
-            echo "  - Description of changes"
-            echo ""
-            exit 1
-          fi
-
-          if grep -q "## \[$WORKSPACE_VERSION\] - In Progress" CHANGELOG.md; then
-            echo "⚠️  CHANGELOG.md entry for $WORKSPACE_VERSION is marked 'In Progress'"
-            echo "Update it with the release date before publishing:"
-            echo "  ## [$WORKSPACE_VERSION] - $(date +%Y-%m-%d)"
-            echo ""
-            echo "This is allowed for PRs but will block publish."
-          fi
-
-          echo "✅ CHANGELOG.md has entry for version $WORKSPACE_VERSION"
+      - name: Validate CHANGELOG entry exists for current version
+        run: scripts/ci/check_changelog.sh
 
   publish-dryrun:
     name: Publish Dry-Run (Pre-merge Validation)
