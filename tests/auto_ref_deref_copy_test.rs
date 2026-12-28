@@ -16,8 +16,12 @@
 // Expected: If we explicitly dereference a &T to get T (Copy type),
 //           we should NOT add & back to it
 
+#[path = "common/test_utils.rs"]
+mod test_utils;
+
 #[cfg(test)]
 mod tests {
+    use super::test_utils;
     use std::fs;
     use tempfile::TempDir;
     use windjammer::analyzer::Analyzer;
@@ -93,22 +97,14 @@ impl World {
         let rust_code = compile_code(source).expect("Failed to compile");
         println!("Generated Rust code:\n{}", rust_code);
 
-        // Check call site only — method body may still contain `contains(&*entity)`
-        // when the formal was demoted to `&Entity` (Vec::contains key path).
-        if rust_code.contains("velocities.contains(&*entity)") {
-            panic!(
-                "BUG REPRODUCED! Generated velocities.contains(&*entity) instead of contains(*entity):\n{}",
-                rust_code
-            );
-        }
-
-        // Should keep the deref as-is at the World::update call site
-        if !rust_code.contains("velocities.contains(*entity)") {
-            panic!(
-                "Expected velocities.contains(*entity) but didn't find it. Generated:\n{}",
-                rust_code
-            );
-        }
+        // The loop owns the list, so `entity` is an `Entity` in the Rust and has no `*`; the formal takes a value.
+        assert!(
+            rust_code.contains("fn contains(&self, entity: Entity)")
+                && rust_code.contains("velocities.contains(entity)"),
+            "a Copy value is passed by value, with no `&` added:\n{rust_code}"
+        );
+        test_utils::verify_rust_compiles(&rust_code)
+            .unwrap_or_else(|e| panic!("the generated Rust does not build: {e}\n{rust_code}"));
     }
 
     #[test]

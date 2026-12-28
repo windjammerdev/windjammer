@@ -299,7 +299,12 @@ impl Server<'_> {
 
     /// Release the client's own `names`; `false` when it did not hold one of them.
     fn drop_names(&mut self, names: &[u64]) -> bool {
-        names.iter().fold(true, |all, n| self.held.release(self.client, *n, self.dev) && all)
+        // Every name is released even after one fails, so this is not `.all()`, which stops at the first `false`.
+        let mut ok = true;
+        for n in names {
+            ok &= self.held.release(self.client, *n, self.dev);
+        }
+        ok
     }
 
     /// A failed device call as its reply code. Nothing is retried. A loss, or a timeout at the worker's own cap,

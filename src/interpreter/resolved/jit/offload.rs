@@ -913,7 +913,8 @@ impl An<'_> {
                 return Ok(V::F(self.op(Op::F(f, x, None))));
             }
         }
-        let Some(c) = self.reg.call(e) else { return no(Rule::E5, "not a call of a module function the closure compiler resolved (a builtin, an intrinsic or a local)") };
+        // calls are also registered for the pure-helper inline (on by default); offload takes them with the step switch only
+        let Some(c) = self.reg.call(e).filter(|_| self.it.jit_inline_step) else { return no(Rule::E5, "not a call of a module function the closure compiler resolved (a builtin, an intrinsic or a local)") };
         let f = c.site.f.clone();
         self.inline(&f, arguments)
     }

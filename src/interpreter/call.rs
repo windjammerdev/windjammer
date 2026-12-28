@@ -388,6 +388,12 @@ impl Interpreter {
                     continue;
                 }
             }
+            if let (false, Some(c)) = (want_ref, callee) {
+                if i >= offset {
+                    let skip = usize::from(c.params.first().is_some_and(|p| p.name == "self"));
+                    self.retag_local_arg(a, c.params.get(i - offset + skip).map(|p| &p.type_));
+                }
+            }
             let v = self.eval_raw_for_arg(a)?;
             out.push(match receiver_separate.then(|| self.stored_width(self.scope.module, a)).flatten() {
                 Some(t) => super::compiled_facts::convert_stored(v, t),
@@ -395,6 +401,25 @@ impl Interpreter {
             });
         }
         Ok(out)
+    }
+
+    /// The walker's `retag_arg` (resolved/expr.rs): a local vector of untyped literals passed to a `Vec<f64>` / `Vec<iN>`
+    /// parameter the callee only reads was rebuilt by `coerce` at every call (O(n) each). The local is retagged once.
+    /// Soundness: `docs/design/interp-soundness/vecretag.md`.
+    fn retag_local_arg(&mut self, a: &Expression<'_>, formal: Option<&Type>) {
+        let Expression::Identifier { name, .. } = a else { return };
+        let Some(to) = formal.and_then(super::resolved::vec_retag) else { return };
+        if self.fast_off("vecretag") {
+            return;
+        }
+        let Some(slot) = self.lookup_var(name) else { return };
+        let Ok(mut cell) = slot.try_borrow_mut() else { return };
+        // only a cell that holds the vector itself, not a reference to another place
+        let Value::Vec(rc) = &*cell else { return };
+        if let Some(body) = rc.retagged(to) {
+            *cell = Value::Vec(Rc::new(body));
+            self.fast.vecretag += 1;
+        }
     }
 
     fn eval_raw_for_arg(&mut self, a: &'static Expression<'static>) -> R {

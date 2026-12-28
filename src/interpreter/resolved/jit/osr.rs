@@ -46,6 +46,8 @@ struct Spare {
     buf: Vec<i64>,
     tbls: [Vec<i64>; super::rows::ROWS],
     grids: super::grid::Grids,
+    /// `Ctx::cells`, empty (no slot is kept alive between runs): only its capacity is reused.
+    cells: Vec<(i64, Option<crate::interpreter::value::Slot>)>,
 }
 
 impl Unit {
@@ -326,7 +328,7 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                     }
                     if u.plan.pureinl {
                         it.fast.inlinepure += 1;
-                        debug(it, site, "inlines a pure helper call (WJ_JIT_INLINE_STEP)");
+                        debug(it, site, "inlines a pure helper call (WJ_JIT_INLINE_PURE)");
                     }
                     if u.plan.widened {
                         it.fast.litwidth += 1;
@@ -342,7 +344,7 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                     }
                     if u.plan.vbindhoist {
                         it.fast.vbindhoist += 1;
-                        debug(it, site, "checks a pure helper's vector argument once per loop run (WJ_JIT_INLINE_STEP)");
+                        debug(it, site, "checks a pure helper's vector argument once per loop run (WJ_JIT_INLINE_PURE)");
                     }
                     if u.plan.stepinl {
                         it.fast.stepinline += 1;
@@ -441,6 +443,10 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
             ctx.grids.tbls = std::mem::take(&mut s.grids.tbls);
         }
     }
+    // a function unit entered once per call regrew this list from empty every time
+    if let Ok(mut s) = unit.spare.try_borrow_mut() {
+        ctx.cells = std::mem::take(&mut s.cells);
+    }
     // SAFETY: `f` is finalized code of the module `it.jit` keeps alive, with the `UnitFn` signature;
     // `ctx` and `buf` (`nbuf` slots) outlive the call.
     let exit = unsafe { (unit.f)(&mut ctx, buf.as_mut_ptr()) } as usize;
@@ -516,6 +522,10 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
             unit.dead.set(true);
             debug(it, site, "too many failed checks: back to the closures");
         }
+    }
+    ctx.cells.clear();
+    if let Ok(mut s) = unit.spare.try_borrow_mut() {
+        s.cells = std::mem::take(&mut ctx.cells);
     }
     Some((exit, buf, raised))
 }
