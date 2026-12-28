@@ -79,8 +79,13 @@ impl Checker<'_, '_, '_> {
         self.cx.out.push(d);
     }
 
-    fn iterator_fix(&mut self, it: &Expression<'_>, how: &Use<'_>, method_span: Option<Span>) -> (String, Option<Fix>) {
-        let generic = "`split`, `lines`, `chars` and the adapters are lazy; `.collect()` makes the list (`.count()` is the size of an iterator, `.next()` its first item)";
+    fn iterator_fix(
+        &mut self,
+        it: &Expression<'_>,
+        how: &Use<'_>,
+        method_span: Option<Span>,
+    ) -> (String, Option<Fix>) {
+        let generic = "an iterator is lazy; `.collect()` makes the list (`.count()` its size, `.next()` its first item)";
         match it {
             Expression::Identifier { name, .. } => {
                 let single = self.name_uses.get(name) == Some(&1);
@@ -229,7 +234,9 @@ impl Checker<'_, '_, '_> {
         if let Some(sp) = self.cx.loc.word(&loc, name) {
             d = d.at(sp.with_label("declared a list, given an iterator"));
         }
-        d = d.with_help(format!("add `.collect()`: `let {name}: Vec<..> = ...collect()` turns the iterator into the list the type declares"));
+        d = d.with_help(format!(
+            "add `.collect()`: `let {name}: Vec<..> = ...collect()`"
+        ));
         if let Some(fix) = self.collect_fix_for_binding(name) {
             d = d.with_fix(fix);
         }
