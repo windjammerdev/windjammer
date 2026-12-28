@@ -32,6 +32,9 @@ pub struct PkgCrate {
     pub dir_name: String,
     pub cargo_toml: String,
     pub lib_rs: String,
+    /// The build script: `env!("CARGO_MANIFEST_DIR")` in the mounted files names the package they
+    /// belong to, as in the package's own build.
+    pub build_rs: String,
     /// Every Rust file the crate mounts (their contents are part of the host key).
     pub inputs: Vec<PathBuf>,
     /// Sibling Windjammer packages whose generated crate (`<dir>/gen`) the host links, because the
@@ -115,6 +118,7 @@ impl PkgHalves {
             s.push_str(&c.dir_name);
             s.push_str(&c.cargo_toml);
             s.push_str(&c.lib_rs);
+            s.push_str(&c.build_rs);
             for f in &c.inputs {
                 s.push_str(&f.display().to_string());
                 s.push_str(&std::fs::read_to_string(f).unwrap_or_default());
@@ -210,6 +214,7 @@ impl PkgHalves {
             );
             std::fs::write(dir.join("Cargo.toml"), manifest).map_err(|e| e.to_string())?;
             std::fs::write(dir.join("lib.rs"), &c.lib_rs).map_err(|e| e.to_string())?;
+            std::fs::write(dir.join("build.rs"), &c.build_rs).map_err(|e| e.to_string())?;
             lines.push(format!(
                 "{} = {{ path = {} }}",
                 c.dir_name,
@@ -999,7 +1004,7 @@ fn crate_manifest(
     let lib = root.map_or("lib.rs".to_string(), |r| r.display().to_string());
     let mut cargo_toml = format!(
         "[package]\nname = {}\nversion = \"0.0.0\"\nedition = {}\n\
-        publish = false\n\n[lib]\npath = {}\n{DEPENDENCIES}",
+        publish = false\nbuild = \"build.rs\"\n\n[lib]\npath = {}\n{DEPENDENCIES}",
         toml_str(dir_name),
         toml_str(edition),
         toml_str(&lib)

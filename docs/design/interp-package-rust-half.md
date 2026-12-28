@@ -50,6 +50,8 @@ The crate host serves the Rust half too. This is ADR-0031 option A with one more
   - Its dependencies are the package's Cargo `[dependencies]`, with paths made absolute and `windjammer-runtime`
     pointed at this compiler's runtime. A path dependency that is a Windjammer package becomes a dependency on that
     package's generated crate when the Rust half uses its Rust half (next point), and is left out otherwise.
+  - Its build script sets `CARGO_MANIFEST_DIR` for the compiler to the package's own directory, so
+    `env!("CARGO_MANIFEST_DIR")` in a mounted file finds the package's files as it does in the package's own build.
 - **A Rust half that uses another package's Rust half** (`use b::ffi::b_answer;`, with `b = { path = "../b" }` in
   `Cargo.toml`). `cli::crate_host_pkg::link` links `wj_pkg_a` to `wj_pkg_b`.
   - The link goes by the name Cargo gives the dependency: its key when it is renamed (`package = ".."`), the library's

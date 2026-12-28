@@ -121,10 +121,16 @@ impl Half {
         );
         let siblings = rust_siblings(declares, &self.inputs, &|name| self.is_local(name));
         let pkg_dir = canonical(&self.dir);
+        let shown = crate::cargo_toml::dependency_management::sanitize_path_for_toml(&pkg_dir);
+        let build_rs = format!(
+            "fn main() {{\n    println!(\"cargo:rerun-if-changed=build.rs\");\n    \
+             println!(\"cargo:rustc-env=CARGO_MANIFEST_DIR={{}}\", {shown:?});\n}}\n"
+        );
         PkgCrate {
             dir_name: self.dir_name,
             cargo_toml,
             lib_rs,
+            build_rs,
             inputs: self.inputs,
             siblings,
             pkg_dir,

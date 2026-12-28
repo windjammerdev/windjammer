@@ -785,6 +785,7 @@ fn a_sibling_that_is_not_a_step_of_the_projects_graph_is_an_error() {
                 dir: tmp.path().join("stray"),
             }],
             pkg_dir: tmp.path().join("app"),
+            build_rs: String::new(),
         }],
         ..Default::default()
     };
