@@ -220,6 +220,11 @@ const UNCARRIED_THREADS_ALLOWED: &[(&str, usize, &str)] = &[
         1,
         "the `wj doctest` checker's big-stack thread, never inside a build",
     ),
+    (
+        "src/cargo_cache/machine/lease.rs",
+        2,
+        "touches the lease file's time, and a test's folder remover",
+    ),
 ];
 
 fn gated(rel: &str) -> bool {
