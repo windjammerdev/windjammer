@@ -3,6 +3,7 @@
 //! Helper functions for string type analysis and codegen decisions.
 //! These are pure functions with no state dependencies.
 
+use super::demoted_text_params::demoted_wj_text_param_emits_rust_str_ref_extended;
 use super::string_analysis::strip_enclosing_parens;
 use crate::analyzer::OwnershipMode;
 use crate::parser::{Expression, Literal, Statement, Type};
@@ -551,7 +552,11 @@ pub fn normalize_owned_string_producer_for_str_ref_param(
     // A text literal (also `"lit".to_string()`) for a `&str` formal is the literal itself, whatever was wrapped around its
     // text on the way here (`&String::from("lit")`, `String::from("lit").clone()`).
     // The conversion at an `extern` boundary is not such a wrapping: the generated declaration takes an `FfiString`.
-    // Callers that can reach an `extern fn` decide that from the callee's declaration and do not call this.
+    // Callers that can reach an `extern fn` decide that from the callee's declaration and do not call this; an argument
+    // already converted with `string_to_ffi(..)` is the conversion itself and stays.
+    if arg_str.contains("string_to_ffi(") {
+        return;
+    }
     if let Some(lit) = crate::codegen::rust::call_site_borrow::string_literal_of(arg_expr) {
         *arg_str = crate::codegen::rust::literals::generate_literal(lit);
         return;
@@ -1193,54 +1198,6 @@ pub fn rewrite_borrowed_str_clone_to_to_string<'ast>(
         }
     }
     false
-}
-
-/// WJ `string` formal lowered to Rust `&str` at emit (demotion / str-ref optimization).
-pub fn demoted_wj_text_param_emits_rust_str_ref_extended(
-    name: &str,
-    emitted_rust_ref_formals: &std::collections::HashSet<String>,
-    str_ref_optimized_params: Option<&std::collections::HashSet<String>>,
-    inferred_borrowed_params: Option<&std::collections::HashSet<String>>,
-    function_params: &[crate::parser::Parameter<'_>],
-) -> bool {
-    let is_string_type = function_params
-        .iter()
-        .any(|p| p.name == name && crate::codegen::rust::types::is_windjammer_text_type(&p.type_));
-    if !is_string_type {
-        return false;
-    }
-    emitted_rust_ref_formals.contains(name)
-        || str_ref_optimized_params.is_some_and(|s| s.contains(name))
-        || inferred_borrowed_params.is_some_and(|s| s.contains(name))
-}
-
-/// Tuple/push call args: `{param}.clone()` → `{param}.to_string()` for demoted text formals.
-pub fn rewrite_demoted_text_param_str_clones_in_rust_expr(
-    expr_str: &mut String,
-    emitted_rust_ref_formals: &std::collections::HashSet<String>,
-    str_ref_optimized_params: &std::collections::HashSet<String>,
-    inferred_borrowed_params: &std::collections::HashSet<String>,
-    function_params: &[crate::parser::Parameter<'_>],
-) {
-    for p in function_params {
-        if !crate::codegen::rust::types::is_windjammer_text_type(&p.type_) {
-            continue;
-        }
-        if !demoted_wj_text_param_emits_rust_str_ref_extended(
-            p.name.as_str(),
-            emitted_rust_ref_formals,
-            Some(str_ref_optimized_params),
-            Some(inferred_borrowed_params),
-            function_params,
-        ) {
-            continue;
-        }
-        *expr_str = crate::codegen::rust::expression_utilities::replace_whole_binding(
-            expr_str,
-            &format!("{}.clone()", p.name),
-            &format!("{}.to_string()", p.name),
-        );
-    }
 }
 
 /// Rewrite `name` only as a full identifier token.

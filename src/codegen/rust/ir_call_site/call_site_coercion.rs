@@ -3751,7 +3751,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        crate::codegen::rust::string_utilities::rewrite_demoted_text_param_str_clones_in_rust_expr(
+        crate::codegen::rust::demoted_text_params::rewrite_demoted_text_param_str_clones_in_rust_expr(
             &mut coerced,
             &self.emitted_rust_ref_formals,
             &self.str_ref_optimized_params,

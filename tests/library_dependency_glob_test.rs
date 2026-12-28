@@ -16,6 +16,9 @@
 use std::path::Path;
 use std::process::Command;
 
+#[path = "common/capped.rs"]
+mod capped;
+
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
 fn write(p: &Path, text: &str) {
@@ -108,10 +111,11 @@ fn a_library_that_globs_a_dependency_and_passes_literals_compiles_and_runs() {
         "fn main() {\n    let mut e = user::eval::Eval { node: dep::ast::Node { pos: 0 }, msg: String::new() };\n    e.run(7);\n    println!(\"{} {}\", e.msg, e.node.pos);\n}\n",
     );
     let rustc = |args: &[&str]| {
-        run(Command::new("rustc")
-            .args(["--edition", "2021", "-A", "warnings", "-L", "."])
+        let mut cmd = Command::new("rustc");
+        cmd.args(["--edition", "2021", "-A", "warnings", "-L", "."])
             .args(args)
-            .current_dir(tmp.path()))
+            .current_dir(tmp.path());
+        run(capped::capped(&mut cmd))
     };
     rustc(&[
         "--crate-type",

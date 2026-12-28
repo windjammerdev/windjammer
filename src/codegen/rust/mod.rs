@@ -128,6 +128,9 @@ pub mod statement_mut_binding_scan;
 pub mod stdlib_method_signatures;
 pub mod stdlib_signature_specialization;
 pub mod string_analysis;
+pub mod demoted_text_params;
+#[cfg(test)]
+mod literal_arg_normalize_tests;
 pub mod string_utilities;
 pub mod trait_derivation;
 pub mod type_analysis;
