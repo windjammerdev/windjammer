@@ -1,3 +1,5 @@
+//! Combining registries and comparing signature ownership.
+
 use super::*;
 
 impl SignatureRegistry {
@@ -252,5 +254,13 @@ impl SignatureRegistry {
             sig.name = key.clone();
             self.add_function(key, sig);
         }
+    }
+
+    /// Check if a signature's ownership has changed compared to a reference registry.
+    pub fn ownership_changed(old: &FunctionSignature, new: &FunctionSignature) -> bool {
+        old.param_ownership != new.param_ownership
+            || old.param_types != new.param_types
+            || old.return_ownership != new.return_ownership
+            || old.has_self_receiver != new.has_self_receiver
     }
 }

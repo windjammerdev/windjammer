@@ -1,3 +1,5 @@
+//! Signature lookup by key, method name, suffix, receiver prefix and argument count.
+
 use super::*;
 
 impl SignatureRegistry {
@@ -34,20 +36,6 @@ impl SignatureRegistry {
             .and_then(|g| g.get_signature(name))
     }
 
-    /// Check if a signature key has been registered with conflicting param types
-    /// from different modules (namespace collision).
-    pub fn has_collision(&self, name: &str) -> bool {
-        if self.type_collision_keys.contains(name) || self.ownership_collision_keys.contains(name) {
-            return true;
-        }
-        if self.has_method_name_collision(name) {
-            return true;
-        }
-        self.global_fallback
-            .as_ref()
-            .is_some_and(|g| g.has_collision(name))
-    }
-
     /// Narrower check: only explicit ownership collision keys (from `add_function`
     /// Collect all extern function names from this registry and its global fallback.
     pub fn collect_all_extern_names(&self) -> std::collections::HashSet<String> {
@@ -67,158 +55,6 @@ impl SignatureRegistry {
             );
         }
         names
-    }
-
-    /// or `merge` detecting different `param_ownership`). Does NOT check
-    /// `has_method_name_collision`, avoiding false positives on common method names.
-    pub fn has_explicit_ownership_collision(&self, name: &str) -> bool {
-        if self.ownership_collision_keys.contains(name) {
-            return true;
-        }
-        self.global_fallback
-            .as_ref()
-            .is_some_and(|g| g.has_explicit_ownership_collision(name))
-    }
-
-    /// True when multiple qualified methods share this suffix (e.g. `new`) with
-    /// incompatible param types — used for unqualified calls like `Emitter::new`.
-    pub fn has_method_name_collision(&self, method: &str) -> bool {
-        self.has_method_name_collision_for_type(None, method)
-    }
-
-    /// Whether int→float auto-cast should be skipped for safety.
-    ///
-    /// Skips when the exact qualified key has a param-type collision, or when
-    /// multiple implementations of `method` on the same (or unknown) type disagree
-    /// on parameter types.
-    pub fn should_skip_int_to_float_auto_cast(
-        &self,
-        type_name: Option<&str>,
-        method: &str,
-        qualified_key: Option<&str>,
-    ) -> bool {
-        if qualified_key.is_some_and(|k| self.type_collision_keys.contains(k)) {
-            return true;
-        }
-        // Same-key overwrites (`Emitter::new` from two modules) leave only one
-        // surviving signature in `signatures`, but still flag type_collision_keys.
-        if let Some(tn) = type_name {
-            let key = format!("{tn}::{method}");
-            if self.type_collision_keys.contains(&key) {
-                return true;
-            }
-        }
-        if self.has_method_name_collision_for_type(type_name, method) {
-            return true;
-        }
-        self.global_fallback
-            .as_ref()
-            .is_some_and(|g| g.should_skip_int_to_float_auto_cast(type_name, method, qualified_key))
-    }
-
-    /// Like [`has_method_name_collision`] but only considers signatures whose key
-    /// contains `type_name` (e.g. `Emitter` for `Emitter::new` calls).
-    pub fn has_method_name_collision_for_type(
-        &self,
-        type_name: Option<&str>,
-        method: &str,
-    ) -> bool {
-        // Same-key type collisions (two modules define `Emitter::new` differently)
-        // overwrite `signatures` so method_index duplicate keys compare equal —
-        // consult type_collision_keys first.
-        if let Some(tn) = type_name {
-            let key = format!("{tn}::{method}");
-            if self.type_collision_keys.contains(&key) {
-                return true;
-            }
-        }
-        let Some(keys) = self.method_index.get(method) else {
-            return self
-                .global_fallback
-                .as_ref()
-                .is_some_and(|g| g.has_method_name_collision_for_type(type_name, method));
-        };
-        let filtered: Vec<&String> = if let Some(tn) = type_name {
-            // Patterns built once, not per key (this bucket holds every type's `method`).
-            let (suffix, exact, segment) = (
-                format!("::{method}"),
-                format!("{tn}::{method}"),
-                format!("::{tn}::"),
-            );
-            keys.iter()
-                .filter(|k| k.ends_with(&suffix) && (k.as_str() == exact || k.contains(&segment)))
-                .collect()
-        } else {
-            keys.iter().collect()
-        };
-        if filtered.len() >= 2 {
-            let mut first: Option<&FunctionSignature> = None;
-            for key in filtered {
-                if let Some(sig) = self.signatures.get(key) {
-                    if let Some(f) = first {
-                        if f.param_types != sig.param_types
-                            || f.param_ownership != sig.param_ownership
-                        {
-                            return true;
-                        }
-                    } else {
-                        first = Some(sig);
-                    }
-                }
-            }
-        }
-        self.global_fallback
-            .as_ref()
-            .is_some_and(|g| g.has_method_name_collision_for_type(type_name, method))
-    }
-
-    /// Returns true if the given key was registered from a trait definition.
-    pub fn is_trait_method_key(&self, key: &str) -> bool {
-        if self.trait_method_key_matches_local(key) {
-            return true;
-        }
-        self.global_fallback
-            .as_ref()
-            .is_some_and(|g| g.is_trait_method_key(key))
-    }
-
-    pub(super) fn trait_method_key_matches_local(&self, key: &str) -> bool {
-        if self.trait_method_keys.contains(key) {
-            return true;
-        }
-        // `ports::CredentialAuthenticator::authenticate` matches recorded
-        // `CredentialAuthenticator::authenticate`.
-        if let Some((parent, method)) = key.rsplit_once("::") {
-            if parent.contains("::") {
-                if let Some(trait_name) = parent.rsplit("::").next() {
-                    let short = format!("{trait_name}::{method}");
-                    if self.trait_method_keys.contains(&short) {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
-    }
-
-    /// The trait-definition keys (this layer and the layers under it) that name `method`: the key itself or
-    /// any `…::method`, in key order, deduplicated across layers. Lookups never copy or sort every trait
-    /// key (that per-call copy made codegen quadratic in library size).
-    pub fn trait_method_keys_for_method(&self, method: &str) -> Vec<String> {
-        let suffix = format!("::{method}");
-        let mut found: std::collections::BTreeSet<&String> = std::collections::BTreeSet::new();
-        for reg in self.layers() {
-            if method.contains("::") {
-                found.extend(
-                    reg.trait_method_keys
-                        .keys_matching(|tk| tk.as_str() == method || tk.ends_with(&suffix)),
-                );
-            } else {
-                // A key names `method` exactly when its last path segment is `method`.
-                found.extend(reg.trait_method_keys.named(method));
-            }
-        }
-        found.into_iter().cloned().collect()
     }
 
     /// Every local signature in key order (never hash order).
@@ -508,34 +344,6 @@ impl SignatureRegistry {
             .and_then(|g| g.find_signature_by_name_and_arg_count(name, arg_count))
     }
 
-    /// True when multiple `*::{method}` entries share `arg_count` but disagree on the
-    /// first user-arg ownership (`Owned` vs `Borrowed`). Suffix-resolving without a
-    /// receiver type would pick an arbitrary homonym (e.g. `Vec::remove` vs `HashMap::remove`).
-    pub fn suffix_has_conflicting_first_arg_ownership(
-        &self,
-        method: &str,
-        arg_count: usize,
-    ) -> bool {
-        let mut seen: Vec<OwnershipMode> = Vec::new();
-        for (_key, sig) in self.signatures_for_method_name(method) {
-            let user_args = if sig.has_self_receiver {
-                sig.param_ownership.len().saturating_sub(1)
-            } else {
-                sig.param_ownership.len()
-            };
-            if user_args != arg_count {
-                continue;
-            }
-            let first_user = if sig.has_self_receiver { 1 } else { 0 };
-            if let Some(&own) = sig.param_ownership.get(first_user) {
-                if !seen.contains(&own) {
-                    seen.push(own);
-                }
-            }
-        }
-        seen.len() > 1
-    }
-
     pub(super) fn sig_user_arg_count(sig: &FunctionSignature) -> usize {
         crate::codegen::rust::call_signature_resolution::effective_user_arg_count(sig)
     }
@@ -581,80 +389,5 @@ impl SignatureRegistry {
         self.global_fallback
             .as_ref()
             .and_then(|g| g.find_method_on_receiver_type(type_name, method, arg_count))
-    }
-
-    /// Register module-qualified aliases for all signatures in `source`.
-    /// For each unqualified name, registers `file_stem::name` and optionally
-    /// `module_path::name` to support cross-file lookups.
-    pub fn register_module_aliases(
-        &mut self,
-        source: &SignatureRegistry,
-        file_stem: &str,
-        module_path: &str,
-    ) {
-        let flags = source.trait_key_flags_of_own_signatures();
-        self.register_module_aliases_with_trait_flags(source, &flags, file_stem, module_path);
-    }
-
-    /// True when `aliased` is a `strings::*` key whose existing/fallback contract is
-    /// runtime AsRef/`&str` and `incoming` is a weaker WJ owned / `&String` stub.
-    pub(super) fn runtime_strings_alias_would_clobber(
-        &self,
-        aliased: &str,
-        incoming: &FunctionSignature,
-    ) -> bool {
-        if !(aliased.starts_with("strings::") || aliased.starts_with("std::strings::")) {
-            return false;
-        }
-        let Some(existing) = self.get_signature(aliased) else {
-            return false;
-        };
-        let existing_is_runtime_str = existing
-            .param_types
-            .iter()
-            .any(crate::ir::formal_predicates::param_is_rust_str_ref)
-            || existing
-                .emitted_rust_ref_params
-                .as_ref()
-                .is_some_and(|f| f.iter().any(|&b| b));
-        if !existing_is_runtime_str {
-            return false;
-        }
-        let incoming_weaker = incoming.param_types.iter().any(|t| {
-            crate::ir::formal_predicates::param_is_rust_string_ref(t)
-                || matches!(t, Type::String)
-                || matches!(t, Type::Custom(n) if n == "string" || n == "String")
-        }) || incoming
-            .param_ownership
-            .iter()
-            .any(|o| matches!(o, OwnershipMode::Owned));
-        incoming_weaker
-            && !incoming
-                .param_types
-                .iter()
-                .any(crate::ir::formal_predicates::param_is_rust_str_ref)
-    }
-
-    /// Register `crate_key::fn` aliases for every bare free-function signature.
-    ///
-    /// External crate metadata stores bare keys (`circuit_delta_from_edge_inserts`);
-    /// call sites may use `graph_circuit::circuit_delta_from_edge_inserts`. Aliasing
-    /// keeps IR fail-closed exact-key lookup working without hardcoding API names
-    pub fn register_crate_prefix_aliases(&mut self, crate_key: &str) {
-        if crate_key.is_empty() || crate_key.contains("::") {
-            return;
-        }
-        let bare: Vec<(String, FunctionSignature)> = self
-            .signatures
-            .iter()
-            .filter(|(name, _)| !name.contains("::"))
-            .map(|(name, sig)| (name.clone(), sig.clone()))
-            .collect();
-        for (name, sig) in bare {
-            let qualified = format!("{crate_key}::{name}");
-            if !self.signatures.contains_key(&qualified) {
-                self.add_function(qualified, sig);
-            }
-        }
     }
 }

@@ -134,11 +134,17 @@ static STDLIB_BASELINE: OnceLock<SignatureRegistry> = OnceLock::new();
 use super::trait_key_set::TraitKeySet;
 
 mod aliases;
+mod collisions;
 mod declarations;
 mod insertion;
+mod layers;
 mod lookup;
 mod merge;
+mod module_aliases;
+mod runtime_emit_names;
 mod runtime_registry;
+mod taint_sanitizers;
+mod trait_keys;
 
 #[derive(Debug, Clone)]
 pub struct SignatureRegistry {

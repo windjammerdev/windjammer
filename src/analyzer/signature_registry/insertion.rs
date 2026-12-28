@@ -1,3 +1,5 @@
+//! Populating the registry: stdlib meta loading, runtime name aliases and `add_function`.
+
 use super::*;
 
 impl SignatureRegistry {
@@ -110,23 +112,5 @@ impl SignatureRegistry {
         self.overloads.note(&name, &sig);
         self.index_method_key(&name);
         self.signatures.insert(name, sig);
-    }
-
-    /// INTR-009: is `name` a user-defined (non-extern) function that is not also a stdlib one? Such a function
-    /// shadows an intrinsic of the same name.
-    pub fn is_user_fn_shadowing_stdlib(&self, name: &str) -> bool {
-        self.get_signature(name).is_some_and(|sig| !sig.is_extern)
-            && Self::stdlib().get_signature(name).is_none()
-    }
-
-    /// Drop the read-through to the shared global registry, keeping only this layer. A registry kept
-    /// after its global has moved on must not pin the old global alive (one library-wide copy per file).
-    pub fn detach_shared_layers(&mut self) {
-        self.global_fallback = None;
-    }
-
-    /// This registry, then each layer of its fallback chain.
-    pub(super) fn layers(&self) -> impl Iterator<Item = &SignatureRegistry> {
-        std::iter::successors(Some(self), |reg| reg.global_fallback.as_deref())
     }
 }

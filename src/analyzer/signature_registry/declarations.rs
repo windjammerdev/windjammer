@@ -1,14 +1,8 @@
+//! Building a registry from program declarations, with declaration-stub refinement checks.
+
 use super::*;
 
 impl SignatureRegistry {
-    /// Check if a signature's ownership has changed compared to a reference registry.
-    pub fn ownership_changed(old: &FunctionSignature, new: &FunctionSignature) -> bool {
-        old.param_ownership != new.param_ownership
-            || old.param_types != new.param_types
-            || old.return_ownership != new.return_ownership
-            || old.has_self_receiver != new.has_self_receiver
-    }
-
     /// Build declaration-only signature stubs from a parsed program (no ownership inference).
     /// Used by library multipass Step 2 to seed the global registry before Step 3 convergence.
     pub fn from_program_declarations(program: &crate::parser::Program<'_>) -> Self {

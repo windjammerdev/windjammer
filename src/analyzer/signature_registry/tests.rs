@@ -1,3 +1,5 @@
+//! Unit tests for signature registration, merging and runtime lookups.
+
 use super::{FunctionSignature, OwnershipMode, SignatureRegistry};
 use crate::parser::Type;
 
