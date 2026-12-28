@@ -243,16 +243,24 @@ fn glob_use_clashes(lookups: &Lookups<'_, '_>, parsed: &[&Parsed], out: &mut Vec
     }
 }
 
-/// Every name `std::<module>` declares: its functions, items and types.
-fn std_declared(module: &str) -> Vec<String> {
-    let mut names: Vec<String> = std_functions::module(module)
+/// Every name `std::<module>` declares, with its namespace: functions are values, types types, other items either.
+fn std_declared(module: &str) -> Vec<resolve::StdName> {
+    let types = std_modules::types(module).unwrap_or_default();
+    let mut names: Vec<resolve::StdName> = std_functions::module(module)
         .unwrap_or_default()
         .iter()
-        .chain(std_functions::items(module).unwrap_or_default())
-        .chain(std_modules::types(module).unwrap_or_default())
-        .map(|n| n.to_string())
+        .map(|n| (n.to_string(), Some(Ns::Value)))
+        .chain(types.iter().map(|n| (n.to_string(), Some(Ns::Type))))
+        .chain(
+            std_functions::items(module)
+                .unwrap_or_default()
+                .iter()
+                .filter(|n| !types.contains(n))
+                .map(|n| (n.to_string(), None)),
+        )
         .collect();
-    names.sort();
+    // by name, each kind once (stable: functions, then types, then other items)
+    names.sort_by(|a, b| a.0.cmp(&b.0));
     names.dedup();
     names
 }

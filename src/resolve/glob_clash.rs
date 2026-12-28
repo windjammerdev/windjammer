@@ -5,7 +5,8 @@
 //! std function is never compared and `sqrt` silently means the program's. The rule makes that an error instead: every
 //! name a module-level `use std::<module>::*` brings in must not also be a definition the module itself declares. The
 //! resolver cannot read std's tables, so the caller
-//! says which names a std module declares (`declared`), as [`super::Meanings`] takes its judge.
+//! says which names a std module declares and in which namespace (`declared`, [`StdName`]), as [`super::Meanings`]
+//! takes its judge.
 //!
 //! Not judged: a name the module binds by an explicit named import (`use std::math::sqrt`, `use models::Value`), which
 //! beats any glob; a glob in a function body (bodies are not module scopes); `use std::*` (std's modules, not items);
@@ -26,7 +27,12 @@ use super::uses::Binding;
 use crate::source_map::Location;
 use std::collections::{HashMap, HashSet};
 
-/// A name a body looks up in its module's scope (not a local), where it is written: the head of `f(..)`, `f` or `a::f`.
+/// A name std module declares: `ns` is its namespace (a function a value, a type a type), `None` when the tables do
+/// not say (an item that may be a type, a trait or a constant), which counts in both.
+pub type StdName = (String, Option<Ns>);
+
+/// A name a body looks up in its module's scope (not a local), where it is written: the head of `f(..)`, `f` or `a::f`,
+/// a type name in a signature, annotation or struct literal, and a variant in a pattern.
 #[derive(Debug, Clone)]
 pub struct NameUse {
     pub module: DefId,
@@ -74,7 +80,7 @@ impl StdGlobClash {
 impl Lookups<'_, '_> {
     /// Every clash of the program, by module then glob then name. `declared(m)` lists the names `std::m` declares
     /// (functions, items and types); a module std declares nothing of brings in nothing to clash with.
-    pub fn std_glob_clashes(&self, declared: impl Fn(&str) -> Vec<String>) -> Vec<StdGlobClash> {
+    pub fn std_glob_clashes(&self, declared: impl Fn(&str) -> Vec<StdName>) -> Vec<StdGlobClash> {
         let mut modules: Vec<DefId> = self.modules.keys().copied().collect();
         modules.sort();
         let mut out = Vec::new();
@@ -92,7 +98,9 @@ impl Lookups<'_, '_> {
                 let Some(std_module) = self.std_module_of_glob(module, &glob.segments) else {
                     continue;
                 };
-                for name in declared(&std_module) {
+                let mut names: Vec<String> = declared(&std_module).into_iter().map(|(n, _)| n).collect();
+                names.dedup();
+                for name in names {
                     if named.contains(&name.as_str()) {
                         continue;
                     }
@@ -143,7 +151,7 @@ impl Lookups<'_, '_> {
     /// Every use of a name that two or more module-level globs offer, each place once, in the order the bodies are walked.
     /// `declared(m)` lists the names `std::m` declares, as for [`Self::std_glob_clashes`]. Only a module with two globs
     /// can have one, so without such a module the bodies are not walked.
-    pub fn glob_use_clashes(&self, declared: impl Fn(&str) -> Vec<String>) -> Vec<GlobUseClash> {
+    pub fn glob_use_clashes(&self, declared: impl Fn(&str) -> Vec<StdName>) -> Vec<GlobUseClash> {
         let crowded = self
             .modules
             .values()
@@ -151,7 +159,7 @@ impl Lookups<'_, '_> {
         if !crowded {
             return Vec::new();
         }
-        let mut declared_by: HashMap<String, Vec<String>> = HashMap::new();
+        let mut declared_by: HashMap<String, Vec<StdName>> = HashMap::new();
         let mut offers_of: HashMap<(DefId, String, Ns), Vec<GlobOffer>> = HashMap::new();
         let mut seen = HashSet::new();
         let mut out = Vec::new();
@@ -191,7 +199,7 @@ impl Lookups<'_, '_> {
         module: DefId,
         name: &str,
         ns: Ns,
-        declared: &mut dyn FnMut(&str) -> Vec<String>,
+        declared: &mut dyn FnMut(&str) -> Vec<StdName>,
     ) -> Vec<GlobOffer> {
         let scope = &self.modules[&module];
         let own = scope
@@ -225,7 +233,8 @@ impl Lookups<'_, '_> {
                         }
                     }
                     Found::External(p) if p.len() == 2 && p[0] == "std" && !prelude => {
-                        if declared(&p[1]).iter().any(|n| n == name) {
+                        // a std function is no type and a std type no value: only a name of the use's namespace
+                        if declared(&p[1]).iter().any(|(n, k)| n == name && k.is_none_or(|k| k == ns)) {
                             paths.push(format!("std::{}::{name}", p[1]));
                         }
                     }

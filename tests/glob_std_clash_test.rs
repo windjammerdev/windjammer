@@ -294,3 +294,38 @@ fn control_two_globs_offering_an_unused_name_compile() {
         assert!(ok && !out.contains("WJ0215"), "{shape}: wj build:\n{out}");
     }
 }
+
+/// A struct literal and a type annotation are uses too: `models::*` and `std::json::*` both offer `Value` (must fail at
+/// 0ebd8643, which recorded only calls and value paths, so the interpreter silently took `models::Value`).
+#[test]
+fn a_type_two_globs_offer_is_refused_where_it_is_written() {
+    let literal = "mod models {\n    pub struct Value {\n        pub n: int,\n    }\n}\n\nuse models::*\nuse std::json::*\n\nfn main() {\n    let v = Value { n: 1 }\n    println(\"${v.n}\")\n}\n";
+    assert_use_refused(literal, "main.wj:11", &["models::Value", "std::json::Value"]);
+    let annotation = "mod models {\n    pub struct Value {\n        pub n: int,\n    }\n\n    pub fn make() -> Value {\n        Value { n: 1 }\n    }\n}\n\nuse models::*\nuse std::json::*\n\nfn show(v: Value) {\n    println(\"${v.n}\")\n}\n\nfn main() {\n    show(make())\n}\n";
+    assert_use_refused(annotation, "main.wj:14", &["models::Value", "std::json::Value"]);
+}
+
+/// A variant written in a pattern is a use: `Color::*` and `Shade::*` both offer `Red` (must fail at 0ebd8643).
+#[test]
+fn a_variant_two_globs_offer_is_refused_in_a_pattern() {
+    let src = "mod paint {\n    pub enum Color {\n        Red(int),\n        Blue,\n    }\n\n    pub enum Shade {\n        Red(int),\n        Pale,\n    }\n}\n\nuse paint::Color::*\nuse paint::Shade::*\nuse paint::Color\n\nfn name(c: Color) -> string {\n    match c {\n        Red(n) => \"red ${n}\",\n        _ => \"other\",\n    }\n}\n\nfn main() {\n    println(name(Color::Blue))\n}\n";
+    assert_use_refused(src, "main.wj:19", &["paint::Color::Red", "paint::Shade::Red"]);
+}
+
+/// `std::time` declares `Instant` only as a type, so it offers nothing for a call of a function named `Instant`: the
+/// program glob's function is the only candidate (must fail at 0ebd8643, which matched std names in either namespace).
+#[test]
+fn control_a_std_type_does_not_clash_with_a_value_use_of_its_name() {
+    let dir = lone("mod units {\n    pub fn Instant() -> int {\n        7\n    }\n}\n\nuse units::*\nuse std::time::*\n\nfn main() {\n    println(\"${Instant()}\")\n}\n");
+    let (ok, out) = wj(dir.path(), &["check", "main.wj"]);
+    assert!(ok && !out.contains("WJ0215"), "{out}");
+}
+
+/// `std::time` declares `format`, a prelude name, which its glob never brings in: next to a program glob that offers
+/// `format`, a call of it has one candidate and compiles.
+#[test]
+fn control_a_prelude_name_a_std_glob_declares_is_not_offered_by_it() {
+    let dir = lone("mod text {\n    pub fn format(s: string) -> string {\n        s\n    }\n}\n\nuse text::*\nuse std::time::*\n\nfn main() {\n    println(format(\"x\"))\n}\n");
+    let (ok, out) = wj(dir.path(), &["check", "main.wj"]);
+    assert!(ok && !out.contains("WJ0215"), "{out}");
+}

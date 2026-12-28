@@ -9,6 +9,7 @@ use super::paths::Ctx;
 use super::res::{AmbiguousMethod, ExtensionCall, ExtensionCallKind, OpenTraitCall};
 use super::res::{CallKind, CallResolution, ExprKey, FnRef, Reason, Res};
 use crate::parser::ast::core::{EnumPatternBinding, Expression, MatchArm, Pattern, Statement};
+use crate::parser::ast::types::SourceLocation;
 use crate::parser::ast::operators::UnaryOp;
 use crate::parser::Type;
 use std::collections::{HashMap, HashSet};
@@ -95,6 +96,14 @@ struct Walker<'w, 'c, 'a> {
 impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
     fn run(&mut self) {
         let self_def = self.body_self_def();
+        // a signature's types are uses, located at the function (its line holds them)
+        let at = self.body.owner.and_then(|d| self.c.defs.get(d).location.clone());
+        for p in self.body.params {
+            self.type_use(&p.type_, &at);
+        }
+        if let Some(ret) = self.body.owner.and_then(|d| self.c.decls.get(&d)).and_then(|f| f.return_type.as_ref()) {
+            self.type_use(ret, &at);
+        }
         for p in self.body.params {
             self.bind(&p.name);
             if let Some(pat) = &p.pattern {
@@ -393,8 +402,13 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
                 value,
                 else_block,
                 type_,
+                location,
                 ..
             } => {
+                if let Some(t) = type_ {
+                    self.type_use(t, location);
+                }
+                self.pattern_use(pattern, location);
                 self.expr(value);
                 if let Some(eb) = else_block {
                     self.block(eb);
@@ -436,10 +450,15 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
                     self.block(eb);
                 }
             }
-            Statement::Match { value, arms, .. } => {
+            Statement::Match {
+                value,
+                arms,
+                location,
+            } => {
                 self.expr(value);
                 let ty = self.ty_of(value);
                 for arm in arms {
+                    self.pattern_use(&arm.pattern, location);
                     self.arm(arm, ty.as_ref());
                 }
             }
@@ -447,8 +466,10 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
                 pattern,
                 iterable,
                 body,
+                location,
                 ..
             } => {
+                self.pattern_use(pattern, location);
                 self.expr(iterable);
                 let elem = match self.ty_of(iterable) {
                     Some(Ty::Seq(t)) => Some(*t),
@@ -577,7 +598,12 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             }
             Expression::Unary { operand, .. } => self.expr(operand),
             Expression::FieldAccess { object, .. } => self.expr(object),
-            Expression::StructLiteral { fields, .. } => {
+            Expression::StructLiteral {
+                name,
+                fields,
+                location,
+            } => {
+                self.type_name_use(name, location);
                 fields.iter().for_each(|(_, v)| self.expr(v))
             }
             Expression::MapLiteral { pairs, .. } => pairs.iter().for_each(|(k, v)| {
@@ -622,7 +648,7 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         if self.is_local(name) {
             return;
         }
-        self.name_use(name, e);
+        self.name_use(name, &e.location());
         let res = if name.contains("::") {
             let segs: Vec<&str> = name.split("::").collect();
             self.c.resolve_path(&self.ctx, &segs)
@@ -638,16 +664,83 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
 
     /// Record the scope lookup `written` (`f`, `a::f`) starts with: its first segment, in the value namespace when it is the
     /// whole name, else in the type namespace (a module or a type).
-    fn name_use(&mut self, written: &str, e: &Expression<'_>) {
-        let (name, ns) = match written.split_once("::") {
-            Some((head, _)) => (head, Ns::Type),
-            None => (written, Ns::Value),
-        };
+    fn name_use(&mut self, written: &str, location: &SourceLocation) {
+        match written.split_once("::") {
+            Some((head, _)) => self.record_use(head, Ns::Type, location),
+            None => self.record_use(written, Ns::Value, location),
+        }
+    }
+
+    /// Record the scope lookup a written type name (`Value`, `models::Value`) starts with: its first segment, in the type
+    /// namespace. `Self` and the body's generic parameters are not looked up in the module.
+    fn type_name_use(&mut self, written: &str, location: &SourceLocation) {
+        let head = written.split("::").next().unwrap_or(written);
+        if head != "Self" && !self.body.generics.iter().any(|g| g == head) {
+            self.record_use(head, Ns::Type, location);
+        }
+    }
+
+    /// Every type name written in `t` (`Value`, `Vec<Value>`, `fn(Value) -> int`), as [`Self::type_name_use`].
+    fn type_use(&mut self, t: &Type, location: &SourceLocation) {
+        match t {
+            Type::Custom(n) => self.type_name_use(n, location),
+            Type::Parameterized(n, args) => {
+                self.type_name_use(n, location);
+                args.iter().for_each(|a| self.type_use(a, location));
+            }
+            Type::Option(e)
+            | Type::Vec(e)
+            | Type::Array(e, _)
+            | Type::Reference(e)
+            | Type::MutableReference(e)
+            | Type::RawPointer { pointee: e, .. } => self.type_use(e, location),
+            Type::Result(a, b) => {
+                self.type_use(a, location);
+                self.type_use(b, location);
+            }
+            Type::Tuple(ts) => ts.iter().for_each(|x| self.type_use(x, location)),
+            Type::FunctionPointer {
+                params,
+                return_type,
+            }
+            | Type::ClosureTrait {
+                params,
+                return_type,
+                ..
+            } => {
+                params.iter().for_each(|x| self.type_use(x, location));
+                if let Some(r) = return_type {
+                    self.type_use(r, location);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The variants a pattern names (`Red(x)`, `Color::Red(x)`), as [`Self::name_use`]; `Some`, `Ok` and `Err` are the
+    /// prelude's, which no glob offers. A bare `Red` is parsed as a binding (`Pattern::Identifier`) and is not recorded.
+    fn pattern_use(&mut self, p: &Pattern<'_>, location: &SourceLocation) {
+        match p {
+            Pattern::EnumVariant(v, b) => {
+                self.name_use(v, location);
+                match b {
+                    EnumPatternBinding::Tuple(ps) => ps.iter().for_each(|q| self.pattern_use(q, location)),
+                    EnumPatternBinding::Struct(fields, _) => fields.iter().for_each(|(_, q)| self.pattern_use(q, location)),
+                    _ => {}
+                }
+            }
+            Pattern::Tuple(ps) | Pattern::Or(ps) => ps.iter().for_each(|q| self.pattern_use(q, location)),
+            Pattern::Reference(q) => self.pattern_use(q, location),
+            _ => {}
+        }
+    }
+
+    fn record_use(&mut self, name: &str, ns: Ns, location: &SourceLocation) {
         self.names.push(NameUse {
             module: self.ctx.module,
             name: name.to_string(),
             ns,
-            location: e.location(),
+            location: location.clone(),
         });
     }
 
@@ -693,13 +786,13 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             let res = if self.is_local(name) {
                 Res::Local(name.clone())
             } else {
-                self.name_use(name, callee);
+                self.name_use(name, &callee.location());
                 self.c.resolve_free(&self.ctx, name)
             };
             self.push_with_callee(call, callee, CallKind::Free, name.clone(), argc, res);
             return;
         }
-        self.name_use(name, callee);
+        self.name_use(name, &callee.location());
         let segs: Vec<&str> = name.split("::").collect();
         let res = self.c.resolve_path(&self.ctx, &segs);
         self.push_with_callee(call, callee, CallKind::Path, name.clone(), argc, res);
