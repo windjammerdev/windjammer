@@ -1,6 +1,9 @@
 //! ADR-0021 E4 gates for `durable fn` on the interpreter: crash at every step boundary gives the uninterrupted result, the
 //! mutation study (non-determinism injected into sample workflows is rejected by `wj check` or journaled), and the plumbing.
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -56,7 +59,7 @@ fn snapshot(dir: &Path) -> BTreeMap<String, String> {
     fn walk(base: &Path, cur: &Path, out: &mut BTreeMap<String, String>) {
         for e in fs::read_dir(cur).unwrap().flatten() {
             let p = e.path();
-            let rel = p.strip_prefix(base).unwrap().display().to_string();
+            let rel = rel_key(p.strip_prefix(base).unwrap());
             if rel == "journal" || rel == "main.wj" {
                 continue;
             }
@@ -186,6 +189,28 @@ fn the_replay_corpus_survives_crashes_when_wrapped_in_a_durable_fn() {
     eprintln!("replay corpus as durable fns: {run} run, {rejected} rejected by the durable rules, {points} crash points");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(run >= 30, "only {run} programs ran");
+}
+
+/// `process::command` and a socket are values a journal cannot hold, so `wj check` refuses them as steps (it once passed
+/// them and the run stopped halfway). A helper function that returns the child's output is a step like any other.
+#[test]
+fn a_handle_made_in_a_durable_body_is_refused_by_the_check() {
+    let check = |body: &str, helper: &str| {
+        let d = tmp_with(&format!(
+            "use std::net::TcpStream\nuse std::process\n\n{helper}durable fn job() -> string {{\n    {body}\n}}\n\nfn main() {{\n    println(\"${{job()}}\")\n}}\n"
+        ));
+        let o = wj(d.path(), &["check", "main.wj"], &[]);
+        (o.code, format!("{}{}", o.stdout, o.stderr))
+    };
+    let child = "match process::command(\"echo\", [\"hi\"]).cwd(\"/\").run() {\n        Ok(o) => o.stdout,\n        Err(e) => e,\n    }";
+    let socket = "match TcpStream::connect(\"127.0.0.1:1\") {\n        Ok(_) => \"up\",\n        Err(_) => \"down\",\n    }";
+    for body in [child, socket] {
+        let (code, out) = check(body, "");
+        assert!(code != 0 && out.contains("WJ0045"), "{body}\n{out}");
+    }
+    let helper = format!("fn listing() -> string {{\n    {child}\n}}\n\n");
+    let (code, out) = check("listing()", &helper);
+    assert_eq!(code, 0, "{out}");
 }
 
 const MARK: &str = "    let wj_taint = \"\"";

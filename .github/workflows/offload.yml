@@ -91,7 +91,7 @@ jobs:
       - name: Check out the ecosystem sibling (the submission's --ecosystem-ref, else the tested tree's scripts/ci/ecosystem.ref)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          repository: jeffreyfriedman/windjammer-ecosystem
+          repository: windjammerdev/windjammer-ecosystem
           ref: ${{ needs.plan.outputs.eco_ref }}
           path: windjammer-ecosystem
           persist-credentials: false
