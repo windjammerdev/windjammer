@@ -98,6 +98,8 @@ pub fn run_interpreted(
     }
     // what stops the compiled tests before code is generated stops the interpreted ones before any runs
     crate::check::build_gates::stop_tests(specs.iter().map(|s| s.file.as_path()))?;
+    // and the whole checker `wj check` runs, as `wj run --interpret` does: the interpreter never runs a test file the checker refuses
+    require_clean_files(specs.iter().map(|s| s.file.as_path()))?;
     let (mut results, timed_out) = crate::interpreter::runner::run_specs_watched(specs, sim, crates, switches, timeout, json);
     // the stopped test is reported as the timeout, not as an ordinary failure
     if let Some(t) = &timed_out {
@@ -142,6 +144,18 @@ pub fn run_interpreted(
         std::process::exit(crate::interpreter::test_watchdog::TIMEOUT_EXIT);
     }
     finish(&skipped, code)
+}
+
+/// Run `wj check` over each selected test file once (`cli::check::require_clean`, the gate of `wj run --interpret`): the
+/// first file it refuses stops the run with its diagnostics, before any test runs.
+fn require_clean_files<'f>(files: impl Iterator<Item = &'f Path>) -> Result<()> {
+    let mut files: Vec<&Path> = files.collect();
+    files.sort();
+    files.dedup();
+    for file in files {
+        crate::cli::check::require_clean(file, false, crate::diagnostics::render::Format::Human)?;
+    }
+    Ok(())
 }
 
 /// Say that the run is incomplete when a file was skipped.
