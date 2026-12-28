@@ -173,7 +173,6 @@ impl FloatInference {
     fn begin_function_scope(&mut self) {
         self.var_assignments.clear();
         self.var_types.clear();
-        self.var_element_types.clear();
     }
 
     /// Set source text for debug output (extracts line context on type conflicts)
