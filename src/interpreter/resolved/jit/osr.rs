@@ -45,6 +45,8 @@ pub(crate) struct Unit {
 struct Spare {
     buf: Vec<i64>,
     tbls: [Vec<i64>; super::rows::ROWS],
+    /// `Ctx::cells`, empty (no slot is kept alive between runs): only its capacity is reused.
+    cells: Vec<(i64, Option<crate::interpreter::value::Slot>)>,
 }
 
 impl Unit {
@@ -432,6 +434,10 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     }
     let mut ctx = Ctx::new(it as *mut Interpreter, b, &unit.plan, reg);
     ctx.row_tbls = tbls;
+    // a function unit entered once per call regrew this list from empty every time
+    if let Ok(mut s) = unit.spare.try_borrow_mut() {
+        ctx.cells = std::mem::take(&mut s.cells);
+    }
     // SAFETY: `f` is finalized code of the module `it.jit` keeps alive, with the `UnitFn` signature;
     // `ctx` and `buf` (`nbuf` slots) outlive the call.
     let exit = unsafe { (unit.f)(&mut ctx, buf.as_mut_ptr()) } as usize;
@@ -500,6 +506,10 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
             unit.dead.set(true);
             debug(it, site, "too many failed checks: back to the closures");
         }
+    }
+    ctx.cells.clear();
+    if let Ok(mut s) = unit.spare.try_borrow_mut() {
+        s.cells = std::mem::take(&mut ctx.cells);
     }
     Some((exit, buf, raised))
 }
