@@ -1,0 +1,135 @@
+//! Which struct a bare name means in one module scope, by Rust's rules for that scope's own `use` items.
+//!
+//! A struct the scope declares wins, then a name a `use` imports by name (`use vs::Eight`, `use a::{X, Y}`), then a
+//! glob (`use vs::*`). Two globs that bring in different structs of one name leave the name ambiguous. Each inline
+//! `mod m { .. }` is its own scope: its `use` items bind inside it only. IntInference and the solver's field table
+//! (`compiler::crate_struct_scope`) both bind through `bind_scope`, so the two cannot disagree.
+
+use crate::parser::ast::core::Item;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+/// How one consumer resolves the paths a `use` names.
+pub(crate) trait ImportResolver {
+    /// `use a::b::Name` (or `use a::b::Name as Alias`; a brace group arrives expanded): the struct key it names, if
+    /// a struct.
+    fn named(&self, path: &[String]) -> Option<String>;
+    /// `use krate::*` where `krate` is a dependency crate with metadata: its key.
+    fn dependency_glob(&self, path: &[String]) -> Option<String>;
+    /// The structs a dependency crate declares at its root.
+    fn dependency_structs(&self, krate: &str) -> Vec<String>;
+    /// A project module glob (`use util::*`): bare name -> struct key for each struct it brings in, or None when the
+    /// module cannot be read (every crate-glob name of the scope is then ambiguous, never guessed).
+    fn project_glob(&self, path: &[String]) -> Option<Vec<(String, String)>>;
+    /// Whether `root` (a key's first segment) is a dependency crate.
+    fn is_dependency(&self, root: &str) -> bool;
+}
+
+/// What one scope's bare struct names mean.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ScopeBindings {
+    /// Bare name -> the struct key it means.
+    pub bound: HashMap<String, String>,
+    /// Bare name -> the structs two globs bring in under it (sorted).
+    pub ambiguous: HashMap<String, Vec<String>>,
+}
+
+/// The structs `items` declare directly (not in nested modules).
+pub(crate) fn declared_struct_names(items: &[Item<'_>]) -> HashSet<String> {
+    items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Struct { decl, .. } => Some(decl.name.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Bind the `use` items of one scope (`items`, not recursing into inline modules).
+pub(crate) fn bind_scope(items: &[Item<'_>], resolver: &impl ImportResolver) -> ScopeBindings {
+    let mut explicit: HashMap<String, String> = HashMap::new();
+    let mut crate_globs: HashMap<String, BTreeSet<String>> = HashMap::new();
+    let mut project: Vec<(String, String)> = Vec::new();
+    let mut unreadable_project_glob = false;
+    for item in items {
+        let Item::Use { path, alias, .. } = item else {
+            continue;
+        };
+        if path.last().map(String::as_str) == Some("*") {
+            if let Some(krate) = resolver.dependency_glob(path) {
+                for name in resolver.dependency_structs(&krate) {
+                    crate_globs.entry(name).or_default().insert(krate.clone());
+                }
+            } else {
+                match resolver.project_glob(path) {
+                    Some(found) => project.extend(found),
+                    None => unreadable_project_glob = true,
+                }
+            }
+            continue;
+        }
+        let grouped = path.iter().any(|segment| segment.contains('{'));
+        for one in super::expand_use_group(path) {
+            if one.len() < 2 {
+                continue;
+            }
+            if let Some(key) = resolver.named(&one) {
+                let name = match alias {
+                    Some(a) if !grouped => a.clone(),
+                    _ => one.last().cloned().unwrap_or_default(),
+                };
+                explicit.insert(name, key);
+            }
+        }
+    }
+    let declared = declared_struct_names(items);
+    let mut bound: HashMap<String, String> = project.into_iter().collect();
+    let mut ambiguous: HashMap<String, Vec<String>> = HashMap::new();
+    for (name, crates) in crate_globs {
+        let mut keys: BTreeSet<String> = crates.iter().map(|c| format!("{c}::{name}")).collect();
+        // A project module's struct of the same name (`use util::*` with `util::Eight`) is a second candidate.
+        if let Some(project_key) = bound.get(&name) {
+            let root = project_key.split("::").next().unwrap_or_default();
+            if !(project_key.contains("::") && resolver.is_dependency(root)) {
+                keys.insert(project_key.clone());
+            }
+        }
+        if keys.len() == 1 && !unreadable_project_glob {
+            bound.insert(name, keys.into_iter().next().unwrap_or_default());
+        } else {
+            bound.remove(&name);
+            ambiguous.insert(name, keys.into_iter().collect());
+        }
+    }
+    bound.extend(explicit.iter().map(|(n, k)| (n.clone(), k.clone())));
+    bound.retain(|name, _| !declared.contains(name));
+    ambiguous.retain(|name, _| !declared.contains(name) && !explicit.contains_key(name));
+    ScopeBindings { bound, ambiguous }
+}
+
+/// Every scope of a file, in source order: the root (`[]`, `items`) and each inline module by its path (`["m"]`,
+/// `["m", "n"]`) with its own items. Bind each with `bind_scope`, the resolver set to that module.
+pub(crate) fn file_scopes<'i, 'ast>(
+    items: &'i [Item<'ast>],
+) -> Vec<(Vec<String>, &'i [Item<'ast>])> {
+    let mut out = Vec::new();
+    collect_scopes(items, &mut Vec::new(), &mut out);
+    out
+}
+
+fn collect_scopes<'i, 'ast>(
+    items: &'i [Item<'ast>],
+    path: &mut Vec<String>,
+    out: &mut Vec<(Vec<String>, &'i [Item<'ast>])>,
+) {
+    out.push((path.clone(), items));
+    for item in items {
+        if let Item::Mod {
+            name, items: inner, ..
+        } = item
+        {
+            path.push(name.clone());
+            collect_scopes(inner, path, out);
+            path.pop();
+        }
+    }
+}

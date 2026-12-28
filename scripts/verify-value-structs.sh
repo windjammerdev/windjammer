@@ -4,12 +4,17 @@
 #   Without slot2.sh (not on PATH, no WJ_SLOT2_BIN), or with WJ_VERIFY_NO_SLOT2=1 (a CI lane or a machine of its own),
 #   the steps run directly in this checkout, after a printed note. `sh scripts/verify-value-structs.sh --inner` runs
 #   them directly too: it is the call slot2 makes.
-#   1. build and run the targeted tests: the crate_host and rust_surface lib suites and the interpreter_rust_crates
+#   1. build and run the targeted tests: the crate_host, rust_surface and crate_struct_scope lib suites, the
+#      int_inference_crate_surface_literals_test tests (real builds: crate widths by the file's imports) and the interpreter_rust_crates
 #      integration target (value struct round trips, interpreted == compiled; the field-mismatch build error; opaque handles)
 #   2. mutation check: each mutation must make a SPECIFIC test report "test result: FAILED" by assertion. The tree is
 #      restored after each one.
 #        valuestruct-order   encoder walks the fields in reverse -> the two-u32 round trip prints the wrong values
 #        valuestruct-opaque  a field-less struct is taken as a value -> the opaque handle tests fail
+#        surface-precedence  a lib.rs-discovered dependency keeps its key over the crate's surface (or_insert) -> the
+#                            real-build literal width test reads `uint` formals and fails
+#        bare-merge          two crates' different `Eight`s keep a bare entry -> the bare-table test fails
+#        solver-imports      the solver's table ignores the file's imports -> the named-import table test fails
 # On a CI lane (no slot2), commit each mutation on its own branch and run the same test names there (see the PR).
 # Exit 0 only if 1 passes and every mutation is caught. Output ends with a one-line result.
 set -u
@@ -32,14 +37,17 @@ cd "${WJ_VERIFY_ROOT:-$ROOT}" || exit 2
 T=$(mktemp -d "${TMPDIR:-/tmp}/value-structs.XXXXXX") || exit 2
 W=src/interpreter/crate_host/wire.rs
 S=src/package/rust_surface.rs
-FILES="$W $S"
+P=src/compiler/compilation_pipeline.rs
+M=src/metadata/crate_metadata.rs
+C=src/compiler/crate_struct_scope.rs
+FILES="$W $S $P $M $C"
 git diff --quiet -- $FILES || { echo "refusing to run: uncommitted changes in $FILES (the mutation step restores with git checkout)"; exit 2; }
 restore() { git checkout -q -- $FILES; }
 trap 'restore; rm -rf "$T"' EXIT INT TERM
 
 fail=0
 step() { echo "=== $*"; }
-LIB_TESTS="crate_host rust_surface"
+LIB_TESTS="crate_host rust_surface crate_struct_scope"
 
 step "1. build + targeted tests"
 cargo test --release --lib -- $LIB_TESTS >"$T/lib.log" 2>&1; tail -5 "$T/lib.log"
@@ -51,6 +59,7 @@ tc_require "$T/it.log" && grep -q "test result: ok" "$T/it.log" && ! grep -q "te
 cargo test --release --test all -- int_inference_crate_surface_literals_test:: >"$T/ii.log" 2>&1; tail -5 "$T/ii.log"
 tc_require "$T/ii.log" && grep -q "test result: ok" "$T/ii.log" && ! grep -q "test result: FAILED" "$T/ii.log" || { echo "FAIL: int_inference_crate_surface_literals_test"; fail=1; }
 grep -q "the_build_types_crate_call_and_struct_literals_from_the_surface \.\.\. ok" "$T/ii.log" || { echo "FAIL: the real-build literal width test did not run"; fail=1; }
+grep -q "the_build_takes_a_shared_struct_name_from_the_crate_the_file_imports_by_name \.\.\. ok" "$T/ii.log" || { echo "FAIL: the both-orders real-build test did not run"; fail=1; }
 
 # mutate NAME FILE FROM TO TARGET-ARGS EXPECT   (EXPECT: a test name that must be among the failures)
 mutate() {
@@ -76,6 +85,13 @@ grep -q "assertion" "$T/m.log" || { echo "FAIL: valuestruct-order went red witho
 mutate valuestruct-opaque $S '!decl.fields.is_empty()
 }' 'true
 }' "--test interpreter_rust_crates" opaque_values_live_in_the_host_and_match_the_compiled_build
+mutate surface-precedence $P '            _ => {
+                external_paths.insert(k, v);' '            _ => {
+                external_paths.entry(k).or_insert(v);' "--test all -- int_inference_crate_surface_literals_test::" the_build_types_crate_call_and_struct_literals_from_the_surface
+mutate bare-merge $M 'let agreed = decls.windows(2).all(|w| w[0] == w[1]);' 'let agreed = true;' "--test all -- int_inference_crate_surface_literals_test::" the_bare_crate_struct_table_drops_a_name_two_crates_declare_differently
+mutate solver-imports $C '    if crates.is_empty() {
+        return Vec::new();' '    if true {
+        return Vec::new();' "--lib -- crate_struct_scope" a_named_import_gives_the_bare_key_its_crate_in_either_order
 
 echo "=== result: $([ "$fail" -eq 0 ] && echo PASS || echo FAIL) (value-structs)"
 [ "$fail" -eq 0 ]

@@ -33,13 +33,19 @@ fn merge_external_metadata_paths(
     }
     // ADR-0026: Rust crate signature surfaces (`rust/<crate>.wji`) as crate metadata. A surface is the crate's
     // declaration, so it replaces a path dependency found only by its `lib.rs` (Rust signatures read back, `u32`
-    // as `uint`, no value structs); a `metadata.json` a compiler wrote for that dependency is a declaration and stays.
+    // as `uint`, no value structs); a `metadata.json` a compiler wrote for that dependency is a declaration and stays,
+    // and the build says the surface is not used.
     for (k, v) in super::rust_surface_metadata::surface_metadata_paths(build_path) {
-        if !external_paths
-            .get(&k)
-            .is_some_and(|p| p.join("metadata.json").is_file())
-        {
-            external_paths.insert(k, v);
+        match external_paths.get(&k) {
+            Some(p) if p.join("metadata.json").is_file() => {
+                crate::neprintln!(
+                    "warning: rust/{k}.wji is not used: {} declares crate `{k}`",
+                    p.join("metadata.json").display()
+                );
+            }
+            _ => {
+                external_paths.insert(k, v);
+            }
         }
     }
     for (name, p) in external_metadata {
@@ -300,6 +306,9 @@ pub fn build_project_with_config(
         if !cross_crate_field_types.is_empty() {
             codegen.set_global_struct_field_types(cross_crate_field_types);
         }
+        codegen.set_external_crate_struct_fields(
+            crate::metadata::load_external_struct_fields_by_crate(&external_paths),
+        );
         // Single-file builds skip compiling `std::` modules; still register their
         // struct/enum shapes so string→unit-enum field coercion works (HttpMethod).
         if let Ok(source_text) = std::fs::read_to_string(file) {

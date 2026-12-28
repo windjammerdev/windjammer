@@ -1012,17 +1012,32 @@ pub(crate) fn build_library_multipass(
         use crate::ir::pipeline::{DiagnosticSeverity, IrPipeline};
         let mut pipeline = IrPipeline::new();
         let mut library_fields = library_field_types(&global_struct_fields, &parsed_programs);
+        let crate_structs = crate::metadata::load_external_struct_fields_by_crate(external_paths);
         // Rounds until callers and callees agree on value-formal modes (value_formal_fixed_point).
         for round in 1..=super::value_formal_fixed_point::MAX_ROUNDS {
             let mut ir_errors = Vec::new();
             for (i, analysis_opt) in step4b_analyses.iter().enumerate() {
-                let Some(analysis) = analysis_opt.as_ref().filter(|a| !a.analyzed_functions.is_empty()) else { continue };
+                let Some(analysis) = analysis_opt
+                    .as_ref()
+                    .filter(|a| !a.analyzed_functions.is_empty())
+                else {
+                    continue;
+                };
                 // Per-file import aliases (`qs_get` → `wj_querystring::get`) overwrite analyzer Owned stubs before IR expected types are set.
-                let mut ir_reg = SignatureRegistry::layered(std::sync::Arc::clone(&final_global_registry));
-                crate::codegen::rust::program_generation::install_program_import_alias_signatures(&mut ir_reg, &parsed_programs[i]);
-                let module = with_file_field_types(&mut library_fields, &parsed_programs[i], |fields| {
-                    pipeline.lower_to_ir(&analysis.analyzed_functions, &ir_reg, Some(fields))
-                });
+                let mut ir_reg =
+                    SignatureRegistry::layered(std::sync::Arc::clone(&final_global_registry));
+                crate::codegen::rust::program_generation::install_program_import_alias_signatures(
+                    &mut ir_reg,
+                    &parsed_programs[i],
+                );
+                let module = with_file_field_types(
+                    &mut library_fields,
+                    &parsed_programs[i],
+                    &crate_structs,
+                    |fields| {
+                        pipeline.lower_to_ir(&analysis.analyzed_functions, &ir_reg, Some(fields))
+                    },
+                );
                 // Release the read-through before writing the global registry, so the write is in place
                 // instead of a full copy of the library registry per file and round.
                 drop(ir_reg);
@@ -1818,13 +1833,30 @@ fn library_field_types(global: &FieldTypes, programs: &[crate::parser::Program<'
 fn with_file_field_types<R>(
     library: &mut FieldTypes,
     program: &crate::parser::Program<'static>,
+    crates: &super::crate_struct_scope::CrateStructs,
     f: impl FnOnce(&FieldTypes) -> R,
 ) -> R {
     let local = crate::type_inference::struct_field_registry::local_struct_field_table(program);
-    let displaced: Vec<(String, Option<HashMap<String, crate::parser::ast::types::Type>>)> =
-        local.into_iter().map(|(k, v)| (k.clone(), library.insert(k, v))).collect();
+    let mut displaced: Vec<(
+        String,
+        Option<HashMap<String, crate::parser::ast::types::Type>>,
+    )> = local
+        .into_iter()
+        .map(|(k, v)| (k.clone(), library.insert(k, v)))
+        .collect();
+    // Dependency crates' structs as `{crate}::{Name}`, and a bare name as this file's imports bind it.
+    for (k, update) in
+        super::crate_struct_scope::file_crate_struct_updates(library, program, crates)
+    {
+        let previous = match update {
+            Some(v) => library.insert(k.clone(), v),
+            None => library.remove(&k),
+        };
+        displaced.push((k, previous));
+    }
     let out = f(library);
-    for (k, previous) in displaced {
+    // Undone last-first: a key set twice gets back the value it had before either.
+    for (k, previous) in displaced.into_iter().rev() {
         match previous {
             Some(v) => {
                 library.insert(k, v);

@@ -330,15 +330,17 @@ fn a_glob_imported_crate_struct_is_not_taken_from_a_project_module_of_the_same_n
     );
 }
 
+/// A second crate that declares its own `Eight`, with other field types than vs's.
+const WS_LIB: &str = "pub struct Eight { pub a: u16, pub b: u8, pub h: Option<i64> }\n";
+const WS_SURFACE: &str = "pub struct Eight {\n    a: u16,\n    b: u8,\n    h: Option<i64>,\n}\n";
+
 /// Two crates whose globs both bring in an `Eight`: a bare `Eight { .. }` could be either, so the build refuses it.
 #[test]
 fn a_struct_two_crate_globs_bring_in_stops_the_build() {
-    let ws_lib = "pub struct Eight { pub a: u16, pub b: u8, pub h: Option<i64> }\n";
-    let ws_surface = "pub struct Eight {\n    a: u16,\n    b: u8,\n    h: Option<i64>,\n}\n";
     let main =
         "use vs::*\nuse ws::*\n\nfn main() {\n    let e = Eight { a: 1, b: 2, h: Some(-4) }\n}\n";
     let (built, rust, _tmp) = build_app(
-        &[("vs", VS_LIB, VS_SURFACE), ("ws", ws_lib, ws_surface)],
+        &[("vs", VS_LIB, VS_SURFACE), ("ws", WS_LIB, WS_SURFACE)],
         main,
     );
     let err = built.expect_err("an ambiguous struct literal is refused");
@@ -346,6 +348,41 @@ fn a_struct_two_crate_globs_bring_in_stops_the_build() {
         format!("{err:#}").contains("type inference failed"),
         "refused by the numeric pass: {err:#}; Rust so far:\n{rust}"
     );
+}
+
+/// Two crates both declare `Eight`; the file imports one by name and globs the other. The real build (solver first,
+/// then the per-scope inference) types the literal from the crate the file names, in either order of the two `use`s.
+#[test]
+fn the_build_takes_a_shared_struct_name_from_the_crate_the_file_imports_by_name() {
+    let crates = [("vs", VS_LIB, VS_SURFACE), ("ws", WS_LIB, WS_SURFACE)];
+    let body = "fn main() {\n    let e = Eight { a: 1, b: 2, h: Some(-4) }\n}\n";
+    for (imports, want, not) in [
+        (
+            "use vs::Eight\nuse ws::*\n",
+            ["1_u8", "2_i64", "Some(-4_i32)"],
+            ["1_u16", "2_u8", "Some(-4_i64)"],
+        ),
+        (
+            "use ws::Eight\nuse vs::*\n",
+            ["1_u16", "2_u8", "Some(-4_i64)"],
+            ["1_u8", "2_i64", "Some(-4_i32)"],
+        ),
+    ] {
+        let (built, rust, _tmp) = build_app(&crates, &format!("{imports}\n{body}"));
+        built.unwrap_or_else(|e| panic!("{imports}: the program builds: {e:#}"));
+        for w in want {
+            assert!(
+                rust.contains(w),
+                "{imports}: `{w}`, the named crate's width; got:\n{rust}"
+            );
+        }
+        for n in not {
+            assert!(
+                !rust.contains(n),
+                "{imports}: `{n}` is the other crate's width; got:\n{rust}"
+            );
+        }
+    }
 }
 
 // ---- glob imports of crate structs, by Rust's rules (IntInference) ----
@@ -413,4 +450,76 @@ fn a_named_import_beats_a_later_glob() {
     let rust = rust_for(source, &[("vs", &vs), ("ws", &ws)]);
     assert!(rust.contains("4_i32"), "vs::Eight decides; got:\n{rust}");
     assert!(!rust.contains("4_u8"), "got:\n{rust}");
+}
+
+/// Each inline module is its own import scope: a glob inside `mod m` binds `Eight` in `m` only, so a root literal
+/// under the root's single glob is not ambiguous, and each literal takes its own scope's crate.
+#[test]
+fn a_glob_inside_an_inline_module_binds_in_that_module_only() {
+    let vs = surface_dir_with(&[("Eight", "h", Type::Option(Box::new(i32_t())))]);
+    let ws = surface_dir_with(&[(
+        "Eight",
+        "h",
+        Type::Option(Box::new(Type::Custom("i64".into()))),
+    )]);
+    let crates = [("vs", &vs), ("ws", &ws)];
+    let source = "use vs::*\n\nmod m {\n    use ws::*\n\n    pub fn f() {\n        let e = Eight { h: Some(-5) }\n    }\n}\n\nfn main() {\n    let e = Eight { h: Some(-4) }\n}\n";
+    let errors = inference_errors(source, &crates);
+    assert!(errors.is_empty(), "no scope sees two globs: {errors:#?}");
+    let rust = rust_for(source, &crates);
+    assert!(
+        rust.contains("-4_i32"),
+        "the root's glob (vs) decides the root literal; got:\n{rust}"
+    );
+    assert!(
+        rust.contains("-5_i64"),
+        "m's glob (ws) decides m's literal; got:\n{rust}"
+    );
+}
+
+/// A name imported by name inside `mod m` does not shadow the root's glob: the root literal is still vs's.
+#[test]
+fn a_named_import_inside_an_inline_module_does_not_shadow_the_root_glob() {
+    let vs = surface_dir_with(&[("Eight", "h", Type::Option(Box::new(i32_t())))]);
+    let ws = surface_dir_with(&[(
+        "Eight",
+        "h",
+        Type::Option(Box::new(Type::Custom("i64".into()))),
+    )]);
+    let crates = [("vs", &vs), ("ws", &ws)];
+    let source = "use vs::*\n\nmod m {\n    use ws::Eight\n}\n\nfn main() {\n    let e = Eight { h: Some(-4) }\n}\n";
+    let rust = rust_for(source, &crates);
+    assert!(
+        rust.contains("-4_i32"),
+        "the root's glob (vs) decides; got:\n{rust}"
+    );
+    assert!(
+        !rust.contains("-4_i64"),
+        "m's import decides nothing at the root; got:\n{rust}"
+    );
+}
+
+/// The bare-name table read where no file's imports are known: a struct one crate declares (or two declare with the
+/// same fields, a re-export) has an entry; one two crates declare with different fields has none, never a merge.
+#[test]
+fn the_bare_crate_struct_table_drops_a_name_two_crates_declare_differently() {
+    let vs = surface_dir_with(&[
+        ("Eight", "h", Type::Option(Box::new(i32_t()))),
+        ("Shared", "a", u32_t()),
+    ]);
+    let ws = surface_dir_with(&[
+        (
+            "Eight",
+            "h",
+            Type::Option(Box::new(Type::Custom("i64".into()))),
+        ),
+        ("Shared", "a", u32_t()),
+    ]);
+    let paths: HashMap<String, std::path::PathBuf> = [("vs", &vs), ("ws", &ws)]
+        .iter()
+        .map(|(k, d)| ((*k).to_string(), d.path().to_path_buf()))
+        .collect();
+    let merged = windjammer::metadata::load_merged_external_struct_fields(&paths, None);
+    assert!(!merged.contains_key("Eight"), "{merged:#?}");
+    assert!(merged.contains_key("Shared"), "{merged:#?}");
 }

@@ -298,6 +298,12 @@ pub struct CodeGenerator<'ast> {
     // Enables type inference for field accesses (e.g., self.transforms → ComponentArray<T>)
     pub(crate) struct_field_types:
         std::collections::HashMap<String, std::collections::HashMap<String, Type>>,
+    /// Each dependency crate's structs, by crate key (`metadata::load_external_struct_fields_by_crate`): the solver's
+    /// table keys them `{crate}::{Name}` and binds a bare name by the file's imports (`compiler::crate_struct_scope`).
+    pub(crate) external_crate_struct_fields: std::collections::HashMap<
+        String,
+        std::collections::HashMap<String, std::collections::HashMap<String, Type>>,
+    >,
     /// WJ `struct` names declared in this compilation unit. Shadows stdlib types
     /// of the same name (`use std::url` + local `struct Url`) so literals stay local.
     pub(crate) user_declared_struct_names: std::collections::HashSet<String>,
@@ -593,6 +599,7 @@ impl<'ast> CodeGenerator<'ast> {
             local_closure_sigs: Default::default(),
             explicit_ref_let_bindings: std::collections::HashSet::new(),
             struct_field_types: std::collections::HashMap::new(),
+            external_crate_struct_fields: std::collections::HashMap::new(),
             user_declared_struct_names: std::collections::HashSet::new(),
             generic_user_struct_names: std::collections::HashSet::new(),
             tuple_struct_names: std::collections::HashSet::new(),

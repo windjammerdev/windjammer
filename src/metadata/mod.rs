@@ -24,10 +24,10 @@ pub use signature_filters::{
 
 pub use crate_metadata::{
     collect_const_types, collect_string_const_names, collect_variant_payloads, find_project_root,
-    global_meta_cache_dir, load_const_types_from_metadata, load_function_signatures_from_metadata,
-    load_merged_external_function_signatures, load_merged_external_struct_fields,
-    load_string_const_names, load_struct_field_types_from_file, meta_cache_path, meta_cache_root, peer_meta_entries,
-    resolve_metadata_json_path, CrateMetadata,
+    global_meta_cache_dir, load_const_types_from_metadata, load_external_struct_fields_by_crate,
+    load_function_signatures_from_metadata, load_merged_external_function_signatures,
+    load_merged_external_struct_fields, load_string_const_names, load_struct_field_types_from_file,
+    meta_cache_path, meta_cache_root, peer_meta_entries, resolve_metadata_json_path, CrateMetadata,
 };
 pub use function_metadata::{
     default_skeleton_param_ownership_from_types, metadata_function_sig_from_analyzer,
