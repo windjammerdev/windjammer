@@ -214,6 +214,16 @@ impl<'ast> CodeGenerator<'ast> {
         self.type_defining_modules = map;
     }
 
+    /// Multipass: what a glob of each module binds, by declaration (`collect_module_type_exports`).
+    pub fn set_module_type_exports(
+        &mut self,
+        exports: std::sync::Arc<
+            std::collections::HashMap<String, std::collections::HashMap<String, String>>,
+        >,
+    ) {
+        self.module_type_exports = exports;
+    }
+
     /// Multipass: parent-module `use` + `parent::symbol` call sites when `symbol` is defined in
     /// `parent/child/*.wj` (e.g. `ffi/api.wj`).
     pub fn set_extern_submodule_qualifiers(

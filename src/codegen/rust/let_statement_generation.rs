@@ -153,55 +153,37 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// A type a callee's signature names is spelled in the callee's module. Re-spell each user type it names by
-    /// its declaration: `crate::<declaring module>::T`, the key the compiler registered for that declaration
-    /// (never the bare name, which this file may bind to a different `T` or to nothing). A name with no
-    /// registered declaration is left as is. `use super::..` / `use self::..` imports are not followed
-    /// (`imported_callee_declaring_module`), so such callees fall back to the file-scope check.
-    fn qualify_callee_declared_type(&self, ty: &Type, module: &[String]) -> Type {
-        Self::map_custom_leaves(ty, &|n| {
-            let mut path = vec!["crate".to_string()];
-            path.extend(module.iter().cloned());
-            path.push(n.to_string());
-            crate::type_inference::struct_field_registry::resolve_use_path_to_qualified_key(
-                &path,
-                &[],
-                &self.struct_field_types,
-                &self.type_defining_modules,
-            )
-            .map(|key| Type::Custom(format!("crate::{key}")))
-        })
+    /// its declaration, through the callee's module: `crate::<callee module>::T` when that module's public namespace
+    /// binds `T` (declares it `pub` or re-exports it), which this file can name because its `use` of the callee
+    /// already reaches that module. Never the bare name, which this file may bind to a different `T` or to nothing.
+    /// `None` when a crate type it names is not offered by the callee's module (the callee only imports it): the
+    /// annotation is then omitted, and Rust infers the binding from the call's return type. A name no crate module
+    /// declares (std, a dependency, a generic) is left as is. `use super::..` / `use self::..` imports are not
+    /// followed (`imported_callee_declaring_module`), so such callees fall back to the file-scope check.
+    fn qualify_callee_declared_type(&self, ty: &Type, module: &[String]) -> Option<Type> {
+        let exports = self.module_type_exports.get(&module.join("::"));
+        let unresolved = std::cell::Cell::new(false);
+        let qualified = Self::map_custom_leaves(ty, &|n| {
+            if exports.is_some_and(|e| e.contains_key(n)) {
+                let mut path = vec!["crate".to_string()];
+                path.extend(module.iter().cloned());
+                path.push(n.to_string());
+                return Some(Type::Custom(path.join("::")));
+            }
+            if self.type_defining_modules.contains_key(n) {
+                unresolved.set(true);
+            }
+            None
+        });
+        (!unresolved.get()).then_some(qualified)
     }
 
     /// True when this file binds the bare name `leaf` to a type: it declares it, or imports it by `use`
-    /// (a glob's expansion included).
+    /// (a glob's expansion included, with the globbed module's `pub use` re-exports).
     fn leaf_is_bound_here(&self, leaf: &str) -> bool {
         self.idiom.file_scope_type_names.contains(leaf)
             || self.idiom.imported_crate_types.contains_key(leaf)
             || self.user_declared_struct_names.contains(leaf)
-    }
-
-    /// In a file whose scope is open (a glob or `mod`), a crate type this file does not bind by name may still
-    /// be nameable in Rust (a glob re-export, a fieldless enum) and can be the only clue Rust has for the
-    /// binding's type. Spell it by its declaration, `crate::<module>::T`, when exactly one crate declaration
-    /// has that name; an ambiguous or unresolvable name is left bare for the scope check to reject.
-    fn spell_unbound_crate_types_by_declaration(&self, ty: &Type) -> Type {
-        if !self.idiom.file_scope_is_open || self.is_module {
-            return ty.clone();
-        }
-        Self::map_custom_leaves(ty, &|n| {
-            if self.leaf_is_bound_here(n) {
-                return None;
-            }
-            match self.type_defining_modules.get(n)?.as_slice() {
-                [module] => {
-                    let mut path = vec!["crate".to_string()];
-                    path.extend(module.iter().cloned());
-                    path.push(n.to_string());
-                    Some(Type::Custom(path.join("::")))
-                }
-                _ => None,
-            }
-        })
     }
 
     /// The collection type an unannotated `let var = value` is ascribed, or `None` to let Rust infer it. A
@@ -213,12 +195,11 @@ impl<'ast> CodeGenerator<'ast> {
         }
         let ty = match value {
             Expression::Call { function, .. } => match self.imported_callee_declaring_module(function) {
-                Some(module) => self.qualify_callee_declared_type(ty, &module),
+                Some(module) => self.qualify_callee_declared_type(ty, &module)?,
                 None => ty.clone(),
             },
             _ => ty.clone(),
         };
-        let ty = self.spell_unbound_crate_types_by_declaration(&ty);
         self.collection_ascription_is_valid(&ty).then_some(ty)
     }
 
@@ -233,7 +214,8 @@ impl<'ast> CodeGenerator<'ast> {
         let named_ok = |n: &str| {
             let leaf = crate::type_classification::type_name_leaf(n);
             // A glob or `mod` makes the scope open, but a crate type this file neither declares nor binds by a
-            // `use` is not nameable by its bare name there (and a same-named type may be another declaration).
+            // `use` (a glob binds its module's declarations and `pub use` re-exports) is not nameable by its bare
+            // name there (and a same-named type may be another declaration).
             // Decided by declaration (`type_defining_modules` lists crate declarations only, never a
             // dependency's), not by matching a name's last segment.
             let crate_declared = self.type_defining_modules.contains_key(leaf);
@@ -1265,9 +1247,15 @@ impl<'ast> CodeGenerator<'ast> {
             } else {
                 // E0282: Emit type ascription for collection types inferred from
                 // forward-scanned .push()/.insert() usage
-                let ascription_ty = self.inferred_let_ascription_type(var_name, value);
-                let needs_collection_ascription = ascription_ty.is_some();
-                let ascription_start = output.len(); if let Some(ty) = ascription_ty {
+                let needs_collection_ascription = var_name.is_some_and(|vn| {
+                    self.local_var_types.get(vn).is_some_and(|ty| {
+                        matches!(ty, Type::Vec(_) | Type::Parameterized(_, _))
+                            && self.collection_ascription_is_valid(ty)
+                    })
+                });
+                let ascription_start = output.len(); if needs_collection_ascription {
+                    let vn = var_name.unwrap();
+                    let ty = self.local_var_types.get(vn).unwrap().clone();
                     output.push_str(": ");
                     output.push_str(&self.type_to_rust(&ty));
                 } else if string_utilities::untyped_let_rhs_needs_string_ascription(value) {

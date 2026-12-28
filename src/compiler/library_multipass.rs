@@ -1146,6 +1146,12 @@ pub(crate) fn build_library_multipass(
 
     // Wrap shared data in Arcs for parallel access.
     let type_defining_modules_arc = std::sync::Arc::new(type_defining_modules);
+    // What each module's glob binds, by declaration (`pub use` re-exports followed): the codegen file scope.
+    let module_type_exports_arc = std::sync::Arc::new(super::module_reexports::collect_module_type_exports(
+        &sources,
+        &parsed_programs,
+        &src_base,
+    ));
     let extern_submodule_qualifiers_arc = std::sync::Arc::new(extern_submodule_qualifiers);
     let global_explicit_copy_structs_arc = std::sync::Arc::new(global_explicit_copy_structs);
     let codegen_copy_types = copy_types_for_codegen(&global_copy_structs, &parsed_programs, &global_non_copy_types);
@@ -1292,6 +1298,7 @@ pub(crate) fn build_library_multipass(
             codegen.set_source_file(file);
             codegen.set_library_source_root(src_base.clone());
             codegen.set_package_scope(&type_defining_modules_arc, &sources, &parsed_programs);
+            codegen.set_module_type_exports(std::sync::Arc::clone(&module_type_exports_arc));
             codegen.set_extern_submodule_qualifiers((*extern_submodule_qualifiers_arc).clone());
             codegen.set_analyzed_trait_methods(merged_trait_methods);
             codegen.set_shared_numeric_inference(std::sync::Arc::clone(&global_numeric_inference));

@@ -366,6 +366,10 @@ pub struct CodeGenerator<'ast> {
     pub(crate) module_source_root: Option<std::path::PathBuf>,
     /// Maps locally defined type names to Rust module paths (multiple entries when names collide).
     pub(crate) type_defining_modules: std::collections::HashMap<String, Vec<Vec<String>>>,
+    /// Multipass: each module's public type namespace (module key -> bound name -> declaring key), what a glob
+    /// `use crate::a::*` binds, `pub use` re-exports followed (`collect_module_type_exports`).
+    pub(crate) module_type_exports:
+        std::sync::Arc<std::collections::HashMap<String, std::collections::HashMap<String, String>>>,
     /// `(parent_module, symbol)` → child module segment defining that symbol (multipass FFI layout).
     pub(crate) extern_submodule_qualifiers: std::collections::HashMap<(String, String), String>,
     /// Import alias names (`use std::collections::HashMap as Map` → "Map"): stdlib type mappings never override them.
@@ -623,6 +627,7 @@ impl<'ast> CodeGenerator<'ast> {
             module_source_root: None,
             global_signature_registry: None,
             type_defining_modules: std::collections::HashMap::new(),
+            module_type_exports: std::sync::Arc::default(),
             extern_submodule_qualifiers: std::collections::HashMap::new(),
             import_aliases: std::collections::HashSet::new(),
             module_alias_map: std::collections::HashMap::new(),

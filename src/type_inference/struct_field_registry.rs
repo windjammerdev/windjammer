@@ -106,6 +106,32 @@ pub fn qualify_struct_key(module_prefix: &[String], struct_name: &str) -> String
     }
 }
 
+/// The modules a `use` path's module prefix may name from `current_module`. `crate::`, `super::` and `self::`
+/// name one; a bare prefix is tried relative to the current module first (`pub use system::Foo` inside
+/// `dialogue/mod.wj` is `dialogue::system::Foo`), then from the crate root.
+pub(crate) fn use_prefix_module_candidates(
+    module_prefix: &[String],
+    current_module: &[String],
+) -> Vec<Vec<String>> {
+    match module_prefix.first().map(|s| s.as_str()) {
+        None | Some("crate") | Some("super") | Some("self") => {
+            vec![resolve_module_prefix_from_use_path(
+                module_prefix,
+                current_module,
+            )]
+        }
+        Some(_) => {
+            let rel = append_module_prefix_relative_to_current(current_module, module_prefix);
+            let abs = module_prefix.to_vec();
+            if rel == abs {
+                vec![rel]
+            } else {
+                vec![rel, abs]
+            }
+        }
+    }
+}
+
 /// Resolve `use` path (last segment = type name) to a key present in `struct_field_types`.
 pub fn resolve_use_path_to_qualified_key(
     path: &[String],
@@ -135,25 +161,7 @@ pub fn resolve_use_path_to_qualified_key(
         }
     };
 
-    // `pub use system::Foo` inside `dialogue/mod.wj` is resolved relative to `dialogue`, not
-    // as crate-root `system::Foo`. Try current-module-relative first, then crate-root segments.
-    let resolved_candidates: Vec<Vec<String>> = match module_prefix.first().map(|s| s.as_str()) {
-        None | Some("crate") | Some("super") | Some("self") => {
-            vec![resolve_module_prefix_from_use_path(
-                module_prefix,
-                current_module,
-            )]
-        }
-        Some(_) => {
-            let rel = append_module_prefix_relative_to_current(current_module, module_prefix);
-            let abs = module_prefix.to_vec();
-            if rel == abs {
-                vec![rel]
-            } else {
-                vec![rel, abs]
-            }
-        }
-    };
+    let resolved_candidates = use_prefix_module_candidates(module_prefix, current_module);
 
     for resolved_module in &resolved_candidates {
         if debug_struct_import_trace() {
