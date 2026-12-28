@@ -1019,9 +1019,6 @@ fn job_base(repo: string, sha: string, base_ref: string, forced: string) -> Resu
                     trusted.push(r)
                 } else {
                     ignored.push(r)
-                    if owner != "" && strings.contains(remote_url(repo, owner), "jeffreyfriedman/windjammer") {
-                        say("note: ignoring " + r + ": remote " + owner + " is the backup repository; mark it `git config remote." + owner + ".wj-trunk true` if it should count as the trunk")
-                    }
                 }
             } else {
                 local_ref = r
@@ -3535,11 +3532,15 @@ fn run_case(real: Cfg, name: string) -> bool {
         run(env + "git config --unset-all remote.r1.url && git config remote.r1.url " + canon + " && git config --add remote.r1.url " + foreign)
         let a1d = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
         ok = show("pb4", "a remote with two urls, the canonical one first, is not trusted either", 0, if a1d.mb == c1 && a1d.from == "refs/heads/next/v0.50.0" { 0 } else { 1 }, "mb " + a1d.mb + " from " + a1d.from) && ok
-        // 1e. the backup repository's slug is not a canonical url
-        run(env + "git config --unset-all remote.r1.url && git config remote.r1.url https://github.com/jeffreyfriedman/windjammer.git")
+        // 1e. another repository on the same host is not a canonical url
+        run(env + "git config --unset-all remote.r1.url && git config remote.r1.url https://github.com/example-owner/example-backup.git")
         let a1e = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
-        ok = show("pb4", "a remote at the backup repository is not trusted by url", 0, if a1e.mb == c1 && a1e.from == "refs/heads/next/v0.50.0" { 0 } else { 1 }, "mb " + a1e.mb + " from " + a1e.from) && ok
+        ok = show("pb4", "a remote at another repository slug is not trusted by url", 0, if a1e.mb == c1 && a1e.from == "refs/heads/next/v0.50.0" { 0 } else { 1 }, "mb " + a1e.mb + " from " + a1e.from) && ok
         run(env + "git update-ref -d refs/remotes/r1/next/v0.50.0 && git config --remove-section remote.r1")
+        // 1f. the trusted slug list is exactly PUBLIC_SLUG: the trust check names no other owner/repository literal
+        let body = out_of("sed -n '/^fn remote_trusted/,/^}/p' " + quote(real.root + "/scripts/wj/ci.wj"))
+        let widened = out_of("sed -n '/^fn remote_trusted/,/^}/p' " + quote(real.root + "/scripts/wj/ci.wj") + " | grep -cE 'github[.]com[/:][A-Za-z0-9]'")
+        ok = show("pb4", "the trust check reads PUBLIC_SLUG and names no other owner/repository", 1, if strings.contains(body, "PUBLIC_SLUG") && widened == "0" { 1 } else { 0 }, "slug literals " + widened) && ok
         // 2. a local branch that has run ahead of every trusted remote ref is not the trunk
         run(env + "git update-ref refs/remotes/r2/next/v0.50.0 " + c1 + " && git config remote.r2.url " + canon + " && git update-ref refs/heads/next/v0.50.0 " + w.sha)
         let a2 = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
