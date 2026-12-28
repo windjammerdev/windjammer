@@ -316,7 +316,9 @@ struct Written {
 
 impl Source<'_> {
     fn judge(&self, t: &Tail, out: &mut Vec<Diagnostic>) {
-        let Some(whole) = self.statement(&t.at) else { return };
+        let Some(whole) = self.statement(&t.at) else {
+            return;
+        };
         if whole.discarded {
             return;
         }
