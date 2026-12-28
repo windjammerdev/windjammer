@@ -314,7 +314,7 @@ fn declared_std_paths_still_route_through_the_grant() {
     // outside the grant: refused by the grant, not by the surface check
     let cases = [
         ("read outside", "    let s = std::fs::read_to_string(\"outside.txt\").unwrap_or(\"\")\n"),
-        ("process", "    let s = std::process::run(\"true\")\n"),
+        ("process", "    let s = std::process::run_with_args(\"true\", [])\n"),
     ];
     every_case(&cases, |(what, body)| {
         let d = project(&main_with(body));
