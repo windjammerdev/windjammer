@@ -3,6 +3,7 @@
 //! One job at a time. Nothing in `out/` is ever read (T8); no path is built from a file's contents (T3).
 
 use crate::caps::Caps;
+pub use crate::device::{Admitted, Device, DeviceError, Output};
 use crate::kir::{self, Data, Kernel, Width};
 use crate::proto::{self, Code, Reply, Request, Upload};
 use crate::residency::Residency;
@@ -20,67 +21,6 @@ pub const STATUS: &str = "status";
 pub const IN: &str = "in";
 pub const OUT: &str = "out";
 pub const RING: &str = "ring";
-
-/// What a device reports after its contract probes (design §4): the widths it computes bit-exactly.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Admitted {
-    pub f32: bool,
-    pub f64: bool,
-}
-
-impl Admitted {
-    pub fn admits(self, w: Width) -> bool {
-        match w {
-            Width::F32 => self.f32,
-            Width::F64 => self.f64,
-        }
-    }
-}
-
-/// A device failure: a job error, never retried (T6).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeviceError {
-    Lost,
-    Timeout,
-    OutOfMemory,
-}
-
-/// A device's answer for a launch: the written buffers' lanes `lo..lo+n` and the flagged lanes (offsets from `lo`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Output {
-    pub outs: Vec<Vec<f64>>,
-    pub flags: Vec<u32>,
-}
-
-/// A compute device. The worker hands it validated kernels only. Its resident buffers are named by slot numbers the
-/// worker assigns: a device never sees a client or a client's names.
-pub trait Device {
-    /// A stable key for the adapter and driver (calibration and bars are per key).
-    fn key(&self) -> String;
-    /// The widths that passed the contract probe.
-    fn admitted(&self) -> Admitted;
-    /// Keep `data` (floats at `width`) as the buffer `slot`.
-    fn store(&mut self, slot: u64, width: Width, data: Data) -> Result<(), DeviceError>;
-    /// Free the buffer `slot` (a slot the device no longer holds is fine).
-    fn free(&mut self, slot: u64);
-    /// Elements `lo..lo + n` of the buffer `slot` (the worker has checked the range).
-    fn load(&mut self, slot: u64, lo: u64, n: u64) -> Result<Data, DeviceError>;
-    /// Run a validated kernel before `deadline`. In a `Data::Resident` buffer `name` is the slot to bind; a written one
-    /// keeps the lanes the kernel stores.
-    fn run(&mut self, k: &Kernel, deadline: Instant) -> Result<Output, DeviceError>;
-    /// Destroy the device's state (after a loss or a timeout at the worker's cap): every slot is gone.
-    fn reset(&mut self);
-    /// A count that changes whenever the device dropped its slots; the worker then forgets every resident name.
-    fn epoch(&self) -> u64;
-    /// The device's memory budget in bytes. `None`: it reports none, and a client then keeps nothing resident.
-    fn budget(&self) -> Option<u64> {
-        None
-    }
-    /// The largest buffer the device can keep, in bytes.
-    fn max_buffer_size(&self) -> u64 {
-        u64::MAX
-    }
-}
 
 /// The status file's text (advisory: the client verifies every result regardless, T13). `resident_bytes` and
 /// `resident_bufs` are what one client may keep.
@@ -124,7 +64,7 @@ pub enum Stopped {
 
 /// Open the spool at `root` (absolute and canonical: no component a symlink, §3.2), creating what is missing.
 fn open(root: &Path) -> io::Result<Option<Spool>> {
-    if !root.is_absolute() || std::fs::canonicalize(root)? != root {
+    if !root.is_absolute() || !spool::is_canonical(root)? {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "the spool path must be absolute and canonical"));
     }
     let dir = spool::open_dir(root)?;
@@ -309,7 +249,7 @@ impl Server<'_> {
         let device_fault = match e {
             DeviceError::Lost => true,
             DeviceError::Timeout => deadline_ms as u64 >= self.caps.max_job_ms,
-            DeviceError::OutOfMemory => false,
+            DeviceError::OutOfMemory | DeviceError::Unsupported => false,
         };
         if device_fault {
             *self.errors += 1;
@@ -320,6 +260,7 @@ impl Server<'_> {
             DeviceError::Lost => Code::DeviceLost,
             DeviceError::Timeout => Code::Timeout,
             DeviceError::OutOfMemory => Code::OutOfMemory,
+            DeviceError::Unsupported => Code::DeviceUnsupported,
         }
     }
 }

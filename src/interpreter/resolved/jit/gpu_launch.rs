@@ -69,7 +69,7 @@ pub(crate) enum Conn {
     Untried,
     /// No worker route for the rest of the run.
     Off,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     Up(Box<super::gpu_residency::Link>),
 }
 
@@ -208,7 +208,7 @@ pub(crate) fn compare(it: &mut Interpreter, b: usize, site: &OsrSite, p: Pending
 }
 
 /// The vectors of `gpu` hold, on the host, what the device keeps for them: their mirrors are current again.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn current(it: &mut Interpreter, b: usize, gpu: &Pre) {
     for (slot, _) in &gpu.lanes {
         // ids come from the link's own source, next to its mirror table
@@ -225,8 +225,8 @@ pub(crate) fn current(it: &mut Interpreter, b: usize, gpu: &Pre) {
     }
 }
 
-/// No worker route off Unix: no mirrors to mark.
-#[cfg(not(unix))]
+/// No worker transport on this OS: no mirrors to mark.
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn current(it: &mut Interpreter, b: usize, gpu: &Pre) {
     let _ = (it, b, gpu);
 }
@@ -353,7 +353,7 @@ fn slot_of(refs: &[(&'static str, usize)], name: &str) -> Option<usize> {
 
 /// Send the kernel over `bodies`; the written vectors' new lanes and how many lanes the device flagged, or `None` (the
 /// CPU runs the loop).
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel, bodies: Vec<Rc<VecBody>>) -> Option<(Vec<Vec<f64>>, u32)> {
     use super::gpu_residency::Gave;
     use proto::{Code, Reply};
@@ -399,18 +399,22 @@ fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel, bodies
     }
 }
 
-/// No worker route off Unix: the CPU runs the loop.
-#[cfg(not(unix))]
+/// No worker transport on this OS: the CPU runs the loop.
+#[cfg(not(any(unix, windows)))]
 fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel, bodies: Vec<Rc<VecBody>>) -> Option<(Vec<Vec<f64>>, u32)> {
     let _ = (it, site, g, k, bodies);
     None
 }
 
 /// The run's client, connecting on first use (one `[gpu]` line when there is no worker).
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn connect(it: &mut Interpreter) -> Option<&mut super::gpu_residency::Link> {
     if matches!(it.gpu, Conn::Untried) {
-        let root = it.gpu_spool.clone().or_else(wj_gpu_worker::client::default_root);
+        let root = match it.gpu_spool.clone() {
+            Some(r) => Some(r),
+            None if it.gpu_no_default_root => None,
+            None => wj_gpu_worker::client::default_root(),
+        };
         it.gpu = match root.map(|r| wj_gpu_worker::client::connect(&r)) {
             Some(Ok(c)) => {
                 if it.jit_debug {
@@ -425,7 +429,14 @@ fn connect(it: &mut Interpreter) -> Option<&mut super::gpu_residency::Link> {
                 }
                 Conn::Off
             }
-            None => Conn::Off,
+            None => {
+                // no home directory, or (Windows) the Local AppData known-folder lookup failed: said once, like a
+                // missing worker, never silent
+                if it.jit_debug {
+                    eprintln!("[gpu] worker: no spool root for this user: the CPU runs every loop");
+                }
+                Conn::Off
+            }
         };
     }
     match &mut it.gpu {
@@ -581,7 +592,7 @@ mod tests {
     }
 
     /// Mutant `resdeadlineshort` (a job asks for less than the worker's cap) turns this red.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn resident_deadline_order() {
         use wj_gpu_worker::client::{wait_for, CLIENT_GRACE_MS};

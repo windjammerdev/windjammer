@@ -2,8 +2,8 @@
 //! is testable without a GPU (inside the Mac sandbox too). Its faults are set by the harness that builds it, never by a
 //! job.
 
+use crate::device::{Admitted, Device, DeviceError, Output};
 use crate::kir::{self, Data, EvalMode, Kernel, Width};
-use crate::worker::{Admitted, Device, DeviceError, Output};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,6 +30,8 @@ pub enum Fault {
     /// Answer correctly for this many launches, then flip every stored lane (a device that goes wrong after the
     /// client stopped comparing in full).
     CorruptAfter(u64),
+    /// Every launch is refused: the device cannot run the kernel (a shader its driver did not compile, say).
+    Refuse,
     /// Answer correctly for this many launches, lose the device at the next one, then work again with nothing held.
     LoseAfter(u64),
     /// Forget every resident buffer once, right after this many launches (at least 1), as a restarted worker would.
@@ -131,6 +133,7 @@ impl Device for FakeDevice {
         self.launches += 1;
         match self.fault {
             Fault::LoseDevice => return Err(DeviceError::Lost),
+            Fault::Refuse => return Err(DeviceError::Unsupported),
             Fault::LoseAfter(c) if self.launches == c + 1 => return Err(DeviceError::Lost),
             Fault::Delay(ms) => std::thread::sleep(Duration::from_millis(ms)),
             _ => {}

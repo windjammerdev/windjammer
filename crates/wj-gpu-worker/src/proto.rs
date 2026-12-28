@@ -6,7 +6,9 @@ use crate::kir::{Buf, BufKind, CmpOp, Data, FOp, Kernel, Op, Uni, Width};
 
 pub const JOB_MAGIC: &[u8; 4] = b"WJGJ";
 pub const RES_MAGIC: &[u8; 4] = b"WJGR";
-pub const VERSION: u16 = 3;
+/// 3: resident buffers (upload, release, read, reset; code 11 `UnknownBuffer`). 4: code 12 (`DeviceUnsupported`) added.
+/// A peer of another version is refused at connect (its status) and per file.
+pub const VERSION: u16 = 4;
 
 /// What a job asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,10 +102,13 @@ pub enum Code {
     Busy = 10,
     /// The client holds no buffer of that name (never uploaded, released, or dropped with the device).
     UnknownBuffer = 11,
+    /// The device cannot run this kernel (a binding limit, a width its probe did not pass, a shader the driver
+    /// refused): the worker logs the reason; the client's CPU runs the loop.
+    DeviceUnsupported = 12,
 }
 
 impl Code {
-    const ALL: [Code; 11] = [
+    const ALL: [Code; 12] = [
         Code::Malformed,
         Code::Version,
         Code::Unsupported,
@@ -115,6 +120,7 @@ impl Code {
         Code::OutOfMemory,
         Code::Busy,
         Code::UnknownBuffer,
+        Code::DeviceUnsupported,
     ];
     pub fn text(self) -> &'static str {
         match self {
@@ -129,6 +135,7 @@ impl Code {
             Code::OutOfMemory => "device out of memory",
             Code::Busy => "too many jobs queued",
             Code::UnknownBuffer => "no such resident buffer",
+            Code::DeviceUnsupported => "the device cannot run this kernel (the worker logs why)",
         }
     }
     fn from(x: u16) -> Option<Code> {
@@ -790,5 +797,10 @@ mod tests {
             assert_eq!(decode_reply(&encode_reply(&Reply::Err(c), Width::F32), run(Width::F32, 3)), Ok(Reply::Err(c)));
             assert!(!c.text().is_empty());
         }
+        // every code's text is its own (a device refusal never reads as "unsupported job kind")
+        let mut texts: Vec<&str> = Code::ALL.iter().map(|c| c.text()).collect();
+        texts.sort();
+        texts.dedup();
+        assert_eq!(texts.len(), Code::ALL.len());
     }
 }
