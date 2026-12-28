@@ -5,7 +5,7 @@ edition = "2021"
 authors.workspace = true
 description = "What the Windjammer compiler and its runtime library share: capabilities, raw sockets, the durable journal, OS file operations"
 license.workspace = true
-repository = "https://github.com/jeffreyfriedman/windjammer"
+repository = "https://github.com/windjammerdev/windjammer"
 readme = "README.md"
 
 [features]
