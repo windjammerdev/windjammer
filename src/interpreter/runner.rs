@@ -802,7 +802,7 @@ fn project_cwd(file: &Path) -> Option<PathBuf> {
     if canon_cwd.starts_with(&root) {
         return None;
     }
-    std::fs::canonicalize(&root).ok().filter(|r| r.is_dir())
+    std::fs::canonicalize(&root).ok().filter(|r| r.is_dir()).map(super::virtual_cwd::stored_cwd)
 }
 
 /// Put the interpreter in the simulated world for `cfg.seed`: virtual clock, seeded random numbers, scheduler and hash
