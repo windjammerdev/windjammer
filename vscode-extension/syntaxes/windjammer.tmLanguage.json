@@ -4,7 +4,8 @@
   "name": "Windjammer",
   "scopeName": "source.wj",
   "fileTypes": [
-    "wj"
+    "wj",
+    "wji"
   ],
   "patterns": [
     {
@@ -20,10 +21,13 @@
       "include": "#decorators"
     },
     {
-      "include": "#functions"
+      "include": "#function-declaration"
     },
     {
       "include": "#keywords"
+    },
+    {
+      "include": "#functions"
     },
     {
       "include": "#types"
@@ -147,7 +151,11 @@
         },
         {
           "name": "constant.numeric.float.wj",
-          "match": "\\b[0-9][0-9_]*(?:\\.[0-9][0-9_]*(?:[eE][+-]?[0-9]+)?|[eE][+-]?[0-9]+)\\b"
+          "match": "\\b[0-9][0-9_]*(?:\\.[0-9][0-9_]*(?:[eE][+-]?[0-9]+)?|[eE][+-]?[0-9]+)(?:f32|f64)?\\b"
+        },
+        {
+          "name": "constant.numeric.float.wj",
+          "match": "\\b[0-9][0-9_]*(?:f32|f64)\\b"
         },
         {
           "name": "constant.numeric.integer.wj",
@@ -163,7 +171,7 @@
         }
       ]
     },
-    "functions": {
+    "function-declaration": {
       "patterns": [
         {
           "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
@@ -175,7 +183,11 @@
               "name": "entity.name.function.wj"
             }
           }
-        },
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
         {
           "name": "entity.name.function.call.wj",
           "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\s*\\()"

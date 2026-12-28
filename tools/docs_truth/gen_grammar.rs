@@ -148,6 +148,7 @@ pub fn render(keywords: &[KeywordInfo], operators: &[String]) -> String {
     kw.extend(word_rule("storage.modifier.wj", words(&in_list(MODIFIER))));
     kw.extend(word_rule("keyword.other.wj", words(&other)));
     kw.extend(word_rule("variable.language.self.wj", words(&|k| SELF_WORDS.contains(&k.word))));
+    let float_suffix = alternation(num_types.iter().filter(|n| !is_integer_type(n)).cloned().collect(), false);
     let mut primitives = words(&|k| k.class == KeywordClass::BuiltinType);
     primitives.extend(num_types);
     primitives.sort();
@@ -203,16 +204,17 @@ pub fn render(keywords: &[KeywordInfo], operators: &[String]) -> String {
         rule("constant.numeric.hex.wj", &radix("0-9a-fA-F", "xX")),
         rule("constant.numeric.binary.wj", &radix("01", "bB")),
         rule("constant.numeric.octal.wj", &radix("0-7", "oO")),
-        rule("constant.numeric.float.wj", "\\b[0-9][0-9_]*(?:\\.[0-9][0-9_]*(?:[eE][+-]?[0-9]+)?|[eE][+-]?[0-9]+)\\b"),
+        rule("constant.numeric.float.wj", &format!("\\b[0-9][0-9_]*(?:\\.[0-9][0-9_]*(?:[eE][+-]?[0-9]+)?|[eE][+-]?[0-9]+){float_suffix}?\\b")),
+        rule("constant.numeric.float.wj", &format!("\\b[0-9][0-9_]*{float_suffix}\\b")),
         rule("constant.numeric.integer.wj", &format!("\\b[0-9][0-9_]*{int_suffix}?\\b")),
     ]);
-    let functions = patterns(vec![
-        J::O(vec![
-            ("match", s("\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)")),
-            ("captures", J::O(vec![("1", J::O(vec![("name", s("storage.type.wj"))])), ("2", J::O(vec![("name", s("entity.name.function.wj"))]))])),
-        ]),
-        rule("entity.name.function.call.wj", "\\b[a-z_][A-Za-z0-9_]*(?=\\s*\\()"),
-    ]);
+    // `fn name` comes before `#keywords` (which would otherwise take `fn` alone); calls come after it, so `if (` and
+    // `while (` are colored as keywords and not as calls.
+    let function_declaration = patterns(vec![J::O(vec![
+        ("match", s("\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)")),
+        ("captures", J::O(vec![("1", J::O(vec![("name", s("storage.type.wj"))])), ("2", J::O(vec![("name", s("entity.name.function.wj"))]))])),
+    ])]);
+    let functions = patterns(vec![rule("entity.name.function.call.wj", "\\b[a-z_][A-Za-z0-9_]*(?=\\s*\\()")]);
     let mut operator_rules = vec![rule("keyword.operator.wj", &alternation(ops, true))];
     if !delimiters.is_empty() {
         operator_rules.push(rule("punctuation.wj", &alternation(delimiters, true)));
@@ -223,10 +225,10 @@ pub fn render(keywords: &[KeywordInfo], operators: &[String]) -> String {
         ("comment", s("GENERATED FILE - DO NOT EDIT. Generator: `wj-docs gen-grammar` (tools/docs_truth/gen_grammar.rs), from the lexer tables.")),
         ("name", s("Windjammer")),
         ("scopeName", s(SCOPE)),
-        ("fileTypes", J::A(vec![s("wj")])),
+        ("fileTypes", J::A(vec![s("wj"), s("wji")])),
         (
             "patterns",
-            J::A(["#comments", "#strings", "#numbers", "#decorators", "#functions", "#keywords", "#types", "#operators"].iter().map(|i| include(i)).collect()),
+            J::A(["#comments", "#strings", "#numbers", "#decorators", "#function-declaration", "#keywords", "#functions", "#types", "#operators"].iter().map(|i| include(i)).collect()),
         ),
         (
             "repository",
@@ -239,6 +241,7 @@ pub fn render(keywords: &[KeywordInfo], operators: &[String]) -> String {
                 ("interpolation-braces", interpolation_braces),
                 ("numbers", numbers),
                 ("decorators", patterns(vec![rule("entity.name.function.decorator.wj", "@[A-Za-z_][A-Za-z0-9_.]*")])),
+                ("function-declaration", function_declaration),
                 ("functions", functions),
                 ("keywords", patterns(kw)),
                 ("types", patterns(vec![rule("entity.name.type.wj", "\\b[A-Z][A-Za-z0-9_]*\\b")])),

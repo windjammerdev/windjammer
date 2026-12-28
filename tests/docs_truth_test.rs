@@ -433,9 +433,15 @@ fn committed_pages_link_built_pages_through_the_site() {
 /// must be built, current, ignored and untracked; a hand-written page next to them fails, the README does not.
 #[test]
 fn pipeline_pages_are_published_built_current_and_untracked() {
-    assert!(
-        genfiles::COMMITTED.is_empty(),
-        "no generated file is committed"
+    let mut committed: Vec<&str> = genfiles::COMMITTED.iter().map(|(p, _)| *p).collect();
+    committed.sort_unstable();
+    assert_eq!(
+        committed,
+        [
+            "editors/textmate/windjammer.tmLanguage.json",
+            "vscode-extension/syntaxes/windjammer.tmLanguage.json",
+        ],
+        "the only committed generated files are the two TextMate grammar copies"
     );
     for p in [
         "docs/reference/cli.md",
