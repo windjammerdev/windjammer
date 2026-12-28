@@ -1,4 +1,4 @@
-//! WJ0003 (rustc E0308): an `if` without `else` or a loop body that ends with a value (D187).
+//! WJ0003 (rustc E0308): an `if` without `else` or a loop body that ends with a value.
 //!
 //! Such a block gives nothing, so the value is lost. It may have been meant as the function's result
 //! (`if n == 1 { match kind { .. } }`), or the call may have been made for what it does (`seen.insert(x)`). The program

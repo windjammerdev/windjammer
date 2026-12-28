@@ -11,10 +11,8 @@
     feature = "integration_tests",
 ))]
 
-//! Trailing `match` with `Err(e) => Err(e)` inside `if` must compile as function return.
-
 //! A `match` with `Err(e) => Err(e)` at the end of an `if` without `else` (`parse_command`'s `edit` branch) is refused
-//! until the program says `return` or `let _ =` (D187). The compiled build used to turn it into `return match`, while
+//! until the program says `return` or `let _ =`. The compiled build used to turn it into `return match`, while
 //! the interpreter threw the value away and went on: one program, two results.
 
 #[path = "common/scratch.rs"]

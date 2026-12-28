@@ -1,4 +1,4 @@
-//! D187: an `if` without `else` or a loop body that ends with a value is WJ0003 (rustc E0308), a call's value included,
+//! An `if` without `else` or a loop body that ends with a value is WJ0003 (rustc E0308), a call's value included,
 //! in `wj check` and in both engines, before anything runs. `let _ =`, `return` and `;` say what the value is for.
 
 #[path = "common/scratch.rs"]
