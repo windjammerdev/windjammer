@@ -135,6 +135,48 @@ time you run that command. `--faults` adds seeded input and output failures, so 
 [Concurrency](concurrency.md) for the scheduler and [Effects and capabilities](effects.md) for the rest of the
 deterministic world.
 
+## A test environment for one test
+
+`--simulate` puts the whole run in one seeded world. A single test can also build its own environment: `std::test::TestEnv` holds the
+files, the seed, the wall-clock time and the standard input the code under test sees, and `simulate(env, body)` runs
+`body` there. Afterward the `TestEnv` still holds what `body` did, so the test reads it back with `stdout()`, `stderr()`
+and `files()`:
+
+```wj,test
+use std::test::{TestEnv, simulate}
+use std::fs
+use std::time
+
+fn greet(name_file: string) -> string {
+    let name = fs::read_to_string(name_file).unwrap()
+    println("hello ${name}")
+    fs::write("greeted.txt", name).unwrap()
+    "${time::now_unix()}"
+}
+
+@test
+fn greets_from_the_file() {
+    let w = TestEnv::new()
+        .with_file("name.txt", "Ada")
+        .with_clock(1700000000)
+        .with_seed(7)
+    let stamp = simulate(w, || { greet("name.txt") })
+    assert_eq(stamp, "1700000000")
+    assert_eq(w.stdout(), "hello Ada\n")
+    assert_eq(w.files()["greeted.txt"], "Ada")
+    assert(!fs::exists("greeted.txt"))
+}
+```
+
+Nothing in a `TestEnv` reaches the real file system or the terminal. Its clock stands still until a sleep or
+`w.advance(duration)` moves it, the same seed always gives the same random numbers, and `with_stdin(text)` feeds
+`io::read_line`. A second `simulate` with the same `TestEnv` continues where the first one stopped. The test's own world
+comes back when `body` returns, fails or panics. A thread `body` spawns stays in the `TestEnv`, and a thread
+spawned outside never runs in it.
+
+Test environments run in the interpreter only for now: run these tests with `wj test --interpret`. A compiled `wj test` or
+`wj build` that uses `TestEnv` or `simulate` stops before generating code with `WJ0209`.
+
 ## Testing a module
 
 Tests `use` the module they test like any other code. Keeping them in a sibling file means they are not part of the

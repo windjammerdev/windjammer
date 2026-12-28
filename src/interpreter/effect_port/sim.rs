@@ -34,6 +34,8 @@ pub struct World {
     salts: rand::rngs::StdRng,
     /// This world's virtual network (`sim_net`): its own, so concurrent simulated runs never see each other's sockets.
     pub(crate) net: super::sim_net::Network,
+    /// Lines standard input gives, in order (`std::test::World::with_stdin`); empty input reads as end of file.
+    pub(crate) stdin: std::collections::VecDeque<String>,
 }
 
 impl World {
@@ -49,7 +51,16 @@ impl World {
             env: BTreeMap::new(),
             tmp: tmp.to_string_lossy().to_string(),
             salts: rand::rngs::StdRng::seed_from_u64(cfg.seed ^ 0x5A17_5A17_5A17_5A17),
+            stdin: std::collections::VecDeque::new(),
         }
+    }
+
+    pub(crate) fn fs(&self) -> &SimFs {
+        &self.fs
+    }
+
+    pub(crate) fn fs_mut(&mut self) -> &mut SimFs {
+        &mut self.fs
     }
 
     /// Put the host directory `fixtures/` of the project into the tree, so a test can read the inputs it ships with.
@@ -253,7 +264,9 @@ pub fn answer(it: &mut Interpreter, path: &str, args: Vec<Value>) -> Result<Valu
         "env::home_dir" => Value::option(w.env.get("HOME").map(|v| Value::str(v.clone()))),
         // programs do not exist: every sink the table marks as a process use answers with ENOENT
         _ if sinks::lookup(&op).is_some_and(|uses| uses.iter().any(|u| u.effect == crate::ir::effect_facts::kind::EffectKind::Process)) => err_str(ENOENT),
-        "io::read_line" | "io::read_to_string" => Value::ok(Value::str("")),
+        // standard input is what the world queued (`std::test::World::with_stdin`); empty by default
+        "io::read_line" => Value::ok(Value::str(w.stdin.pop_front().unwrap_or_default().trim_end())),
+        "io::read_to_string" => Value::ok(Value::str(w.stdin.drain(..).collect::<String>())),
         "log::init" | "log::init_with_level" => Value::Unit,
         "crypto::hash_password" | "crypto::hash_password_with_cost" => {
             let mut salt = [0u8; 16];

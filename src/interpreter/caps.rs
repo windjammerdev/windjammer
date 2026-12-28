@@ -77,6 +77,11 @@ impl CapGate {
     /// Give the run a private scratch directory: `<dir>/**` is granted for reading and writing even when the project
     /// has a `[capabilities]` table, and `env::temp_dir()` returns it. Tests and the REPL use this instead of the
     /// shared system temp directory.
+    /// The run's scratch directory (`with_scratch`), if it has one.
+    pub(crate) fn scratch(&self) -> Option<&Path> {
+        self.scratch.as_deref()
+    }
+
     pub fn with_scratch(mut self, dir: &Path) -> CapGate {
         let pattern = format!("{}/**", dir.display());
         self.grant.allow(EffectKind::FsRead, &pattern);

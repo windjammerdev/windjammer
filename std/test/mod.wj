@@ -149,3 +149,62 @@ pub fn assert_length<T>(collection: Vec<T>, expected: int) {
         panic("assertion failed: length mismatch\n  expected: ${expected}\n  actual: ${collection.len()}")
     }
 }
+
+// Test simulations (interpreter only: `wj test --interpret`; a compiled build stops with an error)
+
+/// A simulated host for one test: a file system, a clock, a seeded random stream, standard input, and captured
+/// standard output and error. Copies of a `TestEnv` share it. `simulate` runs code in it and keeps what that code did.
+pub struct TestEnv {}
+
+impl TestEnv {
+    /// An empty environment: no files, seed 0, the clock at the simulated epoch, no input.
+    pub fn new() -> TestEnv {
+        TestEnv {}
+    }
+
+    /// The environment with a file at `path` (relative paths resolve against the test's working directory).
+    pub fn with_file(self, path: string, contents: string) -> TestEnv {
+        self
+    }
+
+    /// The environment with `seed` for its random stream and its simulated host. Set it before the first `simulate`.
+    pub fn with_seed(self, seed: int) -> TestEnv {
+        self
+    }
+
+    /// The environment with its wall clock at `unix_secs` seconds after the Unix epoch.
+    pub fn with_clock(self, unix_secs: i64) -> TestEnv {
+        self
+    }
+
+    /// The environment with `text` queued on standard input, one line per `\n`.
+    pub fn with_stdin(self, text: string) -> TestEnv {
+        self
+    }
+
+    /// Move the environment's clock forward by `d` (inside or between `simulate` calls). Timers do not fire early.
+    pub fn advance(self, d: Duration) {
+    }
+
+    /// Everything printed to standard output in the environment so far.
+    pub fn stdout(self) -> string {
+        ""
+    }
+
+    /// Everything printed to standard error in the environment so far.
+    pub fn stderr(self) -> string {
+        ""
+    }
+
+    /// Every file in the environment and its text, by path (relative to the test's working directory where it is under it).
+    pub fn files(self) -> HashMap<string, string> {
+        HashMap::new()
+    }
+}
+
+/// Run `body` in `env` and return what it returns. File, clock, random, input and output effects go to the
+/// environment, and so do those of every task `body` starts; the test's own are back in place when `body` returns,
+/// fails or panics.
+pub fn simulate<T>(env: TestEnv, body: fn() -> T) -> T {
+    panic("simulate: test environments run in the interpreter only (wj test --interpret)")
+}

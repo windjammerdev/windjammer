@@ -102,11 +102,13 @@ impl Interpreter {
         // real time spent waiting out a sleep (`Sched::real_sleep`) is already in the virtual clock: count it once
         let slept = self.sched.slept_ns as i128;
         let real = if self.sched.deterministic { 0 } else { self.clock_reading("clock.elapsed", || self.epoch.elapsed().as_nanos() as i128 - slept) };
-        real + self.sched.clock as i128
+        real + self.sched.clock as i128 + self.clock_shift
     }
     /// Wall-clock nanoseconds since the Unix epoch.
     pub(crate) fn wall_ns(&self) -> i128 {
-        let base = if self.sched.deterministic {
+        let base = if let Some(b) = self.wall_base {
+            b
+        } else if self.sched.deterministic {
             FIXED_EPOCH_NS
         } else {
             self.clock_reading("clock.wall_base", || {

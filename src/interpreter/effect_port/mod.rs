@@ -11,6 +11,7 @@
 
 pub mod codec;
 pub mod log;
+pub mod scope;
 pub mod sim;
 pub mod sim_fs;
 pub mod sim_net;
@@ -362,7 +363,10 @@ impl Interpreter {
             }
         };
         let j = match &self.port {
-            Some(p) if p.borrow().is_simulating() => json!({ "ok": "" }),
+            Some(p) if p.borrow().is_simulating() => {
+                let line = p.borrow_mut().world().and_then(|w| w.stdin.pop_front());
+                json!({ "ok": line.unwrap_or_default() })
+            }
             _ => self.port_observe("console", "Stdin.read_line", &mut live),
         };
         match j.get("err").and_then(|e| e.as_str()) {

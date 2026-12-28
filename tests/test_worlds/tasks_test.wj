@@ -1,0 +1,57 @@
+// Tasks and nested environments: each task runs in the environment it was started in, and each TestEnv is its own
+// (tests/test_worlds_test.rs)
+use std::test::{TestEnv, simulate}
+use std::fs
+use std::thread
+use std::time
+
+@test
+fn a_task_started_in_a_world_stays_in_it() {
+    let w = TestEnv::new()
+    simulate(w, || {
+        thread::spawn(move || {
+            time::sleep_millis(10)
+            fs::write("escaped.txt", "x").unwrap()
+        })
+    })
+    time::sleep_millis(100)
+    assert(!fs::exists("escaped.txt"), "a task started in the world wrote to the real file system")
+    assert_eq(w.files()["escaped.txt"], "x")
+}
+
+@test
+fn an_outer_task_never_runs_in_the_world() {
+    let w = TestEnv::new()
+    let outer = thread::spawn(move || {
+        time::sleep_millis(10)
+        fs::write("outer.txt", "x").unwrap()
+    })
+    simulate(w, || {
+        time::sleep_millis(100)
+    })
+    outer.join()
+    assert(fs::exists("outer.txt"), "a task started outside the world wrote into it")
+    fs::remove_file("outer.txt").unwrap()
+    assert(!w.files().contains_key("outer.txt"))
+}
+
+@test
+fn an_outer_world_is_not_the_inner_one() {
+    let a = TestEnv::new().with_clock(1000)
+    let b = TestEnv::new().with_clock(5000)
+    simulate(a, || {
+        println("in a")
+        simulate(b, || {
+            println("in b")
+            a.with_file("from_b.txt", "x")
+            a.advance(time::duration_seconds(60))
+            assert_eq(a.stdout(), "in a\n")
+            assert_eq(time::now_unix(), 5000)
+        })
+        assert_eq(time::now_unix(), 1060)
+    })
+    assert_eq(a.stdout(), "in a\n")
+    assert_eq(b.stdout(), "in b\n")
+    assert_eq(a.files()["from_b.txt"], "x")
+    assert(!b.files().contains_key("from_b.txt"))
+}

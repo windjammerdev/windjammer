@@ -1,0 +1,88 @@
+// std::test::TestEnv and simulate, run with `wj test --interpret` (tests/test_worlds_test.rs)
+use std::test::{TestEnv, simulate}
+use std::fs
+use std::time
+use std::random
+use std::io
+
+@test
+fn a_world_starts_with_its_files_and_keeps_what_the_body_writes() {
+    let w = TestEnv::new().with_file("data/in.txt", "hello")
+    let got = simulate(w, || {
+        fs::write("out.txt", "written").unwrap()
+        fs::read_to_string("data/in.txt").unwrap()
+    })
+    assert_eq(got, "hello")
+    let files = w.files()
+    assert_eq(files["out.txt"], "written")
+    assert_eq(files["data/in.txt"], "hello")
+}
+
+@test
+fn files_written_in_a_world_never_reach_the_disk() {
+    let w = TestEnv::new()
+    simulate(w, || {
+        fs::write("only_in_the_world.txt", "x").unwrap()
+    })
+    assert(!fs::exists("only_in_the_world.txt"), "the world's file leaked to the real file system")
+}
+
+@test
+fn the_world_captures_stdout_and_stderr() {
+    let w = TestEnv::new()
+    simulate(w, || {
+        println("one")
+        eprintln("oops")
+    })
+    simulate(w, || {
+        println("two")
+    })
+    assert_eq(w.stdout(), "one\ntwo\n")
+    assert_eq(w.stderr(), "oops\n")
+}
+
+@test
+fn the_clock_is_fixed_and_steps_only_by_advance() {
+    let w = TestEnv::new().with_clock(1700000000)
+    let (a, b) = simulate(w, || {
+        let a = time::now_unix()
+        let b = time::now_unix()
+        (a, b)
+    })
+    assert_eq(a, 1700000000)
+    assert_eq(b, 1700000000)
+    w.advance(time::duration_seconds(60))
+    let c = simulate(w, || {
+        let before = time::now_unix()
+        w.advance(time::duration_seconds(5))
+        (before, time::now_unix())
+    })
+    assert_eq(c, (1700000060, 1700000065))
+}
+
+fn draw(seed: int) -> Vec<int> {
+    simulate(TestEnv::new().with_seed(seed), || {
+        let mut xs = Vec::new()
+        for _ in 0..5 {
+            xs.push(random::range(0, 1000000))
+        }
+        xs
+    })
+}
+
+@test
+fn the_same_seed_gives_the_same_random_stream() {
+    assert_eq(draw(42), draw(42))
+    assert_ne(draw(42), draw(43))
+}
+
+@test
+fn stdin_lines_come_from_the_world() {
+    let w = TestEnv::new().with_stdin("first\nsecond\n")
+    let got = simulate(w, || {
+        let a = io::read_line().unwrap()
+        let b = io::read_line().unwrap()
+        "${a.trim()}+${b.trim()}"
+    })
+    assert_eq(got, "first+second")
+}

@@ -43,6 +43,17 @@ pub fn stop_std_modules(path: &Path, emit: &mut dyn FnMut(String)) -> Result<()>
     })
 }
 
+/// Stop a compiled build, run or test of `program` that uses a std item only the interpreter runs (`WJ0209`:
+/// `std::test::TestEnv`, `std::test::simulate`). The interpreted engine runs them, so `stop` does not include this.
+pub fn stop_compiled(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
+    gate(
+        &super::interpreter_only_uses(program),
+        false,
+        emit,
+        |n, _| format!("{n} use(s) of std items only the interpreter runs (`wj test --interpret`)"),
+    )
+}
+
 const STOPS: &str = "the build stops before generating code";
 
 fn gate(checked: &super::Checked, warnings: bool, emit: &mut dyn FnMut(String), message: impl Fn(usize, &str) -> String) -> Result<()> {
@@ -95,13 +106,17 @@ pub fn test_programs(files: &[PathBuf]) -> Result<Vec<Program>> {
     Ok(out)
 }
 
-/// Stop `wj test` on what stops a build of the selected test files.
-pub fn stop_tests<'f>(files: impl Iterator<Item = &'f Path>) -> Result<()> {
+/// Stop `wj test` on what stops a build of the selected test files; `compiled` tests also on what only the interpreter
+/// runs (`stop_compiled`).
+pub fn stop_tests<'f>(files: impl Iterator<Item = &'f Path>, compiled: bool) -> Result<()> {
     let mut files: Vec<PathBuf> = files.map(Path::to_path_buf).collect();
     files.sort();
     files.dedup();
     for program in test_programs(&files)? {
         stop(&program, &mut |text| crate::neprintln!("{text}"))?;
+        if compiled {
+            stop_compiled(&program, &mut |text| crate::neprintln!("{text}"))?;
+        }
     }
     Ok(())
 }

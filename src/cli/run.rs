@@ -166,6 +166,9 @@ pub fn build_native(path: &Path, target_str: &str, release: bool, out: Output) -
     // declare, is not left to rustc (it would reach Rust's own std past the grant): refused before anything is
     // generated, here as in `wj build`
     crate::check::build_gates::stop_std_modules(path, &mut |text| crate::neprintln!("{text}"))?;
+    crate::check::build_gates::stop_compiled(&crate::check::Program::at(path)?, &mut |text| {
+        crate::neprintln!("{text}")
+    })?;
     if matches!(target, crate::CompilationTarget::Rust) {
         build_windjammer_dependencies(path, out)?;
     }

@@ -33,6 +33,7 @@
 //! because the baton guarantees exactly one thread touches it at a time (the mutex hand-off orders
 //! the memory accesses).
 
+use super::effect_port::scope::WorldRef;
 use super::engine::{Interpreter, Scope};
 use super::error::{ErrorKind, RuntimeError, R};
 use super::value::*;
@@ -60,10 +61,16 @@ pub(crate) struct Ctx {
     type_hint: Option<Type>,
     expected: Option<(usize, Type)>,
     rstack: Vec<Value>,
+    /// The `std::test::TestEnv` the task is in: the one it was started in, or the one `simulate` put it in.
+    world: Option<WorldRef>,
 }
 
 impl Ctx {
     fn fresh() -> Ctx {
+        Ctx::fresh_in(None)
+    }
+
+    fn fresh_in(world: Option<WorldRef>) -> Ctx {
         Ctx {
             scope: Scope::new(0),
             frames: Vec::new(),
@@ -74,6 +81,7 @@ impl Ctx {
             type_hint: None,
             expected: None,
             rstack: Vec::new(),
+            world,
         }
     }
 }
@@ -302,6 +310,7 @@ impl Interpreter {
             type_hint: self.type_hint.take(),
             expected: self.expected.take(),
             rstack: std::mem::take(&mut self.rstack),
+            world: self.world.take(),
         }
     }
 
@@ -315,6 +324,8 @@ impl Interpreter {
         self.type_hint = c.type_hint;
         self.expected = c.expected;
         self.rstack = c.rstack;
+        self.world = c.world;
+        self.put_in_place();
     }
 
     /// Hand the baton to `target` and wait until it comes back to the calling task.
@@ -451,11 +462,13 @@ impl Interpreter {
         self.preempt()?;
         let id = self.sched.tasks.len();
         let scopes: Vec<TaskList> = self.sched.tasks[self.sched.current].scopes.last().cloned().into_iter().collect();
+        // a task is in the environment it was started in
+        let ctx = Some(Ctx::fresh_in(self.world.clone()));
         if self.sched.one_thread {
-            self.sched.tasks.push(Task { name, done: false, wait: Wait::Ready, ctx: None, start: Some(f), started: false, result: None, scopes });
+            self.sched.tasks.push(Task { name, done: false, wait: Wait::Ready, ctx, start: Some(f), started: false, result: None, scopes });
             return Ok(id);
         }
-        self.sched.tasks.push(Task { name, done: false, wait: Wait::Ready, ctx: Some(Ctx::fresh()), start: None, started: true, result: None, scopes });
+        self.sched.tasks.push(Task { name, done: false, wait: Wait::Ready, ctx, start: None, started: true, result: None, scopes });
         let baton = self.sched.baton.clone();
         let ptr = SendPtr(self as *mut Interpreter);
         let fv = SendVal(f);
@@ -547,7 +560,7 @@ impl Interpreter {
         self.sched.tasks[parent].ctx = Some(mine);
         let mut t = first;
         let outcome: R<()> = loop {
-            let mut fresh = Ctx::fresh();
+            let mut fresh = self.sched.tasks[t].ctx.take().unwrap_or_else(Ctx::fresh);
             fresh.stack_guard = guard; // same stack, same budget
             fresh.depth = depth;
             let _previous = self.take_ctx();
