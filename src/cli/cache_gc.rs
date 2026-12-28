@@ -57,17 +57,7 @@ fn start_daily_gc() {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     // its own process group: a Ctrl-C meant for the command does not stop the GC halfway
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut gc, 0);
-    #[cfg(windows)]
-    {
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::os::windows::process::CommandExt::creation_flags(
-            &mut gc,
-            CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
-        );
-    }
+    crate::platform::detach_process_group(&mut gc);
     // not waited for: the GC outlives this command
     let _ = gc.spawn();
 }
