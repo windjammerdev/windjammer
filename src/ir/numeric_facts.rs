@@ -208,7 +208,7 @@ pub fn publish(fc: &FunctionConstraints, result: &SolverResult, ir_fn: &mut IrFu
     let untyped = |v: ConstraintVar| result.types.get(v.0 as usize).cloned().flatten().is_none();
     let unsettled = |v: ConstraintVar| untyped(v) || view.class(v).is_some_and(|c| unknown.contains(&c) && !conflicts.contains(&c));
     ir_fn.unsettled.extend(fc.operand_vars.iter().filter(|(_, v)| unsettled(*v)).map(|(key, _)| *key));
-    ir_fn.unsettled.extend(fc.ident_uses.iter().filter(|(_, v)| unsettled(*v)).map(|((line, column), _)| (*line, *column, 1)));
+    ir_fn.unsettled.extend(fc.ident_uses.iter().filter(|(_, v)| unsettled(*v)).map(|((line, column), _)| (*line, *column, 1, (*line, *column))));
     // NUM-USIZE-TO-INT: an index source in a class of another width is converted where it is produced.
     for (key, var) in &fc.index_sources {
         if let Some(w) = view.published(*var) {

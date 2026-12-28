@@ -74,7 +74,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     /// Walk an expression, returning a constraint var representing its result type.
     pub(super) fn walk_expression(&mut self, expr: &Expression<'ast>) -> ConstraintVar {
         let value = self.walk_expression_parts(expr);
-        if let Some(key) = crate::ir::numeric_facts::conversion_key(expr).filter(|(_, _, kind)| *kind != 0 && !numeric::is_borrow_initializer(expr)) {
+        if let Some(key) = crate::ir::numeric_facts::conversion_key(expr).filter(|(_, _, kind, _)| *kind != 0 && !numeric::is_borrow_initializer(expr)) {
             self.operand_vars.push((key, value));
         }
         value
@@ -290,7 +290,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         }
         let width = |e: &Expression<'ast>| {
             let base = numeric_base_of(strip_refs(&self.static_type(e)?)).filter(crate::ir::solver::is_integer_type)?;
-            Some((crate::ir::numeric_facts::conversion_key(e).filter(|(_, _, kind)| *kind != 0)?, base))
+            Some((crate::ir::numeric_facts::conversion_key(e).filter(|(_, _, kind, _)| *kind != 0)?, base))
         };
         if let (Some(l), Some(r)) = (width(left), width(right)) {
             if l.1 != r.1 {
