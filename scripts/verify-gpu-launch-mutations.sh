@@ -69,6 +69,8 @@ mutate $RES 's/t\.release\(&id\);/let _ = (t, id);/' --lib gpu_residency
 mutate crates/wj-lane-kernel/src/resident.rs 's/self\.evict_down_to\(self\.budget - shape\.bytes\);\n//' --lib gpu_residency
 # resdeadlineshort: a job asks for less than the worker's cap
 mutate $F 's/wj_gpu_worker::caps::Caps::default\(\)\.max_job_ms as u32/5000/' --lib gpu_launch::tests
+# restimeoutoff: a launch the client gives up on turns the whole route off instead of barring its kernel
+mutate $F 's/(Err\(Gave::Timeout\) => \{\n)            bar\(it, site, g, "the worker route failed \(Timeout\)"\);\n/$1            it.gpu = Conn::Off;\n            say(it, site, "the worker route failed (Timeout): the CPU runs every loop from now on");\n/' $ROUTE
 echo "survivors: $survivors  not run: $notrun"
 [ "$survivors" -eq 0 ] || exit 1
 # a mutant that never ran is not a pass: exit 3 so a gate cannot mistake "tests compiled out" for success

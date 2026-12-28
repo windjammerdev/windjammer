@@ -212,8 +212,10 @@ fn a_worker_that_forgot_a_buffer_bars_nothing() {
 /// is not retried; the output is the CPU's.
 #[test]
 fn a_launch_the_client_gives_up_on_bars_the_kernel() {
-    let r = same_output("saxpy_rep_f32.wj", FakeDevice::new(BOTH, Fault::Delay(13_000)), Caps::default(), &["the worker route failed (Timeout)", "from now on"]);
+    let r = same_output("saxpy_rep_f32.wj", FakeDevice::new(BOTH, Fault::Delay(13_000)), Caps::default(), &["the worker route failed (Timeout): the CPU runs it from now on"]);
     assert_eq!(r.err.matches("the worker route failed").count(), 1, "{}", gpu_lines(&r));
+    // A timeout bars this kernel only; the old behavior turned the whole route off.
+    assert!(!r.err.contains("every loop from now on"), "the timeout turned the route off:\n{}", gpu_lines(&r));
     assert!(!r.err.contains("ran on the worker"), "{}", gpu_lines(&r));
 }
 
