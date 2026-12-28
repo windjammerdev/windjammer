@@ -52,7 +52,7 @@ pub fn execute_status() -> Result<()> {
         "  Incremental max age: {} days",
         DEFAULT_INCREMENTAL_MAX_AGE_DAYS
     );
-    Ok(())
+    super::cache_gc::print_machine_status()
 }
 
 pub fn execute_prune(aggressive: bool, force: bool, wait: bool) -> Result<()> {
