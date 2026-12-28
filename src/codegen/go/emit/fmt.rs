@@ -1,9 +1,10 @@
 //! Display / Debug formatting (Go).
 
-use super::names::go_string;
+use super::names::{go_string, ident};
 use super::Go;
 use crate::codegen::portable::ir::*;
 use crate::codegen::portable::ty::Ty;
+use crate::stdlib_surface::lowering::Target;
 
 impl<'m> Go<'m> {
     pub fn format(&mut self, pieces: &[FmtPiece]) -> PResult<String> {
@@ -79,10 +80,14 @@ impl<'m> Go<'m> {
             Ty::Char => format!("string(rune({v}))"),
             Ty::Unit => "\"()\"".into(),
             Ty::Adt(n, _) => {
-                if self.find_fn(Some(n), "to_string").is_some() {
-                    format!("{}.to_string()", v)
-                } else {
+                let Some(text) = self.m.display_method(n, Target::Go) else {
                     return self.unsupported(format!("Display of `{n}` (use `{{:?}}`)"));
+                };
+                // an enum is a Go interface: its methods are free functions `Owner_name(self)`
+                if self.is_enum(n) {
+                    format!("{}_{}({v})", ident(n), ident(&text.name))
+                } else {
+                    format!("{v}.{}()", ident(&text.name))
                 }
             }
             other => return self.unsupported(format!("Display of `{}` (use `{{:?}}`)", other.describe())),

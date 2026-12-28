@@ -1,6 +1,6 @@
 # resolve
 
-Identity-based name resolution, run in **shadow mode** for diagnostics; the interpreter loader binds names with it, and codegen asks it one question today: `same_crate_callee_key` (is this qualified callee a same-crate definition, through `use` aliases, `self::`, `super::`).
+Identity-based name resolution, run in **shadow mode** for diagnostics; the interpreter loader binds names with it, and codegen asks it two questions today: `same_crate_callee_key` (is this qualified callee a same-crate definition, through `use` aliases, `self::`, `super::`) and `Collected::constant_named` (is this bare name in a pattern a constant in scope).
 
 ## Purpose
 Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def(DefId)`, `Local`,
@@ -19,6 +19,7 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
    `lookup_walk.rs` - `Lookups`: name lookup for one pass over a program. It answers the lookups of an import cycle together and keeps every answer for the rest of the pass; the program holds none of them and stays `Sync` (docs/design/resolve-lookup-memo.md).
    `lookup_alone.rs` - what a walk remembers of its own lookups when an answer depends on where it starts.
    `meanings.rs` - everything a path can mean, std included, for the std path check: a module's own names hide its globs, a glob brings in what every module it reaches has, and a std glob what std declares.
+   `constants.rs` - which `const` a bare name in a pattern denotes in a module (`constant_named`), and the enum it is a value of; codegen asks it before it takes the name for an enum's variant.
 3. `paths.rs`   - callee paths: `f`, `mod::f`, `Type::assoc`, `Self::assoc`, `Trait::m`, `Enum::V`.
 4. `walk.rs`    - walks bodies, tracks locals (shadowing), emits `CallResolution`s.
 5. `visibility.rs` - Rust's privacy rule (`private_uses`): a private item called, imported (`use`) or re-exported (`pub use`) outside its module and that module's descendants. The one check `wj check`, `wj build` and the interpreter share (WJ0019).

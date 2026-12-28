@@ -88,6 +88,10 @@ fn undeclared_transitive_module_is_not_resolved_with_its_chain() {
         assert!(all.contains("dependency chain: app -> dep-a"), "{args:?}:\n{all}");
         assert!(all.contains("dep_a/wj.toml does not declare it"), "{args:?}:\n{all}");
         assert!(all.contains("lib.wj:2"), "{args:?} names the call site:\n{all}");
+        assert!(
+            all.contains("[WJ0006]"),
+            "{args:?} carries the module-not-found code:\n{all}"
+        );
         assert!(!all.contains("not implemented by the interpreter"), "{args:?}:\n{all}");
     }
 }
@@ -195,4 +199,26 @@ fn std_modules_are_the_registered_module_roots() {
     }
     let std = Registry::standard();
     assert!(std.provides_module("fs") && std.provides_module("thread") && !std.provides_module("dep_b"));
+}
+
+/// A glob of a module outside the program (`use windjammer_runtime::test::*`) takes neither the prelude's names nor its
+/// own head: `Vec::new` in a package test is the prelude's, not `windjammer_runtime::test::windjammer_runtime::test::Vec::new`.
+#[test]
+fn runtime_test_glob_in_a_package_does_not_capture_prelude_names() {
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "wj.toml", &manifest("pk", false, &[]));
+    write(d.path(), "src/mod.wj", "pub fn one() -> i32 { 1 }\n");
+    write(
+        d.path(),
+        "tests/a_test.wj",
+        "use windjammer_runtime::test::*\n\n@test\nfn t() {\n    let v: Vec<i32> = Vec::new()\n    assert_eq(v.len(), 0)\n}\n",
+    );
+    let (ok, out, err) = wj(d.path(), &["test", "--interpret"]);
+    let all = format!("{out}{err}");
+    assert!(ok, "{all}");
+    assert!(
+        !all.contains("not resolved")
+            && !all.contains("windjammer_runtime::test::windjammer_runtime"),
+        "{all}"
+    );
 }
