@@ -299,6 +299,12 @@ impl IntInference {
         }
     }
 
+    /// Register the constants of the other files of the crate (read from their parsed programs), so a name a file
+    /// imports from a sibling module has its declared type.
+    pub fn extend_const_types(&mut self, table: &crate::type_inference::const_table::ConstTable) {
+        self.const_types.extend(table.clone());
+    }
+
     /// Merge parallel per-file inference state before a single solve pass.
     pub fn merge_parallel_state(&mut self, other: Self) {
         self.constraints.extend(other.constraints);
