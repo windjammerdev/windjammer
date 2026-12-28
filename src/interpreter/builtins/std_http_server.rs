@@ -374,6 +374,10 @@ pub fn register(r: &mut Registry) {
         Value::Enum(e) => Ok(s(&e.variant)),
         _ => Err(semantic("expected an HttpMethod")),
     });
+    r.native("HttpMethod", "to_string", |_, v, _| match v {
+        Value::Enum(e) => Ok(s(&e.variant)),
+        _ => Err(semantic("expected an HttpMethod")),
+    });
     r.func("HttpMethod::from_str", |_, a| {
         let x = arg_str(&a, 0, "from_str")?;
         Ok(Value::option(METHODS.iter().any(|m| m.eq_ignore_ascii_case(&x)).then(|| method_value(&x))))
