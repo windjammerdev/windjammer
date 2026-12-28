@@ -965,3 +965,88 @@ fn a_cargo_dependency_sharing_a_gen_siblings_key_is_an_error_not_a_second_entry(
         "{e}"
     );
 }
+
+/// A hybrid package `name` under `root`: its wj.toml declares the path dependencies `wj_deps`,
+/// its Cargo.toml `[dependencies]` holds `cargo_deps`, and its Rust half serves
+/// `<name>_next_id` with `rs` before it.
+fn hybrid(root: &Path, name: &str, wj_deps: &[&str], cargo_deps: &str, rs: &str) -> PathBuf {
+    let dir = root.join(name);
+    let declared: String = wj_deps
+        .iter()
+        .map(|d| format!("{d} = {{ path = \"../{d}\" }}\n"))
+        .collect();
+    write(
+        &dir.join("wj.toml"),
+        &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n{declared}"),
+    );
+    write(
+        &dir.join("Cargo.toml"),
+        &format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+            [dependencies]\n{cargo_deps}"
+        ),
+    );
+    write(&dir.join("src/lib.rs"), "pub mod ffi;\n");
+    write(&dir.join("src/ffi/mod.rs"), "pub mod store;\n");
+    write(
+        &dir.join("src/ffi/store.rs"),
+        &format!(
+            "{rs}pub struct Key {{\n    pub id: u32,\n}}\n\n#[no_mangle]\npub extern \"C\" fn \
+            {name}_next_id(id: u32) -> u32 {{\n    id + 1\n}}\n"
+        ),
+    );
+    write(
+        &dir.join("src/store.wj"),
+        &format!(
+            "extern fn {name}_next_id(id: u32) -> u32\n\npub fn bump(id: u32) -> u32 {{\n    \
+            {name}_next_id(id)\n}}\n"
+        ),
+    );
+    dir
+}
+
+#[test]
+fn hosted_packages_that_depend_on_each_other_are_a_dependency_cycle_naming_a_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    hybrid(
+        tmp.path(),
+        "sib",
+        &["app"],
+        "",
+        "pub use app::ffi::store::Key as AppKey;\n",
+    );
+    let app = hybrid(
+        tmp.path(),
+        "app",
+        &["sib"],
+        "",
+        "pub use sib::ffi::store::Key as SibKey;\n",
+    );
+    let halves = collect(&app, &unbridged);
+    let found = halves.problems.join("\n");
+    // the chain names each package, not a path that walks through them
+    assert!(
+        found.contains("dependency cycle") && found.contains("`app` -> `sib` -> `app`"),
+        "{found}"
+    );
+    assert!(halves.crates.is_empty(), "nothing is served from a cycle");
+}
+
+#[test]
+fn a_cargo_dependency_sharing_the_key_of_a_hosted_sibling_the_rust_names_is_a_load_problem() {
+    let tmp = tempfile::tempdir().unwrap();
+    hybrid(tmp.path(), "sib", &[], "", "");
+    let app = hybrid(
+        tmp.path(),
+        "app",
+        &["sib"],
+        "sib = \"1\"\n",
+        "pub use sib::ffi::store::Key as SibKey;\n",
+    );
+    let halves = collect(&app, &unbridged);
+    let found = halves.problems.join("\n");
+    assert!(
+        found.contains("`sib`") && found.contains("share a key"),
+        "{found}"
+    );
+}
