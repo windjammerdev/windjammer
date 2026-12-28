@@ -16,6 +16,7 @@ use crate::check::locate::masked_ranges;
 use crate::diagnostics::{Applicability, Diagnostic, Edit, Fix, SourceIndex};
 use crate::parser::ast::core::{Expression, Item, MatchOrigin, Statement};
 use crate::parser::{BinaryOp, Literal, SourceLocation, Type};
+use crate::resolve::{prelude_result, PreludeResult};
 use std::collections::{HashMap, HashSet};
 
 /// The registry code.
@@ -52,11 +53,13 @@ enum Ends {
 #[derive(Debug, Clone)]
 struct Leaf {
     ends: Ends,
-    /// The statement, or the body of an arm without braces (its number in the `match`).
+    /// The statement, or the body of an arm without braces (then `arm` is where the parser saw that body end).
     at: At,
-    arm: Option<usize>,
+    arm: Option<SourceLocation>,
     /// The path of a called function: what the file's imports make of it is only known with the file.
     path: Option<String>,
+    /// No declaration of the program gives the call's result: what the expression types as, for the prelude to refine.
+    undeclared: Option<Ends>,
 }
 
 /// One block that gives nothing, and what its last statement can end with.
@@ -80,7 +83,11 @@ pub enum Dropped {
 
 impl Walker<'_> {
     /// The last statement of a block starts: which tail it belongs to.
-    pub(super) fn enter_last(&mut self, dropped: Option<Dropped>, stmts: &[&Statement<'_>]) -> Option<usize> {
+    pub(super) fn enter_last(
+        &mut self,
+        dropped: Option<Dropped>,
+        stmts: &[&Statement<'_>],
+    ) -> Option<usize> {
         let last = stmts.last();
         let at = At {
             before: stmts.len().checked_sub(2).and_then(|i| stmts[i].location()),
@@ -105,14 +112,26 @@ impl Walker<'_> {
             }
         };
         let ends = match last {
-            Some(Statement::Expression { .. } | Statement::Match { .. }) | Some(Statement::If { else_block: Some(_), .. }) => {
+            Some(Statement::Expression { .. } | Statement::Match { .. })
+            | Some(Statement::If {
+                else_block: Some(_),
+                ..
+            }) => {
                 self.last_at = at;
                 return Some(tail);
             }
-            Some(Statement::Return { .. } | Statement::Break { .. } | Statement::Continue { .. }) => Ends::Never,
+            Some(
+                Statement::Return { .. } | Statement::Break { .. } | Statement::Continue { .. },
+            ) => Ends::Never,
             _ => Ends::Nothing,
         };
-        self.tails[tail].leaves.push(Leaf { ends, at, arm: None, path: None });
+        self.tails[tail].leaves.push(Leaf {
+            ends,
+            at,
+            arm: None,
+            path: None,
+            undeclared: None,
+        });
         None
     }
 
@@ -144,17 +163,33 @@ impl Walker<'_> {
     }
 
     /// The expression a tail ends with, as a statement or as the body of the `arm`th arm.
-    pub(super) fn leaf(&mut self, tail: Option<usize>, at: &At, arm: Option<usize>, e: &Expression<'_>) {
+    pub(super) fn leaf(
+        &mut self,
+        tail: Option<usize>,
+        at: &At,
+        arm: Option<SourceLocation>,
+        e: &Expression<'_>,
+    ) {
         let Some(tail) = tail else { return };
-        let ends = self.ends_with(e);
+        let (ends, undeclared) = self.ends_with(e);
         let path = match e {
-            Expression::Call { function: Expression::Identifier { name, .. }, .. } => Some(name.clone()),
+            Expression::Call {
+                function: Expression::Identifier { name, .. },
+                ..
+            } => Some(name.clone()),
             _ => None,
         };
-        self.tails[tail].leaves.push(Leaf { ends, at: at.clone(), arm, path });
+        self.tails[tail].leaves.push(Leaf {
+            ends,
+            at: at.clone(),
+            arm,
+            path,
+            undeclared,
+        });
     }
 
-    fn ends_with(&self, e: &Expression<'_>) -> Ends {
+    /// What `e` ends with, and, for a call no declaration of the program gives, what it types as (see [`Names::settle`]).
+    fn ends_with(&self, e: &Expression<'_>) -> (Ends, Option<Ends>) {
         let unit = |t: &Type| matches!(t, Type::Tuple(ts) if ts.is_empty());
         let declared = |ret: Option<Type>| match ret {
             Some(t) if unit(&t) => Ends::Nothing,
@@ -162,37 +197,60 @@ impl Walker<'_> {
             Some(t) => Ends::Value(Some(t)),
             None => Ends::Nothing,
         };
-        let typed = || types::type_of(self.facts, self, e).map_or(Ends::Unknown, |t| declared(Some(t)));
-        match e {
-            Expression::Call { function: Expression::Identifier { name, .. }, .. } => {
+        let typed =
+            || types::type_of(self.facts, self, e).map_or(Ends::Unknown, |t| declared(Some(t)));
+        let ends = match e {
+            Expression::Call {
+                function: Expression::Identifier { name, .. },
+                ..
+            } => {
                 if types::Env::binding_type(self, name).is_some() {
-                    return Ends::Unknown;
-                }
-                match name.as_str() {
-                    "Ok" | "Err" => return Ends::Value(Some(Type::Result(Box::new(Type::Infer), Box::new(Type::Infer)))),
-                    "Some" => return typed(),
-                    "panic" | "unreachable" | "todo" | "unimplemented" => return Ends::Never,
-                    _ => {}
+                    return (Ends::Unknown, None);
                 }
                 match path_call(self.facts, name) {
-                    (Some(owner), f) => self.facts.method(owner, f).map_or_else(typed, |c| declared(c.ret.clone())),
-                    (None, _) => self.facts.function(name).map_or(Ends::Unknown, |c| declared(c.ret.clone())),
+                    (Some(owner), f) => self
+                        .facts
+                        .method(owner, f)
+                        .map_or_else(typed, |c| declared(c.ret.clone())),
+                    (None, _) => match self.facts.function(name) {
+                        Some(c) => declared(c.ret.clone()),
+                        // the file's imports, then the prelude, may declare it
+                        None => return (Ends::Unknown, Some(typed())),
+                    },
                 }
             }
-            Expression::MethodCall { object, method, type_args, .. } => {
-                let Some(recv) = types::type_of(self.facts, self, object) else { return typed() };
-                if let Some(c) = self.method_owner(&recv, method).and_then(|o| self.facts.method(&o, method)) {
-                    return declared(c.ret.clone());
+            Expression::MethodCall {
+                object,
+                method,
+                type_args,
+                ..
+            } => {
+                let Some(recv) = types::type_of(self.facts, self, object) else {
+                    return (typed(), None);
+                };
+                if let Some(c) = self
+                    .method_owner(&recv, method)
+                    .and_then(|o| self.facts.method(&o, method))
+                {
+                    return (declared(c.ret.clone()), None);
                 }
-                match self.facts.core.as_ref().and_then(|core| core.method_signature(strip_refs(&recv), method, type_args.as_deref().unwrap_or(&[]))) {
+                match self.facts.core.as_ref().and_then(|core| {
+                    core.method_signature(
+                        strip_refs(&recv),
+                        method,
+                        type_args.as_deref().unwrap_or(&[]),
+                    )
+                }) {
                     Some(sig) if sig.ret.is_none() => Ends::Nothing,
                     Some(sig) if matches!(sig.ret, Some(Type::Generic(_))) => Ends::Value(None),
                     _ => typed(),
                 }
             }
             Expression::Tuple { elements, .. } if elements.is_empty() => Ends::Nothing,
-            // `"a ${b}"`
-            Expression::MacroInvocation { name, .. } if name == "format" => Ends::Value(Some(Type::String)),
+            // `"a ${b}"`: a macro has no declaration in the program, so the prelude's is the one
+            Expression::MacroInvocation { name, .. } => {
+                prelude_result(name).map_or(Ends::Unknown, |r| from_prelude(r, typed()))
+            }
             Expression::Literal { .. }
             | Expression::Binary { .. }
             | Expression::StructLiteral { .. }
@@ -202,19 +260,37 @@ impl Walker<'_> {
             | Expression::Cast { .. }
             | Expression::Tuple { .. }
             | Expression::Array { .. } => Ends::Value(self.value_type(e)),
-            Expression::Unary { .. } | Expression::Identifier { .. } | Expression::FieldAccess { .. } | Expression::Index { .. } | Expression::TryOp { .. } => typed(),
+            Expression::Unary { .. }
+            | Expression::Identifier { .. }
+            | Expression::FieldAccess { .. }
+            | Expression::Index { .. }
+            | Expression::TryOp { .. } => typed(),
             _ => Ends::Unknown,
-        }
+        };
+        (ends, None)
     }
 
     fn value_type(&self, e: &Expression<'_>) -> Option<Type> {
         match e {
             // a plain number fits any number type
-            Expression::Literal { value: Literal::Int(_) | Literal::Float(_), .. } => Some(Type::Infer),
-            Expression::Binary { op, left, right, .. } => match op {
-                BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod | BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor => {
-                    [left, right].into_iter().filter_map(|x| self.value_type(x)).max_by_key(|t| *t != Type::Infer)
-                }
+            Expression::Literal {
+                value: Literal::Int(_) | Literal::Float(_),
+                ..
+            } => Some(Type::Infer),
+            Expression::Binary {
+                op, left, right, ..
+            } => match op {
+                BinaryOp::Add
+                | BinaryOp::Sub
+                | BinaryOp::Mul
+                | BinaryOp::Div
+                | BinaryOp::Mod
+                | BinaryOp::BitAnd
+                | BinaryOp::BitOr
+                | BinaryOp::BitXor => [left, right]
+                    .into_iter()
+                    .filter_map(|x| self.value_type(x))
+                    .max_by_key(|t| *t != Type::Infer),
                 BinaryOp::Shl | BinaryOp::Shr => self.value_type(left),
                 _ => Some(Type::Bool),
             },
@@ -244,7 +320,11 @@ pub fn run(p: &Parsed, facts: &Facts, mut tails: Vec<Tail>, out: &mut Vec<Diagno
         return;
     }
     let ix = SourceIndex::new(p.file.clone(), &p.text);
-    let source = Source { text: &p.text, masked: masked_ranges(&p.text), ix: &ix };
+    let source = Source {
+        text: &p.text,
+        masked: masked_ranges(&p.text),
+        ix: &ix,
+    };
     let names = Names::of(&p.program.items);
     for t in &mut tails {
         t.leaves.iter_mut().for_each(|l| names.settle(l));
@@ -280,20 +360,44 @@ impl Names {
     fn of(items: &[Item<'_>]) -> Self {
         let std = crate::check::std_calls::std_imports(items);
         let declared = crate::check::semantic::Declared::load(std.values().map(String::as_str));
-        Self { std, foreign: crate::check::semantic::FileNames::collect(items).foreign, declared }
+        Self {
+            std,
+            foreign: crate::check::semantic::FileNames::collect(items).foreign,
+            declared,
+        }
     }
 
     fn settle(&self, l: &mut Leaf) {
         let Some(path) = &l.path else { return };
         let head = path.split("::").next().unwrap_or(path);
+        let undeclared = l.undeclared.take();
         if self.foreign.contains(head) {
             l.ends = Ends::Unknown;
-        } else if let Some((module, function)) = path.split_once("::").and_then(|(m, f)| Some((self.std.get(m)?, f))) {
+        } else if let Some((module, function)) = path
+            .split_once("::")
+            .and_then(|(m, f)| Some((self.std.get(m)?, f)))
+        {
             l.ends = match self.declared.std_return(module, function) {
                 Some(t) => Ends::Value(Some(t.clone())),
                 None => Ends::Unknown,
             };
+        } else if let Some(typed) = undeclared.filter(|_| !path.contains("::")) {
+            l.ends = prelude_result(path).map_or(Ends::Unknown, |r| from_prelude(r, typed));
         }
+    }
+}
+
+/// What a call of a prelude value ends with, from its declared result; `typed` refines an `Option` (`Some(x)`).
+fn from_prelude(r: PreludeResult, typed: Ends) -> Ends {
+    match r {
+        PreludeResult::Result => Ends::Value(Some(Type::Result(
+            Box::new(Type::Infer),
+            Box::new(Type::Infer),
+        ))),
+        PreludeResult::Option => typed,
+        PreludeResult::Never => Ends::Never,
+        PreludeResult::String => Ends::Value(Some(Type::String)),
+        PreludeResult::Unit => Ends::Nothing,
     }
 }
 
@@ -326,12 +430,30 @@ impl Source<'_> {
             .leaves
             .iter()
             .filter(|l| matches!(l.ends, Ends::Value(_)))
-            .filter_map(|l| Some((l, l.arm.map_or_else(|| self.statement(&l.at), |n| self.arm(&l.at, n))?)))
+            .filter_map(|l| {
+                Some((
+                    l,
+                    l.arm
+                        .as_ref()
+                        .map_or_else(|| self.statement(&l.at), |end| self.arm(end))?,
+                ))
+            })
             .filter(|(_, w)| !w.discarded)
             .collect();
-        let Some((Leaf { ends: Ends::Value(first), .. }, _)) = values.first() else { return };
+        let Some((
+            Leaf {
+                ends: Ends::Value(first),
+                ..
+            },
+            _,
+        )) = values.first()
+        else {
+            return;
+        };
         // every arm of a `match` gives a value of one type: the `match` is the value
-        let one = values.iter().all(|(l, _)| matches!(&l.ends, Ends::Value(t) if fits(t.as_ref(), first.as_ref())));
+        let one = values
+            .iter()
+            .all(|(l, _)| matches!(&l.ends, Ends::Value(t) if fits(t.as_ref(), first.as_ref())));
         let others = t.leaves.iter().filter(|l| l.ends != Ends::Never).count() > values.len();
         if t.place != Place::WhileLet
             && values.len() > 1
@@ -354,29 +476,69 @@ impl Source<'_> {
     }
 
     fn diagnostic(&self, t: &Tail, ty: Option<&Type>, w: Written) -> Diagnostic {
-        let block = if matches!(t.place, Place::If | Place::IfLet) { "an `if` without `else`" } else { "a loop body" };
-        let line = self.text[w.start..w.end].lines().next().unwrap_or("").trim_end();
-        let shown = if line.len() == w.end - w.start && line.chars().count() <= 60 { line.to_string() } else { format!("{} ..", line.split(' ').next().unwrap_or("")) };
+        let block = if matches!(t.place, Place::If | Place::IfLet) {
+            "an `if` without `else`"
+        } else {
+            "a loop body"
+        };
+        let line = self.text[w.start..w.end]
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim_end();
+        let shown = if line.len() == w.end - w.start && line.chars().count() <= 60 {
+            line.to_string()
+        } else {
+            format!("{} ..", line.split(' ').next().unwrap_or(""))
+        };
         let failure = matches!(ty, Some(Type::Result(..)));
-        let leaves = t.returns.as_ref().is_some_and(|r| ty.is_some() && fits(ty, Some(r)));
-        let discard = if w.bare_arm { format!("{{ let _ = {shown} }}") } else { format!("let _ = {shown}") };
+        let leaves = t
+            .returns
+            .as_ref()
+            .is_some_and(|r| ty.is_some() && fits(ty, Some(r)));
+        let discard = if w.bare_arm {
+            format!("{{ let _ = {shown} }}")
+        } else {
+            format!("let _ = {shown}")
+        };
         let mut d = Diagnostic::error(CODE, format!("mismatched types: {block} ends with a value, and nothing uses it"))
             .at(self.ix.span(w.start, w.start + line.len()).with_label("this value is lost"))
             .with_note("such a block gives nothing: the program says whether the value is thrown away or leaves the function")
             .with_help(format!("to discard it, write `{discard}`"));
         if leaves {
-            d = d.with_help(format!("to leave the function with it, write `return {shown}`"));
+            d = d.with_help(format!(
+                "to leave the function with it, write `return {shown}`"
+            ));
         }
         if failure {
             d = d.with_help("it can hold an error: pass that on with `?` or handle it, unless it does not matter");
         }
         // which of two rewrites is meant, and whether an error matters, is the author's to say
-        let applicability = if leaves || failure { Applicability::MaybeIncorrect } else { Applicability::MachineApplicable };
-        let insert = |at: usize, text: &str| Edit { span: self.ix.span(at, at), replacement: text.to_string() };
-        let edits = if w.bare_arm { vec![insert(w.start, "{ let _ = "), insert(w.end, " }")] } else { vec![insert(w.start, "let _ = ")] };
-        d = d.with_fix(Fix { description: "discard the value".to_string(), applicability, edits });
+        let applicability = if leaves || failure {
+            Applicability::MaybeIncorrect
+        } else {
+            Applicability::MachineApplicable
+        };
+        let insert = |at: usize, text: &str| Edit {
+            span: self.ix.span(at, at),
+            replacement: text.to_string(),
+        };
+        let edits = if w.bare_arm {
+            vec![insert(w.start, "{ let _ = "), insert(w.end, " }")]
+        } else {
+            vec![insert(w.start, "let _ = ")]
+        };
+        d = d.with_fix(Fix {
+            description: "discard the value".to_string(),
+            applicability,
+            edits,
+        });
         if leaves {
-            d = d.with_fix(Fix { description: "return the value".to_string(), applicability, edits: vec![insert(w.start, "return ")] });
+            d = d.with_fix(Fix {
+                description: "return the value".to_string(),
+                applicability,
+                edits: vec![insert(w.start, "return ")],
+            });
         }
         d
     }
@@ -395,41 +557,33 @@ impl Source<'_> {
         while self.text[start..].starts_with(';') {
             start = self.forward(start + 1);
         }
-        (start < end).then_some(Written { start, end, bare_arm, discarded })
+        (start < end).then_some(Written {
+            start,
+            end,
+            bare_arm,
+            discarded,
+        })
     }
 
-    /// The body of the `n`th arm of the `match` at `at`, written without braces.
-    fn arm(&self, at: &At, n: usize) -> Option<Written> {
-        let w = self.statement(at)?;
-        let mut depth = 0usize;
-        let mut arms = 0;
-        let mut start = None;
-        let code = self.code(w.start, w.end).collect::<Vec<_>>();
-        for (k, &(i, c)) in code.iter().enumerate() {
-            match c {
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' => depth = depth.saturating_sub(1),
-                '}' if depth == 1 => return start.map(|s| self.bare(s, i)),
-                '}' => depth = depth.saturating_sub(1),
-                '>' if depth == 1 && start.is_none() && k > 0 && code[k - 1] == (i - 1, '=') => {
-                    if arms == n {
-                        start = Some(self.forward(i + 1));
-                    }
-                    arms += 1;
-                }
-                ',' if depth == 1 => {
-                    if let Some(s) = start {
-                        return Some(self.bare(s, i));
-                    }
-                }
-                _ => {}
-            }
-        }
-        None
+    /// The body of an arm written without braces, from where the parser saw it end (its `,` or the `match`'s `}`) back
+    /// to its `=>`. An arm the parser made has no end: no text, so no fix.
+    fn arm(&self, end: &SourceLocation) -> Option<Written> {
+        let end = end.as_ref().map(|l| self.ix.offset(l.line, l.column))?;
+        let (start, true) = self.opening(end)? else {
+            return None;
+        };
+        let start = self.forward(start);
+        let w = self.bare(start, end);
+        (w.start < w.end).then_some(w)
     }
 
     fn bare(&self, start: usize, end: usize) -> Written {
-        Written { start, end: self.back(end).0, bare_arm: true, discarded: false }
+        Written {
+            start,
+            end: self.back(end).0,
+            bare_arm: true,
+            discarded: false,
+        }
     }
 
     /// Where the block or arm that ends at `end` opens: past its `{` or its `=>` (then `true`).
@@ -441,7 +595,9 @@ impl Source<'_> {
                 ')' | ']' | '}' => depth += 1,
                 '(' | '[' | '{' if depth == 0 => return Some((i + 1, false)),
                 '(' | '[' | '{' => depth -= 1,
-                '>' if depth == 0 && k > 0 && code[k - 1] == (i - 1, '=') => return Some((i + 1, true)),
+                '>' if depth == 0 && k > 0 && code[k - 1] == (i - 1, '=') => {
+                    return Some((i + 1, true))
+                }
                 _ => {}
             }
         }
@@ -451,12 +607,15 @@ impl Source<'_> {
     /// The characters from `from` to `to` that are neither in a comment nor in a string.
     fn code(&self, from: usize, to: usize) -> impl Iterator<Item = (usize, char)> + '_ {
         let mut skip = self.masked.partition_point(|&(_, e)| e <= from);
-        self.text[from..to].char_indices().map(move |(i, c)| (from + i, c)).filter(move |&(i, _)| {
-            while self.masked.get(skip).is_some_and(|&(_, e)| e <= i) {
-                skip += 1;
-            }
-            !self.masked.get(skip).is_some_and(|&(s, _)| s <= i)
-        })
+        self.text[from..to]
+            .char_indices()
+            .map(move |(i, c)| (from + i, c))
+            .filter(move |&(i, _)| {
+                while self.masked.get(skip).is_some_and(|&(_, e)| e <= i) {
+                    skip += 1;
+                }
+                !self.masked.get(skip).is_some_and(|&(s, _)| s <= i)
+            })
     }
 
     fn comment(&self, r: &&(usize, usize)) -> bool {
@@ -467,7 +626,12 @@ impl Source<'_> {
     fn forward(&self, mut at: usize) -> usize {
         loop {
             at = self.ix.skip_ws(at);
-            match self.masked.iter().filter(|r| self.comment(r)).find(|r| r.0 <= at && at < r.1) {
+            match self
+                .masked
+                .iter()
+                .filter(|r| self.comment(r))
+                .find(|r| r.0 <= at && at < r.1)
+            {
                 Some(r) => at = r.1,
                 None => return at,
             }
@@ -479,7 +643,12 @@ impl Source<'_> {
         let mut semicolon = false;
         loop {
             let trimmed = self.text[..at].trim_end();
-            match self.masked.iter().filter(|r| self.comment(r)).find(|r| r.0 < trimmed.len() && trimmed.len() <= r.1) {
+            match self
+                .masked
+                .iter()
+                .filter(|r| self.comment(r))
+                .find(|r| r.0 < trimmed.len() && trimmed.len() <= r.1)
+            {
                 Some(r) => at = r.0,
                 None if trimmed.ends_with(';') => {
                     semicolon = true;
@@ -493,13 +662,23 @@ impl Source<'_> {
 
 /// Two types that one value can have, as far as both are known.
 fn fits(a: Option<&Type>, b: Option<&Type>) -> bool {
-    let (Some(a), Some(b)) = (a, b) else { return true };
-    let number = |t: &Type| matches!(t, Type::Infer | Type::Int | Type::Int32 | Type::Uint | Type::Float) || matches!(t, Type::Custom(n) if crate::type_classification::is_numeric_type(n));
+    let (Some(a), Some(b)) = (a, b) else {
+        return true;
+    };
+    let number = |t: &Type| {
+        matches!(
+            t,
+            Type::Infer | Type::Int | Type::Int32 | Type::Uint | Type::Float
+        ) || matches!(t, Type::Custom(n) if crate::type_classification::is_numeric_type(n))
+    };
     match (a, b) {
         (Type::Infer, t) | (t, Type::Infer) => number(t) || *t == Type::Infer,
         (Type::Option(x), Type::Option(y)) | (Type::Vec(x), Type::Vec(y)) => inner(x, y),
         (Type::Result(x, e), Type::Result(y, f)) => inner(x, y) && inner(e, f),
-        _ => crate::ir::node::parser_type_to_base_type(a) == crate::ir::node::parser_type_to_base_type(b),
+        _ => {
+            crate::ir::node::parser_type_to_base_type(a)
+                == crate::ir::node::parser_type_to_base_type(b)
+        }
     }
 }
 

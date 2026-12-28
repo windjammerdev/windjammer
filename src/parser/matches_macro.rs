@@ -50,8 +50,18 @@ impl Parser {
             this.alloc_expr(Expression::Literal { value: Literal::Bool(b), location: this.current_location() })
         };
         let arms = vec![
-            MatchArm { pattern, guard, body: lit(self, true) },
-            MatchArm { pattern: Pattern::Wildcard, guard: None, body: lit(self, false) },
+            MatchArm {
+                pattern,
+                guard,
+                body: lit(self, true),
+                body_end: None,
+            },
+            MatchArm {
+                pattern: Pattern::Wildcard,
+                guard: None,
+                body: lit(self, false),
+                body_end: None,
+            },
         ];
         let stmt = self.alloc_stmt(Statement::Match {
             value,

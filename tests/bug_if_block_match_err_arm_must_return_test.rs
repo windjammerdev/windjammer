@@ -62,17 +62,39 @@ fn wj(program: &str, tag: &str, args: &[&str]) -> (bool, String) {
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
-    (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    (
+        o.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
 }
 
 #[test]
 fn if_block_match_err_arm_is_refused_by_every_command() {
     let program = format!("{PARSE_EDIT}{MAIN}");
-    for (tag, args) in [("check", &["check"][..]), ("interpret", &["run", "--interpret"]), ("compiled", &["run", "--compiled"]), ("build", &["build", "--no-cargo", "-o", "out"])] {
+    for (tag, args) in [
+        ("check", &["check"][..]),
+        ("interpret", &["run", "--interpret"]),
+        ("compiled", &["run", "--compiled"]),
+        ("build", &["build", "--no-cargo", "-o", "out"]),
+    ] {
         let (ok, text) = wj(&program, tag, args);
-        assert!(!ok && text.contains("WJ0003"), "`wj {}` accepted a lost `match` value:\n{text}", args.join(" "));
-        assert!(text.contains("write `return match ..`") && text.contains("write `let _ = match ..`"), "{text}");
-        assert!(!text.contains("id 1") && !text.contains("error unknown verb"), "the program ran:\n{text}");
+        assert!(
+            !ok && text.contains("WJ0003"),
+            "`wj {}` accepted a lost `match` value:\n{text}",
+            args.join(" ")
+        );
+        assert!(
+            text.contains("write `return match ..`") && text.contains("write `let _ = match ..`"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("id 1") && !text.contains("error unknown verb"),
+            "the program ran:\n{text}"
+        );
     }
 }
 
@@ -80,7 +102,11 @@ fn if_block_match_err_arm_is_refused_by_every_command() {
 fn if_block_match_err_arm_rewritten_runs_the_same_in_both_engines() {
     let program = format!("{PARSE_EDIT}{MAIN}");
     for (word, expect) in [("return ", "id 1"), ("let _ = ", "error unknown verb")] {
-        let rewritten = program.replacen("        match parse_id", &format!("        {word}match parse_id"), 1);
+        let rewritten = program.replacen(
+            "        match parse_id",
+            &format!("        {word}match parse_id"),
+            1,
+        );
         let (ok, text) = wj(&rewritten, "rewritten", &["run", "--verify"]);
         assert!(ok && text.contains(expect), "{word}:\n{text}");
     }

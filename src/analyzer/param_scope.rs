@@ -119,8 +119,18 @@ fn prune_statement<'ast>(name: &str, stmt: &'ast Statement<'ast>) -> Option<&'as
                                 Expression::Block { is_unsafe, location, .. } => (*is_unsafe, location.clone()),
                                 other => (false, other.location()),
                             };
-                            let block: &'ast Expression<'ast> = Box::leak(Box::new(Expression::Block { statements, is_unsafe, location: loc }));
-                            MatchArm { pattern: arm.pattern.clone(), guard: arm.guard, body: block }
+                            let block: &'ast Expression<'ast> =
+                                Box::leak(Box::new(Expression::Block {
+                                    statements,
+                                    is_unsafe,
+                                    location: loc,
+                                }));
+                            MatchArm {
+                                pattern: arm.pattern.clone(),
+                                guard: arm.guard,
+                                body: block,
+                                body_end: arm.body_end.clone(),
+                            }
                         }
                         None => arm.clone(),
                     }

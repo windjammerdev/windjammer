@@ -260,7 +260,11 @@ impl<'f> Walker<'f> {
         for (i, s) in stmts.iter().enumerate() {
             let last = i + 1 == stmts.len();
             self.tail = leaves.clone().filter(|_| last);
-            let ends = if last { self.enter_last(dropped, stmts) } else { None };
+            let ends = if last {
+                self.enter_last(dropped, stmts)
+            } else {
+                None
+            };
             self.before = i.checked_sub(1).and_then(|p| stmts[p].location());
             self.stmt(s, ends);
         }
@@ -386,7 +390,11 @@ impl<'f> Walker<'f> {
             }
             Statement::If { condition, then_block, else_block, .. } => {
                 self.expr(condition);
-                self.dropped = if else_block.is_none() { Some(Dropped::Block(Place::If)) } else { branch };
+                self.dropped = if else_block.is_none() {
+                    Some(Dropped::Block(Place::If))
+                } else {
+                    branch
+                };
                 self.block(then_block, tail.clone());
                 if let Some(b) = else_block {
                     self.dropped = branch;
@@ -396,7 +404,7 @@ impl<'f> Walker<'f> {
             Statement::Match { value, arms, .. } => {
                 let branch = branch.or_else(|| self.if_let(s));
                 self.expr(value);
-                for (n, arm) in arms.iter().enumerate() {
+                for arm in arms.iter() {
                     self.scopes.push(Vec::new());
                     self.bind_pattern(&arm.pattern, None, Kind::Other, false, &None);
                     if let Some(g) = arm.guard {
@@ -404,7 +412,7 @@ impl<'f> Walker<'f> {
                     }
                     match arm.body {
                         Expression::Block { .. } => self.dropped = branch,
-                        body => self.leaf(ends, &at, Some(n), body),
+                        body => self.leaf(ends, &at, Some(arm.body_end.clone()), body),
                     }
                     match &tail {
                         Some(how) => self.value(arm.body, how.clone()),
@@ -692,7 +700,11 @@ impl<'f> Walker<'f> {
     /// a type parameter.
     pub(super) fn method_owner(&self, recv: &Type, method: &str) -> Option<String> {
         let bound = match strip_refs(recv) {
-            Type::Generic(n) | Type::Custom(n) => self.bounds.get(n).and_then(|b| b.iter().find(|t| self.facts.method(t, method).is_some()).cloned()),
+            Type::Generic(n) | Type::Custom(n) => self.bounds.get(n).and_then(|b| {
+                b.iter()
+                    .find(|t| self.facts.method(t, method).is_some())
+                    .cloned()
+            }),
             _ => None,
         };
         bound.or_else(|| user_type(self.facts, recv).map(str::to_string))
@@ -711,10 +723,14 @@ impl<'f> Walker<'f> {
                 return;
             }
         }
-        let Some(recv) = types::type_of(self.facts, self, object) else { return };
+        let Some(recv) = types::type_of(self.facts, self, object) else {
+            return;
+        };
         if let Some(owner) = self.method_owner(&recv, method).as_deref() {
             self.function_takes(Some(owner), method, arguments);
-            let Some(c) = self.facts.method(owner, method).cloned() else { return };
+            let Some(c) = self.facts.method(owner, method).cloned() else {
+                return;
+            };
             if c.changes_receiver && !is_reference(&recv) {
                 self.changed_through(object, Change::Method(method.to_string()));
             }

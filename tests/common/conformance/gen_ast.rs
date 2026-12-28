@@ -139,8 +139,20 @@ fn print_stmt(s: &Stmt, depth: usize, lp: usize, pad: &str, n: &Names, out: &mut
             writeln!(out, "{pad}{p}s{si}.{} = {}", if *a { "a" } else { "b" }, print_expr(e, n)).unwrap()
         }
         Stmt::CopyStruct(d, s) => writeln!(out, "{pad}{p}s{d} = {p}s{s}").unwrap(),
-        Stmt::VecSet(i, e) => writeln!(out, "{pad}{p}vec[{}] = {}", idx(&print_expr(i, n)), print_expr(e, n)).unwrap(),
-        Stmt::MapInsert(k, e) => writeln!(out, "{pad}let _ = {p}m.insert({}, {})", print_expr(k, n), print_expr(e, n)).unwrap(),
+        Stmt::VecSet(i, e) => writeln!(
+            out,
+            "{pad}{p}vec[{}] = {}",
+            idx(&print_expr(i, n)),
+            print_expr(e, n)
+        )
+        .unwrap(),
+        Stmt::MapInsert(k, e) => writeln!(
+            out,
+            "{pad}let _ = {p}m.insert({}, {})",
+            print_expr(k, n),
+            print_expr(e, n)
+        )
+        .unwrap(),
         Stmt::Tmp(t, e) => writeln!(out, "{pad}let {p}t{t} = {}", print_expr(e, n)).unwrap(),
         Stmt::Check(e) => writeln!(out, "{pad}println(\"{{}}\", {})", print_expr(e, n)).unwrap(),
         Stmt::Block(b) => {
