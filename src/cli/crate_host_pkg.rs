@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 pub struct PkgCrate {
     /// Cargo name and directory name under the host's `pkgs/` (`wj_pkg_<crate>`).
     pub dir_name: String,
+    /// Directory of the package whose Rust it mounts.
+    pub pkg_dir: PathBuf,
     pub cargo_toml: String,
     pub lib_rs: String,
     /// Every Rust file the crate mounts (their contents are part of the host key).
@@ -65,20 +67,17 @@ impl PkgHalves {
 }
 
 /// The packages whose Rust half the program can reach: the root package (named by its library name) and every
-/// Windjammer path dependency, `(crate name, package directory)`.
-fn packages(project_root: &Path) -> Vec<(String, PathBuf)> {
+/// Windjammer package its dependency graph holds, direct or not, `(crate name, package directory)`. It is the graph
+/// the compiled build and the interpreter's loader use, so a package whose `.wj` code is loaded is never left out here.
+/// A graph that cannot be resolved is a note, and leaves the root package alone.
+fn packages(project_root: &Path, notes: &mut Vec<String>) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     if let Some(name) = crate::module_system::project::own_lib_name(project_root) {
         out.push((name, project_root.to_path_buf()));
     }
-    if let Ok(nodes) = crate::package::graph::resolve(project_root) {
-        for n in nodes.into_iter().filter(|n| n.kind == crate::package::graph::DepKind::Windjammer) {
-            if let Some(root) = n.root.clone() {
-                if !out.iter().any(|(_, d)| d == &root) {
-                    out.push((n.crate_name(), root));
-                }
-            }
-        }
+    match crate::package::graph::build_order(project_root) {
+        Ok(steps) => out.extend(steps.into_iter().map(|s| (s.node.crate_name(), s.node.root.unwrap_or(s.dir)))),
+        Err(e) => notes.push(format!("the Rust half of the dependencies of `{}` is not served, because its package graph cannot be resolved: {e}", project_root.display())),
     }
     out
 }
@@ -316,6 +315,11 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
     if sigs.is_empty() {
         return;
     }
+    // one crate name is one generated crate: a second package of that name would overwrite the first one's
+    if let Some(first) = out.crates.iter().find(|c| c.dir_name == dir_name) {
+        out.notes.push(format!("the Rust half of `{}` is not served: another package of the program, {}, is also named `{krate}`; give one of them another name", dir.display(), first.pkg_dir.display()));
+        return;
+    }
     let mut sources: Vec<String> = inputs.iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect();
     sources.push(lib_rs.clone());
     let mut cargo_toml = format!("[package]\nname = \"{dir_name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[lib]\npath = \"lib.rs\"\n\n[dependencies]\n");
@@ -324,13 +328,19 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
         cargo_toml.push('\n');
     }
     out.sigs.extend(sigs);
-    out.crates.push(PkgCrate { dir_name, cargo_toml, lib_rs, inputs });
+    out.crates.push(PkgCrate {
+        dir_name,
+        pkg_dir: dir.to_path_buf(),
+        cargo_toml,
+        lib_rs,
+        inputs,
+    });
 }
 
 /// The Rust halves of the packages of the program rooted at `project_root`.
 pub fn collect(project_root: &Path) -> PkgHalves {
     let mut out = PkgHalves::default();
-    for (krate, dir) in packages(project_root) {
+    for (krate, dir) in packages(project_root, &mut out.notes) {
         package_half(&krate, &dir, &mut out);
     }
     out

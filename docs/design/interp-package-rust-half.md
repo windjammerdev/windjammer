@@ -28,8 +28,10 @@ dependencies, but a package's own Rust half is not a dependency, so the ADR did 
 
 The crate host serves the Rust half too. This is ADR-0031 option A with one more input; it needs no new mechanism.
 
-- **What is served.** The root package and every Windjammer path dependency (`package::graph`) contribute their Rust
-  half when they have a `Cargo.toml`.
+- **What is served.** The root package and every Windjammer package of its dependency graph, direct or indirect
+  (`package::graph::build_order`, the graph `wj build` uses), contribute their Rust half when they have a `Cargo.toml`.
+  When two packages have one name, the first in that graph (the root package before its dependencies) is served, and
+  a warning names both.
   - Rust modules: the `mod X;` items of the Cargo library root (`[lib] path`, else `src/lib.rs`) that resolve to
     `X.rs` or `X/mod.rs` and that the package's `.wj` files name as `crate::X`. A Windjammer module named `X` wins.
   - Externs: the package's `extern fn` declarations, when it has an `ffi/` or `src/ffi/` directory. This is the same
