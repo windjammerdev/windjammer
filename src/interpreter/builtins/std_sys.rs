@@ -2,15 +2,13 @@
 //! remaining `std::strings` helpers. Semantics mirror `crates/windjammer-runtime` (same results,
 //! same error strings: they are the host's `io::Error` texts).
 
+use super::std_data::s;
 use super::*;
 use crate::interpreter::native::{downcast, Native};
+use crate::interpreter::process_core;
 use rand::{Rng as _, SeedableRng};
 use std::any::Any;
 use std::path::Path;
-
-fn s(v: &str) -> Value {
-    Value::str(v.to_string())
-}
 
 /// Write `data` to `path` (create and truncate, or append) under the capability gate: the decision is made on the parent
 /// directory's descriptor and the file is opened relative to it (`Grant::open_write`); without a gate the write is by name.
@@ -365,37 +363,36 @@ fn register_fs(r: &mut Registry) {
 
 fn register_process_and_random(r: &mut Registry) {
     r.func("process::pid", |_, _| Ok(Value::Int(std::process::id() as i128, IntTy::I64)));
-    r.func("process::run", |_, a| run_command(arg_str(&a, 0, "run")?.as_str(), &[]));
+    r.type_name("ProcessCommand");
     r.func("process::run_with_args", |it, a| {
-        let args: Vec<String> = it
-            .to_items(arg(&a, 1, "run_with_args")?)?
-            .iter()
-            .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
-            .collect();
-        run_command(arg_str(&a, 0, "run_with_args")?.as_str(), &args)
+        let args = string_items(it, arg(&a, 1, "run_with_args")?)?;
+        Ok(run_command(
+            it,
+            arg_str(&a, 0, "run_with_args")?.as_str(),
+            &args,
+            None,
+        ))
     });
-    // the child starts in `dir` (argument 0, already absolute against the program's directory); the gate has checked it as an `fs.read` use
-    r.func("process::run_in_dir", |it, a| {
-        let args: Vec<String> = it
-            .to_items(arg(&a, 2, "run_in_dir")?)?
-            .iter()
-            .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
-            .collect();
-        // a relative program with a separator would run from `dir`, not from where the `process` grant matched it
-        let program = arg_str(&a, 1, "run_in_dir")?;
-        let has_sep = program.contains('/') || (cfg!(windows) && program.contains('\\'));
-        if has_sep && !std::path::Path::new(program.as_str()).is_absolute() {
-            return Ok(Value::err(Value::str(format!("run_in_dir: the relative program `{program}` would resolve inside the child's directory; pass an absolute path or a bare program name"))));
-        }
-        let out = std::process::Command::new(program.as_str())
-            .current_dir(arg_str(&a, 0, "run_in_dir")?.as_str())
-            .args(&args)
-            .output();
-        Ok(match out {
-            Ok(o) if o.status.success() => Value::ok(Value::str(String::from_utf8_lossy(&o.stdout).to_string())),
-            Ok(o) => Value::err(Value::str(String::from_utf8_lossy(&o.stderr).to_string())),
-            Err(e) => Value::err(Value::str(e.to_string())),
-        })
+    r.func("process::command", |it, a| {
+        let program = arg_str(&a, 0, "command")?.to_string();
+        let args = string_items(it, arg(&a, 1, "command")?)?;
+        Ok(Value::Native(Rc::new(ProcessCommandObj {
+            program,
+            args,
+            cwd: None,
+        })))
+    });
+    r.native("ProcessCommand", "cwd", |_, v, a| {
+        let c = pcmd(v)?;
+        let dir = arg_str(&a, 0, "cwd")?.to_string();
+        Ok(Value::Native(Rc::new(ProcessCommandObj {
+            program: c.program.clone(),
+            args: c.args.clone(),
+            cwd: Some(dir),
+        })))
+    });
+    r.native("ProcessCommand", "run", |it, v, _| {
+        run_described(it, pcmd(v)?)
     });
 
     r.func("random::range", |it, a| {
@@ -656,19 +653,122 @@ fn glob_match(pattern: &str, path: &str) -> bool {
     segs(&segments(pattern), &segments(path))
 }
 
-fn run_command(program: &str, args: &[String]) -> R {
-    // the same parse the capability gate used to decide which program this is (scope_match::parse_command)
-    let out = if args.is_empty() {
-        let (prog, argv) = crate::ir::effect_facts::scope_match::parse_command(program);
-        std::process::Command::new(prog).args(argv).output()
-    } else {
-        std::process::Command::new(program).args(args).output()
+/// A child process under construction: `process::command(program, args)`, then `.cwd(dir)`, then `.run()`.
+struct ProcessCommandObj {
+    program: String,
+    args: Vec<String>,
+    cwd: Option<String>,
+}
+impl Native for ProcessCommandObj {
+    fn type_name(&self) -> &'static str {
+        "ProcessCommand"
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+fn pcmd(v: &Value) -> R<&ProcessCommandObj> {
+    downcast::<ProcessCommandObj>(v).ok_or_else(|| semantic("expected a ProcessCommand"))
+}
+
+fn string_items(it: &mut Interpreter, v: Value) -> R<Vec<String>> {
+    Ok(it
+        .to_items(v)?
+        .iter()
+        .filter_map(|v| {
+            if let Value::Str(x) = v {
+                Some((**x).clone())
+            } else {
+                None
+            }
+        })
+        .collect())
+}
+
+/// Run a child to completion: (status, stdout, stderr). It starts in `cwd` when one is given, else in the program's
+/// working directory (the one `fs::set_current_dir` set: the interpreter keeps that per run, the process's own never
+/// moves). `Err` when the program cannot start or its output is not valid UTF-8 (`process_core`, shared with the compiled
+/// runtime).
+fn exec(
+    it: &mut Interpreter,
+    program: &str,
+    args: &[String],
+    cwd: Option<&str>,
+) -> Result<(i32, String, String), String> {
+    let mut cmd = match cwd {
+        // a relative directory is relative to the program's working directory, and a relative program path with a
+        // separator is refused, as in the compiled runtime
+        Some(dir) => {
+            let here = it
+                .current_dir_io()
+                .map_err(|e| process_core::start_error(program, e))?;
+            process_core::refuse_relative_program(program)?;
+            let mut cmd = std::process::Command::new(process_core::program_to_run(Some(&here), program, args)?);
+            cmd.current_dir(here.join(dir));
+            cmd
+        }
+        None => {
+            let mut cmd = std::process::Command::new(process_core::program_to_run(it.current_dir_io().ok().as_deref(), program, args)?);
+            it.start_in_cwd(&mut cmd);
+            cmd
+        }
     };
-    Ok(match out {
-        Ok(o) if o.status.success() => Value::ok(Value::str(String::from_utf8_lossy(&o.stdout).to_string())),
-        Ok(o) => Value::err(Value::str(String::from_utf8_lossy(&o.stderr).to_string())),
-        Err(e) => Value::err(Value::str(e.to_string())),
-    })
+    cmd.args(args);
+    let o = cmd
+        .output()
+        .map_err(|e| process_core::start_error(program, e))?;
+    let (stdout, stderr) = process_core::decode_output(program, o.stdout, o.stderr)?;
+    Ok((o.status.code().unwrap_or(-1), stdout, stderr))
+}
+
+/// `ProcessOutput` for a finished child, whatever its exit status; `Err` as `exec` says.
+fn run_command(it: &mut Interpreter, program: &str, args: &[String], cwd: Option<&str>) -> Value {
+    match exec(it, program, args, cwd) {
+        Ok((status, stdout, stderr)) => Value::ok(Value::Struct(Rc::new(StructVal {
+            name: Rc::from("ProcessOutput"),
+            fields: vec![
+                (Rc::from("status"), Value::Int(status as i128, IntTy::I32)),
+                (Rc::from("stdout"), Value::str(stdout)),
+                (Rc::from("stderr"), Value::str(stderr)),
+            ],
+            copy: false,
+            uid: 0,
+        }))),
+        Err(e) => Value::err(Value::str(e)),
+    }
+}
+
+/// `ProcessCommand::run`: the child itself, or its one event under the effect port (`process::command` starts nothing, so
+/// it is not an event). A simulated world has no programs: it answers as it does for `process::run_with_args`.
+fn run_described(it: &mut Interpreter, c: &ProcessCommandObj) -> R {
+    use crate::interpreter::effect_port::{sim, Kind};
+    if let Some(dir) = c.cwd.as_deref() {
+        // the child starts there, so the directory is read under the file-system grant like any path (as the compiled
+        // runtime's `ProcessCommand::run` does); a relative one is relative to the directory `fs::set_current_dir` chose
+        let at = match it.current_dir_io() {
+            Ok(here) => here.join(dir),
+            Err(_) => std::path::PathBuf::from(dir),
+        };
+        it.cap_decide(&crate::ir::effect_facts::EffectKind::FsRead, Some(&at.to_string_lossy()))?;
+    }
+    let Some(kind) = it.port_kind() else {
+        return Ok(run_command(it, &c.program, &c.args, c.cwd.as_deref()));
+    };
+    let mut asked = vec![
+        s(&c.program),
+        Value::vec(c.args.iter().map(|a| s(a)).collect()),
+    ];
+    if kind == Kind::Simulate {
+        return sim::answer(it, "process::run_with_args", asked);
+    }
+    asked.push(Value::option(c.cwd.as_deref().map(s)));
+    it.port_call_with(
+        "process",
+        "process::ProcessCommand::run",
+        &asked,
+        &mut |it, _| Ok(run_command(it, &c.program, &c.args, c.cwd.as_deref())),
+    )
 }
 
 impl Interpreter {

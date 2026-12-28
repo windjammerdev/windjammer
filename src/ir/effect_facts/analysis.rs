@@ -252,6 +252,13 @@ pub fn analyze_with(r: &ResolvedProgram<'_>, crates: &super::crates::CrateEffect
             edges.entry(owner).or_default().push(Edge { callee, site: site.clone(), name: name.to_string(), rule, idents: c.ident_args.clone() });
         };
         let mut direct: Vec<(EffectKind, Resource)> = Vec::new();
+        if c.kind == CallKind::Method && matches!(c.res, Res::Unresolved(Reason::NoMethodCandidate(_)) | Res::MethodCandidates(_)) {
+            // a std method that is a sink (`ProcessCommand.cwd`): the receiver's type is not known, so every method of
+            // that name and arity is a candidate (SPEC-EFF-006)
+            for uses in sinks::method_lookup(&c.callee, c.arg_count) {
+                direct.extend(resolve_uses(uses, c));
+            }
+        }
         match &c.res {
             Res::Unresolved(Reason::External(path)) | Res::Prim(path) => {
                 let full = full_path(path, &c.callee);
@@ -417,6 +424,11 @@ pub(super) fn sink_uses(path: &str, c: &crate::resolve::CallResolution) -> Vec<(
         return vec![(EffectKind::User(sinks::mcp_effect_name(lit(0), lit(1))), Resource::None)];
     }
     let Some(uses) = sinks::lookup(path) else { return Vec::new() };
+    resolve_uses(uses, c)
+}
+
+/// A sink row's uses, with resources read from the call's literal arguments.
+fn resolve_uses(uses: &[sinks::SinkUse], c: &crate::resolve::CallResolution) -> Vec<(EffectKind, Resource)> {
     uses.iter()
         .map(|u| {
             let res = match u.res {
@@ -426,10 +438,6 @@ pub(super) fn sink_uses(path: &str, c: &crate::resolve::CallResolution) -> Vec<(
                 SinkRes::ScopeOptional => Resource::MintedOptional,
                 SinkRes::Arg(n) => match c.str_args.get(n) {
                     Some(Some(s)) => Resource::Lit(s.clone()),
-                    _ => Resource::Computed,
-                },
-                SinkRes::CmdArg(n) => match c.str_args.get(n) {
-                    Some(Some(s)) => Resource::Lit(super::scope_match::program_name(&super::scope_match::parse_command(s).0)),
                     _ => Resource::Computed,
                 },
             };
