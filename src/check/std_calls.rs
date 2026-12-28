@@ -64,7 +64,12 @@ pub fn dependency_refusals(root: &Path, out: &mut Vec<Diagnostic>) {
         }
         let parsed: Vec<(Vec<String>, Parsed)> = texts
             .into_iter()
-            .filter_map(|(text, f)| Some((f.module_path, super::front::parse(&f.file.display().to_string(), &text, &mut Vec::new())?)))
+            .filter_map(|(text, f)| {
+                Some((
+                    f.module_path,
+                    super::front::parse(&f.file.display().to_string(), &text, &mut Vec::new())?,
+                ))
+            })
             .collect();
         let inputs: Vec<_> = parsed
             .iter()
@@ -221,7 +226,13 @@ fn glob_use_clashes(lookups: &Lookups<'_, '_>, parsed: &[&Parsed], out: &mut Vec
         }
         for o in &c.offers {
             d = d.with_note(match &o.glob_location {
-                Some(l) => format!("`use {}` at {}:{} brings in `{}`", o.glob, l.file.display(), l.line, o.path),
+                Some(l) => format!(
+                    "`use {}` at {}:{} brings in `{}`",
+                    o.glob,
+                    l.file.display(),
+                    l.line,
+                    o.path
+                ),
                 None => format!("`use {}` brings in `{}`", o.glob, o.path),
             });
         }

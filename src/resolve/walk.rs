@@ -643,7 +643,12 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             Some((head, _)) => (head, Ns::Type),
             None => (written, Ns::Value),
         };
-        self.names.push(NameUse { module: self.ctx.module, name: name.to_string(), ns, location: e.location() });
+        self.names.push(NameUse {
+            module: self.ctx.module,
+            name: name.to_string(),
+            ns,
+            location: e.location(),
+        });
     }
 
     fn push(&mut self, e: &Expression<'_>, kind: CallKind, callee: String, argc: usize, res: Res) {

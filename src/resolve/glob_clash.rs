@@ -159,14 +159,25 @@ impl Lookups<'_, '_> {
             let key = (u.module, u.name.clone(), u.ns);
             if !offers_of.contains_key(&key) {
                 let offers = self.glob_offers(u.module, &u.name, u.ns, &mut |m| {
-                    declared_by.entry(m.to_string()).or_insert_with(|| declared(m)).clone()
+                    declared_by
+                        .entry(m.to_string())
+                        .or_insert_with(|| declared(m))
+                        .clone()
                 });
                 offers_of.insert(key.clone(), offers);
             }
             let offers = &offers_of[&key];
-            let place = u.location.as_ref().map(|l| (l.file.clone(), l.line, l.column));
+            let place = u
+                .location
+                .as_ref()
+                .map(|l| (l.file.clone(), l.line, l.column));
             if offers.len() >= 2 && seen.insert((key, place)) {
-                out.push(GlobUseClash { module: u.module, name: u.name, location: u.location, offers: offers.clone() });
+                out.push(GlobUseClash {
+                    module: u.module,
+                    name: u.name,
+                    location: u.location,
+                    offers: offers.clone(),
+                });
             }
         }
         out
@@ -175,10 +186,24 @@ impl Lookups<'_, '_> {
     /// What each module-level glob of `module` offers for `name` in `ns`, one entry per distinct meaning: a program glob
     /// the definitions its module has of the name, a std glob the std path when std declares the name. Nothing when the
     /// module's own item or a named import binds the name, which beats every glob.
-    fn glob_offers(&self, module: DefId, name: &str, ns: Ns, declared: &mut dyn FnMut(&str) -> Vec<String>) -> Vec<GlobOffer> {
+    fn glob_offers(
+        &self,
+        module: DefId,
+        name: &str,
+        ns: Ns,
+        declared: &mut dyn FnMut(&str) -> Vec<String>,
+    ) -> Vec<GlobOffer> {
         let scope = &self.modules[&module];
-        let own = scope.items.get(name).is_some_and(|ds| ds.iter().any(|d| accepts(self.defs.get(*d), ns)));
-        if own || scope.uses.iter().any(|u| u.binding == Binding::Named(name.to_string())) {
+        let own = scope
+            .items
+            .get(name)
+            .is_some_and(|ds| ds.iter().any(|d| accepts(self.defs.get(*d), ns)));
+        if own
+            || scope
+                .uses
+                .iter()
+                .any(|u| u.binding == Binding::Named(name.to_string()))
+        {
             return Vec::new();
         }
         // a glob of a module outside the program never brings in a declared prelude name (`lookup_globs`)
@@ -209,7 +234,11 @@ impl Lookups<'_, '_> {
             }
             for path in paths {
                 if !out.iter().any(|o| o.path == path) {
-                    out.push(GlobOffer { path, glob: written.clone(), glob_location: glob.location.clone() });
+                    out.push(GlobOffer {
+                        path,
+                        glob: written.clone(),
+                        glob_location: glob.location.clone(),
+                    });
                 }
             }
         }

@@ -64,7 +64,10 @@ fn lone(source: &str) -> tempfile::TempDir {
 /// paths the diagnostic names (the std path, and each glob's candidate).
 fn assert_refused(what: &str, (ok, out): (bool, String), at: &str, names: &[&str]) {
     assert!(!ok, "{what} must refuse the clash:\n{out}");
-    assert!(out.contains("error[WJ0215]"), "{what} reports the error:\n{out}");
+    assert!(
+        out.contains("error[WJ0215]"),
+        "{what} reports the error:\n{out}"
+    );
     assert!(out.contains(at), "{what} names the place ({at}):\n{out}");
     for name in names {
         assert!(out.contains(name), "{what} names `{name}`:\n{out}");
@@ -244,7 +247,10 @@ fn assert_use_refused(src: &str, at: &str, names: &[&str]) {
     let dir = lone(src);
     assert_refused("wj check", wj(dir.path(), &["check", "main.wj"]), at, names);
     let (ok, out) = wj(dir.path(), &["run", "--interpret", "--no-lint", "main.wj"]);
-    assert!(!ok && out.contains("error[WJ0215]"), "the interpreter refuses it too:\n{out}");
+    assert!(
+        !ok && out.contains("error[WJ0215]"),
+        "the interpreter refuses it too:\n{out}"
+    );
 }
 
 /// Two program globs offer the `pick` the program calls: which one it means is not written anywhere, so the use is an
@@ -258,7 +264,11 @@ fn two_program_globs_offering_a_used_name_are_refused() {
 /// 3872470d: a std glob's name was never a candidate, so the last glob silently won).
 #[test]
 fn two_std_globs_offering_a_used_name_are_refused() {
-    assert_use_refused(TWO_STD_GLOBS, "main.wj:5", &["std::strings::split", "std::regex::split"]);
+    assert_use_refused(
+        TWO_STD_GLOBS,
+        "main.wj:5",
+        &["std::strings::split", "std::regex::split"],
+    );
 }
 
 /// Two globs that offer the same name are fine while the program does not use it: program + program, std + std and
@@ -267,8 +277,14 @@ fn two_std_globs_offering_a_used_name_are_refused() {
 fn control_two_globs_offering_an_unused_name_compile() {
     let program_and_std = "mod shapes {\n    pub fn sqrt(x: float) -> float {\n        x\n    }\n}\n\nuse shapes::*\nuse std::math::*\n\nfn main() {\n    println(\"${PI}\")\n}\n";
     for (shape, src) in [
-        ("program + program", TWO_PROGRAM_GLOBS.replace("${pick()}", "ok")),
-        ("std + std", TWO_STD_GLOBS.replace("split(\"a,b\", \",\")", "vec![1, 2]")),
+        (
+            "program + program",
+            TWO_PROGRAM_GLOBS.replace("${pick()}", "ok"),
+        ),
+        (
+            "std + std",
+            TWO_STD_GLOBS.replace("split(\"a,b\", \",\")", "vec![1, 2]"),
+        ),
         ("program + std", program_and_std.to_string()),
     ] {
         let dir = lone(&src);
