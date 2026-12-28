@@ -804,19 +804,28 @@ fn the_inlinepure_gate_fires() {
 }
 
 /// Each obligation of the pure inline with a program its mutant changes (loops enter machine code at once).
-/// `pureshadow` changes the output. `pureguard` and `puremut` are defense in depth: the widths the retag would write are
+/// `pureshadow` and `widekind` change the output. `pureguard` and `puremut` are defense in depth: the widths the retag would write are
 /// the ones the literals already read as here, and no lowered body can mutate a parameter, so they change
 /// the debug verdict only (`pureguard`: the unit no longer leaves for the walker's in-place retag, `jitexit` and
 /// `vecretag` drop; `puremut`: the refusal line).
 #[cfg(debug_assertions)]
 #[test]
 fn every_pure_inline_mutant_changes_a_program() {
-    let shadow: &[(&str, &str, &str, fn(&str) -> bool)] = &[(
-        "pureshadow",
-        "jit_inline_pure_shadow.wj",
-        "the shadowed call is refused",
-        |e| e.contains("not a registered module-function call"),
-    )];
+    let shadow: &[(&str, &str, &str, fn(&str) -> bool)] = &[
+        (
+            "pureshadow",
+            "jit_inline_pure_shadow.wj",
+            "the shadowed call is refused",
+            |e| e.contains("not a registered module-function call"),
+        ),
+        // integer literals bound to `Vec<f64>` with no guard: the helper divides the integers
+        (
+            "widekind",
+            "jit_inline_pure_literals_kind.wj",
+            "a pure helper inlines",
+            |e| counter(e, "inlinepure") > 0,
+        ),
+    ];
     each_changes_its_program(shadow, HOT0);
     let verdicts: [(&str, &str, &str, fn(&Run) -> bool); 2] = [
         ("pureguard", "jit_inline_pure_coerce.wj", "a pure helper inlines", |r| counter(&r.err, "inlinepure") > 0),

@@ -26,7 +26,8 @@
 //! depth check the call stands for is the unit-entry stack check that `inline_call` already uses (`osr::execute`).
 //! Counter `inlinepure` (units with at least one pure inline); `nofast-inlinepure` (debug builds) leaves the call to
 //! the closures. Test-only mutants: `pureshadow` (callee found by name in the module), `puremut` (a mutated
-//! parameter is not refused), `purestore` (a callee that stores is inlined), `pureguard` (no first-element check on a vector argument).
+//! parameter is not refused), `purestore` (a callee that stores is inlined), `pureguard` (no first-element check on a vector argument),
+//! `widekind` (a vector binds with no guard whatever the number kind of its elements).
 
 use super::kinds::{Class, Elem, Ty};
 use super::lower::{Bind, Lo, Val, E};
@@ -174,6 +175,11 @@ impl Lo<'_, '_> {
         let Some(t) = self.vec_elem(t) else {
             return false;
         };
+        // mutant `widekind`: the vector's class is not compared with the parameter's number kind
+        if super::kinds::mutant(self.it, "widekind") {
+            return IntTy::from_type(&t) == Some(IntTy::I64)
+                || type_is_float(&t) == Some(FloatTy::F64);
+        }
         let Class::Vec(Elem::Scalar(e)) = c else {
             return false;
         };

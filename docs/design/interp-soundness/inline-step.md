@@ -135,7 +135,7 @@ for a module function. Counter: `inlinepure` (units with a pure inline); `nofast
 
 Pinned by the `jit_inline_pure_*.wj` programs in `tests/interpreter_jit_inline_step_test.rs`: walker parity with the
 switches on and off, default and eager hotness; the `inlinepure` counter on exactly the inlined programs (firing gate
-`nofast-inlinepure`); mutants `pureshadow`, `pureguard`, `puremut`, `purestore`.
+`nofast-inlinepure`); mutants `pureshadow`, `pureguard`, `puremut`, `purestore`, `widekind`.
 
 ### Untyped literals
 `let mut i = 0`, `v.push(i)` leaves elements whose width tag says "untyped literal" in a vector declared `Vec<int>`.
@@ -143,7 +143,7 @@ Bound to a `Vec<int>` parameter, the walker retags them at the call. A guard tha
 machine code trips once for every such vector, and after `MAX_UNPLANNED` of them the unit is given up, although no
 value ever changes. So a vector of 64-bit numbers or their literals, bound to a parameter of the same number kind, binds with no guard
 (`inline_pure.rs`, `Arg::Wide`, `Lo::wide`). Counter: `widebind` (units that read untyped literals this way);
-`nofast-widebind` guards them like any other vector.
+`nofast-widebind` guards them like any other vector; mutant `widekind` drops the kind comparison of item 1.
 1. Which bindings. The declared parameter type, aliases resolved and references followed, is a vector or array of
    `int`, `i64` or `f64`, and the vector's class (what its first element held when the unit was compiled, checked at
    unit entry) is a number of the same kind: an integer (an untyped literal or `int`) for `int` or `i64`, a float (an
