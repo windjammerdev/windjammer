@@ -72,8 +72,6 @@ pub struct FloatInference {
     source_root: Option<(std::path::PathBuf, std::path::PathBuf)>,
     /// Current impl block type (for resolving `self` field access)
     current_impl_type: Option<String>,
-    /// Variable element types: var_name → element_type (for Vec<T>, HashMap<K,V>)
-    var_element_types: HashMap<String, Type>,
     /// Const/static types: name → Type (for const F: f32 = 1.0)
     const_types: crate::type_inference::const_table::ConstTable,
     /// File being collected (const lookups resolve to this file's own declarations first).
@@ -115,7 +113,6 @@ impl FloatInference {
             expr_id_cache: HashMap::new(),
             source_root: None,
             current_impl_type: None,
-            var_element_types: HashMap::new(),
             const_types: Default::default(),
             current_file_name: String::new(),
             external_crate_metadata_paths: std::collections::HashMap::new(),
@@ -169,6 +166,14 @@ impl FloatInference {
             self.current_file_id = id;
             id
         }
+    }
+
+    /// Local-variable tables are keyed by name, so they must not outlive the function that declared them:
+    /// a typed `let lr: f32` in one function must not type an untyped `lr` in another.
+    fn begin_function_scope(&mut self) {
+        self.var_assignments.clear();
+        self.var_types.clear();
+        self.var_element_types.clear();
     }
 
     /// Set source text for debug output (extracts line context on type conflicts)
@@ -322,7 +327,7 @@ impl FloatInference {
         self.constraints.extend(other.constraints);
         self.inferred_types.extend(other.inferred_types);
         self.errors.extend(other.errors);
-        // Do not merge var_assignments / var_types / var_element_types — per-file scratch.
+        // Do not merge var_assignments / var_types — per-file scratch.
         self.const_types.extend(other.const_types);
         self.expr_id_cache.extend(other.expr_id_cache);
         self.next_seq_id = self.next_seq_id.max(other.next_seq_id);

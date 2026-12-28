@@ -63,7 +63,7 @@ error_panic_exit_code.wj	14b0d7b91b757098
 error_unwrap_or_expect.wj	348fbc4b15210e60
 from_conversion.wj	672967a86af56c6c
 generics_function.wj	54879235f1f0f38e
-generics_struct.wj	d0475e7d6fca599e
+generics_struct.wj	cb6f3d13c15f9e41
 hashmap_basics.wj	3b4d4c0340e31737
 hashmap_iterate_sorted.wj	2eb2715b4624137e
 hashmap_remove_update.wj	7e215c7ac0bbd144
