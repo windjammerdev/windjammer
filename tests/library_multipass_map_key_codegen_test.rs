@@ -640,3 +640,44 @@ pub fn make_f64_map_from_int(n: int) -> HashMap<i64, f64> {
 
     test.assert_compiles_without_error();
 }
+
+/// A library of several files that imports `std::collections`: an untyped `HashMap::new()` counter whose keys are
+/// `i64` and which is returned as `HashMap<i64, i64>` must count in `i64`. With the stub's `struct HashMap` in the
+/// struct table, `HashMap::new()` read as a call on a program struct, the solver lost the value type, and the count
+/// came out `i32`.
+#[test]
+fn test_library_multipass_untyped_hashmap_counter_beside_i64_is_i64() {
+    let mut test = MultiFileTest::new();
+    test.add_file(
+        "stats/tally.wj",
+        r#"
+use std::collections::HashMap
+
+pub fn tally(ids: Vec<i64>) -> HashMap<i64, i64> {
+    let mut counts = HashMap::new()
+    for id in ids {
+        let mut seen = 0
+        if let Some(c) = counts.get(id) {
+            seen = c
+        }
+        counts.insert(id, seen + 1)
+    }
+    counts
+}
+"#,
+    );
+    test.add_file(
+        "stats/scale.wj",
+        r#"
+pub fn scale(x: i64) -> i64 {
+    x * 2
+}
+"#,
+    );
+
+    let map = test.compile().expect("library multipass compile should succeed");
+    let rs = map.get("stats/tally.rs").expect("tally.rs generated");
+    assert!(!rs.contains("i32"), "the count must not be typed i32 beside an i64 key. Got:\n{rs}");
+
+    test.assert_compiles_without_error();
+}
