@@ -1,7 +1,7 @@
 //! `wj cache gc`, the machine-wide part of `wj cache status`, and the hook every `wj` invocation runs: register the
 //! cache root in use and start the daily GC in the background when it is due.
 
-use crate::cargo_cache::machine::{self, Gc, GcOptions, GcReport};
+use crate::cargo_cache::machine::{self, lease, Gc, GcOptions, GcReport};
 use crate::cargo_cache::{self, format_size};
 use anyhow::Result;
 use colored::*;
@@ -37,6 +37,7 @@ fn budget(home: &Path) -> Result<(u64, bool), String> {
 /// `wj cache gc-daily` when none ran within the day. Costs a few small file operations; never waits for the GC,
 /// prints nothing and cannot fail the command.
 pub fn on_invocation() -> Option<machine::Lease> {
+    carry_narration_into_leases();
     let home = index_home()?;
     let now = machine::now();
     let lease = machine::enter_root(&home, &cargo_cache::cache_root(), now);
@@ -44,6 +45,29 @@ pub fn on_invocation() -> Option<machine::Lease> {
         start_daily_gc();
     }
     lease
+}
+
+/// A lease's heartbeat thread runs with the narration state of the thread that took the lease. The cache defines
+/// the hand-off (`lease::HandOff`) and names no narration; this layer, which may depend on both, supplies it.
+struct CarryNarration(crate::narration::Narration);
+
+impl lease::HandOff for CarryNarration {
+    fn within(self: Box<Self>, work: Box<dyn FnOnce()>) {
+        self.0.within(work)
+    }
+}
+
+/// This thread's narration state, for the heartbeat thread of the lease it takes.
+fn narration_hand_off() -> Box<dyn lease::HandOff> {
+    Box::new(CarryNarration(crate::narration::current()))
+}
+
+/// Install the lease hand-off's narration (once per process): from here on every lease's heartbeat thread runs with
+/// the narration state of the thread that took the lease. Called by [`on_invocation`] (every command) and by the
+/// in-process build before it goes quiet (`widths_gate::caught_quietly`).
+pub fn carry_narration_into_leases() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| lease::carry_hand_offs_with(std::sync::Arc::new(narration_hand_off)));
 }
 
 fn start_daily_gc() {
@@ -229,4 +253,101 @@ pub fn execute_gc(dry_run: bool, adopt: &[PathBuf]) -> Result<()> {
         crate::nprintln!("{}", w.yellow());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    /// The heartbeat threads the probe ran on: thread name, and whether narration was quiet there.
+    type Seen = Arc<Mutex<Vec<(Option<String>, bool)>>>;
+
+    /// The narration hand-off, noting the thread it runs on and that thread's narration state inside it.
+    struct Probe {
+        carried: Box<dyn lease::HandOff>,
+        seen: Seen,
+    }
+
+    impl lease::HandOff for Probe {
+        fn within(self: Box<Self>, work: Box<dyn FnOnce()>) {
+            let Probe { carried, seen } = *self;
+            carried.within(Box::new(move || {
+                let name = std::thread::current().name().map(str::to_string);
+                seen.lock()
+                    .unwrap()
+                    .push((name, crate::narration::is_quiet()));
+                work()
+            }))
+        }
+    }
+
+    /// Take and give back a lease (quietly or not) with the narration hand-off behind the probe.
+    fn heartbeat_threads_seen(quiet: bool) -> Vec<(Option<String>, bool)> {
+        let tmp = tempfile::tempdir().unwrap();
+        let seen: Seen = Arc::default();
+        let noted = seen.clone();
+        let hand_offs: lease::Capture = Arc::new(move || {
+            Box::new(Probe {
+                carried: narration_hand_off(),
+                seen: noted.clone(),
+            }) as Box<dyn lease::HandOff>
+        });
+        let take = || {
+            lease::acquire_beating(
+                tmp.path(),
+                Duration::from_millis(5),
+                Some(hand_offs.clone()),
+            )
+        };
+        let held = if quiet {
+            crate::narration::quietly(take)
+        } else {
+            take()
+        };
+        // giving the lease back joins its heartbeat thread, whose note is written before its first beat
+        drop(held.expect("the lease"));
+        let notes = seen.lock().unwrap().clone();
+        notes
+    }
+
+    /// The lease hand-off goes through the hook and carries the taker's narration state: a lease taken inside a
+    /// quiet build beats on a quiet thread, and one taken loudly on a loud one (the control that shows the probe
+    /// reads the real state).
+    #[test]
+    fn a_lease_heartbeat_runs_with_the_narration_state_of_the_thread_that_took_it() {
+        let lease_thread = Some("wj-cache-lease".to_string());
+        assert_eq!(
+            heartbeat_threads_seen(true),
+            [(lease_thread.clone(), true)],
+            "a lease taken in a quiet build: its heartbeat thread must run inside the hand-off, quiet"
+        );
+        assert_eq!(
+            heartbeat_threads_seen(false),
+            [(lease_thread, false)],
+            "a lease taken loudly: its heartbeat thread must run inside the hand-off, loud"
+        );
+        assert!(!crate::narration::is_quiet(), "the quiet scope leaked out");
+    }
+
+    /// What every command installs carries the taker's narration state to another thread, and no further.
+    #[test]
+    fn the_installed_lease_hand_off_carries_narration() {
+        carry_narration_into_leases();
+        let capture = lease::installed().expect("the narration hand-off is installed");
+        let carried = crate::narration::quietly(|| capture());
+        let seen = std::thread::spawn(move || {
+            let inside = Arc::new(Mutex::new(None));
+            let noted = inside.clone();
+            carried.within(Box::new(move || {
+                *noted.lock().unwrap() = Some(crate::narration::is_quiet())
+            }));
+            let quiet_inside = *inside.lock().unwrap();
+            (quiet_inside, crate::narration::is_quiet())
+        })
+        .join()
+        .unwrap();
+        assert_eq!(seen, (Some(true), false));
+    }
 }
