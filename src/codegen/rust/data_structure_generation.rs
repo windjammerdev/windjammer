@@ -881,8 +881,10 @@ impl<'ast> CodeGenerator<'ast> {
                             return false;
                         }
                         match &p.type_ {
-                            Type::Reference(inner) => matches!(**inner, Type::String)
-                                || matches!(**inner, Type::Custom(ref name) if name == "str" || name == "string"),
+                            Type::Reference(inner) => {
+                                matches!(**inner, Type::String)
+                                    || matches!(**inner, Type::Custom(ref name) if name == "str")
+                            }
                             _ => false,
                         }
                     });
@@ -893,8 +895,7 @@ impl<'ast> CodeGenerator<'ast> {
                         let struct_name = self.current_struct_literal_name.as_deref().unwrap_or("");
                         if let Some(field_types) = self.lookup_struct_field_types(struct_name) {
                             if let Some(field_type) = field_types.get(field_name) {
-                                let field_is_string = matches!(field_type, Type::String)
-                                    || matches!(field_type, Type::Custom(ref n) if n == "string" || n == "String");
+                                let field_is_string = matches!(field_type, Type::String);
                                 if field_is_string {
                                     expr_str = string_utilities::coerce_expr_to_owned_string(&expr_str);
                                 }
@@ -907,8 +908,7 @@ impl<'ast> CodeGenerator<'ast> {
                         let struct_name = self.current_struct_literal_name.as_deref().unwrap_or("");
                         if let Some(field_types) = self.lookup_struct_field_types(struct_name) {
                             if let Some(field_type) = field_types.get(field_name) {
-                                let field_is_string = matches!(field_type, Type::String)
-                                    || matches!(field_type, Type::Custom(ref n) if n == "string" || n == "String");
+                                let field_is_string = matches!(field_type, Type::String);
                                 if field_is_string && !expr_str.ends_with(".to_string()") {
                                     expr_str = format!("{}.to_string()", expr_str);
                                 }
@@ -933,7 +933,6 @@ impl<'ast> CodeGenerator<'ast> {
                             .and_then(|fields| fields.get(field_name))
                             .is_some_and(|field_type| {
                                 matches!(field_type, Type::String)
-                                    || matches!(field_type, Type::Custom(ref n) if n == "string" || n == "String")
                             })
                             || !struct_name.is_empty();
                         if field_is_string {
@@ -950,8 +949,7 @@ impl<'ast> CodeGenerator<'ast> {
                         let struct_name = self.current_struct_literal_name.as_deref().unwrap_or("");
                         if let Some(field_types) = self.lookup_struct_field_types(struct_name) {
                             if let Some(field_type) = field_types.get(field_name) {
-                                let field_is_string = matches!(field_type, Type::String)
-                                    || matches!(field_type, Type::Custom(ref n) if n == "string" || n == "String");
+                                let field_is_string = matches!(field_type, Type::String);
                                 if field_is_string && !expr_str.ends_with(".clone()")
                                     && !expr_str.ends_with(".to_string()") {
                                         expr_str = format!("{}.clone()", expr_str);
@@ -975,8 +973,7 @@ impl<'ast> CodeGenerator<'ast> {
                         let struct_name = self.current_struct_literal_name.as_deref().unwrap_or("");
                         if let Some(field_types) = self.lookup_struct_field_types(struct_name) {
                             if let Some(field_type) = field_types.get(field_name) {
-                                let field_is_string = matches!(field_type, Type::String)
-                                    || matches!(field_type, Type::Custom(ref n) if n == "string" || n == "String");
+                                let field_is_string = matches!(field_type, Type::String);
                                 if field_is_string && !expr_str.ends_with(".clone()") {
                                     if expr_str.ends_with(".to_string()") {
                                         // Already coerced from &str → String
@@ -1085,13 +1082,7 @@ impl<'ast> CodeGenerator<'ast> {
                         let field_is_string = self
                             .lookup_struct_field_types(struct_name)
                             .and_then(|ft| ft.get(field_name))
-                            .is_some_and(|t| {
-                                matches!(t, Type::String)
-                                    || matches!(
-                                        t,
-                                        Type::Custom(ref n) if n == "string" || n == "String"
-                                    )
-                            });
+                            .is_some_and(|t| matches!(t, Type::String));
                         if field_is_string {
                             expr_str = format!("{}.into()", expr_str);
                         }

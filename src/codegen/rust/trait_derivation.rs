@@ -323,11 +323,7 @@ impl CodeGenerator<'_> {
             Type::Tuple(types) => types
                 .iter()
                 .any(|t| self.type_precludes_auto_debug_clone(t)),
-            Type::Custom(name)
-                if name == "String" || crate::type_classification::is_copy_primitive(name) =>
-            {
-                false
-            }
+            Type::Custom(name) if crate::type_classification::is_copy_primitive(name) => false,
             Type::Custom(name) => {
                 crate::type_classification::is_std_non_auto_debug_clone_type(name)
                     || self.trait_object_types.contains(name)
@@ -679,8 +675,7 @@ impl CodeGenerator<'_> {
             Type::Custom(name)
                 if matches!(
                     name.as_str(),
-                    "String"
-                        | "f32"
+                    "f32"
                         | "f64"
                         | "i8"
                         | "i16"
@@ -733,8 +728,7 @@ impl CodeGenerator<'_> {
             Type::Float => false,
             Type::Custom(name) if crate::type_classification::is_float_type(name) => false,
             Type::Custom(name)
-                if crate::type_classification::is_integer_type(name)
-                    || matches!(name.as_str(), "String" | "char") =>
+                if crate::type_classification::is_integer_type(name) || name == "char" =>
             {
                 true
             }
@@ -754,8 +748,7 @@ impl CodeGenerator<'_> {
             Type::Float => false,
             Type::Custom(name) if crate::type_classification::is_float_type(name) => false,
             Type::Custom(name)
-                if crate::type_classification::is_integer_type(name)
-                    || matches!(name.as_str(), "String" | "char") =>
+                if crate::type_classification::is_integer_type(name) || name == "char" =>
             {
                 true
             }
@@ -779,9 +772,7 @@ impl CodeGenerator<'_> {
             Type::Custom(name)
                 if matches!(
                     name.as_str(),
-                    "String"
-                        | "i8"
-                        | "i16"
+                    "i8" | "i16"
                         | "i32"
                         | "i64"
                         | "i128"

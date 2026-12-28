@@ -424,7 +424,7 @@ impl<'ast> CodeGenerator<'ast> {
                 if let Some(Type::Reference(inner)) = analyzed.inferred_param_types.get(idx) {
                     if matches!(
                         &**inner,
-                        Type::Custom(s) if s == "str" || s == "string" || s == "String"
+                        Type::Custom(s) if s == "str"
                     ) || matches!(&**inner, Type::String)
                     {
                         self.str_ref_optimized_params.insert(param.name.clone());
@@ -443,8 +443,7 @@ impl<'ast> CodeGenerator<'ast> {
         // need .to_string() conversions in the body (e.g., Some(s) → Some(s.to_string())).
         for param in &func.parameters {
             if matches!(&param.type_, Type::Reference(inner)
-                if matches!(&**inner, Type::String)
-                    || matches!(&**inner, Type::Custom(ref n) if n == "string" || n == "String"))
+                if matches!(&**inner, Type::String))
             {
                 self.str_ref_optimized_params.insert(param.name.clone());
             }

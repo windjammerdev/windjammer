@@ -187,6 +187,7 @@ impl<'ast> CodeGenerator<'ast> {
         if let Some(formal) = self
             .ir_decided_formal(param, analyzed, unused_params)
             .or_else(|| self.declared_mut_copy_formal(param, func))
+            .or_else(|| self.extern_text_formal(param, func))
         {
             return Break(formal);
         }

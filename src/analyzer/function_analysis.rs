@@ -1240,7 +1240,7 @@ impl<'ast> Analyzer<'ast> {
                 .copied()
                 .unwrap_or(OwnershipMode::Borrowed);
             param_ownership.insert(0, self_mode);
-            let self_ty = func.decl.parent_type.as_ref().map(|n| Type::Custom(n.clone())).unwrap_or(Type::Custom("Self".to_string()));
+            let self_ty = Type::of_impl_target(func.decl.parent_type.as_deref().unwrap_or("Self"));
             param_types.insert(0, self_ty);
         }
 
@@ -1359,12 +1359,7 @@ impl<'ast> Analyzer<'ast> {
             .map(|p| p.type_.clone())
             .collect();
         if synthetic_self_receiver {
-            let self_ty = func
-                .decl
-                .parent_type
-                .as_ref()
-                .map(|n| PType::Custom(n.clone()))
-                .unwrap_or(PType::Custom("Self".to_string()));
+            let self_ty = PType::of_impl_target(func.decl.parent_type.as_deref().unwrap_or("Self"));
             formal_param_types.insert(0, self_ty);
         }
 

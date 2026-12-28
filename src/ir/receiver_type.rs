@@ -41,9 +41,10 @@ pub(crate) fn infer_receiver_type<'ast>(
     struct_field_types: &HashMap<String, HashMap<String, Type>>,
 ) -> Option<Type> {
     match object {
-        Expression::Identifier { name, .. } if name == "self" => {
-            func.parent_type.as_ref().map(|p| Type::Custom(strip_generics(p)))
-        }
+        Expression::Identifier { name, .. } if name == "self" => func
+            .parent_type
+            .as_ref()
+            .map(|p| Type::of_impl_target(&strip_generics(p))),
         Expression::Identifier { name, .. } => func
             .parameters
             .iter()
@@ -93,9 +94,18 @@ fn local_binding_type<'ast>(
     }
     match value {
         // `self` or a parameter only: following another local could cycle (`let a = b` ... `let b = a`).
-        Expression::Identifier { name: source, .. } if source == "self" => func.parent_type.as_ref().map(|p| Type::Custom(strip_generics(p))),
-        Expression::Identifier { name: source, .. } => func.parameters.iter().find(|p| &p.name == source).map(|p| p.type_.clone()),
-        Expression::StructLiteral { name: struct_name, .. } => Some(Type::Custom(strip_generics(struct_name))),
+        Expression::Identifier { name: source, .. } if source == "self" => func
+            .parent_type
+            .as_ref()
+            .map(|p| Type::of_impl_target(&strip_generics(p))),
+        Expression::Identifier { name: source, .. } => func
+            .parameters
+            .iter()
+            .find(|p| &p.name == source)
+            .map(|p| p.type_.clone()),
+        Expression::StructLiteral {
+            name: struct_name, ..
+        } => Some(Type::Custom(strip_generics(struct_name))),
         _ => None,
     }
 }

@@ -125,7 +125,8 @@ impl ModuleMetadata {
             "Bool" => Some(Type::Bool),
             "String" => Some(Type::String),
             "Infer" => Some(Type::Infer),
-            "string" | "Custom(\"string\")" => Some(Type::String),
+            // written by a compiler that kept the spelling of an extern signature
+            "string" | "Custom(\"string\")" | "Custom(\"String\")" => Some(Type::String),
             s if s.starts_with("Array(") && s.ends_with(')') => {
                 // Array(Custom("f32"), 16) or Array(InnerType, N)
                 let inner = &s[6..s.len() - 1];

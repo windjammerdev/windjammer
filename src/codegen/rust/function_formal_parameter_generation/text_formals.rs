@@ -3,9 +3,21 @@
 use super::{FormalSite, Step};
 use crate::analyzer::OwnershipMode;
 use crate::codegen::rust::CodeGenerator;
+use crate::parser::{FunctionDecl, OwnershipHint, Parameter, Type};
 use std::ops::ControlFlow::{Break, Continue};
 
 impl<'ast> CodeGenerator<'ast> {
+    /// `extern fn draw(text: String)` declares that owned text crosses the boundary. There is no body to read a borrow
+    /// from, and a function that forwards its own text into it keeps that text owned.
+    pub(super) fn extern_text_formal(
+        &self,
+        param: &Parameter<'ast>,
+        func: &FunctionDecl<'ast>,
+    ) -> Option<String> {
+        (func.is_extern && param.ownership == OwnershipHint::Owned && param.type_ == Type::String)
+            .then(|| format!("{}: {}", param.name, self.type_to_rust(&param.type_)))
+    }
+
     /// Text the body only reads, or never names, is `&str`; an explicit `.clone()` keeps it owned.
     pub(super) fn readonly_text_formal(
         &mut self,

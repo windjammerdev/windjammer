@@ -26,7 +26,7 @@ pub fn declared_type_of<'ast>(
         // `self` in a method has the type of the impl it is declared in, however the parameter spells it (`self`,
         // `Self`, inferred).
         Expression::Identifier { name, .. } if name == "self" && func.parent_type.is_some() => {
-            func.parent_type.as_ref().map(|t| Type::Custom(t.clone()))
+            func.parent_type.as_deref().map(Type::of_impl_target)
         }
         Expression::Identifier { name, .. } => func
             .parameters
