@@ -430,6 +430,8 @@ mod tests {
         ("runner.rs", "env::current_dir", "locating the entry file"),
         ("runner.rs", "env::temp_dir", "the simulated world's temp directory when no scratch directory could be made; the program sees the world's"),
         ("runner.rs", "OsRng", "choosing the seed that --record puts in the header"),
+        ("test_watchdog.rs", "Instant::now()", "the `wj test --timeout` watchdog timing a test against its limit: a resource limit the program cannot read"),
+        ("crate_host/wire/block_tests.rs", "env::temp_dir", "test-only file (`#[cfg(test)] mod block_tests`): an ignored test dumps generated source for a rustc check"),
     ];
 
     fn scan(dir: &Path, root: &Path, out: &mut BTreeSet<(String, String)>) {
