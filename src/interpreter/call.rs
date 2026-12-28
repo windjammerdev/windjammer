@@ -388,7 +388,11 @@ impl Interpreter {
                     continue;
                 }
             }
-            out.push(self.eval_raw_for_arg(a)?);
+            let v = self.eval_raw_for_arg(a)?;
+            out.push(match receiver_separate.then(|| self.stored_width(self.scope.module, a)).flatten() {
+                Some(t) => super::compiled_facts::convert_stored(v, t),
+                None => v,
+            });
         }
         Ok(out)
     }

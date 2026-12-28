@@ -95,7 +95,7 @@ fn method_call_generic(
         }
         (Recv::Value(_), true) => return None,
     };
-    let args: Vec<X> = arguments.iter().map(|(_, a)| expr_arg(cx, a)).collect::<Option<_>>()?;
+    let args: Vec<X> = arguments.iter().map(|(_, a)| expr_arg(cx, a).map(|x| stored(cx, a, x))).collect::<Option<_>>()?;
     let hint: Option<Type> = type_args.and_then(|t| t.first().cloned());
     let cache = SiteCache::default();
     Some(X::R(Box::new(move |it, b| {
@@ -187,6 +187,14 @@ fn method_call_generic(
             None => it.call_builtin_method(recv, place, method, vals),
         }
     })))
+}
+
+/// The std method argument `e` compiled to `x`, converted where the compiled program converts it
+/// (`compiled_facts.rs`, stored widths).
+pub(super) fn stored(cx: &mut Cx, e: E, x: X) -> X {
+    let Some(t) = cx.it.stored_width(cx.module, e) else { return x };
+    let x = x.code();
+    X::V(Box::new(move |it, b| Ok(crate::interpreter::compiled_facts::convert_stored(x(it, b)?, t))))
 }
 
 /// Inline cache of a method call site: the user method found for the last receiver type, and its

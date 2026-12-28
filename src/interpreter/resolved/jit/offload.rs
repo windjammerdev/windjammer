@@ -652,6 +652,7 @@ impl An<'_> {
             Some(Class::Vec(Elem::Scalar(Ty::Int(t @ (IntTy::I32 | IntTy::U32))))) => VElem::Int(t),
             Some(Class::Vec(Elem::Scalar(t))) => return no(Rule::E3, format!("`{name}` is a vector of {t:?} (only f32/f64 vectors, and i32/u32 to read)")),
             Some(Class::Vec(Elem::Struct(s))) => return no(Rule::E3, format!("`{name}` is a vector of `{}` structs (an array of structs, not packed)", s.name)),
+            Some(Class::Vec(Elem::Row(_))) => return no(Rule::E3, format!("`{name}` is a vector of vectors (not packed)")),
             Some(Class::Vec(Elem::Unknown)) => return no(Rule::E3, format!("`{name}` was empty at entry (its element type is unknown)")),
             Some(_) => return no(Rule::E3, format!("`{name}` is not a vector")),
             None => return no(Rule::E3, format!("`{name}` is not a local of the loop")),

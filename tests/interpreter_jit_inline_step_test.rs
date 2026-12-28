@@ -463,6 +463,9 @@ type MutantRow = (&'static str, &'static str, &'static str, fn(&str) -> bool);
 /// (docs/design/interp-soundness/inline-exit.md).
 #[cfg(debug_assertions)]
 const SHADOW_MUTANTS: &[MutantRow] = &[
+    // a typed store gives a vector of untyped literals its type in the middle of the call: the next read, compiled for
+    // literals, leaves the call after it changed state
+    ("steptypes", "step_inline_early_return.wj", "the call is inlined", |e| counter(e, "stepinline") > 0),
     // an assignment's store is left out (a `let`'s stays): the other branch's or the previous step's value is in the
     // buffer at the exit
     ("dropstore", "step_inline_shadow_stale.wj", "an exit inside the inlined call is taken", |e| counter(e, "calleeexit") > 0),

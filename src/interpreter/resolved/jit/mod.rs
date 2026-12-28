@@ -40,6 +40,7 @@ mod gpu_residency;
 pub(crate) mod osr;
 mod rt;
 mod rows;
+mod grid;
 mod kinds;
 
 type E = &'static Expression<'static>;

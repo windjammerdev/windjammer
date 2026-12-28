@@ -55,12 +55,19 @@ family or the formal's own width.
    elements, so it is a `Vec<f64>` and the literal is one of its elements: same rule as item 1 (a `Lit` adopts the other
    operand's type; the value is unchanged). An `f32` packing, a packing that is itself `Lit`, and a typed value of another
    width still decline and unpack, as before. Visible difference: reading the element back gives `F64` instead of `Lit`
-   (item 2). The caller-pushes-between-calls pattern (`peek(v); v.push(2.5)`) therefore neither unpacks nor needs a
+   (item 2). The mirror holds too: a typed `f64` or `i64` element stored into a packing of untyped literals shows the
+   vector's element type, so the packing takes that tag and keeps its bits (every literal is one of the type's values with
+   the same bits; a `Packed::Int` holds `i64`s). A narrower typed element still unpacks,
+   and so does any typed element stored by a unit that inlines a call which changes state (`Ctx::keeps_types`, mutant
+   `steptypes`): its later reads were compiled for literals, and a read that finds another type could not leave the call. And an untyped integer literal
+   stored into a typed integer packing is stored as that type when it fits. The caller-pushes-between-calls pattern (`peek(v); v.push(2.5)`) therefore neither unpacks nor needs a
    second retag. Integers need no such rule: measured on the base build, an integer literal pushed into a typed integer
    packing already stays packed (`vec_shape_adopt.wj`: 6 of its 8 pushes), so only the float store was changed.
    Not served: an annotated EMPTY vec (`let mut v: Vec<float> = []`) still holds `Lit` after literal pushes (the empty
    body has no element type), so it is retagged once at its first call (one O(n) copy of the packed buffer, no per-call
    work; `vec_shape_a.wj`).
+   A list literal and `[x; n]` build a packed body from the start (`VecBody::of_literal`, `repeated`), under the same rules
+   (`vec_literal_packing.wj`).
 
    Companion change (cost only, no semantics): the "does this argument need coercion" test looked at the first element
    through `Deref` (`t.first()`), which materializes a packed body's whole `Vec<Value>` view (O(n)) and is dropped again by

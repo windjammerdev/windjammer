@@ -87,7 +87,7 @@ impl Interpreter {
                     for x in items.iter() {
                         out.push(self.coerce(x.clone(), inner)?);
                     }
-                    return Ok(Value::vec(out));
+                    return Ok(Value::list(out));
                 }
                 Ok(v)
             }
@@ -107,7 +107,7 @@ impl Interpreter {
                     for x in items.iter() {
                         out.push(self.coerce(x.clone(), &args[0])?);
                     }
-                    return Ok(Value::vec(out));
+                    return Ok(Value::list(out));
                 }
                 Ok(v)
             }

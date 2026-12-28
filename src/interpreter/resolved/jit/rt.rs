@@ -45,6 +45,10 @@ pub(crate) struct Ctx {
     pub(crate) rows: [super::rows::RowView; super::rows::ROWS],
     /// The element tables the row views point into.
     pub(crate) row_tbls: [Vec<i64>; super::rows::ROWS],
+    /// Vectors of vectors whose elements machine code reads and writes in place (`grid.rs`), by the plan's index.
+    pub(crate) grids: super::grid::Grids,
+    /// Element accesses machine code made through a grid view (counted under `WJ_JIT_DEBUG`, `Lo::count_hit`).
+    pub(crate) grid_hits: i64,
     /// Elements a row view build may still scan (`rows.rs`).
     pub(crate) row_credit: i64,
     /// Field accesses machine code made through a row view (added to `FastHits::rowview`).
@@ -87,7 +91,15 @@ fn stop_addr(it: *mut Interpreter) -> i64 {
 impl Ctx {
     pub(crate) fn new(it: *mut Interpreter, base: usize, plan: *const super::lower::Plan, reg: *const crate::interpreter::resolved::osr::Reg) -> Ctx {
         let (rows, row_tbls) = (Default::default(), Default::default());
-        Ctx { it, base, fail: 0, stop: stop_addr(it), plan, reg, raised: None, cells: Vec::new(), cell_hit: [(0, 0); CELL_HITS], views: Default::default(), view_stores: 0, rows, row_tbls, row_credit: super::rows::CREDIT_START, row_hits: 0, hoisted: 0, hoistfail: 0, bounds_slow: 0, found: 0, lean_gets: 0, view_reads: 0, lean_inss: 0, lean_typed: 0, pk: 0, pptr: 0, plen: 0, pcap: 0, pvec: 0, pkind: 0, push_inl: 0, push_flush: 0 }
+        Ctx { it, base, fail: 0, stop: stop_addr(it), plan, reg, raised: None, cells: Vec::new(), cell_hit: [(0, 0); CELL_HITS], views: Default::default(), view_stores: 0, rows, row_tbls, row_credit: super::rows::CREDIT_START, grids: Default::default(), grid_hits: 0, row_hits: 0, hoisted: 0, hoistfail: 0, bounds_slow: 0, found: 0, lean_gets: 0, view_reads: 0, lean_inss: 0, lean_typed: 0, pk: 0, pptr: 0, plen: 0, pcap: 0, pvec: 0, pkind: 0, push_inl: 0, push_flush: 0 }
+    }
+
+    /// Whether a store must leave the elements of a vector of untyped literals as they are: the unit inlines a call that
+    /// changes state, and a read later in that call, compiled for literals, could not leave the call any more.
+    pub(crate) fn keeps_types(&self) -> bool {
+        // SAFETY: the plan outlives the run (a unit test's context may have none).
+        // Test-only mutant `steptypes` (debug builds): the vector takes the stored type in the middle of the call.
+        unsafe { self.plan.as_ref().is_some_and(|p| p.stepinl) && !super::kinds::mutant(&*self.it, "steptypes") }
     }
 
     /// Write the pending length of an armed inline push into the vector (idempotent). Called before EVERY helper
@@ -138,6 +150,8 @@ pub(crate) const STOP: i32 = std::mem::offset_of!(Ctx, stop) as i32;
 pub(crate) const VIEW_AT: i32 = std::mem::offset_of!(Ctx, views) as i32;
 pub(crate) const VIEW_READS: i32 = std::mem::offset_of!(Ctx, view_reads) as i32;
 pub(crate) const VIEW_STORES: i32 = std::mem::offset_of!(Ctx, view_stores) as i32;
+pub(crate) const GRID_AT: i32 = (std::mem::offset_of!(Ctx, grids) + std::mem::offset_of!(super::grid::Grids, views)) as i32;
+pub(crate) const GRID_HITS: i32 = std::mem::offset_of!(Ctx, grid_hits) as i32;
 pub(crate) const ROW_AT: i32 = std::mem::offset_of!(Ctx, rows) as i32;
 pub(crate) const ROW_HITS: i32 = std::mem::offset_of!(Ctx, row_hits) as i32;
 pub(crate) const HOISTED: i32 = std::mem::offset_of!(Ctx, hoisted) as i32;
@@ -160,24 +174,16 @@ pub(crate) fn view_key(slot: usize, t: Ty) -> i64 {
 /// store through it would not have made it unique, so only reads may use it (a store compares the key exactly).
 pub(crate) const READ_VIEW: i64 = 1 << 11;
 
-/// Element types an inline push stores as their bits: what `view_elem` takes, and every integer width the packing holds as
-/// an `i64` (all but `u64`/`usize`/`i128`/`u128`, which are never packed; `Packed::Int` holds the value itself).
-pub(crate) fn push_elem(t: Ty) -> Option<i64> {
+/// Element types machine code reads and writes in a packed vector as their bits, and their size: a bool (one byte), a
+/// float, and every integer width the packing holds as an `i64`, untyped literals included (all but
+/// `u64`/`usize`/`i128`/`u128`, which are never packed). `Packed::Int` holds the value itself and so does a register
+/// (`kinds.rs`), so no width needs a conversion.
+pub(crate) fn view_elem(t: Ty) -> Option<i64> {
     use crate::interpreter::int::IntTy;
     match t {
-        Ty::Int(IntTy::U64 | IntTy::Usize | IntTy::I128 | IntTy::U128) => None,
-        Ty::Int(_) => Some(8),
-        t => view_elem(t),
-    }
-}
-
-/// Element types machine code can store into a packed vector as their bits: a bool (one byte), an
-/// `i64` (the packing's own width, so no normalization) and a float.
-pub(crate) fn view_elem(t: Ty) -> Option<i64> {
-    match t {
         Ty::Bool => Some(1),
-        Ty::Int(crate::interpreter::int::IntTy::I64) | Ty::Flt(_) => Some(8),
-        _ => None,
+        Ty::Int(IntTy::U64 | IntTy::Usize | IntTy::I128 | IntTy::U128) => None,
+        Ty::Int(_) | Ty::Flt(_) => Some(8),
     }
 }
 
@@ -239,7 +245,7 @@ fn poke<T>(v: &mut Value, f: impl FnOnce(&mut Value) -> Option<T>) -> Option<T> 
 }
 
 /// An index value (`i` at type code `t`) as the walker checks it: negative is out of bounds.
-fn index(i: i64, t: i64) -> Option<usize> {
+pub(super) fn index(i: i64, t: i64) -> Option<usize> {
     match from_code(t)? {
         Ty::Int(t) => usize::try_from(int_value(i, t)).ok(),
         _ => None,
@@ -399,7 +405,10 @@ fn nested_field<'v>(v: &'v Value, shape: &super::kinds::Shape, j: usize, hint: u
 /// `v[i].a.f = x` (see `index_nested_get`): the walker's copy-on-write store, every level made unique on the way.
 pub(crate) unsafe extern "C" fn index_nested_set(c: *mut Ctx, slot: i64, i: i64, it: i64, plan: i64, j: i64, hint: i64, x: i64, xt: i64) -> i64 {
     // the store may retag the field (or copy what a view points into)
-    unsafe { (*c).clear_rows() };
+    unsafe {
+        (*c).clear_rows();
+        (*c).clear_grids();
+    }
     // test-only mutant `nestwrite` (debug builds): the nested struct is written where it is, shared or not
     let through = unsafe { mutant(&*(*c).it, "nestwrite") };
     unsafe {
@@ -440,8 +449,12 @@ pub(crate) unsafe extern "C" fn field_get(c: *mut Ctx, slot: i64, fp: i64, fl: i
 pub(crate) unsafe extern "C" fn index_set(c: *mut Ctx, slot: i64, i: i64, it: i64, x: i64, xt: i64) -> i64 {
     // SAFETY: as in `with_slot`; the interpreter is not borrowed across the call below.
     // an element replaced through the helper may not be the struct a row view points into
-    unsafe { (*c).clear_rows() };
+    unsafe {
+        (*c).clear_rows();
+        clear_grids_behind(c, slot);
+    }
     let (direct_off, view_off) = unsafe { ((*(*c).it).fast_off("packedidx"), (*(*c).it).fast_off("packedstore")) };
+    let keep = unsafe { (*c).keeps_types() };
     let mut direct = None;
     let r = unsafe {
         with_cell_mut(c, slot, |v| {
@@ -460,7 +473,11 @@ pub(crate) unsafe extern "C" fn index_set(c: *mut Ctx, slot: i64, i: i64, it: i6
                     }
                     // the walker's `retag` against the old element, then a plain replacement
                     let new = retag(xs.get_value(k)?, value(x, t));
-                    Rc::make_mut(xs).set_value(k, new);
+                    let body = Rc::make_mut(xs);
+                    if keep {
+                        body.keep_types_for(&new);
+                    }
+                    body.set_value(k, new);
                     Some(0)
                 }
                 _ => None,
@@ -485,7 +502,10 @@ pub(crate) unsafe extern "C" fn index_set(c: *mut Ctx, slot: i64, i: i64, it: i6
 /// `v[i].f = x`.
 pub(crate) unsafe extern "C" fn index_field_set(c: *mut Ctx, slot: i64, i: i64, it: i64, fp: i64, fl: i64, hint: i64, id: i64, x: i64, xt: i64) -> i64 {
     // the store may retag the field (or copy what a view points into)
-    unsafe { (*c).clear_rows() };
+    unsafe {
+        (*c).clear_rows();
+        (*c).clear_grids();
+    }
     unsafe {
         with_cell_mut(c, slot, |v| {
             let (k, f) = (index(i, it)?, FieldRef::new(fp, fl, hint, id));
@@ -501,7 +521,10 @@ pub(crate) unsafe extern "C" fn index_field_set(c: *mut Ctx, slot: i64, i: i64, 
 /// `s.f = x`.
 pub(crate) unsafe extern "C" fn field_set(c: *mut Ctx, slot: i64, fp: i64, fl: i64, hint: i64, id: i64, x: i64, xt: i64) -> i64 {
     // the struct may be an element a row view points into (through a reference)
-    unsafe { (*c).clear_rows() };
+    unsafe {
+        (*c).clear_rows();
+        (*c).clear_grids();
+    }
     unsafe {
         with_slot(c, slot, |v| {
             let f = FieldRef::new(fp, fl, hint, id);
@@ -549,8 +572,10 @@ pub(crate) unsafe extern "C" fn push(c: *mut Ctx, slot: i64, x: i64, xt: i64) ->
     unsafe {
         (*c).views = Default::default();
         (*c).clear_rows();
+        clear_grids_behind(c, slot);
     }
     let off = unsafe { (*(*c).it).fast_off("packed") };
+    let keep = unsafe { (*c).keeps_types() };
     let mut packed = false;
     // a packed vector of the pushed element's type: the element appended to the packing, no `Value` (`lean_push`)
     if !off && !unsafe { (*(*c).it).fast_off("leanpush") } {
@@ -574,6 +599,9 @@ pub(crate) unsafe extern "C" fn push(c: *mut Ctx, slot: i64, x: i64, xt: i64) ->
                     if off {
                         body.push(x);
                     } else {
+                        if keep {
+                            body.keep_types_for(&x);
+                        }
                         body.push_value(x);
                         packed = body.packed().is_some();
                     }
@@ -602,7 +630,7 @@ unsafe fn arm_push(c: *mut Ctx, slot: i64, xt: i64) {
         return;
     }
     let Some(t) = from_code(xt) else { return };
-    if push_elem(t).is_none() {
+    if view_elem(t).is_none() {
         return;
     }
     let got = unsafe {
@@ -802,6 +830,8 @@ pub(crate) unsafe extern "C" fn map_insert(c: *mut Ctx, slot: i64, k: i64, kt: i
 
 /// `map_insert` for a map behind references (or a local that holds no map: fails).
 unsafe fn map_insert_general(c: *mut Ctx, slot: i64, k: i64, kt: i64, x: i64, xt: i64) -> i64 {
+    // the map may lie in a struct beside a vector a grid view names, and the store may copy that struct
+    unsafe { (*c).clear_grids() };
     unsafe {
         with_slot(c, slot, |v| {
             let t = int_ty(kt)?;
@@ -906,6 +936,10 @@ unsafe fn around(c: *mut Ctx, buf: i64, k: i64, native: bool) -> i64 {
     // (test-only mutant `rowstale`, debug builds: the views are kept)
     if !mutant(unsafe { &*ctx.it }, "rowstale") && !keep {
         ctx.clear_rows();
+    }
+    // the same for the rows of a grid view (test-only mutant `gridstale`, debug builds: the views are kept)
+    if !mutant(unsafe { &*ctx.it }, "gridstale") && !keep {
+        ctx.clear_grids();
     }
     let (nospill, nomark, swallow, noreload) = (m("callnospill"), m("callnomark"), m("callswallow"), m("callnoreload"));
     let (it, plan, reg, b) = unsafe { (&mut *ctx.it, &*ctx.plan, &*ctx.reg, ctx.base) };
@@ -1068,8 +1102,24 @@ fn resolve_cell(v: &Value) -> Option<crate::interpreter::value::Slot> {
     Some(cell)
 }
 
+/// Before a store into, or a push onto, the flat vector the local at `slot` reaches: when the local is a projection
+/// into another value (`r = &mut m[i]`, `r = &mut s.v`), that vector may be a row of a grid view, or lie beside one in
+/// a struct the store copies, so the grid views go. A vector the local holds itself, or another local's, is no row.
+unsafe fn clear_grids_behind(c: *mut Ctx, slot: i64) {
+    // SAFETY: as in `with_slot`.
+    let own = || {
+        let (it, at) = unsafe { (&*(*c).it, (*c).base + slot as usize) };
+        matches!(it.rstack.get(at), Some(Value::Vec(_)))
+    };
+    let held = unsafe { local_cell(c, slot) }.is_some() || own();
+    // test-only mutant `gridalias` (debug builds): a store through a projection keeps them
+    if !held && !mutant(unsafe { &*(*c).it }, "gridalias") {
+        unsafe { (*c).clear_grids() };
+    }
+}
+
 /// `with_slot` for a read of a local that may sit behind references: through its resolved cell when it has one.
-unsafe fn with_cell(c: *mut Ctx, slot: i64, f: impl FnOnce(&Value) -> Option<i64>) -> i64 {
+pub(super) unsafe fn with_cell(c: *mut Ctx, slot: i64, f: impl FnOnce(&Value) -> Option<i64>) -> i64 {
     match unsafe { local_cell(c, slot) } {
         Some(i) => {
             // SAFETY: as in `with_slot`; `f` sees only the value, never the context.
@@ -1104,7 +1154,7 @@ pub(super) unsafe fn with_value_mut(c: *mut Ctx, slot: i64, f: impl FnOnce(&mut 
 }
 
 /// `with_slot` for a write through a local that may sit behind references (see `with_cell`).
-unsafe fn with_cell_mut(c: *mut Ctx, slot: i64, f: impl FnOnce(&mut Value) -> Option<i64>) -> i64 {
+pub(super) unsafe fn with_cell_mut(c: *mut Ctx, slot: i64, f: impl FnOnce(&mut Value) -> Option<i64>) -> i64 {
     match unsafe { local_cell(c, slot) } {
         Some(i) => {
             // SAFETY: as in `with_slot`; `f` sees only the value, never the context.

@@ -196,9 +196,18 @@ impl Packed {
             }
             true
         }
+        // The mirror of the rule below: an `f64` (or `i64`) element stored among untyped literals shows that the vector's
+        // elements are `f64` (`i64`), so the packing takes that tag instead of unpacking. Only the 64-bit types: every
+        // literal is one of their values with the same bits (vecretag.md, item 6).
+        match (&mut *self, x) {
+            (Packed::Float(_, t @ FloatTy::Lit), Value::Float(_, FloatTy::F64)) => *t = FloatTy::F64,
+            (Packed::Int(_, t @ IntTy::Lit), Value::Int(_, IntTy::I64)) => *t = IntTy::I64,
+            _ => {}
+        }
         match (self, x) {
             (Packed::Bool(v), Value::Bool(b)) => at(v, i, *b),
-            (Packed::Int(v, t), Value::Int(n, u)) if t == u => match i64::try_from(*n) {
+            // an untyped literal stored into a packing of typed elements is one of them (vecretag.md, item 6)
+            (Packed::Int(v, t), Value::Int(n, u)) if t == u || (*u == IntTy::Lit && t.fits(*n)) => match i64::try_from(*n) {
                 Ok(n) => at(v, i, n),
                 Err(_) => false,
             },
@@ -269,6 +278,27 @@ impl VecBody {
     /// A body that holds `p` (no `Value` is built until something asks for the unpacked view).
     pub fn from_packed(p: Packed) -> VecBody {
         VecBody::of(Repr::Packed(p, OnceCell::new()))
+    }
+
+    /// The body of a list literal: packed when every element is a scalar the first one's packing holds.
+    pub fn of_literal(items: Vec<Value>) -> VecBody {
+        let Some(mut p) = items.first().and_then(Packed::for_value) else { return items.into() };
+        if items.iter().enumerate().all(|(i, x)| p.put(i, x)) {
+            VecBody::from_packed(p)
+        } else {
+            items.into()
+        }
+    }
+
+    /// The body of `[x; n]`: packed when `x` is a scalar.
+    pub fn repeated(x: Value, n: usize) -> VecBody {
+        let p = match (&x, Packed::for_value(&x)) {
+            (Value::Bool(b), Some(Packed::Bool(_))) => Packed::Bool(vec![*b; n]),
+            (Value::Int(i, _), Some(Packed::Int(_, t))) => Packed::Int(vec![*i as i64; n], t),
+            (Value::Float(f, _), Some(Packed::Float(_, t))) => Packed::Float(vec![*f; n], t),
+            _ => return vec![x; n].into(),
+        };
+        VecBody::from_packed(p)
     }
 
     /// This body's identity for device mirrors: assigned from `ids` (the session's source) on first request, then
@@ -419,6 +449,18 @@ impl VecBody {
         self.bump();
         let Repr::Values(v) = &mut self.repr else { unreachable!("checked above") };
         Some(v)
+    }
+
+    /// Before `x` is stored: unpack a packing of untyped literals that would take its type (`Packed::put`). For a caller
+    /// whose later reads were compiled for the elements as they are.
+    pub fn keep_types_for(&mut self, x: &Value) {
+        let takes = matches!(
+            (self.packed(), x),
+            (Some(Packed::Float(_, FloatTy::Lit)), Value::Float(_, FloatTy::F64)) | (Some(Packed::Int(_, IntTy::Lit)), Value::Int(_, IntTy::I64))
+        );
+        if takes {
+            self.unpack_in_place();
+        }
     }
 
     /// `self[i] = x` as a plain replacement (`i < len`); a value the packing cannot hold unpacks first.

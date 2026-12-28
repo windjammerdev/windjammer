@@ -211,9 +211,9 @@ impl Lo<'_, '_> {
         let Bind::Handle(slot, Class::Map(_)) = self.lookup(name)?.clone() else { return None };
         let [(None, key), (None, x)] = arguments.as_slice() else { return Some(None) };
         Some((|| {
-            let k = self.expr(key)?;
+            let k = self.stored_arg(key)?;
             let Ty::Int(_) = k.ty else { return None };
-            let x = self.expr(x)?;
+            let x = self.stored_arg(x)?;
             let bits = self.to_bits(x.v, x.ty);
             let (s, kt, xt) = (self.k(slot as i64), self.k(code(k.ty)), self.k(code(x.ty)));
             self.call("map_insert", rt::map_insert as *const () as usize, &[s, k.v, kt, bits, xt], false, true);

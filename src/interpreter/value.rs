@@ -334,6 +334,10 @@ impl Value {
     pub fn vec(v: Vec<Value>) -> Value {
         Value::Vec(Rc::new(v.into()))
     }
+    /// A list literal's vector (`VecBody::of_literal`).
+    pub(crate) fn list(v: Vec<Value>) -> Value {
+        Value::Vec(Rc::new(super::vecbody::VecBody::of_literal(v)))
+    }
     pub fn tuple(v: Vec<Value>) -> Value {
         if v.is_empty() {
             Value::Unit

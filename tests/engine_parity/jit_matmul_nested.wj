@@ -1,0 +1,35 @@
+// A product of two `Vec<Vec<f64>>`, its result built row by row: every loop is one unit of machine code.
+fn main() {
+    let n = 24
+    let mut a: Vec<Vec<f64>> = [[0.0; n]; n]
+    let mut b: Vec<Vec<f64>> = [[0.0; n]; n]
+    let mut i = 0
+    while i < n * n {
+        a[i / n][i % n] = (i % 13) as f64 * 0.5
+        b[i / n][i % n] = (i % 7) as f64 + 2.0
+        i += 1
+    }
+    let mut c: Vec<f64> = Vec::new()
+    let mut r = 0
+    while r < n {
+        let mut col = 0
+        while col < n {
+            let mut s = 0.0
+            let mut k = 0
+            while k < n {
+                s += a[r][k] * b[k][col]
+                k += 1
+            }
+            c.push(s)
+            col += 1
+        }
+        r += 1
+    }
+    let mut trace = 0.0
+    let mut d = 0
+    while d < n {
+        trace += c[d * n + d]
+        d += 1
+    }
+    println("${trace} ${c[n * n - 1]}")
+}

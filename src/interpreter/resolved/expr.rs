@@ -313,7 +313,7 @@ pub(super) fn expr(cx: &mut Cx, e: E) -> Option<X> {
         }
         Expression::Array { elements, .. } => {
             let cs = evals(cx, elements.iter().copied())?;
-            X::V(Box::new(move |it, b| Ok(Value::vec(run_all(it, b, &cs)?))))
+            X::V(Box::new(move |it, b| Ok(Value::list(run_all(it, b, &cs)?))))
         }
         Expression::Range { start, end, inclusive, .. } => {
             let (s, en) = (expr_eval(cx, start)?.code(), expr_eval(cx, end)?.code());

@@ -306,6 +306,83 @@ fn machine_code_loops_match_the_walker() {
     assert!(diffs.is_empty(), "{} programs differ:\n{}", diffs.len(), diffs.join("\n=====\n"));
 }
 
+/// A program over two grids of `ty`, rows of different lengths among them: loops over both indexes that read, store,
+/// replace a row, copy a grid, or store through a reference, some of them past the end of a row.
+fn grid_program(seed: u64) -> String {
+    let mut r = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    let (ty, lit) = [("int", "3"), ("f64", "1.5"), ("i32", "2"), ("f32", "0.5"), ("usize", "4")][r.below(5) as usize];
+    let (rows, cols) = (2 + r.below(4), 3 + r.below(5));
+    let cell = |r: &mut Rng, g: &str| {
+        let i = [format!("i % {rows}"), "i".into(), format!("(i + {}) % {rows}", r.below(4))][r.below(3) as usize].clone();
+        let j = ["j".into(), format!("(j + i) % {cols}"), format!("(j * {}) % {cols}", 1 + r.below(4))][r.below(3) as usize].clone();
+        format!("{g}[{i}][{j}]")
+    };
+    let mut body = String::new();
+    for _ in 0..2 + r.below(4) {
+        let (t, a, b) = (*["a", "b"].get(r.below(2) as usize).unwrap(), cell(&mut r, "a"), cell(&mut r, "b"));
+        body += &match r.below(9) {
+            0 | 1 => format!("            s += {a}\n"),
+            2 => format!("            {} = {a} * {lit} % {lit}{lit}\n", cell(&mut r, t)),
+            3 => format!("            {} = {b}\n", cell(&mut r, t)),
+            4 => format!("            {} = {lit}\n", cell(&mut r, t)),
+            5 => format!("            if {a} > {b} {{\n                {a} = {b}\n            }}\n"),
+            6 => format!("            if (i + j) % {} == 0 {{\n                b = a.clone()\n            }}\n", 3 + r.below(5)),
+            7 => format!("            if j == {} {{\n                a[i % {rows}] = b[(i + 1) % {rows}].clone()\n            }}\n", r.below(cols)),
+            _ => format!("            if j == {} {{\n                bump(&mut a[i % {rows}], {lit})\n            }}\n", r.below(cols)),
+        };
+    }
+    // the last turns of some programs leave a row or the grid
+    let (over_i, over_j) = ((r.below(6) == 0) as u64, (r.below(6) == 0) as u64);
+    let zero = if ty.starts_with('f') { "0.0" } else { "0" };
+    format!(
+        "fn bump(row: &mut Vec<{ty}>, x: {ty}) {{\n    let mut k = 0\n    while k < row.len() {{\n        row[k] = row[k] % x + x\n        k += 1\n    }}\n}}\n\nfn main() {{\n    let mut a: Vec<Vec<{ty}>> = [[{lit}; {cols}]; {rows}]\n    let mut b: Vec<Vec<{ty}>> = Vec::new()\n    let mut n = 0\n    while n < {rows} {{\n        b.push([n as {ty}; {cols}])\n        n += 1\n    }}\n    let mut s: {ty} = {zero}\n    let mut turn = 0\n    while turn < 3 {{\n        let mut i = 0\n        while i < {rows} + turn / 2 * {over_i} {{\n            let mut j = 0\n            while j < {cols} + turn / 2 * {over_j} {{\n{body}            j += 1\n            }}\n            i += 1\n        }}\n        turn += 1\n    }}\n    println(\"${{s}} ${{a:?}} ${{b:?}}\")\n}}\n"
+    )
+}
+
+/// Generated loops over grids (`v[i][j]`, `jit/grid.rs`) match the walker, and most of them reach the rows in place.
+#[test]
+fn machine_code_grid_loops_match_the_walker() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (mut diffs, mut clean, mut panics, mut in_place) = (Vec::new(), 0, 0, 0);
+    let n = 80;
+    for seed in 1..=n {
+        let p = tmp.path().join(format!("grid_{seed}.wj"));
+        std::fs::write(&p, grid_program(seed)).unwrap();
+        let base = run(&p, "walker", &[], &[]);
+        clean += (base.2 == Some(0)) as u64;
+        panics += (base.2 == Some(101)) as u64;
+        for (label, env) in [("eager jit", &[("WJ_JIT_LOOP_HOT", "0")][..]), ("default jit", &[])] {
+            let o = run(&p, "resolved", &[], env);
+            if o != base {
+                diffs.push(format!("seed {seed} ({label}):\n{}\n--- walker {}\n--- {label} {}", grid_program(seed), show(&base), show(&o)));
+            }
+        }
+        let debug = run(&p, "resolved", &[], &[("WJ_JIT_LOOP_HOT", "0"), ("WJ_JIT_DEBUG", "1")]);
+        in_place += (counter(&String::from_utf8_lossy(&debug.1), "gridview") > 0) as u64;
+    }
+    assert!(clean * 2 >= n && panics >= 5, "clean {clean}, panicking {panics} of {n}");
+    assert!(in_place * 2 >= n, "only {in_place} of {n} generated programs reached a row in place");
+    assert!(diffs.is_empty(), "{} programs differ:\n{}", diffs.len(), diffs.join("\n=====\n"));
+}
+
+/// The loops of matrix code run as machine code, every nesting level of them: a flat `Vec<int>` filled from `usize`
+/// counters, `Vec<Vec<f64>>`, and variables that start as untyped literals (`let mut s = 0`).
+#[test]
+fn matrix_loops_run_as_machine_code() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // (program, the lines of its loops)
+    for (program, loops) in [("bench/interp_vs_rust/matmul.wj", &[7, 14, 30][..]), ("tests/engine_parity/jit_matmul_nested.wj", &[7, 14, 30])] {
+        let o = run(&root.join(program), "resolved", &[], &[("WJ_JIT_LOOP_HOT", "0"), ("WJ_JIT_DEBUG", "1")]);
+        let err = String::from_utf8_lossy(&o.1);
+        assert_eq!(o.2, Some(0), "{program}: {err}");
+        for line in loops {
+            let verdict = format!("{program}:{line}: compiled");
+            assert!(err.lines().any(|l| l.starts_with("[jit] loop") && l.ends_with(&verdict)), "{program}: the loop at line {line} is not machine code:\n{err}");
+        }
+        assert_eq!((counter(&err, "jitrefused"), counter(&err, "jitdead"), counter(&err, "jitexit")), (0, 0, 0), "{program}: {err}");
+    }
+}
+
 /// The generated loops must actually run as machine code (not be refused by the lowering).
 #[test]
 fn generated_loops_enter_machine_code() {
@@ -382,7 +459,9 @@ fn every_machine_code_check_is_load_bearing() {
 /// that is reassigned whole (`paramassign`: the callee's copy), and the receiver's place for a method without `self` that
 /// assigns `self.field` (`implicitself`: by value again), and the lean map helpers (`mapleanfound`: an absent key reported present) and the resolved-cell hit table
 /// (`cellhitstale`: kept after closure code rebinds a reference), and the read views of packed vectors (`readviewshared`: built on a
-/// body someone else shares; `viewreadidx`: every inline read at index 0).
+/// body someone else shares; `viewreadidx`: every inline read at index 0), and the views of a grid's rows (`gridshared`: a row
+/// two places hold is written where it is; `gridbound`: a row read one element early; `gridstale`: kept across a statement
+/// closure code runs; `gridalias`: kept across a store through a reference to a row).
 #[test]
 #[cfg(debug_assertions)]
 fn every_corpus_check_is_load_bearing() {
@@ -401,6 +480,10 @@ fn every_corpus_check_is_load_bearing() {
         ("cellhitstale", "vp_ref_rebind.wj", "vecresolve"),
         ("readviewshared", "jit_vec_view.wj", "packedread"),
         ("viewreadidx", "jit_vec_view.wj", "packedread"),
+        ("gridshared", "jit_grid_views.wj", "gridrow"),
+        ("gridbound", "jit_grid_views.wj", "gridview"),
+        ("gridstale", "jit_grid_views.wj", "gridrow"),
+        ("gridalias", "jit_grid_row_param.wj", "gridview"),
     ] {
         let p = root.join(file);
         let base = run(&p, "walker", &[], &[]);
@@ -416,7 +499,6 @@ fn every_corpus_check_is_load_bearing() {
 }
 
 /// Counter `name` of the `[fast]` or `[fallback]` lines of a debug report, 0 when absent.
-#[cfg(debug_assertions)]
 fn counter(report: &str, name: &str) -> u64 {
     let lines = report.lines().filter_map(|l| l.strip_prefix("[fast] ").or_else(|| l.strip_prefix("[fallback] ")));
     let words: Vec<&str> = lines.flat_map(|l| l.split_whitespace()).collect();

@@ -52,8 +52,8 @@ const JSON_OUT: string = "docs/generated/release_scorecard.json"
 const FIXTURES: string = "tests/fixtures/release_scorecard"
 // exact RED fixture values of the bench rows (the red scaling-node.json is a real run, compare-node.json has every kernel lost)
 const F32_RED: f64 = 4.0
-const NODE_RED: f64 = 23.0
-const NODE_RED_PAIRS: f64 = 22.0
+const NODE_RED: f64 = 24.0
+const NODE_RED_PAIRS: f64 = 23.0
 // Committed measurement files (bench data, conformance results) older than this many days by their last commit show STALE.
 const COMMITTED_MAX_AGE: f64 = 14.0
 // Section number of the interpreter beta rows.
@@ -864,7 +864,7 @@ const F32_KERNELS: Vec<string> = ["nbodyf32", "ecsf32"]
 // Every kernel the Node bench records: compare-node.json carries NODE_COMPARE_KERNELS at 1x (start-up is its own row),
 // scaling-node.json carries NODE_SCALING_KERNELS at 1x/10x/100x. A kernel added to the bench is added here, so a
 // dropped kernel can never make the bar easier.
-const NODE_COMPARE_KERNELS: Vec<string> = ["agent_loop", "closures", "fib30", "hashmap", "loop5m", "nbody", "sieve", "strings", "structs", "vecpass"]
+const NODE_COMPARE_KERNELS: Vec<string> = ["agent_loop", "closures", "fib30", "hashmap", "loop5m", "matmul", "nbody", "sieve", "strings", "structs", "vecpass"]
 const NODE_SCALING_KERNELS: Vec<string> = ["closures", "fib30", "hashmap", "loop5m", "nbody", "sieve", "strings", "structs", "vecpass", "nbodyf32", "ecsf32"]
 
 // f32 kernel x size pairs (nbodyf32/ecsf32 x 1x/10x/100x) whose resolved steady time is above python3's.

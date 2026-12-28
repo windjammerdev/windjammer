@@ -320,7 +320,7 @@ impl Interpreter {
                     items.push(self.eval(x)?);
                 }
                 self.note_moves(elements.iter().copied());
-                Ok(Value::vec(items))
+                Ok(Value::list(items))
             }
 
             Expression::MacroInvocation { name, args, is_repeat, location, .. } => {

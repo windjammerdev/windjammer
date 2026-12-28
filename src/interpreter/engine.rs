@@ -838,6 +838,12 @@ pub(crate) struct FastHits {
     /// A local `Vec<float>` of untyped float literals retagged `f64` once at a call whose parameter is `Vec<f64>`
     /// (`resolved/expr.rs::retag_arg`), so later calls do not rebuild it.
     pub(crate) vecretag: u64,
+    /// Rows entered into a grid view (`v[i][j]`, `jit/grid.rs`), and elements machine code reached through one (the
+    /// second is counted under `WJ_JIT_DEBUG` only, as every count machine code makes).
+    pub(crate) gridrow: u64,
+    pub(crate) gridview: u64,
+    /// Machine-code units that bound an untyped literal at the width it is later given (`jit/lower.rs::Widths`).
+    pub(crate) litwidth: u64,
 }
 
 /// Every `FastHits` counter, listed once: `merge` (summing the counters of several interpreters) and `line` (the
@@ -860,7 +866,7 @@ macro_rules! fast_hits_counters {
         const _: () = assert!(std::mem::size_of::<FastHits>() == 8 * [$(stringify!($f)),*].len(), "a FastHits counter is missing from fast_hits_counters!");
     };
 }
-fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide);
+fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide gridrow gridview litwidth);
 
 /// Counts of the slower paths the resolved engine took (`WJ_JIT_DEBUG`'s `[fallback]` line). Every one is correct,
 /// so no output shows it; `tests/interpreter_fallbacks_test.rs` holds each kernel's counts to its ledger.

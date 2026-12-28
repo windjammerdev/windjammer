@@ -45,6 +45,7 @@ pub(crate) struct Unit {
 struct Spare {
     buf: Vec<i64>,
     tbls: [Vec<i64>; super::rows::ROWS],
+    grids: super::grid::Grids,
 }
 
 impl Unit {
@@ -327,6 +328,9 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                         it.fast.inlinepure += 1;
                         debug(it, site, "inlines a pure helper call (WJ_JIT_INLINE_STEP)");
                     }
+                    if u.plan.widened {
+                        it.fast.litwidth += 1;
+                    }
                     if u.plan.ovfelide {
                         it.fast.ovfelide += 1;
                     }
@@ -432,6 +436,11 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     }
     let mut ctx = Ctx::new(it as *mut Interpreter, b, &unit.plan, reg);
     ctx.row_tbls = tbls;
+    if !unit.plan.grids.is_empty() {
+        if let Ok(mut s) = unit.spare.try_borrow_mut() {
+            ctx.grids.tbls = std::mem::take(&mut s.grids.tbls);
+        }
+    }
     // SAFETY: `f` is finalized code of the module `it.jit` keeps alive, with the `UnitFn` signature;
     // `ctx` and `buf` (`nbuf` slots) outlive the call.
     let exit = unsafe { (unit.f)(&mut ctx, buf.as_mut_ptr()) } as usize;
@@ -440,6 +449,13 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     // (docs/design/interp-soundness/pushlen.md, protocol 2)
     ctx.flush_push();
     let raised = ctx.raised.take();
+    it.fast.gridrow += ctx.grids.filled;
+    it.fast.gridview += ctx.grid_hits as u64;
+    if !unit.plan.grids.is_empty() {
+        if let Ok(mut s) = unit.spare.try_borrow_mut() {
+            s.grids.tbls = std::mem::take(&mut ctx.grids.tbls);
+        }
+    }
     if rows {
         if let Ok(mut s) = unit.spare.try_borrow_mut() {
             s.tbls = std::mem::take(&mut ctx.row_tbls);

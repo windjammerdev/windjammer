@@ -69,6 +69,9 @@ const CASES: &[(&str, &[&str])] = &[
     ("tests/engine_parity/jit_ovf_elide_widths.wj", &["ovfelide"]),
     ("tests/engine_parity/jit_ovf_elide_next.wj", &["nextelide", "ovfelide"]),
     ("tests/engine_parity/jit_bounds_elide_accept.wj", &["boundselide", "rowview", "hoisted"]),
+    ("bench/interp_vs_rust/matmul.wj", &["packedread", "litwidth"]),
+    ("tests/engine_parity/jit_grid_views.wj", &["gridrow", "gridview", "litwidth"]),
+    ("tests/engine_parity/jit_grid_row_param.wj", &["gridrow", "gridview", "litwidth"]),
 ];
 
 #[derive(Debug)]
