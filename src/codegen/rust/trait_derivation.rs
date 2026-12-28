@@ -193,7 +193,9 @@ impl CodeGenerator<'_> {
         let mut seen = std::collections::HashSet::from([struct_.name.clone()]);
         if !has_non_auto_debug_clone_field
             && (self.serde_available || self.needs_serde_imports)
-            && all_types.iter().all(|t| self.type_is_serde_derivable(t, &mut seen))
+            && all_types
+                .iter()
+                .all(|t| self.type_is_serde_derivable(t, &mut seen))
         {
             self.emits_serde_derive.set(true);
             traits.push("Serialize".to_string());
@@ -209,7 +211,11 @@ impl CodeGenerator<'_> {
     /// not derive it, or a project type with such a field. `seen` holds the project types already under judgment: a
     /// type met again is assumed capable, so a cycle fails only through a field that is not (the greatest fixed
     /// point of "every field is capable"); one set per query is sound because a single failure fails the query.
-    fn type_is_serde_derivable(&self, ty: &Type, seen: &mut std::collections::HashSet<String>) -> bool {
+    fn type_is_serde_derivable(
+        &self,
+        ty: &Type,
+        seen: &mut std::collections::HashSet<String>,
+    ) -> bool {
         if crate::type_classification::json_unencodable(ty).is_some() {
             return false;
         }
@@ -218,7 +224,9 @@ impl CodeGenerator<'_> {
             | Type::Option(inner)
             | Type::Reference(inner)
             | Type::MutableReference(inner) => self.type_is_serde_derivable(inner, seen),
-            Type::Result(ok, err) => self.type_is_serde_derivable(ok, seen) && self.type_is_serde_derivable(err, seen),
+            Type::Result(ok, err) => {
+                self.type_is_serde_derivable(ok, seen) && self.type_is_serde_derivable(err, seen)
+            }
             Type::Tuple(items) => items.iter().all(|t| self.type_is_serde_derivable(t, seen)),
             Type::Array(inner, _) => self.type_is_serde_derivable(inner, seen),
             Type::Parameterized(base, args) => {
@@ -237,12 +245,20 @@ impl CodeGenerator<'_> {
         (self.serde_available || self.needs_serde_imports)
             && e.variants.iter().all(|v| match &v.data {
                 EnumVariantData::Unit => true,
-                EnumVariantData::Tuple(ts) => ts.iter().all(|t| self.type_is_serde_derivable(t, &mut seen)),
-                EnumVariantData::Struct(fs) => fs.iter().all(|(_, t)| self.type_is_serde_derivable(t, &mut seen)),
+                EnumVariantData::Tuple(ts) => ts
+                    .iter()
+                    .all(|t| self.type_is_serde_derivable(t, &mut seen)),
+                EnumVariantData::Struct(fs) => fs
+                    .iter()
+                    .all(|(_, t)| self.type_is_serde_derivable(t, &mut seen)),
             })
     }
 
-    fn named_type_is_serde_derivable(&self, name: &str, seen: &mut std::collections::HashSet<String>) -> bool {
+    fn named_type_is_serde_derivable(
+        &self,
+        name: &str,
+        seen: &mut std::collections::HashSet<String>,
+    ) -> bool {
         let leaf = crate::type_classification::type_name_leaf(name);
         // A dependency's type implements `Serialize` exactly when its crate derives it: its fields say nothing.
         if !self.user_declared_struct_names.contains(leaf) {
@@ -258,13 +274,19 @@ impl CodeGenerator<'_> {
         }
         if let Some(fields) = self.lookup_struct_field_types(leaf) {
             // the derive is withheld from a struct holding a type that blocks `Debug`/`Clone` (see `infer_derivable_traits`)
-            return !fields.values().any(|t| self.type_precludes_auto_debug_clone(t))
-                && fields.values().all(|t| self.type_is_serde_derivable(t, seen));
+            return !fields
+                .values()
+                .any(|t| self.type_precludes_auto_debug_clone(t))
+                && fields
+                    .values()
+                    .all(|t| self.type_is_serde_derivable(t, seen));
         }
         let prefix = format!("{leaf}::");
         let variants: Vec<&Vec<Type>> = self.enum_variant_types.iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(_, v)| v).collect();
         if !variants.is_empty() {
-            return variants.iter().all(|ts| ts.iter().all(|t| self.type_is_serde_derivable(t, seen)));
+            return variants
+                .iter()
+                .all(|ts| ts.iter().all(|t| self.type_is_serde_derivable(t, seen)));
         }
         !self.idiom.foreign_imported_types.contains(leaf)
     }

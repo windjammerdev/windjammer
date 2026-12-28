@@ -297,7 +297,10 @@ pub enum JsonUnencodable {
 pub fn json_unencodable(ty: &crate::parser::Type) -> Option<JsonUnencodable> {
     use crate::parser::Type;
     match ty {
-        Type::FunctionPointer { .. } | Type::ClosureTrait { .. } | Type::TraitObject(_) | Type::ImplTrait(_) => Some(JsonUnencodable::Callable),
+        Type::FunctionPointer { .. }
+        | Type::ClosureTrait { .. }
+        | Type::TraitObject(_)
+        | Type::ImplTrait(_) => Some(JsonUnencodable::Callable),
         Type::RawPointer { .. } => Some(JsonUnencodable::RawPointer),
         _ => None,
     }
