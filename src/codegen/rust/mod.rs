@@ -126,6 +126,7 @@ pub mod stored_callables;
 pub mod struct_field_coercion;
 pub mod untyped_let_value;
 pub mod statement_mut_binding_scan;
+mod std_callee;
 pub mod stdlib_method_signatures;
 pub mod stdlib_signature_specialization;
 pub mod string_analysis;

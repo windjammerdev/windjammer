@@ -1,6 +1,6 @@
 //! Scanned WJ runtime std module names: registration and the ordered listing of this layer and its fallback chain.
 
-use super::SignatureRegistry;
+use super::{FunctionSignature, SignatureRegistry};
 
 /// The runtime files whose Windjammer module name differs from the file stem: `std::csv` is `csv_mod.rs`, `std::async` is
 /// `async_runtime.rs`. Declared here, one row per file; the test below fails when a runtime file ending `_mod` or `_runtime`
@@ -14,6 +14,16 @@ pub(super) fn declared_wj_name(stem: &str) -> Option<&'static str> {
 }
 
 impl SignatureRegistry {
+    /// The Rust function the runtime crate declares under `path` (`strings::join`), as scanned from its source: the
+    /// lowest layer of the std baseline. The answer does not depend on which layers a registry was built from, and a
+    /// program's own function is never in it.
+    pub fn runtime_declaration(path: &str) -> Option<&'static FunctionSignature> {
+        Self::stdlib()
+            .layers()
+            .last()
+            .and_then(|scanned| scanned.signatures.get(path))
+    }
+
     /// Record a scanned WJ `std::module` name (`csv_mod` also registers `csv`).
     /// Identity only — does not map import paths to `windjammer_runtime::{stem}`.
     pub fn register_runtime_std_module(&mut self, rust_stem: &str) {
