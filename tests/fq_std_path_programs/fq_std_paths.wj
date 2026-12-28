@@ -1,0 +1,42 @@
+// A fully qualified `std::<module>::f(...)` in expression position compiles to the same program as
+// `use std::<module>` + `<module>::f(...)`, and prints what the interpreter prints. No `use` lines here
+// on purpose: every std call below is written fully qualified.
+// expect: match hi
+// expect: let hi
+// expect: words 2
+// expect: propagated invalid utf-8 sequence of 1 bytes from index 0
+// expect: arg 6869
+// expect: nested 6869
+// expect: math 3
+
+fn word_count(bytes: Vec<u8>) -> Result<int, string> {
+    let text = std::encoding::utf8_decode(bytes)?
+    Ok(text.split_whitespace().count())
+}
+
+fn main() {
+    let hi: Vec<u8> = [104, 105]
+    match std::encoding::utf8_decode(hi) {
+        Ok(s) => println("match ${s}"),
+        Err(e) => println("match err ${e}"),
+    }
+    let again: Vec<u8> = [104, 105]
+    let decoded = std::encoding::utf8_decode(again) ?? "missing"
+    println("let ${decoded}")
+    let pair: Vec<u8> = [111, 110, 101, 32, 116, 119, 111]
+    match word_count(pair) {
+        Ok(n) => println("words ${n}"),
+        Err(e) => println("words err ${e}"),
+    }
+    let bad: Vec<u8> = [255]
+    match word_count(bad) {
+        Ok(n) => println("propagated words ${n}"),
+        Err(e) => println("propagated ${e}"),
+    }
+    println("arg ${std::encoding::hex_encode_string("hi")}")
+    let raw: Vec<u8> = [104, 105]
+    let hex = std::strings::to_lower(std::encoding::hex_encode(raw))
+    println("nested ${hex}")
+    let root = std::math::sqrt(9.0)
+    println("math ${root as int}")
+}
