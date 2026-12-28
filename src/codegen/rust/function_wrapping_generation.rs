@@ -371,17 +371,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Add @requires checks (preconditions)
-        for req_decorator in requires_decorators {
-            if let Some((_, expr)) = req_decorator.arguments.first() {
-                let condition = self.generate_contract_condition(expr);
-                output.push_str(&self.indent());
-                output.push_str(&format!(
-                    "windjammer_runtime::test::requires({}, \"{}\");\n",
-                    condition,
-                    contract_description(&condition)
-                ));
-            }
-        }
+        output.push_str(&self.generate_contract_checks(&requires_decorators, "requires"));
 
         // If we have @ensures, wrap body in a block and capture result
         let needs_ensures = !ensures_decorators.is_empty();
@@ -495,17 +485,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Add @invariant checks (after function body)
-        for inv_decorator in &invariant_decorators {
-            if let Some((_, expr)) = inv_decorator.arguments.first() {
-                let condition = self.generate_contract_condition(expr);
-                output.push_str(&self.indent());
-                output.push_str(&format!(
-                    "windjammer_runtime::test::invariant({}, \"{}\");\n",
-                    condition,
-                    contract_description(&condition)
-                ));
-            }
-        }
+        output.push_str(&self.generate_contract_checks(&invariant_decorators, "invariant"));
 
         // Close @ensures block and add checks
         if needs_ensures {
@@ -564,6 +544,23 @@ impl<'ast> CodeGenerator<'ast> {
             output.push_str("}).unwrap();\n");
         }
 
+        output
+    }
+
+    /// One `windjammer_runtime::test::<check>(cond, "cond")` line per `@requires` / `@invariant` decorator.
+    fn generate_contract_checks(&mut self, decorators: &[&Decorator<'ast>], check: &str) -> String {
+        let mut output = String::new();
+        for decorator in decorators {
+            if let Some((_, expr)) = decorator.arguments.first() {
+                let condition = self.generate_contract_condition(expr);
+                output.push_str(&self.indent());
+                output.push_str(&format!(
+                    "windjammer_runtime::test::{check}({}, \"{}\");\n",
+                    condition,
+                    contract_description(&condition)
+                ));
+            }
+        }
         output
     }
 
