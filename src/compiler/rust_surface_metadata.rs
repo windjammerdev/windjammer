@@ -54,7 +54,11 @@ fn add_surface(meta: &mut CrateMetadata, surface: &Surface, prefix: &str) {
         if v.copy {
             meta.copy_structs.push(format!("{prefix}{}", v.name));
         }
-        let fields = v.fields.iter().map(|(f, t)| (f.clone(), ModuleMetadata::serialize_type(t))).collect();
+        let fields = v
+            .fields
+            .iter()
+            .map(|(f, t)| (f.clone(), ModuleMetadata::serialize_type(t)))
+            .collect();
         meta.structs.insert(format!("{prefix}{}", v.name), fields);
     }
     let all = surface.fns.iter().map(|f| (None, *f)).chain(surface.methods.iter().map(|(t, f)| (Some(t.as_str()), *f)));
@@ -133,7 +137,10 @@ mod tests {
         assert_eq!(f.emitted_rust_ref_params, Some(vec![true, false, false]));
         let back = crate::metadata::try_analyzer_signature_from_metadata("f", f).expect("metadata must load");
         assert_eq!(back.param_types.len(), 3);
-        assert_eq!(back.return_type, Some(crate::parser::Type::Custom("usize".into())));
+        assert_eq!(
+            back.return_type,
+            Some(crate::parser::Type::Custom("usize".into()))
+        );
         assert!(m.functions["g"].params.is_empty() && m.functions["g"].return_type.is_none());
     }
 
@@ -147,7 +154,10 @@ mod tests {
         let m = surface_metadata(&s);
         assert_eq!(m.structs["Pair"].len(), 2);
         assert!(m.structs["Pair"].contains_key("a") && m.structs["Pair"].contains_key("b"));
-        assert!(!m.structs.contains_key("H"), "an opaque type has no fields to publish");
+        assert!(
+            !m.structs.contains_key("H"),
+            "an opaque type has no fields to publish"
+        );
         assert_eq!(m.functions["f"].param_ownership, ["Owned"]);
     }
 
@@ -164,14 +174,25 @@ mod tests {
         assert_eq!(m.copy_structs, ["Two"]);
         assert!(m.declared_copy);
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("metadata.json"), serde_json::to_string(&m).unwrap()).unwrap();
+        std::fs::write(
+            dir.path().join("metadata.json"),
+            serde_json::to_string(&m).unwrap(),
+        )
+        .unwrap();
         let mut registry = crate::analyzer::SignatureRegistry::new();
         let mut analyzer = crate::analyzer::Analyzer::new();
         let paths = HashMap::from([("demo".to_string(), dir.path().to_path_buf())]);
-        crate::metadata::merge_external_crate_metadata_with_aliases(&paths, &mut registry, Some(&mut analyzer));
+        crate::metadata::merge_external_crate_metadata_with_aliases(
+            &paths,
+            &mut registry,
+            Some(&mut analyzer),
+        );
         let copy = analyzer.get_copy_structs();
         assert!(copy.iter().any(|n| n == "Two"), "declared Copy: {copy:?}");
-        assert!(!copy.iter().any(|n| n == "Moved"), "an all-u32 struct without the declaration is not Copy: {copy:?}");
+        assert!(
+            !copy.iter().any(|n| n == "Moved"),
+            "an all-u32 struct without the declaration is not Copy: {copy:?}"
+        );
     }
 
     #[test]

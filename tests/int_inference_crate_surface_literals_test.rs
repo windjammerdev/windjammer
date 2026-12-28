@@ -52,11 +52,18 @@ fn two_make_sig() -> FunctionSignature {
 fn surface_dir_with(structs: &[(&str, &str, Type)]) -> tempfile::TempDir {
     let mut meta = CrateMetadata::new();
     for (name, field, ty) in structs {
-        meta.structs.insert((*name).into(), HashMap::from([((*field).to_string(), ser(ty))]));
+        meta.structs.insert(
+            (*name).into(),
+            HashMap::from([((*field).to_string(), ser(ty))]),
+        );
     }
     meta.functions.insert("two_make".into(), two_make_sig());
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("metadata.json"), serde_json::to_string_pretty(&meta).unwrap()).unwrap();
+    std::fs::write(
+        dir.path().join("metadata.json"),
+        serde_json::to_string_pretty(&meta).unwrap(),
+    )
+    .unwrap();
     dir
 }
 
@@ -68,16 +75,22 @@ fn surface_dir() -> tempfile::TempDir {
 /// Rust generated for `source` with the given crates (written name -> metadata dir) reachable through the build.
 fn rust_for(source: &str, crates: &[(&str, &tempfile::TempDir)]) -> String {
     let tokens = lexer::Lexer::new(source).tokenize_with_locations();
-    let program = parser::Parser::new_with_source(tokens, "main.wj".to_string(), source.to_string())
-        .parse()
-        .expect("parse");
+    let program =
+        parser::Parser::new_with_source(tokens, "main.wj".to_string(), source.to_string())
+            .parse()
+            .expect("parse");
     let mut int_inference = type_inference::IntInference::new();
     int_inference.set_external_crate_metadata_paths(
-        &crates.iter().map(|(k, d)| ((*k).to_string(), d.path().to_path_buf())).collect::<HashMap<_, _>>(),
+        &crates
+            .iter()
+            .map(|(k, d)| ((*k).to_string(), d.path().to_path_buf()))
+            .collect::<HashMap<_, _>>(),
     );
     int_inference.infer_program(&program);
 
-    let (analyzed, _, _) = analyzer::Analyzer::new().analyze_program(&program).expect("analyze");
+    let (analyzed, _, _) = analyzer::Analyzer::new()
+        .analyze_program(&program)
+        .expect("analyze");
     let mut registry = SignatureRegistry::new();
     registry.add_function(
         "two_make".into(),
@@ -139,7 +152,8 @@ fn glob_import_with_a_bare_call_types_the_literals() {
 
 #[test]
 fn a_qualified_call_without_any_use_types_the_literals() {
-    let source = "fn main() {\n    let u = vs::two_make(9, 4)\n    let e = vs::Eight { h: Some(-4) }\n}\n";
+    let source =
+        "fn main() {\n    let u = vs::two_make(9, 4)\n    let e = vs::Eight { h: Some(-4) }\n}\n";
     let rust = rust_for(source, &[("vs", &surface_dir())]);
     assert_two_make_u32(&rust);
     assert!(rust.contains("-4_i32"), "got:\n{rust}");
@@ -164,7 +178,10 @@ fn an_aliased_crate_types_the_literals_of_calls_and_struct_literals() {
 fn a_project_struct_with_the_crates_name_does_not_capture_the_crates_literals() {
     let source = "use vs::Eight\n\nmod foo {\n    pub struct Eight {\n        pub h: Option<i64>,\n    }\n}\n\nfn main() {\n    let e = Eight { h: Some(-4) }\n}\n";
     let rust = rust_for(source, &[("vs", &surface_dir())]);
-    assert!(rust.contains("-4_i32"), "the imported crate struct decides; got:\n{rust}");
+    assert!(
+        rust.contains("-4_i32"),
+        "the imported crate struct decides; got:\n{rust}"
+    );
     assert!(!rust.contains("-4_i64"), "got:\n{rust}");
 }
 

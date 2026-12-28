@@ -546,7 +546,9 @@ pub fn load_function_signatures_from_metadata(
 
 /// The declared field types of every struct in an external `metadata.json` (value structs of a Rust crate surface
 /// and structs of a path dependency), keyed by struct name.
-pub fn load_struct_fields_from_metadata(meta_dir_or_file: &Path) -> HashMap<String, HashMap<String, Type>> {
+pub fn load_struct_fields_from_metadata(
+    meta_dir_or_file: &Path,
+) -> HashMap<String, HashMap<String, Type>> {
     let Some(metadata_path) = resolve_metadata_json_path(meta_dir_or_file) else {
         return HashMap::new();
     };
@@ -560,7 +562,10 @@ pub fn load_struct_fields_from_metadata(meta_dir_or_file: &Path) -> HashMap<Stri
         .structs
         .iter()
         .map(|(name, fields)| {
-            let typed = fields.iter().filter_map(|(f, t)| ModuleMetadata::deserialize_type(t).map(|ty| (f.clone(), ty))).collect();
+            let typed = fields
+                .iter()
+                .filter_map(|(f, t)| ModuleMetadata::deserialize_type(t).map(|ty| (f.clone(), ty)))
+                .collect();
             (name.clone(), typed)
         })
         .collect()

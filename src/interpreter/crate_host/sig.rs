@@ -28,7 +28,10 @@ pub enum WireTy {
     Handle(String),
     /// A value struct (`crate::Type` with the surface's fields in declaration order, ADR-0031 "Value structs"): copied
     /// across field by field, encoded exactly as a tuple of its fields.
-    Struct { name: String, fields: Vec<(String, WireTy)> },
+    Struct {
+        name: String,
+        fields: Vec<(String, WireTy)>,
+    },
 }
 
 /// How a parameter is handed to the crate function.
@@ -99,7 +102,11 @@ pub fn wire_in(t: &Type, o: &Opaque<'_>) -> Result<WireTy, String> {
 
 /// The wire type of the value struct `name` of `o`'s surface; `outer` holds the structs being resolved (a struct that
 /// contains itself, directly or through another struct, has no finite encoding and is refused).
-fn value_struct(name: &str, o: &Opaque<'_>, outer: &mut Vec<String>) -> Option<Result<WireTy, String>> {
+fn value_struct(
+    name: &str,
+    o: &Opaque<'_>,
+    outer: &mut Vec<String>,
+) -> Option<Result<WireTy, String>> {
     let v = o.values.iter().find(|v| v.name == name)?;
     if outer.iter().any(|n| n == name) {
         return Some(Err(format!("{name} (a value struct that contains itself)")));
@@ -116,7 +123,10 @@ fn value_struct(name: &str, o: &Opaque<'_>, outer: &mut Vec<String>) -> Option<R
         }
     }
     outer.pop();
-    Some(Ok(WireTy::Struct { name: format!("{}::{name}", o.krate), fields }))
+    Some(Ok(WireTy::Struct {
+        name: format!("{}::{name}", o.krate),
+        fields,
+    }))
 }
 
 fn wire_rec(t: &Type, o: &Opaque<'_>, outer: &mut Vec<String>) -> Result<WireTy, String> {
@@ -147,13 +157,23 @@ fn wire_rec(t: &Type, o: &Opaque<'_>, outer: &mut Vec<String>) -> Result<WireTy,
         },
         Type::Vec(inner) => WireTy::Vec(Box::new(wire_rec(inner, o, outer)?)),
         Type::Option(inner) => WireTy::Option(Box::new(wire_rec(inner, o, outer)?)),
-        Type::Result(a, b) => WireTy::Result(Box::new(wire_rec(a, o, outer)?), Box::new(wire_rec(b, o, outer)?)),
+        Type::Result(a, b) => WireTy::Result(
+            Box::new(wire_rec(a, o, outer)?),
+            Box::new(wire_rec(b, o, outer)?),
+        ),
         Type::Tuple(ts) if ts.is_empty() => WireTy::Unit,
-        Type::Tuple(ts) => WireTy::Tuple(ts.iter().map(|t| wire_rec(t, o, outer)).collect::<Result<_, _>>()?),
+        Type::Tuple(ts) => WireTy::Tuple(
+            ts.iter()
+                .map(|t| wire_rec(t, o, outer))
+                .collect::<Result<_, _>>()?,
+        ),
         Type::Parameterized(n, args) => match (n.as_str(), args.as_slice()) {
             ("Vec", [a]) => WireTy::Vec(Box::new(wire_rec(a, o, outer)?)),
             ("Option", [a]) => WireTy::Option(Box::new(wire_rec(a, o, outer)?)),
-            ("Result", [a, b]) => WireTy::Result(Box::new(wire_rec(a, o, outer)?), Box::new(wire_rec(b, o, outer)?)),
+            ("Result", [a, b]) => WireTy::Result(
+                Box::new(wire_rec(a, o, outer)?),
+                Box::new(wire_rec(b, o, outer)?),
+            ),
             _ => return Err(shown()),
         },
         _ => return Err(shown()),
@@ -177,7 +197,15 @@ const SUPPORTED: &str = "the crate host carries integers, floats, bool, char, st
 /// The host signature of one surface function, or why it cannot cross (naming the function and the type).
 #[cfg(test)]
 pub fn crate_fn_sig(krate: &str, f: &FunctionDecl<'_>) -> Result<CrateFnSig, String> {
-    crate_fn_sig_in(&Opaque { krate, types: &[], values: &[], self_ty: None }, f)
+    crate_fn_sig_in(
+        &Opaque {
+            krate,
+            types: &[],
+            values: &[],
+            self_ty: None,
+        },
+        f,
+    )
 }
 
 /// The same, with the crate's opaque types in scope; a method's name is `Type::method` and its receiver is the
@@ -284,12 +312,20 @@ mod tests {
         let s = crate::package::rust_surface::parse_surface("ctr", PathBuf::from("rust/ctr.wji"), text.to_string());
         assert!(s.problems.is_empty(), "{:?}", s.problems);
         let h = WireTy::Handle("ctr::Counter".into());
-        let free = Opaque { krate: "ctr", types: &s.types, values: &s.values, self_ty: None };
+        let free = Opaque {
+            krate: "ctr",
+            types: &s.types,
+            values: &s.values,
+            self_ty: None,
+        };
         let total = crate_fn_sig_in(&free, s.get("total").unwrap()).unwrap();
         assert_eq!(total.params[0], ("c".into(), Pass::Borrow, h.clone()));
         let m = Opaque { self_ty: Some("Counter"), ..free.clone() };
         let new = crate_fn_sig_in(&m, s.get("Counter::new").unwrap()).unwrap();
-        assert_eq!((new.name.as_str(), new.path().as_str(), &new.ret), ("Counter::new", "ctr::Counter::new", &h));
+        assert_eq!(
+            (new.name.as_str(), new.path().as_str(), &new.ret),
+            ("Counter::new", "ctr::Counter::new", &h)
+        );
         let bump = crate_fn_sig_in(&m, s.get("Counter::bump").unwrap()).unwrap();
         assert_eq!(bump.params[0], ("self".into(), Pass::BorrowMut, h.clone()));
         let get = crate_fn_sig_in(&m, s.get("Counter::get").unwrap()).unwrap();
@@ -303,7 +339,13 @@ mod tests {
     #[test]
     fn byte_monomorphs_are_read_from_the_generator_comments() {
         let text = "// monomorph encode(data: &[u8])\npub fn encode(data: &Vec<u8>) -> string\n// monomorph join(a: &str, b: &[u8])\npub fn join(a: string, b: &Vec<u8>) -> string\n";
-        assert_eq!(byte_monomorphs(text), vec![("encode".to_string(), vec!["data".to_string()]), ("join".to_string(), vec!["b".to_string()])]);
+        assert_eq!(
+            byte_monomorphs(text),
+            vec![
+                ("encode".to_string(), vec!["data".to_string()]),
+                ("join".to_string(), vec!["b".to_string()])
+            ]
+        );
     }
 
     #[test]
@@ -316,9 +358,13 @@ mod tests {
 
     #[test]
     fn a_type_that_cannot_cross_is_named() {
-        let got = sigs("pub fn compile(p: string) -> Regex\npub fn take(m: HashMap<string, int>)\n");
+        let got =
+            sigs("pub fn compile(p: string) -> Regex\npub fn take(m: HashMap<string, int>)\n");
         let e0 = got[0].clone().unwrap_err();
-        assert!(e0.contains("`demo::compile`: return type `Regex` cannot cross"), "{e0}");
+        assert!(
+            e0.contains("`demo::compile`: return type `Regex` cannot cross"),
+            "{e0}"
+        );
         let e1 = got[1].clone().unwrap_err();
         assert!(e1.contains("`demo::take`: parameter `m: HashMap<"), "{e1}");
     }
@@ -326,11 +372,23 @@ mod tests {
     #[test]
     fn value_structs_cross_as_their_fields_in_declaration_order() {
         let text = "pub struct Pair {\n    pub a: u32,\n    pub b: string,\n}\npub struct Nested {\n    pub p: Pair,\n    pub v: Vec<Pair>,\n    pub o: Option<Pair>,\n}\npub fn f(n: Nested) -> Pair\n";
-        let s = crate::package::rust_surface::parse_surface("fx", PathBuf::from("rust/fx.wji"), text.to_string());
+        let s = crate::package::rust_surface::parse_surface(
+            "fx",
+            PathBuf::from("rust/fx.wji"),
+            text.to_string(),
+        );
         assert!(s.problems.is_empty(), "{:?}", s.problems);
-        let o = Opaque { krate: "fx", types: &s.types, values: &s.values, self_ty: None };
+        let o = Opaque {
+            krate: "fx",
+            types: &s.types,
+            values: &s.values,
+            self_ty: None,
+        };
         let f = crate_fn_sig_in(&o, s.get("f").unwrap()).unwrap();
-        let pair = WireTy::Struct { name: "fx::Pair".into(), fields: vec![("a".into(), WireTy::Int("u32")), ("b".into(), WireTy::Str)] };
+        let pair = WireTy::Struct {
+            name: "fx::Pair".into(),
+            fields: vec![("a".into(), WireTy::Int("u32")), ("b".into(), WireTy::Str)],
+        };
         assert_eq!(f.ret, pair);
         let nested = WireTy::Struct {
             name: "fx::Nested".into(),
@@ -346,10 +404,22 @@ mod tests {
     #[test]
     fn a_value_struct_that_contains_itself_or_an_uncrossable_field_is_named() {
         let text = "pub struct Node {\n    pub next: Option<Node>,\n}\npub struct Bad {\n    pub m: HashMap<string, int>,\n}\npub fn f(n: Node)\npub fn g() -> Bad\n";
-        let s = crate::package::rust_surface::parse_surface("fx", PathBuf::from("rust/fx.wji"), text.to_string());
-        let o = Opaque { krate: "fx", types: &s.types, values: &s.values, self_ty: None };
+        let s = crate::package::rust_surface::parse_surface(
+            "fx",
+            PathBuf::from("rust/fx.wji"),
+            text.to_string(),
+        );
+        let o = Opaque {
+            krate: "fx",
+            types: &s.types,
+            values: &s.values,
+            self_ty: None,
+        };
         let e = crate_fn_sig_in(&o, s.get("f").unwrap()).unwrap_err();
-        assert!(e.contains("Node (a value struct that contains itself)"), "{e}");
+        assert!(
+            e.contains("Node (a value struct that contains itself)"),
+            "{e}"
+        );
         let e = crate_fn_sig_in(&o, s.get("g").unwrap()).unwrap_err();
         assert!(e.contains("(field `Bad.m`)"), "{e}");
     }

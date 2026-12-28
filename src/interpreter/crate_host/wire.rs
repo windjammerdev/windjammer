@@ -215,7 +215,12 @@ pub fn encode_limited(v: &Value, t: &WireTy, out: &mut Vec<u8>, limit: usize) ->
             out.push(TUPLE);
             len32(out, fields.len())?;
             for (f, t) in struct_fields(fields) {
-                let x = sv.fields.iter().find(|(n, _)| **n == **f).map(|(_, x)| x).ok_or_else(|| format!("{} has no field `{f}`", short(name)))?;
+                let x = sv
+                    .fields
+                    .iter()
+                    .find(|(n, _)| **n == **f)
+                    .map(|(_, x)| x)
+                    .ok_or_else(|| format!("{} has no field `{f}`", short(name)))?;
                 encode(x, t, out)?;
             }
         }
@@ -330,7 +335,10 @@ fn decode_in(inp: &mut &[u8], t: &WireTy, mk: MakeHandle<'_>, limit: usize) -> R
             if n != ts.len() {
                 return Err(bad());
             }
-            let items = ts.iter().map(|t| decode(inp, t)).collect::<Result<Vec<_>, _>>()?;
+            let items = ts
+                .iter()
+                .map(|t| decode(inp, t))
+                .collect::<Result<Vec<_>, _>>()?;
             Value::tuple(items)
         }
         (WireTy::Struct { name, fields }, TUPLE) => {
@@ -342,7 +350,12 @@ fn decode_in(inp: &mut &[u8], t: &WireTy, mk: MakeHandle<'_>, limit: usize) -> R
             for (f, t) in fields {
                 out.push((Rc::from(f.as_str()), decode(inp, t)?));
             }
-            Value::Struct(Rc::new(StructVal { name: Rc::from(short(name)), fields: out, copy: false, uid: 0 }))
+            Value::Struct(Rc::new(StructVal {
+                name: Rc::from(short(name)),
+                fields: out,
+                copy: false,
+                uid: 0,
+            }))
         }
         (WireTy::Option(_), NONE) => Value::none(),
         (WireTy::Option(e), SOME) => Value::some(decode(inp, e)?),
@@ -425,28 +438,69 @@ mod tests {
     fn handles_cross_as_ids_and_keep_their_type() {
         let t = WireTy::Option(Box::new(WireTy::Handle("ctr::Counter".into())));
         let mut b = Vec::new();
-        encode(&Value::some(super::super::handle::value("ctr::Counter", "Counter", 9, None)), &t, &mut b).unwrap();
+        encode(
+            &Value::some(super::super::handle::value(
+                "ctr::Counter",
+                "Counter",
+                9,
+                None,
+            )),
+            &t,
+            &mut b,
+        )
+        .unwrap();
         assert_eq!(b, [8, 12, 9, 0, 0, 0, 0, 0, 0, 0]);
         let back = decode(&mut &b[..], &t).unwrap();
-        assert_eq!(super::super::handle::parts(back.as_option().unwrap().unwrap()), Some(("ctr::Counter", 9)));
+        assert_eq!(
+            super::super::handle::parts(back.as_option().unwrap().unwrap()),
+            Some(("ctr::Counter", 9))
+        );
         let other = super::super::handle::value("ctr::Other", "Other", 1, None);
-        assert!(encode(&other, &WireTy::Handle("ctr::Counter".into()), &mut Vec::new()).is_err());
+        assert!(encode(
+            &other,
+            &WireTy::Handle("ctr::Counter".into()),
+            &mut Vec::new()
+        )
+        .is_err());
     }
 
     fn st(name: &str, fields: Vec<(&str, Value)>) -> Value {
-        Value::Struct(Rc::new(StructVal { name: Rc::from(name), fields: fields.into_iter().map(|(n, v)| (Rc::from(n), v)).collect(), copy: false, uid: 0 }))
+        Value::Struct(Rc::new(StructVal {
+            name: Rc::from(name),
+            fields: fields.into_iter().map(|(n, v)| (Rc::from(n), v)).collect(),
+            copy: false,
+            uid: 0,
+        }))
     }
 
     fn field(v: &Value, f: &str) -> Value {
-        let Value::Struct(s) = v else { panic!("not a struct: {}", v.type_name()) };
-        s.fields.iter().find(|(n, _)| &**n == f).map(|(_, x)| x.clone()).unwrap_or_else(|| panic!("no field {f}"))
+        let Value::Struct(s) = v else {
+            panic!("not a struct: {}", v.type_name())
+        };
+        s.fields
+            .iter()
+            .find(|(n, _)| &**n == f)
+            .map(|(_, x)| x.clone())
+            .unwrap_or_else(|| panic!("no field {f}"))
     }
 
     #[test]
     fn a_value_struct_crosses_as_a_tuple_of_its_fields_in_declaration_order() {
-        let t = WireTy::Struct { name: "fx::Two".into(), fields: vec![("x".into(), WireTy::Int("u32")), ("y".into(), WireTy::Int("u32"))] };
+        let t = WireTy::Struct {
+            name: "fx::Two".into(),
+            fields: vec![
+                ("x".into(), WireTy::Int("u32")),
+                ("y".into(), WireTy::Int("u32")),
+            ],
+        };
         // the literal's field order does not matter: the declaration's does
-        let v = st("Two", vec![("y", Value::Int(2, IntTy::U32)), ("x", Value::Int(1, IntTy::U32))]);
+        let v = st(
+            "Two",
+            vec![
+                ("y", Value::Int(2, IntTy::U32)),
+                ("x", Value::Int(1, IntTy::U32)),
+            ],
+        );
         let mut b = Vec::new();
         encode(&v, &t, &mut b).unwrap();
         let mut want = vec![TUPLE, 2, 0, 0, 0, INT];
@@ -457,32 +511,70 @@ mod tests {
         let back = round(v, t);
         assert!(matches!(field(&back, "x"), Value::Int(1, IntTy::U32)), "x");
         assert!(matches!(field(&back, "y"), Value::Int(2, IntTy::U32)), "y");
-        let Value::Struct(s) = &back else { unreachable!() };
+        let Value::Struct(s) = &back else {
+            unreachable!()
+        };
         assert_eq!(&*s.name, "Two");
     }
 
     #[test]
     fn nested_value_structs_round_trip() {
-        let pair = WireTy::Struct { name: "fx::Pair".into(), fields: vec![("a".into(), WireTy::Int("u32")), ("b".into(), WireTy::Str)] };
+        let pair = WireTy::Struct {
+            name: "fx::Pair".into(),
+            fields: vec![("a".into(), WireTy::Int("u32")), ("b".into(), WireTy::Str)],
+        };
         let t = WireTy::Struct {
             name: "fx::Nested".into(),
-            fields: vec![("p".into(), pair.clone()), ("v".into(), WireTy::Vec(Box::new(pair.clone()))), ("o".into(), WireTy::Option(Box::new(pair)))],
+            fields: vec![
+                ("p".into(), pair.clone()),
+                ("v".into(), WireTy::Vec(Box::new(pair.clone()))),
+                ("o".into(), WireTy::Option(Box::new(pair))),
+            ],
         };
-        let p = |a: i128, b: &str| st("Pair", vec![("a", Value::Int(a, IntTy::U32)), ("b", Value::str(b))]);
-        let v = st("Nested", vec![("p", p(1, "x")), ("v", Value::vec(vec![p(2, "y"), p(3, "z")])), ("o", Value::some(p(4, "w")))]);
+        let p = |a: i128, b: &str| {
+            st(
+                "Pair",
+                vec![("a", Value::Int(a, IntTy::U32)), ("b", Value::str(b))],
+            )
+        };
+        let v = st(
+            "Nested",
+            vec![
+                ("p", p(1, "x")),
+                ("v", Value::vec(vec![p(2, "y"), p(3, "z")])),
+                ("o", Value::some(p(4, "w"))),
+            ],
+        );
         let back = round(v, t.clone());
-        assert!(matches!(field(&field(&back, "p"), "a"), Value::Int(1, IntTy::U32)));
+        assert!(matches!(
+            field(&field(&back, "p"), "a"),
+            Value::Int(1, IntTy::U32)
+        ));
         let items = field(&back, "v").items().to_vec();
         assert_eq!(items.len(), 2);
         assert!(matches!(field(&items[1], "b"), Value::Str(s) if s.as_str() == "z"));
-        assert!(matches!(field(field(&back, "o").as_option().unwrap().unwrap(), "a"), Value::Int(4, IntTy::U32)));
+        assert!(matches!(
+            field(field(&back, "o").as_option().unwrap().unwrap(), "a"),
+            Value::Int(4, IntTy::U32)
+        ));
         // a struct of another type, or one missing a field, is refused
-        assert!(encode(&p(1, "x"), &t, &mut Vec::new()).unwrap_err().contains("expected Nested"));
+        assert!(encode(&p(1, "x"), &t, &mut Vec::new())
+            .unwrap_err()
+            .contains("expected Nested"));
         let short = st("Nested", vec![("p", p(1, "x"))]);
-        assert!(encode(&short, &t, &mut Vec::new()).unwrap_err().contains("no field `v`"));
+        assert!(encode(&short, &t, &mut Vec::new())
+            .unwrap_err()
+            .contains("no field `v`"));
         // a host that sends a different field count is an error
         let mut s: &[u8] = &[TUPLE, 1, 0, 0, 0, STR, 0, 0, 0, 0];
-        assert!(decode(&mut s, &WireTy::Struct { name: "fx::Two".into(), fields: vec![("x".into(), WireTy::Str), ("y".into(), WireTy::Str)] }).is_err());
+        assert!(decode(
+            &mut s,
+            &WireTy::Struct {
+                name: "fx::Two".into(),
+                fields: vec![("x".into(), WireTy::Str), ("y".into(), WireTy::Str)]
+            }
+        )
+        .is_err());
     }
 
     #[test]

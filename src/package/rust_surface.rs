@@ -260,7 +260,18 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
             problems.push(SurfaceProblem { line: 0, message: format!("`impl {t}` for `{t}::{}`: declare the type first (`pub struct {t} {{}}`)", f.name) });
         }
     }
-    Surface { crate_name: crate_name.to_string(), path, text, fns, types, values, methods, problems, generated, skipped }
+    Surface {
+        crate_name: crate_name.to_string(),
+        path,
+        text,
+        fns,
+        types,
+        values,
+        methods,
+        problems,
+        generated,
+        skipped,
+    }
 }
 
 #[cfg(test)]
@@ -285,11 +296,19 @@ mod tests {
         let s = surface("pub struct Counter {}\n\nimpl Counter {\n    pub fn new(start: i64) -> Counter\n    pub fn bump(&mut self) -> i64\n}\n\npub fn total(c: &Counter) -> i64\n");
         assert!(s.problems.is_empty(), "{:?}", s.problems);
         assert_eq!(s.types, ["Counter"]);
-        assert!(s.get("Counter::new").is_some() && s.get("Counter::bump").is_some() && s.get("total").is_some());
+        assert!(
+            s.get("Counter::new").is_some()
+                && s.get("Counter::bump").is_some()
+                && s.get("total").is_some()
+        );
         assert!(s.get("Counter::nope").is_none() && s.get("bump").is_none());
         let bad = surface("pub struct P(int)\nimpl Q {\n    pub fn f()\n}\npub struct V {\n    x: int,\n}\nimpl V {\n    pub fn g()\n}\n");
         assert_eq!(bad.problems.len(), 3, "{:?}", bad.problems);
-        assert!(bad.problems[2].message.contains("`V` is a value struct"), "{:?}", bad.problems);
+        assert!(
+            bad.problems[2].message.contains("`V` is a value struct"),
+            "{:?}",
+            bad.problems
+        );
     }
 
     #[test]
@@ -299,7 +318,14 @@ mod tests {
         assert_eq!(s.types, ["Handle"]);
         assert_eq!(s.values.len(), 1);
         assert_eq!(s.values[0].name, "Pair");
-        assert_eq!(s.values[0].fields.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(
+            s.values[0]
+                .fields
+                .iter()
+                .map(|(n, _)| n.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b"]
+        );
         assert!(!s.values[0].copy, "no @derive(Copy): move-only");
     }
 

@@ -226,12 +226,19 @@ impl IntInference {
     fn load_imported_external_function_signatures<'ast>(&mut self, program: &Program<'ast>) {
         use crate::parser::ast::core::Item;
 
-        let crates: Vec<(String, PathBuf)> =
-            self.external_crate_metadata_paths.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let crates: Vec<(String, PathBuf)> = self
+            .external_crate_metadata_paths
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         for (crate_key, meta_dir) in &crates {
-            for (func_name, sig) in crate::metadata::load_function_signatures_from_metadata(meta_dir) {
+            for (func_name, sig) in
+                crate::metadata::load_function_signatures_from_metadata(meta_dir)
+            {
                 if !func_name.contains("::") {
-                    self.function_signatures.entry(format!("{crate_key}::{func_name}")).or_insert(sig);
+                    self.function_signatures
+                        .entry(format!("{crate_key}::{func_name}"))
+                        .or_insert(sig);
                 }
             }
             for (name, fields) in crate::metadata::load_struct_fields_from_metadata(meta_dir) {
@@ -248,14 +255,17 @@ impl IntInference {
             for path in crate::type_inference::expand_use_group(path) {
                 let mut module_path: Vec<String> = path
                     .iter()
-                    .skip_while(|s| s.as_str() == "crate" || s.as_str() == "self" || s.as_str() == "super")
+                    .skip_while(|s| {
+                        s.as_str() == "crate" || s.as_str() == "self" || s.as_str() == "super"
+                    })
                     .cloned()
                     .collect();
                 let Some(crate_name) = module_path.first() else {
                     continue;
                 };
                 let crate_key = crate_name.replace('-', "_");
-                let Some(meta_dir) = self.external_crate_metadata_paths.get(&crate_key).cloned() else {
+                let Some(meta_dir) = self.external_crate_metadata_paths.get(&crate_key).cloned()
+                else {
                     continue;
                 };
                 let funcs = crate::metadata::load_function_signatures_from_metadata(&meta_dir);
@@ -264,10 +274,13 @@ impl IntInference {
                     if let Some(a) = alias {
                         for (func_name, sig) in funcs {
                             if !func_name.contains("::") {
-                                self.function_signatures.insert(format!("{a}::{func_name}"), sig);
+                                self.function_signatures
+                                    .insert(format!("{a}::{func_name}"), sig);
                             }
                         }
-                        for (name, fields) in crate::metadata::load_struct_fields_from_metadata(&meta_dir) {
+                        for (name, fields) in
+                            crate::metadata::load_struct_fields_from_metadata(&meta_dir)
+                        {
                             std::sync::Arc::make_mut(&mut self.struct_field_types)
                                 .entry(format!("{a}::{name}"))
                                 .or_insert(fields);
@@ -284,7 +297,8 @@ impl IntInference {
                     }
                 }
                 if let Some(consts) = self.external_crate_consts.get(&crate_key) {
-                    self.const_types.load_imported_crate_consts(&crate_key, consts, &imported_name);
+                    self.const_types
+                        .load_imported_crate_consts(&crate_key, consts, &imported_name);
                 }
             }
         }
