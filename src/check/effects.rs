@@ -115,9 +115,15 @@ pub fn parse_app_inputs(path: &Path) -> anyhow::Result<Vec<ParsedFile<'static>>>
         let src = std::fs::read_to_string(f).map_err(|e| anyhow::anyhow!("reading {}: {e}", f.display()))?;
         let mut lexer = crate::lexer::Lexer::new(&src);
         let tokens = lexer.tokenize_with_locations();
-        let mut parser = crate::parser::Parser::new_with_source(tokens, f.display().to_string(), src.clone());
-        let program = parser.parse().map_err(|e| anyhow::anyhow!("{}: {e}", f.display()))?;
-        programs.push((f.clone(), Box::leak(Box::new(program))));
+        let mut parser =
+            crate::parser::Parser::new_with_source(tokens, f.display().to_string(), src.clone());
+        let program = parser
+            .parse()
+            .map_err(|e| anyhow::anyhow!("{}: {e}", f.display()))?;
+        programs.push((
+            f.clone(),
+            Box::leak(Box::new(resolve::by_std_path(program))),
+        ));
     }
     let placed: Vec<(&Path, &crate::parser::Program<'static>)> = programs.iter().map(|(f, p)| (f.as_path(), *p)).collect();
     let paths = module_paths(path, &placed);
@@ -132,15 +138,41 @@ pub(super) fn module_paths(root: &Path, files: &[(&Path, &crate::parser::Program
     })
 }
 
-/// The resolver's inputs for the parsed files of the program at `root`.
+/// The resolver's inputs for the parsed files of the program at `root`, as they are written.
 pub(super) fn resolver_inputs<'a>(root: &Path, parsed: &[&'a Parsed]) -> Vec<ParsedFile<'a>> {
-    let files: Vec<(&Path, &crate::parser::Program<'static>)> = parsed.iter().map(|p| (Path::new(&p.file), &p.program)).collect();
-    let paths = module_paths(root, &files);
-    parsed.iter().zip(paths).map(|(p, m)| ParsedFile::new(m, PathBuf::from(&p.file), &p.program)).collect()
+    inputs_of(root, parsed, |p| &p.program)
 }
 
-pub fn run(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, out: &mut Vec<Diagnostic>) {
-    let inputs = resolver_inputs(root, parsed);
+/// [`resolver_inputs`] of the program the build compiles, for an analysis that asks which std function a call reaches:
+/// a renamed import is the std item it stands for.
+pub(super) fn built_inputs<'a>(root: &Path, parsed: &[&'a Parsed]) -> Vec<ParsedFile<'a>> {
+    inputs_of(root, parsed, |p| p.as_built())
+}
+
+fn inputs_of<'a>(
+    root: &Path,
+    parsed: &[&'a Parsed],
+    program: impl Fn(&'a Parsed) -> &'a crate::parser::Program<'static>,
+) -> Vec<ParsedFile<'a>> {
+    let files: Vec<(&Path, &crate::parser::Program<'static>)> = parsed
+        .iter()
+        .map(|p| (Path::new(&p.file), &p.program))
+        .collect();
+    let paths = module_paths(root, &files);
+    parsed
+        .iter()
+        .zip(paths)
+        .map(|(p, m)| ParsedFile::new(m, PathBuf::from(&p.file), program(p)))
+        .collect()
+}
+
+pub fn run(
+    root: &Path,
+    parsed: &[&Parsed],
+    by_file: &HashMap<String, &Parsed>,
+    out: &mut Vec<Diagnostic>,
+) {
+    let inputs = built_inputs(root, parsed);
     let a = analyze_project(root, inputs, false);
     for (code, m) in &a.manifest_errors {
         out.push(Diagnostic::error(code, m.clone()).with_help("fix wj.toml [capabilities] / [policy] / .wj-capabilities.lock"));

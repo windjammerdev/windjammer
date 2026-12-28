@@ -87,7 +87,7 @@ impl CodeGenerator<'_> {
         // Handle stdlib imports FIRST (before glob handling)
         // This ensures std::ui::*, std::fs::*, etc. are properly skipped
         if let Some(out) = self.try_generate_std_import_use(&full_path, alias) {
-            return out;
+            return std_use_lines(out, path, alias, is_pub);
         }
 
         // Skip bare "std" imports
@@ -399,6 +399,31 @@ impl CodeGenerator<'_> {
             "super"
         }
     }
+}
+
+/// The `use` lines `uses` of a std import, as the file prints them.
+fn std_use_lines(uses: String, path: &[String], alias: Option<&str>, is_pub: bool) -> String {
+    // `pub use std::math::sqrt`: the import another module names
+    if is_pub {
+        return publish_uses(&uses);
+    }
+    let unprinted = crate::resolve::renamed_std_import(path, alias)
+        .is_some_and(|(_, std)| !crate::codegen::rust::std_item_names::prints_use(&std));
+    if unprinted {
+        String::new()
+    } else {
+        uses
+    }
+}
+
+/// Every `use` line of `uses` as `pub use`.
+fn publish_uses(uses: &str) -> String {
+    uses.lines()
+        .map(|line| {
+            line.strip_prefix("use ")
+                .map_or_else(|| format!("{line}\n"), |rest| format!("pub use {rest}\n"))
+        })
+        .collect()
 }
 
 /// `crate::<this_module>::X` inside that module's `mod.rs` is `self::X`: the module segment is dropped.

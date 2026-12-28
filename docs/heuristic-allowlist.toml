@@ -134,8 +134,6 @@
 # ratchet-raise 1: moved unchanged from generator.rs by the module split; the section total is the same
 "src/codegen/rust/generator/reuse_clones.rs" = 1
 
-"src/codegen/rust/import_generation/stdlib_imports.rs" = 2
-
 "src/codegen/rust/intrinsic_lowering.rs" = 2
 
 # ratchet-raise 1: moved unchanged from ir_call_site.rs by the module split; the section total is the same
@@ -175,7 +173,7 @@
 
 "src/codegen/rust/pattern_generation.rs" = 4
 
-"src/codegen/rust/program_generation.rs" = 17
+"src/codegen/rust/program_generation.rs" = 16
 
 "src/codegen/rust/recursive_struct_layout.rs" = 3
 

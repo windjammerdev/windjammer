@@ -808,12 +808,11 @@ impl SignatureRegistry {
     }
 
     pub fn get_signature(&self, name: &str) -> Option<&FunctionSignature> {
-        if let Some(sig) = self.signatures.get(name) {
-            return Some(sig);
-        }
-        self.global_fallback
-            .as_ref()
-            .and_then(|g| g.get_signature(name))
+        let own = self.signatures.get(name);
+        own.or_else(|| match name.strip_prefix("std::") {
+            Some(std_key) => Self::std_signature(std_key),
+            None => self.global_fallback.as_ref()?.get_signature(name),
+        })
     }
 
     /// Check if a key exists in this registry's own `signatures` map (not the

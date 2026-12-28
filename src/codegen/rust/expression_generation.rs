@@ -35,6 +35,9 @@ impl<'ast> CodeGenerator<'ast> {
                 return Some(fields);
             }
         }
+        if self.crate_type_name(struct_name).starts_with("std::") {
+            return None;
+        }
         if let Some(short) = struct_name.rsplit("::").next() {
             let short_base = short.split('<').next().unwrap_or(short);
             if short != struct_name {

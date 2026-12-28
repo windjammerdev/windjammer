@@ -19,7 +19,7 @@ impl<'ast> CodeGenerator<'ast> {
         use crate::parser::EnumPatternBinding;
         match pattern {
             Pattern::Wildcard => "_".to_string(),
-            Pattern::Identifier(name) => name.clone(),
+            Pattern::Identifier(name) => self.spell_std_item(name),
             Pattern::MutBinding(name) => format!("mut {}", name),
             Pattern::Reference(inner) => format!("&{}", self.pattern_to_rust(inner)),
             Pattern::Ref(name) => format!("ref {}", name),
@@ -29,6 +29,11 @@ impl<'ast> CodeGenerator<'ast> {
                     patterns.iter().map(|p| self.pattern_to_rust(p)).collect();
                 format!("({})", rust_patterns.join(", "))
             }
+            Pattern::EnumVariant(variant, binding) if variant.starts_with("std::") => self
+                .pattern_to_rust(&Pattern::EnumVariant(
+                    self.spell_std_item(variant),
+                    binding.clone(),
+                )),
             Pattern::EnumVariant(variant, binding) => match binding {
                 EnumPatternBinding::Single(name) => format!("{}({})", variant, name),
                 EnumPatternBinding::Wildcard => format!("{}(_)", variant),
@@ -223,7 +228,7 @@ impl<'ast> CodeGenerator<'ast> {
 
     fn qualify_enum_variant_path(&self, variant: &str, scrutinee_ty: Option<&Type>) -> String {
         if variant.contains("::") {
-            return variant.to_string();
+            return self.spell_std_item(variant);
         }
         // Only capitalized identifiers are candidate unit/enum variants (not bindings).
         if !variant

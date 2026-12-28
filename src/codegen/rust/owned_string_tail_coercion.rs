@@ -68,7 +68,11 @@ impl<'ast> CodeGenerator<'ast> {
                     }
                 }
                 if let crate::parser::Expression::Identifier { name, .. } = expr {
-                    if self.module_string_consts.contains(name) {
+                    if super::string_utilities::is_string_const_identifier(
+                        name,
+                        None,
+                        Some(&self.module_string_consts),
+                    ) {
                         *expr_str = super::string_utilities::coerce_expr_to_owned_string(expr_str);
                         return;
                     }

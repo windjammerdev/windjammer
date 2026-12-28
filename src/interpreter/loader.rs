@@ -37,7 +37,8 @@ pub fn parse_source_renaming(
     crate::analyzer::task_structure::gate(&program)?;
     crate::analyzer::for_in_mutation::gate(&program)?;
     super::compiled_facts::note_parsed(file, source, renames);
-    Ok(program)
+    // the program every engine runs: a renamed std import is the std item it stands for
+    Ok(crate::resolve::by_std_path(program))
 }
 
 /// The files of the program whose entry is `entry` (entry first), with their module paths.

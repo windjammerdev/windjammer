@@ -190,7 +190,7 @@ impl<'ast> CodeGenerator<'ast> {
             _ => return None,
         };
         let unit = || Type::Tuple(Vec::new());
-        match name {
+        match crate::type_classification::std_type_name(name) {
             "Vec" => Some(Type::Vec(Box::new(unit()))),
             "HashMap" | "BTreeMap" => Some(Type::Parameterized(name.to_string(), vec![unit(), unit()])),
             "HashSet" | "BTreeSet" | "VecDeque" => Some(Type::Parameterized(name.to_string(), vec![unit()])),

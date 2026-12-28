@@ -3,6 +3,7 @@
 use crate::codegen::rust::codegen_helpers;
 use crate::parser::*;
 
+use super::std_item_names::module_brought_by;
 use super::CodeGenerator;
 
 impl<'ast> CodeGenerator<'ast> {
@@ -16,7 +17,7 @@ impl<'ast> CodeGenerator<'ast> {
             output.push_str(" -> ");
             if needs_lifetime {
                 output.push_str(&crate::codegen::rust::types::type_to_rust_with_lifetime(
-                    return_type,
+                    &return_type.map_names(&mut |n| self.spell_std_item(n)),
                 ));
             } else {
                 let rendered = self.type_to_rust(return_type);
@@ -65,7 +66,11 @@ impl<'ast> CodeGenerator<'ast> {
                 let wanted: Vec<String> = found
                     .get_bounds(p)
                     .into_iter()
-                    .filter(|b| !declared.iter().any(|d| d.split('<').next() == Some(b.as_str())))
+                    .filter(|b| {
+                        !declared
+                            .iter()
+                            .any(|d| crate::inference::bound_covers(d, b))
+                    })
                     .collect();
                 if !wanted.is_empty() {
                     for b in &wanted {
@@ -79,7 +84,7 @@ impl<'ast> CodeGenerator<'ast> {
                 where_clause = codegen_helpers::merge_where_clauses(where_clause, extra);
             }
         }
-        output.push_str(&codegen_helpers::format_where_clause(&where_clause));
+        output.push_str(&self.where_clause_to_rust(&where_clause));
 
         output.push_str(" {\n");
         output.push_str(&self.idiom.function_scope_imports);
@@ -109,14 +114,12 @@ impl<'ast> CodeGenerator<'ast> {
         // Set flag to enable implicit return for last statement
         let old_in_function_body = self.in_function_body;
         self.in_function_body = true;
-        let import_scope = self.push_function_local_import_scope(&func.body);
         let mut body_code = self.generate_block(&func.body);
         // ADR-0021: install the program's capability grant before anything else in `main` runs (only present when
         // the compiler could not prove every sink call inside the grant)
         if let Some(stmt) = self.capability_install_statement(func) {
             body_code = format!("{stmt}{body_code}");
         }
-        self.pop_function_local_import_scope(import_scope);
         self.in_function_body = old_in_function_body;
         if func.decorators.iter().any(|d| d.is(DecoratorKind::Durable)) {
             body_code = self.wrap_durable_body(func, body_code); // ADR-0021 E4b
@@ -135,13 +138,14 @@ impl<'ast> CodeGenerator<'ast> {
         output.push('}');
     }
 
-    /// File-scope `use std::strings` is recorded before any body runs. A
-    /// function-local import is only in scope for that body, so call sites
+    /// File-scope `use std::strings` is recorded before any body runs. An import
+    /// inside a block is only in scope for that block, so call sites
     /// (`strings.len`) see the module and emit `strings::len`.
-    fn push_function_local_import_scope(
+    pub(in crate::codegen::rust) fn enter_block_imports(
         &mut self,
         body: &[&Statement<'ast>],
-    ) -> FunctionLocalImportScope {
+    ) -> BlockImports {
+        self.std_item_names.enter_block(body);
         let mut added_modules = Vec::new();
         let mut added_alias_keys = Vec::new();
         let mut added_roots = Vec::new();
@@ -159,14 +163,8 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
             if path.first().is_some_and(|p| p == "std") {
-                if path.len() >= 2 {
-                    let module = &path[1];
-                    if module
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_ascii_lowercase())
-                        && self.runtime_std_module_imports.insert(module.clone())
-                    {
+                if let Some(module) = module_brought_by(path, alias.as_deref()) {
+                    if self.runtime_std_module_imports.insert(module.clone()) {
                         added_modules.push(module.clone());
                     }
                 }
@@ -178,14 +176,15 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
         }
-        FunctionLocalImportScope {
+        BlockImports {
             added_modules,
             added_alias_keys,
             added_roots,
         }
     }
 
-    fn pop_function_local_import_scope(&mut self, scope: FunctionLocalImportScope) {
+    pub(in crate::codegen::rust) fn leave_block_imports(&mut self, scope: BlockImports) {
+        self.std_item_names.leave_block();
         for name in scope.added_modules {
             self.runtime_std_module_imports.remove(&name);
         }
@@ -198,7 +197,8 @@ impl<'ast> CodeGenerator<'ast> {
     }
 }
 
-struct FunctionLocalImportScope {
+/// What the imports of a block added to the generator, to take back at its end.
+pub(in crate::codegen::rust) struct BlockImports {
     added_modules: Vec<String>,
     added_alias_keys: Vec<String>,
     added_roots: Vec<String>,

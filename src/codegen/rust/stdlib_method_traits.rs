@@ -904,7 +904,7 @@ pub fn module_qualified_method_name(
         }
     }
     if let Some(tn) = receiver_type_name {
-        if tn.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+        if crate::type_classification::is_type_path(tn) {
             return format!("{tn}::{method}");
         }
     }

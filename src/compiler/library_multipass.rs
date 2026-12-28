@@ -181,6 +181,12 @@ fn resolve_converged_local_signature<'a>(
     registry.find_unique_signature_ending_with(name)
 }
 
+/// The folder the module paths of the package at `base_path` start from.
+fn source_base(base_path: &Path) -> PathBuf {
+    let raw = crate::project_paths::entry_root(base_path).to_path_buf();
+    std::fs::canonicalize(&raw).unwrap_or(raw)
+}
+
 /// TDD FIX: Build library with global multi-pass analysis
 /// Solves cross-file transitive mutability inference
 #[allow(clippy::too_many_arguments)]
@@ -272,10 +278,8 @@ pub(crate) fn build_library_multipass(
         return Ok(());
     }
 
-    let src_base: PathBuf = {
-        let raw = crate::project_paths::entry_root(base_path).to_path_buf();
-        std::fs::canonicalize(&raw).unwrap_or(raw)
-    };
+    let src_base = source_base(base_path);
+    super::std_reexports::resolve_library(&sources, &src_base, &mut parsed_programs);
 
     let incremental_setup_start = Instant::now();
     // Dependency metadata roots (needed for both freshness check and analysis)

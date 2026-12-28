@@ -11,6 +11,15 @@ pub struct Parsed {
     /// Keeps the arenas that `program` points into alive.
     pub parser: Parser,
     pub program: Program<'static>,
+    /// `program` with its renamed std imports resolved, when it has any (`as_built`).
+    resolved: Option<Program<'static>>,
+}
+
+impl Parsed {
+    /// The program the compiled build analyzes and generates from (`resolve::by_std_path`).
+    pub fn as_built(&self) -> &Program<'static> {
+        self.resolved.as_ref().unwrap_or(&self.program)
+    }
 }
 
 fn panic_text(p: &Box<dyn std::any::Any + Send>) -> String {
@@ -91,6 +100,7 @@ pub fn parse(file: &str, text: &str, out: &mut Vec<Diagnostic>) -> Option<Parsed
             file: file.to_string(),
             text: text.to_string(),
             parser,
+            resolved: crate::resolve::with_renames_resolved(&program),
             program,
         }),
         Ok(Err(msg)) => {

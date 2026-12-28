@@ -18,8 +18,19 @@ pub fn ret_ty(surface: &StdSurface, recv: &Ty, name: &str, args: &[PExpr], want:
 
 /// Static constructors, constants and associated functions on std types (`Vec::new`, `i64::MAX`, `char::from_u32`,
 /// `Ordering::Less`): the declaration's result (`std/rust_core.wji`).
-pub fn static_ret(surface: &StdSurface, owner: &str, name: &str, args: &[PExpr], want: Option<&Ty>) -> Option<Ty> {
-    surface.declared_static_ret(owner, name, args, want)
+pub fn static_ret(
+    surface: &StdSurface,
+    owner: &str,
+    name: &str,
+    args: &[PExpr],
+    want: Option<&Ty>,
+) -> Option<Ty> {
+    surface.declared_static_ret(
+        crate::type_classification::std_type_name(owner),
+        name,
+        args,
+        want,
+    )
 }
 
 /// Whether argument `i` of a call is stored by it (a place passed there is copied): the declared parameter is owned.

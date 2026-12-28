@@ -32,7 +32,7 @@ fn is_collection(ty: &Type) -> bool {
         Type::Vec(_) | Type::Array(..) => true,
         Type::Reference(t) | Type::MutableReference(t) => is_collection(t),
         Type::Parameterized(n, _) => matches!(
-            n.as_str(),
+            crate::type_classification::std_type_name(n),
             "Vec" | "VecDeque" | "HashSet" | "BTreeSet" | "HashMap" | "BTreeMap" | "BinaryHeap"
         ),
         _ => false,
