@@ -3,6 +3,7 @@
 #
 #   test-target-memory.sh measure [--jobs N] [--profile P] [--out FILE]   rebuild the windjammer package's targets (profile P,
 #                                                         default dev; CI builds release), write one row per compile
+#                                                         to FILE (default: test-target-memory.txt in cargo's target dir)
 #   test-target-memory.sh check --measured FILE [--ceilings FILE] [--ceiling KEY=MB]...
 #   test-target-memory.sh run [--jobs N] [--profile P] [--ceiling KEY=MB]...   measure, then check
 #   test-target-memory.sh --selftest                          check-only cases, with must-fail ones; no build
@@ -46,6 +47,17 @@ fi
 
 die() { echo "test-target-memory: $*" >&2; exit 2; }
 
+# The default --out: in cargo's target directory, CARGO_TARGET_DIR when set, else what `cargo metadata` reports.
+default_out() {
+  local dir=${CARGO_TARGET_DIR:-}
+  if [ -z "$dir" ]; then
+    dir=$(cd "$root" && cargo metadata --format-version 1 --no-deps 2>/dev/null |
+      sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+  fi
+  [ -n "$dir" ] || die "no target directory: set CARGO_TARGET_DIR or pass --out"
+  echo "$dir/test-target-memory.txt"
+}
+
 # check MEASURED CEILINGS [KEY=MB ...]: prints one verdict line per row, exits 0/1.
 check() {
   local measured=$1 ceilings=$2; shift 2
@@ -79,11 +91,11 @@ check() {
 
 measure() {
   local jobs=$1 out=$2 profile=$3
+  case "$out" in /*) ;; *) out=$PWD/$out ;; esac
+  { mkdir -p "$(dirname "$out")" && : > "$out"; } 2>/dev/null || die "cannot write $out"
   /usr/bin/time -f %M -o /dev/null true 2>/dev/null || die "needs GNU time at /usr/bin/time"
   [ -z "${RUSTC_WRAPPER:-}" ] || die "RUSTC_WRAPPER is set; unset it (its own memory would not be measured the same way)"
-  case "$out" in /*) ;; *) out=$PWD/$out ;; esac
   cd "$root" || die "no repository root"
-  : > "$out"
   # Every unit of the windjammer package (lib, bins, build script, all test targets) compiles again; dependencies are kept.
   cargo clean -q -p windjammer --profile "$profile" || die "cargo clean -p windjammer failed"
   local log; log=$(mktemp); tmp_paths+=("$log")
@@ -126,6 +138,15 @@ M
   expect 2 "refused: no measurements"                            -- "$d/empty" "$d/c"
   grep -q 'OVER  test:all .* > ceiling 1000 MB (test:all)' <(check "$d/m" "$d/c" test:all=1000) \
     && echo "pass  the red line names the target, its MB and the ceiling" || { echo "FAIL  red line text"; fails=$((fails + 1)); }
+  # measure stops before any build when --out cannot be written; a stub cargo stands in, so no build runs either way.
+  mkdir -p "$d/bin"; printf '%s\n' '#!/bin/sh' 'exit 0' > "$d/bin/cargo"; chmod +x "$d/bin/cargo"
+  local o
+  for o in "$d" "$d/m/out.txt"; do
+    local what="that is a directory"; [ "$o" = "$d" ] || what="under a regular file"
+    PATH="$d/bin:$PATH" "$0" measure --out "$o" > "$d/out" 2>&1; got=$?
+    if [ "$got" = 2 ] && grep -q "cannot write $o" "$d/out"; then echo "pass  must fail: measure with an --out $what (exit $got)"
+    else echo "FAIL  measure with an --out $what: exit $got, want 2 and 'cannot write'"; cat "$d/out"; fails=$((fails + 1)); fi
+  done
   [ $fails = 0 ] && { echo "selftest: all cases pass"; return 0; }
   echo "selftest: $fails case(s) failed"; return 1
 }
@@ -144,9 +165,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$cmd" in
-  measure) measure "$jobs" "${out:-$root/target/test-target-memory.txt}" "$profile" ;;
+  measure) [ -n "$out" ] || out=$(default_out) || exit 2; measure "$jobs" "$out" "$profile" ;;
   check) [ -n "$measured" ] || die "check needs --measured FILE"; check "$measured" "$ceilings" ${overrides[@]+"${overrides[@]}"} ;;
-  run) out=${out:-$root/target/test-target-memory.txt}; measure "$jobs" "$out" "$profile" || exit $?; check "$out" "$ceilings" ${overrides[@]+"${overrides[@]}"} ;;
+  run) [ -n "$out" ] || out=$(default_out) || exit 2; measure "$jobs" "$out" "$profile" || exit $?; check "$out" "$ceilings" ${overrides[@]+"${overrides[@]}"} ;;
   --selftest) selftest ;;
   *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
