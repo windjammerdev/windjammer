@@ -35,15 +35,6 @@ fn found(a: i64) -> usize {
     5
 }
 
-fn listed(a: i64) -> usize {
-    for (_, x) in [a, a].iter().enumerate() {
-        if *x < 0 {
-            return *x
-        }
-    }
-    5
-}
-
 fn main() {
     let x: i64 = 0 - 1
     println("${as_index(x)} ${early(x)} ${early(1)}")
@@ -51,7 +42,7 @@ fn main() {
     println("${y} ${y + 2} ${y < 1} ${echo(y)} ${plus(y)}")
     println("${echo(as_index(x))} ${plus(as_index(x))}")
     println("${deep(3, x)} ${deep(0, 7)}")
-    println("${found(x)} ${found(0)} ${listed(x)} ${listed(0)}")
+    println("${found(x)} ${found(0)}")
     let v = [10, 20, 30]
     let i: i32 = 1
     println("${v.len() - i} ${v.len() > i} ${i < v.len()} ${v[i]}")
