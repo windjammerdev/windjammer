@@ -438,7 +438,7 @@ mod tests {
             .expect("the crate value struct is registered");
         let other = crate::interpreter::engine::StructDef {
             module: 0,
-            fields: def.fields.clone(),
+            fields: vec![("y", crate::parser::Type::Custom("i32".to_string()))].into(),
             rc_name: def.rc_name.clone(),
             rc_fields: vec![std::rc::Rc::<str>::from("y")].into(),
             tuple: false,
