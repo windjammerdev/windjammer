@@ -739,6 +739,9 @@
 
 "src/ir/constraint_gen.rs" = 1
 
+# ratchet-raise 1: the rule files embedded in wj are parsed once into immutable data, like the error code registry
+"src/migrations/mod.rs" = 1
+
 [thread_local]
 
 "src/metadata/mod.rs" = 1

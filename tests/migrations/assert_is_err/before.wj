@@ -1,0 +1,8 @@
+use std::test
+
+@test
+fn assert_is_err_is_renamed() {
+    assert_is_err(&parse("x"))
+    // assert_is_err(&x) in a comment stays
+    let label = "assert_is_err("
+}

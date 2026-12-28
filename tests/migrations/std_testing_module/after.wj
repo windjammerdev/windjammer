@@ -1,0 +1,8 @@
+use std::test
+
+@test
+fn module_is_renamed() {
+    test::assert_eq(1, 1)
+    std::test::assert(true, "ok")
+    let testing = 3
+}

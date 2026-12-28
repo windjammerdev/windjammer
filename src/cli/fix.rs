@@ -20,7 +20,7 @@ pub struct FixSummary {
     pub skipped: usize,
 }
 
-fn parses(path: &str, source: &str) -> bool {
+pub(crate) fn parses(path: &str, source: &str) -> bool {
     // The lexer panics on invalid characters; treat that as "does not parse".
     let (path, source) = (path.to_string(), source.to_string());
     std::panic::catch_unwind(move || {
@@ -127,7 +127,7 @@ fn is_target(p: &Path, docs: bool) -> bool {
     p.extension().is_some_and(|e| e == "wj" || (docs && e == "md"))
 }
 
-fn collect(path: &Path, out: &mut Vec<PathBuf>, docs: bool) -> Result<()> {
+pub(crate) fn collect(path: &Path, out: &mut Vec<PathBuf>, docs: bool) -> Result<()> {
     if path.is_file() {
         if is_target(path, docs) {
             out.push(path.to_path_buf());
@@ -337,7 +337,7 @@ pub fn execute(path: &Path, check: bool, docs: bool) -> Result<FixSummary> {
             option_declined = declined;
             out.text = crate::linter::redundant_as_str::fix(&out.text);
             // one `std::test` module: removed assertion spellings become the canonical names
-            let (renamed, n) = crate::stdlib_surface::removed_names::fix(&out.text);
+            let (renamed, n) = crate::migrations::removed_names::fix(&out.text);
             out.text = renamed;
             conc_rewrites += n;
             out

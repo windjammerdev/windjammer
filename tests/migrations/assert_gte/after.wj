@@ -1,0 +1,8 @@
+use std::test
+
+@test
+fn assert_gte_is_renamed() {
+    assert_ge(n, 1)
+    // assert_gte(&x) in a comment stays
+    let label = "assert_gte("
+}

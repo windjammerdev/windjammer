@@ -1,0 +1,10 @@
+// Decode a file's bytes.
+use std::encoding
+use std::fs
+
+fn decode(bytes: Vec<u8>) -> string {
+    match encoding.utf8_decode(bytes) {
+        Ok(s) => s,
+        Err(_) => "",
+    }
+}

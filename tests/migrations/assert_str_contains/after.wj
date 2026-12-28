@@ -1,0 +1,8 @@
+use std::test
+
+@test
+fn assert_str_contains_is_renamed() {
+    assert_contains(s, "ell")
+    // assert_str_contains(&x) in a comment stays
+    let label = "assert_str_contains("
+}

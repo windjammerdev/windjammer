@@ -1,0 +1,8 @@
+use std::test
+
+@test
+fn assert_result_ok_is_renamed() {
+    assert_result_ok(&r)
+    // assert_result_ok(&x) in a comment stays
+    let label = "assert_result_ok("
+}

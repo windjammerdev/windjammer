@@ -1,0 +1,38 @@
+// Every std rename `wj fix` and `wj check --fix` know, once each, plus the places they must not touch.
+use std::encoding
+use std::test
+use std::fs
+
+fn assert_approx_f64(a: f64) {}
+
+fn decode(b: Vec<u8>) -> string {
+    let s = encoding.utf8_decode(b)
+    let t = encoding.utf8_decode(b)
+    let lossy = String::from_utf8_lossy(b)
+    match s { Ok(v) => v, Err(_) => "" }
+}
+
+fn t() {
+    assert_ok(r)
+    assert_err( r)
+    assert_ok(&mut r)
+    assert_err(&&r)
+    assert_some(x)
+    assert_none(y)
+    assert_ge(a, b)
+    assert_le(a, b)
+    assert_approx_eq(x, 1.0, 0.1)
+    assert_approx_eq(x, 1.0, 0.1)
+    assert_approx_f64(1.0)
+    assert(a, "m")
+    assert(a, "m")
+    test::assert_contains(s, "a")
+    std::test::assert_eq(a, b)
+    for i in (0..n).rev() {}
+    for i in (f(0)..g(n)).rev() {}
+    v.reversed()
+    x.assert_gte(1)
+    // assert_lte(a, b) and String::from_utf8(b)
+    println("assert_is_ok(&r) ${assert_gte(1, 2)}")
+    let c = '('
+}

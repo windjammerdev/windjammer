@@ -1,0 +1,12 @@
+fn countdown(n: int) -> Vec<int> {
+    let mut out = []
+    for i in (0..n).rev() {
+        out.push(i)
+    }
+    for i in (1..=n).rev() {
+        out.push(i)
+    }
+    // a list keeps `reversed`: its right spelling depends on the type
+    let back = out.reversed()
+    back
+}

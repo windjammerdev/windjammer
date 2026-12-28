@@ -1,0 +1,8 @@
+use std::test
+
+@test
+fn assert_is_none_is_renamed() {
+    assert_none(find(xs, 9))
+    // assert_is_none(&x) in a comment stays
+    let label = "assert_is_none("
+}

@@ -1,0 +1,8 @@
+use std::test
+
+@test
+fn assert_approx_f32_is_renamed() {
+    assert_approx_eq(x, 1.0, 0.001)
+    // assert_approx_f32(&x) in a comment stays
+    let label = "assert_approx_f32("
+}

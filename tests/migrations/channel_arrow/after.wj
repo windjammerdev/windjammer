@@ -1,0 +1,4 @@
+fn main() {
+    let (tx, rx) = channel()
+    tx <- 1
+}

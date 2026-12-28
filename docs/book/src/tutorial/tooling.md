@@ -74,6 +74,13 @@ A loop variable is different: changing the variable of `for x in xs` would chang
 offers both rewrites, `for x in mut xs` to change the elements and `for mut x in xs.clone()` for a scratch copy. That
 choice is yours, so `wj fix` leaves it alone ([Values and types](values-and-types.md#loop-variables-too) explains the rule).
 
+`wj fix --to 0.50.0` moves code across releases. Each release that renames or removes something has a rule file,
+`migrations/to-X.Y.Z.wj`, and `--to` applies the files of every release after the one the code is on, oldest first. That
+release comes from `--from`, or else from the project's toolchain pin (`[toolchain] wj` in `wj.toml`); with neither,
+`wj fix` asks for `--from` rather than guess. Without `--apply` it only reports, per file, the rewrites each rule would
+make, and lists what no rule can rewrite mechanically as notes. `--apply` writes the files, but only in a git work tree
+with no uncommitted changes, so `git diff` shows exactly what the migration did; `--allow-dirty` lifts that check.
+
 ## Run: interpreted, verified, compiled
 
 `wj run` interprets by default: no build step, and the first line of output arrives at once. Three flags change what you

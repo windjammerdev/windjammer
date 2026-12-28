@@ -1,0 +1,8 @@
+use std::test
+
+@test
+fn assert_msg_is_renamed() {
+    assert_msg(n > 0, "n is positive")
+    // assert_msg(&x) in a comment stays
+    let label = "assert_msg("
+}

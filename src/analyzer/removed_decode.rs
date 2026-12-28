@@ -7,7 +7,7 @@
 use super::task_structure::children;
 use crate::parser::ast::core::{Expression, Statement};
 use crate::parser::*;
-use crate::stdlib_surface::removed_names;
+use crate::migrations::removed_names;
 
 /// Diagnostic code of a removed std name (the code `wj check` gives the same call).
 pub const CODE: &str = "WJ0002";

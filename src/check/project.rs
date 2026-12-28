@@ -379,9 +379,9 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
             Res::Unresolved(Reason::External(path))
                 if c.kind == resolve::CallKind::Free
                     && path.starts_with("std::test")
-                    && crate::stdlib_surface::removed_names::replacement(&c.callee).is_some() =>
+                    && crate::migrations::removed_names::replacement(&c.callee).is_some() =>
             {
-                let new = crate::stdlib_surface::removed_names::replacement(&c.callee).unwrap_or_default();
+                let new = crate::migrations::removed_names::replacement(&c.callee).unwrap_or_default();
                 let mut d = Diagnostic::error("WJ0002", format!("cannot find function `{}` in `std::test`", c.callee));
                 if let Some(sp) = span_for(&c.location, &c.callee) {
                     d = d.at(sp.clone().with_label("removed from std::test")).with_fix(Fix {
@@ -414,7 +414,7 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
                     .filter(|(dist, _)| *dist <= (c.callee.len() / 3).clamp(1, 3))
                     .min_by_key(|(dist, n)| (*dist, (*n).clone()));
                 // a removed `std::test` spelling: the canonical name is known exactly (shared with `wj fix`)
-                let removed = crate::stdlib_surface::removed_names::replacement(&c.callee);
+                let removed = crate::migrations::removed_names::replacement(&c.callee);
                 d = match (removed, best) {
                     (Some(new), _) => {
                         let mut d = d.with_help(format!("`{}` was removed from `std::test`: use `{new}`", c.callee));
