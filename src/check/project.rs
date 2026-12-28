@@ -92,6 +92,8 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     super::match_variants::run(parsed, &idx, out);
     // a `for` loop over a value whose declared type has no iteration protocol (WJ0210)
     super::for_iterable::run(parsed, &idx, out);
+    // typed JSON applied to a type with a member JSON cannot hold (WJ0224)
+    super::json_serde::run(parsed, out);
     if let Some(dir) = &manifest_dir {
         super::rust_surface_health::run(dir, &crates, out);
     }
@@ -328,6 +330,14 @@ pub(super) fn for_iterable_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic> 
     let idx = semantic_index(root, &parsed);
     let mut out = Vec::new();
     super::for_iterable::run(&parsed, &idx, &mut out);
+    out
+}
+
+/// WJ0224 only (what `wj build` runs before generating code).
+pub(super) fn json_serde_only(all: &[Parsed]) -> Vec<Diagnostic> {
+    let parsed: Vec<&Parsed> = all.iter().filter(|p| !is_shader(p)).collect();
+    let mut out = Vec::new();
+    super::json_serde::run(&parsed, &mut out);
     out
 }
 

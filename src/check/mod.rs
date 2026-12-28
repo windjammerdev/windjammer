@@ -24,6 +24,7 @@ mod project;
 mod rust_calls;
 mod rust_surface_health;
 mod for_iterable;
+mod json_serde;
 mod internal_std;
 mod match_variants;
 pub mod run_cache;
@@ -245,6 +246,11 @@ fn std_names(program: &Program, modules: bool, paths: bool) -> Checked {
         }
         finish(out)
     }))
+}
+
+/// The `WJ0224` diagnostics (typed JSON applied to a type with a member JSON cannot hold), exactly as `wj check` reports them.
+fn json_serde(program: &Program) -> Checked {
+    program.checked(silent(|| finish(project::json_serde_only(&parse_all(&program.sources)))))
 }
 
 /// The `WJ0210` diagnostics (a `for` loop over a value that is not iterable), exactly as `wj check` reports them.

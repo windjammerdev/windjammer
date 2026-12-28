@@ -188,9 +188,12 @@ impl CodeGenerator<'_> {
 
         // Auto-derive Serialize/Deserialize when serde is available (project uses std::json
         // or is compiled as part of a multi-file project with windjammer-runtime).
+        // A struct derives serde exactly when every type it holds does (a greatest fixed point over the
+        // declarations of the whole program, recursive and mutually recursive types included).
+        let mut seen = std::collections::HashSet::from([struct_.name.clone()]);
         if !has_non_auto_debug_clone_field
             && (self.serde_available || self.needs_serde_imports)
-            && all_types.iter().all(|t| self.type_is_serde_derivable(t, 0))
+            && all_types.iter().all(|t| self.type_is_serde_derivable(t, &mut seen))
         {
             traits.push("Serialize".to_string());
             traits.push("Deserialize".to_string());
@@ -200,24 +203,24 @@ impl CodeGenerator<'_> {
         traits
     }
 
-    /// False when `ty` (transitively through this crate's structs) names a type imported from another crate:
-    /// that type may not implement `Serialize`, so a derive over it would break the build.
-    fn type_is_serde_derivable(&self, ty: &Type, depth: usize) -> bool {
-        if depth > 8 {
-            return true;
-        }
+    /// False when `ty` (transitively through the structs and enums the program declares, in any module) holds a
+    /// type that cannot implement `Serialize`: a function or trait-object type, a type from another crate that does
+    /// not derive it, or a project type with such a field. `seen` holds the project types already under judgment: a
+    /// type met again is assumed capable, so a cycle fails only through a field that is not (the greatest fixed
+    /// point of "every field is capable"); one set per query is sound because a single failure fails the query.
+    fn type_is_serde_derivable(&self, ty: &Type, seen: &mut std::collections::HashSet<String>) -> bool {
         match ty {
             Type::Vec(inner)
             | Type::Option(inner)
             | Type::Reference(inner)
-            | Type::MutableReference(inner) => self.type_is_serde_derivable(inner, depth),
-            Type::Tuple(items) => items.iter().all(|t| self.type_is_serde_derivable(t, depth)),
-            Type::Array(inner, _) => self.type_is_serde_derivable(inner, depth),
+            | Type::MutableReference(inner) => self.type_is_serde_derivable(inner, seen),
+            Type::Tuple(items) => items.iter().all(|t| self.type_is_serde_derivable(t, seen)),
+            Type::Array(inner, _) => self.type_is_serde_derivable(inner, seen),
             Type::Parameterized(base, args) => {
-                self.named_type_is_serde_derivable(base, depth)
-                    && args.iter().all(|a| self.type_is_serde_derivable(a, depth))
+                self.named_type_is_serde_derivable(base, seen)
+                    && args.iter().all(|a| self.type_is_serde_derivable(a, seen))
             }
-            Type::Custom(name) => self.named_type_is_serde_derivable(name, depth),
+            Type::Custom(name) => self.named_type_is_serde_derivable(name, seen),
             Type::FunctionPointer { .. } | Type::ClosureTrait { .. } | Type::TraitObject(_) | Type::ImplTrait(_) => false,
             _ => true,
         }
@@ -226,15 +229,16 @@ impl CodeGenerator<'_> {
     /// ADR-0027: an enum derives `Serialize`/`Deserialize` under the same rule as a struct.
     pub(super) fn enum_is_serde_derivable(&self, e: &EnumDecl) -> bool {
         use crate::parser::EnumVariantData;
+        let mut seen = std::collections::HashSet::from([e.name.clone()]);
         (self.serde_available || self.needs_serde_imports)
             && e.variants.iter().all(|v| match &v.data {
                 EnumVariantData::Unit => true,
-                EnumVariantData::Tuple(ts) => ts.iter().all(|t| self.type_is_serde_derivable(t, 0)),
-                EnumVariantData::Struct(fs) => fs.iter().all(|(_, t)| self.type_is_serde_derivable(t, 0)),
+                EnumVariantData::Tuple(ts) => ts.iter().all(|t| self.type_is_serde_derivable(t, &mut seen)),
+                EnumVariantData::Struct(fs) => fs.iter().all(|(_, t)| self.type_is_serde_derivable(t, &mut seen)),
             })
     }
 
-    fn named_type_is_serde_derivable(&self, name: &str, depth: usize) -> bool {
+    fn named_type_is_serde_derivable(&self, name: &str, seen: &mut std::collections::HashSet<String>) -> bool {
         let leaf = crate::type_classification::type_name_leaf(name);
         // A dependency's type implements `Serialize` exactly when its crate derives it: its fields say nothing.
         if !self.user_declared_struct_names.contains(leaf) {
@@ -245,13 +249,18 @@ impl CodeGenerator<'_> {
                 return derives;
             }
         }
+        if !seen.insert(leaf.to_string()) {
+            return true;
+        }
         if let Some(fields) = self.lookup_struct_field_types(leaf) {
-            return fields.values().all(|t| self.type_is_serde_derivable(t, depth + 1));
+            // the derive is withheld from a struct holding a type that blocks `Debug`/`Clone` (see `infer_derivable_traits`)
+            return !fields.values().any(|t| self.type_precludes_auto_debug_clone(t))
+                && fields.values().all(|t| self.type_is_serde_derivable(t, seen));
         }
         let prefix = format!("{leaf}::");
         let variants: Vec<&Vec<Type>> = self.enum_variant_types.iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(_, v)| v).collect();
         if !variants.is_empty() {
-            return variants.iter().all(|ts| ts.iter().all(|t| self.type_is_serde_derivable(t, depth + 1)));
+            return variants.iter().all(|ts| ts.iter().all(|t| self.type_is_serde_derivable(t, seen)));
         }
         !self.idiom.foreign_imported_types.contains(leaf)
     }

@@ -161,7 +161,11 @@ pub fn build_project_with_config(
     }
 
     let mut deferred_lint_errors: Vec<String> = Vec::new();
-    for file in &super::lone_script_modules::lone_script_files(path, &wj_files, library, config)? {
+    let build_files = super::lone_script_modules::lone_script_files(path, &wj_files, library, config)?;
+    // serde derives are decided over the whole program, not the file being generated (a module without
+    // `use std::json` still derives when `main.wj` uses it, and `main.wj` sees the shape of the modules' types)
+    let shapes = super::serde_scope::shapes_of(&build_files, path, &wj_files, library, config);
+    for file in &build_files {
         let source = std::fs::read_to_string(file)?;
         let (_parser, program) = super::lone_script_modules::parse_lone_script(file, &source, path, &wj_files, library, config)?;
         if let Err(e) = super::emit_parser_warnings(&_parser) {
@@ -283,6 +287,11 @@ pub fn build_project_with_config(
             analyzer.get_explicit_copy_structs().into_iter().collect();
         let mut codegen = if wj_files.contains(file) { CodeGenerator::new(registry.clone(), target) } else { CodeGenerator::new_for_module(registry.clone(), target) };
         codegen.set_config(config.clone());
+        if shapes.uses_json {
+            codegen.set_serde_available(true);
+            codegen.set_global_struct_field_types(shapes.struct_fields.clone());
+            codegen.set_global_enum_variant_types(shapes.enum_variants.clone());
+        }
         codegen.set_global_signature_registry(std::sync::Arc::new(global_signatures.clone()));
         super::lone_script_modules::set_file(&mut codegen, file, path, &wj_files, library, config)?;
         codegen.set_analyzed_trait_methods(analyzer.analyzed_trait_methods.clone());

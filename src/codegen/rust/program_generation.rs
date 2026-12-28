@@ -523,17 +523,6 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        // When serde is available (project-level flag from use std::json),
-        // ensure needs_serde_imports is set so auto-derived Serialize gets the import.
-        if self.serde_available && !self.needs_serde_imports {
-            let has_any_struct = program
-                .items
-                .iter()
-                .any(|item| matches!(item, Item::Struct { .. }));
-            if has_any_struct {
-                self.needs_serde_imports = true;
-            }
-        }
         // Propagate: if this file uses serde, mark serde as available for auto-derive.
         if self.needs_serde_imports {
             self.serde_available = true;
@@ -1062,7 +1051,12 @@ impl<'ast> CodeGenerator<'ast> {
         if self.needs_js_imports {
             implicit_imports.push_str("use js_sys::*;\n");
         }
-        if self.needs_serde_imports {
+        // The import follows the derives actually emitted (structs and enums alike), never a separate guess.
+        let emits_serde_derive = body.lines().any(|l| {
+            let l = l.trim_start();
+            l.starts_with("#[derive(") && (l.contains("Serialize") || l.contains("Deserialize"))
+        });
+        if self.needs_serde_imports || emits_serde_derive {
             implicit_imports.push_str("use serde::{Serialize, Deserialize};\n");
         }
         if self.needs_smallvec_import {

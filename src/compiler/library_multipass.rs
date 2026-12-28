@@ -1066,19 +1066,7 @@ pub(crate) fn build_library_multipass(
 
     // Detect if any file in the project uses serde (via `use std::json`).
     // When true, all structs in the project auto-derive Serialize/Deserialize.
-    let project_has_serde = parsed_programs.iter().any(|program| {
-        use crate::parser::ast::core::Item;
-        for item in &program.items {
-            if let Item::Use { path, .. } = item {
-                let path_str = path.join("::");
-                if path_str.contains("json") && (path_str.starts_with("std::") || path_str == "std")
-                {
-                    return true;
-                }
-            }
-        }
-        false
-    });
+    let project_has_serde = parsed_programs.iter().any(super::serde_scope::uses_std_json);
 
     // Phase 4B-b: codegen using the fully merged global registry.
     // PARALLEL: Each file's codegen is independent — use rayon for throughput.
