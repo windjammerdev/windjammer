@@ -747,7 +747,8 @@ pub(in crate::codegen::rust) fn collect_regular_function_arguments<'ast>(
                         });
                         // Only strip owned producers for confirmed shared-ref formals
                         // (do not undo `.to_string()` into owned `String`).
-                        if wants_str && !confirmed_owned {
+                        let extern_callee = candidates.iter().flatten().any(|sig| sig.is_extern);
+                        if wants_str && !confirmed_owned && !extern_callee {
                             crate::codegen::rust::string_utilities::normalize_owned_string_producer_for_str_ref_param(
                                 arg,
                                 &mut coerced,

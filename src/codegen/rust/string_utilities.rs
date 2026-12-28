@@ -552,11 +552,7 @@ pub fn normalize_owned_string_producer_for_str_ref_param(
     // A text literal (also `"lit".to_string()`) for a `&str` formal is the literal itself, whatever was wrapped around its
     // text on the way here (`&String::from("lit")`, `String::from("lit").clone()`).
     // The conversion at an `extern` boundary is not such a wrapping: the generated declaration takes an `FfiString`.
-    // Callers that can reach an `extern fn` decide that from the callee's declaration and do not call this; an argument
-    // already converted with `string_to_ffi(..)` is the conversion itself and stays.
-    if arg_str.contains("string_to_ffi(") {
-        return;
-    }
+    // Callers that can reach an `extern fn` decide that from the callee's declaration and do not call this.
     if let Some(lit) = crate::codegen::rust::call_site_borrow::string_literal_of(arg_expr) {
         *arg_str = crate::codegen::rust::literals::generate_literal(lit);
         return;
@@ -2014,3 +2010,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "literal_arg_normalize_tests.rs"]
+mod literal_arg_normalize_tests;

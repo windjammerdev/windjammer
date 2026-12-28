@@ -198,20 +198,22 @@ fn own_string_literal_args<'ast>(
         // callee still emits owned `String` (`parse_rows` moves into `vec![json]`).
         let slot_shared = |sig: &crate::analyzer::FunctionSignature| {
             let pidx = sig.arg_param_index(i);
-            crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, pidx)
-                || sig
-                    .emitted_rust_ref_params
-                    .as_ref()
-                    .and_then(|f| f.get(pidx))
-                    .copied()
-                    == Some(true)
-                || sig
-                    .param_types
-                    .get(pidx)
-                    .is_some_and(crate::codegen::rust::string_utilities::param_is_rust_str_ref)
-                || sig
-                    .formal_param_type(pidx)
-                    .is_some_and(crate::codegen::rust::string_utilities::param_is_rust_str_ref)
+            // An `extern fn` formal is an `FfiString` the call site converts to, never a `&str` to peel to.
+            !sig.is_extern
+                && (crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, pidx)
+                    || sig
+                        .emitted_rust_ref_params
+                        .as_ref()
+                        .and_then(|f| f.get(pidx))
+                        .copied()
+                        == Some(true)
+                    || sig
+                        .param_types
+                        .get(pidx)
+                        .is_some_and(crate::codegen::rust::string_utilities::param_is_rust_str_ref)
+                    || sig
+                        .formal_param_type(pidx)
+                        .is_some_and(crate::codegen::rust::string_utilities::param_is_rust_str_ref))
         };
         // AsRef-runtime bodies preregister `path: String`. A stale analyzer
         // `Reference(str)` must not peel the literal.

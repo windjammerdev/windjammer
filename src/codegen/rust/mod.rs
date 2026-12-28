@@ -51,6 +51,7 @@ pub mod copy_semantics;
 pub mod data_structure_generation;
 pub mod defer_drop_generation;
 pub mod defer_lowering;
+pub mod demoted_text_params;
 pub mod durable_lowering;
 pub mod display_from_to_string;
 pub mod expression_generation;
@@ -128,9 +129,6 @@ pub mod statement_mut_binding_scan;
 pub mod stdlib_method_signatures;
 pub mod stdlib_signature_specialization;
 pub mod string_analysis;
-pub mod demoted_text_params;
-#[cfg(test)]
-mod literal_arg_normalize_tests;
 pub mod string_utilities;
 pub mod trait_derivation;
 pub mod type_analysis;

@@ -1,7 +1,7 @@
-//! `normalize_owned_string_producer_for_str_ref_param`: a text literal for a `&str` formal is the bare literal, but the
-//! `string_to_ffi(..)` conversion of an `extern fn` argument is kept.
+//! `normalize_owned_string_producer_for_str_ref_param`: a text literal for a `&str` formal is the bare literal.
+//! (An `extern fn` text literal never reaches it: see `tests/extern_text_literal_arg_test.rs`.)
 
-use super::string_utilities::normalize_owned_string_producer_for_str_ref_param;
+use super::normalize_owned_string_producer_for_str_ref_param;
 use crate::parser::{Expression, Literal};
 use crate::test_utils::test_alloc_expr;
 
@@ -10,14 +10,6 @@ fn literal_arg<'a>(text: &str) -> &'a Expression<'a> {
         value: Literal::String(text.into()),
         location: None,
     })
-}
-
-#[test]
-fn an_extern_text_literal_keeps_its_ffi_conversion() {
-    let converted = "windjammer_runtime::ffi::string_to_ffi(\"hello\".to_string())";
-    let mut arg_str = converted.to_string();
-    normalize_owned_string_producer_for_str_ref_param(literal_arg("hello"), &mut arg_str);
-    assert_eq!(arg_str, converted);
 }
 
 #[test]
