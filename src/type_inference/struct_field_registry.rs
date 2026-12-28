@@ -35,7 +35,12 @@ pub fn merge_struct_fields_from_items(
                     // A field declared `x: Real` with `type Real = float` is as wide as its declaration says.
                     fields.insert(
                         field.name.clone(),
-                        expand_declared_aliases(&field.field_type, &aliases, &params, &mut Vec::new()),
+                        expand_declared_aliases(
+                            &field.field_type,
+                            &aliases,
+                            &params,
+                            &mut Vec::new(),
+                        ),
                     );
                 }
                 global_struct_fields.insert(qualified, fields);
@@ -64,9 +69,12 @@ fn module_type_aliases(items: &[Item<'_>]) -> HashMap<String, Type> {
     items
         .iter()
         .filter_map(|item| match item {
-            Item::TypeAlias { name, type_params, target, .. } if type_params.is_empty() => {
-                Some((name.clone(), target.clone()))
-            }
+            Item::TypeAlias {
+                name,
+                type_params,
+                target,
+                ..
+            } if type_params.is_empty() => Some((name.clone(), target.clone())),
             _ => None,
         })
         .collect()
@@ -85,7 +93,8 @@ fn expand_declared_aliases(
     if aliases.is_empty() {
         return ty.clone();
     }
-    let e = |t: &Type, active: &mut Vec<String>| expand_declared_aliases(t, aliases, shadow, active);
+    let e =
+        |t: &Type, active: &mut Vec<String>| expand_declared_aliases(t, aliases, shadow, active);
     match ty {
         Type::Custom(n) if shadow.contains(n) => ty.clone(),
         Type::Custom(n) => match aliases.get(n) {
@@ -97,7 +106,9 @@ fn expand_declared_aliases(
             }
             _ => ty.clone(),
         },
-        Type::Parameterized(n, args) => Type::Parameterized(n.clone(), args.iter().map(|t| e(t, active)).collect()),
+        Type::Parameterized(n, args) => {
+            Type::Parameterized(n.clone(), args.iter().map(|t| e(t, active)).collect())
+        }
         Type::Vec(x) => Type::Vec(Box::new(e(x, active))),
         Type::Option(x) => Type::Option(Box::new(e(x, active))),
         Type::Reference(x) => Type::Reference(Box::new(e(x, active))),
@@ -695,7 +706,19 @@ mod field_width_by_declaration_alias_tests {
         let src = "type T = float\nstruct Wrap<T> { v: T, w: Vec<T> }\nstruct Plain { v: T }\n";
         assert_eq!(field_type(src, "Wrap", "v"), Type::Custom("T".to_string()));
         let w = format!("{:?}", field_type(src, "Wrap", "w"));
-        assert!(w.contains("\"T\"") && !w.contains("Float"), "Wrap.w should stay a Vec of the parameter T: {w}");
+        assert!(
+            w.contains("\"T\"") && !w.contains("Float"),
+            "Wrap.w should stay a Vec of the parameter T: {w}"
+        );
         assert_eq!(field_type(src, "Plain", "v"), Type::Float);
+    }
+
+    /// An alias's target is written at module level, so the struct's type parameters do not shadow it there:
+    /// `U = T` names the module alias `T`, not `W`'s parameter, and `u` is `float`.
+    #[test]
+    fn field_width_by_declaration_alias_target_is_not_shadowed() {
+        let src = "type T = float\ntype U = T\nstruct W<T> { u: U, t: T }\n";
+        assert_eq!(field_type(src, "W", "u"), Type::Float);
+        assert_eq!(field_type(src, "W", "t"), Type::Custom("T".to_string()));
     }
 }
