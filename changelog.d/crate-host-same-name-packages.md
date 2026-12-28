@@ -1,2 +1,0 @@
-### Fixed
-- **Two projects whose packages share a name no longer run each other's Rust.** The interpreter builds the hand-written Rust of every project in one Cargo target directory, where packages were told apart by name. When two checkouts first ran `wj test --interpret` at the same time, one could be linked with the other's compiled code, and its host stayed in the cache that way. Each build is now told apart by its contents.

@@ -1,2 +1,0 @@
-### Fixed
-- **A package's Rust half may use another package's Rust half under `wj test --interpret` and `wj run`.** `use b::ffi::b_answer;` in `a/ffi/mod.rs`, with `b = { path = "../b" }` in `a/Cargo.toml`, stopped the run before any test ("cannot find module or crate `b`", E0433), because the crate host left every Windjammer package out of the manifest it writes. It now links the declared package's hand-written Rust under the name Cargo gives it. A name that `b` keeps private or generates from `.wj` is still an error, and a warning says why.
