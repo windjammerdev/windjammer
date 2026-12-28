@@ -4,6 +4,7 @@ impl FloatInference {
             Item::Function { decl, .. } => {
                 // THE WINDJAMMER WAY: Clear cache for each function to ensure proper scoping
                 self.expr_id_cache.clear();
+                self.begin_function_scope();
 
                 // TDD FIX: Register function parameters for type tracking
                 for param in &decl.parameters {
@@ -38,6 +39,7 @@ impl FloatInference {
                 for func in &block.functions {
                     // THE WINDJAMMER WAY: Clear cache for each method to ensure proper scoping
                     self.expr_id_cache.clear();
+                    self.begin_function_scope();
 
                     // TDD FIX: Register function parameters for type tracking
                     for param in &func.parameters {
