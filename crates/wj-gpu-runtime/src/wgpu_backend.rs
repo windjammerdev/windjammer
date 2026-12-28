@@ -296,7 +296,7 @@ impl WgpuBackend {
         let limits = Limits {
             max_buffer_size: l.max_buffer_size,
             max_storage_binding_size: l.max_storage_buffer_binding_size,
-            max_uniform_binding_size: l.max_uniform_buffer_binding_size as u64,
+            max_uniform_binding_size: l.max_uniform_buffer_binding_size,
             max_texture_dimension: l.max_texture_dimension_2d,
             max_workgroups_per_dimension: l.max_compute_workgroups_per_dimension,
             max_workgroup_size: (

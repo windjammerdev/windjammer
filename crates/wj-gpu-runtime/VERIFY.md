@@ -50,7 +50,7 @@ public field; an enum or type alias on the `.wji` must be one of the crate. No `
 `.wji`. Every crate struct, enum or type alias a signature names must be declared on the `.wji`; no test-only name (`FakeBackend`,
 `open_fake`, `open_allowing_software`, `lifecycle_counters`, `new`, `Backend`, ...) may appear. Every public `Device` method
 must be on the `.wji`, test-only, or on the not-yet-surfaced list (`create_render_pipeline`, `dispatch`, `render`: their
-argument types have no settled surface spelling). G6b does NOT check: doc comments, behaviour, the crate's free functions or methods of
+argument types have no settled surface spelling). G6b does NOT check: doc comments, behavior, the crate's free functions or methods of
 types other than `Device`, generic or `where` clauses, or that the `.wji` is byte-equal to what `wj rust-surface` would
 generate (the generator collects only free `fn` items and `pub use`, not methods or struct fields).
 
