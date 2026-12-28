@@ -85,7 +85,7 @@ fn a_field_is_a_value() {
 
 #[test]
 fn an_if_of_indexes_gives_their_value() {
-    refused_everywhere("if i > 0 { v[0] } else { v[1] }", &[24, 39]);
+    refused_everywhere("if i > 0 { v[0] } else { v[1] }", &[24, 38]);
 }
 
 #[test]
