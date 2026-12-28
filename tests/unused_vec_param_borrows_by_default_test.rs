@@ -51,9 +51,18 @@ pub fn run() -> i64 {
     );
     let map = test.compile().expect("compile");
     let rs = map.get("lib.rs").expect("lib.rs").clone();
-    assert!(rs.contains("items: &Vec<i64>"), "unused Vec formal borrows:\n{rs}");
-    assert!(!rs.contains("items: Vec<i64>"), "no owned Vec formal:\n{rs}");
-    assert!(rs.contains("tally(&nums)"), "caller passes a reference:\n{rs}");
+    assert!(
+        rs.contains("items: &Vec<i64>"),
+        "unused Vec formal borrows:\n{rs}"
+    );
+    assert!(
+        !rs.contains("items: Vec<i64>"),
+        "no owned Vec formal:\n{rs}"
+    );
+    assert!(
+        rs.contains("tally(&nums)"),
+        "caller passes a reference:\n{rs}"
+    );
     assert!(!rs.contains("nums.clone()"), "caller must not clone:\n{rs}");
     test.cargo_check().expect("cargo-check");
 }
@@ -83,5 +92,8 @@ pub fn run(conn: Connection, tenant: string) -> int {
     let map = test.compile().expect("compile");
     let rs = map.get("adapter.rs").expect("adapter.rs");
     assert!(rs.contains("vec!["), "must still pass a vec literal:\n{rs}");
-    assert!(!rs.contains("&vec!["), "std stub Vec<string> formal is owned; no borrowed literal:\n{rs}");
+    assert!(
+        !rs.contains("&vec!["),
+        "std stub Vec<string> formal is owned; no borrowed literal:\n{rs}"
+    );
 }

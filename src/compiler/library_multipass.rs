@@ -525,21 +525,28 @@ pub(crate) fn build_library_multipass(
             let batch: Vec<usize> = (batch_start..batch_end).collect();
             let batch_results: Vec<(usize, SignatureRegistry)> = batch
                 .into_par_iter()
-                .map(crate::narration::carried(|i: usize| -> Result<(usize, SignatureRegistry), String> {
-                    if !reanalysis_set.contains(&i) {
-                        return Ok((i, SignatureRegistry::empty()));
-                    }
-                    let (file, _source) = &sources[i];
-                    let program = &parsed_programs[i];
-                    let mut analyzer = pass_analyzer();
-                    analyzer.convergence_only = true;
-                    analyzer.std_stub_source = std_stubs.is_stub(file);
-                    analyzer.trait_receivers = trait_receivers.clone();
-                    analyzer
-                        .analyze_program_with_global_arc(program, &global_arc)
-                        .map(|(_, file_registry, _)| (i, file_registry))
-                        .map_err(|e| format!("Analysis error in pass {pass_number} for {}: {e}", file.display()))
-                }))
+                .map(crate::narration::carried(
+                    |i: usize| -> Result<(usize, SignatureRegistry), String> {
+                        if !reanalysis_set.contains(&i) {
+                            return Ok((i, SignatureRegistry::empty()));
+                        }
+                        let (file, _source) = &sources[i];
+                        let program = &parsed_programs[i];
+                        let mut analyzer = pass_analyzer();
+                        analyzer.convergence_only = true;
+                        analyzer.std_stub_source = std_stubs.is_stub(file);
+                        analyzer.trait_receivers = trait_receivers.clone();
+                        analyzer
+                            .analyze_program_with_global_arc(program, &global_arc)
+                            .map(|(_, file_registry, _)| (i, file_registry))
+                            .map_err(|e| {
+                                format!(
+                                    "Analysis error in pass {pass_number} for {}: {e}",
+                                    file.display()
+                                )
+                            })
+                    },
+                ))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| anyhow::anyhow!(e))?;
             for (i, reg) in batch_results {

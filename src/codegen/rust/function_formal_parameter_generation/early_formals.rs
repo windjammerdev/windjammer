@@ -324,7 +324,12 @@ impl<'ast> CodeGenerator<'ast> {
         site: FormalSite<'_, 'ast>,
         payload_stored: bool,
     ) -> PayloadFacts {
-        let FormalSite { param, func, analyzed, .. } = site;
+        let FormalSite {
+            param,
+            func,
+            analyzed,
+            ..
+        } = site;
         let moves_via_struct_init =
             self.param_moves_via_struct_literal_init(func.body.as_slice(), &param.name);
         // Store-only `Vec<u8>` formals (`from_bytes(bytes)` → `WalSegment { bytes }`)
