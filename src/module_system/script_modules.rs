@@ -414,6 +414,21 @@ pub fn missing_crate_modules(entry: &Path) -> Vec<MissingCrateModule> {
     missing_crate_modules_in(entry, &start, &found)
 }
 
+/// Whether the glob import `use <glob>::*` may bring the name `name` into the crate root. Only a glob of a std module whose
+/// whole surface is tabulated is known not to: any other glob (a module of the program, another crate, a std module that
+/// is not tabulated) may, so a name it could bring in is not reported as missing. Decided from the declared tables
+/// (`stdlib_surface`), never from how the name is spelled.
+fn glob_may_declare(glob: &str, name: &str) -> bool {
+    let segs: Vec<&str> = glob.split("::").collect();
+    match segs.as_slice() {
+        [head, module] if crate::stdlib_surface::std_modules::INTERNAL_HEADS.contains(head) => {
+            crate::stdlib_surface::std_modules::declares_type(module, name)
+                || crate::stdlib_surface::std_functions::item_exists(module, name) != Some(false)
+        }
+        _ => true,
+    }
+}
+
 /// [`missing_crate_modules`] over the files a walk from `entry` already loaded (entry first).
 pub fn missing_crate_modules_in<T: Walked>(entry: &Path, start: &Start, found: &[(SourceFile, T)]) -> Vec<MissingCrateModule> {
     if project::find_manifest_dir(entry).is_some() {
@@ -421,15 +436,17 @@ pub fn missing_crate_modules_in<T: Walked>(entry: &Path, start: &Start, found: &
     }
     let Some((_, root)) = found.first() else { return Vec::new() };
     // every name the root module binds: what it declares and what it imports (`pub use model::Thing` makes
-    // `crate::Thing` a path), and a glob import binds names this walk cannot list, so nothing is reported then
+    // `crate::Thing` a path), and a glob import binds names this walk cannot list: a name such a glob may bring in is not
+    // reported (`glob_may_declare`)
     let mut declared: HashSet<String> = HashSet::new();
+    let mut globs: Vec<String> = Vec::new();
     for item in root.items() {
         match item {
             Item::Use { path, alias, .. } => {
                 let text = path.join("::");
                 for p in ungrouped(&text) {
                     match p.rsplit("::").next() {
-                        Some("*") => return Vec::new(),
+                        Some("*") => globs.push(p.trim_end_matches('*').trim_end_matches("::").to_string()),
                         Some(last) => {
                             declared.insert(last.to_string());
                         }
@@ -456,6 +473,9 @@ pub fn missing_crate_modules_in<T: Walked>(entry: &Path, start: &Start, found: &
                 }
                 let module = vec![name.to_string()];
                 if start.roots.iter().any(|r| module_file(r, &module).is_some() || r.join(name).is_dir()) {
+                    continue;
+                }
+                if globs.iter().any(|g| glob_may_declare(g, name)) {
                     continue;
                 }
                 let at = match location {

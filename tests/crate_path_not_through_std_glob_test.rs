@@ -72,6 +72,21 @@ fn a_crate_module_that_does_not_exist_is_one_refusal_with_or_without_a_std_glob_
 }
 
 #[test]
+fn a_missing_crate_item_imported_as_the_last_segment_is_one_refusal_with_a_std_glob() {
+    let source = "use windjammer_runtime::test::*\nuse crate::weather\n\nfn main() {\n    println(\"x\")\n}\n";
+    let (ok, out) = missing_module_output(&["check"], source);
+    assert!(!ok, "{out}");
+    assert_one_crate_module_refusal(&out, "weather");
+}
+
+#[test]
+fn a_name_the_std_glob_declares_may_be_written_from_crate() {
+    let source = "use windjammer_runtime::test::*\nuse crate::assert_eq\n\nfn main() {\n    assert_eq(1, 1)\n}\n";
+    let (ok, out) = missing_module_output(&["check"], source);
+    assert!(ok && !out.contains("WJ0006"), "{out}");
+}
+
+#[test]
 fn a_missing_crate_module_is_not_reported_as_a_std_module_for_any_std_glob() {
     let source = "use windjammer_runtime::math::*\nuse crate::math::Vec2\n\nfn main() {\n    let v = Vec2::new(1.0, 2.0)\n}\n";
     let (ok, out) = missing_module_output(&["check"], source);

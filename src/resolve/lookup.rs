@@ -208,8 +208,22 @@ impl<'a> Collected<'a> {
         out
     }
 
-    /// Resolve `segs` starting from `module`'s scope; the final segment is looked up in `ns`.
+    /// Resolve `segs` starting from `module`'s scope; the final segment is looked up in `ns`. A path inside this one (a
+    /// glob's, an alias target's) is resolved for itself: `skip_outside_globs` is the rule of the path being walked.
     pub(crate) fn resolve_use_path(
+        &self,
+        module: DefId,
+        segs: &[String],
+        ns: Ns,
+        guard: &mut Guard,
+    ) -> Vec<Found> {
+        let outer = self.skip_outside_globs.replace(false);
+        let found = self.resolve_use_path_from(module, segs, ns, guard);
+        self.skip_outside_globs.set(outer);
+        found
+    }
+
+    fn resolve_use_path_from(
         &self,
         module: DefId,
         segs: &[String],
