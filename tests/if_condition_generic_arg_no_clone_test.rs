@@ -111,12 +111,41 @@ fn an_if_with_an_early_return_does_not_clone_unbounded_type_parameter_arguments(
     assert_no_clone(&rs);
 }
 
+/// The clone the branches need: the arguments are used again after the call, so they are cloned into it.
+fn assert_cloned_into_same(rs: &str) {
+    assert!(rs.contains("same(a.clone(), b.clone())"), "the arguments are used after the call and must be cloned:\n{rs}");
+}
+
 #[test]
-fn a_cloneable_type_parameter_is_still_cloned_in_an_if_condition() {
+fn a_type_parameter_with_an_explicit_clone_bound_is_still_cloned_in_an_if_condition() {
     let rs = generated(
-        "pub fn same<T: PartialEq + Clone>(a: T, b: T) -> bool {\n    a == b\n}\n\npub fn pick<T: PartialEq + Clone>(a: T, b: T) -> int {\n    if same(a, b) { 1 } else { 0 }\n}\n",
+        "pub fn same<T: PartialEq + Clone>(a: T, b: T) -> bool {\n    a == b\n}\n\npub fn pick<T: PartialEq + Clone>(a: T, b: T) -> T {\n    if same(a, b) { return a }\n    b\n}\n",
     );
-    assert!(rs.contains("fn pick"), "no pick:\n{rs}");
+    assert_cloned_into_same(&rs);
+}
+
+#[test]
+fn a_type_parameter_whose_clone_bound_is_inferred_from_the_body_is_still_cloned_in_an_if_condition() {
+    let rs = generated(
+        "pub fn same<T: PartialEq + Clone>(a: T, b: T) -> bool {\n    a == b\n}\n\npub fn pick<T: PartialEq>(a: T, b: T) -> T {\n    if same(a, b) { return a.clone() }\n    b\n}\n",
+    );
+    assert_cloned_into_same(&rs);
+}
+
+#[test]
+fn a_type_parameter_whose_bound_has_a_clone_supertrait_is_still_cloned_in_an_if_condition() {
+    let rs = generated(
+        "pub trait Item: Clone {\n}\n\npub fn same<T: PartialEq + Clone>(a: T, b: T) -> bool {\n    a == b\n}\n\npub fn pick<T: PartialEq + Item>(a: T, b: T) -> T {\n    if same(a, b) { return a }\n    b\n}\n",
+    );
+    assert_cloned_into_same(&rs);
+}
+
+#[test]
+fn a_type_parameter_with_a_where_clone_bound_is_still_cloned_in_an_if_condition() {
+    let rs = generated(
+        "pub fn same<T: PartialEq + Clone>(a: T, b: T) -> bool {\n    a == b\n}\n\npub fn pick<T>(a: T, b: T) -> T where T: PartialEq + Clone {\n    if same(a, b) { return a }\n    b\n}\n",
+    );
+    assert_cloned_into_same(&rs);
 }
 
 #[test]

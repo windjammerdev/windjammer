@@ -153,15 +153,48 @@ impl<'ast> CodeGenerator<'ast> {
             .any(|p| p.name == name && self.param_type_cannot_be_cloned(&p.type_))
     }
 
-    /// A value whose type is a type parameter of the function with no `Clone` (or `Copy`) bound cannot be cloned, so
-    /// the call-site clone that lets the branches reuse the binding is not written for it.
+    /// A value whose type is a type parameter of the function that nothing gives `Clone` (or `Copy`) cannot be cloned, so
+    /// the call-site clone that lets the branches reuse the binding is not written for it. What gives it `Clone`: a bound
+    /// or `where` clause that names it (or a trait whose supertraits do), and the bounds the function's body infers
+    /// (`self.inferred_bounds`: a body that calls `a.clone()` makes `T: Clone`). A bound that is not known not to give it
+    /// (a trait of another file) counts as giving it: the clone stays, as before.
     pub(crate) fn param_type_cannot_be_cloned(&self, ty: &Type) -> bool {
         let (Type::Generic(name) | Type::Custom(name)) = ty else { return false };
         if !self.current_function_type_params.contains(name) {
             return false;
         }
-        let bounds = self.current_function_type_bounds.iter().filter(|(n, _)| n == name).flat_map(|(_, b)| b.iter());
-        !bounds.into_iter().any(|b| matches!(b.split('<').next().unwrap_or(b).trim(), "Clone" | "Copy"))
+        let explicit = self.current_function_type_bounds.iter().filter(|(n, _)| n == name).flat_map(|(_, b)| b.iter());
+        if explicit.into_iter().any(|b| self.bound_may_give_clone(b, &mut Vec::new())) {
+            return false;
+        }
+        let inferred = self
+            .current_function_name
+            .as_ref()
+            .and_then(|f| self.inferred_bounds.get(f))
+            .and_then(|i| i.bounds.get(name));
+        !inferred.is_some_and(|set| set.iter().any(|b| self.bound_may_give_clone(b, &mut Vec::new())))
+    }
+
+    /// Whether a bound `bound` (`Clone`, `Ord`, `Item`, `Into<string>`) may give the type `Clone`: it is `Clone` or `Copy`,
+    /// or a trait of the program with a supertrait that may, or a trait not known here.
+    fn bound_may_give_clone(&self, bound: &str, seen: &mut Vec<String>) -> bool {
+        let base = bound.split('<').next().unwrap_or(bound).trim();
+        if matches!(base, "Clone" | "Copy") {
+            return true;
+        }
+        if let Some(supers) = self.trait_supertraits.get(base) {
+            if seen.iter().any(|s| s == base) {
+                return false;
+            }
+            seen.push(base.to_string());
+            return supers.iter().any(|s| self.bound_may_give_clone(s, seen));
+        }
+        // std traits that say nothing of cloning
+        !matches!(
+            base,
+            "Display" | "Debug" | "PartialEq" | "Eq" | "PartialOrd" | "Ord" | "Hash" | "Default" | "Send" | "Sync" | "Sized"
+                | "Add" | "Sub" | "Mul" | "Div" | "Rem" | "Neg" | "Into" | "From" | "AsRef" | "ToString" | "Fn" | "FnMut" | "FnOnce"
+        )
     }
 
     /// True when some call/method in `expr` takes `param_name` into an owned formal.

@@ -278,6 +278,22 @@ impl<'ast> CodeGenerator<'ast> {
         let mut imports = String::new();
         let mut body = String::new();
 
+        // PRE-PASS: the supertraits of the traits this file declares (a `T: Item` bound with `trait Item: Clone`).
+        fn note_supertraits<'a>(items: &[Item<'a>], out: &mut std::collections::HashMap<String, Vec<String>>) {
+            for item in items {
+                match item {
+                    Item::Trait { decl, .. } => {
+                        out.insert(decl.name.clone(), decl.supertraits.clone());
+                    }
+                    Item::Mod { items, .. } => note_supertraits(items, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut supertraits = std::mem::take(&mut self.trait_supertraits);
+        note_supertraits(&program.items, &mut supertraits);
+        self.trait_supertraits = supertraits;
+
         // PRE-PASS: Structs that transitively contain trait objects must not auto-derive Debug/Clone.
         // Must run before `collect_partial_eq_types` (which calls `infer_derivable_traits`).
         self.collect_trait_object_types(program);

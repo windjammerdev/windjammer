@@ -128,6 +128,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) current_function_type_bounds: Vec<(String, Vec<String>)>,
     /// The function's own type parameter names (`fn f<T>`): a value of such a type can be cloned only if a bound says so.
     pub(crate) current_function_type_params: Vec<String>,
+    /// The supertraits of each trait the program declares (`trait Item: Clone`): a bound `T: Item` gives `T` `Clone`.
+    pub(crate) trait_supertraits: std::collections::HashMap<String, Vec<String>>,
     pub(crate) current_function_return_type: Option<Type>,
     // WINDJAMMER TRAIT INFERENCE: Analyzed trait methods with inferred signatures from ALL impls
     pub(crate) analyzed_trait_methods: std::collections::HashMap<
@@ -523,6 +525,7 @@ impl<'ast> CodeGenerator<'ast> {
             current_function_is_async: false,
             current_function_type_bounds: Vec::new(),
             current_function_type_params: Vec::new(),
+            trait_supertraits: std::collections::HashMap::new(),
             current_function_return_type: None,
             current_function_body: Vec::new(),
             full_function_body_snapshot: Vec::new(),
