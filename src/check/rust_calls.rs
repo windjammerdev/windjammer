@@ -7,15 +7,17 @@
 //! value whose crate type is certain: a parameter, a typed closure parameter, an annotated `let`, or a `let` bound
 //! to a surfaced call. A receiver is the binding that declares it in the innermost enclosing scope, so a pattern,
 //! closure parameter or `let` of the same name hides it where it is in scope (anything less certain is left
-//! unchecked). A bare name means, in order: an explicit `use krate::X` of its module, then the module's own items,
-//! then a `use krate::*` (a name two globs supply is left unchecked); each inline `mod` has its own imports, and a
-//! generic parameter hides an imported type. A call into a crate with no surface at all (hand-written or generated
+//! unchecked). A bare name means, in order: an explicit `use krate::X` of its module, then the module's own items
+//! and any other name a `use` brings in (`use m::{A}`, `use crate::m::T`), then a `use krate::*` (a name two globs
+//! supply is left unchecked); each inline `mod` has its own imports, and a generic parameter hides an imported type. A call into a crate with no surface at all (hand-written or generated
 //! into `.wj-cache`) is `W0014` with the exact `wj rust-surface` command; the effect pass still attributes it
 //! (`ir::effect_facts`). Stale generated surfaces: `rust_surface_health`.
 //!
 //! `crates` is the test view (`package::Entry::Test`: `[dev-dependencies]` included). Whether a file may name a
 //! dev-dependency is decided per file by `Entry::of_source`: from a program or library file, a `use` of or a call
 //! into a crate declared only under `[dev-dependencies]` is `WJ0224` (ADR-0031, "Test-only surfaces").
+//! It is reported once, where the file names the crate; calls through an imported name and methods of its values
+//! are then left unchecked.
 
 use super::front::Parsed;
 use super::locate::Locator;
@@ -25,6 +27,7 @@ use crate::package::entry::{dev_dependency_message, Entry};
 use crate::package::rust_surface::{RustCrates, Surface};
 use crate::parser::ast::core::{Expression, FunctionDecl, Item, Parameter, Pattern, Statement};
 use crate::parser::ast::types::TypeParam;
+use crate::parser::use_imports::imported_paths;
 use crate::parser::{EnumPatternBinding, Type};
 use crate::source_map::Location;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -98,7 +101,7 @@ fn surface_problems(s: &Surface, out: &mut Vec<Diagnostic>) {
 struct Imports {
     /// `use strsim::levenshtein` (alias honored): wins over everything else.
     explicit: HashMap<String, (String, String)>,
-    /// The module's own items: they hide a glob.
+    /// The module's own items, and names a `use` brings in from elsewhere: they hide a glob.
     own: HashSet<String>,
     /// `use strsim::*`; `None` when two globs supply the name.
     globs: HashMap<String, Option<(String, String)>>,
@@ -109,7 +112,14 @@ impl Imports {
         let mut out = Imports::default();
         for item in items {
             match item {
-                Item::Use { path, alias, .. } => out.add_use(crates, path, alias),
+                Item::Use { path, .. } => {
+                    if let [head, star] = path.as_slice() {
+                        if star == "*" {
+                            out.add_glob(crates, head);
+                        }
+                    }
+                    out.add_use(crates, std::slice::from_ref(item));
+                }
                 _ => {
                     if let Some(n) = item_name(item) {
                         out.own.insert(n.to_string());
@@ -120,22 +130,31 @@ impl Imports {
         out
     }
 
-    fn add_use(&mut self, crates: &RustCrates, path: &[String], alias: &Option<String>) {
-        let [head, last] = path else { return };
-        if last != "*" {
-            if crates.surface(head).is_some() || crates.is_rust_crate(head) {
-                self.explicit.insert(
-                    alias.clone().unwrap_or_else(|| last.clone()),
-                    (head.clone(), last.clone()),
-                );
+    /// Every name a non-glob `use` brings in (`use k::f`, `use k::{A, f}`, `use crate::m::T`, `use m::T`, aliases)
+    /// hides a glob; it means a crate item only when it is `krate::name` of a Rust crate.
+    fn add_use(&mut self, crates: &RustCrates, item: &[Item<'_>]) {
+        for (name, path) in imported_paths(item) {
+            match path.split_once("::") {
+                Some((head, last))
+                    if !last.contains("::")
+                        && (crates.surface(head).is_some() || crates.is_rust_crate(head)) =>
+                {
+                    self.explicit
+                        .insert(name, (head.to_string(), last.to_string()));
+                }
+                _ => {
+                    self.own.insert(name);
+                }
             }
-            return;
         }
+    }
+
+    fn add_glob(&mut self, crates: &RustCrates, head: &str) {
         let Some(s) = crates.surface(head) else {
             return;
         };
         for n in s.fns.iter().map(|f| &f.name).chain(&s.types) {
-            let meaning = (head.clone(), n.clone());
+            let meaning = (head.to_string(), n.clone());
             self.globs
                 .entry(n.clone())
                 .and_modify(|m| {
@@ -443,6 +462,10 @@ impl Calls<'_, '_> {
         loc: &Option<Location>,
         arguments: &[(Option<String>, &Expression<'_>)],
     ) {
+        // a value of a dev-dependency type: where it came from (`use` or call) is already reported
+        if self.refuses(krate) {
+            return;
+        }
         let Some(s) = self.crates.surface(krate) else {
             return;
         };

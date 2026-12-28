@@ -370,6 +370,43 @@ fn check_lets_a_generic_parameter_hide_an_imported_type() {
 }
 
 
+/// `c.reset()` is declared only by `shlex::Counter`, so a glob `strsim::Counter` winning would be a false WJ0050.
+const RESET_BODY: &str = "\nfn f(c: Counter) {\n    c.reset()\n}\n\nfn main() {\n    let c = Counter::new()\n    f(c)\n}\n";
+
+#[test]
+fn check_lets_a_braced_import_hide_a_glob() {
+    let (ok, out) = two_crate_check(&format!("use strsim::*\nuse shlex::{{Counter}}\n{RESET_BODY}"));
+    assert!(!out.contains("WJ0050") && !out.contains("WJ0013"), "{out}");
+    assert!(ok, "{out}");
+}
+
+#[test]
+fn check_lets_an_import_from_a_local_module_hide_a_glob() {
+    let model = "mod model {\n    pub struct Counter {\n        n: int,\n    }\n\n    impl Counter {\n        pub fn new() -> Counter {\n            Counter { n: 0 }\n        }\n\n        pub fn reset(self) -> int {\n            self.n\n        }\n    }\n}\n\n";
+    for import in ["use crate::model::Counter", "use model::Counter"] {
+        let (ok, out) = two_crate_check(&format!("use strsim::*\n{import}\n\n{model}fn f(c: Counter) -> int {{\n    c.reset()\n}}\n\nfn main() {{\n    let c = Counter::new()\n    f(c)\n}}\n"));
+        assert!(!out.contains("WJ0050") && !out.contains("WJ0013"), "{import}: {out}");
+        assert!(ok, "{import}: {out}");
+    }
+}
+
+const FAKE_SURFACE: &str = "pub struct Fake {}\n\nimpl Fake {\n    pub fn new() -> Fake\n    pub fn real(&self) -> i64\n}\n";
+
+/// A program file importing a dev-dependency type: the `use` is the one WJ0224; calls through it are not checked.
+#[test]
+fn check_reports_a_dev_dependency_type_once_and_not_its_calls() {
+    let p = Project::new(
+        "\n[dev-dependencies]\nprobe_testing = \"1\"\n",
+        "use probe_testing::Fake\n\nfn main() {\n    let f = Fake::new()\n    f.bogus()\n}\n",
+        Some(TYPED_SURFACE),
+    );
+    std::fs::write(p.root.join("rust/probe_testing.wji"), FAKE_SURFACE).unwrap();
+    let (ok, out) = p.check();
+    assert!(!ok, "{out}");
+    assert_eq!(out.matches("error[WJ0224]").count(), 1, "{out}");
+    assert!(!out.contains("WJ0050"), "{out}");
+}
+
 #[test]
 fn check_rejects_a_surface_function_with_a_body() {
     let surface = "pub fn levenshtein(a: string, b: string) -> usize {\n    0\n}\n";
