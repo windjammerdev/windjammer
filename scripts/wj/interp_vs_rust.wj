@@ -1,50 +1,77 @@
 // Interpreted-vs-compiled measurement harness: scorecard rows `ib_compute_vs_rust` and `ib_io_vs_rust` (docs/design/interpreter-beta-definition.md).
 // Their GREEN bars (owner 2026-12-22 and 2026-12-14) are 0.50 for compute after warm-up and 0.80 for library/IO, as Rust time over
 // interpreter time; the scorecard reads the per-class keys values.compute_*_s and values.io_*_s (results/README.md). The ladder
-// below (--check-ladder, --replay) still carries the older 10% compute figure: one judge, one bar is tracker t-0c3772 (part of t-c2be93,
-// the harness; the thresholds are t-d3282e).
+// here (--check-ladder, --replay, --verdict) judges the same two bars on each class's geometric mean, plus: no compute row
+// slower than Node.
 // Pinned wj: the repository has no wj pin file; the scripts run on the wj built from the same checkout (`wj install-dev`, which
-// warns when the installed wj is from other sources). The scorecard PR #166 was run with wj commit e5ff0242b097 (`wj-e5ff0242 run --interpret`).
+// warns when the installed wj is from other sources).
 //
-// Owner ladder (2026-12-14): library/IO-heavy workloads run interpreted at 80% or more of compiled Rust speed; pure
-// compute kernels at 10% or more, and never slower than Node. Every workload runs three ways: `wj run --interpret`, the
-// release build of the same program (`wj build --no-cargo`, then `cargo build --release`), and Node where a twin exists
-// (bench/interp_vs_rust/twins, bench/interp/twins). Wall-clock seconds of the run alone; the compile time is recorded
-// next to the runtime and never inside it. Each way runs --runs times (after one discarded warm-up in a real run);
-// the median is the figure, min and max the spread.
+// What is measured: steady speed. Every row is three programs with one kernel (bench/interp/steady/NAME.wj, twins/NAME.rs,
+// twins/NAME.mjs) and one protocol:
+//   * the program is started as `<iterations> <size> <seed> [<dir>]` and runs its kernel ITERATIONS times in one process, printing
+//     `ITER_NS <k> <ns> <checksum>` to stderr for each, timed with its own monotonic clock;
+//   * an iteration's input comes from the checksum of the one before it, and its whole result goes into its own checksum, so no
+//     compiler can skip or reuse one. The three programs must print the same checksums;
+//   * iterations 1 to WARMUP are warm-up and count for nothing. A process's figure is the median of the rest, an engine's
+//     figure the median of its PROCESSES processes, each started from another seed. The engines take turns, process by process;
+//   * a row is refused, and with it the run, when a measured iteration of the compiled program is under MIN_RUST_ITER_MS, when the
+//     measured iterations of any process spread more than STEADY_SPREAD_PCT ((max - min) / median), or when the checksums
+//     repeat, ignore the seed or differ. All processes count: there is no retry.
+// Compile time is a column of its own, never part of a steady figure: for the interpreter the seconds a process spends outside
+// its iterations (start, parse, check, resolve), for Rust the `cargo build --release` of the twin. Machine code the
+// interpreter makes while an iteration runs is inside that iteration's time.
 //
-// The command line grants each program and the work dir (see the PC command in the PR / MODULE.md): --allow process=WJ
+// The Rust twin is written by hand (idiomatic, one thread, the default release profile), so the bar is Rust, not our own
+// generated Rust.
+//
+// The command line grants each program and the work dir: --allow process=WJ
 // --allow process=node --allow process=cargo --allow process=git --allow process=uname --allow process=hostname --allow process=powershell
 // --allow process=WORK/bin/ivr_exe --allow process=WORK/bin/ivr_exe.exe --allow fs.write=WORK/** --allow fs.read=WORK/**
 // (+ fs.read of the cargo target dir when --cargo-prefix gates it elsewhere).
-//   wj run --interpret scripts/wj/interp_vs_rust.wj -- --wj WJ --work WORK [--runs 7] [--out FILE] [--only NAME]
-//                                                      [--smoke] [--no-node] [--cargo-prefix "CMD ARGS --"]
+//   wj run --interpret scripts/wj/interp_vs_rust.wj -- --wj WJ --work WORK [--out FILE] [--only NAME] [--processes 3]
+//                                                      [--smoke | --fixture NAME] [--no-node] [--cargo-prefix "CMD ARGS --"]
 //   wj run --interpret scripts/wj/interp_vs_rust.wj -- --selftest
 //   wj run --interpret scripts/wj/interp_vs_rust.wj -- --replay FILE
+//   wj run --interpret scripts/wj/interp_vs_rust.wj -- --verdict FILE FILE [--out results/interp-vs-rust.json]
+//   wj run --interpret scripts/wj/interp_vs_rust.wj -- --compare OLD NEW
 //
-// --work is required: the workloads' files, the generated projects and the staged executable all go under it. There is no
+// --work is required: the generated projects, the staged executable and the files a workload writes all go under it. There is no
 // default, because the process grant names one exact path (WORK/bin/ivr_exe), so a per-run name could not be granted, and a
 // fixed one would be shared by every run on the machine. Give each concurrent run its own directory.
 //
-// --check-ladder: after a run with no problems (a valid measurement, or a --smoke run whose workloads all ran: smoke
-// is judged too, though its file stays labeled "smoke"), exit 3 when a class misses the owner ladder (the threshold check;
-// the file is still written, since a slow interpreter is a result, not a broken run). A run with problems exits 1
-// before the ladder is looked at; a --smoke --only run has an empty class, so it misses and exits 3. --replay FILE re-derives every row of a
-// results file from its recorded runs through the same code (every workload's percents, and the values.* / classes.*
+// One machine gives a measurement, two give a verdict. A run writes results/interp-vs-rust-OS.json (macos, linux, windows).
+// --verdict reads two such files and judges them only when both are valid, of the same commit, one from macOS and one from Linux
+// or Windows, on different machines. Each has to meet the ladder on its own; they are never averaged. With --out it writes the
+// file the scorecard reads, whose per-class figures are those of the machine with the lower share. Exit status as --replay.
+//
+// --check-ladder: after a run with no problems (a valid measurement, or a --smoke or --fixture run that kept the protocol), exit 3
+// when a class misses the ladder (the threshold check; the file is still written, since a slow interpreter is a result, not a
+// broken run). A run with problems exits 1 before the ladder is looked at; a partial run has an empty class, so it misses and
+// exits 3 (a --fixture run is judged on its own class alone). --replay FILE re-derives every row of a results file from its
+// recorded iterations through the same code (the protocol's checks, every workload's percents, and the values.* / classes.*
 // figures the scorecard reads) and runs the same check. --replay exit status: 0 ladder met; 3 (LADDER_EXIT) a class
 // misses it; 1 the file is not judged: unreadable, not a valid measurement ("valid" true and "mode" "measurement", as
-// release_scorecard.wj requires), missing a workload's runs, or a recorded figure its own runs do not give.
-// `--selftest` also runs generated --replay files (met, slow, wrong figure, invalid) and asserts exit 0, 3 and 1; with
+// release_scorecard.wj requires), missing a workload's runs, breaking the protocol, or a recorded figure its own runs do not give.
+//
+// --compare OLD NEW: two files of one machine, before and after a change (partial --only runs are fine, and so are runs refused as
+// not steady: compare says how many processes were). It looks at the fastest measured iteration, which other work on the
+// machine disturbs least, not at the steady figure a verdict is made of. A row is slower when the interpreter's rose by more
+// than COMPARE_PCT after taking out how much the compiled twin moved. Exit 0 no row is slower, 4 (SLOWER_EXIT) one is, 1
+// nothing to compare.
+//
+// --selftest also runs generated --replay, --verdict and --compare files and asserts their exit status; with
 // `--wj WJ --work DIR [--script PATH]` and grants `--allow process=WJ --allow fs.write=DIR/** --allow fs.read=DIR/**`
 // it does so through the real `wj run --interpret` process (tests/interp_vs_rust_script_test.rs runs it that way).
+// --fixture NAME measures one planted row (fixtures() below) through main() itself.
 //
-// --smoke: 2 runs, no warm-up, writes <work>/interp-vs-rust.smoke.json with "mode":"smoke" (never the results file).
-// A real run writes results/interp-vs-rust.json (schema 1: schema, producer, generated_epoch, commit, values{...}; the scorecard
-// reads values.interp_total_s / rust_total_s; the rest is for people and the ladder). Run it on a quiet machine: the
+// --smoke: small inputs, 2 processes, writes <work>/interp-vs-rust.smoke.json with "mode":"smoke" (never the results file); the
+// 50 ms bar and the steady check are off, the checks on the results stay on.
+// Run a measurement on a quiet machine: the
 // 1-minute load average at start and end is recorded (wj_proc::load_avg: `uptime` on macOS and Linux; on Windows busy cores
 // plus the processor queue over a 5-second CIM sample, read through powershell), and a loaded start makes the run invalid.
 // A load that cannot be read (no `uptime`, no powershell) also makes it invalid: it is never taken as a quiet 0.
-// A run that is not a valid measurement (failed or mismatching workload, loaded start, fewer than all workloads, --only)
+// Every twin is built before the first timed process, so no build runs beside a measurement.
+// A run that is not a valid measurement (a failed workload, a broken protocol, a loaded start, fewer than all workloads, --only)
 // never writes the results path: the file goes to <name>.invalid.json with "valid": false and "invalid_reasons", the exit
 // status is 1, and the scorecard refuses a file with "valid": false or a mode other than "measurement".
 // --cargo-prefix puts a gate in front of the cargo step (the Mac build slot: `slot2.sh run -k KEY --`).
@@ -75,52 +102,115 @@ const LIBRARY: string = "library"
 const COMPUTE: string = "compute"
 // Owner ladder: percent of compiled-Rust speed the interpreter must reach, per class.
 const LIBRARY_TARGET_PCT: f64 = 80.0
-const COMPUTE_TARGET_PCT: f64 = 10.0
+const COMPUTE_TARGET_PCT: f64 = 50.0
 const LOAD_QUIET: f64 = 1.5
+// The protocol (see above).
+const ITERATIONS: int = 10
+const WARMUP: int = 3
+const PROCESSES: int = 3
+const STEADY_SPREAD_PCT: f64 = 15.0
+const MIN_RUST_ITER_MS: f64 = 50.0
+// --compare: a smaller change is not told apart from noise.
+const COMPARE_PCT: f64 = 5.0
 
 // ---------------------------------------------------------------- the workload set
 
 // The producer this harness stamps; release_scorecard.wj (VS_RUST_HARNESS) reads interp-vs-rust.json only from a registered one.
 const PRODUCER: string = "scripts/wj/interp_vs_rust.wj"
 
-// class, name, wj source, node twin ("" = none), needs a writable dir (gets the work dir)
-fn workloads() -> Vec<(string, string, string, string, bool)> {
+// One row: three programs with the same kernel and the same protocol. `size` is what the measured runs pass (one compiled
+// iteration must take MIN_RUST_ITER_MS or more on every machine that gives a verdict: raise it here when a faster machine
+// refuses the row), `smoke_size` what --smoke passes. `dir`: the program also takes a directory it may write in.
+@derive(Clone)
+struct Workload {
+    class: string,
+    name: string,
+    wj: string,
+    rust: string,
+    node: string,
+    size: int,
+    smoke_size: int,
+    dir: bool,
+}
+
+const STEADY_DIR: string = "bench/interp/steady"
+
+fn row(class: string, name: string, size: int, smoke_size: int) -> Workload {
+    Workload {
+        class: class,
+        name: name,
+        wj: "${STEADY_DIR}/${name}.wj",
+        rust: "${STEADY_DIR}/twins/${name}.rs",
+        node: "${STEADY_DIR}/twins/${name}.mjs",
+        size: size,
+        smoke_size: smoke_size,
+        dir: name == "file_io",
+    }
+}
+
+fn workloads() -> Vec<Workload> {
     [
-        (LIBRARY, "hashmap", "bench/interp/hashmap.wj", "bench/interp/twins/hashmap.mjs", false),
-        (LIBRARY, "strings", "bench/interp/strings.wj", "bench/interp/twins/strings.mjs", false),
-        (
-            LIBRARY,
-            "sort_vec",
-            "bench/interp_vs_rust/sort_vec.wj",
-            "bench/interp_vs_rust/twins/sort_vec.mjs",
-            false,
-        ),
-        (
-            LIBRARY,
-            "json_roundtrip",
-            "bench/interp_vs_rust/json_roundtrip.wj",
-            "bench/interp_vs_rust/twins/json_roundtrip.mjs",
-            false,
-        ),
-        (
-            LIBRARY,
-            "file_io",
-            "bench/interp_vs_rust/file_io.wj",
-            "bench/interp_vs_rust/twins/file_io.mjs",
-            true,
-        ),
-        (COMPUTE, "fib30", "bench/interp/fib30.wj", "bench/interp/twins/fib30.mjs", false),
-        (COMPUTE, "nbody", "bench/interp/nbody.wj", "bench/interp/twins/nbody.mjs", false),
-        (COMPUTE, "sieve", "bench/interp/sieve.wj", "bench/interp/twins/sieve.mjs", false),
-        (COMPUTE, "loop5m", "bench/interp/loop5m.wj", "bench/interp/twins/loop5m.mjs", false),
-        (
-            COMPUTE,
-            "matmul",
-            "bench/interp_vs_rust/matmul.wj",
-            "bench/interp_vs_rust/twins/matmul.mjs",
-            false,
-        ),
+        row(LIBRARY, "hashmap", 7000000, 20000),
+        row(LIBRARY, "strings", 3400000, 20000),
+        row(LIBRARY, "sort_vec", 3500000, 5000),
+        row(LIBRARY, "json_roundtrip", 120000, 200),
+        row(LIBRARY, "file_io", 1100000, 2000),
+        row(COMPUTE, "fib30", 39, 12),
+        row(COMPUTE, "nbody", 3300000, 200),
+        row(COMPUTE, "sieve", 1000000, 2000),
+        row(COMPUTE, "loop5m", 75, 1),
+        row(COMPUTE, "matmul", 520, 20),
+        row(COMPUTE, "structs", 60000000, 2000),
+        row(COMPUTE, "closures", 10000, 10),
+        row(COMPUTE, "vecpass", 150000000, 1000),
+        row(COMPUTE, "nbodyf32", 3500000, 200),
+        row(COMPUTE, "ecsf32", 75000, 10),
     ]
+}
+
+// Planted rows for --fixture NAME: each is measured, checked and judged by the code that measures the real ones. They
+// sleep to a fixed time per iteration, so what each one plants does not depend on the machine. `met` is the control
+// (interpreted at 60% of compiled, ahead of Node); every other row has one bad program:
+//   short_input   the Rust twin takes 5 ms an iteration                      exit 1, "input too small"
+//   drift         the wj program's iterations 4 to 10 grow by 30%            exit 1, "not steady"
+//   cached_result the Rust twin computes once and repeats the result         exit 1, "checksum chain broken"
+//   ignored_seed  the wj program ignores the seed it is given                exit 1, "checksum mismatch"
+//   below_target  the wj program runs at 40% of compiled                     exit 3 with --check-ladder
+fn fixtures() -> Vec<Workload> {
+    let d = "${STEADY_DIR}/fixtures"
+    let mut out: Vec<Workload> = Vec::new()
+    for f in [
+        ("met", "good.wj", "good.rs"),
+        ("short_input", "good.wj", "short_input.rs"),
+        ("drift", "drift.wj", "good.rs"),
+        ("cached_result", "good.wj", "cached_result.rs"),
+        ("ignored_seed", "ignored_seed.wj", "good.rs"),
+        ("below_target", "below_target.wj", "good.rs"),
+    ] {
+        out.push(
+            Workload {
+                class: COMPUTE,
+                name: f.0,
+                wj: "${d}/${f.1}",
+                rust: "${d}/${f.2}",
+                node: "${d}/good.mjs",
+                size: 1000,
+                smoke_size: 1000,
+                dir: false,
+            },
+        )
+    }
+    out
+}
+
+fn named(list: Vec<Workload>, name: string) -> Vec<Workload> {
+    let mut out: Vec<Workload> = Vec::new()
+    for w in list {
+        if w.name == name {
+            out.push(w)
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------- pure arithmetic (what --selftest pins)
@@ -193,6 +283,223 @@ fn geomean(xs: Vec<f64>) -> f64 {
     (s / (xs.len() as f64)).exp()
 }
 
+// One process of one engine: the seed it started from, its wall-clock seconds, and per iteration the nanoseconds it
+// timed itself and the checksum it printed.
+@derive(Clone)
+struct Proc {
+    seed: int,
+    wall_s: f64,
+    iter_ns: Vec<f64>,
+    checksums: Vec<string>,
+}
+
+// The iterations a program printed: `ITER_NS <k> <ns> <checksum>` for k = 1 to ITERATIONS, in order, each exactly once.
+// Anything else (a missing line, a time that is not a positive number, no checksum) is an error, never a shorter run.
+fn parse_iterations(text: string) -> Result<(Vec<f64>, Vec<string>), string> {
+    let mut ns: Vec<f64> = Vec::new()
+    let mut sums: Vec<string> = Vec::new()
+    for line in text.lines() {
+        if !line.starts_with("ITER_NS ") {
+            continue
+        }
+        let f = words(line)
+        let k = ns.len() + 1
+        if f.len() != 4 || f[1] != "${k}" {
+            return Err("expected `ITER_NS ${k} <ns> <checksum>`, got `${line}`")
+        }
+        let t = f[2].parse::<f64>().unwrap_or(-1.0)
+        if t <= 0.0 {
+            return Err("iteration ${k} has no positive time: `${line}`")
+        }
+        ns.push(t)
+        sums.push(f[3])
+    }
+    if ns.len() != ITERATIONS as usize {
+        return Err("${ns.len()} iterations printed, ${ITERATIONS} expected")
+    }
+    Ok((ns, sums))
+}
+
+// Iterations WARMUP + 1 to the last: the only ones a figure is made of.
+fn measured_ns(p: Proc) -> Vec<f64> {
+    let mut xs: Vec<f64> = Vec::new()
+    let mut k = WARMUP as usize
+    while k < p.iter_ns.len() {
+        xs.push(p.iter_ns[k])
+        k += 1
+    }
+    xs
+}
+
+// Steady seconds per iteration of one process: the median of its measured iterations.
+fn proc_steady_s(p: Proc) -> f64 {
+    median(measured_ns(p)) / 1.0e9
+}
+
+// Steady seconds of an engine: the median of its processes' figures (-1 = the engine did not run).
+fn steady_s(procs: Vec<Proc>) -> f64 {
+    if procs.len() == 0 {
+        return -1.0
+    }
+    let mut xs: Vec<f64> = Vec::new()
+    for p in procs {
+        xs.push(proc_steady_s(p))
+    }
+    median(xs)
+}
+
+fn sum_s(p: Proc) -> f64 {
+    let mut t = 0.0
+    for x in p.iter_ns {
+        t += x
+    }
+    t / 1.0e9
+}
+
+// Seconds of a process outside its iterations: start, front end (for the interpreter: parse, check, resolve) and exit.
+fn outside_s(procs: Vec<Proc>) -> f64 {
+    let mut xs: Vec<f64> = Vec::new()
+    for p in procs {
+        xs.push(p.wall_s - sum_s(p))
+    }
+    median(xs)
+}
+
+fn wall_s(procs: Vec<Proc>) -> f64 {
+    let mut xs: Vec<f64> = Vec::new()
+    for p in procs {
+        xs.push(p.wall_s)
+    }
+    median(xs)
+}
+
+// The first iteration within STEADY_SPREAD_PCT of the process's steady figure: how long warm-up really took (0 = none is).
+fn settled_at(p: Proc) -> int {
+    let m = median(measured_ns(p))
+    let mut k = 0
+    while k < p.iter_ns.len() {
+        let d = p.iter_ns[k] - m
+        if d <= m * STEADY_SPREAD_PCT / 100.0 && d >= -m * STEADY_SPREAD_PCT / 100.0 {
+            return k as int + 1
+        }
+        k += 1
+    }
+    0
+}
+
+// ---------------------------------------------------------------- the protocol's checks
+
+// What makes one row's recorded iterations no measurement (empty = none). It runs on every row before a figure is judged,
+// in main() and again in --replay. `full` is false for a smoke run, whose inputs are small on purpose: it skips the
+// process count, the 50 ms bar and the steady check, and keeps every check on the results.
+fn protocol_problems(interp: Vec<Proc>, rust: Vec<Proc>, node: Vec<Proc>, full: bool) -> Vec<string> {
+    let mut bad: Vec<string> = Vec::new()
+    for e in [("interpreted", interp), ("compiled", rust), ("node", node)] {
+        let who = e.0
+        let procs = e.1
+        if who == "node" && procs.len() == 0 {
+            continue
+        }
+        if procs.len() == 0 || full && procs.len() != PROCESSES as usize {
+            bad.push("${who}: ${procs.len()} process(es) recorded, ${PROCESSES} needed")
+        }
+        let mut firsts: Vec<string> = Vec::new()
+        let mut n = 0
+        for p in procs {
+            n += 1
+            if p.iter_ns.len() != ITERATIONS as usize || p.checksums.len() != ITERATIONS as usize {
+                bad.push("${who} process ${n}: ${p.iter_ns.len()} times and ${p.checksums.len()} checksums, ${ITERATIONS} of each needed")
+                continue
+            }
+            let r = repeated(p.checksums)
+            if r.0 > 0 {
+                bad.push("checksum chain broken: ${who} process ${n} gives ${p.checksums[r.0 as usize - 1]} at iterations ${r.0} and ${r.1}, so an iteration did not start from the one before it")
+            }
+            if firsts.contains(p.checksums[0]) {
+                bad.push("starting seed ignored: ${who} process ${n} begins like an earlier process that had another seed")
+            }
+            firsts.push(p.checksums[0])
+            if sum_s(p) > p.wall_s {
+                bad.push("${who} process ${n}: its iterations add up to ${sum_s(p)}s, more than the ${p.wall_s}s it ran")
+            }
+            if !full {
+                continue
+            }
+            let spread = spread_pct(measured_ns(p))
+            if spread > STEADY_SPREAD_PCT {
+                bad.push("not steady: ${who} process ${n}, iterations ${WARMUP + 1} to ${ITERATIONS} spread ${fixed(spread, 1)}% (at most ${STEADY_SPREAD_PCT}%)")
+            }
+            let least = min_of(measured_ns(p)) / 1.0e6
+            if who == "compiled" && least < MIN_RUST_ITER_MS {
+                bad.push("input too small: compiled process ${n} has a measured iteration of ${fixed(least, 1)} ms (at least ${MIN_RUST_ITER_MS} ms needed)")
+            }
+        }
+    }
+    for e in [("interpreted", interp), ("node", node)] {
+        let mut n = 0
+        while n < e.1.len() && n < rust.len() {
+            let k = first_difference(e.1[n].checksums, rust[n].checksums)
+            if e.1[n].seed != rust[n].seed {
+                bad.push("${e.0} process ${n + 1} started from seed ${e.1[n].seed}, the compiled one from ${rust[n].seed}")
+            } else if k > 0 {
+                bad.push("checksum mismatch: ${e.0} process ${n + 1} differs from the compiled one from iteration ${k}")
+            }
+            n += 1
+        }
+    }
+    bad
+}
+
+// The first two iterations (1-based) with the same checksum, or (0, 0).
+fn repeated(xs: Vec<string>) -> (int, int) {
+    let mut i = 0
+    while i < xs.len() {
+        let mut j = i + 1
+        while j < xs.len() {
+            if xs[i] == xs[j] {
+                return (i as int + 1, j as int + 1)
+            }
+            j += 1
+        }
+        i += 1
+    }
+    (0, 0)
+}
+
+// The first iteration (1-based) where two checksum lists differ, or 0.
+fn first_difference(a: Vec<string>, b: Vec<string>) -> int {
+    let mut k = 0
+    while k < a.len() && k < b.len() {
+        if a[k] != b[k] {
+            return k as int + 1
+        }
+        k += 1
+    }
+    if a.len() == b.len() { 0 } else { k as int + 1 }
+}
+
+// `x` with `digits` decimals, for the printed lines (the files keep every digit).
+fn fixed(x: f64, digits: int) -> string {
+    let mut scale: i64 = 1
+    let mut i = 0
+    while i < digits {
+        scale *= 10
+        i += 1
+    }
+    let sign = if x < 0.0 { "-" } else { "" }
+    let n = (x.abs() * (scale as f64) + 0.5) as i64
+    if digits == 0 {
+        return "${sign}${n}"
+    }
+    let mut frac = "${n % scale}"
+    while frac.len() < digits as usize {
+        frac = "0" + frac
+    }
+    "${sign}${n / scale}.${frac}"
+}
+
+// ---------------------------------------------------------------- rows, classes and the ladder
+
 // One measured workload: class, medians in seconds (node < 0 = no Node twin).
 @derive(Clone)
 struct Row {
@@ -253,8 +560,8 @@ fn load_quiet(r: Result<f64, string>) -> bool {
     }
 }
 
-// Why a run is not a valid measurement (empty = valid): a failed or mismatching workload (note_count), a loaded start,
-// fewer workloads measured than the suite has, or a partial --only run. The results file is written only when this is
+// Why a run is not a valid measurement (empty = valid): a failed workload or one that breaks the protocol (note_count), a
+// loaded start, fewer workloads measured than the suite has, a partial --only run, or another number of processes. The results file is written only when this is
 // empty; otherwise it goes to <name>.invalid.json with "valid": false, and the scorecard refuses it either way.
 fn invalid_reasons(
     note_count: int,
@@ -262,10 +569,11 @@ fn invalid_reasons(
     measured: int,
     expected: int,
     only: string,
+    processes: int,
 ) -> Vec<string> {
     let mut why: Vec<string> = Vec::new()
     if note_count > 0 {
-        why.push("${note_count} workload problem(s): failed run, failed build, differing outputs or a failed figure check (see notes)")
+        why.push("${note_count} workload problem(s): failed run, failed build, broken protocol or a failed figure check (see notes)")
     }
     match load0 {
         Ok(x) => if !quiet(x) {
@@ -277,6 +585,9 @@ fn invalid_reasons(
         why.push("partial run (--only ${only})")
     } else if measured != expected {
         why.push("${measured} of ${expected} workloads measured")
+    }
+    if processes != PROCESSES {
+        why.push("${processes} process(es) per engine (--processes), the protocol has ${PROCESSES}")
     }
     why
 }
@@ -304,21 +615,20 @@ fn meets(class: string, s: ClassStat) -> bool {
     }
 }
 
-// One workload's Row from its raw timed runs (seconds). This is the only place a measured run becomes a figure: main()
-// and --replay both go through it, and the selftest drives it with raw run lists, so a slip here (a wrong median, a
-// scaled time) turns the selftest red. An empty Node list means no twin.
+// One workload's Row from its recorded processes. This is the only place a measured run becomes a figure: main() and
+// --replay both go through it, and the selftest drives it with planted processes, so a slip here (warm-up counted, a wrong
+// median, a scaled time) turns the selftest red. An empty Node list means no twin ran.
 fn row_from_runs(
     class: string,
     name: string,
-    interp_runs: Vec<f64>,
-    rust_runs: Vec<f64>,
-    node_runs: Vec<f64>,
+    interp: Vec<Proc>,
+    rust: Vec<Proc>,
+    node: Vec<Proc>,
 ) -> Row {
-    let node_s = if node_runs.len() == 0 { -1.0 } else { median(node_runs) }
-    Row { class: class, name: name, interp_s: median(interp_runs), rust_s: median(rust_runs), node_s: node_s }
+    Row { class: class, name: name, interp_s: steady_s(interp), rust_s: steady_s(rust), node_s: steady_s(node) }
 }
 
-// The scorecard-facing figures, built from the Rows only: the summed run times the scorecard reads, the class geomeans and
+// The scorecard-facing figures, built from the Rows only: the summed steady seconds the scorecard reads, the class geomeans and
 // the counts. main() writes these and --replay rebuilds them from a file's recorded runs to compare (figure_problems).
 fn values_json(rows: Vec<Row>) -> Json {
     let lib = class_stat(rows, LIBRARY)
@@ -380,6 +690,12 @@ fn obj_at(doc: Json, key: string) -> Json {
     }
 }
 
+// Two records of one figure: equal but for the last digits. Relative, since a steady figure can be a few microseconds (a
+// smoke run) and an absolute margin would pass one that was halved.
+fn same_figure(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1.0e-6 * a.abs().max(b.abs())
+}
+
 // Problems between the figures a document records (values.*, classes.*) and the ones its rows give. `rows` are the
 // rows re-derived from the document's own recorded runs, so a figure main() scaled or a file edited by hand after
 // measuring shows up here, including the ones the scorecard reads (values.interp_total_s / rust_total_s).
@@ -399,7 +715,7 @@ fn figure_problems(doc: Json, rows: Vec<Row>) -> Vec<string> {
         "compute_slower_than_node",
         "workloads_measured",
     ] {
-        if !near(num_at(got_v, k), num_at(want_v, k)) {
+        if !same_figure(num_at(got_v, k), num_at(want_v, k)) {
             bad.push("values.${k}: ${num_at(got_v, k)} recorded, its runs give ${num_at(want_v, k)}")
         }
     }
@@ -415,7 +731,7 @@ fn figure_problems(doc: Json, rows: Vec<Row>) -> Vec<string> {
             "target_pct",
             "slower_than_node",
         ] {
-            if !near(num_at(g, k), num_at(w, k)) {
+            if !same_figure(num_at(g, k), num_at(w, k)) {
                 bad.push("classes.${class}.${k}: ${num_at(g, k)} recorded, its runs give ${num_at(w, k)}")
             }
         }
@@ -445,75 +761,155 @@ fn ladder_failures(rows: Vec<Row>) -> Vec<string> {
     bad
 }
 
-// --check-ladder and --replay exit with this status when a class misses the ladder (1 stays "not a valid measurement").
+// --check-ladder, --replay and --verdict exit with this status when a class misses the ladder (1 stays "not a valid measurement").
 const LADDER_EXIT: int = 3
+// --compare exits with this status when a row got slower.
+const SLOWER_EXIT: int = 4
+
+// ---------------------------------------------------------------- recorded processes
+
+fn floats(xs: Vec<f64>) -> Json {
+    let mut a = array()
+    for x in xs {
+        a = push(a, from_float(x))
+    }
+    a
+}
+
+// One engine's entry in the results file: the figures for people, then every iteration they come from.
+fn engine_json(procs: Vec<Proc>) -> Json {
+    let mut steady: Vec<f64> = Vec::new()
+    let mut spread: Vec<f64> = Vec::new()
+    let mut settled = array()
+    let mut raw = array()
+    for p in procs {
+        steady.push(proc_steady_s(p))
+        spread.push(spread_pct(measured_ns(p)))
+        settled = push(settled, from_int(settled_at(p) as i64))
+        let mut ns = array()
+        for x in p.iter_ns {
+            ns = push(ns, from_int(x as i64))
+        }
+        let mut sums = array()
+        for c in p.checksums {
+            sums = push(sums, from_str(c))
+        }
+        let mut one = with(with(object(), "seed", from_int(p.seed as i64)), "wall_s", from_float(p.wall_s))
+        one = with(with(one, "iter_ns", ns), "checksums", sums)
+        raw = push(raw, one)
+    }
+    let mut e = with(object(), "steady_s", from_float(steady_s(procs)))
+    e = with(with(e, "process_steady_s", floats(steady)), "spread_pct", floats(spread))
+    e = with(e, "settled_at", settled)
+    e = with(with(e, "wall_s", from_float(wall_s(procs))), "outside_iterations_s", from_float(outside_s(procs)))
+    with(e, "processes", raw)
+}
+
+// The processes recorded for one engine of a workload entry (empty when the engine is absent).
+fn procs_of(entry: Json, engine: string) -> Vec<Proc> {
+    let mut out: Vec<Proc> = Vec::new()
+    let e = match get(entry, engine) {
+        Some(e) => e,
+        None => return out,
+    }
+    let list = match get(e, "processes") {
+        Some(l) => l,
+        None => return out,
+    }
+    for p in items(list) {
+        let mut ns: Vec<f64> = Vec::new()
+        for x in list_at(p, "iter_ns") {
+            ns.push(as_f64(x).unwrap_or(-1.0))
+        }
+        let mut sums: Vec<string> = Vec::new()
+        for c in list_at(p, "checksums") {
+            sums.push(as_str(c).unwrap_or(""))
+        }
+        out.push(Proc { seed: num_at(p, "seed") as int, wall_s: num_at(p, "wall_s"), iter_ns: ns, checksums: sums })
+    }
+    out
+}
+
+fn list_at(obj: Json, key: string) -> Vec<Json> {
+    match get(obj, key) {
+        Some(l) => items(l),
+        None => Vec::new(),
+    }
+}
+
+// A workload's entry in the results file, from its three engines' processes.
+fn workload_json(
+    w: Workload,
+    size: int,
+    interp: Vec<Proc>,
+    rust: Vec<Proc>,
+    node: Vec<Proc>,
+    cargo_s: f64,
+) -> Json {
+    // every figure comes from the Row, built by the function the selftest checks
+    let r = row_from_runs(w.class, w.name, interp, rust, node)
+    let mut e = with(with(object(), "class", from_str(w.class)), "source", from_str(w.wj))
+    e = with(with(e, "rust_source", from_str(w.rust)), "size", from_int(size as i64))
+    e = with(with(e, "interp", engine_json(interp)), "rust", engine_json(rust))
+    if node.len() > 0 {
+        e = with(with(e, "node_source", from_str(w.node)), "node", engine_json(node))
+        e = with(e, "interp_pct_of_node", from_float(pct_of_node(r.interp_s, r.node_s)))
+    }
+    e = with(e, "interp_pct_of_rust", from_float(pct_of_rust(r.interp_s, r.rust_s)))
+    with(
+        e,
+        "compile",
+        with(
+            with(object(), "interp_front_end_s", from_float(outside_s(interp))),
+            "cargo_release_s",
+            from_float(cargo_s),
+        ),
+    )
+}
 
 // ---------------------------------------------------------------- selftest
 
-// Raw run lists for one library and one compute workload, interpreted runs scaled by `slow` (1.0 = exactly at the ladder).
-fn main_path_rows(slow: f64) -> Vec<Row> {
-    [
-        row_from_runs(
-            LIBRARY,
-            "lib",
-            [1.3 * slow, 1.2 * slow, 1.25 * slow],
-            [1.0, 0.9, 1.1],
-            Vec::new(),
-        ),
-        row_from_runs(
-            COMPUTE,
-            "cmp",
-            [11.0 * slow, 9.0 * slow, 10.0 * slow],
-            [1.1, 1.0, 0.9],
-            [14.0, 12.0, 10.0],
-        ),
-    ]
+// Three processes of one engine whose steady figure is exactly `steady` seconds per iteration: slow warm-up iterations (which
+// must not count), measured ones up to 2% off, and processes 1% apart. Every median the harness takes changes the result if
+// it is dropped or takes in the wrong values.
+fn planted(steady: f64) -> Vec<Proc> {
+    let mut out: Vec<Proc> = Vec::new()
+    let mut seed = 0
+    for scale in [1.01, 0.99, 1.0] {
+        seed += 1
+        let mut ns: Vec<f64> = Vec::new()
+        let mut sums: Vec<string> = Vec::new()
+        for f in [3.0, 2.0, 1.5, 0.98, 1.0, 1.02, 0.99, 1.0, 1.01, 1.0] {
+            ns.push(steady * scale * f * 1.0e9)
+            sums.push("${seed * 1000 + ns.len() as int}")
+        }
+        let p = Proc { seed: seed, wall_s: 0.0, iter_ns: ns, checksums: sums }
+        out.push(Proc { seed: seed, wall_s: sum_s(p) + 0.05, iter_ns: p.iter_ns, checksums: p.checksums })
+    }
+    out
 }
 
-// A results-file workload entry with interpreted and compiled runs and a recorded percent of Rust.
-fn fixture_entry(interp: Vec<f64>, rust: Vec<f64>, pct: f64) -> Json {
-    let mut ir = array()
-    for x in interp {
-        ir = push(ir, from_float(x))
-    }
-    let mut rr = array()
-    for x in rust {
-        rr = push(rr, from_float(x))
-    }
-    with(
-        with(
-            with(object(), "interp", with(object(), "runs_s", ir)),
-            "rust",
-            with(object(), "runs_s", rr),
-        ),
-        "interp_pct_of_rust",
-        from_float(pct),
-    )
+// Raw processes for one library and one compute workload, interpreted times scaled by `slow` (1.0 = exactly at the ladder).
+fn main_path_rows(slow: f64) -> Vec<Row> {
+    [
+        row_from_runs(LIBRARY, "lib", planted(1.25 * slow), planted(1.0), Vec::new()),
+        row_from_runs(COMPUTE, "cmp", planted(2.0 * slow), planted(1.0), planted(2.4)),
+    ]
 }
 
 fn main_path_ok(rows: Vec<Row>) -> bool {
     let mut ok = true
     let l = rows[0]
     let c = rows[1]
-    if !near(
-        l.interp_s,
-        1.25,
-    ) || !near(l.rust_s, 1.0) || !near(l.node_s, -1.0) || !near(c.interp_s, 10.0) || !near(
-        c.rust_s,
-        1.0,
-    ) || !near(c.node_s, 12.0) {
+    if !near(l.interp_s, 1.25) || !near(l.rust_s, 1.0) || !near(l.node_s, -1.0) || !near(c.interp_s, 2.0) || !near(c.rust_s, 1.0) || !near(c.node_s, 2.4) {
         println("FAIL row_from_runs medians: library ${l.interp_s}/${l.rust_s}/${l.node_s}, compute ${c.interp_s}/${c.rust_s}/${c.node_s}")
         ok = false
     }
-    if !near(
-        pct_of_rust(l.interp_s, l.rust_s),
-        80.0,
-    ) || !near(pct_of_rust(c.interp_s, c.rust_s), 10.0) {
-        println("FAIL measured path percents: library ${pct_of_rust(l.interp_s, l.rust_s)} != 80, compute ${pct_of_rust(c.interp_s, c.rust_s)} != 10")
+    if !near(pct_of_rust(l.interp_s, l.rust_s), 80.0) || !near(pct_of_rust(c.interp_s, c.rust_s), 50.0) {
+        println("FAIL measured path percents: library ${pct_of_rust(l.interp_s, l.rust_s)} != 80, compute ${pct_of_rust(c.interp_s, c.rust_s)} != 50")
         ok = false
     }
-    let bad = ladder_failures(rows)
-    for b in bad {
+    for b in ladder_failures(rows) {
         println("FAIL threshold check on a fixture at the ladder: ${b}")
         ok = false
     }
@@ -571,34 +967,75 @@ fn check_fixture(rows: Vec<Row>, lib_geo: f64, cmp_geo: f64) -> Vec<string> {
     bad
 }
 
-// A whole results document for the ten workloads, built the way main() builds one (rows from raw runs, values_json and
-// classes_json from the rows): library workloads run 1.2 s interpreted against 1.0 s compiled (83%), compute 9.0 s against 1.0 s
-// compiled (11%) and 12.0 s in Node, the interpreted times scaled by `slow` (1.0 = meets both ladders, 2.0 = misses both).
-fn gen_doc(slow: f64, valid: bool, mode: string) -> Json {
+// A whole results document, built the way main() builds one (workload_json from raw processes, values_json and classes_json from
+// the rows): compiled iterations of 100 ms, library workloads at `lib_pct` percent of Rust, compute at `cmp_pct`, Node at 200 ms on
+// compute and absent on library.
+fn gen_doc(lib_pct: f64, cmp_pct: f64, valid: bool, mode: string) -> Json {
     let mut ws = object()
     for w in workloads() {
-        let lib = w.0 == LIBRARY
-        let im = (if lib { 1.2 } else { 9.0 }) * slow
-        let ir = [im * 0.9, im, im * 1.1]
-        let rr = [0.9, 1.0, 1.1]
-        let nr: Vec<f64> = if lib { Vec::new() } else { [10.8, 12.0, 13.2] }
-        let row = row_from_runs(w.0, w.1, ir, rr, nr)
-        let mut e = fixture_entry(ir, rr, pct_of_rust(row.interp_s, row.rust_s))
-        if row.node_s >= 0.0 {
-            let mut nj = array()
-            for x in nr {
-                nj = push(nj, from_float(x))
-            }
-            e = with(e, "node", with(object(), "runs_s", nj))
-            e = with(e, "interp_pct_of_node", from_float(pct_of_node(row.interp_s, row.node_s)))
-        }
-        ws = with(ws, w.1, e)
+        let pct = if w.class == LIBRARY { lib_pct } else { cmp_pct }
+        let node: Vec<Proc> = if w.class == LIBRARY { Vec::new() } else { planted(0.2) }
+        ws = with(ws, w.name, workload_json(w, w.size, planted(10.0 / pct), planted(0.1), node, 1.0))
     }
-    let rows = rederive(ws, true).0
+    finish_doc(ws, valid, mode)
+}
+
+fn finish_doc(ws: Json, valid: bool, mode: string) -> Json {
+    let rows = rederive(ws, workloads(), true, false).0
     let mut doc = with(with(object(), "schema", from_int(1)), "mode", from_str(mode))
-    doc = with(doc, "valid", Json::Bool(valid))
+    doc = with(with(doc, "machine", from_str("host-a")), "os", from_str("Darwin"))
+    doc = with(with(doc, "commit", from_str("c1")), "generated_epoch", from_int(1000))
+    doc = with(with(doc, "quiet", Json::Bool(true)), "load_avg_start", from_float(0.4))
+    doc = with(with(doc, "load_avg_end", from_float(0.6)), "valid", Json::Bool(valid))
     doc = with(with(doc, "values", values_json(rows)), "classes", classes_json(rows))
     with(doc, "workloads", ws)
+}
+
+// The met document with one workload's processes replaced, figures recomputed: only the protocol's checks can refuse it.
+fn with_row(name: string, interp: Vec<Proc>, rust: Vec<Proc>, node: Vec<Proc>) -> Json {
+    let ws = obj_at(gen_doc(100.0, 60.0, true, "measurement"), "workloads")
+    let w = named(workloads(), name)[0]
+    finish_doc(with(ws, name, workload_json(w, w.size, interp, rust, node, 1.0)), true, "measurement")
+}
+
+// The planted processes with the checksums of every one replaced by `sums`.
+fn with_sums(procs: Vec<Proc>, sums: Vec<string>) -> Vec<Proc> {
+    let mut out: Vec<Proc> = Vec::new()
+    for p in procs {
+        out.push(Proc { seed: p.seed, wall_s: p.wall_s, iter_ns: p.iter_ns, checksums: sums })
+    }
+    out
+}
+
+// The planted processes with checksums made from the process and the iteration, moved by `shift`; -1 gives every iteration of a
+// process the same one.
+fn numbered(procs: Vec<Proc>, shift: int) -> Vec<Proc> {
+    let mut out: Vec<Proc> = Vec::new()
+    for p in procs {
+        let mut sums: Vec<string> = Vec::new()
+        let mut k = 0
+        while k < ITERATIONS {
+            sums.push(if shift < 0 { "${p.seed}" } else { "${p.seed * 100 + k + shift}" })
+            k += 1
+        }
+        out.push(Proc { seed: p.seed, wall_s: p.wall_s, iter_ns: p.iter_ns, checksums: sums })
+    }
+    out
+}
+
+// The planted processes with measured iterations growing evenly by `pct` percent from the first to the last.
+fn drifting(steady: f64, pct: f64) -> Vec<Proc> {
+    let mut out: Vec<Proc> = Vec::new()
+    for p in planted(steady) {
+        let mut ns = p.iter_ns
+        let mut k = WARMUP as usize
+        while k < ns.len() {
+            ns[k] = steady * 1.0e9 * (1.0 + pct / 100.0 * ((k - WARMUP as usize) as f64) / ((ITERATIONS - WARMUP - 1) as f64))
+            k += 1
+        }
+        out.push(Proc { seed: p.seed, wall_s: p.wall_s * 2.0, iter_ns: ns, checksums: p.checksums })
+    }
+    out
 }
 
 // Problems between a document's classes.* and literal expectations: workloads, geomean, worst, target, meets_ladder and
@@ -621,7 +1058,7 @@ fn class_expectations(
     let cc = obj_at(obj_at(doc, "classes"), COMPUTE)
     for t in [
         (cl, "library", ln, lgeo, lworst, 80.0, lmeets, lslow),
-        (cc, "compute", cn, cgeo, cworst, 10.0, cmeets, cslow),
+        (cc, "compute", cn, cgeo, cworst, 50.0, cmeets, cslow),
     ] {
         let c = t.0
         if !near(num_at(c, "workloads"), t.2 as f64) {
@@ -647,18 +1084,19 @@ fn class_expectations(
 }
 
 fn rows_of(doc: Json) -> Vec<Row> {
-    rederive(obj_at(doc, "workloads"), true).0
+    rederive(obj_at(doc, "workloads"), workloads(), true, true).0
 }
 
 fn with_value(doc: Json, key: string, v: f64) -> Json {
     with(doc, "values", with(obj_at(doc, "values"), key, from_float(v)))
 }
 
-// The generated --replay cases and the status each must exit with: a met file 0, a slow file 3 (the literal, not LADDER_EXIT, so changing the constant is caught), and files
-// that must not be judged 1: a wrong figure the scorecard reads (rust_total_s halved; 2.5 beside a library percent of 999),
-// a flipped meets_ladder, a smoke file with valid false, a valid:false measurement, a valid file in smoke mode.
+// The generated --replay cases and the status each must exit with: a met file 0, a slow file and one at 49% 3 (the literal, not
+// LADDER_EXIT, so changing the constant is caught), and files that must not be judged 1: a wrong figure the scorecard reads
+// (rust_total_s halved; 2.5 beside a library percent of 999), a flipped meets_ladder, a smoke file with valid false, a
+// valid:false measurement, a valid file in smoke mode, and one file per rule of the protocol.
 fn replay_cases() -> Vec<(string, Json, int)> {
-    let met = gen_doc(1.0, true, "measurement")
+    let met = gen_doc(100.0, 60.0, true, "measurement")
     let rust_total = num_at(obj_at(met, "values"), "rust_total_s")
     let flipped = with(
         met,
@@ -669,9 +1107,21 @@ fn replay_cases() -> Vec<(string, Json, int)> {
             with(obj_at(obj_at(met, "classes"), LIBRARY), "meets_ladder", Json::Bool(false)),
         ),
     )
+    let two: Vec<Proc> = [planted(0.1)[0], planted(0.1)[1]]
+    let mut short_wall: Vec<Proc> = Vec::new()
+    for p in planted(0.1) {
+        short_wall.push(Proc { seed: p.seed, wall_s: p.wall_s / 2.0, iter_ns: p.iter_ns, checksums: p.checksums })
+    }
+    let same = ["7", "7", "7", "7", "7", "7", "7", "7", "7", "7"]
+    let other = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+    let i = planted(0.15)
+    let r = planted(0.1)
+    let n = planted(0.2)
     [
         ("met", met, 0),
-        ("slow", gen_doc(2.0, true, "measurement"), 3),
+        ("compute-51", gen_doc(100.0, 51.0, true, "measurement"), 0),
+        ("compute-49", gen_doc(100.0, 49.0, true, "measurement"), 3),
+        ("slow", gen_doc(50.0, 30.0, true, "measurement"), 3),
         ("wrong-figure", with_value(met, "rust_total_s", rust_total / 2.0), 1),
         (
             "rust-total-2.5-pct-999",
@@ -679,20 +1129,88 @@ fn replay_cases() -> Vec<(string, Json, int)> {
             1,
         ),
         ("flipped-meets-ladder", flipped, 1),
-        ("smoke-invalid", gen_doc(1.0, false, "smoke"), 1),
-        ("invalid-measurement", gen_doc(1.0, false, "measurement"), 1),
-        ("smoke-valid", gen_doc(1.0, true, "smoke"), 1),
+        ("smoke-invalid", gen_doc(100.0, 60.0, false, "smoke"), 1),
+        ("invalid-measurement", gen_doc(100.0, 60.0, false, "measurement"), 1),
+        ("smoke-valid", gen_doc(100.0, 60.0, true, "smoke"), 1),
+        ("row-as-measured", with_row("fib30", i, r, n), 0),
+        ("short-input", with_row("fib30", planted(0.0075), planted(0.005), n), 1),
+        ("drift-30", with_row("fib30", drifting(0.15, 30.0), r, n), 1),
+        ("drift-10", with_row("fib30", drifting(0.15, 10.0), r, n), 0),
+        ("cached-result", with_row("fib30", with_sums(i, same), with_sums(r, same), with_sums(n, same)), 1),
+        ("ignored-seed", with_row("fib30", with_sums(i, other), r, n), 1),
+        ("node-differs", with_row("fib30", i, r, with_sums(n, other)), 1),
+        ("two-processes", with_row("fib30", i, two, n), 1),
+        ("iterations-over-wall", with_row("fib30", i, short_wall, n), 1),
     ]
 }
 
-// The exit-code contract of --replay, in two layers: replay_status on every generated case (always), and, when --wj is
-// given, the real `wj run --interpret <script> -- --replay FILE` process on the same files, checking the process exit
-// status (so a LADDER_EXIT or die() that stops reaching the shell is caught).
-fn replay_contract(wj: string, script: string, work: string) -> bool {
+fn on_machine(doc: Json, os: string, machine: string) -> Json {
+    with(with(doc, "os", from_str(os)), "machine", from_str(machine))
+}
+
+// The generated --verdict cases: never one machine, never two of one kind, never two commits, each machine on its own.
+fn verdict_cases() -> Vec<(string, Json, Json, int)> {
+    let mac = gen_doc(100.0, 60.0, true, "measurement")
+    let linux = on_machine(mac, "Linux", "host-b")
+    let slow = on_machine(gen_doc(100.0, 49.0, true, "measurement"), "Linux", "host-b")
+    [
+        ("both-met", mac, linux, 0),
+        ("both-met-swapped", linux, mac, 0),
+        ("windows", mac, on_machine(mac, "MINGW64_NT-10.0", "host-c"), 0),
+        ("one-at-49", mac, slow, 3),
+        ("one-machine-twice", mac, mac, 1),
+        ("one-machine-two-systems", mac, on_machine(mac, "Linux", "host-a"), 1),
+        ("two-linux", linux, on_machine(mac, "Linux", "host-c"), 1),
+        ("two-commits", mac, with(linux, "commit", from_str("c2")), 1),
+        ("one-invalid", mac, with(linux, "valid", Json::Bool(false)), 1),
+    ]
+}
+
+// The generated --compare cases: a slower interpreter is found, also in a noisy file; a slower machine, a small change, a faster
+// interpreter and noise alone are not.
+fn compare_cases() -> Vec<(string, Json, Json, int)> {
+    let old = with_row("fib30", planted(0.2), planted(0.1), planted(0.2))
+    let own = numbered(planted(0.1), -1)
+    [
+        ("same", old, old, 0),
+        ("interp-10-slower", old, with_row("fib30", planted(0.22), planted(0.1), planted(0.2)), 4),
+        ("interp-10-slower-noisy", old, with_row("fib30", disturbed(0.22), disturbed(0.1), planted(0.2)), 4),
+        ("interp-4-slower", old, with_row("fib30", planted(0.208), planted(0.1), planted(0.2)), 0),
+        ("interp-faster", old, with_row("fib30", planted(0.15), planted(0.1), planted(0.2)), 0),
+        ("machine-20-slower", old, with_row("fib30", planted(0.24), planted(0.12), planted(0.2)), 0),
+        ("noise-alone", old, with_row("fib30", disturbed(0.2), planted(0.1), planted(0.2)), 0),
+        ("other-machine", old, on_machine(old, "Darwin", "host-z"), 1),
+        ("broken-chain", old, with_row("fib30", own, own, own), 1),
+        ("other-size", old, with(old, "workloads", with(obj_at(old, "workloads"), "fib30", with(obj_at(obj_at(old, "workloads"), "fib30"), "size", from_int(40)))), 1),
+    ]
+}
+
+// The planted processes with every second measured iteration taking 1.6 times as long, as beside a busy neighbor.
+fn disturbed(steady: f64) -> Vec<Proc> {
+    let mut out: Vec<Proc> = Vec::new()
+    for p in planted(steady) {
+        let mut ns = p.iter_ns
+        let mut k = WARMUP as usize + 1
+        while k < ns.len() {
+            if k % 2 == 0 {
+                ns[k] = ns[k] * 1.6
+            }
+            k += 1
+        }
+        out.push(Proc { seed: p.seed, wall_s: p.wall_s * 2.0, iter_ns: ns, checksums: p.checksums })
+    }
+    out
+}
+
+// The exit-status contract of --replay, --verdict and --compare, in two layers: the status functions on every generated case
+// (always), and, when --wj is given, the real `wj run --interpret <script> -- --replay FILE` process on the same files,
+// checking the process exit status (so a LADDER_EXIT or die() that stops reaching the shell is caught).
+fn file_contract(wj: string, script: string, work: string) -> bool {
     if wj.len() > 0 && work.len() == 0 {
         println("FAIL --selftest with --wj needs --work DIR (a directory of this run's own)")
         return false
     }
+    let dir = work + "/replay-cases"
     let mut ok = true
     let mut n = 0
     for c in replay_cases() {
@@ -702,49 +1220,97 @@ fn replay_contract(wj: string, script: string, work: string) -> bool {
             ok = false
         }
         if wj.len() > 0 {
-            let dir = work + "/replay-cases"
-            let _ = fs::create_dir_all(dir)
-            let file = "${dir}/${c.0}.json"
-            match fs::write(file, dumps(c.1, 1, false) + "\n") {
-                Ok(_) => {},
-                Err(e) => {
-                    println("FAIL cannot write ${file}: ${e}")
-                    ok = false
-                    continue
-                },
-            }
-            let args = [
-                "run",
-                "--interpret",
-                "--allow",
-                "fs.read=${dir}/**",
-                script,
-                "--",
-                "--replay",
-                file,
-            ]
-            let status = match capture(wj, args) {
-                Ok(o) => o.status,
-                Err(e) => {
-                    println("FAIL cannot run ${wj}: ${e}")
-                    -1
-                },
-            }
-            if status != c.2 {
-                println("FAIL --replay ${c.0}: process exit ${status}, want ${c.2}")
-                ok = false
-            }
+            ok = real_status(wj, script, dir, "--replay", c.0, [c.1], c.2) && ok
+            n += 1
+        }
+    }
+    for c in verdict_cases() {
+        let got = verdict_status(c.1, c.2, "${c.0} a", "${c.0} b")
+        if got != c.3 {
+            println("FAIL verdict_status(${c.0}) = ${got}, want ${c.3}")
+            ok = false
+        }
+        // a judged pair, written as one file, is judged the same way again
+        if c.3 != 1 && replay_status(verdict_doc(c.1, c.2), c.0) != c.3 {
+            println("FAIL replay_status of the file --verdict writes for ${c.0} is not ${c.3}")
+            ok = false
+        }
+        if wj.len() > 0 {
+            ok = real_status(wj, script, dir, "--verdict", c.0, [c.1, c.2], c.3) && ok
+            n += 1
+        }
+    }
+    for c in compare_cases() {
+        let got = compare_status(c.1, c.2)
+        if got != c.3 {
+            println("FAIL compare_status(${c.0}) = ${got}, want ${c.3}")
+            ok = false
+        }
+        if wj.len() > 0 {
+            ok = real_status(wj, script, dir, "--compare", c.0, [c.1, c.2], c.3) && ok
             n += 1
         }
     }
     if ok {
         if wj.len() > 0 {
-            println("replay exit codes ok: ${n} generated files through the real --replay process (met 0, slow ${LADDER_EXIT}, wrong figure or not a measurement 1)")
+            println("exit codes ok: ${n} generated cases through the real --replay process, --verdict and --compare included (met 0, ladder missed ${LADDER_EXIT}, slower ${SLOWER_EXIT}, not judged 1)")
         } else {
-            println("replay exit codes ok in-process (pass --wj to run the real --replay process too)")
+            println("exit codes ok in-process (pass --wj to run the real --replay process too)")
         }
     }
     ok
+}
+
+// Runs one generated case through the real process and checks its exit status.
+fn real_status(
+    wj: string,
+    script: string,
+    dir: string,
+    mode: string,
+    label: string,
+    docs: Vec<Json>,
+    want: int,
+) -> bool {
+    let _ = fs::create_dir_all(dir)
+    let mut args: Vec<string> = ["run", "--interpret", "--allow", "fs.read=${dir}/**", script, "--", mode]
+    let mut k = 0
+    for d in docs {
+        k += 1
+        let file = "${dir}/${mode.substring(2, mode.len())}-${label}-${k}.json"
+        match fs::write(file, dumps(d, 1, false) + "\n") {
+            Ok(_) => args.push(file),
+            Err(e) => {
+                println("FAIL cannot write ${file}: ${e}")
+                return false
+            },
+        }
+    }
+    let status = match capture(wj, args) {
+        Ok(o) => o.status,
+        Err(e) => {
+            println("FAIL cannot run ${wj}: ${e}")
+            -1
+        },
+    }
+    if status != want {
+        println("FAIL ${mode} ${label}: process exit ${status}, want ${want}")
+    }
+    status == want
+}
+
+fn check_doc(doc: Json) -> Vec<string> {
+    rederive_doc(doc, workloads(), true, true).1
+}
+
+// `p` with its measured iterations set to `ms` milliseconds in turn.
+fn with_ns(p: Proc, ms: Vec<f64>) -> Proc {
+    let mut ns = p.iter_ns
+    let mut k = WARMUP as usize
+    while k < ns.len() {
+        ns[k] = 1.0e6 * ms[(k - WARMUP as usize) % ms.len()]
+        k += 1
+    }
+    Proc { seed: p.seed, wall_s: p.wall_s * 2.0, iter_ns: ns, checksums: p.checksums }
 }
 
 fn selftest(args: Vec<string>) -> bool {
@@ -774,7 +1340,7 @@ fn selftest(args: Vec<string>) -> bool {
         println("FAIL geomean (a zero percent zeroes the class)")
         ok = false
     }
-    // ladder boundaries are inclusive and exact: 80.0 and 10.0 meet, just under does not; a tie with Node is not a loss
+    // ladder boundaries are inclusive and exact: 80.0 and 50.0 meet, just under does not; a tie with Node is not a loss
     let lib_80 = class_stat(
         [Row { class: LIBRARY, name: "x", interp_s: 1.25, rust_s: 1.0, node_s: -1.0 }],
         LIBRARY,
@@ -783,23 +1349,23 @@ fn selftest(args: Vec<string>) -> bool {
         [Row { class: LIBRARY, name: "x", interp_s: 1.26, rust_s: 1.0, node_s: -1.0 }],
         LIBRARY,
     )
-    let cmp_10 = class_stat(
-        [Row { class: COMPUTE, name: "y", interp_s: 10.0, rust_s: 1.0, node_s: 10.0 }],
+    let cmp_50 = class_stat(
+        [Row { class: COMPUTE, name: "y", interp_s: 2.0, rust_s: 1.0, node_s: 2.0 }],
         COMPUTE,
     )
-    let cmp_9 = class_stat(
-        [Row { class: COMPUTE, name: "y", interp_s: 10.5, rust_s: 1.0, node_s: 20.0 }],
+    let cmp_49 = class_stat(
+        [Row { class: COMPUTE, name: "y", interp_s: 2.03, rust_s: 1.0, node_s: 4.0 }],
         COMPUTE,
     )
     if !near(lib_80.geomean_pct, 80.0) || !meets(LIBRARY, lib_80) || meets(LIBRARY, lib_79) {
         println("FAIL library boundary: exactly 80% meets, 79.4% does not")
         ok = false
     }
-    if !near(cmp_10.geomean_pct, 10.0) || !meets(COMPUTE, cmp_10) || meets(COMPUTE, cmp_9) {
-        println("FAIL compute boundary: exactly 10% meets (a tie with Node is not a loss), 9.5% does not")
+    if !near(cmp_50.geomean_pct, 50.0) || !meets(COMPUTE, cmp_50) || meets(COMPUTE, cmp_49) {
+        println("FAIL compute boundary: exactly 50% meets (a tie with Node is not a loss), 49.3% does not")
         ok = false
     }
-    if cmp_10.slower_than_node != 0 || loses_to_node(
+    if cmp_50.slower_than_node != 0 || loses_to_node(
         5.0,
         5.0,
     ) || !loses_to_node(5.0001, 5.0) || loses_to_node(5.0, -1.0) {
@@ -819,33 +1385,21 @@ fn selftest(args: Vec<string>) -> bool {
         ok = false
     }
     // a load that cannot be read is never a quiet start (t-23a1a2: Git for Windows has no `uptime`, read as 0.0 before)
-    if invalid_reasons(0, Err("no uptime"), 10, 10, "").len() != 1 {
+    if invalid_reasons(0, Err("no uptime"), 10, 10, "", 3).len() != 1 {
         println("FAIL a start whose machine load cannot be read must be invalid")
         ok = false
     }
-    if invalid_reasons(0, Ok(0.5), 10, 10, "").len() != 0 {
+    if invalid_reasons(0, Ok(0.5), 10, 10, "", 3).len() != 0 {
         println("FAIL a clean, complete, quiet run must be valid")
         ok = false
     }
     // must-fail fixtures: each of these must not produce a valid result file
-    if invalid_reasons(note_count(two), Ok(0.5), 8, 10, "").len() != 2 {
+    if invalid_reasons(note_count(two), Ok(0.5), 8, 10, "", 3).len() != 2 {
         println("FAIL a run with failed workloads (notes, 8 of 10) must be invalid")
         ok = false
     }
-    if invalid_reasons(
-        0,
-        Ok(1.6),
-        10,
-        10,
-        "",
-    ).len() != 1 || invalid_reasons(
-        0,
-        Ok(0.5),
-        9,
-        10,
-        "",
-    ).len() != 1 || invalid_reasons(0, Ok(0.5), 1, 10, "sort_vec").len() != 1 {
-        println("FAIL loaded start / missing workload / partial run must each be invalid")
+    if invalid_reasons(0, Ok(1.6), 10, 10, "", 3).len() != 1 || invalid_reasons(0, Ok(0.5), 9, 10, "", 3).len() != 1 || invalid_reasons(0, Ok(0.5), 1, 10, "sort_vec", 3).len() != 1 || invalid_reasons(0, Ok(0.5), 10, 10, "", 1).len() != 1 {
+        println("FAIL loaded start / missing workload / partial run / one process must each be invalid")
         ok = false
     }
     if invalid_path("results/interp-vs-rust.json") != "results/interp-vs-rust.invalid.json" {
@@ -864,15 +1418,15 @@ fn selftest(args: Vec<string>) -> bool {
         LIBRARY,
     )
     let pass_cmp = class_stat(
-        [Row { class: COMPUTE, name: "y", interp_s: 9.0, rust_s: 1.0, node_s: 10.0 }],
+        [Row { class: COMPUTE, name: "y", interp_s: 1.8, rust_s: 1.0, node_s: 2.0 }],
         COMPUTE,
     )
     let node_loss = class_stat(
-        [Row { class: COMPUTE, name: "z", interp_s: 9.0, rust_s: 1.0, node_s: 5.0 }],
+        [Row { class: COMPUTE, name: "z", interp_s: 1.8, rust_s: 1.0, node_s: 1.5 }],
         COMPUTE,
     )
     if !meets(LIBRARY, pass_lib) || !meets(COMPUTE, pass_cmp) || meets(COMPUTE, node_loss) {
-        println("FAIL ladder verdicts (83% library passes, 11% compute passes, 11% compute that loses to Node fails)")
+        println("FAIL ladder verdicts (83% library passes, 56% compute passes, 56% compute that loses to Node fails)")
         ok = false
     }
     if meets(LIBRARY, class_stat(Vec::new(), LIBRARY)) {
@@ -880,13 +1434,90 @@ fn selftest(args: Vec<string>) -> bool {
         ok = false
     }
     // must-fail fixture: a planted wrong expectation (a library geomean of 158.1139, the geomean of 200 and 125, for the true 63.2456) has to be caught
-    let planted = check_fixture(rows, 158.1139, 7.0711)
-    if planted.len() == 0 {
+    let wrong = check_fixture(rows, 158.1139, 7.0711)
+    if wrong.len() == 0 {
         println("FAIL must-fail fixture: a wrong library geomean was not detected")
         ok = false
     }
-    // the measured path main() takes: raw run lists -> row_from_runs -> ladder_failures. Library runs have median 1.25 s
-    // interpreted against 1.0 s compiled (exactly 80%); compute 10.0 s against 1.0 s (exactly 10%) and Node 12.0 s (no loss).
+    // the protocol's reader: exactly ITERATIONS lines in order, each with a positive time and a checksum
+    let mut good_lines = "a warning line\n"
+    let mut k = 1
+    while k <= ITERATIONS {
+        good_lines += "ITER_NS ${k} ${k * 100} ${k * 7}\n"
+        k += 1
+    }
+    match parse_iterations(good_lines) {
+        Ok(r) => if r.0.len() != 10 || !near(r.0[9], 1000.0) || r.1[9] != "70" {
+            println("FAIL parse_iterations: wrong times or checksums")
+            ok = false
+        },
+        Err(e) => {
+            println("FAIL parse_iterations refused a good list: ${e}")
+            ok = false
+        },
+    }
+    for t in [
+        ("a missing line", good_lines.replace("ITER_NS 4 400 28\n", "")),
+        ("a missing last line", good_lines.replace("ITER_NS 10 1000 70\n", "")),
+        ("an extra line", good_lines + "ITER_NS 11 1100 77\n"),
+        ("a repeated line", good_lines.replace("ITER_NS 5 ", "ITER_NS 4 ")),
+        ("a zero time", good_lines.replace(" 400 ", " 0 ")),
+        ("a time that is no number", good_lines.replace(" 400 ", " fast ")),
+        ("no checksum", good_lines.replace(" 400 28", " 400")),
+        ("nothing", ""),
+    ] {
+        if parse_iterations(t.1).is_ok() {
+            println("FAIL parse_iterations accepted ${t.0}")
+            ok = false
+        }
+    }
+    // steady figures leave the warm-up out: `planted` starts at 3x its steady time and settles at iteration 4
+    let pl = planted(2.0)
+    if !near(steady_s(pl), 2.0) || !near(proc_steady_s(pl[0]), 2.02) || settled_at(pl[0]) != 4 || !near(outside_s(pl), 0.05) || !near(steady_s(Vec::new()), -1.0) {
+        println("FAIL steady figures: ${steady_s(pl)} s, process 1 ${proc_steady_s(pl[0])} s, settled at ${settled_at(pl[0])}, outside ${outside_s(pl)} s")
+        ok = false
+    }
+    // the steady limit is inclusive: 15% passes, 16% does not
+    let r3 = planted(0.1)
+    let at_limit = [with_ns(r3[0], [95.0, 100.0, 110.0]), with_ns(r3[1], [95.0, 100.0, 110.0]), with_ns(r3[2], [95.0, 100.0, 110.0])]
+    let over = [with_ns(r3[0], [94.0, 100.0, 110.0]), r3[1], r3[2]]
+    if protocol_problems(at_limit, r3, Vec::new(), true).len() != 0 || protocol_problems(over, r3, Vec::new(), true).len() != 1 {
+        println("FAIL steady limit: ${protocol_problems(at_limit, r3, Vec::new(), true).join("; ")} / ${protocol_problems(over, r3, Vec::new(), true).join("; ")}")
+        ok = false
+    }
+    if protocol_problems(over, planted(0.001), Vec::new(), false).len() != 0 {
+        println("FAIL a smoke run must not be held to the steady limit or the 50 ms bar")
+        ok = false
+    }
+    // each check on the results alone finds its fault: every other one passes on these processes
+    let own = numbered(r3, 0)
+    for t in [
+        ("checksum chain broken", numbered(r3, -1), numbered(r3, -1), numbered(r3, -1)),
+        ("starting seed ignored", with_sums(r3, own[0].checksums), with_sums(r3, own[0].checksums), with_sums(r3, own[0].checksums)),
+        ("checksum mismatch: interpreted", numbered(r3, 50), own, own),
+        ("checksum mismatch: node", own, own, numbered(r3, 50)),
+        ("node process 1 started from seed 1, the compiled one from 2", [own[1]], [own[1]], [own[0]]),
+    ] {
+        let found = protocol_problems(t.1, t.2, t.3, false)
+        let mut other = found.len() == 0
+        for p in found {
+            other = other || !p.contains(t.0)
+        }
+        if other {
+            println("FAIL protocol check, want only ${t.0}: ${found.join("; ")}")
+            ok = false
+        }
+    }
+    if protocol_problems(own, own, own, false).len() != 0 {
+        println("FAIL protocol checks refuse equal, chained checksums: ${protocol_problems(own, own, own, false).join("; ")}")
+        ok = false
+    }
+    if fixed(12.345, 1) != "12.3" || fixed(-0.06, 1) != "-0.1" || fixed(3.0, 0) != "3" || fixed(1.005, 3) != "1.005" {
+        println("FAIL fixed: ${fixed(12.345, 1)} ${fixed(-0.06, 1)} ${fixed(3.0, 0)} ${fixed(1.005, 3)}")
+        ok = false
+    }
+    // the measured path main() takes: raw processes -> row_from_runs -> ladder_failures. Library at a steady 1.25 s interpreted
+    // against 1.0 s compiled (exactly 80%); compute 2.0 s against 1.0 s (exactly 50%) and Node 2.4 s (no loss).
     if !main_path_ok(main_path_rows(1.0)) {
         ok = false
     }
@@ -898,8 +1529,8 @@ fn selftest(args: Vec<string>) -> bool {
         ok = false
     }
     let node_win = [
-        row_from_runs(LIBRARY, "lib", [1.25], [1.0], Vec::new()),
-        row_from_runs(COMPUTE, "cmp", [10.0], [1.0], [9.0]),
+        row_from_runs(LIBRARY, "lib", planted(1.25), planted(1.0), Vec::new()),
+        row_from_runs(COMPUTE, "cmp", planted(2.0), planted(1.0), planted(1.8)),
     ]
     if ladder_failures(node_win).len() != 1 {
         println("FAIL threshold check: a compute class slower than Node must miss its ladder")
@@ -911,99 +1542,52 @@ fn selftest(args: Vec<string>) -> bool {
     }
     // the figure check main() runs on what it writes: a document whose recorded percent matches its runs passes, one that
     // records half of it (a time scaled between measuring and writing) is a problem, and so is a missing workload
-    let fine = with(object(), "matmul", fixture_entry([4.0, 5.0, 6.0], [0.5, 0.4, 0.6], 10.0))
-    let halved = with(object(), "matmul", fixture_entry([4.0, 5.0, 6.0], [0.5, 0.4, 0.6], 5.0))
-    if rederive(fine, false).1.len() != 0 || !near(rederive(fine, false).0[0].rust_s, 0.5) {
+    let mm = named(workloads(), "matmul")[0]
+    let entry = workload_json(mm, mm.size, planted(1.0), planted(0.5), Vec::new(), 1.0)
+    let fine = with(object(), "matmul", entry)
+    let halved = with(object(), "matmul", with(entry, "interp_pct_of_rust", from_float(25.0)))
+    if rederive(fine, workloads(), false, true).1.len() != 0 || !near(rederive(fine, workloads(), false, true).0[0].rust_s, 0.5) {
         println("FAIL figure check: a document consistent with its runs was refused")
         ok = false
     }
-    if rederive(halved, false).1.len() != 1 {
+    if rederive(halved, workloads(), false, true).1.len() != 1 {
         println("FAIL figure check: a recorded percent its runs do not give was not caught")
         ok = false
     }
-    if rederive(fine, true).1.len() != workloads().len() - 1 {
+    let steady_off = with(object(), "matmul", with(entry, "rust", with(obj_at(entry, "rust"), "steady_s", from_float(0.4999))))
+    if rederive(steady_off, workloads(), false, true).1.len() != 1 {
+        println("FAIL figure check: a recorded steady_s its runs do not give was not caught")
+        ok = false
+    }
+    if rederive(fine, workloads(), true, true).1.len() != workloads().len() - 1 {
         println("FAIL figure check: missing workloads in a complete check were not each reported")
         ok = false
     }
     // rederive_doc: values.* and classes.* are re-derived from the runs, not only each workload's percent
-    let good_doc = gen_doc(1.0, true, "measurement")
-    if rederive_doc(good_doc, true).1.len() != 0 {
-        println("FAIL figure check: a generated document consistent with its runs was refused: ${rederive_doc(good_doc, true).1}")
+    let good_doc = gen_doc(100.0, 60.0, true, "measurement")
+    if check_doc(good_doc).len() != 0 {
+        println("FAIL figure check: a generated document consistent with its runs was refused: ${check_doc(good_doc).join("; ")}")
         ok = false
     }
-    // the generated document's scorecard figures against hand-computed ones (not through values_json, which built them)
-    let nl = class_stat(rows_of(good_doc), LIBRARY).n
-    let nc = class_stat(rows_of(good_doc), COMPUTE).n
+    // the generated document's scorecard figures against hand-computed ones (not through values_json, which built them):
+    // 5 library rows at 0.1 s and 10 compute rows at 0.1 s / 0.6
     let gv = obj_at(good_doc, "values")
-    if nl + nc != 10 || !near(
-        num_at(gv, "rust_total_s"),
-        10.0,
-    ) || !near(
-        num_at(gv, "interp_total_s"),
-        (nl as f64) * 1.2 + (nc as f64) * 9.0,
-    ) || !near(
-        num_at(gv, "library_pct_of_rust"),
-        83.3333,
-    ) || !near(
-        num_at(gv, "compute_pct_of_rust"),
-        11.1111,
-    ) || !near(
-        num_at(gv, "workloads_measured"),
-        10.0,
-    ) || !near(num_at(gv, "compute_slower_than_node"), 0.0) {
+    if !near(num_at(gv, "rust_total_s"), 1.5) || !near(num_at(gv, "interp_total_s"), 0.5 + 1.66667) || !near(num_at(gv, "library_pct_of_rust"), 100.0) || !near(num_at(gv, "compute_pct_of_rust"), 60.0) || !near(num_at(gv, "workloads_measured"), 15.0) || !near(num_at(gv, "compute_slower_than_node"), 0.0) {
         println("FAIL values.* of the generated document: " + dumps(gv, 0, false))
         ok = false
     }
-    let gc = obj_at(obj_at(good_doc, "classes"), LIBRARY)
-    if bool_at(
-        gc,
-        "meets_ladder",
-    ) != "true" || bool_at(
-        obj_at(obj_at(good_doc, "classes"), COMPUTE),
-        "meets_ladder",
-    ) != "true" || !near(
-        num_at(gc, "workloads"),
-        nl as f64,
-    ) || !near(num_at(gc, "target_pct"), 80.0) || !near(num_at(gc, "worst_pct_of_rust"), 83.3333) {
-        println("FAIL classes.* of the generated document: " + dumps(
-            obj_at(good_doc, "classes"),
-            0,
-            false,
-        ))
-        ok = false
-    }
-    // classes.* of the generated documents against hand-computed figures, both classes, met and slow (5 library and 5
+    // classes.* of the generated documents against hand-computed figures, both classes, met and slow (5 library and 10
     // compute workloads; classes_json built these, so a slip in it, a halved geomean or a meets_ladder stuck true, shows here)
-    for p in class_expectations(
-        good_doc,
-        5,
-        83.3333,
-        83.3333,
-        true,
-        0,
-        5,
-        11.1111,
-        11.1111,
-        true,
-        0,
-    ) {
+    for p in class_expectations(good_doc, 5, 100.0, 100.0, true, 0, 10, 60.0, 60.0, true, 0) {
         println("FAIL classes.* of the met document: ${p}")
         ok = false
     }
-    for p in class_expectations(
-        gen_doc(2.0, true, "measurement"),
-        5,
-        41.6667,
-        41.6667,
-        false,
-        0,
-        5,
-        5.5556,
-        5.5556,
-        false,
-        5,
-    ) {
+    for p in class_expectations(gen_doc(40.0, 25.0, true, "measurement"), 5, 40.0, 40.0, false, 0, 10, 25.0, 25.0, false, 10) {
         println("FAIL classes.* of the slow document: ${p}")
+        ok = false
+    }
+    if !same_figure(0.1, 0.1) || !same_figure(0.0, 0.0) || same_figure(0.0001, 0.00005) || same_figure(0.15, 0.1501) {
+        println("FAIL same_figure: a halved 0.1 ms or a 0.07% slip was taken for the same figure")
         ok = false
     }
     let half_rust = with_value(
@@ -1011,7 +1595,7 @@ fn selftest(args: Vec<string>) -> bool {
         "rust_total_s",
         num_at(obj_at(good_doc, "values"), "rust_total_s") / 2.0,
     )
-    if rederive_doc(half_rust, true).1.len() != 1 {
+    if check_doc(half_rust).len() != 1 {
         println("FAIL figure check: a halved values.rust_total_s was not caught")
         ok = false
     }
@@ -1024,7 +1608,7 @@ fn selftest(args: Vec<string>) -> bool {
             from_float(num_at(obj_at(good_doc, "values"), "interp_total_s")),
         ),
     )
-    if rederive_doc(renamed, true).1.len() == 0 {
+    if check_doc(renamed).len() == 0 {
         println("FAIL figure check: missing values.* keys were not caught")
         ok = false
     }
@@ -1041,11 +1625,18 @@ fn selftest(args: Vec<string>) -> bool {
             ),
         ),
     )
-    if rederive_doc(node_off, true).1.len() == 0 {
+    if check_doc(node_off).len() == 0 {
         println("FAIL figure check: a wrong interp_pct_of_node was not caught")
         ok = false
     }
-    if !replay_contract(
+    // the file --verdict writes carries the weaker machine's figures per class, never a mean: compute from the machine at 49%
+    let v = verdict_doc(good_doc, on_machine(gen_doc(120.0, 49.0, true, "measurement"), "Linux", "host-b"))
+    let vv = obj_at(v, "values")
+    if !near(num_at(vv, "compute_rust_s") / num_at(vv, "compute_interp_s"), 0.49) || !near(num_at(vv, "io_rust_s") / num_at(vv, "io_interp_s"), 1.0) {
+        println("FAIL verdict file values: " + dumps(vv, 0, false))
+        ok = false
+    }
+    if !file_contract(
         flag(args, "--wj", ""),
         flag(args, "--script", "scripts/wj/interp_vs_rust.wj"),
         flag(args, "--work", ""),
@@ -1106,63 +1697,27 @@ fn trim_nl(s: string) -> string {
     t
 }
 
-// Wall-clock seconds and stdout of one run; Err on a start failure or a non-zero exit.
-fn run_once(program: string, args: Vec<string>) -> Result<(f64, string), string> {
+// One process of a program under the protocol: `<args> <iterations> <size> <seed> [<dir>]`. Err on a start failure, a
+// non-zero exit or anything but the full list of iterations.
+fn run_process(program: string, args: Vec<string>, size: int, seed: int, dir: string) -> Result<Proc, string> {
+    let mut a: Vec<string> = Vec::new()
+    for x in args {
+        a.push(x)
+    }
+    a.push("${ITERATIONS}")
+    a.push("${size}")
+    a.push("${seed}")
+    if dir.len() > 0 {
+        a.push(dir)
+    }
     let t0 = Instant::now()
-    let out = capture(program, args)?
+    let out = capture(program, a)?
     let secs = t0.elapsed().as_secs_f64()
     if out.status != 0 {
         return Err("${program} exited ${out.status}: ${trim_nl(out.stderr)}")
     }
-    Ok((secs, trim_nl(out.stdout)))
-}
-
-// `reps` timed runs after `warm` discarded ones; the stdout of the last run comes back for the output check.
-fn measure(
-    program: string,
-    args: Vec<string>,
-    warm: int,
-    reps: int,
-) -> Result<(Vec<f64>, string), string> {
-    let mut i = 0
-    while i < warm {
-        let _ = run_once(program, args)?
-        i += 1
-    }
-    let mut times: Vec<f64> = Vec::new()
-    let mut last = ""
-    let mut k = 0
-    while k < reps {
-        let r = run_once(program, args)?
-        times.push(r.0)
-        last = r.1
-        k += 1
-    }
-    Ok((times, last))
-}
-
-fn stats_json(xs: Vec<f64>) -> Json {
-    let mut runs = array()
-    for x in xs {
-        runs = push(runs, from_float(x))
-    }
-    with(
-        with(
-            with(
-                with(
-                    with(object(), "median_s", from_float(median(xs))),
-                    "min_s",
-                    from_float(min_of(xs)),
-                ),
-                "max_s",
-                from_float(max_of(xs)),
-            ),
-            "spread_pct",
-            from_float(spread_pct(xs)),
-        ),
-        "runs_s",
-        runs,
-    )
+    let its = parse_iterations(out.stderr)?
+    Ok(Proc { seed: seed, wall_s: secs, iter_ns: its.0, checksums: its.1 })
 }
 
 // The executable a `cargo build --message-format=json` run produced (the last compiler-artifact line naming one).
@@ -1198,24 +1753,23 @@ fn words(s: string) -> Vec<string> {
 
 struct Built {
     exe: string,
-    transpile_s: f64,
     cargo_s: f64,
 }
 
-fn build_release(
-    wj: string,
-    src: string,
-    gen_dir: string,
-    prefix: string,
-    target_dir: string,
-) -> Result<Built, string> {
-    let _ = fs::create_dir_all(gen_dir)
-    let t0 = Instant::now()
-    let tr = capture(wj, ["build", "--no-cargo", "-o", gen_dir, src])?
-    let transpile_s = t0.elapsed().as_secs_f64()
-    if tr.status != 0 {
-        return Err("wj build --no-cargo failed: ${trim_nl(tr.stderr)}")
-    }
+// The Cargo project of one Rust twin: its source as src/main.rs and nothing else, on the default release profile. Only the
+// JSON twin has a dependency, the crate a Rust program would use for it.
+fn write_twin_project(w: Workload, gen_dir: string) -> Result<bool, string> {
+    let source = fs::read_to_string(w.rust)?
+    let deps = if source.contains("use serde_json::") { "serde_json = \"1\"\n" } else { "" }
+    let manifest = "[package]\nname = \"ivr_${w.name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n\n[dependencies]\n${deps}"
+    fs::create_dir_all(gen_dir + "/src")?
+    fs::write(gen_dir + "/Cargo.toml", manifest)?
+    fs::write(gen_dir + "/src/main.rs", source)?
+    Ok(true)
+}
+
+fn build_release(w: Workload, gen_dir: string, prefix: string, target_dir: string) -> Result<Built, string> {
+    let _ = write_twin_project(w, gen_dir)?
     let mut cmd = words(prefix)
     let mut program = "cargo"
     let mut cargs: Vec<string> = Vec::new()
@@ -1253,7 +1807,7 @@ fn build_release(
     if exe.len() == 0 {
         return Err("cargo built no executable")
     }
-    Ok(Built { exe: exe, transpile_s: transpile_s, cargo_s: cargo_s })
+    Ok(Built { exe: exe, cargo_s: cargo_s })
 }
 
 // A process grant names one exact path and cargo's output path is not known in advance, so every release executable is
@@ -1312,6 +1866,57 @@ fn os_name() -> string {
     if u.len() > 0 { u } else { "Windows" }
 }
 
+// macos, linux or windows: the suffix of the results file and what a verdict tells machines apart by.
+fn os_key(os: string) -> string {
+    if os == "Darwin" { "macos" } else if os == "Linux" { "linux" } else { "windows" }
+}
+
+// One workload measured under the protocol: PROCESSES rounds of compiled, interpreted, Node, each round from its own seed.
+fn measure(
+    w: Workload,
+    wj: string,
+    exe: string,
+    size: int,
+    processes: int,
+    work: string,
+    use_node: bool,
+) -> Result<(Vec<Proc>, Vec<Proc>, Vec<Proc>), string> {
+    let mut ia: Vec<string> = ["run", "--interpret"]
+    // a workload that needs a writable directory takes it as its last argument, the same in all three engines: the work
+    // dir, never the shared OS temp dir (the workload's file names are fixed)
+    let dir = if w.dir { work } else { "" }
+    if w.dir {
+        for a in ["--allow", "fs.write=${work}/**", "--allow", "fs.read=${work}/**"] {
+            ia.push(a)
+        }
+    }
+    ia.push(w.wj)
+    ia.push("--")
+    let none: Vec<string> = Vec::new()
+    let mut interp: Vec<Proc> = Vec::new()
+    let mut rust: Vec<Proc> = Vec::new()
+    let mut node: Vec<Proc> = Vec::new()
+    let mut seed = 1
+    while seed <= processes {
+        match run_process(exe, none, size, seed, dir) {
+            Ok(p) => rust.push(p),
+            Err(e) => return Err("compiled run failed: ${e}"),
+        }
+        match run_process(wj, ia, size, seed, dir) {
+            Ok(p) => interp.push(p),
+            Err(e) => return Err("interpreted run failed: ${e}"),
+        }
+        if use_node {
+            match run_process("node", [w.node], size, seed, dir) {
+                Ok(p) => node.push(p),
+                Err(e) => return Err("node run failed: ${e}"),
+            }
+        }
+        seed += 1
+    }
+    Ok((interp, rust, node))
+}
+
 fn main() {
     let args = env.args()
     if has(args, "--selftest") {
@@ -1320,146 +1925,91 @@ fn main() {
         }
         return
     }
-    let replay_path = flag(args, "--replay", "")
-    if replay_path.len() > 0 {
-        replay(replay_path)
-        return
+    for m in ["--replay", "--verdict", "--compare"] {
+        if has(args, m) {
+            let status = file_mode(m, args)
+            if status != 0 {
+                process.exit(status)
+            }
+            return
+        }
     }
     let smoke = has(args, "--smoke")
+    let fixture = flag(args, "--fixture", "")
+    let mode = if fixture.len() > 0 { "fixture" } else if smoke { "smoke" } else { "measurement" }
     let wj = flag(args, "--wj", env.get_or("WJ_BIN", "wj"))
-    let runs = flag(args, "--runs", if smoke { "2" } else { "7" }).parse::<int>().unwrap_or(0)
-    if runs < 1 {
-        die("--runs must be a whole number of at least 1")
+    let processes = flag(args, "--processes", if smoke { "2" } else { "${PROCESSES}" }).parse::<int>().unwrap_or(0)
+    if processes < 1 {
+        die("--processes must be a whole number of at least 1")
     }
-    let warm = if smoke { 0 } else { 1 }
     let only = flag(args, "--only", "")
+    let mut todo = if fixture.len() > 0 { named(fixtures(), fixture) } else { workloads() }
+    if only.len() > 0 {
+        todo = named(todo, only)
+    }
+    if todo.len() == 0 {
+        die("no such workload or fixture: ${only}${fixture}")
+    }
     let prefix = flag(args, "--cargo-prefix", "")
     let use_node = !has(args, "--no-node")
     let work = flag(args, "--work", "")
     if work.len() == 0 {
         die("--work DIR is required (a directory of this run's own; the grants name it)")
     }
+    let os = os_name()
     let out_path = flag(
         args,
         "--out",
-        if smoke { work + "/interp-vs-rust.smoke.json" } else { "results/interp-vs-rust.json" },
+        if mode == "measurement" { "results/interp-vs-rust-${os_key(os)}.json" } else { "${work}/interp-vs-rust.${mode}.json" },
     )
     let _ = fs::create_dir_all(work)
     let load0 = load_avg()
-    println("interp_vs_rust: wj=${wj} runs=${runs} warm-up=${warm} mode=${if smoke { "smoke" } else { "measurement" }} load=${load_text(load0)}")
+    println("interp_vs_rust: wj=${wj} mode=${mode} processes=${processes} iterations=${ITERATIONS} (${WARMUP} warm-up) load=${load_text(load0)}")
 
+    let mut notes = array()
+    // every build comes before the first timed process
+    let mut builds: Vec<(Workload, Built)> = Vec::new()
+    for w in todo {
+        match build_release(w, "${work}/gen/${w.name}", prefix, work + "/target") {
+            Ok(b) => builds.push((w, b)),
+            Err(e) => {
+                notes = push(notes, from_str("${w.name}: compiled build failed: ${e}"))
+                println("  ${w.name}: build FAILED ${e}")
+            },
+        }
+    }
     let mut rows: Vec<Row> = Vec::new()
     let mut wdoc = object()
-    let mut notes = array()
-    for w in workloads() {
-        let class = w.0
-        let name = w.1
-        if only.len() > 0 && only != name {
-            continue
-        }
-        let iargs = ["run", "--interpret"]
-        let mut ia: Vec<string> = Vec::new()
-        for a in iargs {
-            ia.push(a)
-        }
-        if w.4 {
-            ia.push("--allow")
-            ia.push("fs.write=${work}/**")
-            ia.push("--allow")
-            ia.push("fs.read=${work}/**")
-        }
-        ia.push(w.2)
-        // a workload that needs a writable directory takes it as its first program argument, the same in all three engines:
-        // the work dir, never the shared OS temp dir (the workload's file names are fixed)
-        let mut pargs: Vec<string> = Vec::new()
-        if w.4 {
-            ia.push("--")
-            ia.push(work)
-            pargs.push(work)
-        }
-        let interp = match measure(wj, ia, warm, runs) {
-            Ok(r) => r,
-            Err(e) => { notes = push(
-                notes,
-                from_str("${name}: interpreted run failed: ${e}"),
-            ); println("  ${name}: interpreted FAILED ${e}"); continue },
-        }
-        let built = match build_release(wj, w.2, work + "/gen/" + name, prefix, work + "/target") {
-            Ok(b) => b,
-            Err(e) => { notes = push(
-                notes,
-                from_str("${name}: compiled build failed: ${e}"),
-            ); println("  ${name}: build FAILED ${e}"); continue },
-        }
-        let comp = match stage_exe(
-            built.exe,
+    for wb in builds {
+        let w = wb.0
+        let size = if smoke { w.smoke_size } else { w.size }
+        let got = match stage_exe(
+            wb.1.exe,
             work,
-        ).and_then(|staged| measure(staged, pargs, warm, runs)) {
+        ).and_then(|exe| measure(w, wj, exe, size, processes, work, use_node)) {
             Ok(r) => r,
-            Err(e) => { notes = push(
-                notes,
-                from_str("${name}: compiled run failed: ${e}"),
-            ); continue },
+            Err(e) => {
+                notes = push(notes, from_str("${w.name}: ${e}"))
+                println("  ${w.name}: FAILED ${e}")
+                continue
+            },
         }
-        let mut node_runs: Vec<f64> = Vec::new()
-        let mut entry = with(with(object(), "class", from_str(class)), "source", from_str(w.2))
-        entry = with(entry, "interp", stats_json(interp.0))
-        entry = with(entry, "rust", stats_json(comp.0))
-        entry = with(
-            entry,
-            "compile",
-            with(
-                with(object(), "wj_transpile_s", from_float(built.transpile_s)),
-                "cargo_release_s",
-                from_float(built.cargo_s),
-            ),
-        )
-        let mut node_out = comp.1
-        if use_node && w.3.len() > 0 {
-            let mut nargs: Vec<string> = [w.3]
-            if w.4 {
-                nargs.push(work)
+        for p in protocol_problems(got.0, got.1, got.2, !smoke) {
+            // the process count is a reason of its own (--processes), not a problem of each row
+            if processes != PROCESSES && p.contains("process(es) recorded") {
+                continue
             }
-            match measure("node", nargs, warm, runs) {
-                Ok(n) => {
-                    node_runs = n.0
-                    node_out = n.1
-                    entry = with(entry, "node", stats_json(n.0))
-                },
-                Err(e) => { notes = push(notes, from_str("${name}: node run failed: ${e}")) },
-            }
+            notes = push(notes, from_str("${w.name}: ${p}"))
+            println("  ${w.name}: REFUSED ${p}")
         }
-        let agree = interp.1 == comp.1 && node_out == comp.1
-        if !agree {
-            notes = push(
-                notes,
-                from_str("${name}: outputs differ (interpreted ${interp.1}, compiled ${comp.1}, node ${node_out})"),
-            )
-        }
-        // every figure below comes from the Row, built by the function the selftest checks
-        let row = row_from_runs(class, name, interp.0, comp.0, node_runs)
-        let im = row.interp_s
-        let rm = row.rust_s
-        let node_s = row.node_s
-        entry = with(entry, "interp_pct_of_rust", from_float(pct_of_rust(im, rm)))
-        if node_s >= 0.0 {
-            entry = with(entry, "interp_pct_of_node", from_float(pct_of_node(im, node_s)))
-        }
-        entry = with(entry, "outputs_agree", Json::Bool(agree))
-        wdoc = with(wdoc, name, entry)
+        wdoc = with(wdoc, w.name, workload_json(w, size, got.0, got.1, got.2, wb.1.cargo_s))
+        let row = row_from_runs(w.class, w.name, got.0, got.1, got.2)
         rows.push(row)
-        println("  ${name} (${class}): interpreted ${im}s, compiled ${rm}s, node ${node_s}s -> ${pct_of_rust(im, rm)}% of Rust")
+        println(row_line(row, got.0, wb.1.cargo_s))
     }
 
-    let lib = class_stat(rows, LIBRARY)
-    let cmp = class_stat(rows, COMPUTE)
-    let classes = classes_json(rows)
     let epoch = time::now_unix()
-    let commit = first_line("git", ["rev-parse", "HEAD"])
     let load1 = load_avg()
-    let mut values = values_json(rows)
-    // warm-up policy and run count, as numbers the scorecard page can show (warm-up runs are discarded, then `runs` are timed)
-    values = with(with(values, "warmup_runs", from_int(warm as i64)), "measured_runs", from_int(runs as i64))
     let mut doc = with(
         with(
             with(with(object(), "schema", from_int(1)), "producer", from_str(PRODUCER)),
@@ -1467,22 +2017,24 @@ fn main() {
             from_int(epoch),
         ),
         "commit",
-        from_str(commit),
+        from_str(first_line("git", ["rev-parse", "HEAD"])),
     )
-    doc = with(doc, "mode", from_str(if smoke { "smoke" } else { "measurement" }))
+    doc = with(with(doc, "mode", from_str(mode)), "date", from_str(civil_date(epoch)))
+    doc = with(doc, "machine", from_str(first_line("hostname", Vec::new())))
+    doc = with(with(doc, "os", from_str(os)), "arch", from_str(first_line("uname", ["-m"])))
+    doc = with(doc, "wj", from_str(first_line(wj, ["--version"])))
     doc = with(
+        doc,
+        "protocol",
         with(
-            with(doc, "date", from_str(civil_date(epoch))),
-            "machine",
-            from_str(first_line("hostname", Vec::new())),
+            with(
+                with(object(), "iterations", from_int(ITERATIONS as i64)),
+                "warmup",
+                from_int(WARMUP as i64),
+            ),
+            "processes",
+            from_int(processes as i64),
         ),
-        "os",
-        from_str(os_name()),
-    )
-    doc = with(
-        with(doc, "wj", from_str(first_line(wj, ["--version"]))),
-        "runs",
-        from_int(runs as i64),
     )
     doc = with(with(doc, "load_avg_start", load_json(load0)), "load_avg_end", load_json(load1))
     match load0 {
@@ -1490,53 +2042,39 @@ fn main() {
         Err(e) => doc = with(doc, "load_error", from_str(e)),
     }
     doc = with(doc, "quiet", Json::Bool(load_quiet(load0) && load_quiet(load1)))
-    let mut kernels = object()
-    for cls in [(LIBRARY, "io"), (COMPUTE, "compute")] {
-        let mut names = array()
-        for w in workloads() {
-            if w.0 == cls.0 {
-                names = push(names, from_str(w.1))
-            }
-        }
-        kernels = with(kernels, cls.1, names)
-    }
-    doc = with(doc, "kernels", kernels)
-    doc = with(with(with(doc, "values", values), "classes", classes), "workloads", wdoc)
+    doc = with(with(doc, "kernels", kernels_json()), "values", values_json(rows))
+    doc = with(with(doc, "classes", classes_json(rows)), "workloads", wdoc)
     // the written figures must be the ones the written runs give (the check --replay runs on a file)
     // test hook (tests/interp_vs_rust_script_test.rs): --plant-figure-error halves the written values.rust_total_s, which the
     // figure check below must catch (the run is then invalid and exits 1); a main() that ignores the check turns that test red
     if has(args, "--plant-figure-error") {
         doc = with_value(doc, "rust_total_s", num_at(obj_at(doc, "values"), "rust_total_s") / 2.0)
     }
-    for p in rederive_doc(doc, false).1 {
+    for p in rederive_doc(doc, todo, false, false).1 {
         notes = push(notes, from_str("figure check: ${p}"))
         println("  figure check FAILED: ${p}")
     }
     doc = with(doc, "notes", notes)
-    // a smoke run is labeled "smoke" and is never a result; only failed workloads are a problem there (load, --only and the
-    // workload count are expected to differ from a measurement)
+    // a smoke or fixture run is labeled as one and is never a result; only failed or refused workloads are a problem there
+    // (load, --only and the workload count are expected to differ from a measurement)
+    let measurement = mode == "measurement"
     let total = workloads().len() as int
-    let mut why = if smoke {
-        invalid_reasons(note_count(notes), Ok(0.0), total, total, "")
+    let mut why = if measurement {
+        invalid_reasons(note_count(notes), load0, rows.len() as int, total, only, processes)
     } else {
-        invalid_reasons(note_count(notes), load0, rows.len() as int, total, only)
+        invalid_reasons(note_count(notes), Ok(0.0), total, total, "", PROCESSES)
     }
     // the file says quiet only when the load stayed low to the end: a run that ended loaded is not a measurement either
-    if !smoke && !load_quiet(load1) {
+    if measurement && !load_quiet(load1) {
         why.push("machine not quiet at the end of the run: 1-minute load average ${load_text(load1)}")
     }
     let mut reasons = array()
     for r in why {
         reasons = push(reasons, from_str(r))
     }
-    doc = with(with(doc, "valid", Json::Bool(why.len() == 0 && !smoke)), "invalid_reasons", reasons)
-    let final_path = if why.len() == 0 { out_path } else { invalid_path(out_path) }
-    let _ = fs::create_dir_all(parent_of(final_path))
-    match fs::write(final_path, dumps(doc, 1, false) + "\n") {
-        Ok(_) => println("wrote ${final_path}"),
-        Err(e) => die("cannot write ${final_path}: ${e}"),
-    }
-    println("library ${lib.geomean_pct}% of Rust (target ${LIBRARY_TARGET_PCT}), compute ${cmp.geomean_pct}% (target ${COMPUTE_TARGET_PCT}, ${cmp.slower_than_node} slower than Node)")
+    doc = with(with(doc, "valid", Json::Bool(why.len() == 0 && measurement)), "invalid_reasons", reasons)
+    write_doc(if why.len() == 0 { out_path } else { invalid_path(out_path) }, doc)
+    print_classes(rows)
     if why.len() > 0 {
         for r in why {
             eprintln("interp_vs_rust: INVALID run: ${r}")
@@ -1544,15 +2082,66 @@ fn main() {
         eprintln("interp_vs_rust: not a measurement; ${out_path} was not written")
         process.exit(1)
     }
-    // the threshold check, on the same rows the file was written from
-    if !ladder_verdict(rows) && has(args, "--check-ladder") {
+    // the threshold check, on the same rows the file was written from (a fixture has one class, so only that one is judged)
+    let mut bad: Vec<string> = Vec::new()
+    for b in ladder_failures(rows) {
+        if mode != "fixture" || !b.contains("no workloads measured") {
+            bad.push(b)
+        }
+    }
+    if !ladder_verdict(bad) && has(args, "--check-ladder") {
         process.exit(LADDER_EXIT)
+    }
+    if measurement {
+        println("one machine gives no verdict: judge this file with one from ${if os == "Darwin" { "Linux or Windows" } else { "macOS" }} (--verdict)")
     }
 }
 
-// Prints the threshold check and returns whether every class meets its ladder.
-fn ladder_verdict(rows: Vec<Row>) -> bool {
-    let bad = ladder_failures(rows)
+// One printed line per row: steady milliseconds, percents, when the interpreter settled, and the two compile times.
+fn row_line(r: Row, interp: Vec<Proc>, cargo_s: f64) -> string {
+    let mut settled: Vec<f64> = Vec::new()
+    for p in interp {
+        settled.push(settled_at(p) as f64)
+    }
+    let node = if r.node_s < 0.0 { "no node" } else { "node ${fixed(r.node_s * 1000.0, 1)} ms" }
+    "  ${r.name} (${r.class}): steady interpreted ${fixed(r.interp_s * 1000.0, 1)} ms, compiled ${fixed(r.rust_s * 1000.0, 1)} ms, ${node} -> ${fixed(pct_of_rust(r.interp_s, r.rust_s), 1)}% of Rust; settled at iteration ${fixed(max_of(settled), 0)}; front end ${fixed(outside_s(interp), 2)} s, cargo ${fixed(cargo_s, 2)} s"
+}
+
+fn kernels_json() -> Json {
+    let mut kernels = object()
+    for cls in [(LIBRARY, "io"), (COMPUTE, "compute")] {
+        let mut names = array()
+        for w in workloads() {
+            if w.class == cls.0 {
+                names = push(names, from_str(w.name))
+            }
+        }
+        kernels = with(kernels, cls.1, names)
+    }
+    kernels
+}
+
+fn write_doc(path: string, doc: Json) {
+    let _ = fs::create_dir_all(parent_of(path))
+    match fs::write(path, dumps(doc, 1, false) + "\n") {
+        Ok(_) => println("wrote ${path}"),
+        Err(e) => die("cannot write ${path}: ${e}"),
+    }
+}
+
+fn print_classes(rows: Vec<Row>) {
+    for pair in [(LIBRARY, LIBRARY_TARGET_PCT), (COMPUTE, COMPUTE_TARGET_PCT)] {
+        let s = class_stat(rows, pair.0)
+        if s.n == 0 {
+            println("${pair.0}: no workloads measured")
+        } else {
+            println("${pair.0}: ${fixed(s.geomean_pct, 2)}% of Rust (target ${pair.1}), worst ${fixed(s.worst_pct, 2)}%, ${s.slower_than_node} of ${s.n} slower than Node")
+        }
+    }
+}
+
+// Prints the threshold check's misses (ladder_failures) and returns whether there are none.
+fn ladder_verdict(bad: Vec<string>) -> bool {
     if bad.len() == 0 {
         println("ladder: met")
         return true
@@ -1563,66 +2152,54 @@ fn ladder_verdict(rows: Vec<Row>) -> bool {
     false
 }
 
-// Run lists of one engine in a results file's workload entry (empty when the engine is absent).
-fn runs_of(entry: Json, engine: string) -> Vec<f64> {
-    let mut xs: Vec<f64> = Vec::new()
-    match get(entry, engine) {
-        Some(e) => match get(e, "runs_s") {
-            Some(rs) => {
-                for x in items(rs) {
-                    xs.push(as_f64(x).unwrap_or(-1.0))
-                }
-            },
-            None => {},
-        },
-        None => {},
-    }
-    xs
-}
-
-// Rows re-derived from a results document's recorded runs (its "workloads" object) through row_from_runs, and the
-// problems found: a recorded percent its own runs do not give (main() wrote a figure other than its runs say), and,
-// when `complete` is set, a workload without runs. main() runs it on the document it is about to write, so a slip
-// between measured runs and written figures makes the run invalid; --replay runs it on a file.
-fn rederive(ws: Json, complete: bool) -> (Vec<Row>, Vec<string>) {
+// Rows re-derived from a results document's recorded iterations (its "workloads" object) through row_from_runs, and the
+// problems found: a broken protocol (`protocol`; main() has already reported its own), a recorded figure its own runs do not
+// give (main() wrote a figure other than its runs say), and, when `complete` is set, a workload without runs. main() runs it
+// on the document it is about to write, so a slip between measured runs and written figures makes the run invalid; --replay
+// runs it on a file.
+fn rederive(ws: Json, known: Vec<Workload>, complete: bool, protocol: bool) -> (Vec<Row>, Vec<string>) {
     let mut rows: Vec<Row> = Vec::new()
     let mut problems: Vec<string> = Vec::new()
-    for w in workloads() {
-        let entry = match get(ws, w.1) {
+    for w in known {
+        let entry = match get(ws, w.name) {
             Some(e) => e,
             None => {
                 if complete {
-                    problems.push("${w.1}: no runs recorded")
+                    problems.push("${w.name}: no runs recorded")
                 }
                 continue
             },
         }
-        let ir = runs_of(entry, "interp")
-        let rr = runs_of(entry, "rust")
-        if ir.len() == 0 || rr.len() == 0 {
-            problems.push("${w.1}: no interpreted or compiled runs recorded")
+        let ip = procs_of(entry, "interp")
+        let rp = procs_of(entry, "rust")
+        let np = procs_of(entry, "node")
+        if ip.len() == 0 || rp.len() == 0 {
+            problems.push("${w.name}: no interpreted or compiled runs recorded")
             continue
         }
-        let row = row_from_runs(w.0, w.1, ir, rr, runs_of(entry, "node"))
+        if protocol {
+            for p in protocol_problems(ip, rp, np, true) {
+                problems.push("${w.name}: ${p}")
+            }
+        }
+        let row = row_from_runs(w.class, w.name, ip, rp, np)
+        for e in [("interp", row.interp_s), ("rust", row.rust_s), ("node", row.node_s)] {
+            if e.1 >= 0.0 && !same_figure(num_at(obj_at(entry, e.0), "steady_s"), e.1) {
+                problems.push("${w.name}: ${e.0} steady_s ${num_at(obj_at(entry, e.0), "steady_s")} recorded, its runs give ${e.1}")
+            }
+        }
         let pct = pct_of_rust(row.interp_s, row.rust_s)
-        let recorded = match get(entry, "interp_pct_of_rust") {
-            Some(j) => as_f64(j).unwrap_or(-1.0),
-            None => -1.0,
+        if !same_figure(num_at(entry, "interp_pct_of_rust"), pct) {
+            problems.push("${w.name}: ${num_at(entry, "interp_pct_of_rust")}% of Rust recorded, its runs give ${pct}%")
         }
-        if !near(recorded, pct) {
-            problems.push("${w.1}: ${recorded}% of Rust recorded, its runs give ${pct}%")
-        }
-        let rec_node = match get(entry, "interp_pct_of_node") {
-            Some(j) => as_f64(j).unwrap_or(-1.0),
-            None => -1.0,
-        }
+        let rec_node = num_at(entry, "interp_pct_of_node")
         if row.node_s >= 0.0 {
             let want = pct_of_node(row.interp_s, row.node_s)
-            if !near(rec_node, want) {
-                problems.push("${w.1}: ${rec_node}% of Node recorded, its runs give ${want}%")
+            if !same_figure(rec_node, want) {
+                problems.push("${w.name}: ${rec_node}% of Node recorded, its runs give ${want}%")
             }
         } else if rec_node >= 0.0 {
-            problems.push("${w.1}: ${rec_node}% of Node recorded, but no Node runs")
+            problems.push("${w.name}: ${rec_node}% of Node recorded, but no Node runs")
         }
         rows.push(row)
     }
@@ -1631,8 +2208,13 @@ fn rederive(ws: Json, complete: bool) -> (Vec<Row>, Vec<string>) {
 
 // rederive on a whole results document: its workloads' recorded percents, and the values.* and classes.* figures
 // (the ones release_scorecard.wj reads) against the ones the re-derived rows give.
-fn rederive_doc(doc: Json, complete: bool) -> (Vec<Row>, Vec<string>) {
-    let r = rederive(obj_at(doc, "workloads"), complete)
+fn rederive_doc(
+    doc: Json,
+    known: Vec<Workload>,
+    complete: bool,
+    protocol: bool,
+) -> (Vec<Row>, Vec<string>) {
+    let r = rederive(obj_at(doc, "workloads"), known, complete, protocol)
     let mut problems = r.1
     for p in figure_problems(doc, r.0) {
         problems.push(p)
@@ -1640,10 +2222,29 @@ fn rederive_doc(doc: Json, complete: bool) -> (Vec<Row>, Vec<string>) {
     (r.0, problems)
 }
 
+fn str_at(obj: Json, key: string) -> string {
+    match get(obj, key) {
+        Some(j) => as_str(j).unwrap_or(""),
+        None => "",
+    }
+}
+
 // The status --replay exits with for a parsed results document, and what it says: 1 unless the file is a valid
 // measurement ("valid" true and "mode" "measurement": the rule release_scorecard.wj applies, stricter in that both keys
-// must be present), 1 when its figures disagree with its runs, LADDER_EXIT when a class misses the ladder, 0 when met.
+// must be present), 1 when it breaks the protocol or its figures disagree with its runs, LADDER_EXIT when a class misses the
+// ladder, 0 when met. A file --verdict wrote holds two machines' documents and is judged as a verdict.
 fn replay_status(doc: Json, label: string) -> int {
+    match get(doc, "machines") {
+        Some(m) => {
+            let two = items(m)
+            if two.len() != 2 {
+                eprintln("interp_vs_rust: ${label} holds ${two.len()} machine(s), a verdict needs two")
+                return 1
+            }
+            return verdict_status(two[0], two[1], "${label} (first machine)", "${label} (second machine)")
+        },
+        None => {},
+    }
     match get(doc, "valid") {
         Some(j) => if as_bool(j) != Some(true) {
             eprintln("interp_vs_rust: ${label} is marked invalid (\"valid\" is not true): not a measurement, not judged")
@@ -1654,10 +2255,7 @@ fn replay_status(doc: Json, label: string) -> int {
             return 1
         },
     }
-    let mode = match get(doc, "mode") {
-        Some(j) => as_str(j).unwrap_or(""),
-        None => "",
-    }
+    let mode = str_at(doc, "mode")
     if mode != "measurement" {
         eprintln("interp_vs_rust: ${label} is a \"${mode}\" run, not a measurement: not judged")
         return 1
@@ -1666,7 +2264,7 @@ fn replay_status(doc: Json, label: string) -> int {
         eprintln("interp_vs_rust: ${label} has no workloads")
         return 1
     }
-    let r = rederive_doc(doc, true)
+    let r = rederive_doc(doc, workloads(), true, true)
     for p in r.1 {
         eprintln("interp_vs_rust: ${p}")
     }
@@ -1674,33 +2272,209 @@ fn replay_status(doc: Json, label: string) -> int {
         eprintln("interp_vs_rust: ${label}: ${r.1.len()} problem(s); not judged")
         return 1
     }
-    let rows = r.0
-    let lib = class_stat(rows, LIBRARY)
-    let cmp = class_stat(rows, COMPUTE)
-    println("library ${lib.geomean_pct}% of Rust (target ${LIBRARY_TARGET_PCT}), compute ${cmp.geomean_pct}% (target ${COMPUTE_TARGET_PCT}, ${cmp.slower_than_node} slower than Node)")
-    if !ladder_verdict(rows) {
+    print_classes(r.0)
+    if !ladder_verdict(ladder_failures(r.0)) {
         return LADDER_EXIT
     }
     0
 }
 
-// --replay FILE: re-derive every row of a results file from its recorded runs through row_from_runs, check the written
-// values.* / classes.* figures against them, and run the threshold check, without measuring anything (replay_status).
-// Exit 0 when met, LADDER_EXIT when a class misses, 1 when the file cannot be read, is not a valid measurement, lacks a
-// workload's runs, or records a figure its own runs do not give.
-fn replay(path: string) {
-    let text = match fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) => { die("cannot read ${path}: ${e}"); return },
+// Why two results documents cannot give a verdict together (empty = they can): it takes the same commit measured on macOS
+// and on Linux or Windows, on two machines.
+fn pair_problems(a: Json, b: Json) -> Vec<string> {
+    let mut bad: Vec<string> = Vec::new()
+    let ka = os_key(str_at(a, "os"))
+    let kb = os_key(str_at(b, "os"))
+    if str_at(a, "os") == "" || str_at(b, "os") == "" || (ka == "macos") == (kb == "macos") {
+        bad.push("a verdict needs one file from macOS and one from Linux or Windows, got \"${str_at(a, "os")}\" and \"${str_at(b, "os")}\"")
     }
-    let doc = match parse(text) {
-        Ok(d) => d,
-        Err(e) => { die("${path} is not JSON: ${e}"); return },
+    if str_at(a, "machine") == "" || str_at(a, "machine") == str_at(b, "machine") {
+        bad.push("a verdict needs two machines, got \"${str_at(a, "machine")}\" and \"${str_at(b, "machine")}\"")
     }
-    let status = replay_status(doc, path)
-    if status != 0 {
-        process.exit(status)
+    if str_at(a, "commit") == "" || str_at(a, "commit") != str_at(b, "commit") {
+        bad.push("the two files measure different commits: \"${str_at(a, "commit")}\" and \"${str_at(b, "commit")}\"")
     }
+    bad
+}
+
+// The status --verdict exits with: 1 when either file is not judged or the two do not belong together, LADDER_EXIT when either
+// machine misses the ladder, 0 when each meets it on its own.
+fn verdict_status(a: Json, b: Json, la: string, lb: string) -> int {
+    let bad = pair_problems(a, b)
+    for p in bad {
+        eprintln("interp_vs_rust: ${p}")
+    }
+    println("${la}:")
+    let sa = replay_status(a, la)
+    println("${lb}:")
+    let sb = replay_status(b, lb)
+    if bad.len() > 0 || sa == 1 || sb == 1 {
+        eprintln("interp_vs_rust: no verdict")
+        return 1
+    }
+    if sa != 0 || sb != 0 {
+        eprintln("interp_vs_rust: VERDICT: the ladder is not met")
+        return LADDER_EXIT
+    }
+    println("VERDICT: the ladder is met on both machines")
+    0
+}
+
+// The file the scorecard reads, from two judged documents: per class the summed seconds of the machine with the lower share
+// (never an average), the higher of the two loads, the older of the two times, and both documents whole.
+fn verdict_doc(a: Json, b: Json) -> Json {
+    let va = obj_at(a, "values")
+    let vb = obj_at(b, "values")
+    let mut v = object()
+    for c in ["compute", "io"] {
+        let sa = num_at(va, c + "_rust_s") / num_at(va, c + "_interp_s")
+        let sb = num_at(vb, c + "_rust_s") / num_at(vb, c + "_interp_s")
+        let low = if sa <= sb { va } else { vb }
+        v = with(v, c + "_interp_s", from_float(num_at(low, c + "_interp_s")))
+        v = with(v, c + "_rust_s", from_float(num_at(low, c + "_rust_s")))
+    }
+    let mut d = with(with(object(), "schema", from_int(1)), "producer", from_str(PRODUCER))
+    d = with(
+        d,
+        "generated_epoch",
+        from_int(min_of([num_at(a, "generated_epoch"), num_at(b, "generated_epoch")]) as i64),
+    )
+    d = with(with(d, "commit", from_str(str_at(a, "commit"))), "mode", from_str("measurement"))
+    d = with(with(d, "valid", Json::Bool(true)), "quiet", Json::Bool(bool_at(a, "quiet") == "true" && bool_at(b, "quiet") == "true"))
+    d = with(d, "machine", from_str("${str_at(a, "machine")} + ${str_at(b, "machine")}"))
+    for k in ["load_avg_start", "load_avg_end"] {
+        d = with(d, k, from_float(max_of([num_at(a, k), num_at(b, k)])))
+    }
+    with(with(d, "values", v), "machines", push(push(array(), a), b))
+}
+
+// Milliseconds of the fastest measured iteration of any process. Whatever else runs on a machine only ever adds time, so on one
+// that is not quiet this repeats far better than a median does.
+fn fastest_ms(procs: Vec<Proc>) -> f64 {
+    let mut xs: Vec<f64> = Vec::new()
+    for p in procs {
+        xs.push(min_of(measured_ns(p)) / 1.0e6)
+    }
+    min_of(xs)
+}
+
+// One row of --compare: how much slower (+) or faster (-) the interpreter's fastest iteration is in percent, with the compiled
+// twin's own change taken out. The twin is the same program in both files, so what it moved is the machine.
+fn compare_row(old_i: Vec<Proc>, old_r: Vec<Proc>, new_i: Vec<Proc>, new_r: Vec<Proc>) -> f64 {
+    let machine = fastest_ms(new_r) / fastest_ms(old_r)
+    (fastest_ms(new_i) / fastest_ms(old_i) / machine - 1.0) * 100.0
+}
+
+// How many of these processes break the steady limit.
+fn unsteady(procs: Vec<Proc>) -> int {
+    let mut n = 0
+    for p in procs {
+        if spread_pct(measured_ns(p)) > STEADY_SPREAD_PCT {
+            n += 1
+        }
+    }
+    n
+}
+
+// The status --compare exits with (see the header).
+fn compare_status(old: Json, new: Json) -> int {
+    if str_at(old, "machine") == "" || str_at(old, "machine") != str_at(new, "machine") {
+        eprintln("interp_vs_rust: --compare needs two files of one machine, got \"${str_at(old, "machine")}\" and \"${str_at(new, "machine")}\"")
+        return 1
+    }
+    let mut compared = 0
+    let mut refused = 0
+    let mut slower = 0
+    for w in workloads() {
+        let a = match get(obj_at(old, "workloads"), w.name) {
+            Some(e) => e,
+            None => continue,
+        }
+        let b = match get(obj_at(new, "workloads"), w.name) {
+            Some(e) => e,
+            None => continue,
+        }
+        let ai = procs_of(a, "interp")
+        let ar = procs_of(a, "rust")
+        let bi = procs_of(b, "interp")
+        let br = procs_of(b, "rust")
+        // the checks on the results hold here too; a noisy process is only counted, since the fastest iteration is what is compared
+        let mut bad = protocol_problems(ai, ar, Vec::new(), false)
+        for p in protocol_problems(bi, br, Vec::new(), false) {
+            bad.push(p)
+        }
+        if num_at(a, "size") != num_at(b, "size") {
+            bad.push("sizes ${num_at(a, "size")} and ${num_at(b, "size")} differ")
+        }
+        if bad.len() > 0 {
+            println("  ${w.name}: not compared: ${bad[0]}")
+            refused += 1
+            continue
+        }
+        let c = compare_row(ai, ar, bi, br)
+        if c > COMPARE_PCT {
+            slower += 1
+        }
+        compared += 1
+        let noisy = unsteady(ai) + unsteady(ar) + unsteady(bi) + unsteady(br)
+        let note = if noisy > 0 { " (${noisy} of ${ai.len() + ar.len() + bi.len() + br.len()} processes not steady)" } else { "" }
+        println("  ${w.name}: fastest ${fixed(fastest_ms(ai), 1)} ms -> ${fixed(fastest_ms(bi), 1)} ms, ${if c >= 0.0 { "+" } else { "" }}${fixed(c, 1)}% against the compiled twin${if c > COMPARE_PCT { ": SLOWER" } else { "" }}${note}")
+    }
+    println("${compared} row(s) compared, ${slower} slower, ${refused} not compared")
+    if slower > 0 {
+        return SLOWER_EXIT
+    }
+    if compared == 0 || refused > 0 {
+        return 1
+    }
+    0
+}
+
+fn read_doc(path: string) -> Result<Json, string> {
+    match fs::read_to_string(path) {
+        Ok(t) => match parse(t) {
+            Ok(d) => Ok(d),
+            Err(e) => Err("${path} is not JSON: ${e}"),
+        },
+        Err(e) => Err("cannot read ${path}: ${e}"),
+    }
+}
+
+// --replay FILE, --verdict FILE FILE and --compare OLD NEW: judge recorded files without measuring anything. Returns the exit
+// status; a file that cannot be read is status 1.
+fn file_mode(mode: string, args: Vec<string>) -> int {
+    let want = if mode == "--replay" { 1 } else { 2 }
+    let mut paths: Vec<string> = Vec::new()
+    let mut docs: Vec<Json> = Vec::new()
+    let mut i = 0
+    while i < args.len() && args[i] != mode {
+        i += 1
+    }
+    i += 1
+    while i < args.len() && paths.len() < want && !args[i].starts_with("--") {
+        paths.push(args[i])
+        match read_doc(args[i]) {
+            Ok(d) => docs.push(d),
+            Err(e) => { eprintln("interp_vs_rust: ${e}"); return 1 },
+        }
+        i += 1
+    }
+    if docs.len() != want {
+        eprintln("interp_vs_rust: ${mode} takes ${want} file(s)")
+        return 1
+    }
+    if mode == "--replay" {
+        return replay_status(docs[0], paths[0])
+    }
+    if mode == "--compare" {
+        return compare_status(docs[0], docs[1])
+    }
+    let status = verdict_status(docs[0], docs[1], paths[0], paths[1])
+    let out = flag(args, "--out", "")
+    if status != 1 && out.len() > 0 {
+        write_doc(out, verdict_doc(docs[0], docs[1]))
+    }
+    status
 }
 
 fn parent_of(path: string) -> string {

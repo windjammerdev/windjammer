@@ -414,7 +414,7 @@ fn sibling_package(dir: &Path) {
         "[package]\nname = \"sib\"\nversion = \"0.1.0\"\n\n[lib]\n",
     );
     write(&dir.join("Cargo.toml"), "[package]\nname = \"sib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n");
-    write(&dir.join("lib.rs"), "mod ffi;\ninclude!(\"gen/mod.rs\");\n");
+    write(&dir.join("lib.rs"), "pub mod ffi;\ninclude!(\"gen/mod.rs\");\n");
     write(&dir.join("ffi/mod.rs"), "pub mod helper;\n");
     write(&dir.join("ffi/helper.rs"), "pub fn twice(x: i64) -> i64 {\n    x * 2\n}\n\n#[no_mangle]\npub extern \"C\" fn sib_twice_ffi(x: i64) -> i64 {\n    twice(x)\n}\n");
     write(&dir.join("src/mod.wj"), "pub mod twice\n");
@@ -457,12 +457,16 @@ fn linking_package_with(root: &Path, declared: bool, granted: bool) -> PathBuf {
 fn a_rust_half_reaches_a_declared_sibling_ffi_interpreted() {
     let tmp = tempfile::TempDir::new().unwrap();
     let dir = linking_package(tmp.path(), true);
+    let sib = tmp.path().join("sib");
+    let gen = "build src -o gen --library --module-file --no-cargo --no-generate-cargo-toml";
+    let gen = wj(&sib, &gen.split(' ').collect::<Vec<_>>());
+    assert!(gen.status.success(), "{}", text(&gen));
     parity(
         &dir,
         "quad_test.wj",
         "assert_eq(quad(5), 20)",
         "assert_eq(quad(5), 21)",
-        false,
+        true,
     );
 }
 

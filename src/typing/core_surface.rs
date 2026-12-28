@@ -265,6 +265,7 @@ impl CoreSurface {
                 changes_receiver: e.changes_receiver,
                 is_static: e.is_static,
                 returns_usize: matches!(&e.ret, Some(Type::Custom(n)) if n == "usize"),
+                yields_places: matches!(&e.ret, Some(Type::Parameterized(_, args)) if matches!(args.as_slice(), [Type::MutableReference(_)])),
                 decorators: decorators.by_method.get(m).cloned().unwrap_or_default(),
             })
             .collect();

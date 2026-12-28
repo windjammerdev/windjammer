@@ -42,6 +42,13 @@ const PATH_ARGS: &[(&str, &[usize])] = &[
     ("process::run_in_dir", &[0]),
 ];
 
+/// The form a canonicalized directory is stored in as the program's directory. On Windows `canonicalize` gives
+/// `\\?\C:\dir`; `fs::current_dir` would hand that back to the program and a child (cmd.exe) would start in a
+/// UNC-style directory, so the verbatim prefix of a drive path is dropped (`platform::plain_path`).
+pub(crate) fn stored_cwd(canonical: PathBuf) -> PathBuf {
+    crate::platform::plain_path(canonical)
+}
+
 impl Interpreter {
     /// The program's working directory: the one it set, else the process's.
     pub(crate) fn current_dir_io(&self) -> std::io::Result<PathBuf> {
@@ -58,7 +65,7 @@ impl Interpreter {
         if !canonical.is_dir() {
             return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "Not a directory (os error 20)"));
         }
-        self.virtual_cwd = Some(canonical);
+        self.virtual_cwd = Some(stored_cwd(canonical));
         Ok(())
     }
 
@@ -129,10 +136,11 @@ impl Interpreter {
 
 #[cfg(test)]
 mod tests {
-    use super::PATH_ARGS;
+    use super::{stored_cwd, PATH_ARGS};
     use crate::interpreter::{Interpreter, Value};
     use crate::ir::effect_facts::kind::EffectKind;
     use crate::ir::effect_facts::sinks::{self, Res};
+    use std::path::PathBuf;
 
     /// Every file-system path argument of a sink (aliases such as `path::exists` and `db::connect` included) is rebased
     /// onto the program's working directory before the gate and the builtin see it: one base for the decision and the
@@ -191,5 +199,16 @@ mod tests {
             run("sqlite://app.db?mode=rwc"),
             format!("sqlite://{abs}?mode=rwc")
         );
+    }
+
+    /// Every place that records the program's directory goes through `stored_cwd`; a verbatim drive path must come
+    /// back plain (this fails if the function stores the canonical path as is).
+    #[test]
+    fn a_verbatim_drive_path_is_stored_plain() {
+        assert_eq!(
+            stored_cwd(PathBuf::from(r"\\?\C:\x\sub")),
+            PathBuf::from(r"C:\x\sub")
+        );
+        assert_eq!(stored_cwd(PathBuf::from("/tmp/x")), PathBuf::from("/tmp/x"));
     }
 }
