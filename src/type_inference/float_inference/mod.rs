@@ -168,6 +168,14 @@ impl FloatInference {
         }
     }
 
+    /// Local-variable tables are keyed by name, so they must not outlive the function that declared them:
+    /// a typed `let lr: f32` in one function must not type an untyped `lr` in another.
+    fn begin_function_scope(&mut self) {
+        self.var_assignments.clear();
+        self.var_types.clear();
+        self.var_element_types.clear();
+    }
+
     /// Set source text for debug output (extracts line context on type conflicts)
     pub fn set_debug_source(&mut self, source: &str) {
         self.debug_source = Some(source.to_string());
