@@ -254,6 +254,13 @@ impl Lo<'_, '_> {
     pub(super) fn inline_body(&mut self, f: &Rc<FuncDef>) -> Option<Out> {
         let (last, init) = f.body.split_last()?;
         for s in init {
+            // test-only mutant `purestore`: the callee may store (`inline_pure.rs`)
+            if let Statement::Assignment { target, value, compound_op, .. } = s {
+                if super::kinds::mutant(self.it, "purestore") {
+                    self.assign(target, value, *compound_op)?;
+                    continue;
+                }
+            }
             let Statement::Let { pattern: Pattern::Identifier(n) | Pattern::MutBinding(n), type_: None, value, else_block: None, .. } = s else { return None };
             if self.struct_valued(value) {
                 let v = self.vexpr(value)?;
