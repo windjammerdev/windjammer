@@ -40,6 +40,12 @@ pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::progr
     let files: Vec<facts::SourceFile<'_>> = parsed.iter().map(|p| facts::SourceFile { name: p.file.as_str(), text: p.text.as_str(), program: &p.program }).collect();
     let mut facts = facts::Facts::build(&files, tables, session);
     let mut out = Vec::new();
+    // ADR-0026: what the Rust crates' signature surfaces declare their functions return
+    let crates = root
+        .and_then(crate::project_paths::manifest_path)
+        .and_then(|m| m.parent().map(std::path::Path::to_path_buf))
+        .map(|dir| crate::package::rust_surface::load(&dir))
+        .unwrap_or_default();
     param_moved::kept_scalars(parsed, &mut facts);
     param_moved::lent_parameters(parsed, &mut facts);
     param_moved::run(parsed, &mut facts, &mut out);
@@ -62,7 +68,7 @@ pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::progr
                 out.push(d);
             }
         }
-        unused_value::run(p, &facts, std::mem::take(&mut w.tails), &mut out);
+        unused_value::run(p, &facts, &crates, std::mem::take(&mut w.tails), &mut out);
     }
     fn_value::run(parsed, &facts, &mut out);
     receiver::run(parsed, &facts, root, &mut out);

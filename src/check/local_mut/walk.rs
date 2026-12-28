@@ -94,6 +94,8 @@ pub struct Walker<'f> {
     pub(super) last_at: At,
     /// Where the statement before the one walked ends, when its block has one.
     pub(super) before: SourceLocation,
+    /// The type of the closure walked last, when its body says what a call of it gives (`unused_value.rs`).
+    pub(super) closure_type: Option<Type>,
 }
 
 impl Env for Walker<'_> {
@@ -182,6 +184,7 @@ impl<'f> Walker<'f> {
             by_value: Default::default(),
             copies: Vec::new(),
             tails: Vec::new(),
+            closure_type: None,
             returns: None,
             dropped: None,
             last_at: At::default(),
@@ -361,7 +364,8 @@ impl<'f> Walker<'f> {
                 if let Some(b) = else_block {
                     self.block(b, None);
                 }
-                let ty = type_.clone().or_else(|| types::type_of(self.facts, self, value));
+                let closure = self.closure_type.take().filter(|_| matches!(value, Expression::Closure { .. }));
+                let ty = type_.clone().or_else(|| types::type_of(self.facts, self, value)).or(closure);
                 self.bind_pattern(pattern, ty, Kind::Let, *mutable, location);
             }
             Statement::Const { name, value, .. } | Statement::Static { name, value, .. } => {
@@ -624,6 +628,8 @@ impl<'f> Walker<'f> {
                 self.closure_depth += 1;
                 self.capturing(body);
                 self.closure_depth -= 1;
+                // with its parameters bound, so the body never reads an outer binding of the same name
+                self.closure_type = self.closure_result(body).map(|return_type| Type::FunctionPointer { params: vec![Type::Infer; parameters.len()], return_type });
                 self.scopes.pop();
             }
             Expression::Block { statements, .. } => self.block(statements, None),

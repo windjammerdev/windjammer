@@ -5,8 +5,9 @@
 //! says which: `return ..` or `let _ = ..`. A `;` after the value says neither, so `e;` is reported like `e`.
 //!
 //! The walk (`walk.rs`) follows the last statement of each such block to the values it can end with, through
-//! `if`/`else`, `match` and `if let`, and types them from declarations. A call whose result no declaration gives is not
-//! reported. Where the edits go is read from the source text ([`Source`]): the AST records where a statement ends.
+//! `if`/`else`, `match` and `if let`, and types them from declarations: the program's, a Rust crate's signature surface
+//! (`.wji`, the one the compiled build generates and reads) and the body of a closure bound with `let`. A call whose
+//! result no declaration gives is not reported. Where the edits go is read from the source text ([`Source`]): the AST records where a statement ends.
 
 use super::facts::Facts;
 use super::types::{self, path_call, strip_refs};
@@ -16,6 +17,7 @@ use crate::check::locate::masked_ranges;
 use crate::diagnostics::{Applicability, Diagnostic, Edit, Fix, SourceIndex};
 use crate::parser::ast::core::{Expression, Item, MatchOrigin, Statement};
 use crate::parser::{BinaryOp, Literal, SourceLocation, Type};
+use crate::package::rust_surface::RustCrates;
 use crate::resolve::{prelude_result, PreludeResult};
 use std::collections::{HashMap, HashSet};
 
@@ -188,6 +190,20 @@ impl Walker<'_> {
         });
     }
 
+    /// What a call of a closure with this body gives: `None` (unknown) for a block, whose `;` and last statement the
+    /// compiled build reads its own way, and for what the body's own types do not settle.
+    pub(super) fn closure_result(&self, body: &Expression<'_>) -> Option<Option<Box<Type>>> {
+        if matches!(body, Expression::Block { .. }) {
+            return None;
+        }
+        match self.ends_with(body) {
+            (Ends::Nothing, None) => Some(None),
+            (Ends::Never, None) => Some(Some(Box::new(Type::Custom("!".to_string())))),
+            (Ends::Value(t), None) => Some(Some(Box::new(t.unwrap_or(Type::Infer)))),
+            _ => None,
+        }
+    }
+
     /// What `e` ends with, and, for a call no declaration of the program gives, what it types as (see [`Names::settle`]).
     fn ends_with(&self, e: &Expression<'_>) -> (Ends, Option<Ends>) {
         let unit = |t: &Type| matches!(t, Type::Tuple(ts) if ts.is_empty());
@@ -204,8 +220,19 @@ impl Walker<'_> {
                 function: Expression::Identifier { name, .. },
                 ..
             } => {
-                if types::Env::binding_type(self, name).is_some() {
-                    return (Ends::Unknown, None);
+                match types::Env::binding_type(self, name) {
+                    // a closure or function value: what its type says a call gives
+                    Some(Some(t)) => {
+                        return match strip_refs(&t) {
+                            Type::FunctionPointer { return_type, .. }
+                            | Type::ClosureTrait { return_type, .. } => {
+                                (declared(return_type.as_deref().cloned()), None)
+                            }
+                            _ => (Ends::Unknown, None),
+                        }
+                    }
+                    Some(None) => return (Ends::Unknown, None),
+                    None => {}
                 }
                 match path_call(self.facts, name) {
                     (Some(owner), f) => self
@@ -312,7 +339,7 @@ pub fn loop_place(body: &[&Statement<'_>]) -> Place {
 
 /// WJ0003 for every tail of the program's functions (`walked`: per file, what the walk found) and of the default
 /// methods of its traits.
-pub fn run(p: &Parsed, facts: &Facts, mut tails: Vec<Tail>, out: &mut Vec<Diagnostic>) {
+pub fn run(p: &Parsed, facts: &Facts, crates: &RustCrates, mut tails: Vec<Tail>, out: &mut Vec<Diagnostic>) {
     let mut w = Walker::new(facts);
     trait_bodies(&p.program.items, &mut w);
     tails.append(&mut w.tails);
@@ -325,7 +352,7 @@ pub fn run(p: &Parsed, facts: &Facts, mut tails: Vec<Tail>, out: &mut Vec<Diagno
         masked: masked_ranges(&p.text),
         ix: &ix,
     };
-    let names = Names::of(&p.program.items);
+    let names = Names::of(&p.program.items, crates);
     for t in &mut tails {
         t.leaves.iter_mut().for_each(|l| names.settle(l));
         source.judge(t, out);
@@ -349,21 +376,40 @@ fn trait_bodies(items: &[Item<'static>], w: &mut Walker<'_>) {
     }
 }
 
-/// What a function path means in one file: a std module's function, another package's, or the program's own.
+/// What a function path means in one file: a std module's function, a Rust crate's, another package's, or the
+/// program's own.
 struct Names {
     std: HashMap<String, String>,
     foreign: HashSet<String>,
     declared: crate::check::semantic::Declared,
+    /// A Rust crate's functions, by the paths this file calls them by (`shapes::half`, an imported `half`), and the
+    /// result their signature surface declares.
+    crate_fns: HashMap<String, Option<Type>>,
 }
 
 impl Names {
-    fn of(items: &[Item<'_>]) -> Self {
+    fn of(items: &[Item<'_>], crates: &RustCrates) -> Self {
         let std = crate::check::std_calls::std_imports(items);
         let declared = crate::check::semantic::Declared::load(std.values().map(String::as_str));
+        let mut crate_fns = HashMap::new();
+        for s in &crates.surfaces {
+            for f in &s.fns {
+                crate_fns.insert(format!("{}::{}", s.crate_name, f.name), f.return_type.clone());
+            }
+            for (t, f) in &s.methods {
+                crate_fns.insert(format!("{}::{t}::{}", s.crate_name, f.name), f.return_type.clone());
+            }
+        }
+        for (name, (krate, f)) in crate::check::rust_calls::imports(crates, items) {
+            if let Some(decl) = crates.surface(&krate).and_then(|s| s.get(&f)) {
+                crate_fns.insert(name, decl.return_type.clone());
+            }
+        }
         Self {
             std,
             foreign: crate::check::semantic::FileNames::collect(items).foreign,
             declared,
+            crate_fns,
         }
     }
 
@@ -371,7 +417,15 @@ impl Names {
         let Some(path) = &l.path else { return };
         let head = path.split("::").next().unwrap_or(path);
         let undeclared = l.undeclared.take();
-        if self.foreign.contains(head) {
+        let crate_fn = self.crate_fns.get(path.as_str()).filter(|_| l.ends == Ends::Unknown);
+        if let Some(ret) = crate_fn {
+            l.ends = match ret {
+                None => Ends::Nothing,
+                Some(Type::Tuple(ts)) if ts.is_empty() => Ends::Nothing,
+                Some(t) if *t == Type::Custom("!".to_string()) => Ends::Never,
+                Some(t) => Ends::Value(Some(t.clone())),
+            };
+        } else if self.foreign.contains(head) {
             l.ends = Ends::Unknown;
         } else if let Some((module, function)) = path
             .split_once("::")
