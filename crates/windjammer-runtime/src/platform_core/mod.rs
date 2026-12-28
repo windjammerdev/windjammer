@@ -45,3 +45,27 @@ pub fn open_device(name: &Path) -> Option<std::io::Result<std::fs::File>> {
 pub fn open_device(_name: &Path) -> Option<std::io::Result<std::fs::File>> {
     None
 }
+
+/// True when a program path contains a directory separator: `/` on every OS, and `\` on Windows as well.
+#[cfg(windows)]
+pub fn has_path_separator(program: &str) -> bool {
+    program.contains('/') || program.contains('\\')
+}
+
+/// True when a program path contains a directory separator: `/` (a backslash is an ordinary name character here).
+#[cfg(not(windows))]
+pub fn has_path_separator(program: &str) -> bool {
+    program.contains('/')
+}
+
+/// True when two environment variable names are the same variable: case-insensitive on Windows.
+#[cfg(windows)]
+pub fn env_names_equal(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+/// True when two environment variable names are the same variable: exact match.
+#[cfg(not(windows))]
+pub fn env_names_equal(a: &str, b: &str) -> bool {
+    a == b
+}
