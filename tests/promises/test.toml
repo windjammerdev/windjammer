@@ -225,3 +225,19 @@ files = { "t/x_test.wj" = "@test\nfn test_ok() {\n    assert_eq(2 * 2, 4)\n}\n" 
 args = ["test", "--interpret", "--timeout", "30", "{w}/t"]
 stdout_has = ["1 passed; 0 failed"]
 output_lacks = ["TIMEOUT"]
+
+[[case]]
+name = "test --limits fails a test that exceeds a limit and still runs the others"
+polarity = "negative"
+files = { "t/spin_test.wj" = "@test\nfn test_spins() {\n    let mut n = 0\n    loop {\n        n = n + 1\n    }\n}\n\n@test\nfn test_after() {\n    assert_eq(1 + 1, 2)\n}\n" }
+args = ["test", "--interpret", "--timeout", "60", "--limits", "fuel=100000", "{w}/t"]
+exit = 124
+output_has = ["test_spins ... FAILED", "test_after ... ok", "limit exceeded: fuel"]
+
+[[case]]
+name = "test --limits passes tests within the limits"
+polarity = "positive"
+files = { "t/x_test.wj" = "@test\nfn test_ok() {\n    assert_eq(2 * 2, 4)\n}\n" }
+args = ["test", "--interpret", "--limits", "wall=30,fuel=10000000", "{w}/t"]
+stdout_has = ["1 passed; 0 failed"]
+output_lacks = ["limit exceeded"]

@@ -804,6 +804,10 @@ id = "wj test --timeout"
 statement = "With --interpret: stop the run when one test runs longer than SECS seconds, naming the test and its file (exit status 124)"
 
 [[promise]]
+id = "wj test --limits"
+statement = "With --interpret: run each test under resource limits (fuel, wall, output, calls, mem); a test that exceeds one fails with the limit's message, the other tests still run, and the run exits 124 at the end"
+
+[[promise]]
 id = "wj test --faults"
 statement = "With --simulate: probability that a file or network call fails, drawn from the seed"
 
