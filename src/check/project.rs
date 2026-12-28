@@ -511,10 +511,14 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
     // WJ0006: `use crate::name` with no wj.toml above the file to mark the crate root (the interpreter refuses the same
     // path when it loads the program: `interpreter::project::script_sources`)
     {
+        // the files this check parsed are walked as parsed, not parsed again (the stage ledger: tests/stage_counters_test.rs)
+        let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let items: HashMap<std::path::PathBuf, &'a [crate::parser::Item<'static>]> =
+            parsed.iter().copied().map(|p: &'a Parsed| (canon(Path::new(&p.file)), &p.program.items[..])).collect();
         let missing = if root.is_file() {
-            crate::module_system::script_modules::missing_crate_modules(root)
+            crate::module_system::script_modules::missing_crate_modules_given(root, |f| items.get(f).copied())
         } else if root.is_dir() {
-            crate::module_system::script_modules::missing_crate_modules_in_dir(root)
+            crate::module_system::script_modules::missing_crate_modules_in_dir_given(root, |f| items.get(f).copied())
         } else {
             Vec::new()
         };

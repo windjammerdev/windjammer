@@ -397,17 +397,26 @@ impl MissingCrateModule {
 
 /// The `use crate::<name>..` items of the program `entry` starts that name nothing, when no `wj.toml` is above it.
 pub fn missing_crate_modules(entry: &Path) -> Vec<MissingCrateModule> {
+    missing_crate_modules_given(entry, |_| None)
+}
+
+/// [`missing_crate_modules`] for a caller that has already parsed files of the program (`wj check`): `given(file)` gives
+/// the items of a file it parsed, keyed by the file's canonical path, so that file is not parsed a second time.
+pub fn missing_crate_modules_given<'p>(entry: &Path, given: impl Fn(&Path) -> Option<&'p [Item<'static>]>) -> Vec<MissingCrateModule> {
     if project::find_manifest_dir(entry).is_some() {
         return Vec::new();
     }
     let start = start_of(entry, || false);
     let found: Result<_, std::convert::Infallible> = crate::quiet_panics::quietly(|| {
         walk(entry, &start, Reach::Roots, |s| {
+            if let Some(items) = given(canon(&s.file).as_path()) {
+                return Ok(Some(Loaded::Given(items)));
+            }
             // the entry names the root module's items: it is parsed even when it names no module itself
-            Ok(Some(match std::fs::read_to_string(&s.file) {
+            Ok(Some(Loaded::Read(match std::fs::read_to_string(&s.file) {
                 Ok(text) if same_file(&s.file, entry) => ParsedItems::parse(&s.file, text),
                 _ => ParsedItems::read(&s.file),
-            }))
+            })))
         })
     });
     let Ok(found) = found;
@@ -417,26 +426,66 @@ pub fn missing_crate_modules(entry: &Path) -> Vec<MissingCrateModule> {
 /// [`missing_crate_modules`] for `wj check <dir>` with no `wj.toml`: `crate::` means `dir`, so each `.wj` file directly in it
 /// is looked at as an entry, and a name some other top-level file binds (declares, imports or renames) is not reported.
 pub fn missing_crate_modules_in_dir(dir: &Path) -> Vec<MissingCrateModule> {
+    missing_crate_modules_in_dir_given(dir, |_| None)
+}
+
+/// [`missing_crate_modules_in_dir`] for a caller that has already parsed files of the directory (`wj check`), as in
+/// [`missing_crate_modules_given`].
+pub fn missing_crate_modules_in_dir_given<'p>(dir: &Path, given: impl Fn(&Path) -> Option<&'p [Item<'static>]>) -> Vec<MissingCrateModule> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut files: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "wj")).collect();
     files.sort();
-    // what each top-level file binds; a glob in any of them gives up on the directory, as it does for an entry
-    let mut bound: Vec<(PathBuf, HashSet<String>)> = Vec::new();
+    // what each top-level file binds, and the globs it imports (a glob may bring in a name: `glob_may_declare`)
+    let mut bound: Vec<(PathBuf, HashSet<String>, Vec<String>)> = Vec::new();
     for f in &files {
-        let Ok(text) = std::fs::read_to_string(f) else { continue };
-        let parsed = ParsedItems::parse(f, text);
-        let Some(names) = bound_names(parsed.items()) else { return Vec::new() };
-        bound.push((f.clone(), names));
+        let (names, globs) = match given(canon(f).as_path()) {
+            Some(items) => bound_names(items),
+            None => {
+                let Ok(text) = std::fs::read_to_string(f) else { continue };
+                bound_names(ParsedItems::parse(f, text).items())
+            }
+        };
+        bound.push((f.clone(), names, globs));
     }
     let mut out = Vec::new();
     for f in &files {
-        for m in missing_crate_modules(f) {
-            if !bound.iter().any(|(o, names)| !same_file(o, f) && names.contains(&m.name)) {
+        for m in missing_crate_modules_given(f, &given) {
+            if !bound.iter().any(|(o, names, globs)| !same_file(o, f) && (names.contains(&m.name) || globs.iter().any(|g| glob_may_declare(g, &m.name)))) {
                 out.push(m);
             }
         }
     }
     out
+}
+
+/// A file of [`missing_crate_modules_given`]'s walk: items the caller parsed, or the file read here.
+enum Loaded<'p> {
+    Given(&'p [Item<'static>]),
+    Read(ParsedItems),
+}
+
+impl Walked for Loaded<'_> {
+    fn items(&self) -> &[Item<'_>] {
+        match self {
+            Loaded::Given(items) => *items,
+            Loaded::Read(r) => r.items(),
+        }
+    }
+}
+
+/// Whether the glob import `use <glob>::*` may bring the name `name` into the crate root. Only a glob of a std module whose
+/// whole surface is tabulated is known not to: any other glob (a module of the program, another crate, a std module that
+/// is not tabulated) may, so a name it could bring in is not reported as missing. Decided from the declared tables
+/// (`stdlib_surface`), never from how the name is spelled.
+fn glob_may_declare(glob: &str, name: &str) -> bool {
+    let segs: Vec<&str> = glob.split("::").collect();
+    match segs.as_slice() {
+        [head, module] if crate::stdlib_surface::std_modules::INTERNAL_HEADS.contains(head) => {
+            crate::stdlib_surface::std_modules::declares_type(module, name)
+                || crate::stdlib_surface::std_functions::item_exists(module, name) != Some(false)
+        }
+        _ => true,
+    }
 }
 
 /// [`missing_crate_modules`] over the files a walk from `entry` already loaded (entry first).
@@ -446,8 +495,9 @@ pub fn missing_crate_modules_in<T: Walked>(entry: &Path, start: &Start, found: &
     }
     let Some((_, root)) = found.first() else { return Vec::new() };
     // every name the root module binds: what it declares and what it imports (`pub use model::Thing` makes
-    // `crate::Thing` a path), and a glob import binds names this walk cannot list, so nothing is reported then
-    let Some(declared) = bound_names(root.items()) else { return Vec::new() };
+    // `crate::Thing` a path), and a glob import binds names this walk cannot list: a name such a glob may bring in is not
+    // reported (`glob_may_declare`)
+    let (declared, globs) = bound_names(root.items());
     let dir = start.roots.first().cloned().unwrap_or_else(|| roots_first(entry));
     let mut out: Vec<MissingCrateModule> = Vec::new();
     for (source, walked) in found {
@@ -461,6 +511,9 @@ pub fn missing_crate_modules_in<T: Walked>(entry: &Path, start: &Start, found: &
                 }
                 let module = vec![name.to_string()];
                 if start.roots.iter().any(|r| module_file(r, &module).is_some() || r.join(name).is_dir()) {
+                    continue;
+                }
+                if globs.iter().any(|g| glob_may_declare(g, name)) {
                     continue;
                 }
                 let at = match location {
@@ -478,17 +531,20 @@ pub fn missing_crate_modules_in<T: Walked>(entry: &Path, start: &Start, found: &
 }
 
 /// Every name a module binds: what it declares and what it imports (`pub use model::Thing` makes `crate::Thing` a path,
-/// `as` renames it). `None` when it imports a glob: the names that brings in cannot be listed here, so no name can be
-/// called missing.
-fn bound_names(items: &[Item<'_>]) -> Option<HashSet<String>> {
+/// `as` renames it), and the globs it imports (`use <glob>::*`), whose names cannot be listed here.
+fn bound_names(items: &[Item<'_>]) -> (HashSet<String>, Vec<String>) {
     let mut declared: HashSet<String> = HashSet::new();
+    let mut globs: Vec<String> = Vec::new();
     for item in items {
         match item {
             Item::Use { path, alias, .. } => {
                 let text = path.join("::");
                 for p in ungrouped(&text) {
                     match p.rsplit("::").next() {
-                        Some("*") => return None,
+                        Some("*") => globs.push(p.trim_end_matches('*').trim_end_matches("::").to_string()),
+                        // `use crate::weather` in the root imports the root's own `weather`: it binds the name only if
+                        // the root already has it, so it is not what makes `crate::weather` a path
+                        Some(last) if p == format!("crate::{last}") || p == format!("self::{last}") => {}
                         Some(last) => {
                             declared.insert(last.to_string());
                         }
@@ -502,7 +558,7 @@ fn bound_names(items: &[Item<'_>]) -> Option<HashSet<String>> {
             other => declared.extend(declared_name(other).map(str::to_string)),
         }
     }
-    Some(declared)
+    (declared, globs)
 }
 
 /// The name an item declares in its module, when it declares one.
@@ -588,6 +644,15 @@ mod tests {
         std::fs::write(d.path().join("other.wj"), "use crate::Thing\nuse crate::Widget\n").unwrap();
         let got = missing_crate_modules(&d.path().join("main.wj"));
         assert!(got.is_empty(), "{got:?}");
+    }
+
+    #[test]
+    fn the_roots_own_import_of_a_missing_name_does_not_declare_it() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("main.wj"), "use windjammer_runtime::test::*\nuse crate::weather\n\nfn main() {}\n").unwrap();
+        let got = missing_crate_modules(&d.path().join("main.wj"));
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].name, "weather");
     }
 
     #[test]
