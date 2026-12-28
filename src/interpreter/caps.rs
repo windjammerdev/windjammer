@@ -150,11 +150,24 @@ fn manifest_dir(start: &Path) -> Option<PathBuf> {
 /// * otherwise the local profile (project directory + `time`/`random`/`console`) in [`LOCAL_PROFILE_MODE`]
 ///   (`--caps enforce|warn|off` / `WJ_CAPS` override it).
 pub fn gate_for_run(entry: &Path, sandbox: bool, allow: &[String], allow_network: bool, caps_mode: &str) -> Result<Option<CapGate>, String> {
+    let fallback_root = entry.parent().map(Path::to_path_buf).unwrap_or_default();
+    gate_at(manifest_dir(entry), fallback_root, sandbox, allow, allow_network, caps_mode)
+}
+
+/// `gate_for_run` for a project directory the caller already knows (a test run's project): the grant is `dir`'s own
+/// `wj.toml`, else the local profile rooted at `dir` itself. There is no upward walk: a project nested in another
+/// never runs under the outer project's grant.
+pub fn gate_for_project(dir: &Path, sandbox: bool, allow: &[String], allow_network: bool, caps_mode: &str) -> Result<Option<CapGate>, String> {
+    let own = dir.join("wj.toml").is_file().then(|| dir.to_path_buf());
+    gate_at(own, dir.to_path_buf(), sandbox, allow, allow_network, caps_mode)
+}
+
+/// The shared body: `dir` is the manifest directory when there is one, `fallback_root` the local profile's root otherwise.
+fn gate_at(dir: Option<PathBuf>, fallback_root: PathBuf, sandbox: bool, allow: &[String], allow_network: bool, caps_mode: &str) -> Result<Option<CapGate>, String> {
     if caps_mode == "off" && !sandbox && allow.is_empty() {
         return Ok(None);
     }
-    let dir = manifest_dir(entry);
-    let root = dir.clone().unwrap_or_else(|| entry.parent().map(Path::to_path_buf).unwrap_or_default());
+    let root = dir.clone().unwrap_or(fallback_root);
     let root = if root.as_os_str().is_empty() { std::env::current_dir().unwrap_or_default() } else { root };
     let packages = match &dir {
         Some(_) if sandbox => None,
@@ -383,7 +396,6 @@ impl Interpreter {
                 Res::None => None,
                 Res::Fixed(s) => Some(s.to_string()),
                 Res::Arg(n) => Some(arg_text(args.get(n))),
-                Res::CmdArg(n) => Some(crate::ir::effect_facts::scope_match::parse_command(&arg_text(args.get(n))).0),
             };
             // the file reads that open the path themselves decide on the open file (`cap_open_read`), not on the name
             if opens_live && u.effect == EffectKind::FsRead && sinks::FD_VERIFIED_READS.contains(&sinks::canonical(path).as_str()) {
@@ -627,6 +639,25 @@ mod tests {
         assert_eq!(expand_allow_temp("net.connect=api.example.com"), vec!["net.connect=api.example.com".to_string()]);
         assert_eq!(expand_allow_temp("fs.read=$TMPDIR/x"), vec!["fs.read=$TMPDIR/x".to_string()], "only the token itself expands");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A test's project directory is the nearest `wj.toml` or `windjammer.toml` (`layout_detect`). A nested project marked by
+    /// `windjammer.toml` under an outer `wj.toml` is its own project: its tests start there, so their grant is rooted there
+    /// too, not the outer project's `[capabilities]`.
+    #[test]
+    fn a_test_projects_grant_is_its_own_directorys_not_an_outer_manifests() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outer = std::fs::canonicalize(tmp.path()).unwrap();
+        let sub = outer.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(outer.join("wj.toml"), "[package]\nname = \"outer\"\n\n[capabilities]\nfs.read = [\"./**\"]\n").unwrap();
+        std::fs::write(sub.join("windjammer.toml"), "[package]\nname = \"sub\"\n").unwrap();
+        let g = gate_for_project(&sub, false, &[], false, "").unwrap().expect("a gate");
+        assert!(g.local_profile, "the nested project has no [capabilities] of its own, so it gets the local profile");
+        let inside = sub.join("data.txt");
+        assert!(g.grant.check(&EffectKind::FsRead, Some(&inside.to_string_lossy())).is_ok(), "{}", inside.display());
+        let outside = outer.join("secret.txt");
+        assert!(g.grant.check(&EffectKind::FsRead, Some(&outside.to_string_lossy())).is_err(), "the outer grant leaked: {}", outside.display());
     }
 
     fn gate(manifest: &str) -> CapGate {

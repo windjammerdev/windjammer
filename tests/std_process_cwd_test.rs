@@ -10,10 +10,11 @@
     feature = "interpreter_tests",
     feature = "codegen_tests",
 ))]
-//! `std::process::run_in_dir(dir, program, args)` runs a child with `dir` as its working directory, in the
+//! `std::process::command(program, args).cwd(dir).run()` runs a child with `dir` as its working directory, in the
 //! interpreter and in the compiled program alike. The directory is an `fs.read` use under the project's grant (the
 //! program is a `process` use), resolved like every other path: a directory outside the grant, or one that leaves it
-//! through `..`, is refused with the same capability error as `fs::read_dir` gives.
+//! through `..` or a symlink, is refused with the same capability error as `fs::read_dir` gives, at build time when it
+//! is a literal and at run time when it is computed. With `.cwd`, a relative program path with a separator is refused.
 //!
 //! The oracle is the operating system: the child prints its own working directory (`pwd`, or `cmd /c cd`), and the
 //! test compares the canonical form of that text with the canonical form of the directory it created.
@@ -39,7 +40,7 @@ fn literal(p: &Path) -> String {
 fn source(dir: &Path) -> String {
     let (prog, args) = PROGRAM;
     format!(
-        "use std::process\n\nfn main() {{\n    match process::run_in_dir(\"{}\", \"{prog}\", {args}) {{\n        Ok(out) => println(out),\n        Err(e) => println(\"error: ${{e}}\"),\n    }}\n}}\n",
+        "use std::process\n\nfn main() {{\n    match process::command(\"{prog}\", {args}).cwd(\"{}\").run() {{\n        Ok(o) => println(o.stdout),\n        Err(e) => println(\"error: ${{e}}\"),\n    }}\n}}\n",
         literal(dir)
     )
 }
@@ -72,7 +73,7 @@ fn interpreted(work: &Path, src: &str, granted: &Path) -> Output {
 
 #[test]
 fn the_interpreted_child_starts_in_the_given_directory() {
-    let s = Scratch::new("run-in-dir-interp");
+    let s = Scratch::new("command-cwd-interp");
     let (work, target) = (s.path().join("work"), s.path().join("target dir"));
     std::fs::create_dir_all(&work).unwrap();
     std::fs::create_dir_all(&target).unwrap();
@@ -83,7 +84,7 @@ fn the_interpreted_child_starts_in_the_given_directory() {
 
 #[test]
 fn the_compiled_child_starts_in_the_given_directory() {
-    let s = Scratch::new("run-in-dir-compiled");
+    let s = Scratch::new("command-cwd-compiled");
     let (work, target) = (s.path().join("work"), s.path().join("target dir"));
     std::fs::create_dir_all(&work).unwrap();
     std::fs::create_dir_all(&target).unwrap();
@@ -98,7 +99,7 @@ fn the_compiled_child_starts_in_the_given_directory() {
 
 #[test]
 fn a_directory_outside_the_fs_read_grant_is_refused_when_interpreted() {
-    let s = Scratch::new("run-in-dir-denied");
+    let s = Scratch::new("command-cwd-denied");
     let (work, allowed, denied) = (s.path().join("work"), s.path().join("allowed"), s.path().join("denied"));
     for d in [&work, &allowed, &denied] {
         std::fs::create_dir_all(d).unwrap();
@@ -118,7 +119,7 @@ fn a_directory_outside_the_fs_read_grant_is_refused_when_interpreted() {
 fn a_directory_that_leaves_the_grant_through_a_symlink_is_refused_when_interpreted() {
     #[cfg(unix)]
     {
-        let s = Scratch::new("run-in-dir-symlink");
+        let s = Scratch::new("command-cwd-symlink");
         let (work, allowed, denied) = (s.path().join("work"), s.path().join("allowed"), s.path().join("denied"));
         for d in [&work, &allowed, &denied] {
             std::fs::create_dir_all(d).unwrap();
@@ -133,7 +134,7 @@ fn a_directory_that_leaves_the_grant_through_a_symlink_is_refused_when_interpret
 
 fn program_source(dir: &Path, prog: &str) -> String {
     format!(
-        "use std::process\n\nfn main() {{\n    match process::run_in_dir(\"{}\", \"{prog}\", []) {{\n        Ok(out) => println(\"ran: ${{out}}\"),\n        Err(e) => println(\"error: ${{e}}\"),\n    }}\n}}\n",
+        "use std::process\n\nfn main() {{\n    match process::command(\"{prog}\", []).cwd(\"{}\").run() {{\n        Ok(o) => println(\"ran: ${{o.stdout}}\"),\n        Err(e) => println(\"error: ${{e}}\"),\n    }}\n}}\n",
         literal(dir)
     )
 }
@@ -158,14 +159,15 @@ fn compiled_program(work: &Path, src: &str) -> Output {
     Command::new(WJ).args(["run", "--compiled", "prog.wj"]).current_dir(work).stdin(std::process::Stdio::null()).output().unwrap()
 }
 
-/// A relative program with a separator would run from `dir`, a file the `process` grant never named, so both
-/// engines refuse it even when its exact text is granted. The planted `dir/tool` must never run.
+/// A relative program with a separator would be looked up in `dir` (on Unix), a file the `process` grant never named,
+/// so with `.cwd` both engines refuse it before anything starts, even when its exact text is granted. The planted
+/// `dir/tool` must never run.
 #[test]
 fn a_relative_program_with_a_separator_is_refused_in_both_engines() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let s = Scratch::new("run-in-dir-relprog");
+        let s = Scratch::new("command-cwd-relprog");
         let (work, target) = (s.path().join("work"), s.path().join("target"));
         std::fs::create_dir_all(&work).unwrap();
         std::fs::create_dir_all(target.join("sub")).unwrap();
@@ -191,7 +193,7 @@ fn a_relative_program_with_a_separator_is_refused_in_both_engines() {
 fn a_bare_name_and_an_absolute_path_are_still_allowed() {
     #[cfg(unix)]
     {
-        let s = Scratch::new("run-in-dir-absprog");
+        let s = Scratch::new("command-cwd-absprog");
         let (work, target) = (s.path().join("work"), s.path().join("target"));
         std::fs::create_dir_all(&work).unwrap();
         std::fs::create_dir_all(&target).unwrap();
@@ -211,7 +213,7 @@ fn a_bare_name_and_an_absolute_path_are_still_allowed() {
 }
 
 fn project(main: &str, caps: &str) -> Scratch {
-    let root = Scratch::new("run-in-dir-project");
+    let root = Scratch::new("command-cwd-project");
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::create_dir_all(root.join("data")).unwrap();
     std::fs::write(root.join("wj.toml"), format!("[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n{caps}")).unwrap();
@@ -220,6 +222,9 @@ fn project(main: &str, caps: &str) -> Scratch {
 }
 
 const CAPS: &str = "[capabilities]\nprocess = [\"pwd\"]\nfs.read = [\"./data/**\"]\n";
+
+/// A directory the analysis cannot see (a parameter), so the build installs the grant and the run checks it.
+const COMPUTED_DIR_MAIN: &str = "use std::process\nfn at(d: string) -> string {\n    match process::command(\"pwd\", []).cwd(d).run() {\n        Ok(o) => o.stdout,\n        Err(e) => \"error: ${e}\",\n    }\n}\nfn main() {\n    println(at(\"data\"))\n}\n";
 
 fn build(main: &str) -> (Output, String) {
     let p = project(main, CAPS);
@@ -230,7 +235,7 @@ fn build(main: &str) -> (Output, String) {
 
 #[test]
 fn the_compiled_build_refuses_a_directory_outside_the_grant() {
-    let (o, rs) = build("use std::process\nfn main() {\n    println(process::run_in_dir(\"/etc\", \"pwd\", []).unwrap_or(\"\"))\n}\n");
+    let (o, rs) = build("use std::process\nfn main() {\n    let o = process::command(\"pwd\", []).cwd(\"/etc\").run()\n    println(o.unwrap().stdout)\n}\n");
     assert!(!o.status.success(), "{}", text(&o));
     assert!(text(&o).contains("WJ0041") && text(&o).contains("fs.read"), "{}", text(&o));
     assert!(rs.is_empty(), "no code is generated for a rejected program:\n{rs}");
@@ -238,11 +243,67 @@ fn the_compiled_build_refuses_a_directory_outside_the_grant() {
 
 #[test]
 fn the_compiled_build_accepts_a_directory_inside_the_grant_and_guards_a_computed_one() {
-    let (o, rs) = build("use std::process\nfn main() {\n    println(process::run_in_dir(\"data\", \"pwd\", []).unwrap_or(\"\"))\n}\n");
+    let (o, rs) = build("use std::process\nfn main() {\n    match process::command(\"pwd\", []).cwd(\"data\").run() {\n        Ok(o) => println(o.stdout),\n        Err(e) => println(\"error: ${e}\"),\n    }\n}\n");
     assert!(o.status.success(), "{}", text(&o));
-    assert!(rs.contains("process::run_in_dir("), "{rs}");
-    assert!(!rs.contains("caps::install"), "a directory proven inside the grant needs no guard:\n{rs}");
-    let (o, rs) = build("use std::process\nfn at(d: string) -> string {\n    process::run_in_dir(d, \"pwd\", []).unwrap_or(\"\")\n}\nfn main() {\n    println(at(\"data\"))\n}\n");
+    assert!(rs.contains(".cwd("), "{rs}");
+    assert!(
+        !rs.contains("caps::install"),
+        "a directory proven inside the grant needs no guard:\n{rs}"
+    );
+    let (o, rs) = build(COMPUTED_DIR_MAIN);
     assert!(o.status.success(), "{}", text(&o));
-    assert!(rs.contains("caps::install(") && rs.contains(r#"("fs.read", &["./data/**"])"#), "a computed directory installs the grant:\n{rs}");
+    assert!(
+        rs.contains("caps::install(") && rs.contains(r#"("fs.read", &["./data/**"])"#),
+        "a computed directory installs the grant:\n{rs}"
+    );
+}
+
+/// The compiled program checks a computed directory at run time: outside the grant it stops with the capability error
+/// before the child starts (exit 126), inside the grant the child runs there. Fails if `ProcessCommand::run` stops
+/// calling `caps::fs_read`, or if the analysis stops seeing `.cwd(dir)` (then no grant is installed and nothing checks).
+#[cfg(unix)]
+#[test]
+fn a_computed_directory_outside_the_grant_is_refused_when_compiled() {
+    let outside = Scratch::new("command-cwd-outside");
+    let main = COMPUTED_DIR_MAIN.replace(
+        "at(\"data\")",
+        &format!("at(\"{}\")", literal(outside.path())),
+    );
+    let p = project(
+        &main,
+        "[capabilities]\nprocess = [\"pwd\"]\nfs.read = [\"./data\", \"./data/**\"]\n",
+    );
+    let o = Command::new(WJ)
+        .args(["run", "--compiled", "."])
+        .current_dir(&p)
+        .env_remove("WJ_CAPS")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(126), "{t}");
+    assert!(t.contains("capability denied: fs.read("), "{t}");
+    assert!(
+        !same_dir(&String::from_utf8_lossy(&o.stdout), outside.path()),
+        "the child ran in the refused directory: {t}"
+    );
+
+    // control: the same program with a directory inside the grant runs the child there
+    let p = project(
+        COMPUTED_DIR_MAIN,
+        "[capabilities]\nprocess = [\"pwd\"]\nfs.read = [\"./data\", \"./data/**\"]\n",
+    );
+    let o = Command::new(WJ)
+        .args(["run", "--compiled", "."])
+        .current_dir(&p)
+        .env_remove("WJ_CAPS")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        same_dir(&String::from_utf8_lossy(&o.stdout), &p.join("data")),
+        "{}",
+        text(&o)
+    );
 }

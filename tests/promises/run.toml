@@ -144,7 +144,7 @@ files = { "m.wj" = "use std::http\n\nfn main() {\n    match http::get(\"http://1
 args = ["run", "--interpret", "--allow-network", "{w}/m.wj"]
 # Each OS words a refused connection its own way ("Connection refused", "actively refused it"); what the promise needs
 # is that the request was really tried: an error, and not the disabled-network one or Winsock failing to load (10106).
-stdout_has = ["ERR ", "refused"]
+stdout_has = ["ERR connection failed: ", "refused"]
 output_lacks = ["network access is disabled", "os error 10106"]
 
 [[case]]

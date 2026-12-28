@@ -95,6 +95,18 @@ run of a release build wants.
 
 For machine consumption, `wj test --json` prints each result with its file, name and message.
 
+### The working directory
+
+`wj test` runs every test with the project directory as its working directory, as `cargo test` does for a package, so a test
+reads `data/sample.txt` the same way whether you start `wj` inside the project or from anywhere else (`wj test --interpret
+/path/to/project`). The project directory is the nearest folder holding `wj.toml` or `windjammer.toml` at or above the test file, else the folder the
+path you give resolves to. A nested project's tests keep their own project directory when you run them from an outer root. The same
+folder anchors the test's file-system permissions: the `[capabilities]` of its own `wj.toml`, never an outer project's, else the
+local profile of that folder. Interpreted and compiled tests agree.
+
+`wj run` and `wj build` do not move: a program started with `wj run` keeps the directory you started it from, like `cargo run`.
+Inside a program, `fs::set_current_dir` changes where relative paths and later `process::run_with_args` calls start.
+
 ## Running the tests that reach a definition
 
 After a change to one function, `--reaching NAME` runs only the tests that can reach it: the tests that call it, use it
