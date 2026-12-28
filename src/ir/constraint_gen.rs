@@ -18,6 +18,7 @@ use crate::analyzer::{AnalyzedFunction, FunctionSignature, OwnershipMode, Signat
 pub(crate) mod numeric;
 mod stored;
 mod call_result;
+mod generic_call;
 mod opaque_receiver;
 mod structure;
 pub(crate) mod text_formals;
@@ -488,13 +489,14 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     }
 
     /// Unify call-site argument vars with callee formal expectations.
-    fn emit_call_site_constraints(&mut self, sig: &FunctionSignature, arg_vars: &[ConstraintVar], arguments: &[(Option<String>, &'ast Expression<'ast>)]) {
-        self.emit_call_site_constraints_declared(sig, arg_vars, arguments, None);
+    fn emit_call_site_constraints(&mut self, sig: &FunctionSignature, arg_vars: &[ConstraintVar], arguments: &[(Option<String>, &'ast Expression<'ast>)]) -> structure::SurfaceGenerics {
+        self.emit_call_site_constraints_declared(sig, arg_vars, arguments, None)
     }
 
     /// `declared`: the type the call's result is declared to have (`let a: P<f32> = P::new(..)`), which fixes the
-    /// callee's generics.
-    fn emit_call_site_constraints_declared(&mut self, sig: &FunctionSignature, arg_vars: &[ConstraintVar], arguments: &[(Option<String>, &'ast Expression<'ast>)], declared: Option<&Type>) {
+    /// callee's generics. Returns the call's type parameters as the arguments related them (TY-CALL-GENERIC), for the result.
+    fn emit_call_site_constraints_declared(&mut self, sig: &FunctionSignature, arg_vars: &[ConstraintVar], arguments: &[(Option<String>, &'ast Expression<'ast>)], declared: Option<&Type>) -> structure::SurfaceGenerics {
+        let mut generics = Self::call_generics(sig);
         for (arg_index, &arg_var) in arg_vars.iter().enumerate() {
             let param_idx = sig.arg_param_index(arg_index);
             let expected_var = self.cs.fresh_var();
@@ -510,6 +512,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 if base == BaseType::Usize {
                     // A `usize` formal is an index slot (ADR-0028): the argument keeps its class and is converted here.
                     self.index_slot_argument(arg_var, arguments.get(arg_index).map(|(_, a)| *a));
+                } else if let (true, Some((_, arg))) = (numeric::contains_generic(ty), arguments.get(arg_index)) {
+                    self.bind_surface_argument(ty, arg_var, arg, &mut generics);
                 } else if base != BaseType::Inferred {
                     self.cs.add_because(Constraint::TypeIs(expected_var, base), tagged("NUM-PROPAGATE"));
                 }
@@ -542,6 +546,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 ),
             );
         }
+        generics
     }
 
     /// C3 lexical scope: inside `mod m`, a bare free call `f` is `m::f` when `m` defines it.
@@ -1075,8 +1080,9 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                         .resolve_free_callee_signature(&callee_name, arguments.len())
                         .cloned()
                     {
-                        self.emit_call_site_constraints_declared(&sig, &arg_vars, arguments, expected_type.as_ref());
+                        let generics = self.emit_call_site_constraints_declared(&sig, &arg_vars, arguments, expected_type.as_ref());
                         self.emit_call_result_type_constraints(result, Some(&sig), None, None);
+                        self.bind_generic_result(&sig, result, generics);
                     } else if !self.call_is_modeled(&callee_name) {
                         self.numeric_unmodelled.opaque.extend(arg_vars.iter().copied().chain([result]));
                     }

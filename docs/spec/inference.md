@@ -300,6 +300,14 @@ Conditions (`if`, `while`, match guards), comparison results and logical operand
 ### TY-CALL-RESULT
 A call's value has the callee's declared return type (`.to_string()`-style conversions produce `string`).
 
+### TY-CALL-GENERIC
+**Rule.** At one call each type parameter a function declares (`fn keep<T>(items: Vec<T>) -> Vec<T>`) is one type, in every
+argument and in the result: with `bytes: Vec<u8>`, `keep(bytes)[0] == 200` compares two `u8`s, and `larger(port, 7)` takes `7`
+at `port`'s type. A type parameter no argument fixes (`fn make<T>() -> T`) is fixed by the result's use. An index class
+passed at a type parameter of another integer width is converted at the argument (NUM-USIZE-TO-INT).
+**Status.** Conforms for the type parameters the function itself declares; a type parameter of the receiver's type
+(`impl<T> Stack<T>`) is not related yet.
+
 ### TY-ANALYZER-SEED
 Implementation seed: a parameter type the analyzer inferred (`inferred_param_types`). Not a language rule.
 

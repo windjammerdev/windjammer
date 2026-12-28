@@ -92,6 +92,7 @@ pub const RULES: &[Rule] = rules![
     ("NUM-CAST", Number, "`as` fixes the width of its result"),
     ("NUM-LITERAL", Number, "Literal of a non-numeric kind"),
     ("NUM-CLASS", Number, "A value of known width is in that width's integer or float class"),
+    ("TY-CALL-GENERIC", Type, "At one call a function's type parameter is one type in its arguments and its result"),
     ("TY-UNIFY", Type, "Connected values (operands, bindings, assignments, returns, elements) have one type"),
     ("TY-BOOL", Type, "Conditions, comparisons and logical operands are bool"),
     ("TY-CALL-RESULT", Type, "A call has its callee's return type"),

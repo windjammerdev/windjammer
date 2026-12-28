@@ -1,0 +1,64 @@
+// At one call a type parameter is one type: the result of `keep(bytes)` holds `u8`s because `bytes` does, so a literal
+// beside it is a `u8` (never the int default), and a literal passed beside a `u16` is a `u16`. Expected by hand.
+// expect: true false
+// expect: true
+// expect: hit
+// expect: 201
+// expect: 100
+// expect: true true
+// expect: 300
+// expect: 305
+// expect: 12
+// expect: true
+// expect: 0.5
+// expect: 3
+// oracle: check
+fn keep<T>(items: Vec<T>) -> Vec<T> { items }
+
+fn first_twice<T: Clone>(items: Vec<T>) -> Vec<T> {
+    let mut out: Vec<T> = Vec::new()
+    out.push(items[0])
+    out.push(items[0])
+    out
+}
+
+fn swap<A, B>(a: A, b: B) -> (B, A) { (b, a) }
+
+fn wrap<T>(value: T) -> Option<T> { Some(value) }
+
+fn larger<Item: PartialOrd>(a: Item, b: Item) -> Item { if a > b { a } else { b } }
+
+fn starts_high(bytes: Vec<u8>) -> bool { keep(bytes)[0] == 200 }
+
+fn main() {
+    let bytes: Vec<u8> = [200, 7]
+    let twice = first_twice(bytes)
+    println("${twice[0] == 200} ${twice[1] == 7}")
+    println("${starts_high(bytes)}")
+    for b in keep(bytes) {
+        if b == 200 {
+            println("hit")
+        }
+    }
+    println("${twice[0] + 1}")
+    println("${twice[1] / 2}")
+
+    let port: u16 = 300
+    let half: f32 = 0.5
+    let (f, p) = swap(port, half)
+    println("${f == 0.5} ${p == 300}")
+    println("${larger(port, 7)}")
+    println("${(wrap(port) ?? 1) + 5}")
+
+    let mut total = larger(3, 4)
+    total += 8
+    println("${total}")
+
+    let quarters: Vec<f32> = [0.25, 0.5]
+    let kept = keep(quarters)
+    println("${kept[1] > 0.3}")
+    println("${kept[0] * 2.0}")
+
+    let n: int = larger(bytes.len(), 3)
+    println("${n}")
+}

@@ -242,6 +242,14 @@ mod tests {
         assert_eq!(f.index_source_widths.len(), 1);
     }
 
+    /// TY-CALL-GENERIC: a type parameter is one type at one call, so a literal beside the result has the argument's width.
+    #[test]
+    fn a_generic_calls_result_has_its_arguments_width() {
+        let f = facts("fn keep<Item>(xs: Vec<Item>) -> Vec<Item> {\n    xs\n}\npub fn f(b: Vec<u8>) -> bool {\n    keep(b)[0] == 200\n}\n", "f");
+        let widths: Vec<_> = f.literal_widths.values().collect();
+        assert!(widths.contains(&&BaseType::U8) && !widths.contains(&&BaseType::I64), "{:?}", f.literal_widths);
+    }
+
     /// NUM-USIZE-TO-INT: a `len()` that meets a declared `int` is converted at the call; its class is int.
     #[test]
     fn len_meeting_an_int_is_converted_at_the_call() {

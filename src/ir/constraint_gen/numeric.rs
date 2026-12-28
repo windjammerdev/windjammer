@@ -274,7 +274,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             self.emit_owned_receiver_of_unknown_method(object, method);
         }
         if let Some(sig) = sig.as_ref().filter(|_| !surface) {
-            self.emit_call_site_constraints(sig, &arg_vars, arguments);
+            let generics = self.emit_call_site_constraints(sig, &arg_vars, arguments);
+            self.bind_generic_result(sig, result, generics);
         } else if !surface {
             // A literal receiver keeps its default: rustc cannot infer a literal's width for a method call (E0689).
             let receiver = (!self.numeric_unmodelled.literal_receivers.contains(&obj_var)).then_some(obj_var);
@@ -725,14 +726,26 @@ pub(super) fn numeric_base_of(t: &Type) -> Option<BaseType> {
     .then_some(b)
 }
 
-fn contains_generic(t: &Type) -> bool {
+pub(super) fn contains_generic(t: &Type) -> bool {
+    let mut names = std::collections::BTreeSet::new();
+    collect_generics(t, &mut names);
+    !names.is_empty()
+}
+
+/// The type parameters `t` mentions.
+pub(super) fn collect_generics(t: &Type, out: &mut std::collections::BTreeSet<String>) {
     match t {
-        Type::Generic(_) => true,
-        Type::Infer => false,
-        Type::Reference(x) | Type::MutableReference(x) | Type::Option(x) | Type::Vec(x) | Type::Array(x, _) => contains_generic(x),
-        Type::Result(a, b) => contains_generic(a) || contains_generic(b),
-        Type::Parameterized(_, xs) | Type::Tuple(xs) => xs.iter().any(contains_generic),
-        _ => false,
+        Type::Generic(n) => {
+            out.insert(n.clone());
+        }
+        Type::Reference(x) | Type::MutableReference(x) | Type::Option(x) | Type::Vec(x) | Type::Array(x, _) => collect_generics(x, out),
+        Type::Result(a, b) => {
+            collect_generics(a, out);
+            collect_generics(b, out);
+        }
+        Type::Parameterized(_, xs) | Type::Tuple(xs) => xs.iter().for_each(|x| collect_generics(x, out)),
+        Type::FunctionPointer { params, return_type } => params.iter().chain(return_type.as_deref()).for_each(|x| collect_generics(x, out)),
+        _ => {}
     }
 }
 

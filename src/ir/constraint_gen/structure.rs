@@ -356,30 +356,36 @@ fn prelude_payload(constructor: &str) -> Option<Part> {
     }
 }
 
-/// The generics of a surface signature and the variable each stands for at one call.
+/// The generics of a signature and the variable each stands for at one call.
 pub(super) struct SurfaceGenerics {
     names: std::collections::BTreeSet<String>,
-    vars: std::collections::BTreeMap<String, ConstraintVar>,
+    pub(super) vars: std::collections::BTreeMap<String, ConstraintVar>,
+    /// The provenance rule of the relations: NUM-STD-SIG, or TY-CALL-GENERIC for a declared generic function.
+    rule: &'static str,
 }
 
 impl SurfaceGenerics {
     fn new<'s>(names: impl IntoIterator<Item = &'s String>) -> Self {
-        Self { names: names.into_iter().cloned().collect(), vars: Default::default() }
+        Self::with_rule(names, "NUM-STD-SIG")
+    }
+
+    pub(super) fn with_rule<'s>(names: impl IntoIterator<Item = &'s String>, rule: &'static str) -> Self {
+        Self { names: names.into_iter().cloned().collect(), vars: Default::default(), rule }
     }
 }
 
 impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     /// Relate `var` to a surface type: a generic is one variable per call, a container type relates `var` to its
     /// parts, a numeric type is exact (`usize` is an index use). References carry no width.
-    fn bind_surface_type(&mut self, ty: &Type, var: ConstraintVar, g: &mut SurfaceGenerics, at: &crate::parser::SourceLocation) {
+    pub(super) fn bind_surface_type(&mut self, ty: &Type, var: ConstraintVar, g: &mut SurfaceGenerics, at: &crate::parser::SourceLocation) {
         let sub = |w: &mut Self, part: Part, inner: &Type, g: &mut SurfaceGenerics| {
             let pv = w.cs.fresh_var();
-            w.part(var, part, pv, "NUM-STD-SIG");
+            w.part(var, part, pv, g.rule);
             w.bind_surface_type(inner, pv, g, at);
         };
         match ty {
             Type::Generic(n) | Type::Custom(n) if g.names.contains(n) => match g.vars.get(n) {
-                Some(&gv) => self.cs.add_because(Constraint::TypeEquals(var, gv), tagged("NUM-STD-SIG")),
+                Some(&gv) => self.cs.add_because(Constraint::TypeEquals(var, gv), tagged(g.rule)),
                 None => {
                     g.vars.insert(n.clone(), var);
                 }
@@ -683,7 +689,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     /// An argument of a surface method. At a slot that is one of the signature's generics (`push(value: T)`) the value
     /// flows into the slot (`FlowsInto`: an index class keeps its width and is converted at the argument); any other
     /// parameter type relates the argument structurally.
-    fn bind_surface_argument(&mut self, param: &Type, arg: ConstraintVar, arg_expr: &Expression<'ast>, g: &mut SurfaceGenerics) {
+    pub(super) fn bind_surface_argument(&mut self, param: &Type, arg: ConstraintVar, arg_expr: &Expression<'ast>, g: &mut SurfaceGenerics) {
         // An argument at a declared `usize` slot (`s[i..i + 1]` is `s.slice(i, i + 1)`) keeps its class's width and is
         // converted where it is passed, as at a user `usize` formal (NUM-USIZE-TO-INT).
         if super::numeric::numeric_base_of(param) == Some(BaseType::Usize) {
@@ -705,7 +711,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 v
             }
         };
-        self.cs.add_because(Constraint::FlowsInto(arg, slot), tagged("NUM-STD-SIG"));
+        self.cs.add_because(Constraint::FlowsInto(arg, slot), tagged(g.rule));
         if let Some(key) = crate::ir::numeric_facts::conversion_key(arg_expr) {
             self.element_stores.push((key, arg, slot));
         }
@@ -731,7 +737,7 @@ fn expand_aliases_depth(ty: &Type, aliases: &std::collections::HashMap<String, (
         Type::Parameterized(n, args) => match aliases.get(n) {
             Some((params, target)) if params.len() == args.len() => {
                 let args: Vec<Type> = args.iter().map(rec).collect();
-                rec(&substitute_params(target, params, &args))
+                rec(&target.substitute(params, &args))
             }
             _ => Type::Parameterized(n.clone(), args.iter().map(rec).collect()),
         },
@@ -742,22 +748,6 @@ fn expand_aliases_depth(ty: &Type, aliases: &std::collections::HashMap<String, (
         Type::Array(x, n) => Type::Array(Box::new(rec(x)), *n),
         Type::Result(a, b) => Type::Result(Box::new(rec(a)), Box::new(rec(b))),
         Type::Tuple(xs) => Type::Tuple(xs.iter().map(rec).collect()),
-        other => other.clone(),
-    }
-}
-
-fn substitute_params(t: &Type, params: &[String], args: &[Type]) -> Type {
-    let sub = |x: &Type| substitute_params(x, params, args);
-    match t {
-        Type::Custom(n) | Type::Generic(n) => params.iter().position(|p| p == n).map_or_else(|| t.clone(), |i| args[i].clone()),
-        Type::Parameterized(n, xs) => Type::Parameterized(n.clone(), xs.iter().map(sub).collect()),
-        Type::Vec(x) => Type::Vec(Box::new(sub(x))),
-        Type::Option(x) => Type::Option(Box::new(sub(x))),
-        Type::Reference(x) => Type::Reference(Box::new(sub(x))),
-        Type::MutableReference(x) => Type::MutableReference(Box::new(sub(x))),
-        Type::Array(x, n) => Type::Array(Box::new(sub(x)), *n),
-        Type::Result(a, b) => Type::Result(Box::new(sub(a)), Box::new(sub(b))),
-        Type::Tuple(xs) => Type::Tuple(xs.iter().map(sub).collect()),
         other => other.clone(),
     }
 }

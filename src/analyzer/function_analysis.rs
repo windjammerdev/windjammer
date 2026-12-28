@@ -1598,7 +1598,7 @@ impl<'ast> Analyzer<'ast> {
             string_ref_string_formal_params: None,
             field_extract_params,
             forwarding_borrow_params: None,
-        }
+        }.with_declared_type_parameters(&func.decl.type_params)
     }
 
     /// Register all analyzed trait methods into a signature registry under

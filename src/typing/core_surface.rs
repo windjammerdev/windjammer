@@ -501,8 +501,8 @@ impl CoreSurface {
         // An unfixed generic (no receiver argument, no turbofish) stays generic.
         let args: Vec<Type> = args.into_iter().zip(&names).map(|(a, n)| if a == Type::Infer { Type::Generic(n.clone()) } else { a }).collect();
         Some(MethodSig {
-            params: params.iter().map(|p| substitute(p, &names, &args)).collect(),
-            ret: ret.map(|r| substitute(&r, &names, &args)),
+            params: params.iter().map(|p| p.substitute(&names, &args)).collect(),
+            ret: ret.map(|r| r.substitute(&names, &args)),
         })
     }
 }
@@ -613,26 +613,6 @@ impl CoreSurface {
     /// The numeric surface declares `method` to return the receiver's own type (`fn wrapping_mul(self, rhs: T) -> T`).
     pub fn numeric_method_returns_receiver(&self, float: bool, method: &str) -> bool {
         self.numeric_method(float, method).is_some_and(|(_, ret)| ret.as_ref().is_some_and(is_receiver_type))
-    }
-}
-
-fn substitute(t: &Type, names: &[String], args: &[Type]) -> Type {
-    let lookup = |n: &str| names.iter().position(|g| g == n).and_then(|i| args.get(i).cloned());
-    let sub = |x: &Type| Box::new(substitute(x, names, args));
-    match t {
-        Type::Custom(n) | Type::Generic(n) => lookup(n).unwrap_or_else(|| t.clone()),
-        Type::Reference(x) => Type::Reference(sub(x)),
-        Type::MutableReference(x) => Type::MutableReference(sub(x)),
-        Type::Option(x) => Type::Option(sub(x)),
-        Type::Vec(x) => Type::Vec(sub(x)),
-        Type::Result(a, b) => Type::Result(sub(a), sub(b)),
-        Type::Parameterized(n, xs) => Type::Parameterized(n.clone(), xs.iter().map(|x| substitute(x, names, args)).collect()),
-        Type::Tuple(xs) => Type::Tuple(xs.iter().map(|x| substitute(x, names, args)).collect()),
-        Type::FunctionPointer { params, return_type } => Type::FunctionPointer {
-            params: params.iter().map(|x| substitute(x, names, args)).collect(),
-            return_type: return_type.as_ref().map(|r| sub(r)),
-        },
-        other => other.clone(),
     }
 }
 

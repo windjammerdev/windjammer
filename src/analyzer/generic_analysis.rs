@@ -1,8 +1,24 @@
 //! Generic type parameter and `impl Trait` handling for ownership / signatures.
 
-use crate::parser::Type;
+use crate::parser::{Type, TypeParam};
 
-use super::Analyzer;
+use super::{Analyzer, FunctionSignature};
+
+impl FunctionSignature {
+    /// The signature with each type parameter the function declares (`fn keep<T>`) spelled as `Type::Generic`, so a
+    /// reader tells a type parameter from a type named `T` by the declaration.
+    pub(super) fn with_declared_type_parameters(mut self, declared: &[TypeParam]) -> Self {
+        if declared.is_empty() {
+            return self;
+        }
+        let names: Vec<String> = declared.iter().map(|p| p.name.clone()).collect();
+        let generics: Vec<Type> = names.iter().cloned().map(Type::Generic).collect();
+        for t in self.param_types.iter_mut().chain(&mut self.formal_param_types).chain(&mut self.return_type) {
+            *t = t.substitute(&names, &generics);
+        }
+        self
+    }
+}
 
 impl<'ast> Analyzer<'ast> {
     /// Check if a type is a generic type parameter (like T, G, S, T1, T2, etc.)

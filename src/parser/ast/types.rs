@@ -95,6 +95,27 @@ impl BuiltinContainer {
 }
 
 impl Type {
+    /// This type with each type parameter `names[i]` replaced by `args[i]`.
+    pub fn substitute(&self, names: &[String], args: &[Type]) -> Type {
+        let sub = |x: &Type| Box::new(x.substitute(names, args));
+        let all = |xs: &[Type]| xs.iter().map(|x| x.substitute(names, args)).collect::<Vec<_>>();
+        match self {
+            Type::Custom(n) | Type::Generic(n) => names.iter().position(|g| g == n).and_then(|i| args.get(i)).unwrap_or(self).clone(),
+            Type::Reference(x) => Type::Reference(sub(x)),
+            Type::MutableReference(x) => Type::MutableReference(sub(x)),
+            Type::Option(x) => Type::Option(sub(x)),
+            Type::Vec(x) => Type::Vec(sub(x)),
+            Type::Array(x, n) => Type::Array(sub(x), *n),
+            Type::Result(a, b) => Type::Result(sub(a), sub(b)),
+            Type::Parameterized(n, xs) => Type::Parameterized(n.clone(), all(xs)),
+            Type::Tuple(xs) => Type::Tuple(all(xs)),
+            Type::FunctionPointer { params, return_type } => {
+                Type::FunctionPointer { params: all(params), return_type: return_type.as_deref().map(sub) }
+            }
+            other => other.clone(),
+        }
+    }
+
     /// Family of a `Vec` / map type, whether spelled as the dedicated variant or `Parameterized`.
     pub fn builtin_container(&self) -> Option<BuiltinContainer> {
         match self {

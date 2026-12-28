@@ -1584,7 +1584,7 @@ impl SignatureRegistry {
             string_ref_string_formal_params: None,
             field_extract_params: None,
             forwarding_borrow_params: None,
-        }
+        }.with_declared_type_parameters(&func.type_params)
     }
 
     /// Returns true when every ownership difference between `base` and `refined`

@@ -22,7 +22,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     if let (true, Some(recv)) = (sig.has_self_receiver, receiver) {
                         self.cs.add_because(Constraint::TypeEquals(result, recv), tagged("TY-CALL-RESULT"));
                     }
-                } else if base != BaseType::Inferred {
+                } else if base != BaseType::Inferred && !numeric::contains_generic(ret) {
+                    // (a return type that mentions a type parameter is related by structure: `bind_generic_result`)
                     self.cs.add_because(Constraint::TypeIs(result, base), tagged("TY-CALL-RESULT"));
                 }
                 let ret_own = self.ownership_mode_to_owned(sig.return_ownership);
