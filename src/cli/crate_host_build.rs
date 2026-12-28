@@ -67,7 +67,7 @@ fn profile_section(profile: &str) -> String {
 /// The host signatures of the surfaced crates `texts` names, as `entry` sees them, and of every crate whose types
 /// those surfaces import (`use probe::{Device}`: the host serves `probe::Device`'s methods too). Functions whose
 /// types cannot cross are left out (a call to one stays a preflight report naming it); the second value lists why.
-pub fn signatures(
+pub(crate) fn signatures(
     project_root: &Path,
     entry: Entry,
     texts: &[String],
@@ -330,7 +330,7 @@ pub fn host_for_path(
     out: super::run::Output,
     log: &mut dyn FnMut(&str),
 ) -> Result<Option<CrateHost>, String> {
-    host_near(path, Entry::Test, false, out, log)
+    host_of(test_near(path), out, log)
 }
 
 /// The run host for `wj repl`, where the program is typed later: every surfaced `[dependencies]` crate of the project
@@ -340,19 +340,32 @@ pub fn host_for_repl(
     out: super::run::Output,
     log: &mut dyn FnMut(&str),
 ) -> Result<Option<CrateHost>, String> {
-    host_near(path, Entry::Run, true, out, log)
+    host_of(repl_near(path), out, log)
 }
 
-fn host_near(
-    path: &Path,
+/// What a host for the project around a path is built from: the project root, the entry, and texts naming the crates.
+#[derive(Debug)]
+struct Near {
+    root: std::path::PathBuf,
     entry: Entry,
-    every_crate: bool,
-    out: super::run::Output,
-    log: &mut dyn FnMut(&str),
-) -> Result<Option<CrateHost>, String> {
+    texts: Vec<String>,
+}
+
+/// `wj test --interpret`: a test entry over the crates the project's `.wj` files name.
+fn test_near(path: &Path) -> Option<Near> {
+    near(path, Entry::Test, false)
+}
+
+/// `wj repl`: a run entry over every surfaced crate the entry sees.
+fn repl_near(path: &Path) -> Option<Near> {
+    near(path, Entry::Run, true)
+}
+
+/// `None` outside a project.
+fn near(path: &Path, entry: Entry, every_crate: bool) -> Option<Near> {
     let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let start = if abs.is_file() { abs.parent().unwrap_or(&abs) } else { &abs };
-    let Some(root) = crate::module_system::project::find_manifest_dir(start) else { return Ok(None) };
+    let root = crate::module_system::project::find_manifest_dir(start)?;
     let texts = if every_crate {
         crate::package::rust_surface::load(&root, entry)
             .names
@@ -362,8 +375,17 @@ fn host_near(
     } else {
         project_texts(&root)
     };
+    Some(Near { root, entry, texts })
+}
+
+fn host_of(
+    near: Option<Near>,
+    out: super::run::Output,
+    log: &mut dyn FnMut(&str),
+) -> Result<Option<CrateHost>, String> {
+    let Some(n) = near else { return Ok(None) };
     // tests and the REPL attach no host bridge
-    let p = ensure(&root, entry, &texts, &|_| false, out, log)?;
+    let p = ensure(&n.root, n.entry, &n.texts, &|_| false, out, log)?;
     Ok(p.map(Prepared::into_host))
 }
 
@@ -475,6 +497,22 @@ mod tests {
             &["fn main() { probe::open(\"x\") }\n".to_string()],
         );
         assert!(!run.is_empty() && !gen::host_source("k", &run).contains("probe_testing"));
+    }
+
+    #[test]
+    fn the_repl_host_is_a_run_entry_without_dev_dependencies_and_the_test_host_is_a_test_entry() {
+        let tmp = dev_project();
+        let app = tmp.path().join("app");
+        let repl = repl_near(&app).expect("a project");
+        assert_eq!(repl.entry, Entry::Run, "{repl:?}");
+        assert_eq!(repl.texts, ["use probe"], "{repl:?}");
+        let (sigs, _) = signatures(&repl.root, repl.entry, &repl.texts);
+        assert!(
+            !sigs.is_empty() && sigs.iter().all(|s| !s.path().starts_with("probe_testing::")),
+            "{sigs:?}"
+        );
+        assert_eq!(test_near(&app).expect("a project").entry, Entry::Test);
+        assert!(repl_near(tmp.path()).is_none(), "no wj.toml above the temp root");
     }
 
     #[test]

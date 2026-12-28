@@ -190,6 +190,37 @@ fn a_run_calling_a_dev_dependency_is_refused_naming_it() {
     assert_refused_as_dev_dependency(&build);
 }
 
+/// Every compiled path refuses a program file that calls the dev-dependency with WJ0224 before it writes code or the
+/// test view of the surface metadata (the compiler's crate metadata includes `[dev-dependencies]` surfaces).
+#[test]
+fn every_compiled_path_refuses_a_program_calling_a_dev_dependency_before_writing_code() {
+    let p = Project::new(DEV_MAIN);
+    let out = p.root.join("out");
+    let o = out.to_str().unwrap();
+    let paths: [&[&str]; 6] = [
+        &["build", "src/main.wj", "-o", o, "--no-cargo"],
+        &["build", "src", "-o", o, "--no-cargo"],
+        &["build", ".", "-o", o, "--no-cargo", "--json"],
+        &["build", "src/main.wj", "-o", o, "--no-cargo", "--library"],
+        &["run", "--compiled", "--no-lint"],
+        &["test", "--compiled", "tests"],
+    ];
+    for args in paths {
+        let r = p.wj(args);
+        assert_refused_as_dev_dependency(&r);
+        assert!(text(&r).contains("WJ0224"), "{args:?}\n{}", text(&r));
+        let written: Vec<_> = walk(&out).into_iter().filter(|f| f.extension().is_some_and(|e| e == "rs")).collect();
+        assert!(written.is_empty(), "{args:?} wrote code: {written:?}");
+        let metadata = p.root.join(".wj-cache/rust-surfaces/probe_testing/metadata.json");
+        assert!(!metadata.exists(), "{args:?} wrote the test view of the surface metadata");
+    }
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    rd.flatten().map(|e| e.path()).flat_map(|p| if p.is_dir() { walk(&p) } else { vec![p] }).collect()
+}
+
 #[test]
 fn the_run_host_shim_never_names_the_dev_dependency_and_the_test_host_does() {
     let p = Project::new(RUN_MAIN);
