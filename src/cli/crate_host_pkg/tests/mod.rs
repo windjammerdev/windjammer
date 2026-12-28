@@ -336,11 +336,15 @@ fn warnings_without_a_host(root: &Path) -> Vec<String> {
         "the package needs a host build"
     );
     let mut lines = Vec::new();
-    let host =
-        crate::cli::crate_host_build::ensure(root, crate::package::Entry::Run, &[], &unbridged, Output::default(), &mut |l| {
-            lines.push(l.to_string())
-        })
-        .unwrap();
+    let host = crate::cli::crate_host_build::ensure(
+        root,
+        crate::package::Entry::Run,
+        &[],
+        &unbridged,
+        Output::default(),
+        &mut |l| lines.push(l.to_string()),
+    )
+    .unwrap();
     assert!(host.is_none());
     lines
 }
