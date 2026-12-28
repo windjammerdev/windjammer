@@ -8,8 +8,9 @@
 //! when the ecosystem is checked out. That the hot calls of such a suite are compiled once is a count no machine changes:
 //! `importcall` and `fieldrecv` in `interpreter_fast_paths_test.rs`.
 
-/// The budget (optimized builds only: a debug `wj` is many times slower and says nothing about it).
-#[cfg(not(debug_assertions))]
+/// The budget (optimized builds only: a debug `wj` is many times slower and says nothing about it). Unix only: the CPU
+/// time of a run is read with `getrusage`, which other systems do not have.
+#[cfg(all(unix, not(debug_assertions)))]
 mod timed {
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -113,6 +114,15 @@ mod timed {
         }
     }
 
+    /// CPU seconds (user + system) of every child process this test has waited for.
+    fn children_cpu() -> f64 {
+        // SAFETY: `getrusage` only writes the struct it is given
+        let mut u: libc::rusage = unsafe { std::mem::zeroed() };
+        assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_CHILDREN, &mut u) }, 0);
+        let secs = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
+        secs(u.ru_utime) + secs(u.ru_stime)
+    }
+
     /// Edit the last source file of `dir` that is no test, then run its interpreted suite, as `r4.py::warm_loop` does.
     /// The least CPU time of the runs after the first.
     fn warm_loop(dir: &Path) -> f64 {
@@ -124,24 +134,21 @@ mod timed {
         for k in 0..=RUNS {
             let text = std::fs::read_to_string(&edited).unwrap();
             std::fs::write(&edited, format!("{text}\n// edit {k}\n")).unwrap();
-            let o = Command::new("/usr/bin/time")
-                .args(["-p", WJ, "test", "--interpret"])
+            let before = children_cpu();
+            let o = Command::new(WJ)
+                .args(["test", "--interpret"])
                 .arg(dir)
                 .current_dir(dir)
                 .output()
-                .expect("run /usr/bin/time");
-            let err = String::from_utf8_lossy(&o.stderr);
+                .expect("run wj");
+            let cpu = children_cpu() - before;
             assert!(
                 o.status.success(),
-                "{}\n{err}",
-                String::from_utf8_lossy(&o.stdout)
+                "{}\n{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
             );
-            let cpu: f64 = err
-                .lines()
-                .filter_map(|l| l.strip_prefix("user ").or_else(|| l.strip_prefix("sys ")))
-                .map(|v| v.trim().parse::<f64>().expect("seconds"))
-                .sum();
-            assert!(cpu > 0.0, "no times in:\n{err}");
+            assert!(cpu > 0.0, "the run took no CPU time");
             if k > 0 {
                 least = least.min(cpu);
             }
