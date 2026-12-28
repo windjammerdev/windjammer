@@ -634,7 +634,12 @@ pub fn run_specs_simulated(specs: Vec<TestSpec>, sim: Option<SimRun>) -> Vec<Tes
 
 /// `run_specs_simulated` with the crate host for the project's Rust crate calls (ADR-0031): one host process
 /// serves every test of the run.
-pub fn run_specs_with(specs: Vec<TestSpec>, sim: Option<SimRun>, crates: Option<super::crate_host::CrateHost>, switches: JitSwitches) -> Vec<TestResult> {
+pub fn run_specs_with(
+    specs: Vec<TestSpec>,
+    sim: Option<SimRun>,
+    crates: Option<super::crate_host::CrateHost>,
+    switches: JitSwitches,
+) -> Vec<TestResult> {
     run_specs_debugged(specs, sim, crates, switches, None, None)
 }
 

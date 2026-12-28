@@ -82,11 +82,16 @@ pub fn test_programs_counted(files: &[PathBuf]) -> Result<(Vec<Program>, WorkCou
         match sources::package_crate_root(file) {
             Some((root, entry)) => {
                 if !packages.iter().any(|(r, _, _)| *r == root) {
-                    let all: Vec<PathBuf> = sources::program_sources(&root, &entry)?.into_iter().map(|s| s.file).collect();
+                    let all: Vec<PathBuf> = sources::program_sources(&root, &entry)?
+                        .into_iter()
+                        .map(|s| s.file)
+                        .collect();
                     let seen = all.iter().map(|f| memo.canon(f)).collect();
                     packages.push((root.clone(), all, seen));
                 }
-                let Some((_, all, seen)) = packages.iter_mut().find(|(r, _, _)| *r == root) else { continue };
+                let Some((_, all, seen)) = packages.iter_mut().find(|(r, _, _)| *r == root) else {
+                    continue;
+                };
                 for f in super::files::collect_in(file, &memo)? {
                     if seen.insert(memo.canon(&f)) {
                         all.push(f);

@@ -78,7 +78,13 @@ impl Collected<'_> {
 
     /// Look `name` up in `module` leniently; every item only the implicit rule found is a gap. The flag says the
     /// explicit rule finds the name too.
-    fn lookup_noting(&self, module: DefId, name: &str, ns: Ns, gaps: &mut Vec<Gap>) -> (Vec<Found>, bool) {
+    fn lookup_noting(
+        &self,
+        module: DefId,
+        name: &str,
+        ns: Ns,
+        gaps: &mut Vec<Gap>,
+    ) -> (Vec<Found>, bool) {
         let lenient = self.lookup_in_module(module, name, ns, &mut super::lookup_walk::Walk::new());
         if lenient.is_empty() {
             return (lenient, false);
