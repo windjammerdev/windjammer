@@ -14,11 +14,15 @@
 //! `fn sqrt` of the same module) is an error in every engine. Before, the resolver silently took the program's item, so
 //! which `sqrt` a call meant depended on a rule the reader could not see in the file.
 //!
-//! The rule lives in the shared resolver (`resolve::std_glob_clashes`) and is reported by the std path check, so
-//! `wj check`, `wj build` (every backend) and `wj run --interpret` stop on the same diagnostic.
+//! WJ0215 too for a name the program uses that two module-level globs offer (two program globs, two std globs, or one of
+//! each): it is reported at the use. A name two globs offer that the program never uses is fine.
+//!
+//! The rules live in the shared resolver (`resolve::std_glob_clashes`, `resolve::glob_use_clashes`) and are reported by
+//! the std path check, so `wj check`, `wj build` (every backend) and `wj run --interpret` stop on the same diagnostic.
 //!
 //! Controls:
 //! - the same program without the glob compiles;
+//! - two globs offering a name the program does not use compile;
 //! - an explicit named import (`use std::math::sqrt`) next to a local `sqrt` is not this rule: an explicit import is not
 //!   a glob, and today the resolver takes the program's item for it, as it did before (this test pins that rule);
 //! - a glob in a function body is not judged (the body is its own innermost scope).
@@ -56,17 +60,15 @@ fn lone(source: &str) -> tempfile::TempDir {
     dir
 }
 
-fn assert_refused(what: &str, (ok, out): (bool, String), at: &str, std_path: &str) {
+/// `at` is where the clash is reported (the program's definition, or the use two globs offer a name to); `names` are the
+/// paths the diagnostic names (the std path, and each glob's candidate).
+fn assert_refused(what: &str, (ok, out): (bool, String), at: &str, names: &[&str]) {
     assert!(!ok, "{what} must refuse the clash:\n{out}");
-    assert!(out.contains("WJ0215"), "{what} names the code:\n{out}");
-    assert!(
-        out.contains(at),
-        "{what} names the program's definition ({at}):\n{out}"
-    );
-    assert!(
-        out.contains(std_path),
-        "{what} names the std path ({std_path}):\n{out}"
-    );
+    assert!(out.contains("error[WJ0215]"), "{what} reports the error:\n{out}");
+    assert!(out.contains(at), "{what} names the place ({at}):\n{out}");
+    for name in names {
+        assert!(out.contains(name), "{what} names `{name}`:\n{out}");
+    }
 }
 
 #[test]
@@ -76,7 +78,7 @@ fn a_function_clashing_with_a_std_glob_fails_check() {
         "wj check",
         wj(dir.path(), &["check", "main.wj"]),
         "main.wj:3",
-        "std::math::sqrt",
+        &["std::math::sqrt"],
     );
 }
 
@@ -87,7 +89,7 @@ fn a_struct_clashing_with_a_std_glob_fails_check() {
         "wj check",
         wj(dir.path(), &["check", "main.wj"]),
         "main.wj:3",
-        "std::json::Value",
+        &["std::json::Value"],
     );
 }
 
@@ -99,7 +101,7 @@ fn the_clash_fails_wj_build_before_anything_is_generated() {
     ] {
         let dir = lone(src);
         let res = wj(dir.path(), &["build", "main.wj", "-o", "out", "--no-cargo"]);
-        assert_refused(&format!("wj build ({name})"), res, "main.wj:3", std_path);
+        assert_refused(&format!("wj build ({name})"), res, "main.wj:3", &[std_path]);
         assert!(
             !dir.path().join("out").join("main.rs").exists(),
             "{name}: nothing is generated"
@@ -141,10 +143,11 @@ fn a_clash_in_a_project_module_names_that_file() {
         "wj check",
         wj(dir.path(), &["check"]),
         "server.wj:3",
-        "std::http::serve",
+        &["std::http::serve"],
     );
 }
 
+/// Two globs offer the used `sqrt` (a program glob and a std glob): reported at the use, naming both.
 #[test]
 fn a_name_another_program_glob_brings_in_clashes_too() {
     let src = "mod shapes {\n    pub fn sqrt(x: float) -> float {\n        x\n    }\n}\n\nuse shapes::*\nuse std::math::*\n\nfn main() {\n    println(\"${sqrt(4.0)}\")\n}\n";
@@ -152,8 +155,8 @@ fn a_name_another_program_glob_brings_in_clashes_too() {
     assert_refused(
         "wj check",
         wj(dir.path(), &["check", "main.wj"]),
-        "main.wj:2",
-        "std::math::sqrt",
+        "main.wj:11",
+        &["shapes::sqrt", "std::math::sqrt"],
     );
 }
 
@@ -187,10 +190,12 @@ fn control_a_prelude_type_named_like_a_std_glob_item_compiles() {
     assert!(ok && !out.contains("WJ0215"), "{out}");
 }
 
+/// `std::time` declares `format`, a prelude name: its glob never brings `format` in, so a local `fn format` does not
+/// clash. (`std::io`, used here before, is no longer a module a program may glob, and declared no `println` to clash.)
 #[test]
 fn control_a_prelude_function_named_like_a_std_glob_item_compiles() {
     let dir = lone(
-        "use std::io::*\n\nfn println(s: string) {\n}\n\nfn main() {\n    println(\"x\")\n}\n",
+        "use std::time::*\n\nfn format(s: string) -> string {\n    s\n}\n\nfn main() {\n    println(format(\"x\"))\n}\n",
     );
     let (ok, out) = wj(dir.path(), &["check", "main.wj"]);
     assert!(ok && !out.contains("WJ0215"), "{out}");
@@ -228,4 +233,48 @@ fn control_a_glob_in_a_function_body_is_not_judged() {
     let dir = lone("fn sqrt(x: float) -> float {\n    x\n}\n\nfn main() {\n    use std::math::*\n    println(\"${PI}\")\n}\n");
     let (_, out) = wj(dir.path(), &["check", "main.wj"]);
     assert!(!out.contains("WJ0215"), "{out}");
+}
+
+const TWO_PROGRAM_GLOBS: &str = "mod a {\n    pub fn pick() -> int {\n        1\n    }\n}\n\nmod b {\n    pub fn pick() -> int {\n        2\n    }\n}\n\nuse a::*\nuse b::*\n\nfn main() {\n    println(\"${pick()}\")\n}\n";
+const TWO_STD_GLOBS: &str = "use std::strings::*\nuse std::regex::*\n\nfn main() {\n    let parts = split(\"a,b\", \",\")\n    println(\"${parts.len()}\")\n}\n";
+
+/// Both checks a program that two globs offer a used name to must fail: `wj check`, and `wj run --interpret`, which
+/// must not run it either.
+fn assert_use_refused(src: &str, at: &str, names: &[&str]) {
+    let dir = lone(src);
+    assert_refused("wj check", wj(dir.path(), &["check", "main.wj"]), at, names);
+    let (ok, out) = wj(dir.path(), &["run", "--interpret", "--no-lint", "main.wj"]);
+    assert!(!ok && out.contains("error[WJ0215]"), "the interpreter refuses it too:\n{out}");
+}
+
+/// Two program globs offer the `pick` the program calls: which one it means is not written anywhere, so the use is an
+/// error (must fail at 3872470d: the resolver's `Res::Ambiguous` was only a shadow-mode count).
+#[test]
+fn two_program_globs_offering_a_used_name_are_refused() {
+    assert_use_refused(TWO_PROGRAM_GLOBS, "main.wj:17", &["a::pick", "b::pick"]);
+}
+
+/// `std::strings` and `std::regex` both declare `split`: with both globbed, a call of `split` is an error (must fail at
+/// 3872470d: a std glob's name was never a candidate, so the last glob silently won).
+#[test]
+fn two_std_globs_offering_a_used_name_are_refused() {
+    assert_use_refused(TWO_STD_GLOBS, "main.wj:5", &["std::strings::split", "std::regex::split"]);
+}
+
+/// Two globs that offer the same name are fine while the program does not use it: program + program, std + std and
+/// program + std (the last must fail at 3872470d, which judged the program glob's definition, not a use).
+#[test]
+fn control_two_globs_offering_an_unused_name_compile() {
+    let program_and_std = "mod shapes {\n    pub fn sqrt(x: float) -> float {\n        x\n    }\n}\n\nuse shapes::*\nuse std::math::*\n\nfn main() {\n    println(\"${PI}\")\n}\n";
+    for (shape, src) in [
+        ("program + program", TWO_PROGRAM_GLOBS.replace("${pick()}", "ok")),
+        ("std + std", TWO_STD_GLOBS.replace("split(\"a,b\", \",\")", "vec![1, 2]")),
+        ("program + std", program_and_std.to_string()),
+    ] {
+        let dir = lone(&src);
+        let (ok, out) = wj(dir.path(), &["check", "main.wj"]);
+        assert!(ok && !out.contains("WJ0215"), "{shape}: wj check:\n{out}");
+        let (ok, out) = wj(dir.path(), &["build", "main.wj", "-o", "out", "--no-cargo"]);
+        assert!(ok && !out.contains("WJ0215"), "{shape}: wj build:\n{out}");
+    }
 }
