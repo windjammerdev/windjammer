@@ -42,7 +42,9 @@ fn crates_root() -> PathBuf {
 fn names_crate(texts: &[String], krate: &str) -> bool {
     let call = format!("{krate}::");
     let import = format!("use {krate}");
-    texts.iter().any(|t| t.contains(&call) || t.contains(&import))
+    texts
+        .iter()
+        .any(|t| t.contains(&call) || t.contains(&import))
 }
 
 /// The Cargo profile a host for `entry` builds with: a test host keeps debug assertions on (`wj-test-host`, release
@@ -215,7 +217,11 @@ pub fn ensure(
     let mut sigs = Vec::new();
     if !crate::package::rust_surface::load(project_root, entry).is_empty() {
         // the same refresh `wj build` does: crates without a hand-written surface get a generated one (never downloads)
-        for note in crate::package::rust_surface_gen::cache::ensure(project_root, None, crate::toolchain::install::cargo_home().as_deref()) {
+        for note in crate::package::rust_surface_gen::cache::ensure(
+            project_root,
+            None,
+            crate::toolchain::install::cargo_home().as_deref(),
+        ) {
             log(&format!("note: {note}"));
         }
         sigs = signatures(project_root, entry, texts).0;
@@ -262,8 +268,11 @@ pub fn ensure(
     manifest.push('\n');
     manifest.push_str(&profile_section(profile));
     std::fs::write(dir.join("Cargo.toml"), manifest).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("src/main.rs"), gen::host_source(&key, &sigs)).map_err(|e| e.to_string())?;
-    if let Some(lock) = crate::package::rust_surface_gen::locate::lock_files(project_root, None).first() {
+    std::fs::write(dir.join("src/main.rs"), gen::host_source(&key, &sigs))
+        .map_err(|e| e.to_string())?;
+    if let Some(lock) =
+        crate::package::rust_surface_gen::locate::lock_files(project_root, None).first()
+    {
         // the versions the compiled build uses
         let _ = std::fs::copy(lock, dir.join("Cargo.lock"));
     }
@@ -290,7 +299,12 @@ pub fn ensure(
         key.clone()
     });
     if !built.is_file() && exe.is_file() {
-        return Ok(Some(Prepared { exe, key, sigs, stubs })); // a concurrent run built and moved it
+        return Ok(Some(Prepared {
+            exe,
+            key,
+            sigs,
+            stubs,
+        })); // a concurrent run built and moved it
     }
     if !out.status.success() || !built.is_file() {
         return Err(format!("crate host build failed (in {}):\n{}", dir.display(), String::from_utf8_lossy(&out.stderr)));
@@ -364,7 +378,11 @@ fn repl_near(path: &Path) -> Option<Near> {
 /// `None` outside a project.
 fn near(path: &Path, entry: Entry, every_crate: bool) -> Option<Near> {
     let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let start = if abs.is_file() { abs.parent().unwrap_or(&abs) } else { &abs };
+    let start = if abs.is_file() {
+        abs.parent().unwrap_or(&abs)
+    } else {
+        &abs
+    };
     let root = crate::module_system::project::find_manifest_dir(start)?;
     let texts = if every_crate {
         crate::package::rust_surface::load(&root, entry)
@@ -508,11 +526,17 @@ mod tests {
         assert_eq!(repl.texts, ["use probe"], "{repl:?}");
         let (sigs, _) = signatures(&repl.root, repl.entry, &repl.texts);
         assert!(
-            !sigs.is_empty() && sigs.iter().all(|s| !s.path().starts_with("probe_testing::")),
+            !sigs.is_empty()
+                && sigs
+                    .iter()
+                    .all(|s| !s.path().starts_with("probe_testing::")),
             "{sigs:?}"
         );
         assert_eq!(test_near(&app).expect("a project").entry, Entry::Test);
-        assert!(repl_near(tmp.path()).is_none(), "no wj.toml above the temp root");
+        assert!(
+            repl_near(tmp.path()).is_none(),
+            "no wj.toml above the temp root"
+        );
     }
 
     #[test]

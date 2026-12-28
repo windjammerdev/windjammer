@@ -857,10 +857,7 @@ impl Parser {
                         location: self.current_location(),
                     })
                 }
-                _ => {
-                    Err("expected `let`, `struct`, `impl`, or `fn` after `extern`"
-                        .to_string())
-                }
+                _ => Err("expected `let`, `struct`, `impl`, or `fn` after `extern`".to_string()),
             }
         }
     }

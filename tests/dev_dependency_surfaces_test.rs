@@ -90,7 +90,12 @@ struct Project {
 }
 
 fn text(o: &Output) -> String {
-    format!("status {:?}\n--- stdout\n{}\n--- stderr\n{}", o.status.code(), String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+    format!(
+        "status {:?}\n--- stdout\n{}\n--- stderr\n{}",
+        o.status.code(),
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
 }
 
 fn write(path: &Path, body: &str) {
@@ -102,7 +107,10 @@ impl Project {
     fn new(main: &str) -> Project {
         let tmp = tempfile::TempDir::new().unwrap();
         let base = tmp.path();
-        write(&base.join("probe/Cargo.toml"), "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+        write(
+            &base.join("probe/Cargo.toml"),
+            "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
         write(&base.join("probe/src/lib.rs"), PROBE_LIB);
         write(
             &base.join("probe_testing/Cargo.toml"),
@@ -120,7 +128,11 @@ impl Project {
         write(&root.join("src/main.wj"), main);
         let cache = base.join("wjcache");
         std::fs::create_dir_all(&cache).unwrap();
-        Project { _tmp: tmp, root, cache }
+        Project {
+            _tmp: tmp,
+            root,
+            cache,
+        }
     }
 
     fn wj(&self, args: &[&str]) -> Output {
@@ -141,7 +153,9 @@ impl Project {
     /// The crate host build directories in the private cache: `(dir, Cargo.toml, generated shim src/main.rs)`.
     fn hosts(&self) -> Vec<(PathBuf, String, String)> {
         let dir = self.cache.join("host").join("crates");
-        let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
         let mut out: Vec<_> = rd
             .flatten()
             .map(|e| e.path())
@@ -159,8 +173,14 @@ impl Project {
 
 fn assert_refused_as_dev_dependency(o: &Output) {
     let t = text(o);
-    assert!(!o.status.success(), "a run of a program calling probe_testing must be refused\n{t}");
-    assert!(t.contains("probe_testing") && t.contains("dev-dependency"), "the refusal must name probe_testing as a dev-dependency\n{t}");
+    assert!(
+        !o.status.success(),
+        "a run of a program calling probe_testing must be refused\n{t}"
+    );
+    assert!(
+        t.contains("probe_testing") && t.contains("dev-dependency"),
+        "the refusal must name probe_testing as a dev-dependency\n{t}"
+    );
 }
 
 #[test]
@@ -184,7 +204,11 @@ fn a_run_calling_a_dev_dependency_is_refused_naming_it() {
     let p = Project::new(DEV_MAIN);
     assert_refused_as_dev_dependency(&p.wj(&["run", "--interpret", "--no-lint"]));
     let check = p.wj(&["check", "--json", "src/main.wj"]);
-    assert!(String::from_utf8_lossy(&check.stdout).contains("\"WJ0224\""), "{}", text(&check));
+    assert!(
+        String::from_utf8_lossy(&check.stdout).contains("\"WJ0224\""),
+        "{}",
+        text(&check)
+    );
     let out = p.root.join("out");
     let build = p.wj(&["build", ".", "-o", out.to_str().unwrap(), "--no-cargo"]);
     assert_refused_as_dev_dependency(&build);
@@ -209,16 +233,29 @@ fn every_compiled_path_refuses_a_program_calling_a_dev_dependency_before_writing
         let r = p.wj(args);
         assert_refused_as_dev_dependency(&r);
         assert!(text(&r).contains("WJ0224"), "{args:?}\n{}", text(&r));
-        let written: Vec<_> = walk(&out).into_iter().filter(|f| f.extension().is_some_and(|e| e == "rs")).collect();
+        let written: Vec<_> = walk(&out)
+            .into_iter()
+            .filter(|f| f.extension().is_some_and(|e| e == "rs"))
+            .collect();
         assert!(written.is_empty(), "{args:?} wrote code: {written:?}");
-        let metadata = p.root.join(".wj-cache/rust-surfaces/probe_testing/metadata.json");
-        assert!(!metadata.exists(), "{args:?} wrote the test view of the surface metadata");
+        let metadata = p
+            .root
+            .join(".wj-cache/rust-surfaces/probe_testing/metadata.json");
+        assert!(
+            !metadata.exists(),
+            "{args:?} wrote the test view of the surface metadata"
+        );
     }
 }
 
 fn walk(dir: &Path) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    rd.flatten().map(|e| e.path()).flat_map(|p| if p.is_dir() { walk(&p) } else { vec![p] }).collect()
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    rd.flatten()
+        .map(|e| e.path())
+        .flat_map(|p| if p.is_dir() { walk(&p) } else { vec![p] })
+        .collect()
 }
 
 #[test]
@@ -227,7 +264,12 @@ fn the_run_host_shim_never_names_the_dev_dependency_and_the_test_host_does() {
     let run = p.wj(&["run", "--interpret", "--no-lint"]);
     assert!(run.status.success(), "{}", text(&run));
     // the run host is a release build: the `#[cfg(debug_assertions)]` item is compiled out
-    assert_eq!(String::from_utf8_lossy(&run.stdout), "main off\n", "{}", text(&run));
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "main off\n",
+        "{}",
+        text(&run)
+    );
     let run_hosts = p.hosts();
     assert!(!run_hosts.is_empty(), "no run host was built");
     p.set_main(DEV_MAIN);
@@ -245,11 +287,29 @@ fn the_run_host_shim_never_names_the_dev_dependency_and_the_test_host_does() {
     p.set_main(RUN_MAIN);
     let test = p.wj(&["test", "--interpret", "tests"]);
     assert!(test.status.success(), "{}", text(&test));
-    let test_hosts: Vec<_> = p.hosts().into_iter().filter(|h| !hosts.contains(h)).collect();
-    assert_eq!(test_hosts.len(), 1, "one test host: {:?}", test_hosts.iter().map(|h| &h.0).collect::<Vec<_>>());
+    let test_hosts: Vec<_> = p
+        .hosts()
+        .into_iter()
+        .filter(|h| !hosts.contains(h))
+        .collect();
+    assert_eq!(
+        test_hosts.len(),
+        1,
+        "one test host: {:?}",
+        test_hosts.iter().map(|h| &h.0).collect::<Vec<_>>()
+    );
     let (dir, manifest, shim) = &test_hosts[0];
-    assert!(shim.contains("::probe_testing::open_fake(") && shim.contains("impl Wire for ::probe::Device"), "{}\n{shim}", dir.display());
-    assert!(manifest.contains("probe_testing") && manifest.contains("debug-assertions = true"), "{}\n{manifest}", dir.display());
+    assert!(
+        shim.contains("::probe_testing::open_fake(")
+            && shim.contains("impl Wire for ::probe::Device"),
+        "{}\n{shim}",
+        dir.display()
+    );
+    assert!(
+        manifest.contains("probe_testing") && manifest.contains("debug-assertions = true"),
+        "{}\n{manifest}",
+        dir.display()
+    );
 }
 
 #[test]
@@ -257,16 +317,35 @@ fn a_release_build_compiles_the_debug_assertions_item_out() {
     let p = Project::new(RUN_MAIN);
     let out = p.root.join("out");
     // the program file: `wj build .` of a project with a `tests/` directory lays out `src/` and `tests/` instead
-    let o = p.wj(&["build", "src/main.wj", "-o", out.to_str().unwrap(), "--no-cargo"]);
+    let o = p.wj(&[
+        "build",
+        "src/main.wj",
+        "-o",
+        out.to_str().unwrap(),
+        "--no-cargo",
+    ]);
     assert!(o.status.success(), "{}", text(&o));
-    let target = std::env::var_os("WJ_INTEROP_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| p.root.join("target"));
+    let target = std::env::var_os("WJ_INTEROP_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| p.root.join("target"));
     let run = Command::new("cargo")
-        .args(["run", "--release", "--quiet", "--offline", "--manifest-path"])
+        .args([
+            "run",
+            "--release",
+            "--quiet",
+            "--offline",
+            "--manifest-path",
+        ])
         .arg(out.join("Cargo.toml"))
         .env("CARGO_TARGET_DIR", &target)
         .env("CARGO_PROFILE_RELEASE_LTO", "false")
         .output()
         .unwrap();
     assert!(run.status.success(), "{}", text(&run));
-    assert_eq!(String::from_utf8_lossy(&run.stdout), "main off\n", "{}", text(&run));
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "main off\n",
+        "{}",
+        text(&run)
+    );
 }
