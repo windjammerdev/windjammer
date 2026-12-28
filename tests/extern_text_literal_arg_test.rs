@@ -163,6 +163,28 @@ pub fn show() -> i32 {
     }
 }
 
+/// A module-qualified call resolved to a non-extern declaration is decided by that declaration: an extern of the same
+/// simple name in another module (`ffi::draw_label`) does not make `render::draw_label` an extern call.
+#[test]
+fn a_qualified_non_extern_callee_ignores_an_extern_homonym_in_another_module() {
+    let source = r#"
+pub fn show() -> i32 {
+    render::draw_label("hello")
+}
+"#;
+    let generated = compile_with(
+        source,
+        &[
+            ("render::draw_label", text_fn_sig("draw_label", false, None)),
+            ("ffi::draw_label", text_fn_sig("draw_label", true, None)),
+        ],
+    );
+    assert!(
+        !generated.contains("string_to_ffi"),
+        "render::draw_label is not extern; the ffi homonym must not vote. Got:\n{generated}"
+    );
+}
+
 /// A lowercase module-qualified call whose signature is found only under another module's key (`render::draw_label`
 /// registered for the call `ffi::draw_label`) is decided by that signature's declared `is_extern`: an extern
 /// declaration makes it an `unsafe` call.
