@@ -1,8 +1,9 @@
 //! The public device: validated, handle-based, backend-agnostic.
 //!
-//! Handle lifetime (the resident-handle gate): a `Handle` is an index plus a generation. `release`
-//! frees the backend resource and bumps the generation, so a stale copy of the handle is an `Err`,
-//! never another resource's data. A slot whose generation would pass `u32::MAX` is retired, never reused, so
+//! Handle lifetime (the resident-handle gate): a `Handle` is a plain value, the serial of the device that issued it plus
+//! a slot index and a generation. Every use checks all three (and the resource kind): a handle from another device, a
+//! forged one and a stale one are each an `Err`, never another resource's data. `release` frees the backend resource
+//! and bumps the generation. A slot whose generation would pass `u32::MAX` is retired, never reused, so
 //! a wrapped generation can not resurrect an old handle. Dropping the `Device` releases everything.
 //!
 //! Every size a caller supplies is checked here, with checked arithmetic and against the backend's `Limits`,
@@ -12,11 +13,34 @@ use crate::adapter::check_adapter;
 use crate::backend::*;
 use crate::formats::*;
 use crate::readback::strip_row_padding;
+use crate::wgsl_scan::workgroup_size;
+use std::sync::atomic::{AtomicU32, Ordering};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A resource of one `Device`, by value. Copying it does not copy the resource; `Device::release` frees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Handle {
-    index: u32,
-    generation: u32,
+    /// Serial of the device that issued it (process-wide, never reused).
+    pub device: u32,
+    pub index: u32,
+    pub generation: u32,
+}
+
+/// The next device serial of this process. Serials start at 1, so a zeroed handle never names a device.
+static NEXT_DEVICE: AtomicU32 = AtomicU32::new(1);
+
+/// Take the next serial from `counter`: an `Err` once the serials are spent, never a wrap that would let two devices
+/// share one (and accept each other's handles).
+fn take_serial(counter: &AtomicU32) -> Result<u32, String> {
+    let mut current = counter.load(Ordering::Relaxed);
+    loop {
+        let next = current.checked_add(1).ok_or_else(|| {
+            "device serials exhausted: this process has opened u32::MAX devices".to_string()
+        })?;
+        match counter.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return Ok(current),
+            Err(seen) => current = seen,
+        }
+    }
 }
 
 struct Slot {
@@ -25,10 +49,25 @@ struct Slot {
     /// Texture facts the device needs after creation (size is checked here, not in the backend).
     tex: Option<TextureDesc>,
     buf_size: u64,
+    /// Kind of a buffer (storage buffers count against `max_storage_buffers_per_stage`).
+    buf_kind: Option<BufferKind>,
+    /// Source of a shader, read for the workgroup-size limits of its compute entry points.
+    wgsl: Option<String>,
+}
+
+/// What a slot holds besides the backend resource.
+#[derive(Default)]
+struct Extra {
+    tex: Option<TextureDesc>,
+    buf_size: u64,
+    buf_kind: Option<BufferKind>,
+    wgsl: Option<String>,
 }
 
 pub struct Device {
     backend: Box<dyn Backend>,
+    /// This device's serial: every handle it issues carries it.
+    serial: u32,
     limits: Limits,
     slots: Vec<Slot>,
     free: Vec<u32>,
@@ -64,19 +103,21 @@ impl Device {
     /// Open a device on a backend. A software adapter is refused here (gate G2).
     pub fn new(backend: Box<dyn Backend>) -> Result<Device, String> {
         check_adapter(&backend.info())?;
-        Ok(Device::with_backend(backend))
+        Device::with_backend(backend)
     }
 
     /// A device on `backend` with no adapter check: only `new` (after the check) and the test switch call it.
-    fn with_backend(backend: Box<dyn Backend>) -> Device {
+    fn with_backend(backend: Box<dyn Backend>) -> Result<Device, String> {
         let limits = backend.limits();
-        Device {
+        let serial = take_serial(&NEXT_DEVICE)?;
+        Ok(Device {
             backend,
+            serial,
             limits,
             slots: Vec::new(),
             free: Vec::new(),
             slot_limit: u32::MAX as usize,
-        }
+        })
     }
 
     /// Open the best hardware GPU on this machine (gate G2: a software adapter is an `Err`).
@@ -91,9 +132,9 @@ impl Device {
     #[cfg(feature = "software-adapter-for-tests")]
     #[doc(hidden)]
     pub fn open_allowing_software() -> Result<Device, String> {
-        Ok(Device::with_backend(Box::new(
+        Device::with_backend(Box::new(
             crate::wgpu_backend::WgpuBackend::open_allowing_software()?,
-        )))
+        ))
     }
 
     /// Debug builds only: process-wide counts kept by the real backend's device lifecycle (see `LifecycleCounters`).
@@ -104,39 +145,19 @@ impl Device {
         crate::wgpu_backend::lifecycle_counters()
     }
 
-    /// True where shaders can use native 64-bit floats.
-    pub fn supports_native_f64(&self) -> bool {
-        self.backend.supports_native_f64()
-    }
-
-    /// Optional features and extra limits of the adapter (shader-f16, f64, timestamps, compute limits).
-    pub fn caps(&self) -> AdapterCaps {
-        self.backend.caps()
-    }
-
-    /// True where shaders can use half-precision floats (`shader-f16`).
-    pub fn supports_shader_f16(&self) -> bool {
-        self.backend.caps().shader_f16
-    }
-
-    /// `shader-f16` is required by downstream compute projects: an `Err` naming the adapter when it is missing.
-    pub fn require_shader_f16(&self) -> Result<(), String> {
-        if self.supports_shader_f16() {
-            Ok(())
-        } else {
-            Err(format!(
-                "adapter \"{}\" does not support the required shader-f16 feature",
-                self.backend.info().name
-            ))
-        }
-    }
-
-    pub fn adapter_name(&self) -> String {
-        self.backend.info().name
-    }
-
+    /// The adapter this device runs on.
     pub fn adapter_info(&self) -> AdapterInfo {
         self.backend.info()
+    }
+
+    /// The limits this device enforces: every field is checked before a backend sees a request.
+    pub fn limits(&self) -> Limits {
+        self.limits
+    }
+
+    /// The optional features enabled on this device.
+    pub fn features(&self) -> Features {
+        self.backend.features()
     }
 
     /// Number of live resources the backend holds (for the lifetime gate).
@@ -146,13 +167,25 @@ impl Device {
 
     /// Hand out a handle for a backend resource. When no handle can be issued the backend resource is
     /// released again and the caller gets an `Err`.
-    fn alloc(&mut self, kind: ResourceKind, id: u64, tex: Option<TextureDesc>, buf_size: u64) -> Result<Handle, String> {
+    fn alloc(&mut self, kind: ResourceKind, id: u64, extra: Extra) -> Result<Handle, String> {
+        let Extra {
+            tex,
+            buf_size,
+            buf_kind,
+            wgsl,
+        } = extra;
         if let Some(index) = self.free.pop() {
             let slot = &mut self.slots[index as usize];
             slot.live = Some((kind, id));
             slot.tex = tex;
             slot.buf_size = buf_size;
-            return Ok(Handle { index, generation: slot.generation });
+            slot.buf_kind = buf_kind;
+            slot.wgsl = wgsl;
+            return Ok(Handle {
+                device: self.serial,
+                index,
+                generation: slot.generation,
+            });
         }
         let index = match u32::try_from(self.slots.len()) {
             Ok(i) if self.slots.len() < self.slot_limit => i,
@@ -161,12 +194,36 @@ impl Device {
                 return Err("handle space exhausted: this device has issued every handle it can".to_string());
             }
         };
-        self.slots.push(Slot { generation: 0, live: Some((kind, id)), tex, buf_size });
-        Ok(Handle { index, generation: 0 })
+        self.slots.push(Slot {
+            generation: 0,
+            live: Some((kind, id)),
+            tex,
+            buf_size,
+            buf_kind,
+            wgsl,
+        });
+        Ok(Handle {
+            device: self.serial,
+            index,
+            generation: 0,
+        })
+    }
+
+    /// The slot `h` names on this device: an `Err` for a handle of another device or one past the slots issued.
+    fn slot(&self, h: Handle) -> Result<&Slot, String> {
+        if h.device != self.serial {
+            return Err(format!(
+                "handle belongs to another device (device {}, this is device {})",
+                h.device, self.serial
+            ));
+        }
+        self.slots
+            .get(h.index as usize)
+            .ok_or_else(|| "handle does not name a resource of this device".to_string())
     }
 
     fn resolve(&self, h: Handle, want: ResourceKind) -> Result<u64, String> {
-        let slot = self.slots.get(h.index as usize).ok_or("handle does not belong to this device")?;
+        let slot = self.slot(h)?;
         if slot.generation != h.generation {
             return Err("stale handle: the resource was released".to_string());
         }
@@ -179,12 +236,14 @@ impl Device {
 
     /// Free a resource. Releasing twice is an `Err`, not a crash.
     pub fn release(&mut self, h: Handle) -> Result<(), String> {
-        let slot = self.slots.get_mut(h.index as usize).ok_or("handle does not belong to this device")?;
+        self.slot(h)?;
+        let slot = &mut self.slots[h.index as usize];
         if slot.generation != h.generation || slot.live.is_none() {
             return Err("handle already released".to_string());
         }
         let (kind, id) = slot.live.take().unwrap();
         slot.tex = None;
+        slot.wgsl = None;
         // A slot at the last generation is retired (never pushed on the free list): wrapping would let
         // a stale handle with generation 0 reach whatever the slot holds next.
         if let Some(next) = slot.generation.checked_add(1) {
@@ -209,8 +268,23 @@ impl Device {
         if size > self.limits.max_buffer_size {
             return Err(format!("buffer of {} bytes exceeds the {} byte limit", size, self.limits.max_buffer_size));
         }
+        // Bindings bind whole buffers, so a storage buffer past the binding limit could never be used.
+        if kind == BufferKind::Storage && size > self.limits.max_storage_binding_size {
+            return Err(format!(
+                "storage buffer of {} bytes exceeds the {} byte storage binding limit",
+                size, self.limits.max_storage_binding_size
+            ));
+        }
         let id = self.backend.create_buffer(kind, size)?;
-        self.alloc(ResourceKind::Buffer, id, None, size)
+        self.alloc(
+            ResourceKind::Buffer,
+            id,
+            Extra {
+                buf_size: size,
+                buf_kind: Some(kind),
+                ..Extra::default()
+            },
+        )
     }
 
     /// `offset + len` must not overflow and must lie inside the buffer's stored size.
@@ -242,7 +316,14 @@ impl Device {
         let desc = TextureDesc { width, height, mips, format, render_target };
         self.check_texture(&desc)?;
         let id = self.backend.create_texture(&desc)?;
-        self.alloc(ResourceKind::Texture, id, Some(desc), 0)
+        self.alloc(
+            ResourceKind::Texture,
+            id,
+            Extra {
+                tex: Some(desc),
+                ..Extra::default()
+            },
+        )
     }
 
     /// Dimensions, mip count and total bytes, against the backend's limits and without overflow.
@@ -299,13 +380,52 @@ impl Device {
 
     pub fn create_shader(&mut self, wgsl: &str) -> Result<Handle, String> {
         let id = self.backend.create_shader(wgsl)?;
-        self.alloc(ResourceKind::Shader, id, None, 0)
+        self.alloc(
+            ResourceKind::Shader,
+            id,
+            Extra {
+                wgsl: Some(wgsl.to_string()),
+                ..Extra::default()
+            },
+        )
     }
 
     pub fn create_compute_pipeline(&mut self, shader: Handle, entry: &str) -> Result<Handle, String> {
         let sid = self.resolve(shader, ResourceKind::Shader)?;
+        let src = self.slots[shader.index as usize]
+            .wgsl
+            .as_deref()
+            .unwrap_or("");
+        if let Some(size) = workgroup_size(src, entry)? {
+            self.check_workgroup_size(entry, size)?;
+        }
         let id = self.backend.create_compute_pipeline(sid, entry)?;
-        self.alloc(ResourceKind::ComputePipeline, id, None, 0)
+        self.alloc(ResourceKind::ComputePipeline, id, Extra::default())
+    }
+
+    /// A compute entry point's `@workgroup_size` against the per-axis and the per-workgroup invocation limits.
+    fn check_workgroup_size(&self, entry: &str, (x, y, z): (u32, u32, u32)) -> Result<(), String> {
+        let (mx, my, mz) = self.limits.max_workgroup_size;
+        if x == 0 || y == 0 || z == 0 {
+            return Err(format!(
+                "entry point `{}`: workgroup size ({}, {}, {}) has a zero axis",
+                entry, x, y, z
+            ));
+        }
+        if x > mx || y > my || z > mz {
+            return Err(format!(
+                "entry point `{}`: workgroup size ({}, {}, {}) exceeds the per-axis limit ({}, {}, {})",
+                entry, x, y, z, mx, my, mz
+            ));
+        }
+        let invocations = (x as u64) * (y as u64) * (z as u64);
+        if invocations > self.limits.max_invocations_per_workgroup as u64 {
+            return Err(format!(
+                "entry point `{}`: workgroup size ({}, {}, {}) is {} invocations, over the {} per-workgroup limit",
+                entry, x, y, z, invocations, self.limits.max_invocations_per_workgroup
+            ));
+        }
+        Ok(())
     }
 
     /// `vertex_layout` like "float32x3,float32x2"; `color_formats` like "rgba8unorm,r32uint".
@@ -349,19 +469,37 @@ impl Device {
             cull: Cull::parse(cull)?,
         };
         let id = self.backend.create_render_pipeline(&desc)?;
-        self.alloc(ResourceKind::RenderPipeline, id, None, 0)
+        self.alloc(ResourceKind::RenderPipeline, id, Extra::default())
     }
 
     fn resolve_binds(&self, binds: &[(u32, u32, Handle)]) -> Result<Vec<BindEntry>, String> {
         let mut out = Vec::new();
+        let mut storage = 0u32;
         for (group, binding, h) in binds {
-            let slot = self.slots.get(h.index as usize).ok_or("bind handle does not belong to this device")?;
+            if *group >= self.limits.max_bind_groups {
+                return Err(format!(
+                    "binding ({},{}) uses bind group {}, past the {} bind group limit",
+                    group, binding, group, self.limits.max_bind_groups
+                ));
+            }
+            let slot = self
+                .slot(*h)
+                .map_err(|e| format!("binding ({},{}): {}", group, binding, e))?;
             let target = match slot.live {
                 Some((ResourceKind::Buffer, id)) if slot.generation == h.generation => BindTarget::Buffer(id),
                 Some((ResourceKind::Texture, id)) if slot.generation == h.generation => BindTarget::Texture(id),
                 _ => return Err(format!("binding ({},{}) names a released or non-bindable handle", group, binding)),
             };
+            if slot.buf_kind == Some(BufferKind::Storage) {
+                storage += 1;
+            }
             out.push(BindEntry { group: *group, binding: *binding, target });
+        }
+        if storage > self.limits.max_storage_buffers_per_stage {
+            return Err(format!(
+                "pass binds {} storage buffers, over the {} storage buffers per stage limit",
+                storage, self.limits.max_storage_buffers_per_stage
+            ));
         }
         Ok(out)
     }
@@ -450,7 +588,10 @@ mod tests {
         let mut d = device();
         let first = d.create_buffer("storage", 8).unwrap();
         d.slots[first.index as usize].generation = u32::MAX;
-        let last = Handle { index: first.index, generation: u32::MAX };
+        let last = Handle {
+            generation: u32::MAX,
+            ..first
+        };
         d.release(last).unwrap();
         // The retired slot is not reused: the next buffer gets a new index, and both stale copies stay stale.
         let next = d.create_buffer("storage", 8).unwrap();
@@ -469,5 +610,29 @@ mod tests {
         let err = d.create_buffer("storage", 8).unwrap_err();
         assert!(err.contains("handle space exhausted"), "{}", err);
         assert_eq!(d.live_resources(), 2, "the resource behind the refused handle must not leak");
+    }
+
+    #[test]
+    fn device_serials_are_an_error_when_spent_never_a_wrap() {
+        let counter = AtomicU32::new(u32::MAX - 1);
+        assert_eq!(take_serial(&counter).unwrap(), u32::MAX - 1);
+        let err = take_serial(&counter).unwrap_err();
+        assert!(err.contains("device serials exhausted"), "{}", err);
+        assert!(
+            take_serial(&counter).is_err(),
+            "a spent counter stays spent"
+        );
+        assert_eq!(
+            counter.load(Ordering::Relaxed),
+            u32::MAX,
+            "the counter never wraps back to a used serial"
+        );
+    }
+
+    #[test]
+    fn two_devices_get_distinct_nonzero_serials() {
+        let (a, b) = (device(), device());
+        assert_ne!(a.serial, 0);
+        assert_ne!(a.serial, b.serial);
     }
 }

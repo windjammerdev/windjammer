@@ -2,6 +2,60 @@
 mod common;
 use common::*;
 
+/// Two devices both issue slot 0, generation 0 first. A handle names its device, so b refuses a's handle even though
+/// b has a live buffer at the same slot: without the device check the read would return b's data.
+#[test]
+fn a_handle_from_another_device_is_refused() {
+    let (mut a, mut b) = (device(), device());
+    let ha = a.create_buffer("storage", 16).unwrap();
+    let hb = b.create_buffer("storage", 16).unwrap();
+    b.write_buffer(hb, 0, &[9; 16]).unwrap();
+    assert_eq!((ha.index, ha.generation), (hb.index, hb.generation));
+    assert_ne!(ha.device, hb.device);
+    for e in [
+        b.read_buffer(ha, 0, 16).unwrap_err(),
+        b.write_buffer(ha, 0, &[1]).unwrap_err(),
+        b.release(ha).unwrap_err(),
+    ] {
+        assert!(e.contains("belongs to another device"), "{}", e);
+    }
+    let s = b.create_shader(COMPUTE_WGSL).unwrap();
+    let p = b.create_compute_pipeline(s, "double_u32").unwrap();
+    assert!(b
+        .dispatch(p, &[(0, 0, ha)], [1, 1, 1])
+        .unwrap_err()
+        .contains("belongs to another device"));
+    assert_eq!(
+        b.read_buffer(hb, 0, 16).unwrap(),
+        vec![9; 16],
+        "b's own buffer is untouched"
+    );
+    assert_eq!(b.live_resources(), 3);
+    a.release(ha).unwrap();
+}
+
+/// A handle with fields made up (it is plain data) is refused, never read as some resource.
+#[test]
+fn a_forged_handle_is_refused() {
+    let mut d = device();
+    let real = d.create_buffer("storage", 16).unwrap();
+    let forged = [
+        wj_gpu::Handle { device: 0, ..real },
+        wj_gpu::Handle {
+            index: real.index + 1,
+            ..real
+        },
+        wj_gpu::Handle {
+            generation: real.generation + 1,
+            ..real
+        },
+    ];
+    for h in forged {
+        assert!(d.read_buffer(h, 0, 16).is_err(), "{:?}", h);
+    }
+    assert!(d.read_buffer(real, 0, 16).is_ok());
+}
+
 #[test]
 fn released_handle_is_an_error_everywhere() {
     let mut d = device();

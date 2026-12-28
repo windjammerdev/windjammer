@@ -1,30 +1,66 @@
-// wj_gpu.wji - draft ADR-0026 / ADR-0031 surface for the wj_gpu crate (crates/wj-gpu-runtime/).
+// wj_gpu.wji - the Windjammer surface of the wj_gpu crate (crates/wj-gpu-runtime/), design sections 5 and 6.
 //
-// Handles are opaque crate values (wire tag 12). DRAFT: the Rust methods take `Handle` by value
-// (it is Copy) while the host shim passes an opaque `&T` parameter as `&a0`; reconcile on the build
-// slot (either `&Handle` parameters in the crate or a by-value surface form) before `wj rust-surface`
-// is compared with this file. See VERIFY.md, "Not done".
+// Hand-written to match the crate. `tests/g6_boundary.rs` (G6b) checks every declaration here against the crate's
+// public Rust signatures and fields, parameter and return types included, under the surface mapping: `&str` and
+// `String` are `string`, `&[u8]` is `&Vec<u8>`, everything else is spelled as in Rust. Test-only items (the fake
+// backend, the software-adapter switch, the lifecycle counters, `Device::new` over a backend) are never on it.
+//
+// A `Handle` is a plain value: the serial of the device that issued it, a slot index and a generation. Every use
+// checks all three and the resource kind, so a handle of another device, a forged one and a released one are each
+// an Err. `Device` is opaque: it owns its resources and frees them all when dropped.
+
+pub struct Handle {
+    pub device: u32,
+    pub index: u32,
+    pub generation: u32,
+}
+
+pub struct AdapterInfo {
+    pub name: string,
+    pub backend: string,
+    pub driver: string,
+    pub device_type: string,
+    pub vendor_id: u32,
+    pub device_id: u32,
+}
+
+pub struct Limits {
+    pub max_buffer_size: u64,
+    pub max_storage_binding_size: u64,
+    pub max_texture_dimension: u32,
+    pub max_workgroups_per_dimension: u32,
+    pub max_workgroup_size: (u32, u32, u32),
+    pub max_invocations_per_workgroup: u32,
+    pub max_bind_groups: u32,
+    pub max_storage_buffers_per_stage: u32,
+}
+
+pub struct Features {
+    pub shader_f16: bool,
+    pub shader_f64: bool,
+    pub timestamp_query: bool,
+    pub precise_math: bool,
+}
 
 pub struct Device {}
-pub struct Handle {}
 
 impl Device {
-    // Opens the best hardware GPU; an Err names a refused software adapter (gate G2). The fake backend is test-only
-    // and is deliberately not on this surface. `open(precise_math)` of the design is tracked, not yet here.
+    // Opens the best hardware GPU; an Err names a refused software adapter (gate G2).
     pub fn open() -> Result<Device, string>
-    pub fn adapter_name(&self) -> string
+    pub fn adapter_info(&self) -> AdapterInfo
+    pub fn limits(&self) -> Limits
+    pub fn features(&self) -> Features
     pub fn live_resources(&self) -> u64
-    pub fn supports_native_f64(&self) -> bool
 
     pub fn create_buffer(&mut self, kind: string, size: u64) -> Result<Handle, string>
-    pub fn write_buffer(&mut self, h: &Handle, offset: u64, data: &Vec<u8>) -> Result<(), string>
-    pub fn read_buffer(&mut self, h: &Handle, offset: u64, len: u64) -> Result<Vec<u8>, string>
+    pub fn write_buffer(&mut self, h: Handle, offset: u64, data: &Vec<u8>) -> Result<(), string>
+    pub fn read_buffer(&mut self, h: Handle, offset: u64, len: u64) -> Result<Vec<u8>, string>
 
     pub fn create_texture(&mut self, width: u32, height: u32, mips: u32, format: string, render_target: bool) -> Result<Handle, string>
-    pub fn write_texture(&mut self, h: &Handle, mip: u32, data: &Vec<u8>) -> Result<(), string>
-    pub fn read_texture(&mut self, h: &Handle, mip: u32) -> Result<Vec<u8>, string>
+    pub fn write_texture(&mut self, h: Handle, mip: u32, data: &Vec<u8>) -> Result<(), string>
+    pub fn read_texture(&mut self, h: Handle, mip: u32) -> Result<Vec<u8>, string>
 
     pub fn create_shader(&mut self, wgsl: string) -> Result<Handle, string>
-    pub fn create_compute_pipeline(&mut self, shader: &Handle, entry: string) -> Result<Handle, string>
-    pub fn release(&mut self, h: &Handle) -> Result<(), string>
+    pub fn create_compute_pipeline(&mut self, shader: Handle, entry: string) -> Result<Handle, string>
+    pub fn release(&mut self, h: Handle) -> Result<(), string>
 }

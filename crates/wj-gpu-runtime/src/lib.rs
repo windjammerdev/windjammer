@@ -17,6 +17,7 @@ pub mod device;
 pub mod fake;
 pub mod formats;
 pub mod readback;
+mod wgsl_scan;
 
 // Private on purpose: the real backend is reachable only through `Device::open`, so nothing it exposes
 // is public API (gate G6).
@@ -24,6 +25,6 @@ pub mod readback;
 mod wgpu_backend;
 
 pub use adapter::{check_adapter, pick_adapter};
-pub use backend::{AdapterCaps, AdapterInfo, Backend, DeviceKind, Limits, PaddedImage};
+pub use backend::{AdapterInfo, Backend, Features, Limits, PaddedImage};
 pub use device::{Device, Handle, RenderPassSpec};
 pub use fake::{FakeBackend, FakeEntry, FakeProgram};

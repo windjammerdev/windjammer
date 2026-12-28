@@ -2,23 +2,23 @@
 use wj_gpu::backend::*;
 use wj_gpu::{Device, FakeBackend, FakeEntry, FakeProgram};
 
-pub fn info(name: &str, driver: &str, kind: DeviceKind) -> AdapterInfo {
+pub fn info(name: &str, driver: &str, device_type: &str) -> AdapterInfo {
     AdapterInfo {
         name: name.to_string(),
         backend: "vulkan".to_string(),
         driver: driver.to_string(),
-        kind,
-        vendor: 0,
-        device: 0,
+        device_type: device_type.to_string(),
+        vendor_id: 0,
+        device_id: 0,
     }
 }
 
 /// An adapter known only by its type and vendor and device ids: name and driver say nothing.
-pub fn info_ids(kind: DeviceKind, vendor: u32, device: u32) -> AdapterInfo {
+pub fn info_ids(device_type: &str, vendor_id: u32, device_id: u32) -> AdapterInfo {
     AdapterInfo {
-        vendor,
-        device,
-        ..info("Innocent GPU", "innocent driver", kind)
+        vendor_id,
+        device_id,
+        ..info("Innocent GPU", "innocent driver", device_type)
     }
 }
 
@@ -81,24 +81,54 @@ impl Backend for Permissive {
             name: "Permissive".into(),
             backend: "test".into(),
             driver: String::new(),
-            kind: DeviceKind::Discrete,
-            vendor: 0,
-            device: 0,
+            device_type: "discrete".into(),
+            vendor_id: 0,
+            device_id: 0,
         }
     }
-    fn supports_precise_math(&self) -> bool { true }
-    fn supports_native_f64(&self) -> bool { false }
-    fn limits(&self) -> Limits { self.limits }
-    fn create_buffer(&mut self, _k: BufferKind, _s: u64) -> Result<u64, String> { self.reached += 1; Ok(1) }
-    fn write_buffer(&mut self, _i: u64, _o: u64, _d: &[u8]) -> Result<(), String> { self.reached += 1; Ok(()) }
-    fn read_buffer(&mut self, _i: u64, _o: u64, _l: u64) -> Result<Vec<u8>, String> { self.reached += 1; Ok(Vec::new()) }
-    fn create_texture(&mut self, _d: &TextureDesc) -> Result<u64, String> { self.reached += 1; Ok(2) }
-    fn write_texture(&mut self, _i: u64, _m: u32, _d: &[u8]) -> Result<(), String> { self.reached += 1; Ok(()) }
-    fn read_texture_padded(&mut self, _i: u64, _m: u32) -> Result<PaddedImage, String> { self.reached += 1; Err("none".into()) }
-    fn create_shader(&mut self, _w: &str) -> Result<u64, String> { Ok(3) }
-    fn create_compute_pipeline(&mut self, _s: u64, _e: &str) -> Result<u64, String> { Ok(4) }
-    fn create_render_pipeline(&mut self, _d: &RenderPipelineDesc) -> Result<u64, String> { Ok(5) }
-    fn submit(&mut self, _p: &PassDesc) -> Result<(), String> { self.reached += 1; Ok(()) }
+    fn limits(&self) -> Limits {
+        self.limits
+    }
+    fn features(&self) -> Features {
+        Features::NONE
+    }
+    fn create_buffer(&mut self, _k: BufferKind, _s: u64) -> Result<u64, String> {
+        self.reached += 1;
+        Ok(1)
+    }
+    fn write_buffer(&mut self, _i: u64, _o: u64, _d: &[u8]) -> Result<(), String> {
+        self.reached += 1;
+        Ok(())
+    }
+    fn read_buffer(&mut self, _i: u64, _o: u64, _l: u64) -> Result<Vec<u8>, String> {
+        self.reached += 1;
+        Ok(Vec::new())
+    }
+    fn create_texture(&mut self, _d: &TextureDesc) -> Result<u64, String> {
+        self.reached += 1;
+        Ok(2)
+    }
+    fn write_texture(&mut self, _i: u64, _m: u32, _d: &[u8]) -> Result<(), String> {
+        self.reached += 1;
+        Ok(())
+    }
+    fn read_texture_padded(&mut self, _i: u64, _m: u32) -> Result<PaddedImage, String> {
+        self.reached += 1;
+        Err("none".into())
+    }
+    fn create_shader(&mut self, _w: &str) -> Result<u64, String> {
+        Ok(3)
+    }
+    fn create_compute_pipeline(&mut self, _s: u64, _e: &str) -> Result<u64, String> {
+        Ok(4)
+    }
+    fn create_render_pipeline(&mut self, _d: &RenderPipelineDesc) -> Result<u64, String> {
+        Ok(5)
+    }
+    fn submit(&mut self, _p: &PassDesc) -> Result<(), String> {
+        self.reached += 1;
+        Ok(())
+    }
     fn release(&mut self, _k: ResourceKind, _i: u64) {}
     fn release_all(&mut self) {}
     fn live_resources(&self) -> u64 { 0 }
