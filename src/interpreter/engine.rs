@@ -813,6 +813,11 @@ pub(crate) struct FastHits {
     pub(crate) boundsslow: u64,
     /// Loop units with a counter's `j + 1` before its increment lowered without its overflow check (`jit/ovf_elide.rs`).
     pub(crate) nextelide: u64,
+    /// Calls of a function that ran as machine code (`jit/mod.rs::try_jit` returned a result).
+    pub(crate) jitcalls: u64,
+    /// Group members an earlier group already brought in, called where they are instead of defined again (the reuse
+    /// filter of `jit/mod.rs::jit_group`; counted once the group is finalized).
+    pub(crate) jitreuse: u64,
     /// Loop units whose pure-inline vector guard runs once per run of an invariant loop (`jit/hoist.rs::vec_guard`).
     pub(crate) vbindhoist: u64,
     /// Loop units whose inlined step call binds an expression argument (`jit/inline_step.rs`).
@@ -868,7 +873,7 @@ macro_rules! fast_hits_counters {
         const _: () = assert!(std::mem::size_of::<FastHits>() == 8 * [$(stringify!($f)),*].len(), "a FastHits counter is missing from fast_hits_counters!");
     };
 }
-fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure purereturn elemcopy inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide);
+fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure purereturn elemcopy inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide jitcalls jitreuse);
 
 /// Counts of the slower paths the resolved engine took (`WJ_JIT_DEBUG`'s `[fallback]` line). Every one is correct,
 /// so no output shows it; `tests/interpreter_fallbacks_test.rs` holds each kernel's counts to its ledger.
