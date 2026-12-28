@@ -51,17 +51,7 @@
 
 "src/analyzer/usage_tracking/storage_tracking.rs" = 2
 
-"src/codegen/go/emit/items.rs" = 1
-
-"src/codegen/go/emit/names.rs" = 2
-
 "src/codegen/go/emit/stmt.rs" = 2
-
-"src/codegen/javascript/emit/fmt.rs" = 1
-
-"src/codegen/javascript/emit/items.rs" = 1
-
-"src/codegen/javascript/emit/names.rs" = 3
 
 "src/codegen/portable/lower/arena.rs" = 5
 
@@ -218,12 +208,6 @@
 
 "src/codegen/rust/variable_analysis/mut_inference.rs" = 2
 
-"src/codegen/wasm_component_generator.rs" = 1
-
-"src/codegen/wgsl/codegen.rs" = 1
-
-"src/codegen/wgsl/shader_metadata.rs" = 5
-
 "src/ir/coercion.rs" = 1
 
 "src/ir/effect_facts/analysis.rs" = 2
@@ -271,10 +255,6 @@
 "src/analyzer/optimization_detectors/const_smallvec_detection.rs" = 1
 
 "src/analyzer/parameter_analysis.rs" = 5
-
-"src/codegen/backend.rs" = 11
-
-"src/codegen/javascript/emit/refs.rs" = 2
 
 "src/codegen/portable/lower/call.rs" = 3
 
@@ -329,12 +309,6 @@
 "src/codegen/rust/types.rs" = 1
 
 "src/codegen/rust/variable_analysis/collection_element_inference.rs" = 1
-
-"src/codegen/wasm_component_generator.rs" = 3
-
-"src/codegen/wgsl/codegen.rs" = 2
-
-"src/codegen/wgsl/types.rs" = 9
 
 "src/ir/constraint_gen/numeric.rs" = 3
 
