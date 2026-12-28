@@ -64,6 +64,36 @@ fn compute_golden_434k(d: &mut Device) {
     );
 }
 
+/// Gate G3 as the design states it: 434,000 structs (strand points, one vec4<f32> each) over 6,782 workgroups, the
+/// result read back with `read_buffer` and required BIT-equal to a CPU reference (compared as bit patterns, so -0.0
+/// against 0.0 or a NaN would count as a difference).
+fn compute_golden_434k_strand_points(d: &mut Device) {
+    let n: u32 = 434_000;
+    let input = strand_points(n);
+    let s = d.create_shader(STRAND_WGSL).unwrap();
+    let p = d.create_compute_pipeline(s, "strand_step").unwrap();
+    let bytes = u64::from(n) * 16;
+    let b = d.create_buffer("storage", bytes).unwrap();
+    d.write_buffer(b, 0, &f32x4_bytes(&input)).unwrap();
+    assert_eq!(n.div_ceil(64), 6_782);
+    d.dispatch(p, &[(0, 0, b)], [n.div_ceil(64), 1, 1]).unwrap();
+    let got = u32s(&d.read_buffer(b, 0, bytes).unwrap());
+    let want: Vec<u32> = input.iter().flat_map(|p| strand_step_cpu(*p).map(f32::to_bits)).collect();
+    assert_eq!(got.len(), want.len());
+    if let Some(i) = got.iter().zip(&want).position(|(a, b)| a != b) {
+        panic!(
+            "strand point {} lane {} is {:e} (bits {:#010x}), the CPU reference is {:e} (bits {:#010x}); input {:?}",
+            i / 4,
+            i % 4,
+            f32::from_bits(got[i]),
+            got[i],
+            f32::from_bits(want[i]),
+            want[i],
+            input[i / 4]
+        );
+    }
+}
+
 fn texture_padding_round_trips(d: &mut Device) {
     for (fmt, bpt, w, h) in [
         ("rgba8unorm", 4u32, 65u32, 7u32),
@@ -273,6 +303,7 @@ conformance!(
     compute_iota,
     double_four_elements,
     compute_golden_434k,
+    compute_golden_434k_strand_points,
     texture_padding_round_trips,
     render_clear_with_depth,
     bad_input_is_an_error_not_a_panic,

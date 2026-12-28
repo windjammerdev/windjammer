@@ -12,7 +12,7 @@ logic (validation, readback padding, handle bookkeeping) through the fake. They 
 | Design gate | Status | What closes it |
 |---|---|---|
 | G2 adapter refusal | Real-stack check in place: `real_only::open_refuses_what_only_the_test_switch_admits` (Linux lane, lavapipe only: `Device::open` is `Err` naming llvmpipe) plus the policy unit tests in `fake_g2_adapter_policy` | closes once the lane step `wj-gpu-real-lavapipe` has run green on trunk |
-| G3 compute golden | OPEN. Real-adapter check in place: `conformance::on_real::compute_golden_434k` doubles 434,000 u32 over 6,782 workgroups and requires `read_buffer` bit-equal to the CPU result (green on the M5 Metal run of #96). The design asks for 434k structs (the strand points, vec4 f32); the case uses u32 scalars. Validation and no-panic checks run in `fake_g3_validation` | dispatch over 434k structs on a real GPU, `read_buffer` bit-equal to a CPU reference |
+| G3 compute golden | OPEN until a hardware run. The design's case is in place: `conformance::on_real::compute_golden_434k_strand_points` steps 434,000 `StrandPoint { pos: vec4<f32> }` structs over 6,782 workgroups in place and requires `read_buffer` bit-equal (compared as bit patterns) to a CPU reference. Each lane is one correctly rounded f32 operation with no product feeding a sum (nothing a driver may fuse into an FMA) and every input is normal, so the result is exact on any conforming adapter. Green on lavapipe; the u32 scalar case `compute_golden_434k` stays (green on the M5 Metal run of #96). Mutants `strand` (fake) and `dispatch-short` (real). Validation and no-panic checks run in `fake_g3_validation` | the strand-point case green on a hardware GPU (`WJ_REQUIRE_GPU=1`, command 6) |
 | G4 render golden | OPEN. Real-adapter check in place: `conformance::real_only::draw_indexed_37x23_into_three_targets` draws one indexed triangle over 37x23 rgba32float + r32uint + depth32float and reads every texel back tight (green on the M5 Metal run of #96). Every pixel gets the same value, so it checks the targets and the row-padding strip but not exact IDs and depth at known pixels. The padding strip also runs in `fake_g4_readback_padding` | `draw_indexed` into 37x23 r32uint + rgba32float + depth32float on a real GPU, exact IDs and depth at known pixels |
 | G5 precise math | OPEN, not started | the Metal probe and patch |
 | G6 no leak | CLOSED here: `g6_boundary` scans the whole public surface and the `.wji`, with self-tests and mutants | n/a |
@@ -53,6 +53,7 @@ Commands 2 and 3 are required because the fake-backend tests never compile the w
 |---|---|---|
 | g2 | `check_adapter` returns `Ok(())` first | `fake_g2_adapter_policy::software_drivers_are_refused_by_name` |
 | g3 | `parse_enum` returns the first entry instead of `Err` | `fake_g3_validation::unknown_texture_format_lists_accepted` |
+| strand | the fake's strand step computes lane w as `z - x` | `conformance::on_fake::compute_golden_434k_strand_points` |
 | g4 | `strip_row_padding` returns the padded bytes | `fake_g4_readback_padding::width_65_rgba8_round_trips_tight` |
 | g6 | `#[cfg(feature = "wgpu-backend")] pub fn raw(&self) -> &wgpu::Device` in `device.rs` (compiles under both feature sets) | `g6_boundary::no_gpu_library_name_in_the_public_api_or_the_wji` |
 | g6-backend | a public accessor returning a wgpu type in `wgpu_backend.rs` | same |
@@ -68,7 +69,7 @@ Commands 2 and 3 are required because the fake-backend tests never compile the w
 | swap | an unregistered shader maps onto a registered built-in | `fake_g3_validation::a_user_shader_is_never_replaced_by_a_built_in` |
 | substring | entry points match by substring | `fake_g3_validation::entry_points_match_exactly_never_by_substring` |
 
-Real-path mutants (`--real`; an adapter is required, lavapipe on the Linux lane). They are read through debug-only
+Real-path mutants (`--real`; an adapter is required, lavapipe on the Linux lane). The lifecycle ones are read through debug-only
 counters in `wgpu_backend.rs` (`Device::lifecycle_counters`: instances created, devices created and destroyed, and
 lifecycle entries made without the lock), so they fail on any driver, not only the NVIDIA one whose races motivated the fixes.
 
@@ -78,6 +79,7 @@ lifecycle entries made without the lock), so they fail on any driver, not only t
 | lifecycle-open | `open` does not take the lifecycle lock (job 43) | same |
 | instance-per-open | each open creates its own instance (job 42) | `real_lifecycle::every_open_shares_one_instance` |
 | device-leak | Drop never runs `ManuallyDrop::drop` on the queue and device | `real_lifecycle::eight_devices_dropped_at_once_are_all_destroyed` |
+| dispatch-short | every dispatch runs one workgroup short in `wgpu_backend.rs` | `conformance::on_real::compute_golden_434k_strand_points` |
 | open-admits-software | `Device::open` takes the test switch | `conformance::real_only::open_refuses_what_only_the_test_switch_admits` (killed only where the only adapter is software) |
 
 ## Not done (tracked)
