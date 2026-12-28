@@ -9,12 +9,19 @@ use std::process::{Command, Output};
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
-fn run(program: &str, flags: &[&str]) -> Output {
+fn run(program: &str, flags: &[&str], debug: bool) -> Output {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("main.wj");
     std::fs::write(&file, program).expect("write the program");
-    Command::new(WJ)
-        .args(["run", "--interpret", "--no-lint"])
+    let mut c = Command::new(WJ);
+    // the run's own switches decide whether machine code runs, so the environment of the test run may not
+    for v in ["WJ_JIT", "WJ_JIT_LOOP_HOT", "WJ_JIT_DEBUG"] {
+        c.env_remove(v);
+    }
+    if debug {
+        c.env("WJ_JIT_DEBUG", "1");
+    }
+    c.args(["run", "--interpret", "--no-lint"])
         .args(flags)
         .arg(&file)
         .current_dir(dir.path())
@@ -22,10 +29,35 @@ fn run(program: &str, flags: &[&str]) -> Output {
         .expect("wj run")
 }
 
+/// Counter `name` of a `WJ_JIT_DEBUG` run's `[fast]` line.
+fn counter(err: &str, name: &str) -> u64 {
+    let line = err.lines().find_map(|l| l.strip_prefix("[fast] ")).expect("no [fast] line");
+    let mut words = line.split_whitespace();
+    while let Some(w) = words.next() {
+        if w == name {
+            return words.next().and_then(|n| n.parse().ok()).expect("counter value");
+        }
+    }
+    panic!("no {name} counter in `{line}`")
+}
+
+/// The `while` loop of `main` was compiled to machine code (so the module was still usable when it was reached).
+fn main_loop_compiled(program: &str, err: &str) -> bool {
+    let line = program.lines().position(|l| l.contains("while k < 100000")).expect("main's loop") + 1;
+    err.lines().any(|l| l.starts_with("[jit] loop ") && l.trim_end().ends_with(&format!(":{line}: compiled")))
+}
+
+/// The debug run of `program`: it succeeds, and its stderr is the `[jit]`, `[fast]` and other debug lines.
+fn debug_run(program: &str) -> String {
+    let out = run(program, &[], true);
+    assert!(out.status.success(), "{}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
 /// The program prints `expected` with machine code and without it, and says nothing else.
 fn same_with_and_without_machine_code(program: &str, expected: &str) {
     for flags in [&["--no-jit"][..], &[][..]] {
-        let out = run(program, flags);
+        let out = run(program, flags, false);
         let (stdout, stderr) = (
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr),
@@ -84,10 +116,10 @@ fn a_callee_without_machine_code_leaves_the_caller_in_the_closures() {
     let helpers = format!(
         "{FLOOR_DIV}\nfn floor_mod(a: int, b: int) -> int {{\n    a - floor_div(a, b) * b\n}}\n"
     );
-    same_with_and_without_machine_code(
-        &program(&helpers, "floor_mod(i - 200, 7)"),
-        "6\n5\n400003\n",
-    );
+    let p = program(&helpers, "floor_mod(i - 200, 7)");
+    same_with_and_without_machine_code(&p, "6\n5\n400003\n");
+    let err = debug_run(&p);
+    assert!(main_loop_compiled(&p, &err), "main's loop did not run as machine code:\n{err}");
 }
 
 #[test]
@@ -109,7 +141,10 @@ fn row(n: int) -> int {{
 }}
 "#
     );
-    same_with_and_without_machine_code(&program(&helpers, "row(i - 200)"), "32\n30\n400003\n");
+    let p = program(&helpers, "row(i - 200)");
+    same_with_and_without_machine_code(&p, "32\n30\n400003\n");
+    let err = debug_run(&p);
+    assert!(main_loop_compiled(&p, &err), "main's loop did not run as machine code:\n{err}");
 }
 
 /// The callee is compiled first, for its own calls; the caller's group then finds it in the module.
@@ -131,5 +166,10 @@ fn stepped(n: int) -> int {
     both(n)
 }
 "#;
-    same_with_and_without_machine_code(&program(helpers, "stepped(i)"), "6\n1998\n400003\n");
+    let p = program(helpers, "stepped(i)");
+    same_with_and_without_machine_code(&p, "6\n1998\n400003\n");
+    let err = debug_run(&p);
+    // a reused callee that was defined twice turns machine code off for the run: no call ran as machine code
+    assert!(counter(&err, "jitcalls") > 0, "no call ran as machine code:\n{err}");
+    assert!(main_loop_compiled(&p, &err), "main's loop did not run as machine code:\n{err}");
 }

@@ -173,7 +173,8 @@ impl Interpreter {
             }
             for (id, ctx) in &code {
                 if define_compiled(&mut jit.module, *id, ctx).is_none() {
-                    // no memory for more code: the module now holds half a group, so nothing may finalize it again
+                    // no memory for more code, or the module refused a definition (a duplicate after an earlier failed
+                    // finalize): it now holds half a group, so nothing may finalize it again
                     self.jit_enabled = false;
                     return None;
                 }
@@ -181,8 +182,10 @@ impl Interpreter {
             jit.module.finalize_definitions().ok()?;
             for g in &group {
                 let ptr = jit.module.get_finalized_function(ids[&key(g)]);
-                jit.done.insert(key(g), Some(JitFn { ptr, arity: g.params.len() }));
-                jit.keep.push(g.clone());
+                // a member an earlier group brought in is already kept
+                if jit.done.insert(key(g), Some(JitFn { ptr, arity: g.params.len() })).is_none() {
+                    jit.keep.push(g.clone());
+                }
             }
             jit.done.get(&key(f)).copied().flatten()
         })();
@@ -612,6 +615,7 @@ impl Interpreter {
         }
         let r = j.call(&a[..j.arity], std::sync::Arc::as_ptr(&self.stop))?;
         self.rstack.truncate(base);
+        self.fast.jitcalls += 1;
         Some(r)
     }
 }
