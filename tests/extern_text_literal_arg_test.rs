@@ -163,18 +163,12 @@ pub fn show() -> i32 {
     }
 }
 
-/// A qualified call this file declares as an ordinary function is not extern because another module's
-/// `render::draw_label` is: the call is decided by its own declaration. (This test previously asserted the
-/// cross-module match, which was the wrong behavior.)
+/// A qualified call with no declaration under its own key (`ffi::draw_label`) is not extern because another
+/// module's `render::draw_label` is. (This test previously asserted that cross-module match, which was the wrong
+/// behavior.)
 #[test]
 fn a_qualified_call_matched_under_another_modules_key_follows_the_declared_extern() {
     let source = r#"
-mod ffi {
-    pub fn draw_label(text: string) -> i32 {
-        text.len() as i32
-    }
-}
-
 pub fn show() -> i32 {
     ffi::draw_label("hello")
 }
@@ -185,7 +179,7 @@ pub fn show() -> i32 {
     );
     assert!(
         !generated.contains("string_to_ffi"),
-        "a non-extern declaration is not made extern by another module's homonym. Got:\n{generated}"
+        "another module's extern homonym does not make this call extern. Got:\n{generated}"
     );
 }
 
