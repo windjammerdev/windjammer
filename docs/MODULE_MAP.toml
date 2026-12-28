@@ -28,7 +28,7 @@ known_violations = ["test_utils"]
 [modules.auto_clone]
 layer = "ownership"
 owner_stage = "clone-insertion analysis"
-module_md = ""
+module_md = "src/auto_clone/MODULE.md"
 allowed_imports = ["analyzer", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "inference", "lexer", "module_system", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "stdlib_surface", "platform"]
 known_violations = ["codegen"]
 
