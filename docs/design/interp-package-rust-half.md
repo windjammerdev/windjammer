@@ -48,8 +48,18 @@ The crate host serves the Rust half too. This is ADR-0031 option A with one more
     `FfiString`). It wraps each one in an owned Rust function that converts with `string_to_ffi` and
     `ffi_to_string`, as the compiled call sites do.
   - Its dependencies are the package's Cargo `[dependencies]`, with paths made absolute and `windjammer-runtime`
-    pointed at this compiler's runtime. Path dependencies that are Windjammer packages are left out: their Rust is
-    generated code, which the host cannot build without compiling the package.
+    pointed at this compiler's runtime. A path dependency that is a Windjammer package becomes a dependency on that
+    package's generated crate when the Rust half uses its Rust half (next point), and is left out otherwise.
+- **A Rust half that uses another package's Rust half** (`use b::ffi::b_answer;`, with `b = { path = "../b" }` in
+  `Cargo.toml`). `cli::crate_host_siblings` links `wj_pkg_a` to `wj_pkg_b`.
+  - The link goes by the name Cargo gives the dependency: its key when it is renamed (`package = ".."`), the library's
+    name otherwise.
+  - `b` offers what its own library root declares by hand: the `pub mod` items that are Rust files, and the `pub use`
+    items over them. Only what the using files name is mounted, so an unrelated module of `b` is not built. `b`'s own
+    dependencies are linked in turn.
+  - A package without any `.wj` file is an ordinary crate: its library root is built as it is.
+  - A name that `b` keeps private, or that its Windjammer half generates, is not served. The build then fails as Cargo's
+    does, and a warning names the file, the path and the reason.
 - **Signatures.**
   - Module functions come from the same generator as crate surfaces (`rust_surface_gen` over `X.rs`), keyed
     `<crate>::X::f`. A `use crate::X::f` in that package binds to that key.
@@ -67,8 +77,11 @@ The crate host serves the Rust half too. This is ADR-0031 option A with one more
 ## Limits (reported, not silent)
 
 - A Rust module that uses `crate::` items of the real crate (generated code), or an `ffi` file that uses another
-  Windjammer package's generated Rust, does not build in the host. The host build error names the file, and the
+  Windjammer package's generated Rust, does not build in the host. The same holds for a sibling package without a
+  `Cargo.toml`. The host build error names the file, and the
   compiled loop still runs it.
+- Cargo features of a package are off in the host. A linked sibling that has default features, or that is declared with
+  `features = [..]`, gets a warning.
 - Opaque handle types declared inside a package module are not served yet. The call is a preflight report naming the
   function.
 

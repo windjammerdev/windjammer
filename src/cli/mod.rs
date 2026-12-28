@@ -25,6 +25,7 @@ pub mod fix;
 pub mod fmt;
 pub mod crate_host_build;
 pub mod crate_host_pkg;
+mod crate_host_siblings;
 pub mod host_build;
 pub mod lint;
 pub mod optimize;
