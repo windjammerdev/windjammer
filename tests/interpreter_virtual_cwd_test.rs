@@ -116,3 +116,24 @@ fn the_interpreter_never_calls_the_hosts_chdir() {
     }
     assert!(bad.is_empty(), "interpreted programs keep a virtual working directory (virtual_cwd.rs): {bad:?}");
 }
+
+/// A relative `dir` of `process::run_in_dir` resolves against the program's directory after `fs::set_current_dir`
+/// (the `virtual_cwd` row), and the process directory stays where it was.
+#[test]
+fn a_relative_run_in_dir_follows_the_programs_directory() {
+    let d = Scratch::new("vcwd-run-in-dir");
+    let _cwd = windjammer::test_utils::hold_cwd();
+    std::fs::create_dir_all(d.join("sub")).unwrap();
+    #[cfg(windows)]
+    let (prog, args) = ("cmd", "[\"/c\", \"cd\"]");
+    #[cfg(not(windows))]
+    let (prog, args) = ("pwd", "[]");
+    let src = format!(
+        "use std::fs\nuse std::process\n\nfn main() {{\n    let _ = fs::set_current_dir(\"{{DIR}}\")\n    match process::run_in_dir(\"sub\", \"{prog}\", {args}) {{\n        Ok(o) => println(\"child=${{o}}\"),\n        Err(e) => println(\"err ${{e}}\"),\n    }}\n}}\n"
+    );
+    let home = home();
+    let out = run_program(d.path(), &src);
+    let printed = out.lines().find_map(|l| l.strip_prefix("child=")).unwrap_or_else(|| panic!("{out}"));
+    assert_eq!(std::fs::canonicalize(printed.trim()).unwrap(), std::fs::canonicalize(d.join("sub")).unwrap(), "{out}");
+    assert_eq!(std::env::current_dir().unwrap(), home);
+}
