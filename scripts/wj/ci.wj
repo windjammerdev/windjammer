@@ -993,7 +993,7 @@ fn url_is_canonical(url: string) -> bool {
 // A forced ref never replaces the automatic candidates in that decision, it is added to them.
 fn job_base(repo: string, sha: string, base_ref: string, forced: string) -> Result<JobBase, string> {
     let branch = if base_ref.starts_with("refs/heads/") { base_ref[11..base_ref.len()].to_string() } else { base_ref }
-    let o = gate_git_in(repo, "for-each-ref", "--format='%(refname)' " + quote("refs/heads/" + branch) + " " + quote("refs/remotes/*/" + branch))
+    let o = gate_git_in(repo, "for-each-ref", "--format='%(refname)' " + quote("refs/heads/" + branch) + " refs/remotes")
     if o.status != 0 {
         return Err("git for-each-ref failed in " + repo + ": " + strings.trim(o.err))
     }
@@ -1003,8 +1003,8 @@ fn job_base(repo: string, sha: string, base_ref: string, forced: string) -> Resu
     }
     let remotes = strings.split_lines(strings.trim(rl.out))
     // Trust is decided per ref. A remote-tracking ref counts only when it is EXACTLY refs/remotes/<remote>/<branch> for a configured remote
-    // (the `*` of the for-each-ref pattern also matches across `/`, so refs/remotes/<remote>/<dir>/<branch> is another branch) and that
-    // remote is trusted. The local branch counts only when it is an ancestor of (or equal to) a trusted remote ref; with no trusted remote
+    // and that remote is trusted. Every remote-tracking ref is listed and this comparison alone decides: refs/remotes/<remote>/<dir>/<branch>
+    // is another branch of <remote> and is skipped, while a remote whose own name holds a `/` still finds its ref. The local branch counts only when it is an ancestor of (or equal to) a trusted remote ref; with no trusted remote
     // ref there is nothing to compare it with and it stands alone.
     let mut trusted: Vec<string> = Vec::new()
     let mut ignored: Vec<string> = Vec::new()
@@ -1020,9 +1020,11 @@ fn job_base(repo: string, sha: string, base_ref: string, forced: string) -> Resu
                     }
                     ri += 1
                 }
+                let mid = if r.ends_with("/" + branch) && r.len() > 13 + branch.len() + 1 { r[13..r.len() - branch.len() - 1].to_string() } else { "" }
                 if owner != "" && remote_trusted(repo, owner) {
                     trusted.push(r)
-                } else {
+                } else if owner != "" || (mid != "" && !strings.contains(mid, "/")) {
+                    // a configured but untrusted remote, or refs/remotes/<name>/<branch> of a remote this repository does not define
                     ignored.push(r)
                 }
             } else {
@@ -3583,6 +3585,11 @@ fn run_case(real: Cfg, name: string) -> bool {
         run(env + "git update-ref refs/remotes/r6/next/v0.50.0 " + w.sha + " && git config remote.r6.url " + foreign + " && git update-ref -d refs/heads/next/v0.50.0")
         let e6 = match job_base(w.src, w.sha, w.cfg.base_ref, "") { Ok(_) => "", Err(m) => m }
         ok = show("pb4", "only a foreign remote carries the base branch: refused, naming the ignored ref", 1, if strings.contains(e6, "no trusted ref of the base branch") && strings.contains(e6, "refs/remotes/r6/next/v0.50.0") { 1 } else { 0 }, e6) && ok
+        // 6b. the ref of a remote this repository does not define is named as ignored; another branch of a remote is not named at all
+        run(env + "git update-ref -d refs/remotes/r6/next/v0.50.0 && git config --remove-section remote.r6 && git update-ref refs/remotes/gx/next/v0.50.0 " + w.sha
+            + " && git update-ref refs/remotes/gx/sub/next/v0.50.0 " + w.sha)
+        let e8 = match job_base(w.src, w.sha, w.cfg.base_ref, "") { Ok(_) => "", Err(m) => m }
+        ok = show("pb4", "an undefined remote's ref of the base branch is named as ignored, a nested branch is not named", 1, if strings.contains(e8, "ignored refs/remotes/gx/next/v0.50.0") && !strings.contains(e8, "gx/sub") { 1 } else { 0 }, e8) && ok
         drop_world(w)
         return ok
     }
