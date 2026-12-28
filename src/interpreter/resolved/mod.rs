@@ -15,6 +15,7 @@
 mod closure;
 mod compile;
 mod expr;
+pub(crate) use expr::vec_retag;
 mod fast;
 mod forloop;
 mod formut;

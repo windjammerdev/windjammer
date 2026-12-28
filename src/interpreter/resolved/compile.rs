@@ -863,8 +863,10 @@ fn stmt_island(cx: &mut Cx, s: S) -> Option<Code> {
             // a name the walker matches as a value (a unit variant or `None`) inside a compound pattern binds nothing:
             // no slot, so the name still reaches the local or the variant it named before the `let`
             // (docs/design/interp-soundness/declared-type-guards.md); a lone identifier pattern is bound directly
-            if !matches!(pattern, Pattern::Identifier(_) | Pattern::MutBinding(_)) && !cx.it.mutant("letvalpat") {
-                names.retain(|n| !super::matching::value_pattern(cx.it, pattern, n));
+            if !matches!(pattern, Pattern::Identifier(_) | Pattern::MutBinding(_))
+                && !cx.it.mutant("letvalpat")
+            {
+                names.retain(|n| !super::matching::value_pattern(cx.it, cx.module, pattern, n));
             }
         }
         Statement::Const { name, .. } | Statement::Static { name, .. } => names.push(name.as_str()),

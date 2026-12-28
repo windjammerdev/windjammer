@@ -8,10 +8,13 @@
 //!
 //! The compiler must automatically insert padding to match GPU requirements.
 
-use crate::parser::Type;
-use crate::wjsl::{ScalarType as WjslScalar, Type as WjslType};
+use crate::parser::{Item, Program, Type};
+// The backend reads the shading language's words through this file, its one door to `wjsl`.
 use crate::wjsl::wgsl_printer::type_to_wgsl;
-use anyhow::{bail, Result};
+pub(super) use crate::wjsl::{Lexer, Token};
+use crate::wjsl::{ScalarType as WjslScalar, Type as WjslType};
+use anyhow::{anyhow, bail, Result};
+use std::collections::HashSet;
 
 /// WGSL type representation
 #[derive(Debug, Clone, PartialEq)]
@@ -72,7 +75,7 @@ impl WgslType {
 
     /// Convert to the shared WJSL type model (the single WGSL printer's input).
     pub fn to_wjsl_type(&self) -> WjslType {
-        use crate::wjsl::ScalarType::{Bool, F32, I32, U32};
+        use WjslScalar::{Bool, F32, I32, U32};
         match self {
             WgslType::U32 => WjslType::Scalar(U32),
             WgslType::I32 => WjslType::Scalar(I32),
@@ -171,8 +174,48 @@ impl WgslType {
     }
 }
 
-/// Map Windjammer type to WGSL type
-pub fn map_type_to_wgsl(wj_type: &Type) -> Result<WgslType> {
+/// The type names a program declares itself: `struct sampler { .. }` is the program's struct wherever it is used.
+#[derive(Debug, Default)]
+pub struct ProgramTypes(HashSet<String>);
+
+impl ProgramTypes {
+    pub fn of(program: &Program) -> Self {
+        ProgramTypes(
+            program
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Struct { decl, .. } => Some(decl.name.clone()),
+                    Item::Enum { decl, .. } => Some(decl.name.clone()),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
+    /// What `name` means in a type: a word of the shading language (`wjsl` reads it, as in a shader), or a name of the program.
+    fn meaning(&self, name: &str) -> Token {
+        if self.0.contains(name) {
+            Token::Ident(name.to_string())
+        } else {
+            Lexer::word(name)
+        }
+    }
+
+    /// The name a type of the program is emitted under: its own, with a `_` when the shading language has the word already (some
+    /// implementations refuse to declare it again). `sampler_` moves on too, so two names never become one.
+    pub fn spelling(&self, name: &str) -> String {
+        let is_word = !matches!(Lexer::word(name.trim_end_matches('_')), Token::Ident(_));
+        if is_word && self.0.contains(name) {
+            format!("{name}_")
+        } else {
+            name.to_string()
+        }
+    }
+}
+
+/// Map Windjammer type to WGSL type. `declared` holds the program's own type names.
+pub fn map_type_to_wgsl(wj_type: &Type, declared: &ProgramTypes) -> Result<WgslType> {
     match wj_type {
         Type::Uint => Ok(WgslType::U32),
         Type::Int => Ok(WgslType::I32), // int -> i32
@@ -180,92 +223,63 @@ pub fn map_type_to_wgsl(wj_type: &Type) -> Result<WgslType> {
         Type::Float => Ok(WgslType::F32),
         Type::Bool => Ok(WgslType::Bool),
 
-        Type::Parameterized(name, type_params) if name == "vec2" => {
-            if let Some(Type::Float) = type_params.first() {
-                Ok(WgslType::Vec2F32)
-            } else if let Some(Type::Uint) = type_params.first() {
-                Ok(WgslType::Vec2U32)
-            } else if let Some(Type::Int32) = type_params.first() {
-                Ok(WgslType::Vec2I32)
-            } else {
-                bail!("Unsupported vec2 element type: {:?}", type_params)
-            }
-        }
-
-        Type::Parameterized(name, type_params) if name == "vec3" => {
-            if let Some(Type::Float) = type_params.first() {
-                Ok(WgslType::Vec3F32)
-            } else if let Some(Type::Uint) = type_params.first() {
-                Ok(WgslType::Vec3U32)
-            } else if let Some(Type::Int32) = type_params.first() {
-                Ok(WgslType::Vec3I32)
-            } else {
-                bail!("Unsupported vec3 element type: {:?}", type_params)
-            }
-        }
-
-        Type::Parameterized(name, type_params) if name == "vec4" => {
-            if let Some(Type::Float) = type_params.first() {
-                Ok(WgslType::Vec4F32)
-            } else if let Some(Type::Uint) = type_params.first() {
-                Ok(WgslType::Vec4U32)
-            } else if let Some(Type::Int32) = type_params.first() {
-                Ok(WgslType::Vec4I32)
-            } else {
-                bail!("Unsupported vec4 element type: {:?}", type_params)
-            }
-        }
-
-        Type::Parameterized(name, type_params) if name == "mat4x4" => {
-            if let Some(Type::Float) = type_params.first() {
-                Ok(WgslType::Mat4x4F32)
-            } else {
-                bail!("Unsupported mat4x4 element type: {:?}", type_params)
-            }
-        }
-
         Type::Parameterized(name, args) => {
-            match name.as_str() {
-                "array" => {
-                    // Unbounded array: array<T>
-                    let elem_type = args
-                        .first()
-                        .ok_or_else(|| anyhow::anyhow!("array requires element type"))?;
-                    let wgsl_elem_type = map_type_to_wgsl(elem_type)?;
-                    Ok(WgslType::Array(Box::new(wgsl_elem_type), None))
-                }
-                "texture_2d" => {
-                    let elem_type = args
-                        .first()
-                        .ok_or_else(|| anyhow::anyhow!("texture_2d requires element type"))?;
-                    let wgsl_elem_type = map_type_to_wgsl(elem_type)?;
-                    Ok(WgslType::Texture2D(Box::new(wgsl_elem_type)))
-                }
-                "texture_3d" => {
-                    let elem_type = args
-                        .first()
-                        .ok_or_else(|| anyhow::anyhow!("texture_3d requires element type"))?;
-                    let wgsl_elem_type = map_type_to_wgsl(elem_type)?;
-                    Ok(WgslType::Texture3D(Box::new(wgsl_elem_type)))
-                }
-                "texture_cube" => {
-                    let elem_type = args
-                        .first()
-                        .ok_or_else(|| anyhow::anyhow!("texture_cube requires element type"))?;
-                    let wgsl_elem_type = map_type_to_wgsl(elem_type)?;
-                    Ok(WgslType::TextureCube(Box::new(wgsl_elem_type)))
-                }
+            // `vec3<T>` and `mat4x4<T>` by the scalar `T`; the others take any element type
+            let of_scalar = |by_scalar: fn(WgslType) -> Option<WgslType>| match args
+                .first()
+                .map(|a| map_type_to_wgsl(a, declared))
+            {
+                Some(Ok(scalar)) => by_scalar(scalar)
+                    .ok_or_else(|| anyhow!("Unsupported {name} element type: {args:?}")),
+                _ => bail!("Unsupported {name} element type: {args:?}"),
+            };
+            let element = || {
+                let first = args
+                    .first()
+                    .ok_or_else(|| anyhow!("{name} requires element type"))?;
+                map_type_to_wgsl(first, declared).map(Box::new)
+            };
+            match declared.meaning(name) {
+                Token::Vec2 => of_scalar(|s| match s {
+                    WgslType::F32 => Some(WgslType::Vec2F32),
+                    WgslType::U32 => Some(WgslType::Vec2U32),
+                    WgslType::I32 => Some(WgslType::Vec2I32),
+                    _ => None,
+                }),
+                Token::Vec3 => of_scalar(|s| match s {
+                    WgslType::F32 => Some(WgslType::Vec3F32),
+                    WgslType::U32 => Some(WgslType::Vec3U32),
+                    WgslType::I32 => Some(WgslType::Vec3I32),
+                    _ => None,
+                }),
+                Token::Vec4 => of_scalar(|s| match s {
+                    WgslType::F32 => Some(WgslType::Vec4F32),
+                    WgslType::U32 => Some(WgslType::Vec4U32),
+                    WgslType::I32 => Some(WgslType::Vec4I32),
+                    _ => None,
+                }),
+                Token::Mat4x4 => of_scalar(|s| (s == WgslType::F32).then_some(WgslType::Mat4x4F32)),
+                // Unbounded array: array<T>
+                Token::Array => Ok(WgslType::Array(element()?, None)),
+                Token::Texture2d => Ok(WgslType::Texture2D(element()?)),
+                Token::Texture3dType => Ok(WgslType::Texture3D(element()?)),
+                Token::TextureCubeType => Ok(WgslType::TextureCube(element()?)),
                 _ => bail!("Type {} not supported in WGSL backend", name),
             }
         }
 
         Type::Array(elem_type, size) => {
-            let wgsl_elem_type = map_type_to_wgsl(elem_type)?;
+            let wgsl_elem_type = map_type_to_wgsl(elem_type, declared)?;
             Ok(WgslType::Array(Box::new(wgsl_elem_type), Some(*size)))
         }
 
-        Type::Custom(name) if name == "sampler" => Ok(WgslType::Sampler),
-        Type::Custom(name) => Ok(WgslType::Struct(name.clone())),
+        Type::Custom(name) => Ok(match declared.meaning(name) {
+            Token::Sampler => WgslType::Sampler,
+            Token::F32 => WgslType::F32,
+            Token::U32 => WgslType::U32,
+            Token::I32 => WgslType::I32,
+            _ => WgslType::Struct(declared.spelling(name)),
+        }),
 
         _ => bail!("Type {:?} not supported in WGSL backend", wj_type),
     }
