@@ -407,6 +407,94 @@ mod real_only {
             .all(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]) == 0.5));
     }
 
+    /// Per-vertex `(x, y, z, id)`: the id rides flat to the fragment, which writes it to the r32uint target and
+    /// `(id, depth, 0, 1)` to the rgba32float one.
+    const ID_DEPTH_WGSL: &str = "struct V { @builtin(position) pos: vec4<f32>, @location(0) @interpolate(flat) id: u32 }\n\
+struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\
+@vertex fn vs(@location(0) p: vec4<f32>) -> V { var v: V; v.pos = vec4<f32>(p.x, p.y, p.z, 1.0); v.id = u32(p.w); return v; }\n\
+@fragment fn fs(v: V) -> Out { var o: Out; o.a = vec4<f32>(f32(v.id), v.pos.z, 0.0, 1.0); o.b = v.id; return o; }\n";
+
+    /// Gate G4: one `draw_indexed` of two triangles with distinct ids and depths into 37x23 rgba32float + r32uint +
+    /// depth32float, checked at named texels. The NEAR triangle (id 22, depth 0.25) comes first in the index buffer
+    /// and the FAR one (id 11, depth 0.75) second, so at the texel they share only the depth test keeps the near one.
+    /// In texel space the far triangle covers `x + y < 28`, the near one `x > 8, y > 8, x + y < 48`; every named
+    /// texel centre sits at least 2 texels from every edge, so no rasterization rule can move it. Both depths are
+    /// constant across their triangle and exact in f32.
+    #[test]
+    fn draw_indexed_37x23_ids_and_depth_at_named_texels() {
+        const FAR: (u32, f32) = (11, 0.75);
+        const NEAR: (u32, f32) = (22, 0.25);
+        const CLEAR: (u32, f32) = (0, 1.0);
+        // (x, y, what covers it, what it must hold)
+        const TEXELS: [(u32, u32, &str, (u32, f32)); 5] = [
+            (2, 2, "far only", FAR),
+            (2, 20, "far only", FAR),
+            (12, 12, "near over far", NEAR),
+            (25, 12, "near only", NEAR),
+            (34, 20, "neither (clear)", CLEAR),
+        ];
+        let Some(mut d) = real_device() else { return };
+        let (w, h) = (37u32, 23u32);
+        // texel-space corner -> NDC (y up, row 0 at the top)
+        let ndc = |x: f32, y: f32| [x / w as f32 * 2.0 - 1.0, 1.0 - y / h as f32 * 2.0];
+        let mut verts: Vec<f32> = Vec::new();
+        for (corners, (id, z)) in [
+            ([(8.0, 8.0), (40.0, 8.0), (8.0, 40.0)], NEAR),
+            ([(-1.0, -1.0), (29.0, -1.0), (-1.0, 29.0)], FAR),
+        ] {
+            for (x, y) in corners {
+                let [nx, ny] = ndc(x, y);
+                verts.extend([nx, ny, z, id as f32]);
+            }
+        }
+        let s = d.create_shader(ID_DEPTH_WGSL).unwrap();
+        let p = d
+            .create_render_pipeline(
+                s,
+                "vs",
+                "fs",
+                "float32x4",
+                "rgba32float,r32uint",
+                "depth32float",
+                "triangle-list",
+                "none",
+            )
+            .unwrap();
+        let a = d.create_texture(w, h, 1, "rgba32float", true).unwrap();
+        let b = d.create_texture(w, h, 1, "r32uint", true).unwrap();
+        let z = d.create_texture(w, h, 1, "depth32float", true).unwrap();
+        let vb = d.create_buffer("vertex", 6 * 16).unwrap();
+        d.write_buffer(vb, 0, &verts.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>())
+            .unwrap();
+        let ib = d.create_buffer("index", 6 * 4).unwrap();
+        d.write_buffer(ib, 0, &le(&[0, 1, 2, 3, 4, 5])).unwrap();
+        let spec = RenderPassSpec {
+            pipeline: p,
+            binds: &[],
+            colors: &[(a, [0.0; 4]), (b, [0.0; 4])],
+            depth: Some((z, CLEAR.1)),
+            draws: &[(vb, ib, 6, 1)],
+        };
+        d.render(&spec).unwrap();
+        let f32s = |bytes: Vec<u8>| -> Vec<f32> {
+            bytes.chunks(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+        };
+        let ids = u32s(&d.read_texture(b, 0).unwrap());
+        let depth = f32s(d.read_texture(z, 0).unwrap());
+        let color = f32s(d.read_texture(a, 0).unwrap());
+        assert_eq!((ids.len(), depth.len(), color.len()), ((w * h) as usize, (w * h) as usize, (w * h * 4) as usize));
+        for (x, y, what, (id, dz)) in TEXELS {
+            let i = (y * w + x) as usize;
+            let got = (ids[i], depth[i], &color[i * 4..i * 4 + 4]);
+            let want_color: [f32; 4] = if id == 0 { [0.0; 4] } else { [id as f32, dz, 0.0, 1.0] };
+            assert!(
+                got.0 == id && got.1.to_bits() == dz.to_bits() && got.2 == want_color,
+                "texel ({}, {}) [{}]: id {} depth {} color {:?}, want id {} depth {} color {:?}",
+                x, y, what, got.0, got.1, got.2, id, dz, want_color
+            );
+        }
+    }
+
     #[test]
     fn a_shader_error_carries_the_driver_message() {
         let Some(mut d) = real_device() else { return };

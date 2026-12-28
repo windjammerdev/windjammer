@@ -13,7 +13,7 @@ logic (validation, readback padding, handle bookkeeping) through the fake. They 
 |---|---|---|
 | G2 adapter refusal | Real-stack check in place: `real_only::open_refuses_what_only_the_test_switch_admits` (Linux lane, lavapipe only: `Device::open` is `Err` naming llvmpipe) plus the policy unit tests in `fake_g2_adapter_policy` | closes once the lane step `wj-gpu-real-lavapipe` has run green on trunk |
 | G3 compute golden | OPEN. Real-adapter check in place: `conformance::on_real::compute_golden_434k` doubles 434,000 u32 over 6,782 workgroups and requires `read_buffer` bit-equal to the CPU result (green on the M5 Metal run of #96). The design asks for 434k structs (the strand points, vec4 f32); the case uses u32 scalars. Validation and no-panic checks run in `fake_g3_validation` | dispatch over 434k structs on a real GPU, `read_buffer` bit-equal to a CPU reference |
-| G4 render golden | OPEN. Real-adapter check in place: `conformance::real_only::draw_indexed_37x23_into_three_targets` draws one indexed triangle over 37x23 rgba32float + r32uint + depth32float and reads every texel back tight (green on the M5 Metal run of #96). Every pixel gets the same value, so it checks the targets and the row-padding strip but not exact IDs and depth at known pixels. The padding strip also runs in `fake_g4_readback_padding` | `draw_indexed` into 37x23 r32uint + rgba32float + depth32float on a real GPU, exact IDs and depth at known pixels |
+| G4 render golden | OPEN until a hardware run. The design's case is in place: `conformance::real_only::draw_indexed_37x23_ids_and_depth_at_named_texels` makes one `draw_indexed` of two triangles with distinct ids and depths (near id 22 at 0.25 first, far id 11 at 0.75 second) into 37x23 rgba32float + r32uint + depth32float and checks the exact id, depth bits and color at five named texels: far only, near only, near over far (only the depth test keeps it), and two left at the clear. Every named texel centre is at least 2 texels from every edge. Green on lavapipe; mutant `depth-always` (real). `draw_indexed_37x23_into_three_targets` (one triangle, every texel equal; green on the M5 Metal run of #96) still checks every texel and the row-padding strip, which also runs in `fake_g4_readback_padding`. The fake does not rasterize, so the golden is real-only | `draw_indexed` into 37x23 r32uint + rgba32float + depth32float on a real GPU, exact IDs and depth at known pixels |
 | G5 precise math | OPEN, not started | the Metal probe and patch |
 | G6 no leak | CLOSED here: `g6_boundary` scans the whole public surface and the `.wji`, with self-tests and mutants | n/a |
 | G11 equivalence | OPEN (`fake_g11_stand_in` is a stand-in: the fake computes its own golden) | each golden runs interpreted and compiled with equal outputs (ADR-0022) |
@@ -68,7 +68,7 @@ Commands 2 and 3 are required because the fake-backend tests never compile the w
 | swap | an unregistered shader maps onto a registered built-in | `fake_g3_validation::a_user_shader_is_never_replaced_by_a_built_in` |
 | substring | entry points match by substring | `fake_g3_validation::entry_points_match_exactly_never_by_substring` |
 
-Real-path mutants (`--real`; an adapter is required, lavapipe on the Linux lane). They are read through debug-only
+Real-path mutants (`--real`; an adapter is required, lavapipe on the Linux lane). The lifecycle ones are read through debug-only
 counters in `wgpu_backend.rs` (`Device::lifecycle_counters`: instances created, devices created and destroyed, and
 lifecycle entries made without the lock), so they fail on any driver, not only the NVIDIA one whose races motivated the fixes.
 
@@ -78,6 +78,7 @@ lifecycle entries made without the lock), so they fail on any driver, not only t
 | lifecycle-open | `open` does not take the lifecycle lock (job 43) | same |
 | instance-per-open | each open creates its own instance (job 42) | `real_lifecycle::every_open_shares_one_instance` |
 | device-leak | Drop never runs `ManuallyDrop::drop` on the queue and device | `real_lifecycle::eight_devices_dropped_at_once_are_all_destroyed` |
+| depth-always | the depth test always passes in `wgpu_backend.rs` | `conformance::real_only::draw_indexed_37x23_ids_and_depth_at_named_texels` |
 | open-admits-software | `Device::open` takes the test switch | `conformance::real_only::open_refuses_what_only_the_test_switch_admits` (killed only where the only adapter is software) |
 
 ## Not done (tracked)

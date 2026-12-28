@@ -81,6 +81,9 @@ real_mutants() {
     # Drop never destroys the queue and the device (ManuallyDrop leaks them)
     real_mutant device-leak $C/src/wgpu_backend.rs 's/\n\s*ManuallyDrop::drop\(&mut self\.queue\);\n\s*ManuallyDrop::drop\(&mut self\.device\);//' \
         eight_devices_dropped_at_once_are_all_destroyed --test real_lifecycle
+    # G4 on a real stack: the depth test always passes, so the far triangle drawn second overwrites the near one
+    real_mutant depth-always $C/src/wgpu_backend.rs 's/depth_compare: Some\(wgpu::CompareFunction::Less\)/depth_compare: Some(wgpu::CompareFunction::Always)/' \
+        real_only::draw_indexed_37x23_ids_and_depth_at_named_texels --test conformance draw_indexed_37x23_ids_and_depth_at_named_texels
     # G2 on a real stack: Device::open takes the test switch (lane-only: needs a software-only machine)
     real_mutant open-admits-software $C/src/device.rs 's/Device::new\(Box::new\(crate::wgpu_backend::WgpuBackend::open\(\)\?\)\)/Ok(Device::with_backend(Box::new(crate::wgpu_backend::WgpuBackend::open_allowing_software()?)))/' \
         open_refuses_what_only_the_test_switch_admits --test conformance
@@ -151,7 +154,7 @@ if [ "${1:-}" = "--self-test" ]; then
     exit 0
 fi
 IDS="g2 g3 g4 g6 g6-backend g6-wji g6-pubmod g11 lifetime range overflow rowmul threads generation swap substring"
-REAL_IDS="lifecycle-drop lifecycle-open instance-per-open device-leak open-admits-software"
+REAL_IDS="lifecycle-drop lifecycle-open instance-per-open device-leak depth-always open-admits-software"
 if [ "${1:-}" = "--list" ]; then echo "$IDS"; echo "$REAL_IDS"; exit 0; fi
 if [ "${1:-}" = "--real" ]; then
     WANT="$REAL_IDS"
