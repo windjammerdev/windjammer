@@ -399,6 +399,10 @@ pub struct Analyzer<'ast> {
     /// When true, global ownership already converged (library Step 3) — skip
     /// per-file multi-pass ownership loop in analyze_program_with_global_arc.
     pub ownership_preconverged: bool,
+    /// True while analyzing one of std's own declaration sources (`std/db.wj`): its formals are contracts
+    /// with the runtime they lower to, so an unread `Vec` formal there stays owned (OWN-VEC-UNUSED).
+    /// Set by the module compiler from the file's provenance (it lies under the std directory), never by name.
+    pub std_stub_source: bool,
     /// Top-level module functions in the current file (for mutual-recursion string contracts).
     top_level_functions: Option<HashMap<String, crate::parser::ast::FunctionDecl<'ast>>>,
     /// Recursion guards for the self-mutation walkers (owned by this analyzer pass).
@@ -433,6 +437,7 @@ impl<'ast> Analyzer<'ast> {
             struct_defining_module_paths: Arc::new(HashMap::new()),
             convergence_only: false,
             ownership_preconverged: false,
+            std_stub_source: false,
             top_level_functions: None,
             recursion_depths: RecursionDepths::default(),
         }

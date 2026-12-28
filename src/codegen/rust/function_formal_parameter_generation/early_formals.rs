@@ -324,7 +324,7 @@ impl<'ast> CodeGenerator<'ast> {
         site: FormalSite<'_, 'ast>,
         payload_stored: bool,
     ) -> PayloadFacts {
-        let FormalSite { param, func, .. } = site;
+        let FormalSite { param, func, analyzed, .. } = site;
         let moves_via_struct_init =
             self.param_moves_via_struct_literal_init(func.body.as_slice(), &param.name);
         // Store-only `Vec<u8>` formals (`from_bytes(bytes)` → `WalSegment { bytes }`)
@@ -348,9 +348,12 @@ impl<'ast> CodeGenerator<'ast> {
                 &param.name,
                 func,
             );
-        // P3.609: discard-only stubs (`let _ = data`) keep Owned `Vec`
-        // (engine `add(..., vec![…])` must not become `&vec![…]`).
-        let vec_discard_only_keeps_owned = self.param_is_vec_discard_only_stub(func, param);
+        // OWN-VEC-UNUSED: a discard-only `Vec` formal is owned only when the analyzer decided
+        // so from the declaration (std stub source or extern); user code borrows by default.
+        let vec_discard_only_keeps_owned = matches!(
+            analyzed.inferred_ownership.get(&param.name),
+            Some(crate::analyzer::OwnershipMode::Owned)
+        ) && self.param_is_vec_discard_only_stub(func, param);
         PayloadFacts {
             moves_via_struct_init,
             vec_store_borrow_ok,

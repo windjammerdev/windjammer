@@ -11,9 +11,11 @@
     feature = "codegen_tests",
 ))]
 
-//! P3.589 / engine leftover: owned `Vec<u8>` formals must take `vec![...]` by
-//! value. Product `gen/ecs/component_storage.rs` emits
-//! `registry.add(..., &vec![0_u8; 36])` → E0308 (expected Vec, found &Vec).
+//! P3.589 / engine leftover, restated for OWN-VEC-UNUSED (docs/spec/inference.md): the owner chose that an
+//! unused `Vec` parameter of user code borrows by default; owned is declared (std stub or `extern`). The
+//! original intent stands: the generated call sites and formals must agree, so the code compiles and never
+//! hits E0308 (`expected Vec, found &Vec` / `expected &Vec, found Vec`). `data` is discard-only here, so the
+//! formal is `&Vec<u8>` and each `vec![...]` literal is passed as `&vec![...]`.
 
 #[path = "common/integration_test_helpers.rs"]
 mod integration_test_helpers;
@@ -39,18 +41,22 @@ pub fn seed(reg: Registry) {
 "#;
 
 #[test]
-fn owned_vec_u8_literal_must_not_borrow_at_call_site() {
+fn unused_user_vec_u8_formal_borrows_and_call_site_matches() {
     let mut test = MultiFileTest::new();
     test.add_file("lib.wj", SRC);
     let map = test.compile().expect("compile");
     let rs = map.get("lib.rs").expect("lib.rs").clone();
     eprintln!("P3.589 emit:\n{rs}");
     assert!(
-        !rs.contains("&vec!["),
-        "P3.589 RED: owned Vec<u8> formal must not borrow vec! literal:\n{rs}"
+        rs.contains("data: &Vec<u8>"),
+        "OWN-VEC-UNUSED: a discard-only user Vec formal borrows:\n{rs}"
     );
     assert!(
-        rs.contains("vec![") && rs.contains("add("),
+        rs.contains("&vec![0_u8; 36]") || rs.contains("&vec![0u8; 36]"),
+        "the literal is passed by reference to the borrowed formal:\n{rs}"
+    );
+    assert!(
+        rs.contains("add("),
         "must still emit add + vec! literal:\n{rs}"
     );
     test.cargo_check().expect("cargo-check");
