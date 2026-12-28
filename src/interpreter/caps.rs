@@ -154,10 +154,12 @@ pub fn gate_for_run(entry: &Path, sandbox: bool, allow: &[String], allow_network
     gate_at(manifest_dir(entry), fallback_root, sandbox, allow, allow_network, caps_mode)
 }
 
-/// `gate_for_run` for a project directory the caller already knows (a test run's project): the grant is the
-/// nearest `wj.toml` at or above `dir`, else the local profile rooted at `dir` itself.
+/// `gate_for_run` for a project directory the caller already knows (a test run's project): the grant is `dir`'s own
+/// `wj.toml`, else the local profile rooted at `dir` itself. There is no upward walk: a project nested in another
+/// never runs under the outer project's grant.
 pub fn gate_for_project(dir: &Path, sandbox: bool, allow: &[String], allow_network: bool, caps_mode: &str) -> Result<Option<CapGate>, String> {
-    gate_at(manifest_dir(dir), dir.to_path_buf(), sandbox, allow, allow_network, caps_mode)
+    let own = dir.join("wj.toml").is_file().then(|| dir.to_path_buf());
+    gate_at(own, dir.to_path_buf(), sandbox, allow, allow_network, caps_mode)
 }
 
 /// The shared body: `dir` is the manifest directory when there is one, `fallback_root` the local profile's root otherwise.

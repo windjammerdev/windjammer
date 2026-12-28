@@ -594,7 +594,7 @@ pub struct TestSpec {
     pub assoc: Option<String>,
     /// Journaled step positions of the file's `durable fn`s (empty without any).
     pub durable_sites: Vec<(PathBuf, usize, usize)>,
-    /// The test's own project directory (canonical, no `\\?\` prefix): the nearest `wj.toml` at or above the test file,
+    /// The test's own project directory (canonical, no `\\?\` prefix): the nearest `wj.toml` or `windjammer.toml` at or above the test file,
     /// else the layout root of the path given to `wj test`. It is the test's working directory and the anchor of its
     /// capability scope, as cargo runs a package's tests from the package root (the compiled harness enters the same
     /// directory, per file).
