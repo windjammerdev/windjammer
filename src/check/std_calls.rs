@@ -882,11 +882,19 @@ mod path_tests {
     #[test]
     fn declared_paths_rows_and_authority_free_modules_are_accepted() {
         for p in [
-            "fs::read_to_string", "fs::Metadata", "process::run", "env::var", "io::stdin", "net::TcpStream::connect", "time::Instant::now",
+            "fs::read_to_string", "fs::Metadata", "process::run_with_args", "process::command", "env::var", "io::stdin", "net::TcpStream::connect", "time::Instant::now",
             "thread::sleep", "cmp::max", "collections::HashMap::new", "vec::Vec::new", "sync::Arc::new", "fs::self", "time::SystemTime::now",
             "net::UdpSocket::bind", "time::Duration::from_millis", "time::UNIX_EPOCH",
         ] {
             assert!(!refused(p), "{p} refused");
+        }
+    }
+
+    /// The removed process forms are not std any more: `run_with_args` (or `command(..)` for `.cwd`) is the one spelling.
+    #[test]
+    fn removed_process_forms_are_refused() {
+        for p in ["process::run", "process::run_with_output"] {
+            assert!(refused(p), "{p} accepted");
         }
     }
 
