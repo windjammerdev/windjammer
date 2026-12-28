@@ -203,8 +203,18 @@ impl PkgHalves {
         for c in &self.crates {
             let dir = host_dir.join("pkgs").join(&c.dir_name);
             std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let mut keys = dependency_keys(&c.cargo_toml)
+                .map_err(|e| format!("package crate `{}`: {e}", c.dir_name))?;
             let mut linked = String::from(DEPENDENCIES);
             for sib in &c.siblings {
+                if keys.contains(&sib.key) {
+                    return Err(format!(
+                        "package crate `{}`: {}",
+                        c.dir_name,
+                        shared_key(&sib.key)
+                    ));
+                }
+                keys.insert(sib.key.clone());
                 linked.push_str(&sibling_line(sib)?);
             }
             let manifest = c.cargo_toml.replacen(DEPENDENCIES, &linked, 1).replacen(
@@ -228,6 +238,35 @@ impl PkgHalves {
 /// Where the dependency lines of a generated `Cargo.toml` start: before its target and feature
 /// tables.
 const DEPENDENCIES: &str = "\n[dependencies]\n";
+
+/// The keys of the `[dependencies]` lines of a generated `Cargo.toml`: its Cargo dependencies and
+/// the `link` lines on sibling crates. A key two lines share is an error, never a second entry.
+fn dependency_keys(cargo_toml: &str) -> Result<BTreeSet<String>, String> {
+    let mut keys = BTreeSet::new();
+    let Some((_, rest)) = cargo_toml.split_once(DEPENDENCIES) else {
+        return Ok(keys);
+    };
+    // each dependency is one `key = ..` line, up to the next table
+    let lines = rest.split("\n[").next().unwrap_or_default().lines();
+    for line in lines.filter(|l| !l.trim().is_empty()) {
+        let entry = line
+            .parse::<toml::Table>()
+            .map_err(|e| format!("the dependency line `{line}` does not parse: {e}"))?;
+        for key in entry.keys() {
+            if !keys.insert(key.clone()) {
+                return Err(shared_key(key));
+            }
+        }
+    }
+    Ok(keys)
+}
+
+fn shared_key(key: &str) -> String {
+    format!(
+        "the Cargo dependency `{key}` and the sibling package the Rust half names as `{key}` share \
+            a key; rename one of them"
+    )
+}
 
 /// The dependency line linking a sibling's generated crate. The package is named as the crate's own
 /// `Cargo.toml` names it (the compiled build writes `-` as `_` and prefers `[project].name`), as

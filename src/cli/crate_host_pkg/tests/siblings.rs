@@ -847,3 +847,163 @@ fn the_version_of_a_generated_crate_stands_for_the_contents() {
     assert_eq!(version("1", "one"), version("1", "two"));
     assert_ne!(version("1", "one"), version("2", "one"));
 }
+
+/// The host crate of the package at `/p/<name>` with `cargo_toml` as its manifest.
+fn host_crate(name: &str, cargo_toml: &str) -> PkgCrate {
+    PkgCrate {
+        dir_name: format!("wj_pkg_{name}"),
+        cargo_toml: cargo_toml.into(),
+        lib_rs: String::new(),
+        build_rs: String::new(),
+        inputs: Vec::new(),
+        siblings: Vec::new(),
+        pkg_dir: PathBuf::from(format!("/p/{name}")),
+    }
+}
+
+/// The manifest of the generated crate `wj_pkg_app` for a package whose `Cargo.toml` has
+/// `[dependencies]` `cargo_deps`, linked by `link` to the sibling crates of `links`
+/// (`(key, crate)`), with the allowlisted features `features`.
+fn app_manifest(dir: &Path, cargo_deps: &str, links: &[(&str, &str)], features: &[&str]) -> String {
+    let cargo = format!("[package]\nname = \"app\"\n\n[dependencies]\n{cargo_deps}")
+        .parse::<toml::Value>()
+        .unwrap();
+    let features = features
+        .iter()
+        .map(|f| (f.to_string(), Vec::new()))
+        .collect();
+    let links = links
+        .iter()
+        .map(|(key, krate)| format!("{key} = {{ package = \"{krate}\", path = \"../{krate}\" }}"))
+        .collect();
+    crate_manifest("wj_pkg_app", dir, &cargo, &[], &features, None, links)
+}
+
+/// The `Cargo.toml` that `write` wrote for `crate_dir` under `host`, parsed.
+fn written_manifest(host: &Path, crate_dir: &str) -> toml::Value {
+    std::fs::read_to_string(host.join("pkgs").join(crate_dir).join("Cargo.toml"))
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+#[test]
+fn a_linked_sibling_is_a_dependency_of_a_crate_whose_manifest_ends_in_features() {
+    let tmp = tempfile::tempdir().unwrap();
+    let manifest = app_manifest(
+        tmp.path(),
+        "libc = \"0.2\"\n",
+        &[("sib", "wj_pkg_sib")],
+        &["fast"],
+    );
+    let halves = PkgHalves {
+        crates: vec![host_crate("app", &manifest)],
+        ..Default::default()
+    };
+    halves.write(&tmp.path().join("host")).unwrap();
+    let m = written_manifest(&tmp.path().join("host"), "wj_pkg_app");
+    let sib = &m["dependencies"]["sib"];
+    assert_eq!(sib["package"].as_str(), Some("wj_pkg_sib"), "{m}");
+    assert_eq!(sib["path"].as_str(), Some("../wj_pkg_sib"), "{m}");
+    assert!(m["dependencies"].get("libc").is_some(), "{m}");
+    assert_eq!(
+        m["features"].as_table().unwrap().keys().collect::<Vec<_>>(),
+        ["fast"],
+        "{m}"
+    );
+}
+
+#[test]
+fn a_gen_sibling_is_a_dependency_of_a_crate_whose_manifest_ends_in_a_target_table() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    let mut app = host_crate(
+        "app",
+        "[package]\nname = \"wj_pkg_app\"\nversion = \"0.0.0\"\n\n[dependencies]\nlibc = \"0.2\"\n\n\
+        [target.\"cfg(unix)\".dependencies]\nnix = \"0.29\"\n",
+    );
+    app.siblings = vec![Sibling {
+        key: "types".into(),
+        dir: std::fs::canonicalize(tmp.path().join("types")).unwrap(),
+    }];
+    let halves = PkgHalves {
+        crates: vec![app],
+        ..Default::default()
+    };
+    halves.write(&tmp.path().join("host")).unwrap();
+    let m = written_manifest(&tmp.path().join("host"), "wj_pkg_app");
+    let types = &m["dependencies"]["types"];
+    assert!(
+        types["path"]
+            .as_str()
+            .is_some_and(|p| p.ends_with("types/gen")),
+        "{m}"
+    );
+    let unix = &m["target"]["cfg(unix)"]["dependencies"];
+    assert_eq!(
+        unix.as_table().unwrap().keys().collect::<Vec<_>>(),
+        ["nix"],
+        "{m}"
+    );
+}
+
+#[test]
+fn a_cargo_dependency_sharing_a_linked_siblings_key_is_an_error_not_a_second_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let manifest = app_manifest(tmp.path(), "sib = \"1\"\n", &[("sib", "wj_pkg_sib")], &[]);
+    let halves = PkgHalves {
+        crates: vec![host_crate("app", &manifest)],
+        ..Default::default()
+    };
+    let host = tmp.path().join("host");
+    let e = halves.write(&host).unwrap_err();
+    assert!(
+        e.contains("wj_pkg_app") && e.contains("`sib`") && e.contains("share a key"),
+        "{e}"
+    );
+    assert!(!host.join("pkgs/wj_pkg_app/Cargo.toml").exists());
+}
+
+#[test]
+fn a_cargo_dependency_sharing_a_gen_siblings_key_is_an_error_not_a_second_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    let manifest = app_manifest(tmp.path(), "types = \"1\"\n", &[], &[]);
+    let mut app = host_crate("app", &manifest);
+    app.siblings = vec![Sibling {
+        key: "types".into(),
+        dir: std::fs::canonicalize(tmp.path().join("types")).unwrap(),
+    }];
+    let halves = PkgHalves {
+        crates: vec![app],
+        ..Default::default()
+    };
+    let host = tmp.path().join("host");
+    let e = halves.write(&host).unwrap_err();
+    assert!(
+        e.contains("wj_pkg_app") && e.contains("`types`") && e.contains("share a key"),
+        "{e}"
+    );
+    assert!(!host.join("pkgs/wj_pkg_app/Cargo.toml").exists());
+}
+
+#[test]
+fn a_gen_sibling_sharing_a_linked_siblings_key_is_an_error_not_a_second_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    let manifest = app_manifest(tmp.path(), "", &[("types", "wj_pkg_types")], &[]);
+    let mut app = host_crate("app", &manifest);
+    app.siblings = vec![Sibling {
+        key: "types".into(),
+        dir: std::fs::canonicalize(tmp.path().join("types")).unwrap(),
+    }];
+    let halves = PkgHalves {
+        crates: vec![app],
+        ..Default::default()
+    };
+    let e = halves.write(&tmp.path().join("host")).unwrap_err();
+    assert!(
+        e.contains("wj_pkg_app") && e.contains("`types`") && e.contains("share a key"),
+        "{e}"
+    );
+}
