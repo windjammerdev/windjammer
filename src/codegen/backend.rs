@@ -34,28 +34,42 @@ impl std::str::FromStr for Target {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "rust" | "rs" => Ok(Target::Rust),
-            "go" | "golang" => Ok(Target::Go),
-            "javascript" | "js" => Ok(Target::JavaScript),
-            "typescript" | "ts" => Ok(Target::TypeScript),
-            "wasm" | "webassembly" => Ok(Target::WebAssembly),
-            "wgsl" => Ok(Target::Wgsl),
-            _ => Err(format!("Unknown target: {}", s)),
-        }
+        let word = s.to_lowercase();
+        let named = Target::ALL
+            .into_iter()
+            .find(|t| t.spellings().contains(&word.as_str()));
+        named.ok_or_else(|| {
+            let known: Vec<&str> = Target::ALL.iter().map(Target::as_str).collect();
+            format!("Unknown target: {s} (expected one of {})", known.join(", "))
+        })
     }
 }
 
 impl Target {
-    pub fn as_str(&self) -> &'static str {
+    pub const ALL: [Target; 6] = [
+        Target::Rust,
+        Target::Go,
+        Target::JavaScript,
+        Target::TypeScript,
+        Target::WebAssembly,
+        Target::Wgsl,
+    ];
+
+    /// Every way `--target` may spell this target, its own name first. The one place a target is spelled: parsing and printing
+    /// both read it.
+    pub fn spellings(&self) -> &'static [&'static str] {
         match self {
-            Target::Rust => "rust",
-            Target::Go => "go",
-            Target::JavaScript => "javascript",
-            Target::TypeScript => "typescript",
-            Target::WebAssembly => "webassembly",
-            Target::Wgsl => "wgsl",
+            Target::Rust => &["rust", "rs"],
+            Target::Go => &["go", "golang"],
+            Target::JavaScript => &["javascript", "js"],
+            Target::TypeScript => &["typescript", "ts"],
+            Target::WebAssembly => &["webassembly", "wasm"],
+            Target::Wgsl => &["wgsl"],
         }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        self.spellings()[0]
     }
 
     pub fn file_extension(&self) -> &'static str {
@@ -260,6 +274,23 @@ mod tests {
         assert_eq!(Target::from_str("webassembly"), Ok(Target::WebAssembly));
 
         assert!(Target::from_str("unknown").is_err());
+    }
+
+    #[test]
+    fn every_spelling_names_one_target_and_an_unknown_one_lists_them() {
+        let mut seen = std::collections::BTreeSet::new();
+        for target in Target::ALL {
+            assert_eq!(target.as_str().parse(), Ok(target));
+            for spelling in target.spellings() {
+                assert!(seen.insert(*spelling), "`{spelling}` names two targets");
+                assert_eq!(spelling.to_uppercase().parse(), Ok(target), "{spelling}");
+            }
+        }
+        let error = "cobol".parse::<Target>().unwrap_err();
+        assert!(
+            Target::ALL.iter().all(|t| error.contains(t.as_str())),
+            "{error}"
+        );
     }
 
     #[test]

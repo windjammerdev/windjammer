@@ -8,6 +8,7 @@ use crate::parser::ast::core::{
     Decorator, EnumDecl, Expression, FunctionDecl, ImplBlock, Item, Parameter, Statement, StructDecl,
     TraitDecl,
 };
+use crate::parser::Type;
 use crate::source_map::Location;
 use std::collections::HashMap;
 
@@ -71,6 +72,8 @@ pub struct Collected<'a> {
     pub trait_decls: HashMap<DefId, &'a TraitDecl<'a>>,
     /// Struct def -> its declaration (field types: the type of `x.f`, see `walk.rs`).
     pub struct_decls: HashMap<DefId, &'a StructDecl<'a>>,
+    /// Const def -> its declared type (what a constant in a pattern can match, see `constants.rs`).
+    pub const_types: HashMap<DefId, &'a Type>,
     pub diagnostics: Vec<Diagnostic>,
     /// Roots of dependency crates mounted under the program root: `crate::` inside one means that root.
     pub crate_roots: std::collections::HashSet<DefId>,
@@ -99,6 +102,7 @@ pub fn collect<'a>(files: &[ParsedFile<'a>]) -> Collected<'a> {
         trait_method_decorators: HashMap::new(),
         trait_decls: HashMap::new(),
         struct_decls: HashMap::new(),
+        const_types: HashMap::new(),
         diagnostics: Vec::new(),
         crate_roots: std::collections::HashSet::new(),
         own_name: None,
@@ -232,12 +236,14 @@ impl<'a> Collected<'a> {
             Item::Impl { block, location } => self.collect_impl(module, &mp, block, location),
             Item::Const {
                 name,
+                type_,
                 value,
                 location,
                 is_pub,
                 ..
             } => {
                 let id = self.alloc_in(module, DefKind::Const, name, &mp, location);
+                self.const_types.insert(id, type_);
                 self.defs_set_pub(id, *is_pub);
                 self.add_name(module, name, id);
                 self.push_expr_body(module, id, value);
