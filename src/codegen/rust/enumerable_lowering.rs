@@ -44,6 +44,9 @@ fn map_of(k: Type, v: Type) -> Type {
 /// Result type of a surface method on a receiver of type `recv` (`None` when it depends on a closure's result
 /// type, which the solver/rustc infer).
 pub(super) fn surface_return_type(m: &enumerable::Method, recv: &Type) -> Option<Type> {
+    if m.ret == Ret::F32List {
+        return Some(Type::Vec(Box::new(Type::Custom("f32".to_string())))); // whatever the receiver is
+    }
     let t = element_type(recv)?;
     let list = Type::Vec(Box::new(t.clone()));
     let int = Type::Custom("i64".to_string());
@@ -52,12 +55,11 @@ pub(super) fn surface_return_type(m: &enumerable::Method, recv: &Type) -> Option
         Ret::CountMap => map_of(Type::Infer, int),
         Ret::TallyMap => map_of(t, int),
         Ret::List => list,
-        Ret::F32List => Type::Vec(Box::new(Type::Custom("f32".to_string()))),
         Ret::ListOfLists => Type::Vec(Box::new(list)),
         Ret::ListPair => Type::Tuple(vec![list.clone(), list]),
         Ret::IndexOpt => Type::Option(Box::new(Type::Custom("usize".to_string()))),
         Ret::Unit => Type::Tuple(vec![]),
-        Ret::ClosureResult | Ret::ClosureList => return None,
+        Ret::ClosureResult | Ret::ClosureList | Ret::F32List => return None,
     })
 }
 

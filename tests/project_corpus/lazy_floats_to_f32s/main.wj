@@ -1,0 +1,28 @@
+// `to_f32s()` on a lazy sequence (`map`, `filter`, `skip`) rounds each item to `f32`, as on a list, and its
+// elements are `f32`s for the literals beside them. A NaN keeps its sign and payload here too. Expected by hand.
+// expect: 0.05
+// expect: 2 true
+// expect: 1.5 true
+// expect: 2.5
+// expect: 1
+// expect: 4290772992
+// oracle: check
+fn main() {
+    let samples: Vec<f64> = [1.5, 2.5, 0.1]
+    println("${samples.map(|x| x * 0.5).to_f32s()[2]}")
+
+    let loud = samples.filter(|x| x > 1.0).to_f32s()
+    println("${loud.len()} ${loud[1] == 2.5}")
+
+    let halves = samples.map(|x| x * 0.5).to_f32s()
+    println("${halves[0] * 2.0} ${halves[2] < 0.1}")
+
+    let rest = samples.map(|x| x).skip(1).to_f32s()
+    println("${rest[0]}")
+
+    let small: Vec<f32> = [0.25, 0.5]
+    println("${small.map(|x| x * 2.0).to_f32s()[1]}")
+
+    let odd: Vec<f64> = [f64::from_bits(0xfff8000000000001)]
+    println("${odd.map(|x| x).to_f32s()[0].to_bits()}")
+}

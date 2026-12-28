@@ -31,3 +31,34 @@ fn spec_chapter_mentions_every_surface_method() {
         );
     }
 }
+
+/// A surface method works on a list and on a lazy sequence (`xs.to_f32s()`, `xs.map(f).to_f32s()`): the inlined Rust
+/// runtime defines it in both receiver traits. A method that changes its receiver in place is a list's only.
+#[test]
+fn runtime_defines_every_surface_method_for_lists_and_lazy_sequences() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let src = std::fs::read_to_string(root.join("crates/windjammer-runtime/src/enumerable.rs")).unwrap();
+    let missing = methods_missing_from_a_receiver_trait(&src);
+    assert!(missing.is_empty(), "not defined for every receiver: {missing:?}");
+}
+
+#[test]
+fn a_method_defined_for_lists_only_is_reported() {
+    let src = "pub trait WjIterExt: Iterator {\n    fn wj_unique(self) {}\n}\npub trait WjCollExt<T> {\n    fn wj_unique(&self) {}\n    fn wj_sorted(&self) {}\n}\n";
+    let missing = methods_missing_from_a_receiver_trait(src);
+    assert!(missing.contains(&"sorted: WjIterExt".to_string()), "{missing:?}");
+    assert!(!missing.iter().any(|m| m.starts_with("unique:") || m == "sorted: WjCollExt"), "{missing:?}");
+}
+
+fn methods_missing_from_a_receiver_trait(src: &str) -> Vec<String> {
+    let mut missing = Vec::new();
+    for name in ["WjIterExt", "WjCollExt"] {
+        let body = src.split(&format!("pub trait {name}")).nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap_or("");
+        for m in METHODS.iter().filter(|m| !m.mutating) {
+            if ![format!("fn {}(", m.rust), format!("fn {}<", m.rust)].iter().any(|head| body.contains(head)) {
+                missing.push(format!("{}: {name}", m.name));
+            }
+        }
+    }
+    missing
+}

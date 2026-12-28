@@ -139,6 +139,13 @@ pub trait WjIterExt: Iterator + Sized {
     fn wj_to_list(self) -> Vec<Self::Item> {
         self.collect()
     }
+    /// `xs.map(f).to_f32s()`: round to nearest-even; a NaN becomes a quiet NaN keeping its sign and top 22 payload bits.
+    fn wj_to_f32s(self) -> Vec<f32>
+    where
+        Self::Item: WjToF32,
+    {
+        self.map(|x| f32::from_bits(x.wj_f32_bits())).collect()
+    }
 }
 
 impl<I: Iterator> WjIterExt for I {}
@@ -212,12 +219,11 @@ pub trait WjCollExt<T: Clone> {
     fn wj_to_list(&self) -> Vec<T> {
         self.wj_items().collect()
     }
-    /// `xs.to_f32s()`: round to nearest-even; a NaN becomes a quiet NaN keeping its sign and top 22 payload bits.
     fn wj_to_f32s(&self) -> Vec<f32>
     where
         T: WjToF32,
     {
-        self.wj_items().map(|x| f32::from_bits(x.wj_f32_bits())).collect()
+        self.wj_items().wj_to_f32s()
     }
 }
 
@@ -245,6 +251,13 @@ impl WjToF32 for f32 {
         } else {
             b
         }
+    }
+}
+
+/// The items of a borrowing iterator (`xs.iter().filter(p)`).
+impl<T: WjToF32> WjToF32 for &T {
+    fn wj_f32_bits(&self) -> u32 {
+        (**self).wj_f32_bits()
     }
 }
 
