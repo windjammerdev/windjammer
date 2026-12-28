@@ -1907,8 +1907,8 @@ pub fn post_journal_entry(deps: AppDeps, tenant_slug: string, draft: string) -> 
             .unwrap();
         assert_eq!(
             post.inferred_ownership.get("deps"),
-            Some(&crate::analyzer::OwnershipMode::Owned),
-            "readonly Writer::append on AppDeps port must keep owned facade, not borrow"
+            Some(&crate::analyzer::OwnershipMode::Borrowed),
+            "Writer::append only reads, so the struct that holds the writer is lent (OWN-READONLY)"
         );
         let fc = generate_constraints_with_fields(
             post,
