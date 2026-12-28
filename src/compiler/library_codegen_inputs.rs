@@ -49,3 +49,24 @@ pub(super) fn crate_partial_eq_types(
     g.collect_partial_eq_types_all(&all);
     (g.partial_eq_types_snapshot(), g.crate_derive_facts_snapshot())
 }
+
+/// Numeric inference that knows the string constants and the constants' types of the dependencies (crate name -> the
+/// directory of its `metadata.json`).
+pub(super) fn numeric_inference_with_dependencies(
+    external_paths: &std::collections::HashMap<String, std::path::PathBuf>,
+) -> crate::ir::numeric_bridge::UnifiedNumericInference {
+    let mut inference = crate::ir::numeric_bridge::UnifiedNumericInference::new();
+    if !external_paths.is_empty() {
+        inference.set_external_crate_metadata_paths(external_paths);
+        for (key, dir) in external_paths {
+            for name in crate::metadata::load_string_const_names(dir) {
+                inference.register_string_const(&name);
+            }
+            inference.add_external_crate_consts(
+                key,
+                crate::metadata::load_const_types_from_metadata(dir),
+            );
+        }
+    }
+    inference
+}

@@ -8,6 +8,7 @@
 use super::collect::{base_type_name, Collected};
 use super::def::{Def, DefId, DefKind};
 use super::lookup_walk::{same_start, Lookups, Walk};
+use super::prelude::{is_prelude_type, is_prelude_value};
 use super::uses::Binding;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -209,12 +210,21 @@ impl<'a> Lookups<'_, 'a> {
                     Found::Def(d) => out.extend(self.member(d, name, ns, walk, 0)),
                     // an external crate does not export the extern prelude's crate roots: `use std::*` binds `fs`, never
                     // `std` itself (else the glob's own head would resolve through it, to `std::std`)
+                    // nor its own head: `use windjammer_runtime::test::*` binds no `windjammer_runtime`, so the glob's
+                    // path never resolves through itself (to `windjammer_runtime::test::windjammer_runtime`)
+                    Found::External(p) if p.first().is_some_and(|h| h == name) => {}
                     Found::External(p) if !EXTERN_ROOTS.contains(&name) => external_glob = Some(p),
                     Found::External(_) => {}
                 }
             }
         }
-        if out.is_empty() && !walk.skip_outside_globs {
+        // The language prelude is declared (`prelude.rs`) and an unseen crate's exports are not: a glob of one never
+        // takes a prelude name (`Vec` after `use windjammer_runtime::test::*` is the prelude's `Vec`).
+        let prelude = match ns {
+            Ns::Type => is_prelude_type(name),
+            Ns::Value => is_prelude_value(name),
+        };
+        if out.is_empty() && !walk.skip_outside_globs && !prelude {
             if let Some(mut p) = external_glob {
                 p.push(name.to_string());
                 out.push(Found::External(p));
