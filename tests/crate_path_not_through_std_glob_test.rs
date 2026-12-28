@@ -32,8 +32,14 @@ const MISSING_WITH_GLOB: &str =
     "use windjammer_runtime::test::*\nuse crate::weather::WeatherSystem\n\nfn main() {\n    let w = WeatherSystem::new()\n}\n";
 const MISSING_WITHOUT_GLOB: &str = "use crate::weather::WeatherSystem\n\nfn main() {\n    let w = WeatherSystem::new()\n}\n";
 
+/// One WJ0006 diagnostic: its header (`error[WJ0006]: ..`) is counted, not the code's other mentions in its footer
+/// (`= explain: wj explain WJ0006`).
 fn assert_one_crate_module_refusal(out: &str, name: &str) {
-    assert_eq!(out.matches("WJ0006").count(), 1, "exactly one WJ0006:\n{out}");
+    assert_eq!(
+        out.matches("[WJ0006]").count(),
+        1,
+        "exactly one WJ0006:\n{out}"
+    );
     assert!(out.contains(name), "{out}");
     assert!(!out.contains("std::test") && !out.contains("std::math"), "the std glob is not the cause:\n{out}");
 }
