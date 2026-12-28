@@ -73,11 +73,12 @@ impl<'ast> CodeGenerator<'ast> {
                 } else {
                     self.type_to_rust(type_)
                 };
-                format!("{pub_prefix}const {name}: {rust_type} = {};\n", self.generate_expression_immut(value))
+                let v = self.generate_initializer(value);
+                format!("{pub_prefix}const {name}: {rust_type} = {v};\n")
             }
             Item::Static { name, mutable, type_, value, .. } => {
                 let ty = self.type_to_rust(type_);
-                let v = self.generate_expression_immut(value);
+                let v = self.generate_initializer(value);
                 if *mutable {
                     format!("static mut {name}: {ty} = {v};\n")
                 } else {
