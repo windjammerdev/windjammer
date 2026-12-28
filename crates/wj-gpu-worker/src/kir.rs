@@ -127,6 +127,9 @@ pub enum Data {
     /// Float elements, stored at f64 (an f32 kernel's elements are f32 values).
     Float(Vec<f64>),
     Int(Vec<i64>),
+    /// A buffer the worker already holds under the client's name `name`. The kind and length are declared so the kernel
+    /// validates without the elements; the worker refuses a declaration that does not match what it holds.
+    Resident { name: u64, kind: BufKind, len: u64 },
 }
 
 impl Data {
@@ -134,6 +137,7 @@ impl Data {
         match self {
             Data::Float(v) => v.len(),
             Data::Int(v) => v.len(),
+            Data::Resident { len, .. } => *len as usize,
         }
     }
     pub fn is_empty(&self) -> bool {
@@ -143,6 +147,7 @@ impl Data {
         match self {
             Data::Float(_) => BufKind::Float,
             Data::Int(_) => BufKind::Int,
+            Data::Resident { kind, .. } => *kind,
         }
     }
 }
@@ -660,6 +665,7 @@ pub fn eval_lane(
                     match &k.bufs[b as usize].data {
                         Data::Float(v) => v[at],
                         Data::Int(_) => unreachable!("validated"),
+                        Data::Resident { .. } => unreachable!("the device binds resident buffers"),
                     }
                 })
             }
