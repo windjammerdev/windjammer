@@ -9,7 +9,7 @@ mod iterators;
 mod mismatch;
 mod rules;
 mod std_methods;
-pub(crate) mod visit;
+mod visit;
 
 pub use checker::{check_file, FileInput};
 pub use index::{is_std_name, Index};
