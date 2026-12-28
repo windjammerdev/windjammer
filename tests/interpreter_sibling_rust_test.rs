@@ -330,6 +330,37 @@ fn generated_code_of_a_sibling_is_named_in_the_error() {
     );
 }
 
+/// Projects whose packages share a name run at the same time: each gets its own Rust.
+#[test]
+fn projects_of_one_name_do_not_share_their_rust() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let projects: Vec<Package> = [51, 61, 71]
+        .iter()
+        .map(|n| {
+            let root = tmp.path().join(n.to_string());
+            let answer = ANSWER_42.replace("42", &n.to_string());
+            package(&root, "b", &[], RUST_ONLY).file("ffi/mod.rs", &answer);
+            user(
+                &root,
+                &["b"],
+                "use b::ffi::b_answer;",
+                "b_answer() + 1",
+                n + 1,
+            )
+        })
+        .collect();
+    let runs: Vec<Output> = std::thread::scope(|s| {
+        let started: Vec<_> = projects
+            .iter()
+            .map(|a| s.spawn(|| interpret(&a.dir)))
+            .collect();
+        started.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    for o in &runs {
+        assert!(o.status.success(), "{}", text(o));
+    }
+}
+
 /// An edit of the sibling's Rust is seen by the next run.
 #[test]
 fn an_edit_of_the_sibling_rebuilds_the_host() {

@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 pub struct PkgCrate {
     /// Cargo name and directory name under the host's `pkgs/` (`wj_pkg_<crate>`).
     pub dir_name: String,
+    /// Without a `version`: `write` adds it.
     pub cargo_toml: String,
     pub lib_rs: String,
     /// Every Rust file the crate mounts (their contents are part of the host key).
@@ -62,7 +63,7 @@ impl Half {
         let lib_path = self.root.as_ref().map_or("lib.rs".to_string(), |r| r.display().to_string());
         // a root used as it is keeps the edition it was written for
         let edition = self.cargo.get("package").and_then(|p| p.get("edition")).and_then(|e| e.as_str()).filter(|_| self.root.is_some()).unwrap_or("2021");
-        let mut cargo_toml = format!("[package]\nname = \"{dir_name}\"\nversion = \"0.0.0\"\nedition = \"{edition}\"\npublish = false\n\n[lib]\npath = {lib_path:?}\n\n[dependencies]\n");
+        let mut cargo_toml = format!("[package]\nname = \"{dir_name}\"\nedition = \"{edition}\"\npublish = false\n\n[lib]\npath = {lib_path:?}\n\n[dependencies]\n");
         for line in dependency_lines(&self.dir, &self.cargo, &sources) {
             cargo_toml.push_str(&line);
             cargo_toml.push('\n');
@@ -103,12 +104,19 @@ impl PkgHalves {
     }
 
     /// Write the crates under `host_dir/pkgs/`; returns their `[dependencies]` lines for the host.
+    ///
+    /// Every host builds in one target directory, and Cargo tells packages apart by name, version and the path inside
+    /// the host. Two projects with a package of one name would so take each other's compiled Rust, when the second
+    /// writes its files before the first has finished building. The version therefore stands for the contents.
     pub fn write(&self, host_dir: &Path) -> Result<Vec<String>, String> {
+        let mut contents: u64 = 0xcbf29ce484222325;
+        super::crate_host_build::fnv(&mut contents, self.key_text().as_bytes());
         let mut lines = Vec::new();
         for c in &self.crates {
             let dir = host_dir.join("pkgs").join(&c.dir_name);
             std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            std::fs::write(dir.join("Cargo.toml"), &c.cargo_toml).map_err(|e| e.to_string())?;
+            let cargo_toml = c.cargo_toml.replacen("[package]\n", &format!("[package]\nversion = \"0.0.0-h{contents:016x}\"\n"), 1);
+            std::fs::write(dir.join("Cargo.toml"), cargo_toml).map_err(|e| e.to_string())?;
             std::fs::write(dir.join("lib.rs"), &c.lib_rs).map_err(|e| e.to_string())?;
             lines.push(format!("{} = {{ path = \"pkgs/{}\" }}", c.dir_name, c.dir_name));
         }
@@ -423,6 +431,21 @@ mod tests {
 
     const VERSIONING_WJ: &str = "extern fn pkg_api_version() -> i64\n\npub fn version() -> i64 {\n    pkg_api_version()\n}\n";
     const VERSIONING_RS: &str = "#[no_mangle]\npub extern \"C\" fn pkg_api_version() -> i64 {\n    7\n}\n";
+
+    /// Two projects with a package of one name share a Cargo target directory. Cargo keeps them apart by the version.
+    #[test]
+    fn the_version_of_a_generated_crate_stands_for_the_contents() {
+        let tmp = package("mod ffi;\n");
+        write(&tmp.path().join("src/versioning.wj"), VERSIONING_WJ);
+        let version = |returns: &str, host: &str| {
+            write(&tmp.path().join("src/ffi/mod.rs"), &VERSIONING_RS.replace('7', returns));
+            collect(tmp.path()).write(&tmp.path().join(host)).unwrap();
+            let text = std::fs::read_to_string(tmp.path().join(host).join("pkgs/wj_pkg_pkg/Cargo.toml")).unwrap();
+            text.parse::<toml::Value>().unwrap()["package"]["version"].as_str().unwrap().to_string()
+        };
+        assert_eq!(version("7", "one"), version("7", "two"));
+        assert_ne!(version("7", "one"), version("8", "one"));
+    }
 
     /// The package of t-64cd04: `ffi/mod.rs` is checked-in build output for a module that exists only as `.wj`.
     fn package_with_built_ffi() -> tempfile::TempDir {
