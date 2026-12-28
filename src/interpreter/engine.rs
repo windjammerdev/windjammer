@@ -162,8 +162,9 @@ pub struct Interpreter {
     pub(crate) enums: HashMap<String, EnumDef>,
     pub(crate) traits: HashMap<String, TraitDef>,
     /// Trait key -> the module that declares it and its methods (default bodies run in that module).
-    pub(crate) trait_methods: HashMap<String, (usize, Vec<&'static crate::parser::TraitMethod<'static>>)>,
-    pub(crate) trait_impls: Vec<(String, String)>,
+    pub(crate) trait_methods:
+        HashMap<String, (usize, Vec<&'static crate::parser::TraitMethod<'static>>)>,
+    pub(crate) trait_impls: Vec<super::register::TraitImpl>,
     /// `(type, trait)` for every trait a user type derives (`@derive(..)` / `@auto(..)`) or implements (`impl T for X`):
     /// the declarations that decide whether its values have the `Ord` / `PartialOrd` methods (`builtins/option.rs`).
     pub(crate) declared_traits: HashSet<(String, String)>,

@@ -154,7 +154,7 @@ impl<'ast> CodeGenerator<'ast> {
     /// arguments are types and must be mapped like any other type (`Into<String>`).
     pub(crate) fn bound_to_rust(&self, bound: &str) -> String {
         if !bound.contains('<') {
-            return self.spell_std_item(bound);
+            return self.trait_to_rust(bound);
         }
         if let Some(open) = bound.find('<') {
             // Associated-type bindings (`Add<Output = T>`) are not types: map each side separately.
@@ -169,7 +169,7 @@ impl<'ast> CodeGenerator<'ast> {
                         .collect();
                     return format!(
                         "{}<{}>",
-                        self.spell_std_item(&bound[..open]),
+                        self.trait_to_rust(&bound[..open]),
                         args.join(", ")
                     );
                 }
@@ -189,7 +189,7 @@ impl<'ast> CodeGenerator<'ast> {
             .map(|(param, bounds)| {
                 (
                     param.clone(),
-                    bounds.iter().map(|b| self.spell_std_item(b)).collect(),
+                    bounds.iter().map(|b| self.trait_to_rust(b)).collect(),
                 )
             })
             .collect();

@@ -54,28 +54,32 @@ impl<'ast> CodeGenerator<'ast> {
                 .filter(|p| !func.type_params.iter().any(|own| &own.name == *p))
                 .cloned()
                 .collect();
-            let found = crate::inference::InferenceEngine::new().infer_function_bounds_with(func, &impl_params);
-            let mut extra: Vec<(String, Vec<String>)> = Vec::new();
-            for p in &impl_params {
-                let declared: Vec<&String> = self
-                    .current_impl_declared_bounds
+            let found = crate::inference::InferenceEngine::new()
+                .infer_function_bounds_with(func, &impl_params);
+            let on_impl = self.current_impl_declared_bounds.clone();
+            let declared_bounds = |p: &str| -> Vec<&String> {
+                on_impl
                     .iter()
                     .filter(|(n, _)| n == p)
                     .flat_map(|(_, b)| b.iter())
-                    .collect();
+                    .collect()
+            };
+            let found = self.inferred_bounds_to_rust(&found, declared_bounds);
+            let mut extra: Vec<(String, Vec<String>)> = Vec::new();
+            for p in &impl_params {
+                let declared = declared_bounds(p);
                 let wanted: Vec<String> = found
                     .get_bounds(p)
                     .into_iter()
                     .filter(|b| {
                         !declared
                             .iter()
-                            .any(|d| crate::inference::bound_covers(d, b))
+                            .any(|d| *d == b || crate::inference::bound_covers(d, b))
                     })
                     .collect();
                 if !wanted.is_empty() {
                     for b in &wanted {
-                        self.needs_trait_imports
-                            .insert(b.split('<').next().unwrap_or(b).to_string());
+                        self.note_trait_use(b);
                     }
                     extra.push((p.clone(), wanted));
                 }

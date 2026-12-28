@@ -367,6 +367,10 @@ pub struct Analyzer<'ast> {
     /// What the implementations seen so far do to the receivers of trait methods (the join over ALL impls: a later
     /// program whose impls only read does not take it back). Shared by the files of a library.
     pub(crate) trait_receivers: Arc<trait_receivers::TraitReceivers>,
+    /// What the trait names of each file of the build mean, those of the file being analyzed, and the inline module of it.
+    package_trait_names: Arc<crate::resolve::PackageTraitNames>,
+    trait_names: Arc<crate::resolve::TraitNames>,
+    trait_names_module: Vec<String>,
     /// Bounds of the type parameters in scope of the impl block, and of the function, being analyzed.
     impl_type_bounds: trait_receivers::TypeBounds,
     type_bounds: trait_receivers::TypeBounds,
@@ -420,6 +424,9 @@ impl<'ast> Analyzer<'ast> {
             trait_definitions: HashMap::new(),
             analyzed_trait_methods: HashMap::new(),
             trait_receivers: Arc::default(),
+            package_trait_names: Arc::default(),
+            trait_names: Arc::default(),
+            trait_names_module: Vec::new(),
             impl_type_bounds: HashMap::new(),
             type_bounds: HashMap::new(),
             mutated_variables: HashSet::new(),

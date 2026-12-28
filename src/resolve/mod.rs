@@ -9,6 +9,7 @@ mod paths;
 mod prelude;
 mod reexports;
 mod res;
+mod trait_names;
 mod uses;
 mod visibility;
 mod walk;
@@ -18,6 +19,7 @@ pub use std_renames::{
     by_std_path, renamed_std_import, with_renames_resolved, with_std_names_resolved, ModuleFile,
     StdReexports,
 };
+pub use trait_names::{imported_builtin_traits, PackageTraitNames, TraitNames};
 
 pub use collect::{BodyCode, Collected, ModuleScope};
 pub use constants::NamedConstant;
