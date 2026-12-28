@@ -4,7 +4,7 @@ on:
   push:
     branches: [ main, 'feature/**' ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, 'next/**' ]
 
 concurrency:
   group: tests-${{ github.ref }}
@@ -23,6 +23,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          # Pull requests need history to compute the merge-base for the format check.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -30,7 +33,7 @@ jobs:
           components: rustfmt, clippy
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Cache cargo dependencies
         uses: actions/cache@v6
@@ -42,7 +45,18 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-registry-
       
+      - name: Check formatting (pull request, only hunks the PR adds)
+        if: github.event_name == 'pull_request'
+        env:
+          FMT_BASE_REF: origin/${{ github.base_ref }}
+        run: bash scripts/ci/fmt-pr-hunks.sh "$FMT_BASE_REF" HEAD
+
+      - name: Format gate self-test
+        if: github.event_name == 'pull_request'
+        run: bash scripts/ci/selftest/fmt-pr-hunks-selftest.sh
+
       - name: Check formatting
+        if: github.event_name != 'pull_request'
         run: cargo fmt --all -- --check
       
       - name: Run clippy
@@ -79,7 +93,7 @@ jobs:
           components: clippy
 
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Clippy ratchet (counts may only go down)
         run: scripts/ci/clippy-ratchet.sh
@@ -101,7 +115,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Build wj
         run: cargo build --release --bin wj
@@ -116,7 +130,7 @@ jobs:
         run: ./target/release/wj run scripts/wj/economics.wj --static --check bench/economics/results/static.json
 
       - name: Every economics measuring path on this runner measures a known command (time, rusage helper, wall, callgrind)
-        run: ./target/release/wj run scripts/wj/economics.wj --selftest
+        run: ./target/release/wj run scripts/wj/economics.wj --selftest --wj $PWD/target/release/wj
 
       - name: The advantages docs/economics claims hold in the committed measured run
         run: ./target/release/wj run scripts/wj/economics_report.wj bench/economics/results/mac-20261116.json --gate
@@ -134,7 +148,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Build wj and wj-docs
         run: cargo build --release --bin wj --bin wj-docs
@@ -159,7 +173,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Run examples/EXAMPLES.toml (interpreter runs with expect, in-process checks)
         run: cargo test --release --features cli --test examples_gate
@@ -317,6 +331,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+
+      - name: Fetch the trunk for the ratchet base guard
+        uses: ./.github/actions/fetch-ratchet-base
       
       - name: Install Rust toolchain
         # The stable leg is the pin (rust-toolchain.toml); beta and nightly are early-warning legs. RUSTUP_TOOLCHAIN beats
@@ -336,7 +353,7 @@ jobs:
         run: rustc -vV
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Cache cargo dependencies
         uses: actions/cache@v6
@@ -361,7 +378,8 @@ jobs:
       - name: Install Node.js (for JS backend tests)
         uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          # node --experimental-strip-types (the TypeScript backend oracle) needs 22.6 or later
+          node-version: '22'
       
       - name: Optimize Windows runner
         if: runner.os == 'Windows'
@@ -468,7 +486,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Install tarpaulin
         run: cargo install cargo-tarpaulin
@@ -494,12 +512,13 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Install Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          # node --experimental-strip-types (the TypeScript backend oracle) needs 22.6 or later
+          node-version: '22'
       
       - name: Cache cargo dependencies
         uses: actions/cache@v6
@@ -524,8 +543,8 @@ jobs:
         run: |
           echo "fn main() { println!(\"Hello, JavaScript!\") }" > test.wj
           ./target/release/wj build --target=javascript test.wj --output /tmp/test_js
-          test -f /tmp/test_js/output.js || exit 1
-          node /tmp/test_js/output.js
+          test -f /tmp/test_js/main.mjs || exit 1
+          node /tmp/test_js/main.mjs
       
       - name: Test WebAssembly target
         run: |
@@ -630,7 +649,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Cache cargo dependencies
         uses: actions/cache@v6

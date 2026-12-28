@@ -20,6 +20,9 @@
 //!   listed in `tests/data/hash_order_dependent.txt` (shrink-only) until it is fixed.
 //! * `ordered_collections_match_a_python_model`: `OrderedMap`/`OrderedSet` against Python dict/list.
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -85,6 +88,39 @@ fn hash_seed_permutes_hash_collections_only() {
     }
 }
 
+/// `group_by`, `count_by`, `tally` and `frequencies` return a `HashMap`, as the runtime does: their key
+/// order is the key order by default and permuted by `--hash-seed`, never an always-sorted `BTreeMap`.
+const ENUMERABLE_KEYS: &str = r#"
+fn main() {
+    let v: Vec<i64> = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    let mut a = ""
+    for (k, _) in v.group_by(|x| x) { a = "${a}${k} " }
+    let mut b = ""
+    for (k, _) in v.count_by(|x| x) { b = "${b}${k} " }
+    let mut c = ""
+    for (k, _) in v.tally() { c = "${c}${k} " }
+    let mut d = ""
+    for (k, _) in v.frequencies() { d = "${d}${k} " }
+    println(a)
+    println(b)
+    println(c)
+    println(d)
+}
+"#;
+
+#[test]
+fn enumerable_map_results_are_hash_maps() {
+    let lines = |flags: &[&str]| -> Vec<String> { run_src(ENUMERABLE_KEYS, flags).0.lines().map(str::to_string).collect() };
+    let base = lines(&[]);
+    let seeded = lines(&["--hash-seed", "1"]);
+    assert_eq!(base.len(), 4, "four lines of keys");
+    for i in 0..4 {
+        assert_eq!(base[i], "0 1 2 3 4 5 6 7 8 9 10 11 ", "default order is key order (line {i})");
+        assert_ne!(seeded[i], base[i], "--hash-seed must reorder the result (line {i}); a BTreeMap would stay sorted");
+    }
+    assert_eq!(seeded, lines(&["--hash-seed", "1"]), "a seed reproduces");
+}
+
 fn wj_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     let mut entries: Vec<_> = rd.flatten().map(|e| e.path()).collect();
@@ -127,7 +163,7 @@ fn hash_order_gate() {
         checked += 1;
         let base = run_file(p, "0");
         if ["1", "2", "3"].iter().any(|s| run_file(p, s) != base) {
-            varying.insert(p.strip_prefix(root).unwrap().to_string_lossy().to_string());
+            varying.insert(rel_key(p.strip_prefix(root).unwrap()));
         }
     }
     assert!(checked > 5, "too few programs with hash collections checked: {checked}");

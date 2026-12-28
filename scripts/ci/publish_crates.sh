@@ -19,7 +19,7 @@
 # exact check and must run first (tests/mcp_guardrails_test.rs). CARGO, CURL and STAGE name the programs to run.
 set -euo pipefail
 
-PUBLISHED=(windjammer-shared wj-gpu-worker windjammer windjammer-runtime windjammer-lsp windjammer-mcp)
+PUBLISHED=(windjammer-shared wj-gpu-worker wj-lane-kernel windjammer windjammer-runtime windjammer-lsp windjammer-mcp)
 # Workspace members that are not published. A new member must be put in one of the two lists.
 NOT_PUBLISHED=(wj_gpu)
 INDEX=https://index.crates.io
@@ -127,7 +127,7 @@ EOS
 set -euo pipefail
 if [ "$1" = metadata ]; then
     printf '{"packages":['
-    for m in ${MEMBERS:-windjammer windjammer-lsp windjammer-mcp windjammer-runtime windjammer-shared wj_gpu wj-gpu-worker}; do
+    for m in ${MEMBERS:-windjammer windjammer-lsp windjammer-mcp windjammer-runtime windjammer-shared wj_gpu wj-gpu-worker wj-lane-kernel}; do
         printf '{"name":"%s","version":"0.50.0","id":"path+file:///w#%s@0.50.0","dependencies":[{"name":"serde","source":null}]},' "$m" "$m"
     done
     printf '{}]}\n'; exit 0
@@ -140,7 +140,7 @@ while [ $# -gt 0 ]; do
     case $1 in --dry-run) dry=1; shift ;; --exclude) excluded+="$2 "; shift 2 ;; *) echo "stand-in cargo: $1" >&2; exit 2 ;; esac
 done
 todo=()
-for c in windjammer-shared wj-gpu-worker windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj_gpu; do
+for c in windjammer-shared wj-gpu-worker wj-lane-kernel windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj_gpu; do
     case $excluded in *" $c "*) ;; *) todo+=("$c") ;; esac
 done
 for c in "${todo[@]}"; do
@@ -187,7 +187,7 @@ EOS
         expect "$name" "$got" failed
     }
     uploads() { tr '\n' ' ' < "$d/w/uploads"; }
-    local all="windjammer-shared wj-gpu-worker windjammer windjammer-lsp windjammer-mcp windjammer-runtime "
+    local all="windjammer-shared wj-gpu-worker wj-lane-kernel windjammer windjammer-lsp windjammer-mcp windjammer-runtime "
 
     fresh; have 0.49.0 windjammer windjammer-runtime; have 0.50.0-rc.1 windjammer; have 10.50.0 windjammer-lsp
     script -- publish || true
@@ -197,7 +197,7 @@ EOS
     script UPLOADS=2 -- publish || true
     expect "a publish that stops after two crates" "$(uploads)" "windjammer-shared wj-gpu-worker "
     script -- remaining || true
-    expect "  the other four remain" "$(printf '%s\n' "$out" | grep -v 'already' | tr '\n' ' ')" "windjammer windjammer-lsp windjammer-mcp windjammer-runtime "
+    expect "  the other five remain" "$(printf '%s\n' "$out" | grep -v 'already' | tr '\n' ' ')" "windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj-lane-kernel "
     script -- publish || true
     expect "  the second run uploads them, and nothing twice" "$(uploads)" "$all"
     script -- publish && got=0 || got=$?
@@ -220,9 +220,9 @@ EOS
     fresh; have 0.50.0 windjammer; sed -i.bak 's/"yanked":false/"yanked":true/' "$d/w/index/windjammer"
     refused "a yanked version" "yanked" -- publish
     fresh; refused "a workspace member in neither list" "must name each workspace member once" \
-        MEMBERS="windjammer windjammer-lsp windjammer-mcp windjammer-runtime windjammer-shared wj-new wj_gpu wj-gpu-worker" -- publish
+        MEMBERS="windjammer windjammer-lsp windjammer-mcp windjammer-runtime windjammer-shared wj-new wj_gpu wj-gpu-worker wj-lane-kernel" -- publish
     fresh; refused "a listed crate that is no member" "must name each workspace member once" \
-        MEMBERS="windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj_gpu wj-gpu-worker" -- publish
+        MEMBERS="windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj_gpu wj-gpu-worker wj-lane-kernel" -- publish
     fresh; refused "an unknown command" "usage" -- upload
 
     if [ "$failures" -ne 0 ]; then echo "publish_crates selftest: $failures case(s) wrong"; exit 1; fi
