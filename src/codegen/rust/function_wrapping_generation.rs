@@ -497,11 +497,12 @@ impl<'ast> CodeGenerator<'ast> {
         // Add @invariant checks (after function body)
         for inv_decorator in &invariant_decorators {
             if let Some((_, expr)) = inv_decorator.arguments.first() {
-                let condition = self.generate_expression_immut(expr);
+                let condition = self.generate_contract_condition(expr);
                 output.push_str(&self.indent());
                 output.push_str(&format!(
                     "windjammer_runtime::test::invariant({}, \"{}\");\n",
-                    condition, condition
+                    condition,
+                    contract_description(&condition)
                 ));
             }
         }

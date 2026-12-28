@@ -469,7 +469,19 @@ impl<'ast> CodeGenerator<'ast> {
             Expression::Cast {
                 expr: inner, type_, ..
             } => {
-                let operand = self.generate_immut_receiver(inner);
+                // `-1 as u8`: the operand is `(-1_i64)`, as in the statement path (E0600 otherwise).
+                let operand = match inner {
+                    Expression::Unary {
+                        op: UnaryOp::Neg,
+                        operand:
+                            Expression::Literal {
+                                value: crate::parser::Literal::Int(n),
+                                ..
+                            },
+                        ..
+                    } => format!("(-{}_i64)", n),
+                    _ => self.generate_immut_receiver(inner),
+                };
                 format!("{} as {}", operand, self.type_to_rust(type_))
             }
             Expression::Tuple { elements, .. } => {
@@ -1576,10 +1588,60 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// Whether `generate_expression_immut` handles every node of `expr`. A caller with `&mut self`
+    /// sends anything else to the full generator.
+    pub(crate) fn immut_supports(expr: &Expression) -> bool {
+        match expr {
+            Expression::Literal { .. } | Expression::Identifier { .. } => true,
+            Expression::Unary { operand, .. } => Self::immut_supports(operand),
+            Expression::Cast { expr, .. } => Self::immut_supports(expr),
+            Expression::FieldAccess { object, .. } => Self::immut_supports(object),
+            Expression::Binary { left, right, .. } => {
+                Self::immut_supports(left) && Self::immut_supports(right)
+            }
+            Expression::Index { object, index, .. } => {
+                Self::immut_supports(object) && Self::immut_supports(index)
+            }
+            Expression::Range { start, end, .. } => {
+                Self::immut_supports(start) && Self::immut_supports(end)
+            }
+            Expression::Tuple { elements, .. } | Expression::Array { elements, .. } => {
+                elements.iter().all(|e| Self::immut_supports(e))
+            }
+            Expression::Call {
+                function,
+                arguments,
+                ..
+            } => {
+                Self::immut_supports(function)
+                    && arguments.iter().all(|(_, a)| Self::immut_supports(a))
+            }
+            Expression::MethodCall {
+                object, arguments, ..
+            } => {
+                Self::immut_supports(object)
+                    && arguments.iter().all(|(_, a)| Self::immut_supports(a))
+            }
+            _ => false,
+        }
+    }
+
     /// Variants that have no const/attribute form: fail in the generated Rust, never a silent placeholder.
     fn immut_unsupported_expression(expr: &Expression) -> String {
-        let kind = format!("{expr:?}");
-        let kind = kind.split([' ', '{', '(']).next().unwrap_or("expression");
+        let kind = match expr {
+            Expression::StructLiteral { .. } => "StructLiteral",
+            Expression::MapLiteral { .. } => "MapLiteral",
+            Expression::Closure { .. } => "Closure",
+            Expression::MacroInvocation { .. } => "MacroInvocation",
+            Expression::TryOp { .. } => "TryOp",
+            Expression::Await { .. } => "Await",
+            Expression::AsyncCall { .. } => "AsyncCall",
+            Expression::SpawnCall { .. } => "SpawnCall",
+            Expression::Scope { .. } => "Scope",
+            Expression::Select { .. } => "Select",
+            Expression::Block { .. } => "Block",
+            _ => "expression",
+        };
         format!("compile_error!(\"unsupported {kind} expression in a const, static or attribute initializer\")")
     }
 }

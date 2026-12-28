@@ -159,3 +159,76 @@ fn const_unary_minus_over_binary_matches_interpreter() {
 fn const_binary_receiver_matches_interpreter() {
     check(RECEIVER, ["1", "1"]);
 }
+
+const NEG_CAST: &str = r#"
+const K: u8 = (-1) as u8
+static S: u8 = (-1) as u8
+
+fn main() {
+    println("${K}")
+    println("${S}")
+}
+"#;
+
+// Interpreted (-1) as u8 = 255; a bare `-1 as u8` in Rust is E0600.
+#[test]
+fn const_negative_literal_cast_matches_interpreter() {
+    check(NEG_CAST, ["255", "255"]);
+}
+
+const STRUCT_CONST: &str = r#"
+struct Point {
+    x: f32,
+    y: f32,
+}
+
+const ORIGIN: Point = Point { x: 1.5, y: 2.5 }
+static START: Point = Point { x: 3.0, y: 4.0 }
+
+fn main() {
+    println("${ORIGIN.x} ${ORIGIN.y}")
+    println("${START.x} ${START.y}")
+}
+"#;
+
+// Interpreted: "1.5 2.5" and "3 4". The const path used to emit the placeholder `true` for a struct literal.
+#[test]
+fn const_and_static_struct_literal_match_interpreter() {
+    let tmp = TempDir::new().unwrap();
+    write_files(tmp.path(), &[("main.wj", STRUCT_CONST)]);
+    let want = interpreted(tmp.path());
+    let lines: Vec<&str> = want.lines().map(str::trim).collect();
+    assert_eq!(lines, ["1.5 2.5", "3 4"]);
+    assert_eq!(compiled(tmp.path()), want);
+}
+
+const INVARIANT: &str = r#"
+@invariant((1..v.len()).all(|k| v[k - 1] <= v[k]))
+fn first(v: Vec<int>) -> int {
+    v[0]
+}
+
+fn main() {
+    println("${first([1, 2, 3])}")
+}
+"#;
+
+// `@invariant` takes the full expression generator like `@requires`: a range and a closure survive.
+#[test]
+fn invariant_condition_keeps_closure() {
+    let tmp = TempDir::new().unwrap();
+    write_files(tmp.path(), &[("main.wj", INVARIANT)]);
+    let rs = emitted(tmp.path());
+    let line = rs
+        .lines()
+        .find(|l| l.contains("test::invariant("))
+        .unwrap_or_else(|| panic!("no invariant check:\n{rs}"));
+    assert!(
+        line.contains(".all(|"),
+        "closure lost in invariant:\n{line}"
+    );
+    assert!(
+        !line.contains("invariant(true"),
+        "placeholder in invariant:\n{line}"
+    );
+}
