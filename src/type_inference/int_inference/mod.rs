@@ -367,7 +367,11 @@ impl IntInference {
     pub fn export_const_types(&self) -> HashMap<String, Type> {
         let mut out = self.const_types.agreed();
         for (krate, consts) in &self.external_crate_consts {
-            out.extend(consts.iter().map(|(name, ty)| (format!("{krate}::{name}"), ty.clone())));
+            out.extend(
+                consts
+                    .iter()
+                    .map(|(name, ty)| (format!("{krate}::{name}"), ty.clone())),
+            );
         }
         out
     }

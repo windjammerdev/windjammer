@@ -538,10 +538,17 @@ fn a_position_in_a_list_is_a_usize_and_its_default_keeps_its_value() {
     let program = "fn main() {\n    let v = [3, 1, 2]\n    let a: usize = v.index_of(2).unwrap_or(9)\n    let b = v.index_of(7).unwrap_or(9)\n    \
 let c: int = v.index_of(7).unwrap_or(9)\n    let d: int = v.index_of(7) ?? 9\n    let e = v.index_of(7).unwrap_or(0 - 1)\n    \
 let f = v.index_of(7) ?? -1\n    let g = match v.index_of(1) { Some(i) => i, None => 9 }\n    println(\"${a} ${b} ${c} ${d} ${e} ${f} ${g} ${v[g]}\")\n}\n";
-    for args in [&["check"][..], &["run", "--interpret", "--no-lint"], &["run", "--compiled", "--no-lint"]] {
+    for args in [
+        &["check"][..],
+        &["run", "--interpret", "--no-lint"],
+        &["run", "--compiled", "--no-lint"],
+    ] {
         let (code, out, err) = wj(args, program);
         assert_eq!(code, Some(0), "{args:?}\n{out}{err}");
-        assert!(args == ["check"] || out == "2 9 9 9 -1 -1 1 1\n", "{args:?}\n{out}{err}");
+        assert!(
+            args == ["check"] || out == "2 9 9 9 -1 -1 1 1\n",
+            "{args:?}\n{out}{err}"
+        );
     }
 }
 

@@ -304,7 +304,11 @@ impl CrateMetadata {
 
     /// The facts a crate's parsed programs declare: string constants, tuple-variant payloads and constant types.
     /// `computed`: the names `computed_consts` found for them.
-    pub fn collect_program_facts(&mut self, programs: &[crate::parser::Program], computed: &std::collections::HashSet<String>) {
+    pub fn collect_program_facts(
+        &mut self,
+        programs: &[crate::parser::Program],
+        computed: &std::collections::HashSet<String>,
+    ) {
         self.string_consts.clear();
         for program in programs {
             self.string_consts.extend(collect_string_const_names(program));
@@ -313,7 +317,12 @@ impl CrateMetadata {
         self.string_consts.sort();
         self.string_consts.dedup();
         self.consts = collect_const_types(programs);
-        self.computed_consts = self.consts.keys().filter(|name| computed.contains(*name)).cloned().collect();
+        self.computed_consts = self
+            .consts
+            .keys()
+            .filter(|name| computed.contains(*name))
+            .cloned()
+            .collect();
     }
 
     /// Merge in struct/function data from a ModuleMetadata
@@ -456,7 +465,10 @@ pub fn load_computed_consts(crate_key: &str, meta_dir_or_file: &Path) -> Vec<Str
         .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|text| serde_json::from_str::<CrateMetadata>(&text).ok());
     let names = meta.map(|m| m.computed_consts).unwrap_or_default();
-    names.into_iter().flat_map(|name| [format!("{crate_key}::{name}"), name]).collect()
+    names
+        .into_iter()
+        .flat_map(|name| [format!("{crate_key}::{name}"), name])
+        .collect()
 }
 
 /// Names of `const`/`static` string literals in `program` (Rust `&'static str`).
@@ -469,7 +481,9 @@ pub fn collect_string_const_names(program: &crate::parser::Program) -> Vec<Strin
             | crate::parser::Item::Static {
                 name, type_, value, ..
             } => {
-                if crate::codegen::rust::types::is_windjammer_text_type(type_) && crate::type_inference::computed_consts::is_fixed_text(value) {
+                if crate::codegen::rust::types::is_windjammer_text_type(type_)
+                    && crate::type_inference::computed_consts::is_fixed_text(value)
+                {
                     out.push(name.clone());
                 }
             }

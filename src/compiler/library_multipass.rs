@@ -769,7 +769,8 @@ pub(crate) fn build_library_multipass(
     let step4b_analyze_start = Instant::now();
     let mut step_done = 0usize;
     let mut step4b_analyzed_count = 0usize;
-    let (library_consts, computed_consts) = super::library_codegen_inputs::library_consts(&parsed_programs, external_paths);
+    let (library_consts, computed_consts) =
+        super::library_codegen_inputs::library_consts(&parsed_programs, external_paths);
     let mut step4b_skipped_count = 0usize;
     {
         let user_in_reanalysis = user_file_indices
@@ -1285,7 +1286,11 @@ pub(crate) fn build_library_multipass(
             codegen.set_explicit_copy_types_registry((*global_explicit_copy_structs_arc).clone());
             codegen.set_non_copy_types_registry((*global_non_copy_types_arc).clone());
             codegen.set_global_struct_field_types((*global_struct_fields).clone());
-            super::library_codegen_inputs::apply_library_consts(&mut codegen, &library_consts, &computed_consts);
+            super::library_codegen_inputs::apply_library_consts(
+                &mut codegen,
+                &library_consts,
+                &computed_consts,
+            );
             codegen.set_global_enum_variant_types((*global_enum_variant_types).clone());
             super::library_codegen_inputs::apply_stdlib_api_types(&mut codegen, &needed_stdlib_modules, config);
             codegen.set_output_position(&analysis.output_file, output, src_base.as_path());

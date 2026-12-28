@@ -74,8 +74,14 @@ pub fn fit(from: &Ty, to: &Ty, e: &str) -> String {
         Ty::Char => format!("uint32({e})"),
         _ => return cast(from, to, e),
     };
-    let Ty::Int(b) = to else { return cast(from, to, e) };
-    format!("wjFit[{}]({operand}, \"{}\")", int_name(*b), written_name(b.name()))
+    let Ty::Int(b) = to else {
+        return cast(from, to, e);
+    };
+    format!(
+        "wjFit[{}]({operand}, \"{}\")",
+        int_name(*b),
+        written_name(b.name())
+    )
 }
 
 pub fn range_of(k: IntKind) -> (i128, i128) {

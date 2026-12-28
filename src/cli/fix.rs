@@ -202,8 +202,19 @@ fn add_missing_casts(path: &Path, check: bool) -> Result<(usize, usize)> {
     }
     let verb = if check { "needs" } else { "written" };
     for d in &checked.report.diagnostics {
-        if let Some(e) = d.fixes.first().and_then(|f| f.edits.first()).filter(|e| !outcome.files_skipped.contains(&e.span.file)) {
-            crate::nprintln!("{}:{}: `{}` {verb} ({})", e.span.file, e.span.line_start, e.replacement, d.code);
+        if let Some(e) = d
+            .fixes
+            .first()
+            .and_then(|f| f.edits.first())
+            .filter(|e| !outcome.files_skipped.contains(&e.span.file))
+        {
+            crate::nprintln!(
+                "{}:{}: `{}` {verb} ({})",
+                e.span.file,
+                e.span.line_start,
+                e.replacement,
+                d.code
+            );
         }
     }
     Ok((outcome.files_changed, outcome.edits_applied))

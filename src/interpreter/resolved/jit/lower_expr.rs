@@ -353,7 +353,9 @@ impl Lo<'_, '_> {
 
     /// A checked conversion of an integer: a value the target cannot hold goes to the walker, which stops the program.
     fn must_fit(&mut self, v: &Val, ty: &Type) {
-        let (Ty::Int(from), Some(to)) = (v.ty, IntTy::from_type(self.it.resolve_alias(ty))) else { return };
+        let (Ty::Int(from), Some(to)) = (v.ty, IntTy::from_type(self.it.resolve_alias(ty))) else {
+            return;
+        };
         if unsigned_repr(from) && !unsigned_repr(to) {
             let max = self.k(to.max() as i64);
             let bad = self.b.ins().icmp(IntCC::UnsignedGreaterThan, v.v, max);

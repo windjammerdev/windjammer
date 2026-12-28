@@ -137,9 +137,15 @@ impl Interpreter {
     /// `expr as ty`
     /// `x.wrapping_as::<T>()`: the low bits of an integer that fit `T`.
     pub(crate) fn wrapping_cast(&self, v: Value, ty: &Type) -> R {
-        match (super::place::deref_value(v)?, IntTy::from_type(self.resolve_alias(ty))) {
+        match (
+            super::place::deref_value(v)?,
+            IntTy::from_type(self.resolve_alias(ty)),
+        ) {
             (Value::Int(n, _), Some(target)) => Ok(Value::Int(target.wrap(n), target)),
-            (other, _) => Err(semantic(format!("`wrapping_as` converts an integer, found {}", other.type_name()))),
+            (other, _) => Err(semantic(format!(
+                "`wrapping_as` converts an integer, found {}",
+                other.type_name()
+            ))),
         }
     }
 

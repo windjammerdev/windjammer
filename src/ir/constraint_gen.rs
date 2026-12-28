@@ -985,7 +985,9 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     if let Some(loc) = expr.location() {
                         self.literal_vars.push(((loc.line, loc.column), l));
                     }
-                    if crate::type_inference::int_values::constant(expr, &|_| None).is_some_and(|n| n < 0) {
+                    if crate::type_inference::int_values::constant(expr, &|_| None)
+                        .is_some_and(|n| n < 0)
+                    {
                         self.numeric_unmodelled.negated_literals.push(l);
                     }
                 }

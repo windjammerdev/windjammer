@@ -95,7 +95,9 @@ impl<'e> Lowerer<'e> {
                     Ty::Var(i) if self.usize_vars.contains(&i) => Ty::usize(),
                     t => t,
                 };
-                if !wrapping && !fits_always(expr, &from, &ty, only_sizes(&inner, &|t| self.resolve(t))) {
+                if !wrapping
+                    && !fits_always(expr, &from, &ty, only_sizes(&inner, &|t| self.resolve(t)))
+                {
                     return Ok(PExpr::new(ty.clone(), PK::Fit(inner, ty)));
                 }
                 Ok(PExpr::new(ty.clone(), PK::Cast(inner, ty)))
@@ -587,9 +589,14 @@ fn split_top(s: &str) -> Vec<&str> {
 /// Whether `to` holds every value `e` can have: by the types, or by the range the expression stays in. Only an integer
 /// or a `char` converted to an integer can fail to fit.
 fn fits_always(e: &Expression, from: &Ty, to: &Ty, sizes: bool) -> bool {
-    use crate::type_inference::{int_conversion_table::IntWidth, int_values::{bounds, fits}};
+    use crate::type_inference::{
+        int_conversion_table::IntWidth,
+        int_values::{bounds, fits},
+    };
     let width = |k: IntKind| IntWidth::from_name(k.name());
-    let Some(to) = to.int_kind().and_then(width) else { return true };
+    let Some(to) = to.int_kind().and_then(width) else {
+        return true;
+    };
     match from {
         Ty::Int(k) => width(*k).is_some_and(|w| {
             let (low, high) = bounds(e, w, &|_| sizes);
@@ -604,7 +611,12 @@ fn fits_always(e: &Expression, from: &Ty, to: &Ty, sizes: bool) -> bool {
 /// Whether every method result in `e` comes from a list, a map or a text that has no `usize` in it, so that a `usize`
 /// result is a size.
 fn only_sizes(e: &PExpr, resolve: &dyn Fn(&Ty) -> Ty) -> bool {
-    let other = |t: &Ty| !matches!(resolve(t), Ty::Int(IntKind::Usize) | Ty::Var(_) | Ty::Unknown);
+    let other = |t: &Ty| {
+        !matches!(
+            resolve(t),
+            Ty::Int(IntKind::Usize) | Ty::Var(_) | Ty::Unknown
+        )
+    };
     match &*e.kind {
         PK::Method { recv, args, .. } if args.is_empty() => match resolve(&recv.ty) {
             Ty::Str => true,

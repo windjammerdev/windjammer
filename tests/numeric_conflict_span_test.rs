@@ -8,12 +8,28 @@ fn refused_at(body: &str) -> (usize, usize) {
     let dir = tempfile::tempdir().unwrap();
     let f = dir.path().join("t.wj");
     std::fs::write(&f, format!("fn low(n: u32) -> u32 {{ n }}\nfn main() {{\n    let v: u64 = \"7\".parse::<u64>().unwrap_or(0)\n{body}\n}}\n")).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_wj")).arg("build").arg(&f).arg("--output").arg(dir.path().join("o")).arg("--no-cargo").output().unwrap();
-    let text = String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("expected `u32`, found `u64` in argument of `low`"), "the conflict is reported:\n{text}");
+    let out = Command::new(env!("CARGO_BIN_EXE_wj"))
+        .arg("build")
+        .arg(&f)
+        .arg("--output")
+        .arg(dir.path().join("o"))
+        .arg("--no-cargo")
+        .output()
+        .unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("expected `u32`, found `u64` in argument of `low`"),
+        "the conflict is reported:\n{text}"
+    );
     assert!(!text.contains("panicked"), "no panic:\n{text}");
-    let place = text.lines().find_map(|l| l.trim().strip_prefix("--> ")).unwrap_or_else(|| panic!("no place in:\n{text}"));
-    let mut parts = place.rsplit(':').map(|n| n.trim().parse::<usize>().unwrap());
+    let place = text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("--> "))
+        .unwrap_or_else(|| panic!("no place in:\n{text}"));
+    let mut parts = place
+        .rsplit(':')
+        .map(|n| n.trim().parse::<usize>().unwrap());
     let column = parts.next().unwrap();
     (parts.next().unwrap(), column)
 }
@@ -48,7 +64,10 @@ fn pipe_error_inside_interpolation_is_at_the_true_position() {
 
 #[test]
 fn conflict_position_is_exact_in_a_second_interpolation() {
-    assert_eq!(refused_at("    println(\"a ${low(1)} b ${low(v)}\")"), (4, 34));
+    assert_eq!(
+        refused_at("    println(\"a ${low(1)} b ${low(v)}\")"),
+        (4, 34)
+    );
 }
 
 #[test]

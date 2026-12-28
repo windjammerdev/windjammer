@@ -1376,7 +1376,10 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
     fn register_module_consts(&mut self, program: &Program<'ast>) {
         if !self.library_consts_known {
             let external = std::mem::take(&mut self.computed_consts);
-            self.computed_consts = crate::type_inference::computed_consts::computed_consts(std::slice::from_ref(program), external);
+            self.computed_consts = crate::type_inference::computed_consts::computed_consts(
+                std::slice::from_ref(program),
+                external,
+            );
         }
         for item in &program.items {
             self.register_module_const_metadata(item);
@@ -1400,7 +1403,10 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
                     }
                 }
                 // the bare name is this file's constant here, whatever another module calls its own
-                if self.computed_consts.contains(&format!("{}::{name}", crate::type_inference::computed_consts::file_of(item))) {
+                if self.computed_consts.contains(&format!(
+                    "{}::{name}",
+                    crate::type_inference::computed_consts::file_of(item)
+                )) {
                     self.computed_consts.insert(name.clone());
                 } else {
                     self.computed_consts.remove(name);
@@ -1408,9 +1414,14 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
             }
             // `use rules::WORDS`, `use rules::{WORDS, N}`, `use rules::WORDS as W`: the name this file gives the constant
             Item::Use { .. } => {
-                for (name, path) in crate::parser::use_imports::imported_paths(std::slice::from_ref(item)) {
-                    let qualified = crate::type_inference::computed_consts::two_last_segments(&path);
-                    let Some(type_) = self.module_const_types.get(qualified).cloned() else { continue };
+                for (name, path) in
+                    crate::parser::use_imports::imported_paths(std::slice::from_ref(item))
+                {
+                    let qualified =
+                        crate::type_inference::computed_consts::two_last_segments(&path);
+                    let Some(type_) = self.module_const_types.get(qualified).cloned() else {
+                        continue;
+                    };
                     if self.computed_consts.contains(qualified) {
                         self.computed_consts.insert(name.clone());
                         self.module_string_consts.remove(&name);
@@ -1420,11 +1431,17 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
                     self.module_const_types.insert(name, type_);
                 }
             }
-            Item::Mod { name: module, items, .. } => {
+            Item::Mod {
+                name: module,
+                items,
+                ..
+            } => {
                 for sub in items {
                     self.register_module_const_metadata(sub);
-                    if let Item::Const { name, type_, .. } | Item::Static { name, type_, .. } = sub {
-                        self.module_const_types.insert(format!("{module}::{name}"), type_.clone());
+                    if let Item::Const { name, type_, .. } | Item::Static { name, type_, .. } = sub
+                    {
+                        self.module_const_types
+                            .insert(format!("{module}::{name}"), type_.clone());
                         if self.computed_consts.contains(name) {
                             self.computed_consts.insert(format!("{module}::{name}"));
                         }

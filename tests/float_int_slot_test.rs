@@ -102,7 +102,19 @@ fn the_interpreter_reports_it_before_running() {
 #[test]
 fn the_compiled_backend_never_inserts_a_float_to_int_cast() {
     // `wj build` gives the verdict of `wj check`, before it writes any Rust that could truncate 9.0 to 9 silently.
-    let (_, out, f, tmp) = wj(&["build", "--no-cargo", "-o", "out"], &format!("{FN_HALF}fn main() {{\n    let x: f64 = 9.0\n    println(\"${{half(x)}}\")\n}}\n"));
-    assert!(out.contains("WJ0003") && out.contains("expected `int`, found `float`"), "{out}");
-    assert!(!tmp.path().join("out").join(format!("{}.rs", f.file_stem().unwrap().to_string_lossy())).exists());
+    let (_, out, f, tmp) = wj(
+        &["build", "--no-cargo", "-o", "out"],
+        &format!(
+            "{FN_HALF}fn main() {{\n    let x: f64 = 9.0\n    println(\"${{half(x)}}\")\n}}\n"
+        ),
+    );
+    assert!(
+        out.contains("WJ0003") && out.contains("expected `int`, found `float`"),
+        "{out}"
+    );
+    assert!(!tmp
+        .path()
+        .join("out")
+        .join(format!("{}.rs", f.file_stem().unwrap().to_string_lossy()))
+        .exists());
 }

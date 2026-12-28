@@ -257,12 +257,22 @@ fn for_iterable(program: &Program) -> Checked {
 /// exactly as `wj check` reports them; `wj fix` reads these.
 pub fn integers_without_cast(path: &Path) -> Result<Checked> {
     let program = Program::at(path)?;
-    Ok(program.checked(silent(|| finish(project::int_fit_only(&program.root, &parse_all(&program.sources))))))
+    Ok(program.checked(silent(|| {
+        finish(project::int_fit_only(
+            &program.root,
+            &parse_all(&program.sources),
+        ))
+    })))
 }
 
 /// The `WJ0003` diagnostics (a value of a type that does not match, an integer that may not fit), exactly as `wj check` reports them.
 fn mismatched_types(program: &Program) -> Checked {
-    program.checked(silent(|| finish(project::mismatched_types_only(&program.root, &parse_all(&program.sources)))))
+    program.checked(silent(|| {
+        finish(project::mismatched_types_only(
+            &program.root,
+            &parse_all(&program.sources),
+        ))
+    }))
 }
 
 /// The `WJ0035` diagnostics (an iterator used as a list), exactly as `wj check` reports them.

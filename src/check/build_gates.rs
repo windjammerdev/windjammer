@@ -47,9 +47,14 @@ fn number_types(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
 /// `std::` path std does not declare, or that gives a number to a place of another type.
 pub fn stop_compiled_run(path: &Path, emit: &mut dyn FnMut(String)) -> Result<()> {
     let program = Program::at(path)?;
-    gate(&super::std_names(&program, true, true), false, emit, |n, _| {
-        format!("{n} use(s) of a std module or path that is internal to the runtime or that std does not declare")
-    })?;
+    gate(
+        &super::std_names(&program, true, true),
+        false,
+        emit,
+        |n, _| {
+            format!("{n} use(s) of a std module or path that is internal to the runtime or that std does not declare")
+        },
+    )?;
     number_types(&program, emit)
 }
 

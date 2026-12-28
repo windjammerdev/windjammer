@@ -151,6 +151,11 @@ fn the_portable_backends_keep_the_same_bits() {
             continue;
         }
         let o = wj(&["run", "--no-lint", "--target", target], program);
-        assert!(o.status.success() && text(&o.stdout).contains("255 44 27680 18446744073709551615 3\n"), "{target}: {}{}", text(&o.stdout), text(&o.stderr));
+        assert!(
+            o.status.success() && text(&o.stdout).contains("255 44 27680 18446744073709551615 3\n"),
+            "{target}: {}{}",
+            text(&o.stdout),
+            text(&o.stderr)
+        );
     }
 }

@@ -54,17 +54,29 @@ type ConstTypes = std::sync::Arc<std::collections::HashMap<String, crate::parser
 type PackageDirs = std::collections::HashMap<String, std::path::PathBuf>;
 
 fn packages_computed_consts(packages: &PackageDirs) -> impl Iterator<Item = String> + '_ {
-    packages.iter().flat_map(|(key, dir)| crate::metadata::load_computed_consts(key, dir))
+    packages
+        .iter()
+        .flat_map(|(key, dir)| crate::metadata::load_computed_consts(key, dir))
 }
 
 /// The library's constants: their types, and which of them are built at run time (see `computed_consts`).
-pub(super) fn library_consts(programs: &[crate::parser::Program<'_>], packages: &PackageDirs) -> (ConstTypes, HashSet<String>) {
+pub(super) fn library_consts(
+    programs: &[crate::parser::Program<'_>],
+    packages: &PackageDirs,
+) -> (ConstTypes, HashSet<String>) {
     let types = crate::analyzer::Analyzer::library_const_types(programs);
-    let computed = crate::type_inference::computed_consts::computed_consts(programs, packages_computed_consts(packages).collect());
+    let computed = crate::type_inference::computed_consts::computed_consts(
+        programs,
+        packages_computed_consts(packages).collect(),
+    );
     (std::sync::Arc::new(types), computed)
 }
 
-pub(super) fn apply_library_consts(codegen: &mut CodeGenerator<'_>, types: &ConstTypes, computed: &HashSet<String>) {
+pub(super) fn apply_library_consts(
+    codegen: &mut CodeGenerator<'_>,
+    types: &ConstTypes,
+    computed: &HashSet<String>,
+) {
     codegen.set_library_const_types(types);
     codegen.set_computed_consts(computed.iter().cloned(), true);
 }

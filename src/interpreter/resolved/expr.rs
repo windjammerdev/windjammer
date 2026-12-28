@@ -402,7 +402,11 @@ fn cast(cx: &mut Cx, inner: E, ty: &'static Type, wrapping: bool, loc: Loc) -> O
             I::Code(Box::new(move |it, b| {
                 let x = i.get(it, b)?;
                 it.mark(loc);
-                Ok(if wrapping { t.wrap(x as i128) } else { t.convert(x as i128, IntTy::I64)? } as i64)
+                Ok(if wrapping {
+                    t.wrap(x as i128)
+                } else {
+                    t.convert(x as i128, IntTy::I64)?
+                } as i64)
             })),
             t,
         ),

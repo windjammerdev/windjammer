@@ -140,8 +140,15 @@ pub fn fit(from: &Ty, to: &Ty, e: &str) -> String {
         Ty::Char => (IntKind::U32, format!("{e}.codePointAt(0)")),
         _ => return cast(from, to, e),
     };
-    let Ty::Int(b) = to else { return cast(from, to, &e) };
-    let checked = format!("$fit({e}, {}, {}, \"{}\")", lo(*b), hi(*b), written_name(b.name()));
+    let Ty::Int(b) = to else {
+        return cast(from, to, &e);
+    };
+    let checked = format!(
+        "$fit({e}, {}, {}, \"{}\")",
+        lo(*b),
+        hi(*b),
+        written_name(b.name())
+    );
     match (is_wide(a), is_wide(*b)) {
         (true, false) => format!("Number({checked})"),
         (false, true) => format!("BigInt({checked})"),

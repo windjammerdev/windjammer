@@ -625,7 +625,9 @@ impl<'ast> CodeGenerator<'ast> {
             || self.generating_assignment_target;
         if !field_is_copy_by_type
             && !reads_in_place
-            && self.extract_root_identifier(object).is_some_and(|root| self.names_const_built_once(&root))
+            && self
+                .extract_root_identifier(object)
+                .is_some_and(|root| self.names_const_built_once(&root))
         {
             return format!("{base_expr}.clone()");
         }

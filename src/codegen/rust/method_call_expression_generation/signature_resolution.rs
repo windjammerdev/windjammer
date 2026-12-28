@@ -111,7 +111,10 @@ impl<'ast> CodeGenerator<'ast> {
                     return Some(tn);
                 }
             }
-            if let Some(tn) = self.named_module_const_type(name).and_then(Self::method_receiver_type_name_peeling_guards) {
+            if let Some(tn) = self
+                .named_module_const_type(name)
+                .and_then(Self::method_receiver_type_name_peeling_guards)
+            {
                 return Some(tn);
             }
         }

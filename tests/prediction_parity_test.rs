@@ -84,16 +84,31 @@ fn child_refusal_codes(f: &Path, exe: &Path) -> Vec<String> {
         .env("WJ_ERROR_FORMAT", "agent")
         .output()
         .expect("the child wj build starts");
-    let text = format!("{}\n{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
     let mut codes = Vec::new();
     for line in text.lines() {
         let line = line.trim_start();
-        let rest = if let Some(r) = line.strip_prefix("error[").or_else(|| line.strip_prefix("warning[")) {
+        let rest = if let Some(r) = line
+            .strip_prefix("error[")
+            .or_else(|| line.strip_prefix("warning["))
+        {
             r.split(']').next()
         } else {
-            line.split(": ").find_map(|part| part.strip_prefix("error ").or_else(|| part.strip_prefix("warning "))).and_then(|r| r.split(':').next())
+            line.split(": ")
+                .find_map(|part| {
+                    part.strip_prefix("error ")
+                        .or_else(|| part.strip_prefix("warning "))
+                })
+                .and_then(|r| r.split(':').next())
         };
-        if let Some(c) = rest.map(str::trim).filter(|c| c.starts_with("WJ") && c[2..].chars().all(|d| d.is_ascii_digit())) {
+        if let Some(c) = rest
+            .map(str::trim)
+            .filter(|c| c.starts_with("WJ") && c[2..].chars().all(|d| d.is_ascii_digit()))
+        {
             codes.push(c.to_string());
         }
     }
@@ -182,8 +197,12 @@ fn in_process_generation_makes_every_prediction_the_transpile_made() {
 fn first_built_with(wanted: char) -> Option<PathBuf> {
     let exe = Path::new(env!("CARGO_BIN_EXE_wj"));
     corpus().into_iter().find(|f| {
-        predicted_widths_via(f, false).0.iter().any(|d| family(d) == wanted)
-            && built_via_child(f, tempfile::tempdir().unwrap().path(), Some(exe)).is_some_and(|built| !built.is_empty())
+        predicted_widths_via(f, false)
+            .0
+            .iter()
+            .any(|d| family(d) == wanted)
+            && built_via_child(f, tempfile::tempdir().unwrap().path(), Some(exe))
+                .is_some_and(|built| !built.is_empty())
     })
 }
 

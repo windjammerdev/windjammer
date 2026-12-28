@@ -38,7 +38,9 @@ fn dependencies(root: &Path) -> Vec<super::dep_sources::DepSource> {
         return Vec::new();
     }
     let manifest = super::effects::manifest_path(root);
-    manifest.and_then(|m| m.parent().map(super::dep_sources::load)).unwrap_or_default()
+    manifest
+        .and_then(|m| m.parent().map(super::dep_sources::load))
+        .unwrap_or_default()
 }
 
 /// Can the file bind a name at all (a parameter, a `let`, a `for` or `match` pattern, a closure parameter)? A local
@@ -330,7 +332,15 @@ pub(super) fn iterator_as_list_only(root: &Path, all: &[Parsed]) -> Vec<Diagnost
 fn semantic_only(idx: &semantic::Index, parsed: &[&Parsed], code: &str) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for p in parsed {
-        semantic::check_file(idx, &FileInput { file: &p.file, text: &p.text, items: &p.program.items }, &mut out);
+        semantic::check_file(
+            idx,
+            &FileInput {
+                file: &p.file,
+                text: &p.text,
+                items: &p.program.items,
+            },
+            &mut out,
+        );
     }
     out.retain(|d| d.code == code);
     out
@@ -340,7 +350,12 @@ fn semantic_only(idx: &semantic::Index, parsed: &[&Parsed], code: &str) -> Vec<D
 pub(super) fn int_fit_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic> {
     let parsed: Vec<&Parsed> = all.iter().filter(|p| !is_shader(p)).collect();
     let mut out = Vec::new();
-    super::int_fit::run(&parsed, &semantic_index(root, &parsed), &dependencies(root), &mut out);
+    super::int_fit::run(
+        &parsed,
+        &semantic_index(root, &parsed),
+        &dependencies(root),
+        &mut out,
+    );
     out
 }
 

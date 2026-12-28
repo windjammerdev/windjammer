@@ -51,6 +51,12 @@ fn method_call_is_not_typed_from_a_free_function_of_the_same_name() {
     let wrap_rs = fs::read_to_string(t.join("out/src/wrap.rs")).unwrap_or_else(|_| {
         panic!("no out/src/wrap.rs:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
     });
-    assert!(wrap_rs.contains("cur.len() > 1"), "cur.len() compared with a literal:\n{wrap_rs}");
-    assert!(!wrap_rs.contains("cur.len() > 1_i64"), "cur.len() typed from the free fn len(c: List) -> int:\n{wrap_rs}");
+    assert!(
+        wrap_rs.contains("cur.len() > 1"),
+        "cur.len() compared with a literal:\n{wrap_rs}"
+    );
+    assert!(
+        !wrap_rs.contains("cur.len() > 1_i64"),
+        "cur.len() typed from the free fn len(c: List) -> int:\n{wrap_rs}"
+    );
 }

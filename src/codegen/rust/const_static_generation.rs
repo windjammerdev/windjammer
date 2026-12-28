@@ -74,11 +74,17 @@ impl<'ast> CodeGenerator<'ast> {
             Item::Const { name, is_pub, type_, value, .. } => {
                 let pub_prefix = if *is_pub { "pub " } else { "" };
                 // string constants are `&'static str`, not `String`
-                if matches!(type_, Type::String) && crate::type_inference::computed_consts::is_fixed_text(value) {
-                    return format!("{pub_prefix}const {name}: &'static str = {};\n", self.generate_expression(value));
+                if matches!(type_, Type::String)
+                    && crate::type_inference::computed_consts::is_fixed_text(value)
+                {
+                    return format!(
+                        "{pub_prefix}const {name}: &'static str = {};\n",
+                        self.generate_expression(value)
+                    );
                 }
                 let rust_type = self.type_to_rust(type_);
-                let built_once = self.const_type_is_built_once(type_) || self.computed_consts.contains(name);
+                let built_once =
+                    self.const_type_is_built_once(type_) || self.computed_consts.contains(name);
                 self.in_const_initializer = !built_once;
                 let init = self.typed_initializer(type_, value);
                 self.in_const_initializer = false;
@@ -89,7 +95,9 @@ impl<'ast> CodeGenerator<'ast> {
             }
             Item::Static { name, mutable, type_, value, .. } => {
                 let ty = self.type_to_rust(type_);
-                let built_once = !mutable && (self.const_type_is_built_once(type_) || self.computed_consts.contains(name));
+                let built_once = !mutable
+                    && (self.const_type_is_built_once(type_)
+                        || self.computed_consts.contains(name));
                 self.in_const_initializer = !built_once;
                 let v = self.typed_initializer(type_, value);
                 self.in_const_initializer = false;
@@ -139,7 +147,9 @@ impl<'ast> CodeGenerator<'ast> {
         if self.identifier_is_local_binding(name) || self.enum_variant_types.contains_key(name) {
             return None;
         }
-        let Some((owner, leaf)) = name.rsplit_once("::") else { return self.module_const_types.get(name) };
+        let Some((owner, leaf)) = name.rsplit_once("::") else {
+            return self.module_const_types.get(name);
+        };
         let owner = owner.rsplit("::").next().unwrap_or(owner);
         self.module_const_types.get(&format!("{owner}::{leaf}"))
     }
@@ -147,13 +157,16 @@ impl<'ast> CodeGenerator<'ast> {
     /// Whether `name` is a module constant that [`Self::const_type_is_built_once`] makes a `static`.
     pub(in crate::codegen::rust) fn names_const_built_once(&self, name: &str) -> bool {
         let key = crate::type_inference::computed_consts::two_last_segments(name);
-        self.named_module_const_type(name).is_some_and(|t| self.const_type_is_built_once(t) || self.computed_consts.contains(key))
+        self.named_module_const_type(name)
+            .is_some_and(|t| self.const_type_is_built_once(t) || self.computed_consts.contains(key))
     }
 
     /// A use of such a constant: the place itself where it is only read through (a receiver, an index, a loop, a
     /// comparison), a copy of its value everywhere else.
     pub(in crate::codegen::rust) fn const_built_once_use(&self, path: &str) -> String {
-        let copies_itself = self.named_module_const_type(path).is_some_and(|t| self.is_type_copy(t));
+        let copies_itself = self
+            .named_module_const_type(path)
+            .is_some_and(|t| self.is_type_copy(t));
         if self.in_field_access_object || self.in_borrow_context || copies_itself {
             format!("(*{path})")
         } else {
@@ -163,14 +176,25 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// Arguments passed by value: a constant built once (or a field of one) that a call-site pass left as the bare place
     /// is copied, since a `static` can't be moved out of.
-    pub(in crate::codegen::rust) fn copy_const_args(&self, arguments: &[(Option<String>, &'ast Expression<'ast>)], args: &mut [String]) {
+    pub(in crate::codegen::rust) fn copy_const_args(
+        &self,
+        arguments: &[(Option<String>, &'ast Expression<'ast>)],
+        args: &mut [String],
+    ) {
         for ((_, arg), generated) in arguments.iter().zip(args) {
-            let is_place = matches!(arg, Expression::Identifier { .. } | Expression::FieldAccess { .. });
+            let is_place = matches!(
+                arg,
+                Expression::Identifier { .. } | Expression::FieldAccess { .. }
+            );
             if is_place
                 && generated.starts_with("(*")
                 && !generated.ends_with(".clone()")
-                && self.extract_root_identifier(arg).is_some_and(|root| self.names_const_built_once(&root))
-                && !self.infer_expression_type(arg).is_some_and(|t| self.is_type_copy(&t))
+                && self
+                    .extract_root_identifier(arg)
+                    .is_some_and(|root| self.names_const_built_once(&root))
+                && !self
+                    .infer_expression_type(arg)
+                    .is_some_and(|t| self.is_type_copy(&t))
             {
                 generated.push_str(".clone()");
             }
@@ -178,20 +202,35 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// `copy_const_args` over a method call's finished arguments.
-    pub(in crate::codegen::rust) fn with_const_args_copied(&self, arguments: &[(Option<String>, &'ast Expression<'ast>)], mut args: Vec<String>) -> Vec<String> {
+    pub(in crate::codegen::rust) fn with_const_args_copied(
+        &self,
+        arguments: &[(Option<String>, &'ast Expression<'ast>)],
+        mut args: Vec<String>,
+    ) -> Vec<String> {
         self.copy_const_args(arguments, &mut args);
         args
     }
 
     /// `iterable` is such a constant: a loop reads it in place, since its elements can't be moved out of a `static`.
-    pub(in crate::codegen::rust) fn is_const_built_once(&self, iterable: &Expression<'ast>) -> bool {
+    pub(in crate::codegen::rust) fn is_const_built_once(
+        &self,
+        iterable: &Expression<'ast>,
+    ) -> bool {
         matches!(iterable, Expression::Identifier { name, .. } if self.names_const_built_once(name))
     }
 
     /// `generated` as an operand of a comparison: `LIST == xs` reads such a constant in place.
-    pub(in crate::codegen::rust) fn compared_const_in_place(&self, operand: &Expression<'ast>, generated: String) -> String {
+    pub(in crate::codegen::rust) fn compared_const_in_place(
+        &self,
+        operand: &Expression<'ast>,
+        generated: String,
+    ) -> String {
         match (operand, generated.strip_suffix(".clone()")) {
-            (Expression::Identifier { name, .. }, Some(place)) if self.names_const_built_once(name) => place.to_string(),
+            (Expression::Identifier { name, .. }, Some(place))
+                if self.names_const_built_once(name) =>
+            {
+                place.to_string()
+            }
             _ => generated,
         }
     }

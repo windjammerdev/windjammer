@@ -21,7 +21,10 @@ fn verified_lines(tag: &str, files: &[(&str, &str)], entry: &str) -> Vec<String>
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
-    let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    let (out, err) = (
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr),
+    );
     assert!(o.status.success(), "{out}\n{err}");
     out.lines().map(str::to_string).collect()
 }
@@ -59,7 +62,16 @@ fn main() {
     if WIDE { println("wide") } else { println("narrow") }
 }
 "#;
-    assert_eq!(verified_lines("const-if", &[("main.wj", main)], "main.wj"), ["10 11 22 5 false 2.5", "6 items 7 6 items BASE true", "false 7 base", "false false false 2.5", "narrow"]);
+    assert_eq!(
+        verified_lines("const-if", &[("main.wj", main)], "main.wj"),
+        [
+            "10 11 22 5 false 2.5",
+            "6 items 7 6 items BASE true",
+            "false 7 base",
+            "false false false 2.5",
+            "narrow"
+        ]
+    );
 }
 
 #[test]
@@ -105,8 +117,21 @@ fn main() {
     if let Some(m) = MAYBE { println("${m} ${MAYBE.is_some()}") }
 }
 "#;
-    let want = ["6 4 3 2 true", "one", "two", "0 one", "1 two", "2 3 2 false one-two", "3 7 7 8 right", "other 3", "text true"];
-    assert_eq!(verified_lines("const-values", &[("main.wj", main)], "main.wj"), want);
+    let want = [
+        "6 4 3 2 true",
+        "one",
+        "two",
+        "0 one",
+        "1 two",
+        "2 3 2 false one-two",
+        "3 7 7 8 right",
+        "other 3",
+        "text true",
+    ];
+    assert_eq!(
+        verified_lines("const-values", &[("main.wj", main)], "main.wj"),
+        want
+    );
 }
 
 #[test]
@@ -176,8 +201,21 @@ fn main() {
 }
 "#;
     let toml = "[package]\nname = \"report\"\nversion = \"0.1.0\"\n";
-    let files = [("wj.toml", toml), ("src/rules.wj", rules), ("src/main.wj", main)];
-    let want = ["true false percent 3", "x=1", "y=2", "true true false 6 6", "3 limits 8 false", "6 copy 2 base false", "4 10 40 4", "4 2 true"];
+    let files = [
+        ("wj.toml", toml),
+        ("src/rules.wj", rules),
+        ("src/main.wj", main),
+    ];
+    let want = [
+        "true false percent 3",
+        "x=1",
+        "y=2",
+        "true true false 6 6",
+        "3 limits 8 false",
+        "6 copy 2 base false",
+        "4 10 40 4",
+        "4 2 true",
+    ];
     assert_eq!(verified_lines("const-modules", &files, "src/main.wj"), want);
 }
 
@@ -201,5 +239,8 @@ fn main() {
         ("app/wj.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nshelf = { path = \"../shelf\" }\n"),
         ("app/src/main.wj", main),
     ];
-    assert_eq!(verified_lines("const-packages", &files, "app/src/main.wj"), ["red+blue 2 false 2 sizes 10 11", "4", "5"]);
+    assert_eq!(
+        verified_lines("const-packages", &files, "app/src/main.wj"),
+        ["red+blue 2 false 2 sizes 10 11", "4", "5"]
+    );
 }

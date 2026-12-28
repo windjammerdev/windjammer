@@ -217,7 +217,9 @@ impl<'ast> CodeGenerator<'ast> {
             let Expression::Closure { body, .. } = default else { return None };
             default = body;
         }
-        let neg_literal = crate::type_inference::int_values::constant(default, &|_| None).filter(|n| *n < 0).and_then(|n| i64::try_from(n).ok());
+        let neg_literal = crate::type_inference::int_values::constant(default, &|_| None)
+            .filter(|n| *n < 0)
+            .and_then(|n| i64::try_from(n).ok());
         let inferred = self.infer_expression_type(default);
         // a bare literal keeps the `usize` result (`let i: usize = s.find(x) ?? 0`); only a non-literal `int` widens
         let signed = !matches!(default, Expression::Literal { .. }) && inferred.as_ref().is_some_and(crate::codegen::rust::type_casting::type_is_wj_int_formal);
@@ -269,9 +271,18 @@ impl<'ast> CodeGenerator<'ast> {
             [(_, default)] => (false, *default),
             _ => return,
         };
-        let Expression::Literal { value: crate::parser::Literal::Int(n), .. } = default else { return };
+        let Expression::Literal {
+            value: crate::parser::Literal::Int(n),
+            ..
+        } = default
+        else {
+            return;
+        };
         let open = if lazy { "|| " } else { "" };
-        if is_index && args[0] == format!("{open}{n}_i64") && self.declares_payload_default(recv_ty.map(peel_ref), method, lazy) {
+        if is_index
+            && args[0] == format!("{open}{n}_i64")
+            && self.declares_payload_default(recv_ty.map(peel_ref), method, lazy)
+        {
             args[0] = format!("{open}{n}_usize");
         }
     }

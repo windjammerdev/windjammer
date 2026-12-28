@@ -7,7 +7,10 @@
 pub(crate) fn slice_error(a: i128, b: i128, len: usize) -> Option<String> {
     let len_i = len as i128;
     if a < 0 {
-        return Some(format!("range start index {} out of range for slice of length {}", a, len));
+        return Some(format!(
+            "range start index {} out of range for slice of length {}",
+            a, len
+        ));
     }
     if a > b {
         if b == len_i && a > len_i {
