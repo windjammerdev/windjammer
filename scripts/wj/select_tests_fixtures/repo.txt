@@ -119,3 +119,11 @@ fn t() { for e in std::fs::read_dir(root().join("crates")) {} }
 === tests/builds_lib_test.rs
 #[test]
 fn t() { let r = env!("CARGO_MANIFEST_DIR"); Command::new("cargo").arg("check"); }
+=== tests/ratchet_base_test.rs
+#[test]
+fn t() { git(&["merge-base", "HEAD", "next"]); }
+=== tests/promise_registry_test.rs
+#[test]
+fn t() {}
+=== scripts/x.sh
+base

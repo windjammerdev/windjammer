@@ -76,3 +76,6 @@ module no_default_features_build_test tests/no_default_features_build_test.rs
 walker tests test_key_separator_gate_test
 walker crates toolchain_pin_gate
 cargobuild no_default_features_build_test
+module platform_cfg_gate_test tests/platform_cfg_gate_test.rs
+always platform_cfg_gate_test
+always architecture
