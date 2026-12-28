@@ -476,7 +476,7 @@ fn signature_lookup_for_call<'ast>(
     (lookup.into_owned(), None)
 }
 
-/// Extern detection: the resolved signature's declared `is_extern` is authoritative.
+/// Extern detection: the resolved signature is authoritative. Only an unresolved call consults the extern names.
 fn resolve_is_extern_call<'ast>(
     gen: &CodeGenerator<'ast>,
     func_name: &str,
