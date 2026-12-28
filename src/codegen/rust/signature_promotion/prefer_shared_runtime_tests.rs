@@ -357,6 +357,7 @@ fn prefer_shared_ref_keeps_user_join_owned_slot_over_strings_join_delimiter() {
         None,
         &local_reg,
         &HashMap::new(),
+        None,
     )
     .expect("refresh");
     assert_eq!(refreshed.name, "join");
@@ -619,6 +620,7 @@ fn refresh_starts_with_haystack_uses_stdlib_runtime_over_wj_owned_stub() {
         Some(&local),
         &local,
         &HashMap::new(),
+        crate::analyzer::SignatureRegistry::stdlib().signature_declared_at("strings::starts_with"),
     )
     .expect("refresh");
     assert_eq!(
@@ -672,6 +674,7 @@ fn refresh_split_delimiter_uses_stdlib_runtime_over_wj_owned_stub() {
         Some(&local),
         &local,
         &HashMap::new(),
+        crate::analyzer::SignatureRegistry::stdlib().signature_declared_at("strings::split"),
     )
     .expect("refresh");
     assert_eq!(
@@ -705,6 +708,7 @@ fn refresh_join_delimiter_uses_runtime_fallback_from_stdlib() {
         Some(&local),
         &local,
         &HashMap::new(),
+        crate::analyzer::SignatureRegistry::stdlib().signature_declared_at("strings::join"),
     )
     .expect("refresh");
     assert_eq!(
@@ -957,6 +961,7 @@ fn refresh_call_site_prefers_global_bare_pass_demotion_over_importer_stub() {
         Some(&global),
         &local,
         &HashMap::new(),
+        None,
     )
     .expect("refresh");
     assert!(
@@ -1079,6 +1084,7 @@ fn refresh_call_site_prefers_global_mut_bare_pass_demotion_over_importer_stub() 
         Some(&global),
         &local,
         &HashMap::new(),
+        None,
     )
     .expect("refresh");
     assert!(
