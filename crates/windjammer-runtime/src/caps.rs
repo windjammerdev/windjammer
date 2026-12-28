@@ -218,7 +218,7 @@ pub fn net_listen(addr: &str) {
 /// program code reads or writes the environment or starts a child ([`env_read`], [`env_write`], [`env_read_all`],
 /// [`process`]) calls this first. Program code therefore never sees the variable, cannot change the captured value,
 /// and its children do not inherit it.
-pub fn seal_environment() -> Option<&'static Path> {
+pub(crate) fn seal_environment() -> Option<&'static Path> {
     TOOLCHAIN
         .get_or_init(|| {
             let exe = std::env::var_os(TOOLCHAIN_ENV)

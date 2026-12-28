@@ -17,6 +17,7 @@ mod forwarder_coercion;
 mod global_signature_lookup;
 mod if_condition_coercion;
 mod method_signature_lookup;
+pub(crate) mod package_scope;
 mod param_ownership;
 mod path_qualification;
 mod reference_bindings;

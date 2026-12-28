@@ -14,6 +14,8 @@ One emitter serves both languages; `JavaScriptBackend::typescript()` adds type a
 - `Vec` = Array, `HashMap` = Map (integer/string/char/bool keys only), `HashSet` = Set, tuple = Array.
 - `Option<T>` = `null | {v}`, `Result<T, E>` = `{ok, v}`; structs = classes with `clone()`; enums = base class + one class per variant (`$t` tag).
 - Strings are UTF-16 in memory but `len()`, slicing and `find` use UTF-8 byte semantics (`$strlen`, `$strSlice`).
+- Names (`emit/names.rs`): JavaScript's reserved words and class members get a `_`, and an escape never turns two names into one.
+  `$run` starts `PModule::entry`, the root `fn main`.
 - Panics exit 101 (`$run`); output is buffered and flushed on exit. Under Node, `main` runs on a worker thread
   with a 64 MiB stack (Rust's main thread has 8 MiB; Node's default ~1 MiB overflowed at ~10k frames).
 - `&mut` (`emit/refs.rs`): a `&mut` of a value-represented type (numbers, strings, bool, char, `Option`,

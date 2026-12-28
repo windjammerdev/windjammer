@@ -643,8 +643,25 @@ pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String
         for node in direct.into_iter().filter(|n| n.kind == DepKind::Windjammer) {
             let Some(dep_root) = node.root.clone() else { continue };
             let k = key(&dep_root);
-            if w.stack.contains(&k) {
-                return Err(format!("dependency cycle through `{}` ({})", node.name, dep_root.display()));
+            if let Some(at) = w.stack.iter().position(|d| *d == k) {
+                // the chain of package directories from the one depended on again back to it
+                let name = |d: &PathBuf| {
+                    d.file_name().map_or_else(
+                        || d.display().to_string(),
+                        |n| n.to_string_lossy().to_string(),
+                    )
+                };
+                let chain: Vec<String> = w.stack[at..]
+                    .iter()
+                    .chain([&k])
+                    .map(|d| format!("`{}`", name(d)))
+                    .collect();
+                return Err(format!(
+                    "dependency cycle through `{}`: {} ({})",
+                    node.name,
+                    chain.join(" -> "),
+                    k.display()
+                ));
             }
             roots.push(k.clone());
             if w.seen.contains(&k) {

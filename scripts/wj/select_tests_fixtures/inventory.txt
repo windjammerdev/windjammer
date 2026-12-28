@@ -1,0 +1,87 @@
+module analyzer_ownership_test tests/analyzer_ownership_test.rs
+module codegen_loops_test tests/codegen_loops_test.rs
+module bug_codegen_loops_test tests/bug_codegen_loops_test.rs
+module linter_rules_test tests/linter_rules_test.rs
+module linter_fix_test tests/linter_fix_test.rs
+module formatter_test tests/formatter_test.rs
+module cargo_cache_evict_test tests/cargo_cache_evict_test.rs
+module parser_expr_test tests/parser_expr_test.rs
+module span_oracle_suite tests/span_oracle_suite.rs
+module ci_scripts_test tests/ci_scripts_test.rs
+module py_ports_test tests/py_ports_test.rs
+module sub__dir__nested tests/sub/dir/nested.rs
+target span_oracle_suite tests/span_oracle_suite.rs
+mention windjammer::linter linter_rules_test
+mention windjammer::linter formatter_test
+mention windjammer::formatter formatter_test
+mention scripts/wj/lock_gate.wj ci_scripts_test
+mention lock_gate.wj ci_scripts_test
+mention tests/py_ports py_ports_test
+mention tests/spec_cases spec_cases_test
+mention windjammer_lsp lsp_probe_test
+module architecture tests/architecture.rs
+module sidecar_hygiene_test tests/sidecar_hygiene_test.rs
+module docs_truth_test tests/docs_truth_test.rs
+module agent_docs_test tests/agent_docs_test.rs
+module book_test tests/book_test.rs
+module formatter_corpus_test tests/formatter_corpus_test.rs
+module local_mutability_precision_test tests/local_mutability_precision_test.rs
+module toolchain_pin_gate tests/toolchain_pin_gate.rs
+module interp_super_paths_test tests/interp_super_paths_test.rs
+module fmt_fix_semantics_test tests/fmt_fix_semantics_test.rs
+module conformance_interpreter_test tests/conformance_interpreter_test.rs
+module cross_backend_conformance_harness tests/cross_backend_conformance_harness.rs
+module resolve_support tests/resolve_support.rs
+module resolve_core_test tests/resolve_core_test.rs
+module resolve_more_test tests/resolve_more_test.rs
+target docs_truth_test tests/docs_truth_test.rs
+target book_test tests/book_test.rs
+binary interp_super_paths_test
+binary fmt_fix_semantics_test
+binary conformance_interpreter_test
+binary cross_backend_conformance_harness
+binary docs_truth_test
+include tests/docs_truth_test.rs tools/docs_truth/mod.rs
+include tests/book_test.rs tools/docs_truth/mod.rs
+include tests/conformance_interpreter_test.rs tests/cross_backend_conformance_harness.rs
+include tests/resolve_core_test.rs tests/resolve_support.rs
+include tests/resolve_more_test.rs tests/resolve_support.rs
+mention editors/vim toolchain_pin_gate
+fullcrate windjammer-runtime
+fullcrate wj-gpu-worker
+fullcrate wj-gpu-runtime
+member windjammer-lsp
+member windjammer-runtime
+member wj-gpu-worker
+member wj-gpu-runtime
+module names_mapper_test tests/names_mapper_test.rs
+module git_spawn_gate_test tests/git_spawn_gate_test.rs
+module other_test tests/other_test.rs
+module chain_top_test tests/chain_top_test.rs
+module chain_mid tests/chain_mid.rs
+module chain_leaf tests/chain_leaf.rs
+libapi names_mapper_test
+srcwalk git_spawn_gate_test
+include tests/other_test.rs tools/other/mod.rs
+include tests/chain_top_test.rs tests/chain_mid.rs
+include tests/chain_mid.rs tests/chain_leaf.rs
+input docs/agent -
+input docs/agent/templates/AGENTS.md -
+input examples/verified -
+input templates/**/* -
+input tests/effects/durable_vectors.json windjammer-runtime
+input tools/docs_truth/mod.rs -
+module test_key_separator_gate_test tests/test_key_separator_gate_test.rs
+module no_default_features_build_test tests/no_default_features_build_test.rs
+walker tests test_key_separator_gate_test
+walker crates toolchain_pin_gate
+cargobuild no_default_features_build_test
+module platform_cfg_gate_test tests/platform_cfg_gate_test.rs
+always platform_cfg_gate_test
+always architecture
+member windjammer-mcp
+dep windjammer-lsp -
+dep windjammer-mcp windjammer-lsp
+dirreader scripts %lib
+reader tools/release/notes.txt package:windjammer-mcp
+input src/linter/help.md -
