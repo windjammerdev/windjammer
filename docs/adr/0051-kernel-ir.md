@@ -1,6 +1,6 @@
 ---
 status: accepted
-last_verified: 546cdf9d0
+last_verified: 3c7ee81c24cd
 ---
 # ADR-0051: Kernel IR v2: one device IR for every GPU path
 
