@@ -19,7 +19,10 @@
 #[path = "common/installed_sandbox.rs"]
 mod installed_sandbox;
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
 use installed_sandbox::{plain_dir, real_wj, write, Sandbox};
+use rel_key::rel_key;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -33,6 +36,26 @@ struct Outcome {
     code: Option<i32>,
     output: String,
     files: Vec<(String, u64)>,
+    /// For `wj eject`: whether the generated Rust (outside `vendor/`) names `windjammer_runtime`; `None` for other commands.
+    uses_runtime: Option<bool>,
+}
+
+/// True when any `.rs` file under `dir` (skipping `vendor/`) refers to the runtime crate, i.e. the generated program uses runtime items.
+fn generated_code_uses_runtime(dir: &Path) -> bool {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return false;
+    };
+    rd.flatten().any(|e| {
+        let p = e.path();
+        if p.is_dir() {
+            p.file_name()
+                .is_some_and(|n| n != "vendor" && n != "target")
+                && generated_code_uses_runtime(&p)
+        } else {
+            p.extension().is_some_and(|x| x == "rs")
+                && fs::read_to_string(&p).is_ok_and(|t| t.contains("windjammer_runtime"))
+        }
+    })
 }
 
 /// `wj check: 0 error(s), 0 warning(s) in 1 file(s) (57 ms)` -> drop the wall-clock suffix.
@@ -120,14 +143,7 @@ fn tree_normalized(dir: &Path, subs: &[(String, &str)]) -> Vec<(String, u64)> {
         let Ok(rd) = fs::read_dir(d) else { return };
         for e in rd.flatten() {
             let p = e.path();
-            // `/`-separated on every OS, so the filters below and the reported file lists read the same on Windows
-            let rel = p
-                .strip_prefix(base)
-                .unwrap()
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join("/");
+            let rel = rel_key(p.strip_prefix(base).unwrap());
             // `.wj-cache` entries are keyed by the absolute project path (the check cache's file name and
             // fingerprint), so they legitimately differ between two work directories; the behavior under test
             // is what the command prints and which source files it leaves behind.
@@ -200,10 +216,20 @@ fn run_case(sb: &Sandbox, case: &Case, cwd_label: &str, cwd: &Path) -> Outcome {
     let mut text = String::from_utf8_lossy(&out.stdout).to_string();
     text.push_str("\n--stderr--\n");
     text.push_str(&String::from_utf8_lossy(&out.stderr));
+    let uses_runtime = if args.first().map(String::as_str) == Some("eject") {
+        let out_dir = args
+            .iter()
+            .position(|a| a == "-o")
+            .and_then(|i| args.get(i + 1));
+        Some(out_dir.is_some_and(|d| generated_code_uses_runtime(Path::new(d))))
+    } else {
+        None
+    };
     Outcome {
         code: out.status.code(),
         output: normalize(&text, &subs),
         files: tree_normalized(&w, &subs),
+        uses_runtime,
     }
 }
 
@@ -226,6 +252,23 @@ fn check_case(sb: &Sandbox, case: &Case) -> Vec<String> {
             ));
         }
     }
+    // An ejected project vendors `windjammer-runtime` exactly when its generated program uses runtime items.
+    if let Some(uses) = base.uses_runtime {
+        let vendored = base.output.contains("vendored windjammer-runtime");
+        if vendored != uses {
+            problems.push(format!(
+                "{}: generated code {} windjammer_runtime items but eject {} the runtime\n{}",
+                case.name,
+                if uses { "uses" } else { "does not use" },
+                if vendored {
+                    "vendored"
+                } else {
+                    "did not vendor"
+                },
+                base.output
+            ));
+        }
+    }
     for (label, cwd) in &sb.cwds[1..] {
         let got = run_case(sb, case, label, cwd);
         if got != base {
@@ -240,12 +283,13 @@ fn check_case(sb: &Sandbox, case: &Case) -> Vec<String> {
     problems
 }
 
-/// Fixture creation uses the real binary directly (not the binary/mutant under test).
-fn new_project(w: &Path, _sb: &Sandbox, template: &str) {
+/// Fixture creation uses the real binary directly (not the binary/mutant under test). Its HOME is the sandbox's, not
+/// `w`: `wj` keeps caches under HOME (the staleness verdict holds the second it was made), and `w` is the compared tree.
+fn new_project(w: &Path, sb: &Sandbox, template: &str) {
     let st = Command::new(real_wj())
         .current_dir(w)
         .env_clear()
-        .env("HOME", w)
+        .env("HOME", &sb.home)
         .args(["new", "proj", "--template", template])
         .output()
         .unwrap();
@@ -340,7 +384,8 @@ fn cases() -> Vec<Case> {
             ],
             stdin: None,
             expect_code: 0,
-            expect_in_output: Some("vendored windjammer-runtime"),
+            // whether the runtime is vendored is derived in `check_case` from the generated code
+            expect_in_output: None,
         });
         v.push(Case {
             name: Box::leak(format!("fix --check {name}").into_boxed_str()),
