@@ -246,7 +246,7 @@ fn block_works_inside_containers_and_nested_vectors() {
 #[test]
 fn block_host_runtime_agrees_with_the_interpreter_constants() {
     // the host is generated Rust text; its tag and kind numbers must be the ones above
-    let rt = super::super::gen::host_source("k", &[]);
+    let rt = super::super::gen::host_source_with_copy("k", &[], &[]);
     assert!(GENERATOR_VERSION >= 3, "the wire layout changed: the host cache key must change with it");
     assert!(rt.contains(&format!("tag(i, {BLOCK}, \"block\")")), "host block tag");
     assert!(rt.contains(&format!("o.push({BLOCK});")), "host block tag on encode");
@@ -265,6 +265,6 @@ fn block_host_runtime_agrees_with_the_interpreter_constants() {
 #[ignore = "run by scripts/verify-wire-blocks.sh"]
 fn block_dump_host_for_rustc() {
     let path = std::env::temp_dir().join("wj-wire-blocks-host.rs");
-    let src = super::super::gen::host_source("k", &[]) + include_str!("host_block_tests.in");
+    let src = super::super::gen::host_source_with_copy("k", &[], &[]) + include_str!("host_block_tests.in");
     std::fs::write(path, src).unwrap();
 }
