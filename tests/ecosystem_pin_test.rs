@@ -9,7 +9,16 @@
 use std::fs;
 use std::path::PathBuf;
 
-const REPO: &str = "repository: jeffreyfriedman/windjammer-ecosystem";
+/// The ecosystem repository moved to the windjammerdev organization; GitHub redirects the old name, and a workflow may
+/// spell either until every checkout is moved.
+const REPOS: &[&str] = &[
+    "repository: windjammerdev/windjammer-ecosystem",
+    "repository: jeffreyfriedman/windjammer-ecosystem",
+];
+
+fn checks_out_ecosystem(text: &str) -> bool {
+    text.lines().any(|l| REPOS.contains(&l.trim()))
+}
 const FROM_STEP: &str = "ref: ${{ steps.eco_pin.outputs.ref }}";
 const FROM_PLAN: &str = "ref: ${{ needs.plan.outputs.eco_ref }}";
 const READ_PIN: &str = "ref=$(grep -xE '[0-9a-f]{40}' scripts/ci/ecosystem.ref)";
@@ -40,7 +49,7 @@ fn pinned(text: &str) -> Result<String, String> {
 fn findings(file: &str, text: &str) -> Vec<String> {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = Vec::new();
-    for (i, line) in lines.iter().enumerate().filter(|(_, l)| l.trim() == REPO) {
+    for (i, line) in lines.iter().enumerate().filter(|(_, l)| REPOS.contains(&l.trim())) {
         let indent = line.len() - line.trim_start().len();
         let sibling = |l: &&&str| l.len() - l.trim_start().len() >= indent && !l.trim().is_empty();
         let below = lines[i..].iter().take_while(sibling);
@@ -84,7 +93,7 @@ fn workflows() -> Vec<(String, String)> {
 fn every_workflow_takes_the_pinned_ecosystem_commit() {
     pinned(&fs::read_to_string(root().join("scripts/ci/ecosystem.ref")).unwrap()).unwrap();
     let flows = workflows();
-    let users = flows.iter().filter(|(_, t)| t.contains(REPO)).count();
+    let users = flows.iter().filter(|(_, t)| checks_out_ecosystem(t)).count();
     assert!(
         users >= 4,
         "the checkouts this gate reads are gone or spelled differently: {users} workflows found"
