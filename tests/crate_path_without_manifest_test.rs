@@ -105,3 +105,24 @@ fn check_of_a_directory_does_not_report_a_name_a_sibling_file_declares() {
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(!text.contains("no wj.toml marks the crate root"), "{text}");
 }
+
+#[test]
+fn check_of_a_directory_does_not_report_a_name_a_sibling_imports_or_renames() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("model.wj"), "pub enum Color {\n    Red,\n}\n").unwrap();
+    fs::write(d.path().join("main.wj"), "mod other\npub use model::Color as Hue\n\nfn main() {}\n").unwrap();
+    fs::write(d.path().join("other.wj"), "use crate::Hue::Red\n\npub fn f() {}\n").unwrap();
+    let out = Command::new(WJ).arg("check").arg(d.path()).output().unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!text.contains("no wj.toml marks the crate root"), "{text}");
+}
+
+#[test]
+fn check_of_a_directory_gives_up_when_a_sibling_imports_a_glob() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("main.wj"), "pub use model::*\n\nfn main() {}\n").unwrap();
+    fs::write(d.path().join("other.wj"), "use crate::Anything::Red\n\npub fn f() {}\n").unwrap();
+    let out = Command::new(WJ).arg("check").arg(d.path()).output().unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!text.contains("no wj.toml marks the crate root"), "{text}");
+}

@@ -415,21 +415,23 @@ pub fn missing_crate_modules(entry: &Path) -> Vec<MissingCrateModule> {
 }
 
 /// [`missing_crate_modules`] for `wj check <dir>` with no `wj.toml`: `crate::` means `dir`, so each `.wj` file directly in it
-/// is looked at as an entry, and a name some other top-level file declares is not reported.
+/// is looked at as an entry, and a name some other top-level file binds (declares, imports or renames) is not reported.
 pub fn missing_crate_modules_in_dir(dir: &Path) -> Vec<MissingCrateModule> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut files: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "wj")).collect();
     files.sort();
-    let declared_in = |f: &Path| -> HashSet<String> {
-        let Ok(text) = std::fs::read_to_string(f) else { return HashSet::new() };
+    // what each top-level file binds; a glob in any of them gives up on the directory, as it does for an entry
+    let mut bound: Vec<(PathBuf, HashSet<String>)> = Vec::new();
+    for f in &files {
+        let Ok(text) = std::fs::read_to_string(f) else { continue };
         let parsed = ParsedItems::parse(f, text);
-        parsed.items().iter().filter_map(|i| declared_name(i).map(str::to_string)).collect()
-    };
-    let declared: Vec<(PathBuf, HashSet<String>)> = files.iter().map(|f| (f.clone(), declared_in(f))).collect();
+        let Some(names) = bound_names(parsed.items()) else { return Vec::new() };
+        bound.push((f.clone(), names));
+    }
     let mut out = Vec::new();
     for f in &files {
         for m in missing_crate_modules(f) {
-            if !declared.iter().any(|(o, names)| !same_file(o, f) && names.contains(&m.name)) {
+            if !bound.iter().any(|(o, names)| !same_file(o, f) && names.contains(&m.name)) {
                 out.push(m);
             }
         }
@@ -445,27 +447,7 @@ pub fn missing_crate_modules_in<T: Walked>(entry: &Path, start: &Start, found: &
     let Some((_, root)) = found.first() else { return Vec::new() };
     // every name the root module binds: what it declares and what it imports (`pub use model::Thing` makes
     // `crate::Thing` a path), and a glob import binds names this walk cannot list, so nothing is reported then
-    let mut declared: HashSet<String> = HashSet::new();
-    for item in root.items() {
-        match item {
-            Item::Use { path, alias, .. } => {
-                let text = path.join("::");
-                for p in ungrouped(&text) {
-                    match p.rsplit("::").next() {
-                        Some("*") => return Vec::new(),
-                        Some(last) => {
-                            declared.insert(last.to_string());
-                        }
-                        None => {}
-                    }
-                }
-                declared.extend(alias.iter().cloned());
-                // `{a as b, c}`: the aliases of a group
-                declared.extend(text.split(" as ").skip(1).map(|r| r.split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("").to_string()));
-            }
-            other => declared.extend(declared_name(other).map(str::to_string)),
-        }
-    }
+    let Some(declared) = bound_names(root.items()) else { return Vec::new() };
     let dir = start.roots.first().cloned().unwrap_or_else(|| roots_first(entry));
     let mut out: Vec<MissingCrateModule> = Vec::new();
     for (source, walked) in found {
@@ -493,6 +475,34 @@ pub fn missing_crate_modules_in<T: Walked>(entry: &Path, start: &Start, found: &
         }
     }
     out
+}
+
+/// Every name a module binds: what it declares and what it imports (`pub use model::Thing` makes `crate::Thing` a path,
+/// `as` renames it). `None` when it imports a glob: the names that brings in cannot be listed here, so no name can be
+/// called missing.
+fn bound_names(items: &[Item<'_>]) -> Option<HashSet<String>> {
+    let mut declared: HashSet<String> = HashSet::new();
+    for item in items {
+        match item {
+            Item::Use { path, alias, .. } => {
+                let text = path.join("::");
+                for p in ungrouped(&text) {
+                    match p.rsplit("::").next() {
+                        Some("*") => return None,
+                        Some(last) => {
+                            declared.insert(last.to_string());
+                        }
+                        None => {}
+                    }
+                }
+                declared.extend(alias.iter().cloned());
+                // `{a as b, c}`: the aliases of a group
+                declared.extend(text.split(" as ").skip(1).map(|r| r.split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("").to_string()));
+            }
+            other => declared.extend(declared_name(other).map(str::to_string)),
+        }
+    }
+    Some(declared)
 }
 
 /// The name an item declares in its module, when it declares one.
