@@ -24,7 +24,6 @@
 // binary (default: target/release/wj-docs when it is built, else wj-docs on PATH). --check does not run it.
 use std::env
 use std::fs
-use std::path
 use std::process
 use std::strings
 use wj_json_doc::Json
