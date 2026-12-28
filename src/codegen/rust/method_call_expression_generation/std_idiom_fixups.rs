@@ -133,10 +133,23 @@ impl<'ast> CodeGenerator<'ast> {
         args
     }
 
+    /// A `Copy` value given to a core type's method is passed as the receiver's type declares: a text takes a `char`
+    /// itself, a list's `&T` slot takes a borrow.
+    pub(super) fn pass_copied_values_as_declared(
+        &self,
+        receiver: Option<&Type>,
+        method: &str,
+        arguments: &[(Option<String>, &'ast Expression<'ast>)],
+        args: &mut [String],
+    ) {
+        self.pass_chars_to_text_by_value(receiver, arguments, args);
+        self.borrow_values_at_reference_slots(receiver, method, arguments, args);
+    }
+
     /// `text.contains(ch)`, `text.split(ch)`: a `char` given to a method of a text is the pattern itself, passed by
     /// value (`&char` is no pattern in Rust), whatever borrow a same-named list method (`Vec::contains(&T)`) asks for.
     /// A closure parameter that is a reference (`filter(|c| vowels.contains(c))`) is read through it.
-    pub(super) fn pass_chars_to_text_by_value(
+    fn pass_chars_to_text_by_value(
         &self,
         receiver: Option<&Type>,
         arguments: &[(Option<String>, &'ast Expression<'ast>)],
@@ -155,6 +168,39 @@ impl<'ast> CodeGenerator<'ast> {
             let written_deref = matches!(expr, Expression::Unary { .. });
             let place = arg.trim_start_matches(|c| c == '&' || (c == '*' && !written_deref));
             *arg = format!("{}{place}", "*".repeat(depth));
+        }
+    }
+
+    /// `self.letters.contains(self.ch)`: a slot the core surface declares `&T` (`Vec::contains(value: &T)`) takes a borrow of
+    /// a `Copy` value (a field, a literal, arithmetic), by the receiver's declared type: the same call on a text takes the
+    /// `char` itself. A name, a call result and an indexed value are left to their own deciders (a binding may already
+    /// hold a reference).
+    fn borrow_values_at_reference_slots(
+        &self,
+        receiver: Option<&Type>,
+        method: &str,
+        arguments: &[(Option<String>, &'ast Expression<'ast>)],
+        args: &mut [String],
+    ) {
+        use super::reference_depth;
+        let Some(receiver) = receiver.map(|t| reference_depth(t).1) else { return };
+        let surface = self.core_surface();
+        let (Some(slots), Some(sig)) = (surface.declared_slots(receiver, method), surface.method_signature(receiver, method, &[])) else { return };
+        if slots.len() != args.len() || sig.params.len() != args.len() {
+            return;
+        }
+        for (((slot, param), arg), (_, expr)) in slots.iter().zip(&sig.params).zip(args.iter_mut()).zip(arguments) {
+            // the slot itself is a reference (`&T`), not a `T` that this receiver makes one (`unwrap_or` on an `Option<&V>`)
+            let declared_ref_to_copy = matches!((slot, param), (Type::Reference(_), Type::Reference(value)) if self.is_type_copy(value));
+            let own_value =
+                matches!(expr, Expression::FieldAccess { .. } | Expression::Literal { .. } | Expression::Binary { .. } | Expression::Cast { .. } | Expression::Unary { .. });
+            if !declared_ref_to_copy || !own_value || arg.starts_with('&') {
+                continue;
+            }
+            if self.infer_expression_type(expr).is_some_and(|t| reference_depth(&t).0 == 0 && self.is_type_copy(&t)) {
+                let compound = matches!(expr, Expression::Binary { .. } | Expression::Cast { .. });
+                *arg = if compound { format!("&({arg})") } else { format!("&{arg}") };
+            }
         }
     }
 

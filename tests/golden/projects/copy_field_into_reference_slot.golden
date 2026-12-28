@@ -1,0 +1,90 @@
+// ==== main.rs ====
+use std::collections::HashMap;
+use std::collections::HashSet;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+
+struct Mark {
+    ch: char,
+    n: i64,
+}
+
+#[derive(Debug, Clone)]
+
+struct Scanner {
+    ch: char,
+    n: i64,
+    byte: u8,
+    on: bool,
+    mark: Mark,
+    letters: Vec<char>,
+    numbers: Vec<i64>,
+    bytes: Vec<u8>,
+    flags: Vec<bool>,
+    seen: HashSet<char>,
+    counts: HashMap<char, i64>,
+}
+
+impl Scanner {
+#[inline]
+fn knows_letter(&self) -> bool {
+        self.letters.contains(&self.ch)
+}
+#[inline]
+fn knows_number(&self) -> bool {
+        self.numbers.contains(&self.n)
+}
+#[inline]
+fn knows_byte(&self) -> bool {
+        self.bytes.contains(&self.byte)
+}
+#[inline]
+fn knows_flag(&self) -> bool {
+        self.flags.contains(&self.on)
+}
+#[inline]
+fn knows_mark(&self) -> bool {
+        self.letters.contains(&self.mark.ch)
+}
+#[inline]
+fn knows_next(&self) -> bool {
+        self.numbers.contains(&((self.n + 1_i64)))
+}
+#[inline]
+fn knows_b(&self) -> bool {
+        self.letters.contains(&'b')
+}
+#[inline]
+fn has_seen(&self) -> bool {
+        self.seen.contains(&self.ch)
+}
+#[inline]
+fn count(&self) -> i64 {
+        self.counts.get(&self.ch).copied().unwrap_or(0_i64)
+}
+#[inline]
+fn position(&self, text: &str) -> i64 {
+        text.find(self.ch).unwrap_or(99_usize) as i64
+}
+#[inline]
+fn occurs(&self, text: &str) -> bool {
+        text.contains(self.mark.ch)
+}
+#[inline]
+fn dashed(&self, text: &str) -> String {
+        text.replace(self.ch, "-")
+}
+}
+
+fn main() {
+    let mut seen: HashSet<char> = HashSet::new();
+    seen.insert('d');
+    let mut counts: HashMap<char, i64> = HashMap::new();
+    counts.insert('d', 3_i64);
+    let s = Scanner { ch: 'd', n: 4_i64, byte: 7_u8, on: true, mark: Mark { ch: 'a', n: 1_i64 }, letters: vec!['a', 'b', 'd'], numbers: vec![4_i64, 5_i64], bytes: vec![7_u8], flags: vec![true], seen, counts };
+    println!("{} {} {} {}", s.knows_letter(), s.knows_number(), s.knows_byte(), s.knows_flag());
+    println!("{} {} {}", s.knows_mark(), s.knows_next(), s.knows_b());
+    println!("{} {} {}", s.has_seen(), s.letters.contains(&s.mark.ch), s.numbers.contains(&s.mark.n));
+    println!("{} {} {}", s.position("abd"), s.occurs("cab"), s.dashed("abcd"));
+    println!("{}", s.count());
+}
+

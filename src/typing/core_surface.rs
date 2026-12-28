@@ -414,6 +414,11 @@ impl CoreSurface {
         Some((e.type_generics.clone(), e.method_generics.clone(), e.params.clone(), e.ret.clone()))
     }
 
+    /// The declared parameters of `receiver.method(..)`, uninstantiated (`&T`, not `&char`).
+    pub fn declared_slots(&self, receiver: &Type, method: &str) -> Option<Vec<Type>> {
+        self.declared(surface_type_name(receiver)?, method).map(|(_, _, params, _)| params)
+    }
+
     /// The declared signature of an associated function `type_name::function` (no `self`), uninstantiated.
     #[allow(clippy::type_complexity)]
     pub fn declared_static(&self, type_name: &str, function: &str) -> Option<(Vec<String>, Vec<String>, Vec<Type>, Option<Type>)> {

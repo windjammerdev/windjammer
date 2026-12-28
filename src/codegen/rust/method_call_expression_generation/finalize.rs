@@ -1964,7 +1964,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        self.pass_chars_to_text_by_value(inferred_receiver_ty.as_ref(), arguments, &mut processed_args);
+        self.pass_copied_values_as_declared(inferred_receiver_ty.as_ref(), method, arguments, &mut processed_args);
         let needs_format_temp = |arg_str: &str| -> bool {
             arg_str.contains("format!(") || arg_str.contains("write!(&mut __s,")
         };

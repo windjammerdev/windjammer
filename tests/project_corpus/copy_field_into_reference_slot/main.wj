@@ -1,0 +1,69 @@
+// `letters.contains(value: &T)` takes a borrow of a `Copy` field, literal or sum, while `text.find(ch)` takes the same
+// `char` field by value: the receiver's declared type decides, not the method's name. Expected by hand.
+// expect: true true true true
+// expect: true true true
+// expect: true true false
+// expect: 2 true abc-
+// expect: 3
+// oracle: check
+use std::collections::HashMap
+use std::collections::HashSet
+
+struct Mark {
+    ch: char,
+    n: int,
+}
+
+struct Scanner {
+    ch: char,
+    n: int,
+    byte: u8,
+    on: bool,
+    mark: Mark,
+    letters: Vec<char>,
+    numbers: Vec<int>,
+    bytes: Vec<u8>,
+    flags: Vec<bool>,
+    seen: HashSet<char>,
+    counts: HashMap<char, int>,
+}
+
+impl Scanner {
+    fn knows_letter(self) -> bool { self.letters.contains(self.ch) }
+    fn knows_number(self) -> bool { self.numbers.contains(self.n) }
+    fn knows_byte(self) -> bool { self.bytes.contains(self.byte) }
+    fn knows_flag(self) -> bool { self.flags.contains(self.on) }
+    fn knows_mark(self) -> bool { self.letters.contains(self.mark.ch) }
+    fn knows_next(self) -> bool { self.numbers.contains(self.n + 1) }
+    fn knows_b(self) -> bool { self.letters.contains('b') }
+    fn has_seen(self) -> bool { self.seen.contains(self.ch) }
+    fn count(self) -> int { self.counts.get(self.ch) ?? 0 }
+    fn position(self, text: string) -> int { (text.find(self.ch) ?? 99) as int }
+    fn occurs(self, text: string) -> bool { text.contains(self.mark.ch) }
+    fn dashed(self, text: string) -> string { text.replace(self.ch, "-") }
+}
+
+fn main() {
+    let mut seen: HashSet<char> = HashSet::new()
+    seen.insert('d')
+    let mut counts: HashMap<char, int> = HashMap::new()
+    counts.insert('d', 3)
+    let s = Scanner {
+        ch: 'd',
+        n: 4,
+        byte: 7,
+        on: true,
+        mark: Mark { ch: 'a', n: 1 },
+        letters: ['a', 'b', 'd'],
+        numbers: [4, 5],
+        bytes: [7],
+        flags: [true],
+        seen: seen,
+        counts: counts,
+    }
+    println("${s.knows_letter()} ${s.knows_number()} ${s.knows_byte()} ${s.knows_flag()}")
+    println("${s.knows_mark()} ${s.knows_next()} ${s.knows_b()}")
+    println("${s.has_seen()} ${s.letters.contains(s.mark.ch)} ${s.numbers.contains(s.mark.n)}")
+    println("${s.position("abd")} ${s.occurs("cab")} ${s.dashed("abcd")}")
+    println("${s.count()}")
+}
