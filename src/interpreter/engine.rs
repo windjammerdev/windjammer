@@ -749,9 +749,11 @@ pub(crate) struct FastHits {
     pub(crate) vecresolve: u64,
     /// `s.push_str` of an interpolated string formatted straight into one buffer.
     pub(crate) pushfmt: u64,
-    /// Machine-code stores written straight into a packed vector's storage (a `View`).
+    /// Machine-code stores written straight into a packed vector's storage (a `View`; counted under `WJ_JIT_DEBUG`
+    /// only, `Lo::count_hit`).
     pub(crate) packedstore: u64,
-    /// Machine-code field reads and writes straight on a vector of structs (a row view, `jit/rows.rs`).
+    /// Machine-code field reads and writes straight on a vector of structs (a row view, `jit/rows.rs`; counted under
+    /// `WJ_JIT_DEBUG` only, `Lo::count_hit`).
     pub(crate) rowview: u64,
     /// Lowered `match` values known never to be references (a `let` of one gets a plain slot).
     pub(crate) matchval: u64,
@@ -778,7 +780,8 @@ pub(crate) struct FastHits {
     pub(crate) mapjit: u64,
     /// Map lookups / inserts machine code served without the general helper (`jit/rt.rs::direct_map`).
     pub(crate) mapleanget: u64,
-    /// Machine-code element reads straight from a packed vector's storage (a read `View`, `jit/rt.rs::read_view`).
+    /// Machine-code element reads straight from a packed vector's storage (a read `View`, `jit/rt.rs::read_view`;
+    /// counted under `WJ_JIT_DEBUG` only, `Lo::count_hit`).
     pub(crate) packedread: u64,
     /// Pushes machine code made straight into a packed vector's spare capacity (pending length, `jit/rt.rs::arm_push`).
     pub(crate) pushinl: u64,
