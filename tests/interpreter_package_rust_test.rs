@@ -151,10 +151,13 @@ fn an_extern_without_a_grant_is_refused_before_the_call() {
     write(&dir.join("wj.toml"), &manifest.replace("\"pkgrs_greet_ffi\", ", ""));
     let o = wj(&dir, &["test", "--interpret", "tests"]);
     let out = text(&o);
-    // refused before the call: by the static check (WJ0044 naming the extern) or, past it, by the runtime grant
-    let refused = out.contains("ffi(pkgrs_greet_ffi)")
-        || (out.contains("WJ0044") && out.contains("pkgrs_greet_ffi"));
-    assert!(!o.status.success() && refused, "{out}");
+    // the static check runs first: WJ0044 naming the extern
+    assert!(
+        !o.status.success()
+            && out.contains("error[WJ0044]")
+            && out.contains("extern `pkgrs_greet_ffi`"),
+        "{out}"
+    );
 }
 
 // ---- a hybrid package: `.wj` code calls a Rust module its Cargo `lib.rs` declares (windjammer-ui) ----

@@ -133,7 +133,7 @@ pub fn project_root(entry: &Path) -> PathBuf {
 }
 
 /// The directory of the nearest `wj.toml` at or above `start`.
-fn manifest_dir(start: &Path) -> Option<PathBuf> {
+pub(crate) fn manifest_dir(start: &Path) -> Option<PathBuf> {
     let mut cur = if start.is_dir() { Some(start) } else { start.parent() };
     while let Some(d) = cur {
         if d.join("wj.toml").is_file() {
@@ -422,7 +422,12 @@ impl Interpreter {
         if mocked_net && gate.local_profile {
             return Ok(());
         }
-        if let Err(d) = gate.grant_for(package.as_deref()).check(effect, resource) {
+        // the same base as the static pass: a relative file path means the grant's own directory, never the process's
+        if let Err(d) = crate::ir::effect_facts::violations::check_literal(
+            gate.grant_for(package.as_deref()),
+            effect,
+            resource,
+        ) {
             return self.cap_denied(d, package);
         }
         Ok(())
@@ -632,6 +637,46 @@ mod tests {
     fn gate(manifest: &str) -> CapGate {
         let g = crate::ir::effect_facts::grant_from_manifest_text(manifest, &std::env::current_dir().unwrap()).unwrap().unwrap();
         CapGate::new(g, CapMode::Enforce)
+    }
+
+    /// The runtime decides a relative file path against the grant's own directory (the manifest's), whatever directory the
+    /// process runs in, so it gives the static pass's verdict. Reaches the runtime gate directly, past the static check.
+    #[test]
+    fn relative_paths_are_decided_against_the_grant_directory_not_the_process_directory() {
+        let dir = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("wj_caps_rel_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_ne!(
+            std::env::current_dir().unwrap(),
+            dir,
+            "the process is not in the project"
+        );
+        let g = crate::ir::effect_facts::grant_from_manifest_text(
+            "[capabilities]\nfs.write = [\"./*.txt\"]\n",
+            &dir,
+        )
+        .unwrap()
+        .unwrap();
+        let mut it = Interpreter::new_capturing();
+        it.set_caps(Some(CapGate::new(g, CapMode::Enforce)));
+        assert!(
+            it.cap_decide(&EffectKind::FsWrite, Some("here.txt"))
+                .is_ok(),
+            "inside ./*.txt of the grant directory"
+        );
+        let refused = format!(
+            "{:?}",
+            it.cap_decide(&EffectKind::FsWrite, Some("sub/here.txt"))
+                .unwrap_err()
+        );
+        assert!(refused.contains("capability denied"), "{refused}");
+        assert!(
+            it.cap_decide(&EffectKind::FsWrite, Some("../here.txt"))
+                .is_err(),
+            "above the grant directory"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `cap_gate_ffi` is the only guard in front of host-bridge externs: a grant for one name must not cover another.

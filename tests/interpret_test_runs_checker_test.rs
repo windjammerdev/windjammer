@@ -242,3 +242,55 @@ fn static_pass_and_interpreted_run_agree_on_a_refused_relative_path_from_another
         text(&inside)
     );
 }
+
+/// The same two verdicts from a subfolder of the project (`proj/src`): the base is the manifest directory, not the
+/// directory inside the project the process runs in. Allowed: both pass and the file lands in the project directory,
+/// not in `src/`. Refused: the static pass says WJ0041 from the subfolder.
+#[test]
+fn static_pass_and_interpreted_run_agree_from_a_subfolder_of_the_project() {
+    let (_dir, project) = grant_project("here.txt");
+    let sub = project.join("src");
+    std::fs::create_dir_all(&sub).unwrap();
+    let check = wj_from(&sub, &["check", ".."]);
+    assert!(
+        check.status.success() && !text(&check).contains("WJ0041"),
+        "wj check .. from proj/src:\n{}",
+        text(&check)
+    );
+    let run = wj_from(&sub, &["test", "--interpret", ".."]);
+    assert!(
+        run.status.success() && !text(&run).contains("WJ0041"),
+        "wj test --interpret .. from proj/src:\n{}",
+        text(&run)
+    );
+    assert!(
+        project.join("here.txt").exists(),
+        "written in the manifest directory:\n{}",
+        text(&run)
+    );
+    assert!(
+        !sub.join("here.txt").exists(),
+        "not in the subfolder the process ran in"
+    );
+
+    let (_dir2, project2) = grant_project("sub/here.txt");
+    let sub2 = project2.join("src");
+    std::fs::create_dir_all(&sub2).unwrap();
+    std::fs::create_dir_all(project2.join("sub")).unwrap();
+    let check = wj_from(&sub2, &["check", ".."]);
+    assert!(
+        !check.status.success() && text(&check).contains("WJ0041"),
+        "wj check .. refuses:\n{}",
+        text(&check)
+    );
+    let run = wj_from(&sub2, &["test", "--interpret", ".."]);
+    assert!(
+        !run.status.success() && text(&run).contains("WJ0041"),
+        "wj test --interpret .. refuses:\n{}",
+        text(&run)
+    );
+    assert!(
+        !project2.join("sub/here.txt").exists() && !sub2.join("sub/here.txt").exists(),
+        "nothing written"
+    );
+}
