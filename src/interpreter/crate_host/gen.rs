@@ -27,7 +27,10 @@ pub fn rust_type(t: &WireTy) -> String {
         WireTy::Vec(e) => format!("Vec<{}>", rust_type(e)),
         WireTy::Option(e) => format!("Option<{}>", rust_type(e)),
         WireTy::Result(a, b) => format!("Result<{}, {}>", rust_type(a), rust_type(b)),
-        WireTy::Tuple(ts) => format!("({},)", ts.iter().map(rust_type).collect::<Vec<_>>().join(", ")),
+        WireTy::Tuple(ts) => format!(
+            "({},)",
+            ts.iter().map(rust_type).collect::<Vec<_>>().join(", ")
+        ),
         WireTy::Handle(q) | WireTy::Struct { name: q, .. } => format!("::{q}"),
     }
 }
