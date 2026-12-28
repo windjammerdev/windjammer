@@ -92,11 +92,11 @@ expect: ALL
 ---
 name: a script a test names selects that test
 changed: scripts/wj/lock_gate.wj
-expect: ci_scripts_test::,architecture::,platform_cfg_gate_test::
+expect: %lib,ci_scripts_test::,architecture::,platform_cfg_gate_test::
 ---
-name: a script no test names selects none
+name: a script no test names selects only the library tests that walk scripts/
 changed: scripts/wj/disk_janitor.wj
-expect: architecture::,platform_cfg_gate_test::
+expect: %lib,architecture::,platform_cfg_gate_test::
 ---
 name: another crate selects its package and the tests naming it
 changed: crates/windjammer-lsp/src/server.rs
@@ -218,7 +218,7 @@ failed: no_default_features_build_test::lib_checks_without_default_features
 ---
 name: a scripts-only change still selects the whole-tree ratchets (a train combination can grow thread_local)
 changed: scripts/wj/unnamed_helper.wj
-expect: architecture::,platform_cfg_gate_test::
+expect: %lib,architecture::,platform_cfg_gate_test::
 covered: yes
 failed: architecture::thread_local_does_not_grow
 ---

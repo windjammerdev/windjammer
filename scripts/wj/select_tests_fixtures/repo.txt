@@ -150,3 +150,7 @@ base
 === tests/names_cfg_test.rs
 #[test]
 fn t() { let _ = "tools/old.cfg"; }
+=== src/MODULE.md
+The renamed config lives at tools/old.cfg.
+=== src/eco.rs
+// see tools/gate/other.rs
