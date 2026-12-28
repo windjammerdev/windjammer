@@ -27,7 +27,7 @@ fn wj(program: &str, tag: &str, args: &[&str]) -> (bool, String, String) {
     )
 }
 
-/// `body` is refused at `value` by `wj check` and by both engines, and nothing of it runs.
+/// `body` is refused at `value`, once, by `wj check` and by both engines, and nothing of it runs.
 fn refused(tag: &str, body: &str, value: &str) {
     let program = program(body);
     let line = program[..program.find(value).expect("the value is in the program")]
@@ -40,7 +40,7 @@ fn refused(tag: &str, body: &str, value: &str) {
     ] {
         let (ok, text, _) = wj(&program, tag, args);
         assert!(
-            !ok && text.contains("error[WJ0003]") && text.contains(&format!("main.wj:{line}:")),
+            !ok && text.matches("error[WJ0003]").count() == 1 && text.contains(&format!("main.wj:{line}:")),
             "{tag}: `wj {}` did not refuse `{value}`:\n{text}",
             args.join(" ")
         );
@@ -157,6 +157,21 @@ fn a_match_with_one_valued_arm_is_reported_once() {
         "{text}"
     );
     assert_eq!(text.matches("error[WJ0003]").count(), 1, "{text}");
+}
+
+/// A `panic!` arm gives nothing and never ends: next to an arm with a value, only that arm is reported; next to an
+/// arm with none, nothing is.
+#[test]
+fn a_panic_arm_has_no_value() {
+    let valued = program("    for i in 0..3 {\n        match i % 2 {\n            0 => seen.insert(i, i),\n            _ => panic!(\"odd\"),\n        }\n    }");
+    let got = reported(&valued, "panic_arm_valued");
+    assert!(got.len() == 1 && got[0].ends_with("line 12"), "{got:?}");
+    let unit = program("    for i in 0..1 {\n        match i % 2 {\n            0 => println(\"even\"),\n            _ => panic!(\"odd\"),\n        }\n    }");
+    assert!(reported(&unit, "panic_arm_unit").is_empty());
+    for args in [&["run", "--interpret"][..], &["run", "--compiled"]] {
+        let (ok, text, _) = wj(&unit, "panic_arm_unit", args);
+        assert!(ok && text.contains("even"), "`wj {}`:\n{text}", args.join(" "));
+    }
 }
 
 /// `wj fix` writes `let _ =` where that is the only reading, in place of a `;` after the value too. It leaves a value
@@ -276,10 +291,23 @@ fn the_program_and_its_imports_declare_before_the_prelude() {
         ok && text.contains("done"),
         "the program's `panic` returns nothing:\n{text}"
     );
+    let own_valued_panic =
+        "fn panic(msg: string) -> int { 1 }\n\nfn main() {\n    let c = true\n    if c { panic(\"x\") }\n}\n";
+    let got = reported(own_valued_panic, "own_valued_panic");
+    assert!(
+        got.len() == 1 && got[0].ends_with("line 5"),
+        "the program's `panic` returns `int`, the prelude's never returns: {got:?}"
+    );
     let imported = "use other::Ok\n\nfn main() {\n    let c = true\n    if c { Ok(1) }\n}\n";
     assert!(
         reported(imported, "imported_ok").is_empty(),
         "an imported `Ok` is not the prelude's"
+    );
+    let unimported = imported.replace("use other::Ok\n\n", "");
+    assert_eq!(
+        reported(&unimported, "unimported_ok").len(),
+        1,
+        "without the import, `Ok(1)` is the prelude's `Result`"
     );
     let prelude = "fn main() {\n    let c = true\n    let n = 2\n    if c { Ok(1) }\n    if c { panic(\"x\") }\n    if c { \"a ${n}\" }\n}\n";
     let got = reported(prelude, "prelude");
