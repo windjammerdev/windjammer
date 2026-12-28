@@ -9,12 +9,17 @@
 //! while it holds that lock exclusively ([`quiesce`]), having looked for heartbeats after it got the lock. A lease
 //! taken while the GC is moving things out waits the few renames that takes; one taken before makes the GC skip the
 //! root. Where the filesystem has no file locks, the heartbeat is all there is.
+//!
+//! The heartbeat runs on a thread of its own, inside the context of the thread that took the lease (the driver's
+//! narration state: a lease taken inside a quiet build beats on a quiet thread). The cache names no such context: it
+//! defines the hand-off ([`HandOff`]) and the layer above installs how to capture one ([`carry_hand_offs_with`]).
 
 use super::super::active::Held;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
 
@@ -62,7 +67,48 @@ fn beat(path: &Path) {
 /// Lease `root`. `None` when the lease cannot be written (the command goes on; nothing else protects the root from
 /// a GC then but a build's own tree lock).
 pub fn acquire(root: &Path) -> Option<Lease> {
-    acquire_beating(root, HEARTBEAT)
+    acquire_beating(root, HEARTBEAT, installed())
+}
+
+/// The context a thread that takes a lease hands its heartbeat thread, captured on the taking thread.
+pub trait HandOff: Send {
+    /// Run `work` on the calling thread (the heartbeat thread) inside the captured context.
+    fn within(self: Box<Self>, work: Box<dyn FnOnce()>);
+}
+
+/// Captures the calling thread's context for a lease's heartbeat thread; called on the thread that takes the lease.
+pub type Capture = Arc<dyn Fn() -> Box<dyn HandOff> + Send + Sync>;
+
+/// The capture the driver installed; none: the heartbeat thread runs in a context of its own.
+static HAND_OFFS: Mutex<Option<Capture>> = Mutex::new(None);
+
+/// Install how a lease's heartbeat thread gets the context of the thread that took the lease (the driver's
+/// narration state). The latest install wins.
+pub fn carry_hand_offs_with(capture: Capture) {
+    *HAND_OFFS.lock().unwrap_or_else(|e| e.into_inner()) = Some(capture);
+}
+
+/// The installed capture, if any.
+pub fn installed() -> Option<Capture> {
+    HAND_OFFS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The context of the thread that took a lease, on its way to the heartbeat thread.
+struct Carried(Option<Box<dyn HandOff>>);
+
+impl Carried {
+    /// Capture this thread's context through `hand_offs` (nothing to capture without one).
+    fn capture(hand_offs: Option<&Capture>) -> Self {
+        Carried(hand_offs.map(|capture| capture()))
+    }
+
+    /// Run `work` on this thread inside the captured context.
+    fn within(self, work: impl FnOnce() + 'static) {
+        match self.0 {
+            Some(hand_off) => hand_off.within(Box::new(work)),
+            None => work(),
+        }
+    }
 }
 
 /// One try: the directory, the shared lock, then the lease file. `None` when the directory vanished in between (a GC
@@ -89,16 +135,21 @@ fn try_acquire(root: &Path) -> Option<(PathBuf, Option<File>)> {
     None
 }
 
-fn acquire_beating(root: &Path, every: Duration) -> Option<Lease> {
+/// Lease `root`, rewriting the lease every `every` on a thread that runs inside the context `hand_offs` captures here.
+pub fn acquire_beating(root: &Path, every: Duration, hand_offs: Option<Capture>) -> Option<Lease> {
     let (path, lock) = (0..ACQUIRE_TRIES).find_map(|_| try_acquire(root))?;
     let (stop, stopped) = channel::<()>();
     let beat_path = path.clone();
+    // captured here, on the thread that takes the lease, and applied on the heartbeat thread
+    let carried = Carried::capture(hand_offs.as_ref());
     let beat = std::thread::Builder::new()
         .name("wj-cache-lease".into())
         .spawn(move || {
-            while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(every) {
-                beat(&beat_path);
-            }
+            carried.within(move || {
+                while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(every) {
+                    beat(&beat_path);
+                }
+            })
         })
         .ok();
     Some(Lease {
@@ -201,7 +252,7 @@ mod tests {
     #[test]
     fn a_lease_is_live_until_given_back_and_its_heartbeat_keeps_it_fresh() {
         let tmp = tempfile::tempdir().unwrap();
-        let lease = acquire_beating(tmp.path(), Duration::from_millis(20)).unwrap();
+        let lease = acquire_beating(tmp.path(), Duration::from_millis(20), None).unwrap();
         let file = lease.path.clone();
         let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         fs::File::options()
@@ -253,13 +304,16 @@ mod tests {
         let gc_root = root.clone();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopped = stop.clone();
+        let carried = Carried::capture(installed().as_ref());
         let gc = std::thread::spawn(move || {
-            while !stopped.load(std::sync::atomic::Ordering::Relaxed) {
-                remove_empty_dir(&gc_root);
-            }
+            carried.within(move || {
+                while !stopped.load(std::sync::atomic::Ordering::Relaxed) {
+                    remove_empty_dir(&gc_root);
+                }
+            })
         });
         let refused = (0..3000)
-            .filter(|_| acquire_beating(&root, Duration::from_secs(3600)).is_none())
+            .filter(|_| acquire_beating(&root, Duration::from_secs(3600), installed()).is_none())
             .count();
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         gc.join().unwrap();
