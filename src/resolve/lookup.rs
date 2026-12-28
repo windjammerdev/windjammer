@@ -19,7 +19,29 @@ pub enum Found {
     External(Vec<String>),
 }
 
-type Guard = Vec<(DefId, String, Ns)>;
+/// The lookups in progress (a cycle of imports ends there) and the lookup mode, which travels with them: with
+/// `explicit_only` the implicit child re-export rule (ADR-0040) is skipped all the way down. A mode in the argument,
+/// not in `Collected`, keeps the resolved program immutable and `Sync`, so the interpreter can share it.
+#[derive(Default)]
+pub(crate) struct Guard {
+    seen: Vec<(DefId, String, Ns)>,
+    explicit_only: bool,
+    /// While set, a lookup does not take a name from a glob of a module outside the program (`use std::test::*`): the
+    /// module position of a path written from `crate`/`self`/`super` names the program's own modules, which an outside
+    /// glob can never bring in. Also a mode of the lookup, so it travels in the guard (not in `Collected`).
+    skip_outside_globs: bool,
+}
+
+impl Guard {
+    /// A guard for a lookup that skips the implicit child re-export rule (`reexports.rs`).
+    pub(super) fn explicit_only() -> Self {
+        Guard {
+            seen: Vec::new(),
+            explicit_only: true,
+            skip_outside_globs: false,
+        }
+    }
+}
 
 const MAX_ALIAS_DEPTH: u8 = 8;
 
@@ -46,12 +68,12 @@ fn dedupe(v: Vec<Found>) -> Vec<Found> {
 impl<'a> Collected<'a> {
     /// Look `name` up in `module`'s scope (items, imports, globs).
     pub fn lookup(&self, module: DefId, name: &str, ns: Ns) -> Vec<Found> {
-        self.lookup_in_module(module, name, ns, &mut Vec::new())
+        self.lookup_in_module(module, name, ns, &mut Guard::default())
     }
 
     /// Resolve a (possibly qualified) type path as written in `module`.
     pub fn resolve_type_path(&self, module: DefId, segs: &[String]) -> Vec<Found> {
-        self.resolve_use_path(module, segs, Ns::Type, &mut Vec::new())
+        self.resolve_use_path(module, segs, Ns::Type, &mut Guard::default())
     }
 
     pub fn parent_of(&self, module: DefId) -> Option<DefId> {
@@ -63,15 +85,15 @@ impl<'a> Collected<'a> {
             return if ns == Ns::Type { special } else { Vec::new() };
         }
         let key = (module, name.to_string(), ns);
-        if guard.contains(&key) {
+        if guard.seen.contains(&key) {
             return Vec::new();
         }
-        guard.push(key);
+        guard.seen.push(key);
         let mut found = self.lookup_direct(module, name, ns, guard);
         if found.is_empty() {
             found = self.lookup_globs(module, name, ns, guard);
         }
-        if found.is_empty() && !self.explicit_only.get() {
+        if found.is_empty() && !guard.explicit_only {
             found = self.lookup_child_reexports(module, name, ns, guard);
         }
         if found.is_empty() && ns == Ns::Type && self.own_name.as_deref() == Some(name) && self.crate_root_of(module) == self.root {
@@ -79,7 +101,7 @@ impl<'a> Collected<'a> {
             // crate sees it: the program root; a module or import of that name above wins, as in Rust
             found = vec![Found::Def(self.root)];
         }
-        guard.pop();
+        guard.seen.pop();
         dedupe(found)
     }
 
@@ -199,7 +221,7 @@ impl<'a> Collected<'a> {
                 }
             }
         }
-        if out.is_empty() && !self.skip_outside_globs.get() {
+        if out.is_empty() && !guard.skip_outside_globs {
             if let Some(mut p) = external_glob {
                 p.push(name.to_string());
                 out.push(Found::External(p));
@@ -217,9 +239,9 @@ impl<'a> Collected<'a> {
         ns: Ns,
         guard: &mut Guard,
     ) -> Vec<Found> {
-        let outer = self.skip_outside_globs.replace(false);
+        let outer = std::mem::replace(&mut guard.skip_outside_globs, false);
         let found = self.resolve_use_path_from(module, segs, ns, guard);
-        self.skip_outside_globs.set(outer);
+        guard.skip_outside_globs = outer;
         found
     }
 
@@ -248,9 +270,9 @@ impl<'a> Collected<'a> {
             let is_last = i + 1 == rest.len();
             let seg_ns = if is_last { ns } else { Ns::Type };
             let was_root = cur.contains(&Found::Def(self.root));
-            let skip = self.skip_outside_globs.replace(from_program && !is_last);
+            let skip = std::mem::replace(&mut guard.skip_outside_globs, from_program && !is_last);
             cur = self.step(cur, seg, seg_ns, guard);
-            self.skip_outside_globs.set(skip);
+            guard.skip_outside_globs = skip;
             if cur.is_empty() && (!is_last || was_root) {
                 // A module (file) we were not given: outside the program, not a typo.
                 return vec![Found::External(segs[..=i + 1].to_vec())];
@@ -380,6 +402,6 @@ impl<'a> Collected<'a> {
 impl<'a> Collected<'a> {
     /// Resolve a qualified path whose last segment is in the value namespace.
     pub fn lookup_path_value(&self, module: DefId, segs: &[String]) -> Vec<Found> {
-        self.resolve_use_path(module, segs, Ns::Value, &mut Vec::new())
+        self.resolve_use_path(module, segs, Ns::Value, &mut Guard::default())
     }
 }
