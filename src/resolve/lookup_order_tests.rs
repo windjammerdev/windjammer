@@ -393,32 +393,47 @@ fn an_item_of_a_ring_member_hides_its_globs_and_one_definition_reached_twice_is_
     }
 }
 
+/// The name asked for is not a prelude name: a glob of a module outside the program never takes one of those (the
+/// control below).
 #[test]
 fn a_ring_with_outside_globs_answers_one_outside_name_from_every_member() {
     let one = program(&[
-        ("a", "use crate::b::*\nuse std::collections::*\n"),
+        ("a", "use crate::b::*\nuse std::map::*\n"),
         ("b", "use crate::a::*\n"),
     ]);
     for m in ["a", "b"] {
         assert_eq!(
-            paths(&Lookups::new(&one.collected), m, "HashMap", Ns::Type),
-            ["std::collections::HashMap"],
+            paths(&Lookups::new(&one.collected), m, "OrderedMap", Ns::Type),
+            ["std::map::OrderedMap"],
             "from {m}"
         );
     }
     // with a glob in each, which of the two names a member gives is not said, but it is never an ambiguity
     let two = program(&[
-        ("a", "use crate::b::*\nuse std::collections::*\n"),
+        ("a", "use crate::b::*\nuse std::map::*\n"),
         ("b", "use crate::a::*\nuse std::fmt::*\n"),
     ]);
     let c = &Lookups::new(&two.collected);
     for m in ["a", "b"] {
-        let found = c.lookup(module(c, m), "HashMap", Ns::Type);
-        let res = found_to_res(found, "HashMap");
+        let found = c.lookup(module(c, m), "OrderedMap", Ns::Type);
+        let res = found_to_res(found, "OrderedMap");
         assert!(
             matches!(res, Res::Unresolved(Reason::External(_))),
             "from {m}: {res:?}"
         );
+    }
+}
+
+#[test]
+fn control_a_prelude_name_through_a_ring_with_an_outside_glob_is_left_to_the_prelude() {
+    assert!(crate::resolve::prelude::is_prelude_type("HashMap"));
+    let rp = program(&[
+        ("a", "use crate::b::*\nuse std::collections::*\n"),
+        ("b", "use crate::a::*\n"),
+    ]);
+    for m in ["a", "b"] {
+        let c = &Lookups::new(&rp.collected);
+        assert!(paths(c, m, "HashMap", Ns::Type).is_empty(), "from {m}");
     }
 }
 
