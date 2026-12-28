@@ -18,13 +18,13 @@ use std::mem::ManuallyDrop;
 use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-fn convert_kind(t: wgpu::DeviceType) -> DeviceKind {
+fn convert_device_type(t: wgpu::DeviceType) -> &'static str {
     match t {
-        wgpu::DeviceType::DiscreteGpu => DeviceKind::Discrete,
-        wgpu::DeviceType::IntegratedGpu => DeviceKind::Integrated,
-        wgpu::DeviceType::VirtualGpu => DeviceKind::Virtual,
-        wgpu::DeviceType::Cpu => DeviceKind::Cpu,
-        _ => DeviceKind::Other,
+        wgpu::DeviceType::DiscreteGpu => "discrete",
+        wgpu::DeviceType::IntegratedGpu => "integrated",
+        wgpu::DeviceType::VirtualGpu => "virtual",
+        wgpu::DeviceType::Cpu => "cpu",
+        _ => "other",
     }
 }
 
@@ -33,9 +33,9 @@ fn convert_info(i: &wgpu::AdapterInfo) -> AdapterInfo {
         name: i.name.clone(),
         backend: format!("{:?}", i.backend).to_lowercase(),
         driver: format!("{} {}", i.driver, i.driver_info).trim().to_string(),
-        kind: convert_kind(i.device_type),
-        vendor: i.vendor,
-        device: i.device,
+        device_type: convert_device_type(i.device_type).to_string(),
+        vendor_id: i.vendor,
+        device_id: i.device,
     }
 }
 
@@ -59,7 +59,7 @@ struct TextureEntry {
 pub struct WgpuBackend {
     info: AdapterInfo,
     limits: Limits,
-    caps: AdapterCaps,
+    features: Features,
     // ManuallyDrop: `Drop for WgpuBackend` destroys these explicitly, under the device-lifecycle lock.
     device: ManuallyDrop<OwnedDevice>,
     queue: ManuallyDrop<wgpu::Queue>,
@@ -295,27 +295,31 @@ impl WgpuBackend {
         let f = adapter.features();
         let limits = Limits {
             max_buffer_size: l.max_buffer_size,
+            max_storage_binding_size: l.max_storage_buffer_binding_size,
+            max_uniform_binding_size: l.max_uniform_buffer_binding_size,
             max_texture_dimension: l.max_texture_dimension_2d,
             max_workgroups_per_dimension: l.max_compute_workgroups_per_dimension,
+            max_workgroup_size: (
+                l.max_compute_workgroup_size_x,
+                l.max_compute_workgroup_size_y,
+                l.max_compute_workgroup_size_z,
+            ),
+            max_invocations_per_workgroup: l.max_compute_invocations_per_workgroup,
+            max_bind_groups: l.max_bind_groups,
+            max_storage_buffers_per_stage: l.max_storage_buffers_per_shader_stage,
+            max_uniform_buffers_per_stage: l.max_uniform_buffers_per_shader_stage,
         };
-        // Request every optional feature the adapter has among the ones we report, so what `caps()` says is on is on.
+        // Request every optional feature the adapter has among the ones we report, so what `features()` says is on is on.
         let wanted = wgpu::Features::SHADER_F16
             | wgpu::Features::SHADER_F64
             | wgpu::Features::TIMESTAMP_QUERY;
         let enabled = f & wanted;
-        let caps = AdapterCaps {
+        let features = Features {
             shader_f16: enabled.contains(wgpu::Features::SHADER_F16),
             shader_f64: enabled.contains(wgpu::Features::SHADER_F64),
             timestamp_query: enabled.contains(wgpu::Features::TIMESTAMP_QUERY),
-            max_storage_buffer_binding_size: l.max_storage_buffer_binding_size,
-            max_compute_invocations_per_workgroup: l.max_compute_invocations_per_workgroup,
-            max_compute_workgroup_size: [
-                l.max_compute_workgroup_size_x,
-                l.max_compute_workgroup_size_y,
-                l.max_compute_workgroup_size_z,
-            ],
-            max_bind_groups: l.max_bind_groups,
-            max_storage_buffers_per_shader_stage: l.max_storage_buffers_per_shader_stage,
+            // Not applied on this path yet (gate G5): shaders compile with the driver's default math.
+            precise_math: false,
         };
         let desc = wgpu::DeviceDescriptor {
             label: Some("wj_gpu"),
@@ -349,7 +353,7 @@ impl WgpuBackend {
         Ok(WgpuBackend {
             info: infos[best].clone(),
             limits,
-            caps,
+            features,
             device: ManuallyDrop::new(device),
             queue: ManuallyDrop::new(queue),
             _instance: instance,
@@ -603,17 +607,11 @@ impl Backend for WgpuBackend {
     fn info(&self) -> AdapterInfo {
         self.info.clone()
     }
-    fn supports_precise_math(&self) -> bool {
-        false
-    }
-    fn supports_native_f64(&self) -> bool {
-        self.caps.shader_f64
-    }
     fn limits(&self) -> Limits {
         self.limits
     }
-    fn caps(&self) -> AdapterCaps {
-        self.caps
+    fn features(&self) -> Features {
+        self.features
     }
 
     fn create_buffer(&mut self, kind: BufferKind, size: u64) -> Result<u64, String> {

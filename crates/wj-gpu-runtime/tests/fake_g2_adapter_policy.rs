@@ -2,20 +2,31 @@
 //! Linux CI host: `Device::open` is `Err`) is still OPEN until the wgpu backend is wired; see VERIFY.md.
 mod common;
 use common::{info, info_ids};
-use wj_gpu::{check_adapter, pick_adapter, AdapterInfo, Device, DeviceKind};
+use wj_gpu::{check_adapter, pick_adapter, AdapterInfo, Device};
 
 #[test]
 fn software_drivers_are_refused_by_name() {
-    for name in ["llvmpipe (LLVM 17.0.6, 256 bits)", "Lavapipe", "SwiftShader Device", "Microsoft Basic Render Driver", "Microsoft WARP"] {
-        let err = check_adapter(&info(name, "", DeviceKind::Other)).unwrap_err();
-        assert!(err.contains("refusing software adapter"), "{}: {}", name, err);
+    for name in [
+        "llvmpipe (LLVM 17.0.6, 256 bits)",
+        "Lavapipe",
+        "SwiftShader Device",
+        "Microsoft Basic Render Driver",
+        "Microsoft WARP",
+    ] {
+        let err = check_adapter(&info(name, "", "other")).unwrap_err();
+        assert!(
+            err.contains("refusing software adapter"),
+            "{}: {}",
+            name,
+            err
+        );
         assert!(err.contains(name), "error names the adapter: {}", err);
     }
 }
 
 #[test]
 fn cpu_type_is_refused_even_with_an_innocent_name() {
-    let err = check_adapter(&info("Totally Fine GPU", "", DeviceKind::Cpu)).unwrap_err();
+    let err = check_adapter(&info("Totally Fine GPU", "", "cpu")).unwrap_err();
     assert!(err.contains("cpu"), "{}", err);
 }
 
@@ -23,19 +34,12 @@ fn cpu_type_is_refused_even_with_an_innocent_name() {
 /// alone. SwiftShader reports Google 0x1AE0 / 0xC0DE; WARP and the Microsoft Basic Render Driver report 0x1414 / 0x8C.
 /// Mesa's 0x10005 is not refused by ids (see `honeykrisp_with_lavapipes_ids_is_admitted`).
 #[test]
-fn software_is_refused_by_vendor_and_device_ids_alone() {
+fn software_ids_are_refused() {
     for (vendor, device, what) in [(0x1AE0, 0xC0DE, "swiftshader"), (0x1414, 0x8C, "warp")] {
-        for kind in [
-            DeviceKind::Discrete,
-            DeviceKind::Integrated,
-            DeviceKind::Other,
-        ] {
+        for kind in ["discrete", "integrated", "other"] {
             let err = check_adapter(&info_ids(kind, vendor, device)).expect_err(&format!(
                 "{:#x}/{:#x} ({}) as {} was admitted",
-                vendor,
-                device,
-                what,
-                kind.name()
+                vendor, device, what, kind
             ));
             assert!(
                 err.contains("refusing software adapter")
@@ -69,7 +73,7 @@ fn hardware_ids_are_accepted() {
         (0, 0),
     ] {
         assert!(
-            check_adapter(&info_ids(DeviceKind::Discrete, vendor, device)).is_ok(),
+            check_adapter(&info_ids("discrete", vendor, device)).is_ok(),
             "{:#x}/{:#x}",
             vendor,
             device
@@ -85,9 +89,9 @@ fn honeykrisp_with_lavapipes_ids_is_admitted() {
         name: "Apple M1 Max (G13C C0)".to_string(),
         backend: "vulkan".to_string(),
         driver: "Honeykrisp Mesa 25.1.0".to_string(),
-        kind: DeviceKind::Integrated,
-        vendor: 0x10005,
-        device: 0,
+        device_type: "integrated".to_string(),
+        vendor_id: 0x10005,
+        device_id: 0,
     };
     assert_eq!(check_adapter(&honeykrisp), Ok(()));
 }
@@ -100,14 +104,14 @@ fn lavapipe_with_the_same_ids_is_refused_by_type_and_name() {
         name: "llvmpipe (LLVM 17.0.6, 256 bits)".to_string(),
         backend: "vulkan".to_string(),
         driver: "llvmpipe Mesa 24.0.9 (LLVM 17.0.6)".to_string(),
-        kind: DeviceKind::Cpu,
-        vendor: 0x10005,
-        device: 0,
+        device_type: "cpu".to_string(),
+        vendor_id: 0x10005,
+        device_id: 0,
     };
     let err = check_adapter(&lavapipe).unwrap_err();
     assert!(err.contains("its device type is cpu"), "{}", err);
     let err = check_adapter(&AdapterInfo {
-        kind: DeviceKind::Integrated,
+        device_type: "integrated".to_string(),
         ..lavapipe
     })
     .unwrap_err();
@@ -116,12 +120,16 @@ fn lavapipe_with_the_same_ids_is_refused_by_type_and_name() {
 
 #[test]
 fn software_driver_string_is_refused() {
-    assert!(check_adapter(&info("Some GPU", "Mesa llvmpipe", DeviceKind::Other)).is_err());
+    assert!(check_adapter(&info("Some GPU", "Mesa llvmpipe", "other")).is_err());
 }
 
 #[test]
 fn hardware_is_accepted() {
-    for (n, k) in [("Apple M3", DeviceKind::Integrated), ("NVIDIA RTX 4090", DeviceKind::Discrete), ("Virtio GPU", DeviceKind::Virtual)] {
+    for (n, k) in [
+        ("Apple M3", "integrated"),
+        ("NVIDIA RTX 4090", "discrete"),
+        ("Virtio GPU", "virtual"),
+    ] {
         assert!(check_adapter(&info(n, "", k)).is_ok(), "{}", n);
     }
 }
@@ -129,16 +137,16 @@ fn hardware_is_accepted() {
 #[test]
 fn discrete_beats_integrated_and_software_is_skipped() {
     let infos = vec![
-        info("llvmpipe", "", DeviceKind::Cpu),
-        info("Intel UHD", "", DeviceKind::Integrated),
-        info("NVIDIA RTX", "", DeviceKind::Discrete),
+        info("llvmpipe", "", "cpu"),
+        info("Intel UHD", "", "integrated"),
+        info("NVIDIA RTX", "", "discrete"),
     ];
     assert_eq!(pick_adapter(&infos), Ok(2));
 }
 
 #[test]
 fn only_software_means_no_device_and_the_error_lists_each() {
-    let infos = vec![info("llvmpipe", "", DeviceKind::Cpu), info("SwiftShader", "", DeviceKind::Cpu)];
+    let infos = vec![info("llvmpipe", "", "cpu"), info("SwiftShader", "", "cpu")];
     let err = pick_adapter(&infos).unwrap_err();
     assert!(err.contains("llvmpipe") && err.contains("SwiftShader"), "{}", err);
 }
@@ -150,7 +158,7 @@ fn no_adapters_is_an_error() {
 
 #[test]
 fn device_new_refuses_a_software_backend() {
-    let software = wj_gpu::FakeBackend::new(info("llvmpipe", "", DeviceKind::Cpu));
+    let software = wj_gpu::FakeBackend::new(info("llvmpipe", "", "cpu"));
     let err = Device::new(Box::new(software)).err().expect("software device is refused");
     assert!(err.contains("refusing software adapter"), "{}", err);
 }

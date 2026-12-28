@@ -158,3 +158,6 @@ pub mod method_call_expression_generation;
 pub mod runtime_signatures;
 pub mod rust_stdlib_annotations;
 pub mod stdlib_method_traits;
+
+/// The struct a bare struct literal's name means where it is written, by the declaration in scope there.
+mod struct_literal_scope;

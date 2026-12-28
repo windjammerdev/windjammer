@@ -1,8 +1,3 @@
-//! The fake backend: CPU memory, no GPU. It emulates what the gates need to see: the 256-byte padded
-//! row readback, handle bookkeeping, validation. Compute passes run built-in programs chosen by entry
-//! point name (it cannot execute WGSL): `iota_u32`, `double_u32` and the G3 strand step, all over binding (0,0).
-//! Render passes apply their clear values to the color and depth targets.
-
 //! The fake backend: CPU memory, no GPU, test-only (it is not on the Windjammer surface). It emulates what
 //! the fake-level gates need to see: the 256-byte padded row readback, handle bookkeeping, validation.
 //!
@@ -43,8 +38,7 @@ struct FakeTexture {
 pub struct FakeBackend {
     info: AdapterInfo,
     limits: Limits,
-    native_f64: bool,
-    caps: AdapterCaps,
+    features: Features,
     next: u64,
     /// Registered sources: exact source text and its typed entry points.
     registry: Vec<(String, Vec<(String, FakeEntry)>)>,
@@ -60,8 +54,11 @@ impl FakeBackend {
         FakeBackend {
             info,
             limits: Limits::WEBGPU_DEFAULT,
-            native_f64: false,
-            caps: AdapterCaps::BASELINE,
+            // The fake computes on the CPU with exact f32 operations, so precise math is really applied.
+            features: Features {
+                precise_math: true,
+                ..Features::NONE
+            },
             next: 1,
             registry: Vec::new(),
             buffers: HashMap::new(),
@@ -78,9 +75,9 @@ impl FakeBackend {
             name: "Fake Discrete GPU".to_string(),
             backend: "fake".to_string(),
             driver: "wj-gpu fake".to_string(),
-            kind: DeviceKind::Discrete,
-            vendor: 0,
-            device: 0,
+            device_type: "discrete".to_string(),
+            vendor_id: 0,
+            device_id: 0,
         })
     }
 
@@ -95,13 +92,8 @@ impl FakeBackend {
         self
     }
 
-    pub fn with_native_f64(mut self, native_f64: bool) -> FakeBackend {
-        self.native_f64 = native_f64;
-        self
-    }
-
-    pub fn with_caps(mut self, caps: AdapterCaps) -> FakeBackend {
-        self.caps = caps;
+    pub fn with_features(mut self, features: Features) -> FakeBackend {
+        self.features = features;
         self
     }
 
@@ -159,17 +151,11 @@ impl Backend for FakeBackend {
     fn info(&self) -> AdapterInfo {
         self.info.clone()
     }
-    fn supports_precise_math(&self) -> bool {
-        true
-    }
-    fn supports_native_f64(&self) -> bool {
-        self.native_f64
-    }
     fn limits(&self) -> Limits {
         self.limits
     }
-    fn caps(&self) -> AdapterCaps {
-        self.caps
+    fn features(&self) -> Features {
+        self.features
     }
 
     fn create_buffer(&mut self, _kind: BufferKind, size: u64) -> Result<u64, String> {

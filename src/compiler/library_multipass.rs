@@ -1,5 +1,6 @@
 //! Multi-file library build with global multi-pass analysis.
 
+use super::library_ir_lowering::LibraryIrLowering;
 use super::restored_module_signatures::{RestoredModuleSignatures, SkippedModule};
 use crate::analyzer::{Analyzer, SignatureRegistry};
 use crate::codegen::rust::generator::package_scope::PackageScope;
@@ -1010,36 +1011,35 @@ pub(crate) fn build_library_multipass(
     let mut ir_functions_by_index: Vec<Option<Vec<crate::ir::node::IrFunction>>> =
         vec![None; sources.len()];
     {
-        use crate::ir::pipeline::{DiagnosticSeverity, IrPipeline};
-        let mut pipeline = IrPipeline::new();
-        let mut library_fields =
-            library_field_types(&global_struct_fields, &parsed_programs, |i| {
-                std_stubs.is_stub(&sources[i].0)
-            });
+        let mut ir = LibraryIrLowering::new(
+            &global_struct_fields,
+            &parsed_programs,
+            external_paths,
+            |i| std_stubs.is_stub(&sources[i].0),
+        );
         // Rounds until callers and callees agree on value-formal modes (value_formal_fixed_point).
         for round in 1..=super::value_formal_fixed_point::MAX_ROUNDS {
-            let mut ir_errors = Vec::new();
+            ir.start_round();
             for (i, analysis_opt) in step4b_analyses.iter().enumerate() {
-                let Some(analysis) = analysis_opt.as_ref().filter(|a| !a.analyzed_functions.is_empty()) else { continue };
-                // Per-file import aliases (`qs_get` → `wj_querystring::get`) overwrite analyzer Owned stubs before IR expected types are set.
-                let mut ir_reg = SignatureRegistry::layered(std::sync::Arc::clone(&final_global_registry));
-                crate::codegen::rust::program_generation::install_program_import_alias_signatures(&mut ir_reg, &parsed_programs[i]);
-                let module = with_file_field_types(&mut library_fields, &parsed_programs[i], |fields| {
-                    pipeline.lower_to_ir(&analysis.analyzed_functions, &ir_reg, Some(fields))
-                });
-                // Release the read-through before writing the global registry, so the write is in place
-                // instead of a full copy of the library registry per file and round.
-                drop(ir_reg);
-                for diag in module.diagnostics.iter().filter(|d| matches!(d.severity, DiagnosticSeverity::Error)) {
-                    ir_errors.push(format!("[IR ERROR] {}: {}", sources[i].0.display(), diag.message));
-                }
+                let Some(analysis) = analysis_opt
+                    .as_ref()
+                    .filter(|a| !a.analyzed_functions.is_empty())
+                else {
+                    continue;
+                };
+                let module = ir.lower_file(
+                    &final_global_registry,
+                    &parsed_programs[i],
+                    &analysis.analyzed_functions,
+                    &sources[i].0,
+                );
                 crate::ir::signature_bridge::sync_ir_ownership_to_registry(&module.functions, &analysis.analyzed_functions, global_mut(&report, &mut final_global_registry));
                 ir_functions_by_index[i] = Some(module.functions);
                 report.progress(&format!("Step 4B-a-IR round {round} lower file"), i + 1, step4b_analyses.len());
             }
             let published = publish_value_formals(&formal_scope, global_mut(&report, &mut final_global_registry), &sources, &ir_functions_by_index, &step4b_analyses);
             if !published || round == super::value_formal_fixed_point::MAX_ROUNDS {
-                ir_errors.iter().for_each(|e| crate::neprintln!("{e}"));
+                ir.print_errors();
                 break;
             }
         }
@@ -1779,82 +1779,6 @@ fn keep_own_definitions(
             local.signatures.insert(name.clone(), own.clone());
         }
     }
-}
-
-type FieldTypes = HashMap<String, HashMap<String, crate::parser::ast::types::Type>>;
-
-/// Field and variant-payload types of every file of the library (an enum declared in another module types
-/// `Shape::Sphere(0.5)`), over the merged struct fields; the first declaration of a name is kept.
-///
-/// A `std/<module>.wj` stub's placeholder struct under a core surface name (`struct HashMap<K, V> { inner: .. }`)
-/// is not a program declaration: the name is std's surface type, as in a single-file build
-/// (`FileCompiler::register_struct_field_types`). Left in the table, it read as a program homonym, so
-/// `HashMap::new()` lost its core-surface typing and the map's values were opaque to width inference. The stub
-/// file itself still sees its own declarations (`with_file_field_types`).
-fn library_field_types(
-    global: &FieldTypes,
-    programs: &[crate::parser::Program<'static>],
-    is_std_stub: impl Fn(usize) -> bool,
-) -> FieldTypes {
-    let mut out = global.clone();
-    let mut program_declared: HashSet<String> = HashSet::new();
-    let mut std_placeholders: Vec<(String, HashMap<String, crate::parser::ast::types::Type>)> =
-        Vec::new();
-    for (i, p) in programs.iter().enumerate() {
-        let std_stub = is_std_stub(i);
-        for (k, v) in crate::type_inference::struct_field_registry::local_struct_field_table(p) {
-            if std_stub && is_core_surface_name(&k) {
-                std_placeholders.push((k, v));
-                continue;
-            }
-            if !std_stub {
-                program_declared.insert(k.clone());
-            }
-            out.entry(k).or_insert(v);
-        }
-    }
-    for (name, fields) in std_placeholders {
-        if !program_declared.contains(&name) && out.get(&name) == Some(&fields) {
-            out.remove(&name);
-        }
-    }
-    out
-}
-
-/// Whether a bare type name is a core surface type (`HashMap`, `Duration`, `Vec`).
-fn is_core_surface_name(name: &str) -> bool {
-    crate::ir::stdlib_tables::surface_type_name(&crate::parser::ast::types::Type::Parameterized(
-        name.to_string(),
-        Vec::new(),
-    ))
-    .is_some()
-}
-
-/// The field types one file's IR is lowered with: the library's, with the file's own declarations winning over a
-/// homonym elsewhere.
-///
-/// The file's declarations are laid over the library table for the duration of `f` and then undone, instead of
-/// copying the library table for every file (and every fixed-point round).
-fn with_file_field_types<R>(
-    library: &mut FieldTypes,
-    program: &crate::parser::Program<'static>,
-    f: impl FnOnce(&FieldTypes) -> R,
-) -> R {
-    let local = crate::type_inference::struct_field_registry::local_struct_field_table(program);
-    let displaced: Vec<(String, Option<HashMap<String, crate::parser::ast::types::Type>>)> =
-        local.into_iter().map(|(k, v)| (k.clone(), library.insert(k, v))).collect();
-    let out = f(library);
-    for (k, previous) in displaced {
-        match previous {
-            Some(v) => {
-                library.insert(k, v);
-            }
-            None => {
-                library.remove(&k);
-            }
-        }
-    }
-    out
 }
 
 /// Undo what the IR ownership sync re-promoted: owned formals of public non-Copy APIs and of forwarders to owned

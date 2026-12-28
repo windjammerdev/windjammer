@@ -197,13 +197,50 @@ fn releasing_everything_leaves_nothing_live(d: &mut Device) {
     assert_eq!(d.live_resources(), before);
 }
 
-fn adapter_caps_are_reported(d: &mut Device) {
-    let c = d.caps();
-    assert!(c.max_bind_groups >= 4 && c.max_compute_invocations_per_workgroup >= 256);
-    assert!(c.max_compute_workgroup_size.iter().all(|v| *v >= 1));
-    assert_eq!(d.require_shader_f16().is_ok(), c.shader_f16);
-    assert_eq!(d.supports_shader_f16(), c.shader_f16);
-    assert_eq!(d.supports_native_f64(), c.shader_f64);
+/// Every adapter that runs the suite meets the WebGPU defaults the shared cases rely on, and reports a name.
+fn features_and_limits_are_reported(d: &mut Device) {
+    let l = d.limits();
+    let w = wj_gpu::Limits::WEBGPU_DEFAULT;
+    assert!(
+        l.max_buffer_size >= w.max_buffer_size
+            && l.max_storage_binding_size >= w.max_storage_binding_size,
+        "{:?}",
+        l
+    );
+    assert!(l.max_storage_binding_size <= l.max_buffer_size, "{:?}", l);
+    assert!(
+        l.max_texture_dimension >= w.max_texture_dimension,
+        "{:?}",
+        l
+    );
+    assert!(
+        l.max_workgroups_per_dimension >= w.max_workgroups_per_dimension,
+        "{:?}",
+        l
+    );
+    let ((x, y, z), (wx, wy, wz)) = (l.max_workgroup_size, w.max_workgroup_size);
+    assert!(x >= wx && y >= wy && z >= wz, "{:?}", l);
+    assert!(
+        l.max_invocations_per_workgroup >= w.max_invocations_per_workgroup,
+        "{:?}",
+        l
+    );
+    assert!(
+        l.max_bind_groups >= w.max_bind_groups
+            && l.max_storage_buffers_per_stage >= w.max_storage_buffers_per_stage,
+        "{:?}",
+        l
+    );
+    assert!(
+        l.max_uniform_binding_size >= w.max_uniform_binding_size
+            && l.max_uniform_buffers_per_stage >= w.max_uniform_buffers_per_stage,
+        "{:?}",
+        l
+    );
+    assert!(!d.adapter_info().name.is_empty());
+    // Asking twice gives the same answer: the reports are facts of the open device, not probes.
+    assert_eq!(d.features(), d.features());
+    assert_eq!(d.limits(), l);
 }
 
 /// Open `n` devices from `n` threads released by a barrier at the same instant, then do a trivial operation on each.
@@ -311,7 +348,7 @@ conformance!(
     render_clear_with_depth,
     bad_input_is_an_error_not_a_panic,
     releasing_everything_leaves_nothing_live,
-    adapter_caps_are_reported,
+    features_and_limits_are_reported,
 );
 
 /// Without the feature `on_real` cases cannot run; under `WJ_REQUIRE_GPU=1` that must be loud, not a green skip.
@@ -335,15 +372,18 @@ mod real_only {
         let Some(d) = real_device() else { return };
         let info = d.adapter_info();
         eprintln!(
-            "adapter: {} / {} / {} / {} vendor={:#x} device={:#x} f16={} f64={}",
+            "adapter: {} / {} / {} / {} vendor={:#x} device={:#x} features={:?}",
             info.name,
             info.backend,
             info.driver,
-            info.kind.name(),
-            info.vendor,
-            info.device,
-            d.supports_shader_f16(),
-            d.supports_native_f64()
+            info.device_type,
+            info.vendor_id,
+            info.device_id,
+            d.features()
+        );
+        assert!(
+            !d.features().precise_math,
+            "precise math is not applied on the real path yet, so it must not be reported"
         );
         assert!(!info.name.is_empty() && info.backend != "fake");
         // With the test switch on a GPU-less lane the adapter is software; `open_refuses_what_only_the_test_switch_admits`
@@ -400,8 +440,8 @@ mod real_only {
             return; // not lavapipe: nothing to pin here
         }
         assert_eq!(
-            (info.vendor, info.device, info.kind),
-            (0x10005, 0, wj_gpu::DeviceKind::Cpu),
+            (info.vendor_id, info.device_id, info.device_type.as_str()),
+            (0x10005, 0, "cpu"),
             "lavapipe reports: {:?}",
             info
         );
@@ -410,7 +450,7 @@ mod real_only {
         let anonymous = wj_gpu::AdapterInfo {
             name: "Innocent GPU".to_string(),
             driver: "innocent driver".to_string(),
-            kind: wj_gpu::DeviceKind::Integrated,
+            device_type: "integrated".to_string(),
             ..info.clone()
         };
         assert_eq!(
@@ -418,6 +458,90 @@ mod real_only {
             Ok(()),
             "Mesa's ids alone must not refuse an adapter (Honeykrisp reports them)"
         );
+    }
+
+    /// The device profile of this machine as JSON: adapter_info, limits and features, to `WJ_GPU_PROFILE_OUT` when set
+    /// (else the test's temporary directory), and to stderr. The JSON is written by hand: the crate has no JSON dependency.
+    #[test]
+    fn profile_dump() {
+        let Some(d) = real_device() else { return };
+        let (i, l, f) = (d.adapter_info(), d.limits(), d.features());
+        let s = |v: &str| {
+            format!(
+                "\"{}\"",
+                v.replace('\\', "\\\\")
+                    .replace('"', "\\\"")
+                    .replace('\n', "\\n")
+            )
+        };
+        let (wx, wy, wz) = l.max_workgroup_size;
+        let json = format!(
+            "{{\n  \"adapter_info\": {{\"name\": {}, \"backend\": {}, \"driver\": {}, \"device_type\": {}, \"vendor_id\": {}, \"device_id\": {}}},\n  \
+             \"limits\": {{\"max_buffer_size\": {}, \"max_storage_binding_size\": {}, \"max_texture_dimension\": {}, \
+             \"max_workgroups_per_dimension\": {}, \"max_workgroup_size\": [{}, {}, {}], \"max_invocations_per_workgroup\": {}, \
+             \"max_bind_groups\": {}, \"max_storage_buffers_per_stage\": {}, \
+             \"max_uniform_binding_size\": {}, \"max_uniform_buffers_per_stage\": {}}},\n  \
+             \"features\": {{\"shader_f16\": {}, \"shader_f64\": {}, \"timestamp_query\": {}, \"precise_math\": {}}}\n}}\n",
+            s(&i.name),
+            s(&i.backend),
+            s(&i.driver),
+            s(&i.device_type),
+            i.vendor_id,
+            i.device_id,
+            l.max_buffer_size,
+            l.max_storage_binding_size,
+            l.max_texture_dimension,
+            l.max_workgroups_per_dimension,
+            wx,
+            wy,
+            wz,
+            l.max_invocations_per_workgroup,
+            l.max_bind_groups,
+            l.max_storage_buffers_per_stage,
+            l.max_uniform_binding_size,
+            l.max_uniform_buffers_per_stage,
+            f.shader_f16,
+            f.shader_f64,
+            f.timestamp_query,
+            f.precise_math
+        );
+        let path = std::env::var_os("WJ_GPU_PROFILE_OUT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("wj_gpu_profile.json")
+            });
+        std::fs::write(&path, &json)
+            .unwrap_or_else(|e| panic!("writing {}: {}", path.display(), e));
+        eprintln!("profile ({}):\n{}", path.display(), json);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), json);
+    }
+
+    /// Two real devices at once: a handle of one is refused by the other, even where the other has a live resource
+    /// at the same slot.
+    #[test]
+    fn a_real_handle_from_another_device_is_refused() {
+        let (Some(mut a), Some(mut b)) = (real_device(), real_device()) else {
+            return;
+        };
+        let ha = a.create_buffer("storage", 16).unwrap();
+        let hb = b.create_buffer("storage", 16).unwrap();
+        assert_eq!(
+            (ha.index, ha.generation),
+            (hb.index, hb.generation),
+            "both devices issued slot 0 first"
+        );
+        let e = b.read_buffer(ha, 0, 16).unwrap_err();
+        assert!(e.contains("belongs to another device"), "{}", e);
+        assert!(b
+            .release(ha)
+            .unwrap_err()
+            .contains("belongs to another device"));
+        assert_eq!(
+            b.read_buffer(hb, 0, 16).unwrap().len(),
+            16,
+            "b's own resource is untouched"
+        );
+        a.release(ha).unwrap();
     }
 
     const DRAW_WGSL: &str = "struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\

@@ -4,7 +4,7 @@
 //! in the id table: they report Vulkan's Mesa vendor id 0x10005 with device 0, which Mesa's hardware drivers such as
 //! Honeykrisp (Apple Silicon) report too. They are refused by their cpu type and their llvmpipe name.
 
-use crate::backend::{AdapterInfo, DeviceKind};
+use crate::backend::AdapterInfo;
 
 /// `(vendor, device, what)`: the vendor and device ids of software adapters, as the driver reports them (Vulkan
 /// `vendorID` / `deviceID`, D3D12 `VendorId` / `DeviceId`; a PCI id or a Khronos-registered vendor id). Only exact
@@ -21,11 +21,11 @@ const SOFTWARE_MARKERS: [&str; 5] =
 /// `Err` naming the adapter when it is a CPU adapter, has the vendor and device ids of a software adapter, or is a known software
 /// driver by name.
 pub fn check_adapter(info: &AdapterInfo) -> Result<(), String> {
-    if info.kind == DeviceKind::Cpu {
+    if info.device_type == "cpu" {
         return Err(refusal(info, "its device type is cpu"));
     }
     for (vendor, device, what) in SOFTWARE_IDS.iter() {
-        if info.vendor == *vendor && info.device == *device {
+        if info.vendor_id == *vendor && info.device_id == *device {
             return Err(refusal(
                 info,
                 &format!("its vendor and device ids are those of {}", what),
@@ -49,18 +49,18 @@ fn refusal(info: &AdapterInfo, why: &str) -> String {
         info.name,
         info.backend,
         info.driver,
-        info.kind.name(),
-        info.vendor,
-        info.device,
+        info.device_type,
+        info.vendor_id,
+        info.device_id,
         why
     )
 }
 
-fn rank(kind: DeviceKind) -> u32 {
-    match kind {
-        DeviceKind::Discrete => 0,
-        DeviceKind::Integrated => 1,
-        DeviceKind::Virtual => 2,
+fn rank(device_type: &str) -> u32 {
+    match device_type {
+        "discrete" => 0,
+        "integrated" => 1,
+        "virtual" => 2,
         _ => 3,
     }
 }
@@ -71,7 +71,7 @@ fn rank(kind: DeviceKind) -> u32 {
 pub(crate) fn pick_adapter_allowing_software(infos: &[AdapterInfo]) -> Result<usize, String> {
     pick_adapter(infos).or_else(|refused| {
         (0..infos.len())
-            .min_by_key(|i| rank(infos[*i].kind))
+            .min_by_key(|i| rank(&infos[*i].device_type))
             .ok_or(refused)
     })
 }
@@ -84,7 +84,7 @@ pub fn pick_adapter(infos: &[AdapterInfo]) -> Result<usize, String> {
     for (i, info) in infos.iter().enumerate() {
         match check_adapter(info) {
             Ok(()) => {
-                let r = rank(info.kind);
+                let r = rank(&info.device_type);
                 if best.map(|(br, _)| r < br).unwrap_or(true) {
                     best = Some((r, i));
                 }

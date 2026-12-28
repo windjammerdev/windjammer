@@ -17,89 +17,88 @@ pub fn padded_bytes_per_row(width: u32, bytes_per_texel: u32) -> Result<u32, Str
         .ok_or_else(|| format!("a {} byte row cannot be padded to {} bytes without overflowing u32", tight, COPY_BYTES_PER_ROW_ALIGNMENT))
 }
 
-/// What a backend can hold and run. `Device` checks every caller-supplied size against these before a
-/// backend sees it, so a backend never has to defend against an absurd size.
+/// What a backend can hold and run. `Device` checks every caller-supplied size against EVERY field before a backend
+/// sees it, so a backend never has to defend against an absurd size and no limit is reported but unchecked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// Largest buffer, and the largest total size of one texture (all mips), in bytes.
     pub max_buffer_size: u64,
+    /// Largest storage buffer: every binding binds a whole buffer, so a storage buffer past this can never be bound.
+    pub max_storage_binding_size: u64,
+    /// Largest uniform buffer, for the same reason.
+    pub max_uniform_binding_size: u64,
     /// Largest texture width or height.
     pub max_texture_dimension: u32,
     /// Largest workgroup count of one dispatch, per axis.
     pub max_workgroups_per_dimension: u32,
+    /// Largest `@workgroup_size` of a compute entry point, per axis (x, y, z).
+    pub max_workgroup_size: (u32, u32, u32),
+    /// Largest product x * y * z of a compute entry point's `@workgroup_size`.
+    pub max_invocations_per_workgroup: u32,
+    /// Bind group indexes of one pass are below this.
+    pub max_bind_groups: u32,
+    /// Most storage buffers one pass binds (counted over the whole pass, so it holds for every stage).
+    pub max_storage_buffers_per_stage: u32,
+    /// Most uniform buffers one pass binds (counted the same way).
+    pub max_uniform_buffers_per_stage: u32,
 }
 
 impl Limits {
     /// The WebGPU default limits: what any conforming adapter must offer.
-    pub const WEBGPU_DEFAULT: Limits =
-        Limits { max_buffer_size: 256 * 1024 * 1024, max_texture_dimension: 8192, max_workgroups_per_dimension: 65535 };
+    pub const WEBGPU_DEFAULT: Limits = Limits {
+        max_buffer_size: 256 * 1024 * 1024,
+        max_storage_binding_size: 128 * 1024 * 1024,
+        max_uniform_binding_size: 64 * 1024,
+        max_texture_dimension: 8192,
+        max_workgroups_per_dimension: 65535,
+        max_workgroup_size: (256, 256, 64),
+        max_invocations_per_workgroup: 256,
+        max_bind_groups: 4,
+        max_storage_buffers_per_stage: 8,
+        max_uniform_buffers_per_stage: 12,
+    };
 }
 
-/// What the adapter offers beyond `Limits`, reported through the adapter API so callers can gate on it.
-/// `shader_f16` is REQUIRED by downstream compute projects: a caller that needs it uses `Device::require_shader_f16`.
+/// The optional features of the device: each is true only where it is enabled on the device (or, for
+/// `precise_math`, where shaders really are compiled without fast math).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AdapterCaps {
+pub struct Features {
     /// Half-precision floats in shaders (`enable f16;`).
     pub shader_f16: bool,
     /// Native 64-bit floats in shaders.
     pub shader_f64: bool,
     /// GPU timestamp queries.
     pub timestamp_query: bool,
-    pub max_storage_buffer_binding_size: u64,
-    pub max_compute_invocations_per_workgroup: u32,
-    pub max_compute_workgroup_size: [u32; 3],
-    pub max_bind_groups: u32,
-    pub max_storage_buffers_per_shader_stage: u32,
+    /// Shaders are compiled without fast math. False on the wgpu path until the precise-math patch lands (gate G5).
+    pub precise_math: bool,
 }
 
-impl AdapterCaps {
-    /// The WebGPU default limits and no optional features: what any conforming adapter must offer.
-    pub const BASELINE: AdapterCaps = AdapterCaps {
+impl Features {
+    /// No optional feature: what any conforming adapter offers.
+    pub const NONE: Features = Features {
         shader_f16: false,
         shader_f64: false,
         timestamp_query: false,
-        max_storage_buffer_binding_size: 128 * 1024 * 1024,
-        max_compute_invocations_per_workgroup: 256,
-        max_compute_workgroup_size: [256, 256, 64],
-        max_bind_groups: 4,
-        max_storage_buffers_per_shader_stage: 8,
+        precise_math: false,
     };
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeviceKind {
-    Discrete,
-    Integrated,
-    Virtual,
-    Cpu,
-    Other,
-}
-
-impl DeviceKind {
-    pub fn name(self) -> &'static str {
-        match self {
-            DeviceKind::Discrete => "discrete",
-            DeviceKind::Integrated => "integrated",
-            DeviceKind::Virtual => "virtual",
-            DeviceKind::Cpu => "cpu",
-            DeviceKind::Other => "other",
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
+/// The adapter a device runs on. Software adapters are recognized by `device_type` and by `vendor_id` / `device_id`,
+/// with the name only as a second layer (gate G2).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdapterInfo {
     pub name: String,
     /// "metal" | "vulkan" | "dx12" | "fake"
     pub backend: String,
     /// driver and driver_info joined
     pub driver: String,
-    pub kind: DeviceKind,
+    /// "discrete" | "integrated" | "virtual" | "cpu" | "other"
+    pub device_type: String,
     /// Vendor id as the driver reports it (Vulkan `vendorID`, D3D12 `VendorId`): a PCI vendor id, or a Khronos-registered
     /// one such as Mesa's 0x10005; 0 when the backend has none.
-    pub vendor: u32,
+    pub vendor_id: u32,
     /// Device id as the driver reports it (Vulkan `deviceID`, D3D12 `DeviceId`); 0 when the backend has none.
-    pub device: u32,
+    pub device_id: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,16 +221,10 @@ pub struct PaddedImage {
 
 pub trait Backend: Send {
     fn info(&self) -> AdapterInfo;
-    /// True where the backend really compiles shaders without fast math.
-    fn supports_precise_math(&self) -> bool;
-    /// True where shaders can use native 64-bit floats (wgpu: the adapter's `SHADER_F64` feature).
-    fn supports_native_f64(&self) -> bool;
     /// The limits `Device` enforces on every size a caller supplies.
     fn limits(&self) -> Limits;
-    /// Optional features and extra limits of the adapter. Defaults to the WebGPU baseline.
-    fn caps(&self) -> AdapterCaps {
-        AdapterCaps::BASELINE
-    }
+    /// The optional features enabled on the device.
+    fn features(&self) -> Features;
 
     fn create_buffer(&mut self, kind: BufferKind, size: u64) -> Result<u64, String>;
     fn write_buffer(&mut self, id: u64, offset: u64, data: &[u8]) -> Result<(), String>;
