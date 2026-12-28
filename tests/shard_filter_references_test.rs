@@ -315,3 +315,54 @@ fn continued_lines_are_one_command() {
     assert_eq!(lines.len(), 2);
     assert_eq!(commands_in(&lines[0].1)[0].filters, vec!["gpu_offload_test::refused_loops"]);
 }
+
+/// A test that re-runs its own binary (`current_exe()`) on `"module::..."` filters reaches only modules in its own
+/// shard; a filter naming a module in another shard runs nothing in the child.
+fn child_filter_problems(module: &str, src: &str, shards: &Shards) -> Vec<String> {
+    if !src.contains("current_exe()") {
+        return Vec::new();
+    }
+    let lit = Regex::new(r#""([A-Za-z_][A-Za-z0-9_]*)::"#).unwrap();
+    let shard_holding = |name: &str| (0..SHARD_ENTRIES.len()).find(|&k| shards.modules[k].contains(name));
+    let own = shard_holding(module).unwrap_or_else(|| shard_of(module));
+    let mut out = Vec::new();
+    for c in lit.captures_iter(src) {
+        let name = &c[1];
+        if let Some(k) = shard_holding(name) {
+            if k != own {
+                out.push(format!(
+                    "{module} ({}) re-runs its binary on `{name}::`, which is in {}: pin both to one shard in build_support/test_modules.rs",
+                    SHARD_ENTRIES[own], SHARD_ENTRIES[k]
+                ));
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[test]
+fn a_test_that_reruns_its_binary_names_only_modules_of_its_shard() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let shards = Shards::from_tests_dir(&tests);
+    let mut rerunning = 0;
+    let mut bad = Vec::new();
+    for m in discover_test_modules(&tests).unwrap() {
+        let src = fs::read_to_string(tests.join(&m.rel_path)).unwrap_or_default();
+        rerunning += usize::from(src.contains("current_exe()"));
+        bad.extend(child_filter_problems(&m.name, &src, &shards));
+    }
+    assert!(rerunning >= 3, "found only {rerunning} tests that re-run their binary: is the scan reading tests/?");
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn a_child_filter_in_another_shard_is_reported() {
+    let shards = fake_shards();
+    let src = r#"Command::new(std::env::current_exe().unwrap()).args(["gpu_offload_test::", "a_test::x", "std::env"])"#;
+    let got = child_filter_problems("a_test", src, &shards);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(got[0].contains("`gpu_offload_test::`, which is in all_2"), "{got:?}");
+    assert!(child_filter_problems("a_test", &src.replace("current_exe", "other"), &shards).is_empty());
+}

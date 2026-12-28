@@ -24,7 +24,19 @@ use std::path::Path;
 /// keeps the historical name `all`. No other test target's name starts with `all`, so `--test 'all*'` selects the shards.
 pub const SHARD_ENTRIES: [&str; 4] = ["all", "all_1", "all_2", "all_3"];
 /// Modules whose shard is fixed rather than hashed: `(module, shard)`. CI filters `--test all multi_target_tests`.
-pub const PINNED: [(&str, usize); 1] = [("multi_target_tests", 0)];
+/// `scratch_leaves_nothing_test` and `tmp_hygiene_test` re-run their own binary on other modules' tests, so those
+/// modules share their shard (tests/shard_filter_references_test.rs fails on a child filter in another shard).
+pub const PINNED: [(&str, usize); 9] = [
+    ("multi_target_tests", 0),
+    ("scratch_leaves_nothing_test", 3),
+    ("tmp_hygiene_test", 3),
+    ("cargo_cache_active_test", 3),
+    ("toolchain_stale_test", 3),
+    ("stdin_modes_test", 3),
+    ("lint_modes_agree_test", 3),
+    ("interpolation_nested_quotes_test", 3),
+    ("backend_conformance_test", 3),
+];
 /// Directories holding helpers/data, not tests.
 pub const NON_TEST_DIRS: [&str; 2] = ["common", "fixtures"];
 
