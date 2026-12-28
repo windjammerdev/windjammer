@@ -23,6 +23,8 @@ fn main() {
     let mut isum = f32::from_bits(u(0x00000000))
     let mut assigned = f32::from_bits(u(0x00000000))
     let mut iassigned = f32::from_bits(u(0x00000000))
+    let one = f32::from_bits(u(0x3f800000))
+    let mut tick = f32::from_bits(u(0x00000000))
     let mut j = 0
     while j < 300 {
         // 0.1 as an f64 is below the f32 nearest to 0.1: unrounded, `near == 0.1` is false and `near > 0.1` true
@@ -45,6 +47,8 @@ fn main() {
         sum = sum + 0.1
         prod = prod * 1.0000001
         isum = isum + 16777217
+        // 16777217 rounds to 2^24 before the sum, which then rounds back to 2^24; unrounded, the sum is 2^24 + 2
+        tick = one + 16777217
         assigned = 0.1
         iassigned = 16777217
         j += 1
@@ -53,6 +57,7 @@ fn main() {
     show("sum", sum)
     show("prod", prod)
     show("isum", isum)
+    show("tick", tick)
     show("assigned", assigned)
     show("iassigned", iassigned)
 }

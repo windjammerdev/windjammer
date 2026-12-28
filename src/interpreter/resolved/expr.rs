@@ -279,6 +279,9 @@ pub(super) fn expr(cx: &mut Cx, e: E) -> Option<X> {
             if let Expression::Identifier { name, .. } = object {
                 cx.local(name)?;
             }
+            if let Some(x) = element_field(cx, e)? {
+                return Some(x);
+            }
             // a struct local is read in place: only the field is cloned
             let local = match object {
                 Expression::Identifier { name, .. } => cx.local(name).filter(|s| cx.slot_ty(*s).is_none()),
@@ -481,10 +484,10 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
         let ret = f.ret.and_then(IntTy::from_type).filter(|t| small(*t) && !f.is_async && !f.is_extern);
         let widths = args.iter().map(|a| if let X::I(_, u) = a { Some(*u) } else { None }).collect();
         let site = Rc::new(Site { f, args, widths, target: std::cell::OnceCell::new() });
-        // `WJ_JIT_INLINE_STEP`: a recorded call is registered with its site, so machine code calls (or inlines)
+        // a recorded call is registered with its site (`jit/inline_exact.rs`, `WJ_JIT_INLINE_STEP`), so machine code calls (or inlines)
         // exactly the function this closure calls (`osr::CallReg`); a small-integer result included (a pure helper,
         // `jit/inline_pure.rs`; the statement consumers require no return value)
-        if cx.it.jit_inline_step && cx.recording() {
+        if cx.recording() {
             cx.reg.record_call(e, super::osr::CallReg { site: site.clone(), loc });
         }
         return Some(match ret {
@@ -649,6 +652,51 @@ fn fill_frame(it: &mut Interpreter, b: usize, c: &CompiledFn, args: &[X]) -> R<u
     }
     it.rstack.resize(base + c.nslots, Value::Unit);
     Ok(base)
+}
+
+/// `v[i].f` and `v[i].a.f`: the element, then its fields, as the general path reads them. A cell of a vector packed as
+/// rows (`rowpack.rs`) is read from its row: the element is not built. `Some(None)`: not such an expression.
+fn element_field(cx: &mut Cx, e: E) -> Option<Option<X>> {
+    let mut fields: Vec<(&'static str, Option<&'static crate::source_map::Location>, FieldCache)> = Vec::new();
+    let mut at = e;
+    while let Expression::FieldAccess { object, field, location } = at {
+        fields.push((field.as_str(), location.as_ref(), FieldCache::default()));
+        at = object;
+    }
+    let Expression::Index { object, index, .. } = at else { return Some(None) };
+    if fields.len() > 2 {
+        return Some(None);
+    }
+    fields.reverse();
+    let names: Vec<&'static str> = fields.iter().map(|f| f.0).collect();
+    let (o, i) = (expr_eval(cx, object)?.code(), expr_eval(cx, index)?.code());
+    let loc = lead_loc(at);
+    Some(Some(X::V(Box::new(move |it, b| {
+        let obj = o(it, b)?;
+        let idx = i(it, b)?;
+        it.mark(loc);
+        if let (Value::Vec(v), Value::Int(k, _)) = (&obj, &idx) {
+            if let (Some(r), Ok(k)) = (v.rows(), usize::try_from(*k)) {
+                if let Some(c) = r.layout().named(&names).filter(|_| k < r.len()) {
+                    it.mark(fields.last().and_then(|f| f.1));
+                    return Ok(r.cell(k, c));
+                }
+            }
+        }
+        let mut x = it.index_value(&obj, &idx)?;
+        for (field, loc, at) in &fields {
+            it.mark(*loc);
+            let next = match &x {
+                Value::Struct(s) => at.pick(s, field),
+                _ => None,
+            };
+            x = match next {
+                Some(v) => v,
+                None => it.field_of(&x, field)?,
+            };
+        }
+        Ok(x)
+    }))))
 }
 
 /// `local.field` without cloning the struct: the local's slot (or, boxed, its walker slot) holds a

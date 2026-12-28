@@ -1,0 +1,49 @@
+// A length read inside the loop is the bound of its own vector only (`jit/bounds_elide.rs`, F8): `n` is the length of
+// `w`, and the loop indexes `v` with it. The bounds check must stay (mutant `bndinslot` takes it for every vector's).
+struct P {
+    x: f32,
+    y: f32,
+}
+
+fn make(n: int) -> Vec<P> {
+    let mut v: Vec<P> = Vec::new()
+    let mut i = 0
+    while i < n {
+        v.push(P { x: i as f32 * 0.5, y: 0.25 })
+        i += 1
+    }
+    v
+}
+
+fn mix(v: Vec<P>, w: Vec<P>) {
+    let n = w.len()
+    let mut i = 0
+    while i < n {
+        w[i].x = w[i].x + 0.5
+        i += 1
+    }
+    let mut s: f32 = 0.0
+    let mut j = 0
+    while j < n {
+        s += v[j].x
+        j += 1
+    }
+}
+
+fn main() {
+    let mut v = make(12)
+    let mut w = make(12)
+    let mut round = 0
+    while round < 3 {
+        let mut step = 0
+        while step < 400 {
+            mix(v, w)
+            step += 1
+        }
+        println("${round} ${w[3].x}")
+        if round == 1 {
+            w.push(P { x: 0.0, y: 0.0 })
+        }
+        round += 1
+    }
+}

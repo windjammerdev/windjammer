@@ -31,7 +31,10 @@ const CASES: &[(&str, &[&str])] = &[
     ("bench/interp/sieve.wj", &["packed", "packedidx", "packedstore", "packedread", "pushinl", "pushflush"]),
     ("tests/engine_parity/jit_push_inline.wj", &["pushinl", "pushflush"]),
     ("tests/engine_parity/jit_vec_view.wj", &["packed", "packedread", "packedstore"]),
-    ("bench/interp/nbody.wj", &["vecresolve", "rowview", "placeargs", "fnunit", "hoisted"]),
+    // the step call is part of the loop's unit (`jit/inline_exact.rs`): the callee is no longer a unit of its own
+    ("bench/interp/nbody.wj", &["vecresolve", "rowview", "placeargs", "stepinline", "hoisted"]),
+    ("tests/f32_parity/f32_step_calls.wj", &["rowpack", "rowview", "stepinline", "fnunit", "hoisted"]),
+    ("tests/f32_parity/f32_packed_places.wj", &["rowpack", "rowview", "nestview", "hoisted"]),
     ("tests/engine_parity/jit_fnunit.wj", &["fnunit"]),
     ("tests/engine_parity/jit_fnunit_boxed_params.wj", &["fnunit"]),
     ("tests/engine_parity/jit_fnunit_param_writes.wj", &["fnunit"]),

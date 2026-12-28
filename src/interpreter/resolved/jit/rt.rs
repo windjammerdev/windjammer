@@ -6,11 +6,11 @@
 //! panic, if there is one). Stores follow the walker's `Place::with_mut` (copy-on-write along the
 //! path, `retag` for `=`); reads follow references without cloning.
 
-use super::kinds::{bits, from_code, int_value, mutant, value, Ty};
+use super::kinds::{bits, float_bits, float_of, from_code, int_value, mutant, value, Ty};
 use crate::interpreter::engine::Interpreter;
 use crate::interpreter::eval_stmt::retag;
 use crate::interpreter::ops::int_binary;
-use crate::interpreter::place::descend;
+use crate::interpreter::place::with_path;
 use crate::interpreter::value::{Proj, Value};
 use crate::parser::BinaryOp;
 use std::rc::Rc;
@@ -203,7 +203,20 @@ pub(crate) fn peek<T>(v: &Value, f: impl FnOnce(&Value) -> Option<T>) -> Option<
         Value::Ref(p) => {
             let g = p.slot.try_borrow().ok()?;
             let mut cur: &Value = &g;
-            for pr in &p.path {
+            for (k, pr) in p.path.iter().enumerate() {
+                // an element of packed rows is no `Value`: its cell, or the element built from its row
+                if let (Value::Vec(xs), Proj::Index(i)) = (cur, pr) {
+                    if xs.rows().is_some() {
+                        if let Some(x) = xs.row_cell(&p.path[k..]) {
+                            return f(&x);
+                        }
+                        let mut x = xs.get_value(*i)?;
+                        for pr in &p.path[k + 1..] {
+                            x = step(&x, pr)?.clone();
+                        }
+                        return peek(&x, f);
+                    }
+                }
                 cur = step(cur, pr)?;
             }
             peek(cur, f)
@@ -227,11 +240,7 @@ fn poke<T>(v: &mut Value, f: impl FnOnce(&mut Value) -> Option<T>) -> Option<T> 
     match v {
         Value::Ref(p) => {
             let mut g = p.slot.try_borrow_mut().ok()?;
-            let mut cur: &mut Value = &mut g;
-            for pr in &p.path {
-                cur = descend(cur, pr).ok()?;
-            }
-            poke(cur, f)
+            with_path(&mut g, &p.path, |v| Ok(poke(v, f))).ok()?
         }
         Value::Rc(_) => None,
         v => f(v),
@@ -293,6 +302,17 @@ fn store(slot: &mut Value, x: i64, t: i64) -> Option<i64> {
     let new = value(x, from_code(t)?);
     let old = std::mem::replace(slot, Value::Unit);
     *slot = retag(old, new);
+    Some(0)
+}
+
+/// `=` of `x` into a cell of packed row `k` (`cell`: found in the layout): `store` on the cell's value, the body made
+/// unique first; a value the cell does not hold unpacks the body.
+fn row_store(xs: &mut Rc<crate::interpreter::vecbody::VecBody>, k: usize, cell: impl FnOnce(&crate::interpreter::rowpack::RowLayout) -> Option<&crate::interpreter::rowpack::RowCell>, x: i64, t: i64) -> Option<i64> {
+    let r = xs.rows().filter(|r| k < r.len())?;
+    let c = cell(r.layout())?.clone();
+    let mut v = r.cell(k, &c);
+    store(&mut v, x, t)?;
+    Rc::make_mut(xs).set_cell(k, &c, v);
     Some(0)
 }
 
@@ -359,15 +379,45 @@ fn read_view(xs: &Rc<crate::interpreter::vecbody::VecBody>, want: Ty, shared_ok:
 
 /// `v[i].f`.
 pub(crate) unsafe extern "C" fn index_field_get(c: *mut Ctx, slot: i64, i: i64, it: i64, fp: i64, fl: i64, hint: i64, id: i64, want: i64) -> i64 {
+    // test-only mutant `f32cellslow` (debug builds): a cell that holds no f32 is rounded to one instead of refused
+    let slow_ok = unsafe { mutant(&*(*c).it, "f32cellslow") };
     unsafe {
         with_cell(c, slot, |v| {
             let (k, want, f) = (index(i, it)?, from_code(want)?, FieldRef::new(fp, fl, hint, id));
+            let get = |x: &Value| if slow_ok { float_rounded(x, want) } else { bits(x, want) };
             match v {
-                Value::Vec(xs) => bits(field(xs.get(k)?, f)?, want),
+                Value::Vec(xs) => match xs.rows() {
+                    Some(r) if k < r.len() => get(&r.cell(k, row_cell(r.layout(), f)?)),
+                    Some(_) => None,
+                    None => get(field(xs.get(k)?, f)?),
+                },
                 _ => None,
             }
         })
     }
+}
+
+/// The cell of `f` in a packed row, `f` named as in `field`.
+fn row_cell(l: &crate::interpreter::rowpack::RowLayout, f: FieldRef) -> Option<&crate::interpreter::rowpack::RowCell> {
+    match l.cell(f.hint, None) {
+        Some(c) if f.is(&c.name) => Some(c),
+        _ => l.path(&[Proj::Field(f.name.into())]),
+    }
+}
+
+/// Test-only (mutant `f32cellslow`): `bits` of a float, rounded when it is no f32.
+fn float_rounded(x: &Value, want: Ty) -> Option<i64> {
+    match (x, want) {
+        (Value::Float(x, t), Ty::Flt(w)) if *t == w && w == crate::interpreter::value::FloatTy::F32 => Some((*x as f32).to_bits() as i64),
+        _ => bits(x, want),
+    }
+}
+
+/// The cell `v.a.f` of a packed row: field `hint` of nested struct `j` of `shape` (the names checked).
+fn nested_cell<'l>(l: &'l crate::interpreter::rowpack::RowLayout, shape: &super::kinds::Shape, j: usize, hint: usize) -> Option<&'l crate::interpreter::rowpack::RowCell> {
+    let (fi, inner) = shape.nested.get(j)?;
+    let c = l.cell(*fi, Some(hint))?;
+    super::kinds::same_name(&c.name, &inner.fields.get(hint)?.0).then_some(c)
 }
 
 /// `v[i].a.f`: `a` is field `j` of the nested ones of `plan`'s shape, `f` field `hint` of that struct (names as at
@@ -379,7 +429,11 @@ pub(crate) unsafe extern "C" fn index_nested_get(c: *mut Ctx, slot: i64, i: i64,
             // SAFETY: `plan` is a `RowPlan` the unit's plan keeps alive.
             let shape = &(*(plan as *const super::rows::RowPlan)).shape;
             match v {
-                Value::Vec(xs) => bits(nested_field(xs.get(k)?, shape, j as usize, hint as usize)?, want),
+                Value::Vec(xs) => match xs.rows() {
+                    Some(r) if k < r.len() => bits(&r.cell(k, nested_cell(r.layout(), shape, j as usize, hint as usize)?), want),
+                    Some(_) => None,
+                    None => bits(nested_field(xs.get(k)?, shape, j as usize, hint as usize)?, want),
+                },
                 _ => None,
             }
         })
@@ -409,6 +463,7 @@ pub(crate) unsafe extern "C" fn index_nested_set(c: *mut Ctx, slot: i64, i: i64,
             let shape = &(*(plan as *const super::rows::RowPlan)).shape;
             let (j, hint) = (j as usize, hint as usize);
             match v {
+                Value::Vec(xs) if xs.rows().is_some() => row_store(xs, k, |l| nested_cell(l, shape, j, hint), x, xt),
                 // the field must exist before anything is made unique (as `descend` checks it)
                 Value::Vec(xs) if k < xs.len() && nested_field(&xs[k], shape, j, hint).is_some() => {
                     let Value::Struct(s) = &mut Rc::make_mut(xs)[k] else { return None };
@@ -490,6 +545,7 @@ pub(crate) unsafe extern "C" fn index_field_set(c: *mut Ctx, slot: i64, i: i64, 
         with_cell_mut(c, slot, |v| {
             let (k, f) = (index(i, it)?, FieldRef::new(fp, fl, hint, id));
             match v {
+                Value::Vec(xs) if xs.rows().is_some() => row_store(xs, k, |l| row_cell(l, f), x, xt),
                 // the field must exist before anything is made unique (as `descend` checks it)
                 Value::Vec(xs) if k < xs.len() && field(&xs[k], f).is_some() => store(field_mut(&mut Rc::make_mut(xs)[k], f)?, x, xt),
                 _ => None,
@@ -532,7 +588,7 @@ fn lean_push(xs: &mut Rc<crate::interpreter::vecbody::VecBody>, x: i64, xt: i64)
             Ok(n) => v.push(n),
             Err(_) => return false,
         },
-        (Packed::Float(v, _), _) => v.push(f64::from_bits(x as u64)),
+        (Packed::Float(v, t), _) => v.push(float_of(x, *t)),
         _ => return false,
     }
     true
@@ -980,7 +1036,7 @@ fn packed_get(xs: &crate::interpreter::vecbody::VecBody, k: usize, want: Ty) -> 
     Some(match (xs.packed()?, want) {
         (Packed::Bool(v), Ty::Bool) => v.get(k).map(|b| *b as i64),
         (Packed::Int(v, t), Ty::Int(w)) if *t == w => v.get(k).copied(),
-        (Packed::Float(v, t), Ty::Flt(w)) if *t == w => v.get(k).map(|f| f.to_bits() as i64),
+        (Packed::Float(v, t), Ty::Flt(w)) if *t == w => v.get(k).and_then(|f| float_bits(*f, w)),
         _ => return None,
     })
 }
@@ -1007,8 +1063,8 @@ fn packed_set(xs: &mut Rc<crate::interpreter::vecbody::VecBody>, k: usize, x: i6
             v[k] = int_value(x, t) as i64;
             (v.as_mut_ptr() as i64, v.len() as i64)
         }
-        (Packed::Float(v, _), _) => {
-            v[k] = f64::from_bits(x as u64);
+        (Packed::Float(v, t), _) => {
+            v[k] = float_of(x, *t);
             (v.as_mut_ptr() as i64, v.len() as i64)
         }
         _ => return None,

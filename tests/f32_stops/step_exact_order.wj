@@ -1,0 +1,37 @@
+// A call inside a hot loop that fails after it changed the vector (`jit/inline_exact.rs`): `v[k]` comes after the loop
+// that wrote every element, so machine code could not leave the call there and run it again. The call is not inlined
+// (mutant `exactorder` inlines it, and the run stops with an internal error).
+struct P {
+    x: f32,
+    y: f32,
+}
+
+fn make(n: int) -> Vec<P> {
+    let mut v: Vec<P> = Vec::new()
+    let mut i = 0
+    while i < n {
+        v.push(P { x: i as f32 * 0.5, y: 0.25 })
+        i += 1
+    }
+    v
+}
+
+fn touch(v: Vec<P>, k: int) {
+    let n = v.len()
+    let mut i = 0
+    while i < n {
+        v[i].x = v[i].x + v[i].y
+        i += 1
+    }
+    v[k].y = v[k].y * 0.5
+}
+
+fn main() {
+    let mut v = make(10)
+    let mut step = 0
+    while step < 1100 {
+        touch(v, step / 100)
+        step += 1
+    }
+    println("${v[0].x}")
+}

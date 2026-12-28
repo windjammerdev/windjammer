@@ -82,4 +82,22 @@ fn main() {
         q += 1
     }
     println("${r.to_bits():08x} ${(qs[4].x as f64).to_bits():016x} ${(qs[5].g.k as f64).to_bits():016x}")
+
+    // D: an unrounded cell and a nested one moved to other cells keep their values
+    let mut fs = Vec::new()
+    n = 0
+    while n < 8 {
+        fs.push(Out { x: big, g: In { k: big, m: n }, n: n })
+        n += 1
+    }
+    fs[3].x = wide
+    fs[4].g.k = wide
+    let mut f = 0
+    while f < 40 {
+        fs[f % 3].n += fs[4].g.m
+        fs[f % 3].x = fs[3].x
+        fs[f % 3].g.k = fs[4].g.k
+        f += 1
+    }
+    println("${(fs[1].x as f64).to_bits():016x} ${(fs[2].g.k as f64).to_bits():016x} ${fs[0].n}")
 }

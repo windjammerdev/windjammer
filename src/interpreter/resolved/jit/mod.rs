@@ -28,6 +28,7 @@ mod lower_rows;
 mod hoist;
 mod pushscan;
 mod lower_map;
+mod inline_exact;
 mod inline_step;
 mod inline_pure;
 mod ovf_elide;
@@ -100,6 +101,9 @@ impl Jit {
         flags.set("use_colocated_libcalls", "false").ok()?;
         flags.set("is_pic", "false").ok()?;
         flags.set("opt_level", "speed").ok()?;
+        // the check that the IR is well formed runs in debug builds (every test program's units); it costs about a tenth of a
+        // compilation
+        flags.set("enable_verifier", if cfg!(debug_assertions) { "true" } else { "false" }).ok()?;
         let isa = cranelift_native::builder().ok()?.finish(settings::Flags::new(flags)).ok()?;
         let module = JITModule::new(JITBuilder::with_isa(isa, cranelift_module::default_libcall_names()));
         Some(Jit { module, done: HashMap::new(), keep: Vec::new() })

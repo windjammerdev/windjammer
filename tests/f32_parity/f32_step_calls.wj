@@ -1,0 +1,125 @@
+// Calls inside a hot loop that machine code runs as part of it (docs/design/interp-soundness/inline-step.md,
+// "Exact inlining"): the callee changes f32 fields of the elements, reads the length of the vector itself, and is given
+// a vector that shrinks and grows between the loops, one two names hold, two vectors at once, and one of a single
+// element. The bits must be the walker's and compiled Rust's.
+struct Body {
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    m: f32,
+}
+
+fn make(n: int) -> Vec<Body> {
+    let mut v: Vec<Body> = Vec::new()
+    let mut i = 0
+    while i < n {
+        let f = i as f32
+        v.push(Body { x: f * 1.1, y: 4.0 - f * 0.7, vx: 0.01 * f, vy: 0.02, m: 1.0 + f * 0.25 })
+        i += 1
+    }
+    v
+}
+
+fn advance(v: Vec<Body>, dt: f32) {
+    let n = v.len()
+    let mut i = 0
+    while i < n {
+        let mut j = i + 1
+        while j < n {
+            let dx = v[i].x - v[j].x
+            let dy = v[i].y - v[j].y
+            let d2 = dx * dx + dy * dy + 0.01
+            let mag = dt / (d2 * d2.sqrt())
+            v[i].vx -= dx * v[j].m * mag
+            v[i].vy -= dy * v[j].m * mag
+            v[j].vx += dx * v[i].m * mag
+            v[j].vy += dy * v[i].m * mag
+            j += 1
+        }
+        i += 1
+    }
+    let mut k = 0
+    while k < n {
+        v[k].x += dt * v[k].vx
+        v[k].y += dt * v[k].vy
+        k += 1
+    }
+}
+
+fn follow(a: Vec<Body>, b: Vec<Body>) {
+    let n = a.len()
+    let m = b.len()
+    let mut i = 0
+    while i < n {
+        let mut j = 0
+        while j < m {
+            a[i].vx += (b[j].x - a[i].x) * 0.0001
+            j += 1
+        }
+        i += 1
+    }
+}
+
+fn dump(tag: string, v: Vec<Body>) {
+    let mut h = 7
+    for b in v {
+        h = (h * 31 + b.x.to_bits() as int) % 1000000007
+        h = (h * 31 + b.y.to_bits() as int) % 1000000007
+        h = (h * 31 + b.vx.to_bits() as int) % 1000000007
+        h = (h * 31 + b.vy.to_bits() as int) % 1000000007
+    }
+    println("${tag} ${v.len()} ${h}")
+}
+
+fn main() {
+    let mut v = make(6)
+    let mut round = 0
+    while round < 5 {
+        let mut s = 0
+        while s < 700 {
+            advance(v, 0.01)
+            s += 1
+        }
+        dump("round", v)
+        if round == 1 {
+            v.pop()
+        }
+        if round == 2 {
+            v.push(Body { x: 9.0, y: 9.0, vx: 0.0, vy: 0.0, m: 0.5 })
+            v.push(Body { x: -9.0, y: 9.0, vx: 0.0, vy: 0.0, m: 0.5 })
+        }
+        round += 1
+    }
+
+    // held by two names when the loop starts: the first write separates them
+    let kept = v
+    let mut s = 0
+    while s < 600 {
+        advance(v, 0.02)
+        s += 1
+    }
+    dump("v", v)
+    dump("kept", kept)
+
+    let mut w = make(3)
+    s = 0
+    while s < 600 {
+        follow(w, v)
+        advance(w, 0.01)
+        s += 1
+    }
+    dump("w", w)
+    dump("v", v)
+
+    let mut one = make(1)
+    let mut none = make(0)
+    s = 0
+    while s < 600 {
+        advance(one, 0.01)
+        advance(none, 0.01)
+        s += 1
+    }
+    dump("one", one)
+    dump("none", none)
+}

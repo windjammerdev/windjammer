@@ -59,6 +59,7 @@ pub mod project;
 mod register;
 mod resolved;
 pub mod repl;
+pub mod rowpack;
 pub mod source_scan;
 pub mod runner;
 #[cfg(not(target_arch = "wasm32"))]

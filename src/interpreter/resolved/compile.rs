@@ -323,7 +323,7 @@ fn compile_with(cx: &mut Cx, f: &Rc<FuncDef>) -> Option<CompiledFn> {
                     if let Some(p) = &prologue {
                         p(it, b)?;
                     }
-                    if site.armed(it) {
+                    if site.armed(it) && site.body_due(it) {
                         if osr::enter_body(it, b, &site)? {
                             return Ok(Value::Unit);
                         }
@@ -479,7 +479,7 @@ fn stmt_list(cx: &mut Cx, list: &'static [S], guards: bool) -> Option<(Init, Opt
             }
         }
         // after the statement is compiled: its call's registration (`expr.rs::call`) names the callee
-        if cx.loop_depth > 0 && cx.it.jit_inline_step {
+        if cx.loop_depth > 0 {
             osr::note_step_call(cx, s);
         }
     }
@@ -504,7 +504,7 @@ fn stmt_list(cx: &mut Cx, list: &'static [S], guards: bool) -> Option<(Init, Opt
             if raw { Tail::Raw(fwd) } else { Tail::Code(fwd) }
         }
     };
-    if cx.loop_depth > 0 && cx.it.jit_inline_step {
+    if cx.loop_depth > 0 {
         osr::note_step_call(cx, last);
     }
     Some((init, Some((stmt_loc(last), tail))))
@@ -781,6 +781,9 @@ fn stmt_native(cx: &mut Cx, s: S) -> Option<Code> {
             }
             let Expression::Identifier { name, location } = target else { return None };
             let slot = cx.local(name)?;
+            if !osr::counts_up(name, value, *compound_op) {
+                cx.reg.note_negative(slot);
+            }
             // boxed locals may hold `&mut` places / guards: assignments to or from them are the walker's
             if cx.is_boxed(slot) || cx.boxed_ident(value) {
                 return None;

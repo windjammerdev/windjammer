@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: e22275a7c67b
+last_verified: d627bca747e4
 ---
 # SOUNDNESS-hoist: hoisted row views by loop versioning (L1)
 
@@ -20,6 +20,10 @@ into a fresh function: at such a loop (the outermost one on the way down) it emi
     both copies jump to one join block
 
 If pass B fails (`None`/`Err`, or a disqualifying call in the fast copy) pass A's function is used: no behavior change.
+
+The unit's own loop is versioned the same way when its rows are packed or an inlined call needs a fast copy
+(`root_versioned`; [f32-packed-rows.md](f32-packed-rows.md), "The loop's own copy"): its preheader is the unit's entry, and both
+copies leave through exits, so there is no join.
 
 ## 1. EXACTLY what is hoisted
 

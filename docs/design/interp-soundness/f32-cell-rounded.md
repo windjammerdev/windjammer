@@ -1,8 +1,16 @@
 ---
 status: current
-last_verified: e84dd7b2c3f1
+last_verified: d627bca747e4
 ---
 # Soundness: an f32 cell read through a row view is a known rounded operand
+
+**Two forms since [f32-packed-rows.md](f32-packed-rows.md).** A vector whose elements are packed holds 32-bit cells, which
+have no unrounded value to guard against: packing refuses an element with one, and a store of one unpacks the vector. This
+note is about the other form, the table of addresses of boxed elements, which every shape without a packed layout still
+uses. An f32 is now an `F32` register, so "known rounded" is a property of the cell alone: a load narrows the 8-byte carrier
+with `fdemote`, and the view requirement below makes that narrowing exact. The check of a value from the helper is made
+where the helper encodes it (`kinds::bits` refuses a carrier no f32 equals), and the only store that still needs a check is
+one of a possible signalling NaN (`quiet32`), which goes through the helper. Below, read `R(x)` as that narrowing.
 
 [f32-scalars.md](f32-scalars.md) gives every f32 operation the walker's sequence `R(R(a) op R(b))`, where `R` is the
 f32 rounding of a carrier (`x as f32 as f64`: `fdemote` + `fpromote`). A value the lowering knows to be unchanged by
@@ -141,6 +149,7 @@ without the marking.
   The walker, the resolved engine, the eager run and compiled Rust print the same bits.
 - Counter `f32cellround` on both programs in `tests/interpreter_fast_paths_test.rs`, with its off switch.
 - Mutants (debug builds, `WJ_JIT_MUTANT`, table `F32_MUTANTS` in `tests/interpreter_f32_compiled_bits_test.rs`), all
-  killed by `jit_f32_cell_unrounded.wj`: `f32cellfill` and `f32cellslow` change part A, `f32cellstore` part B,
-  `f32cellf64` part C. `nestcellfill` leaves the requirement out of `fill_nested` only (the view of a shape with
-  nested structs) and is killed by part A of `tests/engine_parity/jit_f32_cell_nested_unrounded.wj`.
+  killed by `jit_f32_cell_unrounded_tagged.wj`, the same program with a string field so that its elements stay boxed:
+  `f32cellfill`, `f32cellslow` and `f32cellstore` change part D (a cell moved to another cell), `f32cellf64` part E.
+  `nestcellfill` leaves the requirement out of `fill_nested` only (the view of a shape with nested structs) and is killed by
+  part D of `tests/engine_parity/jit_f32_cell_nested_unrounded_tagged.wj`.

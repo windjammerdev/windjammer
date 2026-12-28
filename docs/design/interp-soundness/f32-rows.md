@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: e84dd7b2c3f1
+last_verified: d627bca747e4
 ---
 # Soundness: f32 in struct fields, vectors and maps (stage F2 of [interp-f32-units.md](../interp-f32-units.md))
 
@@ -8,6 +8,11 @@ last_verified: e84dd7b2c3f1
 `Value::Float(f64, F32)` (the carrier). This note covers the same value held in a container: a struct field, a vector
 element, a map value. The claim is the same one: whatever a unit reads from or writes into a container is the 64 bits
 the walker would read or write, under the tag `F32`.
+
+**Since [f32-packed-rows.md](f32-packed-rows.md)** a vector of structs whose fields are all scalars is packed, with 4-byte f32
+cells, and step 2 below describes the shapes that are not (a string field, for example). In a unit an f32 is an `F32`
+register, and a helper argument carries its 32 bits; the helpers convert to and from the carrier (`kinds::value`,
+`kinds::bits`). The table rows below that speak of "8 bytes" of a cell are about the boxed element's own payload.
 
 ## Step 1: stores and loads through the helpers
 
@@ -138,5 +143,6 @@ where the bound check sits: before the store.
   generic struct, whose literals the compiled program's types do not reach; it prints the cells' 64 bits through
   `as f64`, the one place an unrounded payload shows.
 - Mutants (debug builds, `WJ_JIT_MUTANT`, table `F32_MUTANTS` in `tests/interpreter_f32_compiled_bits_test.rs`):
-  `f32rowwidth`, `rowshared` and `rowstale` change the output of `f32_row_views.wj`; `f32rowlit` changes
+  `f32rowwidth` changes the output of `f32_row_views.wj`, `rowshared` and `rowstale` that of `f32_row_views_tagged.wj` (the
+  same program with a string field in the element, which keeps the table of addresses); `f32rowlit` changes
   `jit_f32_row_open_literals.wj`.

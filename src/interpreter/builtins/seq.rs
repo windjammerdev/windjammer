@@ -25,6 +25,19 @@ fn body_mut(v: &mut Value) -> &mut VecBody {
     }
 }
 
+fn last_of(v: &Value) -> Option<Value> {
+    let b = vec_of(v);
+    b.get_value(b.len().checked_sub(1)?)
+}
+
+fn pop_last(v: &mut Value) -> Option<Value> {
+    let b = body_mut(v);
+    match b.pop_row() {
+        Some(last) => last,
+        None => b.pop(),
+    }
+}
+
 fn vec_mut(v: &mut Value) -> &mut Vec<Value> {
     body_mut(v)
 }
@@ -228,12 +241,12 @@ fn register_vec(r: &mut Registry) {
     r.pure(Kind::Vec, "to_vec", |_, v, _| Ok(v.clone()));
     r.pure(Kind::Vec, "as_slice", |_, v, _| Ok(v.clone()));
     r.pure(Kind::Vec, "into_boxed_slice", |_, v, _| Ok(v.clone()));
-    r.pure(Kind::Vec, "first", |_, v, _| Ok(Value::option(vec_of(v).first().cloned())));
-    r.pure(Kind::Vec, "last", |_, v, _| Ok(Value::option(vec_of(v).last().cloned())));
-    r.pure(Kind::Vec, "front", |_, v, _| Ok(Value::option(vec_of(v).first().cloned())));
-    r.pure(Kind::Vec, "back", |_, v, _| Ok(Value::option(vec_of(v).last().cloned())));
+    r.pure(Kind::Vec, "first", |_, v, _| Ok(Value::option(vec_of(v).get_value(0))));
+    r.pure(Kind::Vec, "last", |_, v, _| Ok(Value::option(last_of(v))));
+    r.pure(Kind::Vec, "front", |_, v, _| Ok(Value::option(vec_of(v).get_value(0))));
+    r.pure(Kind::Vec, "back", |_, v, _| Ok(Value::option(last_of(v))));
     r.pure(Kind::Vec, "get", |_, v, a| match arg(&a, 0, "get")? {
-        Value::Int(i, _) => Ok(Value::option(usize::try_from(i).ok().and_then(|i| vec_of(v).get(i).cloned()))),
+        Value::Int(i, _) => Ok(Value::option(usize::try_from(i).ok().and_then(|i| vec_of(v).get_value(i)))),
         Value::Range(r, _) => {
             let vv = vec_of(v);
             let (x, y) = (r.0 as usize, r.1 as usize);
@@ -351,18 +364,25 @@ fn register_vec(r: &mut Registry) {
         vec_mut(v).insert(0, arg(&a, 0, "push_front")?);
         Ok(Value::Unit)
     });
-    r.mutating(Kind::Vec, "pop", |_, v, _| Ok(Value::option(vec_mut(v).pop())));
-    r.mutating(Kind::Vec, "pop_back", |_, v, _| Ok(Value::option(vec_mut(v).pop())));
+    r.mutating(Kind::Vec, "pop", |_, v, _| Ok(Value::option(pop_last(v))));
+    r.mutating(Kind::Vec, "pop_back", |_, v, _| Ok(Value::option(pop_last(v))));
     r.mutating(Kind::Vec, "pop_front", |_, v, _| {
         let vv = vec_mut(v);
         Ok(if vv.is_empty() { Value::none() } else { Value::some(vv.remove(0)) })
     });
     r.mutating(Kind::Vec, "clear", |_, v, _| {
-        vec_mut(v).clear();
+        let b = body_mut(v);
+        if !b.truncate_rows(0) {
+            b.clear();
+        }
         Ok(Value::Unit)
     });
     r.mutating(Kind::Vec, "truncate", |_, v, a| {
-        vec_mut(v).truncate(arg_usize(&a, 0, "truncate")?);
+        let n = arg_usize(&a, 0, "truncate")?;
+        let b = body_mut(v);
+        if !b.truncate_rows(n) {
+            b.truncate(n);
+        }
         Ok(Value::Unit)
     });
     r.mutating(Kind::Vec, "insert", |_, v, a| {
@@ -393,11 +413,13 @@ fn register_vec(r: &mut Registry) {
     });
     r.mutating(Kind::Vec, "swap", |_, v, a| {
         let (i, j) = (arg_usize(&a, 0, "swap")?, arg_usize(&a, 1, "swap")?);
-        let vv = vec_mut(v);
+        let vv = body_mut(v);
         if i >= vv.len() || j >= vv.len() {
             return Err(panic_ctl(format!("index out of bounds: the len is {} but the index is {}", vv.len(), i.max(j))));
         }
-        vv.swap(i, j);
+        if !vv.swap_rows(i, j) {
+            vv.swap(i, j);
+        }
         Ok(Value::Unit)
     });
     r.mutating(Kind::Vec, "reverse", reverse_vec);

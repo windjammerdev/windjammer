@@ -305,7 +305,7 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                 site.dead.set(true);
                 return None;
             }
-            let compiled = compile(it, site, &reg, &refs, &sig);
+            let compiled = compile(it, b, site, &reg, &refs, &sig);
             // GPU offload rung A0: the loop's eligibility for this classification, from the CPU unit's facts
             let gpu = ((it.jit_debug || it.gpu_force) && site.body.is_none()).then(|| {
                 let cpu = compiled.as_ref().map(|u| &u.plan).map_err(|why| why.as_str());
@@ -358,6 +358,9 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                         debug(it, site, "calls a function unit natively (WJ_JIT_INLINE_STEP)");
                     }
                     debug(it, site, "compiled");
+                    if site.body.is_none() {
+                        reg.note_loop_unit();
+                    }
                     Some(Rc::new(u))
                 }
                 Err(why) => {
@@ -673,11 +676,13 @@ fn expr_names(e: &'static Expression<'static>, out: &mut Names) {
     }
 }
 
-fn compile(it: &mut Interpreter, site: &OsrSite, reg: &Reg, refs: &[(&'static str, usize)], sig: &[Class]) -> Result<Unit, String> {
+fn compile(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, refs: &[(&'static str, usize)], sig: &[Class]) -> Result<Unit, String> {
     let mut refs: Vec<(&'static str, usize, Class)> = refs.iter().zip(sig).map(|((n, s), c)| (*n, *s, c.clone())).collect();
     if sig.len() > refs.len() {
         refs.push(("\0for", NO_SLOT, sig[refs.len()].clone())); // a `for` unit's counter width
     }
+    // read as they are: a boxed local is not looked into, it only loses the hint
+    let negative: Vec<usize> = refs.iter().filter(|(_, s, _)| *s != NO_SLOT && (reg.may_be_negative(*s) || matches!(it.rstack[b + s], Value::Int(v, _) if v < 0))).map(|(_, s, _)| *s).collect();
     let mut jit = super::take_jit(it).ok_or("no Cranelift backend")?;
     let r = (|| {
         let module = &mut jit.module;
@@ -685,7 +690,7 @@ fn compile(it: &mut Interpreter, site: &OsrSite, reg: &Reg, refs: &[(&'static st
         let mut ctx = module.make_context();
         ctx.func.signature = lower::signature(ptr, module.target_config().default_call_conv);
         let mut fctx = FunctionBuilderContext::new();
-        let plan = lower::lower(&mut ctx.func, &mut fctx, it, site.body.map_or(lower::Root::Loop(site.stmt), lower::Root::Body), reg, &refs, ptr)?;
+        let plan = lower::lower(&mut ctx.func, &mut fctx, it, site.body.map_or(lower::Root::Loop(site.stmt), lower::Root::Body), reg, &refs, &negative, ptr)?;
         let id = module.declare_anonymous_function(&ctx.func.signature).map_err(|e| format!("{e:?}"))?;
         module.define_function(id, &mut ctx).map_err(|e| format!("cranelift: {e:?}"))?;
         module.clear_context(&mut ctx);

@@ -3,8 +3,9 @@
 //! width), `float_binary`, `cast`, `coerce` and `retag`. Anything outside the inline paths either
 //! calls the walker's routine (`rt::int_op`) or refuses the loop.
 //!
-//! An `f32` value is the walker's carrier (an `f64` holding it) and every f32 operation is the walker's own
-//! sequence, rounding included (`round32`, `keep_nan_round32`): docs/design/interp-soundness/f32-scalars.md.
+//! An `f32` value is in an `f32` register and `+ - * /` and the square root on it are the hardware's f32 operations, one
+//! rounding each, as in the compiled program. The walker computes them on `f64` carriers and rounds once: the same
+//! result for every operand (docs/design/interp-soundness/f32-scalars.md, "One rounding or two").
 
 use super::lower::{Bind, Lo, Val, E};
 use super::lower_rows::Row;
@@ -16,7 +17,7 @@ use crate::interpreter::ops::compound_to_binary;
 use crate::interpreter::value::{type_is_float, FloatTy, Value};
 use crate::parser::{BinaryOp, CompoundOp, Expression, Literal, Statement, Type, UnaryOp};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
-use cranelift_codegen::ir::{types, InstBuilder, Value as V};
+use cranelift_codegen::ir::{types, InstBuilder, MemFlags, Value as V};
 
 fn is_cmp(op: BinaryOp) -> bool {
     matches!(op, BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge)
@@ -43,8 +44,8 @@ enum Target {
     Index(usize, Elem, Val),
     IndexField(usize, Shape, Val, &'static str, Option<(usize, &'static str)>),
     Field(usize, Shape, &'static str),
-    /// `v[i].a.f`, `a` a struct field of the element: (slot, element shape, index, `a`, `f`).
-    Nested(usize, Shape, Val, &'static str, &'static str),
+    /// `v[i].a.f`, `a` a struct field of the element: (slot, element shape, index, `a`, `f`, the index's variable).
+    Nested(usize, Shape, Val, &'static str, &'static str, Option<(usize, &'static str)>),
 }
 
 impl Lo<'_, '_> {
@@ -83,8 +84,12 @@ impl Lo<'_, '_> {
                 Value::Float(_, FloatTy::Lit) => self.literal(&Literal::Float(*f))?,
                 Value::Float(c, FloatTy::F32) => {
                     // test-only mutant `f32nofold` (debug builds): the literal's f64 value, not rounded to f32
-                    let c = if mutant(self.it, "f32nofold") { *f } else { c };
-                    Val::f32(self.b.ins().f64const(c))
+                    let x = self.b.ins().f32const(c as f32);
+                    if mutant(self.it, "f32nofold") {
+                        let w = self.b.ins().f64const(*f);
+                        self.wide.insert(x, w);
+                    }
+                    Val::f32(x)
                 }
                 _ => return None,
             },
@@ -135,7 +140,7 @@ impl Lo<'_, '_> {
             Literal::IntSuffixed(i, suf) => match suf.as_str() {
                 "f64" => Val::of(self.b.ins().f64const(*i as f64), Ty::Flt(FloatTy::F64)),
                 // the walker's `*i as f32 as f64`: one rounding, done here
-                "f32" => Val::f32(self.b.ins().f64const(*i as f32 as f64)),
+                "f32" => Val::f32(self.b.ins().f32const(*i as f32)),
                 s => {
                     let t = IntTy::from_name(s).unwrap_or(IntTy::Lit);
                     if !int_ok(t) {
@@ -201,52 +206,101 @@ impl Lo<'_, '_> {
         }
     }
 
-    /// `x as f32 as f64`: the f32 rounding of a carrier (`cvtsd2ss` + `cvtss2sd` on x86_64, `fcvt` twice on aarch64:
-    /// the instructions rustc emits for the walker's own `as f32 as f64`).
-    fn round32(&mut self, x: V) -> V {
+    /// The f32 nearest to the f64 `x` (`cvtsd2ss`, `fcvt`): the walker's `x as f32`, a NaN quieted. Test-only mutant
+    /// `f32noround` (debug builds): rounded toward zero, so a result is one unit off whenever it should round up.
+    fn narrow(&mut self, x: V) -> V {
         self.f32ops = true;
-        let n = self.b.ins().fdemote(types::F32, x);
-        self.b.ins().fpromote(types::F64, n)
+        let x = if mutant(self.it, "f32noround") { self.chop(x) } else { x };
+        self.b.ins().fdemote(types::F32, x)
     }
 
-    /// An operand of an f32 operation, rounded as `ops::float_binary` rounds it (not again when it is known rounded).
-    fn operand32(&mut self, x: Val) -> V {
-        // test-only mutant `f32operand` (debug builds): operands are used as they are
-        if x.r32 || mutant(self.it, "f32operand") {
-            x.v
-        } else {
-            self.round32(x.v)
-        }
+    /// `x` with the mantissa bits an f32 has no room for cleared (test-only mutants).
+    fn chop(&mut self, x: V) -> V {
+        let flags = MemFlags::new();
+        let b = self.b.ins().bitcast(types::I64, flags, x);
+        let b = self.b.ins().band_imm(b, !0x1fff_ffff);
+        self.b.ins().bitcast(types::F64, flags, b)
     }
 
-    /// `value::round_f32_carrier`: the f32 rounding, with a NaN left as it is (a move or an exact method does not
-    /// quiet a signalling NaN).
-    fn keep_nan_round32(&mut self, x: V) -> V {
-        let r = self.round32(x);
+    /// The f32 an f64 value moves to where a NaN is kept as it is (`value::carrier_to_f32_bits`: `coerce`, a method's
+    /// result): the hardware narrowing, which quiets a signalling NaN, corrected by bits.
+    fn narrow_exact(&mut self, x: V) -> V {
+        let n = self.narrow(x);
+        let flags = MemFlags::new();
+        let b = self.b.ins().bitcast(types::I64, flags, x);
+        // the quiet bit of the f64 (51) is the quiet bit of the f32 (22)
+        let q = self.b.ins().ushr_imm(b, 29);
+        let q = self.b.ins().ireduce(types::I32, q);
+        let q = self.b.ins().band_imm(q, 0x0040_0000);
+        let m = self.b.ins().bitcast(types::I32, flags, n);
+        let low = self.b.ins().band_imm(m, 0x003f_ffff);
+        let bare = self.b.ins().band_imm(m, !0x0040_0000);
+        let fixed = self.b.ins().bor(bare, q);
+        // a payload that lives only below the f32's mantissa becomes the default quiet NaN
+        let empty = self.b.ins().icmp_imm(IntCC::Equal, low, 0);
+        let fixed = self.b.ins().select(empty, m, fixed);
         let nan = self.b.ins().fcmp(FloatCC::Unordered, x, x);
-        self.b.ins().select(nan, x, r)
+        let r = self.b.ins().select(nan, fixed, m);
+        self.b.ins().bitcast(types::F32, flags, r)
     }
 
-    /// Is the carrier `x` unchanged, bit for bit, by the f32 rounding (`kinds::cell_rounded`, in machine code)? A
-    /// signalling NaN is not: the rounding quiets it.
-    fn fixed32(&mut self, x: V) -> V {
-        let r = self.round32(x);
-        let flags = cranelift_codegen::ir::MemFlags::new();
-        let (a, b) = (self.b.ins().bitcast(types::I64, flags, r), self.b.ins().bitcast(types::I64, flags, x));
+    /// The walker's carrier of the f32 `x`, an f64 (`value::f32_bits_to_carrier`): the hardware widening, exact but for
+    /// a signalling NaN, which it quiets and the carrier keeps (`quiet`: `x` is known not to be one).
+    pub(super) fn carrier(&mut self, x: V, quiet: bool) -> V {
+        let d = self.b.ins().fpromote(types::F64, x);
+        if quiet {
+            return d;
+        }
+        let flags = MemFlags::new();
+        let (b, n) = (self.b.ins().bitcast(types::I64, flags, d), self.b.ins().bitcast(types::I32, flags, x));
+        let n = self.b.ins().uextend(types::I64, n);
+        let q = self.b.ins().ishl_imm(n, 29);
+        let q = self.b.ins().band_imm(q, 1i64 << 51);
+        let bare = self.b.ins().band_imm(b, !(1i64 << 51));
+        let fixed = self.b.ins().bor(bare, q);
+        let nan = self.b.ins().fcmp(FloatCC::Unordered, x, x);
+        let r = self.b.ins().select(nan, fixed, b);
+        self.b.ins().bitcast(types::F64, flags, r)
+    }
+
+    /// Is the f64 `d` a carrier that narrowing gave exactly as `n` (`rowpack::f32_exact`; a signalling NaN is not)?
+    pub(super) fn exact32(&mut self, d: V, n: V) -> V {
+        let back = self.b.ins().fpromote(types::F64, n);
+        let flags = MemFlags::new();
+        let (a, b) = (self.b.ins().bitcast(types::I64, flags, back), self.b.ins().bitcast(types::I64, flags, d));
         self.b.ins().icmp(IntCC::Equal, a, b)
     }
 
-    /// Test-only mutant `f32endround` (debug builds): the one rounding of a whole expression, where a variable takes
-    /// its value. Otherwise `v` as it is.
-    pub(super) fn stored32(&mut self, v: Val) -> Val {
-        if v.ty == Ty::Flt(FloatTy::F32) && mutant(self.it, "f32endround") {
-            return Val::f32(self.round32(v.v));
-        }
-        v
+    /// Is the f32 `x` anything but a signalling NaN?
+    pub(super) fn quiet32(&mut self, x: V) -> V {
+        let n = self.b.ins().bitcast(types::I32, MemFlags::new(), x);
+        let n = self.b.ins().band_imm(n, 0x7fff_ffff);
+        let k = self.b.ins().iadd_imm(n, -0x7f80_0001);
+        self.b.ins().icmp_imm(IntCC::UnsignedGreaterThanOrEqual, k, 0x003f_ffff)
     }
 
-    /// One integer-to-f32 conversion, then the exact widening to the carrier: the walker's `i as f32 as f64`, a single
-    /// rounding (never through f64, whose 53-bit rounding would come first).
+    /// An operand of an f32 operation: an f32 as it is, an open literal's f64 rounded once (`ops::float_binary`).
+    fn operand32(&mut self, x: Val) -> V {
+        match x.ty {
+            Ty::Flt(FloatTy::F32) => x.v,
+            _ => self.narrow(x.v),
+        }
+    }
+
+    /// Test-only mutants (debug builds): the f64 an f32 operation's operand has when nothing rounded it on the way
+    /// (`Lo::wide`).
+    fn wide32(&mut self, x: Val) -> V {
+        match x.ty {
+            Ty::Flt(FloatTy::F32) => match self.wide.get(&x.v) {
+                Some(w) => *w,
+                None => self.b.ins().fpromote(types::F64, x.v),
+            },
+            _ => x.v,
+        }
+    }
+
+    /// One integer-to-f32 conversion: the walker's `i as f32`, a single rounding (never through f64, whose 53-bit
+    /// rounding would come first).
     fn int_to_f32(&mut self, v: Val) -> Val {
         self.f32ops = true;
         // test-only mutant `f32cast` (debug builds): through f64, which rounds twice
@@ -255,23 +309,61 @@ impl Lo<'_, '_> {
                 Ty::Int(t) if unsigned_repr(t) => self.b.ins().fcvt_from_uint(types::F64, v.v),
                 _ => self.b.ins().fcvt_from_sint(types::F64, v.v),
             };
-            return Val::f32(self.round32(wide));
+            return Val::f32(self.narrow(wide));
         }
         let n = match v.ty {
             Ty::Int(t) if unsigned_repr(t) => self.b.ins().fcvt_from_uint(types::F32, v.v),
             _ => self.b.ins().fcvt_from_sint(types::F32, v.v),
         };
-        Val::f32(self.b.ins().fpromote(types::F64, n))
+        Val::f32(n)
     }
 
-    /// `ops::float_binary` at result type `t`. An f32 operation rounds both operands to f32, computes in f64 and
-    /// rounds the result (docs/design/interp-soundness/f32-scalars.md).
+    /// `ops::float_binary` at result type `t`. An f32 operation rounds an open literal operand to f32 and is then the
+    /// hardware's f32 operation (docs/design/interp-soundness/f32-scalars.md).
     fn flt(&mut self, op: BinaryOp, x: Val, y: Val, t: FloatTy) -> Option<Val> {
-        let narrow = t == FloatTy::F32;
-        // test-only mutants (debug builds): `f32litcmp` does not round a comparison's operands; `f32endround` rounds
-        // nothing inside an expression (only what a variable is given: `stored32`)
-        let raw = (is_cmp(op) && mutant(self.it, "f32litcmp")) || mutant(self.it, "f32endround");
-        let (x, y) = if narrow && !raw { (self.operand32(x), self.operand32(y)) } else { (x.v, y.v) };
+        if t == FloatTy::F32 {
+            self.f32ops = true;
+            // test-only mutants (debug builds), each a way to do the math in f64. `f32endround`: an expression's
+            // operations are f64 ones, rounded once where a variable or a cell takes the value; `f32litcmp`,
+            // `f32operand`: a literal operand of a comparison / of arithmetic is not rounded first; `f32nofold`: nor is a
+            // literal the compiled program types f32
+            let m = |n: &str| mutant(self.it, n);
+            let keep = m("f32endround");
+            if keep || m("f32nofold") || (is_cmp(op) && m("f32litcmp")) || (!is_cmp(op) && m("f32operand")) {
+                let (a, b) = (self.wide32(x), self.wide32(y));
+                let r = self.float_op(op, a, b)?;
+                if r.ty == Ty::Bool {
+                    return Some(r);
+                }
+                let n = self.b.ins().fdemote(types::F32, r.v);
+                if keep {
+                    self.wide.insert(n, r.v);
+                }
+                return Some(Val::f32(n));
+            }
+        }
+        let (a, b) = if t == FloatTy::F32 { (self.operand32(x), self.operand32(y)) } else { (x.v, y.v) };
+        if t == FloatTy::F32 && op == BinaryOp::Mod {
+            // the remainder of two f32s is an f32: computed on the carriers, as the walker does
+            let (a, b) = (self.b.ins().fpromote(types::F64, a), self.b.ins().fpromote(types::F64, b));
+            let r = self.float_op(op, a, b)?;
+            return Some(Val::f32(self.narrow(r.v)));
+        }
+        let mut r = self.float_op(op, a, b)?;
+        if let (Ty::Flt(_), FloatTy::F32) = (r.ty, t) {
+            r = Val::f32(r.v);
+            if mutant(self.it, "f32noround") {
+                // the result in f64, rounded toward zero instead of to the nearest f32
+                let (a, b) = (self.b.ins().fpromote(types::F64, a), self.b.ins().fpromote(types::F64, b));
+                let w = self.float_op(op, a, b)?;
+                r = Val::f32(self.narrow(w.v));
+            }
+        }
+        Some(if r.ty == Ty::Bool { r } else { Val { ty: Ty::Flt(t), ..r } })
+    }
+
+    /// `x op y` on two floats of one width (a comparison gives a bool).
+    fn float_op(&mut self, op: BinaryOp, x: V, y: V) -> Option<Val> {
         let cc = match op {
             BinaryOp::Eq => Some(FloatCC::Equal),
             BinaryOp::Ne if mutant(self.it, "nan") => Some(FloatCC::OrderedNotEqual),
@@ -293,15 +385,7 @@ impl Lo<'_, '_> {
             BinaryOp::Mod => self.call("fmod", rt::fmod as *const () as usize, &[x, y], true, false),
             _ => return None,
         };
-        if narrow {
-            self.f32ops = true;
-            // test-only mutants (debug builds): `f32noround` and `f32endround` leave the result unrounded
-            if mutant(self.it, "f32noround") || mutant(self.it, "f32endround") {
-                return Some(Val::of(v, Ty::Flt(t)));
-            }
-            return Some(Val::f32(self.round32(v)));
-        }
-        Some(Val::of(v, Ty::Flt(t)))
+        Some(Val::of(v, Ty::Flt(FloatTy::F64)))
     }
 
     /// Integer comparison of the walker's `i128` values.
@@ -501,14 +585,10 @@ impl Lo<'_, '_> {
                 let r = match v.ty {
                     Ty::Int(t) if unsigned_repr(t) => self.b.ins().fcvt_from_uint(types::F64, v.v),
                     Ty::Int(_) => self.b.ins().fcvt_from_sint(types::F64, v.v),
-                    // `f32 as f64`: the carrier is the value; a NaN gets the quiet bit, as the hardware widening sets it
+                    // `f32 as f64`: the hardware widening (exact; a NaN gets the quiet bit)
                     Ty::Flt(FloatTy::F32) => {
                         self.f32ops = true;
-                        let bits = self.b.ins().bitcast(types::I64, cranelift_codegen::ir::MemFlags::new(), v.v);
-                        let quiet = self.b.ins().bor_imm(bits, 1i64 << 51);
-                        let quiet = self.b.ins().bitcast(types::F64, cranelift_codegen::ir::MemFlags::new(), quiet);
-                        let nan = self.b.ins().fcmp(FloatCC::Unordered, v.v, v.v);
-                        self.b.ins().select(nan, quiet, v.v)
+                        self.wide32(v)
                     }
                     Ty::Flt(_) => v.v,
                     Ty::Bool => return None,
@@ -517,11 +597,10 @@ impl Lo<'_, '_> {
             }
             Some(FloatTy::F32) => Some(match v.ty {
                 Ty::Int(_) => self.int_to_f32(v),
-                // `f32 as f32` is the identity on a NaN and rounds anything else
-                Ty::Flt(FloatTy::F32) if v.r32 => v,
-                Ty::Flt(FloatTy::F32) => Val::of(self.keep_nan_round32(v.v), Ty::Flt(FloatTy::F32)),
+                // `f32 as f32` is the identity
+                Ty::Flt(FloatTy::F32) => v,
                 // an f64 or an open literal narrows with the hardware rounding (a NaN is quieted)
-                Ty::Flt(_) => Val::f32(self.round32(v.v)),
+                Ty::Flt(_) => Val::f32(self.narrow(v.v)),
                 Ty::Bool => return None,
             }),
             _ => None,
@@ -558,14 +637,17 @@ impl Lo<'_, '_> {
         match type_is_float(&ty) {
             Some(FloatTy::F64) => Some(match v.ty {
                 Ty::Int(IntTy::Lit) => Val::of(self.b.ins().fcvt_from_sint(types::F64, v.v), Ty::Flt(FloatTy::F64)),
+                // the walker relabels the carrier
+                Ty::Flt(FloatTy::F32) => Val::of(self.carrier(v.v, v.r32), Ty::Flt(FloatTy::F64)),
                 Ty::Flt(_) => Val::of(v.v, Ty::Flt(FloatTy::F64)),
                 _ => v,
             }),
             // `coerce` to f32: an integer literal converts once; a float is rounded, a NaN kept (`round_f32_carrier`)
             Some(FloatTy::F32) => Some(match v.ty {
                 Ty::Int(IntTy::Lit) => self.int_to_f32(v),
-                Ty::Flt(_) if v.r32 => Val::f32(v.v),
-                Ty::Flt(_) => Val::of(self.keep_nan_round32(v.v), Ty::Flt(FloatTy::F32)),
+                Ty::Flt(FloatTy::F32) => v,
+                // a literal is no NaN; an open expression may be one, which `coerce` keeps
+                Ty::Flt(_) => Val::of(self.narrow_exact(v.v), Ty::Flt(FloatTy::F32)),
                 _ => v,
             }),
             Some(_) => None,
@@ -589,7 +671,7 @@ impl Lo<'_, '_> {
                 Val::of(v.v, Ty::Int(ot))
             }
             // a literal assigned to an f32 place is rounded to f32 (`n as f32 as f64`); an integer literal converts once
-            (Ty::Flt(FloatTy::F32), Ty::Flt(FloatTy::Lit)) => Val::f32(self.round32(v.v)),
+            (Ty::Flt(FloatTy::F32), Ty::Flt(FloatTy::Lit)) => Val::f32(self.narrow(v.v)),
             (Ty::Flt(FloatTy::F32), Ty::Int(IntTy::Lit)) => self.int_to_f32(v),
             (Ty::Flt(ot), Ty::Flt(FloatTy::Lit)) => Val::of(v.v, Ty::Flt(ot)),
             (Ty::Flt(ot), Ty::Int(IntTy::Lit)) => Val::of(self.b.ins().fcvt_from_sint(types::F64, v.v), Ty::Flt(ot)),
@@ -609,20 +691,28 @@ impl Lo<'_, '_> {
         }
         let v = self.expr(object)?;
         let Ty::Flt(t) = v.ty else { return None };
+        let f32 = t == FloatTy::F32;
         let r = match method {
             "sqrt" => self.b.ins().sqrt(v.v),
-            "abs" => self.b.ins().fabs(v.v),
+            "abs" => return Some(Val { v: self.b.ins().fabs(v.v), ty: v.ty, k: None, r32: v.r32 }),
             "floor" => self.b.ins().floor(v.v),
             "ceil" => self.b.ins().ceil(v.v),
             "trunc" => self.b.ins().trunc(v.v),
             // test-only mutant `f32nearest` (debug builds): ties to even, where `round` is half away from zero
-            "round" if t == FloatTy::F32 && mutant(self.it, "f32nearest") => self.b.ins().nearest(v.v),
-            "round" => self.call("round", rt::round as *const () as usize, &[v.v], true, false),
+            "round" if f32 && mutant(self.it, "f32nearest") => self.b.ins().nearest(v.v),
+            "round" => {
+                let x = if f32 { self.carrier(v.v, v.r32) } else { v.v };
+                let r = self.call("round", rt::round as *const () as usize, &[x], true, false);
+                // the walker's `fl`: the f64 function of the carrier, rounded to f32 with a NaN kept
+                if f32 {
+                    return Some(Val::of(self.narrow_exact(r), v.ty));
+                }
+                r
+            }
             _ => return None,
         };
-        // the walker's `fl`: the f64 function of the carrier, rounded to f32 with a NaN kept
-        let r = if t == FloatTy::F32 { self.keep_nan_round32(r) } else { r };
-        Some(Val::of(r, v.ty))
+        // an f32 `sqrt` rounds once, as the walker's f64 one and its rounding do (f32-scalars.md); the others are exact
+        Some(Val { v: r, ty: v.ty, k: None, r32: f32 })
     }
 
     /// An expression statement: `v.push(x)` on a `Vec` local, `m.insert(k, x)` on a map local.
@@ -667,7 +757,8 @@ impl Lo<'_, '_> {
             let nz = self.b.ins().uextend(types::I64, nz);
             self.b.ins().istore8(flags, nz, addr, 0);
         } else {
-            self.b.ins().store(flags, bits, addr, 0);
+            let e = self.element(x, bits);
+            self.b.ins().store(flags, e, addr, 0);
         }
         let n = self.b.ins().iadd_imm(plen, 1);
         self.b.ins().store(flags, n, self.ctx, rt::PLEN);
@@ -683,6 +774,17 @@ impl Lo<'_, '_> {
         self.b.switch_to_block(join);
         self.b.seal_block(join);
         Some(())
+    }
+
+    /// The variable an index expression names, when it is one.
+    fn index_var(&self, index: E) -> Option<(usize, &'static str)> {
+        match index {
+            Expression::Identifier { name, .. } => match self.lookup(name) {
+                Some(Bind::Var(id)) => Some((*id, name.as_str())),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// `v[i]`, `v[i].f` or `s.f` on locals holding a `Vec` / struct.
@@ -706,19 +808,14 @@ impl Lo<'_, '_> {
                 shape.nested_field(outer, field)?;
                 let i = self.expr(index)?;
                 matches!(i.ty, Ty::Int(_)).then_some(())?;
-                Target::Nested(slot, shape, i, outer.as_str(), field.as_str())
+                let var = self.index_var(index);
+                Target::Nested(slot, shape, i, outer.as_str(), field.as_str(), var)
             }
             Expression::FieldAccess { object: Expression::Index { object, index, .. }, field, .. } => {
                 let (slot, Class::Vec(Elem::Struct(shape))) = handle(self, object)? else { return None };
                 let i = self.expr(index)?;
                 matches!(i.ty, Ty::Int(_)).then_some(())?;
-                let var = match index {
-                    Expression::Identifier { name, .. } => match self.lookup(name) {
-                        Some(Bind::Var(id)) => Some((*id, name.as_str())),
-                        _ => None,
-                    },
-                    _ => None,
-                };
+                let var = self.index_var(index);
                 Target::IndexField(slot, shape, i, field.as_str(), var)
             }
             Expression::FieldAccess { object, field, .. } => {
@@ -731,13 +828,15 @@ impl Lo<'_, '_> {
 
     /// Read a target (its type is the one seen at entry; another one leaves the loop).
     fn load(&mut self, t: &Target) -> Option<Val> {
-        let mut rounded = false;
         let (r, ty) = match t {
             Target::Index(slot, Elem::Scalar(ty), i) => {
                 let a = [*slot as i64, code(i.ty), code(*ty)].map(|c| self.k(c));
                 let helper = |lo: &mut Self| lo.call("index_get", rt::index_get as *const () as usize, &[a[0], i.v, a[1], a[2]], false, true);
                 match rt::view_elem(*ty) {
-                    Some(size) if !self.it.fast_off("packedread") => (self.view_load(*slot, i, *ty, size, helper), *ty),
+                    Some(size) if !self.it.fast_off("packedread") => {
+                        self.f32ops |= *ty == Ty::Flt(FloatTy::F32);
+                        return Some(Val::of(self.view_load(*slot, i, *ty, size, helper), *ty));
+                    }
                     _ => (helper(self), *ty),
                 }
             }
@@ -745,41 +844,25 @@ impl Lo<'_, '_> {
                 let (hint, ty) = shape.field(f)?;
                 let id = shape.fields[hint].0.as_ptr() as i64;
                 let a = [*slot as i64, code(i.ty), f.as_ptr() as i64, f.len() as i64, hint as i64, id, code(ty)].map(|c| self.k(c));
+                // the helper's value is whatever the walker holds: a cell that holds no f32 leaves the loop (`kinds::bits`)
                 let helper = |lo: &mut Self| Some(lo.call("index_field_get", rt::index_field_get as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], a[5], a[6]], false, true));
                 let row = Row { slot: *slot, shape, hint, ty, index: *var, nest: None };
-                if !self.row_ok(&row) {
-                    (helper(self)?, ty)
-                } else {
-                    // An f32 cell read through a view holds an f32 (`rows::fill` built the view only over such cells,
-                    // and a store through it keeps them so: `store`), so the value is known rounded. The helper's
-                    // value is whatever the walker holds: checked here, and the loop is left when it is not an f32
-                    // (docs/design/interp-soundness/f32-cell-rounded.md). `nofast-f32cellround` (debug builds) marks
-                    // nothing; test-only mutants: `f32cellslow` trusts the helper's value, `f32cellf64` marks an f64
-                    // cell too.
-                    let trust = ty == Ty::Flt(FloatTy::F32) && !self.it.fast_off("f32cellround");
-                    let check = trust && !mutant(self.it, "f32cellslow");
-                    rounded = trust || (ty == Ty::Flt(FloatTy::F64) && mutant(self.it, "f32cellf64"));
-                    let slow = |lo: &mut Self| {
-                        let r = helper(lo)?;
-                        if check {
-                            let x = lo.from_bits(r, ty);
-                            let ok = lo.fixed32(x);
-                            let bad = lo.b.ins().icmp_imm(IntCC::Equal, ok, 0);
-                            lo.bail_if(bad);
-                        }
-                        Some(r)
-                    };
-                    (self.row_load(&row, i, slow)?, ty)
+                if self.row_ok(&row) {
+                    return self.row_value(&row, i, helper);
                 }
+                (helper(self)?, ty)
             }
-            Target::Nested(slot, shape, i, outer, f) => {
+            Target::Nested(slot, shape, i, outer, f, var) => {
                 let (j, hint, ty) = shape.nested_field(outer, f)?;
                 let idx = self.row_shape(*slot, shape);
                 let plan = &*self.row_shapes[idx].1 as *const rows::RowPlan as i64;
                 let a = [*slot as i64, code(i.ty), plan, j as i64, hint as i64, code(ty)].map(|c| self.k(c));
                 let helper = |lo: &mut Self| Some(lo.call("index_nested_get", rt::index_nested_get as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], a[5]], false, true));
-                let row = Row { slot: *slot, shape, hint: self.nested_hint(shape, j, hint), ty, index: None, nest: Some(j) };
-                (if self.row_ok(&row) { self.row_load(&row, i, helper)? } else { helper(self)? }, ty)
+                let row = Row { slot: *slot, shape, hint: self.nested_hint(shape, j, hint), ty, index: *var, nest: Some(j) };
+                if self.row_ok(&row) {
+                    return self.row_value(&row, i, helper);
+                }
+                (helper(self)?, ty)
             }
             Target::Field(slot, shape, f) => {
                 let (hint, ty) = shape.field(f)?;
@@ -790,25 +873,28 @@ impl Lo<'_, '_> {
             _ => return None,
         };
         self.f32ops |= ty == Ty::Flt(FloatTy::F32);
-        let v = self.from_bits(r, ty);
-        self.f32cell |= rounded;
-        Some(Val { v, ty, k: None, r32: rounded })
+        Some(Val::of(self.from_bits(r, ty), ty))
     }
 
-    /// The bits a store of `x` leaves in `row`'s cell: `x`'s own, except an open literal stored into an f32 field, which
-    /// the walker's `retag` rounds to f32 (`n as f32 as f64`; docs/design/interp-soundness/f32-rows.md). An f32 value is
-    /// stored as it is: the walker does not round it either.
-    fn row_cell(&mut self, row: &Row, x: Val, bits: V) -> V {
-        if row.ty != Ty::Flt(FloatTy::F32) {
-            return bits;
+    /// `row`'s field of element `i`, through its view (`lower_rows.rs`). An f32 cell is used as it is loaded: no rounding
+    /// (the counter `f32cellround`; docs/design/interp-soundness/f32-cell-rounded.md).
+    fn row_value(&mut self, row: &Row, i: &Val, helper: impl FnOnce(&mut Self) -> Option<V>) -> Option<Val> {
+        let mut v = self.row_load(row, i, helper)?;
+        let f32 = row.ty == Ty::Flt(FloatTy::F32);
+        self.f32ops |= f32;
+        self.f32cell |= f32 && !self.it.fast_off("f32cellround");
+        // test-only mutant `f32cellf64` (debug builds): an f64 cell read as an f32 one
+        if row.ty == Ty::Flt(FloatTy::F64) && mutant(self.it, "f32cellf64") {
+            let n = self.b.ins().fdemote(types::F32, v);
+            v = self.b.ins().fpromote(types::F64, n);
         }
-        self.f32ops = true;
-        // test-only mutant `f32rowlit` (debug builds): the literal's f64 bits go into the cell unrounded
-        if x.ty == Ty::Flt(FloatTy::Lit) && !mutant(self.it, "f32rowlit") {
-            let r = self.round32(x.v);
-            return self.to_bits(r, row.ty);
-        }
-        bits
+        Some(Val::of(v, row.ty))
+    }
+
+    /// Test-only mutants (debug builds): the f64 `x` as an f32, rounded toward zero.
+    pub(super) fn chopped(&mut self, x: V) -> V {
+        let x = self.chop(x);
+        self.b.ins().fdemote(types::F32, x)
     }
 
     /// The position of `v[i].a.f`'s cell in `a`'s field array (`a` = `shape.nested[j]`).
@@ -841,20 +927,11 @@ impl Lo<'_, '_> {
                     lo.call("index_field_set", rt::index_field_set as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], a[5], bits, xt], false, true);
                 };
                 match shape.fields[hint].1.map(|ty| Row { slot: *slot, shape, hint, ty, index: *var, nest: None }) {
-                    Some(row) if self.row_store_ok(&row, x.ty) => {
-                        let cell = self.row_cell(&row, x, bits);
-                        // An f32 value not known rounded (a variable) goes into the cell in place only when it is an
-                        // f32: loads through the view trust the cell. Otherwise the helper stores it, which drops
-                        // the views (docs/design/interp-soundness/f32-cell-rounded.md). Test-only mutant
-                        // `f32cellstore` (debug builds): stored unchecked.
-                        let unknown = row.ty == Ty::Flt(FloatTy::F32) && x.ty == Ty::Flt(FloatTy::F32) && !x.r32;
-                        let guard = (unknown && !mutant(self.it, "f32cellstore")).then(|| self.fixed32(x.v));
-                        self.row_store(&row, i, cell, guard, helper)?
-                    }
+                    Some(row) if self.row_store_ok(&row, x.ty) => self.row_store(&row, i, x, helper)?,
                     _ => helper(self),
                 }
             }
-            Target::Nested(slot, shape, i, outer, f) => {
+            Target::Nested(slot, shape, i, outer, f, var) => {
                 let (j, hint, ty) = shape.nested_field(outer, f)?;
                 let idx = self.row_shape(*slot, shape);
                 let plan = &*self.row_shapes[idx].1 as *const rows::RowPlan as i64;
@@ -862,11 +939,9 @@ impl Lo<'_, '_> {
                 let helper = |lo: &mut Self| {
                     lo.call("index_nested_set", rt::index_nested_set as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], bits, xt], false, true);
                 };
-                let row = Row { slot: *slot, shape, hint: self.nested_hint(shape, j, hint), ty, index: None, nest: Some(j) };
+                let row = Row { slot: *slot, shape, hint: self.nested_hint(shape, j, hint), ty, index: *var, nest: Some(j) };
                 if self.row_store_ok(&row, x.ty) {
-                    let cell = self.row_cell(&row, x, bits);
-                    // a nested cell is never loaded as known rounded (`load`), so no guard
-                    self.row_store(&row, i, cell, None, helper)?
+                    self.row_store(&row, i, x, helper)?
                 } else {
                     helper(self)
                 }
@@ -879,6 +954,16 @@ impl Lo<'_, '_> {
             }
         }
         Some(())
+    }
+
+    /// What an eight-byte element of a packed vector holds for `x` (`bits`: its encoding): a vector of `f32`s holds the
+    /// walker's carriers.
+    fn element(&mut self, x: Val, bits: V) -> V {
+        if x.ty == Ty::Flt(FloatTy::F32) {
+            self.carrier(x.v, x.r32)
+        } else {
+            bits
+        }
     }
 
     /// `v[i]` of a packed vector: when the slot's view (`rt::View`, store or read; the helper fills a read one) has this
@@ -897,7 +982,7 @@ impl Lo<'_, '_> {
         let inside = self.b.ins().icmp(IntCC::UnsignedLessThan, i.v, len);
         let hit = self.b.ins().band(same, inside);
         let (fast, slow, join) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
-        let r = self.b.append_block_param(join, types::I64);
+        let r = self.b.append_block_param(join, super::lower::cty(ty));
         self.b.ins().brif(hit, fast, &[], slow, &[]);
         self.b.switch_to_block(fast);
         self.b.seal_block(fast);
@@ -905,14 +990,27 @@ impl Lo<'_, '_> {
         let k = if mutant(self.it, "viewreadidx") { self.b.ins().iconst(types::I64, 0) } else { i.v };
         let off = self.b.ins().imul_imm(k, size);
         let addr = self.b.ins().iadd(ptr, off);
-        let x = if size == 1 { self.b.ins().uload8(types::I64, flags, addr, 0) } else { self.b.ins().load(types::I64, flags, addr, 0) };
+        let (x, exact) = match ty {
+            Ty::Bool => (self.b.ins().load(types::I8, flags, addr, 0), None),
+            // the walker's carrier: an f32, or a value no f32 equals (or a signalling NaN), which the helper decides
+            Ty::Flt(FloatTy::F32) => {
+                let d = self.b.ins().load(types::F64, flags, addr, 0);
+                let n = self.b.ins().fdemote(types::F32, d);
+                (n, Some(self.exact32(d, n)))
+            }
+            ty => (self.b.ins().load(super::lower::cty(ty), flags, addr, 0), None),
+        };
         let n = self.b.ins().load(types::I64, flags, self.ctx, rt::VIEW_READS);
         let n = self.b.ins().iadd_imm(n, 1);
         self.b.ins().store(flags, n, self.ctx, rt::VIEW_READS);
-        self.b.ins().jump(join, &[x.into()]);
+        match exact {
+            Some(ok) => self.b.ins().brif(ok, join, &[x.into()], slow, &[]),
+            None => self.b.ins().jump(join, &[x.into()]),
+        };
         self.b.switch_to_block(slow);
         self.b.seal_block(slow);
         let y = helper(self);
+        let y = self.from_bits(y, ty);
         self.b.ins().jump(join, &[y.into()]);
         self.b.switch_to_block(join);
         self.b.seal_block(join);
@@ -942,7 +1040,8 @@ impl Lo<'_, '_> {
         if size == 1 {
             self.b.ins().istore8(flags, bits, addr, 0);
         } else {
-            self.b.ins().store(flags, bits, addr, 0);
+            let e = self.element(x, bits);
+            self.b.ins().store(flags, e, addr, 0);
         }
         let n = self.b.ins().load(types::I64, flags, self.ctx, rt::VIEW_STORES);
         let n = self.b.ins().iadd_imm(n, 1);

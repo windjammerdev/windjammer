@@ -1,0 +1,159 @@
+// f32 fields of a Vec of structs over every kind of value, in loops machine code runs on packed elements
+// (docs/design/interp-soundness/f32-packed-rows.md): a generator fills the fields with random bit patterns (tiny, huge
+// and subnormal ones included) and chosen ones (signed zeros, infinities, NaNs, the largest and smallest numbers), and
+// every arithmetic operation, comparison and cast runs over them. A sum that rounds once, at the end, a product that
+// overflows only in f32, a subnormal result: all bits must be the walker's and compiled Rust's.
+struct V2 {
+    x: f32,
+    y: f32,
+}
+
+struct Cell {
+    a: f32,
+    b: f32,
+    r: f32,
+    in2: V2,
+    d: f64,
+    n: int,
+    k: i32,
+    hit: bool,
+}
+
+fn u(b: u32) -> u32 {
+    b
+}
+
+fn next(s: int) -> int {
+    (s * 1103515245 + 12345) % 2147483648
+}
+
+// a number: the program never prints which NaN an operation of two NaNs makes
+fn bits(v: f32) -> int {
+    if v != v { return -1 }
+    v.to_bits() as int
+}
+
+fn special(i: int) -> f32 {
+    let k = i % 16
+    if k == 0 { return 0.0 }
+    if k == 1 { return -0.0 }
+    if k == 2 { return f32::from_bits(u(0x7f800000)) }
+    if k == 3 { return f32::from_bits(u(0xff800000)) }
+    if k == 4 { return f32::from_bits(u(0x7fc00000)) }
+    if k == 5 { return f32::from_bits(u(0x7f7fffff)) }
+    if k == 6 { return f32::from_bits(u(0xff7fffff)) }
+    if k == 7 { return f32::from_bits(u(0x00000001)) }
+    if k == 8 { return f32::from_bits(u(0x007fffff)) }
+    if k == 9 { return f32::from_bits(u(0x00800000)) }
+    if k == 10 { return f32::from_bits(u(0x3f800001)) }
+    if k == 11 { return f32::from_bits(u(0x33800000)) }
+    if k == 12 { return f32::from_bits(u(0x5f000000)) }
+    if k == 13 { return f32::from_bits(u(0xdf000001)) }
+    if k == 14 { return 16777217.0 }
+    -1.0
+}
+
+fn fill(n: int, seed: int) -> Vec<Cell> {
+    let mut v: Vec<Cell> = Vec::new()
+    let mut s = seed
+    let mut i = 0
+    while i < n {
+        s = next(s)
+        let a = f32::from_bits((s * 2 + i % 2) as u32)
+        s = next(s)
+        let b = ((s % 2000001) as f32) * 0.001 - 1000.0
+        let mut c = Cell { a: a, b: b, r: 0.0, in2: V2 { x: b, y: a }, d: 0.1, n: s % 1000, k: 7, hit: i % 3 == 0 }
+        if i % 5 == 0 {
+            c.a = special(i / 5)
+            c.b = special(i / 80)
+        }
+        v.push(c)
+        i += 1
+    }
+    v
+}
+
+// each operation on its own: the hash sees every result's bits
+fn ops(v: Vec<Cell>) -> int {
+    let n = v.len()
+    let mut h = 17
+    let mut op = 0
+    while op < 9 {
+        let mut i = 0
+        while i < n {
+            if op == 0 { v[i].r = v[i].a + v[i].b }
+            if op == 1 { v[i].r = v[i].a - v[i].b }
+            if op == 2 { v[i].r = v[i].a * v[i].b }
+            if op == 3 { v[i].r = v[i].a / v[i].b }
+            if op == 4 { v[i].r = v[i].a.abs().sqrt() }
+            if op == 5 { v[i].r = -v[i].a }
+            if op == 6 { v[i].r = v[i].a * 0.1 + 0.3 }
+            if op == 7 { v[i].r = (v[i].a as f64 * 1.1) as f32 }
+            if op == 8 { v[i].r = v[i].n as f32 / 3.0 }
+            i += 1
+        }
+        let mut j = 0
+        while j < n {
+            h = (h * 31 + bits(v[j].r)) % 1000000007
+            j += 1
+        }
+        println("op ${op} ${h}")
+        op += 1
+    }
+    h
+}
+
+// one rounding for each operation: rounded once at the end, this prints other bits
+fn chain(v: Vec<Cell>) {
+    let n = v.len()
+    let mut i = 0
+    while i < n {
+        let t = v[i].b * 1.7 - v[i].in2.x * 0.3 + 0.7
+        v[i].in2.x = (t * t + v[i].b * v[i].b).sqrt() * 0.33 - v[i].in2.x / 7.0
+        v[i].in2.y = v[i].in2.x + v[i].in2.x * v[i].b * 0.01
+        v[i].d += v[i].in2.x as f64
+        v[i].k += (v[i].b * 0.25) as i32 % 100
+        v[i].hit = v[i].in2.x < v[i].b
+        i += 1
+    }
+}
+
+fn compares(v: Vec<Cell>) -> int {
+    let n = v.len()
+    let mut c = 0
+    let mut i = 0
+    while i < n {
+        if v[i].a < v[i].b { c += 1 }
+        if v[i].a <= v[i].b { c += 10 }
+        if v[i].a > v[i].b { c += 100 }
+        if v[i].a >= v[i].b { c += 1000 }
+        if v[i].a == v[i].b { c += 10000 }
+        if v[i].a != v[i].b { c += 100000 }
+        if v[i].a < 0.1 { c += 3 }
+        i += 1
+    }
+    c
+}
+
+fn main() {
+    let mut seed = 1
+    while seed < 5 {
+        let mut v = fill(331, seed * 7919)
+        println("seed ${seed} ${ops(v)} ${compares(v)}")
+        let mut s = 0
+        while s < 300 {
+            chain(v)
+            s += 1
+        }
+        let mut h = 7
+        let mut hits = 0
+        for c in v {
+            h = (h * 31 + bits(c.in2.x)) % 1000000007
+            h = (h * 31 + bits(c.in2.y)) % 1000000007
+            h = (h * 31 + c.k as int) % 1000000007
+            if c.hit { hits += 1 }
+        }
+        println("chain ${h} ${hits} ${bits(v[11].in2.x)} ${bits(v[12].in2.y)} ${v[13].k} ${v[14].hit}")
+        seed += 1
+    }
+}

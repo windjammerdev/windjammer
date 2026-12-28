@@ -64,33 +64,55 @@ impl Lo<'_, '_> {
     /// per-run flags at the preheader (`vbind_enter`). `cond`: a `while` loop's condition (`bounds_elide.rs`).
     pub(super) fn loop_versioned(&mut self, cond: Option<E>, body: &'static [S], once: impl FnMut(&mut Self) -> Option<()>) -> Option<()> {
         let mark = self.vbind_enter(body.as_ptr() as usize);
+        self.exact_loop();
         let r = self.loop_rows(cond, body, once);
+        self.exact_unloop();
         self.vcache.truncate(mark);
         r
     }
 
-    /// The unit's own loop (`unit_loop`, `unit_for`; its preheader is the unit entry): never versioned, but pass A
-    /// records it (key: its body) so its vector guards can be hoisted like a statement loop's.
-    pub(super) fn root_loop(&mut self, body: &'static [S], f: impl FnOnce(&mut Self) -> Option<()>) -> Option<()> {
+    /// The unit's own loop (`unit_loop`, `unit_for`; its preheader is the unit entry), lowered with `once`, which leaves
+    /// through exits only: recorded and versioned like a statement loop (switch `nofast-roothoist`, debug builds: one copy,
+    /// as before). Its vector guards are hoisted like a statement loop's.
+    pub(super) fn root_loop(&mut self, cond: Option<E>, body: &'static [S], mut once: impl FnMut(&mut Self) -> Option<()>) -> Option<()> {
         let key = body.as_ptr() as usize;
-        debug_assert!(self.mode != Mode::Fast && self.hrows.is_empty(), "a root loop is never versioned nor inside a fast copy");
+        debug_assert!(self.mode != Mode::Fast && self.hrows.is_empty(), "a root loop is never inside a fast copy");
+        // the unit's entry: nothing jumps to it
+        let entry = self.b.current_block()?;
+        self.b.seal_block(entry);
         if self.mode == Mode::Analyze {
             self.active.push((key, Default::default()));
-            let r = f(self);
+            let r = once(self);
             if let Some((k, mut l)) = self.active.pop() {
-                if !l.vbind.is_empty() {
-                    // its rows are of no use (the unit's own loop has no fast copy)
+                if self.it.fast_off("roothoist") {
                     l.rows.clear();
                     l.cands.clear();
+                }
+                if !l.vbind.is_empty() || !l.rows.is_empty() {
                     self.record(k, l);
                 }
             }
             return r;
         }
         let mark = self.vbind_enter(key);
-        let r = f(self);
+        let r = if self.mode == Mode::Version && self.root_versioned(key) {
+            self.versions(cond, body, true, once)
+        } else {
+            once(self)
+        };
         self.vcache.truncate(mark);
         r
+    }
+
+    /// Is the unit's own loop `key` worth two copies? Its preheader runs once per entry of the unit, so a view that cannot
+    /// be built there leaves the whole run to the slow copy: only rows packed for good (`rowpack.rs`) are always there, a
+    /// table of element addresses is paid for by the accesses before it (`rows::CREDIT_PER_MISS`). A loop inside it that
+    /// can be versioned tries again at each of its own entries. An inlined step call exists only in the fast copy
+    /// (`inline_exact.rs`), so it needs one whatever the rows are.
+    fn root_versioned(&self, key: usize) -> bool {
+        let stable = |l: &LoopInfo| !l.unsafe_ && !l.rows.is_empty();
+        let Some(l) = self.info.get(&key).filter(|l| stable(l)) else { return false };
+        self.steps == super::inline_exact::Steps::Exact || (l.rows.iter().all(|(_, s)| s.layout().is_some()) && !self.info.iter().any(|(k, l)| *k != key && stable(l)))
     }
 
     /// Pass A: keep what loop `k` does. A body lowered twice (one callee inlined at two call sites) keeps the union of
@@ -195,6 +217,13 @@ impl Lo<'_, '_> {
             Mode::Version if self.info.get(&key).is_some_and(|l| !l.unsafe_ && !l.rows.is_empty()) => {}
             _ => return once(self),
         }
+        self.versions(cond, body, false, once)
+    }
+
+    /// The two copies of a loop pass A found view-stable, behind the preheader that builds and checks its row views.
+    /// `root`: the unit's own loop, whose copies leave through exits (nothing follows them).
+    fn versions(&mut self, cond: Option<E>, body: &'static [S], root: bool, mut once: impl FnMut(&mut Self) -> Option<()>) -> Option<()> {
+        let key = body.as_ptr() as usize;
         let rows: Vec<(usize, Shape)> = self.info[&key].rows.clone();
         let flags = MemFlags::trusted();
         let plan: Vec<(usize, usize, i64, i32)> = rows
@@ -232,7 +261,7 @@ impl Lo<'_, '_> {
         let (fast, slow, join) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
         // `fast` is sealed below after this one branch to it: nothing else enters the fast copy (`bounds_elide.rs`)
         debug_assert!(self.hrows.is_empty(), "a fast copy is entered only through its own preheader");
-        let facts = self.bnd_plan(cond, body, &plan);
+        let facts = self.bnd_plan(cond, body, &plan, root);
         if facts.is_empty() {
             self.b.ins().brif(ok, fast, &[], slow, &[]);
         } else {
@@ -269,7 +298,9 @@ impl Lo<'_, '_> {
         self.hidx.truncate(saved.1);
         self.natives = natives;
         r?;
-        self.b.ins().jump(join, &[]);
+        if !root {
+            self.b.ins().jump(join, &[]);
+        }
         // the slow copy: the ordinary code
         self.b.switch_to_block(slow);
         self.b.seal_block(slow);
@@ -278,6 +309,9 @@ impl Lo<'_, '_> {
         let r = once(self);
         self.mode = Mode::Version;
         r?;
+        if root {
+            return Some(());
+        }
         self.b.ins().jump(join, &[]);
         self.b.switch_to_block(join);
         self.b.seal_block(join);
@@ -299,7 +333,6 @@ impl Lo<'_, '_> {
             Some(l) => (l.cands.clone(), l.defs.clone()),
             None => return,
         };
-        let flags = MemFlags::trusted();
         for (slot, shape, name, islot) in cands {
             if islot == super::lower::NO_SLOT || defs.contains(&islot) {
                 continue;
@@ -317,9 +350,7 @@ impl Lo<'_, '_> {
             if self.bnd_elide_hoisted(id, slot, idx) {
                 // in range (`bounds_elide.rs`): the element's field array, unconditionally
                 self.bounds_oracle(v, len);
-                let k = self.b.ins().imul_imm(v, 8 * RowPlan::stride(&shape));
-                let entry = self.b.ins().iadd(tbl, k);
-                let fields = self.b.ins().load(types::I64, flags, entry, 0);
+                let fields = self.row_element(&shape, tbl, v);
                 self.hidx.push(HIdx { slot, idx, var: id, bad: None, fields });
                 continue;
             }
@@ -329,9 +360,7 @@ impl Lo<'_, '_> {
             self.b.ins().brif(bad, no, &[], yes, &[]);
             self.b.switch_to_block(yes);
             self.b.seal_block(yes);
-            let k = self.b.ins().imul_imm(v, 8 * RowPlan::stride(&shape));
-            let entry = self.b.ins().iadd(tbl, k);
-            let fields = self.b.ins().load(types::I64, flags, entry, 0);
+            let fields = self.row_element(&shape, tbl, v);
             self.b.def_var(out, fields);
             self.b.ins().jump(join, &[]);
             self.b.switch_to_block(no);
@@ -347,25 +376,23 @@ impl Lo<'_, '_> {
     }
 
     /// A row access in a fast copy: the preheader validated the view; the access checks the bound and loads the payload's address.
-    pub(super) fn row_access_fast(&mut self, row: &Row, i: &super::lower::Val, fast: impl FnOnce(&mut Self, V) -> Option<V>) -> Option<V> {
+    pub(super) fn row_access_fast(&mut self, row: &Row, i: &super::lower::Val, fast: impl FnOnce(&mut Self, super::lower_rows::At) -> Option<V>) -> Option<V> {
         let idx = self.row_plan(row);
         let Some((len, tbl)) = self.hrows.iter().find(|h| h.slot == row.slot && h.idx == idx).map(|h| (h.len, h.tbl)) else {
             self.broken = true;
             return None;
         };
-        let flags = MemFlags::trusted();
-        let (step, entry_off) = row.entry();
-        // a hoisted index holds the element's own field array: a nested row reads its table entry
-        let hoisted = row.index.filter(|_| row.nest.is_none()).map(|(v, _)| v).and_then(|v| self.hidx.iter().rev().find(|h| h.slot == row.slot && h.idx == idx && h.var == v)).map(|h| (h.bad, h.fields));
-        let fields = match hoisted {
-            Some((bad, fields)) => {
+        // a hoisted index holds the element's address (a nested row of a table view reads its own entry)
+        let hoisted = row.index.map(|(v, _)| v).and_then(|v| self.hidx.iter().rev().find(|h| h.slot == row.slot && h.idx == idx && h.var == v)).map(|h| (h.bad, h.fields));
+        let elem = match hoisted {
+            Some((bad, elem)) => {
                 if let Some(b) = bad {
                     self.bail_if(b);
                 }
-                fields
+                Some(elem)
             }
             None => {
-                let elide = row.nest.is_none() && row.index.is_some_and(|(v, _)| self.bnd_elide(v, row.slot, idx));
+                let elide = row.index.is_some_and(|(v, _)| self.bnd_elide(v, row.slot, idx));
                 if elide {
                     self.bounds_oracle(i.v, len); // proved in range (`bounds_elide.rs`)
                 } else {
@@ -373,14 +400,10 @@ impl Lo<'_, '_> {
                     let oob = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, i.v, len);
                     self.bail_if(oob);
                 }
-                let k = self.b.ins().imul_imm(i.v, step);
-                let entry = self.b.ins().iadd(tbl, k);
-                self.b.ins().load(types::I64, flags, entry, entry_off)
+                None
             }
         };
-        let lay = rows::layout();
-        let off = row.hint as i64 * lay.stride + if matches!(row.ty, Ty::Flt(_)) { lay.float } else { lay.int };
-        let addr = self.b.ins().iadd_imm(fields, off);
-        fast(self, addr)
+        let cell = self.row_at(row, tbl, i.v, elem);
+        fast(self, cell)
     }
 }
