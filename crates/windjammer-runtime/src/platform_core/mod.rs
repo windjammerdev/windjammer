@@ -4,7 +4,7 @@
 //!
 //! Each OS provides a whole item with the same signature; callers never branch on the OS.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Flush a file's or directory's data and metadata to the storage device (fsync). Windows opens no directory as a
 /// file, so a directory is a no-op there; a file needs write access to be flushed there.
@@ -44,4 +44,32 @@ pub fn open_device(name: &Path) -> Option<std::io::Result<std::fs::File>> {
 #[cfg(not(windows))]
 pub fn open_device(_name: &Path) -> Option<std::io::Result<std::fs::File>> {
     None
+}
+
+/// The system temporary directory for a target: the virtual `/tmp` on wasm32, where `std::env::temp_dir` panics (the
+/// interpreter, the compiled runtime and `std/env/mod.wj` all report the same `/tmp` there). `native` is only called
+/// when `wasm32` is false.
+pub fn temp_dir_on(wasm32: bool, native: impl FnOnce() -> PathBuf) -> PathBuf {
+    if wasm32 {
+        PathBuf::from("/tmp")
+    } else {
+        native()
+    }
+}
+
+/// The system temporary directory: the virtual `/tmp` on wasm32.
+#[cfg(target_arch = "wasm32")]
+pub fn system_temp_dir() -> PathBuf {
+    temp_dir_on(true, std::env::temp_dir)
+}
+
+/// The system temporary directory (`std::env::temp_dir`).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn system_temp_dir() -> PathBuf {
+    temp_dir_on(false, std::env::temp_dir)
+}
+
+/// The system temporary directory as text: the one body behind `std::env::temp_dir()` in compiled programs.
+pub fn temp_dir() -> String {
+    system_temp_dir().to_string_lossy().to_string()
 }

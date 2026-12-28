@@ -47,17 +47,9 @@ pub fn home_dir() -> Option<String> {
     get("HOME")
 }
 
-/// The temporary directory (`std::env::temp_dir`)
-#[cfg(not(target_arch = "wasm32"))]
-pub fn temp_dir() -> String {
-    std::env::temp_dir().to_string_lossy().to_string()
-}
-
-/// The temporary directory: the virtual `/tmp` on wasm32, where `std::env::temp_dir` panics
-#[cfg(target_arch = "wasm32")]
-pub fn temp_dir() -> String {
-    "/tmp".to_string()
-}
+/// The temporary directory (`std::env::temp_dir`; the virtual `/tmp` on wasm32, where std panics). The body lives in
+/// `platform_core`, which the interpreter includes too, so both report the same directory.
+pub use crate::platform_core::temp_dir;
 
 /// Get all environment variables
 pub fn vars() -> Vec<(String, String)> {

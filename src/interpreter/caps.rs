@@ -212,21 +212,9 @@ fn expand_allow_temp(spec: &str) -> Vec<String> {
 /// A fresh private directory under the system temp directory, removed when the guard is dropped.
 pub struct Scratch(PathBuf);
 
-/// The system temporary directory as the interpreter reports it: the virtual `/tmp` on wasm32, where
-/// `std::env::temp_dir` panics (the runtime's `env::temp_dir` and `std/env/mod.wj` declare the same `/tmp`, so the
-/// playground and the compiled path agree). `native` is only called off wasm32.
-pub(crate) fn temp_dir_on(wasm32: bool, native: impl FnOnce() -> PathBuf) -> PathBuf {
-    if wasm32 {
-        PathBuf::from("/tmp")
-    } else {
-        native()
-    }
-}
-
-/// [`temp_dir_on`] for the target this interpreter was built for.
-pub(crate) fn system_temp_dir() -> PathBuf {
-    temp_dir_on(cfg!(target_arch = "wasm32"), std::env::temp_dir)
-}
+// The system temporary directory as the interpreter reports it (the virtual `/tmp` on wasm32): one source shared with
+// the compiled runtime's `env::temp_dir`.
+pub(crate) use crate::platform::platform_core::system_temp_dir;
 
 impl Scratch {
     pub fn new() -> Option<Scratch> {
@@ -549,6 +537,8 @@ fn arg_text(v: Option<&Value>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::platform::platform_core::{temp_dir, temp_dir_on};
+
     /// wasm32 reports the virtual `/tmp` and never asks the host (`std::env::temp_dir` panics there): the closure
     /// panics, so a call through it fails the test. Off wasm32 the host's answer is used as is.
     #[test]
@@ -566,6 +556,8 @@ mod tests {
             std::env::temp_dir(),
             "this test target is not wasm32"
         );
+        // the compiled runtime's `env::temp_dir()` is this same body, as text
+        assert_eq!(temp_dir(), std::env::temp_dir().to_string_lossy().to_string());
     }
 
     use super::*;
