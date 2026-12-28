@@ -1,8 +1,9 @@
 //! The solver's struct field table for one file: a dependency crate's struct is keyed `{crate}::{Name}`, and a bare
 //! `Name` means the struct the file's root scope binds it to (`type_inference::import_scope`, the rule IntInference
 //! binds by). An inline module that binds the name to another struct (its own `struct`, another crate's by `use`)
-//! gets that struct under its scoped key (`import_scope::scoped_struct_key`), which the solver reads first for a
-//! literal written there, so each literal is typed from the declaration in scope where it is written. A name the root
+//! gets that struct under its scoped key (`import_scope::scoped_struct_key`), which the solver reads in place of the
+//! bare name for code written there (`import_scope::module_struct_view`), so each literal, field read and receiver is
+//! typed from the declaration in scope where it is written. A name the root
 //! leaves ambiguous gets no bare key; one an inline module leaves ambiguous gets an empty scoped entry: the solver
 //! leaves those literals open and the import-aware per-scope inference decides (or refuses them).
 
@@ -318,10 +319,61 @@ mod tests {
         let foo = import_scope::scoped_struct_key(&["foo".to_string()], "Eight");
         assert_eq!(a_of(&f, &foo), Some(Type::Bool));
         let (imported, defining) = (HashMap::new(), HashMap::new());
-        let found = crate::type_inference::struct_field_registry::lookup_struct_field_map(
-            &f, "Eight", &imported, &defining,
+        let lookup = |table: &FieldTypes| {
+            crate::type_inference::struct_field_registry::lookup_struct_field_map(
+                table, "Eight", &imported, &defining,
+            )
+            .and_then(|m| m.get("a"))
+            .cloned()
+        };
+        // The project's own `foo::Eight` beside the scoped key: the scoped key is no second suffix candidate.
+        let crates = two_crates();
+        let project: FieldTypes = f
+            .iter()
+            .filter(|(key, _)| {
+                !key.split_once("::")
+                    .is_some_and(|(root, _)| crates.contains_key(root))
+            })
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        assert!(project.contains_key(&foo));
+        assert_eq!(lookup(&project), Some(Type::Bool));
+        // With the crates' `vs::Eight` and `ws::Eight` (declared, never imported here), a bare `Eight` outside `foo`
+        // is three declarations: none is guessed. Inside `foo`, its module view reads foo's declaration.
+        assert_eq!(lookup(&f), None);
+        let view = import_scope::module_struct_view(&f, &["foo".to_string()])
+            .expect("foo has a scoped entry");
+        assert_eq!(a_of(&view, "Eight"), Some(Type::Bool));
+    }
+
+    #[test]
+    fn a_module_view_reads_the_scoped_entry_for_every_bare_lookup() {
+        let f = table(
+            "use vs::*\nmod m {\n    use ws::Eight\n    mod n {\n        fn g() {}\n    }\n}\nfn main() {}\n",
+            &two_crates(),
         );
-        assert_eq!(found.and_then(|m| m.get("a")).cloned(), Some(Type::Bool));
+        let m =
+            import_scope::module_struct_view(&f, &["m".to_string()]).expect("m binds ws's Eight");
+        assert_eq!(a_of(&m, "Eight"), Some(Type::Custom("u16".into())));
+        let (imported, defining) = (HashMap::new(), HashMap::new());
+        let found = crate::type_inference::struct_field_registry::lookup_struct_field_map(
+            &m, "Eight", &imported, &defining,
+        );
+        assert_eq!(
+            found.and_then(|e| e.get("a")).cloned(),
+            Some(Type::Custom("u16".into()))
+        );
+        assert_eq!(
+            import_scope::module_struct_view(&f, &[]),
+            None,
+            "the root reads the table as is"
+        );
+        let nested = ["m".to_string(), "n".to_string()];
+        assert_eq!(
+            import_scope::module_struct_view(&f, &nested),
+            None,
+            "m's entry is not n's"
+        );
     }
 
     #[test]

@@ -476,6 +476,22 @@ fn signature_lookup_for_call<'ast>(
     (lookup.into_owned(), None)
 }
 
+/// Whether a call names an extern function. The declaration decides: a resolved signature's `is_extern`; a
+/// module-qualified call resolved through the unqualified lookup chain (`by_lookup_chain`) trusts only that, never
+/// the callee's spelling.
+fn callee_is_extern(
+    gen: &CodeGenerator<'_>,
+    func_name: &str,
+    signature: &Option<crate::analyzer::FunctionSignature>,
+    by_lookup_chain: bool,
+) -> bool {
+    match signature {
+        Some(sig) => sig.is_extern,
+        None if by_lookup_chain && func_name.contains("::") => false,
+        None => unresolved_callee_is_extern(gen, func_name),
+    }
+}
+
 /// Extern detection for a callee no signature resolved (a resolved signature's `is_extern` is authoritative, and the
 /// caller decides that case from the declaration before asking here).
 fn unresolved_callee_is_extern(gen: &CodeGenerator<'_>, func_name: &str) -> bool {
@@ -944,13 +960,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         }
     }
 
-    // The declaration decides: a resolved signature's `is_extern`; a module-qualified call resolved through the
-    // unqualified lookup chain trusts only that, never the callee's spelling.
-    let is_extern_call = match &signature {
-        Some(sig) => sig.is_extern,
-        None if resolved_via_fallback && func_name.contains("::") => false,
-        None => unresolved_callee_is_extern(gen, func_name),
-    };
+    let is_extern_call = callee_is_extern(gen, func_name, &signature, resolved_via_fallback);
 
     let mut args: Vec<String> = super::argument_generation::collect_regular_function_arguments(
         gen, func_name, func_str.as_str(), arguments, &signature, resolved_via_fallback, is_extern_call,

@@ -551,20 +551,10 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         prelude_payload(callee).is_some() || self.variant_payload_fields(callee).is_some()
     }
 
-    /// The fields of the struct a literal `name { .. }` builds, by the declaration in scope where it is written: inside
-    /// an inline module that binds the bare name to another struct than the file's root does, that scope's entry
-    /// (`import_scope::scoped_struct_key`, laid down by `compiler::crate_struct_scope`); else the table's own key.
+    /// The fields of the struct a literal `name { .. }` builds, by the declaration in scope where it is written: the
+    /// walker's table is already the function's module view (`import_scope::module_struct_view`).
     fn struct_literal_fields(&self, name: &str) -> Option<&'a HashMap<String, Type>> {
-        let fields = self.struct_field_types?;
-        let module = &self.analyzed.module_path;
-        let scoped = (!module.is_empty() && !name.contains("::"))
-            .then(|| {
-                fields.get(&crate::type_inference::import_scope::scoped_struct_key(
-                    module, name,
-                ))
-            })
-            .flatten();
-        scoped.or_else(|| fields.get(name))
+        self.struct_field_types?.get(name)
     }
 
     /// `S { f: v }`: `v` has field `f`'s declared type; a field of a struct the walk cannot see is opaque.

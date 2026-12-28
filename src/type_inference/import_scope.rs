@@ -6,6 +6,7 @@
 //! (`compiler::crate_struct_scope`) both bind through `bind_scope`, so the two cannot disagree.
 
 use crate::parser::ast::core::Item;
+use crate::parser::ast::types::Type;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// How one consumer resolves the paths a `use` names.
@@ -39,6 +40,35 @@ pub(crate) struct ScopeBindings {
 /// from every `*::Eight` suffix or `m::*` prefix scan of the table: `{m::Eight}`.
 pub(crate) fn scoped_struct_key(module: &[String], name: &str) -> String {
     format!("{{{}::{name}}}", module.join("::"))
+}
+
+/// The struct table as code written inside the inline module `module` sees it: each name that module binds to another
+/// struct than the file's root does (its `scoped_struct_key` entry) stands in for the bare name, so every bare lookup
+/// made there (a literal, a field read, a receiver, a parameter's type) reads the declaration in scope; an ambiguous
+/// name's empty entry stays empty, and every other key is the table's own. None when the module has no scoped entry:
+/// the table is then read as it is (the root's binding, or a module that binds the name as the root does).
+pub(crate) fn module_struct_view(
+    fields: &HashMap<String, HashMap<String, Type>>,
+    module: &[String],
+) -> Option<HashMap<String, HashMap<String, Type>>> {
+    if module.is_empty() {
+        return None;
+    }
+    let scoped: Vec<(String, &HashMap<String, Type>)> = fields
+        .iter()
+        .filter_map(|(key, entry)| {
+            let name = key.rsplit("::").next()?.strip_suffix('}')?;
+            (scoped_struct_key(module, name) == *key).then(|| (name.to_string(), entry))
+        })
+        .collect();
+    if scoped.is_empty() {
+        return None;
+    }
+    let mut view = fields.clone();
+    for (name, entry) in scoped {
+        view.insert(name, entry.clone());
+    }
+    Some(view)
 }
 
 /// The structs `items` declare directly (not in nested modules).

@@ -499,6 +499,83 @@ fn a_named_import_inside_an_inline_module_does_not_shadow_the_root_glob() {
     );
 }
 
+// ---- reads inside an inline module that binds a struct name to another struct than the root (the solver) ----
+
+/// The two ways an inline module binds `Eight` to another struct than the root's `use vs::*` (vs's `a: u8`): it
+/// re-imports ws's `Eight` by name, or it declares its own. Either way its `a` is a `u16`.
+const MODULE_BINDINGS: [(&str, &str); 2] = [
+    ("re-imports ws::Eight", "    use ws::Eight\n"),
+    (
+        "declares its own Eight",
+        "    pub struct Eight {\n        pub a: u16,\n        pub b: u8,\n        pub h: Option<i64>,\n    }\n",
+    ),
+];
+
+/// Build `use vs::*` beside `mod m { <binding> <function> }` for each module binding, and assert the module's
+/// function types its literal from the module's `Eight` (`want`, a u16), never the root's (`not`, a u8).
+fn assert_module_reads_its_own_struct(function: &str, want: &str, not: &str) {
+    let crates = [("vs", VS_LIB, VS_SURFACE), ("ws", WS_LIB, WS_SURFACE)];
+    for (binding, items) in MODULE_BINDINGS {
+        let main = format!(
+            "use vs::*\n\nmod m {{\n{items}\n{function}\n}}\n\nfn main() {{\n    let e = Eight {{ a: 1, b: 2, h: Some(-4) }}\n}}\n"
+        );
+        let (built, rust, _tmp) = build_app(&crates, &main);
+        built.unwrap_or_else(|e| panic!("{binding}: the program builds: {e:#}"));
+        assert!(
+            rust.contains(want),
+            "{binding}: `{want}`, the width of m's Eight; got:\n{rust}"
+        );
+        assert!(
+            !rust.contains(not),
+            "{binding}: `{not}` is the root's Eight; got:\n{rust}"
+        );
+        assert!(
+            rust.contains("1_u8"),
+            "{binding}: the root literal keeps vs's Eight; got:\n{rust}"
+        );
+    }
+}
+
+/// A field read of a parameter (`e.a` with `e: Eight`): the declared type of m's `Eight.a`.
+#[test]
+fn a_field_read_inside_a_module_takes_the_modules_struct() {
+    assert_module_reads_its_own_struct(
+        "    pub fn f(e: Eight) -> u16 {\n        e.a + 41\n    }\n",
+        "41_u16",
+        "41_u8",
+    );
+}
+
+/// A method on a field (`e.a.max(43)`): the receiver's type is m's `Eight.a`, so the argument is a u16.
+#[test]
+fn a_method_receiver_inside_a_module_takes_the_modules_struct() {
+    assert_module_reads_its_own_struct(
+        "    pub fn g(e: Eight) -> u16 {\n        e.a.max(43)\n    }\n",
+        "43_u16",
+        "43_u8",
+    );
+}
+
+/// A field read of a loop element (`for e in es` with `es: Vec<Eight>`): the element's declared struct is m's.
+#[test]
+fn a_loop_elements_field_inside_a_module_takes_the_modules_struct() {
+    assert_module_reads_its_own_struct(
+        "    pub fn h(es: Vec<Eight>) -> u16 {\n        let mut t = 0\n        for e in es {\n            t = e.a + 44\n        }\n        t\n    }\n",
+        "44_u16",
+        "44_u8",
+    );
+}
+
+/// A struct literal inside the module: m's `Eight`, while the root's literal keeps vs's.
+#[test]
+fn a_struct_literal_inside_a_module_takes_the_modules_struct() {
+    assert_module_reads_its_own_struct(
+        "    pub fn k() -> Eight {\n        Eight { a: 45, b: 6, h: Some(-7) }\n    }\n",
+        "45_u16",
+        "45_u8",
+    );
+}
+
 /// The bare-name table read where no file's imports are known: a struct one crate declares (or two declare with the
 /// same fields, a re-export) has an entry; one two crates declare with different fields has none, never a merge.
 #[test]
