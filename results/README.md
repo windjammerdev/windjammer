@@ -55,22 +55,31 @@ All files are written by the PC verification flow. Key names are the contract.
 | `interp-heuristics.json` | `sites` | the heuristic-surface scan (every form that `tests/heuristic_surface_test.rs` counts) run over `src/interpreter` |
 | `interp-dogfood.json` | `ecosystem_failing`, `game_failing`, `tool_failing` | the ecosystem, flagship game and dogfood tool (editor) test suites, each run with `wj test --interpret` |
 | `interp-switch-qual.json` | `parity_ecosystem`, `parity_game`, `parity_tool` (kernels where the walker and the engine with both switches on disagree), `timing_regressions` | the switch-qualification run over the ecosystem, game and tool kernels |
-| `interp-vs-rust.json` | the keys of the section "interp-vs-rust.json keys" below (per-class totals `compute_interp_s`, `compute_rust_s`, `io_interp_s`, `io_rust_s`, `warmup_runs`, `measured_runs`); also `interp_total_s`, `rust_total_s` (sums over both classes), `library_pct_of_rust`, `compute_pct_of_rust` (geometric mean of the per-workload interpreter speed as a percent of compiled Rust), `compute_slower_than_node`, `workloads_measured`; top level `producer`, `valid` and `mode` (`measurement`; the scorecard refuses `valid` false and any other mode, e.g. `smoke`; an invalid run is written to `interp-vs-rust.invalid.json`, never here), `machine`, `os`, `date`, `commit`, per-class and per-workload detail | `wj run --interpret scripts/wj/interp_vs_rust.wj` (library/IO class and pure-compute class, each run interpreted, as a release build and under Node; the scorecard rows `ib_compute_vs_rust` (GREEN at 0.50) and `ib_io_vs_rust` (GREEN at 0.80) read it) |
+| `interp-vs-rust.json` | the keys of the section "interp-vs-rust.json keys" below: per-class totals `compute_interp_s`, `compute_rust_s`, `io_interp_s`, `io_rust_s`; top level `producer`, `valid` and `mode` (`measurement`; the scorecard refuses `valid` false and any other mode, e.g. `smoke`), `machine`, `commit`, and `machines`, the two whole measurements it was judged from | `wj run --interpret scripts/wj/interp_vs_rust.wj -- --verdict interp-vs-rust-macos.json interp-vs-rust-linux.json --out interp-vs-rust.json` (paths under `results/`); the scorecard rows `ib_compute_vs_rust` (GREEN at 0.50) and `ib_io_vs_rust` (GREEN at 0.80) read it |
+| `interp-vs-rust-macos.json`, `interp-vs-rust-linux.json`, `interp-vs-rust-windows.json` | one machine's measurement: `values` (the per-class totals above, `interp_total_s`, `rust_total_s`, `library_pct_of_rust`, `compute_pct_of_rust`, `compute_slower_than_node`, `workloads_measured`), `classes`, and per workload every iteration's time and checksum. An invalid run is written to `interp-vs-rust-<os>.invalid.json`, never here | `wj run --interpret scripts/wj/interp_vs_rust.wj` on that machine (library/IO class and pure-compute class, each row interpreted, as a release-built Rust twin and under Node) |
 
 ## interp-vs-rust.json keys
 
 Two classes. `compute` is the pure compute kernels; `io` is the library and I/O-heavy workloads (`LIBRARY` in the harness).
 Which kernel is in which class is one declared table, `workloads()` in `scripts/wj/interp_vs_rust.wj`; the file lists the
-result in `kernels`. Every figure is wall-clock seconds of the run alone (compile time is recorded apart), the median of
-`measured_runs` timed runs after `warmup_runs` discarded runs, summed over the class's kernels.
+result in `kernels`. Every figure is steady seconds per iteration. A program runs its kernel 10 times in one process and
+times each iteration itself; the first 3 are warm-up, the median of the other 7 is the process's figure, and the median of 3
+processes the row's. Compile time is recorded apart. The programs are `bench/interp/steady/<row>.wj` with a Rust and a Node twin
+under `twins/`, and the header of the harness lists what makes a run invalid.
+
+One machine measures, two give a verdict: `--verdict` takes a macOS file and a Linux or Windows file of the same commit, judges
+each on its own, and only then writes `interp-vs-rust.json`. Its per-class figures are those of the machine with the lower
+share, never an average.
 
 | Key | Where | Meaning |
 |---|---|---|
-| `compute_interp_s`, `compute_rust_s` | `values` | summed median seconds of the compute kernels, interpreted and compiled Rust (release build) |
+| `compute_interp_s`, `compute_rust_s` | `values` | summed steady seconds of the compute kernels, interpreted and compiled Rust (release build) |
 | `io_interp_s`, `io_rust_s` | `values` | the same for the library and I/O workloads |
-| `warmup_runs`, `measured_runs` | `values` | warm-up policy: that many runs of each kernel and engine are discarded, then that many are timed (a real run: 1 and 7) |
-| `kernels.compute`, `kernels.io` | top level | the kernel names in each class |
-| `machine`, `os`, `date` | top level | host name, operating system and UTC date of the run |
+| `workloads.<row>.interp`, `.rust`, `.node` | one machine's file | `steady_s`; per process `process_steady_s`, `spread_pct` and `settled_at` (the first iteration within 15% of the steady figure); `wall_s`; `outside_iterations_s`; and `processes`, the raw `iter_ns` and `checksums` with the `seed` |
+| `workloads.<row>.compile` | one machine's file | `interp_front_end_s` (what an interpreted process spends outside its iterations: start, parse, check, resolve) and `cargo_release_s` (building the Rust twin) |
+| `protocol` | one machine's file | `iterations`, `warmup` and `processes` of the run |
+| `kernels.compute`, `kernels.io` | one machine's file | the kernel names in each class |
+| `machine`, `os`, `arch`, `date` | top level | host name, operating system, processor architecture and UTC date of the run |
 | `quiet` | top level | true when the 1-minute load average was at most 1.5 at the start and the end; a loaded start also makes the run invalid |
 | `commit` | top level | the full sha of the head measured |
 
@@ -124,7 +133,7 @@ changes this table).
 | `interp-heuristics.json` | `wj run --interpret scripts/results/interp_results.wj -- heuristics`; writes `sites` through `scripts/results/results_write.wj`. Env: none | any OS; not timed | producer: this PR |
 | `interp-dogfood.json` | `wj run --interpret scripts/results/interp_results.wj -- dogfood`; runs `wj test --interpret` in each of the three suites and writes `ecosystem_failing`, `game_failing`, `tool_failing` through `scripts/results/results_write.wj`. Env: `WJ_ECOSYSTEM`, `WJ_GAME`, `WJ_TOOL` (checkouts of the ecosystem, the flagship game and the editor tool; set the variable or pass the flag, nothing is searched for; `--resolve-only` prints the three directories and writes nothing), `WJ_BIN`. A suite whose checkout is not found makes the run exit non-zero and write nothing | any OS; not timed | producer: this PR |
 | `interp-switch-qual.json` | `wj run --interpret scripts/results/interp_results.wj -- switch-qual`; runs each kernel with the walker and with the switched-on engine, compares output (parity) and CPU time (regressions), and writes `parity_ecosystem`, `parity_game`, `parity_tool`, `timing_regressions` through `scripts/results/results_write.wj`. Env: `WJ_GAME`, `WJ_TOOL`, `WJ_BIN` | **quiet machine** (it is timed); any OS | producer: this PR |
-| `interp-vs-rust.json` | `wj run --interpret scripts/results/interp_results.wj -- vs-rust --interp-s N --rust-s M` (records the two totals the benchmark harness measured; it never times anything itself); writes `interp_total_s`, `rust_total_s` through `scripts/results/results_write.wj`. Env: none | **quiet machine** for the harness runs that produce N and M, with compiled Rust available | producers: the harness `scripts/wj/interp_vs_rust.wj`, which writes the whole file, or `interp_results.wj vs-rust` for two totals |
+| `interp-vs-rust.json` | on each of two machines (macOS, and Linux or Windows) at one commit: `wj run --interpret scripts/wj/interp_vs_rust.wj` with the grants in its header, which writes `interp-vs-rust-<os>.json`; then its `--verdict FILE FILE --out results/interp-vs-rust.json` on both files. `wj run --interpret scripts/results/interp_results.wj -- vs-rust --interp-s N --rust-s M` still records two bare totals, which leave both scorecard rows MISSING. Env: none | two **quiet machines** with Node and cargo; about an hour each, most of it the rows furthest from Rust | producers: the harness `scripts/wj/interp_vs_rust.wj`, or `interp_results.wj vs-rust` for two totals |
 
 Names that mention the flagship engine stay generic in this public repository; the flow knows which private project they
 map to. The scorecard row for the web stage ends with `plan: <web_plan>`, so a reader finds the plan document without this

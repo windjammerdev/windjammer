@@ -279,7 +279,7 @@ impl Cx {
 }
 
 /// The direct sub-expressions of `e` (blocks are walked by the caller through `Block`).
-pub(super) fn children<'a, 'ast>(e: &'a Expression<'ast>) -> Vec<&'a Expression<'ast>> {
+pub(crate) fn children<'a, 'ast>(e: &'a Expression<'ast>) -> Vec<&'a Expression<'ast>> {
     match e {
         Expression::Literal { .. } | Expression::Identifier { .. } => vec![],
         Expression::Binary { left, right, .. } => vec![*left, *right],
