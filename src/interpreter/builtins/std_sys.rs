@@ -365,7 +365,9 @@ fn register_fs(r: &mut Registry) {
 
 fn register_process_and_random(r: &mut Registry) {
     r.func("process::pid", |_, _| Ok(Value::Int(std::process::id() as i128, IntTy::I64)));
-    r.func("process::run", |it, a| run_command(it, arg_str(&a, 0, "run")?.as_str(), &[]));
+    r.func("process::run", |it, a| {
+        run_command(it, arg_str(&a, 0, "run")?.as_str(), &[])
+    });
     r.func("process::run_with_args", |it, a| {
         let args: Vec<String> = it
             .to_items(arg(&a, 1, "run_with_args")?)?

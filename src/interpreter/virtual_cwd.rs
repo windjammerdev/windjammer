@@ -114,7 +114,10 @@ mod tests {
     /// back plain (this fails if the function stores the canonical path as is).
     #[test]
     fn a_verbatim_drive_path_is_stored_plain() {
-        assert_eq!(stored_cwd(PathBuf::from(r"\\?\C:\x\sub")), PathBuf::from(r"C:\x\sub"));
+        assert_eq!(
+            stored_cwd(PathBuf::from(r"\\?\C:\x\sub")),
+            PathBuf::from(r"C:\x\sub")
+        );
         assert_eq!(stored_cwd(PathBuf::from("/tmp/x")), PathBuf::from("/tmp/x"));
     }
 }
