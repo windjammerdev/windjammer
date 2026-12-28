@@ -524,6 +524,27 @@ fn a_release_frees_the_buffer() {
 }
 
 #[test]
+fn a_release_naming_an_unheld_buffer_still_frees_the_rest() {
+    // The unheld name comes first and again in the middle. A short-circuiting `.all()` over the names would stop at
+    // the first `false` and leave 1, 2 and 3 held, so the device count below would stay 6 instead of 0.
+    let root = spool("relall");
+    let (_w, held) = start_counting(&root, Fault::None, Caps::default());
+    let mut c = client::connect(&root).expect("connect");
+    for name in 1..=3 {
+        assert_eq!(upload(&mut c, name, floats(2)), Reply::Done);
+    }
+    assert_eq!(held.load(Ordering::SeqCst), 6);
+    let names = vec![9, 1, 8, 2, 3];
+    let r = send(&mut c, Request::Release { names });
+    assert_eq!(r, Reply::Err(Code::UnknownBuffer), "an unheld name fails");
+    assert_eq!(held.load(Ordering::SeqCst), 0, "every held name is freed");
+    for name in 1..=3 {
+        let r = read(&mut c, name, 2);
+        assert_eq!(r, Reply::Err(Code::UnknownBuffer), "buffer {name} is gone");
+    }
+}
+
+#[test]
 fn a_client_that_left_has_its_buffers_freed() {
     let root = spool("gone");
     let (_w, held) = start_counting(&root, Fault::None, Caps::default());

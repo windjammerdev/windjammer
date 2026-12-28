@@ -234,7 +234,7 @@ impl Packages {
                 None => format!("{} does not declare it: add it under [dependencies]", shown(&p.manifest)),
             };
             let mut e = semantic(format!(
-                "module `{head}` not resolved: `{}` calls `{full}` (dependency chain: {}); {why}",
+                "module `{head}` not resolved: `{}` calls `{full}` (dependency chain: {}); {why} [WJ0006]",
                 p.name,
                 self.chain(pkg)
             ));

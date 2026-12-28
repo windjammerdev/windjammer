@@ -24,6 +24,11 @@ pub struct JitSwitches {
     #[arg(long, value_name = "NAME", env = "WJ_JIT_MUTANT", hide = true)]
     pub jit_mutant: Option<String>,
 
+    /// Interpreted runs (resolved engine): inline a pure helper called in an expression (`s += get(v, i)`) into the
+    /// loop's machine code (on by default; `WJ_JIT_INLINE_PURE=0` turns it off)
+    #[arg(long, env = "WJ_JIT_INLINE_PURE", hide = true, action = clap::ArgAction::SetTrue, default_value = "true", value_parser = clap::builder::FalseyValueParser::new())]
+    pub jit_inline_pure: bool,
+
     /// Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code, or call it natively
     #[arg(long, env = "WJ_JIT_INLINE_STEP", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
     pub jit_inline_step: bool,
@@ -43,22 +48,23 @@ pub struct JitSwitches {
     pub gpu_spool: Option<PathBuf>,
 }
 
-/// The switches as a command line without them sets them (the writing-loop lowering is on by default).
+/// The switches as a command line without them sets them (the writing-loop lowering and the pure-helper inline are on by default).
 impl Default for JitSwitches {
     fn default() -> Self {
-        JitSwitches { jit_debug: false, for_mut_lower: true, jit_mutant: None, jit_inline_step: false, jit_shadow_check: false, gpu: "off".into(), gpu_spool: None }
+        JitSwitches { jit_debug: false, for_mut_lower: true, jit_mutant: None, jit_inline_pure: true, jit_inline_step: false, jit_shadow_check: false, gpu: "off".into(), gpu_spool: None }
     }
 }
 
 impl JitSwitches {
     /// Sets the switches on a fresh interpreter (every interpreter a command creates for a program or a test).
     pub fn apply(&self, it: &mut Interpreter) {
-        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_step, jit_shadow_check, gpu, gpu_spool } = self;
+        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_pure, jit_inline_step, jit_shadow_check, gpu, gpu_spool } = self;
         it.jit_debug = *jit_debug;
         it.jit_mutant = jit_mutant.clone();
-        // mutant `switchplumb` (debug builds): the test path forgets the two behavior switches (tests/interpreter_test_switches_test.rs)
+        // mutant `switchplumb` (debug builds): the test path forgets the behavior switches (tests/interpreter_test_switches_test.rs)
         let drop_plumbing = it.mutant("switchplumb");
         it.for_mut_lower = *for_mut_lower && !drop_plumbing;
+        it.jit_inline_pure = *jit_inline_pure && !drop_plumbing;
         it.jit_inline_step = *jit_inline_step && !drop_plumbing;
         it.jit_shadow_check = *jit_shadow_check;
         it.gpu_force = gpu == "force";

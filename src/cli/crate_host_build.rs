@@ -191,16 +191,26 @@ fn stubs(project_root: &Path) -> Result<std::collections::HashMap<String, serde_
 }
 
 /// Ensure the `entry` host for the crates `texts` (the program's sources) call; `None` when it names no surfaced crate.
+/// `bridged`: does the host bridge of this run provide the `extern fn` of this name (it is not reported as undefined).
 pub fn ensure(
     project_root: &Path,
     entry: Entry,
     texts: &[String],
+    bridged: &dyn Fn(&str) -> bool,
+    out: super::run::Output,
     log: &mut dyn FnMut(&str),
 ) -> Result<Option<Prepared>, String> {
     // the Rust half of the program's own packages (`ffi/` externs, `crate::<rust module>` paths)
-    let pkgs = super::crate_host_pkg::collect(project_root);
-    for note in &pkgs.notes {
-        log(&format!("warning: {note}"));
+    let pkgs = super::crate_host_pkg::collect(project_root, bridged);
+    if !pkgs.problems.is_empty() {
+        return Err(pkgs.problems.join("\n"));
+    }
+    for why in &pkgs.unserved {
+        log(&format!("warning: {why}"));
+    }
+    // functions that could not cross to the host (the load goes on without them)
+    for why in &pkgs.skipped {
+        log(&format!("warning: {why}"));
     }
     let mut sigs = Vec::new();
     if !crate::package::rust_surface::load(project_root, entry).is_empty() {
@@ -241,6 +251,7 @@ pub fn ensure(
     };
     log(&format!("wj: building the crate host for {} ({} function(s); once, cached in {})", crates.join(", "), sigs.len(), dir.display()));
     std::fs::create_dir_all(dir.join("src")).map_err(|e| e.to_string())?;
+    pkgs.build_siblings(out, log)?;
     let mut manifest = format!(
         "[package]\nname = \"{key}\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n\n[[bin]]\nname = \"{key}\"\npath = \"src/main.rs\"\n\n[dependencies]\n"
     );
@@ -314,20 +325,29 @@ fn project_texts(root: &Path) -> Vec<String> {
 /// The test host for whatever project contains `path` (a file or directory), for `wj test --interpret`: the
 /// surfaced crates the project's `.wj` files name, `[dev-dependencies]` included. `None` outside a project or when
 /// none is named. Attach it with `Interpreter::attach_crate_host` before loading the program.
-pub fn host_for_path(path: &Path, log: &mut dyn FnMut(&str)) -> Result<Option<CrateHost>, String> {
-    host_near(path, Entry::Test, false, log)
+pub fn host_for_path(
+    path: &Path,
+    out: super::run::Output,
+    log: &mut dyn FnMut(&str),
+) -> Result<Option<CrateHost>, String> {
+    host_near(path, Entry::Test, false, out, log)
 }
 
 /// The run host for `wj repl`, where the program is typed later: every surfaced `[dependencies]` crate of the project
 /// (the REPL runs the program as `wj run` does, so dev-dependencies are not there).
-pub fn host_for_repl(path: &Path, log: &mut dyn FnMut(&str)) -> Result<Option<CrateHost>, String> {
-    host_near(path, Entry::Run, true, log)
+pub fn host_for_repl(
+    path: &Path,
+    out: super::run::Output,
+    log: &mut dyn FnMut(&str),
+) -> Result<Option<CrateHost>, String> {
+    host_near(path, Entry::Run, true, out, log)
 }
 
 fn host_near(
     path: &Path,
     entry: Entry,
     every_crate: bool,
+    out: super::run::Output,
     log: &mut dyn FnMut(&str),
 ) -> Result<Option<CrateHost>, String> {
     let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -342,7 +362,8 @@ fn host_near(
     } else {
         project_texts(&root)
     };
-    let p = ensure(&root, entry, &texts, log)?;
+    // tests and the REPL attach no host bridge
+    let p = ensure(&root, entry, &texts, &|_| false, out, log)?;
     Ok(p.map(Prepared::into_host))
 }
 
