@@ -134,6 +134,38 @@ pub fn package_crate_root(file: &Path) -> Option<(PathBuf, PathBuf)> {
     (canon(&entry) != canon(file)).then_some((root, entry))
 }
 
+/// The program a test file of a package runs in ([`test_program_sources`]).
+pub struct TestProgram {
+    /// The program's files with their module paths, the test file among them.
+    pub sources: Vec<SourceFile>,
+    /// The test file's module path.
+    pub module_path: Vec<String>,
+    /// The crate root ([`package_crate_root`]).
+    pub entry: PathBuf,
+}
+
+/// The program a test file of a package runs in. A test source is not a module of the program, so it is mounted at its
+/// path under the source root (at its stem when that path is empty or taken). `Ok(None)` for a file outside a package
+/// ([`package_crate_root`]).
+pub fn test_program_sources(file: &Path) -> std::io::Result<Option<TestProgram>> {
+    let file = canon(file);
+    let Some((root, entry)) = package_crate_root(&file) else { return Ok(None) };
+    let mut sources = program_sources(&root, &entry)?;
+    let module_path = match sources.iter().find(|s| canon(&s.file) == file) {
+        Some(s) => s.module_path.clone(),
+        None => {
+            let stem = || vec![file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()];
+            let mut path = if file.starts_with(&root) { crate::resolve::module_path_from_file(&root, &file) } else { stem() };
+            if path.is_empty() || sources.iter().any(|s| s.module_path == path) {
+                path = stem();
+            }
+            sources.push(SourceFile { module_path: path.clone(), file: file.clone() });
+            path
+        }
+    };
+    Ok(Some(TestProgram { sources, module_path, entry }))
+}
+
 fn canon(p: &Path) -> PathBuf {
     p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
 }

@@ -1,4 +1,4 @@
-//! `wj fix` on a single-file script: the input path of `check::implicit_reexports` (ADR-0040) through the memoized
+//! `wj fix` on a single-file script: the input path of `check::implicit_reexports` (ADR-0040) through the
 //! resolve phase. `tests/explicit_reexports_test.rs` drives the project shape (a directory with `wj.toml`); this drives
 //! the script shape (`wj fix main.wj`, no manifest, the module tree found beside the file), where `resolve_phase` also
 //! walks the script's modules and files.

@@ -463,7 +463,7 @@ known_violations = []
 layer = "driver"
 owner_stage = "wj test execution"
 module_md = "src/test_runner/MODULE.md"
-allowed_imports = ["agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_catalog", "error_codes", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "ir", "lexer", "linter", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "rust_integration_tests", "source_map", "stdlib_scanner", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "check", "diagnostics", "stdlib_surface", "doctest", "platform"]
+allowed_imports = ["agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_catalog", "error_codes", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "ir", "lexer", "linter", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "rust_integration_tests", "source_map", "stdlib_scanner", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "check", "diagnostics", "stdlib_surface", "doctest", "platform", "resolve"]
 known_violations = []
 
 [modules.test_utils]
@@ -609,7 +609,6 @@ known_violations = []
 "src/interpreter/test_api.rs" = "entry points for the interpreter's test suites that no `wj` command calls: `widths_text_of_source` (the width-share staleness gate) and `type_key_builds` (tests/interpreter_type_keys_test.rs)"
 "src/interpreter/runner/test_api.rs" = "the share-aware test loops `run_specs_shared`/`run_specs_shared_with` (tests/interpreter_parseshare_test.rs, interpreter_widthshare_test.rs); `wj test --interpret` calls the one loop they wrap with its own switches"
 "src/interpreter/builtins/test_api.rs" = "registry queries for the parity gates: `method_names` (tests/interpreter_method_parity_test.rs) and `methods_of` (tests/std_lowering_table_test.rs)"
-"src/resolve/test_api.rs" = "entry point for the resolver gate: `Collected::lookup_work`, the lookup work count (tests/resolve_glob_scaling_test.rs)"
 "src/test_runner/test_api.rs" = "`discover_specs`, the discovery of `wj test --interpret` as specs, for the interpreter share tests (the command itself builds its specs with `specs_for`); `discover_specs_counted` adds the work of the run's durable-sites cache (tests/durable_sites_cache_test.rs)"
 "src/typing/test_api.rs" = "`CoreSurface::parse_sources`: the std-surface gates parse the .wji files on disk so a planted mistake is seen without rebuilding the compiler"
 "src/wjsl/test_api.rs" = "`transpile_wjsl`: the shader tests transpile WJSL source text; no `wj` command exposes the shader transpiler"
