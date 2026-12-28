@@ -8,17 +8,21 @@
 //! (`WJ0011`, `WJ0012`, `WJ0191`), or a report that checked no file, is "the check did not run" and fails the gate:
 //! its std calls were never judged.
 //!
-//! Programs whose nearest `wj.toml` declares ecosystem path dependencies (`scripts/wj`) are checked with the
-//! ecosystem the way the other script tests find it: `WJ_ECOSYSTEM`, else `windjammer-ecosystem/` at the repository
-//! root (set `WJ_REQUIRE_TOOLCHAINS` to make a missing ecosystem a failure). When it cannot be found, each such
-//! program is reported as a loud `SKIP needs ecosystem: <script>` line and counted in the summary line; it is never
-//! a silent pass. A program that fails to resolve WITH the ecosystem present fails. The `fixture_*` tests pin
+//! The ecosystem is found the way the other script tests find it (`tests/common/ecosystem.rs`): a set `WJ_ECOSYSTEM`
+//! is the only candidate and must hold `packages/` (else this gate fails), unset it is `windjammer-ecosystem/` at the
+//! repository root. A program needs a checkout exactly when a path dependency its nearest `wj.toml` declares does not
+//! exist (paths expanded by the compiler's own expander); each such program is a loud `SKIP needs ecosystem:
+//! <script>: <missing path>` line, counted in the summary line, and set `WJ_REQUIRE_TOOLCHAINS` makes it a failure.
+//! When the ecosystem is found, nothing may be skipped and `scripts/wj/changelog_collect.wj` must be judged. A program that fails to resolve WITH the ecosystem present fails. The `fixture_*` tests pin
 //! `WJ_ECOSYSTEM` to a path that does not exist, so they judge the same thing on every machine.
 //!
 //! The failure names the file, line and the unresolved item. `fixture_*` tests are the must-fail checks: a call to a
 //! std function that does not exist, planted in a fresh script, in a copy of a real one, and in a script that sits
 //! under a copy of `scripts/wj/wj.toml` with the ecosystem missing, has to be reported; a script that does not parse
 //! has to be refused. The gate cannot go quiet through a filter that matches nothing.
+
+#[path = "common/ecosystem.rs"]
+mod ecosystem;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -62,33 +66,65 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The ecosystem checkout, found by the repository's rule: `WJ_ECOSYSTEM`, else `windjammer-ecosystem/` at the
-/// repository root. `None` when neither holds `packages/`.
-fn ecosystem() -> Option<PathBuf> {
-    let from_env = std::env::var_os("WJ_ECOSYSTEM")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
-    let candidates = [from_env, Some(repo_root().join("windjammer-ecosystem"))];
-    candidates
-        .into_iter()
-        .flatten()
-        .find(|p| p.join("packages").is_dir())
+/// The `WJ_ECOSYSTEM` value a check receives: the checkout when there is one, else a path that does not exist (so
+/// a dev box with a stray checkout elsewhere judges what CI judges).
+fn eco_value(eco: Option<&Path>) -> PathBuf {
+    eco.map(Path::to_path_buf)
+        .unwrap_or_else(|| std::env::temp_dir().join("wj-no-ecosystem-pinned-by-test"))
 }
 
-/// True when the nearest `wj.toml` above `file` (below `root`) names the ecosystem, so the program's dependencies
-/// cannot resolve without it.
-fn needs_ecosystem(root: &Path, file: &Path) -> bool {
+/// The declared path dependencies of the nearest `wj.toml` above `file` (below `root`) that do not exist, with
+/// `${VAR}` expanded by the compiler's own expander and `WJ_ECOSYSTEM` as the child gets it. One message per
+/// missing dependency; empty when the program declares nothing that is missing. This is the declaration, not text:
+/// a comment that names the variable declares nothing.
+fn missing_deps(root: &Path, file: &Path, eco: Option<&Path>) -> Vec<String> {
+    let eco = eco_value(eco);
     let mut dir = file.parent();
     while let Some(d) = dir {
         if let Ok(t) = fs::read_to_string(d.join("wj.toml")) {
-            return t.contains("WJ_ECOSYSTEM") || t.contains("windjammer-ecosystem");
+            let Ok(v) = t.parse::<toml::Value>() else {
+                return Vec::new();
+            };
+            let Some(deps) = v.get("dependencies").and_then(|x| x.as_table()) else {
+                return Vec::new();
+            };
+            let mut out = Vec::new();
+            for (name, spec) in deps {
+                let Some(raw) = spec.get("path").and_then(|x| x.as_str()) else {
+                    continue;
+                };
+                let get = |k: &str| {
+                    if k == "WJ_ECOSYSTEM" {
+                        Some(eco.to_string_lossy().to_string())
+                    } else {
+                        std::env::var(k).ok().filter(|v| !v.is_empty())
+                    }
+                };
+                match windjammer::package::graph::expand_path_vars_with(raw, get) {
+                    Err(e) => out.push(format!("dependency `{name}`: {e}")),
+                    Ok(x) => {
+                        let at = if Path::new(&x).is_absolute() {
+                            PathBuf::from(&x)
+                        } else {
+                            d.join(&x)
+                        };
+                        if !at.exists() {
+                            out.push(format!(
+                                "dependency `{name}`: `{}` does not exist (manifest path `{raw}`)",
+                                at.display()
+                            ));
+                        }
+                    }
+                }
+            }
+            return out;
         }
         if d == root {
             break;
         }
         dir = d.parent();
     }
-    false
+    Vec::new()
 }
 
 fn rel(root: &Path, p: &Path) -> String {
@@ -138,11 +174,7 @@ fn check_json(file: &Path, cwd: &Path, eco: Option<&Path>) -> Result<serde_json:
         .arg(file)
         .current_dir(cwd)
         .env("NO_COLOR", "1")
-        .env(
-            "WJ_ECOSYSTEM",
-            eco.map(Path::to_path_buf)
-                .unwrap_or_else(|| scratch.path().join("no-ecosystem")),
-        )
+        .env("WJ_ECOSYSTEM", eco_value(eco))
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
         .stderr(Stdio::from(err))
@@ -225,22 +257,29 @@ fn every_repo_wj_program_resolves_against_current_std() {
         all.iter().any(|p| p == "scripts/wj/changelog_collect.wj"),
         "scripts/wj/changelog_collect.wj is not among the programs searched"
     );
-    let eco = ecosystem();
+    let eco = ecosystem::ecosystem(&root).unwrap_or_else(|e| panic!("{e}"));
     let require = std::env::var("WJ_REQUIRE_TOOLCHAINS").is_ok_and(|v| !v.is_empty() && v != "0");
     let mut failures = Vec::new();
     let mut judged = 0usize;
     let mut skipped_eco = 0usize;
+    let mut judged_names: Vec<&str> = Vec::new();
     for p in &all {
         if SKIP.iter().any(|(s, _)| s == p) {
             continue;
         }
-        if eco.is_none() && needs_ecosystem(&root, &root.join(p)) {
-            assert!(!require, "needs ecosystem: {p}: windjammer-ecosystem is not available (set WJ_ECOSYSTEM) and WJ_REQUIRE_TOOLCHAINS is set");
-            eprintln!("SKIP needs ecosystem: {p}");
+        let missing = missing_deps(&root, &root.join(p), eco.as_deref());
+        if !missing.is_empty() {
+            let why = missing.join("; ");
+            assert!(
+                !require,
+                "needs ecosystem: {p}: {why} (WJ_REQUIRE_TOOLCHAINS is set)"
+            );
+            eprintln!("SKIP needs ecosystem: {p}: {why}");
             skipped_eco += 1;
             continue;
         }
         judged += 1;
+        judged_names.push(p);
         match std_findings(&root.join(p), &root, eco.as_deref()) {
             Ok(f) => failures.extend(f.into_iter().map(|l| format!("{p}: {l}"))),
             Err(e) => failures.push(format!("{p}: the check did not run: {e}")),
@@ -251,6 +290,13 @@ fn every_repo_wj_program_resolves_against_current_std() {
         judged + skipped_eco + SKIP.len() >= all.len(),
         "internal: programs went unjudged"
     );
+    if eco.is_some() {
+        assert_eq!(skipped_eco, 0, "the ecosystem is present, yet {skipped_eco} program(s) were skipped (see the SKIP lines)");
+        assert!(
+            judged_names.contains(&"scripts/wj/changelog_collect.wj"),
+            "scripts/wj/changelog_collect.wj was not judged"
+        );
+    }
     assert!(
         failures.is_empty(),
         "{} repo .wj program(s) unresolved std/module items. A std change removed or renamed them: update the \
@@ -258,6 +304,76 @@ fn every_repo_wj_program_resolves_against_current_std() {
         failures.len(),
         failures.join("\n  ")
     );
+}
+
+#[test]
+fn ecosystem_set_but_missing_is_an_error_not_a_fallback() {
+    let root = tempfile::TempDir::new().unwrap();
+    fs::create_dir_all(root.path().join("windjammer-ecosystem/packages")).unwrap();
+    let r = ecosystem::ecosystem_from(Some(std::ffi::OsStr::new("/nonexistent")), root.path());
+    let e = r
+        .expect_err("a set WJ_ECOSYSTEM without packages/ must not fall back to the root checkout");
+    assert!(e.contains("set but has no packages/"), "{e}");
+    let ok = ecosystem::ecosystem_from(None, root.path()).unwrap();
+    assert_eq!(ok, Some(root.path().join("windjammer-ecosystem")));
+    let none = ecosystem::ecosystem_from(None, &root.path().join("empty")).unwrap();
+    assert_eq!(none, None);
+}
+
+#[test]
+fn fixture_manifest_that_only_mentions_the_variable_in_a_comment_is_judged() {
+    let dir = tempfile::TempDir::new().unwrap();
+    fs::write(dir.path().join("wj.toml"), "# no ecosystem package, so no WJ_ECOSYSTEM\n[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2025\"\n").unwrap();
+    let f = dir.path().join("probe.wj");
+    fs::write(&f, "use std::fs\n\nfn main() {\n    let n = fs.no_such_fn_for_gate(\"x\")\n    println(\"${n}\")\n}\n").unwrap();
+    assert!(
+        missing_deps(dir.path(), &f, None).is_empty(),
+        "a comment declares no dependency"
+    );
+    let found = std_findings(&f, dir.path(), None).expect("the check runs");
+    assert!(
+        found
+            .iter()
+            .any(|l| l.contains("WJ0002") && l.contains("no_such_fn_for_gate")),
+        "planted call not reported: {found:?}"
+    );
+}
+
+#[test]
+fn scripts_results_declare_no_dependency_so_they_are_judged_without_the_ecosystem() {
+    let root = repo_root();
+    let results: Vec<String> = programs(&root)
+        .into_iter()
+        .filter(|p| p.starts_with("scripts/results/"))
+        .collect();
+    assert!(
+        !results.is_empty(),
+        "no program under scripts/results was found"
+    );
+    for p in &results {
+        let m = missing_deps(&root, &root.join(p), None);
+        assert!(m.is_empty(), "{p} would be skipped: {m:?}");
+    }
+    let m = missing_deps(&root, &root.join("scripts/wj/changelog_collect.wj"), None);
+    assert!(
+        !m.is_empty(),
+        "scripts/wj declares ecosystem dependencies, which cannot exist without the ecosystem"
+    );
+}
+
+#[test]
+fn fixture_dependency_under_an_unset_variable_is_a_skip_not_a_failure() {
+    let dir = tempfile::TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("wj.toml"),
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2025\"\n[dependencies]\ndep = { path = \"${WJ_REVIEW_NO_SUCH_VAR:-./nope}/x\" }\n",
+    )
+    .unwrap();
+    let f = dir.path().join("probe.wj");
+    fs::write(&f, "fn main() {}\n").unwrap();
+    let m = missing_deps(dir.path(), &f, None);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(m[0].contains("dep") && m[0].contains("nope"), "{m:?}");
 }
 
 #[test]
@@ -332,7 +448,7 @@ fn fixture_removed_function_in_a_copy_of_a_real_script_is_reported() {
 
 #[test]
 fn fixture_script_under_the_manifest_without_the_ecosystem_is_still_judged() {
-    // 39 of the scripts sit under scripts/wj/wj.toml, whose ecosystem path dependencies do not resolve here
+    // 50 of the scripts sit under scripts/wj/wj.toml, whose ecosystem path dependencies do not resolve here
     let root = repo_root();
     let dir = tempfile::TempDir::new().unwrap();
     fs::copy(root.join("scripts/wj/wj.toml"), dir.path().join("wj.toml")).expect("copy wj.toml");
