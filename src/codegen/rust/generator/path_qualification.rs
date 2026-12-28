@@ -81,8 +81,7 @@ impl<'ast> CodeGenerator<'ast> {
 
     pub(crate) fn qualify_external_path_identifier(&self, name: &str) -> String {
         // `std::encoding::utf8_decode(b)` lowers to the runtime item `use std::encoding` imports.
-        if let Some(runtime_path) =
-            crate::codegen::rust::fq_std_path::runtime_path_for_fq_std(name)
+        if let Some(runtime_path) = crate::codegen::rust::fq_std_path::runtime_path_for_fq_std(name)
         {
             return runtime_path;
         }
