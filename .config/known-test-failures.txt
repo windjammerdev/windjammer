@@ -43,7 +43,6 @@ backend_conformance_test::corpus_conforms_on_every_backend
 # [owner: ownership] library unit tests recorded earlier (lib target; not part of the 'all' run, status unverified in this triage)
 analyzer::signature_registry::tests::merge_layered_fallback_keeps_mixed_owned_over_importer_stub
 analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::bare_itemstack_new_in_let_stores_item
-analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::error_json_concat_formal_stays_owned_string
 analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::expression_stores_identifier_detects_itemstack_new_call
 analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::inventory_add_item_stores_item_as_owned
 analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::methodcall_new_in_some_on_index_assignment_stores_item
