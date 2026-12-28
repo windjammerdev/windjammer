@@ -430,20 +430,169 @@ mod tests {
         ("runner.rs", "env::current_dir", "locating the entry file"),
         ("runner.rs", "env::temp_dir", "the simulated world's temp directory when no scratch directory could be made; the program sees the world's"),
         ("runner.rs", "OsRng", "choosing the seed that --record puts in the header"),
+        ("test_watchdog.rs", "Instant::now()", "the `wj test --timeout` watchdog's start time and grace deadline: a resource limit on the run that no program reads"),
+        ("test_watchdog.rs", "process::id()", "the prefix of this process's scratch directories, removed before a forced exit; never a program value"),
+        ("test_watchdog.rs", "env::temp_dir", "where this process's scratch directories are removed before a forced exit; never a program value"),
     ];
 
+    /// `text` without its `#[cfg(test)] mod` items (inline or `mod name;`). Only whole test modules are dropped: an
+    /// item that is `#[cfg(test)]` on its own (a helper method, a field) stays, and so does everything after it and
+    /// after a test module, so a host read later in the file is still seen.
+    fn without_test_modules(text: &str) -> String {
+        const ATTR: &str = "#[cfg(test)]";
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find(ATTR) {
+            let after = &rest[at + ATTR.len()..];
+            match test_module_len(after) {
+                Some(len) => {
+                    out.push_str(&rest[..at]);
+                    rest = &after[len..];
+                }
+                None => {
+                    out.push_str(&rest[..at + ATTR.len()]);
+                    rest = after;
+                }
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// When `s` (the text right after a `#[cfg(test)]`) starts a module item, possibly after more attributes and
+    /// comments, the length of that item through its closing `}` or `;`.
+    fn test_module_len(s: &str) -> Option<usize> {
+        let b = s.as_bytes();
+        let mut i = 0;
+        loop {
+            i += skip_trivia(&s[i..]);
+            if b.get(i) == Some(&b'#') && b.get(i + 1) == Some(&b'[') {
+                i += 2 + group_len(&s[i + 2..], b'[', b']')?;
+                continue;
+            }
+            break;
+        }
+        if s[i..].starts_with("pub ") || s[i..].starts_with("pub(") {
+            i += s[i..].find([' ', '\n'])?;
+            i += skip_trivia(&s[i..]);
+        }
+        let item = s[i..].strip_prefix("mod")?;
+        if !item.starts_with(char::is_whitespace) {
+            return None;
+        }
+        i += 3;
+        let open = i + s[i..].find(['{', ';'])?;
+        if b[open] == b';' {
+            return Some(open + 1);
+        }
+        Some(open + 1 + group_len(&s[open + 1..], b'{', b'}')?)
+    }
+
+    /// Whitespace and comments at the start of `s`.
+    fn skip_trivia(s: &str) -> usize {
+        let mut i = 0;
+        loop {
+            let t = &s[i..];
+            let ws = t.len() - t.trim_start().len();
+            if ws > 0 {
+                i += ws;
+            } else if t.starts_with("//") {
+                i += t.find('\n').unwrap_or(t.len());
+            } else if let Some(body) = t.strip_prefix("/*") {
+                i += 2 + body.find("*/").map_or(body.len(), |e| e + 2);
+            } else {
+                return i;
+            }
+        }
+    }
+
+    /// Length through the `close` that matches an already-consumed `open`, skipping strings, chars and comments.
+    fn group_len(s: &str, open: u8, close: u8) -> Option<usize> {
+        let b = s.as_bytes();
+        let (mut i, mut depth) = (0, 1usize);
+        while i < b.len() {
+            match b[i] {
+                b'/' if b.get(i + 1) == Some(&b'/') => i += s[i..].find('\n').unwrap_or(b.len() - i),
+                b'/' if b.get(i + 1) == Some(&b'*') => i += 2 + s[i + 2..].find("*/")? + 2 - 1,
+                b'r' if matches!(b.get(i + 1), Some(b'"' | b'#')) && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')) => {
+                    let hashes = s[i + 1..].bytes().take_while(|&c| c == b'#').count();
+                    if b.get(i + 1 + hashes) != Some(&b'"') {
+                        i += 1;
+                        continue;
+                    }
+                    let end = format!("\"{}", "#".repeat(hashes));
+                    i += 2 + hashes + s[i + 2 + hashes..].find(&end)? + end.len() - 1;
+                }
+                b'"' => {
+                    i += 1;
+                    while b.get(i)? != &b'"' {
+                        i += if b[i] == b'\\' { 2 } else { 1 };
+                    }
+                }
+                // a char literal ('x', '\n', '\u{..}'); a lifetime ('a) has no closing quote within reach
+                b'\'' => {
+                    if b.get(i + 1) == Some(&b'\\') {
+                        i += 3 + s[i + 3..].find('\'')?;
+                    } else if b.get(i + 2) == Some(&b'\'') {
+                        i += 2;
+                    } else if let Some(c) = s[i + 1..].chars().next() {
+                        if s[i + 1 + c.len_utf8()..].starts_with('\'') {
+                            i += c.len_utf8() + 1;
+                        }
+                    }
+                }
+                c if c == open => depth += 1,
+                c if c == close => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i + 1);
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// The files of the out-of-line test modules (`#[cfg(test)] mod name;`) that `file` declares.
+    fn test_module_files(file: &Path, text: &str) -> Vec<std::path::PathBuf> {
+        let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let parent = file.parent().unwrap_or(Path::new(""));
+        let dir = if stem == "mod" || stem == "lib" { parent.to_path_buf() } else { parent.join(stem) };
+        let mut out = Vec::new();
+        for (at, _) in text.match_indices("#[cfg(test)]") {
+            let after = &text[at + "#[cfg(test)]".len()..];
+            let Some(len) = test_module_len(after) else { continue };
+            let item = after[..len].trim_end();
+            if let Some(decl) = item.strip_suffix(';') {
+                if let Some(name) = decl.rsplit("mod").next().map(str::trim) {
+                    out.push(dir.join(format!("{name}.rs")));
+                    out.push(dir.join(name).join("mod.rs"));
+                }
+            }
+        }
+        out
+    }
+
     fn scan(dir: &Path, root: &Path, out: &mut BTreeSet<(String, String)>) {
+        let mut test_files = BTreeSet::new();
+        scan_files(dir, root, out, &mut test_files);
+        out.retain(|(f, _)| !test_files.contains(&root.join(f)));
+    }
+
+    fn scan_files(dir: &Path, root: &Path, out: &mut BTreeSet<(String, String)>, test_files: &mut BTreeSet<std::path::PathBuf>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
             let p = e.path();
             if p.is_dir() {
                 if p.file_name().is_some_and(|n| n == "effect_port") {
                     continue;
                 }
-                scan(&p, root, out);
+                scan_files(&p, root, out, test_files);
             } else if p.extension().is_some_and(|x| x == "rs") {
                 let text = std::fs::read_to_string(&p).unwrap();
-                // only code before the file's unit tests
-                let code = text.split("#[cfg(test)]").next().unwrap_or(&text);
+                test_files.extend(test_module_files(&p, &text));
+                let code = without_test_modules(&text);
                 for s in SOURCES {
                     if code.contains(s) {
                         out.insert((p.strip_prefix(root).unwrap().display().to_string(), s.to_string()));
@@ -463,6 +612,39 @@ mod tests {
         let stale: Vec<_> = covered.difference(&found).collect();
         assert!(new.is_empty(), "host reads the effect port does not see (route them through effect_port or justify them in COVERED): {new:?}");
         assert!(stale.is_empty(), "COVERED lists reads that no longer exist: {stale:?}");
+    }
+
+    /// The audit's own cut, checked on planted text: a read after an inline `#[cfg(test)]` item and a read after a
+    /// test module are both seen; reads inside test modules (with strings, chars and comments that hold braces) are not.
+    #[test]
+    fn the_audit_drops_test_modules_and_nothing_else() {
+        let clock = concat!("Instant", "::now()");
+        let text = format!(
+            "fn a() {{}}\n#[cfg(test)]\nfn helper() -> bool {{ true }}\nfn late() {{ let _ = std::time::{clock}; }}\n\
+             #[cfg(test)]\n#[allow(dead_code)]\nmod tests {{ fn t() {{ let _ = \"}}\"; let _ = '}}'; let _ = '\\''; let _ = '{{'; let _ = r#\"}}\"#; /* }} */ // }}\n {clock}; }} }}\n\
+             #[cfg(test)] mod more;\nfn after_tests() {{ let _ = std::env::temp_dir(); }}\n"
+        );
+        let code = without_test_modules(&text);
+        assert!(code.contains(clock), "a read after an inline #[cfg(test)] item must be scanned: {code}");
+        assert!(code.contains("fn helper()") && code.contains("after_tests"), "{code}");
+        assert!(code.contains("env::temp_dir"), "a read after a test module must be scanned: {code}");
+        assert!(!code.contains("mod tests") && !code.contains("mod more") && !code.contains("fn t()"), "{code}");
+        assert_eq!(code.matches(clock).count(), 1, "the read inside the test module is not production code: {code}");
+        // the scan itself, on a planted tree: the read after the inline #[cfg(test)] item is found, and the
+        // out-of-line test module's file is skipped
+        let dir = std::env::temp_dir().join(format!("wj-effect-audit-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("wire")).unwrap();
+        std::fs::write(dir.join("wire.rs"), &text).unwrap();
+        std::fs::write(dir.join("wire/more.rs"), "fn t() { let _ = std::process::id(); }").unwrap();
+        let mut found = BTreeSet::new();
+        scan(&dir, &dir, &mut found);
+        let _ = std::fs::remove_dir_all(&dir);
+        let want: BTreeSet<(String, String)> =
+            [("wire.rs", clock), ("wire.rs", "env::temp_dir")].iter().map(|(f, s)| (f.to_string(), s.to_string())).collect();
+        assert_eq!(found, want, "the scan must see reads after inline #[cfg(test)] items and skip test-module files");
+        let files = test_module_files(Path::new("x/wire.rs"), &text);
+        assert!(files.contains(&Path::new("x/wire/more.rs").to_path_buf()), "an out-of-line test module's file is not scanned: {files:?}");
+        assert!(test_module_files(Path::new("x/mod.rs"), &text).contains(&Path::new("x/more.rs").to_path_buf()));
     }
 
     #[test]
