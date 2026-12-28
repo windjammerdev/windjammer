@@ -8,10 +8,10 @@
 use crate::caps;
 use crate::caps_core::grant::{Denial, Grant};
 use crate::caps_core::kind::EffectKind;
-#[cfg(feature = "net")]
+#[cfg(all(feature = "net", not(target_arch = "wasm32")))]
 use crate::http::Response;
 use crate::{env, fs, process, random};
-#[cfg(feature = "net")]
+#[cfg(all(feature = "net", not(target_arch = "wasm32")))]
 use crate::http;
 #[cfg(feature = "datetime")]
 use crate::time;
@@ -91,7 +91,7 @@ impl Net {
     }
 }
 
-#[cfg(feature = "net")]
+#[cfg(all(feature = "net", not(target_arch = "wasm32")))]
 impl Net {
     pub fn get(&self, url: &str) -> Result<Response, String> {
         through(&self.0, EffectKind::NetConnect, Some(url), || http::get(url))
