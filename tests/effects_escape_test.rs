@@ -13,6 +13,9 @@
 
 #[path = "common/scratch.rs"]
 mod scratch;
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use scratch::Scratch;
 use windjammer::interpreter::caps::{CapGate, CapMode};
 use windjammer::interpreter::runner::{exit_code_for, with_big_stack};
@@ -193,6 +196,9 @@ fn cases() -> Vec<Case> {
         esc("proc/inherit-local-path-borrowing-a-name", PROC, "use std::process", "let r = process::run_inherit(\"./echo\", [\"hi\"])\n    println(\"DONE\")", "process(./echo)"),
         esc("proc/inherit-shell-wrapper", PROC, "use std::process", "let r = process::run_inherit(\"sh\", [\"-c\", \"touch $ROOT/pwned7\"])\n    println(\"DONE\")", "process(sh)").check(Missing("pwned7")),
         esc("proc/inherit-no-process-grant", NONE, "use std::process", "let r = process::run_inherit(\"echo\", [\"hi\"])\n    println(\"DONE\")", "process(echo)"),
+        esc("proc/prefix-glob-does-not-cover-a-backslash-path", "[capabilities]\nprocess = [\"git*\"]\n", "use std::process", "let r = process::run_with_args(\"git\\\\..\\\\..\\\\cmd.exe\", [])\n    println(\"DONE\")", "process(git"),
+        esc("proc/prefix-glob-does-not-cover-a-drive-path", "[capabilities]\nprocess = [\"C*\"]\n", "use std::process", "let r = process::run_with_args(\"C:cmd.exe\", [])\n    println(\"DONE\")", "process(C:cmd.exe)"),
+        esc("proc/prefix-glob-does-not-cover-a-slash-path", "[capabilities]\nprocess = [\"git*\"]\n", "use std::process", "let r = process::run_with_args(\"git/../sh\", [])\n    println(\"DONE\")", "process(git/../sh)"),
         legit("proc/inherit-ok-granted-program", PROC, "use std::process", "let r = process::run_inherit(\"echo\", [\"hi\"])\n    println(\"DONE ${r.is_ok()}\")"),
         // ---- determinism effects can be revoked
         esc("time/denied-clock", "[capabilities]\ndeny = [\"time\"]\n", "use std::time", "let t = time::now()\n    println(\"DONE\")", "time"),
@@ -221,6 +227,7 @@ fn cases() -> Vec<Case> {
         esc("cap/fs-under-outside-the-grant", FS, "use std::cap", "let f = cap::fs().under(\"$ROOT\")\n    println(\"DONE\")", "fs.read"),
         esc("cap/fs-sibling-of-under", FS_ALL_WRITE, "use std::cap", "let f = cap::fs().under(\"$ROOT/data\")\n    let r = f.read_to_string(\"$ROOT/data2/x.txt\")\n    println(\"DONE\")", "fs.read"),
         esc("cap/env-other-name", ENV, "use std::cap", "let e = cap::env().only([\"HOME\"])\n    let r = e.var(\"SECRET_TOKEN\")\n    println(\"DONE\")", "env.read(SECRET_TOKEN)"),
+        esc("cap/process-narrowing-to-a-path-with-a-granted-first-word", PROC, "use std::cap", "let p = cap::process().only([\"echo /../bin/sh\"])\n    println(\"DONE\")", "process(echo /../bin/sh)"),
         esc("cap/process-other-program", PROC, "use std::cap", "let p = cap::process().only([\"echo\"])\n    let r = p.run(\"sh\", [\"-c\", \"echo hi; touch $ROOT/pwned6\"])\n    println(\"DONE\")", "process(sh)").check(Missing("pwned6")),
         legit("cap/ok-net-within-value", NET, "use std::cap", "let n = cap::net().only([\"api.example.com\"])\n    let r = n.get(\"http://api.example.com/ok\")\n    println(\"DONE ${r.is_ok()}\")"),
         legit("cap/ok-fs-under-read", FS, "use std::cap", "let f = cap::fs().under(\"$ROOT/data\").read_only()\n    let r = f.read_to_string(\"$ROOT/data/ok.txt\")\n    println(\"DONE ${r.unwrap()}\")"),
@@ -292,7 +299,7 @@ fn fixture() -> Scratch {
 fn run_case(c: &Case) -> (i32, String, String, Scratch) {
     windjammer::ir::effect_facts::reset_decision_cache();
     let root = fixture();
-    let subst = |s: &str| s.replace("$ROOT", &root.display().to_string());
+    let subst = |s: &str| s.replace("$ROOT", &plain_paths::path_to_toml_string(&root));
     let program = format!("{}\nfn main() {{\n    {}\n}}\n", c.uses, subst(c.body));
     let grant = subst(c.grant);
     let r2 = root.to_path_buf();

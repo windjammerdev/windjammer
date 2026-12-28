@@ -39,12 +39,17 @@ fn run_file(engine: &str, file: &Path) -> (Vec<String>, String) {
         .env("WJ_CAPS", "off")
         .output()
         .unwrap();
-    let out = String::from_utf8_lossy(&o.stdout).lines().map(str::to_string).collect();
+    let out = String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
     (out, String::from_utf8_lossy(&o.stderr).to_string())
 }
 
 fn check_case(engine: &str, name: &str) {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance/stdlib").join(format!("{name}.wj"));
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/conformance/stdlib")
+        .join(format!("{name}.wj"));
     let want = expected(&std::fs::read_to_string(&file).unwrap());
     // The process case runs `pwd` and `sh`: without /bin/sh (Windows) it prints one SKIPPED line and stops.
     let want = if name == "std_process_cwd_and_status" && cfg!(windows) {
@@ -107,7 +112,11 @@ fn main() {
     std::fs::write(&file, methods).unwrap();
     for engine in ["--interpret", "--compiled"] {
         let (got, err) = run_file(engine, &file);
-        assert_eq!(got, vec!["mine: timeout false", "mine: status 503 false"], "{engine}\nstderr: {err}");
+        assert_eq!(
+            got,
+            vec!["mine: timeout false", "mine: status 503 false"],
+            "{engine}\nstderr: {err}"
+        );
     }
 
     let display = r#"
@@ -130,4 +139,49 @@ fn main() {
     std::fs::write(&file, display).unwrap();
     let (got, err) = run_file("--interpret", &file);
     assert_eq!(got, vec!["mine: timeout"], "stderr: {err}");
+}
+
+/// `cap::process().run` is `Result<string, string>` (std/cap.wj): a child that exits 0 is `Ok(stdout)`, any other
+/// exit is `Err(stderr)`, and a program that cannot start, or whose output is not valid UTF-8, is an `Err`. Both engines agree because the mapping is one
+/// shared function (windjammer-runtime `process_core`); compiled once returned the string and the interpreter the
+/// raw `ProcessOutput`.
+#[test]
+#[cfg(unix)]
+fn cap_process_run_is_stdout_or_stderr_on_both_engines() {
+    let prog = r#"
+use std::cap
+
+fn main() {
+    let p = cap::process().only(["echo", "sh", "wj-no-such-program-xyz"])
+    match p.run("echo", ["hi"]) {
+        Ok(out) => println("echo ok ${out.len()} ${out.trim()}"),
+        Err(e) => println("echo FAIL ${e}"),
+    }
+    match p.run("sh", ["-c", "printf out; printf err >&2; exit 3"]) {
+        Ok(out) => println("sh ok ${out}"),
+        Err(e) => println("sh err ${e}"),
+    }
+    match p.run("sh", ["-c", "printf 'a\\377b'"]) {
+        Ok(out) => println("bytes ok ${out}"),
+        Err(e) => println("bytes err ${e}"),
+    }
+    match p.run("wj-no-such-program-xyz", []) {
+        Ok(_) => println("missing started"),
+        Err(e) => println("missing err ${e.starts_with("cannot start `wj-no-such-program-xyz`: ")}"),
+    }
+}
+"#;
+    let work = Scratch::new("std-cap-process");
+    let file = work.join("cap_process.wj");
+    std::fs::write(&file, prog).unwrap();
+    let want = vec![
+        "echo ok 3 hi",
+        "sh err err",
+        "bytes err stdout of `sh` is not valid UTF-8: invalid utf-8 sequence of 1 bytes from index 1",
+        "missing err true",
+    ];
+    for engine in ["--interpret", "--compiled"] {
+        let (got, err) = run_file(engine, &file);
+        assert_eq!(got, want, "{engine}\nstderr: {err}");
+    }
 }

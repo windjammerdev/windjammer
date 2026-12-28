@@ -25,6 +25,8 @@ fs.write = ["./**", "../../**", "/tmp/**", "$TMP/**", "../../tests/check_negativ
 # `cargo_audit_gate.wj` runs `cargo-audit audit` itself, not `cargo audit`: a `.cargo/config.toml` [alias] cannot shadow it
 process = ["bash", "cargo", "cargo-audit", "sh", "git"]
 env.read = ["*"]
+# ci.wj selftest hc1 points GIT_CONFIG_GLOBAL at a hostile config around one gate call (the gates must ignore it)
+env.write = ["GIT_CONFIG_GLOBAL"]
 
 # Packages get their own, narrower grants.
 [capabilities.dependencies.wj_fs_walk]

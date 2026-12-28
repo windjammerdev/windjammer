@@ -2,10 +2,11 @@
 //!
 //! Windjammer's `std::process` module maps to these functions.
 
+use crate::process_core;
 use std::process::Command;
 
 /// What a finished child left behind. A child that exits non-zero is a finished child: its status, stdout and
-/// stderr are all here. Only a failure to start the program is an `Err`.
+/// stderr are all here. An `Err` means the program could not start or its output was not valid UTF-8, and says which.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessOutput {
     /// Exit status (`-1` when a signal ended the child)
@@ -24,29 +25,54 @@ pub struct ProcessCommand {
 
 /// Start describing a program to run. Nothing runs until `run`.
 pub fn command(program: &str, args: &[String]) -> ProcessCommand {
-    ProcessCommand { program: program.to_string(), args: args.to_vec(), cwd: None }
+    ProcessCommand {
+        program: program.to_string(),
+        args: args.to_vec(),
+        cwd: None,
+    }
 }
 
 impl ProcessCommand {
-    /// Run the child in this directory (a relative path is relative to the program's working directory).
+    /// Run the child in this directory (a relative path is relative to the program's working directory). `run`
+    /// checks it as an `fs.read` use, like any other path.
     pub fn cwd(mut self, dir: &str) -> Self {
         self.cwd = Some(dir.to_string());
         self
     }
 
-    /// Run the child to completion and capture its status, stdout and stderr.
+    /// Run the child to completion and capture its status, stdout and stderr. `Err` when the program cannot start or
+    /// when its stdout or stderr is not valid UTF-8; the text says which one and names the stream.
     pub fn run(self) -> Result<ProcessOutput, String> {
         crate::caps::process(&self.program);
-        let mut cmd = Command::new(&self.program);
-        cmd.args(&self.args);
-        if let Some(dir) = &self.cwd {
-            cmd.current_dir(dir);
+        let here = match &self.cwd {
+            Some(dir) => {
+                let here = std::env::current_dir()
+                    .map_err(|e| process_core::start_error(&self.program, e))?;
+                // the child starts there, so the directory is read under the file-system grant like any path
+                crate::caps::fs_read(here.join(dir));
+                process_core::refuse_relative_program(&self.program)?;
+                Some(here)
+            }
+            None => None,
+        };
+        let mut cmd = Command::new(process_core::program_to_run(
+            here.as_deref(),
+            &self.program,
+            &self.args,
+        )?);
+        if let (Some(here), Some(dir)) = (&here, &self.cwd) {
+            cmd.current_dir(here.join(dir));
         }
-        let output = cmd.output().map_err(|e| e.to_string())?;
+        cmd.args(&self.args);
+        let output = cmd
+            .output()
+            .map_err(|e| process_core::start_error(&self.program, e))?;
+        let (stdout, stderr) =
+            process_core::decode_output(&self.program, output.stdout, output.stderr)?;
         Ok(ProcessOutput {
             status: output.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            stdout,
+            stderr,
         })
     }
 }
@@ -59,7 +85,11 @@ pub fn run_with_args(program: &str, args: &[String]) -> Result<ProcessOutput, St
 /// Run a command that shares this process's stdout, stderr and stdin; the result is its exit status
 pub fn run_inherit(program: &str, args: &[String]) -> Result<i32, String> {
     crate::caps::process(program);
-    let status = Command::new(program).args(args).status().map_err(|e| e.to_string())?;
+    let exe = process_core::program_to_run(None, program, args)?;
+    let status = Command::new(exe)
+        .args(args)
+        .status()
+        .map_err(|e| e.to_string())?;
     Ok(status.code().unwrap_or(-1))
 }
 
@@ -104,9 +134,40 @@ mod tests {
     fn test_nonzero_exit_keeps_status_stdout_and_stderr() {
         #[cfg(unix)]
         {
-            let out = run_with_args("sh", &["-c".to_string(), "echo out; echo err 1>&2; exit 1".to_string()]).unwrap();
-            assert_eq!(out, ProcessOutput { status: 1, stdout: "out\n".into(), stderr: "err\n".into() });
-            assert!(run_with_args("definitely-not-a-program-xyz", &[]).is_err());
+            let out = run_with_args(
+                "sh",
+                &[
+                    "-c".to_string(),
+                    "echo out; echo err 1>&2; exit 1".to_string(),
+                ],
+            )
+            .unwrap();
+            assert_eq!(
+                out,
+                ProcessOutput {
+                    status: 1,
+                    stdout: "out\n".into(),
+                    stderr: "err\n".into()
+                }
+            );
+            assert!(run_with_args("definitely-not-a-program-xyz", &[])
+                .unwrap_err()
+                .starts_with("cannot start `definitely-not-a-program-xyz`: "));
+        }
+    }
+
+    #[test]
+    fn test_output_that_is_not_utf8_is_an_error_naming_the_stream() {
+        #[cfg(unix)]
+        for (script, stream) in [
+            ("printf 'a\\377b'", "stdout"),
+            ("printf 'a\\377b' >&2", "stderr"),
+        ] {
+            let err = run_with_args("sh", &["-c".to_string(), script.to_string()]).unwrap_err();
+            assert_eq!(
+                err,
+                format!("{stream} of `sh` is not valid UTF-8: invalid utf-8 sequence of 1 bytes from index 1")
+            );
         }
     }
 
@@ -115,16 +176,37 @@ mod tests {
         #[cfg(unix)]
         {
             let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-            let out = command("pwd", &[]).cwd(dir.to_str().unwrap()).run().unwrap();
+            let out = command("pwd", &[])
+                .cwd(dir.to_str().unwrap())
+                .run()
+                .unwrap();
             assert_eq!(out.stdout.trim(), dir.to_str().unwrap());
         }
+    }
+
+    #[test]
+    fn test_cwd_refuses_a_relative_program_with_a_separator() {
+        for prog in ["./tool", "sub/tool"] {
+            let e = command(prog, &[]).cwd(".").run().unwrap_err();
+            assert!(e.starts_with(&format!("cannot start `{prog}`: ")) && e.contains("absolute path"), "{e}");
+        }
+        assert!(command("definitely-not-a-program-xyz", &[]).cwd(".").run().unwrap_err().starts_with("cannot start"));
+    }
+
+    #[test]
+    fn test_cwd_that_does_not_exist_is_an_error() {
+        #[cfg(unix)]
+        assert!(command("pwd", &[]).cwd("/definitely/not/a/dir").run().is_err());
     }
 
     #[test]
     fn test_run_inherit_reports_the_exit_status() {
         #[cfg(unix)]
         {
-            assert_eq!(run_inherit("sh", &["-c".to_string(), "exit 3".to_string()]), Ok(3));
+            assert_eq!(
+                run_inherit("sh", &["-c".to_string(), "exit 3".to_string()]),
+                Ok(3)
+            );
             assert!(run_inherit("definitely-not-a-program-xyz", &[]).is_err());
         }
     }

@@ -30,7 +30,7 @@ jobs:
           components: rustfmt, clippy
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Cache cargo dependencies
         uses: actions/cache@v6
@@ -79,7 +79,7 @@ jobs:
           components: clippy
 
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Clippy ratchet (counts may only go down)
         run: scripts/ci/clippy-ratchet.sh
@@ -108,7 +108,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Build wj
         run: cargo build --release --bin wj
@@ -123,7 +123,7 @@ jobs:
         run: ./target/release/wj run scripts/wj/economics.wj --static --check bench/economics/results/static.json
 
       - name: Every economics measuring path on this runner measures a known command (time, rusage helper, wall, callgrind)
-        run: ./target/release/wj run scripts/wj/economics.wj --selftest
+        run: ./target/release/wj run scripts/wj/economics.wj --selftest --wj $PWD/target/release/wj
 
       - name: The advantages docs/economics claims hold in the committed measured run
         run: ./target/release/wj run scripts/wj/economics_report.wj bench/economics/results/mac-20261116.json --gate
@@ -141,7 +141,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Build wj and wj-docs
         run: cargo build --release --bin wj --bin wj-docs
@@ -166,7 +166,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Run examples/EXAMPLES.toml (interpreter runs with expect, in-process checks)
         run: cargo test --release --features cli --test examples_gate
@@ -343,7 +343,7 @@ jobs:
         run: rustc -vV
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Cache cargo dependencies
         uses: actions/cache@v6
@@ -493,7 +493,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Install tarpaulin
         run: cargo install cargo-tarpaulin
@@ -519,7 +519,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Install Node.js
         uses: actions/setup-node@v6
@@ -549,8 +549,8 @@ jobs:
         run: |
           echo "fn main() { println!(\"Hello, JavaScript!\") }" > test.wj
           ./target/release/wj build --target=javascript test.wj --output /tmp/test_js
-          test -f /tmp/test_js/output.js || exit 1
-          node /tmp/test_js/output.js
+          test -f /tmp/test_js/main.mjs || exit 1
+          node /tmp/test_js/main.mjs
       
       - name: Test WebAssembly target
         run: |
@@ -655,7 +655,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Cache cargo dependencies
         uses: actions/cache@v6

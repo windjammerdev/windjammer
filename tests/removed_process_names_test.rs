@@ -1,18 +1,20 @@
-//! `process::run(line)` and `process::run_with_output(..)` left std for one spelling, `process::run_with_args(program,
-//! args)`. A tool script is not compiled by the suite, so a call that comes back with a merge would only fail when
-//! somebody runs the script. This test reads every tracked `.wj` and `.md` file instead. `CHANGELOG.md` may name them.
+//! `process::run(line)`, `process::run_with_output(..)` and `process::run_in_dir(..)` left std for one spelling,
+//! `process::run_with_args(program, args)`, or `process::command(program, args).cwd(dir).run()` for another directory.
+//! A tool script is not compiled by the suite, so a call that comes back with a merge would only fail when somebody
+//! runs the script. This test reads every tracked `.wj` and `.md` file instead. `CHANGELOG.md` may name them.
 
 use std::path::Path;
 use std::process::Command;
 
-/// True when `line` calls a removed name of `std::process` (`process::run(`, `process.run(`) or names `run_with_output`.
+/// True when `line` calls a removed name of `std::process` (`process::run(`, `process.run(`) or names `run_with_output`
+/// or `run_in_dir`.
 fn names_a_removed_call(line: &str) -> bool {
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let calls = |name: &str| {
         line.match_indices(name)
             .any(|(at, _)| !line[..at].chars().next_back().is_some_and(is_word))
     };
-    calls("process::run(") || calls("process.run(") || calls("run_with_output")
+    calls("process::run(") || calls("process.run(") || calls("run_with_output") || calls("run_in_dir")
 }
 
 #[test]
@@ -45,7 +47,8 @@ fn no_tracked_script_or_doc_uses_a_removed_process_name() {
     assert!(
         found.is_empty(),
         "{} use(s) of a name std::process no longer has; call process::run_with_args(program, args), with \
-         (\"sh\", [\"-c\", line]) for a shell line, and check `status`:\n{}",
+         (\"sh\", [\"-c\", line]) for a shell line, or process::command(program, args).cwd(dir).run() for another \
+         directory, and check `status`:\n{}",
         found.len(),
         found.join("\n")
     );
@@ -59,6 +62,8 @@ fn the_check_sees_each_removed_form_and_nothing_else() {
         "    match std::process::run(line) {",
         "match process.run_with_output(\"sh\", [\"-c\", c]) {",
         "use std::process::run_with_output",
+        "    match process::run_in_dir(dir, \"git\", args) {",
+        "let out = process.run_in_dir(root, \"ls\", [])",
     ] {
         assert!(names_a_removed_call(old), "{old}");
     }
@@ -67,6 +72,7 @@ fn the_check_sees_each_removed_form_and_nothing_else() {
         "process::command(\"ls\", []).cwd(dir).run()",
         "r = subprocess.run(cmd, capture_output=True)",
         "fn my_run_with_output() {",
+        "fn my_run_in_dir() {",
     ] {
         assert!(!names_a_removed_call(fine), "{fine}");
     }

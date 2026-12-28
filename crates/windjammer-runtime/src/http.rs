@@ -102,48 +102,16 @@ impl From<axum::http::Method> for HttpMethod {
 // CLIENT ERRORS
 // ============================================================================
 
-/// Why a client request did not produce a response. A response with any status, 4xx and 5xx included, is
-/// `Ok(Response)`: read `status_code()`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HttpError {
-    /// The request took longer than its timeout
-    Timeout,
-    /// The request was canceled before it finished
-    Canceled,
-    /// The connection could not be made (DNS, refused, unreachable); the text says why
-    Connect(String),
-    /// The server answered with a non-2xx status (from `Response::error_for_status`)
-    Status(u16),
-    /// Anything else (a malformed method, a body that broke off, a TLS failure); the text says why
-    Other(String),
-}
+pub use crate::http_core::HttpError;
 
 impl HttpError {
     /// True when asking again can succeed: a timeout, a failed connection, or a server that is busy or
     /// briefly away (status 429, 502, 503 or 504, the usual convention). A canceled request was stopped on
     /// purpose, and other statuses (404, 500, ...) answer the same way again, so they are not retried.
     pub fn is_retryable(&self) -> bool {
-        match self {
-            HttpError::Timeout | HttpError::Connect(_) => true,
-            HttpError::Status(code) => matches!(code, 429 | 502 | 503 | 504),
-            HttpError::Canceled | HttpError::Other(_) => false,
-        }
+        crate::http_core::is_retryable(self)
     }
 }
-
-impl std::fmt::Display for HttpError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            HttpError::Timeout => write!(f, "timed out"),
-            HttpError::Canceled => write!(f, "request canceled"),
-            HttpError::Connect(why) => write!(f, "connection failed: {why}"),
-            HttpError::Status(code) => write!(f, "HTTP status {code}"),
-            HttpError::Other(why) => write!(f, "{why}"),
-        }
-    }
-}
-
-impl std::error::Error for HttpError {}
 
 /// True when a hyper error in the source chain says the request was canceled. reqwest has no predicate for
 /// this, but the chain holds the typed `hyper::Error`, so the answer comes from its type and never from the
@@ -151,12 +119,25 @@ impl std::error::Error for HttpError {}
 fn is_canceled(e: &(dyn std::error::Error + 'static)) -> bool {
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(e);
     while let Some(err) = source {
-        if err.downcast_ref::<hyper::Error>().is_some_and(|h| h.is_canceled()) {
+        if err
+            .downcast_ref::<hyper::Error>()
+            .is_some_and(|h| h.is_canceled())
+        {
             return true;
         }
         source = err.source();
     }
     false
+}
+
+/// The reason at the end of an error's source chain ("Connection refused (os error 111)"). reqwest's own text stops at
+/// "error sending request for url (...)", which names the request and not what went wrong.
+fn root_cause(e: &(dyn std::error::Error + 'static)) -> String {
+    let mut last = e;
+    while let Some(source) = last.source() {
+        last = source;
+    }
+    last.to_string()
 }
 
 impl From<reqwest::Error> for HttpError {
@@ -168,9 +149,9 @@ impl From<reqwest::Error> for HttpError {
             return HttpError::Canceled;
         }
         if e.is_connect() {
-            return HttpError::Connect(e.to_string());
+            return HttpError::Connect(root_cause(&e));
         }
-        HttpError::Other(e.to_string())
+        HttpError::Other(root_cause(&e))
     }
 }
 
@@ -210,11 +191,7 @@ impl Response {
 
     /// `Ok(self)` for a 2xx status, `Err(HttpError::Status(code))` otherwise
     pub fn error_for_status(self) -> Result<Response, HttpError> {
-        if self.is_success() {
-            Ok(self)
-        } else {
-            Err(HttpError::Status(self.status))
-        }
+        std::result::Result::map(crate::http_core::error_for_status(self.status), |()| self)
     }
 
     /// Get status code
@@ -224,7 +201,7 @@ impl Response {
 
     /// Check if response is successful (2xx)
     pub fn is_success(&self) -> bool {
-        self.status >= 200 && self.status < 300
+        crate::http_core::is_success(self.status)
     }
 
     /// Get header value
@@ -394,7 +371,8 @@ impl ClientRequest {
     /// Send the request.
     pub fn send(self) -> Result<Response, HttpError> {
         crate::caps::net_connect(&self.url);
-        let method = reqwest::Method::from_bytes(self.method.as_bytes()).map_err(|e| HttpError::Other(e.to_string()))?;
+        let method = reqwest::Method::from_bytes(self.method.as_bytes())
+            .map_err(|e| HttpError::Other(e.to_string()))?;
         let rt = Runtime::new().map_err(HttpError::from)?;
         rt.block_on(async {
             let mut client = reqwest::Client::builder();
@@ -999,9 +977,22 @@ mod tests {
     fn a_connect_error_whose_url_says_canceled_is_still_a_connect_error() {
         // Port 1 on loopback refuses at once; the URL path carries the word the old text search matched.
         let err = reqwest::blocking::get("http://127.0.0.1:1/orders/canceled").unwrap_err();
-        assert!(err.to_string().contains("canceled"), "the error text must carry the URL: {err}");
+        assert!(
+            err.to_string().contains("canceled"),
+            "the error text must carry the URL: {err}"
+        );
         assert!(!is_canceled(&err));
         assert!(matches!(HttpError::from(err), HttpError::Connect(_)));
+    }
+
+    #[test]
+    fn a_refused_connection_says_why() {
+        // the text a plain socket gives for the same port, so the test holds on every OS
+        let refused = std::net::TcpStream::connect("127.0.0.1:1").unwrap_err();
+        assert_eq!(
+            get("http://127.0.0.1:1/x").unwrap_err(),
+            HttpError::Connect(refused.to_string())
+        );
     }
 
     #[test]
@@ -1026,18 +1017,31 @@ mod tests {
 
     #[test]
     fn error_for_status_passes_2xx_and_names_every_other_status() {
-        let reply = |status| Response { status, body: Vec::new(), headers: HashMap::new() };
+        let reply = |status| Response {
+            status,
+            body: Vec::new(),
+            headers: HashMap::new(),
+        };
         assert!(reply(200).error_for_status().is_ok());
         assert!(reply(204).error_for_status().is_ok());
-        assert!(matches!(reply(404).error_for_status(), Err(HttpError::Status(404))));
-        assert!(matches!(reply(503).error_for_status(), Err(HttpError::Status(503))));
+        assert!(matches!(
+            reply(404).error_for_status(),
+            Err(HttpError::Status(404))
+        ));
+        assert!(matches!(
+            reply(503).error_for_status(),
+            Err(HttpError::Status(503))
+        ));
     }
 
     #[test]
     fn http_error_text_is_the_contract_both_engines_share() {
         assert_eq!(HttpError::Timeout.to_string(), "timed out");
         assert_eq!(HttpError::Canceled.to_string(), "request canceled");
-        assert_eq!(HttpError::Connect("refused".into()).to_string(), "connection failed: refused");
+        assert_eq!(
+            HttpError::Connect("refused".into()).to_string(),
+            "connection failed: refused"
+        );
         assert_eq!(HttpError::Status(404).to_string(), "HTTP status 404");
         assert_eq!(HttpError::Other("boom".into()).to_string(), "boom");
     }
