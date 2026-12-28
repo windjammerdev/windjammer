@@ -11,6 +11,7 @@ impl<'ast> CodeGenerator<'ast> {
         type_: &Type,
         value: &'ast Expression<'ast>,
     ) -> String {
+        self.note_body_constant(name, type_);
         let mut output = self.indent();
 
         let rust_type = if matches!(type_, Type::String)
