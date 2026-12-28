@@ -40,8 +40,8 @@ fn wasm32_installed() -> bool {
 fn the_runtime_checks_for_wasm32_with_default_features() {
     if !wasm32_installed() {
         eprintln!(
-            "SKIPPED the_runtime_checks_for_wasm32_with_default_features: the wasm32-unknown-unknown target is not \
-             installed (rustup target add wasm32-unknown-unknown); the wasm32 dependency gate did NOT run"
+            "\n!!!!!! SKIPPED !!!!!! the_runtime_checks_for_wasm32_with_default_features: the wasm32-unknown-unknown target is not \
+             installed (rustup target add wasm32-unknown-unknown); the wasm32 dependency gate did NOT run\n"
         );
         return;
     }

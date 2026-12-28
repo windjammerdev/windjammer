@@ -175,12 +175,6 @@ jsonwebtoken = "9"
 libsqlite3-sys = { version = "0.39", features = ["bundled"] }
 libloading = "0.8"
 
-# rand 0.8 (and argon2's password-hash) reach getrandom 0.2, which has no entropy source on wasm32-unknown-unknown
-# unless the `js` feature is on; without it `cargo check --target wasm32-unknown-unknown` stops in getrandom. Native
-# builds do not see this table. The playground selects its own seeded backend (its `.cargo/config.toml`).
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-getrandom = { version = "0.2", features = ["js"] }
-
 # Windows equivalents of the Unix libc calls (process liveness, peak memory); already in the lock file via
 # other crates, so no new crate is fetched.
 [target.'cfg(windows)'.dependencies]
@@ -554,6 +548,10 @@ path = "tests/effects_soundness_test.rs"
 name = "book"
 path = "tests/book_test.rs"
 required-features = ["cli"]
+
+[[test]]
+name = "wasm32_runtime_check_test"
+path = "tests/wasm32_runtime_check_test.rs"
 
 # A project's src/main.wj built alone generates and declares the sibling modules its `use crate::` paths name: cargo test --test lone_main_sibling_modules
 [[test]]
