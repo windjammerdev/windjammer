@@ -476,17 +476,13 @@ fn signature_lookup_for_call<'ast>(
     (lookup.into_owned(), None)
 }
 
-/// Extern detection: resolved signature is authoritative. For fallback
-/// resolutions on module-qualified calls, only trust explicit is_extern.
+/// Extern detection: the resolved signature is authoritative. Only an unresolved call consults the extern names.
 fn resolve_is_extern_call(
     gen: &CodeGenerator<'_>,
     func_name: &str,
     signature: &Option<crate::analyzer::FunctionSignature>,
-    resolved_via_fallback: bool,
 ) -> bool {
-    if resolved_via_fallback && func_name.contains("::") {
-        signature.as_ref().is_some_and(|sig| sig.is_extern)
-    } else if let Some(ref sig) = signature {
+    if let Some(ref sig) = signature {
         sig.is_extern
     } else if func_name.contains("::") {
         // Module-qualified call without a resolved signature — check if the
@@ -953,7 +949,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         }
     }
 
-    let is_extern_call = resolve_is_extern_call(gen, func_name, &signature, resolved_via_fallback);
+    let is_extern_call = resolve_is_extern_call(gen, func_name, &signature);
 
     let mut args: Vec<String> = super::argument_generation::collect_regular_function_arguments(
         gen, func_name, func_str.as_str(), arguments, &signature, resolved_via_fallback, is_extern_call,
