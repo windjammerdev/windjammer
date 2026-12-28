@@ -81,6 +81,9 @@ real_mutants() {
     # Drop never destroys the queue and the device (ManuallyDrop leaks them)
     real_mutant device-leak $C/src/wgpu_backend.rs 's/\n\s*ManuallyDrop::drop\(&mut self\.queue\);\n\s*ManuallyDrop::drop\(&mut self\.device\);//' \
         eight_devices_dropped_at_once_are_all_destroyed --test real_lifecycle
+    # G3 on a real stack: every dispatch runs one workgroup short of what was asked (the last 16 strand points stay unstepped)
+    real_mutant dispatch-short $C/src/wgpu_backend.rs 's/cp\.dispatch_workgroups\(d\[0\], d\[1\], d\[2\]\)/cp.dispatch_workgroups(d[0].saturating_sub(1), d[1], d[2])/' \
+        on_real::compute_golden_434k_strand_points --test conformance compute_golden_434k_strand_points
     # G4 on a real stack: the depth test always passes, so the far triangle drawn second overwrites the near one
     real_mutant depth-always $C/src/wgpu_backend.rs 's/depth_compare: Some\(wgpu::CompareFunction::Less\)/depth_compare: Some(wgpu::CompareFunction::Always)/' \
         real_only::draw_indexed_37x23_ids_and_depth_at_named_texels --test conformance draw_indexed_37x23_ids_and_depth_at_named_texels
@@ -99,6 +102,9 @@ mutants() {
     # G4: readback returns the padded bytes
     mutant g4 $C/src/readback.rs 's/(pub fn strip_row_padding\([^{]*\{)/$1\n    if true { return Ok(img.data.clone()); }/' \
         width_65_rgba8_round_trips_tight --test fake_g4_readback_padding
+    # G3 struct golden: the fake's strand step computes lane w as z - x instead of x - z
+    mutant strand $C/src/fake.rs 's/\[y \+ z, x \* 2\.0, -w, x - z\]/[y + z, x * 2.0, -w, z - x]/' \
+        on_fake::compute_golden_434k_strand_points --test conformance compute_golden_434k_strand_points
     # G6: the design doc's own mutation, a pub fn exposing a wgpu type from device.rs (compiles under both feature sets)
     mutant g6 $C/src/device.rs 's/\z/\n#[cfg(feature = "wgpu-backend")]\nimpl Device { pub fn raw(&self) -> &wgpu::Device { unimplemented!() } }\n/' \
         no_gpu_library_name_in_the_public_api_or_the_wji --test g6_boundary
@@ -153,8 +159,8 @@ if [ "${1:-}" = "--self-test" ]; then
     echo "self-test ok: g2 and g3 killed back to back, files restored"
     exit 0
 fi
-IDS="g2 g3 g4 g6 g6-backend g6-wji g6-pubmod g11 lifetime range overflow rowmul threads generation swap substring"
-REAL_IDS="lifecycle-drop lifecycle-open instance-per-open device-leak depth-always open-admits-software"
+IDS="g2 g3 strand g4 g6 g6-backend g6-wji g6-pubmod g11 lifetime range overflow rowmul threads generation swap substring"
+REAL_IDS="lifecycle-drop lifecycle-open instance-per-open device-leak depth-always dispatch-short open-admits-software"
 if [ "${1:-}" = "--list" ]; then echo "$IDS"; echo "$REAL_IDS"; exit 0; fi
 if [ "${1:-}" = "--real" ]; then
     WANT="$REAL_IDS"
