@@ -32,16 +32,18 @@ fn budget(home: &Path) -> Result<(u64, bool), String> {
     ))
 }
 
-/// Run by every `wj` invocation (but `wj cache`): record that the cache root is in use, and start the daily GC as a
-/// detached `wj cache gc-daily` when none ran within the day. Costs two small file reads; never waits for the GC,
+/// Run at the start of every `wj` command that may write (but `wj cache`): mark and record the cache root in use,
+/// lease it for the whole command (the caller keeps the returned lease), and start the daily GC as a detached
+/// `wj cache gc-daily` when none ran within the day. Costs a few small file operations; never waits for the GC,
 /// prints nothing and cannot fail the command.
-pub fn on_invocation() {
-    let Some(home) = index_home() else { return };
+pub fn on_invocation() -> Option<machine::Lease> {
+    let home = index_home()?;
     let now = machine::now();
-    machine::register(&home, &cargo_cache::cache_root(), now);
+    let lease = machine::enter_root(&home, &cargo_cache::cache_root(), now);
     if machine::gc_due(&home, now) {
         start_daily_gc();
     }
+    lease
 }
 
 fn start_daily_gc() {
@@ -99,6 +101,9 @@ pub fn print_machine_status() -> Result<()> {
     );
     for r in &status.roots {
         let mut notes = vec![format!("used {}", ago(now, r.last_use))];
+        if !r.marked {
+            notes.push("not marked as a wj cache root: reported only; `wj cache gc --adopt` takes it if wj made it".to_string());
+        }
         if r.in_use {
             notes.push("in use by a build".to_string());
         }
@@ -169,7 +174,13 @@ fn print_report(report: &GcReport, budget: u64, dry_run: bool) {
         crate::nprintln!("  {trimmed} {}", p.display());
     }
     for p in &report.in_use {
-        crate::nprintln!("  in use by a build, left alone: {}", p.display());
+        crate::nprintln!("  in use, left alone: {}", p.display());
+    }
+    for p in &report.unmarked {
+        crate::nprintln!(
+            "  not marked as a wj cache root, left alone: {}",
+            p.display()
+        );
     }
     for m in &report.messages {
         crate::nprintln!("  {m}");
@@ -191,11 +202,11 @@ pub fn execute_daily_gc() {
         );
         machine::budget_bytes(None, cargo_cache::disk_space(&home).map(|d| d.total_bytes))
     });
+    // the free space goes into the GC's log line, marked when the disk is low: the daily run's only voice
+    let free_bytes = cargo_cache::disk_space(&home).map(|d| d.free_bytes);
     let _ = machine::daily(&GcOptions {
-        home: &home,
-        now,
-        budget,
-        dry_run: false,
+        free_bytes,
+        ..GcOptions::new(&home, now, budget)
     });
 }
 
@@ -212,11 +223,11 @@ pub fn execute_gc(dry_run: bool, adopt: &[PathBuf]) -> Result<()> {
             false => crate::nprintln!("  already registered: {}", root.display()),
         }
     }
+    let free_bytes = cargo_cache::disk_space(&home).map(|d| d.free_bytes);
     match machine::gc(&GcOptions {
-        home: &home,
-        now,
-        budget,
         dry_run,
+        free_bytes,
+        ..GcOptions::new(&home, now, budget)
     }) {
         Gc::Ran(report) => print_report(&report, budget, dry_run),
         Gc::Busy | Gc::NotDue => crate::nprintln!(
@@ -224,8 +235,7 @@ pub fn execute_gc(dry_run: bool, adopt: &[PathBuf]) -> Result<()> {
             "busy".yellow()
         ),
     }
-    if let Some(w) = machine::low_disk_warning(cargo_cache::disk_space(&home).map(|d| d.free_bytes))
-    {
+    if let Some(w) = machine::low_disk_warning(free_bytes) {
         crate::nprintln!("{}", w.yellow());
     }
     Ok(())

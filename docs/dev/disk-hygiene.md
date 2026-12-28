@@ -34,7 +34,8 @@ The budget is for the machine, not for a cache root. Each checkout or CI lane ca
 registers the root it uses in one index under the platform cache directory (`~/Library/Caches/windjammer/machine` on
 macOS, `${XDG_CACHE_HOME:-~/.cache}/windjammer/machine` on Linux, `%LOCALAPPDATA%\windjammer\machine` on Windows),
 and once a day the first `wj` command to notice starts a GC in the background. The command does not wait for it and
-prints nothing about it; the GC writes one line to `gc.log` in the index directory.
+prints nothing about it; the GC writes one line to `gc.log` in the index directory, with the free disk space and
+`warning=low-disk` when less than 50 GiB is free.
 
 What the GC does, in order:
 
@@ -50,16 +51,25 @@ line when the disk has less than 50 GiB free.
 
 A cache root from before `wj` kept this index registers the next time a `wj` command uses it. One that nothing will
 use again (the cache of a deleted worktree) is registered by hand, once: `wj cache gc --adopt <dir>` (repeatable)
-dates it by its own files, so a root idle for weeks goes in the same run. `--adopt` refuses a directory that holds
-nothing `wj` wrote.
+dates it by its own files, so a root idle for weeks goes in the same run. `--adopt` asks for proof that the directory
+is wj's: the root marker, a cargo tree carrying wj's `.wj-cache-root` marker, or the `.last_reclaim` stamp every
+build through `wj` leaves at the top of its cache root. Anything else is refused.
 
 It is safe by construction:
 
-- A root a build is using is never touched. A build leases its root with a file it rewrites every 30 seconds
-  (`<root>/.wj-leases/`); a lease whose build was killed stops being rewritten and runs out after 5 minutes. A held
-  tree lock and cargo output written within the hour count as use too.
+- Ownership is a marker, never a name. `wj` writes `.wj-root` into a cache root it creates, finds empty, or finds
+  holding a cargo tree it marked. Only a marked root is collected. If `WJ_CARGO_TARGET_ROOT` names a directory that
+  already held other things (a shared cache directory, a workspace), `wj` uses it but never marks it, and the GC
+  never deletes from it, whatever `run` or `meta` directories it holds; `wj cache status` lists it as not marked.
+- A root in use is never touched. Every `wj` command, compiled or interpreted, leases its root from start to end: a
+  file it rewrites every 30 seconds (`<root>/.wj-leases/`) and a shared lock next to it. A lease whose process was
+  killed stops being rewritten and runs out after 5 minutes. A held tree lock, cargo output written within the hour
+  and `test-scratch` written within the hour count as use too.
+- In use is decided when the GC deletes, not when it first looks. It takes the root's lock exclusively, looks
+  again, and only then moves things out; a command that starts at that moment waits the few renames this takes.
 - Removal is a rename into `<root>/.wj-trash` followed by the delete. A GC that dies in between leaves the item whole
   in the trash and nothing half-deleted in the cache; the next GC empties the trash.
+- No symbolic link is followed: a linked `test-scratch` or cargo tree is neither sized nor deleted through.
 - One GC at a time: it holds a file lock on `gc.lock` in the index directory, and a second one steps aside.
 - Inside a cargo tree it evicts only whole cargo units (a unit's `.fingerprint` directory, `build/` directory and
   `deps/` files together) or whole `incremental/` sessions, least recently used first. It never deletes a single file

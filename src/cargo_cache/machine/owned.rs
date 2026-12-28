@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 pub const TRASH: &str = ".wj-trash";
+/// Written by wj at the top of a cache root it owns. Without it nothing in the root is deleted.
+pub const ROOT_MARKER: &str = ".wj-root";
 /// The index's own directory inside the default root: never part of a root's content.
 const INDEX_DIR: &str = "machine";
 const TEST_SCRATCH: &str = "test-scratch";
@@ -43,7 +45,17 @@ const STORES: [&str; 15] = [
 /// Name prefixes of one-off directories that tools leave at the top of a root.
 const ONE_OFF_PREFIXES: [&str; 1] = ["histscrub"];
 
+/// Is `path` a real directory (not a link to one)? Nothing is ever listed, sized or removed through a link.
+fn is_real_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+}
+
+/// The entries of the directory `dir`. A `dir` that is a symbolic link has none: what it points at belongs to
+/// somebody else, wherever it is.
 fn children(dir: &Path) -> Vec<PathBuf> {
+    if !is_real_dir(dir) {
+        return Vec::new();
+    }
     let Ok(rd) = fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -59,12 +71,61 @@ fn name_of(path: &Path) -> String {
 }
 
 fn is_reserved(name: &str) -> bool {
-    name == INDEX_DIR || name == TRASH || Some(name) == lease::dir(Path::new("")).to_str()
+    name == INDEX_DIR
+        || name == TRASH
+        || name == ROOT_MARKER
+        || Some(name) == lease::dir(Path::new("")).to_str()
+}
+
+/// Is `root` marked as a cache root wj owns ([`ROOT_MARKER`])? Only a marked root has content wj may delete.
+pub fn is_claimed(root: &Path) -> bool {
+    fs::symlink_metadata(root.join(ROOT_MARKER)).is_ok_and(|m| m.is_file())
+}
+
+fn mark_root(root: &Path) -> bool {
+    is_claimed(root)
+        || fs::write(
+            root.join(ROOT_MARKER),
+            b"wj created this cache root and may delete what it wrote here (see src/cargo_cache/MODULE.md)\n",
+        )
+        .is_ok()
+}
+
+/// A cargo tree under `cargo-target` that wj created and marked: the one thing only wj puts in a directory.
+fn has_marked_cargo_tree(root: &Path) -> bool {
+    !cargo_trees(root).is_empty()
+}
+
+/// Mark `root` as wj's when wj can know it is, at the start of a command that uses it: wj creates it now (it does
+/// not exist, or is empty), it is wj's own directory in the platform cache (`own`), or it already holds a cargo
+/// tree wj marked. Any other directory that `WJ_CARGO_TARGET_ROOT` names (a shared cache directory, a workspace) is
+/// used but never marked, and so never collected: names such as `run` or `meta` in it prove nothing.
+pub fn claim(root: &Path, own: bool) -> bool {
+    if is_claimed(root) {
+        return true;
+    }
+    let absent = fs::symlink_metadata(root).is_err();
+    if absent && fs::create_dir_all(root).is_err() {
+        return false;
+    }
+    if !is_real_dir(root) {
+        return false;
+    }
+    let empty = fs::read_dir(root).is_ok_and(|mut rd| rd.next().is_none());
+    (empty || own || has_marked_cargo_tree(root)) && mark_root(root)
+}
+
+/// The proof `wj cache gc --adopt` asks of an unmarked directory: a cargo tree carrying wj's marker, or the
+/// `.last_reclaim` stamp every build through wj writes at the top of its cache root. On proof the root is marked.
+pub fn adopt(root: &Path) -> bool {
+    let stamp = fs::symlink_metadata(root.join(".last_reclaim")).is_ok_and(|m| m.is_file());
+    is_real_dir(root)
+        && (is_claimed(root) || ((stamp || has_marked_cargo_tree(root)) && mark_root(root)))
 }
 
 fn is_one_off(path: &Path) -> bool {
     let name = name_of(path);
-    path.is_dir()
+    is_real_dir(path)
         && (ONE_OFF_PREFIXES.iter().any(|p| name.starts_with(p)) || evict::is_marked(path))
 }
 
@@ -87,7 +148,7 @@ pub fn one_offs(root: &Path) -> Vec<PathBuf> {
 pub fn cargo_trees(root: &Path) -> Vec<PathBuf> {
     children(&root.join(CARGO_TARGET))
         .into_iter()
-        .filter(|p| evict::is_marked(p))
+        .filter(|p| is_real_dir(p) && evict::is_marked(p))
         .collect()
 }
 
@@ -96,12 +157,16 @@ pub fn stores(root: &Path) -> Vec<PathBuf> {
     STORES
         .iter()
         .map(|s| root.join(s))
-        .filter(|p| p.exists())
+        .filter(|p| fs::symlink_metadata(p).is_ok())
         .collect()
 }
 
-/// Everything wj owns in `root`, scratch first: the order a root over budget is trimmed in.
+/// Everything wj owns in `root`, scratch first: the order a root over budget is trimmed in. Nothing in a root
+/// without the root marker.
 pub fn owned(root: &Path) -> Vec<PathBuf> {
+    if !is_claimed(root) {
+        return Vec::new();
+    }
     let mut all = test_scratch(root);
     all.extend(one_offs(root));
     all.extend(stores(root));
@@ -111,11 +176,22 @@ pub fn owned(root: &Path) -> Vec<PathBuf> {
 
 /// What sits in `root` that wj does not own: reported, never deleted.
 pub fn unmanaged(root: &Path) -> Vec<PathBuf> {
+    if !is_claimed(root) {
+        // an unmarked root is reported whole
+        return children(root)
+            .into_iter()
+            .filter(|p| !is_reserved(&name_of(p)))
+            .collect();
+    }
     let mut out = Vec::new();
     for p in children(root) {
         let name = name_of(&p);
         if name == CARGO_TARGET {
-            out.extend(children(&p).into_iter().filter(|c| !evict::is_marked(c)));
+            out.extend(
+                children(&p)
+                    .into_iter()
+                    .filter(|c| !(is_real_dir(c) && evict::is_marked(c))),
+            );
         } else if !is_reserved(&name)
             && name != TEST_SCRATCH
             && !STORES.contains(&name.as_str())
@@ -184,6 +260,18 @@ pub fn last_activity(root: &Path) -> Option<SystemTime> {
         .max()
 }
 
+/// The `test-scratch` entries of `root` that something wrote to within [`active::RECENT`] of `now`: a test suite is
+/// using them, whether or not any `wj` process is running at this moment.
+pub fn recent_scratch(root: &Path, now: SystemTime) -> Vec<PathBuf> {
+    let recent = |p: &PathBuf| {
+        idle_since(p).is_some_and(|t| {
+            now.duration_since(t)
+                .map_or(true, |age| age < active::RECENT)
+        })
+    };
+    test_scratch(root).into_iter().filter(recent).collect()
+}
+
 fn delete(path: &Path) -> bool {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_dir() => fs::remove_dir_all(path).is_ok(),
@@ -219,29 +307,30 @@ pub fn empty_trash(root: &Path) -> u64 {
     freed
 }
 
-/// Remove `path` from `root` through the trash; returns the bytes freed (0 when it could not be moved).
-pub fn remove(root: &Path, path: &Path) -> u64 {
-    let size = size_of(path);
-    match stage(root, path) {
-        Ok(staged) => {
-            delete(&staged);
-            let _ = fs::remove_dir(root.join(TRASH));
-            size
-        }
-        Err(_) => 0,
-    }
+/// Delete one staged item (step two for it). `false` when it could not be deleted; the next GC tries again.
+pub fn delete_staged(root: &Path, staged: &Path) -> bool {
+    let done = delete(staged);
+    let _ = fs::remove_dir(root.join(TRASH));
+    done
 }
 
-/// After a root's content is gone: remove the now-empty containers and the root itself. Each is removed only when
-/// empty, so anything wj does not own keeps its directory.
+/// After a root's content is gone: remove the now-empty containers, and the root itself when nothing but wj's own
+/// marker is left in it. Each directory is removed only when empty, so anything wj does not own keeps its place,
+/// and a lease taken meanwhile keeps the root.
 pub fn remove_empty_shell(root: &Path) {
     for dir in [
         root.join(TEST_SCRATCH),
         root.join(CARGO_TARGET),
-        lease::dir(root),
         root.join(TRASH),
-        root.to_path_buf(),
     ] {
         let _ = fs::remove_dir(dir);
+    }
+    lease::remove_empty_dir(root);
+    if children(root).iter().all(|p| name_of(p) == ROOT_MARKER) {
+        let _ = fs::remove_file(root.join(ROOT_MARKER));
+        if fs::remove_dir(root).is_err() && is_real_dir(root) {
+            // somebody put something in at this moment: the root lives on, so it keeps its marker
+            mark_root(root);
+        }
     }
 }

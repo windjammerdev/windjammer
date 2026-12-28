@@ -58,20 +58,32 @@ pub fn lease_root(root: &Path) -> Option<Lease> {
 }
 
 /// Register `root`, a cache root from before the index existed (or one no `wj` will use again), so the GC covers
-/// it. Its last use is what its own files show, never later than `now`. `Err` when it is not a directory or holds
-/// nothing wj wrote; `Ok(false)` when it was registered already.
+/// it. It must prove it is wj's (`owned::adopt`: the root marker, a cargo tree wj marked, or wj's `.last_reclaim`
+/// stamp); names such as `run` or `meta` prove nothing. Its last use is what its own files show, never later than
+/// `now`. `Err` when it is not a directory or has no proof; `Ok(false)` when it was registered already.
 pub fn adopt(home: &Path, root: &Path, now: SystemTime) -> Result<bool, String> {
     if !root.is_dir() {
         return Err(format!("{} is not a directory", root.display()));
     }
-    if owned::owned(root).is_empty() {
+    if !owned::adopt(root) {
         return Err(format!(
-            "{} holds nothing wj wrote: not a wj cache root",
+            "{} is not a wj cache root: it has neither wj's root marker, nor a cargo tree wj marked, nor wj's .last_reclaim stamp",
             root.display()
         ));
     }
     let last_use = owned::last_activity(root).map_or(now, |t| t.min(now));
     Ok(index::adopt(home, root, last_use))
+}
+
+/// At the start of a command: mark the cache root `root` as wj's when wj can know it is (`owned::claim`; the
+/// directory `home` lives in is wj's own), record its use, and lease it for the command (see `lease`).
+pub fn enter_root(home: &Path, root: &Path, now: SystemTime) -> Option<Lease> {
+    let own = home
+        .parent()
+        .is_some_and(|p| index::root_key(p) == index::root_key(root));
+    owned::claim(root, own);
+    register(home, root, now);
+    lease_root(root)
 }
 
 #[derive(Debug, Clone)]
@@ -82,6 +94,8 @@ pub struct RootStatus {
     pub bytes: u64,
     /// What else sits in the root (a compiler's own `cargo-target/debug`, ...): reported, never deleted.
     pub unmanaged_bytes: u64,
+    /// Does the root carry wj's root marker? Without it everything in it is unmanaged.
+    pub marked: bool,
     pub in_use: bool,
 }
 
@@ -113,6 +127,7 @@ pub fn status(home: &Path, now: SystemTime) -> MachineStatus {
             bytes: size(owned::owned(&e.path), &e.path),
             unmanaged_bytes: size(owned::unmanaged(&e.path), &e.path),
             in_use: gc::in_use(&e.path, now),
+            marked: owned::is_claimed(&e.path),
         })
         .collect();
     MachineStatus {

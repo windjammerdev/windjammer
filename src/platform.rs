@@ -297,7 +297,7 @@ pub fn disk_space(path: &Path) -> Option<DiskSpace> {
 
 #[cfg(target_os = "windows")]
 pub fn disk_space(path: &Path) -> Option<DiskSpace> {
-    let script = format!("$d = (Get-Item -LiteralPath '{}').PSDrive; \"$($d.Used + $d.Free) $($d.Free)\"", path.display());
+    let script = format!("$d = (Get-Item -LiteralPath {}).PSDrive; \"$($d.Used + $d.Free) $($d.Free)\"", powershell_literal(&path.display().to_string()));
     let output = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).output().ok()?;
     if !output.status.success() {
         return None;
@@ -314,9 +314,22 @@ pub fn disk_space(_path: &Path) -> Option<DiskSpace> {
     None
 }
 
-/// Free bytes on the filesystem holding `path` (an existing path), or `None` when unknown.
-pub fn free_disk_bytes(path: &Path) -> Option<u64> {
-    disk_space(path).map(|d| d.free_bytes)
+/// `text` as one PowerShell single-quoted string. Inside `'...'` PowerShell expands nothing, and the only way out
+/// is a quote character: `'` and the typographic quotes it reads as the same delimiter (U+2018, U+2019, U+201A,
+/// U+201B). Each is doubled, which PowerShell reads as that one character, so a path can neither end the string
+/// nor add a command.
+#[cfg(any(target_os = "windows", test))]
+fn powershell_literal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('\'');
+    for c in text.chars() {
+        out.push(c);
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            out.push(c);
+        }
+    }
+    out.push('\'');
+    out
 }
 
 /// The user's wj configuration file (`~/.wj/config.toml`, next to the installed `~/.wj/bin`), from environment-style
@@ -346,6 +359,22 @@ pub fn instructions_retired() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_powershell_literal_cannot_be_closed_by_the_path_it_quotes() {
+        assert_eq!(powershell_literal(r"C:\Users\dev\cache"), r"'C:\Users\dev\cache'");
+        assert_eq!(powershell_literal(r"C:\Users\O'Brien"), r"'C:\Users\O''Brien'");
+        // an attempt to end the string and run a command stays text
+        assert_eq!(powershell_literal("x'; Remove-Item C: -Recurse; '"), "'x''; Remove-Item C: -Recurse; '''");
+        // PowerShell reads the typographic quotes as the same delimiter
+        assert_eq!(powershell_literal("a\u{2019}b\u{2018}c"), "'a\u{2019}\u{2019}b\u{2018}\u{2018}c'");
+        // every quote inside is doubled: the delimiters are the only unpaired ones
+        let quoted = powershell_literal("'\u{201A}'\u{201B}");
+        let inner: Vec<char> = quoted.chars().skip(1).take(quoted.chars().count() - 2).collect();
+        assert!(inner.chunks(2).all(|pair| pair.len() == 2 && pair[0] == pair[1]), "{quoted}");
+        // variables and subexpressions are not expanded inside single quotes: nothing to escape
+        assert_eq!(powershell_literal("$(calc) $env:TEMP `n"), "'$(calc) $env:TEMP `n'");
+    }
 
     #[test]
     fn plain_path_drops_the_verbatim_prefix_of_a_drive_path_only() {

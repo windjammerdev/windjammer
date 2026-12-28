@@ -480,9 +480,11 @@ pub fn dir_size(path: &Path) -> u64 {
         Err(_) => return 0,
     };
     for entry in entries.flatten() {
-        let p = entry.path();
-        if p.is_dir() {
-            total = total.saturating_add(dir_size(&p));
+        // the entry's own type, never its target's: a link is not followed (a loop would never end, and what a
+        // link points at is not in this directory)
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            total = total.saturating_add(dir_size(&entry.path()));
         } else if let Ok(meta) = entry.metadata() {
             total = total.saturating_add(meta.len());
         }

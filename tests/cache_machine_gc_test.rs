@@ -39,9 +39,10 @@ impl Machine {
         self.scratch.join("index")
     }
 
-    /// A root holding `ROOT_BYTES` in a store wj owns, last used `idle` ago.
+    /// A root wj created (it carries the root marker) holding `ROOT_BYTES` in a store wj owns, last used `idle` ago.
     fn root(&self, name: &str, idle: Duration) -> PathBuf {
         let root = self.scratch.join("roots").join(name);
+        assert!(owned::claim(&root, false), "wj marks a root it creates");
         fs::create_dir_all(root.join("host")).unwrap();
         fs::write(
             root.join("host").join("blob"),
@@ -56,10 +57,8 @@ impl Machine {
         let home = self.home();
         match settled(|| {
             machine::gc(&GcOptions {
-                home: &home,
-                now,
-                budget,
                 dry_run,
+                ..GcOptions::new(&home, now, budget)
             })
         }) {
             Gc::Ran(report) => report,
@@ -173,9 +172,16 @@ fn a_leased_root_survives_seven_days_without_use_and_goes_once_the_lease_ends() 
     m.gc(u64::MAX);
     assert!(holds_its_content(&stale), "a build still runs in the root");
     drop(build);
-    let report = m.gc(u64::MAX);
-    assert!(!stale.exists(), "the lease ended: the unused root goes");
-    assert_eq!(report.removed_roots, vec![stale]);
+    // (a process another test starts at this moment carries the lease's lock handle for an instant: ask again)
+    let removed = (0..500).any(|_| {
+        let report = m.gc(u64::MAX);
+        std::thread::sleep(Duration::from_millis(if stale.exists() { 10 } else { 0 }));
+        report.removed_roots == vec![stale.clone()]
+    });
+    assert!(
+        removed && !stale.exists(),
+        "the lease ended: the unused root goes"
+    );
 }
 
 /// A lease is a heartbeat, not a pid: one that stopped beating (its build was killed) protects nothing.
@@ -309,14 +315,7 @@ fn a_crash_while_removing_a_whole_root_is_completed_by_the_next_gc() {
 fn the_daily_stamp_prevents_a_second_gc_within_the_day() {
     let m = Machine::new("machine-gc-daily");
     let home = m.home();
-    let daily = |now: SystemTime| {
-        machine::daily(&GcOptions {
-            home: &home,
-            now,
-            budget: u64::MAX,
-            dry_run: false,
-        })
-    };
+    let daily = |now: SystemTime| machine::daily(&GcOptions::new(&home, now, u64::MAX));
     assert!(machine::gc_due(&home, m.now), "no GC ever ran");
     assert!(matches!(daily(m.now), Gc::Ran(_)));
     assert!(!machine::gc_due(&home, m.now + HOUR));
@@ -342,12 +341,7 @@ fn two_processes_never_collect_at_once() {
     let stale = m.root("stale", ROOT_TTL + DAY);
     let other = index::try_lock(&m.home()).expect("the other GC's turn");
     let home = m.home();
-    let opts = GcOptions {
-        home: &home,
-        now: m.now,
-        budget: 0,
-        dry_run: false,
-    };
+    let opts = GcOptions::new(&home, m.now, 0);
     assert!(matches!(machine::gc(&opts), Gc::Busy));
     assert!(matches!(machine::daily(&opts), Gc::Busy));
     assert!(
@@ -398,8 +392,8 @@ fn scratch_and_one_off_directories_age_out_of_a_root_in_use() {
 fn scratch_counts_in_the_budget_and_goes_before_the_stores() {
     let m = Machine::new("machine-gc-trim");
     let root = m.root("root", HOUR);
-    aged_dir(&root.join("test-scratch/target"), HOUR, m.now);
-    aged_dir(&root.join("histscrub-run"), HOUR, m.now);
+    aged_dir(&root.join("test-scratch/target"), 2 * HOUR, m.now);
+    aged_dir(&root.join("histscrub-run"), 2 * HOUR, m.now);
     assert_eq!(
         machine::status(&m.home(), m.now).total_bytes,
         ROOT_BYTES + 2 * 2048
@@ -421,7 +415,8 @@ fn a_root_nested_in_another_roots_scratch_is_counted_once() {
     let m = Machine::new("machine-gc-nested");
     let outer = m.root("outer", HOUR);
     let inner = outer.join("test-scratch").join("e2e-target");
-    aged_dir(&inner.join("host"), HOUR, m.now);
+    assert!(owned::claim(&inner, false));
+    aged_dir(&inner.join("host"), 2 * HOUR, m.now);
     index::register(&m.home(), &inner, m.now - HOUR);
     let status = machine::status(&m.home(), m.now);
     assert_eq!(status.roots.len(), 2);
@@ -483,6 +478,200 @@ fn registering_records_the_last_use_and_keeps_the_measured_size() {
     );
 }
 
+// ---- what the GC must never delete --------------------------------------------------------------------------
+
+/// A directory with `meta`, `run` and `env.sh` in it, like the one `WJ_CARGO_TARGET_ROOT` may name by accident (a
+/// shared cache directory, a workspace).
+fn somebody_elses_directory(at: &Path) -> [PathBuf; 3] {
+    let files = [
+        at.join("meta").join("notes.txt"),
+        at.join("run").join("x"),
+        at.join("env.sh"),
+    ];
+    for f in &files {
+        fs::create_dir_all(f.parent().unwrap()).unwrap();
+        fs::write(f, b"not wj's").unwrap();
+    }
+    files
+}
+
+/// Names prove nothing. A registered directory without wj's root marker is reported and left exactly as it is, by
+/// the age rule and by the budget, and `--adopt` does not take it either.
+#[test]
+fn an_unmarked_root_is_never_collected_whatever_its_names_and_adopt_refuses_it() {
+    let m = Machine::new("machine-gc-unmarked");
+    let dir = m.scratch.join("shared-cache");
+    let files = somebody_elses_directory(&dir);
+    // wj was pointed at it and used it eight days ago: it is not empty, so wj did not mark it
+    assert!(
+        !owned::claim(&dir, false),
+        "a directory wj did not create is not marked"
+    );
+    index::register(&m.home(), &dir, m.now - 8 * DAY);
+    for budget in [0, u64::MAX] {
+        let report = m.gc(budget);
+        assert!(
+            files.iter().all(|f| f.is_file()),
+            "budget {budget}: the GC deleted from a directory wj never marked"
+        );
+        assert_eq!(
+            report.unmarked,
+            vec![index::root_key(&dir)],
+            "it is reported"
+        );
+        assert_eq!((report.freed, report.removed_roots.len()), (0, 0));
+    }
+    let status = machine::status(&m.home(), m.now);
+    assert!(
+        !status.roots[0].marked
+            && status.roots[0].bytes == 0
+            && status.roots[0].unmanaged_bytes > 0,
+        "{status:?}"
+    );
+    let refused = machine::adopt(&m.home(), &dir, m.now).unwrap_err();
+    assert!(refused.contains("not a wj cache root"), "{refused}");
+    assert!(
+        !owned::is_claimed(&dir),
+        "a refused directory is not marked"
+    );
+    m.gc(0);
+    assert!(files.iter().all(|f| f.is_file()));
+}
+
+/// When wj marks a root by itself: it creates it, finds it empty, or finds a cargo tree it marked in it.
+#[test]
+fn wj_marks_only_the_roots_it_can_know_are_its_own() {
+    let s = Scratch::new("machine-gc-claim");
+    assert!(
+        owned::claim(&s.join("new"), false) && owned::is_claimed(&s.join("new")),
+        "a root wj creates"
+    );
+    fs::create_dir_all(s.join("empty")).unwrap();
+    assert!(owned::claim(&s.join("empty"), false), "an empty directory");
+    let lane = s.join("lane");
+    fs::create_dir_all(lane.join("cargo-target").join("shared")).unwrap();
+    fs::write(
+        lane.join("cargo-target")
+            .join("shared")
+            .join(".wj-cache-root"),
+        b"",
+    )
+    .unwrap();
+    fs::create_dir_all(lane.join("run")).unwrap();
+    assert!(
+        owned::claim(&lane, false),
+        "a root from before the marker, holding a cargo tree wj marked"
+    );
+    somebody_elses_directory(&s.join("strangers"));
+    assert!(!owned::claim(&s.join("strangers"), false) && !owned::is_claimed(&s.join("strangers")));
+    assert!(
+        owned::claim(&s.join("strangers"), true),
+        "wj's own directory in the platform cache is its own"
+    );
+}
+
+/// `test-scratch` is a link to somewhere else: what it points at is not in the root and is never touched.
+#[cfg(unix)]
+#[test]
+fn a_symlinked_test_scratch_is_never_followed() {
+    let m = Machine::new("machine-gc-symlink");
+    let outside = m.scratch.join("outside");
+    aged_dir(&outside.join("keep"), 2 * DAY, m.now);
+    let data = outside.join("keep").join("data");
+    for (roots, (name, budget)) in [("aged", u64::MAX), ("over-budget", 0)]
+        .into_iter()
+        .enumerate()
+    {
+        // idle past the scratch TTL in a root in use (the age rule), then in roots the budget removes whole
+        let root = m.root(name, HOUR);
+        std::os::unix::fs::symlink(&outside, root.join("test-scratch")).unwrap();
+        assert!(
+            owned::test_scratch(&root).is_empty(),
+            "a linked container has no entries"
+        );
+        assert_eq!(
+            machine::status(&m.home(), m.now).total_bytes,
+            (roots as u64 + 1) * ROOT_BYTES,
+            "nor is its target sized"
+        );
+        m.gc(budget);
+        assert!(
+            data.is_file(),
+            "budget {budget}: the GC followed the link and deleted outside the root"
+        );
+    }
+}
+
+/// The GC looks at every root, sizes them all (minutes on a full disk), and only then evicts. A command that starts
+/// in the least recently used root in between keeps its root: in use is decided again at the delete, under the
+/// root's lock.
+#[test]
+fn a_root_leased_after_the_gc_looked_and_before_it_deletes_stays_intact() {
+    let m = Machine::new("machine-gc-race");
+    let old = m.root("old", 3 * HOUR);
+    let new = m.root("new", HOUR);
+    let started = std::cell::RefCell::new(None);
+    let home = m.home();
+    let command_starts = || *started.borrow_mut() = Some(machine::lease_root(&old).expect("lease"));
+    let opts = GcOptions {
+        before_budget: Some(&command_starts),
+        ..GcOptions::new(&home, m.now, ROOT_BYTES)
+    };
+    let Gc::Ran(report) = settled(|| machine::gc(&opts)) else {
+        panic!("the GC did not run")
+    };
+    assert!(started.borrow().is_some(), "the seam ran");
+    assert!(
+        holds_its_content(&old),
+        "the root a command had just started in was evicted"
+    );
+    assert_eq!(report.in_use, vec![old.clone()]);
+    assert!(!report.removed_roots.contains(&old));
+    assert!(
+        !new.exists(),
+        "the budget is met from the next root instead"
+    );
+    assert!(m.registered().contains(&old));
+}
+
+/// A holder whose heartbeat ran out (a machine that slept, a stopped process) still holds the root's lock: the root
+/// stays.
+#[test]
+fn a_holder_whose_heartbeat_ran_out_is_still_protected_by_the_root_lock() {
+    let m = Machine::new("machine-gc-take");
+    let root = m.root("root", HOUR);
+    let _command = machine::lease_root(&root).expect("lease");
+    // long after: the heartbeat this test never renews has run out, the root lock has not
+    let later = m.now + ROOT_TTL + DAY;
+    let report = m.gc_at(0, later, false);
+    assert!(holds_its_content(&root));
+    assert_eq!(report.in_use, vec![root]);
+}
+
+/// A test suite keeps its warm targets in `test-scratch` and may run no `wj` for a while (or only an old one that
+/// takes no lease): a write within the hour is use. The root is neither removed for its age nor for the budget, and
+/// nothing is trimmed out of it.
+#[test]
+fn test_scratch_written_within_the_hour_keeps_the_whole_root_through_gc_0() {
+    let m = Machine::new("machine-gc-recent-scratch");
+    let root = m.root("root", ROOT_TTL + DAY);
+    let warm = root.join("test-scratch").join("warm-target");
+    aged_dir(&warm, Duration::from_secs(10 * 60), m.now);
+    for budget in [0, ROOT_BYTES, u64::MAX] {
+        let report = m.gc(budget);
+        assert!(
+            warm.join("data").is_file() && holds_its_content(&root),
+            "budget {budget}: a root whose scratch is being written lost content"
+        );
+        assert_eq!(report.in_use, vec![root.clone()]);
+        assert_eq!(report.freed, 0);
+    }
+    // the same scratch two hours idle: the root is collectable again
+    aged_dir(&warm, 2 * HOUR, m.now);
+    m.gc(0);
+    assert!(!root.exists());
+}
+
 // ---- the `wj` binary ------------------------------------------------------------------------------------------
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
@@ -518,6 +707,7 @@ fn index_of(scratch: &Path) -> PathBuf {
 
 fn seeded_root(scratch: &Path, index: &Path, name: &str, idle: Duration) -> PathBuf {
     let root = scratch.join(name);
+    assert!(owned::claim(&root, false), "wj marks a root it creates");
     fs::create_dir_all(root.join("host")).unwrap();
     fs::write(
         root.join("host").join("blob"),
@@ -647,8 +837,9 @@ fn wj_cache_gc_adopt_registers_an_old_root_dated_by_its_own_files() {
         vec![index::root_key(&recent)]
     );
 
+    // names wj also uses prove nothing: no marker, no marked cargo tree, no stamp
     let strangers = scratch.join("documents");
-    fs::create_dir_all(&strangers).unwrap();
+    let theirs = somebody_elses_directory(&strangers);
     fs::write(strangers.join("notes.txt"), b"mine").unwrap();
     let refused = wj(
         &scratch,
@@ -661,12 +852,67 @@ fn wj_cache_gc_adopt_registers_an_old_root_dated_by_its_own_files() {
         "{}",
         text(&refused)
     );
-    assert!(strangers.join("notes.txt").is_file());
+    assert!(strangers.join("notes.txt").is_file() && theirs.iter().all(|f| f.is_file()));
+    assert!(!owned::is_claimed(&strangers));
     assert_eq!(
         index::entries(&index).len(),
         1,
         "a refused directory is not registered"
     );
+}
+
+/// Any running `wj` leases its cache root for as long as it runs, not only while it runs cargo: an interpreter
+/// session, a language server or a long interpreted test run in the least recently used lane keeps its root through
+/// a GC with no budget at all.
+#[test]
+fn a_running_wj_command_leases_its_root_for_its_whole_run() {
+    use std::process::Stdio;
+    let scratch = Scratch::new("machine-gc-cli-lease");
+    let index = index_of(&scratch);
+    let root = scratch.join("root");
+    // `wj repl` reads its input until it ends: a command that runs for as long as the test wants, and never runs cargo
+    let mut session = wj(&scratch, &["repl"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let leased = (0..1200).any(|_| {
+        std::thread::sleep(Duration::from_millis(25));
+        fs::read_dir(lease::dir(&root)).is_ok_and(|rd| {
+            rd.flatten()
+                .any(|e| e.path().extension().is_some_and(|x| x == "lease"))
+        })
+    });
+    let running = session.try_wait().unwrap().is_none();
+    let key = index::root_key(&root);
+    let outcome = (leased && running).then(|| {
+        fs::create_dir_all(root.join("host")).unwrap();
+        fs::write(
+            root.join("host").join("blob"),
+            vec![7u8; ROOT_BYTES as usize],
+        )
+        .unwrap();
+        // eight days on (no heartbeat is that fresh): the command's hold on its root is what protects it
+        let later = SystemTime::now() + ROOT_TTL + DAY;
+        settled(|| machine::gc(&GcOptions::new(&index, later, 0)))
+    });
+    drop(session.stdin.take());
+    let _ = session.wait();
+    assert!(
+        leased,
+        "the running command holds no lease on its cache root"
+    );
+    assert!(running, "the session ended before the GC could run");
+    let Some(Gc::Ran(report)) = outcome else {
+        panic!("the GC did not run")
+    };
+    assert!(
+        holds_its_content(&root),
+        "the GC emptied the cache root of a running wj"
+    );
+    assert_eq!(report.in_use, vec![key]);
+    assert!(owned::is_claimed(&root), "wj marked the root it created");
 }
 
 /// A setting the file spells wrong is an error of `wj cache gc`, never a silently different budget.

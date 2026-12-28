@@ -7,7 +7,10 @@
 //! 3. Budget: the sizes of all remaining roots are summed; while the sum is over the budget, the least recently used
 //!    root is removed whole, and the last one needed is trimmed (scratch, then whole cargo units, then stores).
 //!
-//! A root with a live build lease, a held tree lock or cargo output written within the hour is never touched.
+//! Only a root carrying wj's root marker is collected; any other registered directory is reported and left as it is.
+//! A root with a live lease, a held tree lock, or cargo output or test scratch written within the hour is never
+//! touched, and that is decided when the GC acts, not when it first looks: it takes the root's lock exclusively
+//! (`lease::quiesce`), looks again, moves what goes into the root's trash, releases the lock, and only then deletes.
 
 use super::super::{active, evict, PruneReport};
 use super::{index, lease, owned};
@@ -32,6 +35,24 @@ pub struct GcOptions<'a> {
     pub budget: u64,
     /// Decide and report, delete nothing and write nothing.
     pub dry_run: bool,
+    /// Free bytes on the disk as the driver measured them, for the log line (`None`: not measured).
+    pub free_bytes: Option<u64>,
+    /// Test seam: runs after every root was looked at and sized, before the budget is enforced (the window in which
+    /// a command may start in a root the GC is about to evict).
+    pub before_budget: Option<&'a dyn Fn()>,
+}
+
+impl<'a> GcOptions<'a> {
+    pub fn new(home: &'a Path, now: SystemTime, budget: u64) -> Self {
+        GcOptions {
+            home,
+            now,
+            budget,
+            dry_run: false,
+            free_bytes: None,
+            before_budget: None,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -48,21 +69,29 @@ pub struct GcReport {
     pub trimmed_roots: Vec<PathBuf>,
     /// Roots left alone because a build is using them.
     pub in_use: Vec<PathBuf>,
+    /// Registered directories without wj's root marker: reported, never collected.
+    pub unmarked: Vec<PathBuf>,
     pub messages: Vec<String>,
 }
 
 impl GcReport {
     /// The one line a GC logs.
-    pub fn line(&self, budget: u64) -> String {
+    pub fn line(&self, budget: u64, free_bytes: Option<u64>) -> String {
+        let free = match free_bytes {
+            Some(f) if f < super::LOW_FREE_BYTES => format!(" free={f} warning=low-disk"),
+            Some(f) => format!(" free={f}"),
+            None => String::new(),
+        };
         format!(
-            "gc: roots={} total={} budget={} freed={} removed_roots={} trimmed_roots={} in_use={}",
+            "gc: roots={} total={} budget={} freed={} removed_roots={} trimmed_roots={} in_use={} unmarked={}{free}",
             self.roots,
             self.total_after,
             budget,
             self.freed,
             self.removed_roots.len(),
             self.trimmed_roots.len(),
-            self.in_use.len()
+            self.in_use.len(),
+            self.unmarked.len()
         )
     }
 }
@@ -105,6 +134,8 @@ struct Pass<'a> {
     opts: &'a GcOptions<'a>,
     /// Every registered root: content of one root that holds another root belongs to the inner one.
     all: Vec<PathBuf>,
+    /// Moved into a root's trash under the root's lock, deleted once the lock is released: `(root, staged item)`.
+    staged: Vec<(PathBuf, PathBuf)>,
     report: GcReport,
 }
 
@@ -113,13 +144,19 @@ fn age(now: SystemTime, then: Option<SystemTime>) -> Duration {
         .unwrap_or_default()
 }
 
-/// Is a build using `root`? A live lease, a held tree lock, or cargo output written within the hour.
-pub fn in_use(root: &Path, now: SystemTime) -> bool {
-    lease::live(root, now)
-        || active::held(&root.join("cargo-target"))
+/// Signs of use that no lease shows: a held tree lock, cargo output written within the hour (a plain `cargo` with
+/// the shared target directory), or test scratch written within the hour (a test suite between two commands).
+fn written_to(root: &Path, now: SystemTime) -> bool {
+    active::held(&root.join("cargo-target"))
         || owned::cargo_trees(root)
             .iter()
             .any(|t| owned::recently_written(t, now))
+        || !owned::recent_scratch(root, now).is_empty()
+}
+
+/// Is `root` in use at `now`? A lease (heartbeat or root lock), or one of the signs of [`written_to`]. Looks only.
+pub fn in_use(root: &Path, now: SystemTime) -> bool {
+    lease::busy(root, now) || written_to(root, now)
 }
 
 impl Pass<'_> {
@@ -131,25 +168,71 @@ impl Pass<'_> {
             .collect()
     }
 
-    fn remove(&mut self, root: &Path, path: &Path) -> u64 {
-        let freed = if self.opts.dry_run {
-            owned::size_of(path)
+    fn note_in_use(&mut self, root: &Path) {
+        if !self.report.in_use.iter().any(|p| p == root) {
+            self.report.in_use.push(root.to_path_buf());
+        }
+    }
+
+    /// Take `root` for one removal: `None` (and the root is noted as in use) when anything uses it now. The look
+    /// happens with the root's lock held, so a command that starts after it waits until the hold is dropped. A dry
+    /// run only looks.
+    fn take(&mut self, root: &Path) -> Option<Option<lease::Quiet>> {
+        let now = self.opts.now;
+        let hold = if self.opts.dry_run {
+            (!lease::busy(root, now)).then_some(None)
         } else {
-            owned::remove(root, path)
+            lease::quiesce(root, now).map(Some)
+        };
+        match hold {
+            Some(hold) if !written_to(root, now) => Some(hold),
+            _ => {
+                self.note_in_use(root);
+                None
+            }
+        }
+    }
+
+    /// Move `path` out of `root` (step one; call with the root taken). Returns the bytes that will be free.
+    fn remove(&mut self, root: &Path, path: &Path) -> u64 {
+        let size = owned::size_of(path);
+        let freed = if self.opts.dry_run {
+            size
+        } else {
+            match owned::stage(root, path) {
+                Ok(staged) => {
+                    self.staged.push((root.to_path_buf(), staged));
+                    size
+                }
+                Err(_) => 0,
+            }
         };
         self.report.freed += freed;
         freed
     }
 
-    fn remove_root(&mut self, root: &Root) -> u64 {
-        let path = &root.entry.path;
+    /// Delete what was moved out (step two; call with no root taken: deleting takes long, and nothing waits for it).
+    fn settle(&mut self) {
+        for (root, staged) in std::mem::take(&mut self.staged) {
+            owned::delete_staged(&root, &staged);
+        }
+    }
+
+    /// Remove everything wj owns in `root`. `None` when the root is in use.
+    fn remove_root(&mut self, path: &Path) -> Option<u64> {
+        let hold = self.take(path)?;
         let freed: u64 = self.owned(path).iter().map(|p| self.remove(path, p)).sum();
+        drop(hold);
+        self.settle();
         if !self.opts.dry_run {
             owned::remove_empty_shell(path);
-            index::forget(self.opts.home, path);
+            // a command that started meanwhile has its lease directory there: its root stays registered
+            if !lease::dir(path).exists() {
+                index::forget(self.opts.home, path);
+            }
         }
-        self.report.removed_roots.push(path.clone());
-        freed
+        self.report.removed_roots.push(path.to_path_buf());
+        Some(freed)
     }
 
     /// Scratch and one-off directories of a root in use that nothing wrote to for their time to live.
@@ -165,41 +248,47 @@ impl Pass<'_> {
             .chain(expired(owned::one_offs(root), ONE_OFF_TTL))
             .filter(|p| own.contains(p))
             .collect();
+        if gone.is_empty() {
+            return;
+        }
+        let Some(hold) = self.take(root) else { return };
         for p in gone {
             self.remove(root, &p);
         }
+        drop(hold);
+        self.settle();
     }
 
-    /// Free about `need` bytes from a root that stays: scratch first, then whole cargo units, then stores.
-    fn trim(&mut self, root: &Root, need: u64) -> u64 {
-        let path = &root.entry.path;
+    /// Free about `need` bytes from a root that stays: scratch first, then whole cargo units, then stores. `None`
+    /// when the root is in use.
+    fn trim(&mut self, path: &Path, need: u64) -> Option<u64> {
+        let hold = self.take(path)?;
         let own = self.owned(path);
-        let trees = owned::cargo_trees(path);
+        let (trees, stores) = (owned::cargo_trees(path), owned::stores(path));
         let mut freed = 0;
-        for p in own.iter().filter(|p| !trees.contains(p)) {
-            if freed >= need {
-                break;
+        // scratch and one-off directories (`owned` lists them first)
+        for p in own
+            .iter()
+            .filter(|p| !trees.contains(p) && !stores.contains(p))
+        {
+            if freed < need {
+                freed += self.remove(path, p);
             }
-            // scratch goes before the stores: `owned` lists it first; stores wait for the cargo units below
-            if owned::stores(path).contains(p) {
-                continue;
-            }
-            freed += self.remove(path, p);
         }
         for tree in own.iter().filter(|p| trees.contains(p)) {
-            if freed >= need {
-                break;
+            if freed < need {
+                freed += self.evict_units(tree, need - freed);
             }
-            freed += self.evict_units(tree, need - freed);
         }
-        for p in own.iter().filter(|p| owned::stores(path).contains(p)) {
-            if freed >= need {
-                break;
+        for p in own.iter().filter(|p| stores.contains(p)) {
+            if freed < need {
+                freed += self.remove(path, p);
             }
-            freed += self.remove(path, p);
         }
-        self.report.trimmed_roots.push(path.clone());
-        freed
+        drop(hold);
+        self.settle();
+        self.report.trimmed_roots.push(path.to_path_buf());
+        Some(freed)
     }
 
     /// Evict whole cargo units from `tree`, least recently used first, until about `need` bytes are free.
@@ -227,22 +316,30 @@ impl Pass<'_> {
             }
             return None;
         }
+        if !owned::is_claimed(&entry.path) {
+            // not marked as wj's: whatever it holds, under whatever names, is somebody's data
+            self.report.unmarked.push(entry.path);
+            return None;
+        }
         if !dry {
             self.report.freed += owned::empty_trash(&entry.path);
             lease::sweep_stale(&entry.path, now);
         }
-        let root = Root {
+        let mut root = Root {
             in_use: in_use(&entry.path, now),
             entry,
             bytes: 0,
         };
-        let unused = age(now, Some(index::at(root.entry.last_use))) > ROOT_TTL;
         if root.in_use {
+            self.note_in_use(&root.entry.path);
             return Some(root);
         }
-        if unused {
-            self.remove_root(&root);
-            return None;
+        if age(now, Some(index::at(root.entry.last_use))) > ROOT_TTL {
+            if self.remove_root(&root.entry.path).is_some() {
+                return None;
+            }
+            root.in_use = true;
+            return Some(root);
         }
         self.expire(&root.entry.path);
         Some(root)
@@ -254,6 +351,7 @@ fn collect(opts: &GcOptions) -> GcReport {
     let mut pass = Pass {
         opts,
         all: entries.iter().map(|e| e.path.clone()).collect(),
+        staged: Vec::new(),
         report: GcReport::default(),
     };
     if !opts.dry_run {
@@ -272,22 +370,24 @@ fn collect(opts: &GcOptions) -> GcReport {
     let total: u64 = roots.iter().map(|r| r.bytes).sum();
     pass.report.total_before = total + pass.report.freed;
     let mut excess = total.saturating_sub(opts.budget);
+    if let Some(hook) = opts.before_budget {
+        hook();
+    }
     // `index::entries` is least recently used first, and `visit` keeps the order
     for root in &mut roots {
-        if root.in_use {
-            pass.report.in_use.push(root.entry.path.clone());
+        if root.in_use || excess == 0 {
             continue;
         }
-        if excess == 0 {
-            continue;
-        }
+        // sizing every root took a while: whether this one is in use is asked again now, with the root taken
+        let path = root.entry.path.clone();
         let freed = if root.bytes <= excess {
-            pass.remove_root(root)
+            pass.remove_root(&path)
         } else {
-            pass.trim(root, excess)
+            pass.trim(&path, excess)
         };
-        excess = excess.saturating_sub(freed);
-        root.bytes = root.bytes.saturating_sub(freed);
+        root.in_use = freed.is_none();
+        excess = excess.saturating_sub(freed.unwrap_or(0));
+        root.bytes = root.bytes.saturating_sub(freed.unwrap_or(0));
     }
     finish(pass, roots, excess)
 }
@@ -322,7 +422,7 @@ fn finish(mut pass: Pass, roots: Vec<Root>, excess: u64) -> GcReport {
             &format!(
                 "{} {}",
                 index::secs(opts.now),
-                pass.report.line(opts.budget)
+                pass.report.line(opts.budget, opts.free_bytes)
             ),
         );
     }
