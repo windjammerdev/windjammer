@@ -11,6 +11,9 @@
 //! The project is written by the test (not checked in as `.wj` files: the closure without a type is there on purpose
 //! and repository-wide scans must not pick it up).
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -107,7 +110,7 @@ fn emitted(project: &Path) -> BTreeMap<String, String> {
             if p.is_dir() {
                 walk(base, &p, out);
             } else if p.extension().is_some_and(|x| x == "rs") {
-                out.insert(p.strip_prefix(base).unwrap().display().to_string(), std::fs::read_to_string(&p).unwrap());
+                out.insert(rel_key(p.strip_prefix(base).unwrap()), std::fs::read_to_string(&p).unwrap());
             }
         }
     }

@@ -539,6 +539,27 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
             out.push(d.with_help("check the path, or create / declare the module"));
         }
     }
+    // WJ0006: `use crate::name` with no wj.toml above the file to mark the crate root (the interpreter refuses the same
+    // path when it loads the program: `interpreter::project::script_sources`)
+    if root.is_file() {
+        // the files this check parsed are walked as parsed, not parsed again (the stage ledger: tests/stage_counters_test.rs)
+        let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let items: HashMap<std::path::PathBuf, &'a [crate::parser::Item<'static>]> =
+            parsed.iter().copied().map(|p: &'a Parsed| (canon(Path::new(&p.file)), &p.program.items[..])).collect();
+        for m in crate::module_system::script_modules::missing_crate_modules_given(root, |f| items.get(f).copied()) {
+            let mut d = Diagnostic::error("WJ0006", m.message());
+            let at = Some(crate::source_map::Location { file: m.file.clone(), line: m.location.line, column: m.location.column });
+            let sp = span_for(&at, &m.name).or_else(|| {
+                let p = by_file.values().find(|p| crate::module_system::script_modules::same_file(Path::new(&p.file), &m.file))?;
+                let ix = SourceIndex::new(p.file.clone(), &p.text);
+                Locator::new(&ix).first_use(&m.name)
+            });
+            if let Some(sp) = sp {
+                d = d.at(sp.with_label("no module or item of this name beside the file"));
+            }
+            out.push(d.with_help(m.help()));
+        }
+    }
     // WJ0006: an import of an item a Windjammer source dependency does not declare (`dep_imports.rs`)
     // (the dependency sources are read only when an import names a declared dependency)
     let declared = manifest_deps(root);

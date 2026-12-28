@@ -1,0 +1,14 @@
+---
+source: docs/guide.md
+source_hash: c41f645432bfe8dd6432577f41b293396d006936264ca0ae32fed7ac94b14cb6
+status: draft
+---
+# Anleitung
+
+Deklariere eine Funktion mit `fn` und kuerze Text mit `strings::trim`.
+
+```text
+fn main() {
+    println("hallo")
+}
+```

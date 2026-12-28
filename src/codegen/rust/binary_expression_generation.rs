@@ -391,6 +391,20 @@ impl<'ast> CodeGenerator<'ast> {
                 ..
             }
         );
+        // `prev[at & (WINDOW - 1)]`: an index computed from `int`s is an `int`, converted once and as a whole. Only
+        // `at + 1` and the like convert their one operand themselves.
+        let is_offset = matches!(op, BinaryOp::Add | BinaryOp::Sub) && (left_is_int_literal || right_is_int_literal);
+        if self.in_index_context
+            && !(solver_agreed || is_offset || left_is_usize || right_is_usize)
+            && [left, right].iter().all(|e| matches!(self.infer_expression_type(e), Some(Type::Int)))
+        {
+            let slot = self.assignment_int_target_type.replace(Type::Int);
+            self.in_index_context = false;
+            let index = self.generate_binary_expression(left, op, right);
+            self.in_index_context = true;
+            self.assignment_int_target_type = slot;
+            return index;
+        }
 
         // When true, the usize/len() comparison or arithmetic path below casts the usize/.len()
         // side to `i64`. Skip general int promotion so we never double-cast
@@ -1302,11 +1316,18 @@ impl<'ast> CodeGenerator<'ast> {
             if matches!(lt, IntType::I64 | IntType::I32) && lit(right) {
                 strip_i32_suffix(right, &mut right_str);
                 if !left_str.contains(" as usize") {
+                    if matches!(left, Expression::Binary { op: inner, .. } if operators::op_precedence(inner) >= operators::op_precedence(op)) {
+                        left_str = format!("({left_str})");
+                    }
                     return format!("({} as usize) {} {}", left_str, op_str, right_str);
                 }
             } else if matches!(rt, IntType::I64 | IntType::I32) && lit(left) {
                 strip_i32_suffix(left, &mut left_str);
                 if !right_str.contains(" as usize") {
+                    if matches!(right, Expression::Binary { op: inner, .. } if operators::op_precedence(inner) >= operators::op_precedence(op)
+                        && !operators::binary_rhs_needs_parens_for_rust_left_assoc(op, inner)) {
+                        right_str = format!("({right_str})");
+                    }
                     return format!("{} {} ({} as usize)", left_str, op_str, right_str);
                 }
             }
