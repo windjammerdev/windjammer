@@ -175,6 +175,12 @@ jsonwebtoken = "9"
 libsqlite3-sys = { version = "0.39", features = ["bundled"] }
 libloading = "0.8"
 
+# rand 0.8 (and argon2's password-hash) reach getrandom 0.2, which has no entropy source on wasm32-unknown-unknown
+# unless the `js` feature is on; without it `cargo check --target wasm32-unknown-unknown` stops in getrandom. Native
+# builds do not see this table. The playground selects its own seeded backend (its `.cargo/config.toml`).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+
 # Windows equivalents of the Unix libc calls (process liveness, peak memory); already in the lock file via
 # other crates, so no new crate is fetched.
 [target.'cfg(windows)'.dependencies]
