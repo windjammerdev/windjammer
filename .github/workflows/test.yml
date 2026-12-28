@@ -23,6 +23,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          # Pull requests need history to compute the merge-base for the format check.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -42,7 +45,18 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-registry-
       
+      - name: Check formatting (pull request, only hunks the PR adds)
+        if: github.event_name == 'pull_request'
+        env:
+          FMT_BASE_REF: origin/${{ github.base_ref }}
+        run: bash scripts/ci/fmt-pr-hunks.sh "$FMT_BASE_REF" HEAD
+
+      - name: Format gate self-test
+        if: github.event_name == 'pull_request'
+        run: bash scripts/ci/selftest/fmt-pr-hunks-selftest.sh
+
       - name: Check formatting
+        if: github.event_name != 'pull_request'
         run: cargo fmt --all -- --check
       
       - name: Run clippy
@@ -324,6 +338,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+
+      - name: Fetch the trunk for the ratchet base guard
+        uses: ./.github/actions/fetch-ratchet-base
       
       - name: Install Rust toolchain
         # The stable leg is the pin (rust-toolchain.toml); beta and nightly are early-warning legs. RUSTUP_TOOLCHAIN beats
@@ -368,7 +385,8 @@ jobs:
       - name: Install Node.js (for JS backend tests)
         uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          # node --experimental-strip-types (the TypeScript backend oracle) needs 22.6 or later
+          node-version: '22'
       
       - name: Optimize Windows runner
         if: runner.os == 'Windows'
@@ -506,7 +524,8 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          # node --experimental-strip-types (the TypeScript backend oracle) needs 22.6 or later
+          node-version: '22'
       
       - name: Cache cargo dependencies
         uses: actions/cache@v6
