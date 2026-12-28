@@ -429,8 +429,6 @@
 
 "src/analyzer/signature_registry.rs" = 2442
 
-"src/analyzer/string_optimization.rs" = 2201
-
 "src/codegen/rust/int_promotion_type_inference.rs" = 2135
 
 # ratchet-raise 3781: split out of ir_call_site.rs, whose 10377-line row is gone; no code added
