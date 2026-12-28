@@ -68,7 +68,8 @@ fn code_tokens(line: &str) -> Vec<&str> {
 }
 
 /// Every code the compiler can emit, with a file that names it: a code token on any line of `src/` that is not a
-/// comment line (`"WJ0214"`, but also `"error[WJ0160]: .."` composed into a message).
+/// comment line (`"WJ0214"`, but also `"error[WJ0160]: .."` composed into a message), and any quoted code literal
+/// outside the registry files and `#[cfg(test)]` modules, comment lines included.
 fn codes_named_in_source() -> BTreeMap<String, String> {
     let mut files = Vec::new();
     collect_rs(&manifest().join("src"), &mut files);
@@ -76,9 +77,23 @@ fn codes_named_in_source() -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for f in files {
         let text = fs::read_to_string(&f).unwrap();
+        let key = rel_key(f.strip_prefix(manifest()).unwrap());
         for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
             for c in code_tokens(line) {
-                out.entry(c.to_string()).or_insert_with(|| f.strip_prefix(manifest()).unwrap().display().to_string());
+                out.entry(c.to_string()).or_insert_with(|| key.clone());
+            }
+        }
+        // A quoted code (`"WJ0214"`) outside the registry files and test modules counts even on a comment line.
+        let name = f.file_name().unwrap().to_string_lossy().to_string();
+        if !(name.starts_with("codes") || name == "error_codes.rs") {
+            let body = text.split("#[cfg(test)]").next().unwrap_or(&text);
+            for q in body.split('"').skip(1).step_by(2) {
+                let b = q.as_bytes();
+                let wj = q.len() == 6 && q.starts_with("WJ") && b[2..].iter().all(u8::is_ascii_digit);
+                let w = q.len() == 5 && q.starts_with('W') && b[1..].iter().all(u8::is_ascii_digit);
+                if wj || w {
+                    out.entry(q.to_string()).or_insert_with(|| key.clone());
+                }
             }
         }
     }

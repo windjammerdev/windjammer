@@ -1,0 +1,1 @@
+- **An index computed in several steps is converted to `usize` once, as a whole.** `prev[at & (WINDOW - 1)]` converted the constant inside the parentheses alone (`at & ((WINDOW as usize) - 1)`, E0277), and `prev[at - at / 2]` only its last operand: a conversion was recorded by the position after an expression, which `at - at / 2` shares with `at / 2`.

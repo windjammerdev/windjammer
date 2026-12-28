@@ -1,0 +1,1 @@
+- **`[x; n]` with an `int` length compiles.** The count is a `usize` in Rust and was written as the `int` it is (`vec![0; w * h]`, E0308); it is now generated as an index is, whatever expression it is, and `["x"; n]` holds owned texts.

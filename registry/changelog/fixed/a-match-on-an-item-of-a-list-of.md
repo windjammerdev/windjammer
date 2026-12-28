@@ -1,0 +1,1 @@
+- **A `match` on an item of a list of numeric enum values compiles.** `match toks[i]`, where every value of the enum can be copied, was generated as `match *toks[i]` when the list is borrowed (E0614): the item is matched as it is, unless the list holds references.
