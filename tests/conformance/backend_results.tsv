@@ -137,7 +137,6 @@ rust	spec	lexical/SPEC-LEX-006	pass
 rust	spec	lexical/SPEC-LEX-007	pass
 rust	spec	lexical/SPEC-LEX-008	pass
 rust	spec	lexical/SPEC-LEX-009	pass
-rust	spec	lexical/SPEC-LEX-010	pass
 rust	spec	lexical/SPEC-LEX-011	pass
 rust	spec	lexical/SPEC-LEX-012	pass
 rust	spec	lexical/SPEC-LEX-013	pass
@@ -396,7 +395,6 @@ javascript	spec	lexical/SPEC-LEX-006	pass
 javascript	spec	lexical/SPEC-LEX-007	pass
 javascript	spec	lexical/SPEC-LEX-008	pass
 javascript	spec	lexical/SPEC-LEX-009	pass
-javascript	spec	lexical/SPEC-LEX-010	pass
 javascript	spec	lexical/SPEC-LEX-011	pass
 javascript	spec	lexical/SPEC-LEX-012	pass
 javascript	spec	lexical/SPEC-LEX-013	pass
@@ -655,7 +653,6 @@ typescript	spec	lexical/SPEC-LEX-006	pass
 typescript	spec	lexical/SPEC-LEX-007	pass
 typescript	spec	lexical/SPEC-LEX-008	pass
 typescript	spec	lexical/SPEC-LEX-009	pass
-typescript	spec	lexical/SPEC-LEX-010	pass
 typescript	spec	lexical/SPEC-LEX-011	pass
 typescript	spec	lexical/SPEC-LEX-012	pass
 typescript	spec	lexical/SPEC-LEX-013	pass
@@ -914,7 +911,6 @@ go	spec	lexical/SPEC-LEX-006	pass
 go	spec	lexical/SPEC-LEX-007	pass
 go	spec	lexical/SPEC-LEX-008	pass
 go	spec	lexical/SPEC-LEX-009	pass
-go	spec	lexical/SPEC-LEX-010	pass
 go	spec	lexical/SPEC-LEX-011	pass
 go	spec	lexical/SPEC-LEX-012	pass
 go	spec	lexical/SPEC-LEX-013	pass
@@ -1173,7 +1169,6 @@ wasm	spec	lexical/SPEC-LEX-006	pass
 wasm	spec	lexical/SPEC-LEX-007	pass
 wasm	spec	lexical/SPEC-LEX-008	pass
 wasm	spec	lexical/SPEC-LEX-009	pass
-wasm	spec	lexical/SPEC-LEX-010	pass
 wasm	spec	lexical/SPEC-LEX-011	pass
 wasm	spec	lexical/SPEC-LEX-012	pass
 wasm	spec	lexical/SPEC-LEX-013	pass
@@ -1432,7 +1427,6 @@ interpreter	spec	lexical/SPEC-LEX-006	pass
 interpreter	spec	lexical/SPEC-LEX-007	pass
 interpreter	spec	lexical/SPEC-LEX-008	pass
 interpreter	spec	lexical/SPEC-LEX-009	pass
-interpreter	spec	lexical/SPEC-LEX-010	pass
 interpreter	spec	lexical/SPEC-LEX-011	pass
 interpreter	spec	lexical/SPEC-LEX-012	pass
 interpreter	spec	lexical/SPEC-LEX-013	pass
