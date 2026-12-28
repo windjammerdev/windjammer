@@ -113,7 +113,10 @@ impl Lo<'_, '_> {
                 Arg::Handle(slot, c) => self.bind(n, Bind::Handle(slot, c)),
                 Arg::Wide(slot, c) => {
                     // the unit was compiled for a vector of literals: its guard would have left at every call
-                    self.widebind |= matches!(c, Class::Vec(Elem::Scalar(Ty::Int(IntTy::Lit) | Ty::Flt(FloatTy::Lit))));
+                    self.widebind |= matches!(
+                        c,
+                        Class::Vec(Elem::Scalar(Ty::Int(IntTy::Lit) | Ty::Flt(FloatTy::Lit)))
+                    );
                     self.bind(n, Bind::Handle(slot, c));
                 }
             }
@@ -168,8 +171,12 @@ impl Lo<'_, '_> {
     /// element to say what it holds, and a nested vector or a tuple has elements the class does not describe
     /// (docs/design/interp-soundness/inline-step.md, "Untyped literals").
     fn wide(&self, t: &Type, c: &Class) -> bool {
-        let Some(t) = self.vec_elem(t) else { return false };
-        let Class::Vec(Elem::Scalar(e)) = c else { return false };
+        let Some(t) = self.vec_elem(t) else {
+            return false;
+        };
+        let Class::Vec(Elem::Scalar(e)) = c else {
+            return false;
+        };
         match e {
             Ty::Int(IntTy::Lit | IntTy::I64) => IntTy::from_type(&t) == Some(IntTy::I64),
             Ty::Flt(FloatTy::Lit | FloatTy::F64) => type_is_float(&t) == Some(FloatTy::F64),
@@ -182,7 +189,9 @@ impl Lo<'_, '_> {
         match self.it.resolve_alias(t) {
             Type::Reference(t) | Type::MutableReference(t) => self.vec_elem(t),
             Type::Vec(t) | Type::Array(t, _) => Some(self.it.resolve_alias(t).clone()),
-            Type::Parameterized(n, args) if n == "Vec" && args.len() == 1 => Some(self.it.resolve_alias(&args[0]).clone()),
+            Type::Parameterized(n, args) if n == "Vec" && args.len() == 1 => {
+                Some(self.it.resolve_alias(&args[0]).clone())
+            }
             _ => None,
         }
     }

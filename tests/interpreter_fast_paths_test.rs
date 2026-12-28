@@ -23,21 +23,64 @@ const WJ: &str = env!("CARGO_BIN_EXE_wj");
 const CASES: &[(&str, &[&str])] = &[
     ("bench/interp/structs.wj", &["inline"]),
     ("tests/engine_parity/vec_retag.wj", &["vecretag"]),
-    ("bench/interp/hashmap.wj", &["mapjit", "mapleanget", "mapleanins", "mapleantyped"]),
-    ("tests/engine_parity/kmap_intdense_sweep.wj", &["mapleanget", "mapleanins", "mapleantyped"]),
-    ("tests/engine_parity/jit_map_lean.wj", &["mapleanget", "mapleanins"]),
+    (
+        "bench/interp/hashmap.wj",
+        &["mapjit", "mapleanget", "mapleanins", "mapleantyped"],
+    ),
+    (
+        "tests/engine_parity/kmap_intdense_sweep.wj",
+        &["mapleanget", "mapleanins", "mapleantyped"],
+    ),
+    (
+        "tests/engine_parity/jit_map_lean.wj",
+        &["mapleanget", "mapleanins"],
+    ),
     ("tests/engine_parity/jit_map_ops.wj", &["mapjit"]),
-    ("bench/interp/sieve.wj", &["packed", "packedidx", "packedstore", "packedread", "pushinl", "pushflush"]),
-    ("tests/engine_parity/jit_inline_pure_literals.wj", &["inlinepure", "widebind"]),
-    ("tests/engine_parity/jit_push_inline.wj", &["pushinl", "pushflush"]),
-    ("tests/engine_parity/jit_vec_view.wj", &["packed", "packedread", "packedstore"]),
-    ("bench/interp/nbody.wj", &["vecresolve", "rowview", "placeargs", "fnunit", "hoisted"]),
+    (
+        "bench/interp/sieve.wj",
+        &[
+            "packed",
+            "packedidx",
+            "packedstore",
+            "packedread",
+            "pushinl",
+            "pushflush",
+        ],
+    ),
+    (
+        "tests/engine_parity/jit_inline_pure_literals.wj",
+        &["inlinepure", "widebind"],
+    ),
+    (
+        "tests/engine_parity/jit_push_inline.wj",
+        &["pushinl", "pushflush"],
+    ),
+    (
+        "tests/engine_parity/jit_vec_view.wj",
+        &["packed", "packedread", "packedstore"],
+    ),
+    (
+        "bench/interp/nbody.wj",
+        &["vecresolve", "rowview", "placeargs", "fnunit", "hoisted"],
+    ),
     ("tests/engine_parity/jit_fnunit.wj", &["fnunit"]),
-    ("tests/engine_parity/jit_fnunit_boxed_params.wj", &["fnunit"]),
-    ("tests/engine_parity/jit_fnunit_param_writes.wj", &["fnunit"]),
+    (
+        "tests/engine_parity/jit_fnunit_boxed_params.wj",
+        &["fnunit"],
+    ),
+    (
+        "tests/engine_parity/jit_fnunit_param_writes.wj",
+        &["fnunit"],
+    ),
     ("tests/engine_parity/jit_row_views.wj", &["rowview"]),
-    ("tests/engine_parity/jit_hoist_pairs.wj", &["rowview", "hoisted", "hoistfail"]),
-    ("tests/engine_parity/jit_hoist_disqualified.wj", &["hoisted", "hoistfail"]),
+    (
+        "tests/engine_parity/jit_hoist_pairs.wj",
+        &["rowview", "hoisted", "hoistfail"],
+    ),
+    (
+        "tests/engine_parity/jit_hoist_disqualified.wj",
+        &["hoisted", "hoistfail"],
+    ),
     ("bench/interp/strings.wj", &["pushfmt", "lenfast", "lencmp"]),
     ("tests/engine_parity/len_cmp_cond.wj", &["lencmp"]),
     ("bench/interp/closures.wj", &["scalarpipe", "closurecreate"]),
@@ -85,8 +128,14 @@ fn run(program: &str, engine: &str, arm: Arm) -> Run {
 fn run_env(program: &str, engine: &str, arm: Arm, env: &[(&str, &str)]) -> Run {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(program);
     let mut c = Command::new(WJ);
-    c.args(["run", "--interpret", "--no-lint", "--engine", engine]).arg(&p).stdin(std::process::Stdio::null());
-    arm.apply(c.env_remove("WJ_JIT").env("WJ_JIT_DEBUG", "1").env("WJ_JIT_LOOP_HOT", "0"));
+    c.args(["run", "--interpret", "--no-lint", "--engine", engine])
+        .arg(&p)
+        .stdin(std::process::Stdio::null());
+    arm.apply(
+        c.env_remove("WJ_JIT")
+            .env("WJ_JIT_DEBUG", "1")
+            .env("WJ_JIT_LOOP_HOT", "0"),
+    );
     c.envs(env.iter().copied());
     let o = c.output().unwrap();
     let err = String::from_utf8_lossy(&o.stderr);
@@ -118,7 +167,12 @@ fn every_fast_path_fires_on_its_programs() {
 /// A run whose calls stay calls: a pure helper inlined into the loop reads its vector argument without a retag, so the
 /// retag tests switch the inlining off.
 fn run_calls(program: &str) -> Run {
-    run_env(program, "resolved", Arm::NONE, &[("WJ_JIT_INLINE_PURE", "0")])
+    run_env(
+        program,
+        "resolved",
+        Arm::NONE,
+        &[("WJ_JIT_INLINE_PURE", "0")],
+    )
 }
 
 /// Mutation self-test: with one path switched off the gate above fails for it, and the program still

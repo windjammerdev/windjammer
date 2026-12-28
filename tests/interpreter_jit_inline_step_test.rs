@@ -143,9 +143,15 @@ fn counter(err: &str, name: &str) -> u64 {
 
 /// Count `name` of a `WJ_JIT_DEBUG` run's `[fallback]` line.
 fn fallback(err: &str, name: &str) -> u64 {
-    let line = err.lines().find_map(|l| l.strip_prefix("[fallback] ")).unwrap_or_else(|| panic!("no [fallback] line:\n{err}"));
+    let line = err
+        .lines()
+        .find_map(|l| l.strip_prefix("[fallback] "))
+        .unwrap_or_else(|| panic!("no [fallback] line:\n{err}"));
     let mut words = line.split_whitespace();
-    words.find(|w| *w == name).and_then(|_| words.next()?.parse().ok()).unwrap_or_else(|| panic!("no {name} count in `{line}`"))
+    words
+        .find(|w| *w == name)
+        .and_then(|_| words.next()?.parse().ok())
+        .unwrap_or_else(|| panic!("no {name} count in `{line}`"))
 }
 
 /// `[jit] ... compiled` verdicts of a `WJ_JIT_DEBUG` run (one per unit compiled).
@@ -830,14 +836,46 @@ fn every_pure_inline_mutant_changes_a_program() {
 /// their end (no exit for the walker's retag, no unit given up), a hundred fresh vectors later too.
 #[test]
 fn a_helper_reading_untyped_literals_stays_in_machine_code() {
-    let r = run(&prog("jit_inline_pure_literals.wj"), "resolved", false, HOT0, Arm::NONE, true);
-    assert_eq!((fallback(&r.err, "jitexit"), fallback(&r.err, "jitdead")), (0, 0), "the loops left machine code:\n{}", r.err);
-    assert!(counter(&r.err, "widebind") > 0, "the helpers do not read the literals as they are:\n{}", r.err);
+    let r = run(
+        &prog("jit_inline_pure_literals.wj"),
+        "resolved",
+        false,
+        HOT0,
+        Arm::NONE,
+        true,
+    );
+    assert_eq!(
+        (fallback(&r.err, "jitexit"), fallback(&r.err, "jitdead")),
+        (0, 0),
+        "the loops left machine code:\n{}",
+        r.err
+    );
+    assert!(
+        counter(&r.err, "widebind") > 0,
+        "the helpers do not read the literals as they are:\n{}",
+        r.err
+    );
     // the walker's retag, by the closures' own call before the unit takes over (hot 0: none is left to do)
-    assert!(counter(&r.err, "vecretag") <= 2, "vectors were still retagged:\n{}", r.err);
+    assert!(
+        counter(&r.err, "vecretag") <= 2,
+        "vectors were still retagged:\n{}",
+        r.err
+    );
     // the narrower parameter keeps its guard
-    let r = run(&prog("jit_inline_pure_coerce.wj"), "resolved", false, HOT0, Arm::NONE, true);
-    assert_eq!(counter(&r.err, "widebind"), 0, "a `Vec<i32>` parameter took literals as they are:\n{}", r.err);
+    let r = run(
+        &prog("jit_inline_pure_coerce.wj"),
+        "resolved",
+        false,
+        HOT0,
+        Arm::NONE,
+        true,
+    );
+    assert_eq!(
+        counter(&r.err, "widebind"),
+        0,
+        "a `Vec<i32>` parameter took literals as they are:\n{}",
+        r.err
+    );
 }
 
 /// `nofast-widebind` guards these like any other vector: a fresh one per round leaves each time, until the unit is
@@ -847,9 +885,13 @@ fn a_helper_reading_untyped_literals_stays_in_machine_code() {
 fn the_widebind_gate_fires() {
     let p = prog("jit_inline_pure_literals.wj");
     let wide = |r: &Run| counter(&r.err, "widebind") > 0 && fallback(&r.err, "jitexit") == 0;
-    let m = mutant::killed("jit_inline_pure_literals.wj", "nofast-widebind", &|a| run(&p, "resolved", false, HOT0, a, true), ("literals bound as they are", &wide), &|_, m| {
-        counter(&m.err, "widebind") == 0 && counter(&m.err, "vecretag") > 60
-    })
+    let m = mutant::killed(
+        "jit_inline_pure_literals.wj",
+        "nofast-widebind",
+        &|a| run(&p, "resolved", false, HOT0, a, true),
+        ("literals bound as they are", &wide),
+        &|_, m| counter(&m.err, "widebind") == 0 && counter(&m.err, "vecretag") > 60,
+    )
     .unwrap_or_else(|e| panic!("nofast-widebind: {e}"));
     assert_eq!(m.out, run(&p, "walker", false, None, Arm::NONE, false).out);
 }
