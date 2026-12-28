@@ -622,11 +622,32 @@ pub fn build_order(root: &Path) -> Result<Vec<BuildStep>, String> {
     package_graph(root, false).map(|g| g.steps)
 }
 
+/// The error for a dependency cycle, the one `package_graph` and `wj.lock` give: the packages on the
+/// cycle as they were declared (`chain`, from the package depended on again), then `closing`, the key
+/// under which it is depended on again, then the canonical directory `dir` of that package. Each
+/// package is named as it was declared there, so a package declared under two keys shows both.
+pub(crate) fn cycle_message<'a>(
+    chain: impl IntoIterator<Item = &'a str>,
+    closing: &'a str,
+    dir: &Path,
+) -> String {
+    let chain: Vec<String> = chain
+        .into_iter()
+        .chain([closing])
+        .map(|name| format!("`{name}`"))
+        .collect();
+    format!(
+        "dependency cycle through `{closing}`: {} ({})",
+        chain.join(" -> "),
+        dir.display()
+    )
+}
+
 /// The graph of [`build_order`] with the project's own declarations. `with_dev`: the project's `[dev-dependencies]`
 /// join its `[dependencies]` (what its tests see; a dependency's own dev-dependencies are never part of a build).
 /// Each manifest's paths resolve against its own directory, and git checkouts share the project's cache and lock.
-/// A cycle is an error whose chain names each package by the key it was declared under (the project by its
-/// `[package]` name), as `wj.lock`'s cycle error does, then the canonical directory of the package depended on again.
+/// A cycle is the error of [`cycle_message`], whose chain names each package by the key it was declared under (the
+/// project by its `[package]` name), then the canonical directory of the package depended on again.
 pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String> {
     fn key(dir: &Path) -> PathBuf {
         std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
@@ -648,18 +669,8 @@ pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String
             let k = key(&dep_root);
             if let Some(at) = w.stack.iter().position(|(d, _)| *d == k) {
                 // the chain of declared names from the package depended on again back to it
-                let chain: Vec<String> = w.stack[at..]
-                    .iter()
-                    .map(|(_, name)| name)
-                    .chain([&node.name])
-                    .map(|name| format!("`{name}`"))
-                    .collect();
-                return Err(format!(
-                    "dependency cycle through `{}`: {} ({})",
-                    node.name,
-                    chain.join(" -> "),
-                    k.display()
-                ));
+                let names = w.stack[at..].iter().map(|(_, name)| name.as_str());
+                return Err(cycle_message(names, &node.name, &k));
             }
             roots.push(k.clone());
             if w.seen.contains(&k) {
@@ -674,16 +685,12 @@ pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String
         }
         Ok(roots)
     }
-    let root_name = std::fs::read_to_string(root.join("wj.toml"))
-        .ok()
-        .and_then(|t| t.parse::<toml::Value>().ok())
-        .and_then(|v| v.get("package")?.get("name")?.as_str().map(str::to_string))
-        .unwrap_or_else(|| {
-            key(root).file_name().map_or_else(
-                || root.display().to_string(),
-                |n| n.to_string_lossy().to_string(),
-            )
-        });
+    let root_name = crate::module_system::project::package_name(root).unwrap_or_else(|| {
+        key(root).file_name().map_or_else(
+            || root.display().to_string(),
+            |n| n.to_string_lossy().to_string(),
+        )
+    });
     let mut w = Walk {
         cache_root: root,
         lock: lock::read(root),

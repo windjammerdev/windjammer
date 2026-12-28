@@ -111,3 +111,89 @@ fn the_trailing_path_is_canonical_however_the_package_was_declared() {
     assert!(found.ends_with(&format!("({})", a.display())), "{found}");
     assert!(!found.contains(".."), "{found}");
 }
+
+#[test]
+fn a_package_is_named_by_the_key_it_was_declared_under_not_its_package_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let r = tmp.path();
+    package(r, "app", "app", &[("lib_alias", "../lib")]);
+    package(r, "lib", "lib", &[("app", "../app")]);
+    let found = cycle_error(&r.join("app"));
+    assert!(
+        found.starts_with("dependency cycle through `app`: `app` -> `lib_alias` -> `app`"),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_package_depended_on_again_under_another_key_shows_both_keys() {
+    // the chain opens with the name the root goes by and closes with the key it is depended on
+    // again under: each package as it was declared there, not one name for both
+    let tmp = tempfile::tempdir().unwrap();
+    let r = tmp.path();
+    package(r, "app", "app", &[("lib_alias", "../lib")]);
+    package(r, "lib", "lib", &[("main_app", "../app")]);
+    let found = cycle_error(&r.join("app"));
+    assert!(
+        found
+            .starts_with("dependency cycle through `main_app`: `app` -> `lib_alias` -> `main_app`"),
+        "{found}"
+    );
+}
+
+#[test]
+fn the_lock_cycle_error_has_the_same_form() {
+    // keyed by name, the lock walk does not hold the project itself: its chain starts at the first
+    // key declared again
+    let tmp = tempfile::tempdir().unwrap();
+    let r = tmp.path();
+    package(r, "app", "app", &[("lib_alias", "../lib")]);
+    package(r, "lib", "lib", &[("app", "../app")]);
+    let old = Default::default();
+    let policy = windjammer::package::lock::Policy::Follow;
+    let found = windjammer::package::lock::plan(&r.join("app"), &old, policy).unwrap_err();
+    assert!(
+        found.starts_with(
+            "dependency cycle through `lib_alias`: `lib_alias` -> `app` -> `lib_alias`"
+        ),
+        "{found}"
+    );
+    let lib = fs::canonicalize(r.join("lib")).unwrap();
+    assert!(found.ends_with(&format!("({})", lib.display())), "{found}");
+}
+
+#[test]
+fn a_cycle_through_a_dev_dependency_is_an_error_naming_its_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let r = tmp.path();
+    package(r, "app", "app", &[]);
+    let manifest = r.join("app/wj.toml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        format!("{text}\n[dev-dependencies]\nchecks = {{ path = \"../checker\" }}\n"),
+    )
+    .unwrap();
+    package(r, "checker", "checker", &[("app", "../app")]);
+    let found = windjammer::package::graph::package_graph(&r.join("app"), true)
+        .err()
+        .unwrap();
+    assert!(
+        found.starts_with("dependency cycle through `app`: `app` -> `checks` -> `app`"),
+        "{found}"
+    );
+    // without the dev-dependencies there is no cycle
+    assert!(windjammer::package::graph::package_graph(&r.join("app"), false).is_ok());
+}
+
+#[test]
+fn the_project_name_is_its_wj_toml_package_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let r = tmp.path();
+    package(r, "checkout", "app", &[]);
+    let name = windjammer::module_system::project::package_name;
+    assert_eq!(name(&r.join("checkout")).as_deref(), Some("app"));
+    write(r, "empty/wj.toml", "[package]\nname = \"\"\n");
+    assert_eq!(name(&r.join("empty")), None);
+    assert_eq!(name(&r.join("missing")), None);
+}
