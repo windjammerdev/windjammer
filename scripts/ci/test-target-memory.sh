@@ -147,6 +147,20 @@ M
     if [ "$got" = 2 ] && grep -q "cannot write $o" "$d/out"; then echo "pass  must fail: measure with an --out $what (exit $got)"
     else echo "FAIL  measure with an --out $what: exit $got, want 2 and 'cannot write'"; cat "$d/out"; fails=$((fails + 1)); fi
   done
+  # The default --out lands in cargo's target directory. Each case runs `measure` with no --out and a stub cargo (no build runs);
+  # measure creates the file before it looks at GNU time, so the file's place is the observable.
+  mkdir -p "$d/bin2"
+  printf '%s\n' '#!/bin/sh' 'case "$1" in metadata) echo "{\"target_directory\":\"'"$d"'/tm\",\"workspace_root\":\"'"$d"'\"}" ;; esac' 'exit 0' > "$d/bin2/cargo"; chmod +x "$d/bin2/cargo"
+  rm -rf "$d/t" "$d/tm"
+  ( unset CARGO_TARGET_DIR; CARGO_TARGET_DIR=$d/t PATH="$d/bin2:$PATH" "$0" measure > "$d/out" 2>&1 )
+  if [ -f "$d/t/test-target-memory.txt" ]; then echo "pass  default --out: CARGO_TARGET_DIR wins"
+  else echo "FAIL  default --out with CARGO_TARGET_DIR=$d/t: no $d/t/test-target-memory.txt"; cat "$d/out"; fails=$((fails + 1)); fi
+  ( unset CARGO_TARGET_DIR; PATH="$d/bin2:$PATH" "$0" measure > "$d/out" 2>&1 )
+  if [ -f "$d/tm/test-target-memory.txt" ]; then echo "pass  default --out: cargo metadata's target_directory without CARGO_TARGET_DIR"
+  else echo "FAIL  default --out from cargo metadata: no $d/tm/test-target-memory.txt"; cat "$d/out"; fails=$((fails + 1)); fi
+  ( unset CARGO_TARGET_DIR; PATH="$d/bin:$PATH" "$0" measure > "$d/out" 2>&1 ); got=$?
+  if [ "$got" = 2 ] && grep -q "no target directory" "$d/out"; then echo "pass  must fail: no target directory known (exit $got)"
+  else echo "FAIL  no target directory: exit $got, want 2 and 'no target directory'"; cat "$d/out"; fails=$((fails + 1)); fi
   [ $fails = 0 ] && { echo "selftest: all cases pass"; return 0; }
   echo "selftest: $fails case(s) failed"; return 1
 }
