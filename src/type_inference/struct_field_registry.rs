@@ -556,6 +556,26 @@ fn push_module_segment(out: &mut Vec<String>, seg: &str) {
     }
 }
 
+/// The field map of the struct a file declares itself under the bare name `type_name`: a declaration of the file's own
+/// module is what the bare name means there, whatever a homonym of another module declares (`Pair` in `geo.wj` is
+/// `geo::Pair` beside `one::Pair`). Decided by declaration: `None` unless `current_module` is one of the modules the
+/// registry records as declaring `type_name`.
+pub fn lookup_own_struct_field_map<'a>(
+    struct_field_types: &'a HashMap<String, HashMap<String, Type>>,
+    type_name: &str,
+    current_module: &[String],
+    defining_paths: &HashMap<String, Vec<Vec<String>>>,
+) -> Option<&'a HashMap<String, Type>> {
+    let base_name = type_name.split('<').next().unwrap_or(type_name);
+    if base_name.contains("::") || current_module.is_empty() {
+        return None;
+    }
+    if !defining_paths.get(base_name)?.iter().any(|p| p == current_module) {
+        return None;
+    }
+    struct_field_types.get(&qualify_struct_key(current_module, base_name))
+}
+
 /// Lookup field map for a struct type name (possibly qualified, possibly imported).
 pub fn lookup_struct_field_map<'a>(
     struct_field_types: &'a HashMap<String, HashMap<String, Type>>,

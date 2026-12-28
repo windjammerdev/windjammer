@@ -432,6 +432,14 @@ impl IntInference {
     }
 
     fn lookup_struct_fields(&self, type_name: &str) -> Option<&HashMap<String, Type>> {
+        if let Some(own) = struct_field_registry::lookup_own_struct_field_map(
+            &self.struct_field_types,
+            type_name,
+            &self.current_file_module_path,
+            &self.struct_defining_module_paths,
+        ) {
+            return Some(own);
+        }
         struct_field_registry::lookup_struct_field_map(
             &self.struct_field_types,
             type_name,
