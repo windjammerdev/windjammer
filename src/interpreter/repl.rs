@@ -4,41 +4,76 @@ use super::engine::Interpreter;
 use super::error::{ErrorKind, RuntimeError};
 use super::loader::parse_source;
 use super::source_scan;
-use crate::parser::Item;
+use crate::lexer::{Lexer, Token, TokenWithLocation};
+use crate::parser::{Item, Parser};
+use clap::ValueEnum;
 
-/// Does this input start a top-level item (rather than a statement/expression)?
+fn lex(src: &str) -> Vec<TokenWithLocation> {
+    Lexer::new(src).tokenize_with_locations()
+}
+
+/// Does this input start a top-level item (rather than a statement/expression)? Its first tokens say so, as they do in a file.
 fn is_item_start(src: &str) -> bool {
-    let s = src.trim_start();
-    let s = s.strip_prefix("pub ").unwrap_or(s);
-    ["fn ", "struct ", "enum ", "impl ", "impl<", "trait ", "use ", "const ", "static ", "type ", "mod ", "@"]
+    let tokens = lex(src);
+    let mut rest = tokens
         .iter()
-        .any(|k| s.starts_with(k))
+        .map(|t| &t.token)
+        .skip_while(|t| matches!(t, Token::DocComment(_) | Token::Newline));
+    let first = rest.next();
+    match first {
+        Some(
+            Token::Fn
+            | Token::Struct
+            | Token::Enum
+            | Token::Impl
+            | Token::Trait
+            | Token::Use
+            | Token::Const
+            | Token::Static,
+        ) => true,
+        Some(
+            Token::Type | Token::Mod | Token::Extern | Token::Pub | Token::At | Token::Decorator(_),
+        ) => true,
+        // `async fn`, and a contextual keyword before `fn` (`durable fn`): no statement has a word there
+        Some(Token::Async | Token::Ident(_)) => rest.next() == Some(&Token::Fn),
+        _ => false,
+    }
 }
 
 /// Does `src` ask for more text before it can be evaluated? True while a bracket or string is open, and while the
-/// parser reports that the input ended in the middle of a construct (`1 +`, `x.`, `if a` ...): the session then
+/// parser stops at the end of the input in the middle of a construct (`1 +`, `x.`, `if a` ...): the session then
 /// continues the input on the next line until it parses.
 pub fn needs_more(src: &str) -> bool {
-    if source_scan::scan(src).open() {
-        return true;
-    }
-    if is_item_start(src) {
-        return parse_source(src, "<repl>").err().is_some_and(|e| ends_early(&e, None));
-    }
-    let wrapped = format!("fn __repl__() {{\n{src}\n}}");
-    let closing_line = wrapped.lines().count();
-    parse_source(&wrapped, "<repl>").err().is_some_and(|e| ends_early(&e, Some(closing_line)))
+    source_scan::scan(src).open() || ends_early(src)
 }
 
-/// A parse error that stops at the end of the input: it says so, or (for a statement, which is parsed inside a
-/// wrapper function) it stops at the wrapper's closing brace on `closing_line`.
-fn ends_early(error: &str, closing_line: Option<usize>) -> bool {
-    let e = error.to_ascii_lowercase();
-    let at_wrapper_end = closing_line.is_some_and(|l| e.contains("rbrace") && e.contains(&format!("(at line {l},")));
-    at_wrapper_end || e.contains("eof") || e.contains("end of input") || e.contains("end of file")
+/// The parser refuses the input, and the token it stopped at is the end of the input. An error at any earlier token is
+/// one that more text cannot repair.
+fn ends_early(src: &str) -> bool {
+    let mut parser = Parser::new_with_source(lex(src), "<repl>".to_string(), src.to_string());
+    if !parser.lexical_errors().is_empty() {
+        return false;
+    }
+    let mut parsed = Ok(());
+    if is_item_start(src) {
+        while parsed.is_ok() && parser.current_token() != &Token::Eof {
+            parsed = parser.parse_item().map(drop);
+        }
+    } else {
+        parsed = parser.parse_block_statements().map(drop);
+    }
+    parsed.is_err() && parser.current_token() == &Token::Eof
 }
 
 impl Interpreter {
+    /// Does the session declare a variable, constant, static or function of this name?
+    fn names_a_value(&self, name: &str) -> bool {
+        let own = &self.modules[self.scope.module];
+        self.lookup_var(name).is_some()
+            || own.funcs.contains_key(name)
+            || own.consts.contains_key(name)
+    }
+
     /// Evaluate one REPL input. Returns the text to print (if the input produced a value).
     pub fn repl_eval(&mut self, src: &str) -> Result<Option<String>, RuntimeError> {
         let sem = |m: String| RuntimeError::new(ErrorKind::Semantic, m);
@@ -98,29 +133,36 @@ fn new_repl_interpreter(scratch: Option<&super::caps::Scratch>) -> Interpreter {
 /// because of one (the interpreter is the REPL's authority, the prediction is advice).
 pub type Predictor = fn(items: &str, body: &str) -> Vec<String>;
 
-/// What a line typed at the prompt means.
-#[derive(Debug, PartialEq, Eq)]
+/// The words of the prompt, as typed.
+#[derive(Clone, Debug, PartialEq, Eq, ValueEnum)]
 enum Command {
+    #[value(aliases = ["quit", ":q"])]
     Exit,
+    #[value(name = ":help")]
     Help,
+    #[value(name = ":reset")]
     Reset,
+    #[value(name = ":history")]
     History,
-    /// `!N` (1-based) or `!!` (the last entry): evaluate an earlier input again.
-    Recall(Option<usize>),
+    /// Evaluate the last input again.
+    #[value(name = "!!")]
+    Last,
+    /// `!N`: evaluate input N (1-based) again.
+    #[value(skip)]
+    Recall(usize),
 }
 
 fn command(line: &str) -> Option<Command> {
-    match line.trim() {
-        "exit" | "quit" | ":q" => Some(Command::Exit),
-        ":help" => Some(Command::Help),
-        ":reset" => Some(Command::Reset),
-        ":history" => Some(Command::History),
-        "!!" => Some(Command::Recall(None)),
-        t => t.strip_prefix('!').and_then(|n| n.parse().ok()).map(|n| Command::Recall(Some(n))),
-    }
+    let ignore_case = false;
+    let word = line.trim();
+    Command::from_str(word, ignore_case).ok().or_else(|| {
+        word.strip_prefix('!')
+            .and_then(|n| n.parse().ok())
+            .map(Command::Recall)
+    })
 }
 
-const HELP: &str = ":help     this text\n:reset    forget all definitions and variables\n:history  list the inputs of this session\n!N, !!    evaluate input N (or the last one) again\nexit      leave the REPL\n\nAn input continues on the next line until it is complete (an open bracket or string, or an unfinished expression).";
+const HELP: &str = ":help     this text\n:reset    forget all definitions and variables\n:history  list the inputs of this session\n!N, !!    evaluate input N (or the last one) again\nexit, :q  leave the REPL (a variable or function of yours named `exit` comes first)\n\nAn input continues on the next line until it is complete (an open bracket or string, or an unfinished expression).";
 
 /// One session: the interpreter plus what the REPL remembers about it.
 struct Session {
@@ -161,6 +203,22 @@ impl Session {
                 eprintln!("warning: the compiled build would reject this ({message}); the REPL runs it anyway");
             }
         }
+    }
+
+    /// The command `line` is, unless the session itself has a value of that name (`let exit = 3`): that one comes first.
+    fn command(&mut self, line: &str) -> Option<Command> {
+        let command = command(line)?;
+        if !self.it.names_a_value(line.trim()) {
+            return Some(command);
+        }
+        let note = format!(
+            "`{}` is a name of this session; `:q` leaves the REPL",
+            line.trim()
+        );
+        if command == Command::Exit && self.warned.insert(note.clone()) {
+            eprintln!("note: {note}");
+        }
+        None
     }
 
     fn list_history(&self) {
@@ -229,7 +287,7 @@ pub fn run_repl_with(crates: Option<super::crate_host::CrateHost>, predictor: Op
                 if t.trim().is_empty() {
                     continue;
                 }
-                match command(&t) {
+                match s.command(&t) {
                     Some(Command::Exit) => break,
                     Some(Command::Help) => {
                         println!("{HELP}");
@@ -243,8 +301,12 @@ pub fn run_repl_with(crates: Option<super::crate_host::CrateHost>, predictor: Op
                         s.list_history();
                         continue;
                     }
-                    Some(Command::Recall(n)) => {
-                        let at = n.unwrap_or(s.history.len());
+                    Some(again @ (Command::Last | Command::Recall(_))) => {
+                        let at = if let Command::Recall(n) = again {
+                            n
+                        } else {
+                            s.history.len()
+                        };
                         match at.checked_sub(1).and_then(|i| s.history.get(i)) {
                             Some(h) => t = h.clone(),
                             None => {

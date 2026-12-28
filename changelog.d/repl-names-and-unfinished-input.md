@@ -1,0 +1,2 @@
+### Fixed
+- **`wj repl` no longer mistakes names for commands or for the end of an input.** After `let exit = 3`, `exit` shows 3 instead of ending the session (`:q` leaves). A mistake beside a name such as `eof` or `Geofence` is reported at once instead of holding back the next inputs. An input that stops after a dot or a keyword (`xs.`) goes on with the next line, and `async fn`, `durable fn`, `extern fn` and an item under a `///` comment are accepted.

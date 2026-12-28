@@ -5,6 +5,7 @@
 //! `exec_stmt` costs one `Option` test when no debugger is attached.
 
 mod commands;
+pub mod event;
 pub mod lines;
 mod readonly;
 pub mod render;
@@ -15,9 +16,9 @@ use super::engine::Interpreter;
 use super::error::{Ctl, ErrorKind, RuntimeError, R};
 use crate::parser::Statement;
 use crate::source_map::Location;
+use event::{Change, Detail, Event, Place, Reason, Stopped, Stream};
 use lines::Pos;
 use script::Line;
-use serde_json::{json, Value as Json};
 use std::path::PathBuf;
 
 /// Where the run goes after a stop.
@@ -67,13 +68,16 @@ struct Watch {
 
 /// Why a stop happened, and what the stop event says besides.
 pub(crate) struct Why {
-    reason: &'static str,
-    extra: Json,
+    reason: Reason,
+    detail: Detail,
 }
 
 impl Why {
-    fn plain(reason: &'static str) -> Why {
-        Why { reason, extra: json!({}) }
+    fn plain(reason: Reason) -> Why {
+        Why {
+            reason,
+            detail: Detail::default(),
+        }
     }
 }
 
@@ -82,7 +86,7 @@ pub struct Debugger {
     next_cmd: usize,
     breakpoints: Vec<Breakpoint>,
     watches: Vec<Watch>,
-    pub(crate) events: Vec<Json>,
+    pub(crate) events: Vec<Event>,
     resume: Resume,
     /// Statements started in this execution.
     pub(crate) step: u64,
@@ -106,8 +110,8 @@ pub struct Debugger {
     root: PathBuf,
     /// `--at-effect K`: the journal event the session starts at, until the probe run has found its statement.
     probe: Option<u64>,
-    /// The reason the next `RunTo` stop reports (`back`, or `effect` after a probe).
-    run_to_reason: &'static str,
+    /// The reason the next `RunTo` stop reports (`Back`, or `Effect` after a probe).
+    run_to_reason: Reason,
     /// While `finish` runs: the value the frame's last completed statement produced (its tail, or a `return`).
     finish_value: Option<super::value::Value>,
     /// The function `finish` is finishing.
@@ -140,7 +144,7 @@ impl Debugger {
             failing: false,
             root,
             probe: None,
-            run_to_reason: "back",
+            run_to_reason: Reason::Back,
             finish_value: None,
             finishing: None,
             watches: Vec::new(),
@@ -189,44 +193,48 @@ impl Debugger {
         if out.len() > self.out_seen.0 {
             let text: String = out[self.out_seen.0..].concat();
             self.out_seen.0 = out.len();
-            self.events.push(json!({ "event": "output", "stream": "stdout", "text": text }));
+            self.events.push(Event::Output {
+                stream: Stream::Stdout,
+                text,
+            });
         }
         let err: &[String] = it.err_output.as_deref().unwrap_or(&[]);
         if err.len() > self.out_seen.1 {
             let text: String = err[self.out_seen.1..].concat();
             self.out_seen.1 = err.len();
-            self.events.push(json!({ "event": "output", "stream": "stderr", "text": text }));
+            self.events.push(Event::Output {
+                stream: Stream::Stderr,
+                text,
+            });
         }
     }
 
     fn stopped(&mut self, it: &Interpreter, why: Why, step: u64, pos: Option<Pos>) {
         self.flush_output(it);
         self.here = pos;
-        let mut e = json!({
-            "event": "stopped",
-            "reason": why.reason,
-            "step": step,
-            "task": it.sched.current,
-            "function": it.backtrace.last().map_or("<top>".to_string(), |(n, _)| n.to_string()),
-        });
-        if let Some(p) = pos {
-            e["file"] = json!(self.file_name(p.loc));
-            e["line"] = json!(p.line);
-            e["column"] = json!(p.column);
-        }
-        if let Some(n) = it.events_answered() {
-            e["effect"] = json!(n);
-        }
-        if let Json::Object(extra) = why.extra {
-            for (k, v) in extra {
-                e[k] = v;
-            }
-        }
-        self.events.push(e);
+        self.events.push(Event::Stopped(Stopped {
+            reason: why.reason,
+            step,
+            task: it.sched.current,
+            function: it
+                .backtrace
+                .last()
+                .map_or("<top>".to_string(), |(n, _)| n.to_string()),
+            at: pos.map(|p| Place {
+                file: self.file_name(p.loc),
+                line: p.line,
+                column: p.column,
+            }),
+            effect: it.events_answered(),
+            detail: why.detail,
+        }));
     }
 
     fn error(&mut self, command: &str, message: impl Into<String>) {
-        self.events.push(json!({ "event": "error", "command": command, "message": message.into() }));
+        self.events.push(Event::Error {
+            command: command.to_string(),
+            message: message.into(),
+        });
     }
 }
 
@@ -245,7 +253,7 @@ impl Debugger {
     fn found_effect_step(&mut self, step: u64) {
         self.probe = None;
         self.restart = Some(step);
-        self.run_to_reason = "effect";
+        self.run_to_reason = Reason::Effect;
         self.aborting = true;
     }
 
@@ -267,15 +275,15 @@ impl Debugger {
     fn decide(&mut self, it: &mut Interpreter, step: u64, loc: Option<Pos>, sid: usize) -> Option<Why> {
         let (depth, task) = (it.backtrace.len(), it.sched.current);
         let primary = match self.resume {
-            Resume::Start => Some("start"),
-            Resume::Steps(n) if n <= 1 => Some("step"),
+            Resume::Start => Some(Reason::Start),
+            Resume::Steps(n) if n <= 1 => Some(Reason::Step),
             Resume::Steps(n) => {
                 self.resume = Resume::Steps(n - 1);
                 None
             }
             Resume::RunTo(t) if t == step => Some(self.run_to_reason),
-            Resume::Over { depth: d, task: t } if depth <= d && task == t => Some("next"),
-            Resume::Finish { depth: d } if depth < d => Some("finish"),
+            Resume::Over { depth: d, task: t } if depth <= d && task == t => Some(Reason::Next),
+            Resume::Finish { depth: d } if depth < d => Some(Reason::Finish),
             _ => None,
         };
         let watch = self.observe_watches(it, depth);
@@ -287,11 +295,15 @@ impl Debugger {
             why = entered.and_then(|l| self.breakpoint_stop(it, &l));
         }
         match (&mut why, watch) {
-            (None, Some(w)) if free => Some(Why { reason: "watch", extra: w }),
+            (None, Some(w)) if free => Some(Why {
+                reason: Reason::Watch,
+                detail: Detail {
+                    change: Some(w),
+                    ..Detail::default()
+                },
+            }),
             (Some(y), Some(w)) if free => {
-                if let (Json::Object(mine), Json::Object(theirs)) = (&mut y.extra, w) {
-                    mine.extend(theirs);
-                }
+                y.detail.change = Some(w);
                 why
             }
             _ => why,
@@ -301,11 +313,30 @@ impl Debugger {
     /// A breakpoint on this line whose condition (if any) holds.
     fn breakpoint_stop(&mut self, it: &mut Interpreter, at: &Pos) -> Option<Why> {
         for cond in self.breakpoints_at(at) {
-            let Some(c) = cond else { return Some(Why::plain("breakpoint")) };
+            let Some(c) = cond else {
+                return Some(Why::plain(Reason::Breakpoint));
+            };
             match readonly::eval_bool(it, &c) {
-                Ok(true) => return Some(Why { reason: "breakpoint", extra: json!({ "condition": c }) }),
+                Ok(true) => {
+                    return Some(Why {
+                        reason: Reason::Breakpoint,
+                        detail: Detail {
+                            condition: Some(c),
+                            ..Detail::default()
+                        },
+                    })
+                }
                 Ok(false) => {}
-                Err(m) => return Some(Why { reason: "breakpoint", extra: json!({ "message": format!("condition `{c}` could not be evaluated: {m}") }) }),
+                Err(m) => {
+                    let message = Some(format!("condition `{c}` could not be evaluated: {m}"));
+                    return Some(Why {
+                        reason: Reason::Breakpoint,
+                        detail: Detail {
+                            message,
+                            ..Detail::default()
+                        },
+                    });
+                }
             }
         }
         None
@@ -319,8 +350,8 @@ impl Debugger {
     }
 
     /// Compare every watched local with its value at the previous statement of the same activation. Returns the
-    /// first change as stop-event fields. Baselines move on every statement, whatever the resume mode.
-    fn observe_watches(&mut self, it: &mut Interpreter, depth: usize) -> Option<Json> {
+    /// first change. Baselines move on every statement, whatever the resume mode.
+    fn observe_watches(&mut self, it: &mut Interpreter, depth: usize) -> Option<Change> {
         if self.watches.is_empty() {
             return None;
         }
@@ -341,7 +372,11 @@ impl Debugger {
             if !w.active {
                 w.active = true;
             } else if now != w.last && hit.is_none() {
-                hit = Some(json!({ "watch": name, "old": w.last, "new": now }));
+                hit = Some(Change {
+                    watch: name,
+                    old: w.last.take(),
+                    new: now.clone(),
+                });
             }
             w.last = now;
         }
@@ -361,7 +396,7 @@ impl Debugger {
 
     /// Report a stop. A `finish` stop first says what the finished frame returned.
     fn report_stop(&mut self, it: &mut Interpreter, why: Why, step: u64, loc: Option<Pos>) {
-        if why.reason == "finish" {
+        if why.reason == Reason::Finish {
             self.report_returned(it);
         }
         self.stopped(it, why, step, loc);
@@ -369,10 +404,15 @@ impl Debugger {
 
     /// The `returned` event of a `finish` (the function that was finished, and its value).
     pub(crate) fn report_returned(&mut self, it: &mut Interpreter) {
-        let Resume::Finish { .. } = self.resume else { return };
-        let value = self.finish_value.take().map(|v| format_quietly(it, &v).unwrap_or_else(|m| format!("<{m}>")));
+        let Resume::Finish { .. } = self.resume else {
+            return;
+        };
+        let value = self
+            .finish_value
+            .take()
+            .map(|v| format_quietly(it, &v).unwrap_or_else(|m| format!("<{m}>")));
         let function = self.finishing.take().unwrap_or_default();
-        self.events.push(json!({ "event": "returned", "function": function, "value": value }));
+        self.events.push(Event::Returned { function, value });
     }
 }
 
@@ -446,7 +486,13 @@ impl Interpreter {
         match failed {
             Some(msg) if !d.failing => {
                 d.failing = true;
-                let why = Why { reason: "failure", extra: json!({ "message": msg }) };
+                let why = Why {
+                    reason: Reason::Failure,
+                    detail: Detail {
+                        message: Some(msg),
+                        ..Detail::default()
+                    },
+                };
                 d.stopped(self, why, step, loc);
                 if let Err(c) = self.debugger_decide(&mut d, Some(step)) {
                     self.debug = Some(d);

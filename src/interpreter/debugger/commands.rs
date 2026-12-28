@@ -1,9 +1,9 @@
 //! The command loop of the debugger: what each command of the script does at a stop.
 
+use super::event::{Binding, Event, Frame, Place, Reason};
 use super::script::{is_name, Cmd};
 use super::{format_quietly, readonly, Breakpoint, Debugger, Next, Resume, Watch};
 use crate::interpreter::engine::Interpreter;
-use serde_json::{json, Value as Json};
 
 const ENDED: &str = "the program has exited; `back` goes back into it";
 
@@ -27,7 +27,7 @@ impl Debugger {
                         self.error(text, format!("cannot go back {n} from step {current}: the run starts at step 1"));
                         continue;
                     }
-                    self.run_to_reason = "back";
+                    self.run_to_reason = Reason::Back;
                     return Next::Restart(current - n);
                 }
                 Cmd::Continue | Cmd::Step(_) | Cmd::Next | Cmd::Finish if here.is_none() => self.error(text, ENDED),
@@ -71,23 +71,40 @@ impl Debugger {
             readonly::eval(it, arg).and_then(|v| format_quietly(it, &v))
         };
         match value {
-            Ok(v) => self.events.push(json!({ "event": "value", "name": arg, "value": v })),
+            Ok(v) => self.events.push(Event::Value {
+                name: arg.to_string(),
+                value: v,
+            }),
             Err(m) => self.error(text, m),
         }
     }
 
     /// `watch NAME` in the stopped frame: from now on the run stops when the local's value changes.
     fn watch(&mut self, it: &mut Interpreter, name: String) {
-        let function = it.backtrace.last().map_or("<top>".to_string(), |(n, _)| n.to_string());
+        let function = it
+            .backtrace
+            .last()
+            .map_or("<top>".to_string(), |(n, _)| n.to_string());
         let now = Self::local_text(it, &name);
-        self.events.push(json!({ "event": "watching", "name": name, "function": function, "value": now }));
-        self.watches.retain(|w| !(w.name == name && w.function == function));
-        self.watches.push(Watch { name, function, depth: it.backtrace.len(), active: true, last: now });
+        self.events.push(Event::Watching {
+            name: name.clone(),
+            function: function.clone(),
+            value: now.clone(),
+        });
+        self.watches
+            .retain(|w| !(w.name == name && w.function == function));
+        self.watches.push(Watch {
+            name,
+            function,
+            depth: it.backtrace.len(),
+            active: true,
+            last: now,
+        });
     }
 
     fn locals(&mut self, it: &mut Interpreter) {
         let vars: Vec<(&'static str, crate::interpreter::value::Slot)> = it.scope.vars.clone();
-        let mut bindings: Vec<Json> = Vec::new();
+        let mut bindings = Vec::new();
         for (i, (name, slot)) in vars.iter().enumerate() {
             // a shadowed binding is not visible: keep the last of each name
             if vars[i + 1..].iter().any(|(n, _)| n == name) {
@@ -95,25 +112,33 @@ impl Debugger {
             }
             let v = slot.borrow().clone();
             let text = format_quietly(it, &v).unwrap_or_else(|m| format!("<{m}>"));
-            bindings.push(json!({ "name": name, "value": text }));
+            bindings.push(Binding {
+                name: name.to_string(),
+                value: text,
+            });
         }
-        let function = it.backtrace.last().map_or("<top>".to_string(), |(n, _)| n.to_string());
-        self.events.push(json!({ "event": "locals", "function": function, "bindings": bindings }));
+        let function = it
+            .backtrace
+            .last()
+            .map_or("<top>".to_string(), |(n, _)| n.to_string());
+        self.events.push(Event::Locals { function, bindings });
     }
 
     fn stack(&mut self, it: &Interpreter) {
         let mut frames = Vec::new();
         let mut at = self.here.map(|p| (p.loc, p.line, p.column));
         for (name, site) in it.backtrace.iter().rev() {
-            let mut f = json!({ "function": name.to_string() });
-            if let Some((l, line, column)) = at {
-                f["file"] = json!(self.file_name(l));
-                f["line"] = json!(line);
-                f["column"] = json!(column);
-            }
-            frames.push(f);
+            let at_place = at.map(|(l, line, column)| Place {
+                file: self.file_name(l),
+                line,
+                column,
+            });
+            frames.push(Frame {
+                function: name.to_string(),
+                at: at_place,
+            });
             at = site.map(|l| (l, l.line, l.display_column()));
         }
-        self.events.push(json!({ "event": "stack", "frames": frames }));
+        self.events.push(Event::Stack { frames });
     }
 }

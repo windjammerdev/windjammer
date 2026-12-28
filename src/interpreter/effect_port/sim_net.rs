@@ -10,7 +10,7 @@
 
 use super::super::builtins::std_net::{bytes_value, next_id};
 use super::super::engine::Interpreter;
-use super::super::error::{Ctl, ErrorKind, RuntimeError};
+use super::super::error::Ctl;
 use super::super::int::IntTy;
 use super::super::sched::Wait;
 use super::super::value::Value;
@@ -19,6 +19,52 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 type R = Result<Value, Ctl>;
+
+macro_rules! socket_ops {
+    ($($op:ident $key:literal,)*) => {
+        /// The socket operations of `std::net`, one per declaration in `std/net/mod.wj` (`write_str` is a `write_all` of
+        /// the text's bytes). `builtins/std_net.rs` names the operation; only the effect log sees it as text.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub(crate) enum SocketOp {
+            $($op,)*
+        }
+
+        impl SocketOp {
+            /// The operation's name in the effect log: the declaration it stands for, `Type::function` or `Type.method`.
+            pub(crate) fn key(self) -> &'static str {
+                match self {
+                    $(SocketOp::$op => $key,)*
+                }
+            }
+
+            #[cfg(test)]
+            const ALL: &'static [SocketOp] = &[$(SocketOp::$op,)*];
+        }
+    };
+}
+
+socket_ops! {
+    Connect "TcpStream::connect",
+    ConnectTimeout "TcpStream::connect_timeout",
+    Listen "TcpListener::bind",
+    BindUdp "UdpSocket::bind",
+    Accept "TcpListener.accept",
+    ListenerAddr "TcpListener.local_addr",
+    Read "TcpStream.read",
+    ReadExact "TcpStream.read_exact",
+    ReadLine "TcpStream.read_line",
+    WriteAll "TcpStream.write_all",
+    Flush "TcpStream.flush",
+    ShutdownWrite "TcpStream.shutdown_write",
+    Shutdown "TcpStream.shutdown",
+    SetTimeouts "TcpStream.set_timeouts",
+    PeerAddr "TcpStream.peer_addr",
+    StreamAddr "TcpStream.local_addr",
+    SendTo "UdpSocket.send_to",
+    RecvFrom "UdpSocket.recv_from",
+    SetReadTimeout "UdpSocket.set_read_timeout",
+    UdpAddr "UdpSocket.local_addr",
+}
 
 #[derive(Default)]
 struct Pipe {
@@ -354,25 +400,38 @@ fn unit(r: Option<()>) -> R {
     }
 }
 
-/// One socket operation in the simulated world (`key` and `args` as `builtins/std_net.rs` logs them).
-pub fn answer(it: &mut Interpreter, key: &str, a: &[Value]) -> R {
+/// One socket operation in the simulated world (`args` as `builtins/std_net.rs` logs them).
+pub(crate) fn answer(it: &mut Interpreter, op: SocketOp, a: &[Value]) -> R {
     let id = id_arg(a);
     let net = world(it, false).0;
-    match key {
-        "TcpStream::connect" | "TcpStream::connect_timeout" => connect(it, a),
-        "TcpListener::bind" => bind(it, a, false),
-        "UdpSocket::bind" => bind(it, a, true),
-        "TcpListener.accept" => accept(it, id),
-        "TcpListener.local_addr" => Ok(Value::str(with_net(&net, |n| n.listeners.get(&id).map(|l| l.addr.clone())).flatten().unwrap_or_default())),
-        "UdpSocket.local_addr" => Ok(Value::str(with_net(&net, |n| n.udps.get(&id).map(|u| u.addr.clone())).flatten().unwrap_or_default())),
-        "TcpStream.read" => match size_ok(n_arg(a, 1)) {
+    match op {
+        SocketOp::Connect | SocketOp::ConnectTimeout => connect(it, a),
+        SocketOp::Listen => bind(it, a, false),
+        SocketOp::BindUdp => bind(it, a, true),
+        SocketOp::Accept => accept(it, id),
+        SocketOp::ListenerAddr => Ok(Value::str(
+            with_net(&net, |n| n.listeners.get(&id).map(|l| l.addr.clone()))
+                .flatten()
+                .unwrap_or_default(),
+        )),
+        SocketOp::UdpAddr => Ok(Value::str(
+            with_net(&net, |n| n.udps.get(&id).map(|u| u.addr.clone()))
+                .flatten()
+                .unwrap_or_default(),
+        )),
+        SocketOp::Read => match size_ok(n_arg(a, 1)) {
             Err(e) => err(e),
-            Ok(max) => reading(it, id, |p| !p.data.is_empty(), |p| {
-                let n = max.min(p.data.len());
-                ok(bytes_value(&p.data.drain(..n).collect::<Vec<u8>>()))
-            }),
+            Ok(max) => reading(
+                it,
+                id,
+                |p| !p.data.is_empty(),
+                |p| {
+                    let n = max.min(p.data.len());
+                    ok(bytes_value(&p.data.drain(..n).collect::<Vec<u8>>()))
+                },
+            ),
         },
-        "TcpStream.read_exact" => match size_ok(n_arg(a, 1)) {
+        SocketOp::ReadExact => match size_ok(n_arg(a, 1)) {
             Err(e) => err(e),
             Ok(want) => {
                 // a pipe holds only what its writer sent: wait for `want` bytes or the end
@@ -391,18 +450,28 @@ pub fn answer(it: &mut Interpreter, key: &str, a: &[Value]) -> R {
                 ok(bytes_value(&p.data.drain(..want).collect::<Vec<u8>>()))
             }
         },
-        "TcpStream.read_line" => reading(it, id, |p| p.data.contains(&b'\n'), |p| {
-            let end = p.data.iter().position(|b| *b == b'\n').map(|i| i + 1).unwrap_or(p.data.len());
-            let line: Vec<u8> = p.data.drain(..end).collect();
-            match String::from_utf8(line) {
-                Ok(s) => ok(Value::str(s)),
-                Err(_) => err("invalid UTF-8 in line"),
-            }
-        }),
-        "TcpStream.write_all" => write(it, id, b_arg(a, 1)),
-        "TcpStream.flush" => ok(Value::Unit),
-        "TcpStream.shutdown_write" | "TcpStream.shutdown" => {
-            let both = key.ends_with("shutdown");
+        SocketOp::ReadLine => reading(
+            it,
+            id,
+            |p| p.data.contains(&b'\n'),
+            |p| {
+                let end = p
+                    .data
+                    .iter()
+                    .position(|b| *b == b'\n')
+                    .map(|i| i + 1)
+                    .unwrap_or(p.data.len());
+                let line: Vec<u8> = p.data.drain(..end).collect();
+                match String::from_utf8(line) {
+                    Ok(s) => ok(Value::str(s)),
+                    Err(_) => err("invalid UTF-8 in line"),
+                }
+            },
+        ),
+        SocketOp::WriteAll => write(it, id, b_arg(a, 1)),
+        SocketOp::Flush => ok(Value::Unit),
+        SocketOp::ShutdownWrite | SocketOp::Shutdown => {
+            let both = op == SocketOp::Shutdown;
             unit(with_stream(&net, id, |s| {
                 lock(&s.tx).closed = true;
                 if both {
@@ -413,32 +482,83 @@ pub fn answer(it: &mut Interpreter, key: &str, a: &[Value]) -> R {
                 }
             }))
         }
-        "TcpStream.set_timeouts" => unit(with_stream(&net, id, |s| s.read_ms = n_arg(a, 1))),
-        "TcpStream.peer_addr" => Ok(Value::str(with_stream(&net, id, |s| s.peer.clone()).unwrap_or_default())),
-        "TcpStream.local_addr" => Ok(Value::str(with_stream(&net, id, |s| s.local.clone()).unwrap_or_default())),
-        "UdpSocket.send_to" => {
+        SocketOp::SetTimeouts => unit(with_stream(&net, id, |s| s.read_ms = n_arg(a, 1))),
+        SocketOp::PeerAddr => Ok(Value::str(
+            with_stream(&net, id, |s| s.peer.clone()).unwrap_or_default(),
+        )),
+        SocketOp::StreamAddr => Ok(Value::str(
+            with_stream(&net, id, |s| s.local.clone()).unwrap_or_default(),
+        )),
+        SocketOp::SendTo => {
             let to = s_arg(a, 2);
             udp_send(it, id, b_arg(a, 1), &to)
         }
-        "UdpSocket.recv_from" => udp_recv(it, id, n_arg(a, 1)),
-        "UdpSocket.set_read_timeout" => {
+        SocketOp::RecvFrom => udp_recv(it, id, n_arg(a, 1)),
+        SocketOp::SetReadTimeout => {
             let ms = n_arg(a, 1);
             unit(with_net(&net, |n| n.udps.get_mut(&id).map(|u| u.read_ms = ms)).flatten())
         }
-        other => Err(Ctl::Err(Box::new(RuntimeError::new(ErrorKind::Unsupported, format!("`{other}` has no simulated socket operation"))))),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::normalize;
+    use super::{normalize, SocketOp};
 
     #[test]
     fn addresses_normalize_localhost_and_reject_garbage() {
         assert_eq!(normalize("localhost:80"), Some(("127.0.0.1".into(), 80)));
+        assert_eq!(normalize("LocalHost:80"), Some(("127.0.0.1".into(), 80)));
+        assert_eq!(
+            normalize("Example.test:80"),
+            Some(("example.test".into(), 80)),
+            "no other name is resolved"
+        );
         assert_eq!(normalize("127.0.0.1:0"), Some(("127.0.0.1".into(), 0)));
         assert_eq!(normalize("nope"), None);
         assert_eq!(normalize(":80"), None);
+    }
+
+    /// `std/net/mod.wj` declares the socket operations: a new, renamed or removed one there, or one that gains or loses
+    /// its receiver, has to change here too.
+    #[test]
+    fn every_socket_operation_is_a_declaration_of_std_net() {
+        let source = include_str!("../../../std/net/mod.wj");
+        // the sockets are the last part of the file (a `where` clause before them is not Windjammer syntax)
+        let sockets = &source[source.find("pub struct TcpStream").unwrap()..];
+        let program = crate::interpreter::loader::parse_source(sockets, "std/net/mod.wj").unwrap();
+        let mut declared = std::collections::BTreeSet::new();
+        for item in &program.items {
+            let crate::parser::Item::Impl { block, .. } = item else {
+                continue;
+            };
+            if !["TcpStream", "TcpListener", "UdpSocket"].contains(&block.type_name.as_str()) {
+                continue;
+            }
+            for f in &block.functions {
+                let method = f.parameters.first().is_some_and(|p| p.name == "self");
+                declared.insert(format!(
+                    "{}{}{}",
+                    block.type_name,
+                    if method { "." } else { "::" },
+                    f.name
+                ));
+            }
+        }
+        assert!(
+            declared.remove("TcpStream.write_str"),
+            "logged as TcpStream.write_all"
+        );
+        let ops: std::collections::BTreeSet<String> = SocketOp::ALL
+            .iter()
+            .map(|op| op.key().to_string())
+            .collect();
+        assert_eq!(ops, declared);
+        assert_eq!(
+            ops.len(),
+            SocketOp::ALL.len(),
+            "two operations share a name"
+        );
     }
 
     #[test]
