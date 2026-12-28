@@ -970,7 +970,12 @@ fn remote_trusted(repo: string, remote: string) -> bool {
     if urls.len() != 1 {
         return false
     }
-    let url = remote_url(repo, remote)
+    url_is_canonical(remote_url(repo, remote))
+}
+
+// True only for the six canonical forms of the public repository: PUBLIC_SLUG behind each of the three github prefixes, with and
+// without a trailing ".git". Pure, so the selftest drives it directly.
+fn url_is_canonical(url: string) -> bool {
     for pre in ["https://github.com/", "git@github.com:", "ssh://git@github.com/"] {
         if url == pre + PUBLIC_SLUG || url == pre + PUBLIC_SLUG + ".git" {
             return true
@@ -3538,9 +3543,27 @@ fn run_case(real: Cfg, name: string) -> bool {
         ok = show("pb4", "a remote at another repository slug is not trusted by url", 0, if a1e.mb == c1 && a1e.from == "refs/heads/next/v0.50.0" { 0 } else { 1 }, "mb " + a1e.mb + " from " + a1e.from) && ok
         run(env + "git update-ref -d refs/remotes/r1/next/v0.50.0 && git config --remove-section remote.r1")
         // 1f. the trusted slug list is exactly PUBLIC_SLUG: the trust check names no other owner/repository literal
-        let body = out_of("sed -n '/^fn remote_trusted/,/^}/p' " + quote(real.root + "/scripts/wj/ci.wj"))
-        let widened = out_of("sed -n '/^fn remote_trusted/,/^}/p' " + quote(real.root + "/scripts/wj/ci.wj") + " | grep -cE 'github[.]com[/:][A-Za-z0-9]'")
-        ok = show("pb4", "the trust check reads PUBLIC_SLUG and names no other owner/repository", 1, if strings.contains(body, "PUBLIC_SLUG") && widened == "0" { 1 } else { 0 }, "slug literals " + widened) && ok
+        let body = out_of("sed -n '/^fn url_is_canonical/,/^}/p' " + quote(real.root + "/scripts/wj/ci.wj"))
+        let widened = out_of("sed -n '/^fn url_is_canonical/,/^}/p' " + quote(real.root + "/scripts/wj/ci.wj") + " | grep -oE '\"[^\"]*\"' | grep '/' | grep -vxE '\"(https://github[.]com/|ssh://git@github[.]com/)\"' | grep -c ''; true")
+        ok = show("pb4", "url_is_canonical reads PUBLIC_SLUG and holds no other slash literal (no bare owner/repo list)", 1, if strings.contains(body, "PUBLIC_SLUG") && widened == "0" { 1 } else { 0 }, "other slash literals " + widened) && ok
+        // 1g. behavioral: url_is_canonical accepts exactly the six canonical forms and rejects other owners, including slugs built at runtime
+        let mut good = 0
+        let mut bad = 0
+        for pre in ["https://github.com/", "git@github.com:", "ssh://git@github.com/"] {
+            for suf in ["", ".git"] {
+                if url_is_canonical(pre + PUBLIC_SLUG + suf) { good += 1 }
+                let other = "example" + "-" + "owner"
+                for repo in ["windjammer", "example-backup"] {
+                    if url_is_canonical(pre + other + "/" + repo + suf) { bad += 1 }
+                }
+                if url_is_canonical(pre + PUBLIC_SLUG + "x" + suf) { bad += 1 }
+                if url_is_canonical(pre + PUBLIC_SLUG + "/" + suf) { bad += 1 }
+            }
+        }
+        if url_is_canonical("") { bad += 1 }
+        if url_is_canonical("http://github.com/" + PUBLIC_SLUG) { bad += 1 }
+        if url_is_canonical("https://example.com/" + PUBLIC_SLUG) { bad += 1 }
+        ok = show("pb4", "url_is_canonical accepts the six canonical forms and no other owner's slug", 0, if good == 6 && bad == 0 { 0 } else { 1 }, "accepted " + good.to_string() + " of 6, wrongly accepted " + bad.to_string()) && ok
         // 2. a local branch that has run ahead of every trusted remote ref is not the trunk
         run(env + "git update-ref refs/remotes/r2/next/v0.50.0 " + c1 + " && git config remote.r2.url " + canon + " && git update-ref refs/heads/next/v0.50.0 " + w.sha)
         let a2 = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
