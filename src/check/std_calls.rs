@@ -45,8 +45,8 @@ pub fn refusals(root: &Path, parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
     walk(root, parsed, true, out);
 }
 
-/// `WJ0209` for every use of a std item only the interpreter runs (`test_asserts::INTERPRETER_ONLY`: `std::test::World`,
-/// `std::test::in_world`), written as an import, a path or a name a glob brings in. Run by the compiled builds only
+/// `WJ0209` for every use of a std item only the interpreter runs (`test_asserts::INTERPRETER_ONLY`: `std::test::TestEnv`,
+/// `std::test::simulate`), written as an import, a path or a name a glob brings in. Run by the compiled builds only
 /// (`build_gates::stop_compiled`): `wj test --interpret` and `wj run --interpret` run these items.
 pub fn interpreter_only(root: &Path, parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
     let package =
@@ -602,7 +602,7 @@ impl Calls<'_, '_> {
         {
             return;
         }
-        let mut d = Diagnostic::error("WJ0209", format!("`std::test::{name}` runs only in the interpreter in this release: a compiled build has no simulated test worlds"));
+        let mut d = Diagnostic::error("WJ0209", format!("`std::test::{name}` runs only in the interpreter in this release: a compiled build has no simulated test environments"));
         let loc = match (loc, self.macro_locs.last()) {
             (Some(l), Some(m)) if l.file.as_os_str().is_empty() => m.clone(),
             _ => loc.clone(),
@@ -615,7 +615,7 @@ impl Calls<'_, '_> {
             d = d.at(sp.with_label("interpreter only".to_string()));
         }
         self.report(d.with_help(
-            "run the tests with `wj test --interpret` until compiled builds support test worlds",
+            "run the tests with `wj test --interpret` until compiled builds support test simulations",
         ));
     }
 
@@ -828,7 +828,7 @@ impl Visitor for Calls<'_, '_> {
             }
         }
         match e {
-            // `in_world(..)` after `use std::test::*` or `use std::test::in_world`
+            // `simulate(..)` after `use std::test::*` or `use std::test::simulate`
             Expression::Call { function: Expression::Identifier { name, location }, .. }
                 if self.interpreter_only && !name.contains("::") && !self.shadowed.contains(name) =>
             {

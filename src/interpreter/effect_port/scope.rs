@@ -1,4 +1,4 @@
-//! Scoped swaps of the effect port and the rest of the ambient state a test world replaces (`std::test::in_world`).
+//! Scoped swaps of the effect port and the rest of the ambient state a test world replaces (`std::test::simulate`).
 //!
 //! `with_port` runs one call with another port (or none) and puts the previous one back; `with_ambient` does the same for
 //! everything a simulated world decides: the port, the random stream, deterministic time, the wall clock and its shift,

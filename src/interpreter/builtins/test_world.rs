@@ -1,11 +1,11 @@
-//! `std::test::World` and `in_world`: a simulated world per test (interpreter only).
+//! `std::test::TestEnv` and `simulate`: a simulated world per test (interpreter only).
 //!
-//! A `World` is a handle (copies share it). Its builders set what the world starts with: files, a seed for the random
-//! stream and the simulated host, the wall-clock time, and lines of standard input. `in_world(world, body)` runs `body`
+//! A `TestEnv` is a handle (copies share it). Its builders set what the world starts with: files, a seed for the random
+//! stream and the simulated host, the wall-clock time, and lines of standard input. `simulate(world, body)` runs `body`
 //! with the world's effect port, random stream, clock and captured output in place of the test's own
 //! (`Interpreter::with_ambient`, `effect_port/scope.rs`), and puts the test's own back when `body` returns, fails or
 //! panics. The world keeps what `body` did: `stdout()`, `stderr()` and `files()` read it back, and a second
-//! `in_world` with the same world goes on from there. Time in a world moves only by sleeps and `advance`.
+//! `simulate` with the same world goes on from there. Time in a world moves only by sleeps and `advance`.
 
 use super::*;
 use crate::interpreter::effect_port::scope::Ambient;
@@ -18,11 +18,11 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-const TYPE: &str = "World";
+const TYPE: &str = "TestEnv";
 
 struct State {
     seed: u64,
-    /// Wall-clock nanoseconds the next `in_world` starts at.
+    /// Wall-clock nanoseconds the next `simulate` starts at.
     now: i128,
     /// Where relative paths resolve and what `env::temp_dir()` returns.
     cwd: String,
@@ -35,7 +35,7 @@ struct State {
     rng: Option<rand::rngs::StdRng>,
     stdout: Vec<String>,
     stderr: Vec<String>,
-    /// `in_world` is running this world now: its port, clock and output are the interpreter's.
+    /// `simulate` is running this world now: its port, clock and output are the interpreter's.
     active: bool,
 }
 
@@ -52,7 +52,7 @@ impl Native for WorldObj {
 
 fn world(v: &Value) -> R<&WorldObj> {
     downcast::<WorldObj>(v)
-        .ok_or_else(|| semantic(format!("expected a World, found {}", v.type_name())))
+        .ok_or_else(|| semantic(format!("expected a TestEnv, found {}", v.type_name())))
 }
 
 fn header(seed: u64) -> Header {
@@ -74,10 +74,10 @@ fn put_file(w: &mut World, path: &str, data: Vec<u8>) -> R<()> {
     let abs = fs.abs(path);
     if let Some((dir, _)) = abs.rsplit_once('/') {
         fs.create_dir_all(if dir.is_empty() { "/" } else { dir })
-            .map_err(|e| panic_ctl(format!("World::with_file({path}): {e}")))?;
+            .map_err(|e| panic_ctl(format!("TestEnv::with_file({path}): {e}")))?;
     }
     fs.write(&abs, data)
-        .map_err(|e| panic_ctl(format!("World::with_file({path}): {e}")))
+        .map_err(|e| panic_ctl(format!("TestEnv::with_file({path}): {e}")))
 }
 
 /// The simulated host, built the first time the world runs.
@@ -116,7 +116,7 @@ fn payload(it: &mut Interpreter, v: Value, what: &str) -> R<Vec<u8>> {
     }
 }
 
-/// `World::new()`: an empty file system rooted where the test runs, seed 0, the clock at the simulated epoch.
+/// `TestEnv::new()`: an empty file system rooted where the test runs, seed 0, the clock at the simulated epoch.
 fn new_world(it: &mut Interpreter) -> Value {
     let cwd = std::fs::canonicalize(it.current_dir_io().unwrap_or_default()).unwrap_or_default();
     let tmp = it
@@ -150,15 +150,15 @@ fn with_sim<T>(it: &mut Interpreter, st: &mut State, f: impl FnOnce(&mut World) 
     }
 }
 
-/// `in_world(world, body)`: run `body` in `world` and return what it returns.
-fn in_world(it: &mut Interpreter, a: Vec<Value>) -> R {
-    let w = arg(&a, 0, "in_world")?;
-    let body = arg(&a, 1, "in_world")?;
+/// `simulate(world, body)`: run `body` in `world` and return what it returns.
+fn simulate(it: &mut Interpreter, a: Vec<Value>) -> R {
+    let w = arg(&a, 0, "simulate")?;
+    let body = arg(&a, 1, "simulate")?;
     let obj = world(&w)?;
     let ambient = {
         let mut st = obj.0.borrow_mut();
         if st.active {
-            return Err(panic_ctl("in_world: this world is already running (an `in_world` inside another with the same world)"));
+            return Err(panic_ctl("simulate: this world is already running (an `simulate` inside another with the same world)"));
         }
         let port = match st.port.take() {
             Some(p) => p,
@@ -229,22 +229,22 @@ fn files(it: &mut Interpreter, st: &mut State) -> Value {
 
 pub(super) fn register(r: &mut Registry) {
     r.type_name(TYPE);
-    r.func("World::new", |it, _| Ok(new_world(it)));
-    r.func("test::World::new", |it, _| Ok(new_world(it)));
-    r.func("in_world", in_world);
-    r.func("test::in_world", in_world);
+    r.func("TestEnv::new", |it, _| Ok(new_world(it)));
+    r.func("test::TestEnv::new", |it, _| Ok(new_world(it)));
+    r.func("simulate", simulate);
+    r.func("test::simulate", simulate);
     r.native(TYPE, "with_seed", |_, v, a| {
-        let seed = arg_int(&a, 0, "World::with_seed")?;
+        let seed = arg_int(&a, 0, "TestEnv::with_seed")?;
         let mut st = world(v)?.0.borrow_mut();
         if st.port.is_some() || st.active {
-            return Err(panic_ctl("World::with_seed: the world has already run; set its seed before the first `in_world`"));
+            return Err(panic_ctl("TestEnv::with_seed: the world has already run; set its seed before the first `simulate`"));
         }
         st.seed = seed as u64;
         Ok(v.clone())
     });
     r.native(TYPE, "with_file", |it, v, a| {
-        let path = arg_str(&a, 0, "World::with_file")?;
-        let data = payload(it, arg(&a, 1, "World::with_file")?, "World::with_file")?;
+        let path = arg_str(&a, 0, "TestEnv::with_file")?;
+        let data = payload(it, arg(&a, 1, "TestEnv::with_file")?, "TestEnv::with_file")?;
         let mut st = world(v)?.0.borrow_mut();
         match with_sim(it, &mut st, |w| put_file(w, &path, data.clone())) {
             Some(r) => r?,
@@ -253,7 +253,7 @@ pub(super) fn register(r: &mut Registry) {
         Ok(v.clone())
     });
     r.native(TYPE, "with_stdin", |it, v, a| {
-        let text = arg_str(&a, 0, "World::with_stdin")?;
+        let text = arg_str(&a, 0, "TestEnv::with_stdin")?;
         let lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
         let mut st = world(v)?.0.borrow_mut();
         if with_sim(it, &mut st, |w| w.stdin.extend(lines.clone())).is_none() {
@@ -262,22 +262,22 @@ pub(super) fn register(r: &mut Registry) {
         Ok(v.clone())
     });
     r.native(TYPE, "with_clock", |_, v, a| {
-        let secs = arg_int(&a, 0, "World::with_clock")?;
+        let secs = arg_int(&a, 0, "TestEnv::with_clock")?;
         let mut st = world(v)?.0.borrow_mut();
         if st.active {
             return Err(panic_ctl(
-                "World::with_clock: the world is running; use `advance` to move its clock",
+                "TestEnv::with_clock: the world is running; use `advance` to move its clock",
             ));
         }
         st.now = secs
             .checked_mul(1_000_000_000)
-            .ok_or_else(|| panic_ctl("World::with_clock: time out of range"))?;
+            .ok_or_else(|| panic_ctl("TestEnv::with_clock: time out of range"))?;
         Ok(v.clone())
     });
     r.native(TYPE, "advance", |it, v, a| {
-        let ns = super::time::duration_ns(&arg(&a, 0, "World::advance")?)?;
+        let ns = super::time::duration_ns(&arg(&a, 0, "TestEnv::advance")?)?;
         if ns < 0 {
-            return Err(panic_ctl("World::advance: the clock never goes back"));
+            return Err(panic_ctl("TestEnv::advance: the clock never goes back"));
         }
         let mut st = world(v)?.0.borrow_mut();
         if st.active {

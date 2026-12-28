@@ -135,15 +135,15 @@ time you run that command. `--faults` adds seeded input and output failures, so 
 [Concurrency](concurrency.md) for the scheduler and [Effects and capabilities](effects.md) for the rest of the
 deterministic world.
 
-## A world for one test
+## A test environment for one test
 
-`--simulate` puts the whole run in one seeded world. A single test can also build its own: `std::test::World` holds the
-files, the seed, the wall-clock time and the standard input the code under test sees, and `in_world(world, body)` runs
-`body` there. Afterward the world still holds what `body` did, so the test reads it back with `stdout()`, `stderr()`
+`--simulate` puts the whole run in one seeded world. A single test can also build its own environment: `std::test::TestEnv` holds the
+files, the seed, the wall-clock time and the standard input the code under test sees, and `simulate(env, body)` runs
+`body` there. Afterward the `TestEnv` still holds what `body` did, so the test reads it back with `stdout()`, `stderr()`
 and `files()`:
 
 ```wj,test
-use std::test::{World, in_world}
+use std::test::{TestEnv, simulate}
 use std::fs
 use std::time
 
@@ -156,11 +156,11 @@ fn greet(name_file: string) -> string {
 
 @test
 fn greets_from_the_file() {
-    let w = World::new()
+    let w = TestEnv::new()
         .with_file("name.txt", "Ada")
         .with_clock(1700000000)
         .with_seed(7)
-    let stamp = in_world(w, || { greet("name.txt") })
+    let stamp = simulate(w, || { greet("name.txt") })
     assert_eq(stamp, "1700000000")
     assert_eq(w.stdout(), "hello Ada\n")
     assert_eq(w.files()["greeted.txt"], "Ada")
@@ -168,13 +168,13 @@ fn greets_from_the_file() {
 }
 ```
 
-Nothing in the world reaches the real file system or the terminal. Its clock stands still until a sleep or
+Nothing in a `TestEnv` reaches the real file system or the terminal. Its clock stands still until a sleep or
 `w.advance(duration)` moves it, the same seed always gives the same random numbers, and `with_stdin(text)` feeds
-`io::read_line`. A second `in_world` with the same world continues where the first one stopped. The test's own world
+`io::read_line`. A second `simulate` with the same `TestEnv` continues where the first one stopped. The test's own world
 comes back when `body` returns, fails or panics.
 
-Worlds run in the interpreter only for now: run these tests with `wj test --interpret`. A compiled `wj test` or
-`wj build` that uses `World` or `in_world` stops before generating code with `WJ0209`.
+Test environments run in the interpreter only for now: run these tests with `wj test --interpret`. A compiled `wj test` or
+`wj build` that uses `TestEnv` or `simulate` stops before generating code with `WJ0209`.
 
 ## Testing a module
 

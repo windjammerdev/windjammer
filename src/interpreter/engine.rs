@@ -264,7 +264,7 @@ pub struct Interpreter {
     pub(crate) caps: Option<super::caps::CapGate>,
     /// Record / replay / simulate port for effects (`effect_port`); `None` = effects are live.
     pub(crate) port: Option<std::cell::RefCell<super::effect_port::EffectPort>>,
-    /// The wall clock of a `std::test::World` (`effect_port/scope.rs`): Unix nanoseconds at monotonic zero, in place of
+    /// The wall clock of a `std::test::TestEnv` (`effect_port/scope.rs`): Unix nanoseconds at monotonic zero, in place of
     /// the real or fixed base. `None` outside a world.
     pub(crate) wall_base: Option<i128>,
     /// Nanoseconds a world's `advance` has added to every clock reading (not to the scheduler's timers).

@@ -1,5 +1,5 @@
-// std::test::World and in_world, run with `wj test --interpret` (tests/test_worlds_test.rs)
-use std::test::{World, in_world}
+// std::test::TestEnv and simulate, run with `wj test --interpret` (tests/test_worlds_test.rs)
+use std::test::{TestEnv, simulate}
 use std::fs
 use std::time
 use std::random
@@ -7,8 +7,8 @@ use std::io
 
 @test
 fn a_world_starts_with_its_files_and_keeps_what_the_body_writes() {
-    let w = World::new().with_file("data/in.txt", "hello")
-    let got = in_world(w, || {
+    let w = TestEnv::new().with_file("data/in.txt", "hello")
+    let got = simulate(w, || {
         fs::write("out.txt", "written").unwrap()
         fs::read_to_string("data/in.txt").unwrap()
     })
@@ -20,8 +20,8 @@ fn a_world_starts_with_its_files_and_keeps_what_the_body_writes() {
 
 @test
 fn files_written_in_a_world_never_reach_the_disk() {
-    let w = World::new()
-    in_world(w, || {
+    let w = TestEnv::new()
+    simulate(w, || {
         fs::write("only_in_the_world.txt", "x").unwrap()
     })
     assert(!fs::exists("only_in_the_world.txt"), "the world's file leaked to the real file system")
@@ -29,12 +29,12 @@ fn files_written_in_a_world_never_reach_the_disk() {
 
 @test
 fn the_world_captures_stdout_and_stderr() {
-    let w = World::new()
-    in_world(w, || {
+    let w = TestEnv::new()
+    simulate(w, || {
         println("one")
         eprintln("oops")
     })
-    in_world(w, || {
+    simulate(w, || {
         println("two")
     })
     assert_eq(w.stdout(), "one\ntwo\n")
@@ -43,8 +43,8 @@ fn the_world_captures_stdout_and_stderr() {
 
 @test
 fn the_clock_is_fixed_and_steps_only_by_advance() {
-    let w = World::new().with_clock(1700000000)
-    let (a, b) = in_world(w, || {
+    let w = TestEnv::new().with_clock(1700000000)
+    let (a, b) = simulate(w, || {
         let a = time::now_unix()
         let b = time::now_unix()
         (a, b)
@@ -52,7 +52,7 @@ fn the_clock_is_fixed_and_steps_only_by_advance() {
     assert_eq(a, 1700000000)
     assert_eq(b, 1700000000)
     w.advance(time::duration_seconds(60))
-    let c = in_world(w, || {
+    let c = simulate(w, || {
         let before = time::now_unix()
         w.advance(time::duration_seconds(5))
         (before, time::now_unix())
@@ -61,7 +61,7 @@ fn the_clock_is_fixed_and_steps_only_by_advance() {
 }
 
 fn draw(seed: int) -> Vec<int> {
-    in_world(World::new().with_seed(seed), || {
+    simulate(TestEnv::new().with_seed(seed), || {
         let mut xs = Vec::new()
         for _ in 0..5 {
             xs.push(random::range(0, 1000000))
@@ -78,8 +78,8 @@ fn the_same_seed_gives_the_same_random_stream() {
 
 @test
 fn stdin_lines_come_from_the_world() {
-    let w = World::new().with_stdin("first\nsecond\n")
-    let got = in_world(w, || {
+    let w = TestEnv::new().with_stdin("first\nsecond\n")
+    let got = simulate(w, || {
         let a = io::read_line().unwrap()
         let b = io::read_line().unwrap()
         "${a.trim()}+${b.trim()}"

@@ -150,39 +150,39 @@ pub fn assert_length<T>(collection: Vec<T>, expected: int) {
     }
 }
 
-// Simulated worlds (interpreter only: `wj test --interpret`; a compiled build stops with an error)
+// Test simulations (interpreter only: `wj test --interpret`; a compiled build stops with an error)
 
 /// A simulated host for one test: a file system, a clock, a seeded random stream, standard input, and captured
-/// standard output and error. Copies of a `World` share it. `in_world` runs code in it and keeps what that code did.
-pub struct World {}
+/// standard output and error. Copies of a `TestEnv` share it. `simulate` runs code in it and keeps what that code did.
+pub struct TestEnv {}
 
-impl World {
+impl TestEnv {
     /// An empty world: no files, seed 0, the clock at the simulated epoch, no input.
-    pub fn new() -> World {
-        World {}
+    pub fn new() -> TestEnv {
+        TestEnv {}
     }
 
     /// The world with a file at `path` (relative paths resolve against the test's working directory).
-    pub fn with_file(self, path: string, contents: string) -> World {
+    pub fn with_file(self, path: string, contents: string) -> TestEnv {
         self
     }
 
-    /// The world with `seed` for its random stream and its simulated host. Set it before the first `in_world`.
-    pub fn with_seed(self, seed: int) -> World {
+    /// The world with `seed` for its random stream and its simulated host. Set it before the first `simulate`.
+    pub fn with_seed(self, seed: int) -> TestEnv {
         self
     }
 
     /// The world with its wall clock at `unix_secs` seconds after the Unix epoch.
-    pub fn with_clock(self, unix_secs: i64) -> World {
+    pub fn with_clock(self, unix_secs: i64) -> TestEnv {
         self
     }
 
     /// The world with `text` queued on standard input, one line per `\n`.
-    pub fn with_stdin(self, text: string) -> World {
+    pub fn with_stdin(self, text: string) -> TestEnv {
         self
     }
 
-    /// Move the world's clock forward by `d` (inside or between `in_world` calls). Timers do not fire early.
+    /// Move the world's clock forward by `d` (inside or between `simulate` calls). Timers do not fire early.
     pub fn advance(self, d: Duration) {
     }
 
@@ -202,8 +202,8 @@ impl World {
     }
 }
 
-/// Run `body` in `world` and return what it returns. File, clock, random, input and output effects go to the world;
+/// Run `body` in `env` and return what it returns. File, clock, random, input and output effects go to the world;
 /// the test's own are back in place when `body` returns, fails or panics.
-pub fn in_world<T>(world: World, body: fn() -> T) -> T {
+pub fn simulate<T>(env: TestEnv, body: fn() -> T) -> T {
     body()
 }

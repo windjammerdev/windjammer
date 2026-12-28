@@ -1,11 +1,11 @@
 // Worlds whose tests must fail, each with its own message (tests/test_worlds_test.rs reads them)
-use std::test::{World, in_world}
+use std::test::{TestEnv, simulate}
 use std::fs
 
 @test
 fn panic_inside_a_world() {
-    let w = World::new()
-    in_world(w, || {
+    let w = TestEnv::new()
+    simulate(w, || {
         println("captured by the world")
         fs::write("never.txt", "x").unwrap()
         panic("boom inside the world")
@@ -14,15 +14,15 @@ fn panic_inside_a_world() {
 
 @test
 fn seed_after_the_world_ran() {
-    let w = World::new()
-    in_world(w, || { 0 })
+    let w = TestEnv::new()
+    simulate(w, || { 0 })
     w.with_seed(5)
 }
 
 @test
 fn a_world_inside_itself() {
-    let w = World::new()
-    in_world(w, || {
-        in_world(w, || { 0 })
+    let w = TestEnv::new()
+    simulate(w, || {
+        simulate(w, || { 0 })
     })
 }

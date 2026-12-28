@@ -44,7 +44,7 @@ pub fn stop_std_modules(path: &Path, emit: &mut dyn FnMut(String)) -> Result<()>
 }
 
 /// Stop a compiled build, run or test of `program` that uses a std item only the interpreter runs (`WJ0209`:
-/// `std::test::World`, `std::test::in_world`). The interpreted engine runs them, so `stop` does not include this.
+/// `std::test::TestEnv`, `std::test::simulate`). The interpreted engine runs them, so `stop` does not include this.
 pub fn stop_compiled(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
     gate(
         &super::interpreter_only_uses(program),

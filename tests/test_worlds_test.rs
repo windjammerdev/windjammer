@@ -1,4 +1,4 @@
-//! Simulated test worlds (`std::test::World`, `in_world`): a test builds the world its code runs in (files, a clock, a
+//! Simulated test simulations (`std::test::TestEnv`, `simulate`): a test builds the world its code runs in (files, a clock, a
 //! seed, standard input) and reads back what the code left there (standard output and error, files). The interpreter
 //! runs them; a compiled build stops with `WJ0209` before generating code.
 
@@ -87,11 +87,11 @@ fn a_failing_world_keeps_its_effects_and_misuse_names_the_call() {
         "a file written in the world reached the disk"
     );
     assert!(
-        all.contains("World::with_seed: the world has already run"),
+        all.contains("TestEnv::with_seed: the world has already run"),
         "{all}"
     );
     assert!(
-        all.contains("in_world: this world is already running"),
+        all.contains("simulate: this world is already running"),
         "{all}"
     );
 }
@@ -107,13 +107,13 @@ fn a_compiled_test_with_a_world_stops_before_generating_code() {
     );
     assert!(
         out.stderr
-            .contains("error[WJ0209]: `std::test::in_world` runs only in the interpreter"),
+            .contains("error[WJ0209]: `std::test::simulate` runs only in the interpreter"),
         "{}",
         out.stderr
     );
     assert!(
         out.stderr
-            .contains("error[WJ0209]: `std::test::World` runs only in the interpreter"),
+            .contains("error[WJ0209]: `std::test::TestEnv` runs only in the interpreter"),
         "{}",
         out.stderr
     );
@@ -145,7 +145,7 @@ fn a_compiled_build_with_a_world_stops_before_generating_code() {
     );
     assert!(
         out.stderr
-            .contains("error[WJ0209]: `std::test::in_world` runs only in the interpreter"),
+            .contains("error[WJ0209]: `std::test::simulate` runs only in the interpreter"),
         "{}",
         out.stderr
     );

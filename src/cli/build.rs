@@ -113,7 +113,7 @@ pub fn execute(
         // the error checks of every file of the program, the list `wj test` stops on too
         let program = crate::check::Program::at(path)?;
         crate::check::build_gates::stop(&program, &mut |text| crate::neprintln!("{text}"))?;
-        // a compiled build has no simulated test worlds (`std::test::World`): the interpreter runs them
+        // a compiled build has no simulated test environments (`std::test::TestEnv`): the interpreter runs them
         crate::check::build_gates::stop_compiled(&program, &mut |text| {
             crate::neprintln!("{text}")
         })?;
