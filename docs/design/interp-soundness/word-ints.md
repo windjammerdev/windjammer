@@ -32,7 +32,10 @@ typed `u64`/`usize` only when every value it can yield is a number of that width
 - a literal, a cast (`as` wraps into the target) and a builtin length are;
 - a binding or a `return` with a declared width takes a word only when the source width encodes every one of its numbers
   alike under the target (`typed::binds`, `IntTy::same_word`); an open literal goes through `coerce`, which range-checks
-  or wraps it. Anything else stays a `Value`;
+  or wraps it. Anything else stays a `Value`. A `u8`/`u16`/`u32` does not bind to a `u64`/`usize`: its slot holds a
+  sign-extended word and may hold a negative number (`fn f(a: i64) -> u32 { a }` with -1), which the unsigned reading
+  would turn into 2^64 - 1. The same rule keeps such operands, and a `u32` range bound under a `usize` counter, off the
+  unsigned operators (`word_int_mixed.wj`);
 - an operator's result is range-checked by its width, except the bit operations, which the walker does not check
   (`-1 | x` keeps -1 under the width of `x`): those are typed only when both operands are unsigned numbers
   (`typed::result_ty`);

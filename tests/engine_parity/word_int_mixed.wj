@@ -35,6 +35,14 @@ fn found(a: i64) -> usize {
     5
 }
 
+fn to_u32(a: i64) -> u32 {
+    a
+}
+
+fn widen(a: u32) -> usize {
+    a
+}
+
 fn main() {
     let x: i64 = 0 - 1
     println("${as_index(x)} ${early(x)} ${early(1)}")
@@ -49,4 +57,7 @@ fn main() {
     let n: usize = v.len()
     let d: int = 0 - 1
     println("${d < n} ${n > d} ${n + d}")
+    // a narrow unsigned slot holding a negative number keeps it under a 64-bit unsigned width
+    let k: u32 = to_u32(x)
+    println("${widen(k)} ${widen(k) < n} ${widen(k) + 2} ${widen(to_u32(0 - 3))}")
 }

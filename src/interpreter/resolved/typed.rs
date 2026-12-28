@@ -623,7 +623,9 @@ mod tests {
             t.max() - 1,
             t.max(),
         ];
-        v.retain(|n| t.fits(*n));
+        // Numbers outside the width as well: the walker keeps a bound value's number (`-1` in a `u32` slot), so every
+        // number a word of `t` holds is an operand the typed operators can meet.
+        v.retain(|n| t.word(*n).is_some());
         v.sort_unstable();
         v.dedup();
         v
@@ -771,7 +773,8 @@ mod tests {
         let constant = |k| (Lit, Some(k));
         assert_eq!(range_ty(constant(0), computed(Usize)), Some(Usize));
         assert_eq!(range_ty(computed(Usize), computed(Usize)), Some(Usize));
-        assert_eq!(range_ty(computed(Usize), computed(U32)), Some(Usize));
+        // a `u32` bound may hold a negative number, which a `usize` counter would read as a huge one
+        assert_eq!(range_ty(computed(Usize), computed(U32)), None);
         assert_eq!(range_ty(computed(I32), computed(I32)), Some(I32));
         assert_eq!(range_ty(constant(-1), computed(Usize)), None);
         assert_eq!(range_ty(computed(Lit), computed(Usize)), None);

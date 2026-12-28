@@ -187,13 +187,11 @@ impl IntTy {
         }
     }
 
-    /// Does every word of width `from` hold the same number when it is read at this width?
+    /// Does every word of width `from` hold the same number when it is read at this width? Only when both widths
+    /// encode alike: a `u8`/`u16`/`u32` slot can hold a negative number (a value bound to a declared type keeps its
+    /// number in the walker), which a `u64`/`usize` reading of the word would turn into a large positive one.
     pub(crate) fn same_word(self, from: IntTy) -> bool {
-        match (from.unsigned_word(), self.unsigned_word()) {
-            (a, b) if a == b => true,
-            (false, true) => matches!(from, IntTy::U8 | IntTy::U16 | IntTy::U32),
-            _ => false,
-        }
+        from.unsigned_word() == self.unsigned_word()
     }
 
     /// Result width of a binary operation: a literal adopts the other side.
@@ -285,13 +283,23 @@ mod tests {
     fn same_word_means_the_same_number() {
         for from in WORDS {
             for to in WORDS {
-                let same = [from.min(), -1, 0, 1, from.max()]
-                    .into_iter()
-                    .filter(|v| from.fits(*v))
-                    .all(|v| {
-                        let w = from.word(v).expect("a value of the width");
-                        to.number_of(w) == v
-                    });
+                // Out-of-range numbers too: the walker keeps a bound value's number whatever its declared width.
+                let same = [
+                    from.min(),
+                    -1,
+                    0,
+                    1,
+                    from.max(),
+                    i64::MIN as i128,
+                    i64::MAX as i128,
+                    u64::MAX as i128,
+                ]
+                .into_iter()
+                .filter(|v| from.word(*v).is_some())
+                .all(|v| {
+                    let w = from.word(v).expect("a value of the width");
+                    to.number_of(w) == v
+                });
                 assert_eq!(to.same_word(from), same, "{from:?} read as {to:?}");
             }
         }
