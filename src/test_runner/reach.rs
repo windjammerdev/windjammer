@@ -12,8 +12,10 @@
 use super::test_extraction::{TestFunction, TestScope};
 use crate::check::semantic::{walk_block, walk_expr, walk_function, walk_item, Visitor};
 use crate::module_system::sources::{SourceFile, TestProgram};
-use crate::parser::{Expression, Item, Program};
-use crate::resolve::{Collected, DefId, DefKind, Found, Ns, ParsedFile, Res, ResolvedProgram};
+use crate::parser::{Expression, Item, Program, Statement};
+use crate::resolve::{
+    expand_use, Binding, Collected, DefId, DefKind, Found, Ns, ParsedFile, Res, ResolvedProgram,
+};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -281,7 +283,7 @@ fn reach_in(
         .collect();
     let r = crate::resolve::resolve_program_script(&inputs, &[], own, script);
     let c = &r.collected;
-    let graph = edges(&r, programs);
+    let (graph, unknown) = edges(&r, programs);
     let mut hashes: HashMap<DefId, String> = c
         .decls
         .iter()
@@ -307,7 +309,13 @@ fn reach_in(
         .iter()
         .map(|(t, module)| {
             let starts = test_defs(c, t, module);
-            let reached = closure(&graph, &starts).into_iter();
+            let reached = closure(&graph, &starts);
+            // a def of the closure imports through a glob that did not resolve: the reach is unknown (empty), and an
+            // unknown reach counts as reaching everything
+            if reached.iter().any(|d| unknown.contains(d)) {
+                return Vec::new();
+            }
+            let reached = reached.into_iter();
             // modules and impl blocks carry edges; a test reaches what they hold, not them
             reached
                 .filter(|d| !matches!(c.defs.get(*d).kind, DefKind::Module | DefKind::Impl))
@@ -379,7 +387,7 @@ fn closure(graph: &HashMap<DefId, BTreeSet<DefId>>, starts: &[DefId]) -> BTreeSe
 fn edges(
     r: &ResolvedProgram<'_>,
     programs: &[(SourceFile, Program<'static>)],
-) -> HashMap<DefId, BTreeSet<DefId>> {
+) -> (HashMap<DefId, BTreeSet<DefId>>, HashSet<DefId>) {
     let c = &r.collected;
     let mut g: HashMap<DefId, BTreeSet<DefId>> = HashMap::new();
     let mut add = |from: DefId, to: DefId| {
@@ -438,13 +446,19 @@ fn edges(
         }
     }
     // names written in signatures, bodies and attributes
+    let mut unknown: HashSet<DefId> = HashSet::new();
     let mut uses = |owner: DefId, module: DefId, walk: &mut dyn FnMut(&mut Uses<'_, '_>)| {
         let mut v = Uses {
             c,
             module,
             found: HashSet::new(),
+            imported: HashMap::new(),
+            unknown: false,
         };
         walk(&mut v);
+        if v.unknown {
+            unknown.insert(owner);
+        }
         for d in v.found {
             add(owner, d);
         }
@@ -471,7 +485,7 @@ fn edges(
             });
         }
     }
-    g
+    (g, unknown)
 }
 
 /// Calls `f(def, module, item)` for each declaration that is not a function (type, trait, alias, constant, static),
@@ -516,6 +530,10 @@ struct Uses<'c, 'a> {
     c: &'c Collected<'a>,
     module: DefId,
     found: HashSet<DefId>,
+    /// What a `use` inside the body binds: the local name and the path it stands for.
+    imported: HashMap<String, Vec<String>>,
+    /// A glob `use` inside the body names a module that does not resolve: what it imports is unknown.
+    unknown: bool,
 }
 
 impl Uses<'_, '_> {
@@ -530,9 +548,78 @@ impl Uses<'_, '_> {
         }
     }
 
+    /// `path` as segments, its first one replaced by the path a body-local `use` bound it to.
+    fn through_imports(&self, path: &str) -> Vec<String> {
+        let mut segs: Vec<String> = path.split("::").map(str::to_string).collect();
+        if let Some(target) = self.imported.get(&segs[0]) {
+            segs.splice(..1, target.iter().cloned());
+        }
+        segs
+    }
+
+    /// A `use` inside a body, resolved from the def's module (the interpreter's `bind_body_use`): a named, braced or
+    /// aliased import reaches what its path resolves to; a glob reaches every item of the module it names, and a glob
+    /// that names nothing the program has leaves the reach unknown.
+    fn body_use(&mut self, path: &[String], alias: &Option<String>) {
+        for decl in expand_use(path, alias, false, &None) {
+            let target = self.c.resolve_type_path(self.module, &decl.segments);
+            match decl.binding {
+                Binding::Named(local) => {
+                    self.keep(target);
+                    self.keep(self.c.lookup_path_value(self.module, &decl.segments));
+                    if !local.is_empty() {
+                        self.imported.insert(local, decl.segments);
+                    }
+                }
+                Binding::Glob => {
+                    if target.is_empty() {
+                        self.unknown = true;
+                    }
+                    for f in target {
+                        match f {
+                            Found::Def(m) => {
+                                self.found.insert(m);
+                                self.glob_items(m);
+                            }
+                            // std's items are not the program's; any other module outside the program is not
+                            // known
+                            Found::External(p) => {
+                                self.unknown |= p.first().map(String::as_str) != Some("std")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Every item `module` (or the enum it is) holds, and what its `pub use`s re-export.
+    fn glob_items(&mut self, module: DefId) {
+        let c = self.c;
+        for d in c.members.get(&module).into_iter().flatten() {
+            self.found.insert(*d);
+        }
+        let Some(scope) = c.modules.get(&module) else {
+            return;
+        };
+        for d in scope.items.values().flatten() {
+            self.keep(vec![Found::Def(*d)]);
+        }
+        for u in scope.uses.iter().filter(|u| u.is_pub) {
+            match &u.binding {
+                Binding::Named(n) => {
+                    self.keep(c.lookup(module, n, Ns::Value));
+                    self.keep(c.lookup(module, n, Ns::Type));
+                }
+                // a glob re-exported through the module: not followed
+                Binding::Glob => self.unknown = true,
+            }
+        }
+    }
+
     /// A name in value position: a function, constant, unit struct or variant, or `Type::member`.
     fn value(&mut self, name: &str) {
-        let segs: Vec<String> = name.split("::").map(str::to_string).collect();
+        let segs = self.through_imports(name);
         if let [one] = segs.as_slice() {
             self.keep(self.c.lookup(self.module, one, Ns::Value));
             self.keep(self.c.lookup(self.module, one, Ns::Type));
@@ -547,7 +634,7 @@ impl Uses<'_, '_> {
     }
 
     fn type_name(&mut self, path: &str) {
-        let segs: Vec<String> = path.split("::").map(str::to_string).collect();
+        let segs = self.through_imports(path);
         self.keep(self.c.resolve_type_path(self.module, &segs));
     }
 }
@@ -558,6 +645,12 @@ impl Visitor for Uses<'_, '_> {
             Expression::Identifier { name, .. } => self.value(name),
             Expression::StructLiteral { name, .. } => self.type_name(name),
             _ => {}
+        }
+    }
+
+    fn stmt(&mut self, s: &Statement<'_>) {
+        if let Statement::Use { path, alias, .. } = s {
+            self.body_use(path, alias);
         }
     }
 
@@ -601,6 +694,74 @@ mod tests {
         let r = reach_of(src, "test_it");
         assert!(r.contains(&"helper".to_string()), "{r:?}");
         assert!(!r.contains(&"other".to_string()), "{r:?}");
+    }
+
+    const GEOMETRY: &str = "mod geometry {\n    pub fn area(w: int, h: int) -> int { w * h }\n    pub fn unused() -> int { 0 }\n}\n";
+
+    /// `geometry::area` is reached, `geometry::unused` is not, by the one test of `GEOMETRY` plus `rest`.
+    fn reaches_area_only(rest: &str) {
+        let r = reach_of(&format!("{GEOMETRY}{rest}"), "test_local");
+        assert!(r.contains(&"geometry::area".to_string()), "{r:?}");
+        assert!(!r.contains(&"geometry::unused".to_string()), "{r:?}");
+    }
+
+    #[test]
+    fn a_body_local_named_use_is_reached() {
+        reaches_area_only(
+            "@test\nfn test_local() {\n    use geometry::area\n    assert_eq(area(2, 3), 6)\n}\n",
+        );
+    }
+
+    #[test]
+    fn a_body_local_braced_use_is_reached() {
+        reaches_area_only(
+            "@test\nfn test_local() {\n    use geometry::{area}\n    assert_eq(area(2, 3), 6)\n}\n",
+        );
+    }
+
+    #[test]
+    fn a_body_local_aliased_use_is_reached() {
+        reaches_area_only(
+            "@test\nfn test_local() {\n    use geometry::area as a\n    assert_eq(a(2, 3), 6)\n}\n",
+        );
+    }
+
+    #[test]
+    fn a_body_local_module_use_is_reached_through_its_alias() {
+        reaches_area_only(
+            "@test\nfn test_local() {\n    use crate::geometry as g\n    assert_eq(g::area(2, 3), 6)\n}\n",
+        );
+    }
+
+    #[test]
+    fn a_body_local_glob_use_reaches_every_item_of_the_module() {
+        let src = format!("{GEOMETRY}@test\nfn test_local() {{\n    use geometry::*\n    assert_eq(area(1, 1), 1)\n}}\n");
+        let r = reach_of(&src, "test_local");
+        assert!(
+            r.contains(&"geometry::area".to_string())
+                && r.contains(&"geometry::unused".to_string()),
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn a_body_local_use_in_a_helper_is_reached_through_the_helper() {
+        reaches_area_only(
+            "fn helper() -> int {\n    use geometry::area\n    area(2, 3)\n}\n\
+             @test\nfn test_local() { assert_eq(helper(), 6) }\n",
+        );
+    }
+
+    #[test]
+    fn a_body_local_glob_of_a_module_the_program_lacks_leaves_the_reach_unknown() {
+        let src = "@test\nfn test_local() {\n    use missing::*\n    assert_eq(1, 1)\n}\n@test\nfn test_plain() { assert_eq(1, 1) }\n";
+        let local = fixture_test("test_local", TestScope::TopLevel);
+        let plain = fixture_test("test_plain", TestScope::TopLevel);
+        let index = index_of(src, &[local.clone(), plain.clone()]);
+        // unknown: indexed with an empty reach, so it counts as reaching anything; a test without the glob does not
+        assert_eq!(index.reach(&local).map(|r| r.count()), Some(0));
+        assert!(index.reaches(&local, "anything"));
+        assert!(!index.reaches(&plain, "anything"));
     }
 
     #[test]

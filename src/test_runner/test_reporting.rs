@@ -160,6 +160,16 @@ mod tests {
     }
 
     #[test]
+    fn the_compiled_run_checks_the_selected_count() {
+        // pins the call site: deleting the guard from the run keeps every other test green
+        let run = include_str!("mod.rs");
+        assert!(
+            run.contains("test_reporting::check_selected_ran(names, &test_results)"),
+            "the compiled `--reaching` run no longer calls check_selected_ran"
+        );
+    }
+
+    #[test]
     fn every_selected_test_reported_passes_the_count_check() {
         let out = "running 2 tests\ntest area_test::test_area ... ok\ntest lib::inner::test_b ... ignored\n\n\
                    test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 5 filtered out\n";
