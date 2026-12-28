@@ -511,7 +511,11 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
     // WJ0006: `use crate::name` with no wj.toml above the file to mark the crate root (the interpreter refuses the same
     // path when it loads the program: `interpreter::project::script_sources`)
     if root.is_file() {
-        for m in crate::module_system::script_modules::missing_crate_modules(root) {
+        // the files this check parsed are walked as parsed, not parsed again (the stage ledger: tests/stage_counters_test.rs)
+        let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let items: HashMap<std::path::PathBuf, &'a [crate::parser::Item<'static>]> =
+            parsed.iter().copied().map(|p: &'a Parsed| (canon(Path::new(&p.file)), &p.program.items[..])).collect();
+        for m in crate::module_system::script_modules::missing_crate_modules_given(root, |f| items.get(f).copied()) {
             let mut d = Diagnostic::error("WJ0006", m.message());
             let at = Some(crate::source_map::Location { file: m.file.clone(), line: m.location.line, column: m.location.column });
             let sp = span_for(&at, &m.name).or_else(|| {
