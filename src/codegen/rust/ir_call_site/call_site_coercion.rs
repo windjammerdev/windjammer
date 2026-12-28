@@ -3098,11 +3098,10 @@ impl<'ast> CodeGenerator<'ast> {
                     arg_index,
                 )
             });
-        let expects_str_ref = !sig.is_extern
-            && !self.preregistered_free_call_arg_emits_owned(callee_name, arg_index)
+        let expects_str_ref = !self.preregistered_free_call_arg_emits_owned(callee_name, arg_index)
             && (callee_wants_shared_ref_formal
                 || self.cross_crate_dep_arg_confirms_shared(callee_name, arg_index));
-        if expects_str_ref {
+        if expects_str_ref && !sig.is_extern {
             crate::codegen::rust::string_utilities::normalize_owned_string_producer_for_str_ref_param(
                 arg_expr,
                 &mut coerced,

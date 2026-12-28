@@ -152,8 +152,9 @@ fn apply_owned_string_literal_coercion<'ast>(
     signature: &Option<crate::analyzer::FunctionSignature>,
     arguments: &[(Option<String>, &'ast Expression<'ast>)],
     args: &mut [String],
+    is_extern_call: bool,
 ) {
-    own_string_literal_args(gen, func_name, signature, arguments, args);
+    own_string_literal_args(gen, func_name, signature, arguments, args, is_extern_call);
     // A literal an owned formal takes is spelled `"x".to_string()` (the IR call-site encoding) whichever pass owned it: the
     // literal-generation context (`String::from("x")`) or the call-site coercion. Which one ran depends on the order the
     // files were analyzed in; the output must not.
@@ -175,6 +176,7 @@ fn own_string_literal_args<'ast>(
     signature: &Option<crate::analyzer::FunctionSignature>,
     arguments: &[(Option<String>, &'ast Expression<'ast>)],
     args: &mut [String],
+    is_extern_call: bool,
 ) {
     // Signature-driven for all callees — including inline `mod` and lowercase
     // `module::fn` paths. Do not blanket-skip by module spelling.
@@ -242,7 +244,11 @@ fn own_string_literal_args<'ast>(
                     .is_some_and(slot_shared)
                 || !own_impl_fn && gen.cross_crate_dep_arg_confirms_shared(func_name, i));
         if path_dep_shared {
-            if crate::codegen::rust::call_site_borrow::expression_is_string_literal(arg_expr) {
+            // Decided once, from the resolved callee: an `extern fn` takes an `FfiString` its call site already converted
+            // to, whichever registry (global, local, dependency) also votes the formal a shared `&str`.
+            if !is_extern_call
+                && crate::codegen::rust::call_site_borrow::expression_is_string_literal(arg_expr)
+            {
                 crate::codegen::rust::string_utilities::normalize_owned_string_producer_for_str_ref_param(
                     arg_expr, arg_str,
                 );
@@ -468,6 +474,50 @@ fn signature_lookup_for_call<'ast>(
     }
     let lookup = gen.signature_lookup_callee_name(func_name);
     (lookup.into_owned(), None)
+}
+
+/// Extern detection: resolved signature is authoritative. For fallback
+/// resolutions on module-qualified calls, only trust explicit is_extern.
+fn resolve_is_extern_call(
+    gen: &CodeGenerator<'_>,
+    func_name: &str,
+    signature: &Option<crate::analyzer::FunctionSignature>,
+    resolved_via_fallback: bool,
+) -> bool {
+    if resolved_via_fallback && func_name.contains("::") {
+        signature.as_ref().is_some_and(|sig| sig.is_extern)
+    } else if let Some(ref sig) = signature {
+        sig.is_extern
+    } else if func_name.contains("::") {
+        // Module-qualified call without a resolved signature — check if the
+        // base name (after the last `::`) is a known extern function. This
+        // handles cross-module extern calls like `api::gpu_create_buffer()`
+        // where signature resolution may miss the extern flag.
+        let base_name = func_name.rsplit("::").next().unwrap_or(func_name);
+        if gen.extern_function_names.contains(base_name) {
+            true
+        } else if let Some(ref global) = gen.global_signature_registry {
+            // Cross-crate extern: check global registry for any qualified key
+            // ending with this base name that is marked extern.
+            if global
+                .get_signature(func_name)
+                .or_else(|| global.get_signature(base_name))
+                .is_some_and(|s| s.is_extern)
+            {
+                true
+            } else {
+                let module_prefix = func_name.split("::").next().unwrap_or("");
+                !module_prefix.is_empty() && gen.ffi_module_aliases.contains(module_prefix)
+            }
+        } else {
+            // Check if the call is through a module imported from an ffi path.
+            // E.g., `use engine::ffi::input` → input::func() is extern.
+            let module_prefix = func_name.split("::").next().unwrap_or("");
+            !module_prefix.is_empty() && gen.ffi_module_aliases.contains(module_prefix)
+        }
+    } else {
+        gen.extern_function_names.contains(func_name)
+    }
 }
 
 #[allow(clippy::too_many_lines)]
@@ -903,42 +953,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         }
     }
 
-    // Extern detection: resolved signature is authoritative. For fallback
-    // resolutions on module-qualified calls, only trust explicit is_extern.
-    let is_extern_call = if resolved_via_fallback && func_name.contains("::") {
-        signature.as_ref().is_some_and(|sig| sig.is_extern)
-    } else if let Some(ref sig) = signature {
-        sig.is_extern
-    } else if func_name.contains("::") {
-        // Module-qualified call without a resolved signature — check if the
-        // base name (after the last `::`) is a known extern function. This
-        // handles cross-module extern calls like `api::gpu_create_buffer()`
-        // where signature resolution may miss the extern flag.
-        let base_name = func_name.rsplit("::").next().unwrap_or(func_name);
-        if gen.extern_function_names.contains(base_name) {
-            true
-        } else if let Some(ref global) = gen.global_signature_registry {
-            // Cross-crate extern: check global registry for any qualified key
-            // ending with this base name that is marked extern.
-            if global
-                .get_signature(func_name)
-                .or_else(|| global.get_signature(base_name))
-                .is_some_and(|s| s.is_extern)
-            {
-                true
-            } else {
-                let module_prefix = func_name.split("::").next().unwrap_or("");
-                !module_prefix.is_empty() && gen.ffi_module_aliases.contains(module_prefix)
-            }
-        } else {
-            // Check if the call is through a module imported from an ffi path.
-            // E.g., `use engine::ffi::input` → input::func() is extern.
-            let module_prefix = func_name.split("::").next().unwrap_or("");
-            !module_prefix.is_empty() && gen.ffi_module_aliases.contains(module_prefix)
-        }
-    } else {
-        gen.extern_function_names.contains(func_name)
-    };
+    let is_extern_call = resolve_is_extern_call(gen, func_name, &signature, resolved_via_fallback);
 
     let mut args: Vec<String> = super::argument_generation::collect_regular_function_arguments(
         gen, func_name, func_str.as_str(), arguments, &signature, resolved_via_fallback, is_extern_call,
@@ -1026,7 +1041,14 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
             *arg = crate::ir::target_encodings::rust_shared_borrow(arg);
         }
     }
-    apply_owned_string_literal_coercion(gen, func_name, &signature, arguments, &mut args);
+    apply_owned_string_literal_coercion(
+        gen,
+        func_name,
+        &signature,
+        arguments,
+        &mut args,
+        is_extern_call,
+    );
 
     let needs_format_temp = |arg_str: &str| -> bool {
         arg_str.contains("format!(")

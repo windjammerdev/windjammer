@@ -210,17 +210,23 @@ impl FunctionSignature {
 pub(super) struct DependencyFacts {
     pub(super) serde: std::collections::BTreeMap<String, bool>,
     /// Per dependency crate (its alias): every type name it declares, when its metadata publishes the list.
-    pub(super) declared_types: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    pub(super) declared_types:
+        std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     pub(super) extension_traits: std::collections::BTreeSet<String>,
 }
 
 impl DependencyFacts {
     pub(super) fn merge_from(&mut self, other: &DependencyFacts) {
-        self.serde.extend(other.serde.iter().map(|(k, v)| (k.clone(), *v)));
+        self.serde
+            .extend(other.serde.iter().map(|(k, v)| (k.clone(), *v)));
         for (krate, names) in &other.declared_types {
-            self.declared_types.entry(krate.clone()).or_default().extend(names.iter().cloned());
+            self.declared_types
+                .entry(krate.clone())
+                .or_default()
+                .extend(names.iter().cloned());
         }
-        self.extension_traits.extend(other.extension_traits.iter().cloned());
+        self.extension_traits
+            .extend(other.extension_traits.iter().cloned());
     }
 }
 
@@ -239,13 +245,20 @@ impl SignatureRegistry {
 
     /// Record every type name the dependency crate `krate` declares (its published `declared_types`).
     pub fn record_dependency_declared_types(&mut self, krate: &str, names: &[String]) {
-        self.dependency.declared_types.entry(krate.to_string()).or_default().extend(names.iter().cloned());
+        self.dependency
+            .declared_types
+            .entry(krate.to_string())
+            .or_default()
+            .extend(names.iter().cloned());
     }
 
     /// Does the dependency crate `krate` declare the type `name`? `None` when its metadata publishes no type list.
     pub fn dependency_declares_type(&self, krate: &str, name: &str) -> Option<bool> {
         let mut listed = false;
-        for names in self.layers().filter_map(|reg| reg.dependency.declared_types.get(krate)) {
+        for names in self
+            .layers()
+            .filter_map(|reg| reg.dependency.declared_types.get(krate))
+        {
             listed = true;
             if names.contains(name) {
                 return Some(true);

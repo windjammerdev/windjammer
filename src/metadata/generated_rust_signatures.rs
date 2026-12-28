@@ -17,7 +17,10 @@ pub(in crate::metadata) fn merge_generated_rust_dir_with_alias(
         registry.record_dependency_type_serde(name, derives);
     }
     if let Some(alias) = crate_alias.filter(|a| !a.is_empty()) {
-        registry.record_dependency_declared_types(alias, &super::type_derives::declared_type_names_in_dir(dir));
+        registry.record_dependency_declared_types(
+            alias,
+            &super::type_derives::declared_type_names_in_dir(dir),
+        );
     }
     for (name, sig) in recover_signatures_from_generated_rust_dir(dir) {
         if let Some(alias) = crate_alias {

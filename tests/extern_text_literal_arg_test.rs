@@ -13,6 +13,9 @@
 #[path = "common/test_utils.rs"]
 mod test_utils;
 
+use windjammer::analyzer::{FunctionSignature, OwnershipMode, SignatureRegistry};
+use windjammer::parser::ast::Type;
+
 #[test]
 fn extern_fn_text_literals_keep_the_ffi_conversion() {
     let source = r#"
@@ -28,6 +31,134 @@ pub fn show() -> i32 {
         assert!(
             generated.contains(&format!("string_to_ffi(\"{lit}\".to_string())")),
             "extern text literal `{lit}` must keep string_to_ffi. Got:\n{generated}"
+        );
+    }
+}
+
+/// `fn <name>(text: string) -> i32` as another module's or a dependency's metadata registers it: the text formal is a
+/// borrowed `&str`, and `emitted` says whether codegen recorded that formal as a shared Rust reference.
+fn text_fn_sig(name: &str, is_extern: bool, emitted: Option<Vec<bool>>) -> FunctionSignature {
+    FunctionSignature {
+        name: name.to_string(),
+        param_types: vec![Type::Reference(Box::new(Type::Custom("str".into())))],
+        formal_param_types: vec![Type::String],
+        param_ownership: vec![OwnershipMode::Borrowed],
+        return_type: Some(Type::Int32),
+        return_ownership: OwnershipMode::Owned,
+        has_self_receiver: false,
+        is_extern,
+        emitted_rust_ref_params: emitted,
+        string_ref_string_formal_params: None,
+        field_extract_params: None,
+        forwarding_borrow_params: None,
+    }
+}
+
+fn compile_with(source: &str, entries: &[(&str, FunctionSignature)]) -> String {
+    let mut sigs = SignatureRegistry::new();
+    for (key, sig) in entries {
+        sigs.add_function(key.to_string(), sig.clone());
+    }
+    test_utils::compile_with_external_sigs(source, &sigs)
+}
+
+fn assert_keeps_ffi_conversion(generated: &str, lit: &str) {
+    assert!(
+        generated.contains(&format!("string_to_ffi(\"{lit}\".to_string())")),
+        "extern text literal `{lit}` must keep string_to_ffi. Got:\n{generated}"
+    );
+}
+
+/// A module-qualified extern (`ffi::draw_label`, declared in a sibling `ffi` module of the library) is decided by its
+/// declaration like a bare one: the path-qualified dependency lookup must not peel its literal to a bare `&str`.
+#[test]
+fn a_module_qualified_extern_text_literal_keeps_the_ffi_conversion() {
+    let source = r#"
+pub fn show() -> i32 {
+    ffi::draw_label("hello")
+}
+"#;
+    let generated = compile_with(
+        source,
+        &[("ffi::draw_label", text_fn_sig("draw_label", true, None))],
+    );
+    assert_keeps_ffi_conversion(&generated, "hello");
+}
+
+/// An extern a dependency publishes, called through the dependency's path.
+#[test]
+fn a_dependency_extern_text_literal_keeps_the_ffi_conversion() {
+    let source = r#"
+pub fn show() -> i32 {
+    uikit::ffi::draw_label("hello")
+}
+"#;
+    let generated = compile_with(
+        source,
+        &[(
+            "uikit::ffi::draw_label",
+            text_fn_sig("draw_label", true, None),
+        )],
+    );
+    assert_keeps_ffi_conversion(&generated, "hello");
+}
+
+/// The callee this file declares is an extern; a same-named non-extern function of another module, with a `&str`
+/// formal, is not this declaration and must not vote the literal a peeled `&str`.
+#[test]
+fn an_extern_callee_ignores_a_non_extern_homonyms_str_formal() {
+    let source = r#"
+extern fn draw_label(text: string) -> i32
+
+pub fn show() -> i32 {
+    draw_label("hello")
+}
+"#;
+    let generated = compile_with(
+        source,
+        &[(
+            "draw_label",
+            text_fn_sig("draw_label", false, Some(vec![true])),
+        )],
+    );
+    assert_keeps_ffi_conversion(&generated, "hello");
+}
+
+/// The other direction: the callee this file declares is an ordinary function, and an extern of the same name
+/// elsewhere does not stop the literal from matching its emitted formal (a bare literal for `&str`, owned for
+/// `String`), so there is no E0308.
+#[test]
+fn a_non_extern_callee_keeps_its_literal_peel_beside_an_extern_homonym() {
+    let source = r#"
+fn label_len(text: string) -> i32 {
+    text.len() as i32
+}
+
+pub fn show() -> i32 {
+    label_len("hello")
+}
+"#;
+    let generated = compile_with(
+        source,
+        &[(
+            "label_len",
+            text_fn_sig("label_len", true, Some(vec![true])),
+        )],
+    );
+    assert!(
+        !generated.contains("string_to_ffi"),
+        "an ordinary callee gets no FFI conversion. Got:\n{generated}"
+    );
+    if generated.contains("fn label_len(text: &str)") {
+        assert!(
+            generated.contains("label_len(\"hello\")"),
+            "a `&str` formal takes the bare literal. Got:\n{generated}"
+        );
+    } else {
+        assert!(
+            generated.contains("fn label_len(text: String)")
+                && generated.contains("label_len(\"hello\".to_string())"),
+            "a `String` formal takes the owned literal. Got:\n{generated}"
         );
     }
 }

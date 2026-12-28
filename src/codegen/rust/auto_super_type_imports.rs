@@ -115,12 +115,20 @@ impl<'ast> CodeGenerator<'ast> {
     /// (the dependency's published `declared_types`)?
     fn glob_names_type(&self, program: &Program<'ast>, name: &str) -> bool {
         program.items.iter().any(|item| {
-            let Item::Use { path, .. } = item else { return false };
-            let Some(krate) = path.first().filter(|k| path.last().is_some_and(|s| s == "*") && self.idiom.dependency_crates.contains(*k)) else {
+            let Item::Use { path, .. } = item else {
+                return false;
+            };
+            let Some(krate) = path.first().filter(|k| {
+                path.last().is_some_and(|s| s == "*") && self.idiom.dependency_crates.contains(*k)
+            }) else {
                 return false;
             };
             let declared = |reg: &SignatureRegistry| reg.dependency_declares_type(krate, name);
-            declared(&self.signature_registry) == Some(true) || self.global_signature_registry.as_ref().is_some_and(|g| declared(g.as_ref()) == Some(true))
+            declared(&self.signature_registry) == Some(true)
+                || self
+                    .global_signature_registry
+                    .as_ref()
+                    .is_some_and(|g| declared(g.as_ref()) == Some(true))
         })
     }
 

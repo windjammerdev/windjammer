@@ -81,11 +81,32 @@ pub fn carry_reexports(meta: &mut CrateMetadata, programs: &[crate::parser::Prog
             for (key, ty) in from.consts.iter().filter(|(k, _)| is_item(k)) {
                 meta.consts.entry(key.clone()).or_insert_with(|| ty.clone());
             }
-            for (theirs, ours) in [(&from.copy_structs, &mut meta.copy_structs), (&from.string_consts, &mut meta.string_consts)] {
-                ours.extend(theirs.iter().filter(|k| is_item(k) && !ours.contains(k)).cloned().collect::<Vec<_>>());
+            for (theirs, ours) in [
+                (&from.copy_structs, &mut meta.copy_structs),
+                (&from.string_consts, &mut meta.string_consts),
+            ] {
+                ours.extend(
+                    theirs
+                        .iter()
+                        .filter(|k| is_item(k) && !ours.contains(k))
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                );
             }
-            serde.extend(from.serde_types.iter().flatten().filter(|k| is_item(k)).cloned());
-            declared.extend(from.declared_types.iter().flatten().filter(|k| is_item(k)).cloned());
+            serde.extend(
+                from.serde_types
+                    .iter()
+                    .flatten()
+                    .filter(|k| is_item(k))
+                    .cloned(),
+            );
+            declared.extend(
+                from.declared_types
+                    .iter()
+                    .flatten()
+                    .filter(|k| is_item(k))
+                    .cloned(),
+            );
         }
     }
     meta.copy_structs.sort();

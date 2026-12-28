@@ -410,11 +410,23 @@ pub fn expression_is_string_literal(arg_expr: &Expression) -> bool {
 /// The text literal `arg_expr` is, directly or as `"lit".to_string()`.
 pub fn string_literal_of<'e>(arg_expr: &'e Expression) -> Option<&'e Literal> {
     match arg_expr {
-        Expression::Literal { value: lit @ Literal::String(_), .. } => Some(lit),
-        Expression::MethodCall { method, object, .. } if crate::type_classification::is_language_level_owned_string_convert(method.as_str()) => match &**object {
-            Expression::Literal { value: lit @ Literal::String(_), .. } => Some(lit),
-            _ => None,
-        },
+        Expression::Literal {
+            value: lit @ Literal::String(_),
+            ..
+        } => Some(lit),
+        Expression::MethodCall { method, object, .. }
+            if crate::type_classification::is_language_level_owned_string_convert(
+                method.as_str(),
+            ) =>
+        {
+            match &**object {
+                Expression::Literal {
+                    value: lit @ Literal::String(_),
+                    ..
+                } => Some(lit),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
