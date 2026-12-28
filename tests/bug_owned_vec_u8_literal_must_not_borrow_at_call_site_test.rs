@@ -52,7 +52,7 @@ fn unused_user_vec_u8_formal_borrows_and_call_site_matches() {
         "OWN-VEC-UNUSED: a discard-only user Vec formal borrows:\n{rs}"
     );
     assert!(
-        rs.contains("&vec![0_u8; 36]") || rs.contains("&vec![0u8; 36]"),
+        rs.contains("&vec![0_u8; 36_usize]"),
         "the literal is passed by reference to the borrowed formal:\n{rs}"
     );
     assert!(
