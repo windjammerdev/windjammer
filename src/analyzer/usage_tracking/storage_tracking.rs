@@ -144,7 +144,9 @@ impl<'ast> Analyzer<'ast> {
         // Associated constructors (`ItemStack::new(item)`) still use the
         // Owned + composite-return heuristic below; real free-fn stores are caught by
         // body walks (struct-literal fields / enum payloads).
-        if matches!(function, Expression::Identifier { .. }) {
+        // The parser spells an associated call as one identifier holding the whole path (`ItemStack::new`), so the
+        // path decides which of the two this is, not the node kind.
+        if matches!(function, Expression::Identifier { name, .. } if !name.contains("::")) {
             return false;
         }
         let Some(name) = Self::extract_call_target_name(function) else {
