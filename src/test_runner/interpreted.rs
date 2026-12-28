@@ -91,7 +91,9 @@ pub fn run_interpreted(
     }
     // what stops the compiled tests before code is generated stops the interpreted ones before any runs
     crate::check::build_gates::stop_tests(specs.iter().map(|s| s.file.as_path()))?;
-    let (mut results, timed_out) = crate::interpreter::runner::run_specs_watched(specs, sim, crates, switches, timeout, json, limits);
+    let (mut results, timed_out) = crate::interpreter::runner::run_specs_watched(
+        specs, sim, crates, switches, timeout, json, limits,
+    );
     // a test that ran past `--limits` failed (the others ran too): the run exits as `wj run --limits` does, at the end
     let limit_hit = results.iter().any(|r| r.limit.is_some());
     // the stopped test is reported as the timeout, not as an ordinary failure

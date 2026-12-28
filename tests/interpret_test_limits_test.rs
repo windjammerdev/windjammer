@@ -41,14 +41,21 @@ fn run_with_timeout(src: &str, extra: &[&str], timeout: &str) -> (Option<i32>, S
         .env_remove("WJ_AGENT")
         .output()
         .unwrap();
-    (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+    (
+        o.status.code(),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+    )
 }
 
 #[test]
 fn an_infinite_loop_test_under_a_wall_limit_exits_124() {
     let (code, out, err) = run(SPINS, &["--limits", "wall=1"]);
     assert_eq!(code, Some(124), "stdout:\n{out}\nstderr:\n{err}");
-    assert!(out.contains("limit exceeded: wall time") && out.contains("test_spins_forever"), "{out}");
+    assert!(
+        out.contains("limit exceeded: wall time") && out.contains("test_spins_forever"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -60,7 +67,10 @@ fn a_fuel_limit_fails_the_test_too() {
 
 #[test]
 fn tests_within_the_limits_pass_as_before() {
-    let (code, out, err) = run("@test\nfn test_a() {\n    assert_eq(1 + 1, 2)\n}\n", &["--limits", "wall=30,fuel=10000000"]);
+    let (code, out, err) = run(
+        "@test\nfn test_a() {\n    assert_eq(1 + 1, 2)\n}\n",
+        &["--limits", "wall=30,fuel=10000000"],
+    );
     assert_eq!(code, Some(0), "stdout:\n{out}\nstderr:\n{err}");
 }
 
@@ -76,7 +86,10 @@ fn the_other_tests_still_run_after_one_breaches() {
     let src = "@test\nfn test_spins_forever() {\n    let mut n = 0\n    loop {\n        n = n + 1\n    }\n}\n\n@test\nfn test_after() {\n    assert_eq(1 + 1, 2)\n}\n";
     let (code, out, _) = run(src, &["--limits", "fuel=100000"]);
     assert_eq!(code, Some(124), "{out}");
-    assert!(out.contains("test_spins_forever ... FAILED") && out.contains("test_after ... ok"), "{out}");
+    assert!(
+        out.contains("test_spins_forever ... FAILED") && out.contains("test_after ... ok"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -93,7 +106,10 @@ fn the_json_report_names_the_limit_that_tripped() {
     assert_eq!(code, Some(124), "{out}");
     let doc: serde_json::Value = serde_json::from_str(&out).expect("one JSON document");
     let tests = doc["tests"].as_array().unwrap();
-    let spin = tests.iter().find(|t| t["name"] == "test_spins_forever").unwrap();
+    let spin = tests
+        .iter()
+        .find(|t| t["name"] == "test_spins_forever")
+        .unwrap();
     let fine = tests.iter().find(|t| t["name"] == "test_finishes").unwrap();
     assert_eq!(spin["limit"], "fuel", "{out}");
     assert!(fine["limit"].is_null(), "{out}");

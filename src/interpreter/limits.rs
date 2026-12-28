@@ -82,10 +82,16 @@ pub fn limit_name(e: &RuntimeError) -> Option<&'static str> {
         return None;
     }
     let m = e.message.strip_prefix("limit exceeded: ")?;
-    [("fuel", "fuel"), ("wall time", "wall"), ("memory", "mem"), ("effect calls", "calls"), ("output", "output")]
-        .into_iter()
-        .find(|(prefix, _)| m.starts_with(prefix))
-        .map(|(_, name)| name)
+    [
+        ("fuel", "fuel"),
+        ("wall time", "wall"),
+        ("memory", "mem"),
+        ("effect calls", "calls"),
+        ("output", "output"),
+    ]
+    .into_iter()
+    .find(|(prefix, _)| m.starts_with(prefix))
+    .map(|(_, name)| name)
 }
 
 impl Interpreter {
@@ -98,7 +104,15 @@ impl Interpreter {
 
     pub fn set_limits(&mut self, spec: LimitSpec) {
         let started = spec.wall.map(|_| Instant::now());
-        self.limits = Some(Box::new(Limits { spec, started, steps: 0, out_bytes: 0, calls_made: 0, exceeded: None, rss_base_mb: 0 }));
+        self.limits = Some(Box::new(Limits {
+            spec,
+            started,
+            steps: 0,
+            out_bytes: 0,
+            calls_made: 0,
+            exceeded: None,
+            rss_base_mb: 0,
+        }));
     }
 
     /// Stop the run, cooperatively, once `flag` is set. The one stop contract of both engines: the tree walker polls
@@ -162,7 +176,9 @@ impl Interpreter {
         if l.steps % 8192 == 0 {
             if let Some(m) = l.spec.mem_mb {
                 if rss_mb().saturating_sub(l.rss_base_mb) > m {
-                    return Err(limit_error(format!("limit exceeded: memory ({m} MiB); raise it with --limits mem=MIB")));
+                    return Err(limit_error(format!(
+                        "limit exceeded: memory ({m} MiB); raise it with --limits mem=MIB"
+                    )));
                 }
             }
         }

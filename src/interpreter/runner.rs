@@ -608,7 +608,12 @@ pub fn run_specs_simulated(specs: Vec<TestSpec>, sim: Option<SimRun>) -> Vec<Tes
 
 /// `run_specs_simulated` with the crate host for the project's Rust crate calls (ADR-0031): one host process
 /// serves every test of the run.
-pub fn run_specs_with(specs: Vec<TestSpec>, sim: Option<SimRun>, crates: Option<super::crate_host::CrateHost>, switches: JitSwitches) -> Vec<TestResult> {
+pub fn run_specs_with(
+    specs: Vec<TestSpec>,
+    sim: Option<SimRun>,
+    crates: Option<super::crate_host::CrateHost>,
+    switches: JitSwitches,
+) -> Vec<TestResult> {
     run_specs_debugged(specs, sim, crates, switches, None, None)
 }
 
@@ -625,7 +630,14 @@ pub fn run_specs_watched(
     limits: Option<super::limits::LimitSpec>,
 ) -> (Vec<TestResult>, Option<super::test_watchdog::TimeoutReport>) {
     let watchdog = timeout.map(|t| super::test_watchdog::Watchdog::start(t, json));
-    let results = run_specs_debugged(specs, sim, crates, switches, watchdog.as_ref().map(|w| w.tracker()), limits);
+    let results = run_specs_debugged(
+        specs,
+        sim,
+        crates,
+        switches,
+        watchdog.as_ref().map(|w| w.tracker()),
+        limits,
+    );
     let timed_out = watchdog.as_ref().and_then(|w| w.tracker().fired());
     (results, timed_out)
 }
@@ -642,7 +654,16 @@ fn run_specs_debugged(
     let share = std::sync::Arc::new(WidthShare::new());
     let parse = std::sync::Arc::new(ParseShare::new());
     let debug = switches.jit_debug || crate::debug_env::enabled("WJ_JIT_DEBUG");
-    let (results, fast) = run_specs_core(specs, sim, crates, Some(share.clone()), Some(parse.clone()), switches, watch, limits);
+    let (results, fast) = run_specs_core(
+        specs,
+        sim,
+        crates,
+        Some(share.clone()),
+        Some(parse.clone()),
+        switches,
+        watch,
+        limits,
+    );
     if debug {
         eprintln!("{}", fast.line());
         eprintln!("{}", parse.line());
@@ -666,7 +687,14 @@ fn run_specs_core(
     watch: Option<Watch>,
     limits: Option<super::limits::LimitSpec>,
 ) -> (Vec<TestResult>, super::engine::FastHits) {
-    let shares = Shares { width, parse, switches, fast: Default::default(), watch, limits };
+    let shares = Shares {
+        width,
+        parse,
+        switches,
+        fast: Default::default(),
+        watch,
+        limits,
+    };
     with_big_stack(move || {
         let crates = crates.map(std::rc::Rc::new);
         let share = &shares;
@@ -710,7 +738,13 @@ fn run_seeds(spec: &TestSpec, s: &SimRun, crates: Option<&std::rc::Rc<super::cra
             return TestResult { message, ..r };
         }
     }
-    TestResult { file: spec.file.clone(), name: spec.display_name.clone(), passed: true, message: String::new(), limit: None }
+    TestResult {
+        file: spec.file.clone(),
+        name: spec.display_name.clone(),
+        passed: true,
+        message: String::new(),
+        limit: None,
+    }
 }
 
 fn run_one_test(
@@ -756,7 +790,15 @@ fn run_one_test(
                 None => g,
             }
         })),
-        Err(m) => return TestResult { file: spec.file, name: spec.display_name, passed: false, message: m, limit: None },
+        Err(m) => {
+            return TestResult {
+                file: spec.file,
+                name: spec.display_name,
+                passed: false,
+                message: m,
+                limit: None,
+            }
+        }
     }
     if !spec.durable_sites.is_empty() {
         it.enable_durable(spec.durable_sites.clone(), Default::default());
@@ -780,12 +822,22 @@ fn run_one_test(
         w.end(matches!(&outcome, Err(e) if e.kind == ErrorKind::Limit && e.message == super::limits::STOPPED));
     }
     share.fast.borrow_mut().merge(&it.fast);
-    let limit = outcome.as_ref().err().and_then(super::limits::limit_name).map(str::to_string);
+    let limit = outcome
+        .as_ref()
+        .err()
+        .and_then(super::limits::limit_name)
+        .map(str::to_string);
     let (passed, message) = match outcome {
         Ok(()) => (true, String::new()),
         Err(e) => (false, e.render()),
     };
-    TestResult { file: spec.file, name: spec.display_name, passed, message, limit }
+    TestResult {
+        file: spec.file,
+        name: spec.display_name,
+        passed,
+        message,
+        limit,
+    }
 }
 
 /// The project root of `file` when the process's working directory is not inside it (a test of a nested project run
