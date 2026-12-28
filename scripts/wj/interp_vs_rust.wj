@@ -148,21 +148,21 @@ fn row(class: string, name: string, size: int, smoke_size: int) -> Workload {
 
 fn workloads() -> Vec<Workload> {
     [
-        row(LIBRARY, "hashmap", 8500000, 20000),
-        row(LIBRARY, "strings", 3000000, 20000),
+        row(LIBRARY, "hashmap", 7000000, 20000),
+        row(LIBRARY, "strings", 3400000, 20000),
         row(LIBRARY, "sort_vec", 3500000, 5000),
-        row(LIBRARY, "json_roundtrip", 150000, 200),
+        row(LIBRARY, "json_roundtrip", 120000, 200),
         row(LIBRARY, "file_io", 1100000, 2000),
-        row(COMPUTE, "fib30", 38, 12),
-        row(COMPUTE, "nbody", 2800000, 200),
+        row(COMPUTE, "fib30", 39, 12),
+        row(COMPUTE, "nbody", 3300000, 200),
         row(COMPUTE, "sieve", 1000000, 2000),
-        row(COMPUTE, "loop5m", 55, 1),
-        row(COMPUTE, "matmul", 480, 20),
-        row(COMPUTE, "structs", 50000000, 2000),
-        row(COMPUTE, "closures", 7000, 10),
-        row(COMPUTE, "vecpass", 130000000, 1000),
-        row(COMPUTE, "nbodyf32", 3000000, 200),
-        row(COMPUTE, "ecsf32", 65000, 10),
+        row(COMPUTE, "loop5m", 75, 1),
+        row(COMPUTE, "matmul", 520, 20),
+        row(COMPUTE, "structs", 60000000, 2000),
+        row(COMPUTE, "closures", 10000, 10),
+        row(COMPUTE, "vecpass", 150000000, 1000),
+        row(COMPUTE, "nbodyf32", 3500000, 200),
+        row(COMPUTE, "ecsf32", 75000, 10),
     ]
 }
 
