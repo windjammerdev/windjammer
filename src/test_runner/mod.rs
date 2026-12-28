@@ -9,6 +9,7 @@
 use anyhow::Result;
 use std::path::Path;
 
+mod def_hash;
 mod layout_detect;
 mod options;
 mod reach;

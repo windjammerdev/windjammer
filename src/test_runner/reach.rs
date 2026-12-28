@@ -24,6 +24,9 @@ pub(crate) struct Reached {
     /// root is just its name).
     pub(crate) path: String,
     pub(crate) name: String,
+    /// [`super::def_hash`] of its declaration; `None` for a def that has none of its own (a variant, a bodiless trait
+    /// method).
+    pub(crate) hash: Option<String>,
 }
 
 impl Reached {
@@ -239,12 +242,25 @@ fn reach_in(
     let r = crate::resolve::resolve_program_script(&inputs, &[], own, script);
     let c = &r.collected;
     let graph = edges(&r, programs);
+    let mut hashes: HashMap<DefId, String> = c
+        .decls
+        .iter()
+        .map(|(d, decl)| (*d, super::def_hash::fn_hash(decl)))
+        .collect();
+    for (source, program) in programs {
+        if let Some(m) = c.module_at(&source.module_path) {
+            each_item_def(c, m, &program.items, &mut |def, _, item| {
+                hashes.insert(def, super::def_hash::item_hash(item));
+            });
+        }
+    }
     let defs = c
         .defs
         .iter()
         .map(|d| Reached {
             path: d.path.clone(),
             name: d.name.clone(),
+            hash: hashes.remove(&d.id),
         })
         .collect();
     let reach = tests
@@ -571,6 +587,7 @@ mod tests {
                 r.iter().any(|p| Reached {
                     path: p.clone(),
                     name: String::new(),
+                    hash: None
                 }
                 .is_named(want)),
                 "{want} not in {r:?}"
@@ -605,6 +622,7 @@ mod tests {
         let d = Reached {
             path: "shapes::Square::area".into(),
             name: "area".into(),
+            hash: None,
         };
         assert!(
             d.is_named("area") && d.is_named("Square::area") && d.is_named("shapes::Square::area")
@@ -613,6 +631,7 @@ mod tests {
         let m = Reached {
             path: "shapes::<Square as Shape>::area".into(),
             name: "area".into(),
+            hash: None,
         };
         assert!(
             m.is_named("Square::area")
