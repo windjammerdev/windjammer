@@ -356,6 +356,7 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
             }
         }
     }
+    let lookups = resolve::Lookups::new(&r.collected);
     for c in &r.calls {
         match &c.res {
             // `github::list_issues()` where nothing named `github` is declared, imported, a dependency or part of std
@@ -366,9 +367,15 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
                     || STD_LIKE_HEADS.contains(&head)
                     || matches!(head, "self" | "super" | "crate")
                     || deps.contains(head)
-                    || !r.collected.lookup(c.module, head, resolve::Ns::Type).is_empty();
+                    || !lookups.lookup(c.module, head, resolve::Ns::Type).is_empty();
                 if lowercase && !known {
-                    let mut d = Diagnostic::error("WJ0002", format!("cannot find module `{head}` in this scope (in `{}`)", c.callee));
+                    let mut d = Diagnostic::error(
+                        "WJ0002",
+                        format!(
+                            "cannot find module `{head}` in this scope (in `{}`)",
+                            c.callee
+                        ),
+                    );
                     if let Some(sp) = span_for(&c.location, head) {
                         d = d.at(sp.with_label("no module with this name"));
                     }

@@ -25,7 +25,9 @@ use crate::ir::effect_facts::sinks;
 use crate::module_system::project::{dependency_crate_names, own_lib_name};
 use crate::parser::ast::core::{Expression, Item, Parameter, Pattern, Statement};
 use crate::parser::EnumPatternBinding;
-use crate::resolve::{self, Binding, DefId, DefKind, Found, Meanings, Ns, Outside, ParsedFile, UseDecl};
+use crate::resolve::{
+    self, Binding, DefId, DefKind, Found, Lookups, Meanings, Ns, Outside, ParsedFile, UseDecl,
+};
 use crate::source_map::Location;
 use crate::stdlib_surface::{std_functions, std_modules};
 use std::cell::Cell;
@@ -74,13 +76,14 @@ fn walk_inputs(package: &Path, inputs: &[ParsedFile<'_>], parsed: &[&Parsed], ga
     let mut crates = dependency_crate_names(package);
     crates.extend(own_lib_name(package));
     let scopes = resolve::collect_scopes(inputs);
+    let lookups = Lookups::new(&scopes);
     let meanings = Meanings::new(&scopes, &crates, outside_name);
     for (p, input) in parsed.iter().zip(inputs) {
         let aliases = std_imports(&p.program.items);
         let six = SourceIndex::new(p.file.clone(), &p.text);
         let mut v = Calls {
             aliases,
-            scopes: &scopes,
+            scopes: &lookups,
             meanings: &meanings,
             crates: &crates,
             module: scopes.module_at(&input.module_path).unwrap_or(scopes.root),
@@ -195,7 +198,7 @@ struct Calls<'a, 'o> {
     aliases: HashMap<String, String>,
     /// The program's module scopes (items, `use`, aliases, globs, `pub use` re-exports, across files): a path is judged by
     /// what it resolves to through them, never by how its first segment is spelled.
-    scopes: &'a resolve::Collected<'a>,
+    scopes: &'a Lookups<'a, 'a>,
     /// Everything a path can mean through them: a std path is judged also where the program has a definition of its name.
     meanings: &'a Meanings<'a, 'a>,
     /// The crates a path can start with besides std's: the package's dependencies, and its own library.

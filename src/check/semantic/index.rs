@@ -1,7 +1,7 @@
 //! Project-wide symbol index: structs, functions and the names each file brings into scope.
 
 use crate::parser::{FunctionDecl, ImplBlock, Item, Program, Type};
-use crate::resolve::{Collected, DefId, DefKind, Found};
+use crate::resolve::{Collected, DefId, DefKind, Found, Lookups};
 use std::collections::{HashMap, HashSet};
 
 pub struct StructInfo {
@@ -316,6 +316,7 @@ impl Index {
     /// Every project trait declaration, keyed by its identity, and the trait of every impl block, both as the resolver
     /// found them. A supertrait is resolved in the trait's own module.
     fn collect_traits(&mut self, c: &Collected<'_>) {
+        let c = &Lookups::new(c);
         for (&id, decl) in &c.trait_decls {
             let def = c.defs.get(id);
             let supertraits = decl
@@ -479,7 +480,7 @@ impl Index {
 }
 
 /// The project trait `written` (`Port`, `ports::Port`, `Into<String>`) names in `module`'s scope, when it names one.
-fn resolved_trait(c: &Collected<'_>, module: DefId, written: &str) -> Option<DefId> {
+fn resolved_trait(c: &Lookups<'_, '_>, module: DefId, written: &str) -> Option<DefId> {
     let path = written.split(['<', '(']).next().unwrap_or(written).trim();
     let segs: Vec<String> = path.split("::").map(str::to_string).collect();
     match c.resolve_type_path(module, &segs).as_slice() {

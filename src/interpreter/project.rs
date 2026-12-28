@@ -10,7 +10,7 @@ use super::engine::*;
 use super::error::{ErrorKind, RuntimeError, Span};
 use crate::module_system::sources::SourceFile;
 use crate::parser::{Item, Program};
-use crate::resolve::{Collected, Def, DefId, DefKind, Found, ResolvedProgram};
+use crate::resolve::{Collected, Def, DefId, DefKind, Found, Lookups, ResolvedProgram};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -324,8 +324,12 @@ impl Interpreter {
         }
     }
 
-    fn bind_uses(&mut self, r: &ResolvedProgram<'static>, ids: &HashMap<DefId, usize>) -> Result<(), RuntimeError> {
-        let c = &r.collected;
+    fn bind_uses(
+        &mut self,
+        r: &ResolvedProgram<'static>,
+        ids: &HashMap<DefId, usize>,
+    ) -> Result<(), RuntimeError> {
+        let c = &Lookups::new(&r.collected);
         let mut scopes: Vec<(&DefId, &crate::resolve::ModuleScope)> = c.modules.iter().collect();
         scopes.sort_by_key(|(d, _)| **d);
         for (mdef, scope) in scopes {
@@ -384,7 +388,14 @@ impl Interpreter {
     }
 
     /// `use target::*`: every name visible in `target` (items and its own imports); enum: its variants.
-    fn bind_glob(&mut self, c: &Collected<'static>, ids: &HashMap<DefId, usize>, target: &Def, into: usize, from: DefId) {
+    fn bind_glob(
+        &mut self,
+        c: &Lookups<'_, 'static>,
+        ids: &HashMap<DefId, usize>,
+        target: &Def,
+        into: usize,
+        from: DefId,
+    ) {
         let mut names: Vec<String> = Vec::new();
         if target.kind == DefKind::Enum {
             for v in c.members.get(&target.id).into_iter().flatten() {

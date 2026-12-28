@@ -6,6 +6,7 @@
 use super::collect::Collected;
 use super::def::{Def, DefId, DefKind};
 use super::lookup::Found;
+use super::lookup_walk::Lookups;
 use super::res::{CallKind, Res};
 use super::ResolvedProgram;
 use crate::source_map::Location;
@@ -112,13 +113,14 @@ impl Collected<'_> {
 /// Every use of a private item outside its visibility: imports and re-exports first (in module order), then calls.
 pub fn private_uses<'r>(r: &'r ResolvedProgram<'_>) -> Vec<PrivateUse<'r>> {
     let c = &r.collected;
+    let lookups = Lookups::new(c);
     let mut out = Vec::new();
     let mut scopes: Vec<_> = c.modules.iter().collect();
     scopes.sort_by_key(|(d, _)| **d);
     for (module, scope) in scopes {
         for u in &scope.uses {
-            let mut found: Vec<Found> = c.resolve_type_path(*module, &u.segments);
-            found.extend(c.lookup_path_value(*module, &u.segments));
+            let mut found: Vec<Found> = lookups.resolve_type_path(*module, &u.segments);
+            found.extend(lookups.lookup_path_value(*module, &u.segments));
             let bad = found.iter().find_map(|f| match f {
                 Found::Def(d) if !c.is_visible_from(c.defs.get(*d), *module) => Some(*d),
                 _ => None,

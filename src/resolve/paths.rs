@@ -4,7 +4,8 @@
 
 use super::collect::Collected;
 use super::def::{DefId, DefKind};
-use super::lookup::{Found, Guard, Ns};
+use super::lookup::{Found, Ns};
+use super::lookup_walk::{Lookups, Walk};
 use super::prelude::{is_prelude_type, is_prelude_value};
 use super::res::{Reason, Res};
 
@@ -21,7 +22,7 @@ enum Start {
     Done(Res),
 }
 
-impl<'a> Collected<'a> {
+impl Lookups<'_, '_> {
     /// Resolve an unqualified name in value position (locals are the caller's concern).
     pub fn resolve_free(&self, ctx: &Ctx<'_>, name: &str) -> Res {
         let found = self.lookup(ctx.module, name, Ns::Value);
@@ -43,7 +44,7 @@ impl<'a> Collected<'a> {
         };
         let last = segs.len() - 1;
         for seg in &segs[1..last] {
-            let found = self.member(cur, seg, Ns::Type, &mut Guard::default(), 0);
+            let found = self.member(cur, seg, Ns::Type, &mut Walk::new(), 0);
             match found_to_res(found, &text) {
                 Res::Def(d) => cur = d,
                 other => return other,
@@ -92,7 +93,7 @@ impl<'a> Collected<'a> {
     fn finish_member(&self, def: DefId, name: &str, text: &str) -> Res {
         match self.defs.get(def).kind {
             DefKind::Module => {
-                let found = self.member(def, name, Ns::Value, &mut Guard::default(), 0);
+                let found = self.member(def, name, Ns::Value, &mut Walk::new(), 0);
                 found_to_res(found, text)
             }
             DefKind::Enum => match self.variant_named(def, name) {
@@ -107,7 +108,9 @@ impl<'a> Collected<'a> {
             _ => self.assoc_item(def, name, text),
         }
     }
+}
 
+impl Collected<'_> {
     fn trait_member(&self, trait_def: DefId, name: &str, text: &str) -> Res {
         let ids: Vec<DefId> = self
             .members
