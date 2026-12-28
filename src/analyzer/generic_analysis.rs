@@ -34,9 +34,14 @@ impl<'ast> Analyzer<'ast> {
             // impl Trait parameters (e.g., `item: impl Describable`) should always be Owned.
             // Borrowing would change from `impl Trait` to `&impl Trait`, breaking trait dispatch.
             Type::ImplTrait(_) => true,
-            // `Box<dyn Trait>` is passed by value so the caller's `Box::new(T)` coerces to the trait object;
-            // `&Box<dyn Trait>` does not accept `&Box<T>`.
-            Type::Parameterized(name, args) if name == "Box" && args.iter().any(|a| matches!(a, Type::TraitObject(_))) => true,
+            // The one owner of a trait object (`std/rust_core.wji` declares that it hands the value out for writing) is
+            // passed by value, so the caller's `Box::new(T)` coerces to it; `&Box<dyn Trait>` does not accept `&Box<T>`.
+            Type::Parameterized(..) => {
+                matches!(
+                    super::declared_std::write_target(ty),
+                    Some(Type::TraitObject(_))
+                )
+            }
             _ => false,
         }
     }

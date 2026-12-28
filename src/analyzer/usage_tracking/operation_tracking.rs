@@ -293,9 +293,6 @@ impl<'ast> Analyzer<'ast> {
                 match &base_ty {
                     Type::Vec(inner) => Some((**inner).clone()),
                     Type::Array(inner, _) => Some((**inner).clone()),
-                    Type::Parameterized(name, args) if name == "Vec" && args.len() == 1 => {
-                        Some(args[0].clone())
-                    }
                     _ => None,
                 }
             }

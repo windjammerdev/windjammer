@@ -19,35 +19,15 @@
 
 "src/analyzer/arena_escape.rs" = 5
 
-"src/analyzer/cache_locality.rs" = 1
-
-"src/analyzer/generic_analysis.rs" = 1
-
 "src/analyzer/module_analysis.rs" = 2
 
-"src/analyzer/mutation_detection.rs" = 1
-
-"src/analyzer/optimization_detectors/const_smallvec_detection.rs" = 4
-
-"src/analyzer/optimization_detectors/defer_drop_detection.rs" = 1
-
-"src/analyzer/optimization_detectors/string_optimization_detection.rs" = 1
-
-"src/analyzer/optimization_detectors/struct_mapping_detection.rs" = 1
-
 "src/analyzer/parameter_analysis.rs" = 1
-
-"src/analyzer/passthrough_inference.rs" = 1
-
-"src/analyzer/self_dispatch_for_loops.rs" = 2
 
 "src/analyzer/signature_registry.rs" = 6
 
 "src/analyzer/spawn_capture.rs" = 4
 
 "src/analyzer/type_checking.rs" = 2
-
-"src/analyzer/usage_tracking/operation_tracking.rs" = 1
 
 "src/analyzer/usage_tracking/storage_tracking.rs" = 2
 
@@ -267,8 +247,6 @@
 [match_arm_names]
 
 "src/analyzer/arena_escape.rs" = 1
-
-"src/analyzer/optimization_detectors/const_smallvec_detection.rs" = 1
 
 "src/analyzer/parameter_analysis.rs" = 5
 

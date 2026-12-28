@@ -11,6 +11,7 @@ In: a receiver's static type, a method name, a turbofish. Out: the instantiated 
 ## Invariants
 - The surface is data (`std/rust_core.wji`, Windjammer syntax), parsed once with the Windjammer parser.
 - Every entry agrees with rustc (`tests/core_surface_rustc_test.rs`).
+- `write_target.rs`: a type hands a writing call on to what it holds only when its trait declares `deref_mut(&mut self) -> &mut T`.
 - `usize` in a parameter is an index slot and in a result an index source (ADR-0028); `usize` stays a first-class type.
 
 ## Owns

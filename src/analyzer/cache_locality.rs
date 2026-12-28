@@ -170,10 +170,6 @@ fn vec_element_struct_name(ty: &Type) -> Option<String> {
             Type::Custom(name) => Some(name.clone()),
             _ => None,
         },
-        Type::Parameterized(base, args) if base == "Vec" && args.len() == 1 => match &args[0] {
-            Type::Custom(name) => Some(name.clone()),
-            _ => None,
-        },
         _ => None,
     }
 }

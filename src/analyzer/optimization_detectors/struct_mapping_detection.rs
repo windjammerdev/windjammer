@@ -1,4 +1,4 @@
-//! Struct literal → source mapping opportunities (direct mapping, FromRow, etc.).
+//! Struct literal → source mapping opportunities (direct mapping, type conversion).
 
 use crate::parser::*;
 
@@ -75,16 +75,11 @@ impl<'ast> Analyzer<'ast> {
                     }
                 }
 
-                let strategy = if let Some((dominant_source, count)) =
-                    source_candidates.iter().max_by_key(|(_, c)| *c)
-                {
-                    if *count == fields.len() {
-                        MappingStrategy::DirectMapping
-                    } else if dominant_source == "row" || dominant_source.starts_with("row.") {
-                        MappingStrategy::FromRow
-                    } else {
-                        MappingStrategy::TypeConversion
-                    }
+                let one_source = source_candidates
+                    .values()
+                    .any(|count| *count == fields.len());
+                let strategy = if one_source {
+                    MappingStrategy::DirectMapping
                 } else {
                     MappingStrategy::TypeConversion
                 };

@@ -161,9 +161,8 @@ impl<'ast> Analyzer<'ast> {
         let Some(elem_ty) = Self::type_vec_element(&field_ty) else {
             return false;
         };
-        let peeled = Self::peel_box_and_ref_type(&elem_ty);
         body.iter()
-            .any(|s| self.stmt_calls_mut_dispatch_on_var(s, loop_var, peeled, registry))
+            .any(|s| self.stmt_calls_mut_dispatch_on_var(s, loop_var, &elem_ty, registry))
     }
 
     /// `a.b.c` as `("a", ["b", "c"])`; `None` unless rooted at a plain identifier.
@@ -185,18 +184,26 @@ impl<'ast> Analyzer<'ast> {
         }
     }
 
-    /// Type of `ty.f1.f2...` through the struct field registry (boxes and references peeled).
+    /// Type of `ty.f1.f2...` through the struct field registry.
     pub(crate) fn walk_field_chain(&self, ty: &Type, fields: &[&str]) -> Option<Type> {
         let mut cur = ty.clone();
         for f in fields {
-            let peeled = Self::peel_box_and_ref_type(&cur).clone();
-            let name = match &peeled {
-                Type::Custom(n) | Type::Parameterized(n, _) => n.split('<').next().unwrap_or(n).to_string(),
-                _ => return None,
-            };
-            cur = self.struct_field_types_lookup(&name, f)?;
+            cur = self.field_type_through_owners(&cur, f)?;
         }
         Some(cur)
+    }
+
+    /// Type of `ty.field`: the field `ty` declares, else that of what `ty` hands out (a reference, a std owner).
+    fn field_type_through_owners(&self, ty: &Type, field: &str) -> Option<Type> {
+        let own = match ty {
+            Type::Custom(n) | Type::Parameterized(n, _) => {
+                self.struct_field_types_lookup(n.split('<').next().unwrap_or(n), field)
+            }
+            _ => None,
+        };
+        own.or_else(|| {
+            self.field_type_through_owners(super::declared_std::write_target(ty)?, field)
+        })
     }
 
     pub(crate) fn peel_ref_expr<'e>(expr: &'e Expression<'ast>) -> &'e Expression<'ast> {
@@ -256,20 +263,6 @@ impl<'ast> Analyzer<'ast> {
         }
     }
 
-    pub(crate) fn peel_box_and_ref_type(ty: &Type) -> &Type {
-        match ty {
-            Type::Parameterized(name, args)
-                if (name == "Box" || name.ends_with("::Box")) && args.len() == 1 =>
-            {
-                Self::peel_box_and_ref_type(&args[0])
-            }
-            Type::Reference(inner) | Type::MutableReference(inner) => {
-                Self::peel_box_and_ref_type(inner.as_ref())
-            }
-            _ => ty,
-        }
-    }
-
     pub(crate) fn trait_method_self_ownership_lookup(
         &self,
         trait_name: &str,
@@ -295,28 +288,31 @@ impl<'ast> Analyzer<'ast> {
         None
     }
 
+    /// Whether `value.method(..)` on a value of type `elem` writes the value: the method `elem` declares decides, and
+    /// only when it declares none, the method of what `elem` hands out (a reference, a std owner).
     pub(crate) fn type_needs_mut_receiver_for_method(
         &self,
         elem: &Type,
         method: &str,
         registry: Option<&super::SignatureRegistry>,
     ) -> bool {
-        let peeled = Self::peel_box_and_ref_type(elem);
-        match peeled {
-            Type::TraitObject(trait_name) => self
+        if let Type::TraitObject(trait_name) = elem {
+            return self
                 .trait_method_self_ownership_lookup(trait_name, method)
-                .is_some_and(|o| o == super::OwnershipMode::MutBorrowed),
-            Type::Custom(type_name) | Type::Parameterized(type_name, _) => {
-                registry.is_some_and(|r| {
-                    super::stdlib_method_traits::method_call_mutates_receiver(
-                        method,
-                        Some(type_name.as_str()),
-                        r,
-                    )
-                })
-            }
-            _ => false,
+                .is_some_and(|o| o == super::OwnershipMode::MutBorrowed);
         }
+        if let (Type::Custom(name) | Type::Parameterized(name, _), Some(r)) = (elem, registry) {
+            if super::stdlib_method_traits::method_call_mutates_receiver(method, Some(name), r) {
+                return true;
+            }
+            if super::stdlib_method_traits::lookup_method_signature(method, Some(name), r)
+                .is_some_and(|s| s.has_self_receiver)
+            {
+                return false;
+            }
+        }
+        super::declared_std::write_target(elem)
+            .is_some_and(|target| self.type_needs_mut_receiver_for_method(target, method, registry))
     }
 
     pub(crate) fn stmt_calls_mut_dispatch_on_var(

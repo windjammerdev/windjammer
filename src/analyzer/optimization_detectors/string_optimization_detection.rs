@@ -1,5 +1,6 @@
 //! String operation optimization detection (format!, concatenation, etc.).
 
+use crate::intrinsics::Intrinsic;
 use crate::parser::*;
 
 use super::super::{Analyzer, StringOptimization, StringOptimizationType};
@@ -33,7 +34,7 @@ impl<'ast> Analyzer<'ast> {
             } => {
                 // Check for format! macro calls (string interpolation is converted to format!)
                 if let Expression::MacroInvocation { name, .. } = value {
-                    if name == "format" {
+                    if Intrinsic::from_macro_name(name) == Some(Intrinsic::Format) {
                         // String interpolation detected - could pre-allocate capacity
                         optimizations.push(StringOptimization {
                             optimization_type: StringOptimizationType::InterpolationWithCapacity,
