@@ -20,6 +20,9 @@
 // 2. Library has lib.rs or mod.rs entry point
 // 3. Library exports public symbols that tests can import
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -37,7 +40,7 @@ fn test_library_compilation_creates_linkable_crate() {
     // NOTE: Convert to forward slashes for TOML compatibility on Windows
     // (backslashes are interpreted as escape sequences in TOML strings)
     let runtime_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/windjammer-runtime");
-    let runtime_path_str = runtime_path.to_string_lossy().replace('\\', "/");
+    let runtime_path_str = plain_paths::path_to_toml_string(&runtime_path);
 
     // Create wj.toml
     let wj_toml = format!(
@@ -178,7 +181,7 @@ fn test_library_import() {
 
     // Create Cargo.toml for test
     // NOTE: Convert to forward slashes for TOML compatibility on Windows
-    let lib_output_str = lib_output.to_string_lossy().replace('\\', "/");
+    let lib_output_str = plain_paths::path_to_toml_string(&lib_output);
     let test_cargo_toml = format!(
         r#"[package]
 name = "test-tests"

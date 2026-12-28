@@ -18,9 +18,12 @@
 //! The oracle is the operating system: the child prints its own working directory (`pwd`, or `cmd /c cd`), and the
 //! test compares the canonical form of that text with the canonical form of the directory it created.
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
 #[path = "common/scratch.rs"]
 mod scratch;
 
+use plain_paths::path_to_wj_string_literal;
 use scratch::Scratch;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -40,7 +43,7 @@ fn source(dir: &Path) -> String {
     let (prog, args) = PROGRAM;
     format!(
         "use std::process\n\nfn main() {{\n    match process::run_in_dir(\"{}\", \"{prog}\", {args}) {{\n        Ok(out) => println(out),\n        Err(e) => println(\"error: ${{e}}\"),\n    }}\n}}\n",
-        literal(dir)
+        path_to_wj_string_literal(dir)
     )
 }
 
@@ -134,7 +137,7 @@ fn a_directory_that_leaves_the_grant_through_a_symlink_is_refused_when_interpret
 fn program_source(dir: &Path, prog: &str) -> String {
     format!(
         "use std::process\n\nfn main() {{\n    match process::run_in_dir(\"{}\", \"{prog}\", []) {{\n        Ok(out) => println(\"ran: ${{out}}\"),\n        Err(e) => println(\"error: ${{e}}\"),\n    }}\n}}\n",
-        literal(dir)
+        path_to_wj_string_literal(dir)
     )
 }
 

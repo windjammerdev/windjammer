@@ -10,6 +10,9 @@
     feature = "integration_tests",
 ))]
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -49,7 +52,7 @@ ffi_dir = "ffi"
 "#;
 
     let runtime_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/windjammer-runtime");
-    let runtime_path_str = runtime_path.to_string_lossy().replace('\\', "/");
+    let runtime_path_str = plain_paths::path_to_toml_string(&runtime_path);
     let wj_toml = wj_toml.replace("__RUNTIME_PATH__", &runtime_path_str);
 
     fs::write(test_dir.join("wj.toml"), wj_toml).unwrap();
@@ -122,10 +125,9 @@ rolt = "0.3.1"
 [build]
 ffi_dir = "ffi"
 "#,
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("crates/windjammer-runtime")
-            .to_string_lossy()
-            .replace('\\', "/")
+        plain_paths::path_to_toml_string(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/windjammer-runtime")
+        )
     );
 
     fs::write(test_dir.join("wj.toml"), wj_toml).unwrap();

@@ -3,7 +3,7 @@
 
 #[path = "common/plain_paths.rs"]
 mod plain_paths;
-use plain_paths::file_url;
+use plain_paths::{file_url, path_to_toml_string};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use windjammer::package::graph::{cache_ignore_warning, cache_key, resolve};
@@ -27,11 +27,6 @@ fn all_paths(d: &Path, out: &mut Vec<PathBuf>) {
             all_paths(&e.path(), out);
         }
     }
-}
-
-/// `p` with `/` on every OS: a backslash in a manifest's TOML string would be an escape.
-fn slash(p: &Path) -> String {
-    p.to_string_lossy().replace('\\', "/")
 }
 
 fn have_git() -> bool {
@@ -165,7 +160,7 @@ fn git_dep_transitive_rev_cannot_inject_a_git_option() {
     let d = tempfile::tempdir().unwrap();
     let r = d.path();
     let other = file_url(&r.join("other"));
-    let evil = format!("--output={}/PWNED", slash(r));
+    let evil = format!("--output={}/PWNED", path_to_toml_string(r));
     assert_refused_without_escape(r, &format!("evil = {{ git = \"{other}\", rev = \"{evil}\" }}"), "starts with `-`");
 }
 
@@ -176,7 +171,7 @@ fn git_dep_transitive_url_cannot_inject_a_git_option() {
     }
     let d = tempfile::tempdir().unwrap();
     let r = d.path();
-    let evil = format!("--upload-pack=touch {}/PWNED", slash(r));
+    let evil = format!("--upload-pack=touch {}/PWNED", path_to_toml_string(r));
     assert_refused_without_escape(r, &format!("evil = {{ git = \"{evil}\" }}"), "starts with `-`");
 }
 
@@ -188,7 +183,7 @@ fn git_dep_transitive_branch_cannot_inject_a_git_option() {
     let d = tempfile::tempdir().unwrap();
     let r = d.path();
     let other = file_url(&r.join("other"));
-    assert_refused_without_escape(r, &format!("evil = {{ git = \"{other}\", branch = \"--output={}/PWNED\" }}", slash(r)), "starts with `-`");
+    assert_refused_without_escape(r, &format!("evil = {{ git = \"{other}\", branch = \"--output={}/PWNED\" }}", path_to_toml_string(r)), "starts with `-`");
 }
 
 #[test]
@@ -220,7 +215,7 @@ fn git_dep_lock_file_rev_cannot_inject_a_git_option() {
     setup(r);
     resolve(&r.join("app")).unwrap();
     let lock = std::fs::read_to_string(r.join("app/wj.lock")).unwrap();
-    let evil = format!("--output={}/PWNED", slash(r));
+    let evil = format!("--output={}/PWNED", path_to_toml_string(r));
     let forged: String = lock.lines().map(|l| if l.trim_start().starts_with("rev = ") { format!("rev = \"{evil}\"") } else { l.to_string() }).collect::<Vec<_>>().join("\n");
     std::fs::write(r.join("app/wj.lock"), format!("{forged}\n")).unwrap();
     let err = resolve(&r.join("app")).expect_err("a forged lock rev must be refused");
@@ -379,7 +374,7 @@ fn git_dep_transitive_local_url_is_refused_but_top_level_is_allowed() {
     assert!(err.contains("only allowed in the top-level"), "{err}");
     let d2 = tempfile::tempdir().unwrap();
     let r2 = d2.path();
-    app_with_transitive(r2, &format!("evil = {{ git = \"{}\" }}", slash(&r2.join("other"))));
+    app_with_transitive(r2, &format!("evil = {{ git = \"{}\" }}", path_to_toml_string(&r2.join("other"))));
     let err = resolve(&r2.join("app")).expect_err("a transitive local path must be refused");
     assert!(err.contains("only allowed in the top-level"), "{err}");
 }
@@ -391,7 +386,7 @@ fn git_dep_exotic_transports_are_blocked_even_at_top_level() {
     }
     let d = tempfile::tempdir().unwrap();
     let r = d.path();
-    write(r, "app/wj.toml", &format!("[package]\nname = \"app\"\n\n[dependencies]\nx = {{ git = \"ext::touch {}/PWNED\" }}\n", slash(r)));
+    write(r, "app/wj.toml", &format!("[package]\nname = \"app\"\n\n[dependencies]\nx = {{ git = \"ext::touch {}/PWNED\" }}\n", path_to_toml_string(r)));
     assert!(resolve(&r.join("app")).is_err());
     assert!(!r.join("PWNED").exists());
 }

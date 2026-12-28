@@ -18,7 +18,11 @@
 // Example: If wj.toml has `egui = "0.29"` but generated Cargo.toml doesn't have egui,
 // it should be ADDED, not ignored.
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
+use std::path::Path;
 use tempfile::TempDir;
 
 #[test]
@@ -96,7 +100,10 @@ path = "lib.rs"
                 for (key, value) in dep_table {
                     if key == "path" {
                         if let Some(path_str) = value.as_str() {
-                            deps_section.push_str(&format!("path = \"{}\", ", path_str));
+                            deps_section.push_str(&format!(
+                                "path = \"{}\", ",
+                                plain_paths::path_to_toml_string(Path::new(path_str))
+                            ));
                         }
                     } else if key == "features" {
                         if let Some(features_array) = value.as_array() {

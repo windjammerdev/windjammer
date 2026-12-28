@@ -5,6 +5,9 @@
 //! The passing three-level layout (app -> dep-a -> dep-b, non-sibling directories) is the parity fixture
 //! `tests/interpreter_projects/dep_transitive_path`, run interpreted and compiled.
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -23,7 +26,7 @@ fn manifest(name: &str, lib: bool, deps: &[(&str, &str)]) -> String {
     }
     s.push_str("[dependencies]\n");
     for (n, p) in deps {
-        s.push_str(&format!("{n} = {{ path = \"{p}\" }}\n"));
+        s.push_str(&format!("{n} = {{ path = \"{}\" }}\n", plain_paths::path_to_toml_string(Path::new(p))));
     }
     s
 }

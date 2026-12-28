@@ -4,6 +4,8 @@
 //! `current_dir`, spawned processes follow it); the host keeps its own. A sampler thread watches the host directory
 //! while programs run beside a compile job; the sampler is itself checked against a real chdir (mutation control).
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
 #[path = "common/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
@@ -14,7 +16,7 @@ use windjammer::interpreter::Interpreter;
 
 fn run_program(dir: &Path, src: &str) -> String {
     let file = dir.join("prog.wj");
-    std::fs::write(&file, src.replace("{DIR}", &dir.to_string_lossy())).unwrap();
+    std::fs::write(&file, src.replace("{DIR}", &plain_paths::path_to_wj_string_literal(dir))).unwrap();
     let mut it = Interpreter::new_capturing();
     it.load_program_at(&file).expect("loads");
     it.call_main().expect("runs");
@@ -57,7 +59,8 @@ fn a_program_that_changes_directory_leaves_the_process_directory_alone() {
     assert_eq!(std::env::current_dir().unwrap(), home);
     // the program's own view: its directory moved, relative writes landed there
     assert!(out.contains("changed"), "{out}");
-    assert!(out.contains(&format!("cwd={}", d.path().display())), "{out}");
+    let cwd = out.lines().find_map(|l| l.strip_prefix("cwd=")).unwrap_or_else(|| panic!("{out}"));
+    assert_eq!(Path::new(cwd), d.path(), "{out}"); // as paths: the program was given `/` separators
     assert_eq!(std::fs::read_to_string(d.join("made.txt")).unwrap(), "hi");
     assert!(!home.join("made.txt").exists(), "a relative write must not land in the process directory");
 }
