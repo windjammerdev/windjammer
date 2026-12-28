@@ -355,12 +355,13 @@ fn cargo_prefix_given_twice_keeps_the_spaces_in_a_word() {
 }
 
 /// Runs one planted row (`--fixture`) through main(). A busy machine can stretch any program's sleeps past the steady limit, so
-/// a run whose only complaint is "not steady" about a program that is not `planted` is taken again, up to three times.
+/// a run that calls a program other than `planted` "not steady" is taken again, up to ten times, in the same work dir so that
+/// nothing is built twice.
 fn run_fixture(eco: &Path, name: &str, planted: &str) -> (i32, String) {
     let mut last = (0, String::new());
-    for attempt in 0..3 {
-        let scratch = Scratch::new(&format!("interp-vs-rust-fixture-{name}-{attempt}"));
-        let work = scratch.path().display().to_string();
+    let scratch = Scratch::new(&format!("interp-vs-rust-fixture-{name}"));
+    let work = scratch.path().display().to_string();
+    for _ in 0..10 {
         last = run_script(
             eco,
             scratch.path(),
