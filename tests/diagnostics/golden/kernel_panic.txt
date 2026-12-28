@@ -1,0 +1,8 @@
+error[WJ0304]: `panic` can panic, which device code cannot do
+  --> kernel_panic.wj:6:9
+  |
+6 |         panic("lane out of range")
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^ panics on the device
+  = help: check the condition and return early, or write a status value to an output buffer for the host to read
+  = note: a lane cannot unwind, and one lane cannot stop the whole dispatch
+  = explain: wj explain WJ0304

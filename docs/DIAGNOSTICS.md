@@ -56,6 +56,12 @@ invokes cargo or rustc and never writes generated code. Exit status is 1 when an
 | WJ0211 | a parameter is changed and its value also leaves the body: `wj fix` adds a local copy (`let mut s = s`) |
 | WJ0214 | a method call `x.m()` that two traits in scope both answer, with no inherent method of the name (E0034): call `Trait::m(x)` |
 | WJ0223 | a method call `x.m()` that two imported packages both add to another package's type (an inherent `impl` on a dependency's type), which declares no `m` itself: import only one of them in that module |
+| WJ0300 | a `@kernel`/`@tile` function, or a device function it calls, uses a heap type or value (`Vec`, a map, `vec![..]`): use `[T; N]` or a `Buffer<T>` parameter |
+| WJ0301 | a string type or literal in device code: pass numbers to the device and format text on the host |
+| WJ0302 | a trait object, `impl Trait`, closure type or function pointer in device code: call a device function by name |
+| WJ0303 | device code calls a function already on its call path (recursion): rewrite it as a counted `for` loop |
+| WJ0304 | device code calls `panic`, `todo`, `unreachable` or an assertion: return early or write a status for the host |
+| WJ0305 | device code uses something outside the device subset (`while`, `loop`, a closure, a method call, a host function, a `static`, an undeclared name, `Option`, ...) |
 | WJ0195 | a WJSL shader calls a function that is no WGSL builtin, constructor, struct or `fn` in the shader |
 | WJ0196 | a WJSL shader holds a character the lexer cannot tokenize, such as a `#` line (use `//`) |
 | WJ0020 | `string + int`, arithmetic on strings, or declared `int` mixed with declared `float` |

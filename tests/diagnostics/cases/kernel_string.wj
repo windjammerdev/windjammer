@@ -1,0 +1,10 @@
+// expect: WJ0301
+// oracle: check
+@kernel
+fn tag(x: u32) -> u32 {
+    let label = "lane"
+//~@17+6 ERROR WJ0301 strings are not available
+    x
+}
+
+fn main() {}

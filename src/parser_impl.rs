@@ -546,10 +546,14 @@ impl Parser {
         self.recovering = true;
         const MAX_ERRORS: usize = 25;
         let mut errors: Vec<String> = Vec::new();
+        self.clear_item_spans();
         while self.current_token() != &Token::Eof {
             let start = self.position;
             match self.parse_item() {
-                Ok(item) => items.push(item),
+                Ok(item) => {
+                    self.record_item_span(start);
+                    items.push(item);
+                }
                 Err(e) => {
                     errors.append(&mut self.recovered_errors);
                     errors.push(self.with_position(e));

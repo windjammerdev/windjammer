@@ -1,0 +1,9 @@
+// expect: WJ0302
+// oracle: check
+@kernel
+fn apply(f: fn(f32) -> f32, x: f32) -> f32 {
+//~@10+17 ERROR WJ0302 `fn(f32) -> f32` is dispatched
+    x
+}
+
+fn main() {}

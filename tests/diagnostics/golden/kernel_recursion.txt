@@ -1,0 +1,8 @@
+error[WJ0303]: `depth` calls `depth`, which is already on the call path: device code cannot recurse
+  --> kernel_recursion.wj:8:5
+  |
+8 |     depth(n - 1u32) + 1u32
+  |     ^^^^^^^^^^^^^^^ this call closes a cycle
+  = help: rewrite the recursion as a counted `for` loop, using a fixed-size array as the stack if one is needed
+  = note: a kernel runs without a call stack, so every device call must be inlinable
+  = explain: wj explain WJ0303

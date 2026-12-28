@@ -1,0 +1,13 @@
+// expect: none
+fn twice(x: f32) -> f32 {
+    x * 2.0
+}
+
+@kernel
+fn apply(x: f32) -> f32 {
+    twice(x)
+}
+
+fn main() {
+    println("${apply(1.5)}")
+}

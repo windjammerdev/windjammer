@@ -1,0 +1,12 @@
+// expect: WJ0303
+// oracle: check
+@kernel
+fn depth(n: u32) -> u32 {
+    if n == 0u32 {
+        return 0u32
+    }
+    depth(n - 1u32) + 1u32
+//~@5+15 ERROR WJ0303 `depth` calls `depth`, which
+}
+
+fn main() {}

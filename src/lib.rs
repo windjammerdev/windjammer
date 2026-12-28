@@ -43,6 +43,7 @@ pub mod inference;
 pub mod interpreter;
 pub mod intrinsics;
 pub mod ir;
+pub mod kernel; // S0-2 kernel front end: device subset checks and the typed kernel AST
 pub mod lexer;
 pub mod linter;
 pub mod quiet_panics; // panic-probing callers: silence this thread's panic message, never the process-wide hook

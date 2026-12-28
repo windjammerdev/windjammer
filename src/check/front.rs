@@ -170,6 +170,7 @@ pub fn file_checks(p: &Parsed, out: &mut Vec<Diagnostic>) {
     super::tasks::unwaited(p, &ix, out);
     super::tasks::captures(p, &ix, out);
     super::loop_mutation::loops_that_change_what_they_iterate(p, &ix, out);
+    super::kernels::device_subset(p, &ix, out);
     crate::debug_env::phase("check-forbidden");
     let mut leak = crate::linter::rust_leakage::RustLeakageLinter::new(&p.file).with_spans(p.parser.span_snapshot()).with_source(&p.text);
     leak.lint_program(&p.program);

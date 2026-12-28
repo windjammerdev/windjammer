@@ -1,0 +1,10 @@
+// expect: none
+@kernel
+fn tag(x: u32) -> u32 {
+    let label = 7u32
+    x + label
+}
+
+fn main() {
+    println("${tag(1u32)}")
+}

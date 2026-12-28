@@ -1,0 +1,8 @@
+error[WJ0305]: a `while` loop is not part of the device subset
+  --> kernel_not_device.wj:7:11
+  |
+7 |     while v > 1u32 {
+  |           ^^^^^^^^ not available in device code
+  = help: use a counted `for i in 0..n` loop with `break`, so the bound is visible to the compiler
+  = note: device code is scalars, fixed arrays and structs of them, `if`, counted `for`, payload-free `match` and calls to device functions
+  = explain: wj explain WJ0305

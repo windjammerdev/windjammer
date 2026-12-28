@@ -1,0 +1,13 @@
+// expect: none
+@kernel
+fn depth(n: u32) -> u32 {
+    let mut d = 0u32
+    for i in 0u32..n {
+        d = d + i
+    }
+    d
+}
+
+fn main() {
+    println("${depth(4u32)}")
+}
