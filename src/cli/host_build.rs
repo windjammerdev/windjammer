@@ -248,6 +248,8 @@ pub fn ensure(project_root: &Path, rust_files: &[PathBuf], sigs: &[ExternSig], l
     std::fs::write(dir.join("Cargo.toml"), manifest).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("src/lib.rs"), lib_rs).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("src/wj_host_shims.rs"), shims).map_err(|e| e.to_string())?;
+    // the bridge builds inside the cache root: lease it, so a GC in another process leaves the root alone meanwhile
+    let _lease = crate::cargo_cache::machine::lease_root(&crate::cargo_cache::cache_root());
     let out = Command::new("cargo")
         .args(["build", "--release", "--lib", "--quiet"])
         .current_dir(&dir)
