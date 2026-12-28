@@ -21,6 +21,7 @@ pub fn merge_struct_fields_from_items(
     global_struct_fields: &mut HashMap<String, HashMap<String, Type>>,
     struct_defining_module_paths: &mut HashMap<String, Vec<Vec<String>>>,
 ) {
+    let aliases = module_type_aliases(items);
     for item in items {
         match item {
             Item::Struct { decl, .. } => {
@@ -28,7 +29,11 @@ pub fn merge_struct_fields_from_items(
                     qualify_struct_key(module_prefix, &decl.name);
                 let mut fields = HashMap::new();
                 for field in &decl.fields {
-                    fields.insert(field.name.clone(), field.field_type.clone());
+                    // A field declared `x: Real` with `type Real = float` is as wide as its declaration says.
+                    fields.insert(
+                        field.name.clone(),
+                        expand_declared_aliases(&field.field_type, &aliases, &mut Vec::new()),
+                    );
                 }
                 global_struct_fields.insert(qualified, fields);
                 struct_defining_module_paths
@@ -48,6 +53,47 @@ pub fn merge_struct_fields_from_items(
             }
             _ => {}
         }
+    }
+}
+
+/// The non-generic `type Name = Target` aliases declared directly in `items`.
+fn module_type_aliases(items: &[Item<'_>]) -> HashMap<String, Type> {
+    items
+        .iter()
+        .filter_map(|item| match item {
+            Item::TypeAlias { name, type_params, target, .. } if type_params.is_empty() => {
+                Some((name.clone(), target.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// `ty` with the module's aliases replaced by their targets, following chains (`type A = B; type B = float`).
+/// `active` holds the aliases being expanded, so a cycle (`type A = A`) stops at the alias name instead of looping.
+fn expand_declared_aliases(ty: &Type, aliases: &HashMap<String, Type>, active: &mut Vec<String>) -> Type {
+    if aliases.is_empty() {
+        return ty.clone();
+    }
+    match ty {
+        Type::Custom(n) => match aliases.get(n) {
+            Some(target) if !active.contains(n) => {
+                active.push(n.clone());
+                let out = expand_declared_aliases(target, aliases, active);
+                active.pop();
+                out
+            }
+            _ => ty.clone(),
+        },
+        Type::Parameterized(n, args) => Type::Parameterized(n.clone(), args.iter().map(|t| expand_declared_aliases(t, aliases, active)).collect()),
+        Type::Vec(x) => Type::Vec(Box::new(expand_declared_aliases(x, aliases, active))),
+        Type::Option(x) => Type::Option(Box::new(expand_declared_aliases(x, aliases, active))),
+        Type::Reference(x) => Type::Reference(Box::new(expand_declared_aliases(x, aliases, active))),
+        Type::MutableReference(x) => Type::MutableReference(Box::new(expand_declared_aliases(x, aliases, active))),
+        Type::Array(x, n) => Type::Array(Box::new(expand_declared_aliases(x, aliases, active)), *n),
+        Type::Result(a, b) => Type::Result(Box::new(expand_declared_aliases(a, aliases, active)), Box::new(expand_declared_aliases(b, aliases, active))),
+        Type::Tuple(xs) => Type::Tuple(xs.iter().map(|t| expand_declared_aliases(t, aliases, active)).collect()),
+        other => other.clone(),
     }
 }
 

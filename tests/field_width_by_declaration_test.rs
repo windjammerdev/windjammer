@@ -97,11 +97,19 @@ fn imported_struct_field_in_method_arg_is_f64() {
     assert_all_f64(&rs);
 }
 
+/// `type Real = float` is a declaration the field's width is read through: with an f32 `x` elsewhere, only the
+/// alias's target decides `Vec3.x`.
 #[test]
 fn float_alias_field_in_method_arg_is_f64() {
     let math = "pub type Real = float\npub struct Vec3 { pub x: Real, pub y: Real, pub z: Real }\n";
     let rs = emitted_main(math, BOX_WITHIN);
-    let line = line_with(&rs, "let dx");
-    assert!(!line.contains("as f32"), "narrowing cast in `{line}`\n{rs}");
-    assert!(!line.contains("_f32"), "f32 literal in `{line}`\n{rs}");
+    assert_all_f64(&rs);
+}
+
+/// An alias of an alias resolves to the end of the chain.
+#[test]
+fn float_alias_chain_field_in_method_arg_is_f64() {
+    let math = "pub type Scalar = float\npub type Real = Scalar\npub struct Vec3 { pub x: Real, pub y: Real, pub z: Real }\n";
+    let rs = emitted_main(math, BOX_WITHIN);
+    assert_all_f64(&rs);
 }
