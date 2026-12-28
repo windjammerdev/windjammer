@@ -65,7 +65,7 @@ fn the_scan_flags_a_file_without_platform_core() {
     let inc = "#[path = \"../crates/windjammer-runtime/src/caps_core/mod.rs\"]\nmod caps_core;\n"
         .to_string();
     let ok = format!("{inc}#[path = \"../x/platform_core/mod.rs\"]\nmod platform_core;\n");
-    assert_eq!(missing(&[("a.rs".into(), inc)]), vec!["a.rs".to_string()]);
+    assert_eq!(missing(&[("a.rs".into(), inc.clone())]), vec!["a.rs".to_string()]);
     assert!(missing(&[("b.rs".into(), ok)]).is_empty());
     let used = format!("{inc}use crate::platform::platform_core;\n");
     assert!(missing(&[("c.rs".into(), used)]).is_empty());
