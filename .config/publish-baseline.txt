@@ -4,7 +4,6 @@
 # + the b12 full-suite failed-name lists (verify/64228e44-names/failed-names.txt, lib-failed-names.txt) + the repo's .config/known-test-failures.txt (read by verify_head.sh itself).
 agent_cost_ratchet_test::measured_json_is_not_older_than_the_code_that_feeds_it
 analyzer::self_field_mutation::local_push_does_not_mutate_self_tests::ctor_arg_self_field_then_write_other_field_owns_self
-analyzer::signature_registry::tests::merge_layered_fallback_keeps_mixed_owned_over_importer_stub
 analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::bare_itemstack_new_in_let_stores_item
 analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::expression_stores_identifier_detects_itemstack_new_call
 analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::inventory_add_item_stores_item_as_owned

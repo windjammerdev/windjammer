@@ -295,6 +295,32 @@ fn text_demotion_emit_beats_snapshot_that_owns_more_strings() {
     );
 }
 
+/// An importer's stub lends every slot at its call sites (`&str`, `&String`) while its declared formals stay owned
+/// `String`. That is a view of the call, not a demotion of the formal, so it must not outrank the defining module's
+/// mixed `&str` / `String` signature.
+#[test]
+fn importer_call_site_borrow_over_owned_formal_is_not_a_text_demotion() {
+    let str_ref = Type::Reference(Box::new(Type::Custom("str".into())));
+    let mut defining = aging_sig(
+        "require_nonempty",
+        vec![str_ref.clone(), Type::String],
+        vec![OwnershipMode::Borrowed, OwnershipMode::Owned],
+        vec![true, false],
+    );
+    defining.formal_param_types = vec![str_ref.clone(), Type::String];
+    let mut importer = aging_sig(
+        "require_nonempty",
+        vec![str_ref, Type::Reference(Box::new(Type::String))],
+        vec![OwnershipMode::Borrowed, OwnershipMode::Borrowed],
+        vec![true, true],
+    );
+    importer.formal_param_types = vec![Type::String, Type::String];
+    assert!(!defining_text_demotion_beats_owned_string_snapshot(
+        &importer, &defining
+    ));
+    assert!(defining_mixed_owned_emission_beats(&defining, &importer));
+}
+
 #[test]
 fn prefer_shared_ref_keeps_user_join_owned_slot_over_strings_join_delimiter() {
     // Isolate reality: interpolation demotes `base` (`[true, false]`) while
