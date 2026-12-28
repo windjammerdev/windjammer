@@ -39,7 +39,9 @@ pub fn refuse_relative_program_as(windows: bool, program: &str) -> Result<(), St
     let is_path = program.contains('/') || (windows && program.contains(['\\', ':']));
     let absolute = if windows {
         let b = program.as_bytes();
-        program.starts_with("\\\\") || program.starts_with("//") || (b.len() > 2 && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
+        program.starts_with("\\\\")
+            || program.starts_with("//")
+            || (b.len() > 2 && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
     } else {
         program.starts_with('/')
     };
@@ -60,12 +62,28 @@ pub fn refuse_relative_program_as(windows: bool, program: &str) -> Result<(), St
 /// - on Windows a path is made absolute, so the child's own working directory cannot change which file it names;
 /// - on Windows a batch file or `cmd.exe` is refused any argument that `cmd.exe` would read as syntax (`program::check_cmd_args`);
 /// - elsewhere the program is passed as it is (`program_from` for a path under `cwd`).
-pub fn program_to_run(here: Option<&Path>, program: &str, args: &[String]) -> Result<PathBuf, String> {
-    program_to_run_as(cfg!(windows), here, program, args, &std::env::var_os("PATH").unwrap_or_default())
+pub fn program_to_run(
+    here: Option<&Path>,
+    program: &str,
+    args: &[String],
+) -> Result<PathBuf, String> {
+    program_to_run_as(
+        cfg!(windows),
+        here,
+        program,
+        args,
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )
 }
 
 /// `program_to_run` with the OS and `PATH` given, so every OS can test the Windows rules.
-pub fn program_to_run_as(windows: bool, here: Option<&Path>, program: &str, args: &[String], path_var: &std::ffi::OsStr) -> Result<PathBuf, String> {
+pub fn program_to_run_as(
+    windows: bool,
+    here: Option<&Path>,
+    program: &str,
+    args: &[String],
+    path_var: &std::ffi::OsStr,
+) -> Result<PathBuf, String> {
     let is_path = program.contains(['/', '\\', ':']);
     let named = match here {
         Some(h) => program_from(h, program),
@@ -120,16 +138,29 @@ mod tests {
         for windows in [false, true] {
             for p in ["./tool", "sub/tool", "../tool"] {
                 let e = refuse_relative_program_as(windows, p).unwrap_err();
-                assert!(e.starts_with(&format!("cannot start `{p}`: ")) && e.contains("absolute path"), "{windows} {p}: {e}");
+                assert!(
+                    e.starts_with(&format!("cannot start `{p}`: ")) && e.contains("absolute path"),
+                    "{windows} {p}: {e}"
+                );
             }
-            assert!(refuse_relative_program_as(windows, "tool").is_ok(), "{windows}: a bare name");
+            assert!(
+                refuse_relative_program_as(windows, "tool").is_ok(),
+                "{windows}: a bare name"
+            );
         }
         assert!(refuse_relative_program_as(false, "/bin/ls").is_ok());
-        assert!(refuse_relative_program_as(false, "a\\b").is_ok(), "a backslash is a file-name character on Unix");
+        assert!(
+            refuse_relative_program_as(false, "a\\b").is_ok(),
+            "a backslash is a file-name character on Unix"
+        );
         for p in [".\\tool", "sub\\tool", "C:tool", "/tool"] {
             assert!(refuse_relative_program_as(true, p).is_err(), "windows {p}");
         }
-        for p in ["C:\\Windows\\System32\\cmd.exe", "C:/w/cmd.exe", "\\\\server\\share\\t.exe"] {
+        for p in [
+            "C:\\Windows\\System32\\cmd.exe",
+            "C:/w/cmd.exe",
+            "\\\\server\\share\\t.exe",
+        ] {
             assert!(refuse_relative_program_as(true, p).is_ok(), "windows {p}");
         }
     }

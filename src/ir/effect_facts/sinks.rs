@@ -165,7 +165,8 @@ static SINKS: &[(&str, &[SinkUse])] = &[
 /// method answers alone (SPEC-EFF-006: the union over every method of that name and arity) performs the row. The runtimes
 /// check the same use when the method's effect happens: `ProcessCommand.cwd(dir)` names the directory the child of
 /// `ProcessCommand.run` starts in, so the directory is read under the file-system grant like any path.
-pub static METHOD_SINKS: &[(&str, usize, &[SinkUse])] = &[("ProcessCommand::cwd", 1, &[u(FsRead, P0)])];
+pub static METHOD_SINKS: &[(&str, usize, &[SinkUse])] =
+    &[("ProcessCommand::cwd", 1, &[u(FsRead, P0)])];
 
 /// The sink rows of every std method called `method` with `arity` arguments.
 pub fn method_lookup(method: &str, arity: usize) -> impl Iterator<Item = &'static [SinkUse]> + '_ {
@@ -184,7 +185,13 @@ pub static HANDLE_SINKS: &[&str] = &["subprocess::spawn", "http::serve", "http::
 /// the log, every later operation on it is one event, and `--simulate` answers them from the virtual network. The generic
 /// port call skips them (`effect_port::routed`). `process::command` only describes a child: the grant is decided there, and
 /// the one event is `ProcessCommand::run`.
-pub static PORTED_HANDLE_SINKS: &[&str] = &["TcpStream::connect", "TcpStream::connect_timeout", "TcpListener::bind", "UdpSocket::bind", "process::command"];
+pub static PORTED_HANDLE_SINKS: &[&str] = &[
+    "TcpStream::connect",
+    "TcpStream::connect_timeout",
+    "TcpListener::bind",
+    "UdpSocket::bind",
+    "process::command",
+];
 
 /// Connects that resolve the name once, check the grant on the name, and connect only to the addresses of that resolution
 /// (`net_core::resolve_once` + `connect_resolved`): the answer cannot change between the decision and the use (ADR-0032).
@@ -314,7 +321,13 @@ mod tests {
     fn a_process_command_cwd_reads_its_directory() {
         let rows: Vec<_> = method_lookup("cwd", 1).collect();
         assert_eq!(rows.len(), 1);
-        assert!(matches!(rows[0], [SinkUse { effect: EffectKind::FsRead, res: Res::Arg(0) }]));
+        assert!(matches!(
+            rows[0],
+            [SinkUse {
+                effect: EffectKind::FsRead,
+                res: Res::Arg(0)
+            }]
+        ));
         assert_eq!(method_lookup("cwd", 0).count(), 0);
         assert_eq!(method_lookup("run", 0).count(), 0);
     }

@@ -249,10 +249,21 @@ pub fn analyze_with(r: &ResolvedProgram<'_>, crates: &super::crates::CrateEffect
             l
         });
         let mut edge = |callee: DefId, name: &str, rule: &'static str| {
-            edges.entry(owner).or_default().push(Edge { callee, site: site.clone(), name: name.to_string(), rule, idents: c.ident_args.clone() });
+            edges.entry(owner).or_default().push(Edge {
+                callee,
+                site: site.clone(),
+                name: name.to_string(),
+                rule,
+                idents: c.ident_args.clone(),
+            });
         };
         let mut direct: Vec<(EffectKind, Resource)> = Vec::new();
-        if c.kind == CallKind::Method && matches!(c.res, Res::Unresolved(Reason::NoMethodCandidate(_)) | Res::MethodCandidates(_)) {
+        if c.kind == CallKind::Method
+            && matches!(
+                c.res,
+                Res::Unresolved(Reason::NoMethodCandidate(_)) | Res::MethodCandidates(_)
+            )
+        {
             // a std method that is a sink (`ProcessCommand.cwd`): the receiver's type is not known, so every method of
             // that name and arity is a candidate (SPEC-EFF-006)
             for uses in sinks::method_lookup(&c.callee, c.arg_count) {
@@ -418,17 +429,28 @@ pub(super) fn full_path(external: &str, callee: &str) -> String {
 }
 
 /// Effects a call to the sink at `path` performs, with resources read from the call's literal arguments.
-pub(super) fn sink_uses(path: &str, c: &crate::resolve::CallResolution) -> Vec<(EffectKind, Resource)> {
+pub(super) fn sink_uses(
+    path: &str,
+    c: &crate::resolve::CallResolution,
+) -> Vec<(EffectKind, Resource)> {
     if path.ends_with("mcp::call") {
         let lit = |i: usize| c.str_args.get(i).and_then(|a| a.as_deref());
-        return vec![(EffectKind::User(sinks::mcp_effect_name(lit(0), lit(1))), Resource::None)];
+        return vec![(
+            EffectKind::User(sinks::mcp_effect_name(lit(0), lit(1))),
+            Resource::None,
+        )];
     }
-    let Some(uses) = sinks::lookup(path) else { return Vec::new() };
+    let Some(uses) = sinks::lookup(path) else {
+        return Vec::new();
+    };
     resolve_uses(uses, c)
 }
 
 /// A sink row's uses, with resources read from the call's literal arguments.
-fn resolve_uses(uses: &[sinks::SinkUse], c: &crate::resolve::CallResolution) -> Vec<(EffectKind, Resource)> {
+fn resolve_uses(
+    uses: &[sinks::SinkUse],
+    c: &crate::resolve::CallResolution,
+) -> Vec<(EffectKind, Resource)> {
     uses.iter()
         .map(|u| {
             let res = match u.res {

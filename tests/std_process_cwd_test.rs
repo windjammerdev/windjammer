@@ -246,10 +246,16 @@ fn the_compiled_build_accepts_a_directory_inside_the_grant_and_guards_a_computed
     let (o, rs) = build("use std::process\nfn main() {\n    match process::command(\"pwd\", []).cwd(\"data\").run() {\n        Ok(o) => println(o.stdout),\n        Err(e) => println(\"error: ${e}\"),\n    }\n}\n");
     assert!(o.status.success(), "{}", text(&o));
     assert!(rs.contains(".cwd("), "{rs}");
-    assert!(!rs.contains("caps::install"), "a directory proven inside the grant needs no guard:\n{rs}");
+    assert!(
+        !rs.contains("caps::install"),
+        "a directory proven inside the grant needs no guard:\n{rs}"
+    );
     let (o, rs) = build(COMPUTED_DIR_MAIN);
     assert!(o.status.success(), "{}", text(&o));
-    assert!(rs.contains("caps::install(") && rs.contains(r#"("fs.read", &["./data/**"])"#), "a computed directory installs the grant:\n{rs}");
+    assert!(
+        rs.contains("caps::install(") && rs.contains(r#"("fs.read", &["./data/**"])"#),
+        "a computed directory installs the grant:\n{rs}"
+    );
 }
 
 /// The compiled program checks a computed directory at run time: outside the grant it stops with the capability error
@@ -259,17 +265,45 @@ fn the_compiled_build_accepts_a_directory_inside_the_grant_and_guards_a_computed
 #[test]
 fn a_computed_directory_outside_the_grant_is_refused_when_compiled() {
     let outside = Scratch::new("command-cwd-outside");
-    let main = COMPUTED_DIR_MAIN.replace("at(\"data\")", &format!("at(\"{}\")", literal(outside.path())));
-    let p = project(&main, "[capabilities]\nprocess = [\"pwd\"]\nfs.read = [\"./data\", \"./data/**\"]\n");
-    let o = Command::new(WJ).args(["run", "--compiled", "."]).current_dir(&p).env_remove("WJ_CAPS").stdin(std::process::Stdio::null()).output().unwrap();
+    let main = COMPUTED_DIR_MAIN.replace(
+        "at(\"data\")",
+        &format!("at(\"{}\")", literal(outside.path())),
+    );
+    let p = project(
+        &main,
+        "[capabilities]\nprocess = [\"pwd\"]\nfs.read = [\"./data\", \"./data/**\"]\n",
+    );
+    let o = Command::new(WJ)
+        .args(["run", "--compiled", "."])
+        .current_dir(&p)
+        .env_remove("WJ_CAPS")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
     let t = text(&o);
     assert_eq!(o.status.code(), Some(126), "{t}");
     assert!(t.contains("capability denied: fs.read("), "{t}");
-    assert!(!same_dir(&String::from_utf8_lossy(&o.stdout), outside.path()), "the child ran in the refused directory: {t}");
+    assert!(
+        !same_dir(&String::from_utf8_lossy(&o.stdout), outside.path()),
+        "the child ran in the refused directory: {t}"
+    );
 
     // control: the same program with a directory inside the grant runs the child there
-    let p = project(COMPUTED_DIR_MAIN, "[capabilities]\nprocess = [\"pwd\"]\nfs.read = [\"./data\", \"./data/**\"]\n");
-    let o = Command::new(WJ).args(["run", "--compiled", "."]).current_dir(&p).env_remove("WJ_CAPS").stdin(std::process::Stdio::null()).output().unwrap();
+    let p = project(
+        COMPUTED_DIR_MAIN,
+        "[capabilities]\nprocess = [\"pwd\"]\nfs.read = [\"./data\", \"./data/**\"]\n",
+    );
+    let o = Command::new(WJ)
+        .args(["run", "--compiled", "."])
+        .current_dir(&p)
+        .env_remove("WJ_CAPS")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
     assert!(o.status.success(), "{}", text(&o));
-    assert!(same_dir(&String::from_utf8_lossy(&o.stdout), &p.join("data")), "{}", text(&o));
+    assert!(
+        same_dir(&String::from_utf8_lossy(&o.stdout), &p.join("data")),
+        "{}",
+        text(&o)
+    );
 }

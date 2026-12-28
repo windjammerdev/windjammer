@@ -238,7 +238,6 @@ pub fn is_program_path(program: &str) -> bool {
     program.contains(['/', '\\', ':'])
 }
 
-
 /// Does the `process` grant pattern `pat` cover `program`, as Windows resolves it? Decided the same way on every OS
 /// (`windows` only chooses whether path spellings are folded to ASCII lowercase, as NTFS does), so a Unix test run pins
 /// what a Windows run decides (see `program.rs`).
@@ -250,15 +249,25 @@ pub fn is_program_path(program: &str) -> bool {
 /// - any other bare name is covered by the name or by a `PREFIX*` glob.
 pub fn program_covered(pat: &str, program: &str, base: &Path, windows: bool) -> bool {
     use super::program as p;
-    let folded = |s: &str| if windows { s.to_ascii_lowercase() } else { s.to_string() };
+    let folded = |s: &str| {
+        if windows {
+            s.to_ascii_lowercase()
+        } else {
+            s.to_string()
+        }
+    };
     if is_program_path(program) {
-        if !is_program_path(pat) || pat.ends_with('*') || (p::is_batch(program) && !p::is_absolute_anywhere(pat)) {
+        if !is_program_path(pat)
+            || pat.ends_with('*')
+            || (p::is_batch(program) && !p::is_absolute_anywhere(pat))
+        {
             return false;
         }
         if p::has_tail_trap(program) || p::has_tail_trap(pat) {
             return pat == program;
         }
-        return folded(&lexical_abs(pat, base).to_string_lossy()) == folded(&lexical_abs(program, base).to_string_lossy());
+        return folded(&lexical_abs(pat, base).to_string_lossy())
+            == folded(&lexical_abs(program, base).to_string_lossy());
     }
     if p::is_batch(program) {
         return false;
@@ -439,27 +448,57 @@ mod tests {
         // names and globs
         assert!(cov("target", "target") && cov("tar*", "target") && cov("tar*", "target.exe"));
         // PATHEXT ordering and shims: a batch file is never a bare name's neighbor
-        for prog in ["target.bat", "target.cmd", "TARGET.BAT", "target.cmd.", "target.bat "] {
-            assert!(!cov("target", prog) && !cov("tar*", prog) && !cov(prog, prog), "{prog:?}");
+        for prog in [
+            "target.bat",
+            "target.cmd",
+            "TARGET.BAT",
+            "target.cmd.",
+            "target.bat ",
+        ] {
+            assert!(
+                !cov("target", prog) && !cov("tar*", prog) && !cov(prog, prog),
+                "{prog:?}"
+            );
         }
         // case and tail tricks: another spelling is another program unless it is the granted string itself
-        assert!(!cov("target", "TARGET.EXE") && !cov("target", "target.") && !cov("target", "target ") && !cov("tar*", "target."));
+        assert!(
+            !cov("target", "TARGET.EXE")
+                && !cov("target", "target.")
+                && !cov("target", "target ")
+                && !cov("tar*", "target.")
+        );
         assert!(!cov("tar*", "target "));
         assert!(cov("target.", "target."));
         // paths: the same absolute path, not a name, not a glob, not a path that only starts alike
         assert!(cov("/opt/t/tool", "/opt/t/../t/./tool") && cov("/OPT/t/Tool", "/opt/T/tool"));
-        assert!(!cov("tool", "/opt/t/tool") && !cov("/opt/t/*", "/opt/t/tool") && !cov("/opt/t/tool", "/opt/t/tool2"));
+        assert!(
+            !cov("tool", "/opt/t/tool")
+                && !cov("/opt/t/*", "/opt/t/tool")
+                && !cov("/opt/t/tool", "/opt/t/tool2")
+        );
         assert!(!program_covered("/opt/t/Tool", "/opt/t/tool", base, false));
         // a batch file by path: only the exact absolute path
         assert!(cov("/opt/t/run.bat", "/opt/t/run.bat"));
-        assert!(!cov("./run.bat", "./run.bat") && !cov("/opt/t/run.bat", "/opt/t/RUN.BAT.") && !cov("/opt/t/run.*", "/opt/t/run.bat"));
+        assert!(
+            !cov("./run.bat", "./run.bat")
+                && !cov("/opt/t/run.bat", "/opt/t/RUN.BAT.")
+                && !cov("/opt/t/run.*", "/opt/t/run.bat")
+        );
     }
 
     #[test]
     fn names_and_programs() {
         assert!(name_matches("AWS_*", "AWS_KEY"));
         assert!(!name_matches("AWS_*", "HOME"));
-        for path in ["/usr/bin/git", "./git", "git/../sh", "git\\..\\..\\cmd.exe", ".\\git", "C:cmd.exe", "git /../bin/sh"] {
+        for path in [
+            "/usr/bin/git",
+            "./git",
+            "git/../sh",
+            "git\\..\\..\\cmd.exe",
+            ".\\git",
+            "C:cmd.exe",
+            "git /../bin/sh",
+        ] {
             assert!(is_program_path(path), "{path}");
         }
         for name in ["git", "git.exe", "git status", ""] {

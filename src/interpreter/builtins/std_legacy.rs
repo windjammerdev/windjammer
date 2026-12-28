@@ -114,20 +114,72 @@ pub fn register(r: &mut Registry) {
     refuse!(r, "dialog::show_message", "dialogs need a display");
     refuse!(r, "dialog::show_confirm", "dialogs need a display");
     for_storage(r);
-    refuse!(r, "net::get", "the engine HTTP client is not interpreted; use `std::http::get`");
-    refuse!(r, "net::get_async", "the engine HTTP client is not interpreted; use `std::http::get`");
-    refuse!(r, "net::post", "the engine HTTP client is not interpreted; use `std::http::post`");
-    refuse!(r, "net::post_async", "the engine HTTP client is not interpreted; use `std::http::post`");
-    refuse!(r, "net::download", "downloads are not interpreted; use `std::http::get` and `std::fs::write`");
-    refuse!(r, "net::upload", "uploads are not interpreted; use `std::http::post`");
+    refuse!(
+        r,
+        "net::get",
+        "the engine HTTP client is not interpreted; use `std::http::get`"
+    );
+    refuse!(
+        r,
+        "net::get_async",
+        "the engine HTTP client is not interpreted; use `std::http::get`"
+    );
+    refuse!(
+        r,
+        "net::post",
+        "the engine HTTP client is not interpreted; use `std::http::post`"
+    );
+    refuse!(
+        r,
+        "net::post_async",
+        "the engine HTTP client is not interpreted; use `std::http::post`"
+    );
+    refuse!(
+        r,
+        "net::download",
+        "downloads are not interpreted; use `std::http::get` and `std::fs::write`"
+    );
+    refuse!(
+        r,
+        "net::upload",
+        "uploads are not interpreted; use `std::http::post`"
+    );
     refuse!(r, "process::execute", "the engine process API is not interpreted; use `std::process::run_with_args` or `process::command`");
-    refuse!(r, "process::spawn", "the engine process API is not interpreted; use `std::subprocess`");
-    refuse!(r, "fs::read_file", "the engine file API is not interpreted; use `std::fs::read_to_string`");
-    refuse!(r, "fs::write_file", "the engine file API is not interpreted; use `std::fs::write`");
-    refuse!(r, "fs::list_directory", "the engine file API is not interpreted; use `std::fs::read_dir`");
-    refuse!(r, "fs::create_directory", "the engine file API is not interpreted; use `std::fs::create_dir_all`");
-    refuse!(r, "fs::delete_file", "the engine file API is not interpreted; use `std::fs::remove_file`");
-    refuse!(r, "fs::file_exists", "the engine file API is not interpreted; use `std::fs::exists`");
+    refuse!(
+        r,
+        "process::spawn",
+        "the engine process API is not interpreted; use `std::subprocess`"
+    );
+    refuse!(
+        r,
+        "fs::read_file",
+        "the engine file API is not interpreted; use `std::fs::read_to_string`"
+    );
+    refuse!(
+        r,
+        "fs::write_file",
+        "the engine file API is not interpreted; use `std::fs::write`"
+    );
+    refuse!(
+        r,
+        "fs::list_directory",
+        "the engine file API is not interpreted; use `std::fs::read_dir`"
+    );
+    refuse!(
+        r,
+        "fs::create_directory",
+        "the engine file API is not interpreted; use `std::fs::create_dir_all`"
+    );
+    refuse!(
+        r,
+        "fs::delete_file",
+        "the engine file API is not interpreted; use `std::fs::remove_file`"
+    );
+    refuse!(
+        r,
+        "fs::file_exists",
+        "the engine file API is not interpreted; use `std::fs::exists`"
+    );
 }
 
 /// `std::storage`: a key-value store with backends and TTLs that only the compiled runtime provides.

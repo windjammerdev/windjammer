@@ -693,7 +693,8 @@ impl Grant {
                 // absolute path; a batch file only by its exact absolute path; trailing dots and spaces never borrow a
                 // granted name (`m::program_covered`)
                 let base = Self::base_for(res);
-                pats.iter().any(|pat| m::program_covered(pat, res, &base, cfg!(windows)))
+                pats.iter()
+                    .any(|pat| m::program_covered(pat, res, &base, cfg!(windows)))
             }
             EffectKind::Ffi => pats.iter().any(|pat| m::name_matches(pat, res)),
             _ => true,

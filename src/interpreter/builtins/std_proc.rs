@@ -100,7 +100,11 @@ pub fn register(r: &mut Registry) {
                 Err(e) => return Ok(Value::err(Value::str(e))),
             }
         } else {
-            match crate::interpreter::process_core::program_to_run(it.current_dir_io().ok().as_deref(), program.as_str(), &args) {
+            match crate::interpreter::process_core::program_to_run(
+                it.current_dir_io().ok().as_deref(),
+                program.as_str(),
+                &args,
+            ) {
                 Ok(p) => p,
                 Err(e) => return Ok(Value::err(Value::str(format!("spawn {}: {}", program, e)))),
             }

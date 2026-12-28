@@ -307,14 +307,30 @@ fn declared_std_paths_still_route_through_the_grant() {
     // inside the grant: accepted
     let d = project(&main_with("    let s = std::fs::read_to_string(\"data/in.txt\").unwrap_or(\"\")\n    println(\"${s}\")\n"));
     let o = wj(&d, &["run", "--interpret", "--no-lint", "main.wj"]);
-    assert_eq!(o.status.code(), Some(0), "declared path inside the grant: {}", text(&o));
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "declared path inside the grant: {}",
+        text(&o)
+    );
     assert!(text(&o).contains("inside"), "{}", text(&o));
     let o = wj(&d, &["build", "main.wj", "-o", "out", "--no-cargo"]);
-    assert_eq!(o.status.code(), Some(0), "declared path inside the grant, compiled build: {}", text(&o));
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "declared path inside the grant, compiled build: {}",
+        text(&o)
+    );
     // outside the grant: refused by the grant, not by the surface check
     let cases = [
-        ("read outside", "    let s = std::fs::read_to_string(\"outside.txt\").unwrap_or(\"\")\n"),
-        ("process", "    let s = std::process::run_with_args(\"true\", [])\n"),
+        (
+            "read outside",
+            "    let s = std::fs::read_to_string(\"outside.txt\").unwrap_or(\"\")\n",
+        ),
+        (
+            "process",
+            "    let s = std::process::run_with_args(\"true\", [])\n",
+        ),
     ];
     every_case(&cases, |(what, body)| {
         let d = project(&main_with(body));

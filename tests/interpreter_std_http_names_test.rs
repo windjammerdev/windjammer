@@ -105,7 +105,10 @@ fn post_json_of_an_unencodable_body_is_an_http_error() {
         "    let m = HashMap::from([((1, 2), 3)])\n    match http::post_json(\"http://127.0.0.1:9/none\", m) {\n        Ok(_) => println(\"sent\"),\n        Err(e) => println(\"${e.is_retryable()} ${e}\"),\n    }",
     );
     assert_eq!(code, 0, "{err}");
-    assert!(out.starts_with("false ") && !out.contains("network access"), "{out}{err}");
+    assert!(
+        out.starts_with("false ") && !out.contains("network access"),
+        "{out}{err}"
+    );
 }
 
 #[test]

@@ -362,7 +362,9 @@ fn register_fs(r: &mut Registry) {
 }
 
 fn register_process_and_random(r: &mut Registry) {
-    r.func("process::pid", |_, _| Ok(Value::Int(std::process::id() as i128, IntTy::I64)));
+    r.func("process::pid", |_, _| {
+        Ok(Value::Int(std::process::id() as i128, IntTy::I64))
+    });
     r.type_name("ProcessCommand");
     r.func("process::run_with_args", |it, a| {
         let args = string_items(it, arg(&a, 1, "run_with_args")?)?;
@@ -704,12 +706,20 @@ fn exec(
                 .current_dir_io()
                 .map_err(|e| process_core::start_error(program, e))?;
             process_core::refuse_relative_program(program)?;
-            let mut cmd = std::process::Command::new(process_core::program_to_run(Some(&here), program, args)?);
+            let mut cmd = std::process::Command::new(process_core::program_to_run(
+                Some(&here),
+                program,
+                args,
+            )?);
             cmd.current_dir(here.join(dir));
             cmd
         }
         None => {
-            let mut cmd = std::process::Command::new(process_core::program_to_run(it.current_dir_io().ok().as_deref(), program, args)?);
+            let mut cmd = std::process::Command::new(process_core::program_to_run(
+                it.current_dir_io().ok().as_deref(),
+                program,
+                args,
+            )?);
             it.start_in_cwd(&mut cmd);
             cmd
         }
@@ -750,7 +760,10 @@ fn run_described(it: &mut Interpreter, c: &ProcessCommandObj) -> R {
             Ok(here) => here.join(dir),
             Err(_) => std::path::PathBuf::from(dir),
         };
-        it.cap_decide(&crate::ir::effect_facts::EffectKind::FsRead, Some(&at.to_string_lossy()))?;
+        it.cap_decide(
+            &crate::ir::effect_facts::EffectKind::FsRead,
+            Some(&at.to_string_lossy()),
+        )?;
     }
     let Some(kind) = it.port_kind() else {
         return Ok(run_command(it, &c.program, &c.args, c.cwd.as_deref()));
