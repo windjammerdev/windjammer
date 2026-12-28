@@ -8,9 +8,12 @@
 //! (`WJ0011`, `WJ0012`, `WJ0191`), or a report that checked no file, is "the check did not run" and fails the gate:
 //! its std calls were never judged.
 //!
-//! `WJ_ECOSYSTEM` is pinned to a path that does not exist, so a dev box with an ecosystem checkout beside the
-//! repository judges exactly what CI judges. Scripts whose `wj.toml` points at the ecosystem still get their std
-//! calls judged without it, because the check leaves an unresolvable package alone and judges only what it can see.
+//! Programs whose nearest `wj.toml` declares ecosystem path dependencies (`scripts/wj`) are checked with the
+//! ecosystem the way the other script tests find it: `WJ_ECOSYSTEM`, else `windjammer-ecosystem/` at the repository
+//! root (set `WJ_REQUIRE_TOOLCHAINS` to make a missing ecosystem a failure). When it cannot be found, each such
+//! program is reported as a loud `SKIP needs ecosystem: <script>` line and counted in the summary line; it is never
+//! a silent pass. A program that fails to resolve WITH the ecosystem present fails. The `fixture_*` tests pin
+//! `WJ_ECOSYSTEM` to a path that does not exist, so they judge the same thing on every machine.
 //!
 //! The failure names the file, line and the unresolved item. `fixture_*` tests are the must-fail checks: a call to a
 //! std function that does not exist, planted in a fresh script, in a copy of a real one, and in a script that sits
@@ -59,6 +62,30 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// The ecosystem checkout, found by the repository's rule: `WJ_ECOSYSTEM`, else `windjammer-ecosystem/` at the
+/// repository root. `None` when neither holds `packages/`.
+fn ecosystem() -> Option<PathBuf> {
+    let from_env = std::env::var_os("WJ_ECOSYSTEM").filter(|v| !v.is_empty()).map(PathBuf::from);
+    let candidates = [from_env, Some(repo_root().join("windjammer-ecosystem"))];
+    candidates.into_iter().flatten().find(|p| p.join("packages").is_dir())
+}
+
+/// True when the nearest `wj.toml` above `file` (below `root`) names the ecosystem, so the program's dependencies
+/// cannot resolve without it.
+fn needs_ecosystem(root: &Path, file: &Path) -> bool {
+    let mut dir = file.parent();
+    while let Some(d) = dir {
+        if let Ok(t) = fs::read_to_string(d.join("wj.toml")) {
+            return t.contains("WJ_ECOSYSTEM") || t.contains("windjammer-ecosystem");
+        }
+        if d == root {
+            break;
+        }
+        dir = d.parent();
+    }
+    false
+}
+
 fn rel(root: &Path, p: &Path) -> String {
     p.strip_prefix(root).unwrap_or(p).to_string_lossy().replace('\\', "/")
 }
@@ -91,7 +118,7 @@ fn programs(root: &Path) -> Vec<String> {
 }
 
 /// Run `wj check --json FILE` from `cwd`, stdout to a file (no pipe to fill), killed after `CHECK_TIMEOUT`.
-fn check_json(file: &Path, cwd: &Path) -> Result<serde_json::Value, String> {
+fn check_json(file: &Path, cwd: &Path, eco: Option<&Path>) -> Result<serde_json::Value, String> {
     let scratch = tempfile::TempDir::new().map_err(|e| format!("tempdir: {e}"))?;
     let out_path = scratch.path().join("out.json");
     let err_path = scratch.path().join("err.txt");
@@ -102,7 +129,7 @@ fn check_json(file: &Path, cwd: &Path) -> Result<serde_json::Value, String> {
         .arg(file)
         .current_dir(cwd)
         .env("NO_COLOR", "1")
-        .env("WJ_ECOSYSTEM", scratch.path().join("no-ecosystem"))
+        .env("WJ_ECOSYSTEM", eco.map(Path::to_path_buf).unwrap_or_else(|| scratch.path().join("no-ecosystem")))
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
         .stderr(Stdio::from(err))
@@ -128,8 +155,8 @@ fn check_json(file: &Path, cwd: &Path) -> Result<serde_json::Value, String> {
 
 /// The std resolution errors of one program, as `file:line: CODE message` lines. `Err` when the check itself
 /// did not run: that is a refusal to judge, never a pass.
-fn std_findings(file: &Path, cwd: &Path) -> Result<Vec<String>, String> {
-    let report = check_json(file, cwd)?;
+fn std_findings(file: &Path, cwd: &Path, eco: Option<&Path>) -> Result<Vec<String>, String> {
+    let report = check_json(file, cwd, eco)?;
     let diags = report["diagnostics"].as_array().ok_or("report has no `diagnostics` array")?;
     if report["summary"]["files_checked"].as_u64().unwrap_or(0) == 0 {
         return Err("the report checked no file (summary.files_checked is 0)".to_string());
@@ -161,19 +188,29 @@ fn every_repo_wj_program_resolves_against_current_std() {
     let all = programs(&root);
     assert!(all.len() >= 40, "found only {} programs; the search is broken: {all:?}", all.len());
     assert!(all.iter().any(|p| p == "scripts/wj/changelog_collect.wj"), "scripts/wj/changelog_collect.wj is not among the programs searched");
+    let eco = ecosystem();
+    let require = std::env::var("WJ_REQUIRE_TOOLCHAINS").is_ok_and(|v| !v.is_empty() && v != "0");
     let mut failures = Vec::new();
     let mut judged = 0usize;
+    let mut skipped_eco = 0usize;
     for p in &all {
         if SKIP.iter().any(|(s, _)| s == p) {
             continue;
         }
+        if eco.is_none() && needs_ecosystem(&root, &root.join(p)) {
+            assert!(!require, "needs ecosystem: {p}: windjammer-ecosystem is not available (set WJ_ECOSYSTEM) and WJ_REQUIRE_TOOLCHAINS is set");
+            eprintln!("SKIP needs ecosystem: {p}");
+            skipped_eco += 1;
+            continue;
+        }
         judged += 1;
-        match std_findings(&root.join(p), &root) {
+        match std_findings(&root.join(p), &root, eco.as_deref()) {
             Ok(f) => failures.extend(f.into_iter().map(|l| format!("{p}: {l}"))),
             Err(e) => failures.push(format!("{p}: the check did not run: {e}")),
         }
     }
-    assert!(judged + SKIP.len() >= all.len(), "internal: programs went unjudged");
+    println!("repo .wj programs: {} found, {judged} judged, {skipped_eco} SKIPPED (needs ecosystem), {} on the SKIP list", all.len(), SKIP.len());
+    assert!(judged + skipped_eco + SKIP.len() >= all.len(), "internal: programs went unjudged");
     assert!(
         failures.is_empty(),
         "{} repo .wj program(s) unresolved std/module items. A std change removed or renamed them: update the \
@@ -198,7 +235,7 @@ fn fixture_unknown_std_function_is_reported() {
     let dir = tempfile::TempDir::new().unwrap();
     let f = dir.path().join("probe.wj");
     fs::write(&f, "use std::fs\n\nfn main() {\n    let n = fs.no_such_fn_for_gate(\"x\")\n    println(\"${n}\")\n}\n").unwrap();
-    let found = std_findings(&f, dir.path()).expect("the check runs");
+    let found = std_findings(&f, dir.path(), None).expect("the check runs");
     assert!(found.iter().any(|l| l.contains("WJ0002") && l.contains("no_such_fn_for_gate")), "planted call not reported: {found:?}");
 }
 
@@ -207,7 +244,7 @@ fn fixture_real_std_function_is_quiet() {
     let dir = tempfile::TempDir::new().unwrap();
     let f = dir.path().join("probe.wj");
     fs::write(&f, "use std::strings\n\nfn main() {\n    println(strings.trim(\"  a  \"))\n}\n").unwrap();
-    let found = std_findings(&f, dir.path()).expect("the check runs");
+    let found = std_findings(&f, dir.path(), None).expect("the check runs");
     assert!(found.is_empty(), "a real std function was reported: {found:?}");
 }
 
@@ -223,11 +260,11 @@ fn fixture_removed_function_in_a_copy_of_a_real_script_is_reported() {
     let dir = tempfile::TempDir::new().unwrap();
     let f = dir.path().join("changelog_collect.wj");
     fs::write(&f, mutated).unwrap();
-    let found = std_findings(&f, dir.path()).expect("the check runs");
+    let found = std_findings(&f, dir.path(), None).expect("the check runs");
     assert!(found.iter().any(|l| l.contains("no_such_fn_for_gate")), "mutated real script not reported: {found:?}");
     // and the unmutated copy is quiet, so the finding above is the mutation, not the copy
     fs::write(&f, &real).unwrap();
-    let clean = std_findings(&f, dir.path()).expect("the check runs");
+    let clean = std_findings(&f, dir.path(), None).expect("the check runs");
     assert!(clean.is_empty(), "unmutated copy reported: {clean:?}");
 }
 
@@ -240,12 +277,12 @@ fn fixture_script_under_the_manifest_without_the_ecosystem_is_still_judged() {
     let f = dir.path().join("probe.wj");
     let clean_src = "use std::fs\nuse wj_cli_args::long_flag_value\n\nfn main() {\n    let n = fs.read_to_string(\"x\") ?? \"\"\n    println(\"${n}\")\n}\n";
     fs::write(&f, clean_src).unwrap();
-    let clean = std_findings(&f, dir.path()).expect("the check runs");
+    let clean = std_findings(&f, dir.path(), None).expect("the check runs");
     assert!(clean.is_empty(), "unplanted variant reported: {clean:?}");
     let planted = clean_src.replace("fs.read_to_string(", "fs.no_such_fn_for_gate(");
     assert_ne!(planted, clean_src, "the plant changed nothing");
     fs::write(&f, planted).unwrap();
-    let found = std_findings(&f, dir.path()).expect("the check runs");
+    let found = std_findings(&f, dir.path(), None).expect("the check runs");
     assert!(found.iter().any(|l| l.contains("WJ0002") && l.contains("no_such_fn_for_gate")), "planted call not reported: {found:?}");
 }
 
@@ -254,6 +291,6 @@ fn fixture_program_that_does_not_parse_is_a_refusal() {
     let dir = tempfile::TempDir::new().unwrap();
     let f = dir.path().join("broken.wj");
     fs::write(&f, "use std::fs\n\nfn main( {\n    let n = fs.no_such_fn_for_gate(\"x\"\n").unwrap();
-    let r = std_findings(&f, dir.path());
+    let r = std_findings(&f, dir.path(), None);
     assert!(r.is_err(), "a program that does not parse was judged: {r:?}");
 }
