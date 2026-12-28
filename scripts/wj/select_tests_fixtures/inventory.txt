@@ -54,3 +54,20 @@ member windjammer-lsp
 member windjammer-runtime
 member wj-gpu-worker
 member wj-gpu-runtime
+module names_mapper_test tests/names_mapper_test.rs
+module git_spawn_gate_test tests/git_spawn_gate_test.rs
+module other_test tests/other_test.rs
+module chain_top_test tests/chain_top_test.rs
+module chain_mid tests/chain_mid.rs
+module chain_leaf tests/chain_leaf.rs
+libapi names_mapper_test
+srcwalk git_spawn_gate_test
+include tests/other_test.rs tools/other/mod.rs
+include tests/chain_top_test.rs tests/chain_mid.rs
+include tests/chain_mid.rs tests/chain_leaf.rs
+input docs/agent -
+input docs/agent/templates/AGENTS.md -
+input examples/verified -
+input templates/**/* -
+input tests/effects/durable_vectors.json windjammer-runtime
+input tools/docs_truth/mod.rs -

@@ -78,3 +78,35 @@ fn t() {}
 === tests/agent_docs_test.rs
 #[test]
 fn t() {}
+=== src/aa.rs
+pub fn a() {}
+=== src/bb.rs
+use crate::aa::a;
+=== src/xinc.rs
+const T: &str = include_str!("../docs/t.md");
+=== docs/t.md
+base
+=== src/bin/b.rs
+#[path = "../../tools/t/mod.rs"]
+mod t;
+=== tools/t/mod.rs
+pub mod y;
+=== tools/t/y.rs
+base
+=== tests/names_bb_test.rs
+use windjammer::bb;
+#[test]
+fn t() {}
+=== tests/runs_b_test.rs
+#[test]
+fn t() { let _ = env!("CARGO_BIN_EXE_b"); }
+=== tests/chain_top_test.rs
+#[path = "chain_mid.rs"]
+mod m;
+#[test]
+fn t() {}
+=== tests/chain_mid.rs
+#[path = "chain_leaf.rs"]
+mod l;
+=== tests/chain_leaf.rs
+pub fn leaf() {}
