@@ -118,3 +118,12 @@ fn a_cloneable_type_parameter_is_still_cloned_in_an_if_condition() {
     );
     assert!(rs.contains("fn pick"), "no pick:\n{rs}");
 }
+
+#[test]
+fn a_method_call_in_an_if_condition_does_not_clone_unbounded_type_parameter_arguments() {
+    let rs = generated(
+        "pub struct Cmp {}\n\nimpl Cmp {\n    pub fn eq_items<T: PartialEq>(self, a: T, b: T) -> bool {\n        a == b\n    }\n\n    pub fn pick<T: PartialEq>(self, a: T, b: T) -> int {\n        if self.eq_items(a, b) { 1 } else { 0 }\n    }\n}\n",
+    );
+    assert!(rs.contains("self.eq_items(a, b)"), "arguments were cloned:\n{rs}");
+    assert!(!rs.contains("a.clone()") && !rs.contains("b.clone()"), "arguments were cloned:\n{rs}");
+}

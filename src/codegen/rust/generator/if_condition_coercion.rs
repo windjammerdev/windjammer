@@ -121,6 +121,31 @@ impl<'ast> CodeGenerator<'ast> {
         cond_str
     }
 
+    /// Every call site of an `if` condition (function, method, IR path) may add the clone that lets the branches reuse
+    /// a parameter; for a parameter whose type cannot be cloned that is a rustc error wherever it came from, so the
+    /// finished condition is the one place that removes it.
+    pub(crate) fn strip_clones_of_uncloneable_params(&self, cond_str: String) -> String {
+        let mut out = cond_str;
+        for param in &self.current_function_params {
+            if param.name == "self" || !self.param_type_cannot_be_cloned(&param.type_) {
+                continue;
+            }
+            let needle = format!("{}.clone()", param.name);
+            let mut res = String::with_capacity(out.len());
+            let mut rest = out.as_str();
+            while let Some(i) = rest.find(&needle) {
+                let before = rest[..i].chars().next_back();
+                let word_start = !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.');
+                res.push_str(&rest[..i]);
+                res.push_str(if word_start { &param.name } else { &needle });
+                rest = &rest[i + needle.len()..];
+            }
+            res.push_str(rest);
+            out = res;
+        }
+        out
+    }
+
     /// `param_type_cannot_be_cloned` for the function parameter called `name`.
     pub(crate) fn param_named_cannot_be_cloned(&self, name: &str) -> bool {
         self.current_function_params
