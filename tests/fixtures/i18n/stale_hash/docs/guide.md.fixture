@@ -1,0 +1,9 @@
+# Guide
+
+Declare a function with `fn` and trim text with `strings::trim`.
+
+```text
+fn main() {
+    println("hi")
+}
+```

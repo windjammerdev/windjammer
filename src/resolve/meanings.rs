@@ -171,6 +171,9 @@ impl<'c, 'a> Meanings<'c, 'a> {
                 add(&mut guessed, at_root.guessed);
             }
         }
+        // a path written from `crate`/`self`/`super` names the program's own modules and items: a glob of a module outside the
+        // program brings in only what that module declares, so a name it does not declare is missing from the crate
+        let from_program = matches!(first.as_str(), "crate" | "self" | "super");
         let is_crate = self.scopes.declared_crates.contains(first);
         if cur.is_empty() && !is_crate {
             if asked.known_only {
@@ -187,7 +190,7 @@ impl<'c, 'a> Meanings<'c, 'a> {
             let mut next = Vec::new();
             for f in cur {
                 match f {
-                    Found::Def(d) => add(&mut next, self.member(d, seg, if last { ns } else { Ns::Type }, asked)),
+                    Found::Def(d) => add(&mut next, self.member(d, seg, if last { ns } else { Ns::Type }, from_program, asked)),
                     Found::External(p) => add(&mut next, [self.below(p, seg)]),
                 }
             }
@@ -212,12 +215,25 @@ impl<'c, 'a> Meanings<'c, 'a> {
         guessed
     }
 
-    fn member(&self, def: DefId, name: &str, ns: Ns, asked: &mut Asked) -> Vec<Found> {
+    /// Of the guesses, those in a crate that is not known here: a glob of a module that does not declare the name cannot be
+    /// where a path written from `crate` finds it.
+    fn in_unknown_crates(&self, mut guessed: Vec<Found>) -> Vec<Found> {
+        guessed.retain(|f| matches!(f, Found::External(p) if (self.judge)(p) == Outside::Unknown));
+        guessed
+    }
+
+    fn member(&self, def: DefId, name: &str, ns: Ns, from_program: bool, asked: &mut Asked) -> Vec<Found> {
         let d = self.scopes.defs.get(def);
         match (&d.kind, &d.alias_target) {
             (DefKind::Module, _) => {
                 let Name { found, guessed } = self.value_or_type(def, name, ns, asked);
-                if found.is_empty() && !asked.known_only { self.best(guessed) } else { found }
+                if !found.is_empty() || asked.known_only {
+                    found
+                } else if from_program {
+                    self.in_unknown_crates(guessed)
+                } else {
+                    self.best(guessed)
+                }
             }
             (DefKind::Enum, _) if ns == Ns::Value => self.scopes.variant_named(def, name),
             (DefKind::TypeAlias, Some(target)) => {
@@ -290,7 +306,7 @@ impl<'c, 'a> Meanings<'c, 'a> {
                             next.push(*d);
                         }
                     }
-                    Found::Def(d) => add(&mut found, self.member(*d, name, ns, asked)),
+                    Found::Def(d) => add(&mut found, self.member(*d, name, ns, false, asked)),
                     // an external crate's glob does not supply a crate head (`glob_withholds`)
                     Found::External(p) if glob_withholds(p, name, &self.scopes.declared_crates) => {}
                     Found::External(p) => {
