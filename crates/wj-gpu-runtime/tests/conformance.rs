@@ -452,7 +452,7 @@ struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\
     /// depth32float, checked at named texels. The NEAR triangle (id 22, depth 0.25) comes first in the index buffer
     /// and the FAR one (id 11, depth 0.75) second, so at the texel they share only the depth test keeps the near one.
     /// In texel space the far triangle covers `x + y < 28`, the near one `x > 8, y > 8, x + y < 48`; every named
-    /// texel centre sits at least 2 texels from every edge, so no rasterization rule can move it. Both depths are
+    /// texel center sits at least 2 texels from every edge, so no rasterization rule can move it. Both depths are
     /// constant across their triangle and exact in f32.
     #[test]
     fn draw_indexed_37x23_ids_and_depth_at_named_texels() {
