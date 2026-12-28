@@ -629,6 +629,7 @@ pub struct Eight {
     h: Option<i32>,
 }
 
+@derive(Clone, Copy)
 pub struct Two {
     x: u32,
     y: u32,
@@ -706,6 +707,19 @@ fn a_two_u32_value_struct_crosses_in_declaration_order() {
     assert!(i.status.success(), "{}", text(&i));
     assert_eq!(stdout(&i), "3\n9 4 5\n", "{}", text(&i));
     equivalent(&i, &p.compiled()).unwrap();
+}
+
+/// The surface's `@derive(Copy)` is the declaration the compiled build takes Copy from, so the crate must agree.
+#[test]
+fn a_surface_copy_declaration_the_crate_does_not_meet_fails_the_host_build_naming_it() {
+    let surface = VS_SURFACE.replacen("pub struct Pair {", "@derive(Clone, Copy)\npub struct Pair {", 1);
+    assert_ne!(surface, VS_SURFACE);
+    let main = "use vs\nuse vs::Pair\n\nfn main() {\n    let q = vs::echo_pair(Pair { a: 1, b: \"x\" })\n    println(\"${q.a}\")\n}\n";
+    let p = vs_project(main, &surface).private_cache();
+    let i = p.interp(&[]);
+    assert!(!i.status.success(), "{}", text(&i));
+    let err = String::from_utf8_lossy(&i.stderr);
+    assert!(err.contains("`vs::Pair`") && err.contains("`@derive(Copy)` but the crate's struct is not Copy"), "{}", text(&i));
 }
 
 #[test]

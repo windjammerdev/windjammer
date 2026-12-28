@@ -217,53 +217,75 @@ impl IntInference {
         self.external_crate_consts.insert(crate_key.to_string(), consts);
     }
 
-    /// Load function signatures from external `metadata.json` when the program imports
-    /// that crate (`use prebuilt_i32_lib::double`). Signature-driven — no name heuristics.
+    /// Load the declarations of every external crate the program can reach from its `metadata.json` (signature
+    /// driven, no name heuristics). Whatever the `use` form, each function is registered as `{crate}::{name}` and
+    /// each struct's fields as `{crate}::{Name}`, so a qualified call (`vs::two_make(9, 4)`) and a struct literal
+    /// resolved to the crate type (`vs::Eight { .. }`, `use vs::Eight`) take the declared widths. A `use` then adds
+    /// the names it brings in: `use vs as v` the alias prefix, `use vs::f` the bare `f`, `use vs::*` every bare
+    /// function the crate declares.
     fn load_imported_external_function_signatures<'ast>(&mut self, program: &Program<'ast>) {
         use crate::parser::ast::core::Item;
 
+        let crates: Vec<(String, PathBuf)> =
+            self.external_crate_metadata_paths.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        for (crate_key, meta_dir) in &crates {
+            for (func_name, sig) in crate::metadata::load_function_signatures_from_metadata(meta_dir) {
+                if !func_name.contains("::") {
+                    self.function_signatures.entry(format!("{crate_key}::{func_name}")).or_insert(sig);
+                }
+            }
+            for (name, fields) in crate::metadata::load_struct_fields_from_metadata(meta_dir) {
+                std::sync::Arc::make_mut(&mut self.struct_field_types)
+                    .entry(format!("{crate_key}::{name}"))
+                    .or_insert(fields);
+            }
+        }
+
         for item in &program.items {
-            let Item::Use { path, .. } = item else {
+            let Item::Use { path, alias, .. } = item else {
                 continue;
             };
             for path in crate::type_inference::expand_use_group(path) {
-            let mut module_path: Vec<String> = path
-                .iter()
-                .skip_while(|s| {
-                    s.as_str() == "crate" || s.as_str() == "self" || s.as_str() == "super"
-                })
-                .cloned()
-                .collect();
-            if module_path.len() < 2 {
-                continue;
-            }
-            let imported_name = module_path.pop();
-            let Some(crate_name) = module_path.first() else {
-                continue;
-            };
-            let crate_key = crate_name.replace('-', "_");
-            let Some(meta_dir) = self.external_crate_metadata_paths.get(&crate_key) else {
-                continue;
-            };
-            for (func_name, sig) in
-                crate::metadata::load_function_signatures_from_metadata(meta_dir)
-            {
-                // A call may name the crate (`vs::two_make(9, 4)`): the declared formals answer for that spelling too.
-                if !func_name.contains("::") {
-                    self.function_signatures.insert(format!("{crate_key}::{func_name}"), sig.clone());
+                let mut module_path: Vec<String> = path
+                    .iter()
+                    .skip_while(|s| s.as_str() == "crate" || s.as_str() == "self" || s.as_str() == "super")
+                    .cloned()
+                    .collect();
+                let Some(crate_name) = module_path.first() else {
+                    continue;
+                };
+                let crate_key = crate_name.replace('-', "_");
+                let Some(meta_dir) = self.external_crate_metadata_paths.get(&crate_key).cloned() else {
+                    continue;
+                };
+                let funcs = crate::metadata::load_function_signatures_from_metadata(&meta_dir);
+                if module_path.len() == 1 {
+                    // `use vs as v`: the crate is written `v::` here.
+                    if let Some(a) = alias {
+                        for (func_name, sig) in funcs {
+                            if !func_name.contains("::") {
+                                self.function_signatures.insert(format!("{a}::{func_name}"), sig);
+                            }
+                        }
+                        for (name, fields) in crate::metadata::load_struct_fields_from_metadata(&meta_dir) {
+                            std::sync::Arc::make_mut(&mut self.struct_field_types)
+                                .entry(format!("{a}::{name}"))
+                                .or_insert(fields);
+                        }
+                    }
+                    continue;
                 }
-                self.function_signatures.insert(func_name, sig);
-            }
-            // A struct the crate declares types its literal's fields (`Eight { h: Some(-4) }` is `Option<i32>`);
-            // a struct this program declares itself keeps its own fields.
-            if let Some(imported) = imported_name.as_deref() {
-                if let Some(fields) = crate::metadata::load_struct_fields_from_metadata(meta_dir).remove(imported) {
-                    std::sync::Arc::make_mut(&mut self.struct_field_types).entry(imported.to_string()).or_insert(fields);
+                let imported_name = module_path.pop().unwrap_or_default();
+                let glob = imported_name == "*";
+                for (func_name, sig) in funcs {
+                    let owner = func_name.split("::").next().unwrap_or_default();
+                    if glob || func_name == imported_name || owner == imported_name {
+                        self.function_signatures.insert(func_name, sig);
+                    }
                 }
-            }
-            if let (Some(consts), Some(imported)) = (self.external_crate_consts.get(&crate_key), imported_name.as_deref()) {
-                self.const_types.load_imported_crate_consts(&crate_key, consts, imported);
-            }
+                if let Some(consts) = self.external_crate_consts.get(&crate_key) {
+                    self.const_types.load_imported_crate_consts(&crate_key, consts, &imported_name);
+                }
             }
         }
     }

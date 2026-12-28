@@ -261,8 +261,13 @@ pub fn nest(p: Pair, n: u32) -> Nested
   (unless the program declares one of that name), so `Pair { a: 1, b: "x" }`, `p.a` and pattern matches work as on
   any struct; a decoded value is an ordinary `Value::Struct`.
 - **Compiled build:** the surface metadata publishes the fields as a path dependency publishes its structs, so literals
-  and field reads type as the Rust struct does. Copy follows the existing metadata rule (a struct whose fields are
-  all Copy is treated as Copy), so such a crate struct should derive `Clone, Copy`.
+  and field reads type as the Rust struct does. Copy is what the surface declares: a surface struct written
+  `@derive(Copy)` is Copy, any other is move-only whatever its field types (the metadata says `declared_copy`, and shape
+  inference is skipped for it). The host build enforces the declaration: a line marked `// wj-copy krate::T` asserts
+  `T: Copy`, and a crate struct that is not Copy fails the build naming it (`` the surface declares `vs::Two`
+  `@derive(Copy)` but the crate's struct is not Copy ``). Crate paths resolve by declaration too: the fields of
+  `vs::Eight` are keyed `vs::Eight`, so a program struct or another crate's struct of the same short name never
+  supplies the widths of a literal.
 - **Record/replay and simulate:** the effect log stores a value struct as it stores any struct; a `--simulate` stub
   cannot build one yet (the stub reader knows only the plain wire shapes).
 - **Must-fail mutants** (`scripts/verify-value-structs.sh`): `valuestruct-order` (the interpreter encodes fields in

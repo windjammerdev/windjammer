@@ -43,6 +43,9 @@ grep -q "a_value_struct_crosses_as_a_tuple_of_its_fields_in_declaration_order" "
 cargo test --release --test interpreter_rust_crates >"$T/it.log" 2>&1; tail -5 "$T/it.log"
 tc_require "$T/it.log" && grep -q "test result: ok" "$T/it.log" && ! grep -q "test result: FAILED" "$T/it.log" || { echo "FAIL: interpreter_rust_crates"; fail=1; }
 
+cargo test --release --test int_inference_crate_surface_literals_test >"$T/ii.log" 2>&1; tail -5 "$T/ii.log"
+tc_require "$T/ii.log" && grep -q "test result: ok" "$T/ii.log" && ! grep -q "test result: FAILED" "$T/ii.log" || { echo "FAIL: int_inference_crate_surface_literals_test"; fail=1; }
+
 # mutate NAME FILE FROM TO TARGET-ARGS EXPECT   (EXPECT: a test name that must be among the failures)
 mutate() {
   name=$1; file=$2; from=$3; to=$4; args=$5; expect=$6

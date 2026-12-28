@@ -86,6 +86,22 @@ fn dependency_lines(project_root: &Path, sigs: &[CrateFnSig]) -> (Vec<String>, V
     (lines, versions)
 }
 
+/// The value structs (`crate::Type`) in `sigs` whose surface declares `@derive(Copy)`: the host build checks that the
+/// crate's struct is `Copy`, because the compiled build takes Copy from the declaration, not from the field types.
+fn declared_copy(project_root: &Path, sigs: &[CrateFnSig]) -> Vec<String> {
+    let used: Vec<String> = gen::value_structs(sigs).into_iter().map(|(q, _)| q).collect();
+    let loaded = crate::package::rust_surface::load(project_root);
+    let mut out: Vec<String> = loaded
+        .surfaces
+        .iter()
+        .flat_map(|s| s.values.iter().filter(|v| v.copy).map(|v| format!("{}::{}", s.crate_name, v.name)))
+        .filter(|q| used.contains(q))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 fn exe_name() -> &'static str {
     if cfg!(windows) {
         "wj-crate-host.exe"
@@ -125,7 +141,8 @@ pub fn ensure(project_root: &Path, texts: &[String], log: &mut dyn FnMut(&str)) 
     let mut h: u64 = 0xcbf29ce484222325;
     fnv(&mut h, env!("CARGO_PKG_VERSION").as_bytes());
     fnv(&mut h, gen::GENERATOR_VERSION.to_string().as_bytes());
-    fnv(&mut h, gen::host_source("", &sigs).as_bytes());
+    let copy = declared_copy(project_root, &sigs);
+    fnv(&mut h, gen::host_source_with_copy("", &sigs, &copy).as_bytes());
     for d in deps.iter().chain(&versions) {
         fnv(&mut h, d.as_bytes());
     }
@@ -154,7 +171,7 @@ pub fn ensure(project_root: &Path, texts: &[String], log: &mut dyn FnMut(&str)) 
     // small and quick to build: the host only forwards calls; the crate code is what runs
     manifest.push_str("\n[profile.release]\nopt-level = 2\ndebug = false\nincremental = false\ncodegen-units = 16\npanic = \"unwind\"\n");
     std::fs::write(dir.join("Cargo.toml"), manifest).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("src/main.rs"), gen::host_source(&key, &sigs)).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("src/main.rs"), gen::host_source_with_copy(&key, &sigs, &copy)).map_err(|e| e.to_string())?;
     if let Some(lock) = crate::package::rust_surface_gen::locate::lock_files(project_root, None).first() {
         // the versions the compiled build uses
         let _ = std::fs::copy(lock, dir.join("Cargo.lock"));
@@ -181,12 +198,16 @@ pub fn ensure(project_root: &Path, texts: &[String], log: &mut dyn FnMut(&str)) 
         let err = String::from_utf8_lossy(&out.stderr);
         // a surface value struct that is not the crate's struct fails on a marked line: say which field
         let fields = gen::disagreeing_fields(&std::fs::read_to_string(dir.join("src/main.rs")).unwrap_or_default(), &err);
-        let what = if fields.is_empty() {
-            String::new()
-        } else {
+        let not_copy = gen::disagreeing_copy(&std::fs::read_to_string(dir.join("src/main.rs")).unwrap_or_default(), &err);
+        let mut what = String::new();
+        if !fields.is_empty() {
             let named: Vec<String> = fields.iter().map(|f| format!("`{f}`")).collect();
-            format!("the surface value struct field(s) {} disagree with the crate's struct (a field's name or type differs): ", named.join(", "))
-        };
+            what.push_str(&format!("the surface value struct field(s) {} disagree with the crate's struct (a field's name or type differs): ", named.join(", ")));
+        }
+        if !not_copy.is_empty() {
+            let named: Vec<String> = not_copy.iter().map(|f| format!("`{f}`")).collect();
+            what.push_str(&format!("the surface declares {} `@derive(Copy)` but the crate's struct is not Copy: ", named.join(", ")));
+        }
         return Err(format!("{what}crate host build failed (in {}):\n{err}", dir.display()));
     }
     std::fs::rename(&built, &exe).or_else(|_| std::fs::copy(&built, &exe).map(|_| ())).map_err(|e| format!("{}: {e}", exe.display()))?;

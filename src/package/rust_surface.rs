@@ -60,6 +60,9 @@ impl Surface {
 pub struct ValueStruct {
     pub name: String,
     pub fields: Vec<(String, crate::parser::Type)>,
+    /// The surface declares `@derive(Copy)`: the crate's struct is `Copy` (the crate host's build checks it). Without it
+    /// the struct is move-only in the compiled build, whatever its field types.
+    pub copy: bool,
 }
 
 /// A surface struct with fields is a value struct; one without is an opaque type (a handle). Tuple structs and
@@ -213,7 +216,11 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
                     }
                     Item::Use { .. } => {}
                     Item::Struct { decl, .. } if decl.tuple_fields.is_none() && decl.type_params.is_empty() && is_value_struct(decl) => {
-                        values.push(ValueStruct { name: decl.name.clone(), fields: decl.fields.iter().map(|f| (f.name.clone(), f.field_type.clone())).collect() });
+                        let copy = decl.decorators.iter().any(|d| {
+                            d.is(crate::parser::ast::DecoratorKind::Derive)
+                                && d.arguments.iter().any(|(_, a)| matches!(a, crate::parser::ast::Expression::Identifier { name, .. } if name == "Copy"))
+                        });
+                        values.push(ValueStruct { name: decl.name.clone(), fields: decl.fields.iter().map(|f| (f.name.clone(), f.field_type.clone())).collect(), copy });
                     }
                     Item::Struct { decl, .. } if decl.tuple_fields.is_none() && decl.type_params.is_empty() => {
                         types.push(decl.name.clone());
@@ -293,6 +300,15 @@ mod tests {
         assert_eq!(s.values.len(), 1);
         assert_eq!(s.values[0].name, "Pair");
         assert_eq!(s.values[0].fields.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert!(!s.values[0].copy, "no @derive(Copy): move-only");
+    }
+
+    #[test]
+    fn a_value_struct_is_copy_only_when_the_surface_declares_it() {
+        let s = surface("@derive(Clone, Copy)\npub struct Two {\n    pub x: u32,\n    pub y: u32,\n}\n@derive(Clone)\npub struct Plain {\n    pub x: u32,\n}\npub struct Bare {\n    pub x: u32,\n}\n");
+        assert!(s.problems.is_empty(), "{:?}", s.problems);
+        let copy: Vec<(&str, bool)> = s.values.iter().map(|v| (v.name.as_str(), v.copy)).collect();
+        assert_eq!(copy, [("Two", true), ("Plain", false), ("Bare", false)]);
     }
 
     #[test]

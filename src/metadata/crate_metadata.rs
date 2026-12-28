@@ -268,6 +268,10 @@ pub struct CrateMetadata {
     /// trait that a dependent crate must import (`use crate_name::module::Trait as _;`) to call the methods.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extension_traits: Vec<String>,
+    /// `copy_structs` is the crate's declaration of which structs are `Copy` (a Rust crate's surface declares it, and the
+    /// crate host's build checks it): a dependent takes Copy from it and never infers Copy from the field types.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub declared_copy: bool,
     /// Version for compatibility
     pub version: String,
 }
@@ -289,6 +293,7 @@ impl CrateMetadata {
             consts: Default::default(),
             serde_types: None,
             extension_traits: Vec::new(),
+            declared_copy: false,
             version: env!("CARGO_PKG_VERSION").to_string(),
         }
     }
@@ -613,6 +618,9 @@ pub(in crate::metadata) fn merge_crate_metadata_file_with_alias(
         }
     }
     for (struct_name, fields) in &crate_meta.structs {
+        if crate_meta.declared_copy {
+            continue;
+        }
         let field_types: Vec<String> = fields.values().cloned().collect();
         all_struct_fields
             .entry(struct_name.clone())

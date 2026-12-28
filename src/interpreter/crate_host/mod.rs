@@ -188,8 +188,12 @@ impl Interpreter {
         for (q, fields) in &h.values {
             let short = q.rsplit("::").next().unwrap_or(q);
             let Some(def) = self.structs.get(short) else { continue };
-            if def.rc_fields.iter().map(|f| &**f).ne(fields.iter().map(|(f, _)| f.as_str())) {
-                return Some(format!("the program declares a struct `{short}` whose fields differ from the crate value struct `{q}`; a value struct is named by its short name, so rename one of them"));
+            // the declared fields: names and types, in order (`a: i64` is not the crate's `a: u32`)
+            let shown = |t: &crate::parser::Type| crate::type_display::format_wj_type(t);
+            let same = def.fields.len() == fields.len()
+                && def.fields.iter().zip(fields).all(|((n, t), (cn, ct))| n == cn && shown(t) == shown(&wire_type(ct)));
+            if !same {
+                return Some(format!("the program declares a struct `{short}` whose fields differ (a name or a declared type) from the crate value struct `{q}`; a value struct is named by its short name, so rename one of them"));
             }
         }
         None
