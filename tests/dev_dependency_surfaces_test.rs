@@ -209,6 +209,8 @@ fn the_run_host_shim_never_names_the_dev_dependency_and_the_test_host_does() {
             dir.display()
         );
     }
+    // `wj test` stops on every refused file of the program (src/main.wj included), so the program is a clean one again
+    p.set_main(RUN_MAIN);
     let test = p.wj(&["test", "--interpret", "tests"]);
     assert!(test.status.success(), "{}", text(&test));
     let test_hosts: Vec<_> = p.hosts().into_iter().filter(|h| !hosts.contains(h)).collect();
@@ -222,7 +224,9 @@ fn the_run_host_shim_never_names_the_dev_dependency_and_the_test_host_does() {
 fn a_release_build_compiles_the_debug_assertions_item_out() {
     let p = Project::new(RUN_MAIN);
     let out = p.root.join("out");
-    let o = p.wj(&["build", ".", "-o", out.to_str().unwrap(), "--no-cargo"]);
+    // an entry-file build puts main.rs and Cargo.toml at the root of `out`; a project build with a tests/ folder
+    // mirrors src/ and tests/ under it and writes no root manifest
+    let o = p.wj(&["build", "src/main.wj", "-o", out.to_str().unwrap(), "--no-cargo"]);
     assert!(o.status.success(), "{}", text(&o));
     let target = std::env::var_os("WJ_INTEROP_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| p.root.join("target"));
     let run = Command::new("cargo")
