@@ -514,10 +514,16 @@ const MODULE_BINDINGS: [(&str, &str); 2] = [
 /// Build `use vs::*` beside `mod m { <binding> <function> }` for each module binding, and assert the module's
 /// function types its literal from the module's `Eight` (`want`, a u16), never the root's (`not`, a u8).
 fn assert_module_reads_its_own_struct(function: &str, want: &str, not: &str) {
+    assert_module_reads_its_own_struct_under("use vs::*", function, want, not);
+}
+
+/// Like [`assert_module_reads_its_own_struct`], with the root importing vs's `Eight` by `root_use` (a glob, or the
+/// name itself: `use vs::Eight`, which the file's root import paths record and a glob does not).
+fn assert_module_reads_its_own_struct_under(root_use: &str, function: &str, want: &str, not: &str) {
     let crates = [("vs", VS_LIB, VS_SURFACE), ("ws", WS_LIB, WS_SURFACE)];
     for (binding, items) in MODULE_BINDINGS {
         let main = format!(
-            "use vs::*\n\nmod m {{\n{items}\n{function}\n}}\n\nfn main() {{\n    let e = Eight {{ a: 1, b: 2, h: Some(-4) }}\n}}\n"
+            "{root_use}\n\nmod m {{\n{items}\n{function}\n}}\n\nfn main() {{\n    let e = Eight {{ a: 1, b: 2, h: Some(-4) }}\n}}\n"
         );
         let (built, rust, _tmp) = build_app(&crates, &main);
         built.unwrap_or_else(|e| panic!("{binding}: the program builds: {e:#}"));
@@ -564,6 +570,38 @@ fn a_loop_elements_field_inside_a_module_takes_the_modules_struct() {
         "44_u16",
         "44_u8",
     );
+}
+
+/// A root that imports vs's `Eight` by name (`use vs::Eight`, not a glob) is still out of scope inside `m`: a loop
+/// element's field read there takes m's `Eight`, never the root's named import.
+#[test]
+fn a_loop_elements_field_inside_a_module_beats_a_named_root_import() {
+    assert_module_reads_its_own_struct_under(
+        "use vs::Eight",
+        "    pub fn h(es: Vec<Eight>) -> u16 {\n        let mut t = 0\n        for e in es {\n            t = e.a + 44\n        }\n        t\n    }\n",
+        "44_u16",
+        "44_u8",
+    );
+}
+
+/// A method on a loop element's field under a named root import: the receiver is m's `Eight.a`, a u16.
+#[test]
+fn a_method_on_a_loop_elements_field_inside_a_module_beats_a_named_root_import() {
+    assert_module_reads_its_own_struct_under(
+        "use vs::Eight",
+        "    pub fn j(es: Vec<Eight>) -> u16 {\n        let mut t = 0\n        for e in es {\n            t = e.a.max(46)\n        }\n        t\n    }\n",
+        "46_u16",
+        "46_u8",
+    );
+}
+
+/// The literal's width comes from the field alone: the function returns a `bool`, so only m's `Eight.a` can make
+/// the comparison's literal a u16 (under a named root import, and under the root glob).
+#[test]
+fn a_comparison_literal_inside_a_module_takes_its_width_from_the_modules_field() {
+    let function = "    pub fn any_big(es: Vec<Eight>) -> bool {\n        for e in es {\n            if e.a > 48 {\n                return true\n            }\n        }\n        false\n    }\n";
+    assert_module_reads_its_own_struct_under("use vs::Eight", function, "48_u16", "48_u8");
+    assert_module_reads_its_own_struct_under("use vs::*", function, "48_u16", "48_u8");
 }
 
 /// A struct literal inside the module: m's `Eight`, while the root's literal keeps vs's.
