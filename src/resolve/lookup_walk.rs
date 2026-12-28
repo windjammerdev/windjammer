@@ -371,13 +371,17 @@ impl<'a> Collected<'a> {
 }
 
 #[cfg(test)]
+#[path = "lookup_order_tests.rs"]
+mod order_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::lexer::Lexer;
     use crate::parser::Parser;
     use crate::resolve::{resolve_program, ParsedFile};
 
-    fn parsed(path: &[&str], src: &str) -> ParsedFile<'static> {
+    pub(super) fn parsed(path: &[&str], src: &str) -> ParsedFile<'static> {
         let mut lexer = Lexer::new(src);
         let tokens = lexer.tokenize_with_locations();
         let parser = Box::leak(Box::new(Parser::new(tokens)));
@@ -388,7 +392,7 @@ mod tests {
 
     /// A root that globs `n` modules, each of which globs every other: a lookup of a name that is in none of them
     /// walks every path through the ring unless answers are kept.
-    fn ring(n: usize) -> Vec<ParsedFile<'static>> {
+    pub(super) fn ring(n: usize) -> Vec<ParsedFile<'static>> {
         let names: Vec<String> = (0..n).map(|i| format!("m{i}")).collect();
         let mut root = String::new();
         for m in &names {
@@ -413,7 +417,7 @@ mod tests {
     }
 
     // Must-fail: keep only the head of a cycle in `answer_with_its_cycle` and it is 79 lookups, because each module of the
-    // ring is answered again; keep nothing at all and it is 1921.
+    // ring is answered again; keep nothing at all and it is 223165.
     #[test]
     fn a_ring_of_glob_imports_is_resolved_in_work_bounded_by_its_size() {
         let n = 7;
