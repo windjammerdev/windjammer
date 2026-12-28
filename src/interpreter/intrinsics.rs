@@ -31,8 +31,11 @@ impl Interpreter {
         let m = &self.modules[module];
         m.funcs.contains_key(name)
             || m.imports.contains_key(name)
-            || m.std_globs.iter().any(|g| self.builtins.has_function(&format!("{g}::{name}")))
-            || m.fallback.is_some_and(|f| self.module_binds_name(f, name))
+            || m.std_globs
+                .iter()
+                .any(|g| self.builtins.has_function(&format!("{g}::{name}")))
+            || m.overlay_of
+                .is_some_and(|f| self.module_binds_name(f, name))
     }
 
     /// Evaluate a registry intrinsic. `whole` is the call/macro node (panic and `debug` location).

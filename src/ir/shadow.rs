@@ -7,9 +7,11 @@
 //! This catches solver bugs before the codegen cutover (WP5).
 
 use crate::analyzer::{AnalyzedFunction, OwnershipMode, SignatureRegistry};
+use crate::ir::formal_predicates::is_windjammer_text_type;
 use crate::ir::node::parser_type_to_base_type;
 use crate::ir::pipeline::{IrModule, IrPipeline};
 use crate::ir::safety_type::{BaseType, OwnedType};
+use crate::parser::Type;
 
 /// A discrepancy between IR solver results and legacy analyzer decisions.
 #[derive(Debug, Clone)]
@@ -124,13 +126,28 @@ pub fn validate_shadow_multi_file(
     combined
 }
 
-/// The type both sides mean. The analyzer writes a lent text formal as `&str`, whose base reads `str`; the IR keeps
-/// `string` and records the lending on its own axis. That axis is compared by ownership and `str_ref`, so it is not a
-/// type discrepancy as well.
-fn compared_type(ty: BaseType) -> BaseType {
+/// Do the solver and the analyzer pass a parameter the same way? One the solver left open says nothing against the
+/// analyzer.
+fn same_ownership(solved: &OwnedType, analyzed: OwnershipMode) -> bool {
+    match solved {
+        OwnedType::Inferred => true,
+        OwnedType::Owned => analyzed == OwnershipMode::Owned,
+        OwnedType::Ref(_) => analyzed == OwnershipMode::Borrowed,
+        OwnedType::MutRef(_) => analyzed == OwnershipMode::MutBorrowed,
+        // the analyzer has no mode for it
+        OwnedType::Copy => false,
+    }
+}
+
+/// The type both sides mean. The analyzer writes a lent text formal as `&str`, and a callee's `&str` formal gives the
+/// solver that spelling too; elsewhere the IR keeps `string` and records the lending on its own axis. That axis is compared
+/// by ownership and `str_ref`, so it is not a type discrepancy as well.
+fn compared_type(ty: &BaseType) -> BaseType {
     match ty {
-        BaseType::Custom(name) if name == "str" => BaseType::String,
-        other => other,
+        BaseType::Custom(name) if is_windjammer_text_type(&Type::Custom(name.clone())) => {
+            BaseType::String
+        }
+        other => other.clone(),
     }
 }
 
@@ -151,22 +168,20 @@ fn compare_ir_to_analyzer(
 
             if let Some(ir_safety_type) = ir_fn.param_types.get(param_name) {
                 let ir_ownership = &ir_safety_type.ownership;
-                let analyzer_owned_type = match analyzer_mode {
-                    OwnershipMode::Owned => "Owned",
-                    OwnershipMode::Borrowed => "Ref",
-                    OwnershipMode::MutBorrowed => "MutRef",
-                };
-
-                let ir_ownership_str = match ir_ownership {
-                    OwnedType::Owned => "Owned",
-                    OwnedType::Ref(_) => "Ref",
-                    OwnedType::MutRef(_) => "MutRef",
-                    OwnedType::Copy => "Copy",
-                    OwnedType::Inferred => "Inferred",
-                };
-
-                // Don't flag Inferred — it means the solver didn't have enough data
-                if ir_ownership_str != "Inferred" && ir_ownership_str != analyzer_owned_type {
+                if !same_ownership(ir_ownership, *analyzer_mode) {
+                    // the words the report prints, nothing more
+                    let analyzer_owned_type = match analyzer_mode {
+                        OwnershipMode::Owned => "Owned",
+                        OwnershipMode::Borrowed => "Ref",
+                        OwnershipMode::MutBorrowed => "MutRef",
+                    };
+                    let ir_ownership_str = match ir_ownership {
+                        OwnedType::Owned => "Owned",
+                        OwnedType::Ref(_) => "Ref",
+                        OwnedType::MutRef(_) => "MutRef",
+                        OwnedType::Copy => "Copy",
+                        OwnedType::Inferred => "Inferred",
+                    };
                     discrepancies.push(ShadowDiscrepancy {
                         function: fn_name.clone(),
                         category: DiscrepancyCategory::Ownership,
@@ -182,16 +197,14 @@ fn compare_ir_to_analyzer(
         for (idx, param_decl) in af.decl.parameters.iter().enumerate() {
             let param_name = &param_decl.name;
 
-            let analyzer_type = compared_type(
-                if let Some(inferred_ty) = af.inferred_param_types.get(idx) {
-                    parser_type_to_base_type(inferred_ty)
-                } else {
-                    parser_type_to_base_type(&param_decl.type_)
-                },
-            );
+            let analyzer_type = compared_type(&parser_type_to_base_type(
+                af.inferred_param_types
+                    .get(idx)
+                    .unwrap_or(&param_decl.type_),
+            ));
 
             if let Some(ir_safety_type) = ir_fn.param_types.get(param_name) {
-                let ir_type = compared_type(ir_safety_type.base.clone());
+                let ir_type = compared_type(&ir_safety_type.base);
 
                 if ir_type != BaseType::Inferred
                     && analyzer_type != BaseType::Inferred
@@ -254,6 +267,17 @@ mod tests {
         validate_shadow(&analyzed, &registry)
     }
 
+    fn analyzed_and_ir(source: &str) -> (&'static [AnalyzedFunction<'static>], IrModule) {
+        let tokens = crate::lexer::Lexer::new(source).tokenize_with_locations();
+        let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
+        let program = Box::leak(Box::new(parser.parse().expect("parse")));
+        let mut analyzer = crate::analyzer::Analyzer::new();
+        let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
+        let analyzed: &'static [AnalyzedFunction<'static>] = Box::leak(analyzed.into_boxed_slice());
+        let module = IrPipeline::new().lower_to_ir(analyzed, &registry, None);
+        (analyzed, module)
+    }
+
     #[test]
     fn test_shadow_simple_function_clean() {
         let result = analyze_and_validate("pub fn add(x: i32, y: i32) -> i32 { x }");
@@ -292,6 +316,79 @@ mod tests {
                 (DiscrepancyCategory::Type, "n".to_string()),
                 (DiscrepancyCategory::StrRefOptimization, "msg".to_string()),
             ]
+        );
+    }
+
+    /// Every solver answer against every analyzer mode. The pairs are the enums' own variants, so what the report calls
+    /// them decides nothing.
+    #[test]
+    fn ownership_is_compared_by_variant() {
+        use crate::ir::safety_type::Region;
+        let modes = [
+            OwnershipMode::Owned,
+            OwnershipMode::Borrowed,
+            OwnershipMode::MutBorrowed,
+        ];
+        let table = [
+            (OwnedType::Inferred, [true, true, true]),
+            (OwnedType::Owned, [true, false, false]),
+            (OwnedType::Ref(Region::fresh(1)), [false, true, false]),
+            (OwnedType::MutRef(Region::fresh(1)), [false, false, true]),
+            (OwnedType::Copy, [false, false, false]),
+        ];
+        for (solved, agrees) in &table {
+            for (mode, want) in modes.iter().zip(agrees) {
+                assert_eq!(same_ownership(solved, *mode), *want, "{solved:?} {mode:?}");
+            }
+        }
+    }
+
+    /// An ownership that differs is reported in the words it always was; one the solver left open is not reported.
+    #[test]
+    fn an_ownership_that_differs_is_reported_and_an_open_one_is_not() {
+        use crate::ir::safety_type::Region;
+        let (analyzed, mut module) = analyzed_and_ir("fn f(msg: string) { println(\"${msg}\") }");
+        let own = |module: &mut IrModule, o: OwnedType| {
+            module.functions[0]
+                .param_types
+                .get_mut("msg")
+                .expect("msg")
+                .ownership = o;
+        };
+        own(&mut module, OwnedType::Inferred);
+        assert!(validate_shadow_module(&module, analyzed).is_clean());
+        own(&mut module, OwnedType::MutRef(Region::fresh(1)));
+        let found = validate_shadow_module(&module, analyzed).discrepancies;
+        assert_eq!(
+            found.iter().map(|d| d.to_string()).collect::<Vec<_>>(),
+            ["[IR shadow] f param 'msg': Ownership mismatch: IR=MutRef, analyzer=Ref"]
+        );
+    }
+
+    /// A lent text means the type its declaration gives, so its `&str` is no discrepancy; another IR type is one.
+    #[test]
+    fn a_lent_text_means_its_declared_type() {
+        let (analyzed, mut module) = analyzed_and_ir("fn f(msg: string) { println(\"${msg}\") }");
+        let written = parser_type_to_base_type(&analyzed[0].inferred_param_types[0]);
+        assert_ne!(written, BaseType::String, "the analyzer writes msg as &str");
+        // the solver may hold the declared type or the one the analyzer writes for the loan
+        for agreeing in [BaseType::String, written] {
+            module.functions[0]
+                .param_types
+                .get_mut("msg")
+                .expect("msg")
+                .base = agreeing;
+            assert!(validate_shadow_module(&module, analyzed).is_clean());
+        }
+        module.functions[0]
+            .param_types
+            .get_mut("msg")
+            .expect("msg")
+            .base = BaseType::I64;
+        let found = validate_shadow_module(&module, analyzed).discrepancies;
+        assert_eq!(
+            found.iter().map(|d| d.to_string()).collect::<Vec<_>>(),
+            ["[IR shadow] f param 'msg': Type mismatch: IR=I64, analyzer=String"]
         );
     }
 

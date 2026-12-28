@@ -79,7 +79,7 @@ fn method_call_generic(
     };
     let place_args = arguments.iter().any(|(_, a)| Interpreter::is_place_expr(a));
     // the walker's whole-expression path, for a user method taking a place argument by `&mut`
-    let fallback = match (&recv, place_args) {
+    let whole_in_walker = match (&recv, place_args) {
         (_, false) => None,
         // a builtin map or set: no user method, so its arguments are only read (no box for a place argument)
         (Recv::Local(s), true) if cx.builtin_collection(*s) => None,
@@ -133,7 +133,7 @@ fn method_call_generic(
         }
         let recv = deref_value(recv)?;
         let user = cache.user(it, &recv, method);
-        if let (Some(f), Some(island)) = (&user, &fallback) {
+        if let (Some(f), Some(island)) = (&user, &whole_in_walker) {
             if it.param_mutation(f).iter().any(|m| *m) {
                 drop(recv);
                 return island.run(it, b, |it| it.eval_raw(whole));
@@ -292,12 +292,30 @@ fn local_len(v: &Value) -> Option<usize> {
 }
 
 /// `x.len() <op> k` (a condition over a local's length and an integer constant), in one step: the length
-/// is read in place and compared as the generic condition `fallback` would (`usize` against `k`, the
+/// is read in place and compared as the generic condition `general` would (`usize` against `k`, the
 /// location marked after both operands), with no `Value` built for the length. Any other receiver value
-/// (or `u128` ordering) runs `fallback`, which evaluates the whole comparison itself, so nothing runs twice.
-pub(super) fn len_cmp(cx: &Cx, left: E, op: BinaryOp, k: (i128, IntTy), loc: Option<&'static Location>, fallback: Cond) -> Cond {
-    let Expression::MethodCall { object, method, type_args: None, arguments, .. } = left else { return fallback };
-    let Some(slot) = len_receiver(cx, object, method, arguments) else { return fallback };
+/// (or `u128` ordering) runs `general`, which evaluates the whole comparison itself, so nothing runs twice.
+pub(super) fn len_cmp(
+    cx: &Cx,
+    left: E,
+    op: BinaryOp,
+    k: (i128, IntTy),
+    loc: Option<&'static Location>,
+    general: Cond,
+) -> Cond {
+    let Expression::MethodCall {
+        object,
+        method,
+        type_args: None,
+        arguments,
+        ..
+    } = left
+    else {
+        return general;
+    };
+    let Some(slot) = len_receiver(cx, object, method, arguments) else {
+        return general;
+    };
     Box::new(move |it, b| {
         if !it.fast_off("lencmp") && !it.fast_off("lenfast") {
             if let Some(n) = local_len(&it.rstack[b + slot]) {
@@ -309,7 +327,7 @@ pub(super) fn len_cmp(cx: &Cx, left: E, op: BinaryOp, k: (i128, IntTy), loc: Opt
                 }
             }
         }
-        fallback(it, b)
+        general(it, b)
     })
 }
 

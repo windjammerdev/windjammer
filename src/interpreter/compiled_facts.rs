@@ -436,13 +436,13 @@ impl Interpreter {
     }
 
     fn compute_literal_widths_in(&mut self, module: usize) -> LitWidths {
-        // an overlay module (function-body `use`) reads its file's program through `fallback`
+        // an overlay module (function-body `use`) reads its file's program through `overlay_of`
         let mut m = module;
         let program = loop {
             if let Some(p) = self.programs.get(&m) {
                 break Some(*p);
             }
-            match self.modules.get(m).and_then(|x| x.fallback) {
+            match self.modules.get(m).and_then(|x| x.overlay_of) {
                 Some(f) => m = f,
                 None => break None,
             }

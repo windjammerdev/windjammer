@@ -191,7 +191,7 @@ impl Interpreter {
                         if let Some(path) = self.std_glob_type(m, s).filter(|_| !is_prefix) {
                             return TypeHome::Std(path);
                         }
-                        match (self.modules[m].fallback, self.modules[0].children.get(s)) {
+                        match (self.modules[m].overlay_of, self.modules[0].children.get(s)) {
                             // a function-body `use`: what it does not bind is the enclosing module's
                             (Some(fb), _) => return self.type_home_in(fb, &segs[i..], depth + 1),
                             (None, Some(&c)) if is_prefix => c,
@@ -209,7 +209,7 @@ impl Interpreter {
     /// of a function-body `use` starts with a copy of the enclosing module's globs, which that module answers for.
     fn std_glob_type(&self, m: usize, name: &str) -> Option<String> {
         let inherited = self.modules[m]
-            .fallback
+            .overlay_of
             .map_or(0, |fb| self.modules[fb].std_globs.len());
         let globs = self.modules[m]
             .std_globs
@@ -307,7 +307,7 @@ impl Interpreter {
                 }
                 _ => {}
             }
-            if let Some(fb) = self.modules[m].fallback {
+            if let Some(fb) = self.modules[m].overlay_of {
                 return self.type_key_in(fb, name, depth + 1);
             }
         }

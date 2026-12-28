@@ -43,7 +43,7 @@ impl Interpreter {
     /// package rooted at `package`: its own package, or one it imports?
     fn extension_visible(&self, module: usize, package: usize) -> bool {
         let mut m = module;
-        while let Some(f) = self.modules[m].fallback {
+        while let Some(f) = self.modules[m].overlay_of {
             m = f;
         }
         self.crate_root_module(m) == package

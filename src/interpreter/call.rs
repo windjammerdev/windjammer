@@ -94,7 +94,7 @@ impl Interpreter {
             return Ok(Some(r));
         }
         // a function-body `use` overlay falls through to the module it was written in
-        if let Some(fb) = self.modules[module].fallback {
+        if let Some(fb) = self.modules[module].overlay_of {
             return self.resolve_in(fb, segs);
         }
         // `use std::log::*`: a bare name that is a function of a glob-imported std module

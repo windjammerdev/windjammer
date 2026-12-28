@@ -238,7 +238,7 @@ impl Interpreter {
                     if self.modules[i].consts.contains_key(name.as_str()) {
                         return self.modules[i].const_values.contains(name.as_str()) && !is_local(name);
                     }
-                    m = self.modules[i].fallback;
+                    m = self.modules[i].overlay_of;
                 }
                 false
             }
@@ -270,7 +270,7 @@ impl Interpreter {
                     let mut module = self.scope.module;
                     // a function-body `use` overlay keeps the module's statics where they are
                     while !self.modules[module].consts.contains_key(name.as_str()) {
-                        match self.modules[module].fallback {
+                        match self.modules[module].overlay_of {
                             Some(fb) => module = fb,
                             None => break,
                         }

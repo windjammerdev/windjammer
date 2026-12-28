@@ -129,7 +129,13 @@ fn execute_path(opts: &RunOptions) -> i32 {
             let mut interp = opts.interp.clone();
             interp.durable_sites = crate::check::durable_sites::discover(&target.entry).unwrap_or_default();
             crate::debug_env::phase("durable-sites");
-            let eo = runner::EntryOptions { fallback: auto, host, crates, hot: opts.hot, run: interp };
+            let eo = runner::EntryOptions {
+                can_compile: auto,
+                host,
+                crates,
+                hot: opts.hot,
+                run: interp,
+            };
             match runner::run_entry(&target.entry, opts.args.clone(), eo) {
                 RunOutcome::Exited(c) => {
                     // the compiled build of exactly this content already failed: say so after the program's
