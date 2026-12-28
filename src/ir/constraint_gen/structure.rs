@@ -551,13 +551,40 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         prelude_payload(callee).is_some() || self.variant_payload_fields(callee).is_some()
     }
 
+    /// The fields of the struct a literal `name { .. }` builds, by the declaration in scope where it is written: inside
+    /// an inline module that binds the bare name to another struct than the file's root does, that scope's entry
+    /// (`import_scope::scoped_struct_key`, laid down by `compiler::crate_struct_scope`); else the table's own key.
+    fn struct_literal_fields(&self, name: &str) -> Option<&'a HashMap<String, Type>> {
+        let fields = self.struct_field_types?;
+        let module = &self.analyzed.module_path;
+        let scoped = (!module.is_empty() && !name.contains("::"))
+            .then(|| {
+                fields.get(&crate::type_inference::import_scope::scoped_struct_key(
+                    module, name,
+                ))
+            })
+            .flatten();
+        scoped.or_else(|| fields.get(name))
+    }
+
     /// `S { f: v }`: `v` has field `f`'s declared type; a field of a struct the walk cannot see is opaque.
-    pub(super) fn type_struct_literal_field(&mut self, struct_name: &str, field: &str, v: ConstraintVar) {
-        let declared = self.struct_field_types.and_then(|f| f.get(struct_name)).and_then(|fs| fs.get(field)).map(parser_type_to_base_type);
+    pub(super) fn type_struct_literal_field(
+        &mut self,
+        struct_name: &str,
+        field: &str,
+        v: ConstraintVar,
+    ) {
+        let declared = self
+            .struct_literal_fields(struct_name)
+            .and_then(|fs| fs.get(field))
+            .map(parser_type_to_base_type);
         match declared {
             Some(base) if base != BaseType::Inferred => {
                 self.note_opaque_formal(&base, v);
-                self.cs.add_because(Constraint::TypeIs(v, base.clone()), tagged("NUM-FIELD-DECLARED"));
+                self.cs.add_because(
+                    Constraint::TypeIs(v, base.clone()),
+                    tagged("NUM-FIELD-DECLARED"),
+                );
                 emit_numeric_class_constraint(&mut self.cs, v, &base);
             }
             _ => self.numeric_unmodelled.opaque.push(v),

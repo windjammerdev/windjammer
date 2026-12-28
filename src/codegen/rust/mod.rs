@@ -36,7 +36,6 @@ mod function_formal_parameter_post;
 mod int_formal_scan_extra;
 mod let_statement_context;
 mod declared_type_scope;
-mod struct_literal_scope;
 mod program_facts;
 mod self_field_get_call;
 mod same_crate_callee;
@@ -157,3 +156,6 @@ pub mod method_call_expression_generation;
 pub mod rust_stdlib_annotations;
 pub mod runtime_signatures;
 pub mod stdlib_method_traits;
+
+/// The struct a bare struct literal's name means where it is written, by the declaration in scope there.
+mod struct_literal_scope;

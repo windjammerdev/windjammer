@@ -1,7 +1,10 @@
 //! The solver's struct field table for one file: a dependency crate's struct is keyed `{crate}::{Name}`, and a bare
-//! `Name` means the struct the file's own imports bind it to (`type_inference::import_scope`, the rule IntInference
-//! binds by). A name the file's imports leave ambiguous, or that an inline module binds to a different struct than the
-//! root does, gets no bare key: the solver leaves the literal open and the import-aware per-scope inference decides.
+//! `Name` means the struct the file's root scope binds it to (`type_inference::import_scope`, the rule IntInference
+//! binds by). An inline module that binds the name to another struct (its own `struct`, another crate's by `use`)
+//! gets that struct under its scoped key (`import_scope::scoped_struct_key`), which the solver reads first for a
+//! literal written there, so each literal is typed from the declaration in scope where it is written. A name the root
+//! leaves ambiguous gets no bare key; one an inline module leaves ambiguous gets an empty scoped entry: the solver
+//! leaves those literals open and the import-aware per-scope inference decides (or refuses them).
 
 use crate::parser::ast::types::Type;
 use crate::type_inference::import_scope::{self, ImportResolver, ScopeBindings};
@@ -108,6 +111,22 @@ fn meaning(scope: &ScopeBindings, declared: bool, module: &[String], name: &str)
     scope.bound.get(name).cloned()
 }
 
+/// The declared fields of what `meaning` names: the scope's own struct, a dependency crate's struct, or a project
+/// struct the table holds; None when ambiguous (`?`) or unknown.
+fn scope_fields<'f>(
+    meaning: &str,
+    fields: &'f FieldTypes,
+    crates: &'f CrateStructs,
+) -> Option<&'f HashMap<String, Type>> {
+    if let Some(local) = meaning.strip_prefix("local:") {
+        return fields.get(local.strip_prefix("::").unwrap_or(local));
+    }
+    let by_crate = meaning
+        .split_once("::")
+        .and_then(|(krate, n)| crates.get(krate).and_then(|s| s.get(n)));
+    by_crate.or_else(|| fields.get(meaning))
+}
+
 /// Give a single-file build's generator the dependency crates' structs: by bare name where the crates agree on it
 /// (`metadata::load_merged_external_struct_fields`), and by crate for the solver's per-file table.
 pub(crate) fn set_codegen_crate_structs(
@@ -174,28 +193,30 @@ pub(crate) fn file_crate_struct_updates(
         .filter(|n| !n.contains("::"))
         .collect();
     for name in crate_names {
-        let mut meanings = scopes
-            .iter()
-            .map(|(module, scope, declared)| meaning(scope, declared.contains(name), module, name));
-        let root = meanings.next().flatten();
-        let agreed = meanings.all(|m| m.is_none() || m == root);
-        if root.as_deref().is_some_and(|m| m.starts_with("local:")) && agreed {
-            continue; // the file's own struct: its local table entry stands
+        let mut meanings = scopes.iter().map(|(module, scope, declared)| {
+            (
+                module,
+                meaning(scope, declared.contains(name), module, name),
+            )
+        });
+        let root = meanings.next().and_then(|(_, m)| m);
+        // An inline module that binds the name to another struct (its own, another crate's, or none it can tell
+        // apart) gets its own scoped key, so a literal there never takes the root's struct, nor the root's literal
+        // the module's.
+        for (module, m) in meanings {
+            let Some(m) = m.filter(|m| Some(m) != root.as_ref()) else {
+                continue; // not bound there (Rust gives the module no `Eight`), or bound as at the root
+            };
+            let scoped = scope_fields(&m, fields, crates)
+                .cloned()
+                .unwrap_or_default();
+            updates.push((import_scope::scoped_struct_key(module, name), Some(scoped)));
         }
-        let bare = match root {
-            Some(key) if agreed => {
-                let declared_by_crate = key
-                    .split_once("::")
-                    .and_then(|(krate, n)| crates.get(krate).and_then(|s| s.get(n)));
-                match declared_by_crate {
-                    Some(f) => Some(f.clone()),
-                    None => fields.get(&key).cloned(),
-                }
-            }
-            None if agreed => continue, // not imported: the table's own entry stands
-            _ => None,
-        };
-        updates.push((name.clone(), bare));
+        match root {
+            Some(m) if m.starts_with("local:") => {} // the file's own struct: its local table entry stands
+            Some(m) => updates.push((name.clone(), scope_fields(&m, fields, crates).cloned())),
+            None => {} // not imported at the root: the table's own entry stands
+        }
     }
     updates
 }
@@ -263,17 +284,55 @@ mod tests {
     }
 
     #[test]
-    fn an_inline_module_binding_another_struct_leaves_no_bare_key() {
+    fn an_inline_module_binding_another_struct_gets_its_own_scoped_key() {
         let f = table(
             "use vs::*\nmod m {\n    use ws::Eight\n}\nfn main() {}\n",
             &two_crates(),
         );
-        assert_eq!(a_of(&f, "Eight"), None);
+        let m = import_scope::scoped_struct_key(&["m".to_string()], "Eight");
+        assert_eq!(a_of(&f, "Eight"), Some(Type::Custom("u8".into())));
+        assert_eq!(a_of(&f, &m), Some(Type::Custom("u16".into())));
         let f = table(
             "use vs::*\nmod m {\n    use vs::*\n}\nfn main() {}\n",
             &two_crates(),
         );
         assert_eq!(a_of(&f, "Eight"), Some(Type::Custom("u8".into())));
+        assert!(!f.contains_key(&m), "bound as at the root: no scoped key");
+    }
+
+    #[test]
+    fn a_crate_glob_at_the_root_is_not_displaced_by_a_modules_own_struct() {
+        let source = "use vs::*\nmod foo {\n    pub struct Eight {\n        a: bool,\n    }\n}\nfn main() {}\n";
+        let f = table(source, &two_crates());
+        let foo = import_scope::scoped_struct_key(&["foo".to_string()], "Eight");
+        assert_eq!(a_of(&f, "Eight"), Some(Type::Custom("u8".into())));
+        assert_eq!(a_of(&f, &foo), Some(Type::Bool));
+        assert_eq!(a_of(&f, "foo::Eight"), Some(Type::Bool));
+    }
+
+    #[test]
+    fn a_scoped_key_never_joins_a_suffix_lookup_of_the_bare_name() {
+        let source =
+            "mod foo {\n    pub struct Eight {\n        a: bool,\n    }\n}\nfn main() {}\n";
+        let f = table(source, &two_crates());
+        let foo = import_scope::scoped_struct_key(&["foo".to_string()], "Eight");
+        assert_eq!(a_of(&f, &foo), Some(Type::Bool));
+        let (imported, defining) = (HashMap::new(), HashMap::new());
+        let found = crate::type_inference::struct_field_registry::lookup_struct_field_map(
+            &f, "Eight", &imported, &defining,
+        );
+        assert_eq!(found.and_then(|m| m.get("a")).cloned(), Some(Type::Bool));
+    }
+
+    #[test]
+    fn a_module_two_globs_leave_ambiguous_gets_an_empty_scoped_entry() {
+        let f = table(
+            "use vs::*\nmod m {\n    use vs::*\n    use ws::*\n}\nfn main() {}\n",
+            &two_crates(),
+        );
+        let m = import_scope::scoped_struct_key(&["m".to_string()], "Eight");
+        assert_eq!(a_of(&f, "Eight"), Some(Type::Custom("u8".into())));
+        assert_eq!(f.get(&m), Some(&HashMap::new()));
     }
 
     #[test]

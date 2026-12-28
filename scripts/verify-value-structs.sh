@@ -74,14 +74,16 @@ for pair in "$W a_value_struct_crosses_as_a_tuple_of_its_fields_in_declaration_o
 done
 
 step "1. build + targeted tests"
+# A failing test is reported as a failure first: tc_require counts only "test result: ok" lines, so a red run would
+# otherwise also read as "0 tests ran (the filter matched nothing)".
 cargo test --release --lib -- $LIB_TESTS >"$T/lib.log" 2>&1; tail -5 "$T/lib.log"
-tc_require "$T/lib.log" && grep -q "test result: ok" "$T/lib.log" && ! grep -q "test result: FAILED" "$T/lib.log" || { echo "FAIL: lib tests"; fail=1; }
+! grep -q "test result: FAILED" "$T/lib.log" && tc_require "$T/lib.log" && grep -q "test result: ok" "$T/lib.log" || { echo "FAIL: lib tests"; fail=1; }
 grep -q "a_value_struct_crosses_as_a_tuple_of_its_fields_in_declaration_order" "$T/lib.log" || { echo "FAIL: the value struct wire tests did not run"; fail=1; }
 cargo test --release --test interpreter_rust_crates >"$T/it.log" 2>&1; tail -5 "$T/it.log"
-tc_require "$T/it.log" && grep -q "test result: ok" "$T/it.log" && ! grep -q "test result: FAILED" "$T/it.log" || { echo "FAIL: interpreter_rust_crates"; fail=1; }
+! grep -q "test result: FAILED" "$T/it.log" && tc_require "$T/it.log" && grep -q "test result: ok" "$T/it.log" || { echo "FAIL: interpreter_rust_crates"; fail=1; }
 
 cargo test --release --test all -- int_inference_crate_surface_literals_test:: >"$T/ii.log" 2>&1; tail -5 "$T/ii.log"
-tc_require "$T/ii.log" && grep -q "test result: ok" "$T/ii.log" && ! grep -q "test result: FAILED" "$T/ii.log" || { echo "FAIL: int_inference_crate_surface_literals_test"; fail=1; }
+! grep -q "test result: FAILED" "$T/ii.log" && tc_require "$T/ii.log" && grep -q "test result: ok" "$T/ii.log" || { echo "FAIL: int_inference_crate_surface_literals_test"; fail=1; }
 grep -q "the_build_types_crate_call_and_struct_literals_from_the_surface \.\.\. ok" "$T/ii.log" || { echo "FAIL: the real-build literal width test did not run"; fail=1; }
 grep -q "the_build_takes_a_shared_struct_name_from_the_crate_the_file_imports_by_name \.\.\. ok" "$T/ii.log" || { echo "FAIL: the both-orders real-build test did not run"; fail=1; }
 for name in a_project_struct_with_the_crates_name_does_not_capture_the_crates_literals a_glob_imported_crate_struct_is_not_taken_from_a_project_module_of_the_same_name; do

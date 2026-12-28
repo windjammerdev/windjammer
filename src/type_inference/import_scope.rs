@@ -33,6 +33,14 @@ pub(crate) struct ScopeBindings {
     pub ambiguous: HashMap<String, Vec<String>>,
 }
 
+/// The field-table key of what a bare struct name means inside the inline module `module` when that scope binds it to
+/// another struct than the file's root scope does (its own `struct`, or a `use` of another crate). A literal written
+/// there is typed from this key ahead of the bare one. The braces keep it apart from every real path (`m::Eight`) and
+/// from every `*::Eight` suffix or `m::*` prefix scan of the table: `{m::Eight}`.
+pub(crate) fn scoped_struct_key(module: &[String], name: &str) -> String {
+    format!("{{{}::{name}}}", module.join("::"))
+}
+
 /// The structs `items` declare directly (not in nested modules).
 pub(crate) fn declared_struct_names(items: &[Item<'_>]) -> HashSet<String> {
     items
