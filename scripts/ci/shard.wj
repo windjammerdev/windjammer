@@ -83,11 +83,17 @@ fn uf_find(parent: Vec<int>, i: int) -> int {
 fn bucket_modules(listed: Vec<string>, k: int, n: int) -> Vec<string> {
     let mut idx: HashMap<string, int> = HashMap::new()
     let mut mods: Vec<string> = Vec::new()
+    // test_mod[t]: the index of listed[t]'s module, kept here so the family pass below needs no lookup that could miss
+    let mut test_mod: Vec<int> = Vec::new()
     for t in listed {
         let m = module_of(t)
-        if !idx.contains_key(m) {
-            idx.insert(m, mods.len() as int)
-            mods.push(m)
+        match idx.get(m) {
+            Some(o) => test_mod.push(*o),
+            None => {
+                test_mod.push(mods.len() as int)
+                idx.insert(m, mods.len() as int)
+                mods.push(m)
+            }
         }
     }
     let mut parent: Vec<int> = Vec::new()
@@ -98,7 +104,10 @@ fn bucket_modules(listed: Vec<string>, k: int, n: int) -> Vec<string> {
     }
     // every `::`-closed path segment of a test name, each distinct prefix once: a suffix of it that is a module name ties that module to the test's module
     let mut seen: HashSet<string> = HashSet::new()
+    let mut ti = 0
     for t in listed {
+        let own = test_mod[ti as usize]
+        ti += 1
         let parts = strings.split(t, "::")
         if parts.len() < 2 {
             continue
@@ -108,11 +117,6 @@ fn bucket_modules(listed: Vec<string>, k: int, n: int) -> Vec<string> {
             continue
         }
         seen.insert(prefix)
-        // every listed test's module was indexed above, so the lookup always finds it
-        let own = match idx.get(parts[0]) {
-            Some(o) => *o,
-            None => continue,
-        }
         let mut si = 0
         while si < parts.len() - 1 {
             let seg = parts[si]
@@ -406,7 +410,7 @@ fn failures_list(lines: Vec<string>) -> Vec<string> {
     let mut start: int = -1
     let mut i: int = 0
     while i < lines.len() as int {
-        if lines[i] == "failures:" {
+        if lines[i as usize] == "failures:" {
             start = i
         }
         i += 1
@@ -415,8 +419,8 @@ fn failures_list(lines: Vec<string>) -> Vec<string> {
         return out
     }
     let mut j: int = start + 1
-    while j < lines.len() as int && lines[j].starts_with("    ") && strings.trim(lines[j]).len() > 0 {
-        let nm = strings.trim(lines[j])
+    while j < lines.len() as int && lines[j as usize].starts_with("    ") && strings.trim(lines[j as usize]).len() > 0 {
+        let nm = strings.trim(lines[j as usize])
         if !out.contains(nm) {
             out.push(nm)
         }

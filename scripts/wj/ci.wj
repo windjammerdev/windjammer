@@ -117,12 +117,26 @@ fn out_of(cmd: string) -> string {
     strings.trim(run(cmd).out)
 }
 
-// A temp directory `$TMPDIR/<template>` (or under /tmp) that goes away with this process: the shell that makes it
-// leaves a watcher that removes it (`trap ... EXIT`) once this process is gone, however it ends, so an early return,
-// an error or a signal before the caller's own `rm -rf` leaves nothing behind. "" when it cannot be made.
+// A temp directory `$TMPDIR/<template>` (or under /tmp) that goes away with this process: the shell that makes it leaves a
+// watcher that removes it once this process is gone, however it ends, so an early return, an error or a signal before the
+// caller's own `rm -rf` leaves nothing behind. "" when it cannot be made.
 fn temp_dir(template: string) -> string {
-    out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; d=$(mktemp -d \"$t/" + template + "\") || exit 1; w=$PPID; (trap 'rm -rf \"$d\"' EXIT; while kill -0 $w 2>/dev/null; do sleep 1; done) >/dev/null 2>&1 </dev/null & printf '%s' \"$d\"")
+    temp_dir_for(template, process.pid())
 }
+
+// The shell side of temp_dir: the watcher polls `kill -0 <pid>` and removes the directory once it says the process is gone.
+// - pid is passed in, not the shell's $PPID: under Git-Bash a native wj.exe's child sees $PPID 1, and a watcher of a pid
+//   that is already gone removed the new directory before the caller used it;
+// - "gone" is ESRCH only (EPERM means the process is alive and not ours); a pid of 1 or less, or one that is gone or cannot
+//   be read when the directory is made (a Windows pid that the shell's kill does not know), gets no watcher, and the
+//   caller's own `rm -rf` is the only cleanup;
+// - the watcher also stops once the directory is gone (the caller removed it), and HUP or TERM to it removes the directory
+//   too, since some shells skip an EXIT trap on a signal they do not trap.
+fn temp_dir_for(template: string, pid: int) -> string {
+    out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; d=$(mktemp -d \"$t/" + template + "\") || exit 1; w=" + pid.to_string() + "; " + TEMP_DIR_WATCH + "printf '%s' \"$d\"")
+}
+
+const TEMP_DIR_WATCH: string = "gone() { e=$(LC_ALL=C kill -0 \"$w\" 2>&1) && return 1; case $e in *[Nn]'o such process'*) return 0;; esac; return 1; }; alive() { e=$(LC_ALL=C kill -0 \"$w\" 2>&1) && return 0; case $e in *[Pp]'ermitted'*|*EPERM*) return 0;; esac; return 1; }; if [ \"$w\" -gt 1 ] 2>/dev/null && alive; then (trap 'rm -rf \"$d\"' EXIT; trap 'exit 1' HUP TERM; while [ -d \"$d\" ] && ! gone; do sleep 1; done) >/dev/null 2>&1 </dev/null & fi; "
 
 fn git_in(dir: string, args: string) -> Out {
     run("git -C " + quote(dir) + " " + args)
@@ -3551,12 +3565,71 @@ fn run_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return ok
     }
+    if name == "td1" || name == "td2" || name == "td3" || name == "td4" {
+        return temp_dir_case(name)
+    }
     say("unknown selftest case " + name)
     false
 }
 
+fn dir_there(d: string) -> int {
+    if d != "" && run("test -d " + quote(d)).status == 0 { 1 } else { 0 }
+}
+
+// watcher shells of temp dirs made from `tag`: their command line holds the template ([x] keeps pgrep from matching itself)
+fn watchers_of(tag: string) -> int {
+    let pat = "wj-ci-st-" + tag[0..tag.len() - 1].to_string() + "[" + tag[tag.len() - 1..tag.len()].to_string() + "]"
+    let n = out_of("pgrep -f " + quote(pat) + " | wc -l | tr -d ' '")
+    n.parse::<int>().unwrap_or(-1)
+}
+
+// temp_dir and its watcher (td1: this process; td2: a pid that is 1 or already gone; td3: a pid that exits later; td4: a signal)
+fn temp_dir_case(name: string) -> bool {
+    if name == "td1" {
+        let d = temp_dir("wj-ci-st-td1.XXXXXX")
+        run("sleep 2")
+        let mut ok = show("td1", "a temp dir of this running process is still there 2 s later", 1, dir_there(d), d)
+        ok = show("td1", "it has a watcher", 1, if watchers_of("td1") > 0 { 1 } else { 0 }, "") && ok
+        run("rm -rf " + quote(d))
+        run("sleep 2")
+        return show("td1", "the watcher stops once the caller removed the directory", 0, watchers_of("td1"), "") && ok
+    }
+    if name == "td2" {
+        // the Git-Bash shape: the watched pid is 1, or a process that has already exited; the directory must outlive the
+        // caller's use of it (an early removal is the bug), and no watcher is left behind
+        let gone_pid = out_of("true & p=$!; wait $p; echo $p").parse::<int>().unwrap_or(0)
+        let one = temp_dir_for("wj-ci-st-td2.XXXXXX", 1)
+        let late = temp_dir_for("wj-ci-st-td2.XXXXXX", gone_pid)
+        run("sleep 2")
+        let mut ok = show("td2", "the exited process had a real pid", 1, if gone_pid > 1 { 1 } else { 0 }, gone_pid.to_string())
+        ok = show("td2", "watching pid 1: the directory is still there 2 s later", 1, dir_there(one), one) && ok
+        ok = show("td2", "watching a pid that has already exited: the directory is still there 2 s later", 1, dir_there(late), late) && ok
+        ok = show("td2", "and neither has a watcher", 0, watchers_of("td2"), "") && ok
+        run("rm -rf " + quote(one) + " " + quote(late))
+        return ok
+    }
+    if name == "td3" {
+        let pid = out_of("sleep 2 >/dev/null 2>&1 </dev/null & echo $!").parse::<int>().unwrap_or(0)
+        let d = temp_dir_for("wj-ci-st-td3.XXXXXX", pid)
+        let mut ok = show("td3", "the directory is there while the watched process runs", 1, dir_there(d), d)
+        run("i=0; while [ -d " + quote(d) + " ] && [ $i -lt 10 ]; do sleep 1; i=$((i+1)); done")
+        ok = show("td3", "it is removed once the watched process has exited", 0, dir_there(d), d) && ok
+        run("rm -rf " + quote(d))
+        return ok
+    }
+    // td4: SIGTERM to the watcher (a process-group TERM) still removes the directory
+    let pid = out_of("sleep 30 >/dev/null 2>&1 </dev/null & echo $!").parse::<int>().unwrap_or(0)
+    let d = temp_dir_for("wj-ci-st-td4.XXXXXX", pid)
+    let mut ok = show("td4", "the watcher is running", 1, if watchers_of("td4") > 0 { 1 } else { 0 }, d)
+    run("pkill -TERM -f 'wj-ci-st-td[4]'")
+    run("i=0; while [ -d " + quote(d) + " ] && [ $i -lt 5 ]; do sleep 1; i=$((i+1)); done")
+    ok = show("td4", "TERM to the watcher removes the directory", 0, dir_there(d), d) && ok
+    run("kill " + pid.to_string() + " 2>/dev/null; rm -rf " + quote(d))
+    ok
+}
+
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "bw6", "bwg", "bwg2", "bwg3", "bwg4", "bwg5", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "o1", "o3", "z1", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "pb3", "l1", "l2", "h1", "sc1", "sp1", "e2", "e3", "e4", "h2", "pd1", "pm1", "bwg6", "g8p", "g8q", "hc1", "hc2", "hs1"]
+    ["e1", "b0", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "bw6", "bwg", "bwg2", "bwg3", "bwg4", "bwg5", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "o1", "o3", "z1", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "pb3", "l1", "l2", "h1", "sc1", "sp1", "e2", "e3", "e4", "h2", "pd1", "pm1", "bwg6", "g8p", "g8q", "hc1", "hc2", "hs1", "td1", "td2", "td3", "td4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
