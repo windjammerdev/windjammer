@@ -72,6 +72,17 @@ fn read_line(s: &mut Session) -> Result<String, String> {
 
 const AGENT_OBS_PREFIX: &str = "@AGENT OBS ";
 
+/// The program name `wj` names the running toolchain (this executable), not whatever `wj` a PATH holds: the grant
+/// `--allow process=wj` is for the tool the program runs under, which need not be on the PATH. The compiled runtime
+/// resolves it the same way (`resolve_program` in `windjammer-runtime`'s `subprocess.rs`, fed `WJ_TOOLCHAIN_EXE` by
+/// `wj run --compiled`). When the executable cannot be found `wj` is an error, never a PATH lookup.
+fn resolve_program(name: &str) -> Result<std::path::PathBuf, String> {
+    if name != "wj" {
+        return Ok(std::path::PathBuf::from(name));
+    }
+    std::env::current_exe().map_err(|e| format!("spawn wj: cannot find the running wj toolchain: {e}"))
+}
+
 pub fn register(r: &mut Registry) {
     r.type_name("SubprocessHandle");
     r.func("subprocess::invalid_handle", |_, _| Ok(handle(0)));
@@ -83,9 +94,16 @@ pub fn register(r: &mut Registry) {
             .iter()
             .map(|v| if let Value::Str(s) = v { (**s).clone() } else { String::new() })
             .collect();
-        let exe = match crate::interpreter::process_core::program_to_run(it.current_dir_io().ok().as_deref(), program.as_str(), &args) {
-            Ok(p) => p,
-            Err(e) => return Ok(Value::err(Value::str(format!("spawn {}: {}", program, e)))),
+        let exe = if program.as_str() == "wj" {
+            match resolve_program(program.as_str()) {
+                Ok(exe) => exe,
+                Err(e) => return Ok(Value::err(Value::str(e))),
+            }
+        } else {
+            match crate::interpreter::process_core::program_to_run(it.current_dir_io().ok().as_deref(), program.as_str(), &args) {
+                Ok(p) => p,
+                Err(e) => return Ok(Value::err(Value::str(format!("spawn {}: {}", program, e)))),
+            }
         };
         let mut cmd = std::process::Command::new(exe);
         it.start_in_cwd(&mut cmd);
