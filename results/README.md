@@ -85,7 +85,7 @@ share, never an average.
 | `io_interp_s`, `io_rust_s` | `values` | the same for the library and I/O workloads |
 | `workloads.<row>.interp`, `.rust`, `.compiled_wj`, `.node` | one machine's file | `steady_s`; per process `process_steady_s`, `spread_pct` and `settled_at` (the first iteration within 15% of the steady figure); `wall_s`; `outside_iterations_s`; and `processes`, the raw `iter_ns` and `checksums` with the `seed` |
 | `workloads.<row>.interp_pct_of_rust`, `.interp_pct_of_compiled_wj`, `.compiled_wj_pct_of_rust`, `.interp_pct_of_node` | one machine's file | one program's speed as a percent of another's |
-| `workloads.<row>.compile` | one machine's file | `interp_front_end_s` (what an interpreted process spends outside its iterations: start, parse, check, resolve) `cargo_release_s` (building the Rust twin), and `wj_build_s` and `wj_cargo_release_s` (the two steps of building the Windjammer program) |
+| `workloads.<row>.compile` | one machine's file | `interp_front_end_s` (what an interpreted process spends outside its iterations: start, parse, check, resolve), `cargo_release_s` (building the Rust twin), and `wj_build_s` and `wj_cargo_release_s` (the two steps of building the Windjammer program) |
 | `protocol` | one machine's file | `iterations`, `warmup` and `processes` of the run |
 | `kernels.compute`, `kernels.io` | one machine's file | the kernel names in each class |
 | `machine`, `machine_id` | top level | the machine's label in `BENCH_MACHINES`, or `unlisted-` and the start of its id, never its host name; and the id, a one-way hash of the operating system's own |
