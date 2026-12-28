@@ -164,8 +164,8 @@ pub fn show() -> i32 {
 }
 
 /// A lowercase module-qualified call whose signature is found only under another module's key (`render::draw_label`
-/// registered for the call `ffi::draw_label`) is decided by that signature's declared `is_extern`, exactly as an
-/// exact match is: an extern declaration keeps its FFI conversion.
+/// registered for the call `ffi::draw_label`) is decided by that signature's declared `is_extern`: an extern
+/// declaration makes it an `unsafe` call.
 #[test]
 fn a_qualified_call_matched_under_another_modules_key_follows_the_declared_extern() {
     let source = r#"
@@ -177,10 +177,13 @@ pub fn show() -> i32 {
         source,
         &[("render::draw_label", text_fn_sig("draw_label", true, None))],
     );
-    assert_keeps_ffi_conversion(&generated, "hello");
+    assert!(
+        generated.contains("(unsafe { ffi::draw_label("),
+        "an extern declaration makes the call unsafe. Got:\n{generated}"
+    );
 }
 
-/// The same shape with a non-extern declaration never gets an FFI conversion.
+/// The same shape with a non-extern declaration is a plain call: no `unsafe`, no FFI conversion.
 #[test]
 fn a_qualified_call_matched_under_another_modules_key_follows_a_non_extern_declaration() {
     let source = r#"
@@ -193,7 +196,7 @@ pub fn show() -> i32 {
         &[("render::draw_label", text_fn_sig("draw_label", false, None))],
     );
     assert!(
-        !generated.contains("string_to_ffi"),
-        "a non-extern declaration gets no FFI conversion. Got:\n{generated}"
+        !generated.contains("unsafe") && !generated.contains("string_to_ffi"),
+        "a non-extern declaration makes a plain call. Got:\n{generated}"
     );
 }
