@@ -1,11 +1,14 @@
 # Claude Code skill pack
 
-Copy this directory to `.claude/skills/windjammer/` in your project (or `~/.claude/skills/windjammer/`):
+`wj new` writes this skill (and `AGENTS.md`) into every new project. For an existing project, run:
 
 ```bash
-mkdir -p .claude/skills/windjammer
-cp SKILL.md ../WINDJAMMER_FOR_AGENTS.md ../WINDJAMMER_REFERENCE.md .claude/skills/windjammer/
+wj agent install
 ```
+
+It writes `.claude/skills/windjammer/SKILL.md` and `AGENTS.md`, and running it again changes nothing. The skill is refreshed on every run; an `AGENTS.md` you have edited is kept unless you pass `--force`. Both files are embedded in the `wj` binary from `docs/agent/`, so they always match the installed version.
+
+To install by hand instead, copy `SKILL.md` to `.claude/skills/windjammer/` (or `~/.claude/skills/windjammer/`).
 
 ## MCP server (for clients without a shell)
 

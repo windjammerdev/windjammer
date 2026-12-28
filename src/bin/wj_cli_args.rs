@@ -23,6 +23,16 @@ pub enum Commands {
         /// Project template (cli, web, lib, wasm)
         #[arg(short, long, default_value = "cli")]
         template: String,
+
+        /// Do not write AGENTS.md and the `windjammer` agent skill into the new project
+        #[arg(long)]
+        no_agent_files: bool,
+    },
+
+    /// Agent guidance for a project (AGENTS.md and the `windjammer` skill)
+    Agent {
+        #[command(subcommand)]
+        action: AgentCommand,
     },
 
     /// Build a Windjammer project
@@ -1008,6 +1018,20 @@ pub enum McpCommand {
 }
 
 #[derive(Subcommand)]
+pub enum AgentCommand {
+    /// Write or refresh AGENTS.md and .claude/skills/windjammer/SKILL.md (running it again changes nothing)
+    Install {
+        /// Project directory (default: the current directory)
+        #[arg(value_name = "PATH", default_value = ".")]
+        path: PathBuf,
+
+        /// Also replace an AGENTS.md that differs from the shipped one (the skill is always refreshed)
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Subcommand)]
 pub enum CacheCommand {
     /// Print the shared (or --verify) Cargo target directory
     Path {
@@ -1015,8 +1039,21 @@ pub enum CacheCommand {
         #[arg(long)]
         verify: bool,
     },
-    /// Show cache sizes and free disk
+    /// Show this cache's sizes, then every cache root on the machine, their total, the budget and free disk
     Status,
+    /// Bring every cache root on the machine under the budget now (runs by itself once a day; never touches a root a build is using)
+    Gc {
+        /// Show what would be removed without deleting anything
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Also register this cache root from before wj kept an index (repeatable), dated by its own files, so the GC covers it
+        #[arg(long, value_name = "DIR")]
+        adopt: Vec<std::path::PathBuf>,
+    },
+    /// The automatic GC every wj invocation may start: runs only if none ran within the day, quiet, result in the GC log
+    #[command(name = "gc-daily", hide = true)]
+    GcDaily,
     /// Reclaim space (old incremental; aggressive when disk is low)
     Prune {
         /// Also clear debug incremental trees when reclaiming
