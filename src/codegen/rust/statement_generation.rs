@@ -1287,8 +1287,8 @@ impl<'ast> CodeGenerator<'ast> {
         {
             if let Expression::Identifier { name, .. } = &**function {
                 if name == "Some" && arguments.len() == 1 {
-                    let inner_str = self.generate_expression_immut(arguments[0].1);
-                    return Some(inner_str);
+                    // No immutable form (a struct literal): `None`, so the field is just taken.
+                    return self.generate_expression_immut(arguments[0].1);
                 }
             }
         }

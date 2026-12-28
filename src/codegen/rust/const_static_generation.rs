@@ -61,16 +61,6 @@ impl<'ast> CodeGenerator<'ast> {
         output
     }
 
-    /// A const/static initializer: the immutable path when it covers every node, else the full generator
-    /// (struct and map literals, macros, blocks).
-    fn generate_const_initializer(&mut self, value: &Expression<'ast>) -> String {
-        if Self::immut_supports(value) {
-            self.generate_expression_immut(value)
-        } else {
-            self.generate_expression(value)
-        }
-    }
-
     /// A module-level `const`/`static` declaration line (top level or inside an inline `mod`).
     pub(in crate::codegen::rust) fn generate_const_or_static_item(&mut self, item: &Item<'ast>) -> String {
         match item {
@@ -82,11 +72,12 @@ impl<'ast> CodeGenerator<'ast> {
                 } else {
                     self.type_to_rust(type_)
                 };
-                format!("{pub_prefix}const {name}: {rust_type} = {};\n", self.generate_const_initializer(value))
+                let v = self.generate_initializer(value);
+                format!("{pub_prefix}const {name}: {rust_type} = {v};\n")
             }
             Item::Static { name, mutable, type_, value, .. } => {
                 let ty = self.type_to_rust(type_);
-                let v = self.generate_const_initializer(value);
+                let v = self.generate_initializer(value);
                 if *mutable {
                     format!("static mut {name}: {ty} = {v};\n")
                 } else {

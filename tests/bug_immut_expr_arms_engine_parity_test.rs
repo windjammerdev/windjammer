@@ -13,7 +13,8 @@
 
 //! Parity: casts, unary operands and receivers in `const`/`static` initializers survive codegen.
 //! The const path used to emit `true` for any expression it did not handle (a cast became `true`),
-//! and dropped the grouping under a unary minus or a method receiver.
+//! and dropped the grouping under a unary minus or a method receiver. Attribute arguments and
+//! test-case arguments that have no immutable form (macros, struct literals) take the full generator.
 
 use std::fs;
 use std::path::Path;
@@ -230,5 +231,72 @@ fn invariant_condition_keeps_closure() {
     assert!(
         !line.contains("invariant(true"),
         "placeholder in invariant:\n{line}"
+    );
+}
+
+const COMMAND_MACRO_ARG: &str = r#"
+@command(name: "tool", version: env!("CARGO_PKG_VERSION"))
+struct Args {
+    verbose: bool,
+}
+
+fn main() {
+}
+"#;
+
+// A macro attribute argument has no immutable form: the struct path now takes the full generator.
+// It used to emit `version = compile_error!(..)` in the `#[command(..)]` line.
+#[test]
+fn command_attribute_macro_argument_is_emitted() {
+    let tmp = TempDir::new().unwrap();
+    write_files(tmp.path(), &[("main.wj", COMMAND_MACRO_ARG)]);
+    let rs = emitted(tmp.path());
+    let line = rs
+        .lines()
+        .find(|l| l.starts_with("#[command("))
+        .unwrap_or_else(|| panic!("no #[command] attribute:\n{rs}"));
+    assert!(
+        line.contains("version = env!(") && line.contains("CARGO_PKG_VERSION"),
+        "macro argument lost in #[command]:\n{line}"
+    );
+    assert!(
+        !rs.contains("compile_error!"),
+        "compile_error! emitted:\n{rs}"
+    );
+}
+
+const TEST_CASE_STRUCT_ARG: &str = r#"
+struct Point {
+    x: int,
+    y: int,
+}
+
+@test_cases([Point { x: 1, y: 2 }])
+fn sums(p: Point) {
+    assert_eq(p.x + p.y, 3)
+}
+
+fn main() {
+}
+"#;
+
+// A struct-literal test-case argument takes the full generator.
+// The case used to call `sums_impl(compile_error!(..))`.
+#[test]
+fn test_case_struct_literal_argument_is_emitted() {
+    let tmp = TempDir::new().unwrap();
+    write_files(tmp.path(), &[("main.wj", TEST_CASE_STRUCT_ARG)]);
+    let rs = emitted(tmp.path());
+    let line = rs
+        .lines()
+        .find(|l| l.contains("sums_impl(") && !l.contains("fn sums_impl"))
+        .unwrap_or_else(|| panic!("no test-case call:\n{rs}"));
+    assert!(
+        line.contains("Point {"),
+        "struct literal lost in test case:\n{line}"
+    );
+    assert!(
+        !rs.contains("compile_error!"),
+        "compile_error! emitted:\n{rs}"
     );
 }

@@ -220,7 +220,7 @@ impl<'ast> CodeGenerator<'ast> {
         // Handle @property_test
         if let Some(prop_decorator) = property_test_decorator {
             let iterations = if let Some((_, expr)) = prop_decorator.arguments.first() {
-                self.generate_expression_immut(expr)
+                self.generate_initializer(expr)
             } else {
                 "100".to_string()
             };
@@ -276,9 +276,9 @@ impl<'ast> CodeGenerator<'ast> {
 
             for (key, expr) in &test_dec.arguments {
                 if key == "setup" {
-                    setup_fn = Some(self.generate_expression_immut(expr));
+                    setup_fn = Some(self.generate_initializer(expr));
                 } else if key == "teardown" {
-                    teardown_fn = Some(self.generate_expression_immut(expr));
+                    teardown_fn = Some(self.generate_initializer(expr));
                 }
             }
 
@@ -335,7 +335,7 @@ impl<'ast> CodeGenerator<'ast> {
         let needs_timeout = timeout_decorator.is_some();
         if needs_timeout {
             let timeout_ms = if let Some((_, expr)) = timeout_decorator.unwrap().arguments.first() {
-                self.generate_expression_immut(expr)
+                self.generate_initializer(expr)
             } else {
                 "1000".to_string()
             };
@@ -570,7 +570,7 @@ impl<'ast> CodeGenerator<'ast> {
     /// First argument to `@profile("…")` as a Rust `&'static str` expression.
     fn profile_decorator_static_name_expr(&mut self, dec: &Decorator<'ast>) -> String {
         if let Some((_, expr)) = dec.arguments.first() {
-            self.generate_expression_immut(expr)
+            self.generate_initializer(expr)
         } else {
             "\"unnamed\"".to_string()
         }
