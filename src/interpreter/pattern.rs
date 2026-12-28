@@ -156,7 +156,15 @@ impl Interpreter {
                 Value::Unit => pats.is_empty(),
                 _ => false,
             },
-            Pattern::EnumVariant(name, binding) => self.match_variant(name, binding, v, place, by_ref, binds),
+            Pattern::EnumVariant(name, binding) => {
+                if self.match_variant(name, binding, v, place, by_ref, binds) {
+                    return true;
+                }
+                // A path with no payload parses as a unit variant; one that names a `const`
+                // (`crate::m::NAME`, `m::NAME`) is compared by value. Only a failed variant test asks.
+                matches!(binding, EnumPatternBinding::None)
+                    && self.const_pattern_eq(name, v) == Some(true)
+            }
         }
     }
 

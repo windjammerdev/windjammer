@@ -31,8 +31,14 @@ fn arm_kind(it: &Interpreter, arm: &'static MatchArm<'static>) -> Option<Arm> {
     Some(match &arm.pattern {
         Pattern::Wildcard => Arm::Any,
         // `Some(NAME)` with a const `NAME` anywhere is a value test, not a binding: leave it to the engine
-        Pattern::EnumVariant(n, P::Single(x)) if (n == "Some" || n == "Option::Some") && !it.any_const_named(x) => Arm::Some(Some(x.as_str())),
-        Pattern::EnumVariant(n, P::Wildcard) if n == "Some" || n == "Option::Some" => Arm::Some(None),
+        Pattern::EnumVariant(n, P::Single(x))
+            if (n == "Some" || n == "Option::Some") && !it.any_const_named(x) =>
+        {
+            Arm::Some(Some(x.as_str()))
+        }
+        Pattern::EnumVariant(n, P::Wildcard) if n == "Some" || n == "Option::Some" => {
+            Arm::Some(None)
+        }
         Pattern::EnumVariant(n, P::None) if n == "None" || n == "Option::None" => Arm::None,
         Pattern::Identifier(n) if n == "None" => Arm::None,
         _ => return None,
@@ -62,7 +68,10 @@ impl Lo<'_, '_> {
     /// arms are expressions; `Some(Some(v))` is its value); otherwise a statement (`Some(None)`).
     pub(super) fn map_match(&mut self, value: E, arms: &'static [MatchArm<'static>], want_value: bool) -> Option<Option<Val>> {
         let (slot, elem, key) = self.map_lookup(value)?;
-        let kinds: Vec<Arm> = arms.iter().map(|a| arm_kind(&*self.it, a)).collect::<Option<_>>()?;
+        let kinds: Vec<Arm> = arms
+            .iter()
+            .map(|a| arm_kind(&*self.it, a))
+            .collect::<Option<_>>()?;
         // the arm taken when the key is present, and when it is absent (the first arm that matches, as the walker)
         let some_at = kinds.iter().position(|k| matches!(k, Arm::Some(_) | Arm::Any))?;
         let none_at = kinds.iter().position(|k| matches!(k, Arm::None | Arm::Any))?;

@@ -75,9 +75,19 @@ pub(super) fn match_stmt(cx: &mut Cx, value: E, arms: &'static [MatchArm<'static
         cx.leave();
         let (body, r) = body?;
         by_ref |= r;
-        compiled.push(Arm { pat: &arm.pattern, slots, plain, guard, body });
+        compiled.push(Arm {
+            pat: &arm.pattern,
+            slots,
+            plain,
+            guard,
+            body,
+        });
     }
-    let fast = lookup.zip(arms.iter().map(|a| opt_arm(cx.it, cx.module, a)).collect::<Option<Vec<Opt>>>());
+    let fast = lookup.zip(
+        arms.iter()
+            .map(|a| opt_arm(cx.it, cx.module, a))
+            .collect::<Option<Vec<Opt>>>(),
+    );
     let code: Code = Box::new(move |it, b| {
         it.fast.matchval += !by_ref as u64;
         if let Some((get, kinds)) = &fast {
@@ -158,8 +168,14 @@ fn opt_arm(it: &Interpreter, module: usize, arm: &MatchArm<'static>) -> Option<O
     }
     match &arm.pattern {
         Pattern::Wildcard => Some(Opt::Any),
-        Pattern::EnumVariant(n, P::Single(b)) if (n == "Some" || n == "Option::Some") && it.pattern_const(module, b).is_none() => Some(Opt::Some(true)),
-        Pattern::EnumVariant(n, P::Wildcard) if n == "Some" || n == "Option::Some" => Some(Opt::Some(false)),
+        Pattern::EnumVariant(n, P::Single(b))
+            if (n == "Some" || n == "Option::Some") && it.pattern_const(module, b).is_none() =>
+        {
+            Some(Opt::Some(true))
+        }
+        Pattern::EnumVariant(n, P::Wildcard) if n == "Some" || n == "Option::Some" => {
+            Some(Opt::Some(false))
+        }
         Pattern::EnumVariant(n, P::None) if n == "None" || n == "Option::None" => Some(Opt::None),
         // a bare `None` parses as an identifier, which the walker matches as the unit variant
         Pattern::Identifier(n) if n == "None" => Some(Opt::None),
@@ -220,7 +236,12 @@ fn stmt_reads_only(s: &Statement<'static>, names: &[&str]) -> bool {
 
 /// Is `n` named in `p` only as an identifier pattern the walker matches as a value (`match_pattern`:
 /// `None` or a known enum variant name), so the arm binds nothing by that name?
-pub(super) fn value_pattern(it: &Interpreter, module: usize, p: &'static Pattern<'static>, n: &str) -> bool {
+pub(super) fn value_pattern(
+    it: &Interpreter,
+    module: usize,
+    p: &'static Pattern<'static>,
+    n: &str,
+) -> bool {
     // a name declared `const` is compared by value, never bound
     let konst = it.pattern_const(module, n).is_some();
     if n != "None" && !it.is_known_variant_name(n) && !konst {
