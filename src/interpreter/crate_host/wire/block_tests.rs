@@ -265,6 +265,7 @@ fn block_host_runtime_agrees_with_the_interpreter_constants() {
 #[ignore = "run by scripts/verify-wire-blocks.sh"]
 fn block_dump_host_for_rustc() {
     let path = std::env::temp_dir().join("wj-wire-blocks-host.rs");
-    let src = super::super::gen::host_source_with_copy("k", &[], &[]) + include_str!("host_block_tests.in");
+    let src = super::super::gen::host_source_with_copy("k", &[], &[])
+        + include_str!("host_block_tests.in");
     std::fs::write(path, src).unwrap();
 }

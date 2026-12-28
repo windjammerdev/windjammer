@@ -582,7 +582,10 @@ mod tests {
             Entry::Run,
             &["fn main() { probe::open(\"x\") }\n".to_string()],
         );
-        assert!(!run.is_empty() && !gen::host_source_with_copy("k", &run, &[]).contains("probe_testing"));
+        assert!(
+            !run.is_empty()
+                && !gen::host_source_with_copy("k", &run, &[]).contains("probe_testing")
+        );
     }
 
     #[test]

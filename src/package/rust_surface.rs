@@ -458,7 +458,13 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
         if values.iter().any(|v| &v.name == t) {
             problems.push(SurfaceProblem { line: 0, message: format!("`impl {t}` for `{t}::{}`: `{t}` is a value struct (it has fields); only opaque types (`pub struct {t} {{}}`) have methods on a surface", f.name) });
         } else if !types.contains(t) {
-            problems.push(SurfaceProblem { line: 0, message: format!("`impl {t}` for `{t}::{}`: declare the type first (`pub struct {t} {{}}`)", f.name) });
+            problems.push(SurfaceProblem {
+                line: 0,
+                message: format!(
+                    "`impl {t}` for `{t}::{}`: declare the type first (`pub struct {t} {{}}`)",
+                    f.name
+                ),
+            });
         }
     }
     let mut seen: Vec<&str> = Vec::new();
