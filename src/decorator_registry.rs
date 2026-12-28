@@ -72,6 +72,9 @@ decorator_kinds! {
     Compute => "compute",
     Uniform => "uniform",
     Storage => "storage",
+    // device kernels: checked by the kernel front end (src/kernel), never Rust attributes
+    Kernel => "kernel",
+    Tile => "tile",
     // std surface documentation
     Example => "example",
 }
@@ -114,7 +117,7 @@ impl DecoratorRegistry {
             wrapping_decorators: names(&[K::Timeout, K::Bench, K::Profile, K::Requires, K::Ensures, K::PropertyTest, K::Invariant]),
             wasm_only_decorators: names(&[K::Export]),
             // consumed by the compiler: `@pure` / `@uses(..)` declare effects (ADR-0021), never Rust attributes
-            internal_decorators: names(&[K::Async, K::Durable, K::Pure, K::Uses]),
+            internal_decorators: names(&[K::Async, K::Durable, K::Pure, K::Uses, K::Kernel, K::Tile]),
         }
     }
 
@@ -219,6 +222,18 @@ mod tests {
         let reg = DecoratorRegistry::new();
         assert!(!reg.should_skip_for_backend("export", CompilationTarget::Wasm));
         assert!(reg.should_skip_for_backend("export", CompilationTarget::Rust));
+    }
+
+    #[test]
+    fn kernel_and_tile_are_internal_not_shader_stages() {
+        let reg = DecoratorRegistry::new();
+        for name in ["kernel", "tile"] {
+            assert!(reg.is_internal_decorator(name), "{name}");
+            assert!(!reg.is_gpu_decorator(name), "{name} must not route a file to the WGSL path");
+            assert!(reg.should_skip_for_backend(name, CompilationTarget::Rust), "{name}");
+        }
+        assert_eq!(DecoratorKind::from_name("kernel"), Some(DecoratorKind::Kernel));
+        assert_eq!(DecoratorKind::from_name("tile"), Some(DecoratorKind::Tile));
     }
 
     #[test]
