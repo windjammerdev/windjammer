@@ -9,7 +9,7 @@
 
 use super::project;
 use super::sources::SourceFile;
-use crate::parser::{Item, Program};
+use crate::parser::{FunctionDecl, Item, Program};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -145,7 +145,17 @@ pub fn start_of(entry: &Path, has_main: impl FnOnce() -> bool) -> Start {
 
 /// Whether the file's items declare `fn main`.
 pub fn declares_main(items: &[Item<'_>]) -> bool {
-    items.iter().any(|i| matches!(i, Item::Function { decl, .. } if decl.name == "main" && decl.parent_type.is_none()))
+    entry_function(items).is_some()
+}
+
+/// The function a program starts at: the `fn main` its root items declare. One inside a `mod` is an ordinary function.
+pub fn entry_function<'p, 'ast>(items: &'p [Item<'ast>]) -> Option<&'p FunctionDecl<'ast>> {
+    items.iter().find_map(|i| match i {
+        Item::Function { decl, .. } if decl.name == "main" && decl.parent_type.is_none() => {
+            Some(decl)
+        }
+        _ => None,
+    })
 }
 
 /// One file read and parsed for its `use` / `mod` items only.
