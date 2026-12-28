@@ -32,6 +32,9 @@ checker (`Reach::Build`, every file a build or a run can load) and the interpret
 `sources::package_crate_root`: the package and crate root a test file runs in, for the interpreter and `wj test`'s checks.
 `project::{resolve_run_target, bin_targets, find_manifest_dir}`: go-style `wj run` discovery (`wj.toml` upward,
 `--bin`, `cmd/<name>/main.wj`, `src/bin/<name>.wj`), shared by interpreted and compiled runs.
+`type_declarations::{TypeDeclarations, imports_std_json}`: every struct and enum of a program by declaring module and
+each module's imports, so a type name written in a module resolves to the declaration rustc would pick; read by the
+serde derive (codegen) and built by both compiled builds (`compiler::serde_scope`).
 `project::{entry_module_roots, script_module_roots, is_crate_root_entry}`: where a single-file run or build looks its
 modules up (a crate root owns its directory; a script also reaches its package), shared by the interpreter's
 `script_sources` and the compiler's `lone_script_modules`.

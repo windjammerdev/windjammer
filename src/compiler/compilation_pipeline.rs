@@ -214,7 +214,12 @@ pub fn build_project_with_config(
             Ok((file, parser, program))
         })
         .collect::<Result<Vec<_>>>()?;
-    let shapes = super::serde_scope::shapes_of(parsed.iter().map(|(_, _, program)| program));
+    let shapes = super::serde_scope::shapes_of(parsed.iter().map(|(file, _, program)| {
+        (
+            super::lone_script_modules::module_path_of(path, file),
+            program,
+        )
+    }));
     for (file, _parser, program) in &parsed {
         let file: &PathBuf = file;
         if let Err(e) = super::emit_parser_warnings(_parser) {
@@ -304,8 +309,10 @@ pub fn build_project_with_config(
         codegen.set_config(config.clone());
         if shapes.uses_json {
             codegen.set_serde_available(true);
-            codegen.set_global_struct_field_types(shapes.struct_fields.clone());
-            codegen.set_global_enum_variant_types(shapes.enum_variants.clone());
+            codegen.set_type_declarations(
+                shapes.declarations.clone(),
+                super::lone_script_modules::module_path_of(path, file),
+            );
         }
         codegen.set_global_signature_registry(std::sync::Arc::new(global_signatures.clone()));
         super::lone_script_modules::set_file(&mut codegen, file, path, &wj_files, library, config)?;

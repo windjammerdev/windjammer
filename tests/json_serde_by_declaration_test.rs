@@ -17,7 +17,8 @@
 //!   file without `use std::json` is derived exactly when the struct that holds it is
 //!   (`src/compiler/serde_scope.rs`, wired in `compilation_pipeline.rs`).
 //! - A type qualifies when every member does, as a fixed point over all modules, so mutually recursive types
-//!   qualify together (`src/codegen/rust/trait_derivation.rs`).
+//!   qualify together (`src/codegen/rust/trait_derivation.rs`). A member type is the declaration its module
+//!   resolves (`src/module_system/type_declarations.rs`): two modules' `Config` are two types.
 //! - An enum-only module gets its derives and the serde import together: the import follows the derives emitted
 //!   (`program_generation.rs`).
 //! - Typed JSON on a type holding a function member is `WJ0224` in `wj check`, `wj build` and `wj run --interpret`,
@@ -208,4 +209,41 @@ fn the_std_json_call_still_reports_beside_a_bound_json() {
     let check = Command::new(WJ).env("NO_COLOR", "1").args(["check", "--json"]).arg(&main).output().unwrap();
     let t = output(&check);
     assert_eq!(t.matches("\"code\": \"WJ0224\"").count(), 1, "exactly the std call must report WJ0224:\n{t}");
+}
+
+/// Fails if a holder's member type is found by its bare name: two modules each declare a `Config`, one holding a
+/// function and one plain, and each holder imports one of them. The holder of the plain `Config` derives serde and
+/// the holder of the other does not, whichever file is read first (the two layouts swap the files' names).
+#[test]
+fn two_modules_declaring_the_same_name_are_two_types() {
+    let with_fn = "pub struct Config {\n    pub name: string,\n    pub run: fn(int) -> int,\n}\n";
+    let plain = "pub struct Config {\n    pub name: string,\n}\n";
+    for (fn_module, plain_module) in [("aa", "bb"), ("bb", "aa")] {
+        let holders = format!("use crate::{plain_module}::Config\n\npub struct UsesPlain {{\n    pub config: Config,\n}}\n");
+        let fn_holders = format!("use crate::{fn_module}::Config\n\npub struct UsesFn {{\n    pub config: Config,\n}}\n");
+        let main = format!("use std::json\nuse crate::holders::UsesPlain\nuse crate::fn_holders::UsesFn\n\n{MAIN_JSON}");
+        let out = transpile(&[
+            ("main.wj", &main),
+            (&format!("{fn_module}.wj"), with_fn),
+            (&format!("{plain_module}.wj"), plain),
+            ("holders.wj", &holders),
+            ("fn_holders.wj", &fn_holders),
+        ]);
+        let layout = format!("function Config in {fn_module}, plain Config in {plain_module}");
+        assert!(has_serde(&out["holders"], "UsesPlain"), "{layout}: UsesPlain holds the plain Config:\n{}", out["holders"]);
+        assert!(!has_serde(&out["fn_holders"], "UsesFn"), "{layout}: UsesFn holds the Config with a function:\n{}", out["fn_holders"]);
+        assert!(has_serde(&out[plain_module], "Config"), "{layout}: the plain Config derives serde:\n{}", out[plain_module]);
+    }
+}
+
+/// Fails if `WJ0224` judges a type by its last segment wherever it comes from: `extlib::Handler` is another
+/// crate's type, not the project's `Handler` (which holds a function), so only the json call on the project's type
+/// reports.
+#[test]
+fn a_type_named_from_another_crate_is_not_the_project_type_of_that_name() {
+    let main = "use std::json\n\npub struct Handler {\n    pub run: fn(int) -> int,\n}\n\nfn mine(h: Handler) {\n    match json.to_string(h) {\n        Ok(s) => println(s),\n        Err(e) => println(e),\n    }\n}\n\nfn theirs(h: extlib::Handler) {\n    match json.to_string(h) {\n        Ok(s) => println(s),\n        Err(e) => println(e),\n    }\n}\n\nfn main() {\n    println(\"ok\")\n}\n";
+    let (_dir, main) = project(&[("main.wj", main)]);
+    let check = Command::new(WJ).env("NO_COLOR", "1").args(["check", "--json"]).arg(&main).output().unwrap();
+    let t = output(&check);
+    assert_eq!(t.matches("\"code\": \"WJ0224\"").count(), 1, "only the project's Handler reports WJ0224:\n{t}");
 }

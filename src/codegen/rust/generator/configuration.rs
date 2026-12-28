@@ -68,6 +68,16 @@ impl<'ast> CodeGenerator<'ast> {
         self.serde_available = available;
     }
 
+    /// The program's declarations and the module path of this file (empty for the crate root): serde derives are
+    /// decided by declaration (`trait_derivation.rs`).
+    pub(crate) fn set_type_declarations(
+        &mut self,
+        declarations: std::sync::Arc<crate::module_system::type_declarations::TypeDeclarations>,
+        module: Vec<String>,
+    ) {
+        self.type_declarations = Some((declarations, module));
+    }
+
     pub fn set_copy_types_registry(&mut self, registry: std::collections::HashSet<String>) {
         self.copy_types_registry = registry;
     }

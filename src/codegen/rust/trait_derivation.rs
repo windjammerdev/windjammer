@@ -190,12 +190,12 @@ impl CodeGenerator<'_> {
         // or is compiled as part of a multi-file project with windjammer-runtime).
         // A struct derives serde exactly when every type it holds does (a greatest fixed point over the
         // declarations of the whole program, recursive and mutually recursive types included).
-        let mut seen = std::collections::HashSet::from([struct_.name.clone()]);
+        let (module, mut seen) = self.serde_judgment_of(&struct_.name);
         if !has_non_auto_debug_clone_field
             && (self.serde_available || self.needs_serde_imports)
             && all_types
                 .iter()
-                .all(|t| self.type_is_serde_derivable(t, &mut seen))
+                .all(|t| self.type_is_serde_derivable(t, &module, &mut seen))
         {
             self.emits_serde_derive.set(true);
             traits.push("Serialize".to_string());
@@ -206,14 +206,31 @@ impl CodeGenerator<'_> {
         traits
     }
 
-    /// False when `ty` (transitively through the structs and enums the program declares, in any module) holds a
-    /// type that cannot implement `Serialize`: a function, trait-object or raw-pointer type, a type from another crate that does
-    /// not derive it, or a project type with such a field. `seen` holds the project types already under judgment: a
-    /// type met again is assumed capable, so a cycle fails only through a field that is not (the greatest fixed
-    /// point of "every field is capable"); one set per query is sound because a single failure fails the query.
+    /// The module of the file being generated, and the judgment set started with the declaration of `name` there.
+    fn serde_judgment_of(&self, name: &str) -> (Vec<String>, std::collections::HashSet<String>) {
+        use crate::module_system::type_declarations::TypeDeclarations;
+        match &self.type_declarations {
+            Some((_, module)) => (
+                module.clone(),
+                std::collections::HashSet::from([TypeDeclarations::key_of(module, name)]),
+            ),
+            None => (
+                Vec::new(),
+                std::collections::HashSet::from([name.to_string()]),
+            ),
+        }
+    }
+
+    /// False when `ty`, written in `module` (transitively through the structs and enums the program declares, in any
+    /// module), holds a type that cannot implement `Serialize`: a function, trait-object or raw-pointer type, a type
+    /// from another crate that does not derive it, or a project type with such a field. `seen` holds the project
+    /// types already under judgment: a type met again is assumed capable, so a cycle fails only through a field
+    /// that is not (the greatest fixed point of "every field is capable"); one set per query is sound because a
+    /// single failure fails the query.
     fn type_is_serde_derivable(
         &self,
         ty: &Type,
+        module: &[String],
         seen: &mut std::collections::HashSet<String>,
     ) -> bool {
         if crate::type_classification::json_unencodable(ty).is_some() {
@@ -223,17 +240,22 @@ impl CodeGenerator<'_> {
             Type::Vec(inner)
             | Type::Option(inner)
             | Type::Reference(inner)
-            | Type::MutableReference(inner) => self.type_is_serde_derivable(inner, seen),
+            | Type::MutableReference(inner)
+            | Type::Array(inner, _) => self.type_is_serde_derivable(inner, module, seen),
             Type::Result(ok, err) => {
-                self.type_is_serde_derivable(ok, seen) && self.type_is_serde_derivable(err, seen)
+                self.type_is_serde_derivable(ok, module, seen)
+                    && self.type_is_serde_derivable(err, module, seen)
             }
-            Type::Tuple(items) => items.iter().all(|t| self.type_is_serde_derivable(t, seen)),
-            Type::Array(inner, _) => self.type_is_serde_derivable(inner, seen),
+            Type::Tuple(items) => items
+                .iter()
+                .all(|t| self.type_is_serde_derivable(t, module, seen)),
             Type::Parameterized(base, args) => {
-                self.named_type_is_serde_derivable(base, seen)
-                    && args.iter().all(|a| self.type_is_serde_derivable(a, seen))
+                self.named_type_is_serde_derivable(base, module, seen)
+                    && args
+                        .iter()
+                        .all(|a| self.type_is_serde_derivable(a, module, seen))
             }
-            Type::Custom(name) => self.named_type_is_serde_derivable(name, seen),
+            Type::Custom(name) => self.named_type_is_serde_derivable(name, module, seen),
             _ => true,
         }
     }
@@ -241,31 +263,75 @@ impl CodeGenerator<'_> {
     /// ADR-0027: an enum derives `Serialize`/`Deserialize` under the same rule as a struct.
     pub(super) fn enum_is_serde_derivable(&self, e: &EnumDecl) -> bool {
         use crate::parser::EnumVariantData;
-        let mut seen = std::collections::HashSet::from([e.name.clone()]);
+        let (module, mut seen) = self.serde_judgment_of(&e.name);
         (self.serde_available || self.needs_serde_imports)
             && e.variants.iter().all(|v| match &v.data {
                 EnumVariantData::Unit => true,
                 EnumVariantData::Tuple(ts) => ts
                     .iter()
-                    .all(|t| self.type_is_serde_derivable(t, &mut seen)),
+                    .all(|t| self.type_is_serde_derivable(t, &module, &mut seen)),
                 EnumVariantData::Struct(fs) => fs
                     .iter()
-                    .all(|(_, t)| self.type_is_serde_derivable(t, &mut seen)),
+                    .all(|(_, t)| self.type_is_serde_derivable(t, &module, &mut seen)),
             })
     }
 
     fn named_type_is_serde_derivable(
         &self,
         name: &str,
+        module: &[String],
         seen: &mut std::collections::HashSet<String>,
     ) -> bool {
+        use crate::module_system::type_declarations::Resolved;
         let leaf = crate::type_classification::type_name_leaf(name);
-        // A dependency's type implements `Serialize` exactly when its crate derives it: its fields say nothing.
+        let Some((declarations, _)) = &self.type_declarations else {
+            return self.named_type_is_serde_derivable_by_name(leaf, seen);
+        };
+        match declarations.resolve(module, name) {
+            // the holder's module sees this declaration: its own members decide, read in its own module
+            Resolved::Declared(key, declaration) => {
+                if !seen.insert(key) {
+                    return true;
+                }
+                // the derive is withheld from a struct holding a type that blocks `Debug`/`Clone` (see `infer_derivable_traits`)
+                !(declaration.is_struct
+                    && declaration
+                        .members
+                        .iter()
+                        .any(|t| self.type_precludes_auto_debug_clone(t)))
+                    && declaration
+                        .members
+                        .iter()
+                        .all(|t| self.type_is_serde_derivable(t, &declaration.module, seen))
+            }
+            // which of two declarations is meant is unknown: a derive over it could be E0277
+            Resolved::Ambiguous => false,
+            Resolved::External => self
+                .dependency_type_derives_serde(leaf)
+                .unwrap_or_else(|| !self.idiom.foreign_imported_types.contains(leaf)),
+        }
+    }
+
+    /// Whether a dependency's type implements `Serialize`, when its crate's metadata says: exactly when the crate
+    /// derives it (its fields say nothing).
+    fn dependency_type_derives_serde(&self, leaf: &str) -> Option<bool> {
+        self.signature_registry
+            .dependency_type_serde(leaf)
+            .or_else(|| {
+                self.global_signature_registry
+                    .as_ref()
+                    .and_then(|g| g.dependency_type_serde(leaf))
+            })
+    }
+
+    /// The project build (no declaration index): a project type is found by its name in the merged tables.
+    fn named_type_is_serde_derivable_by_name(
+        &self,
+        leaf: &str,
+        seen: &mut std::collections::HashSet<String>,
+    ) -> bool {
         if !self.user_declared_struct_names.contains(leaf) {
-            let declared = self.signature_registry.dependency_type_serde(leaf).or_else(|| {
-                self.global_signature_registry.as_ref().and_then(|g| g.dependency_type_serde(leaf))
-            });
-            if let Some(derives) = declared {
+            if let Some(derives) = self.dependency_type_derives_serde(leaf) {
                 return derives;
             }
         }
@@ -273,20 +339,25 @@ impl CodeGenerator<'_> {
             return true;
         }
         if let Some(fields) = self.lookup_struct_field_types(leaf) {
-            // the derive is withheld from a struct holding a type that blocks `Debug`/`Clone` (see `infer_derivable_traits`)
             return !fields
                 .values()
                 .any(|t| self.type_precludes_auto_debug_clone(t))
                 && fields
                     .values()
-                    .all(|t| self.type_is_serde_derivable(t, seen));
+                    .all(|t| self.type_is_serde_derivable(t, &[], seen));
         }
         let prefix = format!("{leaf}::");
-        let variants: Vec<&Vec<Type>> = self.enum_variant_types.iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(_, v)| v).collect();
+        let variants: Vec<&Vec<Type>> = self
+            .enum_variant_types
+            .iter()
+            .filter(|(k, _)| k.starts_with(&prefix))
+            .map(|(_, v)| v)
+            .collect();
         if !variants.is_empty() {
-            return variants
-                .iter()
-                .all(|ts| ts.iter().all(|t| self.type_is_serde_derivable(t, seen)));
+            return variants.iter().all(|ts| {
+                ts.iter()
+                    .all(|t| self.type_is_serde_derivable(t, &[], seen))
+            });
         }
         !self.idiom.foreign_imported_types.contains(leaf)
     }

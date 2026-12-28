@@ -253,17 +253,7 @@ pub(super) fn set_file(
     if library || !path.is_file() || deps.is_empty() {
         return Ok(());
     }
-    let roots = module_roots(path);
-    let module_of = |f: &Path| -> Vec<String> {
-        if same_file(f, path) {
-            return Vec::new(); // the entry is the crate root
-        }
-        crate::analyzer::type_collector::wj_file_to_module_path(
-            Path::new(""),
-            &module_rel_path(&roots, f),
-        )
-        .unwrap_or_default()
-    };
+    let module_of = |f: &Path| module_path_of(path, f);
     let mut traits = Vec::new();
     for f in lone_script_files(path, wj_files, library, config)? {
         let (_parser, program) = super::parse_wj_source(&f, &std::fs::read_to_string(&f)?)?;
@@ -283,6 +273,20 @@ pub(super) fn set_file(
     }
     codegen.set_package_extension_traits(Some(module_of(file)), traits);
     Ok(())
+}
+
+/// The module path of `file` in the single-file build of `entry`: empty for the entry (the crate root), else its path
+/// from the root it belongs to (`util.wj` is `util`, `shapes/mod.wj` is `shapes`).
+pub(super) fn module_path_of(entry: &Path, file: &Path) -> Vec<String> {
+    if same_file(file, entry) {
+        return Vec::new();
+    }
+    let roots = module_roots(entry);
+    crate::analyzer::type_collector::wj_file_to_module_path(
+        Path::new(""),
+        &module_rel_path(&roots, file),
+    )
+    .unwrap_or_default()
 }
 
 /// The module files `file` declares by `mod name` without a body, and theirs, depth first.
