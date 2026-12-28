@@ -88,7 +88,7 @@ pub fn run_interpreted(
         );
     }
     // what stops the compiled tests before code is generated stops the interpreted ones before any runs
-    crate::check::build_gates::stop_tests(specs.iter().map(|s| s.file.as_path()))?;
+    crate::check::build_gates::stop_tests(specs.iter().map(|s| s.file.as_path()), false)?;
     let (mut results, timed_out) = crate::interpreter::runner::run_specs_watched(specs, sim, crates, switches, timeout, json);
     // the stopped test is reported as the timeout, not as an ordinary failure
     if let Some(t) = &timed_out {

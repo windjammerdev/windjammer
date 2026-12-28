@@ -45,6 +45,22 @@ pub fn refusals(root: &Path, parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
     walk(root, parsed, true, out);
 }
 
+/// `WJ0209` for every use of a std item only the interpreter runs (`test_asserts::INTERPRETER_ONLY`: `std::test::World`,
+/// `std::test::in_world`), written as an import, a path or a name a glob brings in. Run by the compiled builds only
+/// (`build_gates::stop_compiled`): `wj test --interpret` and `wj run --interpret` run these items.
+pub fn interpreter_only(root: &Path, parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
+    let package =
+        super::effects::manifest_path(root).and_then(|m| m.parent().map(Path::to_path_buf));
+    walk_mode(
+        package.as_deref().unwrap_or(root),
+        &super::effects::resolver_inputs(root, parsed),
+        parsed,
+        true,
+        true,
+        out,
+    );
+}
+
 /// `refusals` over every Windjammer dependency of the package at `root`: what a dependency runs, runs under the program's
 /// grant, so a path std does not declare is refused there too. A file that does not parse is left to the dependency's build.
 pub fn dependency_refusals(root: &Path, out: &mut Vec<Diagnostic>) {
@@ -71,6 +87,18 @@ fn walk(root: &Path, parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) 
 
 /// `package` is the folder of the `wj.toml` the files belong to.
 fn walk_inputs(package: &Path, inputs: &[ParsedFile<'_>], parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) {
+    walk_mode(package, inputs, parsed, gate, false, out);
+}
+
+/// `interpreter_only`: report the uses of interpreter-only items (`Calls::interpreter_only`) instead of what std does not declare.
+fn walk_mode(
+    package: &Path,
+    inputs: &[ParsedFile<'_>],
+    parsed: &[&Parsed],
+    gate: bool,
+    interpreter_only: bool,
+    out: &mut Vec<Diagnostic>,
+) {
     let mut crates = dependency_crate_names(package);
     crates.extend(own_lib_name(package));
     let scopes = resolve::collect_scopes(inputs);
@@ -90,6 +118,7 @@ fn walk_inputs(package: &Path, inputs: &[ParsedFile<'_>], parsed: &[&Parsed], ga
             too_deep: Cell::new(false),
             reported: HashSet::new(),
             gate,
+            interpreter_only,
             std_source: is_std_source(&p.text),
             shadowed: HashSet::new(),
             outer_shadowed: Vec::new(),
@@ -216,6 +245,8 @@ struct Calls<'a, 'o> {
     reported: HashSet<(String, Option<(String, usize)>)>,
     /// Report only what the build gate stops on (`refusals`).
     gate: bool,
+    /// Report only the uses of std items a compiled build cannot run (`interpreter_only`), nothing else.
+    interpreter_only: bool,
     /// The file is one of std's own sources (`is_std_source`): its paths are not judged.
     std_source: bool,
     /// Names bound here in the current function (parameters, `let`, closure parameters): they hide a module alias.
@@ -315,7 +346,7 @@ impl Calls<'_, '_> {
     fn judged_targets(&mut self, segs: &[String], loc: &Option<Location>) -> Vec<Vec<String>> {
         self.too_deep.set(false);
         let targets = self.std_targets(segs);
-        if self.too_deep.replace(false) && !self.std_source {
+        if self.too_deep.replace(false) && !self.std_source && !self.interpreter_only {
             let written = segs.join("::");
             let head = segs.first().cloned().unwrap_or_default();
             let mut d = Diagnostic::error(
@@ -397,6 +428,13 @@ impl Calls<'_, '_> {
 
     /// `use std::<target>` (`::*` with `glob`): an item the import table judges, else a path `std_path_refused` judges.
     fn judge_import(&mut self, target: &[String], glob: bool, location: &Option<Location>, in_block: bool) {
+        if self.interpreter_only {
+            // a glob binds the names; they are judged where they are written
+            if !glob {
+                self.compiled_cannot_run(target, location);
+            }
+            return;
+        }
         let mut full = std::iter::once("std").chain(target.iter().map(String::as_str)).collect::<Vec<_>>().join("::");
         if glob {
             full.push_str("::*");
@@ -495,6 +533,12 @@ impl Calls<'_, '_> {
         if self.std_source {
             return;
         }
+        if self.interpreter_only {
+            for full in self.std_targets(written) {
+                self.compiled_cannot_run(&full, loc);
+            }
+            return;
+        }
         // a path's head is in the type namespace: a local of the same name (a value) does not hide it
         for full in self.judged_targets(written, loc) {
             let segs: Vec<&str> = full.iter().map(String::as_str).collect();
@@ -545,6 +589,34 @@ impl Calls<'_, '_> {
         if rooted {
             self.judge_path(&chain, loc, false);
         }
+    }
+
+    /// `WJ0209` when the std path `target` (the segments after `std`) is or goes through an item only the interpreter runs.
+    fn compiled_cannot_run(&mut self, target: &[String], loc: &Option<Location>) {
+        if self.std_source {
+            return;
+        }
+        let [module, name, ..] = target else { return };
+        if module != "test"
+            || !crate::stdlib_surface::test_asserts::INTERPRETER_ONLY.contains(&name.as_str())
+        {
+            return;
+        }
+        let mut d = Diagnostic::error("WJ0209", format!("`std::test::{name}` runs only in the interpreter in this release: a compiled build has no simulated test worlds"));
+        let loc = match (loc, self.macro_locs.last()) {
+            (Some(l), Some(m)) if l.file.as_os_str().is_empty() => m.clone(),
+            _ => loc.clone(),
+        };
+        if let Some(sp) = self
+            .loc
+            .word(&loc, name)
+            .or_else(|| self.loc.first_use(name))
+        {
+            d = d.at(sp.with_label("interpreter only".to_string()));
+        }
+        self.report(d.with_help(
+            "run the tests with `wj test --interpret` until compiled builds support test worlds",
+        ));
     }
 
     fn missing_import(&mut self, module: &str, name: &str, loc: &Option<Location>) {
@@ -644,7 +716,7 @@ impl Calls<'_, '_> {
     }
 
     fn check(&mut self, module: &str, func: &str, loc: &Option<Location>) {
-        if std_functions::exists(module, func) != Some(false) {
+        if self.interpreter_only || std_functions::exists(module, func) != Some(false) {
             return;
         }
         let mut d = Diagnostic::error("WJ0002", format!("cannot find function `{func}` in `std::{module}`"));
@@ -756,6 +828,12 @@ impl Visitor for Calls<'_, '_> {
             }
         }
         match e {
+            // `in_world(..)` after `use std::test::*` or `use std::test::in_world`
+            Expression::Call { function: Expression::Identifier { name, location }, .. }
+                if self.interpreter_only && !name.contains("::") && !self.shadowed.contains(name) =>
+            {
+                self.judge_path(std::slice::from_ref(name), location, false);
+            }
             Expression::Call { function: Expression::Identifier { name, location }, .. } => {
                 if let Some(method) = name.strip_prefix("String::") {
                     self.removed_decode(method, location);

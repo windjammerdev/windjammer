@@ -30,6 +30,10 @@ pub const BORROWS_FIRST_ARGUMENT: &[&str] =
 pub const SAME_TYPE_OPERANDS: &[(&str, usize)] =
     &[("assert_gt", 2), ("assert_lt", 2), ("assert_ge", 2), ("assert_le", 2), ("assert_approx_eq", 3), ("assert_in_range", 3)];
 
+/// The `std::test` items only the interpreter runs (simulated test worlds): a compiled build that reaches one stops with
+/// `WJ0209` (`check::std_calls::interpreter_only`) instead of failing in rustc.
+pub const INTERPRETER_ONLY: &[&str] = &["World", "in_world"];
+
 pub fn is_runtime_function(name: &str) -> bool {
     RUNTIME_FUNCTIONS.contains(&name)
 }

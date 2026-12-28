@@ -247,6 +247,17 @@ fn std_names(program: &Program, modules: bool, paths: bool) -> Checked {
     }))
 }
 
+/// The `WJ0209` diagnostics for std items only the interpreter runs (`std_calls::interpreter_only`).
+fn interpreter_only_uses(program: &Program) -> Checked {
+    program.checked(silent(|| {
+        let parsed = parse_all(&program.sources);
+        let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
+        let mut out = Vec::new();
+        std_calls::interpreter_only(&program.root, &refs, &mut out);
+        finish(out)
+    }))
+}
+
 /// The `WJ0210` diagnostics (a `for` loop over a value that is not iterable), exactly as `wj check` reports them.
 fn for_iterable(program: &Program) -> Checked {
     program.checked(silent(|| finish(project::for_iterable_only(&program.root, &parse_all(&program.sources)))))

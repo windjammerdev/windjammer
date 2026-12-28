@@ -116,7 +116,7 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
     // packages this one links through `path = "../pkg/build"` are built first
     crate::package::path_deps::build_missing(&project_root)?;
     // what stops a build of these files stops their tests, before any code is generated
-    crate::check::build_gates::stop_tests(test_files.iter().map(|f| f.as_path()))?;
+    crate::check::build_gates::stop_tests(test_files.iter().map(|f| f.as_path()), true)?;
 
     let temp_dir = std::env::temp_dir().join(format!(
         "windjammer-test-{}-{}",

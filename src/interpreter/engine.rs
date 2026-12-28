@@ -264,6 +264,11 @@ pub struct Interpreter {
     pub(crate) caps: Option<super::caps::CapGate>,
     /// Record / replay / simulate port for effects (`effect_port`); `None` = effects are live.
     pub(crate) port: Option<std::cell::RefCell<super::effect_port::EffectPort>>,
+    /// The wall clock of a `std::test::World` (`effect_port/scope.rs`): Unix nanoseconds at monotonic zero, in place of
+    /// the real or fixed base. `None` outside a world.
+    pub(crate) wall_base: Option<i128>,
+    /// Nanoseconds a world's `advance` has added to every clock reading (not to the scheduler's timers).
+    pub(crate) clock_shift: i128,
     /// Live sockets of `std::net` (ADR-0032), shared by the run's tasks (they run on their own threads).
     pub(crate) net: std::sync::Arc<super::builtins::std_net::NetState>,
     /// Journal of `durable fn` steps (`durable_rt`); `None` until a durable function is called or `enable_durable`.
@@ -433,6 +438,8 @@ impl Interpreter {
             http: Default::default(),
             caps: None,
             port: None,
+            wall_base: None,
+            clock_shift: 0,
             net: Default::default(),
             durable: None,
             debug: None,

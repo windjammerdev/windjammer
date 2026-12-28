@@ -51,6 +51,11 @@ impl SimFs {
         &self.cwd
     }
 
+    /// Every file of the tree, by absolute path in path order.
+    pub fn files(&self) -> impl Iterator<Item = (&str, &[u8])> {
+        self.files.iter().map(|(p, b)| (p.as_str(), b.as_slice()))
+    }
+
     pub fn abs(&self, p: &str) -> String {
         if p.starts_with('/') {
             normalize(p)

@@ -32,6 +32,7 @@ pub(crate) mod std_proc;
 mod std_legacy;
 mod std_runtime_gaps;
 mod test_assert;
+mod test_world;
 pub mod std_http;
 pub(crate) mod std_net;
 mod std_http_server;
@@ -177,6 +178,7 @@ impl Registry {
         option::register_chain(&mut r);
         std_fns::register(&mut r);
         test_assert::register(&mut r);
+        test_world::register(&mut r);
         shared::register(&mut r);
         arena::register(&mut r);
         std_sys::register(&mut r);

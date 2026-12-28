@@ -113,3 +113,5 @@ time::duration_minutes
 time::duration_seconds
 test_simple::add
 test_simple::hello
+# interpreter only in this release: a compiled build that calls it stops with WJ0209 (std::test::World, in_world)
+test::in_world
