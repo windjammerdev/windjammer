@@ -84,7 +84,10 @@ fn undeclared_transitive_module_is_not_resolved_with_its_chain() {
         assert!(all.contains("dependency chain: app -> dep-a"), "{args:?}:\n{all}");
         assert!(all.contains("dep_a/wj.toml does not declare it"), "{args:?}:\n{all}");
         assert!(all.contains("lib.wj:2"), "{args:?} names the call site:\n{all}");
-        assert!(all.contains("[WJ0006]"), "{args:?} carries the module-not-found code:\n{all}");
+        assert!(
+            all.contains("[WJ0006]"),
+            "{args:?} carries the module-not-found code:\n{all}"
+        );
         assert!(!all.contains("not implemented by the interpreter"), "{args:?}:\n{all}");
     }
 }
@@ -209,5 +212,9 @@ fn runtime_test_glob_in_a_package_does_not_capture_prelude_names() {
     let (ok, out, err) = wj(d.path(), &["test", "--interpret"]);
     let all = format!("{out}{err}");
     assert!(ok, "{all}");
-    assert!(!all.contains("not resolved") && !all.contains("windjammer_runtime::test::windjammer_runtime"), "{all}");
+    assert!(
+        !all.contains("not resolved")
+            && !all.contains("windjammer_runtime::test::windjammer_runtime"),
+        "{all}"
+    );
 }
