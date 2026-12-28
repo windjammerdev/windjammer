@@ -477,11 +477,19 @@ fn signature_lookup_for_call<'ast>(
 }
 
 /// Extern detection: the resolved signature's declared `is_extern` is authoritative.
-fn resolve_is_extern_call(
-    gen: &CodeGenerator<'_>,
+fn resolve_is_extern_call<'ast>(
+    gen: &CodeGenerator<'ast>,
     func_name: &str,
+    function: &Expression<'ast>,
     signature: &Option<crate::analyzer::FunctionSignature>,
 ) -> bool {
+    // A qualified call the resolver bound to a declaration (`ffi::draw_label`) is extern exactly when that
+    // declaration is: a same-named signature of another module (`render::draw_label`) never votes.
+    if func_name.contains("::") {
+        if let Some(path) = gen.resolved_callee_path(function) {
+            return gen.get_signature_with_global(path).is_some_and(|s| s.is_extern);
+        }
+    }
     if let Some(ref sig) = signature {
         sig.is_extern
     } else if func_name.contains("::") {
@@ -949,7 +957,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         }
     }
 
-    let is_extern_call = resolve_is_extern_call(gen, func_name, &signature);
+    let is_extern_call = resolve_is_extern_call(gen, func_name, function, &signature);
 
     let mut args: Vec<String> = super::argument_generation::collect_regular_function_arguments(
         gen, func_name, func_str.as_str(), arguments, &signature, resolved_via_fallback, is_extern_call,

@@ -163,12 +163,18 @@ pub fn show() -> i32 {
     }
 }
 
-/// A lowercase module-qualified call whose signature is found only under another module's key (`render::draw_label`
-/// registered for the call `ffi::draw_label`) is decided by that signature's declared `is_extern`, exactly as an
-/// exact match is: an extern declaration keeps its FFI conversion.
+/// A qualified call this file declares as an ordinary function is not extern because another module's
+/// `render::draw_label` is: the call is decided by its own declaration. (This test previously asserted the
+/// cross-module match, which was the wrong behavior.)
 #[test]
 fn a_qualified_call_matched_under_another_modules_key_follows_the_declared_extern() {
     let source = r#"
+mod ffi {
+    pub fn draw_label(text: string) -> i32 {
+        text.len() as i32
+    }
+}
+
 pub fn show() -> i32 {
     ffi::draw_label("hello")
 }
@@ -177,7 +183,10 @@ pub fn show() -> i32 {
         source,
         &[("render::draw_label", text_fn_sig("draw_label", true, None))],
     );
-    assert_keeps_ffi_conversion(&generated, "hello");
+    assert!(
+        !generated.contains("string_to_ffi"),
+        "a non-extern declaration is not made extern by another module's homonym. Got:\n{generated}"
+    );
 }
 
 /// The same shape with a non-extern declaration never gets an FFI conversion.
