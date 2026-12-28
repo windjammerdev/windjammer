@@ -23,6 +23,9 @@ use crate::parser::{FunctionDecl, Item, Type};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+mod link;
+use link::Half;
+
 /// One generated package crate.
 pub struct PkgCrate {
     /// Cargo name and directory name under the host's `pkgs/` (`wj_pkg_<crate>`).
@@ -36,9 +39,6 @@ pub struct PkgCrate {
     pub siblings: Vec<Sibling>,
     /// The package directory (canonical).
     pub pkg_dir: PathBuf,
-    /// Sibling packages with a Cargo manifest of their own that the Rust half names: linked to the
-    /// host's crate for that package (`link_hosted`), not to a `gen/` crate.
-    pub hosted: Vec<Sibling>,
 }
 
 /// One `extern fn` declaration of a package's `.wj` code.
@@ -191,10 +191,11 @@ impl PkgHalves {
         for c in &self.crates {
             let dir = host_dir.join("pkgs").join(&c.dir_name);
             std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            let mut manifest = c.cargo_toml.clone();
+            let mut linked = String::from(DEPENDENCIES);
             for sib in &c.siblings {
-                manifest.push_str(&sibling_line(sib)?);
+                linked.push_str(&sibling_line(sib)?);
             }
+            let manifest = c.cargo_toml.replacen(DEPENDENCIES, &linked, 1);
             std::fs::write(dir.join("Cargo.toml"), manifest).map_err(|e| e.to_string())?;
             std::fs::write(dir.join("lib.rs"), &c.lib_rs).map_err(|e| e.to_string())?;
             lines.push(format!(
@@ -206,6 +207,10 @@ impl PkgHalves {
         Ok(lines)
     }
 }
+
+/// Where the dependency lines of a generated `Cargo.toml` start: before its target and feature
+/// tables.
+const DEPENDENCIES: &str = "\n[dependencies]\n";
 
 /// The dependency line linking a sibling's generated crate. The package is named as the crate's own
 /// `Cargo.toml` names it (the compiled build writes `-` as `_` and prefers `[project].name`), as
@@ -654,16 +659,15 @@ fn wj_wanted_modules(programs: &[&crate::parser::Program<'_>]) -> BTreeSet<Strin
 
 /// The direct Windjammer dependencies a package declares in its `wj.toml` (`declares`, from the
 /// project's package graph) that its mounted Rust files name as a crate (`types::Key`), as
-/// siblings: `(gen, hosted)`. A package with no Cargo manifest of its own is a `gen` sibling: its
-/// Rust is the `gen/` crate the compiled build links. One with its own manifest is `hosted`: its
-/// Rust half is a crate of this host (`link_hosted`). A first path segment that names a module of the package itself
-/// (`is_local`, or a `mod` the mounted files declare) is that module, not a crate: a local
+/// siblings to link as the `gen/` crate the compiled build links. One with a Cargo manifest of its
+/// own is not among them: its Rust half is a crate of this host (`link`). A first path segment that
+/// names a module of the package itself (`is_local`, or a `mod` the mounted files declare) is that module, not a crate: a local
 /// `mod types` next to a dependency named `types` links nothing.
 fn rust_siblings(
     declares: &[DepNode],
     inputs: &[PathBuf],
     is_local: &dyn Fn(&str) -> bool,
-) -> (Vec<Sibling>, Vec<Sibling>) {
+) -> Vec<Sibling> {
     let declared: BTreeSet<String> = inputs.iter().flat_map(|f| rust_declared_mods(f)).collect();
     // an absolute path (`::types::Key`) names a crate whatever modules the package declares
     let used: BTreeSet<String> = inputs
@@ -672,7 +676,7 @@ fn rust_siblings(
         .filter(|r| !declared.contains(r) && !is_local(r))
         .chain(inputs.iter().flat_map(|f| rust_absolute_roots(f)))
         .collect();
-    let (mut gen, mut hosted): (Vec<Sibling>, Vec<Sibling>) = (Vec::new(), Vec::new());
+    let mut gen: Vec<Sibling> = Vec::new();
     for n in declares
         .iter()
         .filter(|n| n.kind == crate::package::graph::DepKind::Windjammer)
@@ -681,51 +685,18 @@ fn rust_siblings(
             continue;
         };
         let key = n.crate_name();
-        if !used.contains(&key) || gen.iter().chain(&hosted).any(|s| s.key == key) {
+        if !used.contains(&key)
+            || root.join("Cargo.toml").is_file()
+            || gen.iter().any(|s| s.key == key)
+        {
             continue;
         }
-        let into = if root.join("Cargo.toml").is_file() {
-            &mut hosted
-        } else {
-            &mut gen
-        };
-        into.push(Sibling {
+        gen.push(Sibling {
             key,
             dir: std::fs::canonicalize(&root).unwrap_or(root),
         });
     }
-    (gen, hosted)
-}
-
-/// Link each crate to the host crates of the `hosted` siblings its Rust half names, under the key
-/// the Rust writes. A sibling the host serves no crate for links nothing, with a note: its build
-/// then fails where the Rust names it.
-fn link_hosted(out: &mut PkgHalves) {
-    let crates: Vec<(PathBuf, String)> = out
-        .crates
-        .iter()
-        .map(|c| (c.pkg_dir.clone(), c.dir_name.clone()))
-        .collect();
-    let mut notes = Vec::new();
-    for c in &mut out.crates {
-        for h in &c.hosted {
-            let Some((_, dep)) = crates.iter().find(|(d, _)| *d == h.dir) else {
-                notes.push(format!(
-                    "package crate `{}` names the sibling package `{}`, whose Rust half the crate \
-                    host does not serve, so its build may fail",
-                    c.dir_name, h.key
-                ));
-                continue;
-            };
-            c.cargo_toml.push_str(&format!(
-                "{} = {{ package = {}, path = {} }}\n",
-                h.key,
-                toml_str(dep),
-                toml_str(&format!("../{dep}"))
-            ));
-        }
-    }
-    out.skipped.extend(notes);
+    gen
 }
 
 /// The mounts of the Rust modules of one package: the modules the `.wj` sources import, and the
@@ -750,6 +721,8 @@ struct Mount<'a> {
     emitted: BTreeSet<usize>,
     /// Mounted files not scanned yet, with their module depth.
     queue: Vec<(PathBuf, usize)>,
+    /// Mount `ffi` like any module (a sibling uses it), not only for the package's extern fns.
+    ffi: bool,
 }
 
 impl Mount<'_> {
@@ -819,7 +792,7 @@ impl Mount<'_> {
         let mods = self.mods;
         let decls: Vec<usize> = (0..mods.len()).filter(|&i| mods[i].name == name).collect();
         if !decls.is_empty() {
-            if name == "ffi" {
+            if name == "ffi" && !self.ffi {
                 return skip(
                     self,
                     "the package's `ffi` directory, mounted only for its extern fns",
@@ -864,49 +837,55 @@ impl Mount<'_> {
             named
         };
         for i in wanted {
-            let r = self.root_uses[i].clone();
-            let Some(first) = r.path.first().cloned() else {
-                continue;
-            };
-            let prefix = if mods.iter().any(|m| m.name == first) {
-                "crate::"
-            } else if self.ext_crates.contains(&first) {
-                "::"
-            } else {
-                if let Some(f) = from {
-                    let what = if (self.wj_module)(&first) {
-                        "a Windjammer module of the package, which the host does not have"
-                    } else {
-                        "neither a Rust module of the package nor a dependency the host carries"
-                    };
-                    let note = format!(
-                        "the library root re-exports `{}` from `{first}`, which is \
-                        {what}, so `{}` (which uses `crate::{}`) may not build in the host",
-                        r.name,
-                        f.display(),
-                        r.name
-                    );
-                    if !self.notes.contains(&note) {
-                        self.notes.push(note);
-                    }
-                }
-                continue;
-            };
-            if self.emitted.insert(i) {
-                let cfg: String = r.cfg.iter().map(|c| format!("{c}\n")).collect();
-                let target = r.path.join("::");
-                let line = match (r.glob, r.path.last()) {
-                    (true, _) => format!("{cfg}pub use {prefix}{target}::*;\n"),
-                    (false, Some(last)) if *last != r.name => {
-                        format!("{cfg}pub use {prefix}{target} as {};\n", r.name)
-                    }
-                    _ => format!("{cfg}pub use {prefix}{target};\n"),
+            self.reexport(i, from);
+        }
+    }
+
+    /// Write re-export `i` of `root_uses` into the host root and mount the module it starts in.
+    fn reexport(&mut self, i: usize, from: Option<&Path>) {
+        let mods = self.mods;
+        let r = self.root_uses[i].clone();
+        let Some(first) = r.path.first().cloned() else {
+            return;
+        };
+        let prefix = if mods.iter().any(|m| m.name == first) {
+            "crate::"
+        } else if self.ext_crates.contains(&first) {
+            "::"
+        } else {
+            if let Some(f) = from {
+                let what = if (self.wj_module)(&first) {
+                    "a Windjammer module of the package, which the host does not have"
+                } else {
+                    "neither a Rust module of the package nor a dependency the host carries"
                 };
-                self.lib_rs.push_str(&line);
+                let note = format!(
+                    "the library root re-exports `{}` from `{first}`, which is \
+                        {what}, so `{}` (which uses `crate::{}`) may not build in the host",
+                    r.name,
+                    f.display(),
+                    r.name
+                );
+                if !self.notes.contains(&note) {
+                    self.notes.push(note);
+                }
             }
-            if prefix == "crate::" {
-                self.want(&first, from);
-            }
+            return;
+        };
+        if self.emitted.insert(i) {
+            let cfg: String = r.cfg.iter().map(|c| format!("{c}\n")).collect();
+            let target = r.path.join("::");
+            let line = match (r.glob, r.path.last()) {
+                (true, _) => format!("{cfg}pub use {prefix}{target}::*;\n"),
+                (false, Some(last)) if *last != r.name => {
+                    format!("{cfg}pub use {prefix}{target} as {};\n", r.name)
+                }
+                _ => format!("{cfg}pub use {prefix}{target};\n"),
+            };
+            self.lib_rs.push_str(&line);
+        }
+        if prefix == "crate::" {
+            self.want(&first, from);
         }
     }
 
@@ -987,20 +966,36 @@ fn module_sigs(
 }
 
 /// The `Cargo.toml` of the generated crate `dir_name` for the package in `dir` (its parsed
-/// manifest `cargo`): its dependencies, target dependencies and allowlisted features.
+/// manifest `cargo`): its dependencies, `links` to sibling packages, target dependencies and
+/// allowlisted features. `root` is the package's own library root when the crate builds it as it is.
 fn crate_manifest(
     dir_name: &str,
     dir: &Path,
     cargo: &toml::Value,
     sources: &[String],
     feature_table: &BTreeMap<String, Vec<String>>,
+    root: Option<&Path>,
+    links: Vec<String>,
 ) -> String {
+    // a library root used as it is keeps the edition it was written for
+    let edition = cargo
+        .get("package")
+        .and_then(|p| p.get("edition"))
+        .and_then(|e| e.as_str())
+        .filter(|_| root.is_some())
+        .unwrap_or("2021");
+    let lib = root.map_or("lib.rs".to_string(), |r| r.display().to_string());
     let mut cargo_toml = format!(
-        "[package]\nname = {}\nversion = \"0.0.0\"\nedition = \"2021\"\n\
-        publish = false\n\n[lib]\npath = \"lib.rs\"\n\n[dependencies]\n",
-        toml_str(dir_name)
+        "[package]\nname = {}\nversion = \"0.0.0\"\nedition = {}\n\
+        publish = false\n\n[lib]\npath = {}\n{DEPENDENCIES}",
+        toml_str(dir_name),
+        toml_str(edition),
+        toml_str(&lib)
     );
-    for line in dependency_lines(dir, cargo, sources) {
+    for line in dependency_lines(dir, cargo, sources)
+        .into_iter()
+        .chain(links)
+    {
         cargo_toml.push_str(&line);
         cargo_toml.push('\n');
     }
@@ -1021,28 +1016,14 @@ fn crate_manifest(
     cargo_toml
 }
 
-fn package_half(
-    krate: &str,
-    dir: &Path,
-    declares: &[DepNode],
-    host: &HostTarget,
-    out: &mut PkgHalves,
-) {
-    let Ok(cargo_text) = std::fs::read_to_string(dir.join("Cargo.toml")) else {
-        return;
-    };
+fn package_half(krate: &str, dir: &Path, host: &HostTarget, out: &mut PkgHalves) -> Option<Half> {
+    let cargo_text = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?;
     // a `Cargo.toml` that does not parse is reported by the WJ0221 check
     // (`cargo_edges::undeclared`), which stops the load
-    let Ok(cargo) = cargo_text.parse::<toml::Value>() else {
-        return;
-    };
-    let lib_rel = cargo
-        .get("lib")
-        .and_then(|l| l.get("path"))
-        .and_then(|p| p.as_str())
-        .unwrap_or("src/lib.rs")
-        .to_string();
-    let lib = dir.join(&lib_rel);
+    let cargo = cargo_text.parse::<toml::Value>().ok()?;
+    let mut half = Half::new(format!("wj_pkg_{krate}"), dir.to_path_buf(), cargo);
+    let cargo = half.cargo.clone();
+    let lib = half.library_root();
     // every `.wj` is parsed once; one that does not parse (a fixture, on purpose) is a note, not an
     // error
     let mut parsed: Vec<(PathBuf, &'static crate::parser::Program<'static>, bool)> = Vec::new();
@@ -1061,33 +1042,19 @@ fn package_half(
     let programs_all: Vec<&crate::parser::Program<'_>> =
         parsed.iter().map(|(_, p, _)| *p).collect();
     let wanted = wj_wanted_modules(&programs_all);
-    let src_root = if dir.join("src").is_dir() {
-        dir.join("src")
-    } else {
-        dir.to_path_buf()
-    };
-    let dir_name = format!("wj_pkg_{krate}");
-    let mut lib_rs = String::from("// generated by wj (crate host: a package's own Rust half). Do not edit.\n#![allow(dead_code, unused_imports, unused_variables, non_snake_case, clippy::all)]\n");
+    let dir_name = half.dir_name.clone();
     let mut sigs = Vec::new();
     let all_modules = rust_mods(&lib);
     // the features the generated Cargo.toml writes, and the ones its default features turn on
     let written = written_deps(dir, &cargo);
-    let feature_table = feature_table(&cargo, &written);
     let features = enabled_features(&cargo, &written);
     let env = Env {
         features: &features,
         target: host.get(),
     };
-    let ext_crates: BTreeSet<String> = ["std", "core", "alloc"]
-        .into_iter()
-        .map(String::from)
-        .chain(written.keys().map(|n| n.replace('-', "_")))
-        .collect();
+    let ext_crates = external_crates(&written);
     let lib_uses = root_uses(&lib);
-    let is_wj_module = |module: &str| {
-        src_root.join(format!("{module}.wj")).is_file()
-            || src_root.join(module).join("mod.wj").is_file()
-    };
+    let is_wj_module = |module: &str| is_wj_module(dir, module);
     let mut mount = Mount {
         mods: &all_modules,
         root_uses: &lib_uses,
@@ -1100,6 +1067,7 @@ fn package_half(
         files: BTreeSet::new(),
         emitted: BTreeSet::new(),
         queue: Vec::new(),
+        ffi: false,
     };
     // Rust modules the `.wj` sources import as `crate::X` (a Windjammer module of that name wins)
     let mut sig_decls: BTreeSet<(String, PathBuf)> = BTreeSet::new();
@@ -1179,14 +1147,8 @@ fn package_half(
     // Rust modules the mounted ones use as `crate::Y` (and so on), decided from the parsed Rust
     // items
     mount.close();
-    let Mount {
-        lib_rs: mounts,
-        mut inputs,
-        notes: mount_notes,
-        ..
-    } = mount;
-    lib_rs.push_str(&mounts);
-    out.unserved.extend(mount_notes);
+    out.unserved.append(&mut mount.notes);
+    half.take(mount);
     // `extern fn`s whose bodies the package's `ffi` directory provides (the compiled test build
     // mounts the same one)
     let ffi_dir = [dir.join("ffi"), dir.join("src").join("ffi")]
@@ -1238,7 +1200,7 @@ fn package_half(
                 // Rust that does not parse would not compile in the compiled build either: stop the
                 // load, naming the file
                 out.problems.push(format!("extern fns of `{krate}`: {why}"));
-                return;
+                return None;
             }
         };
         let defs = extern_defs(&ffi_files);
@@ -1271,39 +1233,40 @@ fn package_half(
             }
         }
         if !decls.is_empty() {
-            lib_rs.push_str(&format!(
+            half.lib_rs.push_str(&format!(
                 "#[path = {:?}]\npub mod ffi;\n",
                 mod_rs.display().to_string()
             ));
-            lib_rs.push_str(&extern_shims(&decls, &extern_sigs));
-            rs_files(&ffi_dir, &mut inputs);
+            half.lib_rs.push_str(&extern_shims(&decls, &extern_sigs));
+            rs_files(&ffi_dir, &mut half.inputs);
+            let ffi = all_modules.iter().enumerate();
+            let ffi = ffi.filter(|(_, m)| m.name == "ffi").map(|(i, _)| i);
+            half.mounted.extend(ffi);
             sigs.extend(extern_sigs);
         }
     }
     if sigs.is_empty() {
-        return;
+        return None;
     }
-    let mut sources: Vec<String> = inputs
-        .iter()
-        .filter_map(|f| std::fs::read_to_string(f).ok())
-        .collect();
-    sources.push(lib_rs.clone());
-    let cargo_toml = crate_manifest(&dir_name, dir, &cargo, &sources, &feature_table);
-    // the host always links the sibling's generated crate itself (`sibling_line`): a Cargo entry
-    // for a Windjammer package is not copied into the manifest (`dependency_lines`), and WJ0221
-    // guarantees it is a declared `wj.toml` edge
-    let is_local = |name: &str| all_modules.iter().any(|m| m.name == name) || is_wj_module(name);
-    let (siblings, hosted) = rust_siblings(declares, &inputs, &is_local);
     out.sigs.extend(sigs);
-    out.crates.push(PkgCrate {
-        dir_name,
-        cargo_toml,
-        lib_rs,
-        inputs,
-        siblings,
-        pkg_dir: std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()),
-        hosted,
-    });
+    Some(half)
+}
+
+/// Is `crate::<module>` of the package in `dir` a Windjammer module?
+fn is_wj_module(dir: &Path, module: &str) -> bool {
+    let src = dir.join("src");
+    let root = if src.is_dir() { &src } else { dir };
+    root.join(format!("{module}.wj")).is_file() || root.join(module).join("mod.wj").is_file()
+}
+
+/// The crates a library root may name: the ones Rust always has and the dependencies the generated
+/// `Cargo.toml` writes.
+fn external_crates(written: &BTreeMap<String, bool>) -> BTreeSet<String> {
+    ["std", "core", "alloc"]
+        .into_iter()
+        .map(String::from)
+        .chain(written.keys().map(|n| n.replace('-', "_")))
+        .collect()
 }
 
 /// The Rust halves of the packages of the program rooted at `project_root`. The packages and what
@@ -1329,20 +1292,25 @@ pub fn collect(project_root: &Path, bridged: &dyn Fn(&str) -> bool) -> PkgHalves
         }
     };
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    for (krate, dir) in packages(project_root, &graph) {
-        let declares: &[DepNode] = if canon(&dir) == canon(project_root) {
-            &graph.declares
-        } else {
-            graph
-                .steps
-                .iter()
-                .find(|st| st.dir == canon(&dir))
-                .map(|st| st.declares.as_slice())
-                .unwrap_or(&[])
-        };
-        package_half(&krate, &dir, declares, &host, &mut out);
-    }
-    link_hosted(&mut out);
+    let declares = |dir: &Path| -> &[DepNode] {
+        if canon(dir) == canon(project_root) {
+            return &graph.declares;
+        }
+        let step = graph.steps.iter().find(|st| st.dir == canon(dir));
+        step.map_or(&[], |st| st.declares.as_slice())
+    };
+    let mut halves: Vec<Half> = packages(project_root, &graph)
+        .iter()
+        .filter_map(|(krate, dir)| package_half(krate, dir, &host, &mut out))
+        .collect();
+    link::link(&mut halves, &declares, &mut out);
+    out.crates = halves
+        .into_iter()
+        .map(|h| {
+            let declares = declares(&h.dir);
+            h.into_crate(declares)
+        })
+        .collect();
     let warnings = undefined_externs(&out, bridged);
     out.unserved.extend(warnings);
     out.steps = graph.steps;

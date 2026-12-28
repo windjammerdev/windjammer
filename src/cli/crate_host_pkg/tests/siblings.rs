@@ -248,6 +248,25 @@ fn a_manifest_naming_the_hyphenated_sibling_gets_the_host_link_from_the_generate
     );
 }
 
+/// The link is a dependency also when the package's manifest has tables after `[dependencies]`.
+#[test]
+fn a_sibling_of_a_package_with_features_is_linked_as_a_dependency() {
+    let tmp = tempfile::tempdir().unwrap();
+    sibling(tmp.path(), "types");
+    let rust = format!("use types::Key;\n{}", NEXT_ID_VIA.replace("KEY", "Key"));
+    let app = app_with(tmp.path(), &["types"], &rust);
+    let manifest = app.join("Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    write(
+        &manifest,
+        &format!("{text}\n[features]\ndefault = [\"own\"]\nown = []\n"),
+    );
+    let cargo: toml::Value = host_cargo_toml(&app).parse().unwrap();
+    assert!(cargo["dependencies"].get("types").is_some(), "{cargo}");
+    let features = cargo["features"].as_table().unwrap();
+    assert_eq!(features.len(), 2, "{cargo}");
+}
+
 #[test]
 fn a_manifest_naming_sibling_in_a_target_table_gets_the_host_link_from_the_generated_manifest() {
     let tmp = tempfile::tempdir().unwrap();
@@ -766,7 +785,6 @@ fn a_sibling_that_is_not_a_step_of_the_projects_graph_is_an_error() {
                 dir: tmp.path().join("stray"),
             }],
             pkg_dir: tmp.path().join("app"),
-            hosted: Vec::new(),
         }],
         ..Default::default()
     };
