@@ -57,14 +57,13 @@ impl<'ast> CodeGenerator<'ast> {
                         self.assignment_float_target_type = Some(Type::Custom(suffix.to_string()));
                     }
                     Type::Float => {
-                        // Windjammer default float is f32 unless inference/context says f64.
-                        self.assignment_float_target_type = Some(Type::Custom("f32".to_string()));
+                        // Windjammer `float` is f64: one width for receiver, argument and literal.
+                        self.assignment_float_target_type = Some(Type::Custom("f64".to_string()));
                     }
                     _ => {}
                 }
-            } else {
-                self.assignment_float_target_type = Some(Type::Custom("f32".to_string()));
             }
+            // Receiver type unknown: leave the target unset (no cast) rather than guess a width.
         }
         prev
     }
