@@ -201,102 +201,19 @@ impl<'ast> CodeGenerator<'ast> {
                     UnaryOp::MutRef => "&mut ",
                     UnaryOp::Deref => "*",
                 };
-                format!("({}{})", op_str, self.generate_expression_immut(operand))
+                let inner = self.generate_expression_immut(operand);
+                // `-(a + b)` and `-(x as T)`: a unary operator binds tighter than a binary one or `as`.
+                if matches!(operand, Expression::Binary { .. } | Expression::Cast { .. }) {
+                    format!("({}({}))", op_str, inner)
+                } else {
+                    format!("({}{})", op_str, inner)
+                }
             }
             Expression::Binary {
                 left, op, right, ..
-            } => {
-                let op_str = match op {
-                    BinaryOp::Add => "+",
-                    BinaryOp::Sub => "-",
-                    BinaryOp::Mul => "*",
-                    BinaryOp::Div => "/",
-                    BinaryOp::Mod => "%",
-                    BinaryOp::Eq => "==",
-                    BinaryOp::Ne => "!=",
-                    BinaryOp::Lt => "<",
-                    BinaryOp::Le => "<=",
-                    BinaryOp::Gt => ">",
-                    BinaryOp::Ge => ">=",
-                    BinaryOp::And => "&&",
-                    BinaryOp::Or => "||",
-                    BinaryOp::BitAnd => "&",
-                    BinaryOp::BitOr => "|",
-                    BinaryOp::BitXor => "^",
-                    BinaryOp::Shl => "<<",
-                    BinaryOp::Shr => ">>",
-                };
-
-                // TDD FIX: Generate comparison without adding incorrect dereferences
-                // When comparing &String == &String, both sides are already borrowed - no deref needed!
-                // Rust's PartialEq trait handles comparisons correctly for references.
-                let mut left_str = self.generate_immut_binary_operand(op, left, false);
-                let mut right_str = self.generate_immut_binary_operand(op, right, true);
-
-                // Auto-deref borrowed Copy operands in logical/comparison/arithmetic ops.
-                // Rust match ergonomics on `&self` bind `HasGold(amount)` as `&i32`;
-                // `amount > 0_i32` needs `*amount` (P3.583). Same for `&bool` in &&/||.
-                if matches!(
-                    op,
-                    BinaryOp::And
-                        | BinaryOp::Or
-                        | BinaryOp::Eq
-                        | BinaryOp::Ne
-                        | BinaryOp::Lt
-                        | BinaryOp::Le
-                        | BinaryOp::Gt
-                        | BinaryOp::Ge
-                        | BinaryOp::Add
-                        | BinaryOp::Sub
-                        | BinaryOp::Mul
-                        | BinaryOp::Div
-                        | BinaryOp::Mod
-                ) {
-                    let deref_if_borrowed_copy = |expr: &Expression, s: &str| -> String {
-                        if let Expression::Identifier { name, .. } = expr {
-                            let borrowed = self.inferred_borrowed_params.contains(name.as_str())
-                                || self.borrowed_iterator_vars.contains(name);
-                            if borrowed && !s.starts_with('*') {
-                                let is_copy = self
-                                    .local_var_types
-                                    .get(name)
-                                    .map(|ty| {
-                                        let inner = match ty {
-                                            Type::Reference(inner)
-                                            | Type::MutableReference(inner) => inner.as_ref(),
-                                            other => other,
-                                        };
-                                        self.is_type_copy(inner)
-                                    })
-                                    .unwrap_or(true);
-                                if is_copy {
-                                    return format!("*{}", s);
-                                }
-                            }
-                        }
-                        s.to_string()
-                    };
-                    left_str = deref_if_borrowed_copy(left, &left_str);
-                    right_str = deref_if_borrowed_copy(right, &right_str);
-                }
-
-                // Mixed int/float promotion in const/immutable expressions
-                if matches!(
-                    op,
-                    BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod
-                ) {
-                    self.promote_int_to_float_in_mixed_arithmetic(
-                        left,
-                        right,
-                        &mut left_str,
-                        &mut right_str,
-                    );
-                }
-
-                format!("{} {} {}", left_str, op_str, right_str)
-            }
+            } => self.generate_immut_binary(left, op, right),
             Expression::FieldAccess { object, field, .. } => {
-                format!("{}.{}", self.generate_expression_immut(object), field)
+                format!("{}.{}", self.generate_immut_receiver(object), field)
             }
             Expression::MethodCall {
                 object,
@@ -311,7 +228,7 @@ impl<'ast> CodeGenerator<'ast> {
                     return self.generate_expression_immut(object);
                 }
 
-                let obj_str = self.generate_expression_immut(object);
+                let obj_str = self.generate_immut_receiver(object);
 
                 let receiver_type_name = self
                     .mc_infer_method_receiver_type_name(object)
@@ -547,11 +464,34 @@ impl<'ast> CodeGenerator<'ast> {
             Expression::Index { object, index, .. } => {
                 let mut idx_str = self.generate_expression_immut(index);
                 self.maybe_cast_index_to_usize(&mut idx_str, index);
-                format!("{}[{}]", self.generate_expression_immut(object), idx_str)
+                format!("{}[{}]", self.generate_immut_receiver(object), idx_str)
             }
-            // For complex expressions, just output a placeholder
-            // Decorators are primarily documentation/runtime checks
-            _ => "true".to_string(),
+            Expression::Cast { expr: inner, type_, .. } => {
+                let operand = self.generate_immut_receiver(inner);
+                format!("{} as {}", operand, self.type_to_rust(type_))
+            }
+            Expression::Tuple { elements, .. } => {
+                let parts: Vec<String> = elements.iter().map(|e| self.generate_expression_immut(e)).collect();
+                if parts.len() == 1 {
+                    format!("({},)", parts[0])
+                } else {
+                    format!("({})", parts.join(", "))
+                }
+            }
+            Expression::Array { elements, .. } => {
+                let parts: Vec<String> = elements.iter().map(|e| self.generate_expression_immut(e)).collect();
+                format!("[{}]", parts.join(", "))
+            }
+            Expression::Range { start, end, inclusive, .. } => {
+                let dots = if *inclusive { "..=" } else { ".." };
+                format!(
+                    "{}{}{}",
+                    self.generate_immut_receiver(start),
+                    dots,
+                    self.generate_immut_receiver(end)
+                )
+            }
+            other => Self::immut_unsupported_expression(other),
         }
     }
 
@@ -1511,6 +1451,126 @@ impl<'ast> CodeGenerator<'ast> {
 }
 
 impl<'ast> CodeGenerator<'ast> {
+    /// `left op right` in a const/static/attribute initializer.
+    fn generate_immut_binary(
+        &self,
+        left: &Expression,
+        op: &BinaryOp,
+        right: &Expression,
+    ) -> String {
+        let op_str = match op {
+            BinaryOp::Add => "+",
+            BinaryOp::Sub => "-",
+            BinaryOp::Mul => "*",
+            BinaryOp::Div => "/",
+            BinaryOp::Mod => "%",
+            BinaryOp::Eq => "==",
+            BinaryOp::Ne => "!=",
+            BinaryOp::Lt => "<",
+            BinaryOp::Le => "<=",
+            BinaryOp::Gt => ">",
+            BinaryOp::Ge => ">=",
+            BinaryOp::And => "&&",
+            BinaryOp::Or => "||",
+            BinaryOp::BitAnd => "&",
+            BinaryOp::BitOr => "|",
+            BinaryOp::BitXor => "^",
+            BinaryOp::Shl => "<<",
+            BinaryOp::Shr => ">>",
+        };
+
+        // TDD FIX: Generate comparison without adding incorrect dereferences
+        // When comparing &String == &String, both sides are already borrowed - no deref needed!
+        // Rust's PartialEq trait handles comparisons correctly for references.
+        let mut left_str = self.generate_immut_binary_operand(op, left, false);
+        let mut right_str = self.generate_immut_binary_operand(op, right, true);
+
+        // Auto-deref borrowed Copy operands in logical/comparison/arithmetic ops.
+        // Rust match ergonomics on `&self` bind `HasGold(amount)` as `&i32`;
+        // `amount > 0_i32` needs `*amount` (P3.583). Same for `&bool` in &&/||.
+        if matches!(
+            op,
+            BinaryOp::And
+                | BinaryOp::Or
+                | BinaryOp::Eq
+                | BinaryOp::Ne
+                | BinaryOp::Lt
+                | BinaryOp::Le
+                | BinaryOp::Gt
+                | BinaryOp::Ge
+                | BinaryOp::Add
+                | BinaryOp::Sub
+                | BinaryOp::Mul
+                | BinaryOp::Div
+                | BinaryOp::Mod
+        ) {
+            let deref_if_borrowed_copy = |expr: &Expression, s: &str| -> String {
+                if let Expression::Identifier { name, .. } = expr {
+                    let borrowed = self.inferred_borrowed_params.contains(name.as_str())
+                        || self.borrowed_iterator_vars.contains(name);
+                    if borrowed && !s.starts_with('*') {
+                        let is_copy = self
+                            .local_var_types
+                            .get(name)
+                            .map(|ty| {
+                                let inner = match ty {
+                                    Type::Reference(inner)
+                                    | Type::MutableReference(inner) => inner.as_ref(),
+                                    other => other,
+                                };
+                                self.is_type_copy(inner)
+                            })
+                            .unwrap_or(true);
+                        if is_copy {
+                            return format!("*{}", s);
+                        }
+                    }
+                }
+                s.to_string()
+            };
+            left_str = deref_if_borrowed_copy(left, &left_str);
+            right_str = deref_if_borrowed_copy(right, &right_str);
+        }
+
+        // Mixed int/float promotion in const/immutable expressions
+        if matches!(
+            op,
+            BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod
+        ) {
+            self.promote_int_to_float_in_mixed_arithmetic(
+                left,
+                right,
+                &mut left_str,
+                &mut right_str,
+            );
+        }
+
+        format!("{} {} {}", left_str, op_str, right_str)
+    }
+
+    /// An operand that a postfix or `as` applies to (method or field receiver, index base, cast operand,
+    /// range bound): a binary, cast or range there needs its own parentheses (`(a + b).abs()`).
+    fn generate_immut_receiver(&self, operand: &Expression) -> String {
+        let text = self.generate_expression_immut(operand);
+        if matches!(
+            operand,
+            Expression::Binary { .. } | Expression::Cast { .. } | Expression::Range { .. }
+        ) {
+            format!("({text})")
+        } else {
+            text
+        }
+    }
+
+    /// Variants that have no const/attribute form: fail in the generated Rust, never a silent placeholder.
+    fn immut_unsupported_expression(expr: &Expression) -> String {
+        let kind = format!("{expr:?}");
+        let kind = kind.split([' ', '{', '(']).next().unwrap_or("expression");
+        format!("compile_error!(\"unsupported {kind} expression in a const, static or attribute initializer\")")
+    }
+}
+
+impl<'ast> CodeGenerator<'ast> {
     /// One operand of a const/static/attribute `left op right`, parenthesized by the same rule as statements.
     fn generate_immut_binary_operand(
         &self,
@@ -1520,6 +1580,12 @@ impl<'ast> CodeGenerator<'ast> {
     ) -> String {
         use crate::parser::ast::operators::BinaryOp;
         let text = self.generate_expression_immut(operand);
+        if matches!(operand, Expression::Cast { .. })
+            && matches!(parent, BinaryOp::Lt | BinaryOp::Shl)
+        {
+            // `x as u32 < y` parses `<` as the start of generic arguments.
+            return format!("({text})");
+        }
         let Expression::Binary { op: child, .. } = operand else {
             return text;
         };
