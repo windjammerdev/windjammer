@@ -427,13 +427,9 @@
 
 [long_files]
 
-"src/analyzer/passthrough_inference.rs" = 2242
-
 "src/analyzer/signature_registry.rs" = 2442
 
 "src/analyzer/string_optimization.rs" = 2201
-
-"src/auto_clone.rs" = 2201
 
 "src/codegen/rust/int_promotion_type_inference.rs" = 2135
 
@@ -462,7 +458,8 @@
 
 "src/analyzer/string_optimization.rs::expr_uses_param_in_string_ref_context" = 373
 
-"src/auto_clone.rs::collect_usages_from_expression" = 390
+# ratchet-raise 390: moved unchanged from src/auto_clone.rs by the module split; the section total is the same
+"src/auto_clone/expression_usages.rs::collect_usages_from_expression" = 390
 
 "src/build_utils/module_generation.rs::generate_mod_file_recursive" = 500
 
