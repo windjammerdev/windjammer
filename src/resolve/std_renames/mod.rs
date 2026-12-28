@@ -120,14 +120,24 @@ struct Pass<'r> {
     changes: usize,
 }
 
-/// What the `use` declarations of one scope rename: new name and std path. A name that two of them bind stands for neither.
+/// What the `use` declarations of one scope rename: new name and std path. A name that two of them bind stands for neither,
+/// and so does a name that two globs bring in as different items.
 fn renames<'u>(
     uses: impl Iterator<Item = (&'u [String], Option<&'u str>)> + Clone,
     imports: &StdImports<'_>,
 ) -> Vec<(String, String)> {
-    let globs: Vec<(String, String)> = uses
+    let globbed: Vec<(String, Option<String>)> = uses
         .clone()
         .flat_map(|(path, _)| imports.glob(path))
+        .collect();
+    let mut meanings: HashMap<&str, HashSet<Option<&str>>> = HashMap::new();
+    for (name, std) in &globbed {
+        meanings.entry(name).or_default().insert(std.as_deref());
+    }
+    let globs: Vec<(String, String)> = globbed
+        .iter()
+        .filter(|(name, _)| meanings.get(name.as_str()).is_some_and(|m| m.len() == 1))
+        .filter_map(|(name, std)| Some((name.clone(), std.clone()?)))
         .collect();
     let bound: Vec<(String, String)> = uses
         .flat_map(|(path, alias)| named_imports(path, alias))
@@ -159,7 +169,7 @@ fn is_language_type(word: &str) -> bool {
     !matches!(crate::parser::Parser::new(tokens).parse_type(), Ok(Type::Parameterized(name, _)) if name == word)
 }
 
-fn item_name<'a>(item: &'a Item<'_>) -> Option<&'a str> {
+pub(super) fn item_name<'a>(item: &'a Item<'_>) -> Option<&'a str> {
     match item {
         Item::Function { decl, .. } => Some(&decl.name),
         Item::Struct { decl, .. } => Some(&decl.name),

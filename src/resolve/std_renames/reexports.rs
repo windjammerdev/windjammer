@@ -3,7 +3,7 @@
 
 use super::{renamed_std_import, resolved};
 use crate::parser::ast::core::{Item, Program};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A file of a program: the module path its package starts at (`[]`, or `["dep"]` for a dependency), its own module
 /// path, and what it holds.
@@ -15,8 +15,10 @@ pub struct ModuleFile<'a> {
 }
 
 /// The std items that modules of a program re-export (`pub use std::math::sqrt as root`): full module path -> std path.
+/// It also keeps the full path of every other public name a module declares or passes on, which a glob import of the
+/// module brings in beside the re-exports.
 #[derive(Default)]
-pub struct StdReexports(HashMap<String, String>);
+pub struct StdReexports(HashMap<String, String>, HashSet<String>);
 
 impl StdReexports {
     pub fn of<'a>(files: impl Iterator<Item = ModuleFile<'a>> + Clone) -> Self {
@@ -47,16 +49,30 @@ impl StdReexports {
                     ..
                 } => {
                     for (name, path) in named_imports(path, alias.as_deref()) {
-                        if let Some(std) = self.std_path(&path, package, module) {
-                            self.0.insert(join(module, &[name]), std);
+                        // a re-export of a re-export is read as the program's own until the module it names is known
+                        let key = join(module, &[name]);
+                        match self.std_path(&path, package, module) {
+                            Some(std) => {
+                                self.1.remove(&key);
+                                self.0.insert(key, std);
+                            }
+                            None if !self.0.contains_key(&key) => {
+                                self.1.insert(key);
+                            }
+                            None => {}
                         }
                     }
                 }
                 Item::Mod { name, items, .. } if !items.is_empty() => {
+                    self.1.insert(join(module, std::slice::from_ref(name)));
                     let inner: Vec<String> = module.iter().chain([name]).cloned().collect();
                     self.read(items, package, &inner);
                 }
-                _ => {}
+                _ => {
+                    if let Some(name) = public_name(item) {
+                        self.1.insert(join(module, &[name.to_string()]));
+                    }
+                }
             }
         }
     }
@@ -73,18 +89,27 @@ impl StdReexports {
             .find_map(|path| self.0.get(path).cloned())
     }
 
-    /// The re-exports a glob import of `path` (without its `*`) brings in: name and std path.
-    fn under(&self, path: &str, package: &[String], module: &[String]) -> Vec<(String, String)> {
+    /// The names a glob import of `path` (without its `*`) brings in: each with the std path it stands for, `None` for a
+    /// name the program declares.
+    fn under(
+        &self,
+        path: &str,
+        package: &[String],
+        module: &[String],
+    ) -> Vec<(String, Option<String>)> {
         let segments: Vec<String> = path.split("::").map(str::to_string).collect();
         let bases = written_paths(&segments, package, module);
-        let of = |base: &String| -> Vec<(String, String)> {
-            let names = self.0.iter().filter_map(|(key, std)| {
-                Some((key.strip_prefix(base.as_str())?.strip_prefix("::")?, std))
-            });
-            names
-                .filter(|(name, _)| !name.contains("::"))
-                .map(|(name, std)| (name.to_string(), std.clone()))
-                .collect()
+        let of = |base: &String| -> Vec<(String, Option<String>)> {
+            let name_of = |key: &str| {
+                let name = key.strip_prefix(base.as_str())?.strip_prefix("::")?;
+                (!name.contains("::")).then(|| name.to_string())
+            };
+            let std = self
+                .0
+                .iter()
+                .filter_map(|(key, std)| Some((name_of(key)?, Some(std.clone()))));
+            let own = self.1.iter().filter_map(|key| Some((name_of(key)?, None)));
+            std.chain(own).collect()
         };
         bases
             .iter()
@@ -115,6 +140,22 @@ fn written_paths(segments: &[String], package: &[String], module: &[String]) -> 
             segments.join("::"),
         ],
     }
+}
+
+/// The name a public item declares; a trait, static or bound alias has no visibility of its own and counts as public.
+fn public_name<'i>(item: &'i Item<'_>) -> Option<&'i str> {
+    let public = match item {
+        Item::Function { decl, .. } => decl.is_pub,
+        Item::Struct { decl, .. } => decl.is_pub,
+        Item::Enum { decl, .. } => decl.is_pub,
+        Item::Const { is_pub, .. }
+        | Item::ExternLet { is_pub, .. }
+        | Item::TypeAlias { is_pub, .. } => *is_pub,
+        Item::Mod { is_public, .. } => *is_public,
+        Item::Trait { .. } | Item::Static { .. } | Item::BoundAlias { .. } => true,
+        Item::Impl { .. } | Item::Use { .. } | Item::Macro { .. } => false,
+    };
+    public.then(|| super::item_name(item)).flatten()
 }
 
 fn join(base: &[String], rest: &[String]) -> String {
@@ -172,7 +213,8 @@ impl StdImports<'_> {
         self.reexported(&path).unwrap_or(path)
     }
 
-    pub(super) fn glob(&self, path: &[String]) -> Vec<(String, String)> {
+    /// The names a glob import of `path` brings in, each with the std path it stands for (`None`: the program's own).
+    pub(super) fn glob(&self, path: &[String]) -> Vec<(String, Option<String>)> {
         let (Some(reexports), Some((last, base))) = (self.reexports, path.split_last()) else {
             return Vec::new();
         };

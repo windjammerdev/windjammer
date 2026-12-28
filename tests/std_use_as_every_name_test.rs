@@ -501,3 +501,192 @@ fn a_check_sees_through_the_new_name() {
         assert_eq!(plain, renamed);
     }
 }
+
+/// A package whose grant reads `data/` and writes nothing.
+const NO_WRITE: &str =
+    "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[capabilities]\nfs.read = [\"data/**\"]\n";
+
+/// The text of `wj` run with `args` in `dir`: exit code and both streams.
+fn wj_in(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let o = Command::new(WJ)
+        .args(args)
+        .current_dir(dir)
+        .env("NO_COLOR", "1")
+        .env_remove("WJ_AGENT")
+        .env_remove("WJ_ERROR_FORMAT")
+        .env_remove("WJ_PROGRESS")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    (
+        o.status.code(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
+}
+
+/// The error codes in `out`, each once, in order.
+fn codes_in(out: &str) -> Vec<String> {
+    let mut codes: Vec<String> = out
+        .match_indices("WJ")
+        .filter_map(|(i, _)| {
+            let digits = out.get(i + 2..i + 6)?;
+            digits
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+                .then(|| format!("WJ{digits}"))
+        })
+        .collect();
+    codes.sort();
+    codes.dedup();
+    codes
+}
+
+/// What `wj check`, the build gate and `wj run` with each engine say about the package `files`, and whether `out.txt`
+/// was made.
+fn verdicts(files: &[(&str, &str)]) -> (Vec<Vec<String>>, Vec<Option<i32>>, bool, String) {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), files);
+    let dir = tmp.path();
+    let mut codes = Vec::new();
+    let mut exits = Vec::new();
+    let mut said = String::new();
+    for args in [
+        &["check", "src/main.wj"][..],
+        &["build", "src/main.wj", "-o", "out", "--no-cargo"],
+        &["run", "--interpret", "--no-lint", "src/main.wj"],
+        &["run", "--compiled", "--no-lint", "src/main.wj"],
+    ] {
+        let (exit, out) = wj_in(dir, args);
+        codes.push(codes_in(&out));
+        exits.push(exit);
+        said.push_str(&format!("{}: {exit:?}\n{out}\n", args.join(" ")));
+    }
+    (codes, exits, dir.join("out.txt").exists(), said)
+}
+
+/// The write the grant refuses, called as std spells it: what a renamed spelling must match.
+const PLAIN_WRITE: &str = "use std::fs\n\nfn main() {\n    let r = fs::write(\"out.txt\", \"x\")\n    println(\"ran\")\n}\n";
+
+/// `files` call `std::fs::write` by another spelling in a package that grants no write: `wj check`, the build gate and
+/// both engines refuse it with the codes and exit status they give the plain call, and no file is written.
+fn refused_like_a_plain_write(name: &str, files: &[(&str, &str)]) {
+    let (plain_codes, plain_exits, plain_made, plain) =
+        verdicts(&[("wj.toml", NO_WRITE), ("src/main.wj", PLAIN_WRITE)]);
+    assert!(
+        plain_codes
+            .iter()
+            .all(|c| c.contains(&"WJ0040".to_string()))
+            && plain_exits.iter().all(|e| e.is_some_and(|e| e != 0))
+            && !plain_made,
+        "{plain}"
+    );
+    let (codes, exits, made, said) = verdicts(files);
+    assert_eq!(codes, plain_codes, "{name}:\n{said}\nplain:\n{plain}");
+    assert_eq!(exits, plain_exits, "{name}:\n{said}\nplain:\n{plain}");
+    assert!(!made, "{name}: the write reached the file system\n{said}");
+}
+#[test]
+fn a_renamed_write_is_refused_like_the_write() {
+    refused_like_a_plain_write(
+        "renamed function",
+        &[
+            ("wj.toml", NO_WRITE),
+            (
+                "src/main.wj",
+                "use std::fs::write as save\n\nfn main() {\n    let r = save(\"out.txt\", \"x\")\n    println(\"ran\")\n}\n",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_write_passed_on_by_a_module_is_refused_like_the_write() {
+    refused_like_a_plain_write(
+        "re-exported function",
+        &[
+            ("wj.toml", NO_WRITE),
+            ("src/store.wj", "pub use std::fs::write as save\n"),
+            (
+                "src/main.wj",
+                "mod store\n\nuse crate::store::save\n\nfn main() {\n    let r = save(\"out.txt\", \"x\")\n    println(\"ran\")\n}\n",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_write_through_a_renamed_module_is_refused_like_the_write() {
+    refused_like_a_plain_write(
+        "renamed module",
+        &[
+            ("wj.toml", NO_WRITE),
+            (
+                "src/main.wj",
+                "use std::fs as disk\n\nfn main() {\n    let r = disk::write(\"out.txt\", \"x\")\n    println(\"ran\")\n}\n",
+            ),
+        ],
+    );
+}
+
+/// Two globs that bring in `root` as two different items: `root` stands for neither, so it is not renamed to either
+/// std function. Two std functions: both engines refuse the call. A std function and one of the program's: the build
+/// refuses it, and no engine calls the std one; the interpreter's own choice between two globbed items of the program is
+/// WJ0215's to refuse. A clash on a name the program does not use is no error.
+#[test]
+fn a_name_two_globs_bring_in_as_different_items_is_not_renamed() {
+    let main = "mod a\nmod b\n\nuse crate::a::*\nuse crate::b::*\n\nfn main() {\n    println(\"${root(6.25)}\")\n}\n";
+    let unused =
+        "mod a\nmod b\n\nuse crate::a::*\nuse crate::b::*\n\nfn main() {\n    println(\"ok\")\n}\n";
+    for (b, refused) in [
+        (
+            "pub use std::math::floor as root\n",
+            &["--interpret", "--compiled"][..],
+        ),
+        (
+            "pub fn root(x: float) -> float { x + 100.0 }\n",
+            &["--compiled"],
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        write(
+            tmp.path(),
+            &[
+                (
+                    "wj.toml",
+                    "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+                ),
+                ("src/a.wj", "pub use std::math::sqrt as root\n"),
+                ("src/b.wj", b),
+                ("src/main.wj", main),
+                ("src/unused.wj", unused),
+            ],
+        );
+        for engine in ["--interpret", "--compiled"] {
+            let (code, out) = wj_in(tmp.path(), &["run", engine, "--no-lint", "src/main.wj"]);
+            let lines: Vec<&str> = out.lines().map(str::trim).collect();
+            for std_result in ["2.5", "6"] {
+                assert!(
+                    !lines.contains(&std_result),
+                    "{b} {engine}: called a std function:\n{out}"
+                );
+            }
+            if refused.contains(&engine) {
+                assert_ne!(code, Some(0), "{b} {engine}: ran:\n{out}");
+                assert!(
+                    !lines.contains(&"106.25"),
+                    "{b} {engine}: printed a result:\n{out}"
+                );
+            }
+            let (code, out) = wj_in(tmp.path(), &["run", engine, "--no-lint", "src/unused.wj"]);
+            assert_eq!(
+                code,
+                Some(0),
+                "{b} {engine}: an unused clash was refused:\n{out}"
+            );
+        }
+    }
+}
