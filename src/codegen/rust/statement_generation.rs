@@ -154,7 +154,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
             Type::Custom(name) if self.struct_fields_include_wj_int(name) => Type::Int,
             Type::Tuple(elems) => {
-                if elems.iter().any(|e| self.type_contains_wj_int_width(e)) {
+                if self.type_holds_wj_int(ret_ty) == Some(true) {
                     Type::Int
                 } else if elems.iter().any(|e| {
                     matches!(Self::peel_option_result_payload(e), Type::Int32)
@@ -195,46 +195,9 @@ impl<'ast> CodeGenerator<'ast> {
             Type::Custom(n) if matches!(n.as_str(), "int" | "i64" | "u64" | "usize" | "isize") => {
                 false
             }
-            Type::Custom(n) if self.struct_fields_include_wj_int(n) => false,
-            Type::Custom(n) if self.type_contains_wj_int_width(&Type::Custom(n.clone())) => false,
-            // `(Once, SharedInt)` / `(int, int)` / `(Pool, bool)` — do not force i32
-            // literals into i64 SharedInt / channel payloads (wj-sync Counter graduation).
-            // Empty tuples stay unit-like (prefer i32 builder demotion).
-            Type::Tuple(elems) => {
-                elems.is_empty() || !elems.iter().any(|t| self.type_contains_wj_int_width(t))
-            }
-            // `Vec<int>` / `HashMap<…, int>` channel/pool payloads — keep i64 peers
-            // (`pool_run_double` → `v * 2` not `v * 2_i32`).
-            Type::Vec(inner) | Type::Array(inner, _) => !self.type_contains_wj_int_width(inner),
-            Type::Parameterized(name, args)
-                if matches!(
-                    name.as_str(),
-                    "Vec" | "HashMap" | "BTreeMap" | "HashSet" | "BTreeSet"
-                ) && args.iter().any(|a| self.type_contains_wj_int_width(a)) =>
-            {
-                false
-            }
-            _ => true,
-        }
-    }
-
-    /// True when `t` is WJ `int`/`i64` or a struct/tuple/collection carrying that width.
-    fn type_contains_wj_int_width(&self, t: &Type) -> bool {
-        match Self::peel_option_result_payload(t) {
-            Type::Int => true,
-            Type::Custom(n)
-                if matches!(
-                    n.as_str(),
-                    "int" | "i64" | "SharedInt" | "Counter" | "AtomicI64"
-                ) =>
-            {
-                true
-            }
-            Type::Custom(n) if self.struct_fields_include_wj_int(n) => true,
-            Type::Tuple(elems) => elems.iter().any(|e| self.type_contains_wj_int_width(e)),
-            Type::Vec(inner) | Type::Array(inner, _) => self.type_contains_wj_int_width(inner),
-            Type::Parameterized(_, args) => args.iter().any(|a| self.type_contains_wj_int_width(a)),
-            _ => false,
+            // `(Once, Tally)`, `Vec<int>`, `struct Meter { inner: AtomicI64 }`: a number beside a value that holds an
+            // `int` stays one. A return type this file has no declaration of is not taken for an i32 builder either.
+            other => self.type_holds_wj_int(other) == Some(false),
         }
     }
 

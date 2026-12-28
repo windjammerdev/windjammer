@@ -223,6 +223,16 @@ fn register_encoding(r: &mut Registry) {
             .extend_pairs(pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .finish()))
     });
+    // the `std::json` functions under the names `std::encoding` declares for them
+    r.func("encoding::json_encode", |it, a| {
+        it.call_builtin_fn("json::to_string", a)
+    });
+    r.func("encoding::json_encode_pretty", |it, a| {
+        it.call_builtin_fn("json::to_string_pretty", a)
+    });
+    r.func("encoding::json_decode", |it, a| {
+        it.call_builtin_fn("json::parse_string", a)
+    });
 }
 
 fn register_misc(r: &mut Registry) {

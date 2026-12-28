@@ -183,6 +183,7 @@ pub const ADDR_VERIFIED_CONNECTS: &[&str] = &["TcpStream::connect", "TcpStream::
 /// work, handle operations on an already-authorized handle, deterministic generators).
 /// `interpreter_sinks_are_classified` (tests) requires every interpreter builtin of an authority module
 /// to be either in `SINKS` or here, so a new builtin cannot silently bypass the gate.
+#[rustfmt::skip] // one row a module
 pub static NOT_SINKS: &[&str] = &[
     "mcp::quote", "mcp::get_string", "mcp::get_int", "mcp::get_float", "mcp::get_bool", "mcp::get_raw", "mcp::get_items", "mcp::get_strings", "mcp::get_ints",
     "fs::join", "fs::extension", "fs::file_name", "fs::file_stem", "fs::parent", "fs::is_absolute", "fs::is_relative",
@@ -192,7 +193,7 @@ pub static NOT_SINKS: &[&str] = &[
     "path::parent", "path::strip_prefix", "path::to_string", "path::to_string_lossy",
     "fs::current_dir", "env::args", "env::current_dir", "env::current_exe", "env::temp_dir", "path::join", "path::file_name", "path::glob_match",
     "process::exit", "process::pid", "random::seeded",
-    // refusals: they stop the run before any effect (`builtins/std_legacy.rs`)
+    // refusals: they stop the run before any effect (`builtins/std_refused.rs`)
     "random::random", "net::get", "net::get_async", "net::post", "net::post_async", "net::download", "net::upload",
     "process::execute", "process::spawn", "fs::read_file", "fs::write_file", "fs::list_directory", "fs::create_directory",
     "fs::delete_file", "fs::file_exists", "uuid::v7_from_timestamp", "thread::spawn", "thread::scope",

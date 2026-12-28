@@ -283,8 +283,8 @@ Findings from running the same programs through the compiled path (compiler bugs
   error), `subprocess` line pipes, `cli` (clap), `u128` over its full range. Same crates as `windjammer-runtime`, so results
   match compiled programs; tests use Python, rustc and runtime-code oracles (`interpreter_std_modules_test`,
   `interpreter_http_server_test`, `interpreter_config_db_test`). Every top-level `std/*.wj` function has a builtin
-  (`std_interpreter_agreement_test`, ratchet at 0); the four legacy `config::get*` hooks and the two `csv::*_with_delimiter`
-  builders (no implementation in any backend) are loud errors.
+  (`std_interpreter_agreement_test`, ratchet at 0); the two `csv::*_with_delimiter` builders (no implementation in any
+  backend) are loud errors.
 - **Language**: Rust's slicing panic messages (`v[a..b]`, `s[a..b]`, char boundaries), `char::to_lowercase()` displays,
   top-level macro invocations are loud, `Type::default()` for `@derive(Default)` (Q-016), recursion bounded by stack bytes on
   the interpreter thread (Q-023), `wj test --interpret` shares `wj test` discovery.

@@ -234,7 +234,9 @@ fn compute() -> BTreeMap<String, BTreeSet<String>> {
 }
 
 fn render_table(s: &mut String, name: &str, t: &BTreeMap<String, BTreeSet<String>>) {
-    s.push_str(&format!("pub static {name}: &[(&str, &[&str])] = &[\n"));
+    s.push_str(&format!(
+        "#[rustfmt::skip] // one row a module\npub static {name}: &[(&str, &[&str])] = &[\n"
+    ));
     for (m, fs) in t {
         let list: Vec<String> = fs.iter().map(|f| format!("\"{f}\"")).collect();
         s.push_str(&format!("    (\"{m}\", &[{}]),\n", list.join(", ")));
