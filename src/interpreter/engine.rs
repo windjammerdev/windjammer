@@ -220,6 +220,9 @@ pub struct Interpreter {
     pub(crate) for_mut_lowered: std::collections::HashMap<usize, &'static [&'static crate::parser::Statement<'static>]>,
     /// A machine-code check to leave out (`WJ_JIT_MUTANT`; honored in debug builds only).
     pub(crate) jit_mutant: Option<String>,
+    /// `WJ_JIT_INLINE_PURE` (default on): a pure helper called in an expression is inlined into the unit
+    /// (`jit/inline_pure.rs`).
+    pub(crate) jit_inline_pure: bool,
     /// Debug switch `WJ_JIT_INLINE_STEP` (default off): a step loop's call statement is inlined into the loop's
     /// machine code (`resolved/jit/inline_step.rs`, stage 1 of docs/design/interp-step-loop-unit.md).
     pub(crate) jit_inline_step: bool,
@@ -409,6 +412,7 @@ impl Interpreter {
             for_mut_lower: true,
             for_mut_lowered: std::collections::HashMap::new(),
             jit_mutant: None,
+            jit_inline_pure: true,
             jit_inline_step: false,
             jit_shadow_check: false,
             gpu_force: false,
