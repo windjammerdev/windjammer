@@ -57,10 +57,27 @@ impl StdStubs {
             return;
         }
         let surface = crate::ir::stdlib_tables::shared_core_surface();
-        let declared = |name: &str| surface.declares_type(name.split('<').next().unwrap_or(name).trim());
         let mut i = 0;
         while i < sources.len() {
             if self.files.contains(&sources[i].0) {
+                // Decided by declaration, not by name: a stub struct is a wrapper of a core type only when the stub
+                // itself imports that core type under an alias (`use std::collections::HashMap as RustHashMap`).
+                // A stub struct that merely shares a name with a core type (`std/time.wj`'s own `Duration`) stays.
+                let wrapped: HashSet<String> = programs[i]
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Use {
+                            path,
+                            alias: Some(_),
+                            ..
+                        } => path.last().cloned(),
+                        _ => None,
+                    })
+                    .filter(|leaf| surface.declares_type(leaf))
+                    .collect();
+                let declared =
+                    |name: &str| wrapped.contains(name.split('<').next().unwrap_or(name).trim());
                 programs[i].items.retain(|item| match item {
                     Item::Struct { decl, .. } => !declared(&decl.name),
                     Item::Impl { block, .. } => !declared(&block.type_name),
@@ -166,7 +183,8 @@ mod tests {
     }
 
     /// The stub structs are left out by what the core surface declares, not by the stub's module name: a stub that
-    /// is not `collections` but wraps `HashMap` loses its wrapper and keeps the rest, and a stub left with nothing but
+    /// is not `collections` but wraps `HashMap` loses its wrapper and keeps the rest (a `Duration` it declares itself, with no aliased import of the core type,
+    /// stays), and a stub left with nothing but
     /// imports is dropped from the build.
     #[test]
     fn stub_structs_the_core_surface_declares_are_left_out_whatever_the_module() {
@@ -175,7 +193,7 @@ mod tests {
         std::fs::create_dir_all(&std_dir).unwrap();
         std::fs::write(
             std_dir.join("tallies.wj"),
-            "use std::collections::HashMap as RustHashMap\n\npub struct HashMap<K, V> {\n    inner: RustHashMap<K, V>,\n}\n\nimpl<K, V> HashMap<K, V> {\n    pub fn new() -> HashMap<K, V> {\n        HashMap { inner: RustHashMap::new() }\n    }\n}\n\npub struct Tally {\n    pub n: i64,\n}\n\npub fn tally_of(n: i64) -> Tally {\n    Tally { n: n }\n}\n",
+            "use std::collections::HashMap as RustHashMap\n\npub struct HashMap<K, V> {\n    inner: RustHashMap<K, V>,\n}\n\nimpl<K, V> HashMap<K, V> {\n    pub fn new() -> HashMap<K, V> {\n        HashMap { inner: RustHashMap::new() }\n    }\n}\n\npub struct Duration {\n    pub ticks: i64,\n}\n\npub struct Tally {\n    pub n: i64,\n}\n\npub fn tally_of(n: i64) -> Tally {\n    Tally { n: n }\n}\n",
         )
         .unwrap();
         std::fs::write(std_dir.join("onlymaps.wj"), "use std::collections::HashSet as RustHashSet\n\npub struct HashSet<T> {\n    inner: RustHashSet<T>,\n}\n").unwrap();
@@ -194,6 +212,6 @@ mod tests {
         assert!(!files.contains(&std_dir.join("onlymaps.wj").as_path()), "{files:?}");
         assert_eq!((parsers.len(), programs.len()), (2, 2));
         let tallies = files.iter().position(|f| *f == std_dir.join("tallies.wj")).expect("the stub with a struct of its own stays");
-        assert_eq!(names(&programs[tallies]), vec!["struct Tally", "fn tally_of"]);
+        assert_eq!(names(&programs[tallies]), vec!["struct Duration", "struct Tally", "fn tally_of"]);
     }
 }

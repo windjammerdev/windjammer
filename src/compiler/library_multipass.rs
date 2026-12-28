@@ -304,7 +304,7 @@ pub(crate) fn build_library_multipass(
                 stale.iter().take(5).collect::<Vec<_>>()
             ));
         }
-        let user_count = sources.len() - needed_stdlib_modules.len();
+        let user_count = sources.len().saturating_sub(needed_stdlib_modules.len());
         crate::neprintln!(
             "✓ All {} source files up to date, skipping transpilation",
             user_count
