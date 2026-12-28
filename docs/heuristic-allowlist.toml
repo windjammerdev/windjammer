@@ -368,8 +368,6 @@
 
 "src/codegen/rust/call_expression_generation/argument_generation/regular_call_arguments.rs" = 1
 
-"src/codegen/rust/call_expression_generation/function_call_generation.rs" = 12
-
 "src/codegen/rust/call_expression_generation/trait_call_generation.rs" = 1
 
 # ratchet-raise 5: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
