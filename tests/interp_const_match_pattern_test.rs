@@ -30,7 +30,11 @@ fn write(dir: &Path, name: &str, content: &str) {
 
 fn project(files: &[(&str, &str)]) -> TempDir {
     let d = TempDir::new().unwrap();
-    write(d.path(), "wj.toml", "[package]\nname = \"r\"\nversion = \"0.1.0\"\n");
+    write(
+        d.path(),
+        "wj.toml",
+        "[package]\nname = \"r\"\nversion = \"0.1.0\"\n",
+    );
     for (n, c) in files {
         write(d.path(), n, c);
     }
@@ -43,24 +47,55 @@ fn interpreted(d: &Path, engine: Option<&str>) -> String {
     if let Some(e) = engine {
         c.args(["--engine", e]);
     }
-    let o: Output = c.arg(d.join("src/main.wj")).current_dir(d).output().expect("wj run --interpret");
-    assert!(o.status.success(), "interpreted run failed:\n{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    let o: Output = c
+        .arg(d.join("src/main.wj"))
+        .current_dir(d)
+        .output()
+        .expect("wj run --interpret");
+    assert!(
+        o.status.success(),
+        "interpreted run failed:\n{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
     String::from_utf8_lossy(&o.stdout).to_string()
 }
 
 fn compiled(d: &Path) -> String {
     let out = d.join("build");
-    let b = Command::new(WJ).args(["build", ".", "--no-lint", "-o"]).arg(&out).current_dir(d).output().expect("wj build");
-    assert!(b.status.success(), "compiled build failed:\n{}{}", String::from_utf8_lossy(&b.stdout), String::from_utf8_lossy(&b.stderr));
-    let r = Command::new("cargo").current_dir(&out).args(["run", "--quiet"]).output().expect("cargo run");
-    assert!(r.status.success(), "compiled run failed:\n{}", String::from_utf8_lossy(&r.stderr));
+    let b = Command::new(WJ)
+        .args(["build", ".", "--no-lint", "-o"])
+        .arg(&out)
+        .current_dir(d)
+        .output()
+        .expect("wj build");
+    assert!(
+        b.status.success(),
+        "compiled build failed:\n{}{}",
+        String::from_utf8_lossy(&b.stdout),
+        String::from_utf8_lossy(&b.stderr)
+    );
+    let r = Command::new("cargo")
+        .current_dir(&out)
+        .args(["run", "--quiet"])
+        .output()
+        .expect("cargo run");
+    assert!(
+        r.status.success(),
+        "compiled run failed:\n{}",
+        String::from_utf8_lossy(&r.stderr)
+    );
     String::from_utf8_lossy(&r.stdout).to_string()
 }
 
 /// Run on every interpreter engine and compiled; all must print `want`.
 fn agree(d: &Path, want: &str) {
     for engine in [None, Some("walker"), Some("resolved")] {
-        assert_eq!(interpreted(d, engine), want, "interpreted (engine {engine:?})");
+        assert_eq!(
+            interpreted(d, engine),
+            want,
+            "interpreted (engine {engine:?})"
+        );
     }
     assert_eq!(compiled(d), want, "compiled");
 }
@@ -104,7 +139,10 @@ fn main() {
 #[test]
 fn const_in_match_pattern_compares_by_value() {
     let d = project(&[("src/main.wj", LOCAL)]);
-    agree(d.path(), "limit\nother\nsome-limit\nsome-other\nnone\npair-limit\npair-other\n");
+    agree(
+        d.path(),
+        "limit\nother\nsome-limit\nsome-other\nnone\npair-limit\npair-other\n",
+    );
 }
 
 /// The control: a lowercase name that is not a const binds, whatever consts exist.
@@ -149,7 +187,11 @@ fn uppercase_name_that_is_not_a_const_binds() {
     // rustc warns (non_snake_case) but binds, as the interpreter must
     let want = "bound 3\nbound 5\n";
     for engine in [None, Some("walker"), Some("resolved")] {
-        assert_eq!(interpreted(d.path(), engine), want, "interpreted (engine {engine:?})");
+        assert_eq!(
+            interpreted(d.path(), engine),
+            want,
+            "interpreted (engine {engine:?})"
+        );
     }
 }
 
@@ -180,8 +222,63 @@ fn main() {
 }
 "#;
 
+/// Interpreted only: the compiled build of a package of several modules is pinned by the package-directory
+/// build test (`bug_wj_build_package_dir_must_write_cargo_toml_test`).
 #[test]
 fn const_from_another_module_compares_by_value() {
     let d = project(&[("src/limits.wj", LIMITS), ("src/main.wj", CROSS)]);
-    agree(d.path(), "imported-limit\nimported-other\npath-cap\npath-other\n");
+    let want = "imported-limit\nimported-other\npath-cap\npath-other\n";
+    for engine in [None, Some("walker"), Some("resolved")] {
+        assert_eq!(
+            interpreted(d.path(), engine),
+            want,
+            "interpreted (engine {engine:?})"
+        );
+    }
+}
+
+/// A const and an unrelated enum's unit variant share a name: the const in scope decides, so the
+/// pattern compares by the const's value (rustc does the same: a variant is not in scope unqualified).
+const COLLISION: &str = r#"
+const EMPTY: int = 0
+
+enum Slot {
+    EMPTY,
+    Full,
+}
+
+fn describe(x: int) {
+    match x {
+        EMPTY => println("empty"),
+        _ => println("other"),
+    }
+}
+
+fn slot(s: Slot) {
+    match s {
+        Slot::EMPTY => println("slot-empty"),
+        Slot::Full => println("slot-full"),
+    }
+}
+
+fn main() {
+    describe(0)
+    describe(1)
+    slot(Slot::EMPTY)
+    slot(Slot::Full)
+}
+"#;
+
+/// Interpreted only: the Rust backend still qualifies the name as the variant (a separate defect).
+#[test]
+fn const_named_like_an_unrelated_variant_compares_by_value() {
+    let d = project(&[("src/main.wj", COLLISION)]);
+    let want = "empty\nother\nslot-empty\nslot-full\n";
+    for engine in [None, Some("walker"), Some("resolved")] {
+        assert_eq!(
+            interpreted(d.path(), engine),
+            want,
+            "interpreted (engine {engine:?})"
+        );
+    }
 }

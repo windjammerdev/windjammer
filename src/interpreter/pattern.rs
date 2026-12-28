@@ -90,20 +90,21 @@ impl Interpreter {
         match pat {
             Pattern::Wildcard => true,
             Pattern::Identifier(name) | Pattern::MutBinding(name) | Pattern::Ref(name) => {
-                // A bare identifier that names a unit enum variant / const is a value pattern.
+                // A name declared `const` (here, imported, or by path) is compared by value, never bound.
+                // Only the declaration decides; capitalization plays no part. The const in scope is asked
+                // first: an unrelated enum's variant of the same name does not shadow it.
+                if matches!(pat, Pattern::Identifier(_)) {
+                    if let Some(eq) = self.const_pattern_eq(name, v) {
+                        return eq;
+                    }
+                }
+                // A bare identifier that names a unit enum variant is a value pattern.
                 // (a variant name never binds: a non-matching value must fail the pattern)
                 if name == "None" || self.is_known_variant_name(name) {
                     return match v {
                         Value::Enum(e) => matches!(e.payload, Payload::Unit) && &*e.variant == name.as_str(),
                         _ => false,
                     };
-                }
-                // A name declared `const` (here, imported, or by path) is compared by value, never bound.
-                // Only the declaration decides; capitalization plays no part.
-                if matches!(pat, Pattern::Identifier(_)) {
-                    if let Some(eq) = self.const_pattern_eq(name, v) {
-                        return eq;
-                    }
                 }
                 bind_val(name.as_str(), binds, v, place, by_ref);
                 true
@@ -169,11 +170,16 @@ impl Interpreter {
     }
 
     /// If `name` (as written in a pattern) is declared `const`, whether `v` equals that const's value.
-    /// `None`: not a const, so the pattern binds.
+    /// `None`: not a const, so the pattern binds. A const whose value cannot be evaluated matches nothing.
     fn const_pattern_eq(&mut self, name: &str, v: &Value) -> Option<bool> {
         let (m, n) = self.pattern_const(self.scope.module, name)?;
-        let want = self.global_value(m, &n).ok()?;
-        let want = super::place::deref_value(want).ok()?;
+        let Some(want) = self
+            .global_value(m, &n)
+            .ok()
+            .and_then(|w| super::place::deref_value(w).ok())
+        else {
+            return Some(false);
+        };
         let got = super::place::deref_value(v.clone()).unwrap_or_else(|_| v.clone());
         Some(want.structural_eq(&got))
     }
@@ -181,6 +187,10 @@ impl Interpreter {
     /// The `const` a pattern name denotes, as (declaring module, name): a const of `module`, one it
     /// imports (`use m::NAME`, a glob), or one named by a path (`crate::m::NAME`, `m::NAME`, `super::NAME`).
     pub(crate) fn pattern_const(&self, module: usize, name: &str) -> Option<(usize, String)> {
+        if !name.contains("::") {
+            // the common case, every binding name of every pattern: no path to split
+            return self.const_path(module, &[name], 0);
+        }
         let segs: Vec<&str> = name.split("::").collect();
         self.const_path(module, &segs, 0)
     }
