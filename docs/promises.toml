@@ -613,6 +613,10 @@ id = "wj test --list"
 statement = "List discovered test files and functions, then exit without compiling"
 
 [[promise]]
+id = "wj test --reaching"
+statement = "Run (or with --list, list) only the tests that reach the definition NAME through what they call or use"
+
+[[promise]]
 id = "wj test --module-file"
 statement = "Generate scoped `mod.rs` layout after transpile (same as `wj build --module-file`)"
 pending = "compiled-mode `wj test` flag: needs a cargo build (add a needs = cargo case)"

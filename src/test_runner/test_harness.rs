@@ -85,6 +85,15 @@ fn preceded_by_test_attribute(before: &str) -> bool {
     false
 }
 
+/// The path libtest knows `test` by in the harness crate, where its file is module `module`.
+pub(crate) fn cargo_test_path(module: &str, test: &TestFunction) -> String {
+    match &test.scope {
+        TestScope::TopLevel => format!("{module}::{}", test.name),
+        TestScope::InlineMod(mods) => format!("{module}::{}::{}", mods.join("::"), test.name),
+        TestScope::Assoc(ty) => format!("{module}::__assoc_{ty}_{}", test.name),
+    }
+}
+
 fn assoc_wrapper(ty: &str, name: &str, enter: &str) -> String {
     format!("\n#[test]\nfn __assoc_{ty}_{name}() {{{enter}\n    {ty}::{name}();\n}}\n")
 }

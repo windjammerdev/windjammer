@@ -310,6 +310,7 @@ pub fn run(cli: Cli) -> Result<()> {
         Commands::Test {
             path,
             filter,
+            reaching,
             nocapture,
             parallel,
             jobs,
@@ -339,9 +340,10 @@ pub fn run(cli: Cli) -> Result<()> {
             if watch {
                 test_watch_and_exit(path.as_deref());
             }
-            // ADR-0018: doctests run first (interpreter; `--compiled` also through Rust). Not in `--list`/`--json`.
-            // A doctest failure is reported and remembered; the tests still run, and the run ends non-zero.
-            let (doc_count, doc_failed) = if list || json { (0, 0) } else { run_doctests(path.as_deref(), filter.as_deref(), compiled)? };
+            // ADR-0018: doctests run first (interpreter; `--compiled` also through Rust). Not in `--list`/`--json`, nor
+            // with `--reaching` (a doctest is no test function). A doctest failure is reported and remembered; the tests
+            // still run, and the run ends non-zero.
+            let (doc_count, doc_failed) = if list || json || reaching.is_some() { (0, 0) } else { run_doctests(path.as_deref(), filter.as_deref(), compiled)? };
             if doc {
                 if doc_failed > 0 {
                     std::process::exit(1);
@@ -350,7 +352,7 @@ pub fn run(cli: Cli) -> Result<()> {
             }
             let allow_empty = allow_empty || doc_count > 0;
             if interpret {
-                run_interpreted_tests(path, filter, list, allow_empty, json, (simulate, seeds, seed, faults), timeout.map(std::time::Duration::from_secs), switches)?;
+                run_interpreted_tests(path, (filter, reaching), list, allow_empty, json, (simulate, seeds, seed, faults), timeout.map(std::time::Duration::from_secs), switches)?;
                 exit_if_doctests_failed(doc_failed);
                 return Ok(());
             }
@@ -372,6 +374,7 @@ pub fn run(cli: Cli) -> Result<()> {
                 no_generate_cargo_toml,
                 list,
                 allow_empty,
+                reaching,
             })?;
             exit_if_doctests_failed(doc_failed);
         }
@@ -734,7 +737,7 @@ fn parse_seed_range(text: &str) -> anyhow::Result<std::ops::RangeInclusive<u64>>
 
 /// `wj test --simulate` options: the seeds to try and the fault rate.
 /// `wj test --interpret`: the simulation setup, the crate host, then the interpreted run.
-fn run_interpreted_tests(path: Option<std::path::PathBuf>, filter: Option<String>, list: bool, allow_empty: bool, json: bool, sim_args: (bool, Option<String>, Option<u64>, f64), timeout: Option<std::time::Duration>, switches: windjammer::interpreter::runner::JitSwitches) -> Result<()> {
+fn run_interpreted_tests(path: Option<std::path::PathBuf>, (filter, reaching): (Option<String>, Option<String>), list: bool, allow_empty: bool, json: bool, sim_args: (bool, Option<String>, Option<u64>, f64), timeout: Option<std::time::Duration>, switches: windjammer::interpreter::runner::JitSwitches) -> Result<()> {
     let (simulate, seeds, seed, faults) = sim_args;
     let sim = sim_run(simulate, seeds, seed, faults)?;
     // ADR-0031: the crate host for the project's surfaced Rust crates (built once, cached)
@@ -744,7 +747,7 @@ fn run_interpreted_tests(path: Option<std::path::PathBuf>, filter: Option<String
         // the literal widths of a file are kept by content next to the cached runs, so a repeat run and every test of this one reuse them (`wj run` shares the same entries)
         windjammer::cli::check::share_run_facts();
     }
-    windjammer::test_runner::interpreted::run_interpreted(path.as_deref(), filter.as_deref(), list, allow_empty, json, sim, crates, switches, timeout)
+    windjammer::test_runner::interpreted::run_interpreted(path.as_deref(), filter.as_deref(), reaching.as_deref(), list, allow_empty, json, sim, crates, switches, timeout)
 }
 
 fn sim_run(simulate: bool, seeds: Option<String>, seed: Option<u64>, faults: f64) -> anyhow::Result<Option<windjammer::interpreter::runner::SimRun>> {
