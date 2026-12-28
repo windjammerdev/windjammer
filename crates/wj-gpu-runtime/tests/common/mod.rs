@@ -3,12 +3,23 @@ use wj_gpu::backend::*;
 use wj_gpu::{Device, FakeBackend, FakeEntry, FakeProgram};
 
 pub fn info(name: &str, driver: &str, kind: DeviceKind) -> AdapterInfo {
-    AdapterInfo { name: name.to_string(), backend: "vulkan".to_string(), driver: driver.to_string(), kind, vendor: 0, device: 0 }
+    AdapterInfo {
+        name: name.to_string(),
+        backend: "vulkan".to_string(),
+        driver: driver.to_string(),
+        kind,
+        vendor: 0,
+        device: 0,
+    }
 }
 
 /// An adapter known only by its type and vendor and device ids: name and driver say nothing.
 pub fn info_ids(kind: DeviceKind, vendor: u32, device: u32) -> AdapterInfo {
-    AdapterInfo { vendor, device, ..info("Innocent GPU", "innocent driver", kind) }
+    AdapterInfo {
+        vendor,
+        device,
+        ..info("Innocent GPU", "innocent driver", kind)
+    }
 }
 
 /// The fake, with exactly the two test shaders registered by identity. Any other source is refused.
@@ -27,7 +38,10 @@ pub fn fake() -> FakeBackend {
         )
         .with_shader(
             STRAND_WGSL,
-            &[("strand_step", FakeEntry::Compute(FakeProgram::StrandStepVec4F32))],
+            &[(
+                "strand_step",
+                FakeEntry::Compute(FakeProgram::StrandStepVec4F32),
+            )],
         )
         .with_shader(
             RENDER_WGSL,
@@ -63,7 +77,14 @@ impl Permissive {
 
 impl Backend for Permissive {
     fn info(&self) -> AdapterInfo {
-        AdapterInfo { name: "Permissive".into(), backend: "test".into(), driver: String::new(), kind: DeviceKind::Discrete, vendor: 0, device: 0 }
+        AdapterInfo {
+            name: "Permissive".into(),
+            backend: "test".into(),
+            driver: String::new(),
+            kind: DeviceKind::Discrete,
+            vendor: 0,
+            device: 0,
+        }
     }
     fn supports_precise_math(&self) -> bool { true }
     fn supports_native_f64(&self) -> bool { false }
@@ -118,7 +139,8 @@ pub fn strand_points(n: u32) -> Vec<[f32; 4]> {
         .map(|i| {
             let mut lanes = [0f32; 4];
             for (k, lane) in lanes.iter_mut().enumerate() {
-                let h = (i.wrapping_mul(4).wrapping_add(k as u32)).wrapping_mul(2_654_435_761) ^ 0x9E37_79B9;
+                let h = (i.wrapping_mul(4).wrapping_add(k as u32)).wrapping_mul(2_654_435_761)
+                    ^ 0x9E37_79B9;
                 let h = h ^ (h >> 15);
                 let sign = (h >> 31) << 31;
                 let exponent = (127 - 20 + (h >> 23) % 41) << 23;
@@ -135,7 +157,10 @@ pub fn strand_step_cpu(p: [f32; 4]) -> [f32; 4] {
 }
 
 pub fn f32x4_bytes(points: &[[f32; 4]]) -> Vec<u8> {
-    points.iter().flat_map(|p| p.iter().flat_map(|v| v.to_le_bytes())).collect()
+    points
+        .iter()
+        .flat_map(|p| p.iter().flat_map(|v| v.to_le_bytes()))
+        .collect()
 }
 
 /// True when the owner or CI demands a real GPU: a missing adapter is then a FAILURE, not a skip.

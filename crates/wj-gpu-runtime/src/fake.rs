@@ -328,8 +328,15 @@ impl Backend for FakeBackend {
                         .and_then(|v| v.checked_add(threads))
                         .ok_or_else(|| format!("dispatch of {:?} workgroups overflows the u64 thread count", d))?;
                 }
-                let buf = self.buffers.get_mut(&target).ok_or("compute target buffer is not live")?;
-                let element = if program == FakeProgram::StrandStepVec4F32 { 16 } else { 4 };
+                let buf = self
+                    .buffers
+                    .get_mut(&target)
+                    .ok_or("compute target buffer is not live")?;
+                let element = if program == FakeProgram::StrandStepVec4F32 {
+                    16
+                } else {
+                    4
+                };
                 let n = ((buf.len() / element) as u64).min(threads) as usize;
                 match program {
                     FakeProgram::IotaU32 => {
@@ -346,7 +353,14 @@ impl Backend for FakeBackend {
                     }
                     FakeProgram::StrandStepVec4F32 => {
                         for point in buf.as_chunks_mut::<16>().0.iter_mut().take(n) {
-                            let lane = |k: usize| f32::from_le_bytes([point[k * 4], point[k * 4 + 1], point[k * 4 + 2], point[k * 4 + 3]]);
+                            let lane = |k: usize| {
+                                f32::from_le_bytes([
+                                    point[k * 4],
+                                    point[k * 4 + 1],
+                                    point[k * 4 + 2],
+                                    point[k * 4 + 3],
+                                ])
+                            };
                             let (x, y, z, w) = (lane(0), lane(1), lane(2), lane(3));
                             for (k, v) in [y + z, x * 2.0, -w, x - z].iter().enumerate() {
                                 point[k * 4..k * 4 + 4].copy_from_slice(&v.to_le_bytes());

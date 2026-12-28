@@ -26,7 +26,10 @@ pub fn check_adapter(info: &AdapterInfo) -> Result<(), String> {
     }
     for (vendor, device, what) in SOFTWARE_IDS.iter() {
         if info.vendor == *vendor && info.device == *device {
-            return Err(refusal(info, &format!("its vendor and device ids are those of {}", what)));
+            return Err(refusal(
+                info,
+                &format!("its vendor and device ids are those of {}", what),
+            ));
         }
     }
     let name = info.name.to_lowercase();
