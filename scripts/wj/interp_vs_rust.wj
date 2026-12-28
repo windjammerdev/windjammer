@@ -53,9 +53,11 @@
 // misses it; 1 the file is not judged: unreadable, not a valid measurement ("valid" true and "mode" "measurement", as
 // release_scorecard.wj requires), missing a workload's runs, breaking the protocol, or a recorded figure its own runs do not give.
 //
-// --compare OLD NEW: two files of one machine, before and after a change (partial --only runs are fine). A row is slower when the
-// interpreter's steady time rose by more than COMPARE_PCT after taking out how much the compiled twin moved, and the two
-// files' processes do not overlap. Exit 0 no row is slower, 4 (SLOWER_EXIT) one is, 1 nothing to compare.
+// --compare OLD NEW: two files of one machine, before and after a change (partial --only runs are fine, and so are runs refused as
+// not steady: compare says how many processes were). It looks at the fastest measured iteration, which other work on the
+// machine disturbs least, not at the steady figure a verdict is made of. A row is slower when the interpreter's rose by more
+// than COMPARE_PCT after taking out how much the compiled twin moved. Exit 0 no row is slower, 4 (SLOWER_EXIT) one is, 1
+// nothing to compare.
 //
 // --selftest also runs generated --replay, --verdict and --compare files and asserts their exit status; with
 // `--wj WJ --work DIR [--script PATH]` and grants `--allow process=WJ --allow fs.write=DIR/** --allow fs.read=DIR/**`
@@ -1164,18 +1166,40 @@ fn verdict_cases() -> Vec<(string, Json, Json, int)> {
     ]
 }
 
-// The generated --compare cases: a slower interpreter is found, a slower machine, a small change and a faster interpreter are not.
+// The generated --compare cases: a slower interpreter is found, also in a noisy file; a slower machine, a small change, a faster
+// interpreter and noise alone are not.
 fn compare_cases() -> Vec<(string, Json, Json, int)> {
     let old = with_row("fib30", planted(0.2), planted(0.1), planted(0.2))
+    let own = numbered(planted(0.1), -1)
     [
         ("same", old, old, 0),
         ("interp-10-slower", old, with_row("fib30", planted(0.22), planted(0.1), planted(0.2)), 4),
+        ("interp-10-slower-noisy", old, with_row("fib30", disturbed(0.22), disturbed(0.1), planted(0.2)), 4),
         ("interp-4-slower", old, with_row("fib30", planted(0.208), planted(0.1), planted(0.2)), 0),
         ("interp-faster", old, with_row("fib30", planted(0.15), planted(0.1), planted(0.2)), 0),
         ("machine-20-slower", old, with_row("fib30", planted(0.24), planted(0.12), planted(0.2)), 0),
+        ("noise-alone", old, with_row("fib30", disturbed(0.2), planted(0.1), planted(0.2)), 0),
         ("other-machine", old, on_machine(old, "Darwin", "host-z"), 1),
-        ("not-steady", old, with_row("fib30", drifting(0.22, 30.0), planted(0.1), planted(0.2)), 1),
+        ("broken-chain", old, with_row("fib30", own, own, own), 1),
+        ("other-size", old, with(old, "workloads", with(obj_at(old, "workloads"), "fib30", with(obj_at(obj_at(old, "workloads"), "fib30"), "size", from_int(40)))), 1),
     ]
+}
+
+// The planted processes with every second measured iteration taking 1.6 times as long, as beside a busy neighbor.
+fn disturbed(steady: f64) -> Vec<Proc> {
+    let mut out: Vec<Proc> = Vec::new()
+    for p in planted(steady) {
+        let mut ns = p.iter_ns
+        let mut k = WARMUP as usize + 1
+        while k < ns.len() {
+            if k % 2 == 0 {
+                ns[k] = ns[k] * 1.6
+            }
+            k += 1
+        }
+        out.push(Proc { seed: p.seed, wall_s: p.wall_s * 2.0, iter_ns: ns, checksums: p.checksums })
+    }
+    out
 }
 
 // The exit-status contract of --replay, --verdict and --compare, in two layers: the status functions on every generated case
@@ -2324,21 +2348,32 @@ fn verdict_doc(a: Json, b: Json) -> Json {
     with(with(d, "values", v), "machines", push(push(array(), a), b))
 }
 
-// One row of --compare: how much slower (+) or faster (-) the interpreter's steady time is in percent, with the compiled
-// twin's own change taken out, and whether that counts as slower. The twin is the same program in both files, so what it moved
-// is the machine; a row whose processes overlap between the files is noise.
-fn compare_row(old_i: Vec<Proc>, old_r: Vec<Proc>, new_i: Vec<Proc>, new_r: Vec<Proc>) -> (f64, bool) {
-    let machine = steady_s(new_r) / steady_s(old_r)
-    let change = (steady_s(new_i) / steady_s(old_i) / machine - 1.0) * 100.0
-    let mut was: Vec<f64> = Vec::new()
-    for p in old_i {
-        was.push(proc_steady_s(p) * machine)
+// Milliseconds of the fastest measured iteration of any process. Whatever else runs on a machine only ever adds time, so on one
+// that is not quiet this repeats far better than a median does.
+fn fastest_ms(procs: Vec<Proc>) -> f64 {
+    let mut xs: Vec<f64> = Vec::new()
+    for p in procs {
+        xs.push(min_of(measured_ns(p)) / 1.0e6)
     }
-    let mut now: Vec<f64> = Vec::new()
-    for p in new_i {
-        now.push(proc_steady_s(p))
+    min_of(xs)
+}
+
+// One row of --compare: how much slower (+) or faster (-) the interpreter's fastest iteration is in percent, with the compiled
+// twin's own change taken out. The twin is the same program in both files, so what it moved is the machine.
+fn compare_row(old_i: Vec<Proc>, old_r: Vec<Proc>, new_i: Vec<Proc>, new_r: Vec<Proc>) -> f64 {
+    let machine = fastest_ms(new_r) / fastest_ms(old_r)
+    (fastest_ms(new_i) / fastest_ms(old_i) / machine - 1.0) * 100.0
+}
+
+// How many of these processes break the steady limit.
+fn unsteady(procs: Vec<Proc>) -> int {
+    let mut n = 0
+    for p in procs {
+        if spread_pct(measured_ns(p)) > STEADY_SPREAD_PCT {
+            n += 1
+        }
     }
-    (change, change > COMPARE_PCT && min_of(now) > max_of(was))
+    n
 }
 
 // The status --compare exits with (see the header).
@@ -2363,8 +2398,9 @@ fn compare_status(old: Json, new: Json) -> int {
         let ar = procs_of(a, "rust")
         let bi = procs_of(b, "interp")
         let br = procs_of(b, "rust")
-        let mut bad = protocol_problems(ai, ar, Vec::new(), true)
-        for p in protocol_problems(bi, br, Vec::new(), true) {
+        // the checks on the results hold here too; a noisy process is only counted, since the fastest iteration is what is compared
+        let mut bad = protocol_problems(ai, ar, Vec::new(), false)
+        for p in protocol_problems(bi, br, Vec::new(), false) {
             bad.push(p)
         }
         if num_at(a, "size") != num_at(b, "size") {
@@ -2376,11 +2412,13 @@ fn compare_status(old: Json, new: Json) -> int {
             continue
         }
         let c = compare_row(ai, ar, bi, br)
-        if c.1 {
+        if c > COMPARE_PCT {
             slower += 1
         }
         compared += 1
-        println("  ${w.name}: ${fixed(steady_s(ai) * 1000.0, 1)} ms -> ${fixed(steady_s(bi) * 1000.0, 1)} ms, ${if c.0 >= 0.0 { "+" } else { "" }}${fixed(c.0, 1)}% against the compiled twin${if c.1 { ": SLOWER" } else { "" }}")
+        let noisy = unsteady(ai) + unsteady(ar) + unsteady(bi) + unsteady(br)
+        let note = if noisy > 0 { " (${noisy} of ${ai.len() + ar.len() + bi.len() + br.len()} processes not steady)" } else { "" }
+        println("  ${w.name}: fastest ${fixed(fastest_ms(ai), 1)} ms -> ${fixed(fastest_ms(bi), 1)} ms, ${if c >= 0.0 { "+" } else { "" }}${fixed(c, 1)}% against the compiled twin${if c > COMPARE_PCT { ": SLOWER" } else { "" }}${note}")
     }
     println("${compared} row(s) compared, ${slower} slower, ${refused} not compared")
     if slower > 0 {
