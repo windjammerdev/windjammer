@@ -1,9 +1,9 @@
 //! Which `const` a bare name written as a pattern denotes. In Rust and in Windjammer a pattern that names a constant in
 //! scope compares with its value; the declaration decides, never the spelling of the name.
 
-use super::collect::Collected;
 use super::def::{DefId, DefKind};
 use super::lookup::{Found, Ns};
+use super::lookup_walk::Lookups;
 use super::uses::Binding;
 use crate::parser::Type;
 
@@ -17,7 +17,7 @@ pub enum NamedConstant {
     Outside { path: Vec<String>, by_name: bool },
 }
 
-impl<'a> Collected<'a> {
+impl Lookups<'_, '_> {
     /// The constant `name` denotes as a value in `module`: one the module declares or imports (by name, under an alias, or
     /// through a glob or a re-export). `None` when the name denotes something else in the program, or nothing.
     pub fn constant_named(&self, module: DefId, name: &str) -> Option<NamedConstant> {
@@ -69,7 +69,7 @@ impl<'a> Collected<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::resolve::{collect_scopes, ParsedFile};
+    use crate::resolve::{collect_scopes, Lookups, ParsedFile};
 
     /// What `name` denotes in `module` of a program of `(module, text)`.
     fn named(files: &[(&str, &str)], module: &str, name: &str) -> Option<NamedConstant> {
@@ -94,7 +94,8 @@ mod tests {
             .map(|(m, p)| ParsedFile::new(path(m), std::path::PathBuf::from(format!("{m}.wj")), p))
             .collect();
         let scopes = collect_scopes(&inputs);
-        scopes.constant_named(scopes.module_at(&path(module)).expect("module"), name)
+        let lookups = Lookups::new(&scopes);
+        lookups.constant_named(scopes.module_at(&path(module)).expect("module"), name)
     }
 
     fn plain() -> Option<NamedConstant> {
