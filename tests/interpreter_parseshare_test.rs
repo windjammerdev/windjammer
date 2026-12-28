@@ -93,7 +93,10 @@ fn tests_of_one_module_parse_each_file_once() {
     let shared = run(&dir, Some(share.clone()));
     assert!(shared.iter().all(|r| r.1), "{shared:?}");
     let (hits, misses) = share.counts();
-    assert_eq!(misses, 2, "one parse per distinct file text (the library and the test file)");
+    assert_eq!(
+        misses, 2,
+        "one parse per distinct file text (the library and the test file)"
+    );
     // the four tests share the program found for their file, so no file is asked for a second time
     assert_eq!(hits, 0, "the tests of one file find its program once");
     assert_eq!(share.programs_found(), 1);
