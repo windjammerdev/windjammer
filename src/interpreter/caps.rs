@@ -225,7 +225,7 @@ pub(crate) fn temp_dir_on(wasm32: bool, native: impl FnOnce() -> PathBuf) -> Pat
 
 /// [`temp_dir_on`] for the target this interpreter was built for.
 pub(crate) fn system_temp_dir() -> PathBuf {
-    temp_dir_on(cfg!(target_arch = "wasm32"), std::env::temp_dir)
+    temp_dir_on(crate::platform::is_wasm32(), std::env::temp_dir)
 }
 
 impl Scratch {

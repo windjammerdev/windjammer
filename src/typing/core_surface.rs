@@ -616,7 +616,8 @@ impl CoreSurface {
     }
 }
 
-fn substitute(t: &Type, names: &[String], args: &[Type]) -> Type {
+/// `t` with each type parameter in `names` replaced by the type at its position in `args`.
+pub(crate) fn substitute(t: &Type, names: &[String], args: &[Type]) -> Type {
     let lookup = |n: &str| names.iter().position(|g| g == n).and_then(|i| args.get(i).cloned());
     let sub = |x: &Type| Box::new(substitute(x, names, args));
     match t {
