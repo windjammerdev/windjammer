@@ -17,9 +17,9 @@
 //! `WJ_ECOSYSTEM` to a path that does not exist, so they judge the same thing on every machine.
 //!
 //! The failure names the file, line and the unresolved item. `fixture_*` tests are the must-fail checks: a call to a
-//! std function that does not exist, planted in a fresh script, in a copy of a real one, and in a script that sits
-//! under a copy of `scripts/wj/wj.toml` with the ecosystem missing, has to be reported; a script that does not parse
-//! has to be refused. The gate cannot go quiet through a filter that matches nothing.
+//! std function that does not exist, planted in a fresh script and in a copy of a real one, has to be reported; a
+//! script that does not parse, or that sits under a copy of `scripts/wj/wj.toml` with the ecosystem missing, has to
+//! be refused. The gate cannot go quiet through a filter that matches nothing.
 
 #[path = "common/ecosystem.rs"]
 mod ecosystem;
@@ -447,25 +447,36 @@ fn fixture_removed_function_in_a_copy_of_a_real_script_is_reported() {
 }
 
 #[test]
-fn fixture_script_under_the_manifest_without_the_ecosystem_is_still_judged() {
-    // 50 of the scripts sit under scripts/wj/wj.toml, whose ecosystem path dependencies do not resolve here
+fn fixture_script_under_the_manifest_without_the_ecosystem_is_refused_not_passed() {
+    // 50 of the scripts sit under scripts/wj/wj.toml; without the ecosystem its path dependencies do not exist,
+    // and `wj check` refuses the program (no report) instead of judging it: a refusal, never a pass
     let root = repo_root();
     let dir = tempfile::TempDir::new().unwrap();
     fs::copy(root.join("scripts/wj/wj.toml"), dir.path().join("wj.toml")).expect("copy wj.toml");
     let f = dir.path().join("probe.wj");
-    let clean_src = "use std::fs\nuse wj_cli_args::long_flag_value\n\nfn main() {\n    let n = fs.read_to_string(\"x\") ?? \"\"\n    println(\"${n}\")\n}\n";
-    fs::write(&f, clean_src).unwrap();
-    let clean = std_findings(&f, dir.path(), None).expect("the check runs");
-    assert!(clean.is_empty(), "unplanted variant reported: {clean:?}");
-    let planted = clean_src.replace("fs.read_to_string(", "fs.no_such_fn_for_gate(");
-    assert_ne!(planted, clean_src, "the plant changed nothing");
-    fs::write(&f, planted).unwrap();
-    let found = std_findings(&f, dir.path(), None).expect("the check runs");
+    let src = "use std::fs\nuse wj_cli_args::long_flag_value\n\nfn main() {\n    let n = fs.no_such_fn_for_gate(\"x\") ?? \"\"\n    println(\"${n}\")\n}\n";
+    fs::write(&f, src).unwrap();
+    let missing = missing_deps(dir.path(), &f, None);
     assert!(
-        found
-            .iter()
-            .any(|l| l.contains("WJ0002") && l.contains("no_such_fn_for_gate")),
-        "planted call not reported: {found:?}"
+        missing.len() > 1,
+        "scripts/wj/wj.toml declares several ecosystem dependencies: {missing:?}"
+    );
+    let names: Vec<&str> = missing
+        .iter()
+        .map(|m| m.split('`').nth(1).expect("dependency `name`: ..."))
+        .collect();
+    let expected = format!(
+        "wj check: {} dependencies are missing: `{}`. Set WJ_ECOSYSTEM to the checkout that provides them. \
+         The manifest default is `../../windjammer-ecosystem`.\n",
+        names.len(),
+        names.join("`, `")
+    );
+    let refused = std_findings(&f, dir.path(), None).expect_err(
+        "a program whose manifest dependencies are missing must be refused, not judged",
+    );
+    assert!(
+        refused.contains("printed no JSON report") && refused.contains(&expected),
+        "not the missing-ecosystem refusal; want {expected:?} in: {refused}"
     );
 }
 
