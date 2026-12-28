@@ -109,8 +109,12 @@ fn build_input(path: &Path) -> PathBuf {
 /// never lost to this path.
 pub fn built_in_process(path: &Path, scratch: &Path) -> Option<Built> {
     built_in_process_by(path, scratch, |input, scratch| {
+        // `wj build` names the sibling modules of a lone entry file in its `use` paths and imports the entry's own
+        // package by the crate name it infers (`cli::build::execute`); the child process gets this from `wj build`,
+        // so this process must set it as well or the two emit different `use` paths for the same program.
         let config = super::build::with_project_facts(
-            crate::compiler_config::CompilerConfig::from_env(),
+            crate::compiler_config::CompilerConfig::from_env()
+                .with_entry_use_paths_name_sibling_modules(input.is_file()),
             input,
             false,
         )
