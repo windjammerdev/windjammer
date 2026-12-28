@@ -24,6 +24,11 @@ pub struct JitSwitches {
     #[arg(long, value_name = "NAME", env = "WJ_JIT_MUTANT", hide = true)]
     pub jit_mutant: Option<String>,
 
+    /// Interpreted runs (resolved engine): inline a pure helper called in an expression (`s += get(v, i)`) into the
+    /// loop's machine code (on by default; `WJ_JIT_INLINE_PURE=0` turns it off)
+    #[arg(long, env = "WJ_JIT_INLINE_PURE", hide = true, action = clap::ArgAction::SetTrue, default_value = "true", value_parser = clap::builder::FalseyValueParser::new())]
+    pub jit_inline_pure: bool,
+
     /// Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code, or call it natively
     #[arg(long, env = "WJ_JIT_INLINE_STEP", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
     pub jit_inline_step: bool,
@@ -43,22 +48,23 @@ pub struct JitSwitches {
     pub gpu_spool: Option<PathBuf>,
 }
 
-/// The switches as a command line without them sets them (the writing-loop lowering is on by default).
+/// The switches as a command line without them sets them (the writing-loop lowering and the pure-helper inline are on by default).
 impl Default for JitSwitches {
     fn default() -> Self {
-        JitSwitches { jit_debug: false, for_mut_lower: true, jit_mutant: None, jit_inline_step: false, jit_shadow_check: false, gpu: "off".into(), gpu_spool: None }
+        JitSwitches { jit_debug: false, for_mut_lower: true, jit_mutant: None, jit_inline_pure: true, jit_inline_step: false, jit_shadow_check: false, gpu: "off".into(), gpu_spool: None }
     }
 }
 
 impl JitSwitches {
     /// Sets the switches on a fresh interpreter (every interpreter a command creates for a program or a test).
     pub fn apply(&self, it: &mut Interpreter) {
-        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_step, jit_shadow_check, gpu, gpu_spool } = self;
+        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_pure, jit_inline_step, jit_shadow_check, gpu, gpu_spool } = self;
         it.jit_debug = *jit_debug;
         it.jit_mutant = jit_mutant.clone();
-        // mutant `switchplumb` (debug builds): the test path forgets the two behavior switches (tests/interpreter_test_switches_test.rs)
+        // mutant `switchplumb` (debug builds): the test path forgets the behavior switches (tests/interpreter_test_switches_test.rs)
         let drop_plumbing = it.mutant("switchplumb");
         it.for_mut_lower = *for_mut_lower && !drop_plumbing;
+        it.jit_inline_pure = *jit_inline_pure && !drop_plumbing;
         it.jit_inline_step = *jit_inline_step && !drop_plumbing;
         it.jit_shadow_check = *jit_shadow_check;
         it.gpu_force = gpu == "force";
@@ -768,7 +774,7 @@ fn run_one_test(
         it.enable_durable(spec.durable_sites.clone(), Default::default());
     }
     if let Some(cfg) = sim {
-        let tmp = scratch.as_ref().map(|s| s.path().to_path_buf()).unwrap_or_else(std::env::temp_dir);
+        let tmp = simulation_tmp(scratch.as_ref().map(|s| s.path()), super::caps::system_temp_dir);
         install_simulation(&mut it, cfg, &super::caps::project_root(&spec.file), &tmp);
     }
     if let Some(h) = crates {
@@ -786,7 +792,7 @@ fn run_one_test(
     drop(ending);
     share.fast.borrow_mut().merge(&it.fast);
     let (passed, message) = match outcome {
-        Ok(()) => (true, String::new()),
+        Ok(()) => (true, it.property_cases.map(|n| format!("{n} cases")).unwrap_or_default()),
         Err(e) => (false, e.render()),
     };
     TestResult { file: spec.file, name: spec.display_name, passed, message }
@@ -841,7 +847,8 @@ pub fn report_tests(results: &[TestResult]) -> i32 {
 /// `TIMEOUT` line), and it counts as a failure: the summary never says `ok` for a run that did not finish.
 pub fn report_tests_timed_out(results: &[TestResult], timed_out: bool) -> i32 {
     for r in results {
-        println!("test {}::{} ... {}", r.file.display(), r.name, if r.passed { "ok" } else { "FAILED" });
+        let note = if r.passed && !r.message.is_empty() { format!(" ({})", r.message) } else { String::new() };
+        println!("test {}::{} ... {}{note}", r.file.display(), r.name, if r.passed { "ok" } else { "FAILED" });
     }
     let failed: Vec<_> = results.iter().filter(|r| !r.passed).collect();
     for r in &failed {
@@ -874,7 +881,7 @@ impl Interpreter {
         };
         let f = found.ok_or_else(|| RuntimeError::new(ErrorKind::Semantic, format!("no test named {}", name)))?;
         if f.decorators.iter().any(|d| d.name == "property_test") {
-            return Err(RuntimeError::new(ErrorKind::Unsupported, "`@property_test` (generated inputs) is not interpreted; use `wj test`"));
+            return self.run_property_test(&f);
         }
         let cases = f.decorators.iter().find(|d| d.name == "test_cases");
         let mut calls: Vec<Vec<Value>> = Vec::new();
@@ -913,6 +920,30 @@ impl Interpreter {
             super::error::Ctl::Err(e) => self.annotate(*e),
             _ => RuntimeError::new(ErrorKind::Semantic, "unexpected control flow"),
         }
+    }
+}
+
+/// The directory a simulated test writes under: the session's private scratch directory, else the system temp directory
+/// (`system` is `caps::system_temp_dir`, the virtual `/tmp` on wasm32 where the host call panics).
+fn simulation_tmp(scratch: Option<&Path>, system: impl FnOnce() -> PathBuf) -> PathBuf {
+    scratch.map(Path::to_path_buf).unwrap_or_else(system)
+}
+
+#[cfg(test)]
+mod simulation_tmp_tests {
+    use super::*;
+
+    /// `wj test --simulate` on wasm32 without a scratch directory resolves its directory through the wasm-aware helper, so
+    /// it never reaches `std::env::temp_dir` (which panics there); a scratch directory is used as is and `system` is not asked.
+    #[test]
+    fn simulation_tmp_never_asks_the_host_on_wasm32() {
+        let wasm = || super::super::caps::temp_dir_on(true, || panic!("std::env::temp_dir panics on wasm32"));
+        assert_eq!(simulation_tmp(None, wasm), PathBuf::from("/tmp"));
+        let scratch = Path::new("/scratch/one");
+        assert_eq!(
+            simulation_tmp(Some(scratch), || panic!("the scratch directory wins")),
+            PathBuf::from("/scratch/one")
+        );
     }
 }
 

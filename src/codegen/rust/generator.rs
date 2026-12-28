@@ -17,6 +17,7 @@ mod forwarder_coercion;
 mod global_signature_lookup;
 mod if_condition_coercion;
 mod method_signature_lookup;
+pub(crate) mod package_scope;
 mod param_ownership;
 mod path_qualification;
 mod reference_bindings;
@@ -190,6 +191,9 @@ pub struct CodeGenerator<'ast> {
     pub(crate) explicit_wj_int_annotated_locals: std::collections::HashSet<String>,
     /// Module-level `const NAME: string = "…"` identifiers (lower to `&'static str` in Rust).
     pub(crate) module_string_consts: std::collections::HashSet<String>,
+    /// Stdlib `const string` names a caller scanned once and shares (`wj check` session); `None`: `generate_program` scans.
+    pub(crate) shared_stdlib_string_consts:
+        Option<std::sync::Arc<std::collections::HashSet<String>>>,
     /// Module-level `const` / `static` name → type (for identifier inference in expressions).
     pub(crate) module_const_types: std::collections::HashMap<String, Type>,
     // Nesting depth of loop bodies — explicit `.clone()` in loops must be preserved.
@@ -541,6 +545,7 @@ impl<'ast> CodeGenerator<'ast> {
             literal_init_wj_int_loop_counters: std::collections::HashSet::new(),
             explicit_wj_int_annotated_locals: std::collections::HashSet::new(),
             module_string_consts: std::collections::HashSet::new(),
+            shared_stdlib_string_consts: None,
             module_const_types: std::collections::HashMap::new(),
             loop_body_depth: 0,
             unused_let_bindings: std::collections::HashSet::new(),

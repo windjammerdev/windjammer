@@ -43,6 +43,23 @@ impl SigTable {
         self.own.get(key).or_else(|| (self.base)().get(key))
     }
 
+    /// The entries the program itself declares for `owner`'s `method`, whatever the stdlib has under the same name. An
+    /// `impl` block's key holds its type as written (`Pair<A, B>::swap`): each entry comes with that text.
+    pub fn program_methods<'a>(
+        &'a self,
+        owner: &'a str,
+        method: &'a str,
+    ) -> impl Iterator<Item = (&'a str, &'a Sig)> {
+        self.own
+            .range::<str, _>((std::ops::Bound::Included(owner), std::ops::Bound::Unbounded))
+            .take_while(move |(key, _)| key.starts_with(owner))
+            .filter_map(move |(key, sig)| {
+                let (written, name) = key.rsplit_once("::")?;
+                (name == method && written.split('<').next() == Some(owner))
+                    .then_some((written, sig))
+            })
+    }
+
     pub fn contains_key(&self, key: &str) -> bool {
         self.own.contains_key(key) || (self.base)().contains_key(key)
     }
@@ -90,6 +107,40 @@ mod tests {
 
     fn sig(n: usize) -> Sig {
         (vec![Type::Int; n], None)
+    }
+
+    /// The program's methods of a type are found by the type's name, with its parameters as the `impl` wrote them; a type whose
+    /// name only starts the same way, another method and the stdlib's entries are not among them.
+    #[test]
+    fn program_methods_are_found_by_owner_and_method() {
+        fn base_table() -> &'static BTreeMap<String, Sig> {
+            Box::leak(Box::new(
+                [("Pair::swap".to_string(), sig(9))].into_iter().collect(),
+            ))
+        }
+        let mut t = SigTable::over(base_table);
+        assert_eq!(
+            t.program_methods("Pair", "swap").count(),
+            0,
+            "the stdlib's entry is not the program's"
+        );
+        for (k, n) in [
+            ("Pair<A, B>::swap", 1),
+            ("Pair<A, B>::new", 2),
+            ("PairOf<A>::swap", 3),
+            ("Pai::swap", 4),
+            ("Bag::swap", 5),
+        ] {
+            t.insert(k.to_string(), sig(n));
+        }
+        assert_eq!(
+            t.program_methods("Pair", "swap").collect::<Vec<_>>(),
+            vec![("Pair<A, B>", &sig(1))]
+        );
+        assert_eq!(
+            t.program_methods("Bag", "swap").collect::<Vec<_>>(),
+            vec![("Bag", &sig(5))]
+        );
     }
 
     /// Lookups, inserts and iteration behave as one map with the base inserted first.
