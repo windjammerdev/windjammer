@@ -19,3 +19,38 @@ mention lock_gate.wj ci_scripts_test
 mention tests/py_ports py_ports_test
 mention tests/spec_cases spec_cases_test
 mention windjammer_lsp lsp_probe_test
+module architecture tests/architecture.rs
+module sidecar_hygiene_test tests/sidecar_hygiene_test.rs
+module docs_truth_test tests/docs_truth_test.rs
+module agent_docs_test tests/agent_docs_test.rs
+module book_test tests/book_test.rs
+module formatter_corpus_test tests/formatter_corpus_test.rs
+module local_mutability_precision_test tests/local_mutability_precision_test.rs
+module toolchain_pin_gate tests/toolchain_pin_gate.rs
+module interp_super_paths_test tests/interp_super_paths_test.rs
+module fmt_fix_semantics_test tests/fmt_fix_semantics_test.rs
+module conformance_interpreter_test tests/conformance_interpreter_test.rs
+module cross_backend_conformance_harness tests/cross_backend_conformance_harness.rs
+module resolve_support tests/resolve_support.rs
+module resolve_core_test tests/resolve_core_test.rs
+module resolve_more_test tests/resolve_more_test.rs
+target docs_truth_test tests/docs_truth_test.rs
+target book_test tests/book_test.rs
+binary interp_super_paths_test
+binary fmt_fix_semantics_test
+binary conformance_interpreter_test
+binary cross_backend_conformance_harness
+binary docs_truth_test
+include tests/docs_truth_test.rs tools/docs_truth/mod.rs
+include tests/book_test.rs tools/docs_truth/mod.rs
+include tests/conformance_interpreter_test.rs tests/cross_backend_conformance_harness.rs
+include tests/resolve_core_test.rs tests/resolve_support.rs
+include tests/resolve_more_test.rs tests/resolve_support.rs
+mention .github/workflows toolchain_pin_gate
+fullcrate windjammer-runtime
+fullcrate wj-gpu-worker
+fullcrate wj-gpu-runtime
+member windjammer-lsp
+member windjammer-runtime
+member wj-gpu-worker
+member wj-gpu-runtime

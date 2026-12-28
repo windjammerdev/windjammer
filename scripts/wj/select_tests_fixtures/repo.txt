@@ -1,0 +1,80 @@
+=== Cargo.toml
+[workspace]
+members = [
+    "crates/wk",
+    "crates/wkdep",
+    "crates/lone",
+]
+
+[package]
+name = "root"
+
+[dependencies]
+wk = { path = "crates/wk", optional = true }
+
+[[test]]
+name = "gate_test"
+path = "tests/gate_test.rs"
+=== crates/wk/Cargo.toml
+[dependencies]
+wkdep = { path = "../wkdep" }
+=== crates/wkdep/Cargo.toml
+[package]
+=== crates/lone/Cargo.toml
+[package]
+=== crates/outside/Cargo.toml
+[package]
+=== crates/wk/lib.rs
+base
+=== crates/wkdep/lib.rs
+base
+=== crates/lone/lib.rs
+base
+=== crates/outside/lib.rs
+base
+=== src/foo/x.rs
+base
+=== src/foo.rs
+base
+=== tools/gate/mod.rs
+pub mod claims;
+=== tools/gate/claims.rs
+base
+=== .github/workflows/ci.yml
+base
+=== docs.md
+base
+=== tests/names_foo_test.rs
+use windjammer::foo;
+#[test]
+fn t() {}
+=== tests/runs_wj_test.rs
+#[test]
+fn t() { let _ = env!("CARGO_BIN_EXE_wj"); }
+=== tests/gate_test.rs
+#[path = "../tools/gate/mod.rs"]
+mod gate;
+#[test]
+fn t() {}
+=== tests/walks_workflows_test.rs
+#[test]
+fn t() { read(".github/workflows"); }
+=== tests/support_file.rs
+pub fn helper() {}
+=== tests/includer_test.rs
+#[path = "support_file.rs"]
+mod s;
+#[test]
+fn t() {}
+=== tests/unrelated_test.rs
+#[test]
+fn t() {}
+=== tests/architecture.rs
+#[test]
+fn t() {}
+=== tests/book_test.rs
+#[test]
+fn t() {}
+=== tests/agent_docs_test.rs
+#[test]
+fn t() {}
