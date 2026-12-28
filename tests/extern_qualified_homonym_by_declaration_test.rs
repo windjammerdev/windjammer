@@ -36,7 +36,7 @@ fn text_fn_sig(is_extern: bool) -> FunctionSignature {
 
 /// Only the bare key `draw_label` (an extern elsewhere) is registered; `render::draw_label` has no declaration of
 /// its own key. The bare extern must not make the qualified call extern. Without the fix the bare key votes and the
-/// literal gets `string_to_ffi`.
+/// call is wrapped in `unsafe`.
 #[test]
 fn a_qualified_call_is_not_extern_because_a_bare_homonym_is() {
     let mut sigs = SignatureRegistry::new();
@@ -46,7 +46,7 @@ fn a_qualified_call_is_not_extern_because_a_bare_homonym_is() {
         &sigs,
     );
     assert!(
-        !generated.contains("string_to_ffi(\"from_render\""),
+        !generated.contains("unsafe") && !generated.contains("string_to_ffi"),
         "render::draw_label has no extern declaration. Got:\n{generated}"
     );
 }
@@ -82,7 +82,7 @@ fn sibling_file_modules_decide_each_qualified_call_by_their_own_declaration() {
         "ffi::draw_label is extern and keeps string_to_ffi. Got:\n{main}"
     );
     assert!(
-        !main.contains("string_to_ffi(\"from_render\""),
-        "render::draw_label is an ordinary fn: no FFI conversion. Got:\n{main}"
+        !main.contains("string_to_ffi(\"from_render\"") && !main.contains("unsafe { render::"),
+        "render::draw_label is an ordinary fn: a plain call. Got:\n{main}"
     );
 }
