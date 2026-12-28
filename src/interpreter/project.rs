@@ -302,9 +302,9 @@ impl Interpreter {
                 let mut found: Vec<Found> = c.resolve_type_path(*mdef, segs);
                 found.extend(c.lookup_path_value(*mdef, segs));
                 // a path into a package the program has (its own crate name, a dependency) that dead-ends inside it
-                // is not a std/builtin path: E0432 here, not a function value later
+                // is not a std/builtin path: an unresolved import here, not a function value later
                 if !found.iter().any(|f| matches!(f, Found::Def(_))) && found.iter().any(|f| matches!(f, Found::External(p) if p.len() > 1 && (c.own_name.as_ref() == p.first() || p.first().is_some_and(|n| self.dep_crates.contains(n))))) {
-                    return Err(semantic_at(format!("unresolved import `{}` (E0432)", segs.join("::")), u.location.as_ref()));
+                    return Err(semantic_at(format!("{} ({})", crate::resolve::unresolved_import_message(segs), crate::resolve::UNRESOLVED_IMPORT_CODE), u.location.as_ref()));
                 }
                 let defs: Vec<&Def> = found.iter().filter_map(|f| match f { Found::Def(d) => Some(c.defs.get(*d)), _ => None }).collect();
                 match &u.binding {
@@ -334,13 +334,13 @@ impl Interpreter {
                         if let Some(imp) = imp {
                             self.modules[m].imports.insert(local.clone(), imp);
                         } else if defs.is_empty() {
-                            return Err(semantic_at(format!("unresolved import `{}` (E0432)", segs.join("::")), u.location.as_ref()));
+                            return Err(semantic_at(format!("{} ({})", crate::resolve::unresolved_import_message(segs), crate::resolve::UNRESOLVED_IMPORT_CODE), u.location.as_ref()));
                         }
                     }
                     crate::resolve::Binding::Glob => {
                         // the last name of the path is missing from a module the program has
                         if found.is_empty() {
-                            return Err(semantic_at(format!("unresolved import `{}` (E0432)", segs.join("::")), u.location.as_ref()));
+                            return Err(semantic_at(format!("{} ({})", crate::resolve::unresolved_import_message(segs), crate::resolve::UNRESOLVED_IMPORT_CODE), u.location.as_ref()));
                         }
                         for f in &found {
                             if let Found::External(p) = f {

@@ -11,7 +11,7 @@
 ))]
 
 //! `use <pkg>::nothing::X`, where `<pkg>` is the package's own crate name (or a declared dependency
-//! package) and `nothing::X` does not exist in it, is a hard E0432 at the `use` under `wj test --interpret`.
+//! package) and `nothing::X` does not exist in it, is a hard WJ0006 (unresolved import) at the `use` under `wj test --interpret`.
 //! Before, the unresolved path silently became a std/builtin path and evaluated as a function value (the
 //! wrong-value family of an imported const that became a fn, so `while i < N` never ended).
 
@@ -47,45 +47,45 @@ fn run(d: &Path) -> (Output, String) {
 // no loop on the value: with the bug it is a function value (`while i < N` would never end)
 const BODY: &str = "    println(\"BODY_RAN\")\n    assert_eq(LIMIT_X, 7)";
 
-fn assert_e0432(use_line: &str, body: &str, path: &str) {
+fn assert_wj0006(use_line: &str, body: &str, path: &str) {
     let d = project(use_line, body);
     let (o, s) = run(d.path());
     assert!(!o.status.success(), "{s}");
-    assert!(s.contains("E0432"), "{s}");
+    assert!(s.contains("WJ0006"), "{s}");
     assert!(s.contains("unresolved import"), "{s}");
     assert!(s.contains(path), "{s}");
     assert!(!s.contains("BODY_RAN"), "the test body must not run: {s}");
 }
 
 #[test]
-fn own_crate_use_of_missing_module_is_e0432() {
-    assert_e0432("use cardgame::nothing::LIMIT_X", BODY, "cardgame::nothing::LIMIT_X");
+fn own_crate_use_of_missing_module_is_wj0006() {
+    assert_wj0006("use cardgame::nothing::LIMIT_X", BODY, "cardgame::nothing::LIMIT_X");
 }
 
 #[test]
-fn own_crate_use_of_missing_item_in_existing_module_is_e0432() {
-    assert_e0432("use cardgame::deck::LIMIT_X", BODY, "cardgame::deck::LIMIT_X");
+fn own_crate_use_of_missing_item_in_existing_module_is_wj0006() {
+    assert_wj0006("use cardgame::deck::LIMIT_X", BODY, "cardgame::deck::LIMIT_X");
 }
 
 #[test]
-fn own_crate_braced_use_with_one_missing_member_is_e0432() {
-    assert_e0432("use cardgame::{deck, nothing}", "    println(\"BODY_RAN\")", "cardgame::nothing");
+fn own_crate_braced_use_with_one_missing_member_is_wj0006() {
+    assert_wj0006("use cardgame::{deck, nothing}", "    println(\"BODY_RAN\")", "cardgame::nothing");
 }
 
 #[test]
-fn own_crate_glob_use_of_missing_module_is_e0432() {
-    assert_e0432("use cardgame::nothing::*", "    println(\"BODY_RAN\")", "cardgame::nothing");
+fn own_crate_glob_use_of_missing_module_is_wj0006() {
+    assert_wj0006("use cardgame::nothing::*", "    println(\"BODY_RAN\")", "cardgame::nothing");
 }
 
 #[test]
-fn glob_use_of_a_missing_module_inside_a_module_is_e0432() {
-    assert_e0432("use cardgame::deck::nothing::*", "    println(\"BODY_RAN\")", "cardgame::deck::nothing");
-    assert_e0432("use crate::deck::nothing::*", "    println(\"BODY_RAN\")", "crate::deck::nothing");
+fn glob_use_of_a_missing_module_inside_a_module_is_wj0006() {
+    assert_wj0006("use cardgame::deck::nothing::*", "    println(\"BODY_RAN\")", "cardgame::deck::nothing");
+    assert_wj0006("use crate::deck::nothing::*", "    println(\"BODY_RAN\")", "crate::deck::nothing");
 }
 
 #[test]
-fn unused_unresolved_own_crate_use_is_still_e0432() {
-    assert_e0432("use cardgame::nothing::LIMIT_X", "    println(\"BODY_RAN\")", "cardgame::nothing::LIMIT_X");
+fn unused_unresolved_own_crate_use_is_still_wj0006() {
+    assert_wj0006("use cardgame::nothing::LIMIT_X", "    println(\"BODY_RAN\")", "cardgame::nothing::LIMIT_X");
 }
 
 #[test]
@@ -129,12 +129,12 @@ fn rootless_project(lib_wj: Option<&str>) -> TempDir {
 }
 
 #[test]
-fn rootless_package_use_of_own_module_is_e0432() {
+fn rootless_package_use_of_own_module_is_wj0006() {
     let d = rootless_project(None);
     let (o, s) = run(d.path());
     assert!(!o.status.success(), "{s}");
     assert!(
-        s.contains("unresolved import `cardgame::deck::LIMIT` (E0432)"),
+        s.contains("unresolved import `cardgame::deck::LIMIT` (WJ0006)"),
         "{s}"
     );
     assert!(!s.contains("BODY_RAN"), "the test body must not run: {s}");
@@ -200,7 +200,7 @@ fn a_std_item_re_exported_by_the_package_resolves() {
 
 /// A test file is not covered by the import check `wj run` starts with, so the interpreter itself refuses these.
 #[test]
-fn a_dependency_use_that_dead_ends_is_e0432() {
+fn a_dependency_use_that_dead_ends_is_wj0006() {
     for (line, path) in [
         ("use shapes::square::S", "shapes::square::S"),
         ("use shapes::square::*", "shapes::square"),
@@ -211,7 +211,7 @@ fn a_dependency_use_that_dead_ends_is_e0432() {
         write(d.path(), "shapes/src/mod.wj", "pub const SIDES: int = 0\n");
         write(d.path(), "wj.toml", "[package]\nname = \"cardgame\"\nversion = \"0.1.0\"\n\n[dependencies]\nshapes = { path = \"shapes\" }\n");
         let (o, s) = run(d.path());
-        assert!(!o.status.success() && s.contains(&format!("unresolved import `{path}` (E0432)")), "{line}: {s}");
+        assert!(!o.status.success() && s.contains(&format!("unresolved import `{path}` (WJ0006)")), "{line}: {s}");
         assert!(!s.contains("BODY_RAN"), "{line}: the test body must not run: {s}");
     }
 }
