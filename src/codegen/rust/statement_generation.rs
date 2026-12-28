@@ -15,11 +15,11 @@ use super::self_analysis;
 use super::string_analysis;
 
 /// Result of looking ahead to detect Option field take/replace patterns.
-enum OptionFieldPattern {
+enum OptionFieldPattern<'ast> {
     /// Next statement is `self.field = None` — fold into `.take()`
     ClearToNone(usize),
     /// Next statement is `self.field = Some(expr)` — fold into `.replace(expr)`
-    ReplaceWith(usize, String),
+    ReplaceWith(usize, &'ast Expression<'ast>),
     /// No recognizable pattern
     None,
 }
@@ -1011,7 +1011,7 @@ impl<'ast> CodeGenerator<'ast> {
                     self.skip_block_indices.insert(next_idx);
                 }
                 OptionFieldPattern::ReplaceWith(next_idx, replacement) => {
-                    let replacement_str = replacement.to_string();
+                    let replacement_str = self.generate_initializer(replacement);
                     *value_str = format!("{}.replace({})", value_str, replacement_str);
                     self.skip_block_indices.insert(next_idx);
                 }
@@ -1237,7 +1237,7 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// Check if the next statement in the current block assigns None or Some(...)
     /// to the same field that was just read.
-    fn next_statement_option_pattern(&self, field_path: &str) -> OptionFieldPattern {
+    fn next_statement_option_pattern(&self, field_path: &str) -> OptionFieldPattern<'ast> {
         let next_idx = self.current_block_local_idx + 1;
         if next_idx >= self.current_function_body.len() {
             return OptionFieldPattern::None;
@@ -1256,8 +1256,8 @@ impl<'ast> CodeGenerator<'ast> {
                 }
                 if self.expression_is_none(value) {
                     OptionFieldPattern::ClearToNone(next_idx)
-                } else if let Some(inner) = self.expression_unwrap_some(value) {
-                    OptionFieldPattern::ReplaceWith(next_idx, inner.to_string())
+                } else if let Some(inner) = Self::unwrap_some_argument(value) {
+                    OptionFieldPattern::ReplaceWith(next_idx, inner)
                 } else {
                     OptionFieldPattern::None
                 }
@@ -1278,7 +1278,7 @@ impl<'ast> CodeGenerator<'ast> {
         )
     }
 
-    fn expression_unwrap_some(&self, expr: &Expression<'ast>) -> Option<String> {
+    fn unwrap_some_argument(expr: &'ast Expression<'ast>) -> Option<&'ast Expression<'ast>> {
         if let Expression::Call {
             function,
             arguments,
@@ -1287,8 +1287,7 @@ impl<'ast> CodeGenerator<'ast> {
         {
             if let Expression::Identifier { name, .. } = &**function {
                 if name == "Some" && arguments.len() == 1 {
-                    let inner_str = self.generate_expression_immut(arguments[0].1);
-                    return Some(inner_str);
+                    return Some(arguments[0].1);
                 }
             }
         }

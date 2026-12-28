@@ -102,7 +102,7 @@ fn pop_line(lines: &LineQueue) -> Result<String, String> {
 /// program which one through `WJ_TOOLCHAIN_EXE`, captured once before program code can touch the environment
 /// (`caps::seal_environment`), and the interpreter answers with its own executable (the same contract, `std_proc.rs`).
 /// Without a running toolchain `wj` is an error, never a PATH lookup. Every other name is used as given.
-pub fn resolve_program(name: &str) -> Result<std::path::PathBuf, String> {
+pub(crate) fn resolve_program(name: &str) -> Result<std::path::PathBuf, String> {
     if name != "wj" {
         return Ok(std::path::PathBuf::from(name));
     }

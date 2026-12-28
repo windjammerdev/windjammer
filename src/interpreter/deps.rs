@@ -204,7 +204,7 @@ impl Packages {
                 ),
                 None => format!("{} does not declare it: add it under [dependencies]", shown(&p.manifest)),
             };
-            let mut e = semantic(format!("module `{head}` not resolved: `{}` calls `{full}` (dependency chain: {}); {why}", p.name, self.chain(pkg)));
+            let mut e = semantic(format!("module `{head}` not resolved: `{}` calls `{full}` (dependency chain: {}); {why} [WJ0006]", p.name, self.chain(pkg)));
             e.span = call.location.as_ref().map(|l| Span { file: l.file.to_string_lossy().to_string(), line: l.line, column: l.column });
             return Err(e);
         }

@@ -38,6 +38,24 @@ fn pop_last(v: &mut Value) -> Option<Value> {
     }
 }
 
+fn shorten(v: &mut Value, n: usize) {
+    let b = body_mut(v);
+    if !b.truncate_rows(n) {
+        b.truncate(n);
+    }
+}
+
+fn swap_items(v: &mut Value, i: usize, j: usize) -> R<Value> {
+    let b = body_mut(v);
+    if i >= b.len() || j >= b.len() {
+        return Err(panic_ctl(format!("index out of bounds: the len is {} but the index is {}", b.len(), i.max(j))));
+    }
+    if !b.swap_rows(i, j) {
+        b.swap(i, j);
+    }
+    Ok(Value::Unit)
+}
+
 fn vec_mut(v: &mut Value) -> &mut Vec<Value> {
     body_mut(v)
 }
@@ -371,18 +389,11 @@ fn register_vec(r: &mut Registry) {
         Ok(if vv.is_empty() { Value::none() } else { Value::some(vv.remove(0)) })
     });
     r.mutating(Kind::Vec, "clear", |_, v, _| {
-        let b = body_mut(v);
-        if !b.truncate_rows(0) {
-            b.clear();
-        }
+        shorten(v, 0);
         Ok(Value::Unit)
     });
     r.mutating(Kind::Vec, "truncate", |_, v, a| {
-        let n = arg_usize(&a, 0, "truncate")?;
-        let b = body_mut(v);
-        if !b.truncate_rows(n) {
-            b.truncate(n);
-        }
+        shorten(v, arg_usize(&a, 0, "truncate")?);
         Ok(Value::Unit)
     });
     r.mutating(Kind::Vec, "insert", |_, v, a| {
@@ -412,15 +423,7 @@ fn register_vec(r: &mut Registry) {
         Ok(vv.swap_remove(i))
     });
     r.mutating(Kind::Vec, "swap", |_, v, a| {
-        let (i, j) = (arg_usize(&a, 0, "swap")?, arg_usize(&a, 1, "swap")?);
-        let vv = body_mut(v);
-        if i >= vv.len() || j >= vv.len() {
-            return Err(panic_ctl(format!("index out of bounds: the len is {} but the index is {}", vv.len(), i.max(j))));
-        }
-        if !vv.swap_rows(i, j) {
-            vv.swap(i, j);
-        }
-        Ok(Value::Unit)
+        swap_items(v, arg_usize(&a, 0, "swap")?, arg_usize(&a, 1, "swap")?)
     });
     r.mutating(Kind::Vec, "reverse", reverse_vec);
     r.mutating(Kind::Vec, "resize", |_, v, a| {
