@@ -57,7 +57,7 @@
 //! F7 (point 2 for the unit's own loop, `hoist.rs::root_versioned`). `P` is the unit's entry, so a bound may have been
 //! set before the unit began and no `let` of it is in sight. Then `n` is any integer variable that nothing in the loop
 //! defines (`fixed_bound`, from pass A's definitions by walker slot), and `P` compares `n <=u L` with the `L` of every
-//! row of the loop: the compare is the proof, whatever `n` was meant to be, and `n` keeps the value it had at `P`. A
+//! row that the loop indexes with `j`: the compare is the proof, whatever `n` was meant to be, and `n` keeps the value it had at `P`. A
 //! negative `n` fails it. F6's start of a signed `j` is not in sight either: `j` is eligible unless it was negative
 //! when the unit was compiled, and `P` compares it.
 //!
@@ -293,12 +293,18 @@ impl Lo<'_, '_> {
             let Some(Bind::Var(nid)) = self.lookup(n).cloned() else { continue };
             let vslot = match self.bnd.len.iter().find(|(v, _)| *v == nid) {
                 Some(&(_, vslot)) => vslot,
-                // F7: a bound the unit was entered with, which nothing in the loop defines: any row's length may be it
+                // F7: a bound the unit was entered with, which nothing in the loop defines: the length of any row that `j`
+                // indexes may be it
                 None if root && self.fixed_bound(body, nid) => NO_SLOT,
                 None => continue,
             };
             for &(slot, idx, _, at) in plan {
                 if slot != vslot && vslot != NO_SLOT && !any_slot {
+                    continue;
+                }
+                // a counter that indexes nothing (`while step < steps`) has a bound that is no length: comparing it would
+                // send every entry to the slow copy
+                if vslot == NO_SLOT && !self.indexes(body, j, slot) {
                     continue;
                 }
                 if !js.contains(&j) {
@@ -356,6 +362,18 @@ impl Lo<'_, '_> {
         for j in js {
             nn_ok(j, cond, body, alias, white, &mut self.bnd.lets);
         }
+    }
+
+    /// Does loop `body` index a row of `slot` with its variable `j` (pass A's `LoopInfo::cands`)? A `j` visible here is told
+    /// apart by its walker slot, one the loop binds itself by its name; an inlined callee's variables are never meant. Too
+    /// many or too few answers cost speed only.
+    fn indexes(&self, body: &'static [S], j: &str, slot: usize) -> bool {
+        let at = match self.lookup(j) {
+            Some(Bind::Var(id)) => Some(self.vars[*id].slot),
+            _ => None,
+        };
+        let own = |is: usize| at.map_or(is < super::inline_step::SLOTS, |at| is == at);
+        self.info.get(&(body.as_ptr() as usize)).is_some_and(|l| l.cands.iter().any(|(s, _, name, is)| *s == slot && *name == j && own(*is)))
     }
 
     /// Is variable `n` an integer that no statement of the unit's own loop `body` defines (pass A's `LoopInfo::defs`, by

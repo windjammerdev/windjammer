@@ -346,9 +346,12 @@ fn a_loop_whose_fast_copy_is_not_entered_is_compiled_again() {
     assert_eq!(again, 2, "`beyond` and `below`, once each\n{report}");
     assert!(counter(&report, "[fast] ", "hoistfail") > 40, "the slow copies did not run\n{report}");
     assert_eq!(counter(&report, "[fallback] ", "jitdead"), 0, "{report}");
-    // a loop whose fast copy is entered never needs the other one
-    let report = default_report(&Path::new(env!("CARGO_MANIFEST_DIR")).join("bench/interp/scaling/gen/1x/ecsf32.wj"));
-    assert!(!report.contains("compiled again"), "{report}");
+    // a loop whose fast copy is entered never needs the other one; a bound of a counter that indexes nothing is no length
+    for p in ["bench/interp/scaling/gen/1x/ecsf32.wj", "tests/f32_parity/f32_step_bound.wj"] {
+        let report = default_report(&Path::new(env!("CARGO_MANIFEST_DIR")).join(p));
+        assert!(!report.contains("compiled again") && counter(&report, "[fast] ", "hoisted") > 0, "{p}: {report}");
+        assert_eq!(counter(&report, "[fast] ", "hoistfail"), 0, "{p}: {report}");
+    }
 }
 
 /// Random kernels: structs with f32 fields (own and nested), an f64, an int and a bool one, over random values and special
