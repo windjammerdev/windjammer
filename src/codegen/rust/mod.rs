@@ -57,6 +57,7 @@ pub mod expression_generation;
 pub mod expression_helpers;
 mod expression_type_inference;
 pub mod expression_utilities;
+mod fq_std_path;
 mod enumerable_lowering;
 pub mod float_type_utilities;
 pub mod for_statement_generation;
