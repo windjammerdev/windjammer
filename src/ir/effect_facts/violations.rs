@@ -24,7 +24,7 @@ fn has_body(r: &ResolvedProgram<'_>, f: &FnEffects) -> bool {
 
 /// A literal resource against `g`, as the runtime sees it from the project: a relative file path means a path under the
 /// directory the grant is anchored to (the manifest's), never the directory `wj` was started in.
-pub fn check_literal(g: &Grant, kind: &EffectKind, res: Option<&str>) -> Result<(), Denial> {
+pub(crate) fn check_literal(g: &Grant, kind: &EffectKind, res: Option<&str>) -> Result<(), Denial> {
     match res {
         Some(r)
             if matches!(kind, EffectKind::FsRead | EffectKind::FsWrite)

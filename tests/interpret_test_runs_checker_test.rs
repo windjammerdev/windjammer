@@ -294,3 +294,52 @@ fn static_pass_and_interpreted_run_agree_from_a_subfolder_of_the_project() {
         "nothing written"
     );
 }
+
+/// `wj run --interpret` of a project's entry: from the parent directory and from `proj/tests`, a relative path the grant
+/// allows is written in the project directory; a refused one stops with WJ0041, and nothing is written.
+#[test]
+fn wj_run_interpret_resolves_relative_paths_against_the_manifest_directory() {
+    for (target, allowed) in [("here.txt", true), ("sub/here.txt", false)] {
+        let dir = TempDir::new().unwrap();
+        let project = dir.path().join("proj");
+        std::fs::create_dir_all(project.join("tests")).unwrap();
+        std::fs::create_dir_all(project.join("sub")).unwrap();
+        std::fs::write(project.join("wj.toml"), "[package]\nname = \"g\"\nversion = \"0.1.0\"\n\n[capabilities]\nfs.write = [\"./*.txt\"]\n").unwrap();
+        std::fs::write(
+            project.join("main.wj"),
+            format!("use std::fs\n\nfn main() {{\n    fs::write(\"{target}\", \"x\")\n}}\n"),
+        )
+        .unwrap();
+        for (cwd, entry) in [
+            (dir.path().to_path_buf(), "proj/main.wj"),
+            (project.join("tests"), "../main.wj"),
+        ] {
+            let _ = std::fs::remove_file(project.join(target));
+            let out = wj_from(&cwd, &["run", "--interpret", entry]);
+            let all = text(&out);
+            if allowed {
+                assert!(
+                    out.status.success() && !all.contains("WJ0041"),
+                    "{target} from {}:\n{all}",
+                    cwd.display()
+                );
+                assert!(
+                    project.join(target).exists(),
+                    "written in the project directory from {}:\n{all}",
+                    cwd.display()
+                );
+                assert!(
+                    !cwd.join(target).exists() || cwd == project,
+                    "not in the starting directory"
+                );
+            } else {
+                assert!(
+                    !out.status.success() && all.contains("WJ0041"),
+                    "{target} from {}:\n{all}",
+                    cwd.display()
+                );
+                assert!(!project.join(target).exists(), "nothing written");
+            }
+        }
+    }
+}
