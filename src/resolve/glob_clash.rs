@@ -8,11 +8,13 @@
 //!
 //! Not judged: a name the module binds by an explicit named import (`use std::math::sqrt`, `use models::Value`), which
 //! beats any glob; a glob in a function body (bodies are not module scopes); `use std::*` (std's modules, not items);
+//! a declared prelude name (`Duration`, `println`), which an outside glob never brings in (`lookup_globs`);
 //! the program's modules (a module is a namespace, not an item a call or a type can mean).
 
 use super::def::{DefId, DefKind};
 use super::lookup::{Found, Ns};
 use super::lookup_walk::Lookups;
+use super::prelude::{is_prelude_type, is_prelude_value};
 use super::uses::Binding;
 use crate::source_map::Location;
 
@@ -57,6 +59,11 @@ impl Lookups<'_, '_> {
                 };
                 for name in declared(&std_module) {
                     if named.contains(&name.as_str()) {
+                        continue;
+                    }
+                    // a glob of a module outside the program never brings in a declared prelude name (`lookup_globs`),
+                    // so the program's `Duration` or `println` shadows nothing the glob provides
+                    if is_prelude_type(&name) || is_prelude_value(&name) {
                         continue;
                     }
                     for def in self.program_defs_named(module, &name) {

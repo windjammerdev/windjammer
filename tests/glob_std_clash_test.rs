@@ -179,6 +179,23 @@ fn control_a_glob_with_no_clashing_name_compiles() {
     assert!(ok && !out.contains("WJ0215"), "{out}");
 }
 
+/// An outside glob never brings in a prelude name, so a program definition of one is no clash (must fail at fa736789).
+#[test]
+fn control_a_prelude_type_named_like_a_std_glob_item_compiles() {
+    let dir = lone("use std::time::*\n\nstruct Duration {\n    ms: int,\n}\n\nfn main() {\n    let d = Duration { ms: 1 }\n    println(\"${d.ms}\")\n}\n");
+    let (ok, out) = wj(dir.path(), &["check", "main.wj"]);
+    assert!(ok && !out.contains("WJ0215"), "{out}");
+}
+
+#[test]
+fn control_a_prelude_function_named_like_a_std_glob_item_compiles() {
+    let dir = lone(
+        "use std::io::*\n\nfn println(s: string) {\n}\n\nfn main() {\n    println(\"x\")\n}\n",
+    );
+    let (ok, out) = wj(dir.path(), &["check", "main.wj"]);
+    assert!(ok && !out.contains("WJ0215"), "{out}");
+}
+
 /// An explicit named import is not a glob: `use std::math::sqrt` next to a local `fn sqrt` follows the existing rule,
 /// which takes the program's item and reports nothing here.
 #[test]
