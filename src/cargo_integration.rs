@@ -344,11 +344,7 @@ pub fn create_cargo_toml_with_deps(
         let normalized_name = crate_name.replace('_', "-");
         if let Some(crate_dir) = config.crate_paths.get(&normalized_name) {
             if crate_dir.exists() {
-                external_deps.push(format!(
-                    "{} = {{ path = \"{}\" }}",
-                    normalized_name,
-                    crate::cargo_toml::sanitize_path_for_toml(crate_dir)
-                ));
+                external_deps.push(crate::cargo_toml::dependency_management::path_dependency_line(&normalized_name, crate_dir));
                 continue; // Skip the crates.io fallback
             }
         }
@@ -647,7 +643,7 @@ pub fn check_with_cargo(output_dir: &Path, show_raw_errors: bool) -> Result<()> 
     // Shared cache: reuse compiled deps across projects; avoid polluting output_dir/target.
     let _ = crate::cargo_cache::reclaim();
     let target_dir = crate::cargo_cache::shared_target_dir();
-    let _tree = crate::cargo_cache::active::hold_path(&target_dir);
+    let _tree = crate::cargo_cache::active::hold_path(&target_dir).map(|tree| tree.leasing(&crate::cargo_cache::cache_root()));
     let output = Command::new("cargo")
         .arg("build")
         .arg("--message-format=json")

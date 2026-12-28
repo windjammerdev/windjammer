@@ -196,7 +196,12 @@ pub fn register(r: &mut Registry) {
                 let mut s = String::new();
                 f.read_to_string(&mut s).map(|_| s)
             }
-            None => std::fs::read_to_string(&*p),
+            None => crate::ir::effect_facts::grant::open_by_name(std::path::Path::new(&*p))
+                .and_then(|mut f| {
+                    use std::io::Read;
+                    let mut s = String::new();
+                    f.read_to_string(&mut s).map(|_| s)
+                }),
         };
         if let Err(e) = &read {
             it.note_read_failed(&p, e);

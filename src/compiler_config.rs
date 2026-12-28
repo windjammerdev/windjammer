@@ -58,6 +58,17 @@ pub fn shared_cache_root() -> PathBuf {
     cache_root_from_lookup(env_lookup)
 }
 
+/// Where this machine's cache index lives (`machine` under the platform cache directory): every cache root, wherever
+/// `WJ_CARGO_TARGET_ROOT` put it, registers here, so one budget covers them all (`cargo_cache::machine`).
+pub fn machine_cache_dir() -> PathBuf {
+    crate::platform::user_cache_dir(&env_lookup).join("machine")
+}
+
+/// The user's configuration file (`~/.wj/config.toml`), when a home directory is known.
+pub fn user_config_file() -> Option<PathBuf> {
+    crate::platform::user_config_file(&env_lookup)
+}
+
 /// Behavior-affecting compiler settings. Build once at the driver edge and pass down.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[derive(Default)]
