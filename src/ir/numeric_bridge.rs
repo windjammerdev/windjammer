@@ -55,7 +55,9 @@ impl UnifiedNumericInference {
     pub fn new() -> Self {
         Self {
             float_collector: FloatInference::new(),
-            int_collector: IntInference::new(),
+            int_collector: IntInference::with_core_surface(
+                super::stdlib_tables::shared_core_surface().clone(),
+            ),
             errors: Vec::new(),
             solved: false,
         }
@@ -65,7 +67,9 @@ impl UnifiedNumericInference {
     pub fn from_float_only(float_inf: FloatInference) -> Self {
         Self {
             float_collector: float_inf,
-            int_collector: IntInference::new(),
+            int_collector: IntInference::with_core_surface(
+                super::stdlib_tables::shared_core_surface().clone(),
+            ),
             errors: Vec::new(),
             solved: true,
         }
