@@ -19,23 +19,29 @@ the selected test files.
   `mod`s and receiver-less `impl` functions.
 - `test_harness.rs` — pure helpers: filter selection, `#[test]` marking, harness `lib.rs`.
 - `test_execution.rs` — library compile, FFI copy, harness crate generation (IO).
+- `reach.rs` — the reach index: per test, the definitions of its program it reaches transitively, built on `resolve`
+  and `check`'s AST visitor; `--reaching NAME` keeps the tests whose reach holds `NAME`.
+- `def_hash.rs` — a content hash of each definition over its AST without spans, comments or layout.
 - `layout_detect.rs`, `options.rs`, `test_reporting.rs`, `util.rs`.
 
 ## Invariants
 - The naming rule lives in `crate::test_module_gate` (shared with module-system gating).
 - One bad file never hides the others; all scan errors are reported together and are fatal.
 - Finding zero tests (or a filter matching none) is an error unless `--allow-empty`.
+- `--reaching` errs toward running a test: a test whose reach is unknown is kept, and a type reaches the methods of
+  its trait impls.
 - The harness `lib.rs` declares exactly the modules that were compiled.
 - Module names are unique: stem if unique, else root-relative path joined by `__`.
 
 ## Owns
-Test discovery/extraction, harness crate generation, filter selection, test reporting.
+Test discovery/extraction, harness crate generation, filter and reach selection, test reporting.
 
 ## Never decides
 Ownership/codegen behavior, which cargo features a project uses.
 
 ## Allowed imports
-`lexer`, `parser`, `compiler` (build entry points), `cargo_cache`, `config`, `test_module_gate`.
+`lexer`, `parser`, `compiler` (build entry points), `cargo_cache`, `config`, `test_module_gate`, `resolve` and
+`check::semantic`'s visitor (the reach index).
 
 ## Entry points
 `run_tests`, `run_tests_with_options`.
