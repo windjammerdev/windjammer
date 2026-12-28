@@ -9,6 +9,7 @@ pub const WJ_OUTPUT_DIRS: [&str; 2] = ["build", ".wj-cache"];
 pub const WJ_BUILDING_MARKER: &str = ".wj-building";
 
 pub mod cargo_edges;
+pub mod entry;
 pub mod graph;
 pub mod lock;
 pub mod path_deps;
@@ -17,4 +18,5 @@ pub mod own_rust;
 pub mod rust_surface;
 pub mod rust_surface_gen;
 
+pub use entry::Entry;
 pub use manifest::{Dependency, PackageManifest};

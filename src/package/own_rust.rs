@@ -46,6 +46,8 @@ pub(crate) struct RustMod {
     /// Its `#[cfg(..)]` attributes as written, `#[cfg(feature = "web")]`: the compiled build gates
     /// the module by them, so a mount of it must be gated the same way.
     pub cfg: Vec<String>,
+    /// Is it `pub mod`? Only then may another crate name it.
+    pub public: bool,
 }
 
 fn parse_rs(file: &Path) -> Option<syn::File> {
@@ -105,6 +107,7 @@ pub(crate) fn rust_mods(lib: &Path) -> Vec<RustMod> {
                 name,
                 file: f,
                 cfg: cfg_lines(&m.attrs),
+                public: matches!(m.vis, syn::Visibility::Public(_)),
             });
         }
     }
@@ -129,6 +132,8 @@ pub(crate) struct RootUse {
     pub path: Vec<String>,
     pub glob: bool,
     pub cfg: Vec<String>,
+    /// Is it `pub use`? Only then may another crate use the name.
+    pub public: bool,
 }
 
 /// The `use` items of the library root (not test-only ones), one per bound name.
@@ -148,6 +153,7 @@ pub(crate) fn root_uses(lib: &Path) -> Vec<RootUse> {
                     path,
                     glob: false,
                     cfg: cfg.to_vec(),
+                    public: false,
                 });
             }
             syn::UseTree::Rename(r) if r.ident != "self" => {
@@ -158,6 +164,7 @@ pub(crate) fn root_uses(lib: &Path) -> Vec<RootUse> {
                     path,
                     glob: false,
                     cfg: cfg.to_vec(),
+                    public: false,
                 });
             }
             syn::UseTree::Glob(_) => out.push(RootUse {
@@ -165,6 +172,7 @@ pub(crate) fn root_uses(lib: &Path) -> Vec<RootUse> {
                 path: prefix.clone(),
                 glob: true,
                 cfg: cfg.to_vec(),
+                public: false,
             }),
             syn::UseTree::Group(g) => g.items.iter().for_each(|i| flatten(i, prefix, cfg, out)),
             _ => {}
@@ -182,6 +190,7 @@ pub(crate) fn root_uses(lib: &Path) -> Vec<RootUse> {
         let mut found = Vec::new();
         flatten(&u.tree, &mut Vec::new(), &cfg_lines(&u.attrs), &mut found);
         for mut r in found {
+            r.public = matches!(u.vis, syn::Visibility::Public(_));
             if matches!(r.path.first().map(String::as_str), Some("crate" | "self")) {
                 r.path.remove(0);
             }
