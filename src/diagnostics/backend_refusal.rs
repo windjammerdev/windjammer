@@ -309,16 +309,17 @@ pub fn internal_error(
     out.primary_span = d.primary_span;
     out.secondary_spans = d.secondary_spans;
     if first {
-        let file = report.map(|p| {
-            format!(
-                " Report it with {} (it holds your sources: read it first).",
-                p.display()
-            )
-        });
+        let what_to_do = match report {
+            Some(p) => format!("report it with {} (it holds your sources)", p.display()),
+            None => "please report it with the program".to_string(),
+        };
         out.help.push(format!(
-            "this is a bug in the compiler: Windjammer accepts this program, so either the check missed a mistake in it or the generated code is wrong.{}",
-            file.unwrap_or_default()
+            "this is a bug in the compiler, which accepts this program: {what_to_do}"
         ));
+        out.notes.push(
+            "either the check missed a mistake in the program, or the generated code is wrong"
+                .to_string(),
+        );
     }
     if translated {
         out.help.extend(
@@ -500,6 +501,7 @@ mod tests {
         assert_eq!(
             d.notes,
             [
+                "either the check missed a mistake in the program, or the generated code is wrong",
                 "the refusal reads as WJ0003 (`wj explain WJ0003`)",
                 "a note"
             ]
@@ -541,7 +543,7 @@ mod tests {
             code: None,
             reads_as: None,
         });
-        let d = internal_error(d, &[], None, true);
+        let d = internal_error(d, &[], None, false);
         assert_eq!(d.message, "internal error: odd");
         assert!(d.notes.is_empty(), "{:?}", d.notes);
         assert_eq!(d.backend.unwrap().reads_as, None);
