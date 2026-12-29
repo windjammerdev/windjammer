@@ -114,7 +114,7 @@ The ledger is `tests/conformance/backend_ledger.tsv`: it only shrinks (`target_t
 - `conformance/concurrency/select` (build): Error: unsupported on this backend: unknown associated function `sync::channel` (line 21) | plan: ADR-0004 stage 3 (docs/concurrency/JS_WASM.md: model A nested run, model B async transform): a BETA item, not post-beta
 - `conformance/concurrency/spawn_and_wait` (build): Error: unsupported on this backend: async/await/spawn (line 25) | plan: ADR-0004 stage 3 (docs/concurrency/JS_WASM.md: model A nested run, model B async transform): a BETA item, not post-beta
 - `conformance/concurrency/task_handles` (build): Error: unsupported on this backend: async/await/spawn (line 21) | plan: ADR-0004 stage 3 (docs/concurrency/JS_WASM.md: model A nested run, model B async transform): a BETA item, not post-beta
-- `conformance/control_flow/control_flow` (build): go vet or go build rejected the generated code
+- `conformance/control_flow/control_flow` (build): go vet refuses the generated code: "redundant and: true && true" (the program tests `true && true` on purpose)
 - `conformance/stdlib/async_runtime` (build): Error: unsupported on this backend: unknown associated function `async_runtime::sleep_ms_blocking` (line 10)
 - `conformance/stdlib/json_operations` (build): Error: unsupported on this backend: unknown associated function `json::parse` (line 13)
 - `conformance/stdlib/subprocess_echo` (build): Error: unsupported on this backend: unknown associated function `subprocess::spawn` (line 11)
@@ -132,7 +132,7 @@ The ledger is `tests/conformance/backend_ledger.tsv`: it only shrinks (`target_t
 - `spec/execution/SPEC-EXEC-003` (fail): panics with the expected exit status but the message does not contain the expected text
 - `spec/execution/SPEC-EXEC-011` (fail): output line 1: got `eval index`, wanted `eval value`
 - `spec/grammar/SPEC-GRAM-006` (build): Error: unsupported on this backend: built-in method `fn(T) -> T::` is not supported (line 5)
-- `spec/intrinsics/SPEC-INTR-004` (build): go vet or go build rejected the generated code
+- `spec/intrinsics/SPEC-INTR-004` (build): go vet refuses the generated code: "missing return" (a function that ends in a call that never returns)
 - `spec/modules/SPEC-MOD-006` (build): Error: unsupported on this backend: call of unknown function `audit_fee` (line 51)
 - `spec/numeric/SPEC-NUM-015` (fail): panics with the expected exit status but the message does not contain the expected text
 - `spec/numeric/SPEC-NUM-018` (build): Error: unsupported on this backend: built-in method `i64::checked_neg` is not supported (line 12)
@@ -140,16 +140,16 @@ The ledger is `tests/conformance/backend_ledger.tsv`: it only shrinks (`target_t
 - `spec/ownership/SPEC-OWN-010` (build): Error: unsupported on this backend: call of unknown function `drop` (line 42)
 - `spec/ownership/SPEC-OWN-011` (fail): output line 1: got `assigned`, wanted `drop old`
 - `spec/ownership/SPEC-OWN-012` (build): Error: unsupported on this backend: Option method `take`: taking a value out of an Option place is not part of the portable surface
-- `spec/statements/SPEC-STMT-009` (build): go vet or go build rejected the generated code
-- `spec/statements/SPEC-STMT-011` (build): go vet or go build rejected the generated code
+- `spec/statements/SPEC-STMT-009` (build): go vet refuses the generated code: "unreachable code"
+- `spec/statements/SPEC-STMT-011` (build): go vet refuses the generated code: "unreachable code"
 - `spec/strings/SPEC-STR-012` (build): Error: unsupported on this backend: built-in method `string::is_char_boundary` is not supported (line 19)
-- `spec/strings/SPEC-STR-014` (fail): panics with the expected exit status but the message does not contain the expected text
+- `spec/strings/SPEC-STR-014` (fail): `{:e}` of an integer panics at run time: "strconv: illegal AppendInt/FormatInt base"
 - `spec/strings/SPEC-STR-016` (build): Error: unsupported on this backend: built-in method `string::replacen` is not supported (line 23)
 - `spec/strings/SPEC-STR-017` (build): Error: unsupported on this backend: built-in method `string::split_once` is not supported (line 6)
 - `spec/strings/SPEC-STR-018` (build): Error: unsupported on this backend: unknown identifier `strings` (line 22)
 - `spec/strings/SPEC-STR-019` (build): (no ledger entry)
-- `spec/traits/SPEC-TRT-002` (build): go vet or go build rejected the generated code
-- `spec/traits/SPEC-TRT-004` (build): go vet or go build rejected the generated code
+- `spec/traits/SPEC-TRT-002` (build): go build refuses the generated code: "x.age undefined (type T has no field or method age)"
+- `spec/traits/SPEC-TRT-004` (build): go build refuses the generated code: "operator + not defined on a (variable of struct type V)"
 - `spec/traits/SPEC-TRT-006` (build): Error: unsupported on this backend: unknown associated function `T::make` (line 6)
 - `spec/traits/SPEC-TRT-009` (build): Error: unsupported on this backend: no method `name` on `Greeter` (line 4)
 - `spec/traits/SPEC-TRT-011` (build): Error: unsupported on this backend: built-in method `i64::describe` is not supported (line 40)
@@ -196,7 +196,7 @@ The ledger is `tests/conformance/backend_ledger.tsv`: it only shrinks (`target_t
 
 ### interpreter
 
-- `conformance/stdlib/async_runtime` (fail): panics with the expected exit status but the message does not contain the expected text
+- `conformance/stdlib/async_runtime` (fail): unsupported in the interpreter: `std::async_runtime::sleep_ms_blocking` is not implemented (the std module is `std::async`; see the rust entry), so the header stays the expectation for the other backends
 
 ## Notes on wasm
 
