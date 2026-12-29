@@ -136,13 +136,18 @@ fn a_method_or_a_function_that_writes_its_argument_writes_the_shared_variable() 
         ),
         "[1, 2, 3] 3 30\n",
     );
-    // the type of `p` comes from a function's tuple, and `r` is another way to `n`
+    // the type of `p` comes from a function's tuple, and only one of the methods named `bump` writes
     both(
         &format!(
-            "struct P {{\n    x: int,\n}}\n\nimpl P {{\n    fn bump(self) {{\n        self.x += 1\n    }}\n}}\n\nfn pair() -> (P, int) {{\n    (P {{ x: 0 }}, 1)\n}}\n\n{}",
-            with_list("    let (mut p, k) = pair()\n    let mut n = 0\n    let out: Vec<int> = v.map(|x| {\n        p.bump()\n        let r = &mut n\n        *r += 1\n        x + k\n    }).collect()\n    println(\"${out:?} ${p.x} ${n}\")")
+            "struct P {{\n    x: int,\n}}\n\nimpl P {{\n    fn bump(self) {{\n        self.x += 1\n    }}\n}}\n\nstruct Q {{\n    x: int,\n}}\n\nimpl Q {{\n    fn bump(self) -> int {{\n        self.x\n    }}\n}}\n\nfn pair() -> (P, int) {{\n    (P {{ x: 0 }}, 1)\n}}\n\n{}",
+            with_list("    let (mut p, k) = pair()\n    let out: Vec<int> = v.map(|x| {\n        p.bump()\n        x + k\n    }).collect()\n    println(\"${out:?} ${p.x}\")")
         ),
-        "[2, 3, 4] 3 3\n",
+        "[2, 3, 4] 3\n",
+    );
+    // `r` is another way to `n`
+    both(
+        &with_list("    let mut n = 0\n    let out: Vec<int> = v.map(|x| {\n        let r = &mut n\n        *r += 1\n        x + 0\n    }).collect()\n    println(\"${out:?} ${n}\")"),
+        "[1, 2, 3] 3\n",
     );
 }
 
@@ -210,8 +215,14 @@ fn a_kept_closure_that_would_need_the_variable_after_its_function_is_refused() {
         "cut",
     );
     refused_when_compiled(
-        &with_list("    let mut n = 0\n    let show = || n\n    let out: Vec<int> = v.map(|x| {\n        n += 1\n        x + 0\n    }).collect()\n    println(\"${out:?} ${show()}\")"),
-        "[1, 2, 3] 3\n",
+        "fn main() {\n    let mut n = 0\n    let show = || n\n    let mut add: Box<dyn FnMut(int) -> int> = Box::new(|k| {\n        n += k\n        n\n    })\n    println(\"${add(2)} ${add(3)}\")\n    println(\"${show()}\")\n}\n",
+        "2 5\n5\n",
+        "WJ0016",
+        "n",
+    );
+    refused_when_compiled(
+        "fn main() {\n    let mut n = 0\n    let mut inc = || {\n        n += 1\n    }\n    inc()\n    n += 10\n    inc()\n    println(\"${n}\")\n}\n",
+        "12\n",
         "WJ0016",
         "n",
     );
