@@ -54,7 +54,8 @@ if [ -n "$where" ]; then
   # clippy's own help spells lints bare (items_after_test_module); the diagnostics and baselines say clippy::items_after_test_module
   case "$where" in *::*) ;; *) where="clippy::$where" ;; esac
   known=$(cat scripts/ci/clippy-baseline-*.toml 2>/dev/null | sed -n 's/^"\([^"]*\)" *=.*/\1/p'; cut -f1 "$tmp.loc")
-  printf '%s\n' "$known" | grep -qxF "$where" || { echo "clippy-ratchet: unknown lint $where (in no baseline and not measured)" >&2; exit 2; }
+  # here-string, not a pipe: under pipefail, `printf | grep -q` dies of SIGPIPE once the list passes the pipe buffer (64 KiB) and reports a known lint as unknown
+  grep -qxF -- "$where" <<<"$known" || { echo "clippy-ratchet: unknown lint $where (in no baseline and not measured)" >&2; exit 2; }
 fi
 [ -z "$where" ] || { echo "clippy-ratchet: $where at:"; awk -F'\t' -v l="$where" '$1==l {print "  " $2}' "$tmp.loc"; }
 fail=0
