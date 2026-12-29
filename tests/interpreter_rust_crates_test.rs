@@ -629,6 +629,7 @@ pub struct Eight {
     h: Option<i32>,
 }
 
+@derive(Clone, Copy)
 pub struct Two {
     x: u32,
     y: u32,
@@ -679,11 +680,18 @@ fn vs_project(main: &str, surface: &str) -> Project {
     let p = Project::new("vs = { path = \"../vs\" }\n", main);
     let c = p.root.parent().unwrap().join("vs");
     std::fs::create_dir_all(c.join("src")).unwrap();
-    std::fs::write(c.join("Cargo.toml"), "[package]\nname = \"vs\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    std::fs::write(
+        c.join("Cargo.toml"),
+        "[package]\nname = \"vs\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
     std::fs::write(c.join("src/lib.rs"), VS_LIB).unwrap();
     std::fs::create_dir_all(p.root.join("rust")).unwrap();
     std::fs::write(p.root.join("rust/vs.wji"), surface).unwrap();
-    Project { allow: Some("ffi=vs"), ..p }
+    Project {
+        allow: Some("ffi=vs"),
+        ..p
+    }
 }
 
 #[test]
@@ -708,17 +716,47 @@ fn a_two_u32_value_struct_crosses_in_declaration_order() {
     equivalent(&i, &p.compiled()).unwrap();
 }
 
+/// The surface's `@derive(Copy)` is the declaration the compiled build takes Copy from, so the crate must agree.
+#[test]
+fn a_surface_copy_declaration_the_crate_does_not_meet_fails_the_host_build_naming_it() {
+    let surface = VS_SURFACE.replacen(
+        "pub struct Pair {",
+        "@derive(Clone, Copy)\npub struct Pair {",
+        1,
+    );
+    assert_ne!(surface, VS_SURFACE);
+    let main = "use vs\nuse vs::Pair\n\nfn main() {\n    let q = vs::echo_pair(Pair { a: 1, b: \"x\" })\n    println(\"${q.a}\")\n}\n";
+    let p = vs_project(main, &surface).private_cache();
+    let i = p.interp(&[]);
+    assert!(!i.status.success(), "{}", text(&i));
+    let err = String::from_utf8_lossy(&i.stderr);
+    assert!(
+        err.contains("`vs::Pair`")
+            && err.contains("`@derive(Copy)` but the crate's struct is not Copy"),
+        "{}",
+        text(&i)
+    );
+}
+
 #[test]
 fn a_surface_field_that_is_not_the_crates_fails_the_host_build_naming_it() {
     // `bb` is not a field of the crate's `Pair`; `Two.y` is `u32` in the crate
-    let surface = VS_SURFACE.replace("    b: string,\n}", "    bb: string,\n}").replace("    y: u32,\n}", "    y: string,\n}");
+    let surface = VS_SURFACE
+        .replace("    b: string,\n}", "    bb: string,\n}")
+        .replace("    y: u32,\n}", "    y: string,\n}");
     assert_ne!(surface, VS_SURFACE);
     let main = "use vs\nuse vs::Pair\nuse vs::Two\n\nfn main() {\n    let q = vs::echo_pair(Pair { a: 1, bb: \"x\" })\n    println(\"${q.a} ${vs::two_diff(Two { x: 1, y: \"2\" })}\")\n}\n";
     let p = vs_project(main, &surface).private_cache();
     let i = p.interp(&[]);
     assert!(!i.status.success(), "{}", text(&i));
     let err = String::from_utf8_lossy(&i.stderr);
-    assert!(err.contains("`vs::Pair.bb`") && err.contains("`vs::Two.y`") && err.contains("disagree with the crate's struct"), "{}", text(&i));
+    assert!(
+        err.contains("`vs::Pair.bb`")
+            && err.contains("`vs::Two.y`")
+            && err.contains("disagree with the crate's struct"),
+        "{}",
+        text(&i)
+    );
 }
 
 const CPX_LIB: &str = r#"

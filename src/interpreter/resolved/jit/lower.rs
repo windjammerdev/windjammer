@@ -1288,7 +1288,7 @@ impl Lo<'_, '_> {
                     self.let_struct(n.as_str(), value, slot)?;
                     return Some(false);
                 }
-                if type_.is_some() && self.it.jit_inline_step && matches!(value, Expression::Call { .. }) {
+                if type_.is_some() && self.it.jit_inline_pure && matches!(value, Expression::Call { .. }) {
                     return None; // refused below anyway: do not inline a pure helper call first (`inline_pure.rs`)
                 }
                 self.ovf_lencall = None;

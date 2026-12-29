@@ -190,9 +190,19 @@ impl Interpreter {
         }
         for (q, fields) in &h.values {
             let short = q.rsplit("::").next().unwrap_or(q);
-            let Some(def) = self.structs.get(short) else { continue };
-            if def.rc_fields.iter().map(|f| &**f).ne(fields.iter().map(|(f, _)| f.as_str())) {
-                return Some(format!("the program declares a struct `{short}` whose fields differ from the crate value struct `{q}`; a value struct is named by its short name, so rename one of them"));
+            let Some(def) = self.structs.get(short) else {
+                continue;
+            };
+            // the declared fields: names and types, in order (`a: i64` is not the crate's `a: u32`)
+            let shown = |t: &crate::parser::Type| crate::type_display::format_wj_type(t);
+            let same = def.fields.len() == fields.len()
+                && def
+                    .fields
+                    .iter()
+                    .zip(fields)
+                    .all(|((n, t), (cn, ct))| n == cn && shown(t) == shown(&wire_type(ct)));
+            if !same {
+                return Some(format!("the program declares a struct `{short}` whose fields differ (a name or a declared type) from the crate value struct `{q}`; a value struct is named by its short name, so rename one of them"));
             }
         }
         None
@@ -205,17 +215,34 @@ impl Interpreter {
         // The names and field names are leaked once per registration: a host is attached once per run (a REPL attaches
         // its shared host to each fresh interpreter), so the leak is bounded by the number of surfaced value structs.
         for (q, fields) in values {
-            let short: &'static str = Box::leak(q.rsplit("::").next().unwrap_or(q).to_string().into_boxed_str());
+            let short: &'static str = Box::leak(
+                q.rsplit("::")
+                    .next()
+                    .unwrap_or(q)
+                    .to_string()
+                    .into_boxed_str(),
+            );
             if self.structs.contains_key(short) {
                 continue;
             }
-            let fields: Vec<(&'static str, crate::parser::Type)> =
-                fields.iter().map(|(f, t)| (&*Box::leak(f.clone().into_boxed_str()), wire_type(t))).collect();
+            let fields: Vec<(&'static str, crate::parser::Type)> = fields
+                .iter()
+                .map(|(f, t)| (&*Box::leak(f.clone().into_boxed_str()), wire_type(t)))
+                .collect();
             let rc_fields = fields.iter().map(|(n, _)| Rc::from(*n)).collect();
             let wire: Vec<&'static str> = fields.iter().map(|(n, _)| *n).collect();
             self.structs.insert(
                 short.to_string(),
-                StructDef { module: 0, fields: fields.into(), rc_name: Rc::from(short), rc_fields, tuple: false, copy: false, wire: wire.into(), allow_unknown: false },
+                StructDef {
+                    module: 0,
+                    fields: fields.into(),
+                    rc_name: Rc::from(short),
+                    rc_fields,
+                    tuple: false,
+                    copy: false,
+                    wire: wire.into(),
+                    allow_unknown: false,
+                },
             );
         }
     }

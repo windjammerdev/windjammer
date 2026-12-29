@@ -63,8 +63,17 @@ pub(crate) fn surface_metadata(surface: &Surface) -> CrateMetadata {
 /// of the package). A value struct's fields are published as a path dependency publishes its structs', so literals and
 /// field reads type as the crate's Rust struct does (ADR-0031 "Value structs").
 fn add_surface(meta: &mut CrateMetadata, surface: &Surface, prefix: &str) {
+    // Copy is what the surface declares (`@derive(Copy)`), never what the field types would allow
+    meta.declared_copy = true;
     for v in &surface.values {
-        let fields = v.fields.iter().map(|(f, t)| (f.clone(), ModuleMetadata::serialize_type(t))).collect();
+        if v.copy {
+            meta.copy_structs.push(format!("{prefix}{}", v.name));
+        }
+        let fields = v
+            .fields
+            .iter()
+            .map(|(f, t)| (f.clone(), ModuleMetadata::serialize_type(t)))
+            .collect();
         meta.structs.insert(format!("{prefix}{}", v.name), fields);
     }
     let all = surface.fns.iter().map(|f| (None, *f)).chain(surface.methods.iter().map(|(t, f)| (Some(t.as_str()), *f)));
@@ -109,11 +118,17 @@ fn own_half_metadata(root: &Path) -> Option<CrateMetadata> {
 /// `crate -> metadata dir`. No manifest or no surfaces: empty. Unchanged files are not rewritten.
 pub(crate) fn surface_metadata_paths(build_path: &Path) -> HashMap<String, PathBuf> {
     let mut out = HashMap::new();
-    let Some(root) = crate::module_system::project::find_manifest_dir(build_path) else { return out };
+    let Some(root) = crate::module_system::project::find_manifest_dir(build_path) else {
+        return out;
+    };
     // the test view: a compiled `wj test` compiles calls into `[dev-dependencies]` crates; a program file that calls
     // one is refused by the checker (WJ0224) before code is generated, and metadata alone links nothing
     let crates = rust_surface::load(&root, crate::package::Entry::Test);
-    let all = crates.surfaces.iter().map(|s| (s.crate_name.clone(), surface_metadata(s))).chain(own_half_metadata(&root).map(|m| (OWN_HALF.to_string(), m)));
+    let all = crates
+        .surfaces
+        .iter()
+        .map(|s| (s.crate_name.clone(), surface_metadata(s)))
+        .chain(own_half_metadata(&root).map(|m| (OWN_HALF.to_string(), m)));
     for (name, meta) in all {
         let dir = root.join(".wj-cache").join(CACHE_SUBDIR).join(&name);
         let Ok(json) = serde_json::to_string_pretty(&meta) else { continue };
@@ -145,7 +160,10 @@ mod tests {
         assert_eq!(f.emitted_rust_ref_params, Some(vec![true, false, false]));
         let back = crate::metadata::try_analyzer_signature_from_metadata("f", f).expect("metadata must load");
         assert_eq!(back.param_types.len(), 3);
-        assert_eq!(back.return_type, Some(crate::parser::Type::Custom("usize".into())));
+        assert_eq!(
+            back.return_type,
+            Some(crate::parser::Type::Custom("usize".into()))
+        );
         assert!(m.functions["g"].params.is_empty() && m.functions["g"].return_type.is_none());
     }
 
@@ -159,8 +177,45 @@ mod tests {
         let m = surface_metadata(&s);
         assert_eq!(m.structs["Pair"].len(), 2);
         assert!(m.structs["Pair"].contains_key("a") && m.structs["Pair"].contains_key("b"));
-        assert!(!m.structs.contains_key("H"), "an opaque type has no fields to publish");
+        assert!(
+            !m.structs.contains_key("H"),
+            "an opaque type has no fields to publish"
+        );
         assert_eq!(m.functions["f"].param_ownership, ["Owned"]);
+    }
+
+    /// A crate struct whose fields are all `u32` but that does not derive Copy stays move-only; one the surface
+    /// declares `@derive(Copy)` is Copy. The shape of the fields decides nothing.
+    #[test]
+    fn copy_comes_from_the_declaration_not_the_field_shape() {
+        let s = rust_surface::parse_surface(
+            "demo",
+            PathBuf::from("rust/demo.wji"),
+            "@derive(Clone, Copy)\npub struct Two {\n    x: u32,\n    y: u32,\n}\npub struct Moved {\n    x: u32,\n    y: u32,\n}\npub fn f(a: Two, b: Moved) -> Two\n".to_string(),
+        );
+        let m = surface_metadata(&s);
+        assert_eq!(m.copy_structs, ["Two"]);
+        assert!(m.declared_copy);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("metadata.json"),
+            serde_json::to_string(&m).unwrap(),
+        )
+        .unwrap();
+        let mut registry = crate::analyzer::SignatureRegistry::new();
+        let mut analyzer = crate::analyzer::Analyzer::new();
+        let paths = HashMap::from([("demo".to_string(), dir.path().to_path_buf())]);
+        crate::metadata::merge_external_crate_metadata_with_aliases(
+            &paths,
+            &mut registry,
+            Some(&mut analyzer),
+        );
+        let copy = analyzer.get_copy_structs();
+        assert!(copy.iter().any(|n| n == "Two"), "declared Copy: {copy:?}");
+        assert!(
+            !copy.iter().any(|n| n == "Moved"),
+            "an all-u32 struct without the declaration is not Copy: {copy:?}"
+        );
     }
 
     #[test]

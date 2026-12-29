@@ -77,12 +77,27 @@ pub(crate) struct IdiomScratch {
     pub(crate) expected_tuple_slots: Option<Vec<Type>>,
     /// Tuple slot types for every tuple literal element of the list literal being generated.
     pub(crate) list_elem_tuple_slots: Option<Vec<Type>>,
+    /// The constants in scope of this file that share their name with an enum variant (`pattern_constants.rs`): `None`
+    /// until the package driver, or the file on its own, records them.
+    pub(crate) pattern_constants: Option<super::pattern_constants::FileConstants>,
+    /// The `const` statements in scope of the statement being generated: name, and the enum it is a value of.
+    pub(crate) body_constants: Vec<(String, Option<String>)>,
 }
 
 impl<'ast> CodeGenerator<'ast> {
+    /// `bound Name = Trait + Trait` declarations, before any item that names one is emitted.
+    pub(super) fn collect_bound_aliases(&mut self, program: &Program<'_>) {
+        for item in &program.items {
+            if let Item::BoundAlias { name, traits, .. } = item {
+                self.bound_aliases.insert(name.clone(), traits.clone());
+            }
+        }
+    }
+
     /// Hand-written trait impls (`impl PartialEq for T`) suppress the matching auto-derive.
     pub(super) fn collect_user_trait_impls(&mut self, program: &Program<'_>) {
         self.ensure_call_targets(program);
+        self.ensure_pattern_constants(program);
         self.collect_file_scope(program);
         self.idiom.user_trait_impls.clear();
         for item in &program.items {

@@ -17,6 +17,7 @@ mod forwarder_coercion;
 mod global_signature_lookup;
 mod if_condition_coercion;
 mod method_signature_lookup;
+pub(crate) mod package_scope;
 mod param_ownership;
 mod path_qualification;
 mod reference_bindings;
@@ -190,6 +191,9 @@ pub struct CodeGenerator<'ast> {
     pub(crate) explicit_wj_int_annotated_locals: std::collections::HashSet<String>,
     /// Module-level `const NAME: string = "…"` identifiers (lower to `&'static str` in Rust).
     pub(crate) module_string_consts: std::collections::HashSet<String>,
+    /// Stdlib `const string` names a caller scanned once and shares (`wj check` session); `None`: `generate_program` scans.
+    pub(crate) shared_stdlib_string_consts:
+        Option<std::sync::Arc<std::collections::HashSet<String>>>,
     /// Module-level `const` / `static` name → type (for identifier inference in expressions).
     pub(crate) module_const_types: std::collections::HashMap<String, Type>,
     // Nesting depth of loop bodies — explicit `.clone()` in loops must be preserved.
@@ -300,6 +304,12 @@ pub struct CodeGenerator<'ast> {
     // Enables type inference for field accesses (e.g., self.transforms → ComponentArray<T>)
     pub(crate) struct_field_types:
         std::collections::HashMap<String, std::collections::HashMap<String, Type>>,
+    /// Each dependency crate's structs, by crate key (`metadata::load_external_struct_fields_by_crate`): the solver's
+    /// table keys them `{crate}::{Name}` and binds a bare name by the file's imports (`compiler::crate_struct_scope`).
+    pub(crate) external_crate_struct_fields: std::collections::HashMap<
+        String,
+        std::collections::HashMap<String, std::collections::HashMap<String, Type>>,
+    >,
     /// WJ `struct` names declared in this compilation unit. Shadows stdlib types
     /// of the same name (`use std::url` + local `struct Url`) so literals stay local.
     pub(crate) user_declared_struct_names: std::collections::HashSet<String>,
@@ -396,6 +406,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) inline_module_names: std::collections::HashSet<String>,
     /// Inline modules containing the function being generated (its `AnalyzedFunction::module_path`, C3).
     pub(crate) current_module_path: Vec<String>,
+    /// Which struct each bare struct literal name means in each scope of the file (`struct_literal_scope.rs`).
+    pub(crate) struct_literal_scopes: super::struct_literal_scope::StructLiteralScopes,
     /// Callee expression address -> resolver definition path (`same_crate_callee.rs`, C3).
     pub(crate) call_targets: std::collections::HashMap<usize, String>,
     /// Methods whose self receiver was upgraded from Borrowed to MutBorrowed
@@ -541,6 +553,7 @@ impl<'ast> CodeGenerator<'ast> {
             literal_init_wj_int_loop_counters: std::collections::HashSet::new(),
             explicit_wj_int_annotated_locals: std::collections::HashSet::new(),
             module_string_consts: std::collections::HashSet::new(),
+            shared_stdlib_string_consts: None,
             module_const_types: std::collections::HashMap::new(),
             loop_body_depth: 0,
             unused_let_bindings: std::collections::HashSet::new(),
@@ -596,6 +609,7 @@ impl<'ast> CodeGenerator<'ast> {
             local_closure_sigs: Default::default(),
             explicit_ref_let_bindings: std::collections::HashSet::new(),
             struct_field_types: std::collections::HashMap::new(),
+            external_crate_struct_fields: std::collections::HashMap::new(),
             user_declared_struct_names: std::collections::HashSet::new(),
             generic_user_struct_names: std::collections::HashSet::new(),
             tuple_struct_names: std::collections::HashSet::new(),
@@ -635,6 +649,7 @@ impl<'ast> CodeGenerator<'ast> {
             ffi_module_aliases: std::collections::HashSet::new(),
             inline_module_names: std::collections::HashSet::new(),
             current_module_path: Vec::new(),
+            struct_literal_scopes: Default::default(),
             call_targets: std::collections::HashMap::new(),
             self_receiver_upgrades: std::collections::HashMap::new(),
             ir_cutover: IrCutoverConfig::production(),

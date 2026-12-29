@@ -31,9 +31,22 @@ fn merge_external_metadata_paths(
     for (k, v) in discover_wj_import_dependency_metadata(build_path) {
         external_paths.entry(k).or_insert(v);
     }
-    // ADR-0026: Rust crate signature surfaces (`rust/<crate>.wji`) as crate metadata
+    // ADR-0026: Rust crate signature surfaces (`rust/<crate>.wji`) as crate metadata. A surface is the crate's
+    // declaration, so it replaces a path dependency found only by its `lib.rs` (Rust signatures read back, `u32`
+    // as `uint`, no value structs); a `metadata.json` a compiler wrote for that dependency is a declaration and stays,
+    // and the build says the surface is not used.
     for (k, v) in super::rust_surface_metadata::surface_metadata_paths(build_path) {
-        external_paths.entry(k).or_insert(v);
+        match external_paths.get(&k) {
+            Some(p) if p.join("metadata.json").is_file() => {
+                crate::neprintln!(
+                    "warning: rust/{k}.wji is not used: {} declares crate `{k}`",
+                    p.join("metadata.json").display()
+                );
+            }
+            _ => {
+                external_paths.insert(k, v);
+            }
+        }
     }
     for (name, p) in external_metadata {
         external_paths.insert(name.replace('-', "_"), (*p).to_path_buf());
@@ -161,7 +174,8 @@ pub fn build_project_with_config(
     }
 
     let mut deferred_lint_errors: Vec<String> = Vec::new();
-    for file in &super::lone_script_modules::lone_script_files(path, &wj_files, library, config)? {
+    let build = super::lone_script_modules::LoneBuild::new(path, &wj_files, library, config)?;
+    for file in build.files() {
         let source = std::fs::read_to_string(file)?;
         let (_parser, program) = super::lone_script_modules::parse_lone_script(file, &source, path, &wj_files, library, config)?;
         if let Err(e) = super::emit_parser_warnings(&_parser) {
@@ -264,19 +278,10 @@ pub fn build_project_with_config(
             &mut registry,
         );
 
-        let mut numeric_inference = crate::ir::numeric_bridge::UnifiedNumericInference::new();
-        if !external_paths.is_empty() {
-            numeric_inference.set_external_crate_metadata_paths(&external_paths);
-            for (key, dir) in external_paths.iter() {
-                crate::metadata::load_string_const_names(dir).iter().for_each(|name| numeric_inference.register_string_const(name));
-                numeric_inference.add_external_crate_consts(key, crate::metadata::load_const_types_from_metadata(dir));
-            }
-        }
+        let mut numeric_inference =
+            super::library_codegen_inputs::numeric_inference_with_dependencies(&external_paths);
         numeric_inference.infer_program(&program);
         super::bail_on_inference_errors(&numeric_inference.errors, "Numeric", Some(file))?;
-
-        let cross_crate_field_types =
-            crate::metadata::load_merged_external_struct_fields(&external_paths, None);
 
         let copy_registry: HashSet<String> = analyzer.get_copy_structs().into_iter().collect();
         let explicit_copy: HashSet<String> =
@@ -290,9 +295,7 @@ pub fn build_project_with_config(
         codegen.set_explicit_copy_types_registry(explicit_copy);
         codegen.set_numeric_inference(numeric_inference);
         super::apply_inferred_bounds_to_codegen(&mut codegen, &program);
-        if !cross_crate_field_types.is_empty() {
-            codegen.set_global_struct_field_types(cross_crate_field_types);
-        }
+        super::crate_struct_scope::set_codegen_crate_structs(&mut codegen, &external_paths);
         // Single-file builds skip compiling `std::` modules; still register their
         // struct/enum shapes so string→unit-enum field coercion works (HttpMethod).
         if let Ok(source_text) = std::fs::read_to_string(file) {
@@ -315,6 +318,7 @@ pub fn build_project_with_config(
             }
         }
 
+        build.set_constants(&mut codegen, file, &program);
         let output_file = if !wj_files.contains(file) { super::lone_script_modules::declared_module_output(path, file, output, &mut codegen)? } else if wj_files.len() > 1 && library {
             let base_path = crate::project_paths::entry_root(path);
             let src_base =

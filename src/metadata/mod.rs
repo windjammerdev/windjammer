@@ -23,10 +23,11 @@ pub use signature_filters::{
 };
 
 pub use crate_metadata::{
-    collect_const_types, collect_string_const_names, collect_variant_payloads, load_const_types_from_metadata, find_project_root, global_meta_cache_dir,
-    load_function_signatures_from_metadata,
-    load_merged_external_function_signatures, load_merged_external_struct_fields,
-    load_string_const_names, load_struct_field_types_from_file, meta_cache_path, meta_cache_root, peer_meta_entries,
+    collect_const_types, collect_string_const_names, collect_variant_payloads, find_project_root,
+    global_meta_cache_dir, load_const_types_from_metadata, load_external_struct_fields_by_crate,
+    load_function_signatures_from_metadata, load_merged_external_function_signatures,
+    load_merged_external_struct_fields, load_string_const_names, load_struct_field_types_from_file,
+    load_struct_fields_from_metadata, meta_cache_path, meta_cache_root, peer_meta_entries,
     resolve_metadata_json_path, CrateMetadata,
 };
 pub use function_metadata::{
@@ -323,6 +324,19 @@ pub fn merge_external_crate_metadata_with_aliases(
                 &mut all_struct_fields,
                 Some(crate_key.as_str()),
             );
+            // Metadata written before `declared_types` existed is stale: rebuild that one fact from the crate's
+            // generated source rather than guess by name. The source sits beside `metadata.json`, whether `path`
+            // named that file or the directory holding it.
+            if registry.dependency_declares_type(crate_key, "").is_none() {
+                let generated = meta_path
+                    .parent()
+                    .filter(|dir| !dir.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."));
+                registry.record_dependency_declared_types(
+                    crate_key,
+                    &type_derives::declared_type_names_in_dir(generated),
+                );
+            }
             continue;
         }
         // Path-dep `build/` trees often have generated `lib.rs` without `--library`

@@ -5,6 +5,20 @@ use super::IrCutoverConfig;
 use crate::analyzer::*;
 
 impl<'ast> CodeGenerator<'ast> {
+    /// Each dependency crate's structs, by crate key, for the solver's per-file field table.
+    pub fn set_external_crate_struct_fields(
+        &mut self,
+        by_crate: std::collections::HashMap<
+            String,
+            std::collections::HashMap<
+                String,
+                std::collections::HashMap<String, crate::parser::Type>,
+            >,
+        >,
+    ) {
+        self.external_crate_struct_fields = by_crate;
+    }
+
     /// Pre-populate struct field types from cross-module definitions.
     /// This enables type inference for fields on imported structs,
     /// preventing unnecessary .clone() on Copy-type fields.
@@ -94,6 +108,14 @@ impl<'ast> CodeGenerator<'ast> {
     /// Register stdlib type → Rust path mappings for FQ enum/struct references.
     pub fn set_stdlib_type_rust_paths(&mut self, paths: std::collections::HashMap<String, String>) {
         self.stdlib_type_rust_paths.extend(paths);
+    }
+
+    /// Share the stdlib `const string` names a caller already scanned, so `generate_program` does not scan again.
+    pub fn set_stdlib_string_consts(
+        &mut self,
+        names: Option<std::sync::Arc<std::collections::HashSet<String>>>,
+    ) {
+        self.shared_stdlib_string_consts = names;
     }
 
     /// Set analyzed trait methods (used for trait signature inference from impls)

@@ -87,7 +87,10 @@ impl Surface {
 
     /// `(local name, krate::Type)` of every imported type, for mapping type names to handles.
     pub fn imported_types(&self) -> Vec<(String, String)> {
-        self.imports.iter().map(|i| (i.name.clone(), i.qualified())).collect()
+        self.imports
+            .iter()
+            .map(|i| (i.name.clone(), i.qualified()))
+            .collect()
     }
 }
 
@@ -96,6 +99,9 @@ impl Surface {
 pub struct ValueStruct {
     pub name: String,
     pub fields: Vec<(String, crate::parser::Type)>,
+    /// The surface declares `@derive(Copy)`: the crate's struct is `Copy` (the crate host's build checks it). Without it
+    /// the struct is move-only in the compiled build, whatever its field types.
+    pub copy: bool,
 }
 
 /// A surface struct with fields is a value struct; one without is an opaque type (a handle). Tuple structs and
@@ -200,20 +206,32 @@ pub fn surface_files(manifest_dir: &Path) -> Vec<PathBuf> {
 /// `[dependencies]` always, `[dev-dependencies]` only when [`Entry::sees_dev_dependencies`].
 /// No manifest, or one that does not parse: empty (the manifest's own errors are reported elsewhere).
 pub fn load(manifest_dir: &Path, entry: Entry) -> RustCrates {
-    let Ok(text) = std::fs::read_to_string(manifest_dir.join("wj.toml")) else { return RustCrates::default() };
-    let Ok(doc) = text.parse::<toml::Value>() else { return RustCrates::default() };
+    let Ok(text) = std::fs::read_to_string(manifest_dir.join("wj.toml")) else {
+        return RustCrates::default();
+    };
+    let Ok(doc) = text.parse::<toml::Value>() else {
+        return RustCrates::default();
+    };
     let mut names: Vec<String> = Vec::new();
     let mut generated: Vec<String> = Vec::new();
     let mut dev: Vec<String> = Vec::new();
     let table = |t: &str| doc.get(t).and_then(|d| d.as_table());
-    let declared: Vec<String> = table("dependencies").map(|t| t.keys().map(|k| k.replace('-', "_")).collect()).unwrap_or_default();
-    for (is_dev, deps) in [(false, table("dependencies")), (true, table("dev-dependencies"))] {
+    let declared: Vec<String> = table("dependencies")
+        .map(|t| t.keys().map(|k| k.replace('-', "_")).collect())
+        .unwrap_or_default();
+    for (is_dev, deps) in [
+        (false, table("dependencies")),
+        (true, table("dev-dependencies")),
+    ] {
         let Some(deps) = deps else { continue };
         for (name, spec) in deps {
             let key = name.replace('-', "_");
             // a hand-written surface marks a crate as Rust, unless the entry is a Windjammer package
-            let has_surface = surface_path(manifest_dir, &key).is_file() && !is_windjammer_path(manifest_dir, spec);
-            if !(has_surface || is_rust_dependency(manifest_dir, spec)) || (is_dev && declared.contains(&key)) {
+            let has_surface = surface_path(manifest_dir, &key).is_file()
+                && !is_windjammer_path(manifest_dir, spec);
+            if !(has_surface || is_rust_dependency(manifest_dir, spec))
+                || (is_dev && declared.contains(&key))
+            {
                 continue;
             }
             if is_dev {
@@ -246,28 +264,45 @@ pub fn load(manifest_dir: &Path, entry: Entry) -> RustCrates {
     check_imports(&mut surfaces, &dev);
     generated.sort();
     generated.dedup();
-    RustCrates { names, generated, dev, surfaces, manifest: manifest_dir.join("wj.toml") }
+    RustCrates {
+        names,
+        generated,
+        dev,
+        surfaces,
+        manifest: manifest_dir.join("wj.toml"),
+    }
 }
 
 /// Every surface import names a type another surface of the set declares; a `[dependencies]` surface never names a
 /// dev-dependency's type (it would not exist for a run). Problems are reported on the importing surface.
 fn check_imports(surfaces: &mut [Surface], dev: &[String]) {
-    let declared: Vec<(String, Vec<String>)> = surfaces.iter().map(|s| (s.crate_name.clone(), s.types.clone())).collect();
+    let declared: Vec<(String, Vec<String>)> = surfaces
+        .iter()
+        .map(|s| (s.crate_name.clone(), s.types.clone()))
+        .collect();
     for s in surfaces.iter_mut() {
         let importer_is_dev = dev.contains(&s.crate_name);
         let mut found = Vec::new();
         for i in &s.imports {
-            let at = |message: String| SurfaceProblem { line: i.line, message };
+            let at = |message: String| SurfaceProblem {
+                line: i.line,
+                message,
+            };
             let shown = format!("use {}::{{{}}}", i.krate, i.ty);
             let problem = if i.krate == s.crate_name {
-                Some(at(format!("`{shown}`: a surface names its own types directly, without an import")))
+                Some(at(format!(
+                    "`{shown}`: a surface names its own types directly, without an import"
+                )))
             } else if dev.contains(&i.krate) && !importer_is_dev {
                 Some(at(format!(
                     "`{shown}`: `{}` is a dev-dependency, so a [dependencies] crate's surface cannot name its types (a run or build never loads it)",
                     i.krate
                 )))
             } else if s.types.contains(&i.name) {
-                Some(at(format!("`{shown}`: `{}` is also declared in this surface", i.name)))
+                Some(at(format!(
+                    "`{shown}`: `{}` is also declared in this surface",
+                    i.name
+                )))
             } else {
                 match declared.iter().find(|(c, _)| *c == i.krate) {
                     None => Some(at(format!(
@@ -288,24 +323,43 @@ fn check_imports(surfaces: &mut [Surface], dev: &[String]) {
 
 /// The imports one `use` item of a surface makes: `use k::T`, `use k::T as U`, `use k::{T, U}`; anything else
 /// (a glob, a module path, a bare crate) is a problem, since a surface imports named types only.
-fn surface_use(path: &[String], alias: &Option<String>, line: usize) -> Result<Vec<SurfaceImport>, SurfaceProblem> {
+fn surface_use(
+    path: &[String],
+    alias: &Option<String>,
+    line: usize,
+) -> Result<Vec<SurfaceImport>, SurfaceProblem> {
     let joined = path.join("::");
-    let bad = || SurfaceProblem {
+    let bad = || {
+        SurfaceProblem {
         line,
         message: format!("`use {joined}`: a surface imports named types of another surfaced crate only, as `use other_crate::{{Type}}` (no globs, modules or re-exports)"),
+    }
     };
-    let one = |item: &str, alias: Option<&str>, krate: &str| -> Result<SurfaceImport, SurfaceProblem> {
-        let ty = item.trim();
-        let name = alias.unwrap_or(ty);
-        let ident = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_') && s != "*";
-        if !ident(ty) || !ident(name) {
-            return Err(bad());
-        }
-        Ok(SurfaceImport { name: name.to_string(), krate: krate.to_string(), ty: ty.to_string(), line })
-    };
+    let one =
+        |item: &str, alias: Option<&str>, krate: &str| -> Result<SurfaceImport, SurfaceProblem> {
+            let ty = item.trim();
+            let name = alias.unwrap_or(ty);
+            let ident = |s: &str| {
+                !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_') && s != "*"
+            };
+            if !ident(ty) || !ident(name) {
+                return Err(bad());
+            }
+            Ok(SurfaceImport {
+                name: name.to_string(),
+                krate: krate.to_string(),
+                ty: ty.to_string(),
+                line,
+            })
+        };
     match joined.split_once("::{") {
         Some((krate, rest)) if !krate.contains("::") && rest.ends_with('}') => {
-            let items: Vec<&str> = rest.trim_end_matches('}').split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
+            let items: Vec<&str> = rest
+                .trim_end_matches('}')
+                .split(',')
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .collect();
             if items.is_empty() || alias.is_some() {
                 return Err(bad());
             }
@@ -354,7 +408,8 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
     let mut imports: Vec<SurfaceImport> = Vec::new();
     let mut lexer = crate::lexer::Lexer::new(&text);
     let tokens = lexer.tokenize_with_locations();
-    let mut parser = crate::parser::Parser::new_with_source(tokens, path.display().to_string(), text.clone());
+    let mut parser =
+        crate::parser::Parser::new_with_source(tokens, path.display().to_string(), text.clone());
     match parser.parse() {
         Ok(program) => {
             let program: &'static Program<'static> = Box::leak(Box::new(program));
@@ -387,7 +442,8 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
                                 message: format!("`@copy struct {}`: a value struct is already copied field by field; `@copy` marks an opaque type (`@copy pub struct {} {{}}`) whose Rust type is `Copy`", decl.name, decl.name),
                             });
                         }
-                        values.push(ValueStruct { name: decl.name.clone(), fields: decl.fields.iter().map(|f| (f.name.clone(), f.field_type.clone())).collect() });
+                        let copy = crate::parser::ast::DerivableTrait::Copy.derived_by(&decl.decorators);
+                        values.push(ValueStruct { name: decl.name.clone(), fields: decl.fields.iter().map(|f| (f.name.clone(), f.field_type.clone())).collect(), copy });
                     }
                     Item::Struct { decl, location } if decl.tuple_fields.is_none() && decl.type_params.is_empty() => {
                         if let Some(d) = decl.decorators.iter().find(|d| d.name == "copy") {
@@ -421,7 +477,7 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
                     }
                     _ => problems.push(SurfaceProblem {
                         line: 0,
-                        message: "a surface may only contain `fn` declarations, opaque types (`pub struct T {}`), their `impl` blocks, value structs and `use other_crate::{Type}` imports (ADR-0026, ADR-0031)".to_string(),
+                        message: "a surface may only contain `fn` declarations, opaque types (`pub struct T {}`) and their `impl` blocks, value structs and `use other_crate::{Type}` imports (ADR-0026, ADR-0031)".to_string(),
                     }),
                 }
             }
@@ -434,13 +490,22 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
         if values.iter().any(|v| &v.name == t) {
             problems.push(SurfaceProblem { line: 0, message: format!("`impl {t}` for `{t}::{}`: `{t}` is a value struct (it has fields); only opaque types (`pub struct {t} {{}}`) have methods on a surface", f.name) });
         } else if !types.contains(t) {
-            problems.push(SurfaceProblem { line: 0, message: format!("`impl {t}` for `{t}::{}`: declare the type first (`pub struct {t} {{}}`)", f.name) });
+            problems.push(SurfaceProblem {
+                line: 0,
+                message: format!(
+                    "`impl {t}` for `{t}::{}`: declare the type first (`pub struct {t} {{}}`)",
+                    f.name
+                ),
+            });
         }
     }
     let mut seen: Vec<&str> = Vec::new();
     for i in &imports {
         if seen.contains(&i.name.as_str()) {
-            problems.push(SurfaceProblem { line: i.line, message: format!("`{}` is imported twice", i.name) });
+            problems.push(SurfaceProblem {
+                line: i.line,
+                message: format!("`{}` is imported twice", i.name),
+            });
         }
         seen.push(&i.name);
     }
@@ -511,11 +576,19 @@ mod tests {
         let s = surface("pub struct Counter {}\n\nimpl Counter {\n    pub fn new(start: i64) -> Counter\n    pub fn bump(&mut self) -> i64\n}\n\npub fn total(c: &Counter) -> i64\n");
         assert!(s.problems.is_empty(), "{:?}", s.problems);
         assert_eq!(s.types, ["Counter"]);
-        assert!(s.get("Counter::new").is_some() && s.get("Counter::bump").is_some() && s.get("total").is_some());
+        assert!(
+            s.get("Counter::new").is_some()
+                && s.get("Counter::bump").is_some()
+                && s.get("total").is_some()
+        );
         assert!(s.get("Counter::nope").is_none() && s.get("bump").is_none());
         let bad = surface("pub struct P(int)\nimpl Q {\n    pub fn f()\n}\npub struct V {\n    x: int,\n}\nimpl V {\n    pub fn g()\n}\n");
         assert_eq!(bad.problems.len(), 3, "{:?}", bad.problems);
-        assert!(bad.problems[2].message.contains("`V` is a value struct"), "{:?}", bad.problems);
+        assert!(
+            bad.problems[2].message.contains("`V` is a value struct"),
+            "{:?}",
+            bad.problems
+        );
     }
 
     #[test]
@@ -525,7 +598,33 @@ mod tests {
         assert_eq!(s.types, ["Handle"]);
         assert_eq!(s.values.len(), 1);
         assert_eq!(s.values[0].name, "Pair");
-        assert_eq!(s.values[0].fields.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(
+            s.values[0]
+                .fields
+                .iter()
+                .map(|(n, _)| n.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+        assert!(!s.values[0].copy, "no @derive(Copy): move-only");
+    }
+
+    #[test]
+    fn a_value_struct_is_copy_only_when_the_surface_declares_it() {
+        let s = surface("@derive(Clone, Copy)\npub struct Two {\n    pub x: u32,\n    pub y: u32,\n}\n@derive(Clone)\npub struct Plain {\n    pub x: u32,\n}\npub struct Bare {\n    pub x: u32,\n}\n");
+        assert!(s.problems.is_empty(), "{:?}", s.problems);
+        let copy: Vec<(&str, bool)> = s.values.iter().map(|v| (v.name.as_str(), v.copy)).collect();
+        assert_eq!(copy, [("Two", true), ("Plain", false), ("Bare", false)]);
+    }
+
+    /// Copy is the derive's declared trait list, as codegen reads it: a grouped `@derive((Clone, Copy))` is Copy, and
+    /// `Copy` named by any other decorator is not a derive.
+    #[test]
+    fn copy_is_read_from_the_derive_trait_list_by_its_typed_id() {
+        let s = surface("@derive((Clone, Copy))\npub struct Grouped {\n    pub x: u32,\n}\n@serde(Copy)\npub struct Named {\n    pub x: u32,\n}\n");
+        assert!(s.problems.is_empty(), "{:?}", s.problems);
+        let copy: Vec<(&str, bool)> = s.values.iter().map(|v| (v.name.as_str(), v.copy)).collect();
+        assert_eq!(copy, [("Grouped", true), ("Named", false)]);
     }
 
     #[test]
@@ -553,12 +652,21 @@ mod tests {
         )
         .unwrap();
         std::fs::create_dir_all(root.join("rust")).unwrap();
-        std::fs::write(root.join("rust/hex.wji"), "pub fn encode(s: string) -> string\n").unwrap();
+        std::fs::write(
+            root.join("rust/hex.wji"),
+            "pub fn encode(s: string) -> string\n",
+        )
+        .unwrap();
         let c = load(root, Entry::Run);
         assert_eq!(c.names, ["hex", "rs", "str_sim"]);
         assert_eq!(c.surfaces.len(), 1);
         assert!(c.surface("hex").unwrap().get("encode").is_some());
-        assert!(c.is_rust_crate("str_sim") && !c.is_rust_crate("wjpkg") && !c.is_rust_crate("wjout") && !c.is_rust_crate("remote"));
+        assert!(
+            c.is_rust_crate("str_sim")
+                && !c.is_rust_crate("wjpkg")
+                && !c.is_rust_crate("wjout")
+                && !c.is_rust_crate("remote")
+        );
     }
 
     #[test]
@@ -568,10 +676,20 @@ mod tests {
         let got: Vec<(String, String)> = s.imported_types();
         assert_eq!(
             got,
-            [("Device", "probe::Device"), ("Info", "probe::Info"), ("Queue", "other::Queue"), ("T", "more::Thing")]
-                .map(|(a, b)| (a.to_string(), b.to_string()))
+            [
+                ("Device", "probe::Device"),
+                ("Info", "probe::Info"),
+                ("Queue", "other::Queue"),
+                ("T", "more::Thing")
+            ]
+            .map(|(a, b)| (a.to_string(), b.to_string()))
         );
-        for bad in ["use probe::*\n", "use probe\n", "use probe::gpu::Device\n", "use probe::{Device}\nuse probe::Device\n"] {
+        for bad in [
+            "use probe::*\n",
+            "use probe\n",
+            "use probe::gpu::Device\n",
+            "use probe::{Device}\nuse probe::Device\n",
+        ] {
             let s = surface(bad);
             assert_eq!(s.problems.len(), 1, "{bad:?}: {:?}", s.problems);
         }
@@ -593,7 +711,8 @@ mod tests {
         tmp
     }
 
-    const PROBE: &str = "pub struct Device {}\nimpl Device {\n    pub fn label(&self) -> string\n}\n";
+    const PROBE: &str =
+        "pub struct Device {}\nimpl Device {\n    pub fn label(&self) -> string\n}\n";
     const TESTING: &str = "use probe::{Device}\n\npub fn open_fake(label: string) -> Device\n";
 
     #[test]
@@ -602,14 +721,26 @@ mod tests {
         let run = load(tmp.path(), Entry::Run);
         assert_eq!(run.names, ["probe"]);
         assert_eq!(run.dev, ["probe_testing"]);
-        assert!(run.surface("probe_testing").is_none() && run.is_dev_only("probe_testing") && !run.is_rust_crate("probe_testing"));
+        assert!(
+            run.surface("probe_testing").is_none()
+                && run.is_dev_only("probe_testing")
+                && !run.is_rust_crate("probe_testing")
+        );
         let test = load(tmp.path(), Entry::Test);
         assert_eq!(test.names, ["probe", "probe_testing"]);
         assert_eq!(test.dev, ["probe_testing"]);
-        let t = test.surface("probe_testing").expect("the test view surfaces the dev-dependency");
+        let t = test
+            .surface("probe_testing")
+            .expect("the test view surfaces the dev-dependency");
         assert!(t.problems.is_empty(), "{:?}", t.problems);
-        assert_eq!(t.imported_types(), [("Device".to_string(), "probe::Device".to_string())]);
-        assert_eq!(test.with_imported(&["probe_testing".to_string()]), ["probe", "probe_testing"]);
+        assert_eq!(
+            t.imported_types(),
+            [("Device".to_string(), "probe::Device".to_string())]
+        );
+        assert_eq!(
+            test.with_imported(&["probe_testing".to_string()]),
+            ["probe", "probe_testing"]
+        );
     }
 
     #[test]
@@ -617,15 +748,41 @@ mod tests {
         let missing_type = dev_project("pub struct Queue {}\n", TESTING);
         let t = load(missing_type.path(), Entry::Test);
         let p = &t.surface("probe_testing").unwrap().problems;
-        assert!(p.len() == 1 && p[0].message.contains("declares no type `Device`") && p[0].line == 1, "{p:?}");
-        let unknown_crate = dev_project(PROBE, "use nowhere::{Device}\npub fn open_fake(label: string) -> Device\n");
-        let p = &load(unknown_crate.path(), Entry::Test).surface("probe_testing").unwrap().problems.clone();
-        assert!(p.len() == 1 && p[0].message.contains("`nowhere` is not a surfaced Rust crate"), "{p:?}");
+        assert!(
+            p.len() == 1 && p[0].message.contains("declares no type `Device`") && p[0].line == 1,
+            "{p:?}"
+        );
+        let unknown_crate = dev_project(
+            PROBE,
+            "use nowhere::{Device}\npub fn open_fake(label: string) -> Device\n",
+        );
+        let p = &load(unknown_crate.path(), Entry::Test)
+            .surface("probe_testing")
+            .unwrap()
+            .problems
+            .clone();
+        assert!(
+            p.len() == 1
+                && p[0]
+                    .message
+                    .contains("`nowhere` is not a surfaced Rust crate"),
+            "{p:?}"
+        );
         // a [dependencies] surface naming a dev-dependency's type is refused in every view
-        let backwards = dev_project("use probe_testing::{Fake}\npub fn take(f: &Fake)\n", "pub struct Fake {}\n");
+        let backwards = dev_project(
+            "use probe_testing::{Fake}\npub fn take(f: &Fake)\n",
+            "pub struct Fake {}\n",
+        );
         for entry in [Entry::Run, Entry::Test] {
-            let p = load(backwards.path(), entry).surface("probe").unwrap().problems.clone();
-            assert!(p.len() == 1 && p[0].message.contains("is a dev-dependency"), "{entry:?}: {p:?}");
+            let p = load(backwards.path(), entry)
+                .surface("probe")
+                .unwrap()
+                .problems
+                .clone();
+            assert!(
+                p.len() == 1 && p[0].message.contains("is a dev-dependency"),
+                "{entry:?}: {p:?}"
+            );
         }
     }
 }

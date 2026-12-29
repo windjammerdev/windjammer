@@ -33,10 +33,21 @@ pub fn run(crates: &RustCrates, idx: &Index, parsed: &[&Parsed], out: &mut Vec<D
     }
     let mut missing = Missing::new();
     for p in parsed {
-        let entry = crates.manifest.parent().map_or(Entry::Run, |root| Entry::of_source(root, Path::new(&p.file)));
+        let entry = crates.manifest.parent().map_or(Entry::Run, |root| {
+            Entry::of_source(root, Path::new(&p.file))
+        });
         let imports = imports(crates, &p.program.items);
         let six = SourceIndex::new(p.file.clone(), &p.text);
-        let mut v = Calls { crates, idx, imports, entry, loc: Locator::new(&six), macro_locs: Vec::new(), missing: &mut missing, out: &mut *out };
+        let mut v = Calls {
+            crates,
+            idx,
+            imports,
+            entry,
+            loc: Locator::new(&six),
+            macro_locs: Vec::new(),
+            missing: &mut missing,
+            out: &mut *out,
+        };
         v.dev_imports(&p.program.items);
         v.items(&p.program.items);
     }
@@ -112,7 +123,10 @@ impl Calls<'_, '_> {
     }
 
     fn dev_dependency(&mut self, krate: &str, span: Option<Span>, label: &str) {
-        let mut d = Diagnostic::error("WJ0224", dev_dependency_message(krate, &self.crates.manifest));
+        let mut d = Diagnostic::error(
+            "WJ0224",
+            dev_dependency_message(krate, &self.crates.manifest),
+        );
         if let Some(sp) = span {
             d = d.at(sp.with_label(label.to_string()));
         }
@@ -124,8 +138,15 @@ impl Calls<'_, '_> {
     /// `use dev_crate::..` in a file that is not a test (each import once; calls through it are not reported again).
     fn dev_imports(&mut self, items: &[Item<'_>]) {
         for item in items {
-            let Item::Use { path, location, .. } = item else { continue };
-            let Some(head) = path.first().map(|h| h.split("::").next().unwrap_or(h).to_string()) else { continue };
+            let Item::Use { path, location, .. } = item else {
+                continue;
+            };
+            let Some(head) = path
+                .first()
+                .map(|h| h.split("::").next().unwrap_or(h).to_string())
+            else {
+                continue;
+            };
             if self.refuses(&head) {
                 let span = self.loc.word(location, &head);
                 self.dev_dependency(&head, span, "imported here");
@@ -154,7 +175,12 @@ impl Calls<'_, '_> {
         self.loc.word(&loc, word).or_else(|| self.loc.first_use(word))
     }
 
-    fn call(&mut self, written: &str, loc: &Option<Location>, arguments: &[(Option<String>, &Expression<'_>)]) {
+    fn call(
+        &mut self,
+        written: &str,
+        loc: &Option<Location>,
+        arguments: &[(Option<String>, &Expression<'_>)],
+    ) {
         let head = written.split("::").next().unwrap_or(written);
         if written.contains("::") && self.refuses(head) {
             // `probe_testing::open_fake(..)` or `probe_testing::Fake::new(..)` from a program file
@@ -163,7 +189,9 @@ impl Calls<'_, '_> {
             return;
         }
         let (krate, func) = match written.split_once("::") {
-            Some((h, f)) if !f.contains("::") && self.crates.is_rust_crate(h) => (h.to_string(), f.to_string()),
+            Some((h, f)) if !f.contains("::") && self.crates.is_rust_crate(h) => {
+                (h.to_string(), f.to_string())
+            }
             None => match self.imports.get(written) {
                 // a bare name imported from a dev-dependency: the `use` is already reported
                 Some((c, _)) if self.refuses(c) => return,

@@ -2,6 +2,7 @@
 ///
 /// Tracks constraints for integer literals and unifies them across expressions.
 /// Mirrors FloatInference architecture. Defaults to i32 for unknown contexts (Rust convention).
+use crate::metadata::{load_function_signatures_from_metadata, load_struct_fields_from_metadata};
 use crate::parser::ast::core::{Expression, Item, Statement};
 use crate::parser::ast::operators::BinaryOp;
 use crate::parser::ast::types::Type;
@@ -77,6 +78,10 @@ pub struct IntInference {
     struct_defining_module_paths: HashMap<String, Vec<Vec<String>>>,
     /// `use` resolution: bare imported type → fully qualified registry key.
     imported_type_registry_keys: HashMap<String, String>,
+    /// Per (source file, module path) scope: what its `use` items make each bare struct name mean
+    /// (`import_scope::bind_scope`). An inline `mod m { .. }` is its own scope.
+    scope_bindings:
+        HashMap<(String, Vec<String>), crate::type_inference::import_scope::ScopeBindings>,
     /// `pub use` from each module (`module_path` as `a::b` or `""` for crate root) → exported name → qualified struct key.
     module_re_exports: HashMap<String, HashMap<String, String>>,
     /// External crate → directory (or file) containing `metadata.json` for cross-crate formals.
@@ -92,6 +97,8 @@ pub struct IntInference {
     const_types: crate::type_inference::const_table::ConstTable,
     /// File being collected (const lookups resolve to this file's own declarations first).
     current_file_name: String,
+    /// The declared std methods (`std/rust_core.wji`).
+    core_surface: crate::typing::core_surface::CoreSurface,
 }
 
 impl Default for IntInference {
@@ -102,6 +109,11 @@ impl Default for IntInference {
 
 impl IntInference {
     pub fn new() -> Self {
+        Self::with_core_surface(crate::typing::core_surface::CoreSurface::parse())
+    }
+
+    /// [`Self::new`] over the session's parse of the std method declarations.
+    pub fn with_core_surface(core_surface: crate::typing::core_surface::CoreSurface) -> Self {
         let mut inference = IntInference {
             inferred_types: HashMap::new(),
             constraints: Vec::new(),
@@ -116,6 +128,7 @@ impl IntInference {
             current_file_module_path: Vec::new(),
             struct_defining_module_paths: HashMap::new(),
             imported_type_registry_keys: HashMap::new(),
+            scope_bindings: HashMap::new(),
             module_re_exports: HashMap::new(),
             external_crate_metadata_paths: HashMap::new(),
             external_crate_consts: HashMap::new(),
@@ -127,6 +140,7 @@ impl IntInference {
             current_impl_type: None,
             const_types: Default::default(),
             current_file_name: String::new(),
+            core_surface,
         };
 
         // TDD FIX: Register stdlib method signatures (Vec, HashMap, etc.)
@@ -217,42 +231,94 @@ impl IntInference {
         self.external_crate_consts.insert(crate_key.to_string(), consts);
     }
 
-    /// Load function signatures from external `metadata.json` when the program imports
-    /// that crate (`use prebuilt_i32_lib::double`). Signature-driven — no name heuristics.
+    pub fn external_crate_const(&self, crate_key: &str, name: &str) -> Option<&Type> {
+        self.external_crate_consts.get(crate_key)?.get(name)
+    }
+
+    pub fn names_external_crate_const(&self, name: &str) -> bool {
+        self.external_crate_consts
+            .values()
+            .any(|consts| consts.contains_key(name))
+    }
+
+    /// Load the declarations of every external crate the program can reach from its `metadata.json` (signature
+    /// driven, no name heuristics). Whatever the `use` form, each function is registered as `{crate}::{name}` and
+    /// each struct's fields as `{crate}::{Name}`, so a qualified call (`vs::two_make(9, 4)`) and a struct literal
+    /// resolved to the crate type (`vs::Eight { .. }`, `use vs::Eight`) take the declared widths. A `use` then adds
+    /// the names it brings in: `use vs as v` the alias prefix, `use vs::f` the bare `f`, `use vs::*` every bare
+    /// function the crate declares.
     fn load_imported_external_function_signatures<'ast>(&mut self, program: &Program<'ast>) {
         use crate::parser::ast::core::Item;
 
+        let crates: Vec<(String, PathBuf)> = self
+            .external_crate_metadata_paths
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (crate_key, meta_dir) in &crates {
+            for (func_name, sig) in load_function_signatures_from_metadata(meta_dir) {
+                let key = format!("{crate_key}::{func_name}");
+                if !func_name.contains("::") && !self.function_signatures.contains_key(&key) {
+                    self.function_signatures.insert(key, sig);
+                }
+            }
+            for (name, fields) in load_struct_fields_from_metadata(meta_dir) {
+                std::sync::Arc::make_mut(&mut self.struct_field_types)
+                    .entry(format!("{crate_key}::{name}"))
+                    .or_insert(fields);
+            }
+        }
+
         for item in &program.items {
-            let Item::Use { path, .. } = item else {
+            let Item::Use { path, alias, .. } = item else {
                 continue;
             };
             for path in crate::type_inference::expand_use_group(path) {
-            let mut module_path: Vec<String> = path
-                .iter()
-                .skip_while(|s| {
-                    s.as_str() == "crate" || s.as_str() == "self" || s.as_str() == "super"
-                })
-                .cloned()
-                .collect();
-            if module_path.len() < 2 {
-                continue;
-            }
-            let imported_name = module_path.pop();
-            let Some(crate_name) = module_path.first() else {
-                continue;
-            };
-            let crate_key = crate_name.replace('-', "_");
-            let Some(meta_dir) = self.external_crate_metadata_paths.get(&crate_key) else {
-                continue;
-            };
-            for (func_name, sig) in
-                crate::metadata::load_function_signatures_from_metadata(meta_dir)
-            {
-                self.function_signatures.insert(func_name, sig);
-            }
-            if let (Some(consts), Some(imported)) = (self.external_crate_consts.get(&crate_key), imported_name.as_deref()) {
-                self.const_types.load_imported_crate_consts(&crate_key, consts, imported);
-            }
+                let mut module_path: Vec<String> = path
+                    .iter()
+                    .skip_while(|s| {
+                        s.as_str() == "crate" || s.as_str() == "self" || s.as_str() == "super"
+                    })
+                    .cloned()
+                    .collect();
+                let Some(crate_name) = module_path.first() else {
+                    continue;
+                };
+                let crate_key = crate_name.replace('-', "_");
+                let Some(meta_dir) = self.external_crate_metadata_paths.get(&crate_key).cloned()
+                else {
+                    continue;
+                };
+                let funcs = load_function_signatures_from_metadata(&meta_dir);
+                if module_path.len() == 1 {
+                    // `use vs as v`: the crate is written `v::` here.
+                    if let Some(a) = alias {
+                        for (func_name, sig) in funcs {
+                            if !func_name.contains("::") {
+                                self.function_signatures
+                                    .insert(format!("{a}::{func_name}"), sig);
+                            }
+                        }
+                        for (name, fields) in load_struct_fields_from_metadata(&meta_dir) {
+                            std::sync::Arc::make_mut(&mut self.struct_field_types)
+                                .entry(format!("{a}::{name}"))
+                                .or_insert(fields);
+                        }
+                    }
+                    continue;
+                }
+                let imported_name = module_path.pop().unwrap_or_default();
+                let glob = imported_name == "*";
+                for (func_name, sig) in funcs {
+                    let owner = func_name.split("::").next().unwrap_or_default();
+                    if glob || func_name == imported_name || owner == imported_name {
+                        self.function_signatures.insert(func_name, sig);
+                    }
+                }
+                if let Some(consts) = self.external_crate_consts.get(&crate_key) {
+                    self.const_types
+                        .load_imported_crate_consts(&crate_key, consts, &imported_name);
+                }
             }
         }
     }
@@ -318,6 +384,7 @@ impl IntInference {
         }
         self.imported_type_registry_keys
             .extend(other.imported_type_registry_keys);
+        self.scope_bindings.extend(other.scope_bindings);
     }
 
     /// Run constraint unification after all programs have been collected.
@@ -328,6 +395,7 @@ impl IntInference {
     /// Clear cross-file import registry before a multi-file inference pass.
     pub fn reset_imported_type_registry(&mut self) {
         self.imported_type_registry_keys.clear();
+        self.scope_bindings.clear();
     }
 
     /// Main entry point: Infer integer types for a program
@@ -432,6 +500,20 @@ impl IntInference {
     }
 
     fn lookup_struct_fields(&self, type_name: &str) -> Option<&HashMap<String, Type>> {
+        if self.ambiguous_glob_struct(type_name).is_some() {
+            return None;
+        }
+        let base = type_name.split('<').next().unwrap_or(type_name);
+        // The scope's own declaration first, then its imports (`ScopeBindings::key_for`): inside `mod m` that declares
+        // `Eight`, a receiver `e.a` reads m's `Eight`, never the root's `use vs::*`.
+        let scoped = self
+            .current_scope()
+            .and_then(|scope| scope.key_for(&self.current_file_module_path, base));
+        if let Some(key) = scoped {
+            if let Some(fields) = self.struct_field_types.get(&key) {
+                return Some(fields);
+            }
+        }
         struct_field_registry::lookup_struct_field_map(
             &self.struct_field_types,
             type_name,
@@ -484,56 +566,48 @@ impl IntInference {
         }
     }
 
+    /// Bind the struct names this file's `use` items bring in, per module scope (`import_scope::bind_scope`): a
+    /// struct the scope declares, then a name imported by name, then a glob. A dependency crate's glob binds the
+    /// structs its `metadata.json` declares; two globs that bring in different structs of one name leave the name
+    /// ambiguous in that scope, and a literal of it there is refused (`ambiguous_glob_struct`), never guessed. The
+    /// root scope's bindings also feed the module-wide lookup (`imported_type_registry_keys`); an inline module's stay
+    /// in that module.
     fn register_use_imports_from_items<'ast>(&mut self, items: &[Item<'ast>]) {
-        for item in items {
-            match item {
-                Item::Use { path, alias, .. } => {
-                    if path.len() == 1 && path[0].contains("::{") {
-                        struct_field_registry::register_braced_use_imports(
-                            &path[0],
-                            &self.current_file_module_path,
-                            &self.struct_field_types,
-                            &self.struct_defining_module_paths,
-                            &mut self.imported_type_registry_keys,
-                        );
-                        continue;
-                    }
-                    if path.last().map(|s| s.as_str()) == Some("*") {
-                        if struct_field_registry::debug_struct_import_trace() {
-                            crate::neprintln!(
-                                "=== int_inference: glob import path={:?} file_module={:?}",
-                                path, self.current_file_module_path
-                            );
-                        }
-                        struct_field_registry::expand_glob_import(
-                            path,
-                            &self.current_file_module_path,
-                            &self.struct_field_types,
-                            &self.struct_defining_module_paths,
-                            &self.module_re_exports,
-                            &mut self.imported_type_registry_keys,
-                        );
-                        continue;
-                    }
-                    if path.len() < 2 {
-                        continue;
-                    }
-                    if let Some(key) = struct_field_registry::resolve_use_path_to_qualified_key(
-                        path,
-                        &self.current_file_module_path,
-                        &self.struct_field_types,
-                        &self.struct_defining_module_paths,
-                    ) {
-                        let imported_name = alias
-                            .clone()
-                            .unwrap_or_else(|| path.last().cloned().unwrap_or_default());
-                        self.imported_type_registry_keys.insert(imported_name, key);
-                    }
-                }
-                Item::Mod { items, .. } => self.register_use_imports_from_items(items),
-                _ => {}
+        use crate::type_inference::import_scope;
+        let base = self.current_file_module_path.clone();
+        for (rel, scope_items) in import_scope::file_scopes(items) {
+            self.current_file_module_path = base.iter().chain(&rel).cloned().collect();
+            let bindings = import_scope::bind_scope(scope_items, &*self);
+            if rel.is_empty() {
+                self.imported_type_registry_keys
+                    .extend(bindings.bound.iter().map(|(n, k)| (n.clone(), k.clone())));
             }
+            self.scope_bindings.insert(
+                (
+                    self.current_file_name.clone(),
+                    self.current_file_module_path.clone(),
+                ),
+                bindings,
+            );
         }
+        self.current_file_module_path = base;
+    }
+
+    /// The bindings of the scope being inferred (this file, this module).
+    fn current_scope(&self) -> Option<&crate::type_inference::import_scope::ScopeBindings> {
+        self.scope_bindings.get(&(
+            self.current_file_name.clone(),
+            self.current_file_module_path.clone(),
+        ))
+    }
+
+    /// The structs a bare `type_name` could be in the current scope when two glob imports bring in different ones.
+    pub(crate) fn ambiguous_glob_struct(&self, type_name: &str) -> Option<&Vec<String>> {
+        let base = type_name.split('<').next().unwrap_or(type_name);
+        if base.contains("::") {
+            return None;
+        }
+        self.current_scope()?.ambiguous.get(base)
     }
 
     fn register_function_signature<'ast>(&mut self, item: &Item<'ast>) {
@@ -771,7 +845,6 @@ impl IntInference {
                     crate::analyzer::SignatureRegistry::stdlib(),
                 ) || Self::expr_contains_len_call(object)
             }
-            Expression::MethodCall { object, .. } => Self::expr_contains_len_call(object),
             Expression::FieldAccess { object, .. } => Self::expr_contains_len_call(object),
             Expression::Call { function, .. } => Self::expr_contains_len_call(function),
             _ => false,
@@ -1152,3 +1225,54 @@ include!("expression_constraints.rs");
 include!("closure_unary_constraints.rs");
 include!("constraint_solving.rs");
 include!("get_int_type.rs");
+
+impl crate::type_inference::import_scope::ImportResolver for IntInference {
+    fn named(&self, path: &[String]) -> Option<String> {
+        struct_field_registry::resolve_use_path_to_qualified_key(
+            path,
+            &self.current_file_module_path,
+            &self.struct_field_types,
+            &self.struct_defining_module_paths,
+        )
+    }
+
+    fn dependency_glob(&self, path: &[String]) -> Option<String> {
+        let [krate, star] = path else { return None };
+        let key = krate.replace('-', "_");
+        (star == "*" && self.external_crate_metadata_paths.contains_key(&key)).then_some(key)
+    }
+
+    fn dependency_structs(&self, krate: &str) -> Vec<String> {
+        let Some(dir) = self.external_crate_metadata_paths.get(krate) else {
+            return Vec::new();
+        };
+        load_struct_fields_from_metadata(dir)
+            .into_keys()
+            .filter(|name| !name.contains("::"))
+            .collect()
+    }
+
+    fn project_glob(&self, path: &[String]) -> Option<Vec<(String, String)>> {
+        if struct_field_registry::debug_struct_import_trace() {
+            crate::neprintln!(
+                "=== int_inference: glob import path={:?} file_module={:?}",
+                path,
+                self.current_file_module_path
+            );
+        }
+        let mut found = HashMap::new();
+        struct_field_registry::expand_glob_import(
+            path,
+            &self.current_file_module_path,
+            &self.struct_field_types,
+            &self.struct_defining_module_paths,
+            &self.module_re_exports,
+            &mut found,
+        );
+        Some(found.into_iter().collect())
+    }
+
+    fn is_dependency(&self, root: &str) -> bool {
+        self.external_crate_metadata_paths.contains_key(root)
+    }
+}

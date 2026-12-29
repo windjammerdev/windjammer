@@ -1001,7 +1001,12 @@ fn locate_compiled_test(build_dir: &Path, stem: &str) -> PathBuf {
 /// identifier (`my_probe::..`)?
 fn names_crate_path(code: &str, name: &str) -> bool {
     let needle = format!("{name}::");
-    code.match_indices(&needle).any(|(i, _)| !code[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_'))
+    code.match_indices(&needle).any(|(i, _)| {
+        !code[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+    })
 }
 
 /// Crates named by the generated test modules (`use serde::..`, `use wj_regex::..`, or a path call such as
@@ -1021,7 +1026,9 @@ fn test_crate_import_dependency_lines(
             .find_map(|n| crate::config::WjConfig::load_from_file(&root.join(n)).ok())
     });
     let sorted = |m: Option<&std::collections::HashMap<String, crate::config::DependencySpec>>| {
-        let mut v: Vec<(String, crate::config::DependencySpec)> = m.map(|m| m.iter().map(|(k, s)| (k.clone(), s.clone())).collect()).unwrap_or_default();
+        let mut v: Vec<(String, crate::config::DependencySpec)> = m
+            .map(|m| m.iter().map(|(k, s)| (k.clone(), s.clone())).collect())
+            .unwrap_or_default();
         v.sort_by(|a, b| a.0.cmp(&b.0));
         v
     };
@@ -1033,8 +1040,16 @@ fn test_crate_import_dependency_lines(
         .and_then(|c| toml::from_str::<toml::Value>(&c).ok())
         .and_then(|v| v.get("dependencies").and_then(|d| d.as_table()).cloned());
     // every crate a test may name by a path: a call needs no `use` (`probe_testing::open_fake("unit")`)
-    let mut declared: Vec<String> = dev_deps.iter().chain(&project_deps).map(|(k, _)| k.replace('-', "_")).collect();
-    declared.extend(lib_deps.iter().flat_map(|t| t.keys().map(|k| k.replace('-', "_"))));
+    let mut declared: Vec<String> = dev_deps
+        .iter()
+        .chain(&project_deps)
+        .map(|(k, _)| k.replace('-', "_"))
+        .collect();
+    declared.extend(
+        lib_deps
+            .iter()
+            .flat_map(|t| t.keys().map(|k| k.replace('-', "_"))),
+    );
     let mut roots = std::collections::BTreeSet::new();
     for module in module_names {
         let Ok(code) = std::fs::read_to_string(output_dir.join(format!("{module}.rs"))) else {
@@ -1055,7 +1070,17 @@ fn test_crate_import_dependency_lines(
             }
         }
     }
-    let builtin = ["std", "core", "alloc", "crate", "self", "super", "windjammer_runtime", "smallvec", "windjammer_tests"];
+    let builtin = [
+        "std",
+        "core",
+        "alloc",
+        "crate",
+        "self",
+        "super",
+        "windjammer_runtime",
+        "smallvec",
+        "windjammer_tests",
+    ];
     let mut lines = Vec::new();
     for root in roots {
         if builtin.contains(&root.as_str()) || lib_crate == Some(root.as_str()) || module_names.contains(&root) {
@@ -1075,8 +1100,17 @@ fn test_crate_import_dependency_lines(
                 continue;
             }
         }
-        if let Some((name, spec)) = project_deps.iter().find(|(k, _)| k.replace('-', "_") == root) {
-            lines.push(crate::cargo_toml::dependency_management::dep_spec_to_cargo_line_with_base(name, spec, project_root));
+        if let Some((name, spec)) = project_deps
+            .iter()
+            .find(|(k, _)| k.replace('-', "_") == root)
+        {
+            lines.push(
+                crate::cargo_toml::dependency_management::dep_spec_to_cargo_line_with_base(
+                    name,
+                    spec,
+                    project_root,
+                ),
+            );
         }
     }
     lines
@@ -1338,10 +1372,23 @@ mod test_crate_dependency_tests {
             "fn t() {\n    assert_eq!(probe_testing::open_fake(\"unit\").label(), \"fake:unit\");\n    assert_eq!(probe::assertions(), \"on\");\n    let _ = my_unused::x;\n}\n",
         )
         .unwrap();
-        let lines = test_crate_import_dependency_lines(dir.path(), &["a_test".to_string()], None, None, Some(&project));
+        let lines = test_crate_import_dependency_lines(
+            dir.path(),
+            &["a_test".to_string()],
+            None,
+            None,
+            Some(&project),
+        );
         assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(lines[0].starts_with("probe = { path = \"") && lines[1].starts_with("probe_testing = { path = \""), "{lines:?}");
-        assert!(super::names_crate_path("::probe::Device", "probe") && !super::names_crate_path("my_probe::x", "probe"));
+        assert!(
+            lines[0].starts_with("probe = { path = \"")
+                && lines[1].starts_with("probe_testing = { path = \""),
+            "{lines:?}"
+        );
+        assert!(
+            super::names_crate_path("::probe::Device", "probe")
+                && !super::names_crate_path("my_probe::x", "probe")
+        );
     }
 
     #[test]

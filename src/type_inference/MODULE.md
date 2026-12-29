@@ -11,13 +11,13 @@ In: `Program` + struct-field metadata. Out: per-expression numeric types and imp
 - Constraint-based: collect, unify, report conflicts (f32 vs f64) as errors.
 
 ## Owns
-`float_inference/`, `int_inference/`, `int_implicit_casts`, `struct_field_registry`.
+`float_inference/`, `int_inference/`, `int_implicit_casts`, `struct_field_registry`, `import_scope` (what a bare struct name means in one module scope, shared with the solver's table).
 
 ## Never decides
 Ownership, text emission.
 
 ## Allowed imports
-Layer `types`. May import: every module in a lower layer (support < syntax < resolve) and peers `type_classification`, `type_display`. Known violations (tracked in docs/architecture-allowlist.toml, may only shrink): `analyzer`, `codegen`, `metadata`.
+Layer `types`. May import: every module in a lower layer (support < syntax < resolve) and peers `type_classification`, `type_display`, `typing` (the std method declarations). Known violations (tracked in docs/architecture-allowlist.toml, may only shrink): `analyzer`, `codegen`, `metadata`.
 Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 
 ## Entry points

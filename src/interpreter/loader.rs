@@ -60,28 +60,11 @@ pub fn program_files(entry: &Path, share: Option<&super::parse_share::ParseShare
 /// reaches sibling modules. The source root is `<project>/src` when it exists, else the project directory
 /// (the same layout `module_system::project` uses). A file outside any project is a script.
 pub fn test_program_files(file: &Path, share: Option<&super::parse_share::ParseShare>) -> Result<(Vec<super::project::LoadedFile>, Vec<String>, PathBuf), RuntimeError> {
-    use crate::module_system::sources::SourceFile;
     let file = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
-    let Some((root, entry)) = crate::module_system::sources::package_crate_root(&file) else {
+    let mounted = crate::module_system::sources::test_program_sources(&file)
+        .map_err(|e| RuntimeError::new(ErrorKind::Semantic, format!("cannot read the package of {}: {}", file.display(), e)))?;
+    let Some(crate::module_system::sources::TestProgram { sources, module_path, entry }) = mounted else {
         return Ok((program_files(&file, share)?, Vec::new(), file));
-    };
-    let mut sources = crate::module_system::sources::program_sources(&root, &entry)
-        .map_err(|e| RuntimeError::new(ErrorKind::Semantic, format!("cannot read {}: {}", root.display(), e)))?;
-    let module_path = match sources.iter().find(|s| same_file(&s.file, &file)) {
-        Some(s) => s.module_path.clone(),
-        None => {
-            // test sources are not modules of the program: mount the file at its path under the root
-            let mut path = if file.starts_with(&root) {
-                crate::resolve::module_path_from_file(&root, &file)
-            } else {
-                file.file_stem().map(|s| vec![s.to_string_lossy().to_string()]).unwrap_or_default()
-            };
-            if path.is_empty() || sources.iter().any(|s| s.module_path == path) {
-                path = vec![file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()];
-            }
-            sources.push(SourceFile { module_path: path.clone(), file: file.clone() });
-            path
-        }
     };
     Ok((super::project::parse_files(&sources, share)?, module_path, entry))
 }
@@ -91,17 +74,14 @@ fn own_crate_of(entry: &Path) -> Option<String> {
     crate::module_system::project::find_manifest_dir(entry).and_then(|root| crate::module_system::project::own_lib_name(&root))
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
-    a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(x, y)| x == y)
-}
-
 impl Interpreter {
     /// Load a program the way `wj run` sees it: a `main.wj` (or declared binary) owns its source tree and
     /// every module in it is loaded (like the compiled build); a loose script loads what it `use`s.
     /// Names are bound by the compiler's resolver either way (`project.rs`).
     pub fn load_program_at(&mut self, entry: &Path) -> Result<(), RuntimeError> {
         let files = program_files(entry, None)?;
-        let deps = super::deps::dependency_sources(entry, crate::package::Entry::Run, &files, None)?;
+        let deps =
+            super::deps::dependency_sources(entry, crate::package::Entry::Run, &files, None)?;
         self.own_crate = own_crate_of(entry);
         self.load_sources_in(files, deps.windjammer, deps.rust, &deps.packages)
     }
@@ -109,7 +89,12 @@ impl Interpreter {
     /// Load the program a test file runs in (see [`test_program_files`]); returns the file's module path.
     pub fn load_test_program(&mut self, file: &Path) -> Result<Vec<String>, RuntimeError> {
         let (files, module_path, entry) = test_program_files(file, self.parse_share.as_deref())?;
-        let deps = super::deps::dependency_sources(&entry, crate::package::Entry::Test, &files, self.parse_share.as_deref())?;
+        let deps = super::deps::dependency_sources(
+            &entry,
+            crate::package::Entry::Test,
+            &files,
+            self.parse_share.as_deref(),
+        )?;
         self.own_crate = own_crate_of(&entry);
         self.load_sources_in(files, deps.windjammer, deps.rust, &deps.packages)?;
         Ok(module_path)
