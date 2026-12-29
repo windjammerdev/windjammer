@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # Decide whether a review approval carries from an approved head to a new head
-# after a trunk merge: compare the stable patch-id of the PR's own change
-# against its old base with the patch-id of the new head against current trunk.
+# after a trunk merge: compare the patch-id of the PR's own change against its
+# merge-base with trunk to the patch-id of the new head against current trunk.
 #
 # Usage: scripts/patch-id-carry.sh [--exclude PATHSPEC]... OLD_HEAD NEW_HEAD [TRUNK]
-#   TRUNK defaults to origin/next/v0.50.0. --exclude is repeatable (default .config).
+#   TRUNK defaults to origin/next/v0.50.0. NEW_HEAD must contain TRUNK.
+#   --exclude is repeatable (default .config); pathspecs are relative to the
+#   repository top level, whatever the current directory.
 # Output: "CARRY patch-id=<12 hex>"  exit 0  (same change)
 #         "DIFFERS old=<id> new=<id>" plus range-diff or file list, exit 1
-#         any git or usage error, exit 2 (fail closed)
-# Excluded paths are not part of the comparison; their changed lines are listed.
+#         usage error, git error, empty approved change, git older than 2.40: exit 2
+# Whitespace counts (git patch-id --verbatim, needs git 2.40 or newer; older git
+# exits 2 instead of falling back to the whitespace-blind --stable).
+# Excluded paths are not compared; their changed lines and names are listed.
 set -u
 export GIT_NO_REPLACE_OBJECTS=1
 
@@ -19,7 +23,7 @@ args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --exclude) [ $# -ge 2 ] || die "--exclude needs a pathspec"; excludes+=("$2"); shift 2 ;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) args+=("$1"); shift ;;
   esac
 done
@@ -31,46 +35,66 @@ trunk_in=${args[2]:-origin/next/v0.50.0}
 
 g() { git "$@"; }
 
+ver=$(g --version) || die "cannot run git"
+set -- $(printf '%s\n' "$ver" | sed 's/[^0-9.]*\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/')
+[ "$#" -eq 2 ] || die "cannot parse git version: $ver"
+if [ "$1" -lt 2 ] || { [ "$1" -eq 2 ] && [ "$2" -lt 40 ]; }; then
+  die "git 2.40 or newer is required for patch-id --verbatim (found: $ver)"
+fi
+
+top=$(g rev-parse --show-toplevel) || die "not inside a git repository"
+cd "$top" || die "cannot enter $top"
+
 old=$(g rev-parse --verify --quiet "${old_in}^{commit}") || die "unknown commit: $old_in"
 new=$(g rev-parse --verify --quiet "${new_in}^{commit}") || die "unknown commit: $new_in"
 trunk=$(g rev-parse --verify --quiet "${trunk_in}^{commit}") || die "unknown trunk: $trunk_in"
+g merge-base --is-ancestor "$trunk" "$new"
+rc=$?
+if [ "$rc" -eq 1 ]; then die "NEW_HEAD $new_in does not contain TRUNK $trunk_in (merge trunk first)"; fi
+[ "$rc" -eq 0 ] || die "git merge-base --is-ancestor failed (rc=$rc)"
 base=$(g merge-base "$old" "$trunk") || die "no merge-base between $old_in and $trunk_in"
 [ -n "$base" ] || die "empty merge-base"
 
-specs=(.)
-for e in "${excludes[@]}"; do specs+=(":(exclude)$e"); done
+DOPTS=(--no-color --no-renames --no-textconv --no-ext-diff --diff-algorithm=myers)
+specs=(':(top)')
+for e in "${excludes[@]}"; do specs+=(":(top,exclude)$e"); done
 
 # Capture every diff into a variable (never pipe a writer into grep -q).
-old_diff=$(g diff --no-color --no-ext-diff "$base" "$old" -- "${specs[@]}") || die "git diff failed (old)"
-new_diff=$(g diff --no-color --no-ext-diff "$trunk" "$new" -- "${specs[@]}") || die "git diff failed (new)"
+old_diff=$(g diff "${DOPTS[@]}" --binary "$base" "$old" -- "${specs[@]}") || die "git diff failed (old)"
+new_diff=$(g diff "${DOPTS[@]}" --binary "$trunk" "$new" -- "${specs[@]}") || die "git diff failed (new)"
+if [ -z "$old_diff" ]; then
+  die "approved head $old_in has no change outside the excluded paths; nothing to carry"
+fi
 
 pid() {
   local out
-  if [ -z "$1" ]; then echo "000000000000"; return 0; fi
-  out=$(printf '%s\n' "$1" | g patch-id --stable) || return 1
+  out=$(printf '%s\n' "$1" | g patch-id --verbatim) || return 1
   [ -n "$out" ] || return 1
   set -- $out
   printf '%s\n' "${1:0:12}"
 }
 old_id=$(pid "$old_diff") || die "patch-id failed (old)"
-new_id=$(pid "$new_diff") || die "patch-id failed (new)"
+if [ -z "$new_diff" ]; then new_id=empty; else new_id=$(pid "$new_diff") || die "patch-id failed (new)"; fi
 
-# Changed lines under the excluded paths, reported separately.
+# Changed lines and names under the excluded paths, reported separately.
 ex_specs=()
-for e in "${excludes[@]}"; do ex_specs+=("$e"); done
-changed_lines() { # $1=from $2=to
-  local d
-  d=$(g diff --no-color --no-ext-diff "$1" "$2" -- "${ex_specs[@]}") || return 1
-  printf '%s\n' "$d" | grep -E '^(\+\+\+ |--- |[-+])' | grep -vE '^(\+\+\+|---) ' || true
+for e in "${excludes[@]}"; do ex_specs+=(":(top)$e"); done
+excluded_report() { # $1=from $2=to
+  local d lines names
+  d=$(g diff "${DOPTS[@]}" "$1" "$2" -- "${ex_specs[@]}") || return 1
+  lines=$(printf '%s\n' "$d" | awk '/^diff --git/{h=1;next} /^@@/{h=0;next} !h && /^[-+]/{print}') || return 1
+  names=$(g diff "${DOPTS[@]}" --name-status "$1" "$2" -- "${ex_specs[@]}") || return 1
+  printf '%s\n' "$names" | sed '/^$/d; s/[[:space:]][[:space:]]*/ /g; s/^/  file: /'
+  printf '%s\n' "$lines" | sed '/^$/d; s/^/  line: /'
 }
-ex_old=$(changed_lines "$base" "$old") || die "git diff failed (excluded old)"
-ex_new=$(changed_lines "$trunk" "$new") || die "git diff failed (excluded new)"
+ex_old=$(excluded_report "$base" "$old") || die "git diff failed (excluded old)"
+ex_new=$(excluded_report "$trunk" "$new") || die "git diff failed (excluded new)"
 
 report_excluded() {
   if [ -n "$ex_old$ex_new" ]; then
-    echo "EXCLUDED (${excludes[*]}) changed lines, not compared:"
-    printf '%s\n' "$ex_old" | sed '/^$/d; s/^/  old: /'
-    printf '%s\n' "$ex_new" | sed '/^$/d; s/^/  new: /'
+    echo "EXCLUDED (${excludes[*]}) not compared; changes:"
+    printf '%s\n' "$ex_old" | sed '/^$/d; s/^/  old/'
+    printf '%s\n' "$ex_new" | sed '/^$/d; s/^/  new/'
   else
     echo "EXCLUDED (${excludes[*]}): no changes"
   fi
@@ -88,8 +112,8 @@ if rd=$(g range-diff "$base..$old" "$trunk..$new" 2>/dev/null) && [ -n "$rd" ]; 
   printf '%s\n' "$rd"
 else
   echo "differing files:"
-  of=$(g diff --name-only "$base" "$old" -- "${specs[@]}") || die "git diff failed (names old)"
-  nf=$(g diff --name-only "$trunk" "$new" -- "${specs[@]}") || die "git diff failed (names new)"
+  of=$(g diff "${DOPTS[@]}" --name-only "$base" "$old" -- "${specs[@]}") || die "git diff failed (names old)"
+  nf=$(g diff "${DOPTS[@]}" --name-only "$trunk" "$new" -- "${specs[@]}") || die "git diff failed (names new)"
   { printf '%s\n' "$of" | sed '/^$/d; s/^/old: /'; printf '%s\n' "$nf" | sed '/^$/d; s/^/new: /'; }
 fi
 report_excluded
