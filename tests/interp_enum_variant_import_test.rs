@@ -14,6 +14,9 @@
 //! - `enum_glob_import_*`: look the glob's names up as a module scope before taking the enum's variants in
 //!   `bind_glob` (`src/interpreter/project.rs`): the lookup panics on an enum.
 //! - `body_local_variant_import_*`: force `variant = None` in `register_use` (`src/interpreter/loader.rs`).
+//! - `enum_glob_import_*`: drop the `resolve_own_use` declaration skip in `missing_module_imports`
+//!   (`src/check/project.rs`): `wj check` refuses `use C::*` with WJ0006.
+//! - `glob_import_of_undeclared_name_still_refused`: skip every single-segment use there, declared or not.
 //! - `outside_use_binds_its_written_path_once`: drop the `resolving: vec![(module, index)]` seed in
 //!   `Collected::resolve_own_use` (`src/resolve/lookup.rs`).
 
@@ -58,12 +61,19 @@ fn run_within(dir: &Path, args: &[&str]) -> Ran {
                 if let Some(mut err) = child.stderr.take() {
                     let _ = err.read_to_string(&mut stderr);
                 }
-                return Ran { ok: status.success(), stdout, stderr };
+                return Ran {
+                    ok: status.success(),
+                    stdout,
+                    stderr,
+                };
             }
             None if start.elapsed() > DEADLINE => {
                 let _ = child.kill();
                 let _ = child.wait();
-                panic!("HANG: `wj {}` still running after {DEADLINE:?}", args.join(" "));
+                panic!(
+                    "HANG: `wj {}` still running after {DEADLINE:?}",
+                    args.join(" ")
+                );
             }
             None => std::thread::sleep(Duration::from_millis(50)),
         }
@@ -82,11 +92,27 @@ fn runs_in_both_engines(src: &str, expected: &str) {
     let (dir, file) = write_program(src);
     let path = file.to_str().unwrap();
     let check = run_within(dir.path(), &["check", path]);
-    assert!(check.ok, "wj check refused:\n{}{}", check.stdout, check.stderr);
+    assert!(
+        check.ok,
+        "wj check refused:\n{}{}",
+        check.stdout, check.stderr
+    );
     for engine in ["resolved", "walker"] {
-        let ran = run_within(dir.path(), &["run", "--interpret", "--engine", engine, path]);
-        assert!(ran.ok, "--engine {engine} failed:\n{}{}", ran.stdout, ran.stderr);
-        assert_eq!(ran.stdout.trim(), expected, "--engine {engine} printed the wrong output (stderr: {})", ran.stderr);
+        let ran = run_within(
+            dir.path(),
+            &["run", "--interpret", "--engine", engine, path],
+        );
+        assert!(
+            ran.ok,
+            "--engine {engine} failed:\n{}{}",
+            ran.stdout, ran.stderr
+        );
+        assert_eq!(
+            ran.stdout.trim(),
+            expected,
+            "--engine {engine} printed the wrong output (stderr: {})",
+            ran.stderr
+        );
     }
 }
 
@@ -173,13 +199,46 @@ fn main() {
     );
     let path = file.to_str().unwrap();
     for engine in ["resolved", "walker"] {
-        let ran = run_within(dir.path(), &["run", "--interpret", "--engine", engine, path]);
-        assert!(!ran.ok, "--engine {engine}: an outside crate the interpreter does not serve must not run");
+        let ran = run_within(
+            dir.path(),
+            &["run", "--interpret", "--engine", engine, path],
+        );
+        assert!(
+            !ran.ok,
+            "--engine {engine}: an outside crate the interpreter does not serve must not run"
+        );
         assert!(
             ran.stderr.contains("`log::log` is not implemented"),
             "--engine {engine}: expected the binding `log::log`:\n{}",
             ran.stderr
         );
-        assert!(!ran.stderr.contains("log::log::log"), "--engine {engine}: a segment doubled:\n{}", ran.stderr);
+        assert!(
+            !ran.stderr.contains("log::log::log"),
+            "--engine {engine}: a segment doubled:\n{}",
+            ran.stderr
+        );
     }
+}
+
+/// The declaration skip in `missing_module_imports` keeps refusing a glob of a name nothing declares.
+#[test]
+fn glob_import_of_undeclared_name_still_refused() {
+    let (dir, file) = write_program(
+        r#"use Missing::*
+fn main() {
+    println("x")
+}
+"#,
+    );
+    let path = file.to_str().unwrap();
+    let check = run_within(dir.path(), &["check", path]);
+    assert!(
+        !check.ok,
+        "wj check accepted `use Missing::*` with no such declaration"
+    );
+    let all = format!("{}{}", check.stdout, check.stderr);
+    assert!(
+        all.contains("WJ0006") && all.contains("Missing"),
+        "expected WJ0006 for `Missing`:\n{all}"
+    );
 }

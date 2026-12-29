@@ -260,9 +260,6 @@ impl Interpreter {
                 }
             } else {
                 // an item inside `cur`
-                if !last {
-                    // e.g. `use Enum::Variant` or type path; keep as item import of the type
-                }
                 if last {
                     let local = alias.map(|s| s.to_string()).unwrap_or(seg.clone());
                     if i == start && cur == module && local == seg {
@@ -272,8 +269,7 @@ impl Interpreter {
                     } else {
                         self.modules[module].imports.insert(local, Import::Item(cur, seg));
                     }
-                }
-                if !last {
+                } else {
                     // `use Color::Red`: the variant by its declaration, the enum `Color` names in `cur` before this
                     // import binds anything (a path re-read later could reach the import itself: `use C::C`); an
                     // item path only when no registered enum answers (a top-level `use` above its `enum`)

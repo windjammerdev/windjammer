@@ -262,10 +262,14 @@ fn missing_module_imports(root: &Path, parsed: &[&Parsed], by_file: &HashMap<Str
     modules.sort();
     modules.dedup();
     let on_disk = |dir: &Path, name: &str| dir.join(format!("{name}.wj")).is_file() || dir.join(name).join("mod.wj").is_file() || dir.join(name).is_dir();
-    for scope in r.collected.modules.values() {
-        for u in &scope.uses {
+    for (mdef, scope) in &r.collected.modules {
+        for (index, u) in scope.uses.iter().enumerate() {
             let [head] = u.segments.as_slice() else { continue };
             let Some(loc) = &u.location else { continue };
+            // a use the resolver binds to a declaration (`use Color::*` of an enum here) is not a missing module
+            if r.collected.resolve_own_use(*mdef, index).iter().any(|f| matches!(f, resolve::Found::Def(_))) {
+                continue;
+            }
             let known = matches!(head.as_str(), "self" | "super" | "crate")
                 || super::semantic::is_std_name(head)
                 || STD_LIKE_HEADS.contains(&head.as_str())
