@@ -238,6 +238,11 @@ fn fragment_paths(dir: string) -> Vec<string> {
     out
 }
 
+// Evidence exists as a file, or as a folder of fragments (a folder with only its README is a real zero: nothing is listed).
+fn evidence_present(path: string) -> bool {
+    fs.is_file(path) || fs.is_dir(path)
+}
+
 // A file, or a folder of one-entry fragments read as one text.
 fn read(path: string) -> Option<string> {
     if fs.is_dir(path) {
@@ -1694,6 +1699,12 @@ fn check_selftest(green_dir: string, t: int, fails_in: Vec<string>) -> Vec<strin
         }
     }
     fails = expect(gone.len() == 2 && named == 2, "--check with the evidence file gone: ${gone.len()} problems (${named} naming known_divergences.txt), want 2 naming it", fails)
+    // evidence kept as a folder of fragments counts as present
+    write_outputs(dir, ms, c, "selftest")
+    let _ = sh("rm -rf " + quote(ledger) + " && mkdir -p " + quote(ledger) + " && printf 'case_a\\ncase_b\\n' > " + quote(ledger + "/one.txt"))
+    let as_dir = check_problems(dir, c.results, c.max_age, t)
+    fails = expect(as_dir.len() == 0, "--check with the evidence kept as a folder of fragments: ${as_dir.len()} problems, want 0", fails)
+    let _ = sh("rm -rf " + quote(ledger))
     // a stale page: outputs generated more than COMMITTED_MAX_AGE days before the check fail it, within it pass
     write_outputs(dir, ms, c, "selftest")
     let _ = fs.write(ledger, "case_a\ncase_b\n")
@@ -2349,7 +2360,7 @@ fn check_outputs(root: string, evidence: string, results: string, max_age: f64, 
         if x.state == "ok" && strings.starts_with(w.source, "file ") {
             let path = strings.trim(strings.split(w.source, "file ")[1])
             if !strings.contains(path, " ") {
-                problems = expect(fs.is_file(evidence + "/" + path), "${w.id}: its evidence file ${path} is gone from the checkout", problems)
+                problems = expect(evidence_present(evidence + "/" + path), "${w.id}: its evidence file ${path} is gone from the checkout", problems)
             }
         }
         i = i + 1
