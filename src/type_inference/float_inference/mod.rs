@@ -21,6 +21,9 @@ pub struct ExprId {
     /// How many expressions nested in this one end at the same token (0 for a leaf). A node and its trailing
     /// operand share `line` and `col`; with `depth` the three name one node. The float inference keeps 0.
     pub depth: usize,
+    /// The node is located at its own first token (a literal, a `spawn`/`async`/`select`/`scope` form), not at the
+    /// token after it, so it never shares a node located just before it. The float inference keeps `false`.
+    pub at_own_token: bool,
 }
 
 /// Float type (f32 or f64)
@@ -552,6 +555,7 @@ mod hashmap_match_float_tests {
                 line: 37,
                 col: 9,
                 depth: 0,
+                at_own_token: false,
             },
             FloatType::F32,
         );
@@ -582,6 +586,7 @@ mod hashmap_match_float_tests {
                 line: 37,
                 col: 9,
                 depth: 0,
+                at_own_token: false,
             },
             FloatType::F32,
         );

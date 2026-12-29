@@ -181,3 +181,46 @@ fn main() {
         "136 true\n",
     );
 }
+
+/// Folded constants keep the integer width of the expression they replace. Codegen folds `2 * 3` and `-7` into a
+/// fresh literal; the inference gave the width to the source expression's class (the right operand, the unary's
+/// operand), so the folded literal reads it there. Printed bare, `31536000000` is out of range for `i32`, and
+/// `(6).pow(2)` and `(-7).abs()` are ambiguous numeric types, so the compiled engine fails.
+/// Mutant: in `folded_int_literal_with_source_width`, pass `folded` instead of `original` to
+/// `literal_text_and_width_from` (the lookup misses and the literal prints bare).
+#[test]
+fn folded_constants_keep_their_width() {
+    assert_both_engines_print(
+        r#"
+fn main() {
+    let ms = 1000 * 60 * 60 * 24 * 365
+    let p = (2 * 3).pow(2)
+    let r = (-7).abs()
+    println("${ms} ${p} ${r}")
+}
+"#,
+        "31536000000 36 7\n",
+    );
+}
+
+/// A literal is located at its own token; an identifier at the token after it. When a statement ends with `n` and
+/// the next starts with `7`, both sit at the `7`: the key's own-token bit keeps them apart, so the u64 tail never
+/// meets the u32 parameter.
+/// Mutant: make `located_at_own_token` return `false` (the `7` and `n` share an id again: a false numeric type
+/// conflict, "must be U32 (identifier n type) but was U64").
+#[test]
+fn literal_after_an_identifier_has_its_own_id() {
+    assert_both_engines_print(
+        r#"
+fn f(n: u32) -> u64 {
+    let y = n
+    7
+}
+
+fn main() {
+    println("${f(1)}")
+}
+"#,
+        "7\n",
+    );
+}

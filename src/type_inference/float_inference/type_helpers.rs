@@ -522,6 +522,7 @@ impl FloatInference {
             line,
             col,
             depth: 0,
+            at_own_token: false,
         };
 
         // Cache it for future lookups
