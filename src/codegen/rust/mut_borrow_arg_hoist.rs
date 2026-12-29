@@ -99,6 +99,16 @@ fn wrap(decls: &str, call: String) -> String {
 }
 
 impl<'ast> CodeGenerator<'ast> {
+    /// Records the text an index operand was emitted as, for [`Self::hoist_place_indexes`].
+    pub(in crate::codegen::rust) fn record_index_text(
+        &mut self,
+        index: &Expression<'ast>,
+        text: &str,
+    ) {
+        let key = std::ptr::from_ref(index) as usize;
+        self.idiom.emitted_index_texts.insert(key, text.to_string());
+    }
+
     /// Free-function call: hoist arguments after an argument emitted as a `&mut` borrow of a place that a later
     /// argument uses. Returns the `let` declarations to put before the call (empty when nothing is hoisted).
     pub(in crate::codegen::rust) fn hoist_args_after_mut_place_borrow(

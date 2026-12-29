@@ -1297,9 +1297,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         let final_idx = idx_str;
-        self.idiom
-            .emitted_index_texts
-            .insert(std::ptr::from_ref(index) as usize, final_idx.clone());
+        self.record_index_text(index, &final_idx);
 
         // WJ `string[i]` / `String[i]` / `&str[i]` → Rust byte indexing.
         // `str` does not implement `Index<usize>`; Cap UTF-8 body→`Vec<u8>` needs
