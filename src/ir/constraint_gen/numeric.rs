@@ -299,7 +299,9 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             // A literal receiver keeps its default: rustc cannot infer a literal's width for a method call (E0689). So does
             // the receiver of a method std gives every value (`n.to_string()`), which says nothing of a width.
             let keeps = self.numeric_unmodelled.literal_receivers.contains(&obj_var)
-                || self.core_surface.is_some_and(|s| s.of_any(method).is_some());
+                || self
+                    .core_surface
+                    .is_some_and(|s| s.of_any(method).is_some());
             let receiver = (!keeps).then_some(obj_var);
             self.numeric_unmodelled
                 .opaque

@@ -485,7 +485,12 @@ impl CoreSurface {
         Some(MethodSig { params, ret })
     }
 
-    pub fn method_signature(&self, receiver: &Type, method: &str, turbofish: &[Type]) -> Option<MethodSig> {
+    pub fn method_signature(
+        &self,
+        receiver: &Type,
+        method: &str,
+        turbofish: &[Type],
+    ) -> Option<MethodSig> {
         if let Some(width_trait) = float_width_trait(receiver) {
             if let Some((_, _, params, ret)) = self.declared(width_trait, method) {
                 return Some(MethodSig { params, ret });

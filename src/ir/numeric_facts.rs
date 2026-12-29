@@ -454,16 +454,34 @@ mod tests {
     #[test]
     fn a_length_of_an_unknown_receiver_is_no_index() {
         let own = "struct Bag { n: int }\nimpl Bag {\n    fn len(self) -> int { self.n }\n}\n";
-        let f = facts(&format!("{own}pub fn f() {{\n    let n = mystery().len()\n    let m = n + 1\n}}\n"), "f");
-        assert!(!f.literal_widths.values().any(|w| *w == BaseType::Usize), "{:?}", f.literal_widths);
-        let list = facts("pub fn f(xs: Vec<int>) {\n    let n = xs.len()\n    let m = n + 1\n}\n", "f");
-        assert!(list.literal_widths.values().any(|w| *w == BaseType::Usize), "{:?}", list.literal_widths);
+        let f = facts(
+            &format!("{own}pub fn f() {{\n    let n = mystery().len()\n    let m = n + 1\n}}\n"),
+            "f",
+        );
+        assert!(
+            !f.literal_widths.values().any(|w| *w == BaseType::Usize),
+            "{:?}",
+            f.literal_widths
+        );
+        let list = facts(
+            "pub fn f(xs: Vec<int>) {\n    let n = xs.len()\n    let m = n + 1\n}\n",
+            "f",
+        );
+        assert!(
+            list.literal_widths.values().any(|w| *w == BaseType::Usize),
+            "{:?}",
+            list.literal_widths
+        );
     }
 
     /// `let a = f(k * 2)` with `f` unresolved and `k` declared `int`: the literal is an `int` like `k`.
     #[test]
     fn unresolved_callee_argument_keeps_fixed_width() {
         let f = facts("pub fn f(n: int) {\n    let mut k = 0\n    while k < n {\n        let a = mystery(k * 2)\n        k += 1\n    }\n}\n", "f");
-        assert!(f.literal_widths.values().any(|w| *w == BaseType::I64), "{:?}", f.literal_widths);
+        assert!(
+            f.literal_widths.values().any(|w| *w == BaseType::I64),
+            "{:?}",
+            f.literal_widths
+        );
     }
 }
