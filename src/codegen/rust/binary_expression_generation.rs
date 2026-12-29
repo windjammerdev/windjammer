@@ -377,20 +377,10 @@ impl<'ast> CodeGenerator<'ast> {
             left_is_usize = false;
             right_is_usize = false;
         }
-        let right_is_int_literal = matches!(
-            right,
-            Expression::Literal {
-                value: Literal::Int(_),
-                ..
-            }
-        );
-        let left_is_int_literal = matches!(
-            left,
-            Expression::Literal {
-                value: Literal::Int(_),
-                ..
-            }
-        );
+        // An untyped integer operand has no width of its own and takes its peer's. A literal-only expression
+        // (`200 * 2`) is one: constant folding prints it as a single literal (`400`), so it is decided as one.
+        let right_is_int_literal = super::type_casting::expression_is_literal_only_int(right);
+        let left_is_int_literal = super::type_casting::expression_is_literal_only_int(left);
         // `prev[at & (WINDOW - 1)]`: an index computed from `int`s is an `int`, converted once and as a whole. Only
         // `at + 1` and the like convert their one operand themselves.
         let is_offset = matches!(op, BinaryOp::Add | BinaryOp::Sub) && (left_is_int_literal || right_is_int_literal);
