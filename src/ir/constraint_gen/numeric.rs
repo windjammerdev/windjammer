@@ -222,7 +222,11 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let sig = typed
             .and_then(|t| self.resolve_type_member(&t, method, arguments.len()))
             .or_else(|| self.resolve_bound_method(object, method))
-            .or_else(|| self.resolve_callee_signature(&qualified, arguments.len()))
+            .or_else(|| {
+                // the method's name alone (a receiver of unknown type) names none
+                let named = qualified != *method;
+                named.then(|| self.resolve_callee_signature(&qualified, arguments.len()))?
+            })
             .or_else(|| {
                 // Runtime-std `json::to_string` must not fall back to the first
                 // `*::to_string` method-index hit (often MutBorrowed self).
