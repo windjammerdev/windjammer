@@ -221,7 +221,7 @@ test files excluded):
 - `H-FALLBACK-LEGACY`: identifiers containing `fallback` or `legacy` (each definition and each use).
 
 Literals that spell a language keyword, a primitive type, a Rust std module or a Windjammer std module (`std/`) are
-exempt; any other exemption is a `[conventions]` entry in `docs/heuristic-allowlist.toml` that must point at the doc
+exempt; any other exemption is a `conventions` fragment in `docs/heuristic-allowlist.d` that must point at the doc
 defining it. Every per-file number may only fall; a new file may not appear; the allow-list may not be higher than
 reality (lower it with `cargo test --test all heuristic_surface_test::regenerate_heuristic_baseline -- --ignored`); a
 mutation check adds one guess of each kind to a real file and requires all three sections to fail. The gate also

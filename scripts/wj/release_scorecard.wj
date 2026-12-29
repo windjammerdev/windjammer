@@ -245,7 +245,7 @@ fn read(path: string) -> Option<string> {
         paths.sort()
         let mut text = ""
         for p in paths {
-            text = text + (fs.read_to_string(p).ok() ?? "")
+            text = text + (fs.read_to_string(p).ok() ?? "") + "\n"
         }
         return Some(text)
     }
