@@ -594,6 +594,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             maturity: GuaranteeMaturity::HighConfidence,
         });
         self.register(WjErrorCode {
+            code: "WJ0216".to_string(),
+            title: "Name clashes with an imported std name".to_string(),
+            explanation: "A module imports a std name by name (`use std::math::sqrt`) and the program has a name of its own that means something else in the same scope: an item the module declares (`fn sqrt`, `struct HashMap`), or an item it imports from another module of the program. Which of the two `sqrt(..)` means would depend on a lookup rule the file does not show, so `wj check`, `wj build` and the interpreter refuse the import instead of picking one. An import in a function body counts for that body. Without the import there is no clash: a name std has but the module does not import is the program's to use. A `let`, a parameter or a method of the name is not a clash, and neither is a std module beside a function (`use std::log` and `fn log`). What a `*` import brings in is not judged by this rule.".to_string(),
+            causes: vec!["`use std::math::sqrt` and `fn sqrt(x: float) -> float` in one module".to_string()],
+            solutions: vec!["Rename your own definition, or import std's under another name: `use std::math::sqrt as std_sqrt`.".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
             code: "WJ0221".to_string(),
             title: "Windjammer package linked by Cargo.toml but not declared in wj.toml".to_string(),
             explanation: "A package's `Cargo.toml` links another Windjammer package by `path`, but its `wj.toml` does not list it under `[dependencies]`. `wj.toml` is the one source of a package's Windjammer dependencies: the interpreter loads dependency source from it and the compiled build orders packages by it, so an edge only Cargo knows is a failure at run time (and a silent difference between the two loops). Declare the edge in `wj.toml`; the message names the line to add.".to_string(),

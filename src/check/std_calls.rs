@@ -15,8 +15,11 @@
 //! engine, before anything is generated or run (`build_gates`). What std declares is the function and item tables
 //! and the effect table's rows (each of which the grant checks); a Rust module that carries no authority at all
 //! (`stdlib_surface::std_modules::is_pure`, in the one std module table) stays reachable as it is.
+//!
+//! `WJ0216` for a std name imported beside a name of the program's own (`import_clash`), judged where the `use` is.
 
 use super::front::Parsed;
+use super::import_clash::{self, Clash, Own};
 use super::locate::Locator;
 use super::semantic::{walk_items, Visitor};
 use crate::embedded_assets::{self, Asset};
@@ -25,7 +28,9 @@ use crate::ir::effect_facts::sinks;
 use crate::module_system::project::{dependency_crate_names, own_lib_name};
 use crate::parser::ast::core::{Expression, Item, Parameter, Pattern, Statement};
 use crate::parser::EnumPatternBinding;
-use crate::resolve::{self, Binding, DefId, DefKind, Found, Meanings, Ns, Outside, ParsedFile, UseDecl};
+use crate::resolve::{
+    self, Binding, Def, DefId, DefKind, Found, Meanings, Ns, Outside, ParsedFile, UseDecl,
+};
 use crate::source_map::Location;
 use crate::stdlib_surface::{std_functions, std_modules};
 use std::cell::Cell;
@@ -432,10 +437,103 @@ impl Calls<'_, '_> {
     fn judge_use(&mut self, path: &[String], alias: &Option<String>, location: &Option<Location>, in_block: bool) {
         for decl in resolve::expand_use(path, alias, false, location) {
             let glob = decl.binding == Binding::Glob;
-            for target in self.judged_targets(&decl.segments, location) {
+            let targets = self.judged_targets(&decl.segments, location);
+            self.judge_clash(&decl, targets.first(), in_block);
+            for target in targets {
                 self.judge_import(&target, glob, location, in_block);
             }
         }
+    }
+
+    /// `WJ0216`: `u` binds a name that is in scope already, once as the program's and once as std's. `target` is the std
+    /// path `u` imports, if it imports one.
+    fn judge_clash(&mut self, u: &UseDecl, target: Option<&Vec<String>>, in_block: bool) {
+        let found = match target {
+            Some(target) => self.own_name_beside(u, target, in_block),
+            None if in_block => self.std_name_around(u),
+            None => None,
+        };
+        // what these imports reach was judged where each of them is written
+        self.too_deep.set(false);
+        if let Some(d) = found {
+            self.report(d);
+        }
+    }
+
+    /// The import `u` of `std::<target>` and a name of the program: an item of the module, or an import of one, in the
+    /// module or in the blocks `u` is in.
+    fn own_name_beside(
+        &self,
+        u: &UseDecl,
+        target: &[String],
+        in_block: bool,
+    ) -> Option<Diagnostic> {
+        let name = import_clash::bound(u)?;
+        let items = import_clash::own_items(self.scopes, self.module, name, &u.location);
+        let items = items
+            .into_iter()
+            .map(|d| Own::Item(self.scopes.defs.get(d)));
+        let blocks = if in_block { self.blocks.len() } else { 0 };
+        let imports = self.same_name(u, blocks).into_iter().flat_map(|v| {
+            let defs = self.program_items(&v.segments).into_iter();
+            defs.map(move |d| Own::Import(d, v))
+        });
+        let own = items
+            .chain(imports)
+            .find(|own| import_clash::is_one_name(own.def(), target))?;
+        let clash = Clash {
+            name,
+            target,
+            std_import: u,
+            in_block,
+            own,
+        };
+        Some(clash.report(self.scopes, self.module, &self.loc))
+    }
+
+    /// The import `u`, in a block, of an item of the program, and a std name imported around that block. In one block the
+    /// clash is std's to report (`own_name_beside`).
+    fn std_name_around(&self, u: &UseDecl) -> Option<Diagnostic> {
+        let name = import_clash::bound(u)?;
+        let around = self.same_name(u, self.blocks.len().saturating_sub(1));
+        around.into_iter().find_map(|v| {
+            let target = self.std_targets(&v.segments).into_iter().next()?;
+            let own = self.program_items(&u.segments).into_iter();
+            let own = own
+                .filter(|d| import_clash::is_one_name(d, &target))
+                .map(|d| Own::Import(d, u))
+                .next()?;
+            let clash = Clash {
+                name,
+                target: &target,
+                std_import: v,
+                in_block: true,
+                own,
+            };
+            Some(clash.report(self.scopes, self.module, &self.loc))
+        })
+    }
+
+    /// The imports in scope that bind the name `u` binds: those of the outermost `blocks` blocks, innermost first, then the
+    /// module's.
+    fn same_name(&self, u: &UseDecl, blocks: usize) -> Vec<&UseDecl> {
+        let module = self.scopes.modules.get(&self.module);
+        let of_module = module.into_iter().flat_map(|s| &s.uses);
+        let of_blocks = self.blocks[..blocks].iter().rev().flatten();
+        of_blocks
+            .chain(of_module)
+            .filter(|v| v.binding == u.binding && import_clash::same_file(&v.location, &u.location))
+            .collect()
+    }
+
+    /// The items of the program the path `segs`, written here, names.
+    fn program_items(&self, segs: &[String]) -> Vec<&Def> {
+        let found = self.resolve(segs, 0).into_iter();
+        let defs = found.filter_map(|f| match f {
+            Found::Def(d) => Some(self.scopes.defs.get(d)),
+            Found::External(_) => None,
+        });
+        defs.collect()
     }
 
     /// `use std::<target>` (`::*` with `glob`): an item the import table judges, else a path `std_path_refused` judges.
