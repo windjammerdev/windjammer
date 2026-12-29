@@ -402,7 +402,11 @@ pub fn clone_reports(
                 dropped: false,
             });
         }
-        let escaping = ir_fn.escaping_parts.values().filter(|p| p.root == name).count();
+        let escaping = ir_fn
+            .escaping_parts
+            .values()
+            .filter(|p| p.root == name)
+            .count();
         if escaping > 0 {
             reasons.push(Reason {
                 rule: "CLONE-BORROWED-TO-OWNED".into(),

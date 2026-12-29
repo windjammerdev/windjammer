@@ -535,7 +535,11 @@ pub fn reads_in(stmt: &Statement<'_>) -> BTreeSet<String> {
 pub fn reads_of(e: &Expression<'_>) -> BTreeSet<String> {
     let mut c = Collector::default();
     c.expr(e);
-    c.mentions.iter().filter(|(_, ms)| ms.iter().any(|m| m.node.is_some())).map(|(n, _)| n.clone()).collect()
+    c.mentions
+        .iter()
+        .filter(|(_, ms)| ms.iter().any(|m| m.node.is_some()))
+        .map(|(n, _)| n.clone())
+        .collect()
 }
 
 /// Bindings that are owned values in every backend: parameters and plain `let` bindings.

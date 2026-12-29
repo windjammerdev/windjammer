@@ -1330,7 +1330,10 @@ impl<'ast> CodeGenerator<'ast> {
                 self.in_void_block = true;
             }
             self.offer_arm_tuple_slots(arm.body, &sibling_tuple);
-            let mut arm_str = { let s = self.generate_expression(arm.body); self.copy_escaping_part(arm.body, s) };
+            let mut arm_str = {
+                let s = self.generate_expression(arm.body);
+                self.copy_escaping_part(arm.body, s)
+            };
             self.in_void_block = old_void_block;
             self.cast_usize_arm_to_return_int(&mut arm_str, arm.body);
             self.in_match_arm_needing_string = old_in_match_arm;

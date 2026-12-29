@@ -209,9 +209,21 @@ impl<'ast> CodeGenerator<'ast> {
     /// its value is owned. The IR decides the use; the backend-local input is whether the binding is a reference in the
     /// emitted Rust (a payload matched out of an owned value already moves). Copy types and text have their own
     /// conversions, and a value without `Clone` stays as written.
-    pub(in crate::codegen::rust) fn copy_escaping_part(&self, expr: &crate::parser::Expression<'_>, emitted: String) -> String {
-        let Some(part) = self.clone_facts.escaping_parts.get(&crate::ir::numeric_defaults::node_id(expr)) else { return emitted };
-        let Some((binding, path)) = field_path(expr) else { return emitted };
+    pub(in crate::codegen::rust) fn copy_escaping_part(
+        &self,
+        expr: &crate::parser::Expression<'_>,
+        emitted: String,
+    ) -> String {
+        let Some(part) = self
+            .clone_facts
+            .escaping_parts
+            .get(&crate::ir::numeric_defaults::node_id(expr))
+        else {
+            return emitted;
+        };
+        let Some((binding, path)) = field_path(expr) else {
+            return emitted;
+        };
         // (`match m.get(k).cloned()`, written to free `m` for the arm, binds a payload the arm owns.)
         let is_reference = self.borrowed_iterator_vars.contains(binding)
             || self.binding_is_known_borrow(binding)
@@ -221,7 +233,11 @@ impl<'ast> CodeGenerator<'ast> {
         }
         // A field of the part is a place of its declared type; a text binding may itself be a view (`&str`).
         let whole = matches!(expr, crate::parser::Expression::Identifier { .. });
-        match part.declared.clone().or_else(|| self.infer_expression_type(expr)) {
+        match part
+            .declared
+            .clone()
+            .or_else(|| self.infer_expression_type(expr))
+        {
             Some(ty) if whole && super::types::is_windjammer_text_type(pointee(&ty)) => emitted,
             Some(ty) => self.copy_of_borrowed_value(&ty, emitted),
             None => emitted,
@@ -229,10 +245,18 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// The block `body` ends with a part that [`Self::copy_escaping_part`] copies.
-    pub(in crate::codegen::rust) fn tail_is_copied_part(&self, body: &crate::parser::Expression<'_>) -> bool {
-        let crate::parser::Expression::Block { statements, .. } = body else { return false };
-        let Some(Statement::Expression { expr, .. }) = statements.last() else { return false };
-        field_path(expr).is_some_and(|(_, path)| self.copy_escaping_part(expr, path.clone()) != path)
+    pub(in crate::codegen::rust) fn tail_is_copied_part(
+        &self,
+        body: &crate::parser::Expression<'_>,
+    ) -> bool {
+        let crate::parser::Expression::Block { statements, .. } = body else {
+            return false;
+        };
+        let Some(Statement::Expression { expr, .. }) = statements.last() else {
+            return false;
+        };
+        field_path(expr)
+            .is_some_and(|(_, path)| self.copy_escaping_part(expr, path.clone()) != path)
     }
 
     /// `expr` is a field path of an owned plain binding that is read again after the statement being
@@ -264,7 +288,9 @@ impl<'ast> CodeGenerator<'ast> {
             return emitted;
         }
         match self.infer_expression_type(expr) {
-            Some(ty) if !super::types::is_windjammer_text_type(pointee(&ty)) => self.copy_of_borrowed_value(&ty, emitted),
+            Some(ty) if !super::types::is_windjammer_text_type(pointee(&ty)) => {
+                self.copy_of_borrowed_value(&ty, emitted)
+            }
             _ => emitted,
         }
     }
@@ -407,7 +433,9 @@ fn pointee(ty: &Type) -> &Type {
 fn field_path<'e>(e: &'e crate::parser::Expression<'_>) -> Option<(&'e str, String)> {
     match e {
         crate::parser::Expression::Identifier { name, .. } => Some((name, name.clone())),
-        crate::parser::Expression::FieldAccess { object, field, .. } => field_path(object).map(|(root, path)| (root, format!("{path}.{field}"))),
+        crate::parser::Expression::FieldAccess { object, field, .. } => {
+            field_path(object).map(|(root, path)| (root, format!("{path}.{field}")))
+        }
         _ => None,
     }
 }

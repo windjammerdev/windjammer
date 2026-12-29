@@ -480,12 +480,19 @@ impl CoreSurface {
     pub fn selected_element(&self, receiver: &Type, method: &str) -> Option<Type> {
         let (name, args) = head(receiver)?;
         let [item] = args.as_slice() else { return None };
-        if !is_element_container(name) || self.has(name, method) || self.enumerable().contains_key(method) {
+        if !is_element_container(name)
+            || self.has(name, method)
+            || self.enumerable().contains_key(method)
+        {
             return None;
         }
         let e = self.get(ENUMERABLE_ROWS, method)?;
         let selects = matches!(&e.ret, Some(Type::Option(t)) if matches!(&**t, Type::Generic(g) | Type::Custom(g) if Some(g) == e.type_generics.first()));
-        let item = if name == ITERATOR { item.clone() } else { Type::Reference(Box::new(item.clone())) };
+        let item = if name == ITERATOR {
+            item.clone()
+        } else {
+            Type::Reference(Box::new(item.clone()))
+        };
         selects.then(|| Type::Option(Box::new(item)))
     }
 

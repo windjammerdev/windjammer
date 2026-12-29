@@ -114,7 +114,14 @@ impl<'ast> CodeGenerator<'ast> {
                             self.coerce_string_literals_to_owned = true;
                         }
                         let tail = self.generate_expression(expr);
-                        let mut expr_str = { let s = self.copy_if_read_again_at(expr, tail.clone(), super::move_at_last_use::MoveSite::Element); self.arg_block_tail_copy_of_borrowed_binding(expr, s) }; // a value tail moves: CLONE-USE-AFTER-MOVE
+                        let mut expr_str = {
+                            let s = self.copy_if_read_again_at(
+                                expr,
+                                tail.clone(),
+                                super::move_at_last_use::MoveSite::Element,
+                            );
+                            self.arg_block_tail_copy_of_borrowed_binding(expr, s)
+                        }; // a value tail moves: CLONE-USE-AFTER-MOVE
                         let copied = expr_str != tail;
                         self.coerce_string_literals_to_owned = old_coerce_lit;
 
@@ -250,7 +257,10 @@ impl<'ast> CodeGenerator<'ast> {
                             ) {
                                 self.coerce_string_literals_to_owned = true;
                             }
-                            let mut expr_str = { let s = self.generate_expression(expr); self.copy_escaping_part(expr, s) };
+                            let mut expr_str = {
+                                let s = self.generate_expression(expr);
+                                self.copy_escaping_part(expr, s)
+                            };
                             self.coerce_string_literals_to_owned = old_coerce_lit;
 
                             self.coerce_return_ref_to_owned_copy(&mut expr_str, expr);
