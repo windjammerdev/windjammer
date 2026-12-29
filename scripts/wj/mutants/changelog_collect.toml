@@ -1,0 +1,22 @@
+# Mutants for scripts/wj/changelog_collect.wj: its selftest (malformed fragments must be refused, folding must keep
+# every bullet) must go red when the checker or the folder loosens.
+[gate]
+name = "changelog_collect"
+cmd = "{wj} run --interpret scripts/wj/changelog_collect.wj --selftest"
+copy = ["scripts/wj/changelog_collect.wj", "scripts/wj/wj.toml", "tests/changelog_fragments"]
+
+[[mutant]]
+name = "two-bullets-accepted"
+file = "scripts/wj/changelog_collect.wj"
+find = "    if bullets != 1 {"
+replace = "    if bullets > 99 {"
+expect_text = "selftest: "
+reason = "a fragment with two bullets passes the format check"
+
+[[mutant]]
+name = "unknown-category-accepted"
+file = "scripts/wj/changelog_collect.wj"
+find = "if !categories().contains(header) {"
+replace = "if false {"
+expect_text = "selftest: "
+reason = "a fragment with an unknown category passes the format check"

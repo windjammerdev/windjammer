@@ -143,3 +143,15 @@ definition's structure or evidence rules (the generator is broken); `-- --check-
 is more than 14 days old; `-- --selftest` (`tests/release_scorecard_script_test.rs`) runs the fixtures in `tests/fixtures/release_scorecard/`:
 a RED tree on which every criterion must be RED, a GREEN tree on which every one is GREEN, and absent or old result files
 that must show MISSING or STALE.
+
+## Mutation as an assertion
+
+`scripts/wj/mutant_gate.wj` proves that a gate can fail. A gate lists its mutants in `scripts/wj/mutants/<gate>.toml` (file, the
+text to find, the text to put in its place, the text the red output must contain, and the reason). For each mutant the runner
+copies the gate's files into a scratch directory (never the working tree), checks the gate is green, plants the mutant, requires
+the gate to go red with its own assertion text (a build error or a crash is `wrong-red`), then restores the file and requires green
+again. A gate that stays green is reported as `missed`. `--gate NAME` runs one manifest; with no argument it runs all of them.
+`--selftest` plants an always-green gate (must be `missed`), a gate that catches its mutant (`caught`), a gate that fails for
+another reason (`wrong-red`) and a `find` that is not in the file (`bad-mutant`), then runs the real manifests (every mutant
+`caught`); `--selftest --swap` swaps the expectations and must exit 1. Manifests exist for `changelog_collect.wj` and
+`us_english_gate.wj`.
