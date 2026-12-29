@@ -281,6 +281,7 @@ impl CoreSurface {
                 changes_receiver: e.changes_receiver,
                 is_static: e.is_static,
                 returns_usize: matches!(&e.ret, Some(Type::Custom(n)) if n == "usize"),
+                yields_places: matches!(&e.ret, Some(Type::Parameterized(_, args)) if matches!(args.as_slice(), [Type::MutableReference(_)])),
                 decorators: decorators.by_method.get(m).cloned().unwrap_or_default(),
             })
             .collect();
@@ -632,7 +633,8 @@ impl CoreSurface {
     }
 }
 
-fn substitute(t: &Type, names: &[String], args: &[Type]) -> Type {
+/// `t` with each type parameter in `names` replaced by the type at its position in `args`.
+pub(crate) fn substitute(t: &Type, names: &[String], args: &[Type]) -> Type {
     let lookup = |n: &str| names.iter().position(|g| g == n).and_then(|i| args.get(i).cloned());
     let sub = |x: &Type| Box::new(substitute(x, names, args));
     match t {

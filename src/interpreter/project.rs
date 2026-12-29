@@ -181,14 +181,47 @@ impl Interpreter {
         reg?;
         let inputs: Vec<crate::resolve::ParsedFile<'static>> = all
             .iter()
-            .map(|f| crate::resolve::ParsedFile::new(f.module_path.clone(), f.file.clone(), f.program))
+            .map(|f| {
+                crate::resolve::ParsedFile::new(f.module_path.clone(), f.file.clone(), f.program)
+            })
             .collect();
-        let dep_names: Vec<String> = crate_paths.iter().filter_map(|p| p.first().cloned()).collect();
+        let dep_names: Vec<String> = crate_paths
+            .iter()
+            .filter_map(|p| p.first().cloned())
+            .collect();
         self.root_crate = self.own_crate.clone();
-        let own = self.own_crate.clone().filter(|n| !dep_names.contains(n) && !all.iter().any(|f| f.module_path.first() == Some(n)));
+        let own = self.own_crate.clone().filter(|n| {
+            !dep_names.contains(n) && !all.iter().any(|f| f.module_path.first() == Some(n))
+        });
         self.own_crate = own.clone();
-        let script_root = all[0].module_path.is_empty() && !crate::module_system::project::is_crate_root_entry(&all[0].file);
-        let resolved = crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root);
+        let script_root = all[0].module_path.is_empty()
+            && !crate::module_system::project::is_crate_root_entry(&all[0].file);
+        let resolve = || {
+            crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root)
+        };
+        // every test of a run loads the same project: one resolve serves them all (`parse_share.rs`)
+        let resolved: std::sync::Arc<ResolvedProgram<'static>> = match self.parse_share.clone() {
+            Some(share) => {
+                let files = all
+                    .iter()
+                    .map(|f| {
+                        (
+                            f.module_path.clone(),
+                            f.file.clone(),
+                            std::ptr::from_ref(f.program) as usize,
+                        )
+                    })
+                    .collect();
+                let key = super::parse_share::ResolveKey {
+                    files,
+                    dep_names: dep_names.clone(),
+                    own: own.clone(),
+                    script_root,
+                };
+                share.resolved(key, resolve)
+            }
+            None => std::sync::Arc::new(resolve()),
+        };
         let module_ids = self.module_ids(&resolved.collected);
         // E0034 decided when the call runs: the receiver's type is the interpreter's to know (`wj check` reports the
         // calls whose receiver type the declarations fix, WJ0214)
@@ -239,6 +272,13 @@ impl Interpreter {
         self.unbridged_externs = deferred;
         checked?;
         self.finish_registration()
+    }
+
+    /// Test helper: the module at `path` (created on the way), as a loaded dependency module would be.
+    #[cfg(test)]
+    pub(crate) fn module_at_for_test(&mut self, path: &[&str]) -> usize {
+        let path: Vec<String> = path.iter().map(|s| s.to_string()).collect();
+        self.ensure_module_path(&path, Path::new("test.wj"))
     }
 
     /// Module index for a module path, creating directory/file modules on the way.

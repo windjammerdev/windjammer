@@ -1,0 +1,47 @@
+// File work: `size` lines written to a file under the directory in the last argument, read back, split and summed, the file
+// removed. The seed shifts the numbers; every line is folded in.
+use std::env
+use std::fs
+use std::time::Instant
+
+const P: int = 1000000007
+
+fn fold(h: int, v: int) -> int {
+    (h * 31 + v % P + P) % P
+}
+
+fn kernel(size: int, seed: int, dir: string) -> int {
+    let path = dir + "/wj_ivr_file_io.txt"
+    let mut body = String::new()
+    let mut i = 0
+    while i < size {
+        body.push_str("${i},${(i * 3 + seed) % 1000}\n")
+        i += 1
+    }
+    let _ = fs::write(path, body)
+    let text = fs::read_to_string(path).unwrap_or("")
+    let mut h = seed
+    for line in text.lines() {
+        let parts = line.split(",").collect::<Vec<_>>()
+        h = fold(h, parts[1].parse::<int>().unwrap_or(0))
+    }
+    let _ = fs::remove_file(path)
+    h
+}
+
+fn main() {
+    let args = env::args()
+    let iters = args[1].parse::<int>() ?? 0
+    let size = args[2].parse::<int>() ?? 0
+    let mut seed = args[3].parse::<int>() ?? 0
+    let dir = args[4]
+    let mut k = 1
+    while k <= iters {
+        let t0 = Instant::now()
+        seed = kernel(size, seed, dir)
+        let ns = t0.elapsed().as_nanos()
+        eprintln("ITER_NS ${k} ${ns} ${seed}")
+        k += 1
+    }
+    println("${seed}")
+}
