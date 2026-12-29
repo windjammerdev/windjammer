@@ -122,8 +122,9 @@ impl<'ast> Analyzer<'ast> {
         registry.imported_free_function(path).map(|(_, sig)| sig)
     }
 
-    /// Declared types of the `const` / `static` items of the other files of a library (by name, only names
-    /// every file declares with one type). The analyzed file's own items are recorded over these.
+    /// Declared types of the `const` / `static` items of the other files of the build, a library or a single
+    /// file built beside its sibling modules (by name, only names every file declares with one type). The
+    /// analyzed file's own items are recorded over these.
     pub fn seed_module_const_types(&mut self, consts: Arc<HashMap<String, Type>>) {
         self.module_const_types = consts;
     }

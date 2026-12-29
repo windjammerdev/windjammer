@@ -313,6 +313,7 @@ pub fn build_project_with_config(
             }
         }
 
+        codegen.set_library_const_types(&build_const_types);
         build.set_constants(&mut codegen, file, &program);
         let output_file = if !wj_files.contains(file) { super::lone_script_modules::declared_module_output(path, file, output, &mut codegen)? } else if wj_files.len() > 1 && library {
             let base_path = crate::project_paths::entry_root(path);
