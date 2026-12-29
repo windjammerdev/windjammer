@@ -218,26 +218,10 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
-    /// The signature of the free function a call names through this file's `use` declaration: `f(..)` after
-    /// `use dep::m::f`, or `m::f(..)` after `use dep::m`. The import path decides the key (`dep::m::f`, or `dep::f`
-    /// for a dependency, whose metadata keys free functions by crate and name), never a search by bare name.
-    /// `None` when no `use` names the callee, or a parameter or local shadows the bare name.
+    /// The signature of the free function a call names through this file's `use` declaration
+    /// ([`Self::imported_callee`], the one import resolver).
     pub(crate) fn imported_callee_signature(&self, name: &str) -> Option<&FunctionSignature> {
-        let path = match name.split_once("::") {
-            None => {
-                let shadowed = self.current_function_params.iter().any(|p| p.name == name)
-                    || self.local_variable_scopes.iter().any(|s| s.contains(name));
-                if shadowed {
-                    return None;
-                }
-                self.imported_fn_names.get(name)?.clone()
-            }
-            Some((head, rest)) => format!("{}::{rest}", self.imported_fn_names.get(head)?),
-        };
-        std::iter::once(&self.signature_registry)
-            .chain(self.global_signature_registry.as_deref())
-            .find_map(|r| r.imported_free_function(&path))
-            .map(|(_, sig)| sig)
+        self.imported_callee(name).map(|(_, sig)| sig)
     }
 
     pub(crate) fn find_method_on_receiver_with_global(

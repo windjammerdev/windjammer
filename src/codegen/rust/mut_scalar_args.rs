@@ -41,8 +41,7 @@ impl<'ast> CodeGenerator<'ast> {
         self.inferred_mut_borrowed_params.contains(name)
             && !self.generating_assignment_target
             // a pattern or closure parameter of the same name is another binding
-            && !self.user_closure_params.contains(name)
-            && !self.local_variable_scopes.iter().any(|scope| scope.contains(name))
+            && !self.inner_binding_named(name)
             && self.current_function_params.iter().any(|p| {
                 p.name == name
                     && !matches!(p.type_, Type::Reference(_) | Type::MutableReference(_))

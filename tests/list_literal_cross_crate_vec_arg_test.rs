@@ -165,9 +165,68 @@ fn main() {
         main_rs.contains("ix.scan(t, vec![80_u8], vec![81_u8])"),
         "list literals into `Vec<u8>` formals of a dependency's method must be `vec!`:\n{main_rs}"
     );
+    // The call-site boundary check reads the same import resolver as type inference: `store::make_index` is the
+    // dependency's declared `make_index`, never a missing boundary signature, and its `usize` formal types the `4`.
+    assert!(!main_rs.contains("compile_error!"), "{main_rs}");
+    assert!(main_rs.contains("store::make_index(4_usize)"), "{main_rs}");
 }
 
-/// A dependency's free function with `Vec<u8>` formals.
+/// `use dep::module::f as alias`: the alias names the dependency's function, so `mk(4)` types the receiver.
+#[test]
+fn list_literal_into_dependency_method_after_aliased_constructor_is_vec() {
+    let tmp = TempDir::new().expect("tempdir");
+    let main_rs = dependent_main_rs(
+        tmp.path(),
+        r#"
+use lvx_dep::store::Range
+use lvx_dep::store::make_index as mk
+
+fn count(t: usize) -> usize {
+    let mut ix = mk(4)
+    let rows: Vec<Range> = ix.scan(t, [78], [79])
+    rows.len()
+}
+
+fn main() {
+    println("${count(0)}")
+}
+"#,
+    );
+    assert!(
+        main_rs.contains("ix.scan(t, vec![78_u8], vec![79_u8])"),
+        "list literals into `Vec<u8>` formals of a dependency's method must be `vec!`:\n{main_rs}"
+    );
+}
+
+/// `use dep::module as alias` then `alias::f(..)`: the aliased module import names the function for type inference
+/// and for the call-site boundary check alike.
+#[test]
+fn list_literal_into_dependency_method_after_aliased_module_constructor_is_vec() {
+    let tmp = TempDir::new().expect("tempdir");
+    let main_rs = dependent_main_rs(
+        tmp.path(),
+        r#"
+use lvx_dep::store as sto
+
+fn count(t: usize) -> usize {
+    let mut ix = sto::make_index(4)
+    ix.scan(t, [80], [81]).len()
+}
+
+fn main() {
+    println("${count(0)}")
+}
+"#,
+    );
+    assert!(
+        main_rs.contains("ix.scan(t, vec![80_u8], vec![81_u8])"),
+        "list literals into `Vec<u8>` formals of a dependency's method must be `vec!`:\n{main_rs}"
+    );
+    assert!(!main_rs.contains("compile_error!"), "{main_rs}");
+    assert!(main_rs.contains("sto::make_index(4_usize)"), "{main_rs}");
+}
+
+/// A dependency's free function with `Vec<u8>` formals. A control: it is green on the base as well.
 #[test]
 fn list_literal_into_dependency_free_function_vec_formal_is_vec() {
     let tmp = TempDir::new().expect("tempdir");
@@ -192,7 +251,8 @@ fn main() {
     );
 }
 
-/// The same shape inside one package: a method on a type of this package, with a homonym on another type.
+/// The same shape inside one package: a method on a type of this package, with a homonym on another type. A control:
+/// it is green on the base as well.
 #[test]
 fn list_literal_into_same_crate_method_vec_formal_is_vec() {
     let tmp = TempDir::new().expect("tempdir");
@@ -218,5 +278,117 @@ fn list_literal_into_same_crate_method_vec_formal_is_vec() {
     assert!(
         main_rs.contains("ix.scan(t, vec![82_u8], vec![83_u8])"),
         "list literals into `Vec<u8>` formals of a same-package method must be `vec!`:\n{main_rs}"
+    );
+}
+
+// A binding named like the imported function (a parameter, a local, a match binding or a closure parameter) is the
+// callee: the `use` does not name it. Each fixture is built with and without the `use` line, and the emitted call on
+// the receiver must be the same in both. With the import read through the binding, `st` would take the imported
+// function's return type (`Index`) and `scan` would bind to `Index::scan`, another declaration than the one called.
+
+const FRESH: &str =
+    "fn fresh(n: usize) -> Store {\n    Store { ranges: Vec::with_capacity(n) }\n}\n";
+
+/// The `st.scan(..)` lines of the dependent built from `body`, with and without `use lvx_dep::store::make_index`.
+fn scan_lines_with_and_without_import(body: &str) -> (Vec<String>, Vec<String>) {
+    let lines = |import: &str| {
+        let tmp = TempDir::new().expect("tempdir");
+        let main_rs = dependent_main_rs(
+            tmp.path(),
+            &format!("use lvx_dep::store::Store\n{import}\n{FRESH}\n{body}"),
+        );
+        let scans: Vec<String> = main_rs
+            .lines()
+            .filter(|l| l.contains("st.scan("))
+            .map(str::to_string)
+            .collect();
+        assert!(!scans.is_empty(), "no `st.scan(` line:\n{main_rs}");
+        scans
+    };
+    (lines("use lvx_dep::store::make_index"), lines(""))
+}
+
+fn assert_binding_shadows_import(kind: &str, body: &str) {
+    let (with_import, without_import) = scan_lines_with_and_without_import(body);
+    assert_eq!(
+        with_import, without_import,
+        "a {kind} named `make_index` shadows `use lvx_dep::store::make_index`: the import must not change the call"
+    );
+}
+
+#[test]
+fn closure_parameter_shadows_imported_function() {
+    assert_binding_shadows_import(
+        "closure parameter",
+        r#"
+fn run(f: fn(fn(usize) -> Store) -> usize, b: fn(usize) -> Store) -> usize {
+    f(b)
+}
+
+fn main() {
+    let n = run(|make_index: fn(usize) -> Store| {
+        let mut st = make_index(4)
+        st.scan([78], [79], 5).len()
+    }, fresh)
+    println("${n}")
+}
+"#,
+    );
+}
+
+#[test]
+fn function_parameter_shadows_imported_function() {
+    assert_binding_shadows_import(
+        "function parameter",
+        r#"
+fn count(make_index: fn(usize) -> Store) -> usize {
+    let mut st = make_index(4)
+    st.scan([78], [79], 5).len()
+}
+
+fn main() {
+    println("${count(fresh)}")
+}
+"#,
+    );
+}
+
+#[test]
+fn local_binding_shadows_imported_function() {
+    assert_binding_shadows_import(
+        "local",
+        r#"
+fn count() -> usize {
+    let make_index = |n: usize| Store { ranges: Vec::with_capacity(n) }
+    let mut st = make_index(4)
+    st.scan([78], [79], 5).len()
+}
+
+fn main() {
+    println("${count()}")
+}
+"#,
+    );
+}
+
+#[test]
+fn match_binding_shadows_imported_function() {
+    assert_binding_shadows_import(
+        "match binding",
+        r#"
+fn count(maker: Option<fn(usize) -> Store>) -> usize {
+    match maker {
+        Some(make_index) => {
+            let mut st = make_index(4)
+            st.scan([78], [79], 5).len()
+        }
+        None => 0,
+    }
+}
+
+fn main() {
+    println("${count(Some(fresh))}")
+}
+"#,
     );
 }

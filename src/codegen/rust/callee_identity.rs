@@ -4,12 +4,38 @@
 use crate::codegen::rust::CodeGenerator;
 
 impl<'ast> CodeGenerator<'ast> {
+    /// True when a binding nested in the current function is named `name`: a `let` local or a `match` / `if let`
+    /// payload (both scoped in `local_variable_scopes`), or a parameter of the user closure being generated.
+    pub(crate) fn inner_binding_named(&self, name: &str) -> bool {
+        self.user_closure_params.contains(name)
+            || self.local_variable_scopes.iter().any(|s| s.contains(name))
+    }
+
+    /// True when a bare `name` names a binding, which shadows every item of that name (a function this file
+    /// declares, one it imports with `use`, or one the registry holds): a parameter of the current function, a
+    /// local, a match binding or a closure parameter. A path (`m::f`) never names a binding. The one shadow rule
+    /// every callee lookup reads.
+    pub(crate) fn binding_shadows_item(&self, name: &str) -> bool {
+        !name.contains("::")
+            && (self.current_function_params.iter().any(|p| p.name == name)
+                || self.inner_binding_named(name))
+    }
+
     /// A bare call `f(..)` names a free function, never a same-named method (C3 identity), and a parameter or
     /// local of that name (`accept: fn(int) -> bool`) shadows every function: no registry signature then.
-    pub(crate) fn resolve_bare_free_call_signature(&self, name: &str, n: usize) -> Option<crate::codegen::rust::call_signature_resolution::ResolvedSignature> {
-        let shadowed = !name.contains("::") && (self.current_function_params.iter().any(|p| p.name == name) || self.local_variable_scopes.iter().any(|s| s.contains(name)));
-        let own = if shadowed { None } else { self.own_file_definition(name) };
-        self.resolve_call_signature_of(name, None, n, own.as_ref()).filter(|r| !shadowed && (name.contains("::") || !r.sig.has_self_receiver))
+    pub(crate) fn resolve_bare_free_call_signature(
+        &self,
+        name: &str,
+        n: usize,
+    ) -> Option<crate::codegen::rust::call_signature_resolution::ResolvedSignature> {
+        let shadowed = self.binding_shadows_item(name);
+        let own = if shadowed {
+            None
+        } else {
+            self.own_file_definition(name)
+        };
+        self.resolve_call_signature_of(name, None, n, own.as_ref())
+            .filter(|r| !shadowed && (name.contains("::") || !r.sig.has_self_receiver))
     }
 
     /// `name(..)` names a function this file declares at top level: not a parameter or local, not a sibling
@@ -17,8 +43,7 @@ impl<'ast> CodeGenerator<'ast> {
     pub(crate) fn bare_callee_is_declared_free_fn(&self, name: &str) -> bool {
         !name.contains("::")
             && self.idiom.file_scope_fn_names.contains(name)
-            && !self.current_function_params.iter().any(|p| p.name == name)
-            && !self.local_variable_scopes.iter().any(|s| s.contains(name))
+            && !self.binding_shadows_item(name)
             && !self.bare_call_is_sibling_method(name)
     }
 
@@ -55,7 +80,10 @@ impl<'ast> CodeGenerator<'ast> {
             own.is_none_or(|o| o.declares_same_function(&r.sig))
         };
         let owned_name = self.imported_runtime_qualified_callee(func_name);
-        let import_qualified = self.import_fn_alias_map.get(func_name).cloned();
+        // A binding of the callee's name is the callee: no import names it.
+        let import_qualified = (!self.binding_shadows_item(func_name))
+            .then(|| self.import_fn_alias_map.get(func_name).cloned())
+            .flatten();
         let resolved_callee = import_qualified
             .or(owned_name)
             .unwrap_or_else(|| func_name.to_string());
