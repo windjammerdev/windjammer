@@ -34,10 +34,22 @@ pub fn needs_runtime_guards(r: &ResolvedProgram<'_>, facts: &EffectFacts, grants
             // a relative literal path of a project that runs in its launch directory is decided at run time too
             let at_run_time = match &e.resource {
                 Resource::Computed | Resource::MintedOptional => true,
-                Resource::Lit(s) => super::violations::literal_decided_at_run_time(&e.kind, Some(s), grants.working_directory),
+                Resource::Lit(s) => super::violations::literal_decided_at_run_time(
+                    &e.kind,
+                    Some(s),
+                    grants.working_directory,
+                ),
                 Resource::None => false,
             };
-            o.via.is_none() && at_run_time && resourceful(&e.kind) && !is_any(grants.grant_for(&package_of_path(&f.path, dep_names)).unwrap_or(app), &e.kind)
+            o.via.is_none()
+                && at_run_time
+                && resourceful(&e.kind)
+                && !is_any(
+                    grants
+                        .grant_for(&package_of_path(&f.path, dep_names))
+                        .unwrap_or(app),
+                    &e.kind,
+                )
         })
     })
 }

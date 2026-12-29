@@ -25,13 +25,18 @@ fn has_body(r: &ResolvedProgram<'_>, f: &FnEffects) -> bool {
 
 /// `res` is a relative file path.
 fn relative_file(kind: &EffectKind, res: Option<&str>) -> bool {
-    matches!(kind, EffectKind::FsRead | EffectKind::FsWrite) && res.is_some_and(|r| !std::path::Path::new(r).is_absolute() && !r.starts_with('/'))
+    matches!(kind, EffectKind::FsRead | EffectKind::FsWrite)
+        && res.is_some_and(|r| !std::path::Path::new(r).is_absolute() && !r.starts_with('/'))
 }
 
 /// A literal resource the static pass cannot decide: a relative file path when the project runs in its launch
 /// directory (`[run] working-directory = "launch"`), which is known only at run time. The runtime gate decides it on
 /// the path made absolute against that directory.
-pub(crate) fn literal_decided_at_run_time(kind: &EffectKind, res: Option<&str>, wd: WorkingDirectory) -> bool {
+pub(crate) fn literal_decided_at_run_time(
+    kind: &EffectKind,
+    res: Option<&str>,
+    wd: WorkingDirectory,
+) -> bool {
     wd.relative_paths_at_run_time() && relative_file(kind, res)
 }
 
@@ -39,7 +44,12 @@ pub(crate) fn literal_decided_at_run_time(kind: &EffectKind, res: Option<&str>, 
 /// a relative file path means a path under the directory the grant is anchored to (the manifest's), never the
 /// directory `wj` was started in. With `"launch"` it means the launch directory, which only the runtime gate knows: the
 /// literal is then held to what a computed path is (the effect must be granted at all).
-pub(crate) fn check_literal(g: &Grant, kind: &EffectKind, res: Option<&str>, wd: WorkingDirectory) -> Result<(), Denial> {
+pub(crate) fn check_literal(
+    g: &Grant,
+    kind: &EffectKind,
+    res: Option<&str>,
+    wd: WorkingDirectory,
+) -> Result<(), Denial> {
     if literal_decided_at_run_time(kind, res, wd) {
         return g.granted_at_all(kind);
     }

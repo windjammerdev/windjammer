@@ -145,9 +145,14 @@ pub(crate) fn manifest_dir(start: &Path) -> Option<PathBuf> {
 }
 
 /// `[run] working-directory` of the project of `entry` (the default when it has no manifest or no `[run]`).
-pub(crate) fn run_working_directory(entry: &Path) -> Result<crate::ir::effect_facts::WorkingDirectory, String> {
-    let Some(d) = manifest_dir(entry) else { return Ok(Default::default()) };
-    let text = std::fs::read_to_string(d.join("wj.toml")).map_err(|e| format!("cannot read wj.toml: {e}"))?;
+pub(crate) fn run_working_directory(
+    entry: &Path,
+) -> Result<crate::ir::effect_facts::WorkingDirectory, String> {
+    let Some(d) = manifest_dir(entry) else {
+        return Ok(Default::default());
+    };
+    let text = std::fs::read_to_string(d.join("wj.toml"))
+        .map_err(|e| format!("cannot read wj.toml: {e}"))?;
     crate::ir::effect_facts::run_dir::from_manifest_text(&text)
 }
 

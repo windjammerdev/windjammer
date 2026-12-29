@@ -54,7 +54,9 @@ fn placement(e: &EffectRef, grant: Option<&Grant>, wd: WorkingDirectory) -> &'st
             Err(_) => "denied",
         },
         Resource::Lit(s) => match super::violations::check_literal(g, &e.kind, Some(s), wd) {
-            Ok(()) if super::violations::literal_decided_at_run_time(&e.kind, Some(s), wd) => "runtime guard",
+            Ok(()) if super::violations::literal_decided_at_run_time(&e.kind, Some(s), wd) => {
+                "runtime guard"
+            }
             Ok(()) => "proven",
             Err(_) => "denied",
         },
@@ -73,7 +75,13 @@ fn site_text(l: &Option<crate::source_map::Location>) -> String {
 }
 
 /// Human report: the compact line per function, then each effect with its rule, chain and grant placement.
-pub fn to_text(r: &ResolvedProgram<'_>, facts: &EffectFacts, only: Option<&str>, grant: Option<&Grant>, wd: WorkingDirectory) -> String {
+pub fn to_text(
+    r: &ResolvedProgram<'_>,
+    facts: &EffectFacts,
+    only: Option<&str>,
+    grant: Option<&Grant>,
+    wd: WorkingDirectory,
+) -> String {
     let mut out = String::new();
     let mut fns: Vec<&FnEffects> = facts.fns.values().filter(|f| reported(r, f)).collect();
     fns.sort_by(|a, b| a.path.cmp(&b.path));
@@ -94,7 +102,12 @@ pub fn to_text(r: &ResolvedProgram<'_>, facts: &EffectFacts, only: Option<&str>,
     out
 }
 
-pub fn to_json(r: &ResolvedProgram<'_>, facts: &EffectFacts, grant: Option<&Grant>, wd: WorkingDirectory) -> Value {
+pub fn to_json(
+    r: &ResolvedProgram<'_>,
+    facts: &EffectFacts,
+    grant: Option<&Grant>,
+    wd: WorkingDirectory,
+) -> Value {
     let mut fns: Vec<&FnEffects> = facts.fns.values().filter(|f| reported(r, f)).collect();
     fns.sort_by(|a, b| a.path.cmp(&b.path));
     let items: Vec<Value> = fns

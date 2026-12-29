@@ -55,7 +55,13 @@ impl PackageGrants {
             }
         }
         let working_directory = super::run_dir::from_doc(&doc)?;
-        Ok(PackageGrants { app, deps, default_dep: Grant::sandbox(root), enforce_deps: caps.is_some() || lock.is_some(), working_directory })
+        Ok(PackageGrants {
+            app,
+            deps,
+            default_dep: Grant::sandbox(root),
+            enforce_deps: caps.is_some() || lock.is_some(),
+            working_directory,
+        })
     }
 
     /// The grant that governs code of `package` (`""` = the application). `None` = not checked.

@@ -763,7 +763,14 @@ fn run_one_test(
     // when run from `sub/` (the compiled harness does the same, `mark_tests`); its grant is that project's.
     it.virtual_cwd = match project_cwd(&spec.file) {
         Ok(d) => d,
-        Err(m) => return TestResult { file: spec.file, name: spec.display_name, passed: false, message: m },
+        Err(m) => {
+            return TestResult {
+                file: spec.file,
+                name: spec.display_name,
+                passed: false,
+                message: m,
+            }
+        }
     };
     it.width_share = share.width.clone();
     it.parse_share = share.parse.clone();
@@ -827,11 +834,15 @@ fn run_one_test(
 pub(crate) fn project_cwd(file: &Path) -> Result<Option<PathBuf>, String> {
     let root = super::caps::project_root(file);
     if super::caps::manifest_dir(file).is_some() {
-        if super::caps::run_working_directory(file)? == crate::ir::effect_facts::WorkingDirectory::Launch {
+        if super::caps::run_working_directory(file)?
+            == crate::ir::effect_facts::WorkingDirectory::Launch
+        {
             return Ok(None);
         }
     } else {
-        let Ok(cwd) = std::env::current_dir() else { return Ok(None) };
+        let Ok(cwd) = std::env::current_dir() else {
+            return Ok(None);
+        };
         if std::fs::canonicalize(&cwd)
             .unwrap_or(cwd)
             .starts_with(&root)
