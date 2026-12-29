@@ -54,14 +54,22 @@ pub enum IntConstraint {
     MustMatch(ExprId, ExprId, String),
 }
 
+/// Whether a statement's value is what its function returns, decided from the body's structure alone:
+/// only the last statement of the function body is `Tail`, and an `if`/`match` in tail position passes
+/// `Tail` to the last statement of each branch. Every other statement (a discarded expression in the
+/// middle of a body, a loop body, a block used as a value) is `Discarded`, so the function's return
+/// type never constrains it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReturnPosition {
+    Tail,
+    Discarded,
+}
+
 /// Integer type inference state
 #[derive(Clone)]
 pub struct IntInference {
     pub inferred_types: HashMap<ExprId, IntType>,
     constraints: Vec<IntConstraint>,
-    /// Nesting depth of block expressions whose value is used (`x += if c { a } else { b }`): the tails of
-    /// those blocks are values of the enclosing expression, not the function's implicit return.
-    value_block_depth: usize,
     pub errors: Vec<String>,
     function_signatures: crate::type_inference::sig_table::SigTable,
     var_assignments: HashMap<String, ExprId>,
@@ -112,7 +120,6 @@ impl IntInference {
         let mut inference = IntInference {
             inferred_types: HashMap::new(),
             constraints: Vec::new(),
-            value_block_depth: 0,
             errors: Vec::new(),
             function_signatures: crate::type_inference::sig_table::SigTable::default(),
             var_assignments: HashMap::new(),
@@ -642,9 +649,7 @@ impl IntInference {
                         self.constrain_expr_to_int_type(expr, return_type);
                     }
                 }
-                for stmt in &decl.body {
-                    self.collect_statement_constraints(stmt, decl.return_type.as_ref());
-                }
+                self.collect_body_constraints(&decl.body, decl.return_type.as_ref(), ReturnPosition::Tail);
                 // After body constraints, drop return MustBe conflicts for len-while counters
                 // by not having stamped return type in the pre-pass.
                 // TDD FIX: Restore saved var_types (clear function-local variables)
@@ -681,9 +686,7 @@ impl IntInference {
                             self.constrain_expr_to_int_type(expr, return_type);
                         }
                     }
-                    for stmt in &func.body {
-                        self.collect_statement_constraints(stmt, func.return_type.as_ref());
-                    }
+                    self.collect_body_constraints(&func.body, func.return_type.as_ref(), ReturnPosition::Tail);
                     // TDD FIX: Restore saved var_types (clear function-local variables)
                     self.var_types = saved_var_types.clone();
                 }
@@ -861,9 +864,8 @@ impl IntInference {
             (Some(n), Some(id)) => Some((n.clone(), self.var_assignments.insert(n.clone(), id))),
             _ => None,
         };
-        for s in body {
-            self.collect_statement_constraints(s, return_type);
-        }
+        // A loop body's value is discarded on every iteration: it is never the function's return.
+        self.collect_body_constraints(body, return_type, ReturnPosition::Discarded);
         if let Some((n, prev)) = saved {
             match prev {
                 Some(p) => {
@@ -880,7 +882,11 @@ impl IntInference {
         &mut self,
         stmt: &Statement<'ast>,
         return_type: Option<&Type>,
+        position: ReturnPosition,
     ) {
+        // Only a statement in tail position is the function's implicit return. A discarded
+        // expression statement (`self.items.pop()` in the middle of a body) has its own type.
+        let implicit_return = return_type.filter(|_| position == ReturnPosition::Tail);
         match stmt {
             Statement::Let {
                 pattern,
@@ -939,7 +945,7 @@ impl IntInference {
             }
             Statement::Expression { expr, .. } => {
                 self.collect_expression_constraints(expr, return_type);
-                if let Some(ret_ty) = return_type.filter(|_| self.value_block_depth == 0) {
+                if let Some(ret_ty) = implicit_return {
                     if let Some(int_ty) = self.extract_int_type(ret_ty) {
                         let expr_id = self.get_expr_id(expr);
                         self.constraints.push(IntConstraint::MustBe(
@@ -980,13 +986,10 @@ impl IntInference {
                 ..
             } => {
                 self.collect_expression_constraints(condition, return_type);
-                for s in then_block {
-                    self.collect_statement_constraints(s, return_type);
-                }
+                // Each branch's last statement is the function's return only when this `if` is.
+                self.collect_body_constraints(then_block, return_type, position);
                 if let Some(else_stmts) = else_block {
-                    for s in else_stmts {
-                        self.collect_statement_constraints(s, return_type);
-                    }
+                    self.collect_body_constraints(else_stmts, return_type, position);
                     let then_tails = self.branch_tail_expression_ids(then_block);
                     let else_tails = self.branch_tail_expression_ids(else_stmts);
                     for &t_id in &then_tails {
@@ -1004,9 +1007,7 @@ impl IntInference {
                 condition, body, ..
             } => {
                 self.collect_expression_constraints(condition, return_type);
-                for s in body {
-                    self.collect_statement_constraints(s, return_type);
-                }
+                self.collect_body_constraints(body, return_type, ReturnPosition::Discarded);
             }
             Statement::For {
                 pattern,
@@ -1141,7 +1142,8 @@ impl IntInference {
                 self.collect_expression_constraints(value, return_type);
                 for arm in arms {
                     self.collect_expression_constraints(arm.body, return_type);
-                    if let Some(ret_ty) = return_type {
+                    // An arm's value is the function's return only when this `match` is in tail position.
+                    if let Some(ret_ty) = implicit_return {
                         if let Some(int_ty) = self.extract_int_type(ret_ty) {
                             let expr_id = self.get_expr_id(arm.body);
                             self.constraints.push(IntConstraint::MustBe(
