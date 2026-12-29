@@ -6,7 +6,8 @@
 #   scripts/ci/clippy-ratchet.sh                check (runs clippy)
 #   scripts/ci/clippy-ratchet.sh --from FILE    check against saved `--message-format=json` output
 #   scripts/ci/clippy-ratchet.sh --os OS        use OS's baseline instead of the host's (linux|macos|windows)
-#   scripts/ci/clippy-ratchet.sh --where LINT   also print file:line:col of every diagnostic of LINT (what a per-OS debt entry points at)
+#   scripts/ci/clippy-ratchet.sh --where LINT   also print file:line:col of every diagnostic of LINT (what a per-OS debt entry points at);
+#                                               LINT may omit the clippy:: prefix; a name in no baseline and not measured exits 2
 #   scripts/ci/clippy-ratchet.sh --update       shrink only: lower baselines to the measured numbers, refuses to raise any
 #   scripts/ci/clippy-ratchet.sh --rebase       reset baselines to the measured numbers (integrator only)
 # A diagnostic is counted once per (lint, file, line, column), so lib and lib-test duplicates collapse.
@@ -49,6 +50,12 @@ jq -r 'select(.reason=="compiler-message")|.message|select(.level=="error" and .
 cut -f1 "$tmp.loc" | sort | uniq -c | awk '{printf "%s %d\n", $2, $1}' >"$tmp.cur"
 baseline_of() { awk -F' *= *' -v k="\"$1\"" '$1==k {print $2+0; found=1} END{if(!found) print 0}' "$base" 2>/dev/null || echo 0; }
 echo "clippy-ratchet: measured on $os (lint count):"; sed 's/^/  /' "$tmp.cur"
+if [ -n "$where" ]; then
+  # clippy's own help spells lints bare (items_after_test_module); the diagnostics and baselines say clippy::items_after_test_module
+  case "$where" in *::*) ;; *) where="clippy::$where" ;; esac
+  known=$(cat scripts/ci/clippy-baseline-*.toml 2>/dev/null | sed -n 's/^"\([^"]*\)" *=.*/\1/p'; cut -f1 "$tmp.loc")
+  printf '%s\n' "$known" | grep -qxF "$where" || { echo "clippy-ratchet: unknown lint $where (in no baseline and not measured)" >&2; exit 2; }
+fi
 [ -z "$where" ] || { echo "clippy-ratchet: $where at:"; awk -F'\t' -v l="$where" '$1==l {print "  " $2}' "$tmp.loc"; }
 fail=0
 if [ "$mode" = check ]; then
