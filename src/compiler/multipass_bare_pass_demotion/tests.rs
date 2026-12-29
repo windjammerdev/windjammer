@@ -892,3 +892,222 @@ pub fn parse_payment(row: Row) -> string {
         sig.param_ownership
     );
 }
+
+/// `(code: int, items: Vec<int>) -> int`, owned, with no recorded emission (a declaration the hint pass may still demote).
+fn owned_code_items_sig(name: &str) -> FunctionSignature {
+    FunctionSignature {
+        name: name.to_string(),
+        param_types: vec![Type::Int, Type::Vec(Box::new(Type::Int))],
+        formal_param_types: vec![Type::Int, Type::Vec(Box::new(Type::Int))],
+        param_ownership: vec![OwnershipMode::Owned, OwnershipMode::Owned],
+        return_type: Some(Type::Int),
+        return_ownership: OwnershipMode::Owned,
+        has_self_receiver: false,
+        is_extern: false,
+        emitted_rust_ref_params: None,
+        string_ref_string_formal_params: None,
+        field_extract_params: None,
+        forwarding_borrow_params: None,
+    }
+}
+
+fn items_mode(registry: &SignatureRegistry, key: &str) -> OwnershipMode {
+    registry.get_signature(key).expect(key).param_ownership[1]
+}
+
+/// A plain call records its hint on the function its own module declares, never on a same-named private function
+/// of a sibling module (C3 lexical scope): `pb`'s `note(c, text)` demoted `pa::note` too.
+#[test]
+fn bare_pass_hint_stays_in_the_callers_module() {
+    let pa = parse_program(
+        r#"
+fn note(code: int, msg: Vec<int>) -> int {
+    msg.len() as int + code
+}
+
+pub fn run_a() -> int {
+    note(3, Vec::new())
+}
+"#,
+    );
+    let pb = parse_program(
+        r#"
+fn note(code: int, text: Vec<int>) -> int {
+    text.len() as int + code
+}
+
+pub fn run_b(text: Vec<int>) -> int {
+    let c = 4
+    note(c, text)
+}
+"#,
+    );
+    let mut registry = SignatureRegistry::new();
+    for key in ["note", "pa::note", "pb::note"] {
+        registry.add_function(key.to_string(), owned_code_items_sig(key));
+    }
+    let paths = vec![vec!["pa".to_string()], vec!["pb".to_string()]];
+    let copy_types = std::collections::HashSet::new();
+    promote_callees_from_bare_pass_callers_in_modules(
+        &mut registry,
+        &[pa, pb],
+        &paths,
+        &copy_types,
+    );
+    assert_eq!(
+        items_mode(&registry, "pb::note"),
+        OwnershipMode::Borrowed,
+        "the caller's own `note` takes the hint"
+    );
+    assert_eq!(
+        items_mode(&registry, "pa::note"),
+        OwnershipMode::Owned,
+        "a sibling module's `note` is not the callee"
+    );
+}
+
+/// A plain call through an import records its hint on the imported function only.
+#[test]
+fn bare_pass_hint_follows_the_callers_import() {
+    let pa = parse_program(
+        "pub fn note(code: int, msg: Vec<int>) -> int {\n    msg.len() as int + code\n}\n",
+    );
+    let pb = parse_program(
+        "pub fn note(code: int, text: Vec<int>) -> int {\n    text.len() as int + code\n}\n",
+    );
+    let pc = parse_program(
+        r#"
+use crate::pb::note
+
+pub fn run_c(text: Vec<int>) -> int {
+    let c = 4
+    note(c, text)
+}
+"#,
+    );
+    let mut registry = SignatureRegistry::new();
+    for key in ["note", "pa::note", "pb::note"] {
+        registry.add_function(key.to_string(), owned_code_items_sig(key));
+    }
+    let paths = vec![
+        vec!["pa".to_string()],
+        vec!["pb".to_string()],
+        vec!["pc".to_string()],
+    ];
+    let copy_types = std::collections::HashSet::new();
+    promote_callees_from_bare_pass_callers_in_modules(
+        &mut registry,
+        &[pa, pb, pc],
+        &paths,
+        &copy_types,
+    );
+    assert_eq!(
+        items_mode(&registry, "pb::note"),
+        OwnershipMode::Borrowed,
+        "the imported `note` takes the hint"
+    );
+    assert_eq!(
+        items_mode(&registry, "pa::note"),
+        OwnershipMode::Owned,
+        "the other module's `note` is not imported"
+    );
+}
+
+/// A closure bound to a free function's name is what a plain call of that name calls: no hint on the function.
+#[test]
+fn bare_pass_hint_skips_a_local_closure_named_like_a_free_fn() {
+    let program = parse_program(
+        r#"
+fn fail(code: int, msg: Vec<int>) -> int {
+    msg.len() as int + code
+}
+
+fn count(text: Vec<int>) -> int {
+    let fail = |c: int, t: Vec<int>| t.len() as int + c
+    let c = 1
+    fail(c, text)
+}
+"#,
+    );
+    let mut registry = SignatureRegistry::new();
+    registry.add_function("fail".to_string(), owned_code_items_sig("fail"));
+    let copy_types = std::collections::HashSet::new();
+    promote_callees_from_bare_pass_callers(&mut registry, &[program], &copy_types);
+    assert_eq!(
+        items_mode(&registry, "fail"),
+        OwnershipMode::Owned,
+        "the closure, not `fail`, is called"
+    );
+}
+
+/// A parameter named like a free function is what a plain call of that name calls: no hint on the function.
+#[test]
+fn bare_pass_hint_skips_a_parameter_named_like_a_free_fn() {
+    let program = parse_program(
+        r#"
+fn fail(code: int, msg: Vec<int>) -> int {
+    msg.len() as int + code
+}
+
+fn apply(fail: fn(int, Vec<int>) -> int, text: Vec<int>) -> int {
+    let c = 1
+    fail(c, text)
+}
+"#,
+    );
+    let mut registry = SignatureRegistry::new();
+    registry.add_function("fail".to_string(), owned_code_items_sig("fail"));
+    let copy_types = std::collections::HashSet::new();
+    promote_callees_from_bare_pass_callers(&mut registry, &[program], &copy_types);
+    assert_eq!(
+        items_mode(&registry, "fail"),
+        OwnershipMode::Owned,
+        "the parameter, not `fail`, is called"
+    );
+}
+
+/// A plain call never calls a trait's static function (`Maker::make` is called as `Widget::make(..)`), even when the
+/// caller's scope does not name the callee (a glob import).
+#[test]
+fn bare_pass_hint_skips_trait_static_fn_homonym() {
+    let traits =
+        parse_program("pub trait Maker {\n    fn make(code: int, label: Vec<int>) -> int\n}\n");
+    let util = parse_program(
+        "pub fn make(code: int, label: Vec<int>) -> int {\n    label.len() as int + code\n}\n",
+    );
+    let caller = parse_program(
+        r#"
+use crate::util::*
+
+pub fn measure(text: Vec<int>) -> int {
+    let c = 2
+    make(c, text)
+}
+"#,
+    );
+    let mut registry = SignatureRegistry::from_program_declarations(traits);
+    assert!(
+        registry.is_trait_method_key("Maker::make"),
+        "fixture: `Maker::make` is a trait key"
+    );
+    // The trait's own key is indexed by its declaration; replace its stub in place.
+    registry.signatures.insert(
+        "Maker::make".to_string(),
+        owned_code_items_sig("Maker::make"),
+    );
+    for key in ["make", "util::make"] {
+        registry.add_function(key.to_string(), owned_code_items_sig(key));
+    }
+    let copy_types = std::collections::HashSet::new();
+    promote_callees_from_bare_pass_callers(&mut registry, &[traits, util, caller], &copy_types);
+    assert_eq!(
+        items_mode(&registry, "util::make"),
+        OwnershipMode::Borrowed,
+        "the free `make` takes the hint"
+    );
+    assert_eq!(
+        items_mode(&registry, "Maker::make"),
+        OwnershipMode::Owned,
+        "the trait's static `make` is not the callee"
+    );
+}

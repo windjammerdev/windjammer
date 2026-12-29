@@ -1,0 +1,3 @@
+### Fixed
+- **A call to an imported function keeps the imported function's argument widths.** When two modules each declared a `pub fn pack` with different integer formals, a module that imported one of them (`use crate::pa::pack`) could have its literal arguments typed by the other module's `pack`, depending on module order, and the generated Rust did not compile (E0308). Numeric inference now resolves a bare call through the file's `use` first.
+- **Borrow hints from plain calls follow the caller's scope.** A plain call `note(c, text)` now suggests borrowing only to the `note` its own module declares or imports. It no longer reaches a same-named function of a sibling module, a trait's static function, or any free function when `note` is a local closure or parameter.

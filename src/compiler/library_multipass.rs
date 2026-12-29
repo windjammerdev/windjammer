@@ -975,10 +975,18 @@ pub(crate) fn build_library_multipass(
     {
         use crate::codegen::rust::signature_promotion::wrap_converged_borrow_param_types;
         let program_refs: Vec<&crate::parser::Program> = parsed_programs.iter().collect();
+        let module_paths: Vec<Vec<String>> = sources
+            .iter()
+            .map(|(file, _)| {
+                crate::analyzer::type_collector::wj_file_to_module_path(&src_base, file)
+                    .unwrap_or_default()
+            })
+            .collect();
         let reg = global_mut(&report, &mut final_global_registry);
-        crate::compiler::multipass_bare_pass_demotion::promote_callees_from_bare_pass_callers(
+        crate::compiler::multipass_bare_pass_demotion::promote_callees_from_bare_pass_callers_in_modules(
             reg,
             &program_refs,
+            &module_paths,
             &global_copy_structs,
         );
         crate::compiler::multipass_bare_pass_demotion::restore_pub_owned_non_copy_api_formals(

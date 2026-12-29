@@ -180,23 +180,29 @@ impl<'a> ProgramLookup<'a> {
 
 /// Scan all library programs for bare-identifier call sites and promote callee
 /// `param_ownership` in the merged global registry before per-file codegen.
+/// Every program is taken as the crate root module; see [`promote_callees_from_bare_pass_callers_in_modules`].
 pub fn promote_callees_from_bare_pass_callers(
     registry: &mut SignatureRegistry,
     programs: &[&Program],
     copy_types: &std::collections::HashSet<String>,
 ) {
-    promote_callees_from_bare_pass_callers_inner(registry, programs, copy_types);
+    promote_callees_from_bare_pass_callers_in_modules(registry, programs, &[], copy_types);
 }
 
-fn promote_callees_from_bare_pass_callers_inner(
+/// [`promote_callees_from_bare_pass_callers`] knowing each program's module path (`module_paths[i]` is the
+/// path of `programs[i]`; a missing entry is the crate root). A plain call records its hints on the function
+/// its own module declares or imports, never on a same-named function of a sibling module.
+pub fn promote_callees_from_bare_pass_callers_in_modules(
     registry: &mut SignatureRegistry,
     programs: &[&Program],
+    module_paths: &[Vec<String>],
     copy_types: &std::collections::HashSet<String>,
 ) {
     let cache = HardOwnedCache::memoizing();
     let mut hints: Vec<(String, usize, OwnershipMode)> = Vec::new();
-    for program in programs {
-        collect_bare_pass_hints(program, programs, registry, copy_types, &mut hints);
+    for (i, program) in programs.iter().enumerate() {
+        let module_path = module_paths.get(i).map(Vec::as_slice).unwrap_or(&[]);
+        collect_bare_pass_hints(program, module_path, programs, registry, copy_types, &mut hints);
     }
     hints.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
     hints.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
