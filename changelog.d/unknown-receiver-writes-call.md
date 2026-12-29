@@ -1,0 +1,2 @@
+### Fixed
+- **A compiled build never picks a std method by its name.** A method call on a value whose type the compiler does not know is written as it stands, and Rust's own type check finds the method by the real type. A program that needs the type gets a compile error where it states none, instead of a method that was guessed. A local that holds the result of a std call (`let rest = text.substring(1, 4)`) has the type std declares for it.

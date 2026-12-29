@@ -1022,7 +1022,7 @@ impl<'ast> CodeGenerator<'ast> {
         expr: &'ast Expression<'ast>,
         locals: &std::collections::HashSet<String>,
     ) -> String {
-        self.local_variable_scopes.push(locals.clone());
+        self.enter_binding_scope(locals.clone());
         let out = self.generate_expression(expr);
         self.local_variable_scopes.pop();
         out

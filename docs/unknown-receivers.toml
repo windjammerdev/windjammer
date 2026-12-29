@@ -1,0 +1,48 @@
+# Method calls on a receiver whose type the Rust backend does not know, per directory of programs
+# (tests/unknown_receiver_ratchet_test.rs). CEILINGS: measured <= ceiling; lowered only by
+# scripts/ratchet-tighten.sh; one row per key, blank line between rows.
+# Total: 348
+
+[unknown_receivers]
+
+# ratchet-raise 26: first count
+"bench/agent-dx/solutions" = 26
+
+# ratchet-raise 28: first count
+"bench/interp" = 28
+
+# ratchet-raise 87: first count
+"examples" = 87
+
+# ratchet-raise 9: first count
+"tests/codegen_correctness_corpus" = 9
+
+# ratchet-raise 39: first count
+"tests/conformance" = 39
+
+# ratchet-raise 22: first count
+"tests/conformance_programs" = 22
+
+# ratchet-raise 13: first count
+"tests/drift_corpus" = 13
+
+# ratchet-raise 11: first count
+"tests/effects" = 11
+
+# ratchet-raise 20: first count
+"tests/engine_parity" = 20
+
+# ratchet-raise 11: first count
+"tests/f32_parity" = 11
+
+# ratchet-raise 24: first count
+"tests/golden" = 24
+
+# ratchet-raise 22: first count
+"tests/interpreter_corpus" = 22
+
+# ratchet-raise 12: first count
+"tests/project_corpus" = 12
+
+# ratchet-raise 24: first count
+"tests/spec" = 24

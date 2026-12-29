@@ -267,6 +267,7 @@ pub const CEILING_FILES: &[(&str, Format)] = &[
     ("docs/heuristic-allowlist.toml", Format::Toml),
     ("docs/bare-name-lookup-baseline.toml", Format::Toml),
     ("docs/location-dependence-baseline.toml", Format::Toml),
+    ("docs/unknown-receivers.toml", Format::Toml),
     ("docs/test-isolation-allowlist.toml", Format::Toml),
     ("docs/reachability-allowlist.toml", Format::Toml),
     ("docs/public-hygiene-allowlist.txt", Format::Set),

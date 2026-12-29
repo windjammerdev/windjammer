@@ -304,11 +304,7 @@ impl<'ast> CodeGenerator<'ast> {
         } else if matches!(pattern, Pattern::Tuple(_) | Pattern::EnumVariant(_, _)) {
             let mut bound = std::collections::HashSet::new();
             self.extract_pattern_bindings(pattern, &mut bound);
-            if let Some(current_scope) = self.local_variable_scopes.last_mut() {
-                for n in bound {
-                    current_scope.insert(n);
-                }
-            }
+            self.bind_in_current_scope(bound);
         }
 
         // LOCAL VARIABLE TYPE TRACKING: Infer type from value expression or annotation
@@ -1461,6 +1457,7 @@ impl<'ast> CodeGenerator<'ast> {
         value: &Expression<'ast>,
         value_str: &str,
     ) {
+        self.note_std_call_local(var_name, value);
         self.note_text_slice_local(var_name, value, value_str);
         if !value_str.ends_with(".clone()") {
             return;

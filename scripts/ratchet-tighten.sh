@@ -33,6 +33,7 @@ run() {
 run scripts/update-architecture-baselines.sh
 for t in bare_name_lookup_ratchet_test::regenerate_bare_name_lookup_baseline \
          location_dependence_ratchet_test::regenerate \
+         unknown_receiver_ratchet_test::regenerate \
          heuristic_surface_test::regenerate_heuristic_baseline; do
   log=$(mktemp "$tmpd/ratchet-tighten.XXXXXX")
   cargo test --release --test all "$t" -- --ignored >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
