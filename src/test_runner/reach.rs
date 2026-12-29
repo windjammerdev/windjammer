@@ -630,7 +630,6 @@ impl Uses<'_, '_> {
                     }
                 }
                 Binding::Glob => {
-                    self.globbed = true;
                     if target.is_empty() {
                         self.unknown = true;
                     }
@@ -956,7 +955,9 @@ mod tests {
     fn a_path_through_a_body_local_glob_is_reached_by_declaration_or_left_unknown() {
         // the resolver does not bind a body-local glob: `Thing::make` and `inner::f` resolve through the module the glob
         // names, while a path a glob supplies but that names no declaration (`Thing::nothing`), and a lowercase head
-        // nothing in scope binds (`elsewhere::h`, which a glob may supply at run time), leave the reach unknown
+        // nothing in scope binds (`elsewhere::h`, which a glob may supply at run time), leave the reach unknown; so do a
+        // lowercase head a glob supplies whose path pins no declaration (`inner::nothing`, the pin-failure branch) and an
+        // uppercase head no glob supplies (`Missing::h`)
         let glob = |name: &str, call: &str| {
             format!("@test\nfn {name}() {{\n    use kinds::*\n    assert_eq({call}, 1)\n}}\n")
         };
@@ -966,6 +967,8 @@ mod tests {
             glob("test_glob_path", "inner::f()"),
             glob("test_glob_missing", "Thing::nothing()"),
             glob("test_glob_crate", "elsewhere::h()"),
+            glob("test_glob_inner_missing", "inner::nothing()"),
+            glob("test_glob_missing_head", "Missing::h()"),
         ]
         .concat();
         let names = [
@@ -973,6 +976,8 @@ mod tests {
             "test_glob_path",
             "test_glob_missing",
             "test_glob_crate",
+            "test_glob_inner_missing",
+            "test_glob_missing_head",
         ];
         let tests: Vec<TestFunction> = names
             .iter()
