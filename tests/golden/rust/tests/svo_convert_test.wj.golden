@@ -16,7 +16,7 @@ fn decode_node(node: u32) -> (u8, bool, u32) {
 fn test_empty_grid_creates_empty_octree() {
     let grid = VoxelGrid::new(8_i32, 8_i32, 8_i32);
     let svo = voxelgrid_to_svo64_flat(grid);
-    assert_eq!(svo.len(), 1_usize, "Empty grid should have 1 node");
+    assert_eq!(svo.len(), 1, "Empty grid should have 1 node");
     let (material, is_leaf, _) = decode_node(svo[0].clone());
     assert!(is_leaf, "Root should be leaf for empty grid");
     assert_eq!(material, 0_u8, "Empty grid should have material 0");
@@ -56,6 +56,6 @@ fn test_homogeneous_regions_collapse() {
     }
     let svo = voxelgrid_to_svo64_flat(grid);
     println!("[test] Homogeneous collapse: {} nodes for 8 voxels", svo.len());
-    assert!(svo.len() < 20_usize, "Homogeneous regions should collapse");
+    assert!(svo.len() < 20, "Homogeneous regions should collapse");
 }
 
