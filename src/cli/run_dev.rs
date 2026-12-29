@@ -106,7 +106,11 @@ fn execute_path(opts: &RunOptions) -> i32 {
                     return 2;
                 }
             };
-            let crates = match crate_host(&target) {
+            let crates = match crate_host(
+                &target,
+                host.as_ref().map_or(&[], |(_, sigs)| sigs),
+                opts.output,
+            ) {
                 Ok(c) => c,
                 Err(m) if auto => {
                     crate::neprintln!("wj: running compiled (cargo): {}; use `wj run --compiled` to skip this check", m);
@@ -166,12 +170,28 @@ fn host_bridge(t: &RunTarget) -> Result<Option<(PathBuf, Vec<crate::interpreter:
 }
 
 /// Build (or reuse) the crate host when the program names a Rust crate dependency that has a signature
-/// surface (ADR-0031). `Err` is a failed host build.
-fn crate_host(t: &RunTarget) -> Result<Option<crate::interpreter::crate_host::CrateHost>, String> {
-    let Some(root) = t.project_root.clone() else { return Ok(None) };
+/// surface (ADR-0031). `bridged`: the `extern fn`s the host bridge of this run provides. `Err` is a failed host build.
+fn crate_host(
+    t: &RunTarget,
+    bridged: &[crate::interpreter::host_bridge::ExternSig],
+    out: super::run::Output,
+) -> Result<Option<crate::interpreter::crate_host::CrateHost>, String> {
+    let Some(root) = t.project_root.clone() else {
+        return Ok(None);
+    };
     let files = crate::interpreter::loader::program_files(&t.entry, None).map_err(|e| e.message)?;
-    let texts: Vec<String> = files.iter().filter_map(|f| std::fs::read_to_string(&f.file).ok()).collect();
-    let p = super::crate_host_build::ensure(&root, &texts, &mut |m| crate::neprintln!("{}", m))?;
+    let texts: Vec<String> = files
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(&f.file).ok())
+        .collect();
+    let p = super::crate_host_build::ensure(
+        &root,
+        crate::package::Entry::Run,
+        &texts,
+        &|name| bridged.iter().any(|s| s.name == name),
+        out,
+        &mut |m| crate::neprintln!("{}", m),
+    )?;
     Ok(p.map(super::crate_host_build::Prepared::into_host))
 }
 
@@ -181,13 +201,16 @@ pub fn fallback_notice(e: &crate::interpreter::RuntimeError) -> String {
     format!("wj: running compiled (cargo): {}{}; use `wj run --compiled` to skip this check", e.message, at)
 }
 
-/// What to hand the compiler for a run target: the source root when the entry is its crate root
-/// (`main.wj`), the file itself for a loose script.
+/// What to hand the compiler for a run target: the source root when the entry is the crate root (`main.wj`) of a
+/// package, the file itself otherwise. Without a wj.toml nothing declares a package: the script is its own crate, made
+/// of the file and the modules it declares (`mod name`, `use crate::name`), the modules the interpreter loads for it
+/// (`interpreter::project::script_sources`). Built as a directory, every `.wj` beside it would go to a library the
+/// binary cannot name (`crate::name` in `main.rs` is rewritten to the library only for a package that names it).
 pub(crate) fn build_input(t: &RunTarget) -> Result<PathBuf, String> {
     let is_main = t.entry.file_name().is_some_and(|n| n == "main.wj");
     let parent = t.entry.parent().map(Path::to_path_buf).unwrap_or_default();
     let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    if is_main && canon(&parent) == canon(&t.source_root) {
+    if is_main && t.project_root.is_some() && canon(&parent) == canon(&t.source_root) {
         return Ok(t.source_root.clone());
     }
     if t.project_root.is_some() && canon(&parent) != canon(&t.source_root) {

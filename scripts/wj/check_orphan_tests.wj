@@ -9,6 +9,9 @@
 // A candidate is "reached" when any of these holds:
 //   1. top-level tests/*.rs (build.rs includes it in the `all` binary)
 //   2. a `// consumes: <glob>` line in a tests/*.rs file matches it
+//   2b. its repo-relative path is the `path = "..."` of a `[[test]]`, `[[bench]]` or `[[example]]` table in the root
+//      Cargo.toml (exact match; comments, other tables and same-named files elsewhere do not count). Such a file is
+//      also a runner, so helpers it names are reached.
 //   3. its repo-relative path, or its basename, is mentioned in a reference file
 //      (tests/*.rs, tests/common/*.rs, src/**/*.rs, scripts/*, Makefile, .github/**)
 //   4. it matches an entry in tests/ORPHAN_ALLOWLIST.txt ("<glob> | <reason>")
@@ -188,6 +191,27 @@ fn main() {
             if tokens.contains(suffix) {
                 mentioned.insert(f)
                 break
+            }
+        }
+    }
+
+    // Cargo targets: `path = "<file>"` inside a [[test]] / [[bench]] / [[example]] table of the root Cargo.toml
+    let header = regex.compile("^\\[\\[(test|bench|example)\\]\\][ \\t]*(#.*)?$") ?? regex.compile("x") ?? panic("bad pattern")
+    let path_key = regex.compile("^path[ \\t]*=[ \\t]*\"([^\"]+)\"") ?? regex.compile("x") ?? panic("bad pattern")
+    let mut in_target = false
+    for raw in strings.split_lines(fs.read_to_string("Cargo.toml") ?? "") {
+        let line = strings.trim(raw)
+        if line.starts_with("#") || line.len() == 0 {
+            continue
+        }
+        if line.starts_with("[") {
+            in_target = header.is_match(line)
+            continue
+        }
+        if in_target {
+            match path_key.captures(line) {
+                Some(c) => { mentioned.insert(c.get(1) ?? "") },
+                None => {},
             }
         }
     }

@@ -24,6 +24,11 @@ pub struct JitSwitches {
     #[arg(long, value_name = "NAME", env = "WJ_JIT_MUTANT", hide = true)]
     pub jit_mutant: Option<String>,
 
+    /// Interpreted runs (resolved engine): inline a pure helper called in an expression (`s += get(v, i)`) into the
+    /// loop's machine code (on by default; `WJ_JIT_INLINE_PURE=0` turns it off)
+    #[arg(long, env = "WJ_JIT_INLINE_PURE", hide = true, action = clap::ArgAction::SetTrue, default_value = "true", value_parser = clap::builder::FalseyValueParser::new())]
+    pub jit_inline_pure: bool,
+
     /// Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code, or call it natively
     #[arg(long, env = "WJ_JIT_INLINE_STEP", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
     pub jit_inline_step: bool,
@@ -43,22 +48,23 @@ pub struct JitSwitches {
     pub gpu_spool: Option<PathBuf>,
 }
 
-/// The switches as a command line without them sets them (the writing-loop lowering is on by default).
+/// The switches as a command line without them sets them (the writing-loop lowering and the pure-helper inline are on by default).
 impl Default for JitSwitches {
     fn default() -> Self {
-        JitSwitches { jit_debug: false, for_mut_lower: true, jit_mutant: None, jit_inline_step: false, jit_shadow_check: false, gpu: "off".into(), gpu_spool: None }
+        JitSwitches { jit_debug: false, for_mut_lower: true, jit_mutant: None, jit_inline_pure: true, jit_inline_step: false, jit_shadow_check: false, gpu: "off".into(), gpu_spool: None }
     }
 }
 
 impl JitSwitches {
     /// Sets the switches on a fresh interpreter (every interpreter a command creates for a program or a test).
     pub fn apply(&self, it: &mut Interpreter) {
-        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_step, jit_shadow_check, gpu, gpu_spool } = self;
+        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_pure, jit_inline_step, jit_shadow_check, gpu, gpu_spool } = self;
         it.jit_debug = *jit_debug;
         it.jit_mutant = jit_mutant.clone();
-        // mutant `switchplumb` (debug builds): the test path forgets the two behavior switches (tests/interpreter_test_switches_test.rs)
+        // mutant `switchplumb` (debug builds): the test path forgets the behavior switches (tests/interpreter_test_switches_test.rs)
         let drop_plumbing = it.mutant("switchplumb");
         it.for_mut_lower = *for_mut_lower && !drop_plumbing;
+        it.jit_inline_pure = *jit_inline_pure && !drop_plumbing;
         it.jit_inline_step = *jit_inline_step && !drop_plumbing;
         it.jit_shadow_check = *jit_shadow_check;
         it.gpu_force = gpu == "force";
@@ -279,6 +285,9 @@ fn pair_run(file: &Path, resolved: bool, opts: &RunOptions) -> (i32, String, Str
     if let Some(n) = opts.jit_loop_hot {
         it.jit_loop_hot = n;
     }
+    if super::caps::manifest_dir(file).is_some() {
+        it.virtual_cwd = project_cwd(file);
+    }
     match super::caps::gate_for_run(file, false, &[], false, &opts.caps_mode) {
         Ok(gate) => it.set_caps(gate),
         Err(m) => return (1, String::new(), format!("error: {m}\n")),
@@ -363,6 +372,10 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
             }
         } else if opts.allow_network {
             it.set_http_mode(super::builtins::std_http::HttpMode::Real);
+        }
+        // a project's relative paths mean its manifest directory (where its grant is anchored), whether or not a grant is enforced
+        if super::caps::manifest_dir(&entry).is_some() {
+            it.virtual_cwd = project_cwd(&entry);
         }
         match super::caps::gate_for_run(&entry, opts.sandbox, &opts.allow, opts.allow_network, &opts.caps_mode) {
             Ok(gate) => it.set_caps(gate),
@@ -704,13 +717,34 @@ fn run_seeds(spec: &TestSpec, s: &SimRun, crates: Option<&std::rc::Rc<super::cra
     TestResult { file: spec.file.clone(), name: spec.display_name.clone(), passed: true, message: String::new() }
 }
 
+/// Ends the test the watchdog is watching when it goes out of scope, on any path out of `run_one_test`.
+struct Ending<'a> {
+    watch: Option<&'a Watch>,
+    /// The test ended with the stop error (`Tracker::end`).
+    stopped: bool,
+}
+
+impl Drop for Ending<'_> {
+    fn drop(&mut self) {
+        if let Some(w) = self.watch {
+            w.end(self.stopped);
+        }
+    }
+}
+
 fn run_one_test(
     spec: &TestSpec,
     sim: Option<&super::effect_port::sim::SimConfig>,
     crates: Option<&std::rc::Rc<super::crate_host::CrateHost>>,
     share: &Shares,
 ) -> TestResult {
-    if let Some(w) = &share.watch {
+    // `end` runs on every way out of this function (the early return on a capabilities error included): a test left
+    // marked as running would be fired on by the watchdog after it had returned.
+    let mut ending = Ending {
+        watch: share.watch.as_ref(),
+        stopped: false,
+    };
+    if let Some(w) = ending.watch {
         w.begin(&spec.file, &spec.display_name);
     }
     let spec = spec.clone();
@@ -747,7 +781,7 @@ fn run_one_test(
         it.enable_durable(spec.durable_sites.clone(), Default::default());
     }
     if let Some(cfg) = sim {
-        let tmp = scratch.as_ref().map(|s| s.path().to_path_buf()).unwrap_or_else(std::env::temp_dir);
+        let tmp = simulation_tmp(scratch.as_ref().map(|s| s.path()), super::caps::system_temp_dir);
         install_simulation(&mut it, cfg, &super::caps::project_root(&spec.file), &tmp);
     }
     if let Some(h) = crates {
@@ -760,29 +794,36 @@ fn run_one_test(
         }
         Err(e) => Err(e),
     };
-    if let Some(w) = &share.watch {
-        // the test ended: a watchdog that fired on it counts only if the test was stopped (`Tracker::end`)
-        w.end(matches!(&outcome, Err(e) if e.kind == ErrorKind::Limit && e.message == super::limits::STOPPED));
-    }
+    // the test ended: a watchdog that fired on it counts only if the test was stopped (`Tracker::end`)
+    ending.stopped = matches!(&outcome, Err(e) if e.kind == ErrorKind::Limit && e.message == super::limits::STOPPED);
+    drop(ending);
     share.fast.borrow_mut().merge(&it.fast);
     let (passed, message) = match outcome {
-        Ok(()) => (true, String::new()),
+        Ok(()) => (true, it.property_cases.map(|n| format!("{n} cases")).unwrap_or_default()),
         Err(e) => (false, e.render()),
     };
     TestResult { file: spec.file, name: spec.display_name, passed, message }
 }
 
-/// The project root of `file` when the process's working directory is not inside it (a test of a nested project run
-/// from an outer root). The test's relative paths then resolve against its own project, the root its capability grant
-/// covers; the process keeps its directory (see `virtual_cwd.rs`).
-fn project_cwd(file: &Path) -> Option<PathBuf> {
-    let cwd = std::env::current_dir().ok()?;
+/// The directory relative paths mean for `file`. A project (a `wj.toml` at or above the file): always its manifest
+/// directory, the base its capability grant is anchored to and the static pass resolves against, whatever directory the
+/// process was started in (a subfolder of the project included). A lone file: its directory, when the process is
+/// elsewhere. The process keeps its directory (see `virtual_cwd.rs`).
+pub(crate) fn project_cwd(file: &Path) -> Option<PathBuf> {
     let root = super::caps::project_root(file);
-    let canon_cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
-    if canon_cwd.starts_with(&root) {
-        return None;
+    if super::caps::manifest_dir(file).is_none() {
+        let cwd = std::env::current_dir().ok()?;
+        if std::fs::canonicalize(&cwd)
+            .unwrap_or(cwd)
+            .starts_with(&root)
+        {
+            return None;
+        }
     }
-    std::fs::canonicalize(&root).ok().filter(|r| r.is_dir())
+    std::fs::canonicalize(&root)
+        .ok()
+        .filter(|r| r.is_dir())
+        .map(super::virtual_cwd::stored_cwd)
 }
 
 /// Put the interpreter in the simulated world for `cfg.seed`: virtual clock, seeded random numbers, scheduler and hash
@@ -794,7 +835,7 @@ pub fn install_simulation(it: &mut Interpreter, cfg: &super::effect_port::sim::S
     it.set_sched_seed(cfg.seed);
     it.set_deterministic_time(true);
     it.rng = Some(rand::rngs::StdRng::seed_from_u64(cfg.seed));
-    // relative paths resolve where the capability gate resolves them: the process's working directory
+    // relative paths resolve where the capability gate resolves them: the program's working directory (the project's manifest directory for a project)
     let cwd = std::fs::canonicalize(it.current_dir_io().unwrap_or_default()).unwrap_or_default();
     let mut world = World::new(cfg, &cwd, tmp);
     world.load_fixtures(project);
@@ -821,7 +862,8 @@ pub fn report_tests(results: &[TestResult]) -> i32 {
 /// `TIMEOUT` line), and it counts as a failure: the summary never says `ok` for a run that did not finish.
 pub fn report_tests_timed_out(results: &[TestResult], timed_out: bool) -> i32 {
     for r in results {
-        println!("test {}::{} ... {}", r.file.display(), r.name, if r.passed { "ok" } else { "FAILED" });
+        let note = if r.passed && !r.message.is_empty() { format!(" ({})", r.message) } else { String::new() };
+        println!("test {}::{} ... {}{note}", r.file.display(), r.name, if r.passed { "ok" } else { "FAILED" });
     }
     let failed: Vec<_> = results.iter().filter(|r| !r.passed).collect();
     for r in &failed {
@@ -854,7 +896,7 @@ impl Interpreter {
         };
         let f = found.ok_or_else(|| RuntimeError::new(ErrorKind::Semantic, format!("no test named {}", name)))?;
         if f.decorators.iter().any(|d| d.name == "property_test") {
-            return Err(RuntimeError::new(ErrorKind::Unsupported, "`@property_test` (generated inputs) is not interpreted; use `wj test`"));
+            return self.run_property_test(&f);
         }
         let cases = f.decorators.iter().find(|d| d.name == "test_cases");
         let mut calls: Vec<Vec<Value>> = Vec::new();
@@ -893,5 +935,67 @@ impl Interpreter {
             super::error::Ctl::Err(e) => self.annotate(*e),
             _ => RuntimeError::new(ErrorKind::Semantic, "unexpected control flow"),
         }
+    }
+}
+
+/// The directory a simulated test writes under: the session's private scratch directory, else the system temp directory
+/// (`system` is `caps::system_temp_dir`, the virtual `/tmp` on wasm32 where the host call panics).
+fn simulation_tmp(scratch: Option<&Path>, system: impl FnOnce() -> PathBuf) -> PathBuf {
+    scratch.map(Path::to_path_buf).unwrap_or_else(system)
+}
+
+#[cfg(test)]
+mod simulation_tmp_tests {
+    use super::*;
+
+    /// `wj test --simulate` on wasm32 without a scratch directory resolves its directory through the wasm-aware helper, so
+    /// it never reaches `std::env::temp_dir` (which panics there); a scratch directory is used as is and `system` is not asked.
+    #[test]
+    fn simulation_tmp_never_asks_the_host_on_wasm32() {
+        let wasm = || super::super::caps::temp_dir_on(true, || panic!("std::env::temp_dir panics on wasm32"));
+        assert_eq!(simulation_tmp(None, wasm), PathBuf::from("/tmp"));
+        let scratch = Path::new("/scratch/one");
+        assert_eq!(
+            simulation_tmp(Some(scratch), || panic!("the scratch directory wins")),
+            PathBuf::from("/scratch/one")
+        );
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod end_guard_tests {
+    use super::*;
+
+    /// A test whose project has a manifest that does not parse returns early (the capabilities gate refuses it). The
+    /// watchdog's tracker must not be left marked as running: a watchdog that looks later would fire on a test that is gone.
+    #[test]
+    fn a_test_that_fails_on_its_capabilities_still_ends_its_tracker() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("wj.toml"), "[package\nname = ").unwrap();
+        let file = tmp.path().join("a_test.wj");
+        std::fs::write(&file, "@test\nfn t() {\n    assert(true)\n}\n").unwrap();
+        let spec = TestSpec {
+            file,
+            name: "t".into(),
+            display_name: "t".into(),
+            mods: Vec::new(),
+            assoc: None,
+            durable_sites: Vec::new(),
+        };
+        let tracker = super::super::test_watchdog::Tracker::default();
+        let shares = Shares {
+            watch: Some(tracker.clone()),
+            ..Default::default()
+        };
+        let r = run_one_test(&spec, None, None, &shares);
+        assert!(
+            !r.passed,
+            "the capabilities gate refused the manifest: {}",
+            r.message
+        );
+        assert!(
+            !tracker.is_running(),
+            "the early return left the test marked as running"
+        );
     }
 }
