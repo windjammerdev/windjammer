@@ -4,6 +4,7 @@
 //! The design gates G3 (434k-struct compute golden), G4 and G11 are still OPEN; see VERIFY.md.
 mod common;
 use common::*;
+use wj_gpu::RenderPipelineDesc;
 
 fn run(entry: &str, seed: Option<Vec<u32>>) -> Vec<u32> {
     let mut d = device();
@@ -14,7 +15,7 @@ fn run(entry: &str, seed: Option<Vec<u32>>) -> Vec<u32> {
         let bytes: Vec<u8> = v.iter().flat_map(|x| x.to_le_bytes()).collect();
         d.write_buffer(b, 0, &bytes).unwrap();
     }
-    d.dispatch(p, &[(0, 0, b)], [1, 1, 1]).unwrap();
+    d.dispatch(&compute(p, &[(0, 0, b)], (1, 1, 1))).unwrap();
     u32s(&d.read_buffer(b, 0, 256).unwrap())
 }
 
@@ -41,18 +42,23 @@ fn fake_run_repeats_exactly() {
 fn fake_render_clear_reads_back_the_clear_color() {
     let mut d = device();
     let s = d.create_shader(RENDER_WGSL).unwrap();
-    let p = d.create_render_pipeline(s, "vs_main", "fs_main", "float32x3", "rgba8unorm", "depth32float", "triangle-list", "back").unwrap();
+    let p = d
+        .create_render_pipeline(&RenderPipelineDesc {
+            depth: Some("depth32float".to_string()),
+            ..render_pipeline(s, "vs_main", "fs_main")
+        })
+        .unwrap();
     let color = d.create_texture(65, 3, 1, "rgba8unorm", true).unwrap();
     let depth = d.create_texture(65, 3, 1, "depth32float", true).unwrap();
     let vb = d.create_buffer("vertex", 36).unwrap();
     let ib = d.create_buffer("index", 12).unwrap();
-    let spec = wj_gpu::RenderPassSpec {
-        pipeline: p,
-        binds: &[],
-        colors: &[(color, [1.0, 0.5, 0.0, 1.0])],
-        depth: Some((depth, 1.0)),
-        draws: &[(vb, ib, 3, 1)],
-    };
+    let spec = render_pass(
+        p,
+        &[color],
+        [1.0, 0.5, 0.0, 1.0],
+        Some((depth, 1.0)),
+        &[(vb, ib, 3, 1)],
+    );
     d.render(&spec).unwrap();
     let px = d.read_texture(color, 0).unwrap();
     assert_eq!(px.len(), 65 * 3 * 4);

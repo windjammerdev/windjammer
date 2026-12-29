@@ -4,7 +4,7 @@
 //! (or the reverse) shows up as one side red.
 mod common;
 use common::*;
-use wj_gpu::{Device, RenderPassSpec};
+use wj_gpu::{Device, RenderPipelineDesc};
 
 fn le(words: &[u32]) -> Vec<u8> {
     words.iter().flat_map(|w| w.to_le_bytes()).collect()
@@ -28,7 +28,7 @@ fn compute_iota(d: &mut Device) {
     let s = d.create_shader(COMPUTE_WGSL).unwrap();
     let p = d.create_compute_pipeline(s, "iota_u32").unwrap();
     let b = d.create_buffer("storage", 256).unwrap();
-    d.dispatch(p, &[(0, 0, b)], [1, 1, 1]).unwrap();
+    d.dispatch(&compute(p, &[(0, 0, b)], (1, 1, 1))).unwrap();
     assert_eq!(
         u32s(&d.read_buffer(b, 0, 256).unwrap()),
         (0..64).collect::<Vec<u32>>()
@@ -40,8 +40,22 @@ fn double_four_elements(d: &mut Device) {
     let p = d.create_compute_pipeline(s, "double_guarded").unwrap();
     let b = d.create_buffer("storage", 16).unwrap();
     d.write_buffer(b, 0, &le(&[1, 2, 3, 4])).unwrap();
-    d.dispatch(p, &[(0, 0, b)], [1, 1, 1]).unwrap();
+    d.dispatch(&compute(p, &[(0, 0, b)], (1, 1, 1))).unwrap();
     assert_eq!(u32s(&d.read_buffer(b, 0, 16).unwrap()), vec![2, 4, 6, 8]);
+}
+
+/// One pass, three workgroup counts: each dispatch runs, in order, over the same binds.
+fn every_dispatch_in_a_pass_runs(d: &mut Device) {
+    let s = d.create_shader(GUARDED_WGSL).unwrap();
+    let p = d.create_compute_pipeline(s, "double_guarded").unwrap();
+    let b = d.create_buffer("storage", 16).unwrap();
+    d.write_buffer(b, 0, &le(&[1, 2, 3, 4])).unwrap();
+    let mut desc = compute(p, &[(0, 0, b)], (1, 1, 1));
+    desc.groups = vec![(1, 1, 1); 3];
+    desc.timed = true;
+    let t = d.dispatch(&desc).unwrap();
+    assert_eq!(t.gpu_ns, None);
+    assert_eq!(u32s(&d.read_buffer(b, 0, 16).unwrap()), vec![8, 16, 24, 32]);
 }
 
 /// G3 shape: many elements, many workgroups, bit-equal to a CPU reference.
@@ -54,7 +68,8 @@ fn compute_golden_434k(d: &mut Device) {
     let p = d.create_compute_pipeline(s, "double_guarded").unwrap();
     let b = d.create_buffer("storage", u64::from(n) * 4).unwrap();
     d.write_buffer(b, 0, &le(&input)).unwrap();
-    d.dispatch(p, &[(0, 0, b)], [n.div_ceil(64), 1, 1]).unwrap();
+    d.dispatch(&compute(p, &[(0, 0, b)], (n.div_ceil(64), 1, 1)))
+        .unwrap();
     let got = u32s(&d.read_buffer(b, 0, u64::from(n) * 4).unwrap());
     let want: Vec<u32> = input.iter().map(|v| v.wrapping_mul(2)).collect();
     assert!(
@@ -76,7 +91,8 @@ fn compute_golden_434k_strand_points(d: &mut Device) {
     let b = d.create_buffer("storage", bytes).unwrap();
     d.write_buffer(b, 0, &f32x4_bytes(&input)).unwrap();
     assert_eq!(n.div_ceil(64), 6_782);
-    d.dispatch(p, &[(0, 0, b)], [n.div_ceil(64), 1, 1]).unwrap();
+    d.dispatch(&compute(p, &[(0, 0, b)], (n.div_ceil(64), 1, 1)))
+        .unwrap();
     let got = u32s(&d.read_buffer(b, 0, bytes).unwrap());
     let want: Vec<u32> = input
         .iter()
@@ -125,28 +141,16 @@ fn render_clear_with_depth(d: &mut Device) {
     const WANT: [u8; 4] = [255, 128, 0, 255];
     let s = d.create_shader(RENDER_WGSL).unwrap();
     let p = d
-        .create_render_pipeline(
-            s,
-            "vs_main",
-            "fs_main",
-            "float32x3",
-            "rgba8unorm",
-            "depth32float",
-            "triangle-list",
-            "back",
-        )
+        .create_render_pipeline(&RenderPipelineDesc {
+            depth: Some("depth32float".to_string()),
+            ..render_pipeline(s, "vs_main", "fs_main")
+        })
         .unwrap();
     let color = d.create_texture(65, 3, 1, "rgba8unorm", true).unwrap();
     let depth = d.create_texture(65, 3, 1, "depth32float", true).unwrap();
     let vb = d.create_buffer("vertex", 36).unwrap();
     let ib = d.create_buffer("index", 12).unwrap();
-    let spec = RenderPassSpec {
-        pipeline: p,
-        binds: &[],
-        colors: &[(color, CLEAR)],
-        depth: Some((depth, 1.0)),
-        draws: &[(vb, ib, 3, 1)],
-    };
+    let spec = render_pass(p, &[color], CLEAR, Some((depth, 1.0)), &[(vb, ib, 3, 1)]);
     d.render(&spec).unwrap();
     let px = d.read_texture(color, 0).unwrap();
     assert_eq!(px.len(), 65 * 3 * 4);
@@ -176,12 +180,12 @@ fn bad_input_is_an_error_not_a_panic(d: &mut Device) {
     assert!(e.contains("nope"), "{}", e);
     let p = d.create_compute_pipeline(s, "iota_u32").unwrap();
     // nothing bound where the shader reads binding (0,0)
-    assert!(d.dispatch(p, &[], [1, 1, 1]).is_err());
+    assert!(d.dispatch(&compute(p, &[], (1, 1, 1))).is_err());
     let b = d.create_buffer("storage", 16).unwrap();
     // a group the pipeline does not have
-    assert!(d.dispatch(p, &[(7, 0, b)], [1, 1, 1]).is_err());
+    assert!(d.dispatch(&compute(p, &[(7, 0, b)], (1, 1, 1))).is_err());
     // the device stays usable after every error
-    d.dispatch(p, &[(0, 0, b)], [1, 1, 1]).unwrap();
+    d.dispatch(&compute(p, &[(0, 0, b)], (1, 1, 1))).unwrap();
 }
 
 fn releasing_everything_leaves_nothing_live(d: &mut Device) {
@@ -342,6 +346,7 @@ conformance!(
     unaligned_buffer_ranges,
     compute_iota,
     double_four_elements,
+    every_dispatch_in_a_pass_runs,
     compute_golden_434k,
     compute_golden_434k_strand_points,
     texture_padding_round_trips,
@@ -554,16 +559,12 @@ mod real_only {
         let Some(mut d) = real_device() else { return };
         let s = d.create_shader(DRAW_WGSL).unwrap();
         let p = d
-            .create_render_pipeline(
-                s,
-                "vs",
-                "fs",
-                "float32x3",
-                "rgba32float,r32uint",
-                "depth32float",
-                "triangle-list",
-                "none",
-            )
+            .create_render_pipeline(&RenderPipelineDesc {
+                colors: strings(&["rgba32float", "r32uint"]),
+                depth: Some("depth32float".to_string()),
+                cull: "none".to_string(),
+                ..render_pipeline(s, "vs", "fs")
+            })
             .unwrap();
         let (w, h) = (37u32, 23u32);
         let a = d.create_texture(w, h, 1, "rgba32float", true).unwrap();
@@ -577,13 +578,7 @@ mod real_only {
         d.write_buffer(vb, 0, &verts).unwrap();
         let ib = d.create_buffer("index", 12).unwrap();
         d.write_buffer(ib, 0, &le(&[0, 1, 2])).unwrap();
-        let spec = RenderPassSpec {
-            pipeline: p,
-            binds: &[],
-            colors: &[(a, [0.0; 4]), (b, [0.0; 4])],
-            depth: Some((z, 1.0)),
-            draws: &[(vb, ib, 3, 1)],
-        };
+        let spec = render_pass(p, &[a, b], [0.0; 4], Some((z, 1.0)), &[(vb, ib, 3, 1)]);
         d.render(&spec).unwrap();
         let pa = d.read_texture(a, 0).unwrap();
         assert_eq!(pa.len(), (w * h * 16) as usize);
@@ -620,10 +615,14 @@ struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\
         const NEAR: (u32, f32) = (22, 0.25);
         const CLEAR: (u32, f32) = (0, 1.0);
         // (x, y, what covers it, what it must hold)
-        const TEXELS: [(u32, u32, &str, (u32, f32)); 5] = [
+        // (12, 20) and (12, 2) mirror each other across the middle row and hold different ids, so rows read back
+        // in the wrong order fail here.
+        const TEXELS: [(u32, u32, &str, (u32, f32)); 7] = [
             (2, 2, "far only", FAR),
             (2, 20, "far only", FAR),
+            (12, 2, "far only", FAR),
             (12, 12, "near over far", NEAR),
+            (12, 20, "near only", NEAR),
             (25, 12, "near only", NEAR),
             (34, 20, "neither (clear)", CLEAR),
         ];
@@ -643,16 +642,13 @@ struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\
         }
         let s = d.create_shader(ID_DEPTH_WGSL).unwrap();
         let p = d
-            .create_render_pipeline(
-                s,
-                "vs",
-                "fs",
-                "float32x4",
-                "rgba32float,r32uint",
-                "depth32float",
-                "triangle-list",
-                "none",
-            )
+            .create_render_pipeline(&RenderPipelineDesc {
+                vertex_layout: strings(&["float32x4"]),
+                colors: strings(&["rgba32float", "r32uint"]),
+                depth: Some("depth32float".to_string()),
+                cull: "none".to_string(),
+                ..render_pipeline(s, "vs", "fs")
+            })
             .unwrap();
         let a = d.create_texture(w, h, 1, "rgba32float", true).unwrap();
         let b = d.create_texture(w, h, 1, "r32uint", true).unwrap();
@@ -669,13 +665,7 @@ struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\
         .unwrap();
         let ib = d.create_buffer("index", 6 * 4).unwrap();
         d.write_buffer(ib, 0, &le(&[0, 1, 2, 3, 4, 5])).unwrap();
-        let spec = RenderPassSpec {
-            pipeline: p,
-            binds: &[],
-            colors: &[(a, [0.0; 4]), (b, [0.0; 4])],
-            depth: Some((z, CLEAR.1)),
-            draws: &[(vb, ib, 6, 1)],
-        };
+        let spec = render_pass(p, &[a, b], [0.0; 4], Some((z, CLEAR.1)), &[(vb, ib, 6, 1)]);
         d.render(&spec).unwrap();
         let f32s = |bytes: Vec<u8>| -> Vec<f32> {
             bytes

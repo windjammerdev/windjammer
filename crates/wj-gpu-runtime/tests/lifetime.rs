@@ -22,7 +22,7 @@ fn a_handle_from_another_device_is_refused() {
     let s = b.create_shader(COMPUTE_WGSL).unwrap();
     let p = b.create_compute_pipeline(s, "double_u32").unwrap();
     assert!(b
-        .dispatch(p, &[(0, 0, ha)], [1, 1, 1])
+        .dispatch(&compute(p, &[(0, 0, ha)], (1, 1, 1)))
         .unwrap_err()
         .contains("belongs to another device"));
     assert_eq!(
@@ -99,7 +99,10 @@ fn a_pass_naming_a_released_buffer_is_an_error() {
     let p = d.create_compute_pipeline(s, "iota_u32").unwrap();
     let b = d.create_buffer("storage", 16).unwrap();
     d.release(b).unwrap();
-    assert!(d.dispatch(p, &[(0, 0, b)], [1, 1, 1]).unwrap_err().contains("released"));
+    assert!(d
+        .dispatch(&compute(p, &[(0, 0, b)], (1, 1, 1)))
+        .unwrap_err()
+        .contains("released"));
 }
 
 #[test]

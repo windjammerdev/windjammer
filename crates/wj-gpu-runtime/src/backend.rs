@@ -116,6 +116,7 @@ pub enum ResourceKind {
     Shader,
     ComputePipeline,
     RenderPipeline,
+    Sampler,
 }
 
 #[derive(Clone, Debug)]
@@ -153,8 +154,9 @@ pub fn texture_total_bytes(desc: &TextureDesc) -> Result<u64, String> {
     Ok(total)
 }
 
+/// A render pipeline as the backend builds it: formats parsed, the shader resolved to its backend id.
 #[derive(Clone, Debug)]
-pub struct RenderPipelineDesc {
+pub struct RenderPipelineSpec {
     pub shader: u64,
     pub vs: String,
     pub fs: String,
@@ -169,7 +171,7 @@ pub struct RenderPipelineDesc {
 pub enum BindTarget {
     Buffer(u64),
     Texture(u64),
-    Sampler { filter: Filter, address: Address },
+    Sampler(u64),
 }
 
 #[derive(Clone, Debug)]
@@ -180,13 +182,13 @@ pub struct BindEntry {
 }
 
 #[derive(Clone, Debug)]
-pub struct ColorTarget {
+pub struct ColorAttachment {
     pub texture: u64,
     pub clear: Vec<f64>,
 }
 
 #[derive(Clone, Debug)]
-pub struct Draw {
+pub struct DrawCall {
     pub vertex_buffer: u64,
     pub index_buffer: u64,
     pub index_count: u32,
@@ -204,9 +206,9 @@ pub enum PassKind {
 pub struct PassDesc {
     pub kind: PassKind,
     pub binds: Vec<BindEntry>,
-    pub colors: Vec<ColorTarget>,
+    pub colors: Vec<ColorAttachment>,
     pub depth: Option<(u64, f32)>,
-    pub draws: Vec<Draw>,
+    pub draws: Vec<DrawCall>,
     pub dispatches: Vec<[u32; 3]>,
 }
 
@@ -237,7 +239,8 @@ pub trait Backend: Send {
 
     fn create_shader(&mut self, wgsl: &str) -> Result<u64, String>;
     fn create_compute_pipeline(&mut self, shader: u64, entry: &str) -> Result<u64, String>;
-    fn create_render_pipeline(&mut self, desc: &RenderPipelineDesc) -> Result<u64, String>;
+    fn create_render_pipeline(&mut self, desc: &RenderPipelineSpec) -> Result<u64, String>;
+    fn create_sampler(&mut self, filter: Filter, address: Address) -> Result<u64, String>;
 
     /// Runs the pass and waits for it to finish.
     fn submit(&mut self, pass: &PassDesc) -> Result<(), String>;

@@ -10,6 +10,7 @@ use common::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 use wj_gpu::backend::*;
+use wj_gpu::formats::{Address, Filter};
 use wj_gpu::Device;
 
 const BANNED: [&str; 4] = ["wgpu", "naga", "objc", "ash"];
@@ -238,7 +239,10 @@ impl Backend for Counting {
     fn create_compute_pipeline(&mut self, _s: u64, _e: &str) -> Result<u64, String> {
         Err("none".into())
     }
-    fn create_render_pipeline(&mut self, _d: &RenderPipelineDesc) -> Result<u64, String> {
+    fn create_render_pipeline(&mut self, _d: &RenderPipelineSpec) -> Result<u64, String> {
+        Err("none".into())
+    }
+    fn create_sampler(&mut self, _f: Filter, _a: Address) -> Result<u64, String> {
         Err("none".into())
     }
     fn submit(&mut self, _p: &PassDesc) -> Result<(), String> {
@@ -339,8 +343,7 @@ fn public_handles_are_plain_copy_data() {
 // names and types, and return type under the surface mapping (`surface_type`). Every struct with fields on the `.wji`
 // must have exactly those public fields in the crate, again type for type, and no private field; a struct written
 // `{}` there must be opaque in the crate. Every crate type a `.wji` signature names is declared on the `.wji`. Every
-// public `Device` method is either on the `.wji`, test-only (never allowed there), or on the short not-yet-surfaced
-// list below. `scripts/verify-wj-gpu-mutations.sh` plants `open_fake` on the `.wji` and requires this red.
+// public `Device` method is either on the `.wji` or test-only (never allowed there). `scripts/verify-wj-gpu-mutations.sh` plants `open_fake` on the `.wji` and requires this red.
 
 /// Test-only names: never on the surface.
 const TEST_ONLY: [&str; 9] = [
@@ -354,10 +357,6 @@ const TEST_ONLY: [&str; 9] = [
     "new",
     "Backend",
 ];
-
-/// Public `Device` methods not on the surface yet: their parameter types (slices of tuples, arrays, the render spec)
-/// have no surface spelling settled. They stay usable from Rust.
-const NOT_YET_SURFACED: [&str; 3] = ["create_render_pipeline", "dispatch", "render"];
 
 #[derive(Debug, PartialEq)]
 struct Sig {
@@ -752,11 +751,13 @@ fn surface_mismatches(wji_text: &str, sources: &[(String, String)]) -> Vec<Strin
         }
     }
     for c in &crate_fns {
-        let listed = wji_fns.iter().any(|w| w.name == c.name)
-            || TEST_ONLY.contains(&c.name.as_str())
-            || NOT_YET_SURFACED.contains(&c.name.as_str());
+        let listed =
+            wji_fns.iter().any(|w| w.name == c.name) || TEST_ONLY.contains(&c.name.as_str());
         if !listed {
-            bad.push(format!("public Device method `{}` is neither on the surface nor listed as test-only or not yet surfaced", c.name));
+            bad.push(format!(
+                "public Device method `{}` is neither on the surface nor listed as test-only",
+                c.name
+            ));
         }
     }
     bad

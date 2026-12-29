@@ -8,7 +8,7 @@
 //! silently replaced by a built-in. Render passes apply their clear values to the color and depth targets.
 
 use crate::backend::*;
-use crate::formats::Format;
+use crate::formats::{Address, Filter, Format};
 use std::collections::HashMap;
 
 /// A built-in compute program the fake can run, both over the buffer at binding (0,0).
@@ -46,7 +46,8 @@ pub struct FakeBackend {
     textures: HashMap<u64, FakeTexture>,
     shaders: HashMap<u64, Vec<(String, FakeEntry)>>,
     compute: HashMap<u64, FakeProgram>,
-    render: HashMap<u64, RenderPipelineDesc>,
+    render: HashMap<u64, RenderPipelineSpec>,
+    samplers: HashMap<u64, (Filter, Address)>,
 }
 
 impl FakeBackend {
@@ -66,6 +67,7 @@ impl FakeBackend {
             shaders: HashMap::new(),
             compute: HashMap::new(),
             render: HashMap::new(),
+            samplers: HashMap::new(),
         }
     }
 
@@ -272,7 +274,7 @@ impl Backend for FakeBackend {
         Ok(id)
     }
 
-    fn create_render_pipeline(&mut self, desc: &RenderPipelineDesc) -> Result<u64, String> {
+    fn create_render_pipeline(&mut self, desc: &RenderPipelineSpec) -> Result<u64, String> {
         if self.entry_of(desc.shader, &desc.vs)? != FakeEntry::Vertex {
             return Err(format!("entry point `{}` is not a vertex entry", desc.vs));
         }
@@ -281,6 +283,12 @@ impl Backend for FakeBackend {
         }
         let id = self.fresh();
         self.render.insert(id, desc.clone());
+        Ok(id)
+    }
+
+    fn create_sampler(&mut self, filter: Filter, address: Address) -> Result<u64, String> {
+        let id = self.fresh();
+        self.samplers.insert(id, (filter, address));
         Ok(id)
     }
 
@@ -293,26 +301,48 @@ impl Backend for FakeBackend {
                 BindTarget::Texture(id) if !self.textures.contains_key(id) => {
                     return Err(format!("binding ({},{}) names a texture that is not live", b.group, b.binding))
                 }
+                BindTarget::Sampler(id) if !self.samplers.contains_key(id) => {
+                    return Err(format!(
+                        "binding ({},{}) names a sampler that is not live",
+                        b.group, b.binding
+                    ))
+                }
                 _ => {}
             }
         }
         match &pass.kind {
             PassKind::Compute { pipeline } => {
-                let program = *self.compute.get(pipeline).ok_or("compute pipeline is not live")?;
+                let program = *self
+                    .compute
+                    .get(pipeline)
+                    .ok_or("compute pipeline is not live")?;
                 let target = pass
                     .binds
                     .iter()
                     .find(|b| b.group == 0 && b.binding == 0)
-                    .and_then(|b| if let BindTarget::Buffer(id) = b.target { Some(id) } else { None })
+                    .and_then(|b| {
+                        if let BindTarget::Buffer(id) = b.target {
+                            Some(id)
+                        } else {
+                            None
+                        }
+                    })
                     .ok_or("compute pass has no buffer at binding (0,0)")?;
-                let mut threads: u64 = 0;
+                // Each dispatch runs the program over its own threads, in order, as a GPU runs them.
+                let mut threads = Vec::with_capacity(pass.dispatches.len());
                 for d in &pass.dispatches {
-                    threads = (d[0] as u64)
-                        .checked_mul(d[1] as u64)
-                        .and_then(|v| v.checked_mul(d[2] as u64))
-                        .and_then(|v| v.checked_mul(64))
-                        .and_then(|v| v.checked_add(threads))
-                        .ok_or_else(|| format!("dispatch of {:?} workgroups overflows the u64 thread count", d))?;
+                    threads.push(
+                        (d[0] as u64)
+                            .checked_mul(d[1] as u64)
+                            .and_then(|v| v.checked_mul(d[2] as u64))
+                            .and_then(|v| v.checked_mul(64))
+                            .ok_or_else(|| {
+                                format!(
+                                    "dispatch of {:?} workgroups overflows the u64 thread count",
+                                    d
+                                )
+                            })?,
+                    );
                 }
                 let buf = self
                     .buffers
@@ -323,33 +353,40 @@ impl Backend for FakeBackend {
                 } else {
                     4
                 };
-                let n = ((buf.len() / element) as u64).min(threads) as usize;
-                match program {
-                    FakeProgram::IotaU32 => {
-                        for i in 0..n {
-                            buf[i * 4..i * 4 + 4].copy_from_slice(&(i as u32).to_le_bytes());
+                for threads in threads {
+                    let n = ((buf.len() / element) as u64).min(threads) as usize;
+                    match program {
+                        FakeProgram::IotaU32 => {
+                            for i in 0..n {
+                                buf[i * 4..i * 4 + 4].copy_from_slice(&(i as u32).to_le_bytes());
+                            }
                         }
-                    }
-                    FakeProgram::DoubleU32 => {
-                        for i in 0..n {
-                            let at = i * 4;
-                            let v = u32::from_le_bytes([buf[at], buf[at + 1], buf[at + 2], buf[at + 3]]);
-                            buf[at..at + 4].copy_from_slice(&v.wrapping_mul(2).to_le_bytes());
+                        FakeProgram::DoubleU32 => {
+                            for i in 0..n {
+                                let at = i * 4;
+                                let v = u32::from_le_bytes([
+                                    buf[at],
+                                    buf[at + 1],
+                                    buf[at + 2],
+                                    buf[at + 3],
+                                ]);
+                                buf[at..at + 4].copy_from_slice(&v.wrapping_mul(2).to_le_bytes());
+                            }
                         }
-                    }
-                    FakeProgram::StrandStepVec4F32 => {
-                        for point in buf.as_chunks_mut::<16>().0.iter_mut().take(n) {
-                            let lane = |k: usize| {
-                                f32::from_le_bytes([
-                                    point[k * 4],
-                                    point[k * 4 + 1],
-                                    point[k * 4 + 2],
-                                    point[k * 4 + 3],
-                                ])
-                            };
-                            let (x, y, z, w) = (lane(0), lane(1), lane(2), lane(3));
-                            for (k, v) in [y + z, x * 2.0, -w, x - z].iter().enumerate() {
-                                point[k * 4..k * 4 + 4].copy_from_slice(&v.to_le_bytes());
+                        FakeProgram::StrandStepVec4F32 => {
+                            for point in buf.as_chunks_mut::<16>().0.iter_mut().take(n) {
+                                let lane = |k: usize| {
+                                    f32::from_le_bytes([
+                                        point[k * 4],
+                                        point[k * 4 + 1],
+                                        point[k * 4 + 2],
+                                        point[k * 4 + 3],
+                                    ])
+                                };
+                                let (x, y, z, w) = (lane(0), lane(1), lane(2), lane(3));
+                                for (k, v) in [y + z, x * 2.0, -w, x - z].iter().enumerate() {
+                                    point[k * 4..k * 4 + 4].copy_from_slice(&v.to_le_bytes());
+                                }
                             }
                         }
                     }
@@ -402,6 +439,9 @@ impl Backend for FakeBackend {
             ResourceKind::RenderPipeline => {
                 self.render.remove(&id);
             }
+            ResourceKind::Sampler => {
+                self.samplers.remove(&id);
+            }
         }
     }
 
@@ -411,9 +451,15 @@ impl Backend for FakeBackend {
         self.shaders.clear();
         self.compute.clear();
         self.render.clear();
+        self.samplers.clear();
     }
 
     fn live_resources(&self) -> u64 {
-        (self.buffers.len() + self.textures.len() + self.shaders.len() + self.compute.len() + self.render.len()) as u64
+        (self.buffers.len()
+            + self.textures.len()
+            + self.shaders.len()
+            + self.compute.len()
+            + self.render.len()
+            + self.samplers.len()) as u64
     }
 }

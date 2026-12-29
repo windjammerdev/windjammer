@@ -71,6 +71,11 @@ const VERTEX_FORMATS: [(&str, VertexFormat); 8] = [
 ];
 
 impl VertexFormat {
+    /// One vertex attribute format, such as `float32x3`.
+    pub fn parse(s: &str) -> Result<VertexFormat, String> {
+        parse_enum("vertex format", s, &VERTEX_FORMATS)
+    }
+
     pub fn size(self) -> u64 {
         match self {
             VertexFormat::Float32 | VertexFormat::Uint32 => 4,
@@ -81,17 +86,6 @@ impl VertexFormat {
     }
 }
 
-/// `"float32x3,float32x3,float32x2"` -> one interleaved buffer's attributes, in order.
-pub fn parse_vertex_layout(s: &str) -> Result<Vec<VertexFormat>, String> {
-    let mut out = Vec::new();
-    for part in s.split(',') {
-        out.push(parse_enum("vertex format", part.trim(), &VERTEX_FORMATS)?);
-    }
-    if out.is_empty() {
-        return Err("vertex layout is empty".to_string());
-    }
-    Ok(out)
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Topology {

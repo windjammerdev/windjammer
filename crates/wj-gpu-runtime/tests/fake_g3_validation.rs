@@ -3,7 +3,7 @@
 mod common;
 use common::*;
 use wj_gpu::backend::*;
-use wj_gpu::{Device, FakeBackend, FakeEntry};
+use wj_gpu::{Device, FakeBackend, FakeEntry, RenderPipelineDesc};
 
 #[test]
 fn unknown_texture_format_lists_accepted() {
@@ -51,13 +51,30 @@ fn texture_write_must_match_the_mip_size() {
 fn bad_pipeline_strings_are_errors() {
     let mut d = device();
     let s = d.create_shader(RENDER_WGSL).unwrap();
-    let e = d.create_render_pipeline(s, "vs_main", "fs_main", "float32x9", "rgba8unorm", "", "triangle-list", "back").unwrap_err();
+    let e = d
+        .create_render_pipeline(&RenderPipelineDesc {
+            vertex_layout: strings(&["float32x9"]),
+            ..render_pipeline(s, "vs_main", "fs_main")
+        })
+        .unwrap_err();
     assert!(e.contains("unknown vertex format"), "{}", e);
-    let e = d.create_render_pipeline(s, "vs_main", "fs_main", "float32x3", "rgba8unorm", "", "blobs", "back").unwrap_err();
+    let e = d
+        .create_render_pipeline(&RenderPipelineDesc {
+            topology: "blobs".to_string(),
+            ..render_pipeline(s, "vs_main", "fs_main")
+        })
+        .unwrap_err();
     assert!(e.contains("accepted: triangle-list"), "{}", e);
-    let e = d.create_render_pipeline(s, "vs_main", "fs_main", "float32x3", "rgba8unorm", "rgba8unorm", "triangle-list", "back").unwrap_err();
+    let e = d
+        .create_render_pipeline(&RenderPipelineDesc {
+            depth: Some("rgba8unorm".to_string()),
+            ..render_pipeline(s, "vs_main", "fs_main")
+        })
+        .unwrap_err();
     assert!(e.contains("not a depth format"), "{}", e);
-    let e = d.create_render_pipeline(s, "vs_missing", "fs_main", "float32x3", "rgba8unorm", "", "triangle-list", "back").unwrap_err();
+    let e = d
+        .create_render_pipeline(&render_pipeline(s, "vs_missing", "fs_main"))
+        .unwrap_err();
     assert!(e.contains("vs_missing"), "{}", e);
 }
 
@@ -75,19 +92,185 @@ fn zero_workgroups_and_wrong_handle_kind_are_errors() {
     let s = d.create_shader(COMPUTE_WGSL).unwrap();
     let p = d.create_compute_pipeline(s, "iota_u32").unwrap();
     let b = d.create_buffer("storage", 16).unwrap();
-    assert!(d.dispatch(p, &[(0, 0, b)], [0, 1, 1]).is_err());
+    assert!(d.dispatch(&compute(p, &[(0, 0, b)], (0, 1, 1))).is_err());
     // a buffer is not a pipeline
-    assert!(d.dispatch(b, &[(0, 0, b)], [1, 1, 1]).unwrap_err().contains("expected"));
+    assert!(d
+        .dispatch(&compute(b, &[(0, 0, b)], (1, 1, 1)))
+        .unwrap_err()
+        .contains("expected"));
 }
 
 #[test]
 fn render_targets_are_checked() {
     let mut d = device();
     let s = d.create_shader(RENDER_WGSL).unwrap();
-    let p = d.create_render_pipeline(s, "vs_main", "fs_main", "float32x3", "rgba8unorm", "", "triangle-list", "back").unwrap();
+    let p = d
+        .create_render_pipeline(&render_pipeline(s, "vs_main", "fs_main"))
+        .unwrap();
     let plain = d.create_texture(4, 4, 1, "rgba8unorm", false).unwrap();
-    let spec = wj_gpu::RenderPassSpec { pipeline: p, binds: &[], colors: &[(plain, [0.0; 4])], depth: None, draws: &[] };
+    let spec = render_pass(p, &[plain], [0.0; 4], None, &[]);
     assert!(d.render(&spec).unwrap_err().contains("render target"));
+}
+
+#[test]
+fn a_render_pass_must_match_its_pipeline() {
+    let mut d = device();
+    let s = d.create_shader(RENDER_WGSL).unwrap();
+    let p = d
+        .create_render_pipeline(&render_pipeline(s, "vs_main", "fs_main"))
+        .unwrap();
+    let (c0, c1) = (
+        d.create_texture(4, 4, 1, "rgba8unorm", true).unwrap(),
+        d.create_texture(4, 4, 1, "rgba8unorm", true).unwrap(),
+    );
+    let e = d
+        .render(&render_pass(p, &[c0, c1], [0.0; 4], None, &[]))
+        .unwrap_err();
+    assert!(
+        e.contains("2 color targets") && e.contains("built for 1"),
+        "{}",
+        e
+    );
+    let e = d
+        .render(&render_pass(p, &[], [0.0; 4], None, &[]))
+        .unwrap_err();
+    assert!(e.contains("0 color targets"), "{}", e);
+    let wrong = d.create_texture(4, 4, 1, "r32uint", true).unwrap();
+    let e = d
+        .render(&render_pass(p, &[wrong], [0.0; 4], None, &[]))
+        .unwrap_err();
+    assert!(e.contains("R32Uint") && e.contains("Rgba8Unorm"), "{}", e);
+    let z = d.create_texture(4, 4, 1, "depth32float", true).unwrap();
+    let e = d
+        .render(&render_pass(p, &[c0], [0.0; 4], Some((z, 1.0)), &[]))
+        .unwrap_err();
+    assert!(e.contains("no depth format"), "{}", e);
+    let small = d.create_texture(2, 2, 1, "rgba8unorm", true).unwrap();
+    let mut two = render_pass(p, &[c0], [0.0; 4], None, &[]);
+    two.colors[0].clear = vec![0.0; 3];
+    let e = d.render(&two).unwrap_err();
+    assert!(e.contains("needs 4"), "{}", e);
+    d.render(&render_pass(p, &[c0], [0.0; 4], None, &[]))
+        .unwrap();
+    d.render(&render_pass(p, &[small], [0.0; 4], None, &[]))
+        .unwrap();
+
+    let pd = d
+        .create_render_pipeline(&RenderPipelineDesc {
+            depth: Some("depth32float".to_string()),
+            ..render_pipeline(s, "vs_main", "fs_main")
+        })
+        .unwrap();
+    let e = d
+        .render(&render_pass(pd, &[c0], [0.0; 4], None, &[]))
+        .unwrap_err();
+    assert!(e.contains("needs a Depth32Float depth target"), "{}", e);
+    let e = d
+        .render(&render_pass(pd, &[small], [0.0; 4], Some((z, 1.0)), &[]))
+        .unwrap_err();
+    assert!(
+        e.contains("depth target is 4x4") && e.contains("2x2"),
+        "{}",
+        e
+    );
+    d.render(&render_pass(pd, &[c0], [0.0; 4], Some((z, 1.0)), &[]))
+        .unwrap();
+}
+
+#[test]
+fn pipeline_formats_are_checked_by_role() {
+    let mut d = device();
+    let s = d.create_shader(RENDER_WGSL).unwrap();
+    let e = d
+        .create_render_pipeline(&RenderPipelineDesc {
+            colors: strings(&["depth32float"]),
+            ..render_pipeline(s, "vs_main", "fs_main")
+        })
+        .unwrap_err();
+    assert!(e.contains("not a color format"), "{}", e);
+    let e = d
+        .create_render_pipeline(&RenderPipelineDesc {
+            colors: strings(&[""]),
+            ..render_pipeline(s, "vs_main", "fs_main")
+        })
+        .unwrap_err();
+    assert!(e.contains("format"), "{}", e);
+    let e = d
+        .create_render_pipeline(&RenderPipelineDesc {
+            vertex_layout: Vec::new(),
+            ..render_pipeline(s, "vs_main", "fs_main")
+        })
+        .unwrap_err();
+    assert!(e.contains("vertex layout is empty"), "{}", e);
+    // One name per entry: the old comma-joined spelling is not accepted.
+    let e = d
+        .create_render_pipeline(&RenderPipelineDesc {
+            vertex_layout: strings(&["float32x3,float32x2"]),
+            ..render_pipeline(s, "vs_main", "fs_main")
+        })
+        .unwrap_err();
+    assert!(e.contains("vertex format"), "{}", e);
+}
+
+#[test]
+fn samplers_are_handles_and_a_released_one_does_not_bind() {
+    let mut d = device();
+    let before = d.live_resources();
+    assert!(d
+        .create_sampler("cubic", "repeat")
+        .unwrap_err()
+        .contains("filter"));
+    assert!(d
+        .create_sampler("linear", "wrap")
+        .unwrap_err()
+        .contains("address"));
+    let sm = d.create_sampler("linear", "clamp-to-edge").unwrap();
+    assert_eq!(d.live_resources(), before + 1);
+    let s = d.create_shader(COMPUTE_WGSL).unwrap();
+    let p = d.create_compute_pipeline(s, "iota_u32").unwrap();
+    let b = d.create_buffer("storage", 16).unwrap();
+    d.release(sm).unwrap();
+    assert_eq!(
+        d.live_resources(),
+        before + 3,
+        "the sampler is freed: shader, pipeline and buffer remain"
+    );
+    let e = d
+        .dispatch(&compute(p, &[(0, 0, b), (0, 1, sm)], (1, 1, 1)))
+        .unwrap_err();
+    assert!(e.contains("released"), "{}", e);
+    // A sampler is not a buffer.
+    let sm = d.create_sampler("nearest", "repeat").unwrap();
+    assert!(d.read_buffer(sm, 0, 4).unwrap_err().contains("expected"));
+}
+
+#[test]
+fn a_dispatch_needs_groups_and_runs_each_in_order() {
+    let mut d = device();
+    let s = d.create_shader(COMPUTE_WGSL).unwrap();
+    let p = d.create_compute_pipeline(s, "double_u32").unwrap();
+    let b = d.create_buffer("storage", 16).unwrap();
+    d.write_buffer(b, 0, &[1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0])
+        .unwrap();
+    let mut desc = compute(p, &[(0, 0, b)], (1, 1, 1));
+    desc.groups.clear();
+    assert!(d.dispatch(&desc).unwrap_err().contains("at least one"));
+    desc.groups = vec![(1, 1, 1), (1, 1, 1), (1, 1, 1)];
+    desc.timed = true;
+    let t = d.dispatch(&desc).unwrap();
+    assert_eq!(t.gpu_ns, None, "no GPU timestamps yet");
+    assert_eq!(
+        u32s(&d.read_buffer(b, 0, 16).unwrap()),
+        vec![8, 16, 24, 32],
+        "three dispatches, three doublings"
+    );
+    desc.groups = vec![(1, 1, 1), (0, 1, 1)];
+    assert!(d.dispatch(&desc).unwrap_err().contains("greater than zero"));
+    assert_eq!(
+        u32s(&d.read_buffer(b, 0, 16).unwrap()),
+        vec![8, 16, 24, 32],
+        "a refused pass runs nothing"
+    );
 }
 
 // ---- Caller input never panics: every overflow and out-of-range case is a typed Err -------------------------
@@ -190,7 +373,9 @@ fn dispatch_thread_count_overflow_is_an_error() {
         let s = d.create_shader(COMPUTE_WGSL).unwrap();
         let p = d.create_compute_pipeline(s, "iota_u32").unwrap();
         let b = d.create_buffer("storage", 16).unwrap();
-        let e = d.dispatch(p, &[(0, 0, b)], [u32::MAX; 3]).unwrap_err();
+        let e = d
+            .dispatch(&compute(p, &[(0, 0, b)], (u32::MAX, u32::MAX, u32::MAX)))
+            .unwrap_err();
         assert!(e.contains("exceeds"), "{}", e);
     }
     // ... and the fake's own u64 thread count is checked when it is driven directly.
@@ -241,7 +426,9 @@ fn render_entries_are_typed() {
     let mut d = device();
     let r = d.create_shader(RENDER_WGSL).unwrap();
     // vertex and fragment entries swapped
-    let e = d.create_render_pipeline(r, "fs_main", "vs_main", "float32x3", "rgba8unorm", "", "triangle-list", "back").unwrap_err();
+    let e = d
+        .create_render_pipeline(&render_pipeline(r, "fs_main", "vs_main"))
+        .unwrap_err();
     assert!(e.contains("not a vertex entry"), "{}", e);
 }
 
@@ -256,9 +443,14 @@ fn the_program_is_fixed_when_the_pipeline_is_created() {
     let s = d.create_shader(COMPUTE_WGSL).unwrap();
     let p = d.create_compute_pipeline(s, "iota_u32").unwrap();
     let b = d.create_buffer("storage", 16).unwrap();
-    d.write_buffer(b, 0, &[1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0]).unwrap();
-    d.dispatch(p, &[(0, 0, b)], [1, 1, 1]).unwrap();
-    assert_eq!(u32s(&d.read_buffer(b, 0, 16).unwrap()), vec![2, 4, 6, 8], "registration, not the entry name, picks the program");
+    d.write_buffer(b, 0, &[1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0])
+        .unwrap();
+    d.dispatch(&compute(p, &[(0, 0, b)], (1, 1, 1))).unwrap();
+    assert_eq!(
+        u32s(&d.read_buffer(b, 0, 16).unwrap()),
+        vec![2, 4, 6, 8],
+        "registration, not the entry name, picks the program"
+    );
 }
 
 #[test]
@@ -391,8 +583,10 @@ fn bind_group_index_is_enforced() {
     let s = shader_with(&mut d, "1");
     let p = d.create_compute_pipeline(s, "main").unwrap();
     let b = d.create_buffer("storage", 4).unwrap();
-    assert!(d.dispatch(p, &[(1, 0, b)], [1, 1, 1]).is_ok());
-    let e = d.dispatch(p, &[(2, 0, b)], [1, 1, 1]).unwrap_err();
+    assert!(d.dispatch(&compute(p, &[(1, 0, b)], (1, 1, 1))).is_ok());
+    let e = d
+        .dispatch(&compute(p, &[(2, 0, b)], (1, 1, 1)))
+        .unwrap_err();
     assert!(e.contains("bind group limit"), "{}", e);
 }
 
@@ -408,12 +602,12 @@ fn storage_buffers_per_stage_are_enforced() {
     );
     let u = d.create_buffer("uniform", 16).unwrap();
     assert!(
-        d.dispatch(p, &[(0, 0, a), (0, 1, b), (0, 2, u)], [1, 1, 1])
+        d.dispatch(&compute(p, &[(0, 0, a), (0, 1, b), (0, 2, u)], (1, 1, 1)))
             .is_ok(),
         "a uniform buffer does not count"
     );
     let e = d
-        .dispatch(p, &[(0, 0, a), (0, 1, b), (0, 2, c)], [1, 1, 1])
+        .dispatch(&compute(p, &[(0, 0, a), (0, 1, b), (0, 2, c)], (1, 1, 1)))
         .unwrap_err();
     assert!(
         e.contains("3 storage buffers") && e.contains("storage buffers per stage"),
@@ -446,12 +640,12 @@ fn uniform_buffers_per_stage_are_enforced() {
     );
     let st = d.create_buffer("storage", 4).unwrap();
     assert!(
-        d.dispatch(p, &[(0, 0, a), (0, 1, b), (0, 2, st)], [1, 1, 1])
+        d.dispatch(&compute(p, &[(0, 0, a), (0, 1, b), (0, 2, st)], (1, 1, 1)))
             .is_ok(),
         "a storage buffer does not count"
     );
     let e = d
-        .dispatch(p, &[(0, 0, a), (0, 1, b), (0, 2, c)], [1, 1, 1])
+        .dispatch(&compute(p, &[(0, 0, a), (0, 1, b), (0, 2, c)], (1, 1, 1)))
         .unwrap_err();
     assert!(
         e.contains("3 uniform buffers") && e.contains("uniform buffers per stage"),

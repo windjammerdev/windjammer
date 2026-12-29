@@ -90,6 +90,9 @@ real_mutants() {
     # G3 on a real stack: every dispatch runs one workgroup short of what was asked (the last 16 strand points stay unstepped)
     real_mutant dispatch-short $C/src/wgpu_backend.rs 's/cp\.dispatch_workgroups\(d\[0\], d\[1\], d\[2\]\)/cp.dispatch_workgroups(d[0].saturating_sub(1), d[1], d[2])/' \
         on_real::compute_golden_434k_strand_points --test conformance compute_golden_434k_strand_points
+    # G4 on a real stack: readback returns the rows bottom to top, so ids and depth land on the mirrored texels
+    real_mutant g4-ids $C/src/readback.rs 's/let start = row \* stride;/let start = (rows - 1 - row) * stride;/' \
+        real_only::draw_indexed_37x23_ids_and_depth_at_named_texels --test conformance draw_indexed_37x23_ids_and_depth_at_named_texels
     # G2 on a real stack: Device::open takes the test switch (lane-only: needs a software-only machine)
     real_mutant open-admits-software $C/src/device.rs 's/Device::new\(Box::new\(crate::wgpu_backend::WgpuBackend::open\(\)\?\)\)/Device::with_backend(Box::new(crate::wgpu_backend::WgpuBackend::open_allowing_software()?))/' \
         open_refuses_what_only_the_test_switch_admits --test conformance
@@ -201,6 +204,15 @@ mutants() {
     # Fake: entry points match by substring
     mutant substring $C/src/fake.rs 's/\.find\(\|\(name, _\)\| name == entry\)/.find(|(name, _)| name.contains(entry))/' \
         entry_points_match_exactly_never_by_substring --test fake_g3_validation
+    # Passes: a render pass with more (or fewer) color targets than its pipeline writes is submitted
+    mutant pass-pipeline $C/src/device.rs 's/if desc\.colors\.len\(\) != want_colors\.len\(\) \{/if false {/' \
+        a_render_pass_must_match_its_pipeline --test fake_g3_validation a_render_pass_must_match_its_pipeline
+    # Limits: the bind-time storage binding size check is gone (the test lowers the limit to 1 KiB after create)
+    mutant storage-limit $C/src/device.rs 's/if buf_kind == Some\(BufferKind::Storage\)\s*&& slot\.buf_size > self\.limits\.max_storage_binding_size\s*\{/if false {/' \
+        a_storage_bind_over_the_binding_limit_is_an_error_before_submission --lib a_storage_bind_over_the_binding_limit_is_an_error_before_submission
+    # Fake: a pass with several workgroup counts runs only the first
+    mutant each-dispatch $C/src/fake.rs 's/for threads in threads \{/for threads in threads.into_iter().take(1) {/' \
+        on_fake::every_dispatch_in_a_pass_runs --test conformance every_dispatch_in_a_pass_runs
 }
 
 if [ "${1:-}" = "--self-test" ]; then
@@ -216,8 +228,8 @@ if [ "${1:-}" = "--self-test" ]; then
     echo "self-test ok: g2 and g3 killed back to back, files restored"
     exit 0
 fi
-IDS="g2 software-ids g3 strand g4 g6 g6-backend g6-wji g6b g6b-type g6b-impls g6b-qualified g6b-stray g6-pubmod g11 lifetime cross-device serial-wrap features storage-binding uniform-binding workgroup-axis wgsl-attr-ws wgsl-unclosed invocations bind-group storage-count uniform-count range overflow rowmul threads generation swap substring"
-REAL_IDS="lifecycle-drop lifecycle-open instance-per-open device-leak info-ids depth-always dispatch-short open-admits-software"
+IDS="g2 software-ids g3 strand g4 g6 g6-backend g6-wji g6b g6b-type g6b-impls g6b-qualified g6b-stray g6-pubmod g11 lifetime cross-device serial-wrap features storage-binding uniform-binding workgroup-axis wgsl-attr-ws wgsl-unclosed invocations bind-group storage-count uniform-count range overflow rowmul threads generation swap substring pass-pipeline storage-limit each-dispatch"
+REAL_IDS="lifecycle-drop lifecycle-open instance-per-open device-leak info-ids depth-always dispatch-short g4-ids open-admits-software"
 if [ "${1:-}" = "--list" ]; then echo "$IDS"; echo "$REAL_IDS"; exit 0; fi
 if [ "${1:-}" = "--real" ]; then
     WANT="$REAL_IDS"

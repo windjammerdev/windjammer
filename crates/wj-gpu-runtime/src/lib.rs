@@ -26,5 +26,8 @@ mod wgpu_backend;
 
 pub use adapter::{check_adapter, pick_adapter};
 pub use backend::{AdapterInfo, Backend, Features, Limits, PaddedImage};
-pub use device::{Device, Handle, RenderPassSpec};
+pub use device::{
+    Bind, ColorTarget, DepthTarget, Device, DispatchDesc, Draw, Handle, PassTiming, RenderPassDesc,
+    RenderPipelineDesc,
+};
 pub use fake::{FakeBackend, FakeEntry, FakeProgram};

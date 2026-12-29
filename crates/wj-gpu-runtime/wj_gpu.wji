@@ -8,6 +8,11 @@
 // A `Handle` is a plain value: the serial of the device that issued it, a slot index and a generation. Every use
 // checks all three and the resource kind, so a handle of another device, a forged one and a released one are each
 // an Err. `Device` is opaque: it owns its resources and frees them all when dropped.
+//
+// Passes are described by value. A render pass is checked against its pipeline before any backend sees it: as many
+// color targets as the pipeline has, in its formats, created as render targets, and a depth target exactly when the
+// pipeline has a depth format. Every bound buffer is checked against the binding-size limits when the pass is
+// submitted. `dispatch` and `render` wait for the pass; `PassTiming.gpu_ns` is None until GPU timestamps land.
 
 pub struct Handle {
     pub device: u32,
@@ -44,6 +49,61 @@ pub struct Features {
     pub precise_math: bool,
 }
 
+pub struct Bind {
+    pub group: u32,
+    pub binding: u32,
+    pub resource: Handle,
+}
+
+pub struct DispatchDesc {
+    pub pipeline: Handle,
+    pub binds: Vec<Bind>,
+    pub groups: Vec<(u32, u32, u32)>,
+    pub timed: bool,
+}
+
+pub struct ColorTarget {
+    pub texture: Handle,
+    pub clear: Vec<f64>,
+}
+
+pub struct DepthTarget {
+    pub texture: Handle,
+    pub clear: f32,
+}
+
+pub struct Draw {
+    pub vertex_buffer: Handle,
+    pub index_buffer: Handle,
+    pub index_count: u32,
+    pub instances: u32,
+}
+
+pub struct RenderPassDesc {
+    pub pipeline: Handle,
+    pub binds: Vec<Bind>,
+    pub colors: Vec<ColorTarget>,
+    pub depth: Option<DepthTarget>,
+    pub draws: Vec<Draw>,
+    pub timed: bool,
+}
+
+pub struct RenderPipelineDesc {
+    pub shader: Handle,
+    pub vertex_entry: string,
+    pub fragment_entry: string,
+    pub vertex_layout: Vec<string>,
+    pub colors: Vec<string>,
+    pub depth: Option<string>,
+    pub topology: string,
+    pub cull: string,
+}
+
+pub struct PassTiming {
+    pub gpu_ns: Option<u64>,
+    pub wall_ns: u64,
+}
+
 pub struct Device {}
 
 impl Device {
@@ -64,5 +124,11 @@ impl Device {
 
     pub fn create_shader(&mut self, wgsl: string) -> Result<Handle, string>
     pub fn create_compute_pipeline(&mut self, shader: Handle, entry: string) -> Result<Handle, string>
+    pub fn create_render_pipeline(&mut self, desc: &RenderPipelineDesc) -> Result<Handle, string>
+    pub fn create_sampler(&mut self, filter: string, address: string) -> Result<Handle, string>
+
+    pub fn dispatch(&mut self, desc: &DispatchDesc) -> Result<PassTiming, string>
+    pub fn render(&mut self, desc: &RenderPassDesc) -> Result<PassTiming, string>
+
     pub fn release(&mut self, h: Handle) -> Result<(), string>
 }

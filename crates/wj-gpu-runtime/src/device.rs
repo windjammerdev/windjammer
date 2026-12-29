@@ -15,6 +15,7 @@ use crate::formats::*;
 use crate::readback::strip_row_padding;
 use crate::wgsl_scan::workgroup_size;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Instant;
 
 /// A resource of one `Device`, by value. Copying it does not copy the resource; `Device::release` frees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -53,7 +54,12 @@ struct Slot {
     buf_kind: Option<BufferKind>,
     /// Source of a shader, read for the workgroup-size limits of its compute entry points.
     wgsl: Option<String>,
+    /// A render pipeline's color formats and depth format, checked against every pass that uses it.
+    targets: Option<Targets>,
 }
+
+/// The attachment formats a render pipeline was built for: colors in order, then the depth format if any.
+type Targets = (Vec<Format>, Option<Format>);
 
 /// What a slot holds besides the backend resource.
 #[derive(Default)]
@@ -62,6 +68,7 @@ struct Extra {
     buf_size: u64,
     buf_kind: Option<BufferKind>,
     wgsl: Option<String>,
+    targets: Option<Targets>,
 }
 
 pub struct Device {
@@ -89,14 +96,84 @@ pub struct LifecycleCounters {
     pub outside_lock: u64,
 }
 
-/// One render pass in plain terms. `colors` is (texture, clear rgba); `depth` is (texture, clear).
-pub struct RenderPassSpec<'a> {
+/// One resource bound at (`group`, `binding`) for a pass: a buffer, a texture or a sampler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bind {
+    pub group: u32,
+    pub binding: u32,
+    pub resource: Handle,
+}
+
+/// One compute pass: every entry of `groups` is one dispatch of (x, y, z) workgroups, run in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DispatchDesc {
     pub pipeline: Handle,
-    pub binds: &'a [(u32, u32, Handle)],
-    pub colors: &'a [(Handle, [f64; 4])],
-    pub depth: Option<(Handle, f32)>,
-    /// (vertex buffer, index buffer, index count, instances)
-    pub draws: &'a [(Handle, Handle, u32, u32)],
+    pub binds: Vec<Bind>,
+    /// At least one dispatch; every axis of each is at least 1.
+    pub groups: Vec<(u32, u32, u32)>,
+    /// Ask for GPU timestamps. Accepted now; `PassTiming::gpu_ns` stays `None` until timestamps land.
+    pub timed: bool,
+}
+
+/// A color attachment and the RGBA value it is cleared to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColorTarget {
+    pub texture: Handle,
+    /// Exactly four values: r, g, b, a.
+    pub clear: Vec<f64>,
+}
+
+/// The depth attachment and the value it is cleared to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DepthTarget {
+    pub texture: Handle,
+    pub clear: f32,
+}
+
+/// One indexed draw (32-bit indices) from one interleaved vertex buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Draw {
+    pub vertex_buffer: Handle,
+    pub index_buffer: Handle,
+    pub index_count: u32,
+    pub instances: u32,
+}
+
+/// One render pass. Its attachments must match the pipeline: as many colors, in the pipeline's formats, and a depth
+/// target exactly when the pipeline has a depth format.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderPassDesc {
+    pub pipeline: Handle,
+    pub binds: Vec<Bind>,
+    pub colors: Vec<ColorTarget>,
+    pub depth: Option<DepthTarget>,
+    pub draws: Vec<Draw>,
+    /// Ask for GPU timestamps. Accepted now; `PassTiming::gpu_ns` stays `None` until timestamps land.
+    pub timed: bool,
+}
+
+/// A render pipeline. Formats are names such as `rgba8unorm`, `float32x3`, `triangle-list` and `back`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenderPipelineDesc {
+    pub shader: Handle,
+    pub vertex_entry: String,
+    pub fragment_entry: String,
+    /// The attributes of one interleaved vertex buffer, in order; at least one.
+    pub vertex_layout: Vec<String>,
+    /// One color format per color target, in order.
+    pub colors: Vec<String>,
+    /// A depth format, or `None` for no depth target.
+    pub depth: Option<String>,
+    pub topology: String,
+    pub cull: String,
+}
+
+/// How long a pass took. `wall_ns` is measured around submission and the wait; `gpu_ns` is `None` until GPU
+/// timestamps land.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PassTiming {
+    pub gpu_ns: Option<u64>,
+    pub wall_ns: u64,
 }
 
 impl Device {
@@ -173,6 +250,7 @@ impl Device {
             buf_size,
             buf_kind,
             wgsl,
+            targets,
         } = extra;
         if let Some(index) = self.free.pop() {
             let slot = &mut self.slots[index as usize];
@@ -181,6 +259,7 @@ impl Device {
             slot.buf_size = buf_size;
             slot.buf_kind = buf_kind;
             slot.wgsl = wgsl;
+            slot.targets = targets;
             return Ok(Handle {
                 device: self.serial,
                 index,
@@ -201,6 +280,7 @@ impl Device {
             buf_size,
             buf_kind,
             wgsl,
+            targets,
         });
         Ok(Handle {
             device: self.serial,
@@ -244,6 +324,7 @@ impl Device {
         let (kind, id) = slot.live.take().unwrap();
         slot.tex = None;
         slot.wgsl = None;
+        slot.targets = None;
         // A slot at the last generation is retired (never pushed on the free list): wrapping would let
         // a stale handle with generation 0 reach whatever the slot holds next.
         if let Some(next) = slot.generation.checked_add(1) {
@@ -434,54 +515,72 @@ impl Device {
         Ok(())
     }
 
-    /// `vertex_layout` like "float32x3,float32x2"; `color_formats` like "rgba8unorm,r32uint".
-    #[allow(clippy::too_many_arguments)]
-    pub fn create_render_pipeline(
-        &mut self,
-        shader: Handle,
-        vs: &str,
-        fs: &str,
-        vertex_layout: &str,
-        color_formats: &str,
-        depth_format: &str,
-        topology: &str,
-        cull: &str,
-    ) -> Result<Handle, String> {
-        let sid = self.resolve(shader, ResourceKind::Shader)?;
+    /// Every name is parsed here; a color entry must be a color format and `depth` a depth format.
+    pub fn create_render_pipeline(&mut self, desc: &RenderPipelineDesc) -> Result<Handle, String> {
+        let sid = self.resolve(desc.shader, ResourceKind::Shader)?;
         let mut colors = Vec::new();
-        for part in color_formats.split(',') {
-            if part.trim().is_empty() {
-                continue;
+        for name in &desc.colors {
+            let f = Format::parse(name)?;
+            if f.is_depth() {
+                return Err(format!("`{}` is a depth format, not a color format", name));
             }
-            colors.push(Format::parse(part.trim())?);
+            colors.push(f);
         }
-        let depth = if depth_format.is_empty() {
-            None
-        } else {
-            let f = Format::parse(depth_format)?;
-            if !f.is_depth() {
-                return Err(format!("`{}` is not a depth format", depth_format));
+        let depth = match &desc.depth {
+            None => None,
+            Some(name) => {
+                let f = Format::parse(name)?;
+                if !f.is_depth() {
+                    return Err(format!("`{}` is not a depth format", name));
+                }
+                Some(f)
             }
-            Some(f)
         };
-        let desc = RenderPipelineDesc {
+        if desc.vertex_layout.is_empty() {
+            return Err("vertex layout is empty".to_string());
+        }
+        let mut vertex_layout = Vec::new();
+        for name in &desc.vertex_layout {
+            vertex_layout.push(VertexFormat::parse(name)?);
+        }
+        let spec = RenderPipelineSpec {
             shader: sid,
-            vs: vs.to_string(),
-            fs: fs.to_string(),
-            vertex_layout: parse_vertex_layout(vertex_layout)?,
-            colors,
+            vs: desc.vertex_entry.clone(),
+            fs: desc.fragment_entry.clone(),
+            vertex_layout,
+            colors: colors.clone(),
             depth,
-            topology: Topology::parse(topology)?,
-            cull: Cull::parse(cull)?,
+            topology: Topology::parse(&desc.topology)?,
+            cull: Cull::parse(&desc.cull)?,
         };
-        let id = self.backend.create_render_pipeline(&desc)?;
-        self.alloc(ResourceKind::RenderPipeline, id, Extra::default())
+        let id = self.backend.create_render_pipeline(&spec)?;
+        self.alloc(
+            ResourceKind::RenderPipeline,
+            id,
+            Extra {
+                targets: Some((colors, depth)),
+                ..Extra::default()
+            },
+        )
     }
 
-    fn resolve_binds(&self, binds: &[(u32, u32, Handle)]) -> Result<Vec<BindEntry>, String> {
+    /// `filter` is `nearest` or `linear`; `address` is `clamp-to-edge`, `repeat` or `mirror-repeat`.
+    pub fn create_sampler(&mut self, filter: &str, address: &str) -> Result<Handle, String> {
+        let filter = Filter::parse(filter)?;
+        let address = Address::parse(address)?;
+        let id = self.backend.create_sampler(filter, address)?;
+        self.alloc(ResourceKind::Sampler, id, Extra::default())
+    }
+
+    fn resolve_binds(&self, binds: &[Bind]) -> Result<Vec<BindEntry>, String> {
         let mut out = Vec::new();
         let (mut storage, mut uniform) = (0u32, 0u32);
-        for (group, binding, h) in binds {
+        for Bind {
+            group,
+            binding,
+            resource: h,
+        } in binds
+        {
             if *group >= self.limits.max_bind_groups {
                 return Err(format!(
                     "binding ({},{}) uses bind group {}, past the {} bind group limit",
@@ -492,11 +591,45 @@ impl Device {
                 .slot(*h)
                 .map_err(|e| format!("binding ({},{}): {}", group, binding, e))?;
             let target = match slot.live {
-                Some((ResourceKind::Buffer, id)) if slot.generation == h.generation => BindTarget::Buffer(id),
-                Some((ResourceKind::Texture, id)) if slot.generation == h.generation => BindTarget::Texture(id),
-                _ => return Err(format!("binding ({},{}) names a released or non-bindable handle", group, binding)),
+                Some((ResourceKind::Buffer, id)) if slot.generation == h.generation => {
+                    BindTarget::Buffer(id)
+                }
+                Some((ResourceKind::Texture, id)) if slot.generation == h.generation => {
+                    BindTarget::Texture(id)
+                }
+                Some((ResourceKind::Sampler, id)) if slot.generation == h.generation => {
+                    BindTarget::Sampler(id)
+                }
+                _ => {
+                    return Err(format!(
+                        "binding ({},{}) names a released or non-bindable handle",
+                        group, binding
+                    ))
+                }
             };
-            match slot.buf_kind {
+            let buf_kind = match target {
+                BindTarget::Buffer(_) => slot.buf_kind,
+                _ => None,
+            };
+            // Checked again at bind (not only at create_buffer): the limits a pass is submitted under are the ones
+            // that count.
+            if buf_kind == Some(BufferKind::Storage)
+                && slot.buf_size > self.limits.max_storage_binding_size
+            {
+                return Err(format!(
+                    "binding ({},{}) binds a {} byte storage buffer, over the {} byte storage binding limit",
+                    group, binding, slot.buf_size, self.limits.max_storage_binding_size
+                ));
+            }
+            if buf_kind == Some(BufferKind::Uniform)
+                && slot.buf_size > self.limits.max_uniform_binding_size
+            {
+                return Err(format!(
+                    "binding ({},{}) binds a {} byte uniform buffer, over the {} byte uniform binding limit",
+                    group, binding, slot.buf_size, self.limits.max_uniform_binding_size
+                ));
+            }
+            match buf_kind {
                 Some(BufferKind::Storage) => storage += 1,
                 Some(BufferKind::Uniform) => uniform += 1,
                 _ => {}
@@ -518,66 +651,157 @@ impl Device {
         Ok(out)
     }
 
-    /// Run a compute pass and wait for it. Each dispatch is [x, y, z] workgroups.
-    pub fn dispatch(&mut self, pipeline: Handle, binds: &[(u32, u32, Handle)], groups: [u32; 3]) -> Result<(), String> {
-        let pid = self.resolve(pipeline, ResourceKind::ComputePipeline)?;
-        if groups.contains(&0) {
-            return Err("dispatch workgroup counts must be greater than zero".to_string());
+    /// Submit a pass and wait for it, timing the wall clock around both.
+    fn submit(&mut self, pass: &PassDesc) -> Result<PassTiming, String> {
+        let start = Instant::now();
+        self.backend.submit(pass)?;
+        let wall_ns = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        Ok(PassTiming {
+            gpu_ns: None,
+            wall_ns,
+        })
+    }
+
+    /// Run a compute pass and wait for it: every entry of `groups` is one dispatch, in order.
+    pub fn dispatch(&mut self, desc: &DispatchDesc) -> Result<PassTiming, String> {
+        let pid = self.resolve(desc.pipeline, ResourceKind::ComputePipeline)?;
+        if desc.groups.is_empty() {
+            return Err("dispatch needs at least one workgroup count in `groups`".to_string());
         }
         let max = self.limits.max_workgroups_per_dimension;
-        if groups.iter().any(|g| *g > max) {
-            return Err(format!("dispatch of {:?} workgroups exceeds the {} per-axis limit", groups, max));
+        let mut dispatches = Vec::with_capacity(desc.groups.len());
+        for &(x, y, z) in &desc.groups {
+            let groups = [x, y, z];
+            if groups.contains(&0) {
+                return Err("dispatch workgroup counts must be greater than zero".to_string());
+            }
+            if groups.iter().any(|g| *g > max) {
+                return Err(format!(
+                    "dispatch of {:?} workgroups exceeds the {} per-axis limit",
+                    groups, max
+                ));
+            }
+            dispatches.push(groups);
         }
         let pass = PassDesc {
             kind: PassKind::Compute { pipeline: pid },
-            binds: self.resolve_binds(binds)?,
+            binds: self.resolve_binds(&desc.binds)?,
             colors: Vec::new(),
             depth: None,
             draws: Vec::new(),
-            dispatches: vec![groups],
+            dispatches,
         };
-        self.backend.submit(&pass)
+        self.submit(&pass)
     }
 
-    /// Run a render pass and wait for it.
-    pub fn render(&mut self, spec: &RenderPassSpec) -> Result<(), String> {
-        let pid = self.resolve(spec.pipeline, ResourceKind::RenderPipeline)?;
-        let mut colors = Vec::new();
-        for (h, clear) in spec.colors {
-            let desc = self.texture_desc(*h)?;
-            if !desc.render_target {
-                return Err("color target texture was not created as a render target".to_string());
-            }
-            colors.push(ColorTarget { texture: self.resolve(*h, ResourceKind::Texture)?, clear: clear.to_vec() });
+    /// Run a render pass and wait for it. The attachments are checked against the pipeline before the backend sees
+    /// the pass.
+    pub fn render(&mut self, desc: &RenderPassDesc) -> Result<PassTiming, String> {
+        let pid = self.resolve(desc.pipeline, ResourceKind::RenderPipeline)?;
+        let (want_colors, want_depth) = self.slots[desc.pipeline.index as usize]
+            .targets
+            .clone()
+            .unwrap_or_default();
+        if desc.colors.len() != want_colors.len() {
+            return Err(format!(
+                "render pass has {} color targets; the pipeline was built for {}",
+                desc.colors.len(),
+                want_colors.len()
+            ));
         }
-        let depth = match spec.depth {
-            Some((h, v)) => {
-                let desc = self.texture_desc(h)?;
-                if !desc.format.is_depth() {
-                    return Err("depth target texture does not have a depth format".to_string());
+        let mut size: Option<(u32, u32)> = None;
+        let mut same_size = |what: &str, t: &TextureDesc| -> Result<(), String> {
+            match size {
+                Some((w, h)) if (w, h) != (t.width, t.height) => Err(format!(
+                    "{} is {}x{}; the other attachments are {}x{}",
+                    what, t.width, t.height, w, h
+                )),
+                _ => {
+                    size = Some((t.width, t.height));
+                    Ok(())
                 }
-                Some((self.resolve(h, ResourceKind::Texture)?, v))
             }
-            None => None,
+        };
+        let mut colors = Vec::new();
+        for (i, (c, want)) in desc.colors.iter().zip(&want_colors).enumerate() {
+            let tex = self
+                .texture_desc(c.texture)
+                .map_err(|e| format!("color target {}: {}", i, e))?;
+            if !tex.render_target {
+                return Err(format!(
+                    "color target {} texture was not created as a render target",
+                    i
+                ));
+            }
+            if tex.format != *want {
+                return Err(format!(
+                    "color target {} is {:?}; the pipeline writes {:?} there",
+                    i, tex.format, want
+                ));
+            }
+            if c.clear.len() != 4 {
+                return Err(format!(
+                    "color target {} clear has {} values; it needs 4 (r, g, b, a)",
+                    i,
+                    c.clear.len()
+                ));
+            }
+            same_size(&format!("color target {}", i), &tex)?;
+            colors.push(ColorAttachment {
+                texture: self.resolve(c.texture, ResourceKind::Texture)?,
+                clear: c.clear.clone(),
+            });
+        }
+        let depth = match (&desc.depth, want_depth) {
+            (None, None) => None,
+            (Some(_), None) => {
+                return Err(
+                    "render pass has a depth target; the pipeline has no depth format".to_string(),
+                );
+            }
+            (None, Some(f)) => {
+                return Err(format!(
+                    "the pipeline needs a {:?} depth target; the render pass has none",
+                    f
+                ));
+            }
+            (Some(d), Some(f)) => {
+                let tex = self
+                    .texture_desc(d.texture)
+                    .map_err(|e| format!("depth target: {}", e))?;
+                if !tex.render_target {
+                    return Err(
+                        "depth target texture was not created as a render target".to_string()
+                    );
+                }
+                if tex.format != f {
+                    return Err(format!(
+                        "depth target is {:?}; the pipeline needs {:?}",
+                        tex.format, f
+                    ));
+                }
+                same_size("depth target", &tex)?;
+                Some((self.resolve(d.texture, ResourceKind::Texture)?, d.clear))
+            }
         };
         let mut draws = Vec::new();
-        for (vb, ib, n, inst) in spec.draws {
-            draws.push(Draw {
-                vertex_buffer: self.resolve(*vb, ResourceKind::Buffer)?,
-                index_buffer: self.resolve(*ib, ResourceKind::Buffer)?,
-                index_count: *n,
-                instances: *inst,
+        for d in &desc.draws {
+            draws.push(DrawCall {
+                vertex_buffer: self.resolve(d.vertex_buffer, ResourceKind::Buffer)?,
+                index_buffer: self.resolve(d.index_buffer, ResourceKind::Buffer)?,
+                index_count: d.index_count,
+                instances: d.instances,
             });
         }
         let pass = PassDesc {
             kind: PassKind::Render { pipeline: pid },
-            binds: self.resolve_binds(spec.binds)?,
+            binds: self.resolve_binds(&desc.binds)?,
             colors,
             depth,
             draws,
             dispatches: Vec::new(),
         };
-        self.backend.submit(&pass)
+        self.submit(&pass)
     }
 }
 
@@ -595,6 +819,47 @@ mod tests {
 
     fn device() -> Device {
         Device::new(Box::new(FakeBackend::hardware())).unwrap()
+    }
+
+    #[test]
+    fn a_storage_bind_over_the_binding_limit_is_an_error_before_submission() {
+        const WGSL: &str = "@compute @workgroup_size(1) fn main() {}";
+        let fake = FakeBackend::hardware().with_shader(
+            WGSL,
+            &[(
+                "main",
+                crate::fake::FakeEntry::Compute(crate::fake::FakeProgram::DoubleU32),
+            )],
+        );
+        let mut d = Device::new(Box::new(fake)).unwrap();
+        let s = d.create_shader(WGSL).unwrap();
+        let p = d.create_compute_pipeline(s, "main").unwrap();
+        let b = d.create_buffer("storage", 4096).unwrap();
+        let desc = DispatchDesc {
+            pipeline: p,
+            binds: vec![Bind {
+                group: 0,
+                binding: 0,
+                resource: b,
+            }],
+            groups: vec![(1, 1, 1)],
+            timed: false,
+        };
+        d.dispatch(&desc).unwrap();
+        // The buffer was legal when it was created; the limit the pass is submitted under is 1 KiB.
+        d.limits.max_storage_binding_size = 1024;
+        d.write_buffer(b, 0, &7u32.to_le_bytes()).unwrap();
+        let e = d.dispatch(&desc).unwrap_err();
+        assert!(
+            e.contains("4096 byte storage buffer") && e.contains("1024 byte storage binding limit"),
+            "{}",
+            e
+        );
+        assert_eq!(
+            d.read_buffer(b, 0, 4).unwrap(),
+            7u32.to_le_bytes(),
+            "the refused pass must not reach the backend"
+        );
     }
 
     #[test]

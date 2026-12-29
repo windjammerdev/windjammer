@@ -74,6 +74,7 @@ pub struct WgpuBackend {
     shaders: HashMap<u64, wgpu::ShaderModule>,
     compute: HashMap<u64, wgpu::ComputePipeline>,
     render: HashMap<u64, wgpu::RenderPipeline>,
+    samplers: HashMap<u64, wgpu::Sampler>,
 }
 
 /// The one `wgpu::Instance` of this process, created on first use and cloned (a cheap, `Send + Sync` handle to
@@ -365,6 +366,7 @@ impl WgpuBackend {
             shaders: HashMap::new(),
             compute: HashMap::new(),
             render: HashMap::new(),
+            samplers: HashMap::new(),
         })
     }
 
@@ -481,8 +483,7 @@ impl WgpuBackend {
         layout_of: &dyn Fn(u32) -> wgpu::BindGroupLayout,
     ) -> Result<Vec<(u32, wgpu::BindGroup)>, String> {
         let mut views: Vec<wgpu::TextureView> = Vec::new();
-        let mut samplers: Vec<wgpu::Sampler> = Vec::new();
-        // First pass creates owned views and samplers; second pass borrows them into entries.
+        // First pass creates owned views (and checks every resource is live); second pass borrows them into entries.
         for b in binds {
             match &b.target {
                 BindTarget::Texture(id) => views.push(
@@ -490,15 +491,15 @@ impl WgpuBackend {
                         .texture
                         .create_view(&wgpu::TextureViewDescriptor::default()),
                 ),
-                BindTarget::Sampler { filter, address } => {
-                    samplers.push(self.make_sampler(*filter, *address))
+                BindTarget::Sampler(id) => {
+                    self.sampler(*id)?;
                 }
                 BindTarget::Buffer(id) => {
                     self.buffer(*id)?;
                 }
             }
         }
-        let (mut vi, mut si) = (0usize, 0usize);
+        let mut vi = 0usize;
         let mut groups: BTreeMap<u32, Vec<wgpu::BindGroupEntry>> = BTreeMap::new();
         for b in binds {
             let resource = match &b.target {
@@ -509,10 +510,7 @@ impl WgpuBackend {
                     vi += 1;
                     wgpu::BindingResource::TextureView(&views[vi - 1])
                 }
-                BindTarget::Sampler { .. } => {
-                    si += 1;
-                    wgpu::BindingResource::Sampler(&samplers[si - 1])
-                }
+                BindTarget::Sampler(id) => wgpu::BindingResource::Sampler(self.sampler(*id)?),
             };
             groups
                 .entry(b.group)
@@ -535,6 +533,12 @@ impl WgpuBackend {
             ));
         }
         Ok(out)
+    }
+
+    fn sampler(&self, id: u64) -> Result<&wgpu::Sampler, String> {
+        self.samplers
+            .get(&id)
+            .ok_or_else(|| "sampler is not live".to_string())
     }
 
     fn make_sampler(&self, filter: Filter, address: Address) -> wgpu::Sampler {
@@ -883,7 +887,7 @@ impl Backend for WgpuBackend {
         Ok(id)
     }
 
-    fn create_render_pipeline(&mut self, d: &RenderPipelineDesc) -> Result<u64, String> {
+    fn create_render_pipeline(&mut self, d: &RenderPipelineSpec) -> Result<u64, String> {
         let mut attrs = Vec::new();
         let mut offset: u64 = 0;
         for (i, v) in d.vertex_layout.iter().enumerate() {
@@ -963,6 +967,13 @@ impl Backend for WgpuBackend {
             .map_err(|e| format!("render entry points `{}`/`{}`: {}", d.vs, d.fs, e))?;
         let id = self.fresh();
         self.render.insert(id, pipeline);
+        Ok(id)
+    }
+
+    fn create_sampler(&mut self, filter: Filter, address: Address) -> Result<u64, String> {
+        let sampler = self.scoped("create_sampler", |s| Ok(s.make_sampler(filter, address)))?;
+        let id = self.fresh();
+        self.samplers.insert(id, sampler);
         Ok(id)
     }
 
@@ -1096,6 +1107,9 @@ impl Backend for WgpuBackend {
             ResourceKind::RenderPipeline => {
                 self.render.remove(&id);
             }
+            ResourceKind::Sampler => {
+                self.samplers.remove(&id);
+            }
         }
     }
 
@@ -1109,6 +1123,7 @@ impl Backend for WgpuBackend {
         self.shaders.clear();
         self.compute.clear();
         self.render.clear();
+        self.samplers.clear();
     }
 
     fn live_resources(&self) -> u64 {
@@ -1116,6 +1131,7 @@ impl Backend for WgpuBackend {
             + self.textures.len()
             + self.shaders.len()
             + self.compute.len()
-            + self.render.len()) as u64
+            + self.render.len()
+            + self.samplers.len()) as u64
     }
 }

@@ -1,6 +1,10 @@
 #![allow(dead_code)]
 use wj_gpu::backend::*;
-use wj_gpu::{Device, FakeBackend, FakeEntry, FakeProgram};
+use wj_gpu::formats::{Address, Filter};
+use wj_gpu::{
+    Bind, ColorTarget, DepthTarget, Device, DispatchDesc, Draw, FakeBackend, FakeEntry,
+    FakeProgram, Handle, RenderPassDesc, RenderPipelineDesc,
+};
 
 pub fn info(name: &str, driver: &str, device_type: &str) -> AdapterInfo {
     AdapterInfo {
@@ -122,8 +126,11 @@ impl Backend for Permissive {
     fn create_compute_pipeline(&mut self, _s: u64, _e: &str) -> Result<u64, String> {
         Ok(4)
     }
-    fn create_render_pipeline(&mut self, _d: &RenderPipelineDesc) -> Result<u64, String> {
+    fn create_render_pipeline(&mut self, _d: &RenderPipelineSpec) -> Result<u64, String> {
         Ok(5)
+    }
+    fn create_sampler(&mut self, _f: Filter, _a: Address) -> Result<u64, String> {
+        Ok(6)
     }
     fn submit(&mut self, _p: &PassDesc) -> Result<(), String> {
         self.reached += 1;
@@ -232,5 +239,86 @@ pub fn real_device() -> Option<Device> {
             "WJ_REQUIRE_GPU=1 but wj_gpu was built without the wgpu-backend feature"
         );
         None
+    }
+}
+
+pub fn strings(names: &[&str]) -> Vec<String> {
+    names.iter().map(|s| s.to_string()).collect()
+}
+
+pub fn binds(entries: &[(u32, u32, Handle)]) -> Vec<Bind> {
+    entries
+        .iter()
+        .map(|&(group, binding, resource)| Bind {
+            group,
+            binding,
+            resource,
+        })
+        .collect()
+}
+
+/// A one-dispatch compute pass.
+pub fn compute(
+    pipeline: Handle,
+    entries: &[(u32, u32, Handle)],
+    groups: (u32, u32, u32),
+) -> DispatchDesc {
+    DispatchDesc {
+        pipeline,
+        binds: binds(entries),
+        groups: vec![groups],
+        timed: false,
+    }
+}
+
+/// A render pipeline of one `float32x3` attribute into one `rgba8unorm` target, no depth, triangle list, back culling.
+pub fn render_pipeline(
+    shader: Handle,
+    vertex_entry: &str,
+    fragment_entry: &str,
+) -> RenderPipelineDesc {
+    RenderPipelineDesc {
+        shader,
+        vertex_entry: vertex_entry.to_string(),
+        fragment_entry: fragment_entry.to_string(),
+        vertex_layout: strings(&["float32x3"]),
+        colors: strings(&["rgba8unorm"]),
+        depth: None,
+        topology: "triangle-list".to_string(),
+        cull: "back".to_string(),
+    }
+}
+
+/// A render pass with every color target cleared to `clear`, no binds, untimed.
+pub fn render_pass(
+    pipeline: Handle,
+    colors: &[Handle],
+    clear: [f64; 4],
+    depth: Option<(Handle, f32)>,
+    draws: &[(Handle, Handle, u32, u32)],
+) -> RenderPassDesc {
+    RenderPassDesc {
+        pipeline,
+        binds: Vec::new(),
+        colors: colors
+            .iter()
+            .map(|&texture| ColorTarget {
+                texture,
+                clear: clear.to_vec(),
+            })
+            .collect(),
+        depth: depth.map(|(texture, clear)| DepthTarget { texture, clear }),
+        draws: draws
+            .iter()
+            .map(
+                |&(vertex_buffer, index_buffer, index_count, instances)| Draw {
+                    vertex_buffer,
+                    index_buffer,
+                    index_count,
+                    instances,
+                },
+            )
+            .collect(),
+        timed: false,
     }
 }
