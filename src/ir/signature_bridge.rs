@@ -19,8 +19,8 @@ pub fn bare_wj_formal_type(sig: &FunctionSignature, param_idx: usize) -> Option<
 }
 
 /// Build a `SafetyType` from a parser `Type`, extracting ownership from reference
-/// wrappers when present and falling back to analyzer ownership mode otherwise.
-pub fn safety_type_from_parser_type(ty: &Type, fallback_mode: Option<OwnershipMode>) -> SafetyType {
+/// wrappers when present; a type written without one is passed by `bare_mode` (owned when there is none).
+pub fn safety_type_from_parser_type(ty: &Type, bare_mode: Option<OwnershipMode>) -> SafetyType {
     let (base, ownership) = match ty {
         Type::Reference(inner) => (
             parser_type_to_base_type(inner),
@@ -32,7 +32,7 @@ pub fn safety_type_from_parser_type(ty: &Type, fallback_mode: Option<OwnershipMo
         ),
         other => {
             let base = parser_type_to_base_type(other);
-            let ownership = fallback_mode
+            let ownership = bare_mode
                 .map(ownership_mode_to_owned)
                 .unwrap_or(OwnedType::Owned);
             (base, ownership)

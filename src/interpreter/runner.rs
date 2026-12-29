@@ -241,7 +241,7 @@ pub fn run_path_with(path: &Path, args: Vec<String>, opts: RunOptions) -> i32 {
     };
     match run_entry(&entry, args, EntryOptions { run: opts, ..EntryOptions::default() }) {
         RunOutcome::Exited(code) => code,
-        RunOutcome::NeedsCompiled(_) => unreachable!("fallback disabled"),
+        RunOutcome::NeedsCompiled(_) => unreachable!("only returned when `can_compile` is set"),
     }
 }
 
@@ -321,15 +321,16 @@ pub enum RunOutcome {
     /// The program ran (or failed) in the interpreter; this is its exit status.
     Exited(i32),
     /// The program uses a registry-unsupported feature, detected at load time before anything ran
-    /// (see `preflight.rs`); the caller should run it compiled. Only returned when `fallback` is set.
+    /// (see `preflight.rs`); the caller should run it compiled. Only returned when `can_compile` is set.
     NeedsCompiled(RuntimeError),
 }
 
 /// How `run_entry` runs a program.
 #[derive(Default)]
 pub struct EntryOptions {
-    /// Return [`RunOutcome::NeedsCompiled`] on a preflight hit instead of printing the error.
-    pub fallback: bool,
+    /// The caller can run the program compiled: return [`RunOutcome::NeedsCompiled`] on a preflight hit instead of
+    /// printing the error.
+    pub can_compile: bool,
     /// Bridge library and the `extern fn`s it provides (ADR-0023), built by the CLI.
     pub host: Option<(PathBuf, Vec<super::host_bridge::ExternSig>)>,
     /// Crate host for the program's Rust crate calls (ADR-0031), built by the CLI.
@@ -344,7 +345,13 @@ pub struct EntryOptions {
 pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutcome {
     let entry = entry.to_path_buf();
     with_big_stack(move || {
-        let EntryOptions { fallback, host, crates, hot, run: opts } = opts;
+        let EntryOptions {
+            can_compile,
+            host,
+            crates,
+            hot,
+            run: opts,
+        } = opts;
         crate::debug_env::phase("interp-start");
         let mut it = Interpreter::new();
         crate::debug_env::phase("interp-new");
@@ -419,7 +426,7 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         }
         crate::debug_env::phase("interp-setup");
         if let Err(e) = it.load_program_at(&entry) {
-            if fallback && super::preflight::is_preflight(&e) {
+            if can_compile && super::preflight::is_preflight(&e) {
                 return RunOutcome::NeedsCompiled(e);
             }
             report_failure(&e, exit_code_for(&e), opts.json_errors);
@@ -428,7 +435,7 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         crate::debug_env::phase("load");
         // `extern fn`s nothing serves: the default `wj run` picks the compiled path (it links them) before any effect; an
         // interpreted run proceeds, warns here, and traps at a call that executes
-        if fallback {
+        if can_compile {
             if let Some((_, e)) = it.unbridged_externs.first() {
                 return RunOutcome::NeedsCompiled(e.clone());
             }
@@ -452,7 +459,7 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         crate::debug_env::phase("main");
         if it.jit_debug {
             eprintln!("{}", it.fast.line());
-            eprintln!("{}", it.fallback.line());
+            eprintln!("{}", it.jit_misses.line(&it.walked));
         }
         if let Some(p) = &opts.result_json {
             let (steps, effect_calls, output_bytes) = it.usage();

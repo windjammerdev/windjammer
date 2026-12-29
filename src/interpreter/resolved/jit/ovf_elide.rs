@@ -70,6 +70,7 @@ use crate::interpreter::engine::Interpreter;
 use crate::interpreter::int::IntTy;
 use crate::interpreter::resolved::osr::SlotKind;
 use crate::parser::{BinaryOp, CompoundOp, Expression, Literal, Pattern, Statement, UnaryOp};
+use crate::stdlib_surface::core_method::{is_method, VecMethod};
 use cranelift_codegen::ir::InstBuilder;
 
 /// The loop's bound: a local, an unsuffixed integer literal, or `v.len()` of a local `v`.
@@ -176,8 +177,9 @@ impl Lo<'_, '_> {
         let Statement::Let { pattern, mutable, value, .. } = s else { return };
         let fixed = (!*mutable && matches!(pattern, Pattern::Identifier(_))) || mutant(self.it, "ovflenmut");
         let is_len = match value {
-            Expression::MethodCall { object, method, arguments, type_args: None, .. } if method == "len" && arguments.is_empty() => {
-                len_call.is_some_and(|o| std::ptr::eq(o, *object)) || mutant(self.it, "ovflenname")
+            Expression::MethodCall { object, method, .. } => {
+                len_call.is_some_and(|o| std::ptr::eq(o, *object))
+                    || (mutant(self.it, "ovflenname") && is_method(method, VecMethod::Len))
             }
             _ => false,
         };
@@ -237,10 +239,17 @@ fn candidate(it: &Interpreter, cond: E, body: &'static [S]) -> Option<Cand> {
         }
         let bound = match right {
             Expression::Identifier { name: e, .. } if e != name => Bound::Var(e.as_str()),
-            Expression::Literal { value: Literal::Int(k), .. } => Bound::Lit(*k),
-            Expression::MethodCall { object: Expression::Identifier { name: v, .. }, method, arguments, type_args: None, .. }
-                if method == "len" && arguments.is_empty() && v != name =>
-            {
+            Expression::Literal {
+                value: Literal::Int(k),
+                ..
+            } => Bound::Lit(*k),
+            Expression::MethodCall {
+                object: Expression::Identifier { name: v, .. },
+                method,
+                arguments,
+                type_args: None,
+                ..
+            } if is_method(method, VecMethod::Len) && arguments.is_empty() && v != name => {
                 Bound::Len(v.as_str())
             }
             _ => continue,

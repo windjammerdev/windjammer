@@ -103,8 +103,9 @@ pub struct Module {
     pub const_types: HashMap<String, &'static Type>,
     /// The `consts` declared `const`: values, not places (SPEC-ITEM-005), unlike a `static`.
     pub const_values: HashSet<String>,
-    /// Names a function-body `use` added on top of this module (lookups fall through to `fallback`).
-    pub fallback: Option<usize>,
+    /// Set for the module of a function-body `use`: the module that function is in, which answers for every name the
+    /// `use` does not bind.
+    pub overlay_of: Option<usize>,
     /// Standard-library modules glob-imported here (`use std::log::*`), as `std::log`.
     pub std_globs: Vec<String>,
 }
@@ -241,9 +242,11 @@ pub struct Interpreter {
     pub(crate) fast: FastHits,
     /// The buffer `push_str("${..}")` formats into (`strfast.rs`): taken for the statement, returned cleared; empty while a nested statement holds it.
     pub(crate) fmt_scratch: String,
-    /// How often the resolved engine left its compiled form for a slower one (reported with `WJ_JIT_DEBUG`, so a
-    /// gate can hold each count where it is: a fallback that grows is a regression no output shows).
-    pub(crate) fallback: Fallbacks,
+    /// How often machine code gave way to a slower form (reported with `WJ_JIT_DEBUG`, so a
+    /// gate can hold each count where it is: one that grows is a regression no output shows).
+    pub(crate) jit_misses: JitMisses,
+    /// What the resolved engine left to the tree walker (same report, same gate).
+    pub(crate) walked: Walked,
     /// Statement registries of compiled code (`resolved/osr.rs`), alive as long as the code is.
     pub(crate) osr_regs: Vec<Rc<super::resolved::osr::Reg>>,
     /// Machine code of hot integer functions (ADR-0020 step 7, `--features jit`).
@@ -423,7 +426,8 @@ impl Interpreter {
             gpu: Default::default(),
             fast: FastHits::default(),
             fmt_scratch: String::new(),
-            fallback: Fallbacks::default(),
+            jit_misses: JitMisses::default(),
+            walked: Walked::default(),
             #[cfg(feature = "jit")]
             jit: None,
             subprocesses: HashMap::new(),
@@ -696,7 +700,7 @@ impl Module {
             consts: HashMap::new(),
             const_types: HashMap::new(),
             const_values: HashSet::new(),
-            fallback: None,
+            overlay_of: None,
             std_globs: Vec::new(),
         }
     }
@@ -871,16 +875,21 @@ macro_rules! fast_hits_counters {
 }
 fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide jitcalls jitreuse);
 
-/// Counts of the slower paths the resolved engine took (`WJ_JIT_DEBUG`'s `[fallback]` line). Every one is correct,
-/// so no output shows it; `tests/interpreter_fallbacks_test.rs` holds each kernel's counts to its ledger.
+/// What the resolved engine left to the tree walker, counted (`WJ_JIT_DEBUG` prints it with [`JitMisses`]).
 #[derive(Default, Debug, Clone, Copy)]
-pub(crate) struct Fallbacks {
+pub(crate) struct Walked {
     /// Statements and expressions run as walker islands inside compiled code.
     pub(crate) island: u64,
     /// Calls the resolved engine ran in the tree walker (the callee is not compiled, or the call deopted).
-    pub(crate) walkercall: u64,
+    pub(crate) calls: u64,
     /// Compiled calls whose arguments did not have the compiled frame's types (run in the walker).
     pub(crate) deopt: u64,
+}
+
+/// Counts of the slower paths the machine code took. Every one is correct, as those of [`Walked`] are, so no output
+/// shows it; `tests/interpreter_fallbacks_test.rs` holds each kernel's counts of both to its ledger.
+#[derive(Default, Debug, Clone, Copy)]
+pub(crate) struct JitMisses {
     /// Loop classifications machine code refused (outside the subset, or too many classifications).
     pub(crate) jitrefused: u64,
     /// Machine-code units given up after too many failed checks.
@@ -889,12 +898,12 @@ pub(crate) struct Fallbacks {
     pub(crate) jitexit: u64,
 }
 
-impl Fallbacks {
+impl JitMisses {
     /// The `[fallback]` line of `WJ_JIT_DEBUG`.
-    pub(crate) fn line(&self) -> String {
+    pub(crate) fn line(&self, walked: &Walked) -> String {
         format!(
             "[fallback] island {} walkercall {} deopt {} jitrefused {} jitdead {} jitexit {}",
-            self.island, self.walkercall, self.deopt, self.jitrefused, self.jitdead, self.jitexit
+            walked.island, walked.calls, walked.deopt, self.jitrefused, self.jitdead, self.jitexit
         )
     }
 }

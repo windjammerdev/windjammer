@@ -321,14 +321,14 @@ impl Interpreter {
                     (c.name.clone(), c.file.clone(), c.parent)
                 };
                 let m = self.new_module(&name, file, parent);
-                // a snapshot of what the module binds (statics stay in the module: `fallback`)
+                // a snapshot of what the module binds (statics stay in the module: `overlay_of`)
                 let (funcs, imports, children, globs) = {
                     let c = &self.modules[cur];
                     (c.funcs.clone(), c.imports.clone(), c.children.clone(), c.std_globs.clone())
                 };
                 let o = &mut self.modules[m];
                 (o.funcs, o.imports, o.children, o.std_globs) = (funcs, imports, children, globs);
-                o.fallback = Some(cur);
+                o.overlay_of = Some(cur);
                 // `self::x` / `super::x` in the path mean the enclosing module's, not this overlay's
                 let was_loading = std::mem::replace(&mut self.project_loading, false);
                 let r = self.register_use(m, path, alias);

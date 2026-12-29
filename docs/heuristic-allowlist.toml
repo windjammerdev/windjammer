@@ -234,8 +234,6 @@
 
 "src/ir/receiver_type.rs" = 1
 
-"src/ir/shadow.rs" = 1
-
 "src/ir/taint.rs" = 2
 
 "src/type_inference/float_inference/type_helpers.rs" = 5
@@ -371,8 +369,4 @@
 
 "src/codegen/rust/stdlib_method_traits.rs" = 2
 
-"src/codegen/rust/variable_analysis/collection_element_inference.rs" = 4
-
 "src/ir/explain/params.rs" = 2
-
-"src/ir/signature_bridge.rs" = 2

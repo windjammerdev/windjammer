@@ -50,30 +50,27 @@ fn concrete_vec_element_from_sig(sig: &FunctionSignature, arg_index: usize) -> O
             candidates.push(ty);
         }
     }
-    let mut fallback = None;
-    for ty in candidates {
-        let Some(elem) = CodeGenerator::peeled_collection_element_type(ty) else {
-            continue;
-        };
-        if matches!(elem, Type::Float) {
-            continue;
-        }
-        let concrete = matches!(
+    let elements: Vec<&Type> = candidates
+        .into_iter()
+        .filter_map(CodeGenerator::peeled_collection_element_type)
+        .filter(|elem| !matches!(elem, Type::Float))
+        .collect();
+    // of the parameter's declared types, the first that fixes a number's width, else the first
+    let fixes_width = |elem: &Type| {
+        matches!(
             elem,
             Type::Custom(n)
                 if matches!(
                     n.as_str(),
                     "u64" | "u32" | "u16" | "u8" | "i32" | "i16" | "i8" | "usize" | "f32"
                 )
-        ) || matches!(elem, Type::Int32 | Type::Uint);
-        if concrete {
-            return Some(elem.clone());
-        }
-        if fallback.is_none() {
-            fallback = Some(elem.clone());
-        }
-    }
-    fallback
+        ) || matches!(elem, Type::Int32 | Type::Uint)
+    };
+    elements
+        .iter()
+        .find(|elem| fixes_width(elem))
+        .or(elements.first())
+        .map(|elem| (*elem).clone())
 }
 
 fn sequence_element(t: Type) -> Option<Type> {
@@ -469,5 +466,45 @@ impl<'ast> CodeGenerator<'ast> {
             return self.infer_expression_type(arg_expr);
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn callee(formal: Type, emitted: Type) -> FunctionSignature {
+        FunctionSignature {
+            name: "median".into(),
+            formal_param_types: vec![formal],
+            param_types: vec![emitted],
+            param_ownership: vec![OwnershipMode::Borrowed],
+            return_type: None,
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: false,
+            is_extern: false,
+            emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: None,
+        }
+    }
+
+    /// The parameter has two declared types, the source's and the emitted one: the one that fixes a number's width gives
+    /// the element, in either place, and the source's does when neither or both do.
+    #[test]
+    fn the_declared_type_that_fixes_a_width_gives_the_element() {
+        let list = |name: &str| Type::Vec(Box::new(Type::Custom(name.into())));
+        let element = |formal, emitted| concrete_vec_element_from_sig(&callee(formal, emitted), 0);
+        let is = |name: &str| Some(Type::Custom(name.into()));
+        assert_eq!(element(list("u64"), list("T")), is("u64"));
+        assert_eq!(element(list("T"), list("u64")), is("u64"));
+        assert_eq!(element(list("T"), list("Row")), is("T"));
+        assert_eq!(element(list("u16"), list("u64")), is("u16"));
+        assert_eq!(
+            element(Type::Vec(Box::new(Type::Float)), list("Row")),
+            is("Row")
+        );
+        assert_eq!(element(Type::Int, Type::Int), None);
     }
 }

@@ -303,7 +303,7 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
         None => {
             let sig = sig_of(it, b, &reg, &refs, counter);
             if site.units.borrow().list.len() >= MAX_SIGS {
-                it.fallback.jitrefused += 1;
+                it.jit_misses.jitrefused += 1;
                 site.dead.set(true);
                 return None;
             }
@@ -363,7 +363,7 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                     Some(Rc::new(u))
                 }
                 Err(why) => {
-                    it.fallback.jitrefused += 1;
+                    it.jit_misses.jitrefused += 1;
                     debug(it, site, &format!("outside the subset: {why}"));
                     None
                 }
@@ -494,7 +494,7 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
         write(it, b + sp.slot, reg.kind(sp.slot), make_struct(sp, &buf), sp.fresh);
     }
     if !e.planned {
-        it.fallback.jitexit += 1;
+        it.jit_misses.jitexit += 1;
         if it.jit_debug && unit.unplanned.get() < 3 {
             let at = e.path.last().and_then(|l| l.list.get(l.idx)).and_then(|s| loc(s)).map(|l| format!("{}:{}", l.file.display(), l.line)).unwrap_or_default();
             eprintln!("[jit] failed check at {at}");
@@ -502,7 +502,7 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
         let n = unit.unplanned.get() + 1;
         unit.unplanned.set(n);
         if n >= MAX_UNPLANNED {
-            it.fallback.jitdead += 1;
+            it.jit_misses.jitdead += 1;
             unit.dead.set(true);
             debug(it, site, "too many failed checks: back to the closures");
         }

@@ -94,7 +94,7 @@ impl Interpreter {
             return Ok(Some(r));
         }
         // a function-body `use` overlay falls through to the module it was written in
-        if let Some(fb) = self.modules[module].fallback {
+        if let Some(fb) = self.modules[module].overlay_of {
             return self.resolve_in(fb, segs);
         }
         // `use std::log::*`: a bare name that is a function of a glob-imported std module
@@ -893,8 +893,15 @@ impl Interpreter {
     }
 
     /// The tree walker's call (also the resolved engine's fallback when a compiled call deopts).
-    pub(crate) fn call_func_walk(&mut self, f: &Rc<FuncDef>, args: Vec<Value>, self_val: Option<Value>, targs: &[Type], expected: Option<Type>) -> R {
-        self.fallback.walkercall += self.engine_resolved as u64;
+    pub(crate) fn call_func_walk(
+        &mut self,
+        f: &Rc<FuncDef>,
+        args: Vec<Value>,
+        self_val: Option<Value>,
+        targs: &[Type],
+        expected: Option<Type>,
+    ) -> R {
+        self.walked.calls += self.engine_resolved as u64;
         if f.decorators.iter().any(|d| d.name == "durable") {
             return self.call_durable(f, args, self_val, targs, expected); // journaled steps (ADR-0021 E4), tree-walked
         }

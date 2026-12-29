@@ -234,7 +234,7 @@ impl Interpreter {
             let mut m = Some(module);
             std::iter::from_fn(move || {
                 let cur = m?;
-                m = self.modules[cur].fallback;
+                m = self.modules[cur].overlay_of;
                 Some(cur)
             })
         };
