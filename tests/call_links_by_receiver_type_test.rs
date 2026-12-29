@@ -326,3 +326,36 @@ fn main() {
     fs::write(tmp.path().join("p.wj"), source).unwrap();
     prints(tmp.path(), "p.wj", "-2999999960 -2999999959\n");
 }
+
+/// What the name alone used to say of a std method still holds, now by the receiver's type: a method call leaves an `int`
+/// an `i64`, and a list whose elements are only read stays lent, as does a struct that holds a shared pointer.
+#[test]
+fn a_std_method_leaves_the_width_and_the_loan() {
+    let source = "use std::sync::{Arc, Mutex}
+struct User { name: string, age: int }
+struct Counter { count: Arc<Mutex<int>> }
+fn names(users: Vec<User>) -> Vec<string> {
+    let mut out = Vec::new()
+    for user in users { out.push(user.name.clone()) }
+    out
+}
+fn value(c: Counter) -> int { match c.count.lock() { Ok(n) => *n, Err(_) => 0 } }
+fn main() {
+    let users = [User { name: \"a\", age: 1 }]
+    let mut n = 3000000000
+    n = n + 1
+    println(\"${names(users).len()} ${users.len()} ${n.to_string()}\")
+    for i in 0..2 { println(i.to_string()) }
+    println(\"${value(Counter { count: Arc::new(Mutex::new(5)) })}\")
+}
+";
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("p.wj"), source).unwrap();
+    prints(tmp.path(), "p.wj", "1 1 3000000001\n0\n1\n5\n");
+    let (ok, stdout, stderr) = wj(tmp.path(), &["build", "--no-cargo", "-o", "out", "p.wj"]);
+    assert!(ok, "{stdout}{stderr}");
+    let rust = fs::read_to_string(tmp.path().join("out/p.rs")).unwrap();
+    for lent in ["users: &Vec<User>", "c: &Counter", "in 0_i64..2_i64"] {
+        assert!(rust.contains(lent), "`{lent}` is not in\n{rust}");
+    }
+}

@@ -443,18 +443,20 @@ pub fn extract_struct_field_types(
     result
 }
 
-/// `Trait::method` of every method the traits in `items` declare (nested modules included).
-pub fn trait_method_keys(items: &[crate::parser::Item]) -> Vec<String> {
-    let keys = items.iter().flat_map(|item| match item {
-        crate::parser::Item::Trait { decl, .. } => decl
-            .methods
-            .iter()
-            .map(|m| format!("{}::{}", decl.name, m.name))
-            .collect(),
-        crate::parser::Item::Mod { items, .. } => trait_method_keys(items),
-        _ => Vec::new(),
-    });
-    keys.collect()
+/// `keys` with `Trait::method` of every method that the traits in `items` declare (nested modules included), sorted.
+pub fn with_trait_methods(mut keys: Vec<String>, items: &[crate::parser::Item]) -> Vec<String> {
+    for item in items {
+        match item {
+            crate::parser::Item::Trait { decl, .. } => {
+                keys.extend(decl.methods.iter().map(|m| format!("{}::{}", decl.name, m.name)));
+            }
+            crate::parser::Item::Mod { items, .. } => keys = with_trait_methods(keys, items),
+            _ => {}
+        }
+    }
+    keys.sort();
+    keys.dedup();
+    keys
 }
 
 /// Tuple-variant payload types of every enum a program declares (nested modules included), for `metadata.json`.

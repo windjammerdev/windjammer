@@ -1573,7 +1573,18 @@ impl<'ast> Analyzer<'ast> {
         let Some(recv) = self.infer_receiver_type_base(object, func) else {
             return false;
         };
-        if crate::type_classification::is_stdlib_collection_or_wrapper(&Type::Custom(recv.clone()))
+        // a type std declares (`user.name.len()` on a `string`, `c.count.load(..)` on an `Arc`) is no port of the program
+        let held = match object {
+            Expression::FieldAccess { object, field, .. } => self
+                .infer_receiver_type_base(object, func)
+                .and_then(|owner| self.lookup_struct_fields_for_type(&owner)?.get(field)),
+            _ => None,
+        };
+        if held.is_some_and(crate::type_classification::is_stdlib_collection_or_wrapper)
+            || super::core_types::shared_core_surface().declares_type(&recv)
+            || crate::type_classification::is_stdlib_collection_or_wrapper(&Type::Custom(
+                recv.clone(),
+            ))
         {
             return false;
         }

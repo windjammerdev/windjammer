@@ -385,10 +385,7 @@ pub fn build_project_with_config(
                     }
                 }
             }
-            local_keys.extend(crate::metadata::trait_method_keys(&program.items));
-            local_keys.sort();
-            local_keys.dedup();
-            for name in local_keys {
+            for name in crate::metadata::with_trait_methods(local_keys, &program.items) {
                 let sig = post_codegen
                     .get_signature(&name)
                     .or_else(|| registry.get_signature(&name));

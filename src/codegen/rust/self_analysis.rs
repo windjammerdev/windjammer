@@ -8,7 +8,6 @@
 // - Mutate struct fields
 // - Modify self parameters
 // - Modify variables
-//
 // These functions are used by the ownership inference system to determine
 // whether methods need `&self`, `&mut self`, or `self` parameters.
 use crate::analyzer::{OwnershipMode, ReceiverTypes, SignatureRegistry};

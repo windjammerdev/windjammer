@@ -457,7 +457,8 @@ impl Put for Grid { fn put(self, k: int) -> int { k } }
     merge_file_skeleton_into_crate(&mut meta, std::path::Path::new("lib.wj"), &program);
     let name = meta.functions.get("Grid::put").unwrap().clone();
     meta.functions.insert("Named::name".into(), FunctionSignature { has_self_receiver: true, is_trait_method: true, ..name });
-    assert_eq!(trait_method_keys(&program.items), ["Named::name", "Put::put"]);
+    let keys = with_trait_methods(vec!["Table::top".to_string()], &program.items);
+    assert_eq!(keys, ["Named::name", "Put::put", "Table::top"]);
 
     let tmp = tempfile::TempDir::new().unwrap();
     std::fs::write(tmp.path().join("metadata.json"), serde_json::to_string(&meta).unwrap()).unwrap();

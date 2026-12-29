@@ -80,20 +80,17 @@ impl<'ast> Analyzer<'ast> {
         self.raise_trait_params_where(program, registry, |_| true)
     }
 
-    /// The same for the library-wide trait methods, for the traits `program` itself declares: the file's own analysis
-    /// gave its callers the raised formals, so the trait must be generated with them.
-    pub fn raise_params_of_own_traits(
+    /// [`Self::infer_trait_signatures_from_impls`] for the library-wide trait methods. The traits `program` itself declares
+    /// also get the formals their impls raise: the file's own analysis gave them to its callers, so the traits must be
+    /// generated with them.
+    pub fn infer_library_trait_signatures(
         &mut self,
         program: &Program<'ast>,
         registry: &SignatureRegistry,
-    ) {
-        let declares = |name: &str| {
-            program
-                .items
-                .iter()
-                .any(|i| matches!(i, Item::Trait { decl, .. } if decl.name == name))
-        };
+    ) -> Result<(), String> {
+        let declares = |name: &str| program.items.iter().any(|i| matches!(i, Item::Trait { decl, .. } if decl.name == name));
         self.raise_trait_params_where(program, registry, declares);
+        self.infer_trait_signatures_from_impls(program, registry)
     }
 
     fn raise_trait_params_where(

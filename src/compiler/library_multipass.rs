@@ -689,9 +689,8 @@ pub(crate) fn build_library_multipass(
         }
 
         for program in &parsed_programs {
-            shared_analyzer.raise_params_of_own_traits(program, global_registry.as_ref());
             if let Err(e) =
-                shared_analyzer.infer_trait_signatures_from_impls(program, global_registry.as_ref())
+                shared_analyzer.infer_library_trait_signatures(program, global_registry.as_ref())
             {
                 crate::neprintln!("Cross-file trait inference warning: {}", e);
             }
