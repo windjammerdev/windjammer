@@ -102,9 +102,7 @@ pub fn file_url(path: &Path) -> String {
 /// a Windjammer string literal, where a raw `C:\Users\...` makes `\U` an escape. A no-op on Unix.
 fn forward_slashes(path: &Path) -> String {
     let text = path.display().to_string();
-    text.strip_prefix(r"\\?\")
-        .unwrap_or(&text)
-        .replace('\\', "/")
+    text.strip_prefix(r"\\?\").unwrap_or(&text).replace('\\', "/")
 }
 
 /// `path` spelled for a TOML basic string ("...") in a generated `wj.toml` or `Cargo.toml`.
@@ -116,7 +114,5 @@ pub fn path_to_toml_string(path: &Path) -> String {
 /// characters the lexer reads specially in a string escaped (`"` as `\"`, and `$` as `$$` since `${` starts an interpolation).
 /// Only those two need it: the lexer's other escapes start with the `\` that is already gone, and a bare `{` is plain text.
 pub fn path_to_wj_string_literal(path: &Path) -> String {
-    forward_slashes(path)
-        .replace('"', "\\\"")
-        .replace('$', "$$")
+    forward_slashes(path).replace('"', "\\\"").replace('$', "$$")
 }
