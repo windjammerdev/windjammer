@@ -437,7 +437,7 @@ impl<'ast> CodeGenerator<'ast> {
         let name = match t {
             Type::Int => "int",
             Type::Int32 => "i32",
-            Type::Uint => "u32",
+            Type::Uint => "u64",
             Type::Custom(n) => n.as_str(),
             _ => return None,
         };
