@@ -11,7 +11,8 @@
 #   contain TRUNK.
 #   --exclude is repeatable (default .config). It names a literal path relative
 #   to the repository top level, whatever the current directory; globs and
-#   pathspec magic (any of * ? [ or a leading :) exit 2. Excludes are meant for
+#   pathspec magic (any of * ? [ \ or a leading :) exit 2. A trailing / is
+#   stripped. Excludes are meant for
 #   config roots only: an excluded path is never compared, so excluding code
 #   hides it from the decision. A type change at an excluded path (directory,
 #   file, symlink) counts as DIFFERS.
@@ -19,12 +20,15 @@
 #           ids are labels and may differ when hunk positions moved)
 #         "DIFFERS old=<id> new=<id>" plus range-diff or file list, exit 1
 #         usage error, git error, merge conflict, merge bases that disagree,
-#         empty approved change, git older than 2.40: exit 2
-# Whitespace counts (git patch-id --verbatim, needs git 2.40 or newer; older git
-# exits 2 instead of falling back to the whitespace-blind --stable).
+#         empty approved change, git older than 2.42: exit 2
+# Whitespace counts (git patch-id --verbatim needs git 2.40; merge-tree
+# --attr-source needs 2.42, so that is the minimum; older git exits 2 instead of
+# falling back to the whitespace-blind --stable).
 # Excluded paths are not compared; their changed lines and names are listed.
 set -u
 export GIT_NO_REPLACE_OBJECTS=1
+# Caller pathspec switches would change what the excludes match.
+unset GIT_ICASE_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_LITERAL_PATHSPECS
 
 die() { echo "ERROR: $*" >&2; exit 2; }
 
@@ -39,9 +43,12 @@ while [ $# -gt 0 ]; do
 done
 [ "${#args[@]}" -ge 2 ] && [ "${#args[@]}" -le 3 ] || die "usage: $0 [--exclude PATHSPEC]... OLD_HEAD NEW_HEAD [TRUNK]"
 [ "${#excludes[@]}" -gt 0 ] || excludes=(.config)
-for e in "${excludes[@]}"; do
+for i in "${!excludes[@]}"; do
+  e=${excludes[$i]}
+  while [ "${#e}" -gt 1 ] && [ "${e%/}" != "$e" ]; do e=${e%/}; done
+  excludes[$i]=$e
   case "$e" in
-    ''|:*|*'*'*|*'?'*|*'['*) die "--exclude takes a literal config path, not a glob or pathspec magic: '$e'" ;;
+    ''|:*|*'*'*|*'?'*|*'['*|*'\'*) die "--exclude takes a literal config path, not a glob or pathspec magic: '$e'" ;;
   esac
 done
 old_in=${args[0]}
@@ -53,8 +60,8 @@ g() { git "$@"; }
 ver=$(g --version) || die "cannot run git"
 set -- $(printf '%s\n' "$ver" | sed 's/[^0-9.]*\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/')
 [ "$#" -eq 2 ] || die "cannot parse git version: $ver"
-if [ "$1" -lt 2 ] || { [ "$1" -eq 2 ] && [ "$2" -lt 40 ]; }; then
-  die "git 2.40 or newer is required for patch-id --verbatim (found: $ver)"
+if [ "$1" -lt 2 ] || { [ "$1" -eq 2 ] && [ "$2" -lt 42 ]; }; then
+  die "git 2.42 or newer is required (merge-tree --attr-source; patch-id --verbatim) (found: $ver)"
 fi
 
 top=$(g rev-parse --show-toplevel) || die "not inside a git repository"
@@ -103,7 +110,13 @@ if [ -z "$new_diff" ]; then new_id=empty; else new_id=$(pid "$new_diff") || die 
 info_attr=$(g rev-parse --git-path info/attributes) || die "git rev-parse failed"
 if [ -s "$info_attr" ]; then die "local $info_attr is set; it can change merge results, remove it"; fi
 empty_tree=$(g hash-object -t tree /dev/null) || die "git hash-object failed"
-mt() { GIT_ATTR_NOSYSTEM=1 g -c core.attributesFile=/dev/null --attr-source="$empty_tree" merge-tree --write-tree "$@"; }
+# The reviewer's own merge settings must not change the merged tree either:
+# renormalize (with autocrlf) rewrites line endings, renames=false turns a
+# rename/delete into a clean merge, directoryRenames moves new files, and a low
+# renameLimit disables rename detection. Explicit merge.* values also win over
+# the diff.renames and diff.renameLimit fallbacks.
+MERGE_PINS=(-c merge.renormalize=false -c merge.renames=true -c merge.directoryRenames=conflict -c merge.renameLimit=7000)
+mt() { GIT_ATTR_NOSYSTEM=1 g -c core.attributesFile=/dev/null "${MERGE_PINS[@]}" --attr-source="$empty_tree" merge-tree --write-tree "$@"; }
 # Criss-cross history has several merge bases. The virtual base (no
 # --merge-base) and each single base can merge differently, and the approved
 # diff shows only one of them, so every merge must give the same tree.

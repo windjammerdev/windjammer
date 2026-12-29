@@ -35,6 +35,7 @@ case "\${PIC_SHIM:-}:\$1" in
   patchid:patch-id) exit 1 ;;
   patchempty:patch-id) cat >/dev/null; exit 0 ;;
   oldver:--version) echo "git version 2.39.0"; exit 0 ;;
+  oldver41:--version) echo "git version 2.41.0"; exit 0 ;;
 esac
 exec "$real_git" "\$@"
 SHIM
@@ -145,7 +146,9 @@ want "j: patch-id failure exits 2" 2 "ERROR*patch-id failed*"
 
 # (k) git older than 2.40 exits 2, no fallback
 out=$(PIC_SHIM=oldver PATH="$tmp/shim:$PATH" "$script" "$old" "$new_a" trunk 2>&1); rc=$?
-want "k: git older than 2.40 exits 2" 2 "ERROR*2.40*"
+want "k: git older than 2.42 exits 2" 2 "ERROR*2.42*"
+out=$(PIC_SHIM=oldver41 PATH="$tmp/shim:$PATH" "$script" "$old" "$new_a" trunk 2>&1); rc=$?
+want "k2: git 2.41 exits 2 (--attr-source needs 2.42)" 2 "ERROR*2.42*"
 
 # (l) a replace ref on the dirty head must not hide its real content
 git replace "$new_b" "$new_a"
@@ -287,6 +290,78 @@ want "s2: pathspec-magic exclude exits 2" 2 "*ERROR*literal config path*"
 run --exclude '.config' "$old" "$new_a" trunk
 want "s3: literal exclude still carries, new id shown" 0 "CARRY patch-id=* new=*"
 
+
+# (t) the reviewer's own merge settings must not change the merged tree
+r8="$tmp/repo8"; git init -q "$r8" && cd "$r8" || exit 2
+git config core.autocrlf false
+git checkout -q -b trunk; printf 'a\nb\nc\n' > h.txt; git add -A; git commit -qm base
+git checkout -q -b feat; printf 'a\nPR\nc\n' > h.txt; git commit -qam pr; t_old=$(git rev-parse HEAD)
+git checkout -q trunk; printf 'a\r\nb\r\nc\r\n' > h.txt; git commit -qam "trunk: CRLF"
+git checkout -q -b new trunk; printf 'a\nPR\nc\n' > h.txt; git commit -qam "PR line, trunk CRLF dropped"
+git merge -q -s ours --no-edit feat >/dev/null 2>&1; t_new=$(git rev-parse HEAD)
+run "$t_old" "$t_new" trunk
+want "t0: line-ending revert does not merge cleanly (default config)" 2 "*ERROR*merge cleanly*"
+git config merge.renormalize true; git config core.autocrlf true
+run "$t_old" "$t_new" trunk
+want "t1: merge.renormalize=true with autocrlf does not carry a line-ending revert" 2 "*ERROR*merge cleanly*"
+git config --unset merge.renormalize; git config core.autocrlf false
+
+r9="$tmp/repo9"; git init -q "$r9" && cd "$r9" || exit 2
+git checkout -q -b trunk; mkdir dir; printf '1\n2\n3\n' > dir/a; printf 'x\ny\n' > dir/b; git add -A; git commit -qm base
+git checkout -q -b feat; printf 'new\n' > dir/c; git add -A; git commit -qm pr; u_old=$(git rev-parse HEAD)
+git checkout -q trunk; git mv dir newdir; git commit -qm "trunk renames dir"
+git checkout -q -b new trunk; mkdir -p newdir; printf 'new\n' > newdir/c; git add -A; git commit -qm "PR file moved"; u_new=$(git rev-parse HEAD)
+run "$u_old" "$u_new" trunk
+want "t2: directory rename is not followed (default config)" 2 "*ERROR*merge cleanly*"
+git config merge.directoryRenames true
+run "$u_old" "$u_new" trunk
+want "t3: merge.directoryRenames=true does not change the answer" 2 "*ERROR*merge cleanly*"
+git config --unset merge.directoryRenames
+git checkout -q -b feat2 trunk~1; git rm -q dir/a; git commit -qm "pr deletes a"; u_old2=$(git rev-parse HEAD)
+git checkout -q -b new2 trunk; git commit -q --allow-empty -m keep; u_new2=$(git rev-parse HEAD)
+run "$u_old2" "$u_new2" trunk
+want "t4: rename/delete conflict exits 2 (default config)" 2 "*ERROR*merge cleanly*"
+git config merge.renames false
+run "$u_old2" "$u_new2" trunk
+want "t5: merge.renames=false does not hide a rename/delete conflict" 2 "*ERROR*merge cleanly*"
+git config --unset merge.renames; git config diff.renames false
+run "$u_old2" "$u_new2" trunk
+want "t6: diff.renames=false is covered by merge.renames=true" 2 "*ERROR*merge cleanly*"
+git config --unset diff.renames
+# rename limit: inexact renames are skipped past the limit, so a rename/delete
+# conflict would turn into a clean merge
+r10="$tmp/repo10"; git init -q "$r10" && cd "$r10" || exit 2
+git checkout -q -b trunk; mkdir dir; for n in 1 2 3; do seq 1 $((n+20)) > dir/f$n; done; git add -A; git commit -qm base
+git checkout -q -b feat; git rm -q dir/f1 dir/f2; git commit -qm "pr deletes two"; v_old=$(git rev-parse HEAD)
+git checkout -q trunk; git mv dir newdir; for n in 1 2 3; do git mv newdir/f$n newdir/g$n; echo more >> newdir/g$n; done; git commit -qam "trunk renames files and edits"
+git checkout -q -b new trunk; git commit -q --allow-empty -m keep; v_new=$(git rev-parse HEAD)
+run "$v_old" "$v_new" trunk
+want "t7: inexact rename/delete conflict exits 2 (default config)" 2 "*ERROR*merge cleanly*"
+git config merge.renameLimit 1; git config diff.renameLimit 1
+run "$v_old" "$v_new" trunk
+want "t8: merge.renameLimit=1 does not hide a rename/delete conflict" 2 "*ERROR*merge cleanly*"
+
+# (u) caller pathspec switches must not widen the excludes
+cd "$r" || exit 2
+git checkout -q -b feat-u "$new_a"; ub=$(echo evil | git hash-object -w --stdin); git update-index --add --cacheinfo "100644,$ub,.CONFIG/z"; git commit -qm "case-variant dir"
+u_head=$(git rev-parse HEAD)
+run "$old" "$u_head" trunk
+want "u0: a case-variant directory is a real change" 1 "DIFFERS old=*"
+for v in GIT_ICASE_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_LITERAL_PATHSPECS; do
+  out=$(env "$v=1" "$script" "$old" "$u_head" trunk 2>&1); rc=$?
+  want "u: $v in the environment is ignored" 1 "DIFFERS old=*"
+done
+
+# (v) excludes: a backslash is refused, a trailing slash is stripped
+run --exclude '.con\fig' "$old" "$new_a" trunk
+want "v: backslash exclude exits 2" 2 "*ERROR*literal config path*"
+git checkout -q -b feat-v "$new_a"; rm .config/c.toml; ln -s ../g.txt .config/c.toml; git add -A; git commit -qm "child becomes symlink"
+v_head=$(git rev-parse HEAD)
+run --exclude '.config/' "$old" "$v_head" trunk
+want "v2: trailing-slash exclude compares the root, not its first child" 0 "CARRY patch-id=*"
+run --exclude '.config//' "$old" "$v_head" trunk
+want "v3: repeated trailing slashes are stripped" 0 "CARRY patch-id=*"
+
 if [ "$fails" -ne 0 ]; then echo "selftest: $fails failure(s)"; exit 1; fi
 echo "selftest: all cases passed"
 
@@ -307,7 +382,7 @@ mutant always-carry        's/^if \[ "\$same_rc" -eq 0 \]; then/if true; then/'
 mutant swallow-diff-error  's/|| die "git diff failed (new)"/|| true/'
 mutant pid-zeros-on-fail   's/|| die "patch-id failed (old)"/|| old_id=000000000000/; s/|| die "patch-id failed (new)"/|| new_id=000000000000/'
 mutant no-replace-export   's/^export GIT_NO_REPLACE_OBJECTS=1$/:/'
-mutant no-version-check    's/-lt 40/-lt 0/'
+mutant no-version-check    's/-lt 42/-lt 0/'
 mutant cwd-relative-specs  's/^cd "\$top" .*$/:/; s/^specs=(.*$/specs=(.)/'
 mutant allow-empty-old     's/^if \[ -z "\$old_diff" \]; then/if false; then/'
 mutant skip-ancestor-check 's/^if \[ "\$rc" -eq 1 \]; then die "NEW_HEAD.*$/:/'
@@ -324,5 +399,13 @@ mutant no-glob-refusal     's/^    .*) die "--exclude takes a literal.*$/    :) 
 mutant no-info-attr-guard  's/^if \[ -s "\$info_attr" \]; then die.*$/:/'
 mutant no-type-check       's/if \[ "\$m1" != "\$m2" \]; then same_rc=1; fi/:/'
 mutant no-exclude          's/specs+=(":(top,exclude)\$e")/:/'
+mutant no-renormalize-pin  's/-c merge.renormalize=false //'
+mutant no-renames-pin      's/ -c merge.renames=true//'
+mutant no-dirrenames-pin   's/ -c merge.directoryRenames=conflict//'
+mutant no-renamelimit-pin  's/ -c merge.renameLimit=7000//'
+mutant no-pathspec-unset   's/^unset GIT_ICASE_PATHSPECS.*$/:/'
+mutant version-2-40        's/-lt 42/-lt 40/'
+mutant no-backslash-refusal 's/|\*.\\.\*) die/) die/'
+mutant no-slash-strip      's/^  while \[ "\${#e}".*$/  :/'
 if [ "$mfails" -ne 0 ]; then echo "must-fail: $mfails mutant(s) not killed"; exit 1; fi
 echo "must-fail: all mutants killed"
