@@ -150,7 +150,8 @@ fn main() {
 }
 
 /// Mutant: pass `ReturnPosition::Tail` to the branches of every `if` (not the `if`'s own position)
-/// -> WJ0027 on the non-tail `if` branch `self.entities.pop()`.
+/// -> WJ0027 on the non-tail `if` branch `self.entities.pop()`. The `else` is `Some(0)`, not `None`:
+/// the Rust backend emits a discarded bare `None;`, which rustc refuses (E0282), a separate defect.
 #[test]
 fn midbody_if_branch_is_not_the_implicit_return() {
     assert_valid_with_parity(
@@ -158,7 +159,7 @@ fn midbody_if_branch_is_not_the_implicit_return() {
 pub struct Store { entities: Vec<i64>, }
 impl Store {
     pub fn drain_one(self, c: bool) -> Vec<u8>? {
-        if c { self.entities.pop() } else { None }
+        if c { self.entities.pop() } else { Some(0) }
         Some(Vec::new())
     }
 }
@@ -201,7 +202,7 @@ fn main() {
 /// Mutant: constrain every `match` arm to the return type (`return_type` in place of
 /// `implicit_return` in the `Statement::Match` arm) -> WJ0027 "match arm return".
 /// Check and interpreter only: the Rust backend does not yet compile a value `match` in statement
-/// position (it emits no `;`, rustc E0308), a separate backend defect.
+/// position (it emits no `;` after the `match`, so rustc refuses it with E0308), a separate defect.
 #[test]
 fn midbody_match_arm_is_not_the_implicit_return() {
     let tmp = TempDir::new().unwrap();
