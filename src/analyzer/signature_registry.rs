@@ -819,13 +819,6 @@ impl SignatureRegistry {
             .and_then(|g| g.get_signature(name))
     }
 
-    /// Check if a key exists in this registry's own `signatures` map (not the
-    /// fallback chain).  Used by codegen to distinguish locally-registered
-    /// signatures from those inherited through `global_fallback`.
-    pub fn has_signature_locally(&self, name: &str) -> bool {
-        self.signatures.contains_key(name)
-    }
-
     /// Baseline signature from `global_fallback` when a local entry shadows it.
     /// Used for runtime-std auto-borrow: WJ `.wj` stubs declare owned formals while
     /// the scanned Rust runtime API takes `&T`.
@@ -2077,7 +2070,10 @@ mod tests {
             vec![OwnershipMode::Borrowed, OwnershipMode::Owned],
             "layered merge must not overlay importer [true,true] over fallback mixed formals"
         );
-        assert!(!local.has_signature_locally("require_nonempty"));
+        assert!(
+            !local.signatures.contains_key("require_nonempty"),
+            "the merge must not add a local entry over the fallback"
+        );
     }
 
     #[test]

@@ -52,7 +52,7 @@ fn placement(e: &EffectRef, grant: Option<&Grant>) -> &'static str {
             Ok(()) => "runtime guard",
             Err(_) => "denied",
         },
-        Resource::Lit(s) => match g.check(&e.kind, Some(s)) {
+        Resource::Lit(s) => match super::violations::check_literal(g, &e.kind, Some(s)) {
             Ok(()) => "proven",
             Err(_) => "denied",
         },
