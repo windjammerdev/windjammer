@@ -3,9 +3,28 @@
 //! The programs of `tests/move_prediction` mark each wrong move with `// WJ0007` at the end of its line; rustc rejects
 //! exactly those (E0382), and builds the ones under `accepted/`.
 
-#[path = "common/stages.rs"]
-mod stages;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// `wj <args>` on one program of `tests/move_prediction`, with a cache root of its own.
+fn wj(args: &[&str], file: &Path) -> Output {
+    let cache = tempfile::tempdir().unwrap();
+    Command::new(env!("CARGO_BIN_EXE_wj"))
+        .args(args)
+        .arg(file)
+        .current_dir(file.parent().unwrap())
+        .env("WJ_CARGO_TARGET_ROOT", cache.path())
+        .env("WJ_NO_STALE_WARN", "1")
+        .env_remove("WJ_ERROR_FORMAT")
+        .output()
+        .unwrap()
+}
+
+fn text(out: &Output) -> String {
+    [&out.stdout, &out.stderr]
+        .map(|s| String::from_utf8_lossy(s))
+        .concat()
+}
 
 fn program(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -16,16 +35,8 @@ fn program(name: &str) -> PathBuf {
 /// The lines `wj check` reports WJ0007 at, in order; any other error fails the test.
 fn refused_lines(name: &str) -> Vec<usize> {
     let file = program(name);
-    let ran = stages::wj(
-        file.parent().unwrap(),
-        &["check", &file.to_string_lossy()],
-        &[],
-    );
-    let said = format!(
-        "{}{}",
-        String::from_utf8_lossy(&ran.out.stdout),
-        ran.stderr()
-    );
+    let out = wj(&["check"], &file);
+    let said = text(&out);
     let mut lines = Vec::new();
     let mut all = said.lines();
     while let Some(l) = all.next() {
@@ -40,7 +51,7 @@ fn refused_lines(name: &str) -> Vec<usize> {
             lines.push(at.unwrap_or_else(|| panic!("{name}: a move without a place: {said}")));
         }
     }
-    assert_eq!(ran.out.status.success(), lines.is_empty(), "{name}: {said}");
+    assert_eq!(out.status.success(), lines.is_empty(), "{name}: {said}");
     lines.sort_unstable();
     lines
 }
@@ -67,21 +78,13 @@ fn a_value_moved_into_the_loop_list_of_an_inner_loop_is_refused_before_it_runs()
     assert_eq!(marked_lines(name).len(), 1);
     refuses_the_marked_moves(name, 1);
     let file = program(name);
-    let ran = stages::wj(
-        file.parent().unwrap(),
-        &["run", "--interpret", &file.to_string_lossy()],
-        &[],
-    );
-    let said = format!(
-        "{}{}",
-        String::from_utf8_lossy(&ran.out.stdout),
-        ran.stderr()
-    );
+    let out = wj(&["run", "--interpret"], &file);
+    let said = text(&out);
     assert!(
-        !ran.out.status.success() && said.contains("WJ0007") && said.contains("`shared`"),
+        !out.status.success() && said.contains("WJ0007") && said.contains("`shared`"),
         "{said}"
     );
-    assert!(ran.out.stdout.is_empty(), "the program ran: {said}");
+    assert!(out.stdout.is_empty(), "the program ran: {said}");
 }
 
 #[test]
@@ -113,16 +116,12 @@ fn a_move_that_no_read_follows_is_accepted() {
     ] {
         assert_eq!(refused_lines(name), Vec::<usize>::new(), "{name}");
         let file = program(name);
-        let ran = stages::wj(
-            file.parent().unwrap(),
-            &["run", "--interpret", &file.to_string_lossy()],
-            &[],
-        );
+        let out = wj(&["run", "--interpret"], &file);
         assert_eq!(
-            String::from_utf8_lossy(&ran.out.stdout),
+            String::from_utf8_lossy(&out.stdout),
             want,
             "{name}: {}",
-            ran.stderr()
+            text(&out)
         );
     }
 }

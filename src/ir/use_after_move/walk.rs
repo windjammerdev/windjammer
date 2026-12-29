@@ -605,13 +605,10 @@ impl<'a, 'ast> Walk<'a, 'ast> {
             } => {
                 let place = self.place(target);
                 match &place {
-                    Some(_) if compound_op.is_none() => drop(self.take(
-                        value,
-                        Taken::Assigned {
-                            to: written(target),
-                        },
-                        None,
-                    )),
+                    Some(_) if compound_op.is_none() => {
+                        let to = written(target);
+                        self.take(value, Taken::Assigned { to }, None);
+                    }
                     _ => self.expression(value),
                 }
                 match place {
@@ -664,9 +661,11 @@ impl<'a, 'ast> Walk<'a, 'ast> {
                 ..
             } => {
                 match iterable {
-                    Expression::Array { elements, .. } => elements
-                        .iter()
-                        .for_each(|e| drop(self.take(e, Taken::LoopList, None))),
+                    Expression::Array { elements, .. } => {
+                        for e in elements {
+                            self.take(e, Taken::LoopList, None);
+                        }
+                    }
                     _ => self.expression(iterable),
                 }
                 let before = self.state.clone();
