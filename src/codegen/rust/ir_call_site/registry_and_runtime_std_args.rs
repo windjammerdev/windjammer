@@ -90,7 +90,7 @@ impl<'ast> CodeGenerator<'ast> {
                 return;
             }
         }
-        let Some(_rt) = receiver_type_name else {
+        let Some(rt) = receiver_type_name else {
             return;
         };
         let arg_count = user_arg_count.unwrap_or(arg_index + 1);
@@ -327,9 +327,7 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
             if let Some(global) = self.global_signature_registry.as_ref() {
-                let qualified = receiver_type_name
-                    .map(|rt| format!("{rt}::{method}"))
-                    .unwrap_or_else(|| method.to_string());
+                let qualified = format!("{rt}::{method}");
                 // The receiver's own `Type::method` only: the bare name is whatever free
                 // function or other type's method shares it, not this callee.
                 if let Some(gs) = global.get_signature(&qualified) {
