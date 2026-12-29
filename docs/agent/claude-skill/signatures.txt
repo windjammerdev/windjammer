@@ -1,7 +1,10 @@
 # The std forms docs/agent/claude-skill/SKILL.md teaches by signature. One `kind | name` per line, in the order
-# the skill shows them; `kind | name` is the key of an entry in agent_index/builtins.txt.
-# Only the selection lives here. The signatures themselves are copied from builtins.txt by
-# scripts/wj/skill_signatures.wj (`--write` refreshes the marked block in SKILL.md; a test fails on a stale block).
+# the skill shows them; `kind | name` is the key of an entry in agent_index/builtins.txt, the index `wj docs` serves.
+# Only the selection lives here. scripts/wj/skill_signatures.wj copies each signature from builtins.txt into the
+# marked block in SKILL.md (`--write`), and `--check` fails when the block is stale, when a key has no single
+# builtins.txt entry, or when the signature differs from the method's row in docs/std_surface.toml.
+# tests/agent_index_builtins_coverage_test.rs requires every key to be a method or intrinsic the interpreter registers.
+# Teach only canonical forms: a spelling in std_surface.toml's `removed` table (such as `unwrap_or`) has no row there.
 intrinsic | println
 string | split
 string | lines
@@ -10,6 +13,4 @@ Iterator | collect
 string | parse
 Vec | len
 Vec | sort_by_key
-Option | unwrap_or
-Result | unwrap_or
 HashMap | entry

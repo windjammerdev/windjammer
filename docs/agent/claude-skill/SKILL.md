@@ -32,19 +32,17 @@ Look first for: split and collect, process exit status, trait objects, recursive
 
 ## Signatures the rules rely on
 
-Copied from the compiler's own declarations; `wj docs <name>` shows the rest.
+Copied from `agent_index/builtins.txt`, the index `wj docs` serves, and checked against the canonical std surface; `wj docs <name>` shows the rest.
 
 <!-- skill-signatures:begin (generated from agent_index/builtins.txt by scripts/wj/skill_signatures.wj; do not edit) -->
 - intrinsic: `println(msg: string)`
-- string: `s.split(sep: string)`
-- string: `s.lines()`
-- string: `s.chars()`
-- Iterator: `xs.collect::<Vec<T>>()`
-- string: `s.parse::<int>() -> Result<int, E>`
+- string: `s.split(sep) -> Iter<string>`
+- string: `s.lines() -> Iter<string>`
+- string: `s.chars() -> Iter<char>`
+- Iterator: `it.collect() -> Vec<T>`
+- string: `s.parse::<T>() -> Result<T, string>`
 - Vec: `v.len() -> int`
 - Vec: `v.sort_by_key(|x| key)`
-- Option: `o.unwrap_or(default) -> T`
-- Result: `r.unwrap_or(default) -> T`
 - HashMap: `m.entry(k).or_insert(v)`
 <!-- skill-signatures:end -->
 
@@ -53,7 +51,7 @@ Copied from the compiler's own declarations; `wj docs <name>` shows the rest.
 - `println("${x}")`, never `println!`; `[1, 2]`, never `vec![]`; no `#[derive]`, no `&`/`&mut`, no `.iter()`,
   no `.unwrap()`/`.expect()`, no `"lit".to_string()`, no trailing `return`, no semicolons.
 - Mutation needs an explicit `let mut`; method receivers are plain `self` and mutation of it is inferred.
-- Use `int`/`float`/`string`; handle `Result`/`Option` with `match`, `?`, `unwrap_or`.
+- Use `int`/`float`/`string`; handle `Result`/`Option` with `match`, `?`, or a default: `x ?? d` (not `unwrap_or`).
 - `split`, `lines` and `chars` give an iterator, not a list; `.collect()` into a typed `Vec` before indexing or `.len()`:
 
 ```windjammer

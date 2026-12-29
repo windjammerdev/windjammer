@@ -19,4 +19,4 @@ claude mcp add windjammer -- windjammer-mcp
 
 `SKILL.md` is checked by CI (`tests/agent_docs_test.rs`) against the real CLI surface.
 
-The signature block in `SKILL.md` (between the `skill-signatures` markers) is generated, never edited by hand. `signatures.txt` lists which `agent_index/builtins.txt` entries the skill teaches; after changing either file run `wj run --interpret scripts/wj/skill_signatures.wj --write`. `--check` fails when the block is stale.
+The signature block in `SKILL.md` (between the `skill-signatures` markers) is generated, never edited by hand. `signatures.txt` lists which entries of `agent_index/builtins.txt`, the index `wj docs` serves, the skill teaches; after changing either file run `wj run --interpret scripts/wj/skill_signatures.wj --write`. `--check` fails when the block is stale or a taught signature differs from `docs/std_surface.toml`, and `tests/agent_index_builtins_coverage_test.rs` fails when a taught form is not registered by the interpreter.

@@ -76,14 +76,14 @@ Iterator | max | xs.max() -> Option<T> | largest element
 Iterator | max_by_key | xs.max_by_key(|x| key) -> Option<T> | element with the largest key
 Iterator | min_by_key | xs.min_by_key(|x| key) -> Option<T> | element with the smallest key
 Iterator | partition | xs.partition(|x| cond) -> (Vec, Vec) | split by predicate
-Iterator | collect | xs.collect::<Vec<T>>() | gather into a collection (also String, HashMap, HashSet, Result<Vec<T>, E>)
+Iterator | collect | it.collect() -> Vec<T> | gather into a list; the annotated target decides another collection: let s: HashSet<int> = it.collect() (also HashMap from pairs, string from chars or strings, Result<Vec<T>, E> from results)
 Iterator | step_by | xs.step_by(n: int) | every nth element
 string | len | s.len() -> int | byte length
 string | trim | s.trim() -> string | strip surrounding whitespace
-string | split | s.split(sep: string) | split on a separator
+string | split | s.split(sep) -> Iter<string> | the pieces between separators, lazily: for p in s.split(",") { .. }; a list: let parts = s.split(",").collect()
 string | split_whitespace | s.split_whitespace() | split on runs of whitespace
-string | lines | s.lines() | split into lines
-string | chars | s.chars() | iterate characters
+string | lines | s.lines() -> Iter<string> | the lines, without line endings
+string | chars | s.chars() -> Iter<char> | the characters
 string | contains | s.contains(pat: string) -> bool | substring test
 string | starts_with | s.starts_with(pat: string) -> bool | prefix test
 string | ends_with | s.ends_with(pat: string) -> bool | suffix test
@@ -92,7 +92,7 @@ string | to_uppercase | s.to_uppercase() -> string | upper-case copy
 string | to_lowercase | s.to_lowercase() -> string | lower-case copy
 string | repeat | s.repeat(n: int) -> string | repeat n times
 string | find | s.find(pat: string) -> Option<int> | byte index of first match
-string | parse | s.parse::<int>() -> Result<int, E> | parse a number; also ::<float>; write `s.parse::<int>() ?? 0` or `s.parse::<int>()?`, not `.unwrap()`
+string | parse | s.parse::<T>() -> Result<T, string> | parse a number or bool: `s.parse::<int>()?` or `s.parse::<int>() ?? 0`, not `.unwrap()`
 string | slice_from | s[from..] | tail of a string from a byte index, e.g. "hello"[1..] is "ello"
 string | push_str | s.push_str(t: string) | append (s must be `let mut`)
 string | is_empty | s.is_empty() -> bool | true if length is 0

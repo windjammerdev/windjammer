@@ -7,6 +7,8 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use windjammer::interpreter::builtins::{Kind, Registry};
+use windjammer::intrinsics::Intrinsic;
 
 const MODULES: &[(&str, &str)] = &[
     ("Char", "char"),
@@ -99,4 +101,100 @@ fn char_predicates_are_all_listed() {
     for name in ["is_uppercase", "is_lowercase", "is_alphanumeric", "is_whitespace", "is_ascii_digit"] {
         assert!(listed.contains(&("char".to_string(), name.to_string())), "char.{name} missing from builtins.txt");
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The agent skill's taught forms are real: every `kind | name` key in
+// docs/agent/claude-skill/signatures.txt is a method or intrinsic the interpreter registers.
+// scripts/wj/skill_signatures.wj holds the signatures against builtins.txt and docs/std_surface.toml;
+// this holds the keys against the interpreter itself, so a rename or removal there fails here even
+// when nobody touches builtins.txt.
+// ---------------------------------------------------------------------------------------------
+
+/// The interpreter receiver kinds whose own registrations hold a builtins.txt kind's methods.
+/// `registered()` scans source text and misses methods registered in a loop (`sort_by_key`), so
+/// this asks the registry: `methods_of` lists exactly what a kind registers, without the
+/// `Kind::Any` and iterator fall-throughs that `has_method` adds.
+fn interpreter_kinds(kind: &str) -> &'static [Kind] {
+    match kind {
+        "char" => &[Kind::Char],
+        "string" => &[Kind::Str],
+        "Vec" => &[Kind::Vec],
+        "int" => &[Kind::Int],
+        "float" => &[Kind::Float],
+        "Option" => &[Kind::Option],
+        "Result" => &[Kind::Result],
+        "HashMap" => &[Kind::Map],
+        "HashSet" => &[Kind::Set],
+        // the sequence methods are registered once on `Kind::Iter` (lists, sets, maps and ranges share them)
+        "Iterator" => &[Kind::Iter, Kind::Vec],
+        _ => &[],
+    }
+}
+
+fn taught_keys() -> Vec<(String, String)> {
+    let path = root().join("docs/agent/claude-skill/signatures.txt");
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let (kind, name) = l
+                .split_once(" | ")
+                .expect("taught entries are `kind | name`");
+            (kind.trim().to_string(), name.trim().to_string())
+        })
+        .collect()
+}
+
+/// The keys the interpreter does not register, as `kind | name`.
+fn unregistered(registry: &Registry, keys: &[(String, String)]) -> Vec<String> {
+    keys.iter()
+        .filter(|(kind, name)| {
+            let known = if kind == "intrinsic" {
+                Intrinsic::from_call_name(name).is_some()
+            } else {
+                interpreter_kinds(kind).iter().any(|k| {
+                    registry
+                        .methods_of(*k)
+                        .iter()
+                        .any(|(n, _)| *n == name.as_str())
+                })
+            };
+            !known
+        })
+        .map(|(kind, name)| format!("{kind} | {name}"))
+        .collect()
+}
+
+#[test]
+fn skill_taught_forms_are_registered_by_the_interpreter() {
+    let registry = Registry::standard();
+    let keys = taught_keys();
+    assert!(
+        !keys.is_empty(),
+        "docs/agent/claude-skill/signatures.txt teaches no forms"
+    );
+    let missing = unregistered(&registry, &keys);
+    assert!(
+        missing.is_empty(),
+        "the agent skill teaches forms the interpreter does not register (renamed or removed?): {missing:?}; \
+         fix docs/agent/claude-skill/signatures.txt and agent_index/builtins.txt, then run \
+         `wj run --interpret scripts/wj/skill_signatures.wj --write`"
+    );
+    // red: a renamed method, a renamed intrinsic and an unknown kind are each reported
+    let planted: Vec<(String, String)> = [
+        ("Vec", "length"),
+        ("intrinsic", "printline"),
+        ("Vect", "len"),
+    ]
+    .iter()
+    .map(|(k, n)| (k.to_string(), n.to_string()))
+    .collect();
+    assert_eq!(
+        unregistered(&registry, &planted),
+        ["Vec | length", "intrinsic | printline", "Vect | len"],
+        "the check must report unregistered keys"
+    );
 }
