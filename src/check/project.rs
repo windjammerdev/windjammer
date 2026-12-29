@@ -162,8 +162,13 @@ fn resolve_files<'a>(root: &Path, parsed: &[&'a Parsed]) -> (resolve::ResolvedPr
         root
     };
     let paths = module_paths(root, base, parsed);
-    let inputs: Vec<ParsedFile<'_>> =
-        parsed.iter().zip(&paths).map(|(p, module)| ParsedFile::new(module.clone(), Path::new(&p.file).to_path_buf(), &p.program)).collect();
+    let inputs: Vec<ParsedFile<'_>> = parsed
+        .iter()
+        .zip(&paths)
+        .map(|(p, module)| {
+            ParsedFile::new(module.clone(), Path::new(&p.file).to_path_buf(), &p.program)
+        })
+        .collect();
     (typed_resolve(&inputs, &[], None), base.to_path_buf(), paths)
 }
 
