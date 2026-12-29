@@ -107,7 +107,12 @@ fn judge(
 /// `GpuBytes` listed in `@auto(..)`: `@auto` names Rust traits to derive, and `GpuBytes` is none, so the struct would
 /// get no `to_bytes` and rustc would refuse a `#[derive(GpuBytes)]`. Refused here, with a machine-applicable fix that
 /// takes the name out of `@auto(..)` and writes `@derive(GpuBytes)` on the line above.
-fn in_auto(decl: &StructDecl<'_>, nth: usize, listed: &Expression<'_>, loc: &Locator<'_>) -> Diagnostic {
+fn in_auto(
+    decl: &StructDecl<'_>,
+    nth: usize,
+    listed: &Expression<'_>,
+    loc: &Locator<'_>,
+) -> Diagnostic {
     let name = &decl.name;
     let written = match listed {
         Expression::Identifier { name, .. } => name.as_str(),
@@ -115,7 +120,9 @@ fn in_auto(decl: &StructDecl<'_>, nth: usize, listed: &Expression<'_>, loc: &Loc
     };
     let mut d = Diagnostic::error(
         "WJ0017",
-        format!("trait bound not satisfied: `{name}: {DERIVE_NAME}` cannot be asked for in `@auto(..)`"),
+        format!(
+            "trait bound not satisfied: `{name}: {DERIVE_NAME}` cannot be asked for in `@auto(..)`"
+        ),
     );
     let at = loc
         .word(&listed.location(), written)
@@ -128,7 +135,9 @@ fn in_auto(decl: &StructDecl<'_>, nth: usize, listed: &Expression<'_>, loc: &Loc
             None => d = d.with_note(label),
         },
     }
-    d = d.with_help(format!("write `@derive({DERIVE_NAME})` above the struct and drop `{written}` from `@auto(..)`"));
+    d = d.with_help(format!(
+        "write `@derive({DERIVE_NAME})` above the struct and drop `{written}` from `@auto(..)`"
+    ));
     match at.and_then(|sp| move_to_derive(loc.ix, &sp)) {
         Some(edits) => d.with_fix(Fix {
             description: format!("move `{written}` from `@auto(..)` to `@derive({DERIVE_NAME})`"),
@@ -161,7 +170,10 @@ fn move_to_derive(six: &SourceIndex<'_>, sp: &Span) -> Option<Vec<Edit>> {
         return None;
     };
     let line_start = before.rfind('\n').map_or(0, |i| i + 1);
-    let indent: String = text[line_start..].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    let indent: String = text[line_start..]
+        .chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .collect();
     let line_start_at_auto = text[line_start..start].trim_start().starts_with('@');
     if !line_start_at_auto {
         return None;
