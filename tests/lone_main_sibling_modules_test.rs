@@ -147,7 +147,9 @@ fn imported_i32_constant_keeps_its_declared_width_in_a_lone_build() {
     assert!(t.contains("4 72"), "wrong output:\n{t}");
 }
 
-/// A sibling's `pub const LABEL: string = "grid"` passed where a `String` is required is owned, as in a project build.
+/// A sibling's `pub const LABEL: string = "grid"` returned from a function whose result is a `string` (an owned
+/// `String`) is owned (`LABEL.to_string()`), as in a project build; without the constant's declared type the tail
+/// is the `&'static str` itself and rustc rejects it.
 #[test]
 fn imported_string_constant_is_owned_where_a_string_is_required_in_a_lone_build() {
     let d = tempfile::tempdir().unwrap();
@@ -155,10 +157,10 @@ fn imported_string_constant_is_owned_where_a_string_is_required_in_a_lone_build(
     write(
         d.path(),
         "main.wj",
-        "use crate::grid::LABEL\n\nfn show(s: string) -> int {\n    s.len()\n}\n\nfn main() {\n    println(\"${show(LABEL)}\")\n}\n",
+        "use crate::grid::LABEL\n\nfn label() -> string {\n    LABEL\n}\n\nfn main() {\n    println(\"${label()}\")\n}\n",
     );
     let o = run_compiled(d.path());
     let t = text(&o);
     assert!(o.status.success(), "{t}");
-    assert!(t.lines().any(|l| l.trim() == "4"), "wrong output:\n{t}");
+    assert!(t.lines().any(|l| l.trim() == "grid"), "wrong output:\n{t}");
 }
