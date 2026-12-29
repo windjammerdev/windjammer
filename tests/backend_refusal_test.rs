@@ -408,3 +408,68 @@ fn the_raw_text_is_still_there_for_those_who_ask() {
         assert!(said.text.contains("E0308"), "{args:?}:\n{}", said.text);
     }
 }
+
+const WIDGET: &str = "pub struct Widget {\n    n: i64,\n}\nimpl Widget {\n    pub fn new(n: i64) -> Widget {\n        Widget { n }\n    }\n    pub fn size(&self) -> i64 {\n        self.n\n    }\n}\n";
+
+/// A package that uses the Rust library `widget` beside it, of which it declares nothing.
+fn with_a_library(name: &str, main: &str, edit: &str) -> Case {
+    let case = Case::new(name, "", edit);
+    for (file, text) in [
+        ("p/wj.toml", "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\nwidget = { path = \"../widget\" }\n"),
+        ("p/src/main.wj", main),
+        ("widget/Cargo.toml", "[package]\nname = \"widget\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        ("widget/src/lib.rs", WIDGET),
+    ] {
+        let path = case.dir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    std::fs::remove_file(case.main()).unwrap();
+    case
+}
+
+const USES_WIDGET: &str = "use widget::Widget\n\nfn double(n: int) -> int {\n    let twice = n * 2\n    twice\n}\n\nfn main() {\n    let w = Widget::new(\"three\")\n    println(\"${w.area()} ${double(4)}\")\n}\n";
+
+#[test]
+fn a_wrong_use_of_an_undeclared_library_item_is_not_the_compilers() {
+    let case = with_a_library("refusal-library", USES_WIDGET, "");
+    for args in [
+        &["run", "--compiled", "p"][..],
+        &["build", "p", "-o", "out"][..],
+        &["build", "p", "-o", "out", "--check"][..],
+    ] {
+        let t = case.wj(args).text;
+        assert!(t.contains(&header("WJ0003")), "{args:?}:\n{t}");
+        assert!(t.contains(&header("WJ0015")), "{args:?}:\n{t}");
+        assert!(!t.contains("WJ0099"), "{args:?} blames the compiler:\n{t}");
+        for item in ["Widget::new", "Widget::area"] {
+            let why = format!("has no declaration of `{item}` from the library `widget`");
+            assert!(t.contains(&why), "{args:?}: no `{why}`:\n{t}");
+        }
+    }
+    assert!(case.reports().is_empty());
+}
+
+#[test]
+fn a_defect_in_a_program_that_uses_a_library_is_the_compilers() {
+    let good = USES_WIDGET
+        .replace("\"three\"", "3 as i64")
+        .replace("area", "size");
+    let ok = with_a_library("refusal-library-ok", &good, "").wj(&["run", "--compiled", "p"]);
+    assert!(ok.ok, "{}", ok.text);
+    let case = with_a_library("refusal-library-defect", &good, WRONG_TYPE);
+    let t = case.wj(&["run", "--compiled", "p"]).text;
+    assert!(t.contains(&header("WJ0099")), "{t}");
+    assert!(!t.contains(&header("WJ0003")), "{t}");
+}
+
+#[test]
+fn a_generator_that_says_what_it_lacks_keeps_its_words() {
+    let plant = "1i\\\ncompile_error!(\"missing boundary signature for `a::b`\");\n";
+    let case = Case::new("refusal-missing", CLEAN, plant);
+    for args in COMPILING {
+        let t = case.wj(args).text;
+        assert!(t.contains("WJ0098"), "{args:?}:\n{t}");
+        assert!(!t.contains("WJ0099"), "{args:?}:\n{t}");
+    }
+}

@@ -98,8 +98,9 @@ pub struct Mapping {
     pub wj_column: usize,
 }
 
-/// A method call the front end leaves to the compiled build: the compiler does not know the type of the value the
-/// method is called on, so it cannot tell whether the call is right. Rust's type check of the generated code decides.
+/// A method call the front end may leave to the compiled build: the compiler does not know the type of the value the
+/// method is called on, or has no declaration of the method, so it cannot tell whether the call is right. Rust's type
+/// check of the generated code decides.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct OpenCall {
     /// The type whose `impl` or `extend` block holds the calling function; `None` for a free function.
@@ -107,6 +108,9 @@ pub struct OpenCall {
     pub in_type: Option<String>,
     /// The function that makes the call.
     pub function: String,
+    /// The value's type when it is known by name and no declaration of the method is; `None` when the type is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_type: Option<String>,
     pub method: String,
     /// Line of the call in the Windjammer file (1-indexed); `None` when only the enclosing text's place is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]

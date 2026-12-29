@@ -77,6 +77,8 @@ program (`src/cli/backend_refusal.rs`, ADR-0042 section 3):
 | the check refuses it | the rustc errors, translated to `.wj` source and WJ codes (`src/error_mapper.rs`, `src/diagnostics/rustc_text.rs`), `origin: "rustc_mapped"` |
 | the check accepts it | `WJ0099`, `origin: "internal"`: a bug in the compiler. The translation stays as a description: the message in parentheses, its help and the code it reads as (`backend.reads_as` in JSON). No fix is offered |
 | the check accepts it, and the error is at a method call on a value whose type the compiler does not know | the translated error, with a note that says why it comes from the compiled build. The check leaves these calls open instead of guessing; the code generator records them in the `.rs.map` file |
+| the check accepts it, and the error is at a use of a Rust library item that no signature surface declares | the same: the check has nothing to judge the use by |
+| the code generator lacks a signature and says so in the generated code | `WJ0098`, as before |
 
 An internal error names a report file: the program, the generated code and what the backend said, under
 `<cache root>/reports/` (one per program, newest 64 kept, removed by `wj cache prune`). Nothing is sent anywhere.

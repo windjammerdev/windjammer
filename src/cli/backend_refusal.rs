@@ -4,11 +4,13 @@
 //! `wj run --verify`) reports a refusal through [`report`]. The front end is asked first ([`super::check::accepts`]): a program it
 //! refuses keeps the translated errors, a program it accepts met a bug in the compiler (`diagnostics::backend_refusal`).
 
-use crate::diagnostics::backend_refusal::{at_open_call, internal_error, place, Place, INTERNAL};
+use crate::diagnostics::backend_refusal::{at_unjudged, internal_error, place, Place, INTERNAL};
 use crate::diagnostics::rustc_map::{self, SourceCache};
-use crate::diagnostics::{Diagnostic, Severity};
+use crate::diagnostics::{codes, Category, Diagnostic, Severity};
 use crate::error_mapper::{DiagnosticLevel, ErrorMapper, WindjammerDiagnostic};
 use crate::module_system::{GENERATED_LIB_RS_HEADER, GENERATED_MOD_RS_HEADER};
+use crate::package::rust_surface::{self, RustCrates};
+use crate::package::Entry;
 use crate::source_map::SourceMap;
 use std::path::{Path, PathBuf};
 
@@ -69,6 +71,9 @@ pub fn report(built: &Built<'_>, cargo_output: &str) -> Refusal {
             accepted,
         };
     }
+    let libraries = crate::check::effects::manifest_path(built.source)
+        .and_then(|m| m.parent().map(|dir| rust_surface::load(dir, Entry::Run)))
+        .unwrap_or_default();
     let mut attached = None;
     let mut out = Vec::new();
     let mut first = true;
@@ -78,9 +83,13 @@ pub fn report(built: &Built<'_>, cargo_output: &str) -> Refusal {
             out.push(d);
             continue;
         };
-        let Place { at, in_function } = open_calls_near(&file, error);
-        if let Some(call) = at {
-            out.push(at_open_call(d, &call));
+        if says_what_is_missing(&d) {
+            out.push(d);
+            continue;
+        }
+        let Place { at, in_function } = unjudged_near(&file, error, &libraries);
+        if let Some(what) = at {
+            out.push(at_unjudged(d, &what));
             continue;
         }
         if first {
@@ -147,23 +156,35 @@ fn map_of(rust_file: &Path) -> PathBuf {
     rust_file.with_extension("rs.map")
 }
 
-fn open_calls_near(file: &Path, error: &WindjammerDiagnostic) -> Place {
-    let Ok(map) = SourceMap::load_from_file(map_of(file)) else {
-        return Place::default();
-    };
+/// An internal error of its own code: the generator refused to guess and wrote what it lacks (`WJ0098`, a signature).
+fn says_what_is_missing(d: &Diagnostic) -> bool {
+    d.code != INTERNAL && codes::lookup(&d.code).is_some_and(|i| i.category == Category::Internal)
+}
+
+/// Where the error lies with respect to what the front end does not judge: the calls the generator listed in the line
+/// map, and the items of Rust libraries that no surface declares.
+fn unjudged_near(file: &Path, error: &WindjammerDiagnostic, libraries: &RustCrates) -> Place {
     let Ok(rust) = std::fs::read_to_string(file) else {
         return Place::default();
     };
-    let Some(primary) = error.generated_spans.iter().find(|s| s.is_primary) else {
+    let spans = &error.generated_spans;
+    let Some(primary) = spans.iter().find(|s| s.is_primary) else {
         return Place::default();
     };
-    let here: Vec<_> = error
-        .generated_spans
+    let map = SourceMap::load_from_file(map_of(file)).unwrap_or_else(|_| SourceMap::new());
+    let here: Vec<_> = spans
         .iter()
         .filter(|s| s.file_name == primary.file_name)
         .cloned()
         .collect();
-    place(&rust, &here, map.open_calls())
+    let undeclared = |library: &str, item: &str| {
+        let declared =
+            |s: &rust_surface::Surface| s.get(item).is_some() || s.types.iter().any(|t| t == item);
+        libraries.is_rust_crate(library)
+            && !libraries.is_generated(library)
+            && !libraries.surface(library).is_some_and(declared)
+    };
+    place(&rust, &here, map.open_calls(), &undeclared)
 }
 
 /// Write the file to attach to a bug report and return its path: the program, the generated Rust the backend refused and
