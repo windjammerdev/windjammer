@@ -18,7 +18,6 @@ pub use constants::NamedConstant;
 pub use uses::{expand_use, same_crate_callee_key, Binding, UseDecl};
 pub use def::{Def, DefId, DefKind, DefTable};
 pub use lookup::{Found, Ns};
-pub(crate) use lookup::EXTERN_ROOTS;
 pub use meanings::{Meanings, Outside};
 pub use prelude::is_prelude_type;
 pub use reexports::{implicit_reexports, relative_path, ImplicitReexport};
@@ -28,6 +27,9 @@ pub use res::{
     DiagnosticKind, ExprKey, ExtensionCall, ExtensionCallKind, FnRef, OpenTraitCall, Reason, Res,
     ResolveReport,
 };
+
+/// The extern prelude's crate roots (`std`, `core`, `alloc`), for a pass that classifies a path's first segment.
+pub(crate) use lookup::EXTERN_ROOTS;
 
 use crate::parser::ast::core::Program;
 use std::path::{Path, PathBuf};
