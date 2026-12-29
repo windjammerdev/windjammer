@@ -27,6 +27,14 @@
 //!   `Literal::Int` again: `fold_inside_a_call_argument` fails on `take(200 * 2 * tr.height())` as well.
 //! - The literal-only peer branches of `generate_binary_expression` set the literal's slot to `usize` whatever the
 //!   peer is: `fold_beside_a_u32_field` fails (`400_usize * u.height()`).
+//! - `is_offset` in `generate_binary_expression` asks the literal-only flags instead of a bare `Literal::Int`:
+//!   `fold_offset_in_an_index_converts_the_int_sum_once` fails (`v[2 + (i as usize)]` panics on a negative `i`).
+//! - `literal_only_int_is_widthless` drops its non-negative condition: `negative_literal_beside_a_usize_is_signed`
+//!   fails (`visited > 18446744073709551615_usize` prints `false`). Dropping the unsuffixed print of a negative
+//!   literal-only operand beside the cast `usize` side fails it too (rustc E0308 on `_usize` beside `i64`).
+//!
+//! `fold_beside_a_u32_field` already passed before this change: it guards the peer-width mutant above, it is not a
+//! red test.
 
 use std::fs;
 use std::path::Path;
@@ -187,5 +195,39 @@ fn fold_beside_an_int_still_casts_the_usize_side() {
     assert!(
         main_rs.contains("(tr.height() as i64)"),
         "the usize side of an int comparison should be cast to i64:\n{main_rs}"
+    );
+}
+
+/// `2 * 1 + i` with a negative `int` `i` is an `int` sum, converted once as a whole: `v[(2 + i) as usize]`.
+/// Mutant: `is_offset` asks the literal-only flags instead of a bare `Literal::Int`. The sum is then treated as an
+/// `at + 1` offset and emitted as `v[2 + (i as usize)]`, which overflows on `i = -1`.
+#[test]
+fn fold_offset_in_an_index_converts_the_int_sum_once() {
+    both_engines(
+        r#"
+fn neg() -> int { -1 }
+fn main() {
+    let v = [10, 20, 30]
+    let i = neg()
+    println("${v[2 * 1 + i]}")
+}
+"#,
+        "20\n",
+    );
+}
+
+/// A negative literal-only operand is signed: beside a `usize` it never takes the `usize` width.
+/// Mutant: `literal_only_int_is_widthless` drops its `>= 0` condition. `-1` then takes the `usize` width and the
+/// cast is skipped: `visited > 18446744073709551615_usize` prints `false`. Second mutant: the negative operand is not
+/// printed from its folded value; it keeps the solver's `usize` width beside the cast side and rustc refuses (E0308).
+#[test]
+fn negative_literal_beside_a_usize_is_signed() {
+    let main_rs = both_engines(
+        &program(r#"    println("${visited > -1} ${tr.height() >= -1}")"#),
+        "true true\n",
+    );
+    assert!(
+        !main_rs.contains("18446744073709551615"),
+        "a negative literal wrapped to usize:\n{main_rs}"
     );
 }

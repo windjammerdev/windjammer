@@ -378,12 +378,24 @@ impl<'ast> CodeGenerator<'ast> {
             right_is_usize = false;
         }
         // An untyped integer operand has no width of its own and takes its peer's. A literal-only expression
-        // (`200 * 2`) is one: constant folding prints it as a single literal (`400`), so it is decided as one.
-        let right_is_int_literal = super::type_casting::expression_is_literal_only_int(right);
-        let left_is_int_literal = super::type_casting::expression_is_literal_only_int(left);
+        // (`200 * 2`) is one: constant folding prints it as a single literal (`400`), so it is decided as one. A
+        // negative one (`-1`) is signed and is not.
+        let right_is_int_literal = super::type_casting::literal_only_int_is_widthless(right);
+        let left_is_int_literal = super::type_casting::literal_only_int_is_widthless(left);
         // `prev[at & (WINDOW - 1)]`: an index computed from `int`s is an `int`, converted once and as a whole. Only
-        // `at + 1` and the like convert their one operand themselves.
-        let is_offset = matches!(op, BinaryOp::Add | BinaryOp::Sub) && (left_is_int_literal || right_is_int_literal);
+        // `at + 1` with a bare literal converts its one operand itself. A literal-only offset (`2 * 1 + i`) is an
+        // `int` sum like any other, so a negative `i` never reaches `usize` on its own.
+        let is_bare_int_literal = |e: &Expression<'ast>| {
+            matches!(
+                e,
+                Expression::Literal {
+                    value: Literal::Int(_),
+                    ..
+                }
+            )
+        };
+        let is_offset = matches!(op, BinaryOp::Add | BinaryOp::Sub)
+            && (is_bare_int_literal(left) || is_bare_int_literal(right));
         if self.in_index_context
             && !(solver_agreed || is_offset || left_is_usize || right_is_usize)
             && [left, right].iter().all(|e| matches!(self.infer_expression_type(e), Some(Type::Int)))
@@ -574,6 +586,23 @@ impl<'ast> CodeGenerator<'ast> {
                 (left_str, right_str) = super::type_casting::cast_for_usize_binary_op(
                     &left_str, &right_str, false, true,
                 );
+            }
+        }
+        // A negative literal-only operand (`-1`) beside a `usize` is signed: the `usize` side was cast to a signed
+        // width above. Printed from its folded value without a suffix, the constant takes that signed width and
+        // never the `usize` width the solver may have tied it to (`18446744073709551615_usize`).
+        if usize_signed_int_cast_will_apply {
+            let signed_const = |e: &Expression<'ast>| {
+                super::type_casting::literal_only_int_value(e)
+                    .filter(|v| *v < 0)
+                    .map(|v| format!("({v})"))
+            };
+            if left_is_usize {
+                if let Some(text) = signed_const(right) {
+                    right_str = text;
+                }
+            } else if let Some(text) = signed_const(left) {
+                left_str = text;
             }
         }
         // If both are usize: no cast (usize == usize is fine)
