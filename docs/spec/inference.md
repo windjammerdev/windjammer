@@ -381,6 +381,19 @@ source or use is `usize` (a solved width, published as a fact); with an exact wi
 **Example.** `let mut i = 0; while i < v.len() { i = i + 1 }` emits `let mut i = 0_usize`.
 **Status.** Solver models it; the Rust backend reads it where a fact exists (convergence C4).
 
+A program's own method named `len` or `count` is not an index source where the type of its receiver is known: it has the
+type it declares (NUM-DECLARED).
+
+### NUM-COMPARE
+**Rule (SPEC-NUM-012).** The two sides of a comparison have one type, so an untyped counter takes the type of what it is
+compared with. Where other uses already give each side a declared integer type of its own, the comparison decides nothing:
+each side keeps its type, and the values are compared in a type that holds both.
+**Example.** `fn f(n: usize) -> int { let mut j = 0; while j < n { j += 1 } j }` counts in `int` and emits
+`while (j as i128) < (n as i128)`. Counted in `usize` and cast back, `j` would go on past the largest `int` and come back
+negative, where SPEC-NUM-002 stops.
+**Status.** Conforms: `ir::solver` decides such comparisons last, `IrFunction::mixed_comparisons` publishes the two types,
+and the backend prints them (`solver_widths.rs`). Gate: `tests/loop_counter_overflow_test.rs`.
+
 ### NUM-USE-WIDTH
 **Rule.** Each read of a local has the width of the binding it names. A name bound twice with different widths (a
 counter over a `len()`, later a counter passed to a `u32` parameter) is two classes; a fact keyed by the name cannot

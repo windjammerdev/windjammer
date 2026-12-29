@@ -86,6 +86,9 @@ pub enum Constraint {
     // --- Type constraints ---
     /// Two type variables must unify to the same type.
     TypeEquals(ConstraintVar, ConstraintVar),
+    /// Two values are compared. One type, like `TypeEquals`, unless that puts two declared integer widths in one class
+    /// (NUM-COMPARE): the comparison then says nothing about either side's type, and the backend compares the values.
+    Compared(ConstraintVar, ConstraintVar),
     /// A type variable must be a specific concrete type.
     TypeIs(ConstraintVar, BaseType),
     /// A type variable must be numeric (int or float).

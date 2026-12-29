@@ -89,6 +89,7 @@ pub const RULES: &[Rule] = rules![
     ("NUM-CLOSURE", Number, "A closure's parameters and result have the types of the function type it is used as"),
     ("NUM-OPERATOR-IMPL", Number, "An operator on a user type takes and returns the types its operator impl declares"),
     ("NUM-MIXED", Number, "Mixed-width arithmetic requires an explicit conversion"),
+    ("NUM-COMPARE", Number, "Compared values have one type, unless each side has a declared integer type of its own; the values are compared then"),
     ("NUM-CAST", Number, "`as` fixes the width of its result"),
     ("NUM-LITERAL", Number, "Literal of a non-numeric kind"),
     ("NUM-CLASS", Number, "A value of known width is in that width's integer or float class"),

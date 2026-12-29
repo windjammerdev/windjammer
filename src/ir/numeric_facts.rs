@@ -19,6 +19,9 @@ use std::collections::BTreeSet;
 /// operand, which `a - b / 2` shares with `b / 2`: its first operand's position tells the two apart.
 pub type ConversionKey = (usize, usize, u8, (usize, usize));
 
+/// A comparison, by the keys of its two operands (NUM-COMPARE).
+pub type ComparisonKey = (ConversionKey, ConversionKey);
+
 /// Key of an expression that may carry a conversion (`None` without a position).
 pub fn conversion_key(e: &crate::parser::Expression<'_>) -> Option<ConversionKey> {
     use crate::parser::Expression as E;
@@ -194,6 +197,13 @@ pub fn publish(fc: &FunctionConstraints, result: &SolverResult, ir_fn: &mut IrFu
         }
         if let Some(w) = view.published(*var) {
             ir_fn.use_widths.insert(*key, w);
+        }
+    }
+    // NUM-COMPARE: the two widths of a comparison whose sides are declared apart.
+    let apart: BTreeSet<(u32, u32)> = result.mixed_comparisons.iter().map(|(a, b)| (a.0, b.0)).collect();
+    for (key, l, r) in &fc.comparisons {
+        if let (true, Some(wl), Some(wr)) = (apart.contains(&(l.0, r.0)), view.int_type(*l), view.int_type(*r)) {
+            ir_fn.mixed_comparisons.insert(*key, (wl, wr));
         }
     }
     // NUM-USIZE-TO-INT: an index source in a class of another width is converted where it is produced.

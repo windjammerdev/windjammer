@@ -149,6 +149,10 @@ pub struct IrFunction {
     /// `numeric_facts::conversion_key`).
     pub usize_conversions: std::collections::BTreeMap<crate::ir::numeric_facts::ConversionKey, crate::ir::safety_type::BaseType>,
 
+    /// Semantic fact NUM-COMPARE: the widths of the two sides of a comparison that keep two declared integer types
+    /// (`i < n` with `i: int` and `n: usize`). A backend compares the values, never one side cut to the other's type.
+    pub mixed_comparisons: std::collections::BTreeMap<crate::ir::numeric_facts::ComparisonKey, (crate::ir::safety_type::BaseType, crate::ir::safety_type::BaseType)>,
+
     /// Semantic fact `last_use` (C6, ADR-0017): identifier reads (by node identity) after which
     /// the binding is never read again on any path.
     pub last_uses: std::collections::BTreeSet<usize>,
@@ -423,6 +427,7 @@ impl IrFunction {
             use_local_types: Default::default(),
             index_source_widths: std::collections::BTreeMap::new(),
             usize_conversions: std::collections::BTreeMap::new(),
+            mixed_comparisons: std::collections::BTreeMap::new(),
             last_uses: crate::ir::liveness::last_uses(&params, &analyzed.decl.body),
             returned_fields: crate::ir::clone_facts::returned_param_fields(
                 &params,

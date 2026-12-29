@@ -1,0 +1,2 @@
+### Fixed
+- **A compiled loop counter that passes the largest `int` stops with an overflow, as in the interpreter.** A counter without a declared type that was compared with a `usize` and then returned or stored as an `int` counted on past the largest `int`, and the program went on with a negative number. Such a counter is now an `int`. Two integers of different types are now compared by value: `i < n` with `n: usize` above the largest `int` is `true`, and a negative `i` is below every `u64`.
