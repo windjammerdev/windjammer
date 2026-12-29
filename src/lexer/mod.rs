@@ -1,3 +1,4 @@
+mod escapes;
 mod identifier_lexing;
 pub mod keywords;
 mod number_lexing;
@@ -16,6 +17,9 @@ pub struct Lexer {
     pub(in crate::lexer) byte_pos: usize,
     /// `(line, column, byte)` of the start of each `${...}` body seen in the current token.
     pub(in crate::lexer) interp_starts: Vec<(usize, usize, usize)>,
+    /// `(line, column)` of the problem inside the current token, when the token is `Token::Invalid` and the
+    /// problem is not at its start (a bad escape in the middle of a string literal).
+    pub(in crate::lexer) problem_at: Option<(usize, usize)>,
     /// After a `.` token, the next numeric literal is a tuple/field index: do not merge `0.0` into
     /// one float (so `outer.0.0` tokenizes as `0` `.` `0`, not `0.0`).
     pub(in crate::lexer) numeric_field_index_after_dot: bool,
@@ -44,6 +48,7 @@ impl Lexer {
             column: 1,
             byte_pos: 0,
             interp_starts: Vec::new(),
+            problem_at: None,
             numeric_field_index_after_dot: false,
         }
     }
@@ -526,17 +531,25 @@ impl Lexer {
         }
         let (line, column, byte_start) = (self.line, self.column, self.byte_pos);
         self.interp_starts.clear();
+        self.problem_at = None;
         let token = self.next_token();
         self.finish_located(token, line, column, byte_start)
     }
 
-    fn finish_located(&mut self, token: Token, line: usize, column: usize, byte_start: usize) -> TokenWithLocation {
+    fn finish_located(
+        &mut self,
+        token: Token,
+        line: usize,
+        column: usize,
+        byte_start: usize,
+    ) -> TokenWithLocation {
+        let (src_line, src_column) = self.problem_at.take().unwrap_or((line, column));
         TokenWithLocation {
             token,
             line,
             column,
-            src_line: line,
-            src_column: column,
+            src_line,
+            src_column,
             byte_start,
             byte_end: self.byte_pos,
             end_line: self.line,
