@@ -127,22 +127,34 @@ fn is_target(p: &Path, docs: bool) -> bool {
     p.extension().is_some_and(|e| e == "wj" || (docs && e == "md"))
 }
 
+/// The target files at or under `path`. A symbolic link is never followed, at the top or below it: a link to a file
+/// or folder outside the tree would let a rewrite write there.
 pub(crate) fn collect(path: &Path, out: &mut Vec<PathBuf>, docs: bool) -> Result<()> {
-    if path.is_file() {
+    let kind = fs::symlink_metadata(path)?.file_type();
+    if kind.is_symlink() {
+        crate::neprintln!("warning: {}: a symbolic link; not followed", path.display());
+        return Ok(());
+    }
+    if kind.is_file() {
         if is_target(path, docs) {
             out.push(path.to_path_buf());
         }
         return Ok(());
     }
     for entry in fs::read_dir(path)? {
-        let p = entry?.path();
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let p = entry.path();
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if p.is_dir() {
+        if kind.is_symlink() {
+            continue;
+        }
+        if kind.is_dir() {
             if matches!(name, "target" | "build" | ".git" | "node_modules" | "out") {
                 continue;
             }
             collect(&p, out, docs)?;
-        } else if is_target(&p, docs) {
+        } else if kind.is_file() && is_target(&p, docs) {
             out.push(p);
         }
     }

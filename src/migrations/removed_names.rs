@@ -76,7 +76,9 @@ pub fn utf8_decode() -> String {
     all_rules()
         .iter()
         .find_map(|r| match r {
-            Rule::Rename { from, to, .. } if owner_path(from).is_some_and(|(o, _)| o == STRING_DECODE_OWNER) => {
+            Rule::Rename { from, to, .. }
+                if owner_path(from).is_some_and(|(o, _)| o == STRING_DECODE_OWNER) =>
+            {
                 Some(written(from, to).0)
             }
             _ => None,
@@ -150,8 +152,9 @@ mod tests {
         assert_eq!(fix(src), (src.to_string(), 0));
     }
 
-    /// The engine moved to the rule files of `migrations/`; the golden was recorded with the hand-written engine it
-    /// replaced, so `wj fix` and `wj check --fix` rewrite byte for byte as before.
+    /// Every rename once, and the places none may touch, through the rule files of `migrations/`. The golden was
+    /// recorded with the hand-written engine they replaced; the one change since is `& &r`, which the resolver must
+    /// parse (`&&r` does not) and whose second `&` is kept.
     #[test]
     fn rule_files_rewrite_byte_identically_to_the_engine_they_replaced() {
         let before = include_str!("../../tests/fixtures/removed_names/before.wj");

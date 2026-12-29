@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::migrations::{apply, chain, parse_version, NoteHit};
+use crate::migrations::{apply, chain, parse_version, NoteHit, Rule};
 use crate::toolchain::identity::Identity;
 use crate::toolchain::pin::{self, PinForm};
 
@@ -121,6 +121,34 @@ pub fn execute(path: &Path, opts: &MigrateOptions) -> Result<MigrateSummary> {
         }
     }
     let releases = chain(from, to).map_err(|e| anyhow::anyhow!("{e}"))?;
+    migrate(path, opts, (from, to), &releases)
+}
+
+/// Whether the migrated `file` may be written: a file, not a link, inside `root` once every link on the way is
+/// followed.
+fn writable(root: &Path, file: &Path) -> bool {
+    let plain = fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_file());
+    let inside = match (root.canonicalize(), file.canonicalize()) {
+        (Ok(r), Ok(f)) => f.starts_with(r),
+        _ => false,
+    };
+    plain && inside
+}
+
+/// Apply `releases` (rule files, oldest first) to every `.wj` file at or under `path`.
+fn migrate(
+    path: &Path,
+    opts: &MigrateOptions,
+    (from, to): (Version, Version),
+    releases: &[(&str, Vec<Rule>)],
+) -> Result<MigrateSummary> {
+    let root = if path.is_dir() {
+        path
+    } else {
+        path.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."))
+    };
     let mut summary = MigrateSummary {
         from: show(from),
         to: show(to),
@@ -135,7 +163,7 @@ pub fn execute(path: &Path, opts: &MigrateOptions) -> Result<MigrateSummary> {
         let mut text = source.clone();
         let mut fired: Vec<String> = Vec::new();
         let mut notes: Vec<NoteHit> = Vec::new();
-        for (_, rules) in &releases {
+        for (_, rules) in releases {
             let out = apply(rules, &text);
             text = out.text;
             fired.extend(out.fired);
@@ -167,6 +195,14 @@ pub fn execute(path: &Path, opts: &MigrateOptions) -> Result<MigrateSummary> {
         if super::fix::parses(&name, &source) && !super::fix::parses(&name, &text) {
             crate::neprintln!(
                 "warning: {name}: does not parse after the migration; left unchanged"
+            );
+            summary.skipped += 1;
+            continue;
+        }
+        if !writable(root, file) {
+            crate::neprintln!(
+                "warning: {name}: a symbolic link or outside {}; left unchanged",
+                root.display()
             );
             summary.skipped += 1;
             continue;
@@ -264,6 +300,78 @@ mod tests {
             err.contains("`deadbeef`") && err.contains("wj.toml") && err.contains("--from"),
             "{err}"
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("wj-fix-to-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn apply_all() -> MigrateOptions {
+        MigrateOptions {
+            to: "0.50.0".into(),
+            from: Some("0.49.0".into()),
+            apply: true,
+            allow_dirty: true,
+        }
+    }
+
+    /// Red at 5860475: `collect` asked `is_file`/`is_dir`, which follow links, so a link in the tree to a file or a
+    /// folder outside it was collected, and `execute` wrote the migrated text through it with `fs::write`.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_outside_the_root_is_never_written() {
+        let dir = scratch("symlink");
+        let (root, outside) = (dir.join("root"), dir.join("outside"));
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let src = "fn t() {\n    assert_gte(1, 2)\n}\n";
+        fs::write(outside.join("x.wj"), src).unwrap();
+        fs::write(root.join("own.wj"), src).unwrap();
+        std::os::unix::fs::symlink(outside.join("x.wj"), root.join("link.wj")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("linked_dir")).unwrap();
+        let summary = execute(&root, &apply_all()).unwrap();
+        assert_eq!(fs::read_to_string(outside.join("x.wj")).unwrap(), src);
+        assert_eq!(summary.files_scanned, 1, "links are not followed");
+        assert_eq!(
+            fs::read_to_string(root.join("own.wj")).unwrap(),
+            "fn t() {\n    assert_ge(1, 2)\n}\n"
+        );
+        // named directly, a link is not followed either
+        let summary = execute(&root.join("link.wj"), &apply_all()).unwrap();
+        assert_eq!(summary.files_scanned, 0);
+        assert_eq!(fs::read_to_string(outside.join("x.wj")).unwrap(), src);
+        // and a file reached through a linked folder above it is outside the root it was named from
+        assert!(!writable(&root, &root.join("linked_dir").join("x.wj")));
+        assert!(writable(&root, &root.join("own.wj")));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Red when the "does not parse after the migration" skip is deleted: a rule whose rewrite breaks the file would
+    /// be written.
+    #[test]
+    fn a_file_that_would_not_parse_after_the_migration_is_left_unchanged() {
+        let dir = scratch("unparsable");
+        let src = "fn t() {\n    for i in (0..3).reversed() {}\n}\n";
+        fs::write(dir.join("a.wj"), src).unwrap();
+        let rules = crate::migrations::parse_rules(
+            "t.wj",
+            "pub const RULES: Vec<Rule> = [\nMethod { id: \"broken\", receiver: \"range\", from: \"reversed\", to: \"rev(\" },\n]\n",
+        )
+        .unwrap();
+        let summary = migrate(
+            &dir,
+            &apply_all(),
+            ((0, 49, 0), (0, 50, 0)),
+            &[("t", rules)],
+        )
+        .unwrap();
+        assert_eq!(summary.skipped, 1);
+        assert_eq!(summary.files_changed, 0);
+        assert_eq!(fs::read_to_string(dir.join("a.wj")).unwrap(), src);
         fs::remove_dir_all(&dir).unwrap();
     }
 }

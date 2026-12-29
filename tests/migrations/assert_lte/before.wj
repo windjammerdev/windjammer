@@ -1,8 +1,9 @@
 use std::test
 
-@test
-fn assert_lte_is_renamed() {
+fn main() {
+    let n = 3
     assert_lte(n, 10)
     // assert_lte(&x) in a comment stays
     let label = "assert_lte("
+    println("${label} passed")
 }

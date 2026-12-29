@@ -1,8 +1,9 @@
 use std::test
 
-@test
-fn assert_approx_is_renamed() {
+fn main() {
+    let x = 1.0004
     assert_approx_eq(x, 1.0, 0.001)
     // assert_approx(&x) in a comment stays
     let label = "assert_approx("
+    println("${label} passed")
 }

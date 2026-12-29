@@ -425,10 +425,10 @@ allowed_imports = ["stdlib_surface", "platform"]
 known_violations = []
 
 [modules.migrations]
-layer = "syntax"
+layer = "resolve"
 owner_stage = "release migration rules and the rewrite engine (wj fix)"
 module_md = "src/migrations/MODULE.md"
-allowed_imports = ["lexer", "parser", "parser_impl", "source_map", "platform"]
+allowed_imports = ["lexer", "parser", "parser_impl", "resolve", "source_map", "platform"]
 known_violations = []
 
 [modules.stdlib_surface]

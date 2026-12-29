@@ -1,9 +1,15 @@
 // Decode a file's bytes.
-use std::fs
+use std::math
 
 fn decode(bytes: Vec<u8>) -> string {
     match String::from_utf8(bytes) {
         Ok(s) => s,
         Err(_) => "",
     }
+}
+
+fn main() {
+    let bytes: Vec<u8> = [104, 105]
+    println(decode(bytes))
+    println("${math::sqrt(16.0) > 3.0}")
 }

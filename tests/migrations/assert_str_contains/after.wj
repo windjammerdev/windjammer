@@ -1,8 +1,9 @@
 use std::test
 
-@test
-fn assert_str_contains_is_renamed() {
+fn main() {
+    let s = "hello"
     assert_contains(s, "ell")
     // assert_str_contains(&x) in a comment stays
     let label = "assert_str_contains("
+    println("${label} passed")
 }

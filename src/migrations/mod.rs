@@ -7,9 +7,11 @@
 //! walks that literal; it never evaluates anything.
 
 use crate::parser::{Expression, Item, Literal};
-use std::collections::HashSet;
+use facts::{Facts, Verdict};
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
+mod facts;
 pub mod removed_names;
 
 /// Every release that has a rule file, oldest first: (version, file text). `tests/migrations_test.rs` fails when a
@@ -393,21 +395,6 @@ pub(crate) fn code_spans(src: &str) -> Vec<(usize, usize)> {
     spans
 }
 
-/// Names the file defines itself (`fn assert_approx(..)`): calls to them are the program's own.
-fn defined_here(src: &str) -> HashSet<String> {
-    let mut out = HashSet::new();
-    let mut prev = "";
-    for word in src.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
-        if prev == "fn" && !word.is_empty() {
-            out.insert(word.to_string());
-        }
-        if !word.is_empty() {
-            prev = word;
-        }
-    }
-    out
-}
-
 /// Whether the parenthesised group that ends at `close` (a `)`) holds a range (`..` at its top level).
 fn paren_group_is_range(b: &[u8], close: usize) -> bool {
     let mut depth = 0usize;
@@ -471,25 +458,230 @@ fn line_col(src: &str, at: usize) -> (usize, usize) {
     (line, col)
 }
 
-/// Apply `rules` to `src` in one pass. Idempotent; strings, chars and comments are never touched, and a call of a
-/// function the file defines itself is its own.
+/// What is written before a word: how the word is reached.
+#[derive(Debug, PartialEq, Eq)]
+enum Before<'s> {
+    /// Nothing: the word starts a path.
+    Bare,
+    /// `a::b::word`: the segments before the word.
+    Path(Vec<&'s str>),
+    /// `h.word`: a plain name before a dot (a module function `h.f(..)`, or a method of the value `h`).
+    Dot(&'s str),
+    /// Anything else that ends in `.` or `::` (a method of an expression, `<T>::f`).
+    Other,
+}
+
+fn ident_start(b: &[u8], end: usize) -> usize {
+    let mut s = end;
+    while s > 0 && is_ident(b[s - 1]) {
+        s -= 1;
+    }
+    s
+}
+
+/// How the word that starts at `i` is reached (see [`Before`]).
+fn before_word(src: &str, i: usize) -> Before<'_> {
+    let b = src.as_bytes();
+    let plain = |s: usize, end: usize| s < end && !b[s].is_ascii_digit();
+    if i >= 2 && &b[i - 2..i] == b"::" {
+        let mut segs = Vec::new();
+        let mut end = i - 2;
+        loop {
+            let s = ident_start(b, end);
+            if !plain(s, end) {
+                return Before::Other;
+            }
+            segs.push(&src[s..end]);
+            if s >= 2 && &b[s - 2..s] == b"::" {
+                end = s - 2;
+                continue;
+            }
+            if s >= 1 && b[s - 1] == b'.' {
+                return Before::Other;
+            }
+            segs.reverse();
+            return Before::Path(segs);
+        }
+    }
+    if i >= 1 && b[i - 1] == b'.' {
+        let end = i - 1;
+        let s = ident_start(b, end);
+        if !plain(s, end) || (s >= 1 && matches!(b[s - 1], b'.' | b':')) {
+            return Before::Other;
+        }
+        return Before::Dot(&src[s..end]);
+    }
+    let t = src[..i].trim_end();
+    if t.ends_with('.') || t.ends_with("::") {
+        return Before::Other;
+    }
+    Before::Bare
+}
+
+/// Whether `text` ends with the whole word `word`.
+fn ends_with_word(text: &str, word: &str) -> bool {
+    text.strip_suffix(word)
+        .is_some_and(|rest| !rest.bytes().last().is_some_and(is_ident))
+}
+
+/// The callee a call of `word`, reached as `written`, is known by to the resolver (`assert_gte`,
+/// `testing::assert_eq`; `m.f(..)` is `m::f` when the resolver saw a module function there). `None`: not a function
+/// call (a method of a value).
+fn call_key(written: &Before<'_>, word: &str, facts: Option<&Facts>) -> Option<String> {
+    match written {
+        Before::Bare => Some(word.to_string()),
+        Before::Path(segs) => Some(format!("{}::{word}", segs.join("::"))),
+        Before::Dot(head) => {
+            let key = format!("{head}::{word}");
+            facts
+                .is_some_and(|f| f.calls.contains_key(&key))
+                .then_some(key)
+        }
+        Before::Other => None,
+    }
+}
+
+/// The `&` that opens the first argument of the call whose name ends at `j`, unless it is `&&` or `&mut`: a
+/// `drop_ref_arg` rename drops it.
+fn dropped_ref(src: &str, j: usize) -> Option<usize> {
+    let rest = &src[j..];
+    let open = j + (rest.len() - rest.trim_start().len());
+    let arg = open + 1;
+    let at = arg + (src[arg..].len() - src[arg..].trim_start().len());
+    if src.as_bytes().get(at) != Some(&b'&') {
+        return None;
+    }
+    let tail = src[at + 1..].trim_start();
+    let kept = tail.starts_with('&')
+        || tail
+            .strip_prefix("mut")
+            .is_some_and(|r| !r.bytes().next().is_some_and(is_ident));
+    (!kept).then_some(at)
+}
+
+/// How a site is decided.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Kind {
+    /// A call the resolver saw, known by the key.
+    Call,
+    /// `Owner.name(..)`: decided by whether `Owner` is the prelude type.
+    OwnerDot(String),
+    /// The std module written from the std root (`std::testing`).
+    StdPath,
+    /// A module head of calls the resolver saw (`testing` in `testing::assert_eq(..)`), known by the key.
+    HeadOfCall,
+    /// A module head no call says anything about (`testing::Kind`, a `use`): its meaning in the root module.
+    Head(String),
+}
+
+/// A place in the text a rule names.
+struct Site<'r> {
+    rule: &'r Rule,
+    /// The written word and the end of the text a rewrite replaces.
+    at: usize,
+    word_end: usize,
+    end: usize,
+    key: String,
+    kind: Kind,
+}
+
+/// A word of the text (`src[i..j]`, in the code span that ends at `hi`) and how it is reached.
+struct Word<'s> {
+    src: &'s str,
+    i: usize,
+    j: usize,
+    hi: usize,
+    is_call: bool,
+    /// The word follows `fn`: it is declared here, not called.
+    defines: bool,
+    written: Before<'s>,
+}
+
+/// The site of `rule` when the word is a call of the std function or `Type::method` path `path`.
+fn call_site<'r>(
+    rule: &'r Rule,
+    path: &str,
+    w: &Word<'_>,
+    facts: Option<&Facts>,
+) -> Option<Site<'r>> {
+    let word = &w.src[w.i..w.j];
+    match owner_path(path) {
+        Some((owner, name)) => {
+            if word != owner || w.written != Before::Bare {
+                return None;
+            }
+            let sep = owner_call(&w.src[w.j..w.hi], name)?;
+            let kind = if sep == 1 {
+                Kind::OwnerDot(owner.to_string())
+            } else {
+                Kind::Call
+            };
+            Some(Site {
+                rule,
+                at: w.i,
+                word_end: w.j,
+                end: w.j + sep + name.len(),
+                key: format!("{owner}::{name}"),
+                kind,
+            })
+        }
+        None => {
+            if word != last(path) || !w.is_call || w.defines {
+                return None;
+            }
+            Some(Site {
+                rule,
+                at: w.i,
+                word_end: w.j,
+                end: w.j,
+                key: call_key(&w.written, word, facts)?,
+                kind: Kind::Call,
+            })
+        }
+    }
+}
+
+/// The names a file must contain for any [`Rule::Rename`], [`Rule::Module`] or call [`Rule::Note`] to have a site: no
+/// file without one is parsed.
+fn may_have_sites(rules: &[Rule], src: &str) -> bool {
+    rules.iter().any(|r| {
+        let word = match r {
+            Rule::Rename { from, .. } => owner_path(from).map_or(last(from), |(o, _)| o),
+            Rule::Module { from, .. } => last(from),
+            Rule::Note {
+                at,
+                shape: Shape::Call,
+                ..
+            } => owner_path(at).map_or(last(at), |(o, _)| o),
+            _ => return false,
+        };
+        src.contains(word)
+    })
+}
+
+/// Apply `rules` to `src` in one pass. Idempotent; strings, chars and comments are never touched. Every rename acts on
+/// what the resolver says the written name is (the `facts` module): the std item the rule names is rewritten, anything else (the
+/// program's own function, a local, another library's import, a module of the program) is left alone, and a site that
+/// cannot be resolved (a glob import that may provide it, a file that does not parse) is reported as a note, never
+/// guessed.
 pub fn apply(rules: &[Rule], src: &str) -> Applied {
     let b = src.as_bytes();
-    let own = defined_here(src);
+    let heads: Vec<String> = rules
+        .iter()
+        .filter_map(|r| match r {
+            Rule::Module { from, .. } => Some(last(from).to_string()),
+            _ => None,
+        })
+        .collect();
+    let facts = may_have_sites(rules, src)
+        .then(|| facts::facts(src, &heads))
+        .flatten();
+    let facts = facts.as_ref();
     // (start, end, replacement, rule id): an empty replacement is a dropped `&` and carries no id
     let mut edits: Vec<(usize, usize, String, &str)> = Vec::new();
     let mut imports: Vec<String> = Vec::new();
     let mut notes = Vec::new();
-    // a module rule only fires in a file that names the old module
-    let modules: Vec<(&str, &str, &str, &str)> = rules
-        .iter()
-        .filter_map(|r| match r {
-            Rule::Module { id, from, to } if src.contains(from.as_str()) => {
-                Some((id.as_str(), from.as_str(), last(from), last(to)))
-            }
-            _ => None,
-        })
-        .collect();
+    let mut sites: Vec<Site> = Vec::new();
     let spans = code_spans(src);
     for &(lo, hi) in &spans {
         for r in rules {
@@ -528,47 +720,72 @@ pub fn apply(rules: &[Rule], src: &str) -> Applied {
             let after = src[j..hi].trim_start();
             let is_call = after.starts_with('(');
             let is_method = before.ends_with('.');
+            let w = Word {
+                src,
+                i,
+                j,
+                hi,
+                is_call,
+                defines: ends_with_word(before, "fn"),
+                written: before_word(src, i),
+            };
             for r in rules {
                 match r {
-                    Rule::Rename {
-                        id,
-                        from,
-                        to,
-                        drop_ref_arg,
-                    } => match owner_path(from) {
-                        Some((owner, name)) => {
-                            if let Some(sep) =
-                                owner_call(&src[j..hi], word == owner && !is_method, name)
-                            {
-                                let (new, import) = written(from, to);
-                                edits.push((i, j + sep + name.len(), new, id));
-                                imports.extend(import);
+                    Rule::Rename { from, .. } => sites.extend(call_site(r, from, &w, facts)),
+                    Rule::Note {
+                        at,
+                        shape: Shape::Call,
+                        ..
+                    } => sites.extend(call_site(r, at, &w, facts)),
+                    Rule::Module { from, .. } if word == last(from) => {
+                        let site = |key: String, kind: Kind| Site {
+                            rule: r,
+                            at: i,
+                            word_end: j,
+                            end: j,
+                            key,
+                            kind,
+                        };
+                        match &w.written {
+                            Before::Path(segs) if segs.len() == 1 && segs[0] == "std" => {
+                                sites.push(site(format!("std::{word}"), Kind::StdPath))
                             }
-                        }
-                        None => {
-                            if word == last(from)
-                                && is_call
-                                && !is_method
-                                && !own.contains(word)
-                                && !before.ends_with("fn")
-                            {
-                                let (new, import) = written(from, to);
-                                edits.push((i, j, new, id));
-                                imports.extend(import);
-                                if *drop_ref_arg {
-                                    let open = j + (src[j..].len() - src[j..].trim_start().len());
-                                    let arg = open + 1;
-                                    let rest = &src[arg..];
-                                    let at = arg + (rest.len() - rest.trim_start().len());
-                                    if b.get(at) == Some(&b'&')
-                                        && !matches!(b.get(at + 1), Some(b'&') | Some(b'm'))
-                                    {
-                                        edits.push((at, at + 1, String::new(), ""));
+                            Before::Bare => {
+                                let rest = &src[j..hi];
+                                if let Some(tail) = rest.strip_prefix("::") {
+                                    // the whole path written from this head: `testing::Kind::new`
+                                    let mut key = word.to_string();
+                                    let mut t = tail;
+                                    loop {
+                                        let n = t.bytes().take_while(|c| is_ident(*c)).count();
+                                        if n == 0 {
+                                            break;
+                                        }
+                                        key = format!("{key}::{}", &t[..n]);
+                                        match t[n..].strip_prefix("::") {
+                                            Some(more) => t = more,
+                                            None => break,
+                                        }
+                                    }
+                                    let known = facts.is_some_and(|f| f.calls.contains_key(&key));
+                                    let kind = if known {
+                                        Kind::HeadOfCall
+                                    } else {
+                                        Kind::Head(word.to_string())
+                                    };
+                                    sites.push(site(key, kind));
+                                } else if let Some(tail) = rest.strip_prefix('.') {
+                                    // `testing.assert_eq(..)`: a module function call when the resolver saw one
+                                    let n = tail.bytes().take_while(|c| is_ident(*c)).count();
+                                    let key = format!("{word}::{}", &tail[..n]);
+                                    if n > 0 && facts.is_some_and(|f| f.calls.contains_key(&key)) {
+                                        sites.push(site(key, Kind::HeadOfCall));
                                     }
                                 }
                             }
+                            _ => {}
                         }
-                    },
+                    }
                     Rule::Method {
                         id,
                         receiver,
@@ -587,44 +804,99 @@ pub fn apply(rules: &[Rule], src: &str) -> Applied {
                     Rule::Note {
                         id,
                         at,
-                        shape,
+                        shape: Shape::Block,
                         message,
-                    } => {
-                        let hit = match shape {
-                            Shape::Token => false,
-                            Shape::Block => word == at && !is_method && after.starts_with('{'),
-                            Shape::Call => match owner_path(at) {
-                                Some((owner, name)) => {
-                                    owner_call(&src[j..hi], word == owner && !is_method, name)
-                                        .is_some()
-                                }
-                                None => {
-                                    word == last(at) && is_call && !is_method && !own.contains(word)
-                                }
-                            },
-                        };
-                        if hit {
-                            let (line, column) = line_col(src, i);
-                            notes.push(NoteHit {
-                                line,
-                                column,
-                                id: id.clone(),
-                                message: message.clone(),
-                            });
-                        }
+                    } if word == at && !is_method && after.starts_with('{') => {
+                        let (line, column) = line_col(src, i);
+                        notes.push(NoteHit {
+                            line,
+                            column,
+                            id: id.clone(),
+                            message: message.clone(),
+                        });
                     }
                     _ => {}
                 }
             }
-            for (id, _, old, new) in &modules {
-                if word == *old
-                    && (before.ends_with("std::")
-                        || (src[j..].starts_with("::") && !before.ends_with("::")))
-                {
-                    edits.push((i, j, new.to_string(), id));
+            i = j;
+        }
+    }
+    // a call's verdict counts every place the text writes it against the calls the resolver saw
+    let mut written_calls: HashMap<(&str, &str), usize> = HashMap::new();
+    for s in sites
+        .iter()
+        .filter(|s| matches!(s.kind, Kind::Call | Kind::HeadOfCall))
+    {
+        *written_calls
+            .entry((s.rule.id(), s.key.as_str()))
+            .or_default() += 1;
+    }
+    for s in &sites {
+        let count = written_calls
+            .get(&(s.rule.id(), s.key.as_str()))
+            .copied()
+            .unwrap_or(0);
+        let verdict = match facts {
+            None => Verdict::Unsure,
+            Some(f) => match (&s.kind, s.rule) {
+                (Kind::OwnerDot(owner), _) => f.owner_dot(owner),
+                (Kind::Call, Rule::Rename { from, to, .. }) => {
+                    f.rename(rules, &s.key, from, to, count)
+                }
+                (Kind::Call, Rule::Note { at, .. }) => f.rename(rules, &s.key, at, at, count),
+                (Kind::StdPath, _) => Verdict::Rewrite,
+                (Kind::HeadOfCall, Rule::Module { from, .. }) => f
+                    .head_of_calls(&s.key, from, count)
+                    .unwrap_or(Verdict::Unsure),
+                (Kind::Head(head), Rule::Module { from, .. }) => f.head(head, from),
+                _ => Verdict::Unsure,
+            },
+        };
+        let (line, column) = line_col(src, s.at);
+        let mut note = |id: &str, message: String| {
+            notes.push(NoteHit {
+                line,
+                column,
+                id: id.to_string(),
+                message,
+            })
+        };
+        match (s.rule, verdict) {
+            (_, Verdict::Keep) => {}
+            (
+                Rule::Rename {
+                    id,
+                    from,
+                    to,
+                    drop_ref_arg,
+                },
+                Verdict::Rewrite,
+            ) => {
+                let (new, import) = written(from, to);
+                edits.push((s.at, s.end, new, id));
+                imports.extend(import);
+                if *drop_ref_arg && s.end == s.word_end {
+                    if let Some(at) = dropped_ref(src, s.word_end) {
+                        edits.push((at, at + 1, String::new(), ""));
+                    }
                 }
             }
-            i = j;
+            (Rule::Rename { id, from, to, .. }, Verdict::Unsure) => {
+                let shown = match &s.kind {
+                    Kind::OwnerDot(owner) => format!("{owner}.{}", last(from)),
+                    _ => s.key.clone(),
+                };
+                note(id, format!("`{shown}` could not be resolved to `{from}`; if it is that function, it is now `{to}`: change it by hand"));
+            }
+            (Rule::Module { id, to, .. }, Verdict::Rewrite) => {
+                edits.push((s.at, s.word_end, last(to).to_string(), id));
+            }
+            (Rule::Module { id, from, to }, Verdict::Unsure) => {
+                let head = &src[s.at..s.word_end];
+                note(id, format!("`{head}` in `{}` could not be resolved to the module `{from}`; if it is that module, it is now `{to}`: change it by hand", s.key));
+            }
+            (Rule::Note { id, message, .. }, _) => note(id, message.clone()),
+            _ => {}
         }
     }
     edits.sort_by_key(|e| e.0);
@@ -640,7 +912,8 @@ pub fn apply(rules: &[Rule], src: &str) -> Applied {
     imports.sort();
     imports.dedup();
     for m in imports.iter().rev() {
-        if !src.contains(m.as_str()) {
+        // a rewrite was made, so the file resolved: its own imports say whether the module is already there
+        if !facts.is_some_and(|f| f.imports_module(m)) {
             out.insert_str(import_offset(&out), &format!("use {m}\n"));
         }
     }
@@ -657,12 +930,8 @@ pub fn apply(rules: &[Rule], src: &str) -> Applied {
     }
 }
 
-/// After the word `Owner` (`at_owner`: the word is the owner, not a method name), `rest` starting `::name(` or
-/// `.name(`: the separator's length.
-fn owner_call(rest: &str, at_owner: bool, name: &str) -> Option<usize> {
-    if !at_owner {
-        return None;
-    }
+/// After the word `Owner`, `rest` starting `::name(` or `.name(`: the separator's length.
+fn owner_call(rest: &str, name: &str) -> Option<usize> {
     ["::", "."].into_iter().find_map(|sep| {
         let tail = rest.strip_prefix(sep)?.strip_prefix(name)?;
         tail.starts_with('(').then_some(sep.len())
@@ -737,6 +1006,21 @@ mod tests {
             err("Rename { id: \"a\", from: \"x\", to: \"std::test::y\" }")
                 .contains("neither a std function path")
         );
+        // each path is checked, `to` as much as `from` (red when either check is deleted)
+        assert!(
+            err("Rename { id: \"a\", from: \"std::test::x\", to: \"y\" }")
+                .contains("`y` is not a std function path")
+        );
+        assert!(
+            err("Rename { id: \"a\", from: \"std::test::x\", to: \"String::y\" }")
+                .contains("is not a std function path")
+        );
+        assert!(
+            err("Module { id: \"a\", from: \"std::a::b\", to: \"std::c\" }")
+                .contains("`std::a::b` is not a std module path")
+        );
+        assert!(err("Module { id: \"a\", from: \"std::a\", to: \"c\" }")
+            .contains("`c` is not a std module path"));
         assert!(
             err("Method { id: \"a\", receiver: \"list\", from: \"x\", to: \"y\" }")
                 .contains("unknown receiver `list`")
@@ -812,6 +1096,97 @@ mod tests {
         assert_eq!(
             got,
             vec![(2, 13, "lossy"), (3, 5, "thread"), (3, 17, "arrow")]
+        );
+    }
+
+    /// The embedded rule files, as `wj fix` applies them.
+    fn fix(src: &str) -> Applied {
+        apply(all_rules(), src)
+    }
+
+    fn ids(out: &Applied) -> Vec<&str> {
+        out.notes.iter().map(|n| n.id.as_str()).collect()
+    }
+
+    /// Red at 5860475: a bare `assert_gte` followed by `(` was renamed whatever the name meant; here the resolver
+    /// says it is `mylib::assert_gte`, and the same for a path into another library.
+    #[test]
+    fn an_imported_same_named_function_from_another_library_is_not_renamed() {
+        let src = "use mylib::assert_gte\n\nfn t() {\n    assert_gte(1, 2)\n    otherlib::assert_lte(1, 2)\n}\n";
+        let out = fix(src);
+        assert_eq!(out.text, src);
+        assert_eq!(out.rewrites, 0);
+        assert!(out.notes.is_empty(), "{:?}", ids(&out));
+    }
+
+    /// Red at 5860475: the module rule fired in any file whose text held `std::testing` (here a comment), then
+    /// rewrote every `testing::` head; the resolver says this `testing` is the program's own module.
+    #[test]
+    fn a_user_module_with_a_matching_prefix_is_not_rewritten() {
+        let src = "// not std::testing: our own\nmod testing {\n    pub fn helper() -> int {\n        1\n    }\n}\n\nfn t() -> int {\n    testing::helper()\n}\n";
+        let out = fix(src);
+        assert_eq!(out.text, src);
+        assert_eq!(out.rewrites, 0);
+        assert!(out.notes.is_empty(), "{:?}", ids(&out));
+    }
+
+    /// Red at 5860475: the import was skipped when the text held `std::encoding` anywhere, a comment included; now
+    /// only a `use` the resolver reads counts.
+    #[test]
+    fn a_comment_containing_the_module_path_does_not_suppress_the_import() {
+        let src = "// decoded with std::encoding\n\nfn t(b: Vec<u8>) -> string {\n    match String::from_utf8(b) {\n        Ok(s) => s,\n        Err(_) => \"\",\n    }\n}\n";
+        let out = fix(src);
+        assert_eq!(
+            out.text,
+            "// decoded with std::encoding\n\nuse std::encoding\nfn t(b: Vec<u8>) -> string {\n    match encoding.utf8_decode(b) {\n        Ok(s) => s,\n        Err(_) => \"\",\n    }\n}\n"
+        );
+        assert_eq!(out.rewrites, 1);
+        // an import the file has is not added twice
+        let has = "use std::encoding\n\nfn t(b: Vec<u8>) -> string {\n    match String::from_utf8(b) {\n        Ok(s) => s,\n        Err(_) => \"\",\n    }\n}\n";
+        assert_eq!(fix(has).text.matches("use std::encoding").count(), 1);
+    }
+
+    /// Red at 5860475: the `&` was kept when the next byte was `m`, so `&my_result` kept it; only `&mut ` and `&&` keep
+    /// it now.
+    #[test]
+    fn a_reference_to_a_name_starting_with_m_loses_its_ampersand() {
+        let src = "fn t() {\n    assert_is_ok(&my_result)\n    assert_is_some(&mutable)\n    assert_is_err(&mut r)\n    assert_is_none(& &r)\n}\n";
+        let out = fix(src);
+        assert_eq!(
+            out.text,
+            "fn t() {\n    assert_ok(my_result)\n    assert_some(mutable)\n    assert_err(&mut r)\n    assert_none(& &r)\n}\n"
+        );
+        assert_eq!(out.rewrites, 4);
+    }
+
+    /// A site the resolver cannot place is a note, never a guess: a glob import that may provide the name, or a file
+    /// that does not parse (red at 5860475, which renamed both). A std glob is std's.
+    #[test]
+    fn an_unresolved_site_is_a_note_and_a_std_glob_is_std() {
+        let glob = "use mylib::*\n\nfn t() {\n    assert_gte(1, 2)\n}\n";
+        let out = fix(glob);
+        assert_eq!(out.text, glob);
+        assert_eq!(ids(&out), vec!["assert_gte"]);
+        let broken = "fn t( {\n    assert_gte(1, 2)\n";
+        let out = fix(broken);
+        assert_eq!(out.text, broken);
+        assert_eq!(ids(&out), vec!["assert_gte"]);
+        let std_glob = "use std::test::*\n\nfn t() {\n    assert_gte(1, 2)\n}\n";
+        assert_eq!(
+            fix(std_glob).text,
+            "use std::test::*\n\nfn t() {\n    assert_ge(1, 2)\n}\n"
+        );
+    }
+
+    /// The program's own `String` type keeps its `from_utf8`; a local named like a module is not the module.
+    #[test]
+    fn the_program_own_names_are_kept() {
+        let own = "struct String {}\n\nimpl String {\n    fn from_utf8(b: int) -> int {\n        b\n    }\n}\n\nfn t() -> int {\n    String.from_utf8(1)\n}\n";
+        assert_eq!(fix(own).text, own);
+        let local = "use std::testing\n\nfn t() {\n    let testing = 3\n    testing::assert_eq(testing, 3)\n}\n";
+        assert_eq!(
+            fix(local).text,
+            "use std::test\n\nfn t() {\n    let testing = 3\n    test::assert_eq(testing, 3)\n}\n"
         );
     }
 }

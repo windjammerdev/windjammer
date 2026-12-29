@@ -16,7 +16,7 @@ fn t() {
     assert_ok(r)
     assert_err( r)
     assert_ok(&mut r)
-    assert_err(&&r)
+    assert_err(& &r)
     assert_some(x)
     assert_none(y)
     assert_ge(a, b)
