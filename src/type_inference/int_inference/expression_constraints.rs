@@ -15,8 +15,30 @@ impl IntInference {
     ) {
         let last = statements.len().saturating_sub(1);
         for (i, stmt) in statements.iter().enumerate() {
-            let stmt_position = if i == last { position } else { ReturnPosition::Discarded };
+            let stmt_position = if i == last {
+                position
+            } else {
+                ReturnPosition::Discarded
+            };
             self.collect_statement_constraints(stmt, return_type, stmt_position);
+        }
+    }
+
+    /// An expression whose own position is `position` (a `match` arm, an expression statement). A
+    /// `{ ... }` block there passes that position on to its last statement, so a tail `match` arm
+    /// `true => { match d { .. } }` still constrains the inner arms; every other expression, and a
+    /// block used as an operand, is collected as a value with no implicit return.
+    fn collect_positioned_expression_constraints<'ast>(
+        &mut self,
+        expr: &Expression<'ast>,
+        return_type: Option<&Type>,
+        position: ReturnPosition,
+    ) {
+        match expr {
+            Expression::Block { statements, .. } => {
+                self.collect_body_constraints(statements, return_type, position)
+            }
+            _ => self.collect_expression_constraints(expr, return_type),
         }
     }
 

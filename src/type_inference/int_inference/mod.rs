@@ -56,9 +56,10 @@ pub enum IntConstraint {
 
 /// Whether a statement's value is what its function returns, decided from the body's structure alone:
 /// only the last statement of the function body is `Tail`, and an `if`/`match` in tail position passes
-/// `Tail` to the last statement of each branch. Every other statement (a discarded expression in the
-/// middle of a body, a loop body, a block used as a value) is `Discarded`, so the function's return
-/// type never constrains it.
+/// `Tail` to the last statement of each branch. A `{ ... }` block that is a `match` arm or an
+/// expression statement passes its own position on to its last statement. Every other statement (a
+/// discarded expression in the middle of a body, a loop body, a block used as a value) is
+/// `Discarded`, so the function's return type never constrains it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReturnPosition {
     Tail,
@@ -952,7 +953,7 @@ impl IntInference {
                 // Only implicit returns (Expression statements) should be.
             }
             Statement::Expression { expr, .. } => {
-                self.collect_expression_constraints(expr, return_type);
+                self.collect_positioned_expression_constraints(expr, return_type, position);
                 if let Some(ret_ty) = implicit_return {
                     if let Some(int_ty) = self.extract_int_type(ret_ty) {
                         let expr_id = self.get_expr_id(expr);
@@ -1149,7 +1150,8 @@ impl IntInference {
             Statement::Match { value, arms, .. } => {
                 self.collect_expression_constraints(value, return_type);
                 for arm in arms {
-                    self.collect_expression_constraints(arm.body, return_type);
+                    // A `{ ... }` arm body inherits this `match`'s position, through any nesting.
+                    self.collect_positioned_expression_constraints(arm.body, return_type, position);
                     // An arm's value is the function's return only when this `match` is in tail position.
                     if let Some(ret_ty) = implicit_return {
                         if let Some(int_ty) = self.extract_int_type(ret_ty) {

@@ -355,3 +355,86 @@ fn main() {
     );
     assert!(text(&r).contains("E0308"), "{}", text(&r));
 }
+
+/// Must still fail: the tail `match` arm is a `{ ... }` block whose own tail is a `match` returning
+/// `self.entities.pop()` (an `i64?`) from a `-> Vec<u8>?` method. The arm block inherits the tail
+/// position, through the nesting. Mutant: the `Statement::Match` arm body walked as a value block
+/// (always `Discarded`) -> the inner `match` never sees the return type and the conflict is lost.
+#[test]
+fn tail_match_arm_block_inner_match_conflict_is_still_refused() {
+    let tmp = TempDir::new().unwrap();
+    write_program(
+        tmp.path(),
+        r#"
+pub struct Store { entities: Vec<i64>, }
+impl Store {
+    pub fn remove(self, c: bool, d: bool) -> Vec<u8>? {
+        match c {
+            true => {
+                match d { true => self.entities.pop(), false => None }
+            }
+            false => None
+        }
+    }
+}
+
+fn main() {
+    let mut s = Store { entities: [3] }
+    println("${s.remove(true, true).is_some()}")
+}
+"#,
+    );
+    check_refuses(tmp.path(), "must be U8 (match arm return) but was I64");
+}
+
+/// Must still fail: as above with an `if` as the arm block's tail. Same mutant: the inner `if`'s
+/// branches are never checked against `-> Vec<u8>?`.
+#[test]
+fn tail_match_arm_block_inner_if_conflict_is_still_refused() {
+    let tmp = TempDir::new().unwrap();
+    write_program(
+        tmp.path(),
+        r#"
+pub struct Store { entities: Vec<i64>, }
+impl Store {
+    pub fn remove(self, c: bool, d: bool) -> Vec<u8>? {
+        match c {
+            true => {
+                if d { self.entities.pop() } else { None }
+            }
+            false => None
+        }
+    }
+}
+
+fn main() {
+    let mut s = Store { entities: [3] }
+    println("${s.remove(true, true).is_some()}")
+}
+"#,
+    );
+    check_refuses(tmp.path(), "must be U8 (implicit return) but was I64");
+}
+
+/// Must still fail: the function's tail is a `{ ... }` block statement whose tail `match` returns an
+/// `i64` from a `-> u8` function. Mutant: a tail expression-statement block walked as a value block
+/// (always `Discarded`) -> the inner `match` arms are never checked against `-> u8`.
+#[test]
+fn tail_block_statement_inner_match_conflict_is_still_refused() {
+    let tmp = TempDir::new().unwrap();
+    write_program(
+        tmp.path(),
+        r#"
+fn pick(c: bool, x: i64) -> u8 {
+    {
+        match c { true => x, false => 0 }
+    }
+}
+
+fn main() {
+    println("${pick(true, 3)}")
+}
+"#,
+    );
+    check_refuses(tmp.path(), "must be U8 (match arm return) but was I64");
+}
