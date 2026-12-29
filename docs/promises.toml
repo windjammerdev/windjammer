@@ -272,6 +272,18 @@ id = "wj cache"
 statement = "Manage the shared Cargo target cache (outside application repos)"
 
 [[promise]]
+id = "wj cache gc"
+statement = "Bring every cache root on the machine under the budget now (runs by itself once a day; never touches a root a build is using)"
+
+[[promise]]
+id = "wj cache gc --adopt"
+statement = "Also register this cache root from before wj kept an index (repeatable), dated by its own files, so the GC covers it"
+
+[[promise]]
+id = "wj cache gc --dry-run"
+statement = "Show what would be removed without deleting anything"
+
+[[promise]]
 id = "wj cache path"
 statement = "Print the shared (or --verify) Cargo target directory"
 
@@ -297,7 +309,7 @@ statement = "Write env.sh / env.ps1 for bare `cargo` invocations"
 
 [[promise]]
 id = "wj cache status"
-statement = "Show cache sizes and free disk"
+statement = "Show this cache's sizes, then every cache root on the machine, their total, the budget and free disk"
 
 [[promise]]
 id = "wj check"
@@ -504,6 +516,22 @@ id = "wj new --template"
 statement = "Project template (cli, web, lib, wasm)"
 
 [[promise]]
+id = "wj new --no-agent-files"
+statement = "Do not write AGENTS.md and the `windjammer` agent skill into the new project"
+
+[[promise]]
+id = "wj agent"
+statement = "Agent guidance for a project (AGENTS.md and the `windjammer` skill)"
+
+[[promise]]
+id = "wj agent install"
+statement = "Write or refresh AGENTS.md and .claude/skills/windjammer/SKILL.md (running it again changes nothing)"
+
+[[promise]]
+id = "wj agent install --force"
+statement = "Also replace an AGENTS.md that differs from the shipped one (the skill is always refreshed)"
+
+[[promise]]
 id = "wj remove"
 statement = "Remove a dependency from wj.toml"
 
@@ -627,6 +655,10 @@ pending = "compiled-mode `wj test` flag: needs a cargo build (add a needs = carg
 [[promise]]
 id = "wj test --list"
 statement = "List discovered test files and functions, then exit without compiling"
+
+[[promise]]
+id = "wj test --reaching"
+statement = "Run (or with --list, list) only the tests that reach the definition NAME through what they call or use"
 
 [[promise]]
 id = "wj test --module-file"
@@ -876,8 +908,12 @@ id = "wj run --jit-mutant"
 statement = "Interpreted runs (internal, hidden from help; env WJ_JIT_MUTANT): in debug builds, leave one machine-code check out for the mutation gate; release builds ignore it"
 
 [[promise]]
+id = "wj run --jit-inline-pure"
+statement = "Interpreted runs (internal, hidden from help; env WJ_JIT_INLINE_PURE; on by default, WJ_JIT_INLINE_PURE=0 turns it off): inline a pure helper called in an expression into the loop's machine code; output is unchanged"
+
+[[promise]]
 id = "wj run --jit-inline-step"
-statement = "Interpreted runs (internal, hidden from help; env WJ_JIT_INLINE_STEP; off by default): inline a loop's call of a function without a return value into the loop's machine code, or call it natively, and inline a pure helper called in an expression (a measurement switch)"
+statement = "Interpreted runs (internal, hidden from help; env WJ_JIT_INLINE_STEP; off by default): inline a loop's call of a function without a return value into the loop's machine code, or call it natively (a measurement switch)"
 
 [[promise]]
 id = "wj run --jit-shadow-check"
@@ -902,6 +938,10 @@ statement = "Interpreted tests (internal, hidden from help; env WJ_FOR_MUT_LOWER
 [[promise]]
 id = "wj test --jit-mutant"
 statement = "Interpreted tests (internal, hidden from help; env WJ_JIT_MUTANT): in debug builds, leave one machine-code check out for the mutation gate, as `wj run --jit-mutant`; release builds ignore it"
+
+[[promise]]
+id = "wj test --jit-inline-pure"
+statement = "Interpreted tests (internal, hidden from help; env WJ_JIT_INLINE_PURE; on by default, WJ_JIT_INLINE_PURE=0 turns it off): the same switch as `wj run --jit-inline-pure`, applied to every test's interpreter; output is unchanged"
 
 [[promise]]
 id = "wj test --jit-inline-step"
@@ -1021,7 +1061,13 @@ id = "code WJ0212"
 id = "code WJ0214"
 
 [[promise]]
+id = "code WJ0221"
+
+[[promise]]
 id = "code WJ0223"
+
+[[promise]]
+id = "code WJ0224"
 
 [[promise]]
 id = "code WJ0195"

@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: [ main, 'feature/**' ]
+    branches: [ main, 'next/**', 'feature/**' ]
   pull_request:
     branches: [ main, 'next/**' ]
 
@@ -23,6 +23,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          # Pull requests need history to compute the merge-base for the format check.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -42,10 +45,23 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-registry-
       
+      - name: Check formatting (pull request, only hunks the PR adds)
+        if: github.event_name == 'pull_request'
+        env:
+          FMT_BASE_REF: origin/${{ github.base_ref }}
+        run: bash scripts/ci/fmt-pr-hunks.sh "$FMT_BASE_REF" HEAD
+
+      - name: Format gate self-test
+        if: github.event_name == 'pull_request'
+        run: bash scripts/ci/selftest/fmt-pr-hunks-selftest.sh
+
       - name: Check formatting
+        if: github.event_name != 'pull_request'
         run: cargo fmt --all -- --check
       
       - name: Run clippy
+        # PRs into next/** skip this step; the trunk push (next/**) and PRs into main still run it.
+        if: github.event_name != 'pull_request' || github.base_ref == 'main'
         run: |
           cargo clippy --all-targets --all-features -- \
             -D clippy::correctness \
@@ -60,6 +76,7 @@ jobs:
     # would move every count at once and be mistaken for a regression. The baselines were measured on nightly-2026-09-01
     # (rustc 1.100.0-nightly); the first run on the pin may need scripts/ci/clippy-ratchet.sh --rebase (see the PR that pinned it).
     name: Clippy ratchet (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -86,6 +103,7 @@ jobs:
 
   orphan-tests:
     name: Orphan Test Files
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -123,6 +141,7 @@ jobs:
 
   docs-truth:
     name: Docs Truth (generated docs, examples, links)
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -150,6 +169,7 @@ jobs:
 
   examples-gate:
     name: Examples (every example runs or checks, or does not exist)
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -166,6 +186,7 @@ jobs:
 
   version-check:
     name: Version Alignment
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -224,6 +245,7 @@ jobs:
   
   crate-size-check:
     name: Crate Size Validation
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -302,6 +324,7 @@ jobs:
 
   test:
     name: Test on ${{ matrix.os }} with Rust ${{ matrix.rust }}
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -317,6 +340,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+
+      - name: Fetch the trunk for the ratchet base guard
+        uses: ./.github/actions/fetch-ratchet-base
       
       - name: Install Rust toolchain
         # The stable leg is the pin (rust-toolchain.toml); beta and nightly are early-warning legs. RUSTUP_TOOLCHAIN beats
@@ -361,7 +387,8 @@ jobs:
       - name: Install Node.js (for JS backend tests)
         uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          # node --experimental-strip-types (the TypeScript backend oracle) needs 22.6 or later
+          node-version: '22'
       
       - name: Optimize Windows runner
         if: runner.os == 'Windows'
@@ -459,6 +486,7 @@ jobs:
 
   coverage:
     name: Code Coverage
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -485,6 +513,7 @@ jobs:
 
   multi-target-tests:
     name: Multi-Target Compilation Tests
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -499,7 +528,8 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          # node --experimental-strip-types (the TypeScript backend oracle) needs 22.6 or later
+          node-version: '22'
       
       - name: Cache cargo dependencies
         uses: actions/cache@v6
@@ -561,6 +591,7 @@ jobs:
 
   docker-build:
     name: Test Docker Build
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -621,6 +652,7 @@ jobs:
 
   publish-dryrun:
     name: Publish Dry-Run (Pre-merge Validation)
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
