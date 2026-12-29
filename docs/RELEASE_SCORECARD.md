@@ -17,6 +17,7 @@ a file older than the age limit shows STALE. Neither is green. The weekly routin
 |---|---|---|---|---|
 | 1 | `known_test_failures`: Known failing tests (ledger lines) | green <= 0, amber <= 40 | tests | file .config/known-test-failures.txt |
 | 1 | `drift_ledger`: Interpreter/compiled drift ledger lines | green <= 0, amber <= 20 | lines | file tests/drift_corpus/known_divergences.txt |
+| 1 | `backend_rejects_after_clean_check`: Drift-corpus programs the front end accepts and the backend refuses (compiler bugs) | green <= 0, amber <= 20 | programs | file tests/drift_corpus/known_divergences.txt |
 | 1 | `rustc_rejects`: Golden programs rustc rejects | green <= 0, amber <= 25 | programs | file tests/golden/rustc_rejects.txt |
 | 1 | `friction_events_open`: Open agent-friction events | green <= 0, amber <= 5 | events | file docs/generated/measured.json |
 | 1 | `friction_over_ratchet`: Agent-cost measures worse than their ratchet | green <= 0, amber <= 0 | measures | file bench/agent-dx/friction/ratchet.json |
