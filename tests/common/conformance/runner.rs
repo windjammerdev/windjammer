@@ -1,9 +1,10 @@
-//! Runs corpus programs over backends x seeds and judges each cell against the independent oracle.
+//! Runs corpus programs over backends x seeds and judges each cell against the reference (`reference.rs`): the
+//! interpreter's output, itself checked against the independent oracle.
 
 use super::backends::{compile_and_run, Backend, Outcome, ALL_BACKENDS};
 use super::compare::{divergence_report, first_divergence, Trace, Voice};
-use super::oracle;
 use super::program::Program;
+use super::reference::{Basis, Reference, References};
 use super::support::Support;
 use super::toolchain::ToolProbe;
 use std::collections::BTreeMap;
@@ -64,13 +65,25 @@ impl Report {
     }
 }
 
-/// Judge a single trace against the independent expectation (and report which voice disagrees).
-pub fn judge(label: &str, expected: &Trace, got: &Trace) -> Option<String> {
+/// Judge one backend's trace against the reference; the report names which voice disagrees.
+pub fn judge(label: &str, expected: &Reference, got: &Trace) -> Option<String> {
     let voices = [
-        Voice { label: "oracle".into(), trace: Some(expected.clone()) },
-        Voice { label: label.into(), trace: Some(got.clone()) },
+        Voice {
+            label: expected.voice().into(),
+            trace: Some(expected.trace.clone()),
+        },
+        Voice {
+            label: label.into(),
+            trace: Some(got.clone()),
+        },
     ];
-    divergence_report(&voices)
+    let mut report = divergence_report(&voices)?;
+    if let Basis::Oracle(why) = &expected.basis {
+        report.push_str(&format!(
+            "  (compared with the oracle: the interpreter does not match it either: {why})\n"
+        ));
+    }
+    Some(report)
 }
 
 fn run_cell(wj: &Path, p: &Program, b: Backend, seed: u64, work: &Path) -> Result<Trace, String> {
@@ -97,18 +110,30 @@ fn verdict_for(support: &Support, p: &Program, b: Backend, raw: Result<(), Strin
 }
 
 /// Evaluate one program on one backend across all its seeds.
-pub fn eval_program(wj: &Path, p: &Program, b: Backend, support: &Support, work_root: &Path) -> Verdict {
+pub fn eval_program(
+    refs: &References,
+    p: &Program,
+    b: Backend,
+    support: &Support,
+    work_root: &Path,
+) -> Verdict {
     let mut result = Ok(());
     for &seed in &p.seeds {
         let work = work_root.join(format!("{}_{}_{}", p.name, b.name(), seed));
         std::fs::create_dir_all(&work).unwrap();
-        let step = oracle::expected(p, seed).and_then(|exp| {
-            let got = run_cell(wj, p, b, seed, &work)?;
-            match first_divergence(&exp, &got) {
-                None => Ok(()),
-                Some(d) => Err(format!("seed {seed}: {d}\n{}", judge(b.name(), &exp, &got).unwrap_or_default())),
-            }
-        });
+        let step = refs
+            .get(p, seed)
+            .map_err(|e| format!("seed {seed}: no reference: {e}"))
+            .and_then(|exp| {
+                let got = run_cell(refs.wj(), p, b, seed, &work)?;
+                match first_divergence(&exp.trace, &got) {
+                    None => Ok(()),
+                    Some(d) => Err(format!(
+                        "seed {seed}: {d}\n{}",
+                        judge(b.name(), &exp, &got).unwrap_or_default()
+                    )),
+                }
+            });
         // Each cell can hold a compiled project; drop it as soon as it is judged (the whole corpus is ~660 MB).
         if std::env::var("WJ_KEEP_TMP").map_or(true, |v| v != "1") {
             let _ = std::fs::remove_dir_all(&work);
@@ -123,7 +148,7 @@ pub fn eval_program(wj: &Path, p: &Program, b: Backend, support: &Support, work_
 
 /// Everything a worker needs, shared immutably across threads.
 pub struct Ctx {
-    pub wj: std::path::PathBuf,
+    pub refs: References,
     pub programs: Vec<Program>,
     pub support: Support,
     pub probe: ToolProbe,
@@ -143,7 +168,7 @@ pub fn run_all(ctx: std::sync::Arc<Ctx>) -> Report {
         let v = if !c.probe.has(b.tool()) {
             Verdict::Skip(format!("toolchain {} missing", b.tool().name()))
         } else {
-            eval_program(&c.wj, p, b, &c.support, &c.work_root)
+            eval_program(&c.refs, p, b, &c.support, &c.work_root)
         };
         ((p.name.clone(), b), v)
     });
