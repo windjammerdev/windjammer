@@ -150,7 +150,14 @@
 
 "src/codegen/rust/statement_generation.rs" = 8
 
-"src/codegen/rust/stdlib_method_traits.rs" = 8
+# ratchet-raise 2: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/receiver_mutation.rs" = 2
+
+# ratchet-raise 2: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/return_shape.rs" = 2
+
+# ratchet-raise 4: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/std_imports.rs" = 4
 
 "src/codegen/rust/string_analysis.rs" = 2
 
@@ -298,7 +305,11 @@
 
 "src/codegen/rust/runtime_signatures.rs" = 1
 
-"src/codegen/rust/stdlib_method_traits.rs" = 2
+# ratchet-raise 1: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/runtime_borrow.rs" = 1
+
+# ratchet-raise 1: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/std_imports.rs" = 1
 
 "src/codegen/rust/variable_analysis/collection_element_inference.rs" = 4
 
