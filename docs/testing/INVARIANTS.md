@@ -151,7 +151,12 @@ text to find, the text to put in its place, the text the red output must contain
 copies the gate's files into a scratch directory (never the working tree), checks the gate is green, plants the mutant, requires
 the gate to go red with its own assertion text (a build error or a crash is `wrong-red`), then restores the file and requires green
 again. A gate that stays green is reported as `missed`. `--gate NAME` runs one manifest; with no argument it runs all of them.
-`--selftest` plants an always-green gate (must be `missed`), a gate that catches its mutant (`caught`), a gate that fails for
-another reason (`wrong-red`) and a `find` that is not in the file (`bad-mutant`), then runs the real manifests (every mutant
-`caught`); `--selftest --swap` swaps the expectations and must exit 1. Manifests exist for `changelog_collect.wj` and
+The runner never writes or removes anything outside its scratch directory: names allow only `[A-Za-z0-9_-]`, `copy` and
+`file` paths must be relative, non-empty and free of `..`, links are copied as the files they point at, and every write and
+`rm -rf` target must resolve under the work directory, or the run stops. `--selftest` plants an always-green gate (must be
+`missed`), a gate that catches its mutant (`caught`), a gate that fails for another reason (`wrong-red`), a `find` that is not in
+the file (`bad-mutant`), a gate red before the mutant (`baseline-red`) and one still red after the restore (`restore-red`); then
+manifests that reach outside scratch (`..`, absolute and empty paths, a `../x` name, symlinked copy entries), which must be
+refused with a canary file untouched; then the real manifests (every mutant `caught`). `--selftest --swap` inverts every check
+and exits 1 only when all of them fail. Manifests exist for `changelog_collect.wj` and
 `us_english_gate.wj`.
