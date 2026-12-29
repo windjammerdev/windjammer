@@ -5,6 +5,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use anyhow::{Context, Result};
+
 use crate::config::{DependencySpec, WjConfig};
 
 use super::options::TestRunOptions;
@@ -152,27 +154,52 @@ fn infer_dogfood_build_layout(project_root: &Path, opts: &mut TestRunOptions) {
 /// fields), decided by what the library's `lib.rs` declares. A generated `lib.rs` sits beside its
 /// metadata; a hand-written `lib.rs` that `include!`s the generated tree (`include!("gen/mod.rs")`)
 /// declares that tree's directory. Falls back to `build_dir` when neither declares metadata.
-pub(super) fn prebuilt_metadata_dir(build_dir: &Path) -> PathBuf {
+///
+/// `lib.rs` is read as Rust: an unreadable or unparsable file is an error, and two included trees
+/// that both hold metadata are refused rather than one being picked silently.
+pub(super) fn prebuilt_metadata_dir(build_dir: &Path) -> Result<PathBuf> {
     if build_dir.join("metadata.json").is_file() {
-        return build_dir.to_path_buf();
+        return Ok(build_dir.to_path_buf());
     }
-    let lib_rs = fs::read_to_string(build_dir.join("lib.rs")).unwrap_or_default();
-    included_rust_paths(&lib_rs)
-        .into_iter()
-        .filter_map(|p| build_dir.join(p).parent().map(Path::to_path_buf))
-        .find(|dir| dir.join("metadata.json").is_file())
-        .unwrap_or_else(|| build_dir.to_path_buf())
+    let lib_rs = build_dir.join("lib.rs");
+    let source = fs::read_to_string(&lib_rs)
+        .with_context(|| format!("cannot read prebuilt library root {}", lib_rs.display()))?;
+    let mut with_metadata: Vec<PathBuf> = Vec::new();
+    for path in included_rust_paths(&source)
+        .with_context(|| format!("cannot parse prebuilt library root {}", lib_rs.display()))?
+    {
+        if let Some(dir) = build_dir.join(path).parent() {
+            if dir.join("metadata.json").is_file() && !with_metadata.iter().any(|d| d == dir) {
+                with_metadata.push(dir.to_path_buf());
+            }
+        }
+    }
+    match with_metadata.len() {
+        0 => Ok(build_dir.to_path_buf()),
+        1 => Ok(with_metadata.remove(0)),
+        _ => anyhow::bail!(
+            "{} includes two generated trees that both hold metadata.json: {} and {}",
+            lib_rs.display(),
+            with_metadata[0].display(),
+            with_metadata[1].display()
+        ),
+    }
 }
 
-/// Literal paths of the `include!("...")` items in a Rust source.
-fn included_rust_paths(source: &str) -> Vec<String> {
-    source
-        .match_indices("include!(")
-        .filter_map(|(at, m)| {
-            let rest = source[at + m.len()..].trim_start().strip_prefix('"')?;
-            Some(rest[..rest.find('"')?].to_string())
+/// String-literal paths of the top-level `include!("...")` items in a Rust source, in order.
+/// Parsed with `syn`, so comments and strings never match and raw strings are read correctly.
+fn included_rust_paths(source: &str) -> Result<Vec<String>> {
+    let file = syn::parse_file(source)?;
+    Ok(file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Macro(m) if m.mac.path.is_ident("include") => {
+                m.mac.parse_body::<syn::LitStr>().ok().map(|l| l.value())
+            }
+            _ => None,
         })
-        .collect()
+        .collect())
 }
 
 fn dir_has_wj_sources(dir: &Path) -> bool {
@@ -387,10 +414,10 @@ path = "build/lib.rs"
         fs::create_dir_all(root.join("gen")).unwrap();
         fs::write(root.join("lib.rs"), "include!(\"gen/mod.rs\");\n").unwrap();
         fs::write(root.join("gen/metadata.json"), "{}").unwrap();
-        assert_eq!(prebuilt_metadata_dir(root), root.join("gen"));
+        assert_eq!(prebuilt_metadata_dir(root).unwrap(), root.join("gen"));
         // Metadata beside `lib.rs` (a generated `build/lib.rs`) wins over any include.
         fs::write(root.join("metadata.json"), "{}").unwrap();
-        assert_eq!(prebuilt_metadata_dir(root), root.to_path_buf());
+        assert_eq!(prebuilt_metadata_dir(root).unwrap(), root.to_path_buf());
     }
 
     #[test]
@@ -398,12 +425,59 @@ path = "build/lib.rs"
         let tmp = TempDir::new().unwrap();
         let root = tmp.path();
         fs::write(root.join("lib.rs"), "include!(\"gen/mod.rs\");\n").unwrap();
-        assert_eq!(prebuilt_metadata_dir(root), root.to_path_buf());
+        assert_eq!(prebuilt_metadata_dir(root).unwrap(), root.to_path_buf());
         assert_eq!(
             included_rust_paths(
                 "include!( \"a/mod.rs\");\ninclude!(concat!(env!(\"OUT_DIR\"), \"/x.rs\"));"
-            ),
+            )
+            .unwrap(),
             vec!["a/mod.rs".to_string()]
         );
+    }
+
+    #[test]
+    fn prebuilt_metadata_dir_ignores_commented_include_and_reads_raw_strings() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        for d in ["old", "gen"] {
+            fs::create_dir_all(root.join(d)).unwrap();
+            fs::write(root.join(d).join("metadata.json"), "{}").unwrap();
+        }
+        fs::write(
+            root.join("lib.rs"),
+            "// include!(\"old/mod.rs\")\ninclude!(r\"gen/mod.rs\");\n",
+        )
+        .unwrap();
+        assert_eq!(prebuilt_metadata_dir(root).unwrap(), root.join("gen"));
+    }
+
+    #[test]
+    fn prebuilt_metadata_dir_errors_on_unparsable_or_unreadable_lib_rs() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        // Unreadable: no lib.rs at all.
+        let err = prebuilt_metadata_dir(root).unwrap_err();
+        assert!(format!("{err:#}").contains("lib.rs"), "{err:#}");
+        // Unparsable.
+        fs::write(root.join("lib.rs"), "include!(\"gen/mod.rs\"; fn {{{").unwrap();
+        let err = prebuilt_metadata_dir(root).unwrap_err();
+        assert!(format!("{err:#}").contains("cannot parse"), "{err:#}");
+    }
+
+    #[test]
+    fn prebuilt_metadata_dir_refuses_two_included_trees_with_metadata() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        for d in ["a", "b"] {
+            fs::create_dir_all(root.join(d)).unwrap();
+            fs::write(root.join(d).join("metadata.json"), "{}").unwrap();
+        }
+        fs::write(
+            root.join("lib.rs"),
+            "include!(\"a/mod.rs\");\ninclude!(\"b/mod.rs\");\n",
+        )
+        .unwrap();
+        let msg = prebuilt_metadata_dir(root).unwrap_err().to_string();
+        assert!(msg.contains("/a") && msg.contains("/b"), "{msg}");
     }
 }

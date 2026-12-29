@@ -149,7 +149,7 @@ fn resolve_prebuilt_library(
     };
 
     // Signatures / `emitted_rust_ref_params` live beside the generated tree `lib.rs` declares.
-    let metadata_dir = super::layout_detect::prebuilt_metadata_dir(&build_dir);
+    let metadata_dir = super::layout_detect::prebuilt_metadata_dir(&build_dir)?;
 
     println!(
         "   {} Using pre-built library at {} (lib: {}, dep path: {}, metadata: {})",
