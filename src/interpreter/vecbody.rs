@@ -1032,7 +1032,9 @@ mod tests {
     /// would do both every frame.
     #[test]
     fn a_vector_unpacked_again_and_again_is_left_unpacked() {
-        let machine_code_writes: fn(&mut VecBody) = |b| drop(b.rows_ptr(true));
+        let machine_code_writes: fn(&mut VecBody) = |b| {
+            b.rows_ptr(true);
+        };
         let interpreter_writes: fn(&mut VecBody) = |b| b.set_value(0, element(9, false, 9, 9, 9.0));
         for write in [machine_code_writes, interpreter_writes] {
             let mut b = VecBody::from(elements());
