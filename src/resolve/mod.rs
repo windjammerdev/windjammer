@@ -185,4 +185,3 @@ fn check_imports(c: &mut Collected<'_>) {
     }
     c.diagnostics.extend(diags);
 }
-
