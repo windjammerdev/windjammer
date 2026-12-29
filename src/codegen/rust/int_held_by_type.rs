@@ -35,15 +35,12 @@ impl<'ast> CodeGenerator<'ast> {
     /// `t` without the wrappers a value passes through (`&T`, `&mut T`, `Option<T>`, `Result<T, E>`), and with `Self`
     /// read as the type of the impl being generated.
     pub(super) fn returned_value_type<'t>(&self, t: &'t Type) -> Cow<'t, Type> {
-        match Self::peel_option_result_payload(t) {
-            Type::Reference(inner) | Type::MutableReference(inner) => {
-                self.returned_value_type(inner)
+        let value = Self::peel_option_result_payload(t);
+        match &self.current_struct_name {
+            Some(this) if matches!(value, Type::Custom(name) if name == "Self") => {
+                Cow::Owned(Type::Custom(base_name(this).to_string()))
             }
-            Type::Custom(name) if name == "Self" => match &self.current_struct_name {
-                Some(this) => Cow::Owned(Type::Custom(base_name(this).to_string())),
-                None => Cow::Borrowed(t),
-            },
-            value => Cow::Borrowed(value),
+            _ => Cow::Borrowed(value),
         }
     }
 
