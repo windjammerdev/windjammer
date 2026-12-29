@@ -1982,12 +1982,11 @@ impl<'ast> CodeGenerator<'ast> {
         );
         processed_args = self.unborrow_ref_closure_args(arguments, processed_args);
         let mut_borrow_hoists = self.hoist_mut_place_args(
-            object,
+            (object, &mut obj_str),
             method,
             resolved_signature.as_ref().or(method_signature.as_ref()),
             arguments,
             &self_borrow_temps,
-            &mut obj_str,
             &mut processed_args,
         );
         let base_expr = if has_format_arg {

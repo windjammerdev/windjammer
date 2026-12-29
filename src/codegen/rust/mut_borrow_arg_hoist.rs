@@ -128,15 +128,13 @@ impl<'ast> CodeGenerator<'ast> {
     /// Method call: as [`Self::hoist_args_after_mut_place_borrow`], plus the receiver when the method takes
     /// `&mut self` (the IR's solved receiver, the resolved signature or the receiver type's declaration). Nothing
     /// is hoisted when the call already extracts `self` borrows into temps.
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::codegen::rust) fn hoist_mut_place_args(
         &self,
-        object: &Expression<'ast>,
+        (object, obj_str): Receiver<'_, 'ast>,
         method: &str,
         sig: Option<&crate::analyzer::FunctionSignature>,
         arguments: &[(Option<String>, &'ast Expression<'ast>)],
         self_borrow_temps: &[(String, String)],
-        obj_str: &mut String,
         args: &mut [String],
     ) -> String {
         if !self_borrow_temps.is_empty() {
