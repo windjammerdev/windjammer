@@ -197,3 +197,26 @@ fn an_error_before_the_last_token_is_never_waited_for() {
     }
     assert!(wrong > 200, "only {wrong} wrong inputs");
 }
+
+/// An own `enum Ordering` entered at the prompt is no std `Ordering`: it has no `max`.
+#[test]
+fn an_own_ordering_entered_at_the_prompt_has_no_max() {
+    let (out, err) = repl(
+        "@derive(Debug, Clone, PartialEq)\nenum Ordering { Low, High }\nOrdering::High.max(Ordering::Low)\n",
+    );
+    assert_eq!(out, "", "{err}");
+    assert!(err.contains("no method `max`"), "{err}");
+}
+
+/// A `trait Ord` of one input decides the `impl Ord for S` of a later one: `Option<S>` is then no std `Ord` value.
+#[test]
+fn an_own_ord_of_an_earlier_input_decides_a_later_impl() {
+    let (out, err) = repl(
+        "trait Ord { fn cmp(self, other: int) -> string }\n\
+         @derive(Debug, Clone)\nstruct S { a: int }\n\
+         impl Ord for S { fn cmp(self, other: int) -> string { \"own\" } }\n\
+         Some(S { a: 1 }).max(Some(S { a: 2 }))\n",
+    );
+    assert_eq!(out, "", "{err}");
+    assert!(err.contains("`Option<S>` has no method `max`"), "{err}");
+}

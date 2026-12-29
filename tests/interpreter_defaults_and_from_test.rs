@@ -381,3 +381,56 @@ fn main() {
 "#;
     assert_all_engines_print(src, "own 3\n2\n");
 }
+
+/// A glob import brings the program's type to the module that wrote it, at file level and in a function body alike, so
+/// the program's `HashMap` decides `Default` and JSON decoding there, not std's.
+#[test]
+fn a_glob_import_brings_a_program_type_with_a_std_name_at_every_use_position() {
+    let shapes = "mod shapes {\n    @derive(Debug, Clone, Default)\n    pub struct HashMap { pub n: int }\n}\n";
+    // file level
+    let top = format!(
+        "{shapes}use shapes::*\n\nfn main() {{\n    let m = HashMap::default()\n    println(\"top ${{m:?}}\")\n}}\n"
+    );
+    assert_all_engines_print(&top, "top HashMap { n: 0 }\n");
+    // a field of a struct of another module that globs the type in
+    let field = format!(
+        "{shapes}mod user {{\n    use shapes::*\n    @derive(Debug, Default)\n    pub struct S {{ pub m: HashMap }}\n}}\n\n\
+         fn main() {{\n    println(\"${{user::S::default():?}}\")\n}}\n"
+    );
+    assert_all_engines_print(&field, "S { m: HashMap { n: 0 } }\n");
+    // a function body, beside the file-level glob
+    let both = format!(
+        "{shapes}fn body() {{\n    use shapes::*\n    let m = HashMap::default()\n    println(\"body ${{m:?}}\")\n}}\n\n\
+         use shapes::*\n\nfn main() {{\n    let m = HashMap::default()\n    println(\"top ${{m:?}}\")\n    body()\n}}\n"
+    );
+    assert_all_engines_print(&both, "top HashMap { n: 0 }\nbody HashMap { n: 0 }\n");
+    // a function body alone
+    let body = format!(
+        "{shapes}fn main() {{\n    use shapes::*\n    let m = HashMap::default()\n    println(\"body ${{m:?}}\")\n}}\n"
+    );
+    assert_all_engines_print(&body, "body HashMap { n: 0 }\n");
+}
+
+/// JSON decoding of a field whose type came in through a glob import is the program's type.
+#[test]
+fn json_decodes_a_glob_imported_program_type_with_a_std_name() {
+    let src = r#"mod shapes {
+    @derive(Debug, Clone)
+    pub struct HashMap { pub n: int }
+}
+
+use shapes::*
+use std::json
+
+@derive(Debug, Clone)
+struct S { m: HashMap }
+
+fn main() {
+    match json.parse_string::<S>("{\"m\":{\"n\":1}}") {
+        Ok(s) => println("${s.m:?}"),
+        Err(e) => println("err ${e}"),
+    }
+}
+"#;
+    assert_all_engines_print(src, "HashMap { n: 1 }\n");
+}

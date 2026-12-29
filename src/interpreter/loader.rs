@@ -5,6 +5,7 @@
 
 use super::engine::*;
 use super::error::{ErrorKind, RuntimeError};
+use super::type_keys::display_type_name;
 use crate::parser::Program;
 use std::path::{Path, PathBuf};
 
@@ -286,19 +287,33 @@ impl Interpreter {
         Ok(())
     }
 
+    /// `use from::*` into `into`: the funcs, consts, child modules and the struct, enum and trait names `from` declares.
     fn import_glob(&mut self, into: usize, from: usize) {
         let names: Vec<String> = self.modules[from].funcs.keys().cloned().collect();
         for n in names {
-            self.modules[into].imports.entry(n.clone()).or_insert(Import::Item(from, n));
+            self.bind_glob_name(into, n.clone(), Import::Item(from, n));
         }
         let consts: Vec<String> = self.modules[from].consts.keys().cloned().collect();
         for n in consts {
-            self.modules[into].imports.entry(n.clone()).or_insert(Import::Item(from, n));
+            self.bind_glob_name(into, n.clone(), Import::Item(from, n));
         }
         let kids: Vec<(String, usize)> = self.modules[from].children.iter().map(|(k, v)| (k.clone(), *v)).collect();
         for (n, m) in kids {
-            self.modules[into].imports.entry(n).or_insert(Import::Module(m));
+            self.bind_glob_name(into, n, Import::Module(m));
         }
+        let mut types: Vec<&String> = self.structs.iter().filter(|(_, d)| d.module == from).map(|(k, _)| k).collect();
+        types.extend(self.enums.iter().filter(|(_, d)| d.module == from).map(|(k, _)| k));
+        types.extend(self.trait_methods.iter().filter(|(_, (home, _))| *home == from).map(|(k, _)| k));
+        let types: Vec<String> = types.into_iter().map(|k| display_type_name(k).to_string()).collect();
+        for n in types {
+            self.bind_glob_name(into, n.clone(), Import::Item(from, n));
+        }
+    }
+
+    /// A glob import never replaces a name `into` already binds. Both glob paths (file-level `bind_glob`, function-body
+    /// `import_glob`) bind through here, so they agree on which names a glob brings.
+    pub(crate) fn bind_glob_name(&mut self, into: usize, name: String, imp: Import) {
+        self.modules[into].imports.entry(name).or_insert(imp);
     }
 }
 

@@ -688,3 +688,21 @@ fn a_log_of_the_old_format_is_refused_clearly() {
     assert_ne!(o.code, 0);
     assert!(o.stderr.contains("format 1") && o.stderr.contains("wj run --record"), "{}", o.stderr);
 }
+
+/// The debugger evaluates with the same declarations as the program: an own `enum Ordering` has no `max`, and an own
+/// `enum Option` beside it leaves the std `Option` of `xs.first()` what it is.
+#[test]
+fn print_decides_names_by_declaration_not_spelling() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(
+        d.path().join("main.wj"),
+        "@derive(Debug, Clone, PartialEq)\nenum Ordering { Low, High }\n\n@derive(Debug, Clone, PartialEq)\nenum Option { Nothing, Just(int) }\n\n\
+         fn main() {\n    let xs = [1, 2, 3]\n    let a = 1\n    println(\"${a}\")\n}\n",
+    )
+    .unwrap();
+    let ev = sim1(d.path(), "break 10\ncontinue\nprint Ordering::High.max(Ordering::Low)\nprint xs.first().is_some()\n");
+    let errs = errors(&ev);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].contains("no method `max`"), "{errs:?}");
+    assert_eq!(values(&ev), ["true"]);
+}

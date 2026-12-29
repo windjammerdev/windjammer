@@ -423,7 +423,7 @@ impl Interpreter {
             let pick = found.iter().map(|d| c.defs.get(*d)).find(|d| c.is_visible_from(d, from) && !matches!(d.kind, DefKind::Impl));
             if let Some(d) = pick {
                 if let Some(imp) = self.import_for(c, ids, d) {
-                    self.modules[into].imports.entry(n).or_insert(imp);
+                    self.bind_glob_name(into, n, imp);
                 }
             }
         }
