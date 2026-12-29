@@ -82,7 +82,7 @@ fn compute_golden_434k(d: &mut Device) {
 /// Gate G3 as the design states it: 434,000 structs (strand points, one vec4<f32> each) over 6,782 workgroups, the
 /// result read back with `read_buffer` and required BIT-equal to a CPU reference (compared as bit patterns, so -0.0
 /// against 0.0 or a NaN would count as a difference).
-fn compute_golden_434k_strand_points(d: &mut Device) {
+fn compute_golden_434k_structs(d: &mut Device) {
     let n: u32 = 434_000;
     let input = strand_points(n);
     let s = d.create_shader(STRAND_WGSL).unwrap();
@@ -348,7 +348,7 @@ conformance!(
     double_four_elements,
     every_dispatch_in_a_pass_runs,
     compute_golden_434k,
-    compute_golden_434k_strand_points,
+    compute_golden_434k_structs,
     texture_padding_round_trips,
     render_clear_with_depth,
     bad_input_is_an_error_not_a_panic,
@@ -610,7 +610,7 @@ struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\
     /// texel center sits at least 2 texels from every edge, so no rasterization rule can move it. Both depths are
     /// constant across their triangle and exact in f32.
     #[test]
-    fn draw_indexed_37x23_ids_and_depth_at_named_texels() {
+    fn draw_indexed_37x23_known_pixels() {
         const FAR: (u32, f32) = (11, 0.75);
         const NEAR: (u32, f32) = (22, 0.25);
         const CLEAR: (u32, f32) = (0, 1.0);
