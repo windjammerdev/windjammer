@@ -182,6 +182,57 @@ fn main() {
     );
 }
 
+/// A call site that runs again (a loop) moves its argument each time: the callee drops it, not the caller's scope.
+#[test]
+fn a_call_site_run_again_still_moves_its_argument() {
+    let Some(want) = rust(
+        r#"
+struct Noisy { n: i64 }
+impl Drop for Noisy { fn drop(&mut self) { println!("drop {}", self.n) } }
+fn eat(x: Noisy) -> i64 { let y = x; y.n }
+fn eatm(mut x: Noisy) -> i64 { x.n += 100; x.n }
+fn main() {
+    let mut i = 0;
+    while i < 3 {
+        let v = Noisy { n: i };
+        let k = eat(v);
+        let w = Noisy { n: 10 + i };
+        let m = eatm(w);
+        println!("got {} {}", k, m);
+        i += 1;
+    }
+    println!("end");
+}
+"#,
+    ) else {
+        eprintln!("SKIPPED: rustc unavailable");
+        return;
+    };
+    let wj = r#"
+struct Noisy { n: int }
+impl Drop for Noisy { fn drop(&mut self) { println("drop ${self.n}") } }
+fn eat(x: Noisy) -> int { let y = x; y.n }
+fn eatm(mut x: Noisy) -> int { x.n += 100; x.n }
+fn main() {
+    let mut i = 0
+    while i < 3 {
+        let v = Noisy { n: i }
+        let k = eat(v)
+        let w = Noisy { n: 10 + i }
+        let m = eatm(w)
+        println("got ${k} ${m}")
+        i += 1
+    }
+    println("end")
+}
+"#;
+    for engine in ["walker", "resolved"] {
+        let got = interp_with(wj, &["--engine", engine]);
+        assert_eq!(got.stdout, want.stdout, "{engine}: stdout differs");
+        assert_eq!(got.code, want.code, "{engine}: exit status differs");
+    }
+}
+
 #[test]
 fn slicing_panics_use_rusts_messages() {
     for (wj_expr, rs_expr) in [
