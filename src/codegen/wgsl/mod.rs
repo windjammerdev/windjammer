@@ -23,6 +23,8 @@
 //! | `vec4<f32>` | `vec4<f32>` |
 //! | `mat4x4<f32>` | `mat4x4<f32>` |
 //!
+//! A type the program declares itself is that type, also when WGSL has the word already (`struct sampler`, emitted as `sampler_`).
+//!
 //! ## GPU-Specific Attributes
 //!
 //! - `@compute(workgroup_size = [x, y, z])` - Compute shader entry point
@@ -47,5 +49,5 @@ mod validation;
 
 pub use codegen::WgslBackend;
 pub use structs::{LayoutField, StructLayout};
-pub use types::{map_type_to_wgsl, WgslType};
+pub use types::{map_type_to_wgsl, ProgramTypes, WgslType};
 pub use validation::validate_for_gpu;

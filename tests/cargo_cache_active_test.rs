@@ -227,6 +227,34 @@ fn both_locks_work_on_every_os_and_name_the_holder() {
     );
 }
 
+/// Processes that other threads start share the open lock file for a moment; a released lock must be free all the same.
+#[cfg(unix)]
+#[test]
+fn a_released_lock_is_free_while_other_threads_start_processes() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let scr = Scratch::new("cache-lock-children");
+    let tree = scr.join("verify");
+    let stop = AtomicBool::new(false);
+    let stuck = std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = std::process::Command::new("true").status();
+                }
+            });
+        }
+        let stuck = (0..300)
+            .filter(|_| {
+                drop(active::own_tree(&tree).expect("own the tree"));
+                active::held(&tree)
+            })
+            .count();
+        stop.store(true, Ordering::Relaxed);
+        stuck
+    });
+    assert_eq!(stuck, 0, "of 300 released trees were still held");
+}
+
 /// Fail closed: a lock that cannot be opened is an error naming the lock path, never a run without the lock.
 #[test]
 fn a_build_lock_that_cannot_be_opened_is_an_error_naming_the_path() {

@@ -15,7 +15,9 @@ use super::operand_types::{arithmetic, join, literal, operator_method, Found};
 use super::pattern_types::{closure_parameter, names_of};
 use super::scope::Scopes;
 use super::signature::{Call, Signature};
-use super::typed_body::{form, node_id, ParamUses, Solved, TypedBody, TypedExpr, Use};
+use super::typed_body::{
+    conversion_key, form, node_id, ParamUses, Solved, TypedBody, TypedExpr, Use,
+};
 use super::value_type::{opaque, Core, ValueType, Why, Wrapper};
 use crate::intrinsics::Intrinsic;
 use crate::parser::ast::core::{
@@ -401,7 +403,8 @@ impl<'a> Typer<'a> {
         let location = e.location();
         let at = location.as_ref().map(|l| (l.line, l.column));
         let converted_to = at
-            .and_then(|at| self.solved.conversions.get(&at))
+            .and_then(|at| self.solved.index_sources.get(&at))
+            .or_else(|| self.solved.conversions.get(&conversion_key(e)?))
             .filter(|t| found.ty == ValueType::INDEX && **t != found.ty)
             .cloned();
         self.out.insert(

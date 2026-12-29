@@ -28,7 +28,7 @@ known_violations = ["test_utils"]
 [modules.auto_clone]
 layer = "ownership"
 owner_stage = "clone-insertion analysis"
-module_md = ""
+module_md = "src/auto_clone/MODULE.md"
 allowed_imports = ["analyzer", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "inference", "lexer", "module_system", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "stdlib_surface", "platform"]
 known_violations = ["codegen"]
 
@@ -463,7 +463,7 @@ known_violations = []
 layer = "driver"
 owner_stage = "wj test execution"
 module_md = "src/test_runner/MODULE.md"
-allowed_imports = ["agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_catalog", "error_codes", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "ir", "lexer", "linter", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "rust_integration_tests", "source_map", "stdlib_scanner", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "check", "diagnostics", "stdlib_surface", "doctest", "platform"]
+allowed_imports = ["agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_catalog", "error_codes", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "ir", "lexer", "linter", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "rust_integration_tests", "source_map", "stdlib_scanner", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "check", "diagnostics", "stdlib_surface", "doctest", "platform", "resolve"]
 known_violations = []
 
 [modules.test_utils]
@@ -491,7 +491,7 @@ known_violations = []
 layer = "types"
 owner_stage = "legacy numeric/type inference (stage 3)"
 module_md = "src/type_inference/MODULE.md"
-allowed_imports = ["compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "intrinsics", "lexer", "module_system", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_registry", "stdlib_surface", "platform"]
+allowed_imports = ["compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "intrinsics", "lexer", "module_system", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_registry", "typing", "stdlib_surface", "platform"]
 known_violations = ["analyzer", "codegen", "metadata"]
 
 [modules.typing]
@@ -604,7 +604,7 @@ known_violations = []
 "src/codegen/rust/copy_semantics.rs" = "Rust auto-deref/auto-copy model (CopySemantics, DerefContext): specified by copy_semantics_test and rust_coercion_rules_test, not yet consulted by codegen"
 "src/type_registry.rs" = "type name -> defining module registry: specified by the type_registry_* tests, not yet consulted by import generation"
 "src/check/test_api.rs" = "entry points for the test suites and tools that no `wj` command calls: `compiler_identity_of` (verdict-cache tests key entries by the binary they run) and `predicted_moves` (the WJ0007 precision gates)"
-"src/cargo_cache/test_api.rs" = "entry point for the cache tests: `enforce_size_budget_for_test` runs the size budget with a budget the test picks (tests/cargo_cache_active_test.rs); `wj` always uses the configured budget"
+"src/cargo_cache/test_api.rs" = "entry point for the cache tests: `enforce_size_budget_for_test` runs the unit evictor on one tree with a budget the test picks (tests/cargo_cache_active_test.rs); `wj` reaches it only through the machine-wide GC"
 "src/compiler_database.rs" = "Salsa query pipeline (tokenize .. generate_rust, compile_file) specified by its in-file tests; only `CompilerDatabase::new` is called (salsa_library_build), the main pipeline does not consult the queries yet"
 "src/interpreter/test_api.rs" = "entry points for the interpreter's test suites that no `wj` command calls: `widths_text_of_source` (the width-share staleness gate) and `type_key_builds` (tests/interpreter_type_keys_test.rs)"
 "src/interpreter/runner/test_api.rs" = "the share-aware test loops `run_specs_shared`/`run_specs_shared_with` (tests/interpreter_parseshare_test.rs, interpreter_widthshare_test.rs); `wj test --interpret` calls the one loop they wrap with its own switches"

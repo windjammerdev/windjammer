@@ -92,6 +92,8 @@ pub struct IntInference {
     const_types: crate::type_inference::const_table::ConstTable,
     /// File being collected (const lookups resolve to this file's own declarations first).
     current_file_name: String,
+    /// The declared std methods (`std/rust_core.wji`).
+    core_surface: crate::typing::core_surface::CoreSurface,
 }
 
 impl Default for IntInference {
@@ -102,6 +104,11 @@ impl Default for IntInference {
 
 impl IntInference {
     pub fn new() -> Self {
+        Self::with_core_surface(crate::typing::core_surface::CoreSurface::parse())
+    }
+
+    /// [`Self::new`] over the session's parse of the std method declarations.
+    pub fn with_core_surface(core_surface: crate::typing::core_surface::CoreSurface) -> Self {
         let mut inference = IntInference {
             inferred_types: HashMap::new(),
             constraints: Vec::new(),
@@ -127,6 +134,7 @@ impl IntInference {
             current_impl_type: None,
             const_types: Default::default(),
             current_file_name: String::new(),
+            core_surface,
         };
 
         // TDD FIX: Register stdlib method signatures (Vec, HashMap, etc.)
@@ -215,6 +223,16 @@ impl IntInference {
 
     pub fn add_external_crate_consts(&mut self, crate_key: &str, consts: HashMap<String, Type>) {
         self.external_crate_consts.insert(crate_key.to_string(), consts);
+    }
+
+    pub fn external_crate_const(&self, crate_key: &str, name: &str) -> Option<&Type> {
+        self.external_crate_consts.get(crate_key)?.get(name)
+    }
+
+    pub fn names_external_crate_const(&self, name: &str) -> bool {
+        self.external_crate_consts
+            .values()
+            .any(|consts| consts.contains_key(name))
     }
 
     /// Load function signatures from external `metadata.json` when the program imports
@@ -771,7 +789,6 @@ impl IntInference {
                     crate::analyzer::SignatureRegistry::stdlib(),
                 ) || Self::expr_contains_len_call(object)
             }
-            Expression::MethodCall { object, .. } => Self::expr_contains_len_call(object),
             Expression::FieldAccess { object, .. } => Self::expr_contains_len_call(object),
             Expression::Call { function, .. } => Self::expr_contains_len_call(function),
             _ => false,
