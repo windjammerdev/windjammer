@@ -33,7 +33,10 @@ fn program_of(entry: &Path) -> Vec<PathBuf> {
         out.extend(sources::program_sources(&root, entry).unwrap_or_default().into_iter().map(|f| f.file));
     }
     let mut seen: std::collections::HashSet<PathBuf> = out.iter().map(|f| script_modules::canon(f)).collect();
-    for f in script_modules::reached_files(entry) {
+    let reached = script_modules::reached_files(entry);
+    // a script that reaches its package's crate is checked in it, as the interpreter runs it (`sources::package_crate_modules`)
+    let crate_modules = sources::package_crate_modules(entry, &reached).unwrap_or_default();
+    for f in reached.into_iter().chain(crate_modules) {
         let file = spelled_like(entry, f.file);
         if seen.insert(script_modules::canon(&file)) {
             out.push(file);

@@ -134,6 +134,31 @@ pub fn package_crate_root(file: &Path) -> Option<(PathBuf, PathBuf)> {
     (canon(&entry) != canon(file)).then_some((root, entry))
 }
 
+/// The modules of the package crate of the script `entry` that `reached` (the files its `use` and `mod` items reach,
+/// `script_modules::walk`) does not hold yet; empty unless `reached` holds a file of that crate other than `entry`.
+///
+/// A script that imports from its package (`use crate::world::World` in `tests/t.wj`) runs in the package's crate, as
+/// a test file does ([`test_program_sources`]): an `impl` belongs to the type it names wherever in the crate it is
+/// declared, so `impl World { .. }` in `world_impl.wj`, a module the script never names, is part of its program. Every
+/// module is given at its own module path ([`program_sources`]); the crate root file is left out (the script is the root
+/// of its run), and so is a module whose path `reached` already places. `wj check` (`check::files`) and the interpreter
+/// (`interpreter::project::script_sources`) both add these, so both see the same program.
+pub fn package_crate_modules(entry: &Path, reached: &[SourceFile]) -> std::io::Result<Vec<SourceFile>> {
+    let Some((root, crate_root)) = package_crate_root(entry) else { return Ok(Vec::new()) };
+    let crate_files = program_sources(&root, &crate_root)?;
+    let in_crate: std::collections::HashSet<PathBuf> = crate_files.iter().map(|s| canon(&s.file)).collect();
+    let entry_file = canon(entry);
+    let placed: std::collections::HashSet<PathBuf> = reached.iter().map(|s| canon(&s.file)).collect();
+    if !placed.iter().any(|f| *f != entry_file && in_crate.contains(f)) {
+        return Ok(Vec::new());
+    }
+    let taken: std::collections::HashSet<&Vec<String>> = reached.iter().map(|s| &s.module_path).collect();
+    Ok(crate_files
+        .into_iter()
+        .filter(|s| !s.module_path.is_empty() && !taken.contains(&s.module_path) && !placed.contains(&canon(&s.file)))
+        .collect())
+}
+
 /// The program a test file of a package runs in ([`test_program_sources`]).
 pub struct TestProgram {
     /// The program's files with their module paths, the test file among them.
