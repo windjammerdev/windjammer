@@ -303,7 +303,8 @@ impl LoneBuild {
             .modules
             .iter()
             .map(|m| (m.path.clone(), m.file.as_path(), &m.program));
-        let constants = crate::codegen::rust::pattern_constants::PackageConstants::new(modules);
+        let constants =
+            crate::codegen::rust::pattern_constants::PackageConstants::new(modules, |_| false);
         codegen.set_pattern_constants(&constants, &this.path, program);
     }
 }

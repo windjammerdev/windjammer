@@ -162,8 +162,6 @@
 
 "lexer->type_classification src/lexer/number_lexing.rs" = 1
 
-"linter->intrinsics src/linter/surface_syntax.rs" = 1
-
 "metadata->compiler src/metadata/mod.rs" = 3
 
 "metadata->compiler src/metadata/tests.rs" = 2

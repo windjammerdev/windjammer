@@ -502,13 +502,6 @@ impl<'ast> CodeGenerator<'ast> {
             if let Item::Use { path, .. } = item {
                 // Path is ["std", "json"] for "use std::json"
                 let path_str = path.join("::");
-                // If user already imports HashMap/HashSet from std::collections, mark them
-                if path_str.contains("HashMap") {
-                    self.needs_hashmap_import = true;
-                }
-                if path_str.contains("HashSet") {
-                    self.needs_hashset_import = true;
-                }
                 self.note_imported_constant(path);
                 // Track explicit std::ops imports to prevent duplication
                 if let Some(trait_name) = path_str.strip_prefix("std::ops::") {
@@ -542,16 +535,13 @@ impl<'ast> CodeGenerator<'ast> {
         // Walk the AST properly to find HashMap/HashSet usage in types and expressions
         // (NOT debug text, which includes comments and causes false positives)
         {
-            if !self.needs_hashmap_import
+            let own_map = self.file_owns_type("HashMap");
+            let own_set = self.file_owns_type("HashSet");
+            self.needs_hashmap_import = !own_map
                 && (Self::program_references_collection(program, "HashMap")
-                    || Self::program_references_collection(program, "Map"))
-            {
-                self.needs_hashmap_import = true;
-            }
-            if !self.needs_hashset_import && Self::program_references_collection(program, "HashSet")
-            {
-                self.needs_hashset_import = true;
-            }
+                    || Self::program_references_collection(program, "Map"));
+            self.needs_hashset_import =
+                !own_set && Self::program_references_collection(program, "HashSet");
         }
 
         for module in Self::collect_runtime_std_module_refs_from_program(
@@ -1075,12 +1065,14 @@ impl<'ast> CodeGenerator<'ast> {
         }
         // Cross-crate types may emit `HashMap<..>` with no `use` in the .wj source: detect from the body.
         if !self.needs_hashmap_import
+            && !self.file_owns_type("HashMap")
             && (body.contains("HashMap<") || body.contains("HashMap::"))
             && !imports.contains("HashMap")
         {
             self.needs_hashmap_import = true;
         }
         if !self.needs_hashset_import
+            && !self.file_owns_type("HashSet")
             && (body.contains("HashSet<") || body.contains("HashSet::"))
             && !imports.contains("HashSet")
         {
@@ -1140,6 +1132,8 @@ impl<'ast> CodeGenerator<'ast> {
                 .unwrap_or(false);
         if self.is_module && !has_explicit_glob_imports && !is_lib_root && !parent_multi_glob {
             implicit_imports.push_str("#[allow(unused_imports)]\nuse super::*;\n");
+            let built_ins = self.built_in_imports(&format!("{imports}{implicit_imports}"));
+            implicit_imports.push_str(&built_ins);
         }
 
         // TDD FIX: Auto-import test runtime for files with test functions

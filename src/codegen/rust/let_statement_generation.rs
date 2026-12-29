@@ -44,6 +44,8 @@ impl<'ast> CodeGenerator<'ast> {
     ) -> Option<Type> {
         let base = self.infer_expression_type(value)?;
         let collection_name = match &base {
+            // the program's own `Vec` or `HashSet` holds what its declaration says
+            Type::Custom(n) if self.is_unit_declared_type(n) => return Some(base),
             Type::Custom(n)
                 if crate::type_classification::is_single_elem_iterable_base(n)
                     || crate::type_classification::is_set_type_name(n) =>

@@ -19,8 +19,8 @@
 use super::front::Parsed;
 use super::locate::Locator;
 use super::semantic::{walk_items, Visitor};
-use crate::embedded_assets::{self, Asset};
 use crate::diagnostics::{Applicability, Diagnostic, Edit, Fix, SourceIndex, Span};
+use crate::embedded_assets::is_std_source;
 use crate::ir::effect_facts::sinks;
 use crate::module_system::project::{dependency_crate_names, own_lib_name};
 use crate::parser::ast::core::{Expression, Item, Parameter, Pattern, Statement};
@@ -146,13 +146,6 @@ pub fn std_path_refused(segs: &[&str]) -> bool {
 /// implement.
 fn is_std_root(head: &str) -> bool {
     std_modules::INTERNAL_HEADS.contains(&head)
-}
-
-/// Whether `text` is one of std's own sources (`std/process.wj`): std implements what it declares with the Rust it lowers to,
-/// so its paths are not judged against its own surface. Compared with the sources baked into this compiler, wherever the
-/// file is: an installed `wj` has no checkout to look in.
-fn is_std_source(text: &str) -> bool {
-    embedded_assets::files(Asset::StdWj).iter().any(|(_, std)| *std == text.as_bytes())
 }
 
 /// The std module whose items `use std::<module>::..` imports, when this check can judge them: the module lowers to

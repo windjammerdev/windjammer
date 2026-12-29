@@ -4,8 +4,10 @@
 //! the receiver must be a local that every `let` of its name in the function binds to a map or a set, the value arm
 //! must be the bare call (a block arm may end in `;` in the generated Rust) and the match must be in unit position.
 
+use super::Index;
 use crate::check::locate::Locator;
 use crate::diagnostics::Diagnostic;
+use crate::intrinsics::Intrinsic;
 use crate::parser::{Expression, MatchArm, Pattern, SourceLocation, Statement, Type};
 use std::collections::HashMap;
 
@@ -13,7 +15,14 @@ const COLLECTIONS: [&str; 4] = ["HashMap", "BTreeMap", "HashSet", "BTreeSet"];
 
 /// WJ0003 for every mixed statement `match` of one function body (`unit`: the function returns nothing, so its last
 /// statement is in unit position too).
-pub fn check(params: &[crate::parser::Parameter<'_>], body: &[&Statement<'_>], unit: bool, loc: &Locator<'_>, out: &mut Vec<Diagnostic>) {
+pub fn check(
+    params: &[crate::parser::Parameter<'_>],
+    body: &[&Statement<'_>],
+    unit: bool,
+    idx: &Index,
+    loc: &Locator<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
     let mut lets: HashMap<String, bool> = HashMap::new();
     for p in params {
         lets.insert(p.name.clone(), is_collection_type(&p.type_));
@@ -23,7 +32,7 @@ pub fn check(params: &[crate::parser::Parameter<'_>], body: &[&Statement<'_>], u
     if maps.is_empty() {
         return;
     }
-    block(body, unit, &maps, loc, out);
+    block(body, unit, &maps, idx, loc, out);
 }
 
 /// Every `let` name of the body (nested blocks included), and whether all of them bind a map or a set.
@@ -82,21 +91,34 @@ fn is_collection_new(e: &Expression<'_>) -> bool {
 
 /// `unit`: the block's statements are in unit position when they are not its last, or when the block is unit (a loop
 /// body, a statement `if` branch).
-fn block(stmts: &[&Statement<'_>], unit: bool, maps: &[String], loc: &Locator<'_>, out: &mut Vec<Diagnostic>) {
+fn block(
+    stmts: &[&Statement<'_>],
+    unit: bool,
+    maps: &[String],
+    idx: &Index,
+    loc: &Locator<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
     for (i, s) in stmts.iter().enumerate() {
         let unit_here = unit || i + 1 < stmts.len();
         match s {
             Statement::Match { arms, location, .. } => {
                 if unit_here {
-                    mixed(arms, location, maps, loc, out);
+                    mixed(arms, location, maps, idx, loc, out);
                 }
             }
-            Statement::For { body, .. } | Statement::Loop { body, .. } | Statement::While { body, .. } => block(body, true, maps, loc, out),
-            Statement::If { then_block, else_block, .. } => {
+            Statement::For { body, .. }
+            | Statement::Loop { body, .. }
+            | Statement::While { body, .. } => block(body, true, maps, idx, loc, out),
+            Statement::If {
+                then_block,
+                else_block,
+                ..
+            } => {
                 // a statement `if` is in unit position exactly when this statement is
-                block(then_block, unit_here, maps, loc, out);
+                block(then_block, unit_here, maps, idx, loc, out);
                 if let Some(e) = else_block {
-                    block(e, unit_here, maps, loc, out);
+                    block(e, unit_here, maps, idx, loc, out);
                 }
             }
             _ => {}
@@ -104,9 +126,16 @@ fn block(stmts: &[&Statement<'_>], unit: bool, maps: &[String], loc: &Locator<'_
     }
 }
 
-fn mixed(arms: &[MatchArm<'_>], location: &SourceLocation, maps: &[String], loc: &Locator<'_>, out: &mut Vec<Diagnostic>) {
+fn mixed(
+    arms: &[MatchArm<'_>],
+    location: &SourceLocation,
+    maps: &[String],
+    idx: &Index,
+    loc: &Locator<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
     let valued = arms.iter().find_map(|a| collection_result(a.body, maps));
-    let unit = arms.iter().any(|a| is_unit(a.body));
+    let unit = arms.iter().any(|a| is_unit(a.body, idx));
     let Some((what, ty)) = valued else { return };
     if !unit {
         return;
@@ -127,14 +156,23 @@ fn collection_result(e: &Expression<'_>, maps: &[String]) -> Option<(String, &'s
     Some((format!("{name}.{method}"), "an `Option` for a map, a `bool` for a set"))
 }
 
-/// An arm whose value is certainly `()`: a print call, or a block whose last statement is an assignment or a print.
-fn is_unit(e: &Expression<'_>) -> bool {
+/// An arm whose value is certainly `()`: a call of a built-in print (never of a function the program gave that name), or a
+/// block whose last statement is an assignment or a print.
+fn is_unit(e: &Expression<'_>, idx: &Index) -> bool {
     match e {
-        Expression::Call { function: Expression::Identifier { name, .. }, .. } => matches!(name.as_str(), "println" | "print" | "eprintln" | "eprint"),
-        Expression::MacroInvocation { name, .. } => matches!(name.as_str(), "println" | "print" | "eprintln" | "eprint"),
+        Expression::Call {
+            function: Expression::Identifier { name, .. },
+            ..
+        } => {
+            Intrinsic::from_call_name(name).is_some_and(Intrinsic::is_print)
+                && idx.calls_built_in(e)
+        }
+        Expression::MacroInvocation { name, .. } => {
+            Intrinsic::from_macro_name(name).is_some_and(Intrinsic::is_print)
+        }
         Expression::Block { statements, .. } => match statements.last() {
             Some(Statement::Assignment { .. }) => true,
-            Some(Statement::Expression { expr, .. }) => is_unit(expr),
+            Some(Statement::Expression { expr, .. }) => is_unit(expr, idx),
             _ => false,
         },
         _ => false,

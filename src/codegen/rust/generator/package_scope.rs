@@ -2,8 +2,9 @@
 
 use crate::codegen::rust::pattern_constants::PackageConstants;
 use crate::codegen::rust::CodeGenerator;
+use crate::embedded_assets::is_std_source;
 use crate::parser::Program;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The files of a package build, index for index, and what is decided once over all of them.
@@ -27,7 +28,13 @@ impl<'a> PackageScope<'a> {
             let module = crate::resolve::module_path_from_file(source_root, file);
             (module, file.as_path(), program)
         });
-        let constants = PackageConstants::new(modules);
+        // a build reads the std modules it needs beside the program's files
+        let std: HashSet<&Path> = sources
+            .iter()
+            .filter(|(_, text)| is_std_source(text))
+            .map(|(file, _)| file.as_path())
+            .collect();
+        let constants = PackageConstants::new(modules, |file| std.contains(file));
         PackageScope {
             source_root,
             sources,

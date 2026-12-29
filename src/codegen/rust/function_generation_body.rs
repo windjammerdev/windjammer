@@ -155,11 +155,17 @@ impl<'ast> CodeGenerator<'ast> {
         let mut added_modules = Vec::new();
         let mut added_alias_keys = Vec::new();
         let mut added_roots = Vec::new();
+        let mut outer_functions = Vec::new();
+        let outer_names = self.enter_body_names(body);
         for stmt in body {
             let Statement::Use { path, alias, .. } = stmt else {
                 continue;
             };
             if let Some(alias_name) = alias {
+                let outer = self
+                    .import_fn_alias_map
+                    .insert(alias_name.clone(), path.join("::"));
+                outer_functions.push((alias_name.clone(), outer));
                 if !self.module_alias_map.contains_key(alias_name) {
                     if let Some(last) = path.last() {
                         self.module_alias_map
@@ -192,6 +198,8 @@ impl<'ast> CodeGenerator<'ast> {
             added_modules,
             added_alias_keys,
             added_roots,
+            outer_functions,
+            outer_names,
         }
     }
 
@@ -205,6 +213,13 @@ impl<'ast> CodeGenerator<'ast> {
         for name in scope.added_roots {
             self.imported_path_roots.remove(&name);
         }
+        for (name, outer) in scope.outer_functions.into_iter().rev() {
+            match outer {
+                Some(function) => self.import_fn_alias_map.insert(name, function),
+                None => self.import_fn_alias_map.remove(&name),
+            };
+        }
+        self.leave_body_names(scope.outer_names);
     }
 }
 
@@ -212,4 +227,7 @@ struct FunctionLocalImportScope {
     added_modules: Vec<String>,
     added_alias_keys: Vec<String>,
     added_roots: Vec<String>,
+    /// The functions the body's renaming imports hide, by the new name.
+    outer_functions: Vec<(String, Option<String>)>,
+    outer_names: super::own_names::BodyOwnNames,
 }

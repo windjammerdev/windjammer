@@ -181,7 +181,7 @@ old 1
 
 ## Registry
 
-**SPEC-INTR-009** The set of intrinsics is exactly the registry `src/intrinsics` (`Intrinsic::ALL`): print, println, eprint, eprintln, format, panic, assert, assert_eq, assert_ne, todo, unreachable, debug, vec. A user function or local with an intrinsic's name shadows it.
+**SPEC-INTR-009** The set of intrinsics is exactly the registry `src/intrinsics` (`Intrinsic::ALL`): print, println, eprint, eprintln, format, panic, assert, assert_eq, assert_ne, todo, unreachable, debug, vec. They are part of one list of names a program uses without an import, `resolve::always_available` (`src/resolve/prelude.rs`): the intrinsics a plain call names (all but `vec`), the assertions of `std::test` that need no import (`assert_gt`, `assert_some`, ...), `drop`, `unimplemented`, `dbg` (a second spelling of `debug`), the constructors `Some`, `None`, `Ok`, `Err`, and the types `Vec`, `Option`, `Result`, `Box`, `HashMap`, `HashSet`. The checker, the interpreter and the Rust backend read that list. A program that declares one of these names gets its own declaration wherever that is in scope (the module that declares it, and those that import it), in every engine; every other module keeps the built-in one. An imported function (`use std::log::debug`), a function renamed on import, a parameter and a local are the program's choice in the same way.
 
 <!-- example: tests/spec/intrinsics/SPEC-INTR-009.wj -->
 ```windjammer

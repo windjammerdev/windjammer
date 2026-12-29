@@ -245,7 +245,14 @@ impl Cx<'_, '_> {
                 ck.cx.out.push(d);
             }
         }
-        super::arms::check(params, body, ret.is_none(), &ck.cx.loc, ck.cx.out);
+        super::arms::check(
+            params,
+            body,
+            ret.is_none(),
+            ck.cx.idx,
+            &ck.cx.loc,
+            ck.cx.out,
+        );
     }
 }
 
@@ -727,7 +734,7 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
             || self.cx.names.glob
             || is_std_name(name)
             || crate::type_classification::is_known_copy_aggregate(name);
-        if known || PRELUDE_TYPES.contains(&name) {
+        if known || crate::resolve::is_type_checked_without_import(name) {
             return;
         }
         let mut d = Diagnostic::error("WJ0005", format!("cannot find struct `{name}` in this scope"));
@@ -1134,7 +1141,7 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
                 || self.cx.names.glob
                 || self.cx.names.external
                 || is_std_name(&n)
-                || PRELUDE_TYPES.contains(&n.as_str())
+                || crate::resolve::is_type_checked_without_import(&n)
                 || crate::type_classification::is_known_copy_aggregate(&n)
                 || crate::type_classification::is_copy_primitive(&n)
                 || STD_TYPE_NAMES.contains(&n.as_str())
@@ -1382,11 +1389,6 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
 fn may_be_callable(t: &Type) -> bool {
     !matches!(t, Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool | Type::String | Type::Vec(_) | Type::Array(..) | Type::Tuple(_) | Type::Option(_) | Type::Result(..))
 }
-
-const PRELUDE_TYPES: &[&str] = &[
-    "Vec", "String", "Option", "Result", "Box", "HashMap", "HashSet", "BTreeMap", "BTreeSet",
-    "VecDeque", "Rc", "Arc", "RefCell", "Mutex", "Duration", "Instant",
-];
 
 impl Visitor for Checker<'_, '_, '_> {
     fn expr(&mut self, e: &Expression<'_>) {

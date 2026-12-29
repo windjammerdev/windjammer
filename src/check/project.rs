@@ -76,7 +76,7 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     super::taint::run(root, parsed, &by_file, out);
     crate::debug_env::phase("check-taint");
     let programs: Vec<_> = parsed.iter().map(|p| &p.program).collect();
-    let idx = Index::build(&programs, &resolved.collected);
+    let idx = Index::build(&programs, &resolved);
     crate::debug_env::phase("check-calls-index");
     // ADR-0026: calls into Rust crates checked against `rust/<crate>.wji`
     let manifest_dir = super::effects::manifest_path(root)
@@ -385,23 +385,34 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
                     && path.starts_with("std::test")
                     && crate::stdlib_surface::removed_names::replacement(&c.callee).is_some() =>
             {
-                let new = crate::stdlib_surface::removed_names::replacement(&c.callee).unwrap_or_default();
-                let mut d = Diagnostic::error("WJ0002", format!("cannot find function `{}` in `std::test`", c.callee));
+                let new = crate::stdlib_surface::removed_names::replacement(&c.callee)
+                    .unwrap_or_default();
+                let mut d = Diagnostic::error(
+                    "WJ0002",
+                    format!("cannot find function `{}` in `std::test`", c.callee),
+                );
                 if let Some(sp) = span_for(&c.location, &c.callee) {
-                    d = d.at(sp.clone().with_label("removed from std::test")).with_fix(Fix {
-                        description: format!("rename to `{new}`"),
-                        applicability: Applicability::MachineApplicable,
-                        edits: vec![Edit { span: crate::diagnostics::Span { label: None, ..sp }, replacement: new.to_string() }],
-                    });
+                    d = d
+                        .at(sp.clone().with_label("removed from std::test"))
+                        .with_fix(Fix {
+                            description: format!("rename to `{new}`"),
+                            applicability: Applicability::MachineApplicable,
+                            edits: vec![Edit {
+                                span: crate::diagnostics::Span { label: None, ..sp },
+                                replacement: new.to_string(),
+                            }],
+                        });
                 }
-                out.push(d.with_help(format!("`{}` was removed from `std::test`: use `{new}`", c.callee)));
+                out.push(d.with_help(format!(
+                    "`{}` was removed from `std::test`: use `{new}`",
+                    c.callee
+                )));
             }
-            // Language intrinsics (`debug`, `todo`, ...) are provided by the compiler, not the program.
-            Res::Unresolved(Reason::NotFound(_))
-                if c.kind == resolve::CallKind::Free
-                    && crate::intrinsics::Intrinsic::from_call_name(&c.callee).is_none() =>
-            {
-                let mut d = Diagnostic::error("WJ0002", format!("cannot find function `{}` in this scope", c.callee));
+            Res::Unresolved(Reason::NotFound(_)) if c.kind == resolve::CallKind::Free => {
+                let mut d = Diagnostic::error(
+                    "WJ0002",
+                    format!("cannot find function `{}` in this scope", c.callee),
+                );
                 if let Some(sp) = span_for(&c.location, &c.callee) {
                     d = d.at(sp.with_label("not found in this scope"));
                 }
@@ -554,7 +565,7 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
 pub(super) fn semantic_index(root: &Path, parsed: &[&Parsed]) -> Index {
     let (r, _, _) = resolve_files(root, parsed);
     let programs: Vec<_> = parsed.iter().map(|p| &p.program).collect();
-    Index::build(&programs, &r.collected)
+    Index::build(&programs, &r)
 }
 
 /// Input: this file and the stdlib only (see `file_cache.rs`); keep it that way or key the memo on the new input.

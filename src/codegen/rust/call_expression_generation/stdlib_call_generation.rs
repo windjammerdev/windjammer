@@ -12,8 +12,16 @@ pub(in crate::codegen::rust) fn try_early_stdio_and_test_dispatch<'ast>(
 ) -> Option<String> {
     let func_name = ast_utilities::extract_function_name(function);
 
-    // INTR-009: a user function named like an intrinsic (`fn println(..)`) shadows it, as in the interpreter.
-    let user_shadows_intrinsic = !func_name.contains("::") && gen.signature_registry.is_user_fn_shadowing_stdlib(&func_name);
+    // INTR-009: the program's own function named like an intrinsic (`fn println(..)`) is the one called, as in the
+    // interpreter. The module's scope decides; only where it cannot (a `*` import of something outside of the program)
+    // does the registry.
+    let own = gen.call_names_own_item(&func_name);
+    let user_shadows_intrinsic = own.unwrap_or_else(|| {
+        !func_name.contains("::")
+            && gen
+                .signature_registry
+                .is_user_fn_shadowing_stdlib(&func_name)
+    });
     if !user_shadows_intrinsic {
         if let Some(intrinsic) = gen.try_generate_intrinsic_call(&func_name, arguments) {
             return Some(intrinsic);
@@ -23,11 +31,11 @@ pub(in crate::codegen::rust) fn try_early_stdio_and_test_dispatch<'ast>(
         }
     }
 
-    let is_user_defined = gen
-        .signature_registry
-        .get_signature(&func_name)
-        .map(|sig| !sig.is_extern)
-        .unwrap_or(false);
+    let is_user_defined = own.unwrap_or_else(|| {
+        gen.signature_registry
+            .get_signature(&func_name)
+            .is_some_and(|sig| !sig.is_extern)
+    });
 
     if !is_user_defined {
         if let Some(macro_call) = gen.try_generate_test_macro(&func_name, arguments) {
@@ -39,7 +47,7 @@ pub(in crate::codegen::rust) fn try_early_stdio_and_test_dispatch<'ast>(
         }
     }
 
-    if gen.calls_imported_std_assert(&func_name) {
+    if own != Some(true) && gen.calls_imported_std_assert(&func_name) {
         return Some(gen.emit_assert_macro(arguments));
     }
 

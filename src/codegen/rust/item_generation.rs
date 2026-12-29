@@ -331,7 +331,7 @@ impl<'ast> CodeGenerator<'ast> {
                 .all(|f| Self::is_gpu_serializable_type(&f.field_type))
             && !self.method_exists_on_type_name(&s.name, "to_bytes")
         {
-            output.push_str(&Self::generate_to_bytes_impl(s));
+            output.push_str(&self.generate_to_bytes_impl(s));
         }
 
         output
@@ -351,10 +351,11 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// Generates an impl block with `to_bytes(&self) -> Vec<u8>` for GPU-serializable structs.
-    fn generate_to_bytes_impl(s: &StructDecl) -> String {
+    fn generate_to_bytes_impl(&self, s: &StructDecl) -> String {
         let mut out = String::new();
         out.push_str(&format!("\nimpl {} {{\n", s.name));
-        out.push_str("    pub fn to_bytes(&self) -> Vec<u8> {\n");
+        let vec = self.built_in_type_path("Vec");
+        out.push_str(&format!("    pub fn to_bytes(&self) -> {vec}<u8> {{\n"));
 
         // Calculate total byte size for capacity hint
         let cap = s
@@ -363,8 +364,7 @@ impl<'ast> CodeGenerator<'ast> {
             .map(|f| Self::byte_size_of_type(&f.field_type))
             .sum::<usize>();
         out.push_str(&format!(
-            "        let mut __bytes = Vec::with_capacity({});\n",
-            cap
+            "        let mut __bytes = {vec}::with_capacity({cap});\n"
         ));
 
         for field in &s.fields {

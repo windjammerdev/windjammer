@@ -59,11 +59,11 @@ impl<'ast> CodeGenerator<'ast> {
         arguments: &[(Option<String>, &Expression<'ast>)],
     ) -> Option<String> {
         let intr = Intrinsic::from_call_name(func_name)?;
-        let user_defined = self
-            .signature_registry
-            .get_signature(func_name)
-            .map(|sig| !sig.is_extern)
-            .unwrap_or(false);
+        let user_defined = self.call_names_own_item(func_name).unwrap_or_else(|| {
+            self.signature_registry
+                .get_signature(func_name)
+                .is_some_and(|sig| !sig.is_extern)
+        });
         if user_defined || self.idiom.imported_std_fn_names.contains(func_name) {
             return None;
         }

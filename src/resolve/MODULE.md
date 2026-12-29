@@ -1,6 +1,6 @@
 # resolve
 
-Identity-based name resolution, run in **shadow mode** for diagnostics; the interpreter loader binds names with it, and codegen asks it two questions today: `same_crate_callee_key` (is this qualified callee a same-crate definition, through `use` aliases, `self::`, `super::`) and `Collected::constant_named` (is this bare name in a pattern a constant in scope).
+Identity-based name resolution, run in **shadow mode** for diagnostics; the interpreter loader binds names with it, and codegen asks it three questions today: `same_crate_callee_key` (is this qualified callee a same-crate definition, through `use` aliases, `self::`, `super::`) and `Collected::constant_named` (is this bare name in a pattern a constant in scope) and `Collected::replaces_always_available` (is `println`, or `HashMap`, the program's own in this module).
 
 ## Purpose
 Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def(DefId)`, `Local`,
@@ -22,7 +22,8 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
 4. `walk.rs`    - walks bodies, tracks locals (shadowing), emits `CallResolution`s.
 5. `visibility.rs` - Rust's privacy rule (`private_uses`): a private item called, imported (`use`) or re-exported (`pub use`) outside its module and that module's descendants. The one check `wj check`, `wj build` and the interpreter share (WJ0019).
 6. `reexports.rs` - ADR-0040: `implicit_reexports` resolves every `use` and resolved path call a second time with the implicit child re-export rule switched off (`Guard::explicit_only`) and reports each step the two resolutions disagree on (WJ0194, with the `pub use` line that fixes it). Decided by declaration: the declaring module and its parent, never names.
-`def.rs` / `res.rs` / `uses.rs` / `prelude.rs` are data + normalization.
+`def.rs` / `res.rs` / `uses.rs` are data + normalization.
+`prelude.rs` is the one list of names the language provides: `always_available` (usable without an import in every engine; a program that declares one takes it over) and the std types and traits the checker accepts by name. `Collected::replaces_always_available` says whether a module has taken one over; `has_unseen_glob` whether a `*` import of something not given may have.
 
 ## Invariants
 - A free name resolves through scope only; methods live in impls and never compete with free fns.

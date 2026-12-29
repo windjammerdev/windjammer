@@ -93,6 +93,7 @@ impl<'ast> CodeGenerator<'ast> {
             [name] => {
                 self.user_declared_struct_names.contains(*name)
                     || self.idiom.imported_crate_types.contains_key(*name)
+                    || self.module_owns_type(name)
             }
             [head, ..]
                 if STD_ROOTS.contains(head) || self.idiom.dependency_crates.contains(*head) =>

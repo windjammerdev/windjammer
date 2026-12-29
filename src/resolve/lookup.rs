@@ -4,8 +4,9 @@
 
 use super::collect::{base_type_name, Collected};
 use super::def::{Def, DefId, DefKind};
-use super::prelude::{is_prelude_type, is_prelude_value};
+use super::prelude::{is_always_available, is_prelude_type, is_prelude_value};
 use super::uses::Binding;
+use crate::stdlib_surface::std_modules::INTERNAL_HEADS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Ns {
@@ -66,10 +67,72 @@ fn dedupe(v: Vec<Found>) -> Vec<Found> {
     out
 }
 
+/// Is this path rooted in std, or in the crate std lowers to?
+pub fn names_std(path: &[String]) -> bool {
+    path.first()
+        .is_some_and(|head| INTERNAL_HEADS.contains(&head.as_str()))
+}
+
 impl<'a> Collected<'a> {
-    /// Look `name` up in `module`'s scope (items, imports, globs).
+    /// Look `name` up in `module`'s scope (items, imports, globs). An always-available name is never taken from a child
+    /// module without an import: `HashMap` in the crate root is std's, whatever `mod shapes` declares.
     pub fn lookup(&self, module: DefId, name: &str, ns: Ns) -> Vec<Found> {
-        self.lookup_in_module(module, name, ns, &mut Guard::default())
+        let mut guard = match is_always_available(name, ns) {
+            true => Guard::explicit_only(),
+            false => Guard::default(),
+        };
+        self.lookup_in_module(module, name, ns, &mut guard)
+    }
+
+    /// Does the always-available `name` mean something of the program in `module`: its own declaration, or what an import
+    /// brings in under that name (`use crate::shapes::HashMap`, `use dep::shout as println`)? Std's own item is no
+    /// replacement, however it is imported.
+    pub fn replaces_always_available(&self, module: DefId, name: &str, ns: Ns) -> bool {
+        let found = self.lookup(module, name, ns);
+        if found.is_empty() {
+            return self.imports_unseen(module, name);
+        }
+        found.iter().any(|found| match found {
+            Found::Def(_) => true,
+            Found::External(path) => {
+                !names_std(path) || path.last().is_some_and(|last| last != name)
+            }
+        })
+    }
+
+    /// Does an import bind `name` to nothing that was given (`use crate::shapes::area` where the file of `mod shapes` was
+    /// left out)?
+    fn imports_unseen(&self, module: DefId, name: &str) -> bool {
+        self.modules[&module].uses.iter().any(|u| {
+            u.binding == Binding::Named(name.to_string())
+                && [Ns::Type, Ns::Value].into_iter().all(|ns| {
+                    self.resolve_use_path(module, &u.segments, ns, &mut Guard::default())
+                        .is_empty()
+                })
+        })
+    }
+
+    /// Does `module` import by `*` from something that was not given (a file left out, a dependency)? Any name may come from
+    /// there, an always-available one too. Std's modules bring in none but their own (`debug` of `std::log`).
+    pub fn has_unseen_glob(&self, module: DefId) -> bool {
+        self.modules[&module].uses.iter().any(|u| {
+            u.binding == Binding::Glob
+                && !names_std(&u.segments)
+                && self
+                    .resolve_use_path(module, &u.segments, Ns::Type, &mut Guard::default())
+                    .iter()
+                    .any(|found| match found {
+                        Found::External(_) => true,
+                        Found::Def(target) => self.is_unseen_file(*target),
+                    })
+        })
+    }
+
+    /// `mod shapes` whose file was not given: nothing is known of what it holds.
+    fn is_unseen_file(&self, def: DefId) -> bool {
+        self.modules
+            .get(&def)
+            .is_some_and(|scope| scope.items.is_empty() && scope.uses.is_empty())
     }
 
     /// Resolve a (possibly qualified) type path as written in `module`.
