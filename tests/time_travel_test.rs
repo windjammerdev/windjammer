@@ -703,6 +703,7 @@ fn print_decides_names_by_declaration_not_spelling() {
     let ev = sim1(d.path(), "break 10\ncontinue\nprint Ordering::High.max(Ordering::Low)\nprint xs.first().is_some()\n");
     let errs = errors(&ev);
     assert_eq!(errs.len(), 1, "{errs:?}");
-    assert!(errs[0].contains("no method `max`"), "{errs:?}");
+    assert!(errs[0].contains("no method named `max`"), "{errs:?}");
+    assert!(errs[0].contains("`Ordering`"), "{errs:?}");
     assert_eq!(values(&ev), ["true"]);
 }

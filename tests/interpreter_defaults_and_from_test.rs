@@ -434,3 +434,24 @@ fn main() {
 "#;
     assert_all_engines_print(src, "HashMap { n: 1 }\n");
 }
+
+/// JSON decoding inside a function body whose `use` is a glob: the decoded type is the program's.
+#[test]
+fn json_decodes_a_body_glob_imported_program_type_with_a_std_name() {
+    let src = r#"mod shapes {
+    @derive(Debug, Clone)
+    pub struct HashMap { pub n: int }
+}
+
+use std::json
+
+fn main() {
+    use shapes::*
+    match json.parse_string::<HashMap>("{\"n\":1}") {
+        Ok(m) => println("${m:?}"),
+        Err(e) => println("err ${e}"),
+    }
+}
+"#;
+    assert_all_engines_print(src, "HashMap { n: 1 }\n");
+}
