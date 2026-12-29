@@ -68,7 +68,9 @@ fn split_row(t: &str) -> Option<(&str, &str)> {
 fn dotted_row(t: &str) -> Option<(&str, &str)> {
     let (sec, rest) = t.split_once(".\"")?;
     let ident = !sec.is_empty() && sec.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    ident.then(|| (sec, &t[sec.len() + 1..])).filter(|_| rest.contains('"'))
+    ident
+        .then(|| (sec, &t[sec.len() + 1..]))
+        .filter(|_| rest.contains('"'))
 }
 
 fn unquote(s: &str) -> String {
@@ -112,7 +114,11 @@ pub fn parse_rows(text: &str, format: Format) -> BTreeMap<(String, String), Row>
                 } else if let Some((sec, rest)) = dotted_row(t) {
                     if sec != "conventions" {
                         if let Some((k, v)) = split_row(rest) {
-                            let n = if v.starts_with('"') { 1 } else { v.parse().unwrap_or(0) };
+                            let n = if v.starts_with('"') {
+                                1
+                            } else {
+                                v.parse().unwrap_or(0)
+                            };
                             push(sec, unquote(k), n, &mut pending);
                         }
                     }
@@ -238,7 +244,9 @@ pub fn git_show(repo: &Path, base: &str, rel: &str) -> Option<String> {
 
 /// Fragment files under `dir` (relative to `repo`), as `/`-separated paths in byte order; `README.md` is not one.
 fn fragment_paths(repo: &Path, dir: &str, out: &mut Vec<String>) {
-    let Ok(rd) = std::fs::read_dir(repo.join(dir)) else { return };
+    let Ok(rd) = std::fs::read_dir(repo.join(dir)) else {
+        return;
+    };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let rel = format!("{dir}/{name}");
@@ -259,19 +267,33 @@ pub fn read_ceiling(repo: &Path, rel: &str) -> String {
     let mut paths = Vec::new();
     fragment_paths(repo, rel, &mut paths);
     paths.sort();
-    paths.iter().map(|p| std::fs::read_to_string(repo.join(p)).unwrap_or_default()).collect()
+    paths
+        .iter()
+        .map(|p| std::fs::read_to_string(repo.join(p)).unwrap_or_default())
+        .collect()
 }
 
 /// `read_ceiling` at the commit `base`. A folder that the base does not have yet is read from the file it
 /// replaced (`<name>.d` was `<name>.toml`), so the one pull request that splits a file compares against it.
 pub fn git_show_ceiling(repo: &Path, base: &str, rel: &str) -> Option<String> {
-    let listed = git_ok(repo, &["ls-tree", "-r", "--name-only", base, "--", rel]).unwrap_or_default();
-    let mut paths: Vec<&str> = listed.lines().filter(|p| !p.ends_with("/README.md")).collect();
+    let listed =
+        git_ok(repo, &["ls-tree", "-r", "--name-only", base, "--", rel]).unwrap_or_default();
+    let mut paths: Vec<&str> = listed
+        .lines()
+        .filter(|p| !p.ends_with("/README.md"))
+        .collect();
     paths.sort();
     if paths.is_empty() {
-        return rel.strip_suffix(".d").and_then(|stem| git_show(repo, base, &format!("{stem}.toml")));
+        return rel
+            .strip_suffix(".d")
+            .and_then(|stem| git_show(repo, base, &format!("{stem}.toml")));
     }
-    Some(paths.iter().map(|p| git_show(repo, base, p).unwrap_or_default()).collect())
+    Some(
+        paths
+            .iter()
+            .map(|p| git_show(repo, base, p).unwrap_or_default())
+            .collect(),
+    )
 }
 
 /// Extract `dirs` of the base tree into the empty directory `dest` (`git archive | tar -x`). Callers pass a
