@@ -10,7 +10,7 @@
 //! external), and a head the program itself declares (a module of that name wins).
 
 use super::dep_sources::DepSource;
-use crate::resolve::{self, Found, Ns, ParsedFile, ResolvedProgram};
+use crate::resolve::{self, Found, Lookups, Ns, ParsedFile, ResolvedProgram};
 
 /// One import the dependency cannot satisfy.
 pub struct MissingItem<'r> {
@@ -25,8 +25,12 @@ pub struct MissingItem<'r> {
 }
 
 /// Every `use` of `program` whose head is one of `deps` and whose path names nothing in that dependency.
-pub fn missing_items<'r>(program: &'r ResolvedProgram<'_>, deps: &[DepSource]) -> Vec<MissingItem<'r>> {
+pub fn missing_items<'r>(
+    program: &'r ResolvedProgram<'_>,
+    deps: &[DepSource],
+) -> Vec<MissingItem<'r>> {
     let mut out = Vec::new();
+    let lookups = Lookups::new(&program.collected);
     for dep in deps.iter().filter(|d| d.complete && !d.files.is_empty()) {
         let uses: Vec<(resolve::DefId, &resolve::UseDecl)> = program
             .collected
@@ -35,14 +39,24 @@ pub fn missing_items<'r>(program: &'r ResolvedProgram<'_>, deps: &[DepSource]) -
             .flat_map(|(m, scope)| scope.uses.iter().map(move |u| (*m, u)))
             .filter(|(_, u)| u.segments.len() > 1 && u.segments[0] == dep.name)
             // a module or type of the program named like the dependency is what the path means
-            .filter(|(m, _)| !program.collected.lookup(*m, &dep.name, Ns::Type).iter().any(|f| matches!(f, Found::Def(_))))
+            .filter(|(m, _)| {
+                !lookups
+                    .lookup(*m, &dep.name, Ns::Type)
+                    .iter()
+                    .any(|f| matches!(f, Found::Def(_)))
+            })
             .collect();
         if uses.is_empty() {
             continue;
         }
-        let inputs: Vec<ParsedFile<'_>> = dep.files.iter().map(|f| ParsedFile::new(f.module_path.clone(), f.file.clone(), f.program)).collect();
-        let resolved = resolve::resolve_program_with_crates(&inputs, std::slice::from_ref(&dep.name));
-        let c = &resolved.collected;
+        let inputs: Vec<ParsedFile<'_>> = dep
+            .files
+            .iter()
+            .map(|f| ParsedFile::new(f.module_path.clone(), f.file.clone(), f.program))
+            .collect();
+        let resolved =
+            resolve::resolve_program_with_crates(&inputs, std::slice::from_ref(&dep.name));
+        let c = &Lookups::new(&resolved.collected);
         // Found: a declaration, or a path that leaves the dependency through one of its own imports. A path that
         // dead-ends at a module the dependency has no file for comes back as external under the dependency's own name.
         let inside = |f: &Found| match f {

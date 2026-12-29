@@ -1,13 +1,14 @@
 //! Phase 3: walk every body, track local bindings, and resolve each call expression.
 
-use super::collect::{Body, BodyCode, Collected};
+use super::collect::{Body, BodyCode};
 use super::def::{DefId, DefKind};
 use super::lookup::{Found, Ns};
+use super::lookup_walk::Lookups;
 use super::paths::Ctx;
+use super::res::{AmbiguousMethod, ExtensionCall, ExtensionCallKind, OpenTraitCall};
 use super::res::{CallKind, CallResolution, ExprKey, FnRef, Reason, Res};
 use crate::parser::ast::core::{EnumPatternBinding, Expression, MatchArm, Pattern, Statement};
 use crate::parser::ast::operators::UnaryOp;
-use super::res::{AmbiguousMethod, ExtensionCall, ExtensionCallKind, OpenTraitCall};
 use crate::parser::Type;
 use std::collections::{HashMap, HashSet};
 
@@ -21,7 +22,7 @@ pub struct Walked {
 }
 
 /// Resolve every call in every collected body.
-pub fn resolve_bodies(c: &Collected<'_>) -> Walked {
+pub fn resolve_bodies(c: &Lookups<'_, '_>) -> Walked {
     let mut out = Vec::new();
     let mut refs = Vec::new();
     let mut ambiguous = Vec::new();
@@ -70,7 +71,7 @@ enum Ty {
 }
 
 struct Walker<'w, 'c, 'a> {
-    c: &'c Collected<'a>,
+    c: &'c Lookups<'c, 'a>,
     ctx: Ctx<'w>,
     body: &'w Body<'a>,
     locals: Vec<HashSet<String>>,

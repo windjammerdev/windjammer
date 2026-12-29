@@ -14,7 +14,8 @@ use crate::check::semantic::{walk_block, walk_expr, walk_function, walk_item, Vi
 use crate::module_system::sources::{SourceFile, TestProgram};
 use crate::parser::{Expression, Item, Program, Statement};
 use crate::resolve::{
-    expand_use, Binding, Collected, DefId, DefKind, Found, Ns, ParsedFile, Res, ResolvedProgram,
+    expand_use, Binding, Collected, DefId, DefKind, Found, Lookups, Ns, ParsedFile, Res,
+    ResolvedProgram,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -388,7 +389,7 @@ fn edges(
     r: &ResolvedProgram<'_>,
     programs: &[(SourceFile, Program<'static>)],
 ) -> (HashMap<DefId, BTreeSet<DefId>>, HashSet<DefId>) {
-    let c = &r.collected;
+    let c = &Lookups::new(&r.collected);
     let mut g: HashMap<DefId, BTreeSet<DefId>> = HashMap::new();
     let mut add = |from: DefId, to: DefId| {
         if from != to {
@@ -527,7 +528,7 @@ fn each_item_def<'a>(
 
 /// Collects the program defs the names it is shown resolve to, in `module`.
 struct Uses<'c, 'a> {
-    c: &'c Collected<'a>,
+    c: &'c Lookups<'c, 'a>,
     module: DefId,
     found: HashSet<DefId>,
     /// What a `use` inside the body binds: the local name and the path it stands for.

@@ -2,13 +2,14 @@
 //!
 //! Resolution still follows the lenient rule the generated Rust implements (`pub use self::child::*` for every
 //! child). This pass resolves every `use` and every resolved path call a second time with the implicit rule switched
-//! off (`Guard::explicit_only`) and reports each step the two resolutions disagree on: the module that would have
+//! off (`Walk::explicit_only`) and reports each step the two resolutions disagree on: the module that would have
 //! to re-export the name, the child that declares it, and the name. Decided by declaration (the def's own module and
 //! that module's parent), never by name matching.
 
 use super::collect::Collected;
 use super::def::{DefId, DefKind};
-use super::lookup::{Found, Guard, Ns};
+use super::lookup::{Found, Ns};
+use super::lookup_walk::{Lookups, Walk};
 use super::res::{CallKind, Res};
 use super::uses::Binding;
 use super::ResolvedProgram;
@@ -67,10 +68,10 @@ pub fn relative_path(path: &str, crate_root: &[String]) -> String {
     path.strip_prefix(&format!("{prefix}::")).unwrap_or(path).to_string()
 }
 
-impl Collected<'_> {
+impl Lookups<'_, '_> {
     /// `lookup_in_module` with the implicit rule off.
     fn lookup_explicit(&self, module: DefId, name: &str, ns: Ns) -> Vec<Found> {
-        self.lookup_in_module(module, name, ns, &mut Guard::explicit_only())
+        self.lookup_in_module(module, name, ns, &mut Walk::explicit_only())
     }
 
     /// Look `name` up in `module` leniently; every item only the implicit rule found is a gap. The flag says the
@@ -82,7 +83,7 @@ impl Collected<'_> {
         ns: Ns,
         gaps: &mut Vec<Gap>,
     ) -> (Vec<Found>, bool) {
-        let lenient = self.lookup_in_module(module, name, ns, &mut Guard::default());
+        let lenient = self.lookup_in_module(module, name, ns, &mut Walk::new());
         if lenient.is_empty() {
             return (lenient, false);
         }
@@ -127,7 +128,7 @@ impl Collected<'_> {
                         explicit |= ex;
                         next.extend(found);
                     } else {
-                        next.extend(self.member(d, seg, seg_ns, &mut Guard::default(), 0));
+                        next.extend(self.member(d, seg, seg_ns, &mut Walk::new(), 0));
                         explicit = true;
                     }
                 }
@@ -147,7 +148,7 @@ fn is_inside(c: &Collected<'_>, module: DefId, anc: DefId) -> bool {
 
 /// Every `use` and resolved path call that relies on a module re-exporting a child's item without a `pub use`.
 pub fn implicit_reexports(r: &ResolvedProgram<'_>) -> Vec<ImplicitReexport> {
-    let c = &r.collected;
+    let c = &Lookups::new(&r.collected);
     let mut out: Vec<ImplicitReexport> = Vec::new();
     let mut push = |gaps: Vec<(DefId, DefId, DefId, String)>, module: DefId, written: String, at: Option<&Location>| {
         for (reexporter, child, def, name) in gaps {

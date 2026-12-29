@@ -4,6 +4,8 @@ mod collect;
 mod constants;
 mod def;
 mod lookup;
+mod lookup_alone;
+mod lookup_walk;
 mod meanings;
 mod paths;
 mod prelude;
@@ -18,6 +20,7 @@ pub use constants::NamedConstant;
 pub use uses::{expand_use, same_crate_callee_key, Binding, UseDecl};
 pub use def::{Def, DefId, DefKind, DefTable};
 pub use lookup::{Found, Ns};
+pub use lookup_walk::Lookups;
 pub use meanings::{Meanings, Outside};
 pub use prelude::is_prelude_type;
 pub use reexports::{implicit_reexports, relative_path, ImplicitReexport};
@@ -148,14 +151,16 @@ pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[Strin
         collected.crate_roots.insert(root);
     }
     collected.link_impls();
-    check_imports(&mut collected);
+    let lookups = Lookups::new(&collected);
+    let bad = bad_imports(&lookups);
     let walk::Walked {
         calls,
         fn_refs,
         ambiguous_methods,
         open_trait_calls,
         extension_calls,
-    } = walk::resolve_bodies(&collected);
+    } = walk::resolve_bodies(&lookups);
+    collected.diagnostics.extend(bad);
     let report = ResolveReport::from_calls(&calls, std::mem::take(&mut collected.diagnostics));
     ResolvedProgram {
         collected,
@@ -168,10 +173,12 @@ pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[Strin
     }
 }
 
-/// Emit a `BadImport` diagnostic for imports that start inside the program but dead-end.
-fn check_imports(c: &mut Collected<'_>) {
+/// A `BadImport` diagnostic for each import that starts inside the program but dead-ends.
+fn bad_imports(c: &Lookups<'_, '_>) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
-    for (module, scope) in &c.modules {
+    let mut scopes: Vec<_> = c.modules.iter().collect();
+    scopes.sort_by_key(|(d, _)| **d);
+    for (module, scope) in scopes {
         for u in &scope.uses {
             if !import_is_bad(c, *module, u) {
                 continue;
@@ -183,10 +190,10 @@ fn check_imports(c: &mut Collected<'_>) {
             });
         }
     }
-    c.diagnostics.extend(diags);
+    diags
 }
 
-fn import_is_bad(c: &Collected<'_>, module: DefId, u: &uses::UseDecl) -> bool {
+fn import_is_bad(c: &Lookups<'_, '_>, module: DefId, u: &uses::UseDecl) -> bool {
     c.resolve_type_path(module, &u.segments).is_empty()
         && c.lookup_path_value(module, &u.segments).is_empty()
 }

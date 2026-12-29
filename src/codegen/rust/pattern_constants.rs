@@ -1,11 +1,13 @@
 //! Constant or enum variant: what a bare name written as a pattern stands for (`match n { EMPTY => .. }` beside an unrelated
-//! `enum Slot { EMPTY, Full }`). The declarations decide, through the one resolver (`resolve::Collected::constant_named`):
+//! `enum Slot { EMPTY, Full }`). The declarations decide, through the one resolver (`resolve::Lookups::constant_named`):
 //! a constant in scope is a constant, and only a name that is none can be an enum's variant. Where both are possible the
 //! type of the matched value tells them apart: `EMPTY: int` is no value of `Slot`, so a `Slot` is matched with the variant.
 
 use super::CodeGenerator;
 use crate::parser::{Item, Program, Type};
-use crate::resolve::{collect_scopes, expand_use, Binding, Collected, NamedConstant, ParsedFile};
+use crate::resolve::{
+    collect_scopes, expand_use, Binding, Collected, Lookups, NamedConstant, ParsedFile,
+};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -132,7 +134,7 @@ impl<'ast> CodeGenerator<'ast> {
                     }
                 }
             });
-            let scopes = package.scopes();
+            let scopes = Lookups::new(package.scopes());
             for path in inline {
                 let Some(at) = scopes.module_at(&[module, path.as_slice()].concat()) else {
                     continue;
