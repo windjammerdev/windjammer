@@ -3,15 +3,15 @@
 //! Generates WGSL shader code from Windjammer AST.
 
 use crate::codegen::backend::{CodegenBackend, CodegenConfig, CodegenOutput, Target};
+use crate::parser::DecoratorKind;
 use crate::parser::{
     BinaryOp, Expression, FunctionDecl, Item, Literal, Pattern, Program, Statement,
 };
 use crate::parser_impl::StructDecl;
-use crate::parser::DecoratorKind;
-use anyhow::Result;
+use anyhow::{bail, Result};
 
 use super::structs::StructLayout;
-use super::types::map_type_to_wgsl;
+use super::types::{map_type_to_wgsl, Lexer, ProgramTypes, Token};
 use super::validation::validate_for_gpu;
 
 pub struct WgslBackend;
@@ -26,10 +26,17 @@ impl WgslBackend {
     pub fn new() -> Self {
         WgslBackend
     }
+}
 
+/// Emits the items of one program.
+struct Emitter {
+    types: ProgramTypes,
+}
+
+impl Emitter {
     fn generate_struct(&self, struct_decl: &StructDecl) -> Result<String> {
         // Calculate layout with automatic padding
-        let layout = StructLayout::from_struct_decl(struct_decl)?;
+        let layout = StructLayout::from_struct_decl(struct_decl, &self.types)?;
 
         // Generate WGSL with padding fields included
         let mut output = layout.to_wgsl_string();
@@ -85,11 +92,11 @@ impl WgslBackend {
         } else if let Some(storage_dec) = decorators.iter().find(|d| d.is(DecoratorKind::Storage)) {
             // @storage(read_write) or @storage(read)
             if let Some((_, value)) = storage_dec.arguments.first() {
-                // Extract the access mode from expression
-                match self.generate_expression(value)?.as_str() {
-                    "read_write" => "storage, read_write",
-                    "read" => "storage, read",
-                    _ => "storage",
+                let access = self.generate_expression(value)?;
+                match Lexer::word(&access) {
+                    Token::ReadWrite => "storage, read_write",
+                    Token::Read => "storage, read",
+                    _ => bail!("`{name}`: `{access}` is not an access mode of a storage buffer: write `@storage(read)` or `@storage(read_write)`"),
                 }
             } else {
                 "storage"
@@ -106,7 +113,7 @@ impl WgslBackend {
         output.push_str(name);
         output.push_str(": ");
 
-        let mut wgsl_type = map_type_to_wgsl(type_)?;
+        let mut wgsl_type = map_type_to_wgsl(type_, &self.types)?;
 
         // CRITICAL FIX: Convert u32 → f32 in uniform buffers!
         // This prevents the black screen bug where host sends f32 but shader expects u32
@@ -138,22 +145,23 @@ impl WgslBackend {
                 Some(DecoratorKind::Compute) => {
                     output.push_str("@compute");
 
-                    // Extract workgroup_size argument
-                    if let Some((_key, Expression::Array { elements, .. })) = decorator
-                        .arguments
-                        .iter()
-                        .find(|(k, _)| k == "workgroup_size")
-                    {
-                        if elements.len() == 3 {
-                            output.push_str(" @workgroup_size(");
-                            for (i, elem) in elements.iter().enumerate() {
-                                if i > 0 {
-                                    output.push_str(", ");
-                                }
-                                output.push_str(&self.generate_expression(elem)?);
-                            }
-                            output.push(')');
+                    for (key, value) in &decorator.arguments {
+                        if Lexer::attribute(key) != Token::AtWorkgroupSize {
+                            bail!(
+                                "`{}`: `@compute` takes `workgroup_size = [x, y, z]`, not `{key}`",
+                                func.name
+                            );
                         }
+                        // one to three sizes, as WGSL takes them
+                        let elements = match value {
+                            Expression::Array { elements, .. } if (1..=3).contains(&elements.len()) => elements,
+                            _ => bail!("`{}`: `workgroup_size` takes a list of one to three sizes, `[x, y, z]`", func.name),
+                        };
+                        let sizes: Vec<String> = elements
+                            .iter()
+                            .map(|e| self.generate_expression(e))
+                            .collect::<Result<_>>()?;
+                        output.push_str(&format!(" @workgroup_size({})", sizes.join(", ")));
                     }
                     output.push('\n');
                 }
@@ -209,7 +217,7 @@ impl WgslBackend {
             output.push_str(&param.name);
             output.push_str(": ");
 
-            let wgsl_type = map_type_to_wgsl(&param.type_)?;
+            let wgsl_type = map_type_to_wgsl(&param.type_, &self.types)?;
             output.push_str(&wgsl_type.to_wgsl_string());
         }
 
@@ -218,7 +226,7 @@ impl WgslBackend {
         // Return type
         if let Some(ref return_type) = func.return_type {
             output.push_str(" -> ");
-            let wgsl_type = map_type_to_wgsl(return_type)?;
+            let wgsl_type = map_type_to_wgsl(return_type, &self.types)?;
             output.push_str(&wgsl_type.to_wgsl_string());
         }
 
@@ -279,7 +287,7 @@ impl WgslBackend {
                 // Add type annotation if present (required for var without initializer)
                 if let Some(type_annotation) = type_ {
                     output.push_str(": ");
-                    let wgsl_type = map_type_to_wgsl(type_annotation)?;
+                    let wgsl_type = map_type_to_wgsl(type_annotation, &self.types)?;
                     output.push_str(&wgsl_type.to_wgsl_string());
                 }
 
@@ -472,7 +480,7 @@ impl WgslBackend {
 
             Expression::Cast { expr, type_, .. } => {
                 // Type cast: float(x) or uint(x)
-                let wgsl_type = map_type_to_wgsl(type_)?;
+                let wgsl_type = map_type_to_wgsl(type_, &self.types)?;
                 let type_str = wgsl_type.to_wgsl_string();
                 let expr_str = self.generate_expression(expr)?;
                 Ok(format!("{}({})", type_str, expr_str))
@@ -494,8 +502,7 @@ impl WgslBackend {
 
             Expression::StructLiteral { name, fields, .. } => {
                 // Struct literal: Output { position: vec4(...), color: vec4(...) }
-                let mut output = String::new();
-                output.push_str(name);
+                let mut output = self.types.spelling(name);
                 output.push('(');
 
                 for (i, (_field_name, field_expr)) in fields.iter().enumerate() {
@@ -530,12 +537,15 @@ impl CodegenBackend for WgslBackend {
         // Validate program can be compiled to GPU
         validate_for_gpu(program)?;
 
+        let emitter = Emitter {
+            types: ProgramTypes::of(program),
+        };
         let mut output = String::new();
 
         // Generate all items (structs first, then globals, then functions)
         for item in &program.items {
             if let Item::Struct { decl, .. } = item {
-                output.push_str(&self.generate_struct(decl)?);
+                output.push_str(&emitter.generate_struct(decl)?);
                 output.push('\n');
             }
         }
@@ -549,14 +559,14 @@ impl CodegenBackend for WgslBackend {
                 ..
             } = item
             {
-                output.push_str(&self.generate_extern_let(name, type_, decorators, *is_pub)?);
+                output.push_str(&emitter.generate_extern_let(name, type_, decorators, *is_pub)?);
                 output.push('\n');
             }
         }
 
         for item in &program.items {
             if let Item::Function { decl, .. } = item {
-                output.push_str(&self.generate_function(decl)?);
+                output.push_str(&emitter.generate_function(decl)?);
                 output.push('\n');
             }
         }

@@ -336,9 +336,21 @@ fn prefer_shared_ref_keeps_user_join_owned_slot_over_strings_join_delimiter() {
     );
     // shape-mismatched mixed must not beat a different API via slot counts.
     assert!(!defining_mixed_owned_emission_beats(&borrowed_emit, &std));
+    // Same shape: the mixed emission beats an all-reference stub (more owned slots). An all-owned stub has more owned
+    // slots but is not mixed, so neither replaces the other on this rule.
+    let mut same_shape_all_ref = borrowed_emit.clone();
+    same_shape_all_ref.emitted_rust_ref_params = Some(vec![true, true]);
+    assert!(defining_mixed_owned_emission_beats(
+        &borrowed_emit,
+        &same_shape_all_ref
+    ));
     let mut same_shape_owned = borrowed_emit.clone();
     same_shape_owned.emitted_rust_ref_params = Some(vec![false, false]);
-    assert!(defining_mixed_owned_emission_beats(
+    assert!(!defining_mixed_owned_emission_beats(
+        &same_shape_owned,
+        &borrowed_emit
+    ));
+    assert!(!defining_mixed_owned_emission_beats(
         &borrowed_emit,
         &same_shape_owned
     ));

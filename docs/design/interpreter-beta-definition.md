@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 8a293ea6195b
+last_verified: 37d9d037dbe9
 ---
 # Interpreter beta: the definition
 
@@ -83,8 +83,10 @@ its kernel-to-class table is `workloads()`, and the file's keys are in [results/
 `--selftest` gives each row RED, GREEN, STALE and MISSING fixtures, plants a value under the bar (RED), and checks that a
 file with only the old two totals, or an invalid or smoke run, never reads GREEN.
 
-The harness's own `--check-ladder` and `--replay` verdicts still judge compute at 10% (its old ladder); moving them to 50%
-is open work in t-c2be93. The scorecard rows above are the beta gate.
+The harness measures steady speed (iterations after warm-up, in one process) and its `--check-ladder`, `--replay` and
+`--verdict` judge the same two bars, on each class's geometric mean. `results/interp-vs-rust.json` is written only by
+`--verdict`, from a macOS measurement and a Linux or Windows one of the same commit, each judged on its own. The
+scorecard rows above are the beta gate.
 
 ### Bugs
 

@@ -1,11 +1,11 @@
-//! Pure-helper inline (stage S1 of `docs/design/interp-inline-callee.md`), behind the DEBUG switch
-//! `WJ_JIT_INLINE_STEP` / `wj run --jit-inline-step` (default off; off, nothing here runs and no unit changes).
+//! Pure-helper inline (stage S1 of `docs/design/interp-inline-callee.md`), on by default; `WJ_JIT_INLINE_PURE=0`
+//! turns it off (nothing here runs and no unit changes). Independent of the step-call inline (`WJ_JIT_INLINE_STEP`).
 //! Soundness: `docs/design/interp-soundness/inline-step.md`, section "Pure helpers (S1)".
 //!
 //! A call of a module function in expression position (`s += get(v, i)`) is lowered into the unit as its value: the
 //! callee's `let`s and tail expression, in a frame of its own (`Lo::frames`), exactly as `lower_struct::inline_call`
 //! inlines a pure method. Which function: the one the closure compiler resolved for this call (`Reg::call`, registered
-//! with the switch on); a local of that name in scope makes it a call of the local, which is never registered.
+//! with this switch or the step switch on); a local of that name in scope makes it a call of the local, which is never registered.
 //! Facts only, no names. The callee must be pure by construction: its body is `let`s and a tail that machine code
 //! lowers (no statement that stores, no loop, no call other than another registered pure one), it mutates no
 //! parameter (`param_mutation`), it has a declared scalar return type, no type parameters, decorators, `self`,
@@ -25,7 +25,7 @@
 //! depth check the call stands for is the unit-entry stack check that `inline_call` already uses (`osr::execute`).
 //! Counter `inlinepure` (units with at least one pure inline); `nofast-inlinepure` (debug builds) leaves the call to
 //! the closures. Test-only mutants: `pureshadow` (callee found by name in the module), `puremut` (a mutated
-//! parameter is not refused), `pureguard` (no first-element check on a vector argument).
+//! parameter is not refused), `purestore` (a callee that stores is inlined), `pureguard` (no first-element check on a vector argument).
 
 use super::kinds::Class;
 use super::lower::{Bind, Lo, Val, E};
@@ -44,7 +44,7 @@ enum Arg {
 impl Lo<'_, '_> {
     /// `f(args)` in expression position, inlined; `None` leaves the expression (and so its statement) to the closures.
     pub(super) fn pure_call(&mut self, e: E) -> Option<Val> {
-        if !self.it.jit_inline_step || self.it.fast_off("inlinepure") {
+        if !self.it.jit_inline_pure || self.it.fast_off("inlinepure") {
             return None;
         }
         let Expression::Call { function: Expression::Identifier { name, .. }, arguments, .. } = e else { return None };
@@ -60,7 +60,7 @@ impl Lo<'_, '_> {
             return self.pure_refused(e, "inline depth");
         }
         let mutated = self.it.param_mutation(&f);
-        if mutated.iter().any(|m| *m) && !super::kinds::mutant(self.it, "puremut") {
+        if mutated.iter().any(|m| *m) && !super::kinds::mutant(self.it, "puremut") && !super::kinds::mutant(self.it, "purestore") {
             return self.pure_refused(e, "the callee mutates a parameter");
         }
         // arguments in the caller's frame, left to right, bound as the callee binds them

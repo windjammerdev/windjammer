@@ -260,6 +260,30 @@ fn a_read_says_what_it_does_to_the_value() {
         .any(|e| e.ty == ValueType::Text && e.usage.is_none()));
 }
 
+/// `i - i / 2` and its `i / 2` end at one place: only the whole, which is stored as an `int`, is converted.
+#[test]
+fn only_the_stored_value_is_converted() {
+    let m = typed(
+        "fn halves(lines: Vec<string>) -> Vec<int> {\n\
+             let mut out = Vec::new()\n\
+             let mut i = 0\n\
+             while i < lines.len() {\n\
+                 out.push(i - i / 2)\n\
+                 i = i + 1\n\
+             }\n\
+             out\n\
+         }\n\
+         fn main() {}\n",
+    );
+    let stored: Vec<_> = at(&m, 5, "binary")
+        .iter()
+        .map(|e| e.converted_to.clone())
+        .collect();
+    let whole = stored.iter().filter(|c| **c == Some(ValueType::INT));
+    let parts = stored.iter().filter(|c| c.is_none());
+    assert_eq!((whole.count(), parts.count()), (1, 1), "{stored:?}");
+}
+
 /// The value types have no name for what only an output language has: such a type is counted, not encoded.
 #[test]
 fn a_type_of_an_output_language_is_opaque() {

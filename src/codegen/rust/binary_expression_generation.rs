@@ -391,6 +391,20 @@ impl<'ast> CodeGenerator<'ast> {
                 ..
             }
         );
+        // `prev[at & (WINDOW - 1)]`: an index computed from `int`s is an `int`, converted once and as a whole. Only
+        // `at + 1` and the like convert their one operand themselves.
+        let is_offset = matches!(op, BinaryOp::Add | BinaryOp::Sub) && (left_is_int_literal || right_is_int_literal);
+        if self.in_index_context
+            && !(solver_agreed || is_offset || left_is_usize || right_is_usize)
+            && [left, right].iter().all(|e| matches!(self.infer_expression_type(e), Some(Type::Int)))
+        {
+            let slot = self.assignment_int_target_type.replace(Type::Int);
+            self.in_index_context = false;
+            let index = self.generate_binary_expression(left, op, right);
+            self.in_index_context = true;
+            self.assignment_int_target_type = slot;
+            return index;
+        }
 
         // When true, the usize/len() comparison or arithmetic path below casts the usize/.len()
         // side to `i64`. Skip general int promotion so we never double-cast
@@ -497,50 +511,8 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        let mut left_str = match left {
-            Expression::Binary { op: left_op, .. } => {
-                let child_is_cmp = matches!(
-                    left_op,
-                    BinaryOp::Eq
-                        | BinaryOp::Ne
-                        | BinaryOp::Lt
-                        | BinaryOp::Le
-                        | BinaryOp::Gt
-                        | BinaryOp::Ge
-                );
-                let needs_parens = operators::op_precedence(left_op) < operators::op_precedence(op)
-                    || (parent_is_cmp && child_is_cmp) || operators::bitwise_under_comparison(op, left_op);
-                if needs_parens {
-                    format!("({})", self.generate_expression(left))
-                } else {
-                    self.generate_expression(left)
-                }
-            }
-            _ => self.generate_left_operand(left),
-        };
-        let mut right_str = match right {
-            Expression::Binary { op: right_op, .. } => {
-                let child_is_cmp = matches!(
-                    right_op,
-                    BinaryOp::Eq
-                        | BinaryOp::Ne
-                        | BinaryOp::Lt
-                        | BinaryOp::Le
-                        | BinaryOp::Gt
-                        | BinaryOp::Ge
-                );
-                let needs_parens = operators::op_precedence(right_op)
-                    < operators::op_precedence(op)
-                    || (parent_is_cmp && child_is_cmp) || operators::bitwise_under_comparison(op, right_op)
-                    || operators::binary_rhs_needs_parens_for_rust_left_assoc(op, right_op);
-                if needs_parens {
-                    format!("({})", self.generate_expression(right))
-                } else {
-                    self.generate_expression(right)
-                }
-            }
-            _ => self.generate_value_operand(right),
-        };
+        let mut left_str = self.generate_binary_operand(op, left, false, parent_is_cmp);
+        let mut right_str = self.generate_binary_operand(op, right, true, parent_is_cmp);
         self.assignment_int_target_type = prev_bin_int;
 
         // TDD FIX: Reset string comparison context flag after generating operands
@@ -1315,42 +1287,22 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        // P3.369: i64/i32 index base + literal offset → usize slice index.
-        if self.in_index_context && is_arithmetic && matches!(op, BinaryOp::Add | BinaryOp::Sub) {
-            use crate::type_inference::IntType;
-            let lt = self.int_type_for_mixed_int_codegen(left);
-            let rt = self.int_type_for_mixed_int_codegen(right);
-            let lit = |e: &Expression<'ast>| {
-                matches!(
-                    e,
-                    Expression::Literal {
-                        value: Literal::Int(_),
-                        ..
-                    }
-                )
-            };
-            // Drop an `i32` the literal side was printed with (a cast, or the printer's suffix fact).
-            let strip_i32_suffix = |e: &Expression<'ast>, s: &mut String| {
-                if s.ends_with(" as i32") {
-                    *s = s.trim_end_matches(" as i32").to_string();
-                } else if self.ends_with_printed(e, crate::ir::safety_type::BaseType::I32) {
-                    s.truncate(s.len() - IntType::I32.rust_suffix().len() - 1);
-                }
-            };
-            if matches!(lt, IntType::I64 | IntType::I32) && lit(right) {
-                strip_i32_suffix(right, &mut right_str);
-                if !left_str.contains(" as usize") {
-                    return format!("({} as usize) {} {}", left_str, op_str, right_str);
-                }
-            } else if matches!(rt, IntType::I64 | IntType::I32) && lit(left) {
-                strip_i32_suffix(left, &mut left_str);
-                if !right_str.contains(" as usize") {
-                    return format!("{} {} ({} as usize)", left_str, op_str, right_str);
-                }
-            }
-        }
-
+        // An index expression is cast once, as a whole, by `maybe_cast_index_to_usize`
+        // (`v[(k - 1 + off) as usize]`); casting one operand here left `(k as usize) - 1 + off`.
         format!("{} {} {}", left_str, op_str, right_str)
+    }
+}
+
+impl<'ast> CodeGenerator<'ast> {
+    /// One operand of `left op right`, in parentheses where Rust reads the nested operator differently.
+    fn generate_binary_operand(&mut self, op: &BinaryOp, operand: &Expression<'ast>, is_right: bool, parent_is_cmp: bool) -> String {
+        let Expression::Binary { op: child, .. } = operand else {
+            return if is_right { self.generate_value_operand(operand) } else { self.generate_left_operand(operand) };
+        };
+        let needs_parens =
+            operators::binary_operand_needs_parens(op, child, is_right, parent_is_cmp);
+        let text = self.generate_expression(operand);
+        if needs_parens { format!("({text})") } else { text }
     }
 }
 
