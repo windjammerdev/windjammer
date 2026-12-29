@@ -468,6 +468,7 @@ fn apply_op(name: string, src: string) -> string {
 }
 
 fn main() {
+    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     let per_op_text = long_flag_value_or(args, "per-op", "14")
     let per_op: i64 = per_op_text.parse::<i64>() ?? 14

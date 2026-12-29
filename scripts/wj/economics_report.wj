@@ -266,6 +266,7 @@ fn clawback_md(rows: Vec<Json>) -> string {
 }
 
 fn main() {
+    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     let path = match first_positional(args) {
         Some(p) => p,

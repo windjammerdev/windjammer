@@ -506,6 +506,7 @@ fn selftest() -> int {
 // ---------------------------------------------------------------- main
 
 fn main() {
+    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     if has_long_flag(args, "selftest") {
         let f = selftest()

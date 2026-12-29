@@ -123,6 +123,7 @@ fn read_or_empty(path: string) -> string {
 }
 
 fn main() {
+    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env::args()
     let mut min_cases = 1
     let mut base = ""

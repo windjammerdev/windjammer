@@ -340,6 +340,7 @@ fn selftest_mutants(fixtures: string) -> int {
 }
 
 fn main() {
+    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env::args()
     let mut mode_check = false
     let mut dry = false

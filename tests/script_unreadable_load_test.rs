@@ -104,6 +104,7 @@ fn run(
         .env("TMPDIR", work)
         .env_remove("CARGO_TARGET_DIR")
         .current_dir(cwd)
+        .env("PWD", cwd)
         .output()
         .unwrap();
     (

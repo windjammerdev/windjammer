@@ -83,6 +83,7 @@ fn run_once(wj: string, prog: string, arm: string, mode: string) -> Run {
 }
 
 fn main() {
+    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     let wj = long_flag_value_or(args, "wj", env.get_or("WJ", "wj"))
     let runs: int = (long_flag_value_or(args, "runs", "9")).parse::<int>() ?? 9

@@ -183,6 +183,7 @@ fn round3(x: f64) -> string {
 }
 
 fn main() {
+    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     let optimize_rs = match long_flag_value(args, "optimize-rs") {
         Some(p) => p,

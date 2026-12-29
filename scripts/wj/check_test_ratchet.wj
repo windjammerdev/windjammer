@@ -77,6 +77,7 @@ fn only_in_first(a: Vec<string>, b: Vec<string>) -> Vec<string> {
 }
 
 fn main() {
+    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     let mut cargo_args: Vec<string> = Vec::new()
     let mut k = 1

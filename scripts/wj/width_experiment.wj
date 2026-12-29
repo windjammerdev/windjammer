@@ -173,6 +173,7 @@ fn report(out: string) {
 }
 
 fn main() {
+    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     if args.len() < 3 {
         stderr.println("usage: width_experiment.wj prepare|check|report <out-dir>")

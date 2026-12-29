@@ -1626,7 +1626,7 @@ fn fixture_rel(name: string) -> string {
 
 // Build the fixture repository from repo.txt (blocks `=== PATH` then the file's lines) in a fresh temporary directory, with one commit; its path, or "".
 fn build_fixture_repo() -> string {
-    let made = shx("mktemp -d " + shell_quote(env.get_or("TMPDIR", "/tmp") + "/select_tests.XXXXXX"))
+    let made = shx("d=$(mktemp -d " + shell_quote(env.get_or("TMPDIR", "/tmp") + "/select_tests.XXXXXX") + ") || exit 125; w=$PPID; (trap 'rm -rf \"$d\"' EXIT; while kill -0 $w 2>/dev/null; do sleep 1; done) >/dev/null 2>&1 </dev/null & printf '%s' \"$d\"")
     let d = strings.trim(made.out)
     if made.code != 0 || d == "" {
         println("fixture repo: mktemp failed " + made.code.to_string())
@@ -1855,6 +1855,7 @@ fn positionals(args: Vec<string>) -> Vec<string> {
 }
 
 fn main() {
+    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     let pos = positionals(args)
     if has_flag(args, "--selftest") {

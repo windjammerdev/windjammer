@@ -464,6 +464,7 @@ fn spec_step(wj: string, compiled: string) -> Step {
 }
 
 fn main() {
+    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env::args()
     let mut wj = env::var("WJ").unwrap_or("target/release/wj")
     let mut check_env = false

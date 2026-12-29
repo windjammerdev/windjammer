@@ -296,6 +296,7 @@ fn sorted_dirs(parent: string) -> Vec<string> {
 }
 
 fn main() {
+    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env::args()
     let mut o = Opts { scratch: "", wj: args[1], out: args[2], compiled: "recorded", record: false, only: "", wide: true, refresh_failed: false }
     let mut i = 3

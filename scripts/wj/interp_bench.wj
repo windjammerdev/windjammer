@@ -61,6 +61,7 @@ fn measure(wj: string, prog: string, engine: string) -> f64 {
 }
 
 fn main() {
+    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     if args.len() < 2 {
         eprintln("usage: interp_bench.wj WJ_BIN [--check] [--write]")

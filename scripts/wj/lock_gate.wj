@@ -79,6 +79,7 @@ fn scratch_dir() -> string {
 }
 
 fn main() {
+    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env::args()
     if args.len() < 2 {
         println("usage: lock_gate.wj <wj-binary>")

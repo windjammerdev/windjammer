@@ -233,6 +233,7 @@ fn coverage(text: string, rs: Vec<Removed>) -> int {
 }
 
 fn main() {
+    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     let mut eco = env.get("WJ_ECOSYSTEM") ?? ""
     let mut write = false

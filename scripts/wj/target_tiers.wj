@@ -751,6 +751,7 @@ fn scratch_dir() -> string {
 }
 
 fn main() {
+    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env::args()
     if args.len() < 2 {
         println("usage: target_tiers.wj check | run <wj-binary> [...] | table | --selftest")
