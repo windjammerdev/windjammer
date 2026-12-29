@@ -182,6 +182,59 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// The value a `for` iterates. A list written there takes its elements, as any list literal does; everything else is
+    /// only read, so it is not copied.
+    pub(in crate::codegen::rust) fn generate_iterated(
+        &mut self,
+        iterable: &Expression<'ast>,
+    ) -> String {
+        let takes_elements = match iterable {
+            Expression::Array { elements, .. } => {
+                self.idiom
+                    .loop_list_literals
+                    .insert(elements.as_ptr() as usize);
+                true
+            }
+            _ => false,
+        };
+        let prev = std::mem::replace(&mut self.in_field_access_object, !takes_elements);
+        let generated = self.generate_walked_list(iterable);
+        self.in_field_access_object = prev;
+        generated
+    }
+
+    /// The elements of a list in a `for` header have one type. Where one of them is an owned value (`[a, "x"]` with
+    /// `a` built at run time), the borrowed ones (a literal, a constant, a lent parameter) are copied into owned ones.
+    pub(in crate::codegen::rust) fn own_every_element(
+        &self,
+        elements: &[&Expression<'ast>],
+        generated: Vec<String>,
+    ) -> Vec<String> {
+        use crate::ir::safety_type::OwnedType;
+        let actual: Vec<_> = elements
+            .iter()
+            .zip(&generated)
+            .map(|(e, s)| self.infer_actual_safety_type(e, s).ownership)
+            .collect();
+        let element = elements.iter().find_map(|e| {
+            self.infer_expression_type(e)
+                .filter(|t| !matches!(t, Type::Reference(_)))
+        });
+        let Some(element) = element.filter(|t| !self.is_type_copy(t)) else {
+            return generated;
+        };
+        if !actual.iter().any(|o| matches!(o, OwnedType::Owned))
+            || actual.iter().all(|o| matches!(o, OwnedType::Owned))
+        {
+            return generated;
+        }
+        elements
+            .iter()
+            .zip(generated)
+            .map(|(e, s)| self.coerce_vec_macro_element(e, &s, &element))
+            .collect()
+    }
+
     /// `for row in [[1], [2, 3]]`, `[("a", [1]), ("b", [2, 3])].len()`: the outer list is only read here and stays in
     /// place, but each list in it is a value of its own, of its own length.
     pub(in crate::codegen::rust) fn generate_walked_list(&mut self, value: &Expression<'ast>) -> String {

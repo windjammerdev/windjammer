@@ -79,7 +79,7 @@ fn every_predicted_move_has_a_span_and_loop_moves_name_the_loop() {
             }
         }
     }
-    assert!(n >= 30, "only {n} refusals");
+    assert!(n >= 25, "only {n} refusals");
 }
 
 /// Values that cannot be copied (they hold a channel end) are the moves WJ0007 still reports, one per
@@ -194,14 +194,12 @@ fn refusals_across_the_corpora_include_the_oracles() {
         "the oracle refuses moves the IR accepts: {lost:#?}"
     );
     // Each confirmed with rustc on the generated code (E0382). The compiler copies a moved value that is read again, so
-    // only values that cannot be copied, and elements of the list in a `for` header, are refused.
+    // only values that cannot be copied are refused.
     let expected: &[&str] = &[
         "tests/move_prediction/argument_non_clone.wj 1",
         "tests/move_prediction/elements_non_clone.wj 12",
         "tests/move_prediction/let_alias_non_clone.wj 1",
         "tests/move_prediction/loop_if_arm_non_clone.wj 1",
-        "tests/move_prediction/loop_list_in_loop.wj 1",
-        "tests/move_prediction/loop_list_then_read.wj 3",
         "tests/move_prediction/loop_non_clone.wj 1",
         "tests/move_prediction/partial_non_clone.wj 1",
         "tests/move_prediction/paths_non_clone.wj 10",

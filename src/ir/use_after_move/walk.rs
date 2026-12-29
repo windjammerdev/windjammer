@@ -237,18 +237,7 @@ impl<'a, 'ast> Walk<'a, 'ast> {
         call: Option<&'a Expression<'ast>>,
     ) {
         let Some(ty) = self.type_of(e) else { return };
-        // The loop list copies a field (`field_copy_sites`), and what no place can copy is moved into any list.
-        let how = match how {
-            Taken::LoopList
-                if !place.path.is_empty() || self.facts.cannot_be_copied(self.f, &ty) =>
-            {
-                Taken::Element { of: Whole::List }
-            }
-            how => how,
-        };
-        if !(self.facts.cannot_be_copied(self.f, &ty)
-            || how == Taken::LoopList && self.facts.is_moved_whole(self.f, &ty))
-        {
+        if !self.facts.cannot_be_copied(self.f, &ty) {
             return;
         }
         let known = self.moves.iter().position(|(m, _)| std::ptr::eq(m.at, e));
@@ -660,14 +649,7 @@ impl<'a, 'ast> Walk<'a, 'ast> {
                 label,
                 ..
             } => {
-                match iterable {
-                    Expression::Array { elements, .. } => {
-                        for e in elements {
-                            self.take(e, Taken::LoopList, None);
-                        }
-                    }
-                    _ => self.expression(iterable),
-                }
+                self.expression(iterable);
                 let before = self.state.clone();
                 self.turns(s, label.as_deref(), |w| {
                     w.bind_pattern(pattern, false);

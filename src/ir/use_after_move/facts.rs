@@ -2,14 +2,13 @@
 
 use crate::analyzer::{AnalyzedFunction, SignatureRegistry};
 use crate::ir::constraint_gen::expand_aliases;
-use crate::ir::formal_predicates::type_is_owned_string;
 use crate::ir::pipeline::IrModule;
-use crate::ir::safety_type::{BaseType, OwnedType};
+use crate::ir::safety_type::OwnedType;
 use crate::ir::IrFunction;
 use crate::parser::ast::core::{EnumDecl, EnumVariantData, Expression, Item, StructDecl};
 use crate::parser::{Program, Type};
 use crate::type_classification as classify;
-use crate::typing::core_surface::{is_element_container, is_map_container, CoreSurface};
+use crate::typing::core_surface::CoreSurface;
 use std::collections::HashMap;
 
 /// A function of the file with its solved modes.
@@ -159,13 +158,6 @@ impl<'a, 'ast> Facts<'a, 'ast> {
         declared.map(|t| expand_aliases(t, &f.analyzed.type_aliases))
     }
 
-    /// The solver's type of a local the declarations do not type (`let a = b + c`): text only, the one it is sure of.
-    pub(super) fn solved_type(&self, f: Function<'a, 'ast>, name: &str) -> Option<Type> {
-        let t = f.ir.local_types.get(name)?;
-        (matches!(t.ownership, OwnedType::Owned) && t.base == BaseType::String)
-            .then_some(Type::String)
-    }
-
     /// The type of `whole.part`: a declared field, or a tuple position.
     pub(super) fn part_type(&self, whole: &Type, part: &str) -> Option<Type> {
         if let Type::Tuple(parts) = whole {
@@ -227,12 +219,6 @@ impl<'a, 'ast> Facts<'a, 'ast> {
         self.uncopyable(f, ty, 0)
     }
 
-    /// A `ty` passes on as a whole: it owns text, a collection or something that cannot be copied. A type of plain
-    /// numbers is copied everywhere.
-    pub(super) fn is_moved_whole(&self, f: Function<'a, 'ast>, ty: &Type) -> bool {
-        self.moved_whole(f, ty, 0)
-    }
-
     fn uncopyable(&self, f: Function<'a, 'ast>, ty: &Type, depth: u8) -> bool {
         let inside = |t: &Type| self.uncopyable(f, t, depth + 1);
         match ty {
@@ -262,31 +248,6 @@ impl<'a, 'ast> Facts<'a, 'ast> {
                 classify::is_std_non_auto_debug_clone_type(name)
                     || self.registry.runtime_type_is_non_clone(name)
             }
-        }
-    }
-
-    fn moved_whole(&self, f: Function<'a, 'ast>, ty: &Type, depth: u8) -> bool {
-        let inside = |t: &Type| self.moved_whole(f, t, depth + 1);
-        match ty {
-            _ if depth > DEPTH => false,
-            Type::String | Type::Vec(_) => true,
-            Type::Option(t) | Type::Array(t, _) => inside(t),
-            Type::Result(a, b) => inside(a) || inside(b),
-            Type::Tuple(ts) => ts.iter().any(inside),
-            Type::Custom(name) | Type::Parameterized(name, _) => {
-                match self.types.get(classify::type_name_leaf(name)) {
-                    Some(Some(decl)) => parts(decl).any(inside),
-                    Some(None) => false,
-                    None if is_program_import(f, name) => false,
-                    None => {
-                        type_is_owned_string(ty)
-                            || is_element_container(name)
-                            || is_map_container(name)
-                            || self.uncopyable(f, ty, depth)
-                    }
-                }
-            }
-            _ => self.uncopyable(f, ty, depth),
         }
     }
 }

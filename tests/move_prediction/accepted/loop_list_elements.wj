@@ -1,5 +1,5 @@
-// Not reported: a list in a `for` header takes numbers, fields and copies without emptying the variable, a variable may move
-// into it when nothing reads it later, and a list bound with `let` copies its elements where they are read again.
+// Not reported: a list in a `for` header copies numbers, fields and variables that are read again; a variable may move
+// into it when nothing reads it later. A list bound with `let` does the same.
 struct Point {
     x: int,
 }

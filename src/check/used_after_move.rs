@@ -97,7 +97,6 @@ fn diagnostic(m: &MovedThenRead<'_, '_>, at: &Places<'_>) -> Diagnostic {
         Taken::Element {
             of: Whole::Named(n),
         } => format!("putting it in `{}`", last_segment(n)),
-        Taken::LoopList => "the list in the `for` header".to_string(),
     };
     let what = match m.again_in {
         Some(_) => format!("`{v}` is moved by {by} in every iteration of the loop"),
@@ -120,17 +119,11 @@ fn diagnostic(m: &MovedThenRead<'_, '_>, at: &Places<'_>) -> Diagnostic {
         Taken::Let { to } | Taken::Assigned { to } if m.path.is_empty() => {
             format!("use `{to}` from here on")
         }
-        Taken::LoopList => {
-            format!("bind the list with `let` and loop over that, or write `{v}.clone()` in it")
-        }
         _ => {
             format!("make this the last use of `{moved}`, or move the later use of `{v}` before it")
         }
     };
-    let note = match &m.how {
-        Taken::LoopList => "a list written in a `for` header takes its elements as they are: nothing copies them there, although the value is read again",
-        _ => "the compiler copies a value that is used again, but this value holds something that cannot be copied (a channel end, a handle), so it cannot be used after it was consumed",
-    };
+    let note = "the compiler copies a value that is used again, but this value holds something that cannot be copied (a channel end, a handle), so it cannot be used after it was consumed";
     let span = match (&m.how, m.call) {
         (Taken::Receiver { .. } | Taken::Argument { .. }, Some(call)) => {
             at.callee(call).or_else(|| at.of(m.at))

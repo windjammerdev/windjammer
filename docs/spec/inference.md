@@ -236,15 +236,11 @@ types and the paths of the function body; elements of a list, tuple, struct or v
 ### CLONE-LOOP
 **Rule.** A value moved inside a loop body whose binding is declared outside the loop is cloned at the move.
 **Example.** `for k in 0..3 { take(it3) }` emits `take(it3.clone())`.
-**Status.** Conforms.
-
-### MOVE-LOOP-LIST
-**Rule.** A variable written as an element of the list in a `for` header moves into that list. Nothing copies it there, so a
-later read, or the next turn of an enclosing loop, is refused (WJ0007). Bind the list with `let`, or write `.clone()`.
-**Example.** `for x in [a, b] { .. } println(a)` is refused; `let xs = [a, b]` then `for x in xs { .. }` copies `a`.
-**Decided by.** `ir::use_after_move` (`Taken::LoopList`). Values of plain numbers and fields of a variable are copied.
-**Status.** Conforms: `wj check` refuses before either engine runs the program (`tests/move_check_test.rs`). A list literal
-that is the receiver of a call (`[a, b].len()`) is not judged yet: the interpreter runs it, and rustc rejects a later read.
+**Lists in a `for` header.** They take their elements as any other list does: `for x in [a, b] { .. } println(a)` copies
+`a`, and so does an outer loop (`tests/move_prediction/accepted/loop_list_*.wj`, both engines). A borrowed element (a
+literal, a constant, a lent parameter) next to an owned one is made owned.
+**Status.** Conforms. A list literal that is the receiver of a call (`[a, b].len()`) does not copy yet: rustc rejects a
+later read.
 
 ### CLONE-BORROWED-TO-OWNED
 **Rule.** Where an owned value is required and only a borrow is available (returning a non-Copy field of a borrowed

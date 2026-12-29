@@ -63,7 +63,6 @@ pub const RULES: &[Rule] = rules![
     ("SELF-GETTER", Receiver, "Returning a non-Copy field of `self` borrows `self` and clones the field"),
     ("MOVE-COPY-TYPE", Move, "Copy types are copied, never moved or cloned"),
     ("MOVE-LAST-USE", Move, "The last use of an owned value moves it; no clone"),
-    ("MOVE-LOOP-LIST", Move, "An element of the list in a `for` header is moved into it, never copied"),
     ("CLONE-USE-AFTER-MOVE", Clone, "A value passed by move and used again afterwards is cloned at the move"),
     ("CLONE-LOOP", Clone, "A value moved inside a loop body but declared outside it is cloned"),
     ("CLONE-BORROWED-TO-OWNED", Clone, "Producing an owned value from a borrowed one clones it"),

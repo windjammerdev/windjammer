@@ -121,8 +121,8 @@ decision is made:
   new value in between.
 - `liveness::read_after` is not the test for a refusal: it is the cautious answer ("may be read again, so copy it"), ignores
   a `return` or `break` behind the move and binds by name. Refusing on it would refuse programs that build.
-- What it adds over the text reader: elements, `push` and the like, `Option::unwrap`, moves on one branch, paths out of
-  nested loops, and the list in a `for` header (MOVE-LOOP-LIST). What it corrects: the text reader took an inner `let i`
+- What it adds over the text reader: elements, `push` and the like, `Option::unwrap`, moves on one branch, and paths out of
+  nested loops. What it corrects: the text reader took an inner `let i`
   for the outer one, and did not know that a call can end the program.
 - `check/used_after_move.rs` words the result. The span comes from the parsed expression, not from a text search.
 - The text reader (`check/moves.rs`, `ir/explain/moves.rs`) stays for one release as an oracle: a test asserts over the
@@ -132,6 +132,9 @@ decision is made:
 
 Not judged: a type or callee declared in another file; a value taken apart by `match` or `if let`; a list literal that is
 the receiver of a call; a parameter the solver lends although the body gives it away.
+
+A variable in the list of a `for` header was the one place where the compiler did not copy a value that is read again. That
+was a gap in the code generator, not a rule: it copies there now (CLONE-LOOP), and nothing is refused for it.
 
 ## Kill criteria
 

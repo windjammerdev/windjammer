@@ -4,8 +4,7 @@
 //! - **consumed**: the use passes the value on ([`facts::Facts`]): an argument or a receiver whose mode the solver made
 //!   owned, a `let` or an assignment, an element of a list, tuple, struct or variant;
 //! - **copied or moved**: a value that can be copied is copied where it is read again (CLONE-USE-AFTER-MOVE), so only a
-//!   value that cannot be copied (it holds a channel end, a handle, a trait object) is moved. One place never copies:
-//!   an element of the list written in a `for` header (MOVE-LOOP-LIST);
+//!   value that cannot be copied (it holds a channel end, a handle, a trait object) is moved;
 //! - **read again**: some path leads from the move to a read of the same binding with no new value in between
 //!   ([`walk`]). `liveness::read_after` answers the cautious question ("may be read again, so copy it"): it ignores a
 //!   `return` or `break` behind the move and binds by name. A refusal needs the exact one.
@@ -33,8 +32,6 @@ pub enum Taken {
     Assigned { to: String },
     /// An element of a value being built: `[v]`, `(v, 1)`, `Pair { a: v }`, `Some(v)`.
     Element { of: Whole },
-    /// An element of the list in a `for` header: `for x in [v, w]`.
-    LoopList,
 }
 
 /// The value an element becomes a part of.

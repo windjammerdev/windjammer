@@ -71,25 +71,47 @@ fn refuses_the_marked_moves(name: &str, at_least: usize) {
     assert_eq!(refused_lines(name), marked, "{name}");
 }
 
-/// The interpreter copied `shared` and ran the program; the compiled build stopped at the move (E0382).
+/// The interpreter's output, which the compiled program must repeat.
+fn both_engines_print(file: &Path) -> String {
+    let [interpreted, compiled] = ["--interpret", "--compiled"].map(|engine| {
+        let out = wj(&["run", engine], file);
+        assert!(out.status.success(), "{engine}: {}", text(&out));
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
+    });
+    assert_eq!(compiled, interpreted, "{}", file.display());
+    interpreted
+}
+
+/// Red before: the compiled build stopped at the second turn's use of `shared` (E0382).
 #[test]
-fn a_value_moved_into_the_loop_list_of_an_inner_loop_is_refused_before_it_runs() {
-    let name = "loop_list_in_loop.wj";
-    assert_eq!(marked_lines(name).len(), 1);
-    refuses_the_marked_moves(name, 1);
-    let file = program(name);
-    let out = wj(&["run", "--interpret"], &file);
-    let said = text(&out);
-    assert!(
-        !out.status.success() && said.contains("WJ0007") && said.contains("`shared`"),
-        "{said}"
+fn a_value_in_the_list_of_an_inner_loop_is_copied_on_every_turn() {
+    assert_eq!(
+        both_engines_print(&program("accepted/loop_list_in_loop.wj")),
+        "4\n"
     );
-    assert!(out.stdout.is_empty(), "the program ran: {said}");
 }
 
 #[test]
-fn elements_of_a_loop_list_that_are_read_again_are_refused() {
-    refuses_the_marked_moves("loop_list_then_read.wj", 3);
+fn a_string_in_a_loop_list_is_copied_when_it_is_read_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.wj");
+    let source = "fn main() {\n    let a = \"x\"\n    let b = \"y\"\n    for s in [a, b] {\n        println(s)\n    }\n    println(a)\n}\n";
+    std::fs::write(&file, source).unwrap();
+    assert_eq!(both_engines_print(&file), "x\ny\nx\n");
+}
+
+/// Text and lists without a declared type, records, variants, parameters, loop variables, closures.
+#[test]
+fn a_loop_list_takes_its_elements_like_any_other_list() {
+    let printed = both_engines_print(&program("accepted/loop_list_then_read.wj"));
+    assert_eq!(
+        printed,
+        "x1\ny2\nx1y2\nabcdabc kablitabk 8 4\n4 14 p!1q!1p! 6 x1y2x1y2\n13 a1-a1b2-b2a1 b2a1t!s!a1s! 15\n"
+    );
+    assert_eq!(
+        both_engines_print(&program("accepted/loop_list_elements.wj")),
+        "35 2 5\n"
+    );
 }
 
 #[test]
@@ -112,7 +134,6 @@ fn a_move_that_no_read_follows_is_accepted() {
             "1 1\n3 1\n3 4 6\n1 3 4 21\n",
         ),
         ("accepted/stops_and_shadowed_names.wj", "1 1 8\n"),
-        ("accepted/loop_list_elements.wj", "35 2 5\n"),
     ] {
         assert_eq!(refused_lines(name), Vec::<usize>::new(), "{name}");
         let file = program(name);

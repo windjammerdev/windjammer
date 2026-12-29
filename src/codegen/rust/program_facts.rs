@@ -73,6 +73,8 @@ pub(crate) struct IdiomScratch {
     pub(crate) return_position_list_literals: HashSet<usize>,
     /// ADR-0014: list literals in value position of a `let` declared `Vec<T>` (tails of its `if`/`match`/block value).
     pub(crate) declared_let_list_literals: HashSet<usize>,
+    /// List literals written in a `for` header (by element pointer): the loop owns them, so they take their elements.
+    pub(crate) loop_list_literals: HashSet<usize>,
     /// Tuple slot types for the next tuple literal only (a match arm next to a sibling arm of tuple type).
     pub(crate) expected_tuple_slots: Option<Vec<Type>>,
     /// Tuple slot types for every tuple literal element of the list literal being generated.

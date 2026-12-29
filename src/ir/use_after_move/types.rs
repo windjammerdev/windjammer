@@ -11,9 +11,7 @@ impl<'a, 'ast> Walk<'a, 'ast> {
         match e {
             Expression::Identifier { name, .. } => {
                 let declared = self.facts.read_type(self.f, e).filter(|t| !has_unknown(t));
-                declared
-                    .or_else(|| self.local(name)?.type_.clone())
-                    .or_else(|| self.facts.solved_type(self.f, name))
+                declared.or_else(|| self.local(name)?.type_.clone())
             }
             Expression::FieldAccess { object, field, .. } => {
                 self.facts.part_type(&self.type_of(object)?, field)
