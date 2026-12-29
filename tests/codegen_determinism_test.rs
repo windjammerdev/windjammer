@@ -251,3 +251,18 @@ fn emit(g: &G, out: &mut String) {
     let hits = hash_iteration_lint::scan(src);
     assert_eq!(hits.len(), 2, "{hits:?}");
 }
+
+#[test]
+fn selftest_lint_counts_child_file_iterating_field_declared_in_parent_module_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("src/analyzer");
+    std::fs::create_dir_all(dir.join("a")).unwrap();
+    std::fs::write(dir.join("a.rs"), "pub struct Reg {\n    pub by_name: HashMap<String, u32>,\n}\n").unwrap();
+    std::fs::write(dir.join("a/b.rs"), "impl Reg {\n    fn emit(&self, out: &mut String) {\n        for k in self.by_name.keys() { out.push_str(k); }\n    }\n}\n").unwrap();
+    // An unrelated directory declaring nothing must not inherit the field.
+    std::fs::create_dir_all(dir.join("z")).unwrap();
+    std::fs::write(dir.join("z/c.rs"), "fn f(by_name: Vec<u32>) {\n    for k in by_name.iter() {}\n}\n").unwrap();
+    let got = hash_iteration_lint::measure(tmp.path());
+    assert_eq!(got.get("src/analyzer/a/b.rs"), Some(&1), "{got:?}");
+    assert_eq!(got.get("src/analyzer/z/c.rs"), None, "{got:?}");
+}

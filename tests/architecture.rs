@@ -138,7 +138,7 @@ fn measure_long_files(files: &[SrcFile]) -> Counts {
 fn measure_get_signature(files: &[SrcFile]) -> Counts {
     let n: u64 = files
         .iter()
-        .filter(|f| !f.rel.ends_with("analyzer/signature_registry.rs"))
+        .filter(|f| !arch_scan::is_signature_registry_file(&f.rel))
         .map(|f| arch_scan::count_get_signature(&f.code))
         .sum();
     Counts::from([("outside_signature_registry".to_string(), n)])

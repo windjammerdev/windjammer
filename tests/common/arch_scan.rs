@@ -356,6 +356,12 @@ pub fn count_crate_level_allow_dead_code(code: &str) -> u64 {
     code.matches("#![allow(dead_code)]").count() as u64
 }
 
+/// True for the signature registry module: its root file and every file under its directory.
+pub fn is_signature_registry_file(rel: &str) -> bool {
+    rel == "src/analyzer/signature_registry.rs"
+        || rel.starts_with("src/analyzer/signature_registry/")
+}
+
 pub fn count_get_signature(code: &str) -> u64 {
     code.matches("get_signature(").count() as u64
 }
@@ -400,6 +406,26 @@ mod signature_scan_tests {
     fn count_calls_of_skips_definitions_and_longer_names() {
         let code = "fn lookup_method(x) {}\n a.lookup_method(n); b.my_lookup_method(n); lookup_method(m)";
         assert_eq!(count_calls_of(code, "lookup_method"), 2);
+    }
+
+    #[test]
+    fn signature_registry_module_files_count_as_inside() {
+        assert!(is_signature_registry_file(
+            "src/analyzer/signature_registry.rs"
+        ));
+        assert!(is_signature_registry_file(
+            "src/analyzer/signature_registry/x.rs"
+        ));
+        assert!(is_signature_registry_file(
+            "src/analyzer/signature_registry/sub/y.rs"
+        ));
+        assert!(!is_signature_registry_file(
+            "src/analyzer/signature_registry_other.rs"
+        ));
+        assert!(!is_signature_registry_file("src/analyzer/mod.rs"));
+        assert!(!is_signature_registry_file(
+            "src/codegen/signature_registry/x.rs"
+        ));
     }
 
     #[test]
