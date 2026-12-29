@@ -582,6 +582,14 @@ impl<'ast> CodeGenerator<'ast> {
             // Literal expressions: unsuffixed ints are WJ `int` (i64). Narrow widths
             // (`i32` ranges, `usize` indices) come from assignment_int_target / peers —
             // not from treating bare literals as i32 (that split `year % 400` → i64 % i32).
+            // NUM-LITERAL-WIDTH: a width the solver fixed is the literal's type, the one it is printed at (`1_u64`),
+            // so a binding of a list or tuple of such literals, and a copy of that binding, has that type too.
+            Expression::Literal { value: Literal::Int(_), .. } => self
+                .current_ir_function
+                .as_ref()
+                .and_then(|f| f.literal_widths.get(&crate::ir::numeric_defaults::literal_key(expr)?))
+                .and_then(crate::codegen::rust::solver_widths::int_width_as_type)
+                .or_else(|| Some(Type::Int)),
             Expression::Literal { value, .. } => Self::literal_type(value),
             // Binary operations: infer from operands (result usually matches operand type).
             // P3.280: when one side is default WJ `int` (i64) and the other is a specific width from a non-literal (i32 const/param), prefer the specific width so

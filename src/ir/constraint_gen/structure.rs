@@ -57,6 +57,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
 
     /// `(a, b)`: field `i` is the tuple's part `i`.
     pub(super) fn tuple_parts(&mut self, result: ConstraintVar, field_vars: &[ConstraintVar]) {
+        self.numeric_unmodelled.tuple_values.push(result);
         for (i, &v) in field_vars.iter().enumerate() {
             self.part(result, Part::Field(i as u8), v, "NUM-TUPLE");
         }
@@ -189,6 +190,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             Pattern::Identifier(name) | Pattern::MutBinding(name) => self.bind_name(name),
             Pattern::Tuple(pats) => {
                 let var = self.cs.fresh_var();
+                self.numeric_unmodelled.tuple_values.push(var);
                 for (i, p) in pats.iter().enumerate() {
                     let pv = self.bind_pattern(p);
                     self.part(var, Part::Field(i as u8), pv, "NUM-TUPLE");

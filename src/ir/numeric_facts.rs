@@ -108,6 +108,13 @@ fn held_classes(fc: &FunctionConstraints, result: &SolverResult) -> BTreeSet<u32
     for &v in u.loop_bindings.iter().chain(&u.unknown_lengths).chain(&u.unknown_fields) {
         held.extend(view.class(v));
     }
+    // NUM-TUPLE: a field read of a value that is not a tuple by construction is a field of unknown type.
+    let tuple_classes: BTreeSet<u32> = u.tuple_values.iter().filter_map(|v| view.class(*v)).collect();
+    for &(object, field) in &u.tuple_projections {
+        if view.class(object).is_none_or(|c| !tuple_classes.contains(&c)) {
+            held.extend(view.class(field));
+        }
+    }
     // A value passed where the walk cannot see the expected type (a callee with no signature: a function of another
     // module the lone file does not load) is held only while nothing fixed its width. A class some use fixed
     // (`k` declared `int`, so `k * 2` is an `int`) keeps that width whatever the formal is: Rust takes both operands

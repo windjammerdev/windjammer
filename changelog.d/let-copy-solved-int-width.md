@@ -1,0 +1,2 @@
+### Fixed
+- **A copy of a list keeps the integer width its literals were given.** `let mut all = a`, where `a = vec![1, 2]` was printed as `vec![1_u64, 2_u64]` because a later use needs `u64`, was ascribed `Vec<i64>` and failed to compile, and `all.extend(b)` failed after it. A tuple field read (`p.0`) of such a list's element now gives the tuple literal that field's width, so `add(p.0, ..)` with `id: u64` prints `(1_u64, "x")`.
