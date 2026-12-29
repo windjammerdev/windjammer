@@ -41,6 +41,7 @@ echo "healed baseline: $base"
 
 red=0
 plant() { # NAME  (the plant is done by the caller before this call)
+  if [ "$(g rev-list --count "$base0..HEAD")" -lt 2 ]; then echo "GREEN $1: the plant changed nothing"; fails=$((fails + 1)); return; fi
   v=$(verdict "$1" | tail -1)
   if [ "$v" = "KAIZEN: FAIL 1 of 1" ]; then echo "RED   $1: planted violation turned the verdict red"; red=$((red + 1))
   else echo "GREEN $1: planted violation left the verdict at '$v'"; fails=$((fails + 1)); fi
@@ -48,9 +49,9 @@ plant() { # NAME  (the plant is done by the caller before this call)
 
 reset; printf '# note\n\nThe %s of the page.\n' "$british_c" > "$w/docs/zz-kaizen-plant.md"; g add -A; g commit -q -m plant; plant us_english
 reset; printf 'not a fragment\n' > "$w/changelog.d/zz-kaizen-plant.md"; g add -A; g commit -q -m plant; plant changelog_fragments
-reset; printf '// orphan\n' > "$w/tests/zz_kaizen_plant_orphan_test.rs"; g add -A; g commit -q -m plant; plant orphan_tests
-reset; c=$(ls "$w"/crates/*/Cargo.toml | head -1); sed -i.bak '0,/^version = "[^"]*"/s//version = "9.9.9"/' "$c" && rm -f "$c.bak"; g add -A; g commit -q -m plant; plant versions
-reset; printf '\nhand edit\n' >> "$w/docs/RELEASE_SCORECARD.md"; g add -A; g commit -q -m plant; plant release_scorecard
+reset; mkdir -p "$w/tests/zz_kaizen_plant"; printf '// orphan\n' > "$w/tests/zz_kaizen_plant/orphan_test.rs"; g add -A; g commit -q -m plant; plant orphan_tests
+reset; printf 'zzdep = { path = "../zz", version = "9.9.9" }\n' >> "$w/crates/windjammer-lsp/Cargo.toml"; g add -A; g commit -q -m plant; plant versions
+reset; sed -i.bak 's/"commit": *"[0-9a-f]\{40\}"/"commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"/' "$w/results/fmt.json" && rm -f "$w/results/fmt.json.bak"; g add -A; g commit -q -m plant; plant release_scorecard
 reset; printf '#!/bin/sh\n%s test --release --test all -- some_filter\n' "$c" > "$w/scripts/zz-kaizen-plant.sh"; g add -A; g commit -q -m plant; plant zero_test_guard
 
 echo "kaizen selftest: $red red, $fails green-after-plant"
