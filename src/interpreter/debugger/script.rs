@@ -1,5 +1,44 @@
 //! The command language of `wj replay` (ADR-0035): one command per line, `#` starts a comment.
 
+use clap::ValueEnum;
+
+/// The words of the language: a variant's name is its command, an alias its short form. The parser looks a word up here,
+/// and the message for an unknown word lists what is declared here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum Verb {
+    #[value(alias = "b")]
+    Break,
+    #[value(alias = "c")]
+    Continue,
+    #[value(alias = "s")]
+    Step,
+    #[value(alias = "n")]
+    Next,
+    Finish,
+    Back,
+    #[value(alias = "p")]
+    Print,
+    Watch,
+    Locals,
+    #[value(alias = "bt")]
+    Where,
+}
+
+impl Verb {
+    fn named(word: &str) -> Result<Verb, String> {
+        let ignore_case = false;
+        Verb::from_str(word, ignore_case).map_err(|_| {
+            let known: Vec<String> = Verb::value_variants().iter().map(Verb::word).collect();
+            format!("unknown command `{word}` (known: {})", known.join(", "))
+        })
+    }
+
+    fn word(&self) -> String {
+        self.to_possible_value()
+            .map_or_else(String::new, |v| v.get_name().to_string())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cmd {
     /// `break LINE [if EXPR]` / `break FILE:LINE [if EXPR]`
@@ -112,23 +151,24 @@ pub fn parse_line(text: &str) -> Result<Option<Cmd>, String> {
         Some((h, r)) => (h, r.trim()),
         None => (body, ""),
     };
-    let cmd = match head {
-        "break" | "b" => parse_break(rest)?,
-        "continue" | "c" => no_arg(head, rest, Cmd::Continue)?,
-        "next" | "n" => no_arg(head, rest, Cmd::Next)?,
-        "finish" => no_arg(head, rest, Cmd::Finish)?,
-        "step" | "s" => Cmd::Step(count(one_arg(head, rest)?, "step")?),
-        "back" => Cmd::Back(count(one_arg(head, rest)?, "back")?),
-        "print" | "p" if rest.is_empty() => return Err("`print` takes a binding name or a read-only expression".into()),
-        "print" | "p" => Cmd::Print(rest.to_string()),
-        "watch" => match one_arg(head, rest)? {
+    let cmd = match Verb::named(head)? {
+        Verb::Break => parse_break(rest)?,
+        Verb::Continue => no_arg(head, rest, Cmd::Continue)?,
+        Verb::Next => no_arg(head, rest, Cmd::Next)?,
+        Verb::Finish => no_arg(head, rest, Cmd::Finish)?,
+        Verb::Step => Cmd::Step(count(one_arg(head, rest)?, "step")?),
+        Verb::Back => Cmd::Back(count(one_arg(head, rest)?, "back")?),
+        Verb::Print if rest.is_empty() => {
+            return Err("`print` takes a binding name or a read-only expression".into())
+        }
+        Verb::Print => Cmd::Print(rest.to_string()),
+        Verb::Watch => match one_arg(head, rest)? {
             Some(n) if is_name(n) => Cmd::Watch(n.to_string()),
             Some(n) => return Err(format!("`watch` takes the name of a local, found `{n}`")),
             None => return Err("`watch` takes the name of a local".into()),
         },
-        "locals" => no_arg(head, rest, Cmd::Locals)?,
-        "where" | "bt" => no_arg(head, rest, Cmd::Where)?,
-        other => return Err(format!("unknown command `{other}` (known: break, continue, step, next, finish, back, print, watch, locals, where)")),
+        Verb::Locals => no_arg(head, rest, Cmd::Locals)?,
+        Verb::Where => no_arg(head, rest, Cmd::Where)?,
     };
     Ok(Some(cmd))
 }
@@ -174,6 +214,25 @@ mod tests {
     }
 
     #[test]
+    fn a_short_form_is_its_command() {
+        for (short, long) in [
+            ("b 3", "break 3"),
+            ("c", "continue"),
+            ("s 2", "step 2"),
+            ("n", "next"),
+            ("p x", "print x"),
+            ("bt", "where"),
+        ] {
+            assert_eq!(
+                parse_line(short).unwrap(),
+                parse_line(long).unwrap(),
+                "{short}"
+            );
+        }
+        assert!(parse_line("Step").is_err(), "commands are lower case");
+    }
+
+    #[test]
     fn bad_commands_are_refused() {
         let bad = [
             "jump 3", "break", "break x", "break 0", "break 3 when x", "break 3 if", "step 0", "back -1", "print", "where now", "next 2", "finish now", "watch",
@@ -183,6 +242,7 @@ mod tests {
             assert!(parse_line(b).is_err(), "{b} should be refused");
         }
         let e = parse("step\nfly\n").unwrap_err();
+        assert!(e.contains("`fly` (known: break, continue, step, next, finish, back, print, watch, locals, where)"), "{e}");
         assert!(e.starts_with("script line 2:"), "{e}");
     }
 }

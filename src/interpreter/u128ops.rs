@@ -38,7 +38,9 @@ pub(crate) fn binary(op: BinaryOp, a: i128, b: i128) -> R {
         }
         BinaryOp::Mod => {
             if y == 0 {
-                return Err(panic_ctl("attempt to calculate the remainder with a divisor of zero"));
+                return Err(panic_ctl(
+                    "attempt to calculate the remainder with a divisor of zero",
+                ));
             }
             val(x % y)
         }
@@ -47,7 +49,11 @@ pub(crate) fn binary(op: BinaryOp, a: i128, b: i128) -> R {
         BinaryOp::BitXor => val(x ^ y),
         BinaryOp::Shl | BinaryOp::Shr => {
             if !(0..128).contains(&b) {
-                return Err(overflow(if op == BinaryOp::Shl { "shift left" } else { "shift right" }));
+                return Err(overflow(if op == BinaryOp::Shl {
+                    "shift left"
+                } else {
+                    "shift right"
+                }));
             }
             val(if op == BinaryOp::Shl { x << b } else { x >> b })
         }
@@ -57,7 +63,9 @@ pub(crate) fn binary(op: BinaryOp, a: i128, b: i128) -> R {
         BinaryOp::Le => Value::Bool(x <= y),
         BinaryOp::Gt => Value::Bool(x > y),
         BinaryOp::Ge => Value::Bool(x >= y),
-        BinaryOp::And | BinaryOp::Or => return Err(super::error::unsupported("logical operator on integers")),
+        BinaryOp::And | BinaryOp::Or => {
+            return Err(super::error::unsupported("logical operator on integers"))
+        }
     })
 }
 
@@ -72,51 +80,89 @@ fn arg_bits(args: &[Value], i: usize) -> Option<u128> {
     }
 }
 
-/// Integer methods on a `u128` receiver; `None` for methods not specific to the width.
+/// The integer methods on a `u128` receiver: every method `trait Integer` of `std/rust_core.wji` declares has its answer
+/// here, over the full range, because the shared implementations (`builtins/num.rs`) compute in `i128`. The match has no
+/// `_` arm: a method added to the declaration does not compile until it is answered for `u128` too.
+///
+/// `None` (the shared implementation runs) for a name the declaration does not have, and for a missing argument.
 pub(crate) fn method(name: &str, a: i128, args: &[Value]) -> Option<R> {
+    use crate::stdlib_surface::int_method::IntMethod as M;
+    let method = M::declared(name)?;
     let x = bits(a);
     let y = || arg_bits(args, 0);
+    let exp = || y().map(|n| n as u32); // declared `u32`: an exponent, a shift or a rotation
     let opt = |r: Option<u128>| Value::option(r.map(val));
-    Some(Ok(match name {
-        "wrapping_add" => val(x.wrapping_add(y()?)),
-        "wrapping_sub" => val(x.wrapping_sub(y()?)),
-        "wrapping_mul" => val(x.wrapping_mul(y()?)),
-        "wrapping_pow" => val(x.wrapping_pow(y()? as u32)),
-        "checked_add" => opt(x.checked_add(y()?)),
-        "checked_sub" => opt(x.checked_sub(y()?)),
-        "checked_mul" => opt(x.checked_mul(y()?)),
-        "checked_div" => opt(x.checked_div(y()?)),
-        "checked_rem" => opt(x.checked_rem(y()?)),
-        "checked_pow" => opt(x.checked_pow(y()? as u32)),
-        "saturating_add" => val(x.saturating_add(y()?)),
-        "saturating_sub" => val(x.saturating_sub(y()?)),
-        "saturating_mul" => val(x.saturating_mul(y()?)),
-        "overflowing_add" => {
-            let (r, o) = x.overflowing_add(y()?);
-            Value::tuple(vec![val(r), Value::Bool(o)])
+    let count = |n: u32| Value::Int(n as i128, IntTy::U32);
+    let opt_count = |n: Option<u32>| Value::option(n.map(count));
+    let pair = |(r, wrapped): (u128, bool)| Value::tuple(vec![val(r), Value::Bool(wrapped)]);
+    let or_panic = |r: Option<u128>, op: &str| r.map(val).ok_or_else(|| overflow(op));
+    Some(Ok(match method {
+        // a `u128` is never negative
+        M::Abs => val(x),
+        M::Signum => val(u128::from(x > 0)),
+        M::IsPositive => Value::Bool(x > 0),
+        M::IsNegative => Value::Bool(false),
+        // rustc has them on signed integers only: the shared implementation refuses the call
+        M::CheckedAbs | M::CheckedIsqrt => return None,
+
+        M::Pow => return Some(or_panic(x.checked_pow(exp()?), "multiply")),
+        M::Min => val(x.min(y()?)),
+        M::Max => val(x.max(y()?)),
+        M::Clamp => {
+            let (lo, hi) = (y()?, arg_bits(args, 1)?);
+            if lo > hi {
+                return Some(Err(panic_ctl("assertion failed: min <= max")));
+            }
+            val(x.clamp(lo, hi))
         }
-        "overflowing_sub" => {
-            let (r, o) = x.overflowing_sub(y()?);
-            Value::tuple(vec![val(r), Value::Bool(o)])
-        }
-        "overflowing_mul" => {
-            let (r, o) = x.overflowing_mul(y()?);
-            Value::tuple(vec![val(r), Value::Bool(o)])
-        }
-        "pow" => match x.checked_pow(y()? as u32) {
-            Some(r) => val(r),
-            None => return Some(Err(overflow("multiply"))),
-        },
-        "count_ones" => Value::Int(x.count_ones() as i128, IntTy::U32),
-        "count_zeros" => Value::Int(x.count_zeros() as i128, IntTy::U32),
-        "leading_zeros" => Value::Int(x.leading_zeros() as i128, IntTy::U32),
-        "trailing_zeros" => Value::Int(x.trailing_zeros() as i128, IntTy::U32),
-        "is_power_of_two" => Value::Bool(x.is_power_of_two()),
-        "to_string" => Value::str(x.to_string()),
-        "max" => val(x.max(y()?)),
-        "min" => val(x.min(y()?)),
-        "abs_diff" => val(x.abs_diff(y()?)),
-        _ => return None,
+        M::DivEuclid => return Some(binary(BinaryOp::Div, a, y()? as i128)),
+        M::RemEuclid => return Some(binary(BinaryOp::Mod, a, y()? as i128)),
+        M::AbsDiff => val(x.abs_diff(y()?)),
+        M::Isqrt => val(x.isqrt()),
+        M::NextPowerOfTwo => return Some(or_panic(x.checked_next_power_of_two(), "add")),
+        M::IsPowerOfTwo => Value::Bool(x.is_power_of_two()),
+        M::ToString => Value::str(x.to_string()),
+
+        M::RotateLeft => val(x.rotate_left(exp()?)),
+        M::RotateRight => val(x.rotate_right(exp()?)),
+        M::SwapBytes => val(x.swap_bytes()),
+        M::ReverseBits => val(x.reverse_bits()),
+        M::CountOnes => count(x.count_ones()),
+        M::CountZeros => count(x.count_zeros()),
+        M::LeadingZeros => count(x.leading_zeros()),
+        M::TrailingZeros => count(x.trailing_zeros()),
+
+        M::CheckedAdd => opt(x.checked_add(y()?)),
+        M::CheckedSub => opt(x.checked_sub(y()?)),
+        M::CheckedMul => opt(x.checked_mul(y()?)),
+        M::CheckedDiv => opt(x.checked_div(y()?)),
+        M::CheckedRem => opt(x.checked_rem(y()?)),
+        M::CheckedNeg => opt(x.checked_neg()),
+        M::CheckedPow => opt(x.checked_pow(exp()?)),
+        M::CheckedShl => opt(x.checked_shl(exp()?)),
+        M::CheckedShr => opt(x.checked_shr(exp()?)),
+        M::CheckedDivEuclid => opt(x.checked_div_euclid(y()?)),
+        M::CheckedRemEuclid => opt(x.checked_rem_euclid(y()?)),
+        M::CheckedIlog => opt_count(x.checked_ilog(y()?)),
+        M::CheckedIlog2 => opt_count(x.checked_ilog2()),
+        M::CheckedIlog10 => opt_count(x.checked_ilog10()),
+        M::CheckedNextPowerOfTwo => opt(x.checked_next_power_of_two()),
+        M::CheckedNextMultipleOf => opt(x.checked_next_multiple_of(y()?)),
+
+        M::WrappingAdd => val(x.wrapping_add(y()?)),
+        M::WrappingSub => val(x.wrapping_sub(y()?)),
+        M::WrappingMul => val(x.wrapping_mul(y()?)),
+        M::WrappingNeg => val(x.wrapping_neg()),
+        M::WrappingPow => val(x.wrapping_pow(exp()?)),
+        M::WrappingShl => val(x.wrapping_shl(exp()?)),
+        M::WrappingShr => val(x.wrapping_shr(exp()?)),
+        M::SaturatingAdd => val(x.saturating_add(y()?)),
+        M::SaturatingSub => val(x.saturating_sub(y()?)),
+        M::SaturatingMul => val(x.saturating_mul(y()?)),
+        M::SaturatingPow => val(x.saturating_pow(exp()?)),
+        M::OverflowingAdd => pair(x.overflowing_add(y()?)),
+        M::OverflowingSub => pair(x.overflowing_sub(y()?)),
+        M::OverflowingMul => pair(x.overflowing_mul(y()?)),
     }))
 }
 

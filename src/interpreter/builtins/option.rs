@@ -1,6 +1,7 @@
 //! `Option`, `Result`, `Ordering`, universal methods (`clone`, `to_string`, `cmp`, ...) and `Formatter`.
 
 use super::*;
+use crate::parser::DerivableTrait;
 use std::cmp::Ordering;
 
 fn payload(v: &Value) -> Option<Value> {
@@ -14,11 +15,11 @@ fn payload(v: &Value) -> Option<Value> {
 }
 
 fn is_some(v: &Value) -> bool {
-    matches!(v, Value::Enum(e) if &*e.ty == "Option" && e.idx == 1)
+    matches!(v, Value::Enum(e) if e.core() == Some(CoreType::Option) && e.idx == 1)
 }
 
 fn is_ok(v: &Value) -> bool {
-    matches!(v, Value::Enum(e) if &*e.ty == "Result" && e.idx == 0)
+    matches!(v, Value::Enum(e) if e.core() == Some(CoreType::Result) && e.idx == 0)
 }
 
 fn call(it: &mut Interpreter, f: &Value, args: Vec<Value>) -> R {
@@ -38,13 +39,10 @@ fn option_unwrap_or(it: &mut Interpreter, v: &Value, a: Vec<Value>) -> R {
     }
 }
 
-/// Does the user type `ty` declare the trait `Ord` (`partial`: `PartialOrd` or `Ord`), by `@derive(..)` or an `impl`?
+/// Does the user type `ty` have `Ord` (`partial`: `PartialOrd` or `Ord`)?
 fn declares_order(it: &Interpreter, ty: &str, partial: bool) -> bool {
-    let is = |tr: &str| {
-        let tr = tr.rsplit("::").next().unwrap_or(tr);
-        tr == "Ord" || (partial && tr == "PartialOrd")
-    };
-    it.declared_traits.iter().any(|(t, tr)| t == ty && is(tr))
+    let has = |tr| it.std_traits.contains_key(&(ty.to_string(), tr));
+    has(DerivableTrait::Ord) || (partial && has(DerivableTrait::PartialOrd))
 }
 
 /// The universal ordering methods (`min`, `max`, `cmp`; `partial_cmp`, `lt`.. with `partial`) exist on a value only when
@@ -53,22 +51,22 @@ fn declares_order(it: &Interpreter, ty: &str, partial: bool) -> bool {
 pub(super) fn require_order(it: &Interpreter, v: &Value, partial: bool) -> Result<(), String> {
     let seq = |xs: &[Value]| xs.iter().try_for_each(|x| require_order(it, x, partial));
     match v {
-        Value::Struct(s) if &*s.name != "__Entry" => {
+        Value::Struct(s) => {
             if declares_order(it, &s.name, partial) {
                 Ok(())
             } else {
                 Err(s.name.to_string())
             }
         }
-        Value::Enum(e) if matches!(&*e.ty, "Option" | "Result") => match &e.payload {
-            Payload::Tuple(p) => seq(p).map_err(|t| match (&*e.ty, e.idx) {
-                ("Option", _) => format!("Option<{t}>"),
-                (_, 0) => format!("Result<{t}, _>"),
-                _ => format!("Result<_, {t}>"),
+        Value::Enum(e) if e.core().is_some() => match &e.payload {
+            Payload::Tuple(p) => seq(p).map_err(|t| match (Kind::of(v), e.idx) {
+                (Kind::Result, 0) => format!("{}<{t}, _>", e.ty),
+                (Kind::Result, _) => format!("{}<_, {t}>", e.ty),
+                _ => format!("{}<{t}>", e.ty),
             }),
             _ => Ok(()),
         },
-        Value::Enum(e) if &*e.ty != "Ordering" => {
+        Value::Enum(e) => {
             if declares_order(it, &e.ty, partial) {
                 Ok(())
             } else {
@@ -100,12 +98,16 @@ fn ordered_operands(it: &Interpreter, v: &Value, a: &[Value], method: &str, part
 /// type, an `Option` or a list), everything else compares by structure, field by field, as `@derive(Ord)` does.
 pub(super) fn ord_cmp(it: &mut Interpreter, a: &Value, b: &Value) -> Result<Ordering, crate::interpreter::error::Ctl> {
     let user = match a {
-        Value::Struct(s) if &*s.name != "__Entry" => Some(s.name.to_string()),
-        Value::Enum(e) if !matches!(&*e.ty, "Option" | "Result" | "Ordering") => Some(e.ty.to_string()),
+        Value::Struct(s) => Some(s.name.to_string()),
+        Value::Enum(e) if e.core().is_none() => Some(e.ty.to_string()),
         _ => None,
     };
     if let Some(ty) = user {
-        let own = it.declared_traits.iter().filter(|(t, tr)| *t == ty && tr.rsplit("::").next() == Some("Ord")).find_map(|(_, tr)| it.methods.get(&(ty.clone(), format!("{tr}::cmp"))).cloned());
+        let own = it
+            .std_traits
+            .get(&(ty.clone(), DerivableTrait::Ord))
+            .and_then(|tr| it.methods.get(&(ty.clone(), format!("{tr}::cmp"))))
+            .cloned();
         if let Some(f) = own {
             let r = it.call_user_method(&f, a.clone(), None, vec![b.clone()])?;
             return ordering_of(&r).ok_or_else(|| semantic(format!("`{ty}::cmp` returned `{}`, not an `Ordering`", r.type_name())));

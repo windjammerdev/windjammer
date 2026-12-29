@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "producer": "scripts/results/interp_results.wj heuristics",
-  "generated_epoch": 1797874003,
-  "commit": "020a8637d979bfaf6f3d238f039c8c5c6990ad4a",
-  "values": { "sites": 559 }
+  "generated_epoch": 1798523534,
+  "commit": "d87cd6db8597cf80b3248d9296f61fe862ad158b",
+  "values": { "sites": 442 }
 }

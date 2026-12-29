@@ -75,6 +75,16 @@ pub(crate) enum TypeHome {
     Unknown,
 }
 
+/// The declaration that a written type name means ([`Interpreter::type_decl`]).
+pub(crate) enum TypeDecl {
+    /// A struct or enum of the program, by its key.
+    Own(String),
+    /// A type that `std/rust_core.wji` declares, by the name of its declaration (`BTreeMap`).
+    Core(String),
+    /// Neither: a type parameter, a trait, or a type of a crate or of std that has no declaration there.
+    Other,
+}
+
 /// The name a type prints as: the last segment of its key.
 pub(crate) fn display_type_name(key: &str) -> &str {
     key.rsplit("::").next().unwrap_or(key)
@@ -156,6 +166,50 @@ impl Interpreter {
         self.type_home_in(module, &written.split("::").collect::<Vec<_>>(), 0)
     }
 
+    /// The declaration `written` means in `module`. The program's own declaration wins over std's of the same name, as
+    /// long as the module sees it: declared there, imported by name, or written with its path. A name no `use` binds
+    /// means std's when std declares it (`HashMap`, `Option`).
+    pub(crate) fn type_decl(&self, module: usize, written: &str) -> TypeDecl {
+        let core = |name: &str| {
+            crate::ir::stdlib_tables::shared_core_surface()
+                .declares_type(name)
+                .then(|| TypeDecl::Core(name.to_string()))
+        };
+        let written = written.split('<').next().unwrap_or(written).trim();
+        let name = display_type_name(written);
+        match self.type_home(module, written) {
+            TypeHome::Std(path) => {
+                return core(display_type_name(&path)).unwrap_or(TypeDecl::Other)
+            }
+            // no module has that path: not the type of that name which this module may declare
+            TypeHome::Unknown => return TypeDecl::Other,
+            TypeHome::Program => {}
+        }
+        let key = self.trait_key(module, written);
+        let std = core(name).filter(|_| name == written);
+        match (self.own_type_module(&key), std) {
+            (Some(home), Some(std)) => {
+                let sees = home == self.enclosing_module(module)
+                    || self.modules[module].imports.contains_key(name);
+                if sees {
+                    TypeDecl::Own(key)
+                } else {
+                    std
+                }
+            }
+            (Some(_), None) => TypeDecl::Own(key),
+            (None, std) => std.unwrap_or(TypeDecl::Other),
+        }
+    }
+
+    /// The module that declares the program's struct or enum `key`; `None` when the program has no such type.
+    pub(crate) fn own_type_module(&self, key: &str) -> Option<usize> {
+        self.structs
+            .get(key)
+            .map(|d| d.module)
+            .or_else(|| self.enums.get(key).map(|d| d.module))
+    }
+
     fn type_home_in(&self, module: usize, segs: &[&str], depth: usize) -> TypeHome {
         if depth > 8 {
             return TypeHome::Unknown;
@@ -218,14 +272,7 @@ impl Interpreter {
         if globs.is_empty() {
             return None;
         }
-        let key = self.type_key(m, name);
-        if self
-            .structs
-            .get(&*key)
-            .map(|d| d.module)
-            .or_else(|| self.enums.get(&*key).map(|d| d.module))
-            == Some(m)
-        {
+        if self.own_type_module(&self.type_key(m, name)) == Some(m) {
             return None;
         }
         globs

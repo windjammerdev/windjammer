@@ -5,7 +5,8 @@
 use super::super::builtins::time::{time_from_parts, time_parts};
 use super::super::builtins::std_sys::{dirent_path, dirent_value, metadata_from_parts, metadata_parts};
 use super::super::int::IntTy;
-use super::super::value::{EnumVal, FloatTy, Payload, StructVal, Value};
+use super::super::value::{EnumVal, FloatTy, Name, Payload, StructVal, Value};
+use crate::stdlib_surface::lowering::CoreType;
 use serde_json::{json, Map, Value as Json};
 use std::rc::Rc;
 
@@ -39,7 +40,12 @@ pub fn encode(v: &Value) -> Result<Json, String> {
                     json!({ "s": fs.iter().map(|(n, v)| Ok(json!([&**n, encode(v)?]))).collect::<Result<Vec<_>, String>>()? })
                 }
             };
-            json!({ "en": &*e.ty, "var": &*e.variant, "idx": e.idx, "p": payload })
+            let mut out = json!({ "en": &*e.ty, "var": &*e.variant, "idx": e.idx, "p": payload });
+            // a program's own `enum Option`: the name alone reads back as std's
+            if e.core().is_none() && CoreType::from_trait(&e.ty).is_some() {
+                out["own"] = Json::Bool(true);
+            }
+            out
         }
         Value::Range(r, t) => json!({ "range": [r.0.to_string(), r.1.to_string(), t.name()] }),
         // an opaque crate value (ADR-0031) is its handle: replay hands the same id back to the replayed calls
@@ -132,8 +138,17 @@ fn decode_object(m: &Map<String, Json>, bad: &dyn Fn(&str) -> String) -> Result<
         } else {
             Payload::Struct(named(p.get("s").ok_or_else(|| bad("payload"))?)?)
         };
-        let (ty, var) = (ty.as_str().ok_or_else(|| bad("enum"))?, m["var"].as_str().ok_or_else(|| bad("variant"))?);
-        return Ok(Value::Enum(Rc::new(EnumVal { ty: ty.into(), variant: var.into(), idx: m["idx"].as_u64().unwrap_or(0) as u32, payload })));
+        let (ty, var) = (
+            ty.as_str().ok_or_else(|| bad("enum"))?,
+            m["var"].as_str().ok_or_else(|| bad("variant"))?,
+        );
+        let std = CoreType::from_trait(ty).filter(|_| m.get("own").is_none());
+        return Ok(Value::Enum(Rc::new(EnumVal {
+            ty: std.map_or_else(|| ty.into(), Name::Core),
+            variant: var.into(),
+            idx: m["idx"].as_u64().unwrap_or(0) as u32,
+            payload,
+        })));
     }
     if let Some(r) = m.get("range").and_then(|r| r.as_array()) {
         let n = |i: usize| r.get(i).and_then(|x| x.as_str()).and_then(|x| x.parse::<i128>().ok()).ok_or_else(|| bad("range"));
@@ -157,11 +172,12 @@ fn decode_object(m: &Map<String, Json>, bad: &dyn Fn(&str) -> String) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interpreter::builtins::Kind;
 
     fn rt(v: Value) {
         let j = encode(&v).unwrap();
         let back = decode(&serde_json::from_str(&super::super::log::canon(&j)).unwrap()).unwrap();
-        // compare the encodings: the in-memory forms of a type name differ (`Static` against `Shared`) without meaning anything
+        // compare the encodings: the in-memory forms of a variant's name differ (`Static` against `Shared`) without meaning anything
         assert_eq!(encode(&back).unwrap(), j, "round trip of {j}");
     }
 
@@ -186,6 +202,24 @@ mod tests {
         rt(dirent_value("a/b.txt".into()));
         rt(time_from_parts("Instant", 1234).unwrap());
         rt(time_from_parts("Duration", -5).unwrap());
+    }
+
+    /// An enum value comes back as a value of the declaration it was one of: std's, or the program's of the same name.
+    #[test]
+    fn an_enum_keeps_its_declaration() {
+        let kind = |v: &Value| {
+            let back = decode(&encode(v).unwrap()).unwrap();
+            assert_eq!(Kind::of(&back), Kind::of(v), "{v:?}");
+            Kind::of(&back)
+        };
+        assert_eq!(kind(&Value::some(Value::int(1))), Kind::Option);
+        assert_eq!(kind(&Value::err(Value::int(1))), Kind::Result);
+        let own = Value::enum_val("Option", "Just", 1, Payload::Tuple(vec![Value::int(1)]));
+        assert_eq!(kind(&own), Kind::Enum);
+        rt(own);
+        // a log written before this mark was: std's name, no mark
+        let log = json!({ "en": "Result", "var": "Ok", "idx": 0, "p": { "t": [null] } });
+        assert_eq!(Kind::of(&decode(&log).unwrap()), Kind::Result);
     }
 
     #[test]

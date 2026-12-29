@@ -2,8 +2,8 @@
 //! runtime's contract: `connect(":memory:" | path | "sqlite:..")`, parameters bound as TEXT in
 //! order, cells read back as TEXT / INTEGER strings (anything else, NULL included, is ""), and
 //! `execute` returning the affected-row count. A file must exist unless the URL asks for
-//! `?mode=rwc` (sqlx's default). Postgres URLs are refused with an error: the interpreter has no
-//! Postgres client (`wj run` does).
+//! `?mode=rwc` (sqlx's default); SQLite itself reads the URL's parameters. Postgres URLs are refused
+//! with an error: the interpreter has no Postgres client (`wj run` does).
 
 use super::*;
 use crate::interpreter::native::{downcast, Native};
@@ -54,27 +54,39 @@ fn open(url: &str) -> Result<Conn, String> {
     if url.starts_with("postgres://") || url.starts_with("postgresql://") {
         return Err(format!("postgres is not available in the interpreter: {url} (use `wj run`; sqlite paths and :memory: work)"));
     }
-    let rest = url.strip_prefix("sqlite://").or_else(|| url.strip_prefix("sqlite:")).unwrap_or(url);
-    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let mode = query.split('&').find_map(|kv| kv.strip_prefix("mode=")).unwrap_or("rw");
-    let memory = path == ":memory:" || mode == "memory";
-    let mut flags = match mode {
-        "ro" => ffi::SQLITE_OPEN_READONLY,
-        "rwc" => ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE,
-        _ => ffi::SQLITE_OPEN_READWRITE,
-    };
-    if memory {
-        flags = ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE | ffi::SQLITE_OPEN_MEMORY;
+    let uri = CString::new(sqlite_uri(url)).map_err(|e| e.to_string())?;
+    let (mut conn, mut rc) = open_with(&uri, ffi::SQLITE_OPEN_READWRITE);
+    if rc == ffi::SQLITE_PERM {
+        // the address asks for more than the default (`mode=rwc`)
+        (conn, rc) = open_with(&uri, ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE);
     }
-    let c = CString::new(if memory { ":memory:" } else { path }).map_err(|e| e.to_string())?;
-    let mut db = std::ptr::null_mut();
-    // SAFETY: valid NUL-terminated path, out-pointer to a local; on failure the handle is closed.
-    let rc = unsafe { ffi::sqlite3_open_v2(c.as_ptr(), &mut db, flags, std::ptr::null()) };
-    let conn = Conn(db);
     if rc != ffi::SQLITE_OK {
-        return Err(db_error(db));
+        return Err(db_error(conn.0));
     }
     Ok(conn)
+}
+
+/// `path?mode=..&cache=..` as SQLite's own address form (<https://www.sqlite.org/uri.html>), so SQLite reads the parameters:
+/// the interpreter keeps no list of them.
+fn sqlite_uri(url: &str) -> String {
+    let rest = url
+        .strip_prefix("sqlite://")
+        .or_else(|| url.strip_prefix("sqlite:"))
+        .unwrap_or(url);
+    let (path, parameters) = rest.split_once('?').unwrap_or((rest, ""));
+    // the file is the one the text names, letter for letter
+    let path = path.replace('%', "%25").replace('#', "%23");
+    // `//name` after the scheme would be a host
+    let root = if path.starts_with('/') { "//" } else { "" };
+    format!("file:{root}{path}?{parameters}")
+}
+
+fn open_with(uri: &CStr, flags: i32) -> (Conn, i32) {
+    let mut db = std::ptr::null_mut();
+    let flags = flags | ffi::SQLITE_OPEN_URI;
+    // SAFETY: valid NUL-terminated address, out-pointer to a local; the handle is closed by `Conn`, also on failure.
+    let rc = unsafe { ffi::sqlite3_open_v2(uri.as_ptr(), &mut db, flags, std::ptr::null()) };
+    (Conn(db), rc)
 }
 
 /// Run every statement of `sql`, binding `params` in order across them; rows of all statements.

@@ -5,7 +5,7 @@ use super::builtins::{Kind, MethodImpl};
 use super::engine::*;
 use super::error::{semantic, unsupported, Ctl, R};
 use super::place::deref_value;
-use super::type_keys::TypeKey;
+use super::type_keys::{TypeDecl, TypeKey};
 use super::value::*;
 use crate::parser::{Expression, Pattern, Type};
 use crate::source_map::Location;
@@ -465,7 +465,7 @@ impl Interpreter {
         if let (Some(t), Some(m)) = (&via_param, name.rsplit("::").next()) {
             if m == "default" && arguments.is_empty() && !name.contains("::default::") {
                 let t = t.clone();
-                return self.default_for(&t);
+                return self.default_for_bound(&t);
             }
         }
         let name = name.as_str();
@@ -525,6 +525,13 @@ impl Interpreter {
                 if segs.len() >= 2 {
                     let method = segs[segs.len() - 1];
                     let ty = segs[segs.len() - 2];
+                    if method == "default" && args.is_empty() {
+                        // `@derive(Default)` (or a field-wise default) of the program's own type, whatever std calls its types
+                        let written = &name[..name.len() - "::default".len()];
+                        if let TypeDecl::Own(_) = self.type_decl(module, written) {
+                            return self.default_for(&Type::Custom(written.to_string()));
+                        }
+                    }
                     if self.builtins.has_function(name) {
                         return self.call_builtin_fn(name, args);
                     }
@@ -540,10 +547,6 @@ impl Interpreter {
                             return self.call_user_method(&f, recv, None, args);
                         }
                         return self.call_method_value(recv, method, args, None);
-                    }
-                    if method == "default" && args.is_empty() && (self.structs.contains_key(ty) || self.enums.contains_key(ty)) {
-                        // `@derive(Default)` (or a field-wise default) for a user type
-                        return self.default_for(&Type::Custom(ty.to_string()));
                     }
                     return Err(unsupported(format!(
                         "cannot resolve `{}`: unknown type or unimplemented std item",
@@ -1108,7 +1111,7 @@ impl Interpreter {
             return Ok(recv); // Rc::clone: another handle to the same allocation
         }
         let recv = deref_value(recv)?;
-        if method == crate::parser::optional_chain::OPT_CHAIN && matches!(&recv, Value::Enum(e) if &*e.ty == "Result") {
+        if method == crate::parser::optional_chain::OPT_CHAIN && Kind::of(&recv) == Kind::Result {
             return self.result_member_chain(recv, arguments, loc);
         }
         // which user method (if any) will run? decides argument ref-ness
@@ -1152,8 +1155,8 @@ impl Interpreter {
     /// The key of the user type of `recv` (`None` for builtin values).
     fn user_type_key(recv: &Value) -> Option<String> {
         match recv {
-            Value::Struct(s) if &*s.name != "__Entry" => Some(s.name.to_string()),
-            Value::Enum(e) if !matches!(&*e.ty, "Option" | "Result" | "Ordering") => Some(e.ty.to_string()),
+            Value::Struct(s) => Some(s.name.to_string()),
+            Value::Enum(e) if e.core().is_none() => Some(e.ty.to_string()),
             _ => None,
         }
     }

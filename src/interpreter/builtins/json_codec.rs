@@ -7,11 +7,12 @@
 
 use super::*;
 use crate::interpreter::engine::VariantKind;
-use crate::interpreter::type_keys::TypeHome;
+use crate::interpreter::type_keys::{TypeDecl, TypeHome};
+use crate::ir::node::parser_type_to_base_type;
+use crate::ir::safety_type::BaseType;
 use crate::parser::Type;
 use serde::de::{self, DeserializeSeed, Deserializer, EnumAccess, IgnoredAny, MapAccess, SeqAccess, VariantAccess, Visitor};
 use serde::ser::{self, Serialize, SerializeMap, SerializeSeq, Serializer};
-use std::collections::BTreeMap;
 use std::fmt;
 
 // ===================================================================== encode
@@ -72,9 +73,9 @@ impl Serialize for Enc<'_> {
                 }
                 o.end()
             }
-            Value::Enum(e) => match (&*e.ty, &e.payload) {
-                ("Option", Payload::Tuple(p)) if e.idx == 1 => s.serialize_some(&self.at(&p[0])),
-                ("Option", _) => s.serialize_none(),
+            Value::Enum(e) => match (e.core(), &e.payload) {
+                (Some(CoreType::Option), Payload::Tuple(p)) => s.serialize_some(&self.at(&p[0])),
+                (Some(CoreType::Option), _) => s.serialize_none(),
                 (_, Payload::Unit) => s.serialize_str(&e.variant),
                 (_, Payload::Tuple(p)) => {
                     let mut o = s.serialize_map(Some(1))?;
@@ -281,7 +282,6 @@ impl<'de> DeserializeSeed<'de> for Dec<'_> {
         match self.ty {
             Type::Bool => Ok(Value::Bool(bool::deserialize(d)?)),
             Type::String => Ok(Value::str(String::deserialize(d)?)),
-            Type::Custom(n) if matches!(leaf(n), "char") => Ok(Value::Char(char::deserialize(d)?)),
             Type::Reference(i) | Type::MutableReference(i) => Dec {
                 it: self.it,
                 ty: i,
@@ -311,50 +311,45 @@ impl<'de> DeserializeSeed<'de> for Dec<'_> {
                     what: format!("a tuple of size {}", ts.len()),
                 },
             ),
-            Type::Parameterized(n, _) | Type::Custom(n) if matches!(leaf(n), "Vec" | "VecDeque") => {
-                let e = args_of(self.ty).first().cloned().unwrap_or(Type::Infer);
-                d.deserialize_seq(SeqV {
-                    it: self.it,
-                    ty: &e,
-                    module,
-                })
-            }
-            Type::Parameterized(n, args) if leaf(n).ends_with("Map") => {
-                let (k, v) = (args.first().cloned().unwrap_or(Type::String), args.get(1).cloned().unwrap_or(Type::Infer));
-                d.deserialize_map(MapV {
-                    it: self.it,
-                    k: &k,
-                    v: &v,
-                    module,
-                    hash: leaf(n) == "HashMap",
-                })
-            }
             Type::Custom(n) | Type::Parameterized(n, _) => {
                 // the type the name denotes where it is written: two modules may each declare an `In`, registered under
                 // module-qualified keys (`type_keys.rs`); the bare name is only the fallback
-                match self.it.type_home(module, n) {
-                    TypeHome::Program => {}
-                    TypeHome::Std(path)
-                        if self.it.builtins.std_type(&path)
-                            == Some(super::std_data::JSON_VALUE) =>
-                    {
-                        return serde_json::Value::deserialize(d).map(super::std_data::jv)
+                let base = match self.it.type_decl(module, n) {
+                    TypeDecl::Own(key) => key,
+                    TypeDecl::Core(name) => return self.collection(&name, d),
+                    TypeDecl::Other => {
+                        if parser_type_to_base_type(self.ty) == BaseType::Char {
+                            return Ok(Value::Char(char::deserialize(d)?));
+                        }
+                        if let Some(target) = self.it.type_aliases.get(n).cloned() {
+                            return Dec {
+                                it: self.it,
+                                ty: &target,
+                                module,
+                            }
+                            .deserialize(d);
+                        }
+                        match self.it.type_home(module, n) {
+                            TypeHome::Program => leaf(n).to_string(),
+                            TypeHome::Std(path)
+                                if self.it.builtins.std_type(&path)
+                                    == Some(super::std_data::JSON_VALUE) =>
+                            {
+                                return serde_json::Value::deserialize(d).map(super::std_data::jv)
+                            }
+                            TypeHome::Std(path) => return self.collection(leaf(&path), d),
+                            // `state_model::State` with no module `state_model` in reach is no type at all: never the
+                            // bare `State` this module happens to declare (the game host ran `skills.wj` without
+                            // `state_model.wj` and decoded into its own `State`)
+                            TypeHome::Unknown => {
+                                return Err(de::Error::custom(format!(
+                                    "cannot decode JSON into `{n}`: no module `{}` is in scope",
+                                    n.rsplit_once("::").map_or(n.as_str(), |(p, _)| p)
+                                )));
+                            }
+                        }
                     }
-                    TypeHome::Std(_) => {
-                        return Err(de::Error::custom(format!("cannot decode JSON into `{n}`")))
-                    }
-                    // `state_model::State` with no module `state_model` in reach is no type at all: never the bare `State` this
-                    // module happens to declare (the game host ran `skills.wj` without `state_model.wj` and decoded into its own
-                    // `State`)
-                    TypeHome::Unknown => {
-                        return Err(de::Error::custom(format!(
-                            "cannot decode JSON into `{n}`: no module `{}` is in scope",
-                            n.rsplit_once("::").map_or(n.as_str(), |(p, _)| p)
-                        )));
-                    }
-                }
-                let key = self.it.type_key(module, n);
-                let base = if self.it.structs.contains_key(&*key) || self.it.enums.contains_key(&*key) { key.to_string() } else { leaf(n).to_string() };
+                };
                 if let Some(def) = self.it.structs.get(&base) {
                     let fields: Vec<(&'static str, Type)> = def.fields.iter().map(|(n, t)| (*n, t.clone())).collect();
                     // compiled: `#[serde(deny_unknown_fields)]` is emitted for a struct with named fields only (a struct
@@ -391,9 +386,54 @@ impl<'de> DeserializeSeed<'de> for Dec<'_> {
                         },
                     );
                 }
-                Err(de::Error::custom(format!("cannot decode JSON into `{base}`")))
+                self.collection(&base, d)
             }
             other => Err(de::Error::custom(format!("cannot decode JSON into {other:?}"))),
+        }
+    }
+}
+
+impl Dec<'_> {
+    /// A collection of std, by the name of its declaration: what its `new()` gives says whether it is read from a JSON
+    /// array or object.
+    fn collection<'de, D: Deserializer<'de>>(self, name: &str, d: D) -> DeResult<D::Error> {
+        let args = args_of(self.ty);
+        let (it, module) = (self.it, self.module);
+        let new = it.builtins.function(&format!("{name}::new"));
+        let empty = new.and_then(|new| new(it, vec![]).ok());
+        let insert = it.builtins.native_method(name, "insert");
+        match (empty, args.as_slice()) {
+            (Some(empty @ (Value::Vec(_) | Value::Set(_))), args) => {
+                let list = d.deserialize_seq(SeqV {
+                    it,
+                    ty: args.first().unwrap_or(&Type::Infer),
+                    module,
+                })?;
+                Ok(match empty {
+                    Value::Set(set) => {
+                        let items = list.items().iter();
+                        let items = items.map(|x| (Key(x.clone()), Value::Unit));
+                        if set.hashed {
+                            Value::hash_set(items.collect())
+                        } else {
+                            Value::btree_set(items.collect())
+                        }
+                    }
+                    _ => list,
+                })
+            }
+            (Some(empty), [k, v]) if matches!(empty, Value::Map(_)) || insert.is_some() => d
+                .deserialize_map(MapV {
+                    it,
+                    k,
+                    v,
+                    module,
+                    empty,
+                    insert,
+                }),
+            _ => Err(de::Error::custom(format!(
+                "cannot decode JSON into `{name}`"
+            ))),
         }
     }
 }
@@ -484,7 +524,9 @@ struct MapV<'a> {
     k: &'a Type,
     v: &'a Type,
     module: usize,
-    hash: bool,
+    /// The map to fill, and the `insert` of one that is a host object (`OrderedMap`).
+    empty: Value,
+    insert: Option<PureFn>,
 }
 
 impl<'de> Visitor<'de> for MapV<'_> {
@@ -493,7 +535,7 @@ impl<'de> Visitor<'de> for MapV<'_> {
         f.write_str("a map")
     }
     fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> DeResult<A::Error> {
-        let mut m = BTreeMap::new();
+        let mut entries = Vec::new();
         while let Some(k) = a.next_key_seed(Dec {
             it: &mut *self.it,
             ty: self.k,
@@ -504,9 +546,20 @@ impl<'de> Visitor<'de> for MapV<'_> {
                 ty: self.v,
                 module: self.module,
             })?;
-            m.insert(Key(k), v);
+            entries.push((Key(k), v));
         }
-        Ok(if self.hash { Value::hash_map(m) } else { Value::btree_map(m) })
+        if let (Value::Native(_), Some(insert)) = (&self.empty, self.insert) {
+            for (Key(k), v) in entries {
+                insert(self.it, &self.empty, vec![k, v])
+                    .map_err(|e| de::Error::custom(format!("{e:?}")))?;
+            }
+            return Ok(self.empty);
+        }
+        let entries = entries.into_iter();
+        Ok(match &self.empty {
+            Value::Map(empty) if empty.hashed => Value::hash_map(entries.collect()),
+            _ => Value::btree_map(entries.collect()),
+        })
     }
 }
 

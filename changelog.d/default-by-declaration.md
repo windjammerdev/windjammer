@@ -1,0 +1,2 @@
+### Fixed
+- **Interpreter: `Default` goes by the declaration a type name means.** A field of the program's own `struct VecDeque` or `enum Option` started as std's empty value, a `[int; 3]` field started empty, and a field whose type name two modules declare could start as the other module's type. A renamed import (`BTreeMap as Table`) and a type alias have a default now, and so has `mem::take` of an enum with `impl Default`.
