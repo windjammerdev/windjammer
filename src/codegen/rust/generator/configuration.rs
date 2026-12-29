@@ -5,6 +5,20 @@ use super::IrCutoverConfig;
 use crate::analyzer::*;
 
 impl<'ast> CodeGenerator<'ast> {
+    /// Each dependency crate's structs, by crate key, for the solver's per-file field table.
+    pub fn set_external_crate_struct_fields(
+        &mut self,
+        by_crate: std::collections::HashMap<
+            String,
+            std::collections::HashMap<
+                String,
+                std::collections::HashMap<String, crate::parser::Type>,
+            >,
+        >,
+    ) {
+        self.external_crate_struct_fields = by_crate;
+    }
+
     /// Pre-populate struct field types from cross-module definitions.
     /// This enables type inference for fields on imported structs,
     /// preventing unnecessary .clone() on Copy-type fields.

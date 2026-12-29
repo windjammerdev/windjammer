@@ -106,4 +106,13 @@ impl DerivableTrait {
     pub fn push_onto(self, names: &mut Vec<String>) {
         names.push(self.name().to_string());
     }
+
+    /// Does a `@derive(..)` among `decorators` list the trait (`@derive(Clone, Copy)`, `@derive((Clone, Copy))`)?
+    pub fn derived_by(self, decorators: &[Decorator<'_>]) -> bool {
+        let mut names = Vec::new();
+        for d in decorators.iter().filter(|d| d.is(DecoratorKind::Derive)) {
+            d.collect_trait_identifiers(&mut names);
+        }
+        self.listed_in(&names)
+    }
 }

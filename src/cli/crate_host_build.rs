@@ -93,6 +93,7 @@ pub(crate) fn signatures(
         let free = Opaque {
             krate: &s.crate_name,
             types: &s.types,
+            values: &s.values,
             imports: &imports,
             self_ty: None,
         };
@@ -172,9 +173,39 @@ fn dependency_lines(
         .collect();
     let versions = names
         .iter()
-        .map(|n| format!("{n}={}", crate::package::rust_surface_gen::locate::locked_version(&locks, n, None).unwrap_or_default()))
+        .map(|n| {
+            format!(
+                "{n}={}",
+                crate::package::rust_surface_gen::locate::locked_version(&locks, n, None)
+                    .unwrap_or_default()
+            )
+        })
         .collect();
     (lines, versions)
+}
+
+/// The value structs (`crate::Type`) in `sigs` whose surface declares `@derive(Copy)`: the host build checks that the
+/// crate's struct is `Copy`, because the compiled build takes Copy from the declaration, not from the field types.
+fn declared_copy(project_root: &Path, entry: Entry, sigs: &[CrateFnSig]) -> Vec<String> {
+    let used: Vec<String> = gen::value_structs(sigs)
+        .into_iter()
+        .map(|(q, _)| q)
+        .collect();
+    let loaded = crate::package::rust_surface::load(project_root, entry);
+    let mut out: Vec<String> = loaded
+        .surfaces
+        .iter()
+        .flat_map(|s| {
+            s.values
+                .iter()
+                .filter(|v| v.copy)
+                .map(|v| format!("{}::{}", s.crate_name, v.name))
+        })
+        .filter(|q| used.contains(q))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 fn exe_name() -> &'static str {
@@ -238,7 +269,11 @@ pub fn ensure(
     fnv(&mut h, gen::GENERATOR_VERSION.to_string().as_bytes());
     fnv(&mut h, entry.name().as_bytes());
     fnv(&mut h, profile.as_bytes());
-    fnv(&mut h, gen::host_source("", &sigs).as_bytes());
+    let copy = declared_copy(project_root, entry, &sigs);
+    fnv(
+        &mut h,
+        gen::host_source_with_copy("", &sigs, &copy).as_bytes(),
+    );
     for d in deps.iter().chain(&versions) {
         fnv(&mut h, d.as_bytes());
     }
@@ -255,7 +290,12 @@ pub fn ensure(
         c.dedup();
         c
     };
-    log(&format!("wj: building the crate host for {} ({} function(s); once, cached in {})", crates.join(", "), sigs.len(), dir.display()));
+    log(&format!(
+        "wj: building the crate host for {} ({} function(s); once, cached in {})",
+        crates.join(", "),
+        sigs.len(),
+        dir.display()
+    ));
     std::fs::create_dir_all(dir.join("src")).map_err(|e| e.to_string())?;
     pkgs.build_siblings(out, log)?;
     let mut manifest = format!(
@@ -268,8 +308,11 @@ pub fn ensure(
     manifest.push('\n');
     manifest.push_str(&profile_section(profile));
     std::fs::write(dir.join("Cargo.toml"), manifest).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("src/main.rs"), gen::host_source(&key, &sigs))
-        .map_err(|e| e.to_string())?;
+    std::fs::write(
+        dir.join("src/main.rs"),
+        gen::host_source_with_copy(&key, &sigs, &copy),
+    )
+    .map_err(|e| e.to_string())?;
     if let Some(lock) =
         crate::package::rust_surface_gen::locate::lock_files(project_root, None).first()
     {
@@ -307,7 +350,32 @@ pub fn ensure(
         })); // a concurrent run built and moved it
     }
     if !out.status.success() || !built.is_file() {
-        return Err(format!("crate host build failed (in {}):\n{}", dir.display(), String::from_utf8_lossy(&out.stderr)));
+        let err = String::from_utf8_lossy(&out.stderr);
+        // a surface value struct that is not the crate's struct fails on a marked line: say which field
+        let fields = gen::disagreeing_fields(
+            &std::fs::read_to_string(dir.join("src/main.rs")).unwrap_or_default(),
+            &err,
+        );
+        let not_copy = gen::disagreeing_copy(
+            &std::fs::read_to_string(dir.join("src/main.rs")).unwrap_or_default(),
+            &err,
+        );
+        let mut what = String::new();
+        if !fields.is_empty() {
+            let named: Vec<String> = fields.iter().map(|f| format!("`{f}`")).collect();
+            what.push_str(&format!("the surface value struct field(s) {} disagree with the crate's struct (a field's name or type differs): ", named.join(", ")));
+        }
+        if !not_copy.is_empty() {
+            let named: Vec<String> = not_copy.iter().map(|f| format!("`{f}`")).collect();
+            what.push_str(&format!(
+                "the surface declares {} `@derive(Copy)` but the crate's struct is not Copy: ",
+                named.join(", ")
+            ));
+        }
+        return Err(format!(
+            "{what}crate host build failed (in {}):\n{err}",
+            dir.display()
+        ));
     }
     std::fs::rename(&built, &exe).or_else(|_| std::fs::copy(&built, &exe).map(|_| ())).map_err(|e| format!("{}: {e}", exe.display()))?;
     Ok(Some(Prepared { exe, key, sigs, stubs }))
@@ -502,7 +570,7 @@ mod tests {
             deps[0].starts_with("probe ") && deps[1].starts_with("probe_testing "),
             "{deps:?}"
         );
-        let shim = gen::host_source("k", &test);
+        let shim = gen::host_source_with_copy("k", &test, &[]);
         assert!(
             shim.contains("impl Wire for ::probe::Device")
                 && shim.contains("::probe_testing::open_fake("),
@@ -514,7 +582,10 @@ mod tests {
             Entry::Run,
             &["fn main() { probe::open(\"x\") }\n".to_string()],
         );
-        assert!(!run.is_empty() && !gen::host_source("k", &run).contains("probe_testing"));
+        assert!(
+            !run.is_empty()
+                && !gen::host_source_with_copy("k", &run, &[]).contains("probe_testing")
+        );
     }
 
     #[test]

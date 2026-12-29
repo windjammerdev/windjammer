@@ -23,6 +23,9 @@ pub mod multipass_bare_pass_demotion;
 mod salsa_library_build;
 mod std_stubs;
 
+mod crate_struct_scope;
+mod library_ir_lowering;
+
 pub use cache_management::write_if_changed;
 pub(crate) use compilation_pipeline::load_path_dep_signatures_into_registry;
 pub use compilation_pipeline::{
@@ -249,10 +252,21 @@ fn attach_ir_module_if_missing<'ast>(
     // Field types for the solver: cross-module structs (already on the generator) plus this file's own.
     let mut fields = codegen.struct_field_types.clone();
     fields.extend(crate::type_inference::struct_field_registry::local_struct_field_table(program));
+    // Dependency crates' structs as `{crate}::{Name}`, and a bare name as this file's imports bind it.
+    crate_struct_scope::apply_file_crate_structs(
+        &mut fields,
+        program,
+        &codegen.external_crate_struct_fields,
+    );
     // In rounds, as a library build: callers read their callees' solved value-formal and receiver modes.
     let copy_types = codegen.copy_types_registry.clone();
-    let ir_module =
-        value_formal_fixed_point::lower_program_to_fixed_point(program, analyzed, &mut codegen.signature_registry, &fields, &copy_types);
+    let ir_module = value_formal_fixed_point::lower_program_to_fixed_point(
+        program,
+        analyzed,
+        &mut codegen.signature_registry,
+        &fields,
+        &copy_types,
+    );
     codegen.set_ir_module(ir_module);
 }
 

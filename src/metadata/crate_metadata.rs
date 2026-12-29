@@ -273,8 +273,16 @@ pub struct CrateMetadata {
     /// trait that a dependent crate must import (`use crate_name::module::Trait as _;`) to call the methods.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extension_traits: Vec<String>,
+    /// `copy_structs` is the crate's declaration of which structs are `Copy` (a Rust crate's surface declares it, and the
+    /// crate host's build checks it): a dependent takes Copy from it and never infers Copy from the field types.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub declared_copy: bool,
     /// Version for compatibility
     pub version: String,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl Default for CrateMetadata {
@@ -295,6 +303,7 @@ impl CrateMetadata {
             serde_types: None,
             declared_types: None,
             extension_traits: Vec::new(),
+            declared_copy: false,
             version: env!("CARGO_PKG_VERSION").to_string(),
         }
     }
@@ -404,20 +413,40 @@ pub fn load_struct_field_types_from_file(path: &Path) -> HashMap<String, HashMap
     extract_struct_field_types(&crate_meta)
 }
 
-/// Load and merge external struct field types from dependency metadata files.
-/// Shared by both `compilation_pipeline` and `library_multipass` to avoid
-/// duplicated metadata loading loops.
+/// Each dependency crate's struct field types, by crate key: the crate's own declarations, never merged with another
+/// crate's struct of the same name. Which crate a file's bare `Name` means is decided by that file's imports
+/// (`compiler::crate_struct_scope`).
+pub fn load_external_struct_fields_by_crate(
+    external_paths: &HashMap<String, std::path::PathBuf>,
+) -> HashMap<String, HashMap<String, HashMap<String, Type>>> {
+    external_paths
+        .iter()
+        .map(|(krate, meta_path)| (krate.clone(), load_struct_field_types_from_file(meta_path)))
+        .collect()
+}
+
+/// External struct field types by bare name, for lookups that have no file's imports to go by. A name one dependency
+/// crate declares (or several with the same fields, a re-export) maps to those fields; a name two crates declare with
+/// different fields has no entry (which one is meant depends on the file's imports), never a merge of both or
+/// whichever crate was read last.
+/// Shared by both `compilation_pipeline` and `library_multipass`.
 pub fn load_merged_external_struct_fields(
     external_paths: &HashMap<String, std::path::PathBuf>,
     exclude_local: Option<&std::collections::HashSet<String>>,
 ) -> HashMap<String, HashMap<String, Type>> {
+    let by_crate = load_external_struct_fields_by_crate(external_paths);
+    let mut declared: HashMap<&str, Vec<&HashMap<String, Type>>> = HashMap::new();
+    for fields in by_crate.values() {
+        for (name, field_map) in fields {
+            declared.entry(name.as_str()).or_default().push(field_map);
+        }
+    }
     let mut merged: HashMap<String, HashMap<String, Type>> = HashMap::new();
-    for meta_path in external_paths.values() {
-        let fields = load_struct_field_types_from_file(meta_path);
-        for (struct_name, field_map) in fields {
-            if exclude_local.is_none_or(|locals| !locals.contains(&struct_name)) {
-                merged.entry(struct_name).or_default().extend(field_map);
-            }
+    for (struct_name, decls) in declared {
+        // One declaration, or the same fields everywhere (a crate re-exporting its dependency's struct).
+        let agreed = decls.windows(2).all(|w| w[0] == w[1]);
+        if agreed && exclude_local.is_none_or(|locals| !locals.contains(struct_name)) {
+            merged.insert(struct_name.to_string(), decls[0].clone());
         }
     }
     merged
@@ -545,6 +574,33 @@ pub fn load_function_signatures_from_metadata(
     out
 }
 
+/// The declared field types of every struct in an external `metadata.json` (value structs of a Rust crate surface
+/// and structs of a path dependency), keyed by struct name.
+pub fn load_struct_fields_from_metadata(
+    meta_dir_or_file: &Path,
+) -> HashMap<String, HashMap<String, Type>> {
+    let Some(metadata_path) = resolve_metadata_json_path(meta_dir_or_file) else {
+        return HashMap::new();
+    };
+    let Ok(text) = std::fs::read_to_string(&metadata_path) else {
+        return HashMap::new();
+    };
+    let Ok(crate_meta) = serde_json::from_str::<CrateMetadata>(&text) else {
+        return HashMap::new();
+    };
+    crate_meta
+        .structs
+        .iter()
+        .map(|(name, fields)| {
+            let typed = fields
+                .iter()
+                .filter_map(|(f, t)| ModuleMetadata::deserialize_type(t).map(|ty| (f.clone(), ty)))
+                .collect();
+            (name.clone(), typed)
+        })
+        .collect()
+}
+
 /// Merge function signatures from all external crate metadata roots.
 pub fn load_merged_external_function_signatures(
     external_paths: &HashMap<String, PathBuf>,
@@ -600,6 +656,9 @@ pub(in crate::metadata) fn merge_crate_metadata_file_with_alias(
         }
     }
     for (struct_name, fields) in &crate_meta.structs {
+        if crate_meta.declared_copy {
+            continue;
+        }
         let field_types: Vec<String> = fields.values().cloned().collect();
         all_struct_fields
             .entry(struct_name.clone())

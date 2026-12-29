@@ -157,6 +157,65 @@ impl IntInference {
             .map(|(_, sig)| sig.clone())
     }
 
+    /// `Name { field: value, .. }`: each value is constrained by its field's declared type (the struct the name
+    /// resolves to in this scope); a name two globs bring in is reported as ambiguous.
+    fn collect_struct_literal_constraints<'ast>(
+        &mut self,
+        expr: &Expression<'ast>,
+        name: &str,
+        fields: &[(String, &'ast Expression<'ast>)],
+        return_type: Option<&Type>,
+    ) {
+        if let Some(candidates) = self.ambiguous_glob_struct(name).cloned() {
+            let (line, col) = expr
+                .location()
+                .map(|l| (l.line, l.column))
+                .unwrap_or((0, 0));
+            let error = format!(
+                "{}:{}:{}: `{name}` is ambiguous: glob imports bring in {}; import the one you mean by name (`use {}`) or write its path",
+                self.current_file_name,
+                line,
+                crate::source_map::display_column(col),
+                candidates.join(" and "),
+                candidates[0],
+            );
+            if !self.errors.contains(&error) {
+                self.errors.push(error);
+            }
+        }
+        // Two-phase to avoid borrow checker: collect field types first, then iterate
+        let field_data: Vec<(&'ast Expression<'ast>, IntType, String, Option<Type>)> = self
+            .lookup_struct_fields(name)
+            .map_or_else(Vec::new, |struct_fields| {
+                fields
+                    .iter()
+                    .map(|(field_name, field_expr)| {
+                        let field_type = struct_fields.get(field_name).cloned();
+                        let (int_ty, reason) = field_type
+                            .as_ref()
+                            .and_then(|ft| {
+                                self.extract_nested_int_type(ft)
+                                    .map(|it| (it, format!("struct {}.{}", name, field_name)))
+                            })
+                            .unwrap_or((IntType::Unknown, String::new()));
+                        (*field_expr, int_ty, reason, field_type)
+                    })
+                    .collect()
+            });
+        // The value first, with the field's type, then the declared width: `k: n` (`n: int`, `k: u32`) conflicts as at a `let`.
+        for (i, (_, expr)) in fields.iter().enumerate() {
+            let field_type = field_data.get(i).and_then(|(_, _, _, ft)| ft.as_ref());
+            self.collect_expression_constraints(expr, field_type.or(return_type));
+        }
+        for (field_expr, int_ty, reason, _) in &field_data {
+            if *int_ty != IntType::Unknown {
+                let expr_id = self.get_expr_id(field_expr);
+                self.constraints
+                    .push(IntConstraint::MustBe(expr_id, *int_ty, reason.clone()));
+            }
+        }
+    }
+
     fn collect_expression_constraints<'ast>(
         &mut self,
         expr: &Expression<'ast>,
@@ -369,41 +428,7 @@ impl IntInference {
                 }
             }
             Expression::StructLiteral { name, fields, .. } => {
-                // Two-phase to avoid borrow checker: collect field types first, then iterate
-                let field_data: Vec<(&'ast Expression<'ast>, IntType, String, Option<Type>)> = self
-                    .lookup_struct_fields(name)
-                    .map_or_else(Vec::new, |struct_fields| {
-                        fields
-                            .iter()
-                            .map(|(field_name, field_expr)| {
-                                let field_type = struct_fields.get(field_name).cloned();
-                                let (int_ty, reason) = field_type
-                                    .as_ref()
-                                    .and_then(|ft| {
-                                        self.extract_nested_int_type(ft).map(|it| {
-                                            (it, format!("struct {}.{}", name, field_name))
-                                        })
-                                    })
-                                    .unwrap_or((IntType::Unknown, String::new()));
-                                (*field_expr, int_ty, reason, field_type)
-                            })
-                            .collect()
-                    });
-                // The value first, with the field's type, then the declared width: `k: n` (`n: int`, `k: u32`) conflicts as at a `let`.
-                for (i, (_, expr)) in fields.iter().enumerate() {
-                    let field_type = field_data.get(i).and_then(|(_, _, _, ft)| ft.as_ref());
-                    self.collect_expression_constraints(expr, field_type.or(return_type));
-                }
-                for (field_expr, int_ty, reason, _) in &field_data {
-                    if *int_ty != IntType::Unknown {
-                        let expr_id = self.get_expr_id(field_expr);
-                        self.constraints.push(IntConstraint::MustBe(
-                            expr_id,
-                            *int_ty,
-                            reason.clone(),
-                        ));
-                    }
-                }
+                self.collect_struct_literal_constraints(expr, name, fields, return_type);
             }
             Expression::Binary {
                 left, op, right, ..
