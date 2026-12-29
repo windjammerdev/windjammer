@@ -5,6 +5,7 @@ use super::grant::{Denial, Grant};
 use super::kind::EffectKind;
 use super::lock::package_of_path;
 use super::packages::PackageGrants;
+use super::run_dir::WorkingDirectory;
 use crate::resolve::{DefKind, ResolvedProgram};
 use crate::source_map::Location;
 
@@ -22,15 +23,28 @@ fn has_body(r: &ResolvedProgram<'_>, f: &FnEffects) -> bool {
     matches!(r.defs().get(f.def).kind, DefKind::Fn | DefKind::Method { .. } | DefKind::AssocFn { .. }) && r.collected.decls.contains_key(&f.def)
 }
 
-/// A literal resource against `g`, as the runtime sees it from the project: a relative file path means a path under the
-/// directory the grant is anchored to (the manifest's), never the directory `wj` was started in.
-pub(crate) fn check_literal(g: &Grant, kind: &EffectKind, res: Option<&str>) -> Result<(), Denial> {
+/// `res` is a relative file path.
+fn relative_file(kind: &EffectKind, res: Option<&str>) -> bool {
+    matches!(kind, EffectKind::FsRead | EffectKind::FsWrite) && res.is_some_and(|r| !std::path::Path::new(r).is_absolute() && !r.starts_with('/'))
+}
+
+/// A literal resource the static pass cannot decide: a relative file path when the project runs in its launch
+/// directory (`[run] working-directory = "launch"`), which is known only at run time. The runtime gate decides it on
+/// the path made absolute against that directory.
+pub(crate) fn literal_decided_at_run_time(kind: &EffectKind, res: Option<&str>, wd: WorkingDirectory) -> bool {
+    wd.relative_paths_at_run_time() && relative_file(kind, res)
+}
+
+/// A literal resource against `g`, as the runtime sees it from the project. With the default `[run] working-directory`
+/// a relative file path means a path under the directory the grant is anchored to (the manifest's), never the
+/// directory `wj` was started in. With `"launch"` it means the launch directory, which only the runtime gate knows: the
+/// literal is then held to what a computed path is (the effect must be granted at all).
+pub(crate) fn check_literal(g: &Grant, kind: &EffectKind, res: Option<&str>, wd: WorkingDirectory) -> Result<(), Denial> {
+    if literal_decided_at_run_time(kind, res, wd) {
+        return g.granted_at_all(kind);
+    }
     match res {
-        Some(r)
-            if matches!(kind, EffectKind::FsRead | EffectKind::FsWrite)
-                && !std::path::Path::new(r).is_absolute()
-                && !r.starts_with('/') =>
-        {
+        Some(r) if relative_file(kind, res) => {
             let abs = super::scope_match::lexical_abs(r, g.root());
             g.check(kind, Some(&abs.to_string_lossy()))
         }
@@ -59,7 +73,7 @@ pub fn check(r: &ResolvedProgram<'_>, facts: &EffectFacts, grants: &PackageGrant
                     // a capability value for an effect the package may not have simply carries no such ability
                     Resource::MintedOptional => Ok(()),
                     Resource::Computed => g.granted_at_all(&e.kind),
-                    _ => check_literal(g, &e.kind, res),
+                    _ => check_literal(g, &e.kind, res, grants.working_directory),
                 };
                 if let Err(denial) = verdict {
                     if matches!(e.kind, EffectKind::Ffi) {

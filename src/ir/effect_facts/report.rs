@@ -2,6 +2,7 @@
 
 use super::analysis::{EffectFacts, EffectRef, FnEffects, Resource};
 use super::grant::Grant;
+use super::run_dir::WorkingDirectory;
 use crate::resolve::{DefKind, ResolvedProgram};
 use serde_json::{json, Value};
 
@@ -43,7 +44,7 @@ fn resource_text(e: &EffectRef) -> String {
 
 /// How a use is checked against a grant: `proven` (literal inside the grant), `runtime guard` (computed
 /// resource, granted for some), `denied`, or `granted` when no grant was given.
-fn placement(e: &EffectRef, grant: Option<&Grant>) -> &'static str {
+fn placement(e: &EffectRef, grant: Option<&Grant>, wd: WorkingDirectory) -> &'static str {
     let Some(g) = grant else { return "unchecked" };
     match &e.resource {
         Resource::MintedOptional => "runtime guard",
@@ -52,7 +53,8 @@ fn placement(e: &EffectRef, grant: Option<&Grant>) -> &'static str {
             Ok(()) => "runtime guard",
             Err(_) => "denied",
         },
-        Resource::Lit(s) => match super::violations::check_literal(g, &e.kind, Some(s)) {
+        Resource::Lit(s) => match super::violations::check_literal(g, &e.kind, Some(s), wd) {
+            Ok(()) if super::violations::literal_decided_at_run_time(&e.kind, Some(s), wd) => "runtime guard",
             Ok(()) => "proven",
             Err(_) => "denied",
         },
@@ -71,7 +73,7 @@ fn site_text(l: &Option<crate::source_map::Location>) -> String {
 }
 
 /// Human report: the compact line per function, then each effect with its rule, chain and grant placement.
-pub fn to_text(r: &ResolvedProgram<'_>, facts: &EffectFacts, only: Option<&str>, grant: Option<&Grant>) -> String {
+pub fn to_text(r: &ResolvedProgram<'_>, facts: &EffectFacts, only: Option<&str>, grant: Option<&Grant>, wd: WorkingDirectory) -> String {
     let mut out = String::new();
     let mut fns: Vec<&FnEffects> = facts.fns.values().filter(|f| reported(r, f)).collect();
     fns.sort_by(|a, b| a.path.cmp(&b.path));
@@ -85,14 +87,14 @@ pub fn to_text(r: &ResolvedProgram<'_>, facts: &EffectFacts, only: Option<&str>,
             let chain = facts.chain(f.def, e);
             let hops: Vec<String> = chain.iter().map(|(p, _, _)| p.clone()).chain(chain.last().map(|(_, _, c)| c.clone())).collect();
             let at = chain.last().map(|(_, s, _)| site_text(s)).unwrap_or_default();
-            let place = placement(e, grant);
+            let place = placement(e, grant, wd);
             out.push_str(&format!("    {}  [{}]  {}  at {}  ({})\n", resource_text(e), o.rule, hops.join(" -> "), at, place));
         }
     }
     out
 }
 
-pub fn to_json(r: &ResolvedProgram<'_>, facts: &EffectFacts, grant: Option<&Grant>) -> Value {
+pub fn to_json(r: &ResolvedProgram<'_>, facts: &EffectFacts, grant: Option<&Grant>, wd: WorkingDirectory) -> Value {
     let mut fns: Vec<&FnEffects> = facts.fns.values().filter(|f| reported(r, f)).collect();
     fns.sort_by(|a, b| a.path.cmp(&b.path));
     let items: Vec<Value> = fns
@@ -112,7 +114,7 @@ pub fn to_json(r: &ResolvedProgram<'_>, facts: &EffectFacts, grant: Option<&Gran
                         "resource": match &e.resource { Resource::None => Value::Null, Resource::Lit(s) => json!(s), Resource::Computed => json!("<computed>"), Resource::MintedOptional => json!("<capability value>") },
                         "rule": o.rule,
                         "chain": chain,
-                        "check": placement(e, grant),
+                        "check": placement(e, grant, wd),
                     })
                 })
                 .collect();

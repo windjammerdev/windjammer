@@ -21,12 +21,12 @@ pub fn execute(path: &Path, function: Option<&str>, json: bool) -> Result<()> {
     if json {
         crate::nprintln!(
             "{}",
-            serde_json::to_string_pretty(&report::to_json(&a.resolved, &a.facts, grant))?
+            serde_json::to_string_pretty(&report::to_json(&a.resolved, &a.facts, grant, a.grants.working_directory))?
         );
     } else {
         crate::nprint!(
             "{}",
-            report::to_text(&a.resolved, &a.facts, function, grant)
+            report::to_text(&a.resolved, &a.facts, function, grant, a.grants.working_directory)
         );
     }
     Ok(())
