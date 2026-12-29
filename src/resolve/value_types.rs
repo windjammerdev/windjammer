@@ -18,6 +18,8 @@ use std::collections::HashMap;
 pub trait CoreTypes {
     /// `receiver.method(..)`. A type parameter the receiver fixes is already replaced in the answer.
     fn method(&self, receiver: &Type, method: &str) -> Option<CoreFn>;
+    /// The result of `value.method(..)` for a method that std gives the values of every type (`to_string`).
+    fn result_for_any(&self, method: &str) -> Option<Type>;
     /// `type_name::function(..)` of a function without `self`.
     fn function(&self, type_name: &str, function: &str) -> Option<CoreFn>;
     /// The type a value of the pointer type `receiver` stands for (`T` of `Box<T>`): its methods are the pointer's too.
@@ -37,6 +39,9 @@ pub struct NoCoreTypes;
 
 impl CoreTypes for NoCoreTypes {
     fn method(&self, _: &Type, _: &str) -> Option<CoreFn> {
+        None
+    }
+    fn result_for_any(&self, _: &str) -> Option<Type> {
         None
     }
     fn function(&self, _: &str, _: &str) -> Option<CoreFn> {
@@ -660,7 +665,11 @@ impl Types<'_, '_> {
         match value {
             value if method == CLONE => value,
             Ty::Open(o) => Ty::Open(OpenTy::Method(Box::new(o), method.to_string())),
-            _ => Ty::Unknown,
+            Ty::Unknown => Ty::Unknown,
+            _ => match self.core.result_for_any(method) {
+                Some(t) => Ty::Core(t, Vec::new()),
+                None => Ty::Unknown,
+            },
         }
     }
 

@@ -33,6 +33,14 @@ impl CoreTypes for StdCoreTypes {
         })
     }
 
+    fn result_for_any(&self, method: &str) -> Option<Type> {
+        // a result that names the value's own type (`Option<T>`) is left out
+        let ret = shared_core_surface().of_any(method)?.ret?;
+        let mut generics = Vec::new();
+        generic_names(&ret, &mut generics);
+        generics.is_empty().then_some(ret)
+    }
+
     fn function(&self, type_name: &str, function: &str) -> Option<CoreFn> {
         let (mut generics, own, params, ret) =
             shared_core_surface().declared_static(type_name, function)?;
@@ -180,7 +188,8 @@ impl Analyzer<'_> {
                 match lookup_callable_signature(method, Some(&owner), registry) {
                     Some(sig) => returned(sig.return_type.as_ref()?, Some(&owner)),
                     // the derived `Clone::clone(&self) -> Self`
-                    None => (method == "clone").then_some(of),
+                    None if method == "clone" => Some(of),
+                    None => StdCoreTypes.result_for_any(method),
                 }
             }
             OpenTy::Element(of) => element(&pointed_at(self.open_type(of, registry)?)),

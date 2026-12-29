@@ -348,11 +348,14 @@ fn main() {
     println(\"${names(users).len()} ${users.len()} ${n.to_string()}\")
     for i in 0..2 { println(i.to_string()) }
     println(\"${value(Counter { count: Arc::new(AtomicI64::new(5)) })}\")
+    let cs: Vec<char> = \"ab\".chars().collect()
+    let times = cs.len() as int + 1
+    println(cs[0].to_string().repeat(times))
 }
 ";
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("p.wj"), source).unwrap();
-    prints(tmp.path(), "p.wj", "1 1 3000000001\n0\n1\n5\n");
+    prints(tmp.path(), "p.wj", "1 1 3000000001\n0\n1\n5\naaa\n");
     let (ok, stdout, stderr) = wj(tmp.path(), &["build", "--no-cargo", "-o", "out", "p.wj"]);
     assert!(ok, "{stdout}{stderr}");
     let rust = fs::read_to_string(tmp.path().join("out/p.rs")).unwrap();
