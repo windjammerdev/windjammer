@@ -298,10 +298,6 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        if let Some(compared) = self.compare_mixed_widths(left, op, right) {
-            return compared;
-        }
-
         // Special handling for string concatenation
         if matches!(op, BinaryOp::Add) {
             let has_string_operand = matches!(

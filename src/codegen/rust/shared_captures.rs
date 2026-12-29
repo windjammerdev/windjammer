@@ -428,7 +428,7 @@ impl<'ast> CodeGenerator<'ast> {
     /// a formal the callee writes. A method on a value of unknown type counts as one that writes it.
     fn names_written_by_call(&self, call: &Expression<'ast>) -> Vec<String> {
         let mut written = Vec::new();
-        let (signature, arguments) = match call {
+        let (callee, arguments) = match call {
             Expression::MethodCall {
                 object,
                 method,
@@ -449,31 +449,30 @@ impl<'ast> CodeGenerator<'ast> {
                 {
                     written.extend(root_name(object).map(str::to_string));
                 }
-                (
-                    receiver.and_then(|r| {
-                        self.signature_registry
-                            .get_signature(&format!("{r}::{method}"))
-                    }),
-                    arguments,
-                )
+                let count = arguments.len();
+                let callee = receiver.and_then(|r| {
+                    self.resolve_call_signature_with_global(
+                        &format!("{r}::{method}"),
+                        Some(&r),
+                        count,
+                    )
+                });
+                (callee, arguments)
             }
             Expression::Call {
                 function,
                 arguments,
                 ..
-            } => match &**function {
-                Expression::Identifier { name, .. } => {
-                    (self.signature_registry.get_signature(name), arguments)
-                }
-                _ => (None, arguments),
-            },
+            } => {
+                let name = super::ast_utilities::extract_function_name(function);
+                let callee = self.resolve_bare_free_call_signature(&name, arguments.len());
+                (callee, arguments)
+            }
             _ => return written,
         };
-        if let Some(sig) = signature {
+        if let Some(callee) = callee {
             for (i, (_, a)) in arguments.iter().enumerate() {
-                if sig.param_ownership.get(sig.arg_param_index(i))
-                    == Some(&OwnershipMode::MutBorrowed)
-                {
+                if callee.sig.param_ownership_for_arg(i) == Some(&OwnershipMode::MutBorrowed) {
                     written.extend(root_name(a).map(str::to_string));
                 }
             }

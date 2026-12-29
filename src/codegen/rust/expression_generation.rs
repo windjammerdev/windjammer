@@ -852,7 +852,7 @@ impl<'ast> CodeGenerator<'ast> {
             Expression::Identifier { name, .. } => self.generate_identifier(name, expr_to_generate),
             Expression::Binary {
                 left, op, right, ..
-            } => self.generate_binary_expression(left, op, right),
+            } => self.generate_binary(left, op, right),
             Expression::Unary { op, operand, .. } => self.generate_unary(op, operand),
             Expression::Call {
                 function,
