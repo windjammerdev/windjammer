@@ -872,7 +872,7 @@ fn selftest() -> bool {
     forgotten.reference = ""
     let mut both = p
     both.reference = "interpreter"
-    let mut other = p
+    let mut other = alone
     other.reference = "go"
     let good = ran(0, "a\nPASSED\n", "")
     let stopped = ran(101, "seen\n", "attempt to add with overflow")
