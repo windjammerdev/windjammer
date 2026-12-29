@@ -198,3 +198,36 @@ fn returned(t: &Type, owner: Option<&str>) -> Option<Type> {
         _ => Some(t.clone()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resolve::ReceiverType;
+
+    /// The type of each `.set(..)` receiver in `body`, for `rows: Vec<Grid>`.
+    fn receivers(body: &str) -> Vec<Option<ReceiverType>> {
+        let source = format!(
+            "struct Grid {{ k: int }}\nimpl Grid {{ fn set(self, k: int) {{}} }}\n\
+             fn each(rows: Vec<Grid>, f: fn(Grid)) {{}}\nfn f(rows: Vec<Grid>) {{\n{body}\n}}\n"
+        );
+        let mut lexer = crate::lexer::Lexer::new(&source);
+        let parser = Box::leak(Box::new(crate::parser::Parser::new(
+            lexer.tokenize_with_locations(),
+        )));
+        let program = parser.parse().unwrap();
+        let facts = call_facts(&program);
+        let grid = Some(ReceiverType::Named("Grid".into()));
+        let known = facts.receivers.into_values();
+        known.filter(|t| t.is_none() || *t == grid).collect()
+    }
+
+    /// A closure's parameter has the type that the function taking the closure declares for it, `for_each` of a list's
+    /// iterator as well as the program's own `each`. A closure nobody declares a type for takes a value of unknown type.
+    #[test]
+    fn a_closure_parameter_has_the_type_its_taker_declares() {
+        let grid = || vec![Some(ReceiverType::Named("Grid".into()))];
+        assert_eq!(receivers("rows.iter().for_each(|r| r.set(1))"), grid());
+        assert_eq!(receivers("each(rows, |r| r.set(1))"), grid());
+        assert_eq!(receivers("let g = |r| r.set(1)"), vec![None]);
+    }
+}

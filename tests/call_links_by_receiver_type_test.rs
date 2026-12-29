@@ -331,22 +331,23 @@ fn main() {
 /// an `i64`, and a list whose elements are only read stays lent, as does a struct that holds a shared pointer.
 #[test]
 fn a_std_method_leaves_the_width_and_the_loan() {
-    let source = "use std::sync::{Arc, Mutex}
+    let source = "use std::sync::Arc
+use std::sync::atomic::{AtomicI64, Ordering}
 struct User { name: string, age: int }
-struct Counter { count: Arc<Mutex<int>> }
+struct Counter { count: Arc<AtomicI64> }
 fn names(users: Vec<User>) -> Vec<string> {
     let mut out = Vec::new()
     for user in users { out.push(user.name.clone()) }
     out
 }
-fn value(c: Counter) -> int { match c.count.lock() { Ok(n) => *n, Err(_) => 0 } }
+fn value(c: Counter) -> int { c.count.load(Ordering::Relaxed) }
 fn main() {
     let users = [User { name: \"a\", age: 1 }]
     let mut n = 3000000000
     n = n + 1
     println(\"${names(users).len()} ${users.len()} ${n.to_string()}\")
     for i in 0..2 { println(i.to_string()) }
-    println(\"${value(Counter { count: Arc::new(Mutex::new(5)) })}\")
+    println(\"${value(Counter { count: Arc::new(AtomicI64::new(5)) })}\")
 }
 ";
     let tmp = tempfile::tempdir().unwrap();
