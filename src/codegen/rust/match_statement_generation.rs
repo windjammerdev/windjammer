@@ -1330,22 +1330,18 @@ impl<'ast> CodeGenerator<'ast> {
                 self.in_void_block = true;
             }
             self.offer_arm_tuple_slots(arm.body, &sibling_tuple);
-            let mut arm_str = {
-                let s = self.generate_expression(arm.body);
-                self.copy_escaping_part(arm.body, s)
-            };
+            let mut arm_str = self.generate_owned_part(arm.body);
             self.in_void_block = old_void_block;
             self.cast_usize_arm_to_return_int(&mut arm_str, arm.body);
             self.in_match_arm_needing_string = old_in_match_arm;
 
             // `Some(value.clone())` does not end with `.clone()` — still rewrite
             // so the payload clone is the one that survives later peels (P3.638).
-            let arm_already_clones_binding =
-                arm_str.ends_with(".clone()") && !arm_str.trim().starts_with("Some(");
+            let arm_already_clones_binding = self.tail_is_copied_part(arm.body)
+                || arm_str.ends_with(".clone()") && !arm_str.trim().starts_with("Some(");
             if (match_binds_refs || scrutinee_type_has_ref || scrutinee_prefix_binds_refs)
                 && !owned_bindings_from_copy_deref
                 && !arm_already_clones_binding
-                && !self.tail_is_copied_part(arm.body)
             {
                 // Extract the binding name from either a direct identifier
                 // or a block whose only/last statement is an expression identifier

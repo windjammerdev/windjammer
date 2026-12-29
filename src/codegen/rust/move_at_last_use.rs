@@ -249,6 +249,15 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// `expr` where its value is owned (a branch, a block's last value, a `break`): a part of a shared value is copied.
+    pub(in crate::codegen::rust) fn generate_owned_part(
+        &mut self,
+        expr: &'ast crate::parser::Expression<'ast>,
+    ) -> String {
+        let emitted = self.generate_expression(expr);
+        self.copy_escaping_part(expr, emitted)
+    }
+
     /// The block `body` ends with a part that [`Self::copy_escaping_part`] copies.
     pub(in crate::codegen::rust) fn tail_is_copied_part(
         &self,

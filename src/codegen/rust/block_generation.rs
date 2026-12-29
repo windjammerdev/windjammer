@@ -257,10 +257,7 @@ impl<'ast> CodeGenerator<'ast> {
                             ) {
                                 self.coerce_string_literals_to_owned = true;
                             }
-                            let mut expr_str = {
-                                let s = self.generate_expression(expr);
-                                self.copy_escaping_part(expr, s)
-                            };
+                            let mut expr_str = self.generate_owned_part(expr);
                             self.coerce_string_literals_to_owned = old_coerce_lit;
 
                             self.coerce_return_ref_to_owned_copy(&mut expr_str, expr);

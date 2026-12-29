@@ -227,6 +227,12 @@ fn from_live_local() -> int {
     for m in l.marks { last = m }
     last.x + l.marks.len()
 }
+fn from_deep_local() -> Mark {
+    let o = Outer { layers: [], first: sample() }
+    let mut last = Mark { id: "", x: 0 }
+    for m in o.first.marks { last = m }
+    last
+}
 impl Layer {
     fn find(self, x: int) -> Mark {
         for m in self.marks { if m.x == x { return m } }
@@ -255,7 +261,7 @@ fn main() {
     let mut picker = Picker { now: Mark { id: "", x: 0 }, all: sample().marks }
     println("${from_field(l, 5).id} ${from_path(o, 4).id} ${from_index([sample()], 5).id} ${from_nested(o, 5).id} ${field_of_element(o).len()}")
     println("${from_iter(l, 5).id} ${from_enumerate(l, 1).id} ${from_skip(l).id} ${from_map(ms, "k").id} ${from_values(ms, 6).id}")
-    println("${largest(l).id} ${shifted(l).left.id}${shifted(l).right.id} ${last_as_list(l)[0].id} ${into_slots(l)[1].id} ${from_live_local()}")
+    println("${largest(l).id} ${shifted(l).left.id}${shifted(l).right.id} ${last_as_list(l)[0].id} ${into_slots(l)[1].id} ${from_live_local()} ${from_deep_local().id}")
     println("${l.find(4).id} ${picker.pick("b")} ${picker.now.x} ${picker.all.len()} ${l.marks.len()} ${ms.len()}")
 }
 "#;
@@ -265,7 +271,7 @@ fn an_element_escapes_every_kind_of_loop_into_every_owned_place() {
     both_print(
         "escape-loops",
         MARKS,
-        "b a b b 2\nb b b c c\nb ab b b 7\na true 5 2 2 1\n",
+        "b a b b 2\nb b b c c\nb ab b b 7 b\na true 5 2 2 1\n",
     );
 }
 
