@@ -153,21 +153,6 @@ impl<'ast> CodeGenerator<'ast> {
         f.use_widths.get(&crate::ir::numeric_defaults::literal_key(ident)?).cloned()
     }
 
-    /// Integer width a parameter declares (`half: int` is `i64`). The solver publishes no fact for a parameter, so its
-    /// declared type is the fact; a name the solver knows as a local binding is not the parameter.
-    fn declared_param_int_width(&self, name: &str) -> Option<BaseType> {
-        if self.solver_local_width(name).is_some() {
-            return None;
-        }
-        let param = self.current_function_params.iter().find(|p| p.name == name)?;
-        // `uint` is spelled u32 on some legacy paths and u64 on others: no single declared width.
-        if matches!(param.type_, Type::Uint) {
-            return None;
-        }
-        let base = crate::ir::node::parser_type_to_base_type(&param.type_);
-        crate::ir::solver::is_integer_type(&base).then_some(base)
-    }
-
     /// Width of a `let` binding: the name's NUM-LOCAL-WIDTH, else the initializer's own fact (NUM-USE-WIDTH: a name
     /// bound again with another width has no name fact, so `let mut i = 0` is `0_usize` here and `0_u32` later).
     pub(in crate::codegen::rust) fn solver_binding_width(&self, name: Option<&str>, init: &Expression<'ast>) -> Option<BaseType> {
@@ -197,10 +182,7 @@ impl<'ast> CodeGenerator<'ast> {
     pub(in crate::codegen::rust) fn solver_operand_width(&self, expr: &Expression<'ast>) -> Option<BaseType> {
         match expr {
             Expression::Literal { value: Literal::Int(_), .. } => self.solver_literal_width(expr).cloned(),
-            Expression::Identifier { name, .. } => self
-                .solver_use_width(expr)
-                .or_else(|| self.solver_local_width(name).cloned())
-                .or_else(|| self.declared_param_int_width(name)),
+            Expression::Identifier { name, .. } => self.solver_use_width(expr).or_else(|| self.solver_local_width(name).cloned()),
             Expression::MethodCall { .. } => {
                 let f = self.current_ir_function.as_ref()?;
                 f.index_source_widths.get(&crate::ir::numeric_defaults::literal_key(expr)?).cloned()

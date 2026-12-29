@@ -84,7 +84,61 @@ fn main() { println("${f(48, 12)}") }
 fn main() { println("${f(12)}") }
 "#,
     ),
+    (
+        "widening an i32 parameter at a return, an early return and an if branch keeps its casts",
+        "5 6 7",
+        r#"fn widen(k: i32) -> int { k }
+fn early(k: i32, big: bool) -> int {
+    if big { return k }
+    0
+}
+fn pick(k: i32, flag: bool) -> int {
+    if flag { k } else { 0 }
+}
+fn main() { println("${widen(5)} ${early(6, true)} ${pick(7, true)}") }
+"#,
+    ),
+    (
+        "an if-let payload that shadows an int parameter keeps its own width",
+        "7",
+        r#"fn f(n: int, o: Option<i32>) -> int {
+    if let Some(n) = o { return n }
+    n
+}
+fn main() { println("${f(1, Some(7))}") }
+"#,
+    ),
+    (
+        "a struct field divisor",
+        "24",
+        r#"struct S { half: int }
+fn f(s: S) -> int {
+    let mut n: int = 0
+    for i in 0..48 { if (i / s.half) % 2 == 0 { n += 1 } }
+    n
+}
+fn main() { println("${f(S { half: 12 })}") }
+"#,
+    ),
+    (
+        "a call divisor",
+        "24",
+        r#"fn h() -> int { 12 }
+fn f() -> int {
+    let mut n: int = 0
+    for i in 0..48 { if (i / h()) % 2 == 0 { n += 1 } }
+    n
+}
+fn main() { println("${f()}") }
+"#,
+    ),
 ];
+
+/// `name as ty` with `name` a whole identifier (`hi as i64` is not `i as i64`).
+fn has_word_cast(rs: &str, name: &str, ty: &str) -> bool {
+    let pat = format!("{name} as {ty}");
+    rs.match_indices(&pat).any(|(at, _)| !rs[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_'))
+}
 
 fn run(cmd: &mut Command) -> (bool, String) {
     let out = cmd.output().expect("spawn");
@@ -94,7 +148,7 @@ fn run(cmd: &mut Command) -> (bool, String) {
 fn interpreted(dir: &Path) -> String {
     let (ok, out) = run(Command::new(test_utils::wj_binary()).args(["run", "--interpret", "main.wj"]).current_dir(dir));
     assert!(ok, "interpreter failed:\n{out}");
-    out.lines().find(|l| l.trim().chars().all(|c| c.is_ascii_digit()) && !l.trim().is_empty()).unwrap_or("").trim().to_string()
+    out.lines().find(|l| !l.trim().is_empty() && l.trim().chars().all(|c| c.is_ascii_digit() || c == ' ')).unwrap_or("").trim().to_string()
 }
 
 fn compiled(dir: &Path) -> Result<(String, String), String> {
@@ -135,7 +189,7 @@ fn division_and_modulo_operands_keep_declared_width_on_both_engines() {
                     failures.push(format!("[{name}] an operand was narrowed to i32:\n{rs}"));
                 }
                 // a counter the solver gave `i64` is not converted to `i64` again
-                if rs.contains("i as i64") {
+                if has_word_cast(&rs, "i", "i64") {
                     failures.push(format!("[{name}] the i64 counter was cast to i64:\n{rs}"));
                 }
             }
