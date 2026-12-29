@@ -4,6 +4,7 @@
 //! implements. The agreement gates live with their consumers: `check::semantic::std_methods` (embedded std) and
 //! `tests/interpreter_method_parity_test.rs` (the interpreter registry).
 
+#[rustfmt::skip]
 pub const KNOWN_METHODS: &[&str] = &[
     "about", "abs", "abs_diff", "accept", "acos", "add_days", "add_hours", "add_minutes",
     "add_result", "add_seconds", "all", "alloc", "and", "and_modify", "and_then", "any",
@@ -26,7 +27,8 @@ pub const KNOWN_METHODS: &[&str] = &[
     "collect", "commit", "compare_exchange", "compare_exchange_weak", "concat", "connect",
     "connect_timeout", "contains", "contains_char", "contains_key", "context", "copied",
     "copysign", "cos", "cosh", "count", "count_by", "count_ones", "count_zeros",
-    "create_dir_all", "created", "cycle", "day", "decode_base64", "dedup", "dedup_by_key",
+    "create_dir_all", "created", "current_dir", "cycle", "day", "decode_base64",
+    "dedup", "dedup_by_key",
     "default_value", "delete", "delimiter", "deref", "difference", "div_euclid",
     "downcast_ref", "drain", "duration_since", "each_slice", "elapsed", "encode_base64",
     "end", "ends_with", "ensures", "entries", "entry", "enumerate", "eq",
