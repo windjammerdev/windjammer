@@ -714,7 +714,12 @@ impl<'ast> CodeGenerator<'ast> {
                             }
                         }
                     }
-                    if let Some(sig) = self.get_signature_with_global(name.as_str()) {
+                    // `use dep::m::make` then `let tm = make()`: the registry keys the dependency's function
+                    // `dep::make`, so the import declaration names it (the receiver type of `tm.scan(..)`).
+                    if let Some(sig) = self
+                        .get_signature_with_global(name.as_str())
+                        .or_else(|| self.imported_callee_signature(name.as_str()))
+                    {
                         // P3.342: instantiate return type from call args so
                         // `let tx = send(pair.0, 7)` is `Sender<i64>`, not `Sender<T>`.
                         return sig.return_type.as_ref().map(|ret| {
