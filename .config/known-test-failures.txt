@@ -27,7 +27,6 @@ round2_findings_test::untyped_counter_compared_with_len_meets_int_formal
 backend_conformance_test::corpus_conforms_on_every_backend
 
 # [owner: ownership] library unit tests recorded earlier (lib target; not part of the 'all' run, status unverified in this triage)
-analyzer::self_field_mutation::local_push_does_not_mutate_self_tests::ctor_arg_self_field_then_write_other_field_owns_self
 analyzer::signature_registry::tests::merge_layered_fallback_keeps_mixed_owned_over_importer_stub
 analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::bare_itemstack_new_in_let_stores_item
 analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::expression_stores_identifier_detects_itemstack_new_call
@@ -36,7 +35,6 @@ analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::methodca
 analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::passthrough_program_inventory_add_item_owned
 auto_clone::tests::test_multi_use_owned_string_param_with_global_registry_still_needs_clone
 codegen::rust::call_signature_resolution::tests::static_impl_readonly_string_param_is_borrowed_in_registry
-codegen::rust::call_signature_resolution::codegen_tests::self_static_method_call_emits_borrow_not_to_string
 codegen::rust::call_site_borrow::tests::borrowed_string_formal_without_codegen_confirmation_passes_owned
 codegen::rust::string_utilities::tests::static_impl_borrowed_string_formal_literals_still_auto_own
 ir::formal_predicates::tests::method_call_arg_index_accounts_for_self_layout
