@@ -178,6 +178,57 @@ git checkout -q feat; git merge -q -X ours --no-edit trunk >/dev/null 2>&1
 run "$c_old" "$(git rev-parse HEAD)" trunk
 want "o: conflicting approved change exits 2" 2 "*ERROR*merge cleanly*"
 
+# (p) criss-cross history: several merge bases
+tick=0
+tk() { tick=$((tick+1)); d=$(printf "2020-01-01T00:00:%02d+0000" "$tick"); export GIT_AUTHOR_DATE=$d GIT_COMMITTER_DATE=$d; }  # fixed order, no same-second ties
+r4="$tmp/repo4"; git init -q "$r4" && cd "$r4" || exit 2
+git checkout -q -b trunk; echo L=a > f.txt; git add -A; tk; git commit -qm root
+git branch feat
+echo L=b > f.txt; tk; git commit -qam B1
+git checkout -q feat; echo feat > feat.txt; git add -A; tk; git commit -qm B2
+git checkout -q trunk; tk; git merge -q --no-edit feat >/dev/null 2>&1
+git checkout -q feat; tk; git merge -q --no-edit trunk~1 >/dev/null 2>&1
+tk; echo pr > pr.txt; git add -A; tk; git commit -qm pr; x_old=$(git rev-parse HEAD)
+tk; git checkout -q trunk; echo L=a > f.txt; tk; git commit -qam "trunk reverts L"
+tk; git checkout -q feat; tk; git merge -q --no-edit trunk >/dev/null 2>&1; x_ok=$(git rev-parse HEAD)
+tk; echo L=b > f.txt; tk; git commit -qam "undo trunk revert"; x_bad=$(git rev-parse HEAD)
+nb=$(git merge-base --all "$x_old" trunk | wc -l | tr -d ' ')
+check "p0: fixture has several merge bases" $(( nb > 1 ? 0 : 1 )) "bases=$nb"
+sb=$(git merge-base "$x_old" trunk); b2=$(git rev-parse :/B2)
+check "p0b: merge-base picks the feat-side base" $([ "$sb" = "$b2" ] && echo 0 || echo 1) "picked=$sb b2=$b2"
+unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
+run "$x_old" "$x_ok" trunk
+want "p1: criss-cross honest merge carries" 0 "CARRY patch-id=*"
+run "$x_old" "$x_bad" trunk
+want "p: criss-cross head undoing a trunk change differs" 1 "DIFFERS old=*"
+
+# (q) a local merge=union attribute must not turn a conflict into a clean merge
+r5="$tmp/repo5"; git init -q "$r5" && cd "$r5" || exit 2
+git checkout -q -b trunk; echo one > h.txt; git add -A; git commit -qm base
+git checkout -q -b feat; echo pr > h.txt; git commit -qam pr; q_old=$(git rev-parse HEAD)
+git checkout -q trunk; echo other > h.txt; git commit -qam "trunk edits same line"
+git checkout -q feat; git merge -q -X ours --no-edit trunk >/dev/null 2>&1
+mkdir -p .git/info; echo 'h.txt merge=union' > .git/info/attributes
+run "$q_old" "$(git rev-parse HEAD)" trunk
+rm -f .git/info/attributes
+want "q: merge=union attribute still exits 2 on conflict" 2 "*ERROR*info/attributes*"
+
+# (q2) a tracked .gitattributes merge=union is ignored: the conflict still exits 2
+r6="$tmp/repo6"; git init -q "$r6" && cd "$r6" || exit 2
+git checkout -q -b trunk; echo one > h.txt; echo 'h.txt merge=union' > .gitattributes; git add -A; git commit -qm base
+git checkout -q -b feat; echo pr > h.txt; git commit -qam pr; q2_old=$(git rev-parse HEAD)
+git checkout -q trunk; echo other > h.txt; git commit -qam "trunk edits same line"
+git checkout -q feat; git merge -q -X ours --no-edit trunk >/dev/null 2>&1
+run "$q2_old" "$(git rev-parse HEAD)" trunk
+want "q2: tracked merge=union attribute ignored, conflict exits 2" 2 "*ERROR*merge cleanly*"
+
+# (r) a type change at the excluded root differs
+cd "$r" || exit 2
+git checkout -q -b feat-r "$new_a"
+git rm -q -r .config; ln -s scripts .config; git add -A; git commit -qm "config becomes symlink"
+run "$old" "$(git rev-parse HEAD)" trunk
+want "r: excluded root type change differs" 1 "DIFFERS old=*"
+
 if [ "$fails" -ne 0 ]; then echo "selftest: $fails failure(s)"; exit 1; fi
 echo "selftest: all cases passed"
 
@@ -205,6 +256,10 @@ mutant skip-ancestor-check 's/^if \[ "\$rc" -eq 1 \]; then die "NEW_HEAD.*$/:/'
 mutant patch-id-decides    's/^if \[ "\$same_rc" -eq 0 \]; then/if [ "$old_id" = "$new_id" ]; then/'
 mutant new-id-from-old     's/new_id=empty;/new_id=$old_id;/'
 mutant no-empty-id-guard   's/^  \[ -n "\$out" \] || { echo "patch-id printed nothing.*$/  :/'
+mutant single-merge-base   's/merge-tree --write-tree "\$trunk" "\$old"/merge-tree --write-tree --merge-base="$base" "$trunk" "$old"/'
+mutant no-attr-source      's/g --attr-source=.* merge-tree --write-tree/g merge-tree --write-tree/'
+mutant no-info-attr-guard  's/^if \[ -s "\$info_attr" \]; then die.*$/:/'
+mutant no-type-check       's/if \[ "\$m1" != "\$m2" \]; then same_rc=1; fi/:/'
 mutant no-exclude          's/specs+=(":(top,exclude)\$e")/:/'
 if [ "$mfails" -ne 0 ]; then echo "must-fail: $mfails mutant(s) not killed"; exit 1; fi
 echo "must-fail: all mutants killed"

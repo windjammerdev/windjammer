@@ -10,7 +10,8 @@
 #   tip (a stale TRUNK hides changes that already sit under it). NEW_HEAD must
 #   contain TRUNK.
 #   --exclude is repeatable (default .config); pathspecs are relative to the
-#   repository top level, whatever the current directory.
+#   repository top level, whatever the current directory. A type change at an
+#   excluded path (directory, file, symlink) counts as DIFFERS.
 # Output: "CARRY patch-id=<12 hex>"  exit 0  (same change)
 #         "DIFFERS old=<id> new=<id>" plus range-diff or file list, exit 1
 #         usage error, git error, merge conflict, empty approved change, git older than 2.40: exit 2
@@ -27,7 +28,7 @@ args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --exclude) [ $# -ge 2 ] || die "--exclude needs a pathspec"; excludes+=("$2"); shift 2 ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) args+=("$1"); shift ;;
   esac
 done
@@ -81,7 +82,13 @@ old_id=$(pid "$old_diff") || die "patch-id failed (old)"
 if [ -z "$new_diff" ]; then new_id=empty; else new_id=$(pid "$new_diff") || die "patch-id failed (new)"; fi
 
 # The decision: clean merge of the approved change onto trunk, compared to NEW.
-mt_out=$(g merge-tree --write-tree --merge-base="$base" "$trunk" "$old")
+# Merge attributes would let a conflict merge "cleanly": ignore tracked
+# .gitattributes (empty attr source) and refuse a local info/attributes file.
+info_attr=$(g rev-parse --git-path info/attributes) || die "git rev-parse failed"
+if [ -s "$info_attr" ]; then die "local $info_attr is set; it can change merge results, remove it"; fi
+# No --merge-base: like git merge, merge-tree builds a virtual base when there
+# are several merge bases (criss-cross history); one arbitrary base would not.
+mt_out=$(g --attr-source="$(g hash-object -t tree /dev/null)" merge-tree --write-tree "$trunk" "$old")
 mt_rc=$?
 if [ "$mt_rc" -eq 1 ]; then die "approved change does not merge cleanly onto $trunk_in"; fi
 [ "$mt_rc" -eq 0 ] || die "git merge-tree failed (rc=$mt_rc)"
@@ -90,6 +97,19 @@ mt_tree=$(printf '%s\n' "$mt_out" | sed -n '1p')
 g diff --quiet "${DOPTS[@]}" "$mt_tree" "$new" -- "${specs[@]}"
 same_rc=$?
 [ "$same_rc" -le 1 ] || die "git diff failed (tree compare, rc=$same_rc)"
+
+# A type change (directory, file, symlink) at an excluded root is not carried.
+mode_of() { # $1=commit $2=path: first ls-tree field, exec bit folded away
+  local l
+  l=$(g ls-tree "$1" -- "$2") || return 1
+  set -- $l
+  case "${1:-none}" in 100755) echo 100644 ;; *) echo "${1:-none}" ;; esac
+}
+for e in "${excludes[@]}"; do
+  m1=$(mode_of "$trunk" "$e") || die "git ls-tree failed"
+  m2=$(mode_of "$new" "$e") || die "git ls-tree failed"
+  if [ "$m1" != "$m2" ]; then same_rc=1; fi
+done
 
 # Changed lines and names under the excluded paths, reported separately.
 ex_specs=()
