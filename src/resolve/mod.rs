@@ -134,12 +134,19 @@ pub fn resolve_program<'a>(files: &[ParsedFile<'a>]) -> ResolvedProgram<'a> {
 
 /// Like [`resolve_program`], with dependency crates mounted at `crate_names` (single-segment module paths):
 /// inside such a crate `crate::` names its own root.
-pub fn resolve_program_with_crates<'a>(files: &[ParsedFile<'a>], crate_names: &[String]) -> ResolvedProgram<'a> {
+pub fn resolve_program_with_crates<'a>(
+    files: &[ParsedFile<'a>],
+    crate_names: &[String],
+) -> ResolvedProgram<'a> {
     resolve_program_named(files, crate_names, None)
 }
 
 /// [`resolve_program_with_crates`] for a program that may name itself by its library name (`own_name`).
-pub fn resolve_program_named<'a>(files: &[ParsedFile<'a>], crate_names: &[String], own_name: Option<&str>) -> ResolvedProgram<'a> {
+pub fn resolve_program_named<'a>(
+    files: &[ParsedFile<'a>],
+    crate_names: &[String],
+    own_name: Option<&str>,
+) -> ResolvedProgram<'a> {
     resolve_program_script(files, crate_names, own_name, false, &NoCoreTypes)
 }
 

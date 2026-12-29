@@ -395,7 +395,12 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
     fn bind_body_use(&mut self, path: &[String], alias: Option<&str>) {
         let joined = path.join("::");
         if let Some((_, names)) = joined.split_once("::{") {
-            for n in names.trim_end_matches('}').split(',').map(str::trim).filter(|n| !n.is_empty()) {
+            for n in names
+                .trim_end_matches('}')
+                .split(',')
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+            {
                 let local = n.rsplit_once(" as ").map_or(n, |(_, a)| a);
                 self.bind_item(local);
             }

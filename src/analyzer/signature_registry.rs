@@ -1831,17 +1831,27 @@ impl SignatureRegistry {
             }
             self.signatures.insert(name.clone(), sig.clone());
         }
-        self.type_collision_keys.extend(other.type_collision_keys.iter().cloned());
-        self.ownership_collision_keys.extend(other.ownership_collision_keys.iter().cloned());
-        self.trait_method_keys.extend(other.trait_method_keys.iter().cloned());
-        self.trait_impl_method_keys.extend(other.trait_impl_method_keys.iter().cloned());
-        self.impl_method_traits.extend(other.impl_method_traits.iter().map(|(k, v)| (k.clone(), v.clone())));
+        self.type_collision_keys
+            .extend(other.type_collision_keys.iter().cloned());
+        self.ownership_collision_keys
+            .extend(other.ownership_collision_keys.iter().cloned());
+        self.trait_method_keys
+            .extend(other.trait_method_keys.iter().cloned());
+        self.trait_impl_method_keys
+            .extend(other.trait_impl_method_keys.iter().cloned());
+        self.impl_method_traits.extend(
+            other
+                .impl_method_traits
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone())),
+        );
         for (ty, traits) in &other.type_traits {
             traits.iter().for_each(|t| self.record_trait_of(ty, t));
         }
         self.overloads.extend_from(&other.overloads);
         self.dependency.merge_from(&other.dependency);
-        self.inherent_method_keys.extend(other.inherent_method_keys.iter().cloned());
+        self.inherent_method_keys
+            .extend(other.inherent_method_keys.iter().cloned());
         self.runtime_std_modules
             .extend(other.runtime_std_modules.iter().cloned());
         self.runtime_std_rust_stems

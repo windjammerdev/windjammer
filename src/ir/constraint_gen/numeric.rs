@@ -179,7 +179,12 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             .receiver_type_name_for_method(object)
             .or_else(|| self.analyzed.receiver_type(object).map(str::to_string));
         if let Expression::MethodCall { type_args, .. } = expr {
-            self.prepare_closure_param_types(object, method, arguments, type_args.as_deref().unwrap_or(&[]));
+            self.prepare_closure_param_types(
+                object,
+                method,
+                arguments,
+                type_args.as_deref().unwrap_or(&[]),
+            );
         }
         for (i, (_, arg)) in arguments.iter().enumerate() {
             let arg_in_payload = self.method_arg_is_owned_payload_store(
