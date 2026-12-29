@@ -153,7 +153,8 @@ return type where they are made. An `if` whose branches are expressions is lower
 2. Exits. The rule above is unchanged: nothing on any way stores, so a failing check resumes at the caller statement
    (`jit_inline_pure_return_trap.wj` fails past a return that was not taken).
 3. One type. All ways give the same type, except that an untyped literal meets an `f64` or an `i64` as one: the bits are
-   the same, and the compiled program gives the literal that type. Anything else is not finished.
+   the same, and the compiled program gives the literal that type (`jit_if_value_literal_join.wj` joins each pair in both
+   orders, and its loop compiles in one round). Anything else is not finished.
 4. A helper that cannot be finished once a branch was emitted leaves blocks that cannot be taken back. The unit is then
    lowered again with that helper left to the closures (`Lo::left_out`), so the loop is never worse off than before; each
    round leaves out one more, so the rounds end (`jit_inline_pure_left_out.wj`).

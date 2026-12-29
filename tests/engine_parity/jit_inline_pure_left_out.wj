@@ -1,5 +1,6 @@
 // Helpers with an early return that machine code starts and cannot finish (text, a call it does not know, two types),
-// a recursive one, and one whose `return` leaves a loop: the calls stay with the closures and the rest of the loop does not.
+// a recursive one, and one whose `return` leaves a loop: the calls stay with the closures and the rest of the loop does
+// not, `half` inlined with its early return among it, so the loop is machine code.
 fn label(n: int) -> int {
     if n % 2 == 0 {
         return 1
@@ -39,13 +40,17 @@ fn main() {
     let mut b = 0
     let mut c = 0
     let mut h = 7
+    let mut d = 0
+    let mut e = 1
     let mut i = 0
     while i < 600 {
         a += label(i)
         b += fib(i % 9)
         c += first_over(v, i % 100)
         h = half(h) % 1000
+        d += i * 3
+        e = (e * 5 + h) % 101
         i += 1
     }
-    println("${a} ${b} ${c} ${h}")
+    println("${a} ${b} ${c} ${h} ${d} ${e}")
 }
