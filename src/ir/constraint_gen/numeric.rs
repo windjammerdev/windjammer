@@ -298,7 +298,9 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         } else if !surface {
             // The receiver keeps its own width: a method called on a value never fixes it (rustc refuses a literal, E0689,
             // and would make a local an `i32`).
-            self.numeric_unmodelled.opaque.extend(arg_vars.iter().copied());
+            self.numeric_unmodelled
+                .opaque
+                .extend(arg_vars.iter().copied());
         }
         // NUM-USIZE (ADR-0028): a length or count whose user signature returns `usize` is an index source
         // (core-type lengths are typed by the surface above). An unresolved receiver may be a user type

@@ -448,7 +448,11 @@ pub fn with_trait_methods(mut keys: Vec<String>, items: &[crate::parser::Item]) 
     for item in items {
         match item {
             crate::parser::Item::Trait { decl, .. } => {
-                keys.extend(decl.methods.iter().map(|m| format!("{}::{}", decl.name, m.name)));
+                keys.extend(
+                    decl.methods
+                        .iter()
+                        .map(|m| format!("{}::{}", decl.name, m.name)),
+                );
             }
             crate::parser::Item::Mod { items, .. } => keys = with_trait_methods(keys, items),
             _ => {}

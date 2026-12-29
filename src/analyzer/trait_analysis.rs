@@ -88,7 +88,12 @@ impl<'ast> Analyzer<'ast> {
         program: &Program<'ast>,
         registry: &SignatureRegistry,
     ) -> Result<(), String> {
-        let declares = |name: &str| program.items.iter().any(|i| matches!(i, Item::Trait { decl, .. } if decl.name == name));
+        let declares = |name: &str| {
+            program
+                .items
+                .iter()
+                .any(|i| matches!(i, Item::Trait { decl, .. } if decl.name == name))
+        };
         self.raise_trait_params_where(program, registry, declares);
         self.infer_trait_signatures_from_impls(program, registry)
     }
