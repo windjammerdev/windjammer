@@ -14,9 +14,14 @@
 //! - `enum_glob_import_*`: look the glob's names up as a module scope before taking the enum's variants in
 //!   `bind_glob` (`src/interpreter/project.rs`): the lookup panics on an enum.
 //! - `body_local_variant_import_*`: force `variant = None` in `register_use` (`src/interpreter/loader.rs`).
-//! - `enum_glob_import_*`: drop the `resolve_own_use` declaration skip in `missing_module_imports`
+//! - `enum_glob_import_*`: drop the enum-glob skip (`glob_of_enum_or_module`) in `missing_module_imports`
 //!   (`src/check/project.rs`): `wj check` refuses `use C::*` with WJ0006.
 //! - `glob_import_of_undeclared_name_still_refused`: skip every single-segment use there, declared or not.
+//! - `glob_import_of_struct_still_refused`: skip a use that resolves to any declaration (`Found::Def` of any kind),
+//!   or accept `DefKind::Struct` in `glob_of_enum_or_module`.
+//! - `single_name_import_of_fn_still_refused`: skip a use that resolves to any declaration in either namespace
+//!   (`resolve_own_use` with `Found::Def` of any kind).
+//! - `non_glob_import_of_enum_still_refused`: drop the `Binding::Glob` condition on the skip.
 //! - `outside_use_binds_its_written_path_once`: drop the `resolving: vec![(module, index)]` seed in
 //!   `Collected::resolve_own_use` (`src/resolve/lookup.rs`).
 
@@ -220,25 +225,54 @@ fn main() {
     }
 }
 
-/// The declaration skip in `missing_module_imports` keeps refusing a glob of a name nothing declares.
-#[test]
-fn glob_import_of_undeclared_name_still_refused() {
-    let (dir, file) = write_program(
-        r#"use Missing::*
-fn main() {
-    println("x")
-}
-"#,
-    );
+/// `wj check` refuses the program with WJ0006 naming `name`.
+fn refused_with_wj0006(src: &str, name: &str) {
+    let (dir, file) = write_program(src);
     let path = file.to_str().unwrap();
     let check = run_within(dir.path(), &["check", path]);
     assert!(
         !check.ok,
-        "wj check accepted `use Missing::*` with no such declaration"
+        "wj check accepted the import of `{name}`:\n{src}"
     );
     let all = format!("{}{}", check.stdout, check.stderr);
     assert!(
-        all.contains("WJ0006") && all.contains("Missing"),
-        "expected WJ0006 for `Missing`:\n{all}"
+        all.contains("WJ0006") && all.contains(&format!("`{name}`")),
+        "expected WJ0006 for `{name}`:\n{all}"
+    );
+}
+
+/// The enum-glob skip in `missing_module_imports` keeps refusing a glob of a name nothing declares.
+#[test]
+fn glob_import_of_undeclared_name_still_refused() {
+    refused_with_wj0006(
+        "use Missing::*\nfn main() {\n    println(\"x\")\n}\n",
+        "Missing",
+    );
+}
+
+/// A glob takes names from an enum or a module, never from a struct.
+#[test]
+fn glob_import_of_struct_still_refused() {
+    refused_with_wj0006(
+        "struct P { x: int }\nuse P::*\nfn main() {\n    let p = P { x: 1 }\n    println(\"${p.x}\")\n}\n",
+        "P",
+    );
+}
+
+/// `use helper` beside `fn helper` names no module: the fn does not make the import resolve.
+#[test]
+fn single_name_import_of_fn_still_refused() {
+    refused_with_wj0006(
+        "fn helper() -> int {\n    1\n}\nuse helper\nfn main() {\n    println(\"${helper()}\")\n}\n",
+        "helper",
+    );
+}
+
+/// A non-glob `use C` of an enum declared here defines `C` twice; only the glob form is accepted.
+#[test]
+fn non_glob_import_of_enum_still_refused() {
+    refused_with_wj0006(
+        "enum C {\n    A,\n}\nuse C\nfn main() {\n    println(\"x\")\n}\n",
+        "C",
     );
 }

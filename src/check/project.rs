@@ -285,11 +285,11 @@ fn missing_module_imports(
                 continue;
             };
             let Some(loc) = &u.location else { continue };
-            // a use the resolver binds to a declaration (`use Color::*` of an enum here) is not a missing module
-            if r.collected
-                .resolve_own_use(*mdef, index)
-                .iter()
-                .any(|f| matches!(f, resolve::Found::Def(_)))
+            // `use Color::*` of an enum declared here is not a missing module: decided by the kind of the declarations
+            // the glob's head names in the type namespace. Any other kind (`use P::*` of a struct, `use helper` of a
+            // fn, a non-glob `use C` of an enum) is still refused.
+            if matches!(u.binding, resolve::Binding::Glob)
+                && glob_of_enum_or_module(r, *mdef, index)
             {
                 continue;
             }
@@ -332,6 +332,25 @@ fn missing_module_imports(
     }
     // `std::caps` (internal) under any spelling, here or in a dependency; `use std::<name>` std does not have
     super::internal_std::run(root, parsed, true, out);
+}
+
+/// The glob `use` at `index` of `module` names, in the type namespace, only enums or modules of the program (at
+/// least one): its head is a declaration it can take names from.
+fn glob_of_enum_or_module(
+    r: &resolve::ResolvedProgram<'_>,
+    module: resolve::DefId,
+    index: usize,
+) -> bool {
+    let found = r
+        .collected
+        .resolve_own_use_in(module, index, resolve::Ns::Type);
+    !found.is_empty()
+        && found.iter().all(|f| match f {
+            resolve::Found::Def(d) => {
+                matches!(r.defs().get(*d).kind, DefKind::Enum | DefKind::Module)
+            }
+            resolve::Found::External(_) => false,
+        })
 }
 
 /// Only the unresolved bare module imports of the program at these files (`wj build` and `wj run` stop on them).

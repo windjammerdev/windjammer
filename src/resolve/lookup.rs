@@ -85,18 +85,21 @@ impl<'a> Collected<'a> {
     /// What the `index`th `use` of `module` names: its path in the type namespace, then in the value namespace,
     /// resolved without the binding that `use` makes itself (`use log::log` is the outside `log::log`).
     pub fn resolve_own_use(&self, module: DefId, index: usize) -> Vec<Found> {
+        let mut out = self.resolve_own_use_in(module, index, Ns::Type);
+        out.extend(self.resolve_own_use_in(module, index, Ns::Value));
+        out
+    }
+
+    /// [`Self::resolve_own_use`] in one namespace: the head of a glob (`use C::*`) names a type-namespace container.
+    pub fn resolve_own_use_in(&self, module: DefId, index: usize, ns: Ns) -> Vec<Found> {
         let Some(u) = self.modules.get(&module).and_then(|s| s.uses.get(index)) else {
             return Vec::new();
         };
-        let mut out = Vec::new();
-        for ns in [Ns::Type, Ns::Value] {
-            let mut guard = Guard {
-                resolving: vec![(module, index)],
-                ..Guard::default()
-            };
-            out.extend(self.resolve_use_path(module, &u.segments, ns, &mut guard));
-        }
-        out
+        let mut guard = Guard {
+            resolving: vec![(module, index)],
+            ..Guard::default()
+        };
+        self.resolve_use_path(module, &u.segments, ns, &mut guard)
     }
 
     pub fn parent_of(&self, module: DefId) -> Option<DefId> {
