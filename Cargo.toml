@@ -115,7 +115,7 @@ skip_fixtures = []
 clap = { version = "4.5", features = ["derive", "env"] }
 toml = "0.8"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 serde_path_to_error = "0.1"
 # The stdlib signature registry's stored runtime layer (analyzer/signature_registry/snapshot.rs): binary, so a
 # process loads it without parsing JSON (ADR-0038 P2)
@@ -185,7 +185,7 @@ tempfile = "3.0"
 assert_cmd = "2.0"
 criterion = "0.5"
 naga = { version = "22.1.0", default-features = false, features = ["wgsl-in"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 wj-gpu-worker = { path = "crates/wj-gpu-worker", version = "0.50.0" }
 
 [[example]]
@@ -800,7 +800,19 @@ path = "tests/interpreter_std_sync_names_test.rs"
 name = "std_http_names"
 path = "tests/interpreter_std_http_names_test.rs"
 
+# A library that globs a dependency's module names its types through the glob, and builds and runs: cargo test --test library_dependency_glob
+[[test]]
+name = "library_dependency_glob"
+path = "tests/library_dependency_glob_test.rs"
+required-features = ["cli"]
+
 # `wj test --interpret` uses the manifest directory as the working directory: cargo test --test interp_test_cwd_semantics
 [[test]]
 name = "interp_test_cwd_semantics"
 path = "tests/interp_test_cwd_semantics_test.rs"
+
+# Heap allocations per interpreted call (a counting global allocator, so it cannot be a module of `all`, which already
+# has one; `tests/common/` is not discovered): cargo test --release --test call_allocs
+[[test]]
+name = "call_allocs"
+path = "tests/common/call_allocs.rs"

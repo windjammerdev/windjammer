@@ -1611,8 +1611,10 @@ impl Builder {
         );
     }
 
+    /// A text operand of `+` is read: the result is a new text. The formal is lent (OWN-STR-REF), so a caller keeps its
+    /// text without a copy.
     #[test]
-    fn error_json_concat_formal_stays_owned_string() {
+    fn text_read_by_a_concat_is_lent() {
         let src = r#"
 pub fn error_json(message: string) -> string {
     "{\"error\":\"" + message + "\"}"
@@ -1626,21 +1628,17 @@ pub fn error_json(message: string) -> string {
             .find(|f| f.decl.name == "error_json")
             .expect("error_json");
         assert!(
-            analyzer.param_used_in_string_concat_expression("message", &f.decl.body),
-            "message must be detected in string concat"
+            !analyzer.string_param_consumed_owned("message", &f.decl.body, &registry),
+            "a concat only reads message"
         );
         assert!(
-            analyzer.string_param_consumed_owned("message", &f.decl.body, &registry),
-            "concat-consuming message must be consumed-owned"
-        );
-        assert!(
-            !f.str_ref_optimizable_params.contains("message"),
-            "error_json message must not demote to &str: {:?}",
+            f.str_ref_optimizable_params.contains("message"),
+            "message is lent as &str: {:?}",
             f.str_ref_optimizable_params
         );
         assert_eq!(
             f.inferred_ownership.get("message"),
-            Some(&OwnershipMode::Owned),
+            Some(&OwnershipMode::Borrowed),
             "error_json message ownership"
         );
     }
