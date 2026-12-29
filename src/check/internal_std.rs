@@ -353,7 +353,7 @@ impl Judge<'_, '_> {
             Some(path) => format!("cannot use `{path}`: `std::{module}` is internal to the runtime"),
         };
         let mut d = Diagnostic::error("WJ0006", message);
-        if let Some(sp) = self.loc.word(loc, module) {
+        if let Some(sp) = self.loc.word_in_item(loc, module) {
             d = d.at(sp.with_label("internal std module"));
         }
         self.out.push(d.with_help(format!(
@@ -362,8 +362,11 @@ impl Judge<'_, '_> {
     }
 
     fn unknown(&mut self, module: &str, loc: &Option<Location>) {
-        let mut d = Diagnostic::error("WJ0006", format!("unresolved import `std::{module}`: std has no module `{module}`"));
-        if let Some(sp) = self.loc.word(loc, module) {
+        let mut d = Diagnostic::error(
+            "WJ0006",
+            format!("unresolved import `std::{module}`: std has no module `{module}`"),
+        );
+        if let Some(sp) = self.loc.word_in_item(loc, module) {
             d = d.at(sp.with_label("no such std module"));
         }
         self.out.push(d.with_help("`wj docs` lists the std modules"));

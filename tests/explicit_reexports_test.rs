@@ -90,6 +90,16 @@ fn naming_the_declaring_module_needs_no_reexport() {
     assert!(ok && !text.contains("WJ0194"), "{text}");
 }
 
+/// The use item is located at its `use` keyword: the report names the path in it, not an earlier local of that name.
+#[test]
+fn the_report_points_into_the_use_item_not_an_earlier_mention() {
+    let tmp = scratch("earlier");
+    copy_dir(&fixture("before"), &tmp);
+    std::fs::write(tmp.join("src/main.wj"), "mod adapters\n\nfn helper() -> int {\n    let Server = 1\n    Server\n}\n\nuse adapters::Server\n\nfn main() {\n    let s = Server::new(8080)\n    println(\"${s.port} ${helper()}\")\n}\n").unwrap();
+    let (ok, text) = run(&tmp, &["check", "--error-format", "agent"]);
+    assert!(!ok && text.contains("main.wj:8:15: error WJ0194"), "{text}");
+}
+
 #[test]
 fn wj_fix_adds_the_missing_pub_use_lines_and_is_idempotent() {
     let tmp = scratch("fix");
