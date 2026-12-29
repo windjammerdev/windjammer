@@ -9,7 +9,7 @@ use crate::parser::{Expression, Statement};
 use super::CodeGenerator;
 
 /// `a.b.c` as text for an identifier/field chain (no calls, no indexing).
-fn path_of(e: &Expression<'_>) -> Option<String> {
+pub(super) fn path_of(e: &Expression<'_>) -> Option<String> {
     match e {
         Expression::Identifier { name, .. } => Some(name.clone()),
         Expression::FieldAccess { object, field, .. } => path_of(object).map(|p| format!("{p}.{field}")),
@@ -18,7 +18,7 @@ fn path_of(e: &Expression<'_>) -> Option<String> {
 }
 
 /// The identifier/field path an assignment target writes into (`v[i].x` -> `v`).
-fn written_path(e: &Expression<'_>) -> Option<String> {
+pub(super) fn written_path(e: &Expression<'_>) -> Option<String> {
     match e {
         Expression::Index { object, .. } => written_path(object),
         Expression::FieldAccess { object, .. } => path_of(e).or_else(|| written_path(object)),
@@ -26,7 +26,7 @@ fn written_path(e: &Expression<'_>) -> Option<String> {
     }
 }
 
-fn overlaps(a: &str, b: &str) -> bool {
+pub(super) fn overlaps(a: &str, b: &str) -> bool {
     a == b || a.starts_with(&format!("{b}.")) || b.starts_with(&format!("{a}."))
 }
 
@@ -193,7 +193,7 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// The IR solved the callee `Type::method` (of the receiver's type) to take `&mut self`.
-    fn ir_receiver_is_mut(&self, object: &Expression<'ast>, method: &str) -> bool {
+    pub(super) fn ir_receiver_is_mut(&self, object: &Expression<'ast>, method: &str) -> bool {
         let Some(ty) = self.infer_type_name(object) else { return false };
         let key = format!("{}::{method}", ty.split('<').next().unwrap_or(&ty));
         self.ir_module.as_ref().is_some_and(|m| {

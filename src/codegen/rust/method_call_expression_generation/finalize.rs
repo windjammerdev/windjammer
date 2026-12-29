@@ -1961,6 +1961,11 @@ impl<'ast> CodeGenerator<'ast> {
         let has_format_arg = processed_args.iter().any(|arg_str| needs_format_temp(arg_str));
         self.convert_slice_args_to_vec_formals(arguments, resolved_signature.as_ref().or(method_signature.as_ref()), &mut processed_args);
         self.widen_index_option_for_signed_default(arguments, method, inferred_receiver_ty.as_ref(), &mut obj_str, &mut processed_args); self.lower_option_default_and_cmp(object, method, inferred_receiver_ty.as_ref(), &mut obj_str, &mut processed_args); processed_args = self.unborrow_ref_closure_args(arguments, processed_args);
+        // `rng.skip(rng.below(10))` (E0499): later arguments on the borrowed place are evaluated first.
+        let hoist_sig = resolved_signature.as_ref().or(method_signature.as_ref());
+        let mut_borrow_hoists = self_borrow_temps.is_empty().then(|| {
+            self.hoist_mut_place_args(object, method, hoist_sig, arguments, &mut processed_args)
+        });
         let base_expr = if has_format_arg {
             // Extract format!() macros to temp variables
             let mut temp_decls = String::new();
@@ -2091,6 +2096,8 @@ impl<'ast> CodeGenerator<'ast> {
                 temp_decls.push_str(&format!("let {} = {}; ", name, value));
             }
             format!("{{ {}{} }}", temp_decls, base_expr)
+        } else if let Some(h) = mut_borrow_hoists.filter(|h| !h.is_empty()) {
+            format!("{{ {h}{base_expr} }}")
         } else {
             base_expr
         };

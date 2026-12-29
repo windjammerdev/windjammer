@@ -1012,6 +1012,8 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         &mut args,
         is_extern_call,
     );
+    // `f(&mut rng, rng.below(4))` (E0499): later arguments on the borrowed place are evaluated first, in order.
+    let mut_borrow_hoists = gen.hoist_args_after_mut_place_borrow(arguments, &mut args);
 
     let needs_format_temp = |arg_str: &str| -> bool {
         arg_str.contains("format!(")
@@ -1120,10 +1122,15 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
     };
 
     // Wrap extern string return with ffi_to_string
-    if is_extern_call && returns_string {
+    let call_result = if is_extern_call && returns_string {
         format!("windjammer_runtime::ffi::ffi_to_string({})", call_result)
     } else {
         call_result
+    };
+    if mut_borrow_hoists.is_empty() {
+        call_result
+    } else {
+        format!("{{ {mut_borrow_hoists}{call_result} }}")
     }
 }
 

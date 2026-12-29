@@ -43,6 +43,7 @@ pub mod demoted_text_params;
 pub mod display_from_to_string;
 pub mod durable_lowering;
 mod element_borrow_conflict;
+mod mut_borrow_arg_hoist;
 pub mod enum_variant_table;
 mod enumerable_lowering;
 pub mod expression_generation;
