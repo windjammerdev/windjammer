@@ -6,8 +6,9 @@
 use crate::analyzer::stdlib_string_consts::scan_stdlib_string_const_names;
 use crate::analyzer::*;
 use crate::codegen::rust::generator::CodeGenerator;
-use crate::codegen::rust::std_item_names::{module_brought_by, rust_type_behind};
+use crate::codegen::rust::std_item_names::module_brought_by;
 use crate::parser::*;
+use crate::stdlib_surface::std_types::StdType;
 use crate::CompilationTarget;
 use std::collections::HashMap;
 
@@ -426,7 +427,6 @@ impl<'ast> CodeGenerator<'ast> {
                 ..
             } = item
             {
-                self.import_aliases.insert(alias_name.clone());
                 if let Some(last_segment) = path.last() {
                     self.module_alias_map
                         .insert(alias_name.clone(), last_segment.clone());
@@ -453,10 +453,6 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
             if let Item::Use { path, alias, .. } = item {
-                // `use std::map::Map` → `use std::collections::HashMap as Map`; types keep the imported name.
-                if alias.is_none() && rust_type_behind(&path.join("::")).is_some() {
-                    self.import_aliases.extend(path.last().cloned());
-                }
                 if path.first().is_some_and(|p| p == "std") {
                     if path.len() >= 2 {
                         let module = &path[1];
@@ -524,9 +520,7 @@ impl<'ast> CodeGenerator<'ast> {
         // Walk the AST properly to find HashMap/HashSet usage in types and expressions
         // (NOT debug text, which includes comments and causes false positives)
         {
-            if !self.needs_hashmap_import
-                && (Self::program_references_collection(program, "HashMap")
-                    || Self::program_references_collection(program, "Map"))
+            if !self.needs_hashmap_import && Self::program_references_collection(program, "HashMap")
             {
                 self.needs_hashmap_import = true;
             }
@@ -1039,6 +1033,9 @@ impl<'ast> CodeGenerator<'ast> {
         {
             self.needs_hashset_import = true;
         }
+        // a type that the program declares or imports under the name is the one the file means
+        self.needs_hashmap_import &= self.is_stds(StdType::HashMap);
+        self.needs_hashset_import &= self.is_stds(StdType::HashSet);
         if self.needs_hashmap_import && !imports.contains("std::collections::HashMap") {
             implicit_imports.push_str("use std::collections::HashMap;\n");
         }

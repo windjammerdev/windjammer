@@ -367,7 +367,7 @@ pub(crate) fn build_library_multipass(
     let mut global_non_copy_types = global_non_copy_enums.clone();
     global_non_copy_types.extend(explicit_non_copy_structs.iter().cloned());
     let trait_names =
-        super::library_codegen_inputs::package_trait_names(&src_base, &sources, &parsed_programs);
+        super::library_codegen_inputs::trait_names(&src_base, &sources, &parsed_programs, config);
     let crate_partial_eq_types = super::library_codegen_inputs::crate_partial_eq_types(
         &parsed_programs,
         (&global_copy_structs, &global_explicit_copy_structs, &global_non_copy_types),

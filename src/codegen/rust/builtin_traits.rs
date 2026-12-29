@@ -7,10 +7,11 @@ use crate::analyzer::AnalyzedFunction;
 use crate::inference::InferredBounds;
 use crate::parser::{DerivableTrait, Item, Program};
 use crate::resolve::{imported_builtin_traits, PackageTraitNames, TraitNames};
+use crate::stdlib_surface::std_types::StdType;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-/// What the generator knows about the trait names of the file it writes.
+/// What the generator knows about the trait names of the file it writes, and about the type names in it (`std_type_names.rs`).
 #[derive(Default)]
 pub(crate) struct TraitScope {
     package: Arc<PackageTraitNames>,
@@ -25,10 +26,15 @@ pub(crate) struct TraitScope {
 
 impl TraitScope {
     fn enter_file(&mut self, program: &Program<'_>) {
-        self.names = self.package.of(program);
-        self.module.clear();
+        self.read_names_of(program);
         self.imported = imported_builtin_traits(&program.items);
         self.used.clear();
+    }
+
+    /// From here on, names mean what they mean in the file of `program`.
+    pub(super) fn read_names_of(&mut self, program: &Program<'_>) {
+        self.names = self.package.of(program);
+        self.module.clear();
     }
 
     /// The trait names of the inline module `module` from here on; returns the module they were read in before.
@@ -42,6 +48,20 @@ impl TraitScope {
 
     pub(super) fn is_taken(&self, trait_: DerivableTrait) -> bool {
         self.names.is_taken(trait_)
+    }
+
+    pub(super) fn std_type(&self, written: &str) -> Option<StdType> {
+        self.names.types().std_type(&self.module, written)
+    }
+
+    /// Does the module being written import the std type `t` under its own name?
+    pub(super) fn imports_type(&self, t: StdType) -> bool {
+        self.names.types().imports(&self.module, t)
+    }
+
+    /// Can an inferred type called `name` be one that another module declares, though the name does not mean it here?
+    pub(super) fn type_is_declared_elsewhere(&self, name: &str) -> bool {
+        self.names.types().is_declared_elsewhere(&self.module, name)
     }
 
     pub(super) fn builtin(&self, written: &str) -> Option<DerivableTrait> {

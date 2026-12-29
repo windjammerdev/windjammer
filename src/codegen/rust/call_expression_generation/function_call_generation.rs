@@ -578,18 +578,9 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
             } else if crate::type_classification::is_map_type_name(type_name) {
                 if let Some(Type::Parameterized(base, args)) = &gen.current_function_return_type {
                     if crate::type_classification::is_map_type_name(base) && args.len() == 2 {
-                        let map_name = if gen.import_aliases.contains("Map")
-                            && crate::type_classification::type_name_leaf(type_name) == "Map"
-                        {
-                            "Map"
-                        } else if crate::type_classification::type_name_leaf(type_name) == "Map" {
-                            "HashMap"
-                        } else {
-                            crate::type_classification::type_name_leaf(type_name)
-                        };
                         func_str = format!(
                             "{}::<{}, {}>::new",
-                            map_name,
+                            gen.type_name_to_rust(type_name),
                             gen.type_to_rust(&args[0]),
                             gen.type_to_rust(&args[1])
                         );

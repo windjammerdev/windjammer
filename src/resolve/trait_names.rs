@@ -5,13 +5,15 @@
 use super::collect::Collected;
 use super::def::DefId;
 use super::lookup::{Found, Guard, Ns, EXTERN_ROOTS};
+use super::type_names::{self, TypeNames};
 use super::uses::{expand_use, Binding, UseDecl};
 use super::{collect_scopes, ParsedFile};
 use crate::parser::ast::core::{FunctionDecl, Item, Program};
 use crate::parser::ast::types::TypeParam;
 use crate::parser::ast::DerivableTrait;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// A built-in trait, and the path a name that means it stands for (`std::fmt::Write`, `std::io::Write`).
@@ -31,6 +33,7 @@ pub struct TraitNames {
     modules: BTreeMap<Vec<String>, Meanings>,
     /// The built-in traits whose name the package declares as a type or trait of its own, in any module.
     taken: Arc<BTreeSet<DerivableTrait>>,
+    types: TypeNames,
 }
 
 /// A bound or trait name without its arguments: `Into<string>` is `Into`, `Fn(int) -> int` is `Fn`.
@@ -60,6 +63,11 @@ impl TraitNames {
         }
     }
 
+    /// What the type names of the file mean.
+    pub fn types(&self) -> &TypeNames {
+        &self.types
+    }
+
     /// How generated Rust has to spell `written` when the package declares something of that name too: a glob import of
     /// the declaring module (`use super::*`) would hide the prelude's trait, and a `use` would clash with the declaration.
     pub fn path_beside_own(&self, module: &[String], written: &str) -> Option<&str> {
@@ -76,14 +84,14 @@ impl TraitNames {
     }
 }
 
-/// [`TraitNames`] of every file of a package, by source file.
+/// [`TraitNames`] (and the [`TypeNames`] with them) of every file of a package, by source file.
 #[derive(Debug, Default)]
 pub struct PackageTraitNames {
     files: HashMap<PathBuf, Arc<TraitNames>>,
 }
 
 /// `visit(path, items)` for a file's own items (the empty path) and those of each of its inline modules.
-fn each_module<'p, 'a>(
+pub(super) fn each_module<'p, 'a>(
     items: &'p [Item<'a>],
     path: &mut Vec<String>,
     visit: &mut impl FnMut(&[String], &'p [Item<'a>]),
@@ -137,7 +145,7 @@ fn written_names<'p>(items: &'p [Item<'_>]) -> BTreeSet<&'p str> {
     out
 }
 
-fn uses<'p, 'a>(items: &'p [Item<'a>]) -> impl Iterator<Item = UseDecl> + use<'p, 'a> {
+pub(super) fn uses<'p, 'a>(items: &'p [Item<'a>]) -> impl Iterator<Item = UseDecl> + use<'p, 'a> {
     items.iter().flat_map(|item| match item {
         Item::Use { path, alias, .. } => expand_use(path, alias, false, &None),
         _ => Vec::new(),
@@ -170,9 +178,16 @@ impl PackageTraitNames {
     /// `files` are all files of one build. Their scopes are collected only when a name in them needs it: a package that
     /// declares and renames no such trait costs one walk over its items.
     pub fn new(files: &[ParsedFile<'_>]) -> Self {
-        let mut taken = BTreeSet::new();
+        Self::beside_std(files, |_| false)
+    }
+
+    /// [`Self::new`] of a build that has files of std among its own: what those declare is std's.
+    pub fn beside_std(files: &[ParsedFile<'_>], of_std: impl Fn(&Path) -> bool) -> Self {
+        let (mut taken, mut taken_types) = (BTreeSet::new(), BTreeSet::new());
         for file in files {
             each_module(&file.program.items, &mut Vec::new(), &mut |_, items| {
+                taken_types
+                    .extend(type_names::declared_names(items).filter(|_| !of_std(&file.file)));
                 taken.extend(items.iter().filter_map(|i| match i {
                     Item::Trait { decl, .. } => DerivableTrait::from_name(&decl.name),
                     Item::Struct { decl, .. } => DerivableTrait::from_name(&decl.name),
@@ -183,12 +198,16 @@ impl PackageTraitNames {
             });
         }
         let taken = Arc::new(taken);
-        let mut scopes = None;
+        let scopes = OnceCell::new();
         let mut out = PackageTraitNames::default();
         for file in files {
+            let types = type_names::of_file(file, &taken_types, || {
+                scopes.get_or_init(|| collect_scopes(files))
+            });
             let mut names = TraitNames {
                 modules: BTreeMap::new(),
                 taken: taken.clone(),
+                types,
             };
             each_module(&file.program.items, &mut Vec::new(), &mut |path, items| {
                 let asked: Vec<&str> = written_names(items)
@@ -198,7 +217,7 @@ impl PackageTraitNames {
                 if asked.is_empty() {
                     return;
                 }
-                let scopes = scopes.get_or_insert_with(|| collect_scopes(files));
+                let scopes = scopes.get_or_init(|| collect_scopes(files));
                 let Some(module) = scopes.module_at(&[file.module_path.as_slice(), path].concat())
                 else {
                     return;

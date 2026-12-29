@@ -1,34 +1,9 @@
-//! Rust type string emission (`type_to_rust`), Copy detection, and formatted generic parameters.
+//! Copy detection, and formatted generic parameters.
 
 use crate::codegen::rust::generator::CodeGenerator;
 use crate::parser::Type;
 
 impl<'ast> CodeGenerator<'ast> {
-    pub(crate) fn type_to_rust(&self, type_: &Type) -> String {
-        // When the user has import aliases (e.g., `use std::collections::HashMap as Map`),
-        // skip stdlib type mappings for those alias names so the alias is preserved in output.
-        let aliases = &self.import_aliases;
-        let map = &self.extern_submodule_qualifiers;
-        let qualify = move |s: &str| {
-            if let Some(name) = self.std_item_name(s) {
-                return name;
-            }
-            let dotted = s.replace('.', "::");
-            if !map.is_empty() {
-                crate::codegen::rust::codegen_helpers::qualify_parent_child_external_path(
-                    map, &dotted,
-                )
-            } else {
-                dotted
-            }
-        };
-        if aliases.is_empty() {
-            crate::codegen::rust::types::type_to_rust_mapped(type_, &qualify)
-        } else {
-            crate::codegen::rust::types::type_to_rust_mapped_with_aliases(type_, &qualify, aliases)
-        }
-    }
-
     /// Whether a type represents a Copy value when moved out from behind a reference.
     pub(crate) fn is_copy_move_out_type(&self, ty: &Type) -> bool {
         match ty {

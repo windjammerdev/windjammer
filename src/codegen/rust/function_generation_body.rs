@@ -16,15 +16,14 @@ impl<'ast> CodeGenerator<'ast> {
         if let Some(return_type) = &func.return_type {
             output.push_str(" -> ");
             if needs_lifetime {
-                output.push_str(&crate::codegen::rust::types::type_to_rust_with_lifetime(
-                    &return_type.map_names(&mut |n| self.spell_std_item(n)),
-                ));
+                output.push_str(&self.type_to_rust_with_lifetime(return_type));
             } else {
                 let rendered = self.type_to_rust(return_type);
                 // A returned `fn(A) -> B` is usually a capturing closure; a Rust fn pointer cannot be one.
                 match rendered.strip_prefix("fn(") {
                     Some(rest)
-                        if matches!(return_type, Type::FunctionPointer { .. }) && !func.is_extern =>
+                        if matches!(return_type, Type::FunctionPointer { .. })
+                            && !func.is_extern =>
                     {
                         output.push_str("impl Fn(");
                         output.push_str(rest);

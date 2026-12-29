@@ -150,7 +150,7 @@ pub(crate) fn module_brought_by<'p>(path: &'p [String], alias: Option<&str>) -> 
 
 /// The Rust type that a type of std wraps, by its declaration: `std::map::Map` is `struct Map<K, V> { inner: RustHashMap<K, V> }`
 /// beside `use std::collections::HashMap as RustHashMap`, so the generated Rust uses `std::collections::HashMap`.
-pub(crate) fn rust_type_behind(path: &str) -> Option<String> {
+fn rust_type_behind(path: &str) -> Option<String> {
     let mut names = path.splitn(4, "::");
     let (std, module, ty) = (names.next()?, names.next()?, names.next()?);
     let rust = std_functions::wrapped_type(&format!("{std}::{module}::{ty}"))?;

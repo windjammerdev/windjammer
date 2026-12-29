@@ -52,11 +52,29 @@ pub(super) fn crate_partial_eq_types(
     (g.partial_eq_types_snapshot(), g.crate_derive_facts_snapshot())
 }
 
+/// Is a file one of std's? A build reads the modules of std that it imports like its own.
+pub(super) fn in_std(
+    config: &crate::compiler_config::CompilerConfig,
+) -> impl Fn(&std::path::Path) -> bool + use<'_> {
+    let canonical = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let found = std::cell::OnceCell::new();
+    move |file| {
+        found
+            .get_or_init(|| {
+                super::library_multipass::find_stdlib_dir(config.stdlib_path.as_deref())
+                    .map(|dir| canonical(&dir))
+            })
+            .as_ref()
+            .is_some_and(|dir| canonical(file).starts_with(dir))
+    }
+}
+
 /// Which built-in trait each trait name means, in every file of the library.
-pub(super) fn package_trait_names(
+pub(super) fn trait_names(
     source_root: &std::path::Path,
     sources: &[(std::path::PathBuf, String)],
     programs: &[crate::parser::Program<'static>],
+    config: &crate::compiler_config::CompilerConfig,
 ) -> std::sync::Arc<crate::resolve::PackageTraitNames> {
     let files: Vec<_> = sources
         .iter()
@@ -69,7 +87,10 @@ pub(super) fn package_trait_names(
             )
         })
         .collect();
-    std::sync::Arc::new(crate::resolve::PackageTraitNames::new(&files))
+    std::sync::Arc::new(crate::resolve::PackageTraitNames::beside_std(
+        &files,
+        in_std(config),
+    ))
 }
 
 /// The methods of every trait of the library as its implementations need them, whichever file those are in. The traits are

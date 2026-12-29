@@ -191,7 +191,6 @@ pub fn is_stdlib_container(name: &str) -> bool {
             | "Cow"
             | "Iter"
             | "Slice"
-            | "Signal"
     )
 }
 

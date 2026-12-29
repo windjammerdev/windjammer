@@ -7,6 +7,7 @@
 use crate::parser::*;
 
 use super::CodeGenerator;
+use crate::stdlib_surface::std_types::StdType;
 
 /// (types supporting `PartialEq`, (structs that cannot derive Debug/Clone, every declared type name)) of a crate.
 pub type CrateDeclFacts = (std::collections::HashSet<String>, (std::collections::HashSet<String>, std::collections::HashSet<String>));
@@ -285,11 +286,9 @@ impl CodeGenerator<'_> {
                     // and atomic leaves — they are !Clone bare but fine under Arc (P3.594).
                     args.iter().any(|a| match a {
                         Type::Parameterized(inner_base, inner_args)
-                            if crate::type_classification::is_std_non_auto_debug_clone_type(
-                                inner_base,
-                            ) && matches!(
-                                crate::type_classification::type_name_leaf(inner_base),
-                                "Mutex" | "RwLock"
+                            if matches!(
+                                self.std_type(inner_base),
+                                Some(StdType::Mutex | StdType::RwLock)
                             ) =>
                         {
                             inner_args
@@ -309,7 +308,7 @@ impl CodeGenerator<'_> {
                         _ => self.type_precludes_auto_debug_clone(a),
                     })
                 } else {
-                    crate::type_classification::is_std_non_auto_debug_clone_type(base)
+                    self.is_std_type_without_clone(base)
                         || args.iter().any(|a| self.type_precludes_auto_debug_clone(a))
                 }
             }
@@ -327,13 +326,19 @@ impl CodeGenerator<'_> {
                 false
             }
             Type::Custom(name) => {
-                crate::type_classification::is_std_non_auto_debug_clone_type(name)
+                self.is_std_type_without_clone(name)
                     || self.trait_object_types.contains(name)
                     // a scanned runtime struct without `Clone` (a socket, a connection): deriving over it cannot compile
                     || self.type_is_runtime_non_clone(type_)
             }
             _ => false,
         }
+    }
+
+    /// Is `name` a type of std or of the runtime that has no `Clone`? A program's own `struct Mutex` is none of them.
+    fn is_std_type_without_clone(&self, name: &str) -> bool {
+        crate::type_classification::is_std_non_auto_debug_clone_type(name)
+            && !self.is_own_beside_std(name)
     }
 
     /// Backward-compatible alias for call sites that only care about trait objects.
@@ -367,6 +372,7 @@ impl CodeGenerator<'_> {
             let sz = self.trait_object_types.len();
 
             for program in programs {
+                self.idiom.traits.read_names_of(program);
                 for item in &program.items {
                     if let Item::Struct { decl: s, .. } = item {
                         if self.trait_object_types.contains(&s.name) {
@@ -500,6 +506,7 @@ impl CodeGenerator<'_> {
             let sz = self.partial_eq_types.len();
 
             for program in programs {
+                self.idiom.traits.read_names_of(program);
                 for item in &program.items {
                     if let Item::Struct { decl: s, .. } = item {
                         if self.partial_eq_types.contains(&s.name) {
@@ -555,6 +562,7 @@ impl CodeGenerator<'_> {
         // The facts are keyed by bare name. Two modules may each declare a struct of one name; when any of them
         // does not support `PartialEq`, a parent holding "that name" must not assume it does.
         for program in programs {
+            self.idiom.traits.read_names_of(program);
             for item in &program.items {
                 if let Item::Struct { decl: s, .. } = item {
                     if self.partial_eq_types.contains(&s.name)
@@ -673,6 +681,11 @@ impl CodeGenerator<'_> {
     #[allow(clippy::only_used_in_recursion)]
     fn is_partial_eq_type(&self, ty: &Type) -> bool {
         match ty {
+            Type::Vec(_) | Type::Option(_) | Type::Result(..)
+                if self.is_own_type_beside_std(ty) =>
+            {
+                false
+            }
             Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool | Type::String => true,
             Type::Custom(name)
                 if matches!(
@@ -707,17 +720,10 @@ impl CodeGenerator<'_> {
             Type::Result(ok, err) => self.is_partial_eq_type(ok) && self.is_partial_eq_type(err),
             Type::Array(inner, _) => self.is_partial_eq_type(inner),
             Type::Parameterized(base, args) => {
+                use StdType::*;
                 matches!(
-                    crate::type_classification::std_type_name(base),
-                    "Vec"
-                        | "Option"
-                        | "Result"
-                        | "Box"
-                        | "Rc"
-                        | "Arc"
-                        | "HashMap"
-                        | "BTreeMap"
-                        | "Cow"
+                    self.std_type(base),
+                    Some(Vec | Option | Result | Box | Rc | Arc | HashMap | BTreeMap | Cow)
                 ) && args.iter().all(|a| self.is_partial_eq_type(a))
             }
             _ => false,
@@ -727,6 +733,11 @@ impl CodeGenerator<'_> {
     #[allow(clippy::only_used_in_recursion)]
     fn is_eq_type(&self, ty: &Type) -> bool {
         match ty {
+            Type::Vec(_) | Type::Option(_) | Type::Result(..)
+                if self.is_own_type_beside_std(ty) =>
+            {
+                false
+            }
             Type::Int | Type::Int32 | Type::Uint | Type::Bool | Type::String => true,
             Type::Float => false,
             Type::Custom(name) if crate::type_classification::is_float_type(name) => false,
@@ -748,6 +759,11 @@ impl CodeGenerator<'_> {
     #[allow(clippy::only_used_in_recursion)]
     pub(super) fn is_hashable_type(&self, ty: &Type) -> bool {
         match ty {
+            Type::Vec(_) | Type::Option(_) | Type::Result(..)
+                if self.is_own_type_beside_std(ty) =>
+            {
+                false
+            }
             Type::Int | Type::Int32 | Type::Uint | Type::Bool | Type::String => true,
             Type::Float => false,
             Type::Custom(name) if crate::type_classification::is_float_type(name) => false,
@@ -769,6 +785,11 @@ impl CodeGenerator<'_> {
     #[allow(clippy::only_used_in_recursion)]
     pub(super) fn has_default(&self, ty: &Type) -> bool {
         match ty {
+            Type::Vec(_) | Type::Option(_) | Type::Result(..)
+                if self.is_own_type_beside_std(ty) =>
+            {
+                false
+            }
             Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool => true,
             Type::String => true,
             Type::Vec(_) => true,

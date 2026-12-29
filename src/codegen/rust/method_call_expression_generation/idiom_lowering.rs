@@ -137,6 +137,9 @@ impl<'ast> CodeGenerator<'ast> {
             Expression::MethodCall { method: m, .. } if !matches!(m.as_str(), "clone" | "to_vec" | "collect")
         );
         if needs_iter_prefix_for(recv_ty, method, obj_str, recv_is_adapter_call) {
+            if recv_ty.is_some_and(|t| self.is_own_type_beside_std(t)) {
+                return;
+            }
             obj_str.push_str(".iter()");
         }
     }

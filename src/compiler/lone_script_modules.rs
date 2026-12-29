@@ -288,7 +288,10 @@ impl LoneBuild {
             .iter()
             .map(|m| crate::resolve::ParsedFile::new(m.path.clone(), m.file.clone(), &m.program))
             .collect();
-        let trait_names = std::sync::Arc::new(crate::resolve::PackageTraitNames::new(&parsed));
+        let of_std = super::library_codegen_inputs::in_std(config);
+        let trait_names = std::sync::Arc::new(crate::resolve::PackageTraitNames::beside_std(
+            &parsed, of_std,
+        ));
         Ok(LoneBuild {
             files,
             modules,

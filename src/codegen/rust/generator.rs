@@ -371,8 +371,6 @@ pub struct CodeGenerator<'ast> {
     pub(crate) type_defining_modules: std::collections::HashMap<String, Vec<Vec<String>>>,
     /// `(parent_module, symbol)` → child module segment defining that symbol (multipass FFI layout).
     pub(crate) extern_submodule_qualifiers: std::collections::HashMap<(String, String), String>,
-    /// Import alias names (`use std::collections::HashMap as Map` → "Map"): stdlib type mappings never override them.
-    pub(crate) import_aliases: std::collections::HashSet<String>,
     /// Module alias → last segment of the original path (`use crate::ffi::gpu_safe as gpu` → { "gpu": "gpu_safe" }),
     /// to resolve qualified calls through aliases for signature lookup.
     pub(crate) module_alias_map: std::collections::HashMap<String, String>,
@@ -629,7 +627,6 @@ impl<'ast> CodeGenerator<'ast> {
             global_signature_registry: None,
             type_defining_modules: std::collections::HashMap::new(),
             extern_submodule_qualifiers: std::collections::HashMap::new(),
-            import_aliases: std::collections::HashSet::new(),
             module_alias_map: std::collections::HashMap::new(),
             import_fn_alias_map: std::collections::HashMap::new(),
             std_item_names: Default::default(),
