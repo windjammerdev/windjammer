@@ -120,3 +120,29 @@ fn whole_module_import_of_a_sibling_is_not_defined_twice() {
         .unwrap();
     assert!(rc.status.success(), "{}\n{}", text(&rc), std::fs::read_to_string(&main).unwrap());
 }
+
+/// A manifest-less `main.wj` with a sibling `two_files.wj`: the in-process build the widths gate runs and the child
+/// `wj build` produce the same files (a library holding the sibling plus a `main.rs` importing it by crate name).
+#[test]
+fn in_process_build_of_a_manifest_less_entry_matches_the_child_build() {
+    use windjammer::cli::widths_gate::{built_in_process, built_via_child};
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "main.wj", "use two_files::bump_by\n\nfn main() {\n    println(\"${bump_by(1, 2)}\")\n}\n");
+    write(d.path(), "two_files.wj", "pub fn bump_by(a: int, b: int) -> int {\n    a + b\n}\n");
+    let main = d.path().join("main.wj");
+    let (a, b) = (d.path().join("scratch_a"), d.path().join("scratch_b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let key = |built: Vec<(std::path::PathBuf, String)>| {
+        let mut v: Vec<(String, String)> = built
+            .into_iter()
+            .map(|(p, t)| (p.file_name().unwrap().to_string_lossy().into_owned(), t))
+            .collect();
+        v.sort();
+        v
+    };
+    let inproc = key(built_in_process(&main, &a).expect("in-process build"));
+    let child = key(built_via_child(&main, &b, Some(Path::new(env!("CARGO_BIN_EXE_wj")))).expect("child build"));
+    assert!(child.iter().any(|(n, _)| n == "lib.rs"), "child build has no lib.rs: {:?}", child.iter().map(|(n, _)| n).collect::<Vec<_>>());
+    assert_eq!(inproc, child, "in-process and child builds differ");
+}

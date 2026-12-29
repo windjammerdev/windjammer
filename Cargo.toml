@@ -555,6 +555,18 @@ name = "lone_main_sibling_modules"
 path = "tests/lone_main_sibling_modules_test.rs"
 required-features = ["cli"]
 
+# The in-process build generator agrees with the child `wj build` over the corpora (ADR-0033): cargo test --test prediction_parity
+[[test]]
+name = "prediction_parity"
+path = "tests/prediction_parity_test.rs"
+required-features = ["cli"]
+
+# Mixed integer widths predicted from the generated Rust (WJ0003): cargo test --test width_prediction
+[[test]]
+name = "width_prediction"
+path = "tests/width_prediction_test.rs"
+required-features = ["cli"]
+
 # Docs truth also runs standalone: cargo test --release --test docs_truth
 [[test]]
 name = "docs_truth"
