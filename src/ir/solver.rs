@@ -248,11 +248,14 @@ impl Solver {
             return joined;
         }
         let class = |v: &ConstraintVar| joined.class_of.get(v.0 as usize).copied();
-        let undecided: std::collections::BTreeSet<u32> = joined.width_conflicts.iter().filter_map(class).collect();
+        let undecided: std::collections::BTreeSet<u32> =
+            joined.width_conflicts.iter().filter_map(class).collect();
         let late: std::collections::BTreeSet<(u32, u32)> = constraints
             .iter()
             .filter_map(|c| match c {
-                Constraint::Compared(a, b) if class(a).is_some_and(|c| undecided.contains(&c)) => Some((a.0, b.0)),
+                Constraint::Compared(a, b) if class(a).is_some_and(|c| undecided.contains(&c)) => {
+                    Some((a.0, b.0))
+                }
                 _ => None,
             })
             .collect();
@@ -769,8 +772,17 @@ mod tests {
     fn a_comparison_of_two_declared_widths_keeps_them_apart() {
         for exact_first in [true, false] {
             let mut cs = ConstraintSet::new();
-            let (j, n, returned, k) = (cs.fresh_var(), cs.fresh_var(), cs.fresh_var(), cs.fresh_var());
-            let widths = [Constraint::TypeIs(n, BaseType::Usize), Constraint::TypeIs(returned, BaseType::I64), Constraint::TypeEquals(j, returned)];
+            let (j, n, returned, k) = (
+                cs.fresh_var(),
+                cs.fresh_var(),
+                cs.fresh_var(),
+                cs.fresh_var(),
+            );
+            let widths = [
+                Constraint::TypeIs(n, BaseType::Usize),
+                Constraint::TypeIs(returned, BaseType::I64),
+                Constraint::TypeEquals(j, returned),
+            ];
             if exact_first {
                 widths.iter().for_each(|c| cs.add(c.clone()));
             }
@@ -782,7 +794,11 @@ mod tests {
             let result = Solver::new(&cs).solve(&cs);
             assert_eq!(result.types[j.0 as usize], Some(BaseType::I64));
             assert_eq!(result.types[n.0 as usize], Some(BaseType::Usize));
-            assert_eq!(result.types[k.0 as usize], Some(BaseType::Usize), "an untyped side takes the other's type");
+            assert_eq!(
+                result.types[k.0 as usize],
+                Some(BaseType::Usize),
+                "an untyped side takes the other's type"
+            );
             assert_eq!(result.mixed_comparisons, vec![(j, n)]);
             assert!(result.width_conflicts.is_empty());
         }

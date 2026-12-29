@@ -110,7 +110,11 @@ pub struct FunctionConstraints {
     /// reads (lexical scoping): a width published per use names the right binding when a name is rebound.
     pub ident_uses: Vec<((usize, usize), ConstraintVar)>,
     /// Each comparison (by its operands' conversion keys) and the variables of its sides (NUM-COMPARE).
-    pub comparisons: Vec<(crate::ir::numeric_facts::ComparisonKey, ConstraintVar, ConstraintVar)>,
+    pub comparisons: Vec<(
+        crate::ir::numeric_facts::ComparisonKey,
+        ConstraintVar,
+        ConstraintVar,
+    )>,
 }
 
 /// Walks the AST body and emits constraints for the unified solver.
@@ -139,7 +143,11 @@ struct AstConstraintWalker<'a, 'ast> {
     element_stores: Vec<(crate::ir::numeric_facts::ConversionKey, ConstraintVar, ConstraintVar)>,
     index_use_keys: Vec<(crate::ir::numeric_facts::ConversionKey, ConstraintVar)>,
     ident_uses: Vec<((usize, usize), ConstraintVar)>,
-    comparisons: Vec<(crate::ir::numeric_facts::ComparisonKey, ConstraintVar, ConstraintVar)>,
+    comparisons: Vec<(
+        crate::ir::numeric_facts::ComparisonKey,
+        ConstraintVar,
+        ConstraintVar,
+    )>,
     /// Declared types of annotated locals (`let q: VecDeque<int> = ...`), for receiver classification.
     local_decl_types: HashMap<String, BaseType>,
     /// Names bound by `for v in a..b`.
@@ -995,8 +1003,12 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     // A user type's operator: its declared `impl` types the right operand and the result.
                 } else if is_comparison_op(op) {
                     // Comparisons: operands have one type unless each has a declared width of its own, result is bool
-                    self.cs.add_because(Constraint::Compared(l, r), tagged("NUM-COMPARE"));
-                    if let (Some(kl), Some(kr)) = (crate::ir::numeric_facts::conversion_key(left), crate::ir::numeric_facts::conversion_key(right)) {
+                    self.cs
+                        .add_because(Constraint::Compared(l, r), tagged("NUM-COMPARE"));
+                    if let (Some(kl), Some(kr)) = (
+                        crate::ir::numeric_facts::conversion_key(left),
+                        crate::ir::numeric_facts::conversion_key(right),
+                    ) {
                         self.comparisons.push(((kl, kr), l, r));
                     }
                     self.cs.add_because(Constraint::TypeIs(result, BaseType::Bool), tagged("TY-BOOL"));

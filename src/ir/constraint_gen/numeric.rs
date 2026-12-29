@@ -285,10 +285,28 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         // type is unknown (core-type lengths are typed by the surface above). The `len` of a type the walk knows has the
         // width it declares: nothing says that what a program's own method returns is a length, so it may exceed an `int`.
         // An unresolved receiver may be a user type with its own `len`: its width is unknown.
-        let declared_ret = sig.as_ref().filter(|_| !surface).and_then(|s| s.return_type.as_ref()).map(parser_type_to_base_type);
-        let index_source = !surface && arguments.is_empty() && is_index_source_method(method) && declared_ret == Some(BaseType::Usize) && typed.is_none();
-        self.emit_call_result_type_constraints(result, sig.as_ref().filter(|_| !surface && !index_source), Some(method.as_str()), Some(obj_var));
-        if arguments.is_empty() && is_index_source_method(method) && !surface && !index_source && receiver_type.is_none() {
+        let declared_ret = sig
+            .as_ref()
+            .filter(|_| !surface)
+            .and_then(|s| s.return_type.as_ref())
+            .map(parser_type_to_base_type);
+        let index_source = !surface
+            && arguments.is_empty()
+            && is_index_source_method(method)
+            && declared_ret == Some(BaseType::Usize)
+            && typed.is_none();
+        self.emit_call_result_type_constraints(
+            result,
+            sig.as_ref().filter(|_| !surface && !index_source),
+            Some(method.as_str()),
+            Some(obj_var),
+        );
+        if arguments.is_empty()
+            && is_index_source_method(method)
+            && !surface
+            && !index_source
+            && receiver_type.is_none()
+        {
             self.numeric_unmodelled.unknown_lengths.push(result);
         }
         if index_source {
@@ -1010,9 +1028,16 @@ mod tests {
         let tokens = crate::lexer::Lexer::new(src).tokenize_with_locations();
         let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
         let program = Box::leak(Box::new(parser.parse().expect("parse")));
-        let (analyzed, registry, _) = crate::analyzer::Analyzer::new().analyze_program(program).expect("analyze");
+        let (analyzed, registry, _) = crate::analyzer::Analyzer::new()
+            .analyze_program(program)
+            .expect("analyze");
         let f = analyzed.iter().find(|a| a.decl.name == "f").unwrap();
-        let fc = generate_constraints_typed(f, Some(&registry), None, Some(&crate::typing::core_surface::CoreSurface::parse()));
+        let fc = generate_constraints_typed(
+            f,
+            Some(&registry),
+            None,
+            Some(&crate::typing::core_surface::CoreSurface::parse()),
+        );
         assert!(fc.index_sources.is_empty(), "{:?}", fc.index_sources);
     }
 

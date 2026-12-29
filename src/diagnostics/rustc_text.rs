@@ -295,9 +295,23 @@ mod tests {
     fn a_kept_closure_names_the_variable_it_cannot_share() {
         let msg = "closure may outlive the current function, but it borrows `n`, which is owned by the current function";
         let t = translate(Some("E0373"), msg, None);
-        assert_eq!((t.code, t.message.as_str()), ("WJ0022", "the closure is kept after this function ends, so it cannot share `n` with it"));
+        assert_eq!(
+            (t.code, t.message.as_str()),
+            (
+                "WJ0022",
+                "the closure is kept after this function ends, so it cannot share `n` with it"
+            )
+        );
         assert!(t.help.is_some_and(|h| h.contains("`let start = n`")));
-        assert_eq!(translate(Some("E0503"), "cannot use `n` because it was mutably borrowed", None).code, "WJ0016");
+        assert_eq!(
+            translate(
+                Some("E0503"),
+                "cannot use `n` because it was mutably borrowed",
+                None
+            )
+            .code,
+            "WJ0016"
+        );
     }
 
     #[test]

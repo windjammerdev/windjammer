@@ -24,20 +24,40 @@ const WJ: &str = env!("CARGO_BIN_EXE_wj");
 fn run(engine: &str, source: &str) -> Output {
     let tmp = TempDir::new().unwrap();
     std::fs::write(tmp.path().join("main.wj"), source).unwrap();
-    Command::new(WJ).args(["run", engine, "--no-lint", "main.wj"]).current_dir(tmp.path()).output().expect("run wj")
+    Command::new(WJ)
+        .args(["run", engine, "--no-lint", "main.wj"])
+        .current_dir(tmp.path())
+        .output()
+        .expect("run wj")
 }
 
 fn interpreted(source: &str, expected: &str) {
     let o = run("--interpret", source);
-    assert!(o.status.success(), "interpreted:\n{source}\n{}", String::from_utf8_lossy(&o.stderr));
-    assert_eq!(String::from_utf8_lossy(&o.stdout), expected, "interpreted:\n{source}");
+    assert!(
+        o.status.success(),
+        "interpreted:\n{source}\n{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        expected,
+        "interpreted:\n{source}"
+    );
 }
 
 fn both(source: &str, expected: &str) {
     interpreted(source, expected);
     let o = run("--compiled", source);
-    assert!(o.status.success(), "compiled:\n{source}\n{}", String::from_utf8_lossy(&o.stderr));
-    assert_eq!(String::from_utf8_lossy(&o.stdout), expected, "compiled:\n{source}");
+    assert!(
+        o.status.success(),
+        "compiled:\n{source}\n{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        expected,
+        "compiled:\n{source}"
+    );
 }
 
 /// The interpreter shares the variable; the build says that it cannot, and runs nothing.
@@ -45,8 +65,15 @@ fn refused_when_compiled(source: &str, expected: &str, code: &str, variable: &st
     interpreted(source, expected);
     let o = run("--compiled", source);
     let err = String::from_utf8_lossy(&o.stderr);
-    assert!(!o.status.success() && o.stdout.is_empty(), "compiled:\n{source}\nprinted {}", String::from_utf8_lossy(&o.stdout));
-    assert!(err.contains(code) && err.contains(&format!("`{variable}`")), "compiled:\n{source}\n{err}");
+    assert!(
+        !o.status.success() && o.stdout.is_empty(),
+        "compiled:\n{source}\nprinted {}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    assert!(
+        err.contains(code) && err.contains(&format!("`{variable}`")),
+        "compiled:\n{source}\n{err}"
+    );
 }
 
 /// A program whose `main` has a list `v` of 1, 2, 3.

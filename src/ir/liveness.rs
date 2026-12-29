@@ -627,7 +627,10 @@ fn root_name(e: &Expression<'_>) -> Option<String> {
 
 /// Names bound by a closure's parameters as written.
 pub(crate) fn closure_param_names(params: &[String]) -> Vec<String> {
-    params.iter().flat_map(|p| names_of_closure_param(p)).collect()
+    params
+        .iter()
+        .flat_map(|p| names_of_closure_param(p))
+        .collect()
 }
 
 /// Names bound by a closure parameter as written: `x`, `x: int`, `(k, v)`, `mut acc`.

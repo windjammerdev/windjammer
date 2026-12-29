@@ -1299,7 +1299,13 @@ impl<'ast> CodeGenerator<'ast> {
 
 impl<'ast> CodeGenerator<'ast> {
     /// One operand of `left op right`, in parentheses where Rust reads the nested operator differently.
-    pub(in crate::codegen::rust) fn generate_binary_operand(&mut self, op: &BinaryOp, operand: &Expression<'ast>, is_right: bool, parent_is_cmp: bool) -> String {
+    pub(in crate::codegen::rust) fn generate_binary_operand(
+        &mut self,
+        op: &BinaryOp,
+        operand: &Expression<'ast>,
+        is_right: bool,
+        parent_is_cmp: bool,
+    ) -> String {
         let Expression::Binary { op: child, .. } = operand else {
             return if is_right { self.generate_value_operand(operand) } else { self.generate_left_operand(operand) };
         };

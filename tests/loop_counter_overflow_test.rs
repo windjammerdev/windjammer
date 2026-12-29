@@ -25,7 +25,11 @@ const WJ: &str = env!("CARGO_BIN_EXE_wj");
 fn run(engine: &str, source: &str) -> Output {
     let tmp = TempDir::new().unwrap();
     std::fs::write(tmp.path().join("main.wj"), source).unwrap();
-    Command::new(WJ).args(["run", engine, "--no-lint", "main.wj"]).current_dir(tmp.path()).output().expect("run wj")
+    Command::new(WJ)
+        .args(["run", engine, "--no-lint", "main.wj"])
+        .current_dir(tmp.path())
+        .output()
+        .expect("run wj")
 }
 
 /// Both engines print `expected`; `stops`: and then panic on an integer overflow.
@@ -33,9 +37,20 @@ fn both(source: &str, expected: &str, stops: bool) {
     for engine in ["--interpret", "--compiled"] {
         let o = run(engine, source);
         let err = String::from_utf8_lossy(&o.stderr);
-        assert_eq!(String::from_utf8_lossy(&o.stdout), expected, "{engine}:\n{source}\n{err}");
-        assert_eq!(o.status.code(), Some(if stops { 101 } else { 0 }), "{engine}:\n{source}\n{err}");
-        assert!(!stops || err.contains("overflow"), "{engine}:\n{source}\n{err}");
+        assert_eq!(
+            String::from_utf8_lossy(&o.stdout),
+            expected,
+            "{engine}:\n{source}\n{err}"
+        );
+        assert_eq!(
+            o.status.code(),
+            Some(if stops { 101 } else { 0 }),
+            "{engine}:\n{source}\n{err}"
+        );
+        assert!(
+            !stops || err.contains("overflow"),
+            "{engine}:\n{source}\n{err}"
+        );
     }
 }
 
@@ -62,8 +77,19 @@ fn counting(name: &str, (ty, top): (&str, &str), start: &str, head: &str, step: 
 #[test]
 fn a_counter_of_every_width_stops_at_its_largest_value() {
     for width in WIDTHS {
-        for (start, head, step) in [("2", "while i <= top", "i += 1"), ("3", "while i < top", "i += 2"), ("2", "loop", "i = i + 1")] {
-            both(&format!("{}fn main() {{\n    println(\"start\")\n    count()\n}}\n", counting("count", width, start, head, step)), "start\n", true);
+        for (start, head, step) in [
+            ("2", "while i <= top", "i += 1"),
+            ("3", "while i < top", "i += 2"),
+            ("2", "loop", "i = i + 1"),
+        ] {
+            both(
+                &format!(
+                    "{}fn main() {{\n    println(\"start\")\n    count()\n}}\n",
+                    counting("count", width, start, head, step)
+                ),
+                "start\n",
+                true,
+            );
         }
     }
 }
@@ -76,7 +102,11 @@ fn a_counter_of_every_width_reaches_its_largest_value() {
         functions += &counting(&format!("two{n}"), width, "4", "while i != top", "i += 2");
         calls += &format!("    one{n}()\n    two{n}()\n");
     }
-    both(&format!("{functions}fn main() {{\n{calls}}}\n"), &"true 3\ntrue 2\n".repeat(WIDTHS.len()), false);
+    both(
+        &format!("{functions}fn main() {{\n{calls}}}\n"),
+        &"true 3\ntrue 2\n".repeat(WIDTHS.len()),
+        false,
+    );
 }
 
 #[test]
@@ -87,7 +117,11 @@ fn a_range_may_end_at_the_largest_value() {
         functions += &format!("fn range{n}() {{\n    let top: {ty} = {top}\n    let mut n = 0\n    let mut last: {ty} = 0\n    for i in (top - 2)..=top {{\n        n += 1\n        last = i\n    }}\n    let mut m = 0\n    let mut stepped: {ty} = 0\n    for i in ((top - 5)..=top).step_by(2) {{\n        m += 1\n        stepped = i\n    }}\n    println(\"${{last == top}} ${{n}} ${{top - stepped}} ${{m}}\")\n}}\n\n");
         calls += &format!("    range{n}()\n");
     }
-    both(&format!("{functions}fn main() {{\n{calls}}}\n"), &"true 3 1 3\n".repeat(WIDTHS.len() - 1), false);
+    both(
+        &format!("{functions}fn main() {{\n{calls}}}\n"),
+        &"true 3 1 3\n".repeat(WIDTHS.len() - 1),
+        false,
+    );
 }
 
 /// `limit` is a `usize` above the largest `int`; the counter starts just below that `int`.
@@ -112,7 +146,11 @@ fn an_int_counter_below_a_usize_stops_at_the_largest_int() {
         (own_len, "big(n).len()", "int", "j"),
     ];
     for (items, limit, result, tail) in cases {
-        both(&past_the_largest_int(items, limit, result, tail), "start\n", true);
+        both(
+            &past_the_largest_int(items, limit, result, tail),
+            "start\n",
+            true,
+        );
     }
 }
 
@@ -131,10 +169,16 @@ fn an_int_counter_below_a_usize_may_go_below_zero() {
 #[test]
 fn the_counter_shapes_that_keep_their_check_stop_when_compiled() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/engine_parity");
-    let mut names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
     names.retain(|n| n.starts_with("jit_ovf_elide") && n.ends_with(".wj"));
     // Rust's borrow rules refuse the first (a closure changes the counter that the loop changes); the second writes `&mut`.
-    names.retain(|n| n != "jit_ovf_elide_refused_closure.wj" && n != "jit_ovf_elide_refused_mutref.wj");
+    names.retain(|n| {
+        n != "jit_ovf_elide_refused_closure.wj" && n != "jit_ovf_elide_refused_mutref.wj"
+    });
     names.sort();
     assert!(names.len() >= 18, "{names:?}");
     for name in names {
@@ -167,16 +211,40 @@ fn two_integer_types_compare_by_value() {
         v => v.to_string(),
     };
     let (mut functions, mut calls, mut expected) = (String::new(), String::new(), String::new());
-    for (n, (a, b)) in [("i32", "u32"), ("i32", "u64"), ("i32", "u8"), ("i32", "usize"), ("int", "u64"), ("int", "usize")].into_iter().enumerate() {
+    for (n, (a, b)) in [
+        ("i32", "u32"),
+        ("i32", "u64"),
+        ("i32", "u8"),
+        ("i32", "usize"),
+        ("int", "u64"),
+        ("int", "usize"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         functions += &format!("fn f{n}(x: {a}, y: {b}) -> string {{\n    \"${{x < y}} ${{x <= y}} ${{x == y}} ${{x != y}} ${{x > y}} ${{y >= x}} ${{y < x}} ${{y == x}}\"\n}}\n\n");
         let mut k = 0;
         for x in [range(a).0, -1, 5, range(a).1] {
             for y in [0, 5, range(b).1] {
                 k += 1;
                 calls += &format!("    let a{n}_{k}: {a} = {}\n    let b{n}_{k}: {b} = {}\n    println(\"${{f{n}(a{n}_{k}, b{n}_{k})}}\")\n", spelled(a, x), spelled(b, y));
-                expected += &format!("{} {} {} {} {} {} {} {}\n", x < y, x <= y, x == y, x != y, x > y, y >= x, y < x, y == x);
+                expected += &format!(
+                    "{} {} {} {} {} {} {} {}\n",
+                    x < y,
+                    x <= y,
+                    x == y,
+                    x != y,
+                    x > y,
+                    y >= x,
+                    y < x,
+                    y == x
+                );
             }
         }
     }
-    both(&format!("{functions}fn main() {{\n{calls}}}\n"), &expected, false);
+    both(
+        &format!("{functions}fn main() {{\n{calls}}}\n"),
+        &expected,
+        false,
+    );
 }

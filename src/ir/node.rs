@@ -151,7 +151,13 @@ pub struct IrFunction {
 
     /// Semantic fact NUM-COMPARE: the widths of the two sides of a comparison that keep two declared integer types
     /// (`i < n` with `i: int` and `n: usize`). A backend compares the values, never one side cut to the other's type.
-    pub mixed_comparisons: std::collections::BTreeMap<crate::ir::numeric_facts::ComparisonKey, (crate::ir::safety_type::BaseType, crate::ir::safety_type::BaseType)>,
+    pub mixed_comparisons: std::collections::BTreeMap<
+        crate::ir::numeric_facts::ComparisonKey,
+        (
+            crate::ir::safety_type::BaseType,
+            crate::ir::safety_type::BaseType,
+        ),
+    >,
 
     /// Semantic fact `last_use` (C6, ADR-0017): identifier reads (by node identity) after which
     /// the binding is never read again on any path.

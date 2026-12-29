@@ -209,29 +209,68 @@ impl<'ast> CodeGenerator<'ast> {
     /// NUM-COMPARE: `i < n` whose sides have two integer types of their own (`i: int`, `n: usize`) compares the values, in a
     /// type that holds both. One side cast to the other's type is another number where it does not fit: `usize::MAX as i64`
     /// is -1, and `-1 as u64` is the largest `u64`. `None` where the solver gave the sides one type.
-    pub(in crate::codegen::rust) fn compare_mixed_widths(&mut self, left: &Expression<'ast>, op: &BinaryOp, right: &Expression<'ast>) -> Option<String> {
+    pub(in crate::codegen::rust) fn compare_mixed_widths(
+        &mut self,
+        left: &Expression<'ast>,
+        op: &BinaryOp,
+        right: &Expression<'ast>,
+    ) -> Option<String> {
         use crate::type_inference::int_conversion_table::{is_lossless, IntWidth};
-        if !matches!(op, BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge) {
+        if !matches!(
+            op,
+            BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+        ) {
             return None;
         }
-        let key = (crate::ir::numeric_facts::conversion_key(left)?, crate::ir::numeric_facts::conversion_key(right)?);
-        let (l, r) = self.current_ir_function.as_ref()?.mixed_comparisons.get(&key).cloned()?;
-        let (l, r) = (IntWidth::from_name(rust_int_name(&l)?)?, IntWidth::from_name(rust_int_name(&r)?)?);
-        let common = [r, l, IntWidth::I64, IntWidth::I128].into_iter().find(|t| is_lossless(l, *t) && is_lossless(r, *t))?;
+        let key = (
+            crate::ir::numeric_facts::conversion_key(left)?,
+            crate::ir::numeric_facts::conversion_key(right)?,
+        );
+        let (l, r) = self
+            .current_ir_function
+            .as_ref()?
+            .mixed_comparisons
+            .get(&key)
+            .cloned()?;
+        let (l, r) = (
+            IntWidth::from_name(rust_int_name(&l)?)?,
+            IntWidth::from_name(rust_int_name(&r)?)?,
+        );
+        let common = [r, l, IntWidth::I64, IntWidth::I128]
+            .into_iter()
+            .find(|t| is_lossless(l, *t) && is_lossless(r, *t))?;
         let side = |this: &mut Self, e: &Expression<'ast>, own: IntWidth, is_right: bool| {
-            let slot = int_width_as_type(&crate::ir::node::parser_type_to_base_type(&Type::Custom(own.rust_name().to_string())));
+            let slot = int_width_as_type(&crate::ir::node::parser_type_to_base_type(
+                &Type::Custom(own.rust_name().to_string()),
+            ));
             let outer = std::mem::replace(&mut this.assignment_int_target_type, slot);
             let printed = this.generate_binary_operand(op, e, is_right, true);
             this.assignment_int_target_type = outer;
-            let deref = if this.is_borrowed_copy_value(e) && !printed.starts_with('*') { "*" } else { "" };
+            let deref = if this.is_borrowed_copy_value(e) && !printed.starts_with('*') {
+                "*"
+            } else {
+                ""
+            };
             match own == common {
                 true => format!("{deref}{printed}"),
-                false if matches!(e, Expression::Binary { .. } | Expression::Unary { .. } | Expression::Cast { .. }) => format!("(({deref}{printed}) as {})", common.rust_name()),
+                false
+                    if matches!(
+                        e,
+                        Expression::Binary { .. }
+                            | Expression::Unary { .. }
+                            | Expression::Cast { .. }
+                    ) =>
+                {
+                    format!("(({deref}{printed}) as {})", common.rust_name())
+                }
                 false => format!("({deref}{printed} as {})", common.rust_name()),
             }
         };
         let (l, r) = (side(self, left, l, false), side(self, right, r, true));
-        Some(format!("{l} {} {r}", super::operators::binary_op_to_rust(op)))
+        Some(format!(
+            "{l} {} {r}",
+            super::operators::binary_op_to_rust(op)
+        ))
     }
 
     /// The operand is an integer by a fact, not a guess: a cast to a declared integer type, or a value the solver gave an

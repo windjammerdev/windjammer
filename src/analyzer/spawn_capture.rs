@@ -90,7 +90,9 @@ fn expr_has_spawn_capture(name: &str, expr: &Expression<'_>) -> bool {
             }
             arguments.iter().any(|(_, a)| expr_has_spawn_capture(name, a))
         }
-        Expression::MethodCall { object, arguments, .. } => {
+        Expression::MethodCall {
+            object, arguments, ..
+        } => {
             if starts_a_thread(expr)
                 && arguments
                     .iter()

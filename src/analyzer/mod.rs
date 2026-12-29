@@ -11,7 +11,7 @@ pub mod arena_escape;
 pub mod task_captures;
 pub mod task_structure;
 mod borrow_analysis;
-pub(crate) mod spawn_capture;
+mod spawn_capture;
 pub(crate) use spawn_capture::param_captured_by_spawned_closure;
 mod cache_locality;
 pub(crate) mod nested_mod_items;
@@ -59,6 +59,8 @@ pub use signature_registry::{install_layer_store, shared_entry, FunctionSignatur
 pub use cache_locality::{
     cache_locality_json_report, AccessPatternKind, AoSoACandidate, CacheLocalityAnalysis,
 };
+
+pub(crate) use spawn_capture::starts_a_thread;
 
 // Type alias for complex return type
 type ProgramAnalysisResult<'ast> = (
