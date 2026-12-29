@@ -498,3 +498,87 @@ fn a_pending_raise_marker_does_not_cross_a_section_header() {
     let row = rows.get(&("b".to_string(), "k.rs".to_string())).expect("row parsed");
     assert!(row.marker.is_none() && row.raise.is_none(), "marker leaked across the header: {row:?}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// The base guard on a ceiling folder (`docs/heuristic-allowlist.d`): each fragment is parsed on its own
+// ---------------------------------------------------------------------------------------------
+
+const FRAG_A: &str = "docs/heuristic-allowlist.d/name_matches/src/a.rs.toml";
+const FRAG_B: &str = "docs/heuristic-allowlist.d/name_matches/src/b.rs.toml";
+
+/// A scratch repo whose base commit holds the `base` files; then each `(path, text)` of `head` is applied to the
+/// working tree in order (an empty text deletes the file). Returns the guard's violations against the base.
+fn fragment_guard(base: &[(&str, &str)], head: &[(&str, &str)]) -> Vec<String> {
+    let dir = scratch::Scratch::new("ratchet-fragments");
+    let apply = |files: &[(&str, &str)]| {
+        for (rel, text) in files {
+            let file = dir.path().join(rel);
+            if text.is_empty() {
+                std::fs::remove_file(&file).unwrap();
+            } else {
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(&file, text).unwrap();
+            }
+        }
+    };
+    assert!(git(dir.path(), &["init", "-q", "-b", "main"]).0);
+    apply(base);
+    assert!(git(dir.path(), &["add", "-A"]).0);
+    assert!(git(dir.path(), &["commit", "-qm", "base"]).0);
+    let base_sha = git(dir.path(), &["rev-parse", "HEAD"]).1.trim().to_string();
+    apply(head);
+    ratchet::guard_files(dir.path(), &base_sha)
+}
+
+fn names(v: &[String], key: &str, what: &str) -> bool {
+    v.iter().any(|l| l.contains(key) && l.contains(what))
+}
+
+/// Must-fail: a marker moved below its own row must not raise the next fragment's row. Concatenating the
+/// fragments carried A's marker onto B's row, which then counted as a fresh raise of B.
+#[test]
+fn must_fail_a_raise_marker_leaking_into_the_next_fragment() {
+    let base = [
+        (FRAG_A, "# ratchet-raise 7: split\nname_matches.\"src/a.rs\" = 7\n"),
+        (FRAG_B, "name_matches.\"src/b.rs\" = 3\n"),
+    ];
+    let head = [
+        (FRAG_A, "name_matches.\"src/a.rs\" = 7\n# ratchet-raise 7: split\n"),
+        (FRAG_B, "name_matches.\"src/b.rs\" = 7\n"),
+    ];
+    let v = fragment_guard(&base, &head);
+    assert!(names(&v, "src/b.rs", "ceiling 7 > base 3"), "B's unmarked raise must be reported: {v:?}");
+    assert!(names(&v, "src/a.rs.toml", "not directly above the row"), "A's stray marker must be reported: {v:?}");
+    // control: the same raise of B with a new marker directly above B's own row is accepted
+    let marked = [(FRAG_B, "# ratchet-raise 7: needed\nname_matches.\"src/b.rs\" = 7\n")];
+    let v = fragment_guard(&base, &marked);
+    assert!(v.is_empty(), "a marker in B's own fragment allows B's raise: {v:?}");
+}
+
+/// Controls for the folder: every unmarked raise is red.
+#[test]
+fn must_fail_unmarked_raises_in_a_ceiling_folder() {
+    let a3 = [(FRAG_A, "name_matches.\"src/a.rs\" = 3\n")];
+    // (a) a fragment's count rises with no marker
+    let v = fragment_guard(&a3, &[(FRAG_A, "name_matches.\"src/a.rs\" = 4\n")]);
+    assert!(names(&v, "src/a.rs", "ceiling 4 > base 3"), "(a): {v:?}");
+    // (b) a new fragment with a non-zero value and no marker
+    let v = fragment_guard(&a3, &[(FRAG_B, "name_matches.\"src/b.rs\" = 1\n")]);
+    assert!(names(&v, "src/b.rs", "ceiling 1 > base 0"), "(b): {v:?}");
+    // (c) a fragment deleted and added again with a higher value, under the marker it already had at the base
+    let marked = [(FRAG_A, "# ratchet-raise 7: split\nname_matches.\"src/a.rs\" = 3\n")];
+    let readded = [(FRAG_A, ""), (FRAG_A, "# ratchet-raise 7: split\nname_matches.\"src/a.rs\" = 5\n")];
+    let v = fragment_guard(&marked, &readded);
+    assert!(names(&v, "src/a.rs", "ceiling 5 > base 3"), "(c): {v:?}");
+    // (d) a fragment renamed to a new key keeps its non-zero value: a new row
+    let c = "docs/heuristic-allowlist.d/name_matches/src/c.rs.toml";
+    let v = fragment_guard(&a3, &[(FRAG_A, ""), (c, "name_matches.\"src/c.rs\" = 3\n")]);
+    assert!(names(&v, "src/c.rs", "ceiling 3 > base 0"), "(d): {v:?}");
+    // (e) the base has only the file the folder replaced; the folder raises one row
+    let file = [("docs/heuristic-allowlist.toml", "[name_matches]\n\n\"src/a.rs\" = 3\n")];
+    let v = fragment_guard(&file, &a3.map(|(p, _)| (p, "name_matches.\"src/a.rs\" = 4\n")));
+    assert!(names(&v, "src/a.rs", "ceiling 4 > base 3"), "(e): {v:?}");
+    // controls: no change, and a lowered row, are clean
+    assert!(fragment_guard(&a3, &[]).is_empty());
+    assert!(fragment_guard(&a3, &[(FRAG_A, "name_matches.\"src/a.rs\" = 2\n")]).is_empty());
+}
