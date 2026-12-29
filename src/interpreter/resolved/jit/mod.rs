@@ -102,18 +102,8 @@ impl Jit {
         flags.set("use_colocated_libcalls", "false").ok()?;
         flags.set("is_pic", "false").ok()?;
         flags.set("opt_level", "speed").ok()?;
-        // the check that the IR is well formed runs in debug builds (every test program's units); it costs about a tenth of a
-        // compilation
-        flags
-            .set(
-                "enable_verifier",
-                if cfg!(debug_assertions) {
-                    "true"
-                } else {
-                    "false"
-                },
-            )
-            .ok()?;
+        // the check that the IR is well formed, in every build: machine code nobody checked must not run
+        flags.set("enable_verifier", "true").ok()?;
         let isa = cranelift_native::builder()
             .ok()?
             .finish(settings::Flags::new(flags))
@@ -642,5 +632,18 @@ impl Interpreter {
         self.rstack.truncate(base);
         self.fast.jitcalls += 1;
         Some(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Jit;
+    use cranelift_module::Module;
+
+    /// Release builds too (`cargo test --release --lib`): the code a user runs is the code that was checked.
+    #[test]
+    fn the_code_generator_checks_its_input_in_every_build() {
+        let jit = Jit::new().expect("a Cranelift backend");
+        assert!(jit.module.isa().flags().enable_verifier());
     }
 }
