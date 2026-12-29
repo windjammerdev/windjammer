@@ -30,6 +30,8 @@ modules its `use` lines reach), shared by `wj build` and the `wj test` harness s
 `script_modules::{walk, reached_files, start_of}`: the modules a program started from one file reaches; one walk for the
 checker (`Reach::Build`, every file a build or a run can load) and the interpreter (`Reach::Roots`).
 `sources::package_crate_root`: the package and crate root a test file runs in, for the interpreter and `wj test`'s checks.
+`sources::{test_program_sources, TestProgram}`: the files of the program a package's test file runs in and the module
+path it is mounted at, shared by the interpreter's loader and `wj test --reaching`.
 `project::{resolve_run_target, bin_targets, find_manifest_dir}`: go-style `wj run` discovery (`wj.toml` upward,
 `--bin`, `cmd/<name>/main.wj`, `src/bin/<name>.wj`), shared by interpreted and compiled runs.
 `project::{entry_module_roots, script_module_roots, is_crate_root_entry}`: where a single-file run or build looks its

@@ -318,74 +318,7 @@ pub fn run(cli: Cli) -> Result<()> {
             McpCommand::Bind { server, tools, stdio, only, out } => cmd_mcp_bind(&server, tools, stdio, &only, out)?,
         },
         Commands::Repl {} => run_repl()?,
-        Commands::Test {
-            path,
-            filter,
-            nocapture,
-            parallel,
-            jobs,
-            json,
-            library,
-            module_file,
-            output,
-            use_build_dir,
-            use_project_cargo,
-            no_runtime_copy,
-            copy_runtime,
-            runtime_path,
-            no_generate_cargo_toml,
-            list,
-            allow_empty,
-            interpret,
-            simulate,
-            seed,
-            seeds,
-            faults,
-            timeout,
-            watch,
-            doc,
-            compiled,
-            switches,
-        } => {
-            if watch {
-                test_watch_and_exit(path.as_deref());
-            }
-            // ADR-0018: doctests run first (interpreter; `--compiled` also through Rust). Not in `--list`/`--json`.
-            // A doctest failure is reported and remembered; the tests still run, and the run ends non-zero.
-            let (doc_count, doc_failed) = if list || json { (0, 0) } else { run_doctests(path.as_deref(), filter.as_deref(), compiled)? };
-            if doc {
-                if doc_failed > 0 {
-                    std::process::exit(1);
-                }
-                return Ok(());
-            }
-            let allow_empty = allow_empty || doc_count > 0;
-            if interpret {
-                run_interpreted_tests(path, filter, list, allow_empty, json, (simulate, seeds, seed, faults), timeout.map(std::time::Duration::from_secs), switches)?;
-                exit_if_doctests_failed(doc_failed);
-                return Ok(());
-            }
-            windjammer::run_tests_with_options(windjammer::TestRunOptions {
-                path,
-                filter,
-                nocapture,
-                parallel,
-                jobs: windjammer::toolchain::jobs::resolve_test_jobs(jobs, windjammer::toolchain::env::get(windjammer::toolchain::jobs::TEST_JOBS_ENV).as_deref()),
-                json,
-                library,
-                module_file,
-                output,
-                use_build_dir,
-                use_project_cargo,
-                no_runtime_copy,
-                copy_runtime,
-                runtime_path,
-                no_generate_cargo_toml,
-                list,
-                allow_empty,
-            })?;
-            exit_if_doctests_failed(doc_failed);
-        }
+        command @ Commands::Test { .. } => cmd_test(command)?,
         Commands::Replay { paths, script, json, simulate, seed, faults, allow, at_effect } => windjammer::cli::replay::execute(windjammer::cli::replay::Args { paths, script, json, simulate, seed, faults, allow, at_effect })?,
         Commands::Reduce {
             path,
@@ -484,6 +417,81 @@ pub fn run(cli: Cli) -> Result<()> {
         Commands::Plugin(plugin_args) => cmd_plugin(&plugin_args)?,
     }
 
+    Ok(())
+}
+
+/// `wj test`: doctests first, then the interpreted or compiled run (`--reaching` selects tests by what they reach).
+fn cmd_test(command: Commands) -> Result<()> {
+    let Commands::Test {
+        path,
+        filter,
+        reaching,
+        nocapture,
+        parallel,
+        jobs,
+        json,
+        library,
+        module_file,
+        output,
+        use_build_dir,
+        use_project_cargo,
+        no_runtime_copy,
+        copy_runtime,
+        runtime_path,
+        no_generate_cargo_toml,
+        list,
+        allow_empty,
+        interpret,
+        simulate,
+        seed,
+        seeds,
+        faults,
+        timeout,
+        watch,
+        doc,
+        compiled,
+        switches,
+    } = command else { unreachable!("cmd_test is called for the test command only") };
+    if watch {
+        test_watch_and_exit(path.as_deref());
+    }
+    // ADR-0018: doctests run first (interpreter; `--compiled` also through Rust). Not in `--list`/`--json`, nor
+    // with `--reaching` (a doctest is no test function). A doctest failure is reported and remembered; the tests
+    // still run, and the run ends non-zero.
+    let (doc_count, doc_failed) = if list || json || reaching.is_some() { (0, 0) } else { run_doctests(path.as_deref(), filter.as_deref(), compiled)? };
+    if doc {
+        if doc_failed > 0 {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    let allow_empty = allow_empty || doc_count > 0;
+    if interpret {
+        run_interpreted_tests(path, (filter, reaching), list, allow_empty, json, (simulate, seeds, seed, faults), timeout.map(std::time::Duration::from_secs), switches)?;
+        exit_if_doctests_failed(doc_failed);
+        return Ok(());
+    }
+    windjammer::run_tests_with_options(windjammer::TestRunOptions {
+        path,
+        filter,
+        nocapture,
+        parallel,
+        jobs: windjammer::toolchain::jobs::resolve_test_jobs(jobs, windjammer::toolchain::env::get(windjammer::toolchain::jobs::TEST_JOBS_ENV).as_deref()),
+        json,
+        library,
+        module_file,
+        output,
+        use_build_dir,
+        use_project_cargo,
+        no_runtime_copy,
+        copy_runtime,
+        runtime_path,
+        no_generate_cargo_toml,
+        list,
+        allow_empty,
+        reaching,
+    })?;
+    exit_if_doctests_failed(doc_failed);
     Ok(())
 }
 
@@ -690,7 +698,12 @@ fn cmd_validate_wjsl(path: &std::path::Path) -> Result<()> {
 /// Run the Windjammerscript REPL (state persists between inputs).
 fn run_repl() -> Result<()> {
     // ADR-0031: calls into the surfaced Rust crates of the project around the working directory
-    let crates = windjammer::cli::crate_host_build::host_for_repl(std::path::Path::new("."), &mut |m| eprintln!("{m}")).unwrap_or_else(|e| {
+    let crates = windjammer::cli::crate_host_build::host_for_repl(
+        std::path::Path::new("."),
+        output_of(None),
+        &mut |m| eprintln!("{m}"),
+    )
+    .unwrap_or_else(|e| {
         eprintln!("wj: Rust crate calls are not available in this REPL: {e}");
         None
     });
@@ -747,17 +760,43 @@ fn parse_seed_range(text: &str) -> anyhow::Result<std::ops::RangeInclusive<u64>>
 
 /// `wj test --simulate` options: the seeds to try and the fault rate.
 /// `wj test --interpret`: the simulation setup, the crate host, then the interpreted run.
-fn run_interpreted_tests(path: Option<std::path::PathBuf>, filter: Option<String>, list: bool, allow_empty: bool, json: bool, sim_args: (bool, Option<String>, Option<u64>, f64), timeout: Option<std::time::Duration>, switches: windjammer::interpreter::runner::JitSwitches) -> Result<()> {
+fn run_interpreted_tests(path: Option<std::path::PathBuf>, (filter, reaching): (Option<String>, Option<String>), list: bool, allow_empty: bool, json: bool, sim_args: (bool, Option<String>, Option<u64>, f64), timeout: Option<std::time::Duration>, switches: windjammer::interpreter::runner::JitSwitches) -> Result<()> {
     let (simulate, seeds, seed, faults) = sim_args;
     let sim = sim_run(simulate, seeds, seed, faults)?;
     // ADR-0031: the crate host for the project's surfaced Rust crates (built once, cached)
-    let here = path.clone().unwrap_or_else(|| std::path::PathBuf::from("."));
-    let crates = if list { None } else { windjammer::cli::crate_host_build::host_for_path(&here, &mut |m| eprintln!("{m}")).map_err(|e| anyhow::anyhow!(e))? };
+    let here = path
+        .clone()
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let crates = if list {
+        None
+    } else {
+        windjammer::cli::crate_host_build::host_for_path(&here, output_of(None), &mut |m| {
+            eprintln!("{m}")
+        })
+        .map_err(|e| anyhow::anyhow!(e))?
+    };
     if !list {
         // the literal widths of a file are kept by content next to the cached runs, so a repeat run and every test of this one reuse them (`wj run` shares the same entries)
         windjammer::cli::check::share_run_facts();
     }
-    windjammer::test_runner::interpreted::run_interpreted(path.as_deref(), filter.as_deref(), list, allow_empty, json, sim, crates, switches, timeout)
+    windjammer::test_runner::interpreted::run_interpreted(
+        path.as_deref(),
+        filter.as_deref(),
+        reaching.as_deref(),
+        list,
+        allow_empty,
+        json,
+        sim,
+        crates,
+        switches,
+        timeout,
+        &|program| {
+            windjammer::cli::check::require_clean_program(
+                program,
+                windjammer::diagnostics::render::Format::Human,
+            )
+        },
+    )
 }
 
 fn sim_run(simulate: bool, seeds: Option<String>, seed: Option<u64>, faults: f64) -> anyhow::Result<Option<windjammer::interpreter::runner::SimRun>> {

@@ -113,7 +113,7 @@ fn run(
     )
 }
 
-/// interp_vs_rust's own grants (its header lists them) and a run of the `sort_vec` workload.
+/// interp_vs_rust's own grants (its header lists them) and a run of the `loop5m` workload.
 fn run_interp_vs_rust(eco: &Path, work: &Path, extra: &[&str]) -> (i32, String, String) {
     let w = work.display().to_string();
     let grants: Vec<String> = [
@@ -127,7 +127,7 @@ fn run_interp_vs_rust(eco: &Path, work: &Path, extra: &[&str]) -> (i32, String, 
     .iter()
     .map(|p| format!("process={p}"))
     .collect();
-    let mut args = vec!["--wj", WJ, "--no-node", "--only", "sort_vec", "--work", &w];
+    let mut args = vec!["--wj", WJ, "--no-node", "--only", "loop5m", "--work", &w];
     args.extend(extra);
     run(eco, work, &root(), "interp_vs_rust", &grants, &args)
 }
@@ -164,7 +164,7 @@ fn interp_vs_rust_measurement_is_invalid_and_says_why() {
     let (code, out, err) = run_interp_vs_rust(
         &eco,
         work.path(),
-        &["--runs", "1", "--out", &result.display().to_string()],
+        &["--processes", "1", "--out", &result.display().to_string()],
     );
     assert_eq!(code, 1, "{out}{err}");
     assert!(

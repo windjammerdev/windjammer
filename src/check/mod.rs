@@ -32,7 +32,8 @@ mod std_calls;
 pub mod taint;
 mod loop_mutation;
 mod tasks;
-mod semantic;
+pub(crate) mod semantic;
+pub(crate) use semantic::visit;
 pub mod watch;
 pub mod widths;
 
@@ -175,6 +176,17 @@ impl Program {
     }
 }
 
+/// The whole checker over `program`, as [`check_path`] runs it over a path, without the caches: one parse of each file,
+/// whatever the number of entry points that share the program (the interpreted `wj test` gate).
+pub(crate) fn check_program(program: &Program) -> Result<Checked> {
+    let start = Instant::now();
+    let found = run_with(&program.root, &program.sources, false, None).diagnostics;
+    let mut checked = program.checked(found);
+    checked.report.summary.files_checked = program.sources.len();
+    checked.report.summary.elapsed_ms = start.elapsed().as_millis() as u64;
+    Ok(checked)
+}
+
 /// The parsed files of `sources`; files that do not parse are left out.
 fn parse_all(sources: &[(String, String)]) -> Vec<front::Parsed> {
     let mut sink = Vec::new();
@@ -190,7 +202,10 @@ fn silent<T>(f: impl FnOnce() -> T) -> T {
 /// what a build stops on before generating code. Cheap when the project has no surface (no file is parsed).
 fn rust_crate_calls(program: &Program) -> Result<Checked> {
     let crates = effects::manifest_path(&program.root)
-        .and_then(|m| m.parent().map(crate::package::rust_surface::load))
+        .and_then(|m| {
+            m.parent()
+                .map(|d| crate::package::rust_surface::load(d, crate::package::Entry::Test))
+        })
         .unwrap_or_default();
     let mut out = Vec::new();
     if !crates.surfaces.is_empty() {
