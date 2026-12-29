@@ -21,7 +21,7 @@
 //   ci.sh release ID          print the delete command; once the remote lane is gone, free the lane and delete the local branch
 //   ci.sh list                tickets, lanes and last results
 //   ci.sh free-lane [--job J] print the lane (ci/lane-1..4) a submit of J would take; exit 14 when all four are busy
-//   ci.sh kaizen [--root DIR] [--only a,b] [--verbose]   every cheap repo invariant in one pass: one line per gate, then KAIZEN: PASS or KAIZEN: FAIL n of m
+//   ci.sh kaizen [--root DIR] [--only a,b] [--verbose] [--list]   (root defaults to the git toplevel) every cheap repo invariant in one pass: one line per gate, then KAIZEN: PASS or KAIZEN: FAIL n of m
 //   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1b-m10, w1-w4) shown refused; d1 (diff_scan cache keyed by
 //        the full shas, one-pass matcher, invalid-byte fixture); pd1 (a planted term in an unpublished batch commit is refused and never pushed, the
 //        same batch without it is pushed); h2 (an unwritable WJ_CI_HOME is its own error, exit 16); hc2 (an encoding header, a graft or a shallow boundary cannot hide a term from the scan); hc1 (a term added then removed in the batch refuses under a
@@ -3628,10 +3628,12 @@ struct KGate {
     cmd: string,
 }
 
+// Each command is the one scripts/merge_gate.sh runs for that gate, grants included (kaizen_selftest.sh compares the two). check_versions is
+// not in merge_gate.sh: publish.yml runs it, without grants, with a v$VERSION argument that kaizen leaves out (no tag exists yet).
 fn kaizen_gates() -> Vec<KGate> {
-    let w = quote(getenv_or("WJ", "wj")) + " run --allow process --allow 'fs.read=**' --allow env.read "
+    let w = quote(getenv_or("WJ", "wj")) + " run "
     let mut g: Vec<KGate> = Vec::new()
-    g.push(KGate { name: "us_english", cmd: w + "scripts/wj/us_english_gate.wj ." })
+    g.push(KGate { name: "us_english", cmd: w + "--allow process --allow 'fs.read=**' scripts/wj/us_english_gate.wj ." })
     g.push(KGate { name: "changelog_fragments", cmd: w + "scripts/wj/changelog_collect.wj --check" })
     g.push(KGate { name: "orphan_tests", cmd: w + "scripts/wj/check_orphan_tests.wj" })
     g.push(KGate { name: "versions", cmd: w + "scripts/wj/check_versions.wj" })
@@ -3641,10 +3643,66 @@ fn kaizen_gates() -> Vec<KGate> {
 }
 
 fn cmd_kaizen(args: Vec<string>) -> int {
-    let root = flag(args, "--root", ".")
+    let known = ["--verbose", "--list"]
+    let mut k = 0
+    while k < args.len() {
+        let a = args[k]
+        if a == "--root" || a == "--only" {
+            k += 2
+            continue
+        }
+        let mut ok = false
+        for n in known {
+            if n == a {
+                ok = true
+            }
+        }
+        if !ok {
+            println("KAIZEN: FAIL unknown argument '" + a + "'")
+            return 1
+        }
+        k += 1
+    }
+    let mut root = flag(args, "--root", "")
+    if has_flag(args, "--root") && root == "" {
+        println("KAIZEN: FAIL --root needs a directory")
+        return 1
+    }
+    if root == "" {
+        let t = run("git rev-parse --show-toplevel 2>/dev/null")
+        root = strings.trim(t.out)
+        if t.status != 0 || root == "" {
+            println("KAIZEN: FAIL not inside a git checkout and no --root given")
+            return 1
+        }
+    }
     let only = flag(args, "--only", "")
+    if has_flag(args, "--only") && only == "" {
+        println("KAIZEN: FAIL --only needs a comma-separated list of gate names")
+        return 1
+    }
     let verbose = has_flag(args, "--verbose")
+    if has_flag(args, "--list") {
+        for g in kaizen_gates() {
+            println(g.name + "|" + g.cmd)
+        }
+        return 0
+    }
     let wanted = strings.split(only, ",")
+    if only != "" {
+        for n in wanted {
+            let mut found = false
+            for g in kaizen_gates() {
+                if g.name == n {
+                    found = true
+                }
+            }
+            if !found {
+                println("KAIZEN: FAIL unknown gate '" + n + "'")
+                return 1
+            }
+        }
+    }
     let mut total = 0
     let mut failed = 0
     for g in kaizen_gates() {
