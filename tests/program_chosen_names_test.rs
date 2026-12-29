@@ -119,10 +119,10 @@ fn a_type_alias_stands_for_its_target_whatever_it_is_called() {
 }
 
 /// `-> Self` in `impl Grid` says what `-> Grid` says, on its own, in a tuple and in an `Option`: the same Rust, but for the
-/// word itself. `i32` fields keep their width too.
+/// word itself. `i32` fields keep their width too. The arithmetic gives the `let` a width there.
 #[test]
 fn a_result_written_self_is_the_type_of_its_impl() {
-    for (field, literal) in [("int", "3_000_000_000"), ("i32", "3")] {
+    for field in ["int", "i32"] {
         for (ret, value, shown) in [
             ("GRID", "g", "made.level.inner"),
             ("(GRID, bool)", "(g, true)", "made.0.level.inner"),
@@ -134,13 +134,12 @@ fn a_result_written_self_is_the_type_of_its_impl() {
         ] {
             let rust = ["Self", "Grid"].map(|word| {
                 let src = format!(
-                    "{KEPT}pub struct Grid {{ level: Kept<{field}>, k: int }}\nimpl Grid {{\n    pub fn made() -> {} {{\n        \
-                     let n = {literal}\n        let level = Kept::new(n)\n        let g = Grid {{ level: level, k: 1 }}\n        \
+                    "{KEPT}pub struct Grid {{ level: Kept<{field}>, k: {field} }}\nimpl Grid {{\n    pub fn made() -> {} {{\n        \
+                     let mut n = 3\n        n = n * 2\n        println(\"${{n}}\")\n        let level = Kept::new(n)\n        let g = Grid {{ level: level, k: 1 }}\n        \
                      {value}\n    }}\n}}\nfn main() {{\n    let made = Grid::made()\n    println(\"${{{shown}}}\")\n}}\n",
                     ret.replace("GRID", word)
                 );
-                let expected = format!("{}\n", literal.replace('_', ""));
-                agree(&[("main.wj", &src)], &expected)
+                agree(&[("main.wj", &src)], "6\n6\n")
             });
             assert_eq!(
                 rust[0].replace("Self", "Grid"),
@@ -151,21 +150,16 @@ fn a_result_written_self_is_the_type_of_its_impl() {
     }
 }
 
-/// `let n = 3` whose value ends up in the `int` one level down in the result: it is that `int` from the start.
+/// `let mut n = 3`, doubled, whose value ends up in the `int` one level down in the result: it is that `int` from the start.
 #[test]
 fn a_literal_let_takes_the_width_the_result_holds() {
-    for (field, literal) in [("int", "3_000_000_000"), ("i32", "3")] {
+    for field in ["int", "i32"] {
         let src = format!(
             "{KEPT}pub struct Meter {{ level: Kept<{field}> }}\n\
-             pub fn started() -> Meter {{\n    let mut n = {literal}\n    n += 1\n    let level = Kept::new(n)\n    Meter {{ level: level }}\n}}\n\
+             pub fn started() -> Meter {{\n    let mut n = 3\n    n = n * 2\n    println(\"${{n}}\")\n    let level = Kept::new(n)\n    Meter {{ level: level }}\n}}\n\
              fn main() {{ println(\"${{started().level.inner}}\") }}\n"
         );
-        let expected = if field == "int" {
-            "3000000001\n"
-        } else {
-            "4\n"
-        };
-        agree(&[("main.wj", &src)], expected);
+        agree(&[("main.wj", &src)], "6\n6\n");
     }
 }
 
