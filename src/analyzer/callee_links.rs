@@ -56,6 +56,18 @@ impl<'ast> Analyzer<'ast> {
         self.receiver_types.get(&at).cloned()
     }
 
+    /// [`Self::declared_receiver_type`], where that type declares `method` itself or by a trait. A type that has no such
+    /// method (`self.grid.clear()` for a `Grid` without one) says nothing of the call.
+    pub(super) fn receiver_declaring(
+        &self,
+        receiver: &Expression<'_>,
+        method: &str,
+        registry: &SignatureRegistry,
+    ) -> Option<String> {
+        self.declared_receiver_type(receiver)
+            .filter(|ty| lookup_callable_signature(method, Some(ty), registry).is_some())
+    }
+
     /// `recv.f(..)` calls a method of the value `recv`, not the function `f` of a module `recv`.
     pub(crate) fn receiver_is_value(&self, receiver: &Expression<'_>) -> bool {
         self.call_facts
