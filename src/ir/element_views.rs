@@ -631,6 +631,11 @@ mod tests {
             escapes(&held, "f", &["b"], &[("pick", option.clone())]),
             ["m:1 b"]
         );
+        let owned = Type::Option(Box::new(one()));
+        assert!(
+            escapes(&held, "f", &["b"], &[("pick", owned)]).is_empty(),
+            "an option of an element of its own holds no part"
+        );
         let whole =
             format!("{TYPES}fn f(b: B) -> Option<M> {{\n let hit = b.ms.pick()\n return hit\n}}\n");
         assert!(
