@@ -441,3 +441,117 @@ fn wj_agent_install_is_idempotent_and_respects_an_edited_agents_md() {
 
     assert!(!wj_in(d.path(), &["agent", "install", "missing-dir"]).status.success());
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Signature drift: the signature block in SKILL.md is generated from agent_index/builtins.txt
+// (scripts/wj/skill_signatures.wj), so a taught form cannot change without the skill changing.
+// ---------------------------------------------------------------------------------------------------------------
+
+fn skill_files() -> (PathBuf, PathBuf, PathBuf) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    (
+        root.join("docs/agent/claude-skill/SKILL.md"),
+        root.join("agent_index/builtins.txt"),
+        root.join("docs/agent/claude-skill/signatures.txt"),
+    )
+}
+
+/// The block between the markers, one string per line (panics when the markers are missing).
+fn skill_signature_block(skill: &str) -> Vec<String> {
+    let mut lines = skill.lines();
+    assert!(
+        lines.by_ref().any(|l| l.starts_with("<!-- skill-signatures:begin")),
+        "SKILL.md needs its `skill-signatures:begin` marker"
+    );
+    let inner: Vec<String> = lines.by_ref().take_while(|l| !l.starts_with("<!-- skill-signatures:end")).map(str::to_string).collect();
+    assert!(!inner.is_empty(), "SKILL.md needs a `skill-signatures:end` marker after the begin marker");
+    inner
+}
+
+/// Independent of the generator: every signature in the block is a verbatim `builtins.txt` declaration, and every
+/// taught key names an existing declaration. Always runs (no ecosystem checkout needed).
+#[test]
+fn skill_signature_block_only_holds_declared_signatures() {
+    let (skill, builtins, taught) = skill_files();
+    let block = skill_signature_block(&fs::read_to_string(skill).unwrap());
+    let builtins = fs::read_to_string(builtins).unwrap();
+    let taught: Vec<String> = fs::read_to_string(taught)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+        .map(|l| l.trim().to_string())
+        .collect();
+    assert_eq!(block.len(), taught.len(), "one block line per taught entry");
+    for (line, key) in block.iter().zip(&taught) {
+        let (kind, name) = key.split_once(" | ").expect("taught entries are `kind | name`");
+        let sig = line
+            .strip_prefix(&format!("- {kind}: `"))
+            .and_then(|r| r.strip_suffix('`'))
+            .unwrap_or_else(|| panic!("block line `{line}` does not match taught entry `{key}`"));
+        let declared = builtins.lines().any(|b| b.starts_with(&format!("{kind} | {name} | {sig} | ")));
+        assert!(declared, "`{sig}` is not declared as `{key}` in agent_index/builtins.txt: regenerate the block with scripts/wj/skill_signatures.wj --write");
+    }
+}
+
+fn ecosystem_present() -> bool {
+    let present = std::env::var_os("WJ_ECOSYSTEM").is_some()
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("windjammer-ecosystem/packages").is_dir();
+    if !present {
+        eprintln!("SKIPPED: windjammer-ecosystem is not available (set WJ_ECOSYSTEM or check it out at the repository root)");
+    }
+    present
+}
+
+fn skill_signatures(extra: &[&str], files: Option<(&Path, &Path, &Path)>) -> (bool, String) {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/wj/skill_signatures.wj");
+    let mut cmd = Command::new(WJ);
+    cmd.args(["run", "--interpret"]).arg(script).current_dir(env!("CARGO_MANIFEST_DIR"));
+    if let Some((s, b, t)) = files {
+        cmd.arg(s).arg(b).arg(t);
+    }
+    let o = cmd.args(extra).output().unwrap();
+    (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+}
+
+#[test]
+fn skill_signature_block_matches_the_generator() {
+    if !ecosystem_present() {
+        return;
+    }
+    let (ok, out) = skill_signatures(&["--check"], None);
+    assert!(ok, "SKILL.md's signature block is stale; run `wj run --interpret scripts/wj/skill_signatures.wj --write`:\n{out}");
+}
+
+/// The gate must be able to fail: a renamed or removed form in the declarations, a hand-edited block and a missing
+/// marker are each reported, and the generator's own mutant selftest agrees.
+#[test]
+fn skill_signature_drift_is_detected() {
+    if !ecosystem_present() {
+        return;
+    }
+    let (skill, builtins, taught) = skill_files();
+    let d = TempDir::new().unwrap();
+    let write = |name: &str, text: String| {
+        let p = d.path().join(name);
+        fs::write(&p, text).unwrap();
+        p
+    };
+    let b = fs::read_to_string(&builtins).unwrap();
+    let s = fs::read_to_string(&skill).unwrap();
+    assert!(b.contains("v.len() -> int") && s.contains("`v.len() -> int`"), "the mutants need the Vec.len form taught");
+
+    let renamed = write("builtins-renamed.txt", b.replace("v.len() -> int", "v.length() -> int"));
+    let (ok, out) = skill_signatures(&["--check"], Some((&skill, &renamed, &taught)));
+    assert!(!ok && out.contains("differs from the compiler's declarations"), "a renamed form must be reported:\n{out}");
+
+    let removed = write("builtins-removed.txt", b.lines().filter(|l| !l.starts_with("Vec | len | ")).collect::<Vec<_>>().join("\n"));
+    let (ok, out) = skill_signatures(&["--check"], Some((&skill, &removed, &taught)));
+    assert!(!ok && out.contains("not declared in builtins.txt"), "a removed form must be reported:\n{out}");
+
+    let edited = write("skill-edited.md", s.replace("`v.len() -> int`", "`v.size() -> int`"));
+    let (ok, _) = skill_signatures(&["--check"], Some((&edited, &builtins, &taught)));
+    assert!(!ok, "a hand-edited block must be reported");
+
+    let (ok, out) = skill_signatures(&["--selftest"], None);
+    assert!(ok, "{out}");
+}

@@ -1,0 +1,266 @@
+// Keeps the signature block of the agent skill (docs/agent/claude-skill/SKILL.md) equal to the compiler's own
+// declarations (agent_index/builtins.txt, the file `wj docs` and the MCP docs_search embed).
+//
+//   wj run --interpret scripts/wj/skill_signatures.wj                 print the block
+//   wj run --interpret scripts/wj/skill_signatures.wj --check         exit 1 when SKILL.md's block is stale
+//   wj run --interpret scripts/wj/skill_signatures.wj --write         rewrite the block in SKILL.md
+//   wj run --interpret scripts/wj/skill_signatures.wj --selftest      mutant checks: each must be detected
+// Optional positional arguments, in order: SKILL.md, builtins.txt, signatures.txt.
+// The taught selection lives in signatures.txt (`kind | name` keys); the signature text always comes from
+// builtins.txt. A key with no builtins.txt entry is an error, so a removed or renamed form cannot go unnoticed.
+// Exit: 0 ok, 1 drift, 2 usage or I/O error.
+use std::env
+use std::fs
+use std::process
+use std::strings
+
+const BEGIN: string = "<!-- skill-signatures:begin (generated from agent_index/builtins.txt by scripts/wj/skill_signatures.wj; do not edit) -->"
+const END: string = "<!-- skill-signatures:end -->"
+
+// `kind | name | signature | summary`: split on the first three " | " (a signature may hold closure bars like `|x|`).
+fn fields(line: string) -> Vec<string> {
+    let mut out: Vec<string> = []
+    let mut rest = line
+    let mut n = 0
+    while n < 3 {
+        match rest.find(" | ") {
+            Some(i) => {
+                out.push(strings.trim(rest[0..i].to_string()))
+                rest = rest[i + 3..rest.len()].to_string()
+            },
+            None => break,
+        }
+        n = n + 1
+    }
+    out.push(strings.trim(rest))
+    out
+}
+
+fn read_or_die(path: string) -> string {
+    match fs.read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => {
+            println("skill-signatures: cannot read ${path}: ${e}")
+            process.exit(2)
+            ""
+        },
+    }
+}
+
+// The block body (without markers). Problems are appended to `errors`.
+fn render(builtins: string, taught: string, errors: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = []
+    for raw in strings.split_lines(taught) {
+        let want = strings.trim(raw)
+        if want.len() == 0 || want.starts_with("#") {
+            continue
+        }
+        let key = fields(want)
+        if key.len() != 2 {
+            errors.push("malformed taught entry (want `kind | name`): ${want}")
+            continue
+        }
+        let mut hits: Vec<string> = []
+        for line in strings.split_lines(builtins) {
+            if line.starts_with("#") || strings.trim(line).len() == 0 {
+                continue
+            }
+            let f = fields(line)
+            if f.len() == 4 && f[0] == key[0] && f[1] == key[1] {
+                hits.push("- ${f[0]}: `${f[2]}`")
+            }
+        }
+        if hits.len() == 0 {
+            errors.push("taught entry not declared in builtins.txt: ${want}")
+        } else if hits.len() > 1 {
+            errors.push("taught entry declared more than once in builtins.txt: ${want}")
+        } else {
+            out.push(hits[0])
+        }
+    }
+    out
+}
+
+// (lines before the begin marker, lines between markers, lines after the end marker); ok is false without markers.
+fn split_skill(text: string) -> Vec<Vec<string>> {
+    let mut before: Vec<string> = []
+    let mut inner: Vec<string> = []
+    let mut after: Vec<string> = []
+    let mut state = 0
+    for line in strings.split_lines(text) {
+        if state == 0 {
+            before.push(line)
+            if line == BEGIN {
+                state = 1
+            }
+        } else if state == 1 {
+            if line == END {
+                state = 2
+                after.push(line)
+            } else {
+                inner.push(line)
+            }
+        } else {
+            after.push(line)
+        }
+    }
+    if state != 2 {
+        return []
+    }
+    [before, inner, after]
+}
+
+// 0 fresh, 1 stale or malformed
+fn check_text(skill: string, builtins: string, taught: string, quiet: bool) -> i64 {
+    let mut errors: Vec<string> = []
+    let want = render(builtins, taught, errors)
+    for e in errors {
+        if !quiet {
+            println("skill-signatures: ${e}")
+        }
+    }
+    if errors.len() > 0 {
+        return 1
+    }
+    let parts = split_skill(skill)
+    if parts.len() == 0 {
+        if !quiet {
+            println("skill-signatures: SKILL.md has no marked block (${BEGIN})")
+        }
+        return 1
+    }
+    let have = parts[1]
+    if strings.join(have, "\n") != strings.join(want, "\n") {
+        if !quiet {
+            println("skill-signatures: the signature block in SKILL.md differs from the compiler's declarations")
+            println("--- SKILL.md")
+            for l in have {
+                println(l)
+            }
+            println("--- generated")
+            for l in want {
+                println(l)
+            }
+            println("run: wj run --interpret scripts/wj/skill_signatures.wj --write")
+        }
+        return 1
+    }
+    0
+}
+
+fn replace_once(text: string, from: string, to: string) -> string {
+    match text.find(from) {
+        Some(i) => text[0..i].to_string() + to + text[i + from.len()..text.len()].to_string(),
+        None => text,
+    }
+}
+
+fn selftest(skill: string, builtins: string, taught: string) -> i64 {
+    if check_text(skill, builtins, taught, true) != 0 {
+        println("selftest: the unmodified files must pass")
+        return 1
+    }
+    let mut bad = 0
+    // 1. a taught form's signature changes in the compiler's declarations
+    let m1 = replace_once(builtins, "v.len() -> int", "v.length() -> int")
+    if m1 == builtins || check_text(skill, m1, taught, true) == 0 {
+        println("selftest: MISSED a changed signature")
+        bad = bad + 1
+    }
+    // 2. a taught form is removed from the compiler's declarations
+    let m2 = replace_once(builtins, "Vec | len | v.len() -> int | number of elements\n", "")
+    if m2 == builtins || check_text(skill, m2, taught, true) == 0 {
+        println("selftest: MISSED a removed form")
+        bad = bad + 1
+    }
+    // 3. the block is edited by hand
+    let m3 = replace_once(skill, "- Vec: `v.len() -> int`", "- Vec: `v.size() -> int`")
+    if m3 == skill || check_text(m3, builtins, taught, true) == 0 {
+        println("selftest: MISSED a hand edit of the block")
+        bad = bad + 1
+    }
+    // 4. the markers are gone
+    let m4 = replace_once(skill, END, "")
+    if check_text(m4, builtins, taught, true) == 0 {
+        println("selftest: MISSED a missing end marker")
+        bad = bad + 1
+    }
+    if bad == 0 {
+        println("skill-signatures selftest: 4 mutants detected")
+        return 0
+    }
+    1
+}
+
+fn main() {
+    let args = env::args()
+    let mut mode = "print"
+    let mut pos: Vec<string> = []
+    let mut i = 1
+    while i < args.len() {
+        if args[i] == "--check" {
+            mode = "check"
+        } else if args[i] == "--write" {
+            mode = "write"
+        } else if args[i] == "--selftest" {
+            mode = "selftest"
+        } else {
+            pos.push(args[i])
+        }
+        i = i + 1
+    }
+    let skill_path = if pos.len() > 0 { pos[0] } else { "docs/agent/claude-skill/SKILL.md" }
+    let builtins_path = if pos.len() > 1 { pos[1] } else { "agent_index/builtins.txt" }
+    let taught_path = if pos.len() > 2 { pos[2] } else { "docs/agent/claude-skill/signatures.txt" }
+    let skill = read_or_die(skill_path)
+    let builtins = read_or_die(builtins_path)
+    let taught = read_or_die(taught_path)
+    if mode == "selftest" {
+        process.exit(selftest(skill, builtins, taught))
+    }
+    if mode == "check" {
+        let rc = check_text(skill, builtins, taught, false)
+        if rc == 0 {
+            println("skill-signatures: SKILL.md matches the compiler's declarations")
+        }
+        process.exit(rc)
+    }
+    let mut errors: Vec<string> = []
+    let want = render(builtins, taught, errors)
+    for e in errors {
+        println("skill-signatures: ${e}")
+    }
+    if errors.len() > 0 {
+        process.exit(1)
+    }
+    if mode == "print" {
+        println(BEGIN)
+        for l in want {
+            println(l)
+        }
+        println(END)
+        process.exit(0)
+    }
+    let parts = split_skill(skill)
+    if parts.len() == 0 {
+        println("skill-signatures: SKILL.md has no marked block (${BEGIN})")
+        process.exit(2)
+    }
+    let mut all: Vec<string> = []
+    for l in parts[0] {
+        all.push(l)
+    }
+    for l in want {
+        all.push(l)
+    }
+    for l in parts[2] {
+        all.push(l)
+    }
+    match fs.write(skill_path, strings.join(all, "\n") + "\n") {
+        Ok(_) => println("skill-signatures: wrote ${want.len()} signatures to ${skill_path}"),
+        Err(e) => {
+            println("skill-signatures: cannot write ${skill_path}: ${e}")
+            process.exit(2)
+        },
+    }
+}

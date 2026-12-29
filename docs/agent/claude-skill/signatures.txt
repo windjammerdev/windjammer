@@ -1,0 +1,15 @@
+# The std forms docs/agent/claude-skill/SKILL.md teaches by signature. One `kind | name` per line, in the order
+# the skill shows them; `kind | name` is the key of an entry in agent_index/builtins.txt.
+# Only the selection lives here. The signatures themselves are copied from builtins.txt by
+# scripts/wj/skill_signatures.wj (`--write` refreshes the marked block in SKILL.md; a test fails on a stale block).
+intrinsic | println
+string | split
+string | lines
+string | chars
+Iterator | collect
+string | parse
+Vec | len
+Vec | sort_by_key
+Option | unwrap_or
+Result | unwrap_or
+HashMap | entry

@@ -30,6 +30,24 @@ Run `wj docs idioms` once per session for the short sheet; `wj docs <terms>` sea
 
 Look first for: split and collect, process exit status, trait objects, recursive enums, owned strings, mutation through `self`.
 
+## Signatures the rules rely on
+
+Copied from the compiler's own declarations; `wj docs <name>` shows the rest.
+
+<!-- skill-signatures:begin (generated from agent_index/builtins.txt by scripts/wj/skill_signatures.wj; do not edit) -->
+- intrinsic: `println(msg: string)`
+- string: `s.split(sep: string)`
+- string: `s.lines()`
+- string: `s.chars()`
+- Iterator: `xs.collect::<Vec<T>>()`
+- string: `s.parse::<int>() -> Result<int, E>`
+- Vec: `v.len() -> int`
+- Vec: `v.sort_by_key(|x| key)`
+- Option: `o.unwrap_or(default) -> T`
+- Result: `r.unwrap_or(default) -> T`
+- HashMap: `m.entry(k).or_insert(v)`
+<!-- skill-signatures:end -->
+
 ## Rules of thumb
 
 - `println("${x}")`, never `println!`; `[1, 2]`, never `vec![]`; no `#[derive]`, no `&`/`&mut`, no `.iter()`,
