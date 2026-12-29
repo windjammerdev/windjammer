@@ -376,7 +376,23 @@
 
 "src/codegen/rust/statement_mut_binding_scan.rs" = 1
 
-"src/codegen/rust/stdlib_method_traits.rs" = 21
+# ratchet-raise 1: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/arg_borrowing_tests.rs" = 1
+
+# ratchet-raise 5: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/map_key_queries.rs" = 5
+
+# ratchet-raise 9: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/map_key_tests.rs" = 9
+
+# ratchet-raise 3: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/runtime_borrow.rs" = 3
+
+# ratchet-raise 2: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/runtime_borrow_tests.rs" = 2
+
+# ratchet-raise 1: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/std_imports.rs" = 1
 
 "src/codegen/rust/string_analysis.rs" = 2
 
@@ -437,8 +453,6 @@
 "src/codegen/rust/method_call_expression_generation/finalize.rs" = 2122
 
 "src/codegen/rust/statement_generation.rs" = 2409
-
-"src/codegen/rust/stdlib_method_traits.rs" = 2423
 
 "src/codegen/rust/string_utilities.rs" = 2029
 
@@ -699,7 +713,11 @@
 
 "src/codegen/rust/statement_mut_binding_scan.rs" = 1
 
-"src/codegen/rust/stdlib_method_traits.rs" = 3
+# ratchet-raise 2: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/return_shape.rs" = 2
+
+# ratchet-raise 1: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/signature_lookup.rs" = 1
 
 "src/codegen/rust/variable_analysis/collection_element_inference.rs" = 1
 

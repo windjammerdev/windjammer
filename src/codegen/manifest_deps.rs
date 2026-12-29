@@ -34,6 +34,9 @@ pub(crate) fn wasm_bindgen_dependencies() -> String {
 }
 
 #[cfg(test)]
+pub(crate) use tests::assert_serde_json_float_roundtrip;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -55,6 +58,3 @@ mod tests {
         assert_serde_json_float_roundtrip(&format!("[dependencies]\n{}", wasm_bindgen_dependencies()));
     }
 }
-
-#[cfg(test)]
-pub(crate) use tests::assert_serde_json_float_roundtrip;
