@@ -3624,7 +3624,6 @@ fn selftest_verdict(failed: Vec<string>, np: string, nf: string, ns: string) -> 
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     if args.len() < 2 {
         say("usage: ci.sh submit|status|wait|fetch|release|list|free-lane|selftest ...  (see the header of scripts/wj/ci.wj)")

@@ -242,7 +242,6 @@ fn load_shown() -> string {
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env::args()
     let absolute = args.len() >= 2 && strings.starts_with(args[1], "/")
     if !absolute {

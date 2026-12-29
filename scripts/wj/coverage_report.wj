@@ -161,7 +161,6 @@ fn pad5(n: i64) -> string {
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     if args.len() < 5 {
         println("usage: coverage_report.wj MODE EXPORT.json BASELINE.json SCOPE")

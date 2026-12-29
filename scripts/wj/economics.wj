@@ -1109,7 +1109,6 @@ fn selftest(scratch: string, wj: string) -> int {
 // ---------------------------------------------------------------- main
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     let static_only = has_long_flag(args, "static")
     // --static: D7 only (source text); no target, no build, no run

@@ -50,7 +50,6 @@ fn gate(eco: &Path, root: &Path, baseline: &Path, prims: &Path) -> (bool, String
         .arg(prims)
         .env("WJ_ECOSYSTEM", eco)
         .current_dir(repo())
-        .env("PWD", repo())
         .output()
         .unwrap();
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));

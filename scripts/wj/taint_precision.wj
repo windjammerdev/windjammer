@@ -119,7 +119,6 @@ fn selftest() -> bool {
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env::args()
     if args.len() >= 2 && args[1] == "--selftest" {
         if selftest() {

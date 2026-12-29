@@ -2562,7 +2562,6 @@ fn github_slug(text: string) -> string {
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     let root = flag(args, "--root", ".")
     let now_default = match sh("date +%s") {

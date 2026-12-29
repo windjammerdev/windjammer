@@ -1855,7 +1855,6 @@ fn positionals(args: Vec<string>) -> Vec<string> {
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     let pos = positionals(args)
     if has_flag(args, "--selftest") {

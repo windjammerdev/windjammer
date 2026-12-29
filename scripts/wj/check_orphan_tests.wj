@@ -114,7 +114,6 @@ fn is_top_level_rs(f: string) -> bool {
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let mut allow_globs: Vec<string> = Vec::new()
     if fs.is_file(ALLOWLIST) {
         for line in strings.split_lines(fs.read_to_string(ALLOWLIST) ?? "") {

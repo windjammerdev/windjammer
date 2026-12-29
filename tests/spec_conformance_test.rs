@@ -360,8 +360,7 @@ fn rule_ids_and_tests_are_consistent() {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_wj"))
         .args(["run", "--allow", &format!("fs.read={}/**", root.display())])
         .arg(root.join("scripts/wj/spec_check.wj"))
-        .current_dir(&root)
-        .env("PWD", &root)
+        .current_dir(root)
         .output()
         .expect("run scripts/wj/spec_check.wj");
     assert!(

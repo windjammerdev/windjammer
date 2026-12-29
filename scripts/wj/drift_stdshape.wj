@@ -136,7 +136,6 @@ fn run(wj: string, engine: string, file: string) -> string {
 
 /// wj-taint: trusted(the case directories are named after functions parsed from this repository's own runtime sources, never from outside input)
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env::args()
     let wj = args[1]
     let dir = args[2]

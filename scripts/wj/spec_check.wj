@@ -106,7 +106,6 @@ fn passed_in(line: string) -> int {
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     let mut write = false
     let mut run = false

@@ -582,7 +582,6 @@ fn is_op_name(q: string) -> bool {
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     let mut root = "."
     let mut baseline = "tests/ledgers/std_onebody_baseline.txt"

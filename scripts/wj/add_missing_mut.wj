@@ -156,7 +156,6 @@ fn apply(text: string, file: string, inserts: Vec<Insert>) -> string {
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     let mut wj = ""
     let mut roots: Vec<string> = Vec::new()

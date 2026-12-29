@@ -118,7 +118,6 @@ fn round1(x: f64) -> f64 {
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     if args.len() < 2 {
         eprintln("usage: interpreter_project_bench.wj WJ_BIN [--files N] [--runs N] [--write]")

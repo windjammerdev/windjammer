@@ -489,7 +489,6 @@ fn marginal(c: string, wj: string, runs: int, seed: string, cwd: string) {
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     if args.len() < 2 {
         eprintln("usage: interp_instr.wj WJ_BIN [--refs] [--marginal] [--check] [--write [--allow-raise | --raise K1,K2]] [--runs N]")

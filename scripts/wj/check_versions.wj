@@ -56,7 +56,6 @@ fn workspace_version(manifest: string) -> string {
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     let manifest = fs.read_to_string("Cargo.toml") ?? ""
     let ws = workspace_version(manifest)

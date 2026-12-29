@@ -86,7 +86,6 @@ fn build(wj: string, src: string, out: string, auto_arena: bool, target: string)
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     let wj = match long_flag_value(args, "wj") {
         Some(w) => w,

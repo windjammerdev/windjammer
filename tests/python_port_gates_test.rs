@@ -44,7 +44,6 @@ fn gate(cases: &Path, extra: &[&str]) -> Output {
         .arg(cases)
         .args(extra)
         .current_dir(root())
-        .env("PWD", root())
         .output()
         .unwrap()
 }

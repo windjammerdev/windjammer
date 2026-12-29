@@ -247,7 +247,6 @@ fn load_shown(r: Result<f64, string>) -> string {
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     let wj = match long_flag_value(args, "wj") {
         Some(p) => p,

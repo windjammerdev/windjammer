@@ -74,7 +74,6 @@ fn run_script(eco: &Path, work: &Path, args: &[&str]) -> (i32, String) {
         // the generated project builds in its own target under the work dir, not in this test's cargo target
         .env_remove("CARGO_TARGET_DIR")
         .current_dir(root())
-        .env("PWD", root())
         .output()
         .unwrap();
     let text = format!(

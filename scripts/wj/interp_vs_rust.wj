@@ -1918,7 +1918,6 @@ fn measure(
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env.args()
     if has(args, "--selftest") {
         if !selftest(args) {

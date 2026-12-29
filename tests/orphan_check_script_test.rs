@@ -45,7 +45,6 @@ fn run(root: &Path) -> (bool, String) {
         .args(["run", "--allow", &format!("fs.read={grant}"), "--allow", &format!("fs.write={grant}")])
         .arg(script())
         .current_dir(root)
-        .env("PWD", root)
         .output()
         .unwrap();
     let text = format!(

@@ -67,7 +67,6 @@ fn verdict(c: Check) -> string {
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env::args()
     let wj = if args.len() > 1 { args[1] } else { "wj" }
     if strings.contains(wj, "/") && !strings.starts_with(wj, "/") {

@@ -49,7 +49,6 @@ fn flagged(tsv: string) -> Vec<string> {
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env::args()
     let wj = args[1]
     let dir = args[2]

@@ -29,7 +29,6 @@ fn first_match(wj: string, root: string, dir: string, code: string) -> string {
 }
 
 fn main() {
-    let _ = std::fs::set_current_dir(env.get_or("PWD", "../.."))
     let args = env::args()
     if args.len() < 4 {
         println("usage: eco_check_sweep.wj <wj-binary> <ecosystem-root> <code> [dir...]")

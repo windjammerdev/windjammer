@@ -58,7 +58,6 @@ fn run(eco: &Path, flags: &[&str], scratch: Option<&Path>) -> (bool, String) {
         // the book rows run `wj-docs gen --out` themselves
         .env("WJ_DOCS", WJ_DOCS)
         .current_dir(root())
-        .env("PWD", root())
         .output()
         .unwrap();
     let text = format!(
@@ -83,7 +82,6 @@ fn head() -> String {
     let out = Command::new("git")
         .args(["rev-parse", "HEAD"])
         .current_dir(root())
-        .env("PWD", root())
         .output()
         .expect("git runs");
     assert!(
