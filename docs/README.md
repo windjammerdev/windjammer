@@ -13,6 +13,7 @@ or by running it (date in the file); **Design** = intent, may differ from code; 
 | [MODULE_MAP.toml](MODULE_MAP.toml), [architecture-allowlist.toml](architecture-allowlist.toml), [generated/](generated/) | Layer rules and ratchet baselines (`scripts/update-architecture-baselines.sh`); the dependency graph is built on demand by `scripts/docs_gen.sh --out` into `target/docs-gen/` |
 | [ARCHITECTURE_CI.md](ARCHITECTURE_CI.md) | Verified: how the fitness tests (`tests/architecture.rs`) run in CI |
 | [heuristic-allowlist.toml](heuristic-allowlist.toml) | Heuristic-surface ratchet baseline (name matches, match-arm names, fallback/legacy paths; `tests/heuristic_surface_test.rs`) |
+| [unknown-receivers.toml](unknown-receivers.toml) | Ceilings on method calls whose receiver the Rust backend cannot type, per directory of programs (`tests/unknown_receiver_ratchet_test.rs`) |
 | [../ROADMAP.md](../ROADMAP.md), [../TECH_DEBT.md](../TECH_DEBT.md), [../CHANGELOG.md](../CHANGELOG.md) | Plan, debt ratchet, history |
 | [../AGENTS.md](../AGENTS.md), [../CONTRIBUTING.md](../CONTRIBUTING.md), [../tests/README.md](../tests/README.md) | How to work in the repo |
 

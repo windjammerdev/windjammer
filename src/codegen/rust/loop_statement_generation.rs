@@ -16,7 +16,7 @@ impl<'ast> CodeGenerator<'ast> {
     ) -> String {
         let mut loop_locals = std::collections::HashSet::new();
         self.extract_pattern_bindings(pattern, &mut loop_locals);
-        self.local_variable_scopes.push(loop_locals);
+        self.enter_binding_scope(loop_locals);
         let out = self.generate_for_statement(pattern, iterable, body, location);
         self.local_variable_scopes.pop();
         out

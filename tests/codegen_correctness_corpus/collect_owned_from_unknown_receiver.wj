@@ -1,8 +1,9 @@
-// `Vec<string>` from `split_whitespace().collect()` owns its pieces even when the text's type is not known to the
-// compiler (`unwrap_or("")` of a file read): the producer's declaration says it yields borrowed text.
+// `Vec<string>` from `split_whitespace().collect()` owns its pieces: the producer's declaration says it yields borrowed
+// text. The compiler does not know the type of a file read's `unwrap_or("")`, so the program states it; without the type
+// the call is written as it stands and rustc refuses to collect `&str` into `Vec<string>`.
 // expect: done
 fn main() {
-    let text = std::fs::read_to_string("/dev/null").unwrap_or("")
+    let text: string = std::fs::read_to_string("/dev/null").unwrap_or("")
     for line in text.lines() {
         let parts: Vec<string> = line.split_whitespace().collect()
         let kind = parts[0]

@@ -12,8 +12,10 @@ mod finalize;
 mod idiom_lowering;
 mod receiver;
 mod ref_text_option;
-mod std_idiom_fixups;
 mod signature_resolution;
+mod std_call_locals;
+pub(in crate::codegen::rust) use std_call_locals::StdCallLocals;
+mod std_idiom_fixups;
 
 use crate::codegen::rust::CodeGenerator;
 
@@ -30,6 +32,7 @@ impl<'ast> CodeGenerator<'ast> {
         if method == crate::parser::optional_chain::OPT_CHAIN {
             return self.lower_optional_chain(object, arguments);
         }
+        self.report_unknown_receiver(object, method);
         // `h.run(x)` / `(h.run)(x)` where `run` is a callable field and the struct declares no method `run`
         if type_args.is_none()
             && self.calls_callable_field(object, method) {

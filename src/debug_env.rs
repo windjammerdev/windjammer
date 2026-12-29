@@ -129,6 +129,24 @@ pub fn count(stage: Stage) {
     }
 }
 
+/// `WJ_UNKNOWN_RECEIVERS=<file>` appends one line `<file>:<line>:<column>\t<method>` for each method call the Rust backend
+/// prints without knowing its receiver's type (tests/unknown_receiver_ratchet_test.rs counts them). `site` runs only when the
+/// variable is set; a call generated twice is a line twice.
+pub fn unknown_receiver(site: impl FnOnce() -> Option<String>) {
+    use std::io::Write;
+    let Some(path) = read("WJ_UNKNOWN_RECEIVERS") else {
+        return;
+    };
+    let Some(site) = site() else { return };
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{site}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

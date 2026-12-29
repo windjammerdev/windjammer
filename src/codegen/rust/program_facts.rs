@@ -23,6 +23,8 @@ pub(crate) struct IdiomScratch {
     pub(crate) text_iterator_locals: HashSet<String>,
     /// Locals bound to `text.split(..).next()` and the like: `Option<&str>` values.
     pub(crate) text_option_locals: HashSet<String>,
+    /// Locals whose value is a std call, by the type std declares for its result.
+    pub(super) std_call_locals: super::method_call_expression_generation::StdCallLocals,
     /// A call argument is being generated: a block value in it is built into a fresh value (moved into a by-value
     /// formal, or borrowed as a temporary for a shared one), so its tails are never references to a binding.
     pub(crate) call_arg_block_value: bool,

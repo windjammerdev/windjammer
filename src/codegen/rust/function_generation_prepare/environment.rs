@@ -31,8 +31,7 @@ impl<'ast> CodeGenerator<'ast> {
         let func = &analyzed.decl;
 
         // LOCAL VARIABLE TRACKING: Push new scope for this function
-        self.local_variable_scopes
-            .push(std::collections::HashSet::new());
+        self.enter_binding_scope(std::collections::HashSet::new());
 
         self.borrow_delegation_formal_cache.borrow_mut().clear();
         self.borrow_delegation_formal_in_progress

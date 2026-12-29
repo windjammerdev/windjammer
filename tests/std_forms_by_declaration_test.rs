@@ -350,3 +350,60 @@ fn a_borrowed_key_and_a_literal_error_are_owned() {
         "2\nno number\n",
     );
 }
+
+/// The type of a file read's `unwrap_or("")` is not known to the compiler. The method's name decides nothing, although one std
+/// type declares each: the call is written as it stands, and with the type stated it is the text's method.
+#[test]
+fn a_method_on_a_receiver_of_unknown_type_is_written_as_it_stands() {
+    let program = |ty: &str| {
+        format!(
+            "fn main() {{\n    let text{ty} = std::fs::read_to_string(\"/dev/null\").unwrap_or(\"ab\")\n    for line in text.lines() {{\n        let words: Vec<string> = line.split_whitespace().collect()\n        println(\"${{words.len()}}\")\n    }}\n}}\n"
+        )
+    };
+    let dir = Scratch::new("std-forms-unknown");
+    let unknown = emitted(dir.path(), &program(""));
+    assert!(
+        unknown.contains("line.split_whitespace().collect()"),
+        "a std form was picked by the method's name:\n{unknown}"
+    );
+    let known = emitted(dir.path(), &program(": string"));
+    assert!(
+        !known.contains("line.split_whitespace().collect()"),
+        "the text's `split_whitespace` yields borrowed pieces, and the list owns them:\n{known}"
+    );
+}
+
+/// `rest` has the type std declares for `substring`, so the next `substring` on it is the text's; a binding of the same name
+/// has a type of its own.
+#[test]
+fn a_local_has_the_type_std_declares_for_its_value() {
+    prints(
+        r#"
+struct Cards { n: int }
+impl Cards {
+    fn substring(self, a: int, b: int) -> string { "cards ${self.n + a + b}" }
+}
+fn inner(text: string) -> string {
+    match text.find("b") {
+        Some(at) => {
+            let rest = text.substring(at, text.len())
+            let part = rest.substring(1, rest.len())
+            part.substring(0, 2)
+        }
+        None => "",
+    }
+}
+fn main() {
+    println(inner("abcdef"))
+    let word = inner("abcdefg")
+    let rest = word.substring(0, 2)
+    let own = [Cards { n: 1 }, Cards { n: 2 }]
+    for rest in own {
+        println(rest.substring(1, 1))
+    }
+    println(rest.substring(0, 1))
+}
+"#,
+        "cd\ncards 3\ncards 4\nc\n",
+    );
+}

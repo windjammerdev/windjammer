@@ -147,21 +147,44 @@ impl<'ast> CodeGenerator<'ast> {
         matches!(object, Expression::Identifier { name, .. } if self.identifier_is_static_call_root(name))
     }
 
-    /// The method a call names on this receiver.
-    fn callee_on(&self, receiver: Receiver, object: &Expression<'ast>, method: &str) -> Callee {
-        let surface = self.core_surface();
-        // a chain has no name of its own: its type is what its last call gives
-        let type_name = match object {
+    /// The name of a receiver's type where the type itself is not inferred. A chain has none: its type is what its last call
+    /// gives.
+    fn receiver_type_name(&self, object: &Expression<'ast>) -> Option<String> {
+        match object {
             Expression::MethodCall { .. } => None,
             _ => self
                 .mc_infer_method_receiver_type_name(object)
                 .or_else(|| self.infer_type_name(object)),
-        };
+        }
+    }
+
+    /// Reports a call whose receiver's type is not known here (`debug_env::unknown_receiver`). Such a call is refused once the
+    /// compiler types every receiver; until then `tests/unknown_receiver_ratchet_test.rs` holds their number to a ceiling.
+    pub(super) fn report_unknown_receiver(&self, object: &Expression<'ast>, method: &str) {
+        crate::debug_env::unknown_receiver(|| {
+            let unknown = !self.is_function_path(object)
+                && matches!(self.receiver(object), Receiver::Unknown)
+                && self.receiver_type_name(object).is_none();
+            let location = object.location();
+            let at = location.as_ref().filter(|_| unknown)?;
+            Some(format!(
+                "{}:{}:{}\t{method}",
+                at.file.display(),
+                at.line,
+                at.column
+            ))
+        });
+    }
+
+    /// The method a call names on this receiver.
+    fn callee_on(&self, receiver: Receiver, object: &Expression<'ast>, method: &str) -> Callee {
+        let surface = self.core_surface();
+        let type_name = self.receiver_type_name(object);
         if self.type_defines_own_method(type_name.as_deref(), method) {
             return Callee::Program;
         }
         let bare = |name: &str| Type::Parameterized(name.to_string(), Vec::new());
-        // not typed: the one std type that declares the method, when no other declaration can be meant
+        // a std value of a type the surface does not name: the one std type that declares the method
         let sole = |declarers: &[String]| match declarers {
             [only] if !surface.is_static(only, method) => Some(bare(only)),
             _ => None,
@@ -170,7 +193,8 @@ impl<'ast> CodeGenerator<'ast> {
             (Receiver::Typed(t), _) => Some(t),
             (Receiver::OfStd, _) => sole(surface.declarers(method)),
             (Receiver::Unknown, Some(name)) => Some(bare(&name)),
-            (Receiver::Unknown, None) => sole(self.std_declarers(method)),
+            // never by the method's name: the call is printed as it is written, and rustc finds the method by the real type
+            (Receiver::Unknown, None) => None,
         };
         let Some(receiver) = receiver else {
             return Callee::Unresolved;
@@ -247,13 +271,15 @@ impl<'ast> CodeGenerator<'ast> {
         match self.infer_expression_type(object) {
             Some(t) if undeclared_std && self.std_type_name(&t).is_some() => Receiver::OfStd,
             Some(t) => Receiver::Typed(t),
-            None => Receiver::Unknown,
+            None => self
+                .std_call_local_type(object)
+                .map_or(Receiver::Unknown, Receiver::Typed),
         }
     }
 
-    /// For a receiver whose type is not known here: the std types that declare `method`, when theirs are the only declarations
-    /// the program can see. One type of the program, of a package or of another std module that declares the name too, and there
-    /// are none: the call stays unresolved.
+    /// For the payload default of a receiver whose type is not known here ([`Self::is_payload_default`]): the std types that
+    /// declare `method`, when theirs are the only declarations the program can see. One type of the program, of a package or
+    /// of another std module that declares the name too, and there are none.
     fn std_declarers(&self, method: &str) -> &'static [String] {
         let declarers = self.core_surface().declarers(method);
         let elsewhere = |registry: &SignatureRegistry| {
@@ -732,17 +758,18 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_receiver_has_a_std_method_only_when_nothing_else_declares_it() {
+    fn an_unknown_receiver_has_no_method_whoever_declares_it() {
         let mut g = generator();
-        assert!(matches!(callee(&g, "x.collect()"), Callee::Std(m) if m.gathers_into_context()));
+        for call in ["x.collect()", "x.contains(1)", "x.substring(0, 1)"] {
+            assert!(
+                matches!(callee(&g, call), Callee::Unresolved),
+                "one or several std types declare it: `{call}`"
+            );
+        }
+        g.local_var_types
+            .insert("x".into(), Type::Vec(Box::new(Type::Int)));
         assert!(
-            matches!(callee(&g, "x.contains(1)"), Callee::Unresolved),
-            "several std types declare `contains`"
-        );
-        own(&mut g, "Deck", "collect");
-        assert!(
-            matches!(callee(&g, "x.collect()"), Callee::Unresolved),
-            "the program declares another `collect`"
+            matches!(callee(&g, "x.map(f).collect()"), Callee::Std(m) if m.gathers_into_context())
         );
     }
 

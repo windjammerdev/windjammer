@@ -514,7 +514,7 @@ impl<'ast> CodeGenerator<'ast> {
 
                 let bound_vars_for_cleanup = bound_vars.clone();
 
-                self.local_variable_scopes.push(bound_vars);
+                self.enter_binding_scope(bound_vars);
 
                 let mut match_bound_type_entries: Vec<(String, Type)> = if use_copied_option {
                     self.infer_match_bound_types_from_copied_option(value, &main_arm.pattern)
@@ -1291,7 +1291,7 @@ impl<'ast> CodeGenerator<'ast> {
 
             let bound_vars_for_cleanup = bound_vars.clone();
 
-            self.local_variable_scopes.push(bound_vars);
+            self.enter_binding_scope(bound_vars);
 
             let mut match_bound_type_entries: Vec<(String, Type)> =
                 if use_owned_clone_borrow_break || use_owned_copy_borrow_break {

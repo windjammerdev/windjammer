@@ -32,12 +32,14 @@ The filter `architecture` matches every test in `tests/architecture.rs` and the 
 | `ceiling ... above the merge-base` / `... rose above the merge-base` | a PR raised a ceiling, or used slack an earlier improvement left | fix the code; to raise on purpose add `# ratchet-raise <value>: <reason>` above the row |
 | `MODULE.md problems` / `missing from docs/MODULE_MAP.toml` | new module without docs or map entry | add `MODULE.md` (<= 60 lines, required headings) and a map entry |
 | `[name_matches]`, `[match_arm_names]`, `[fallback_legacy]` heuristic surface grew (`tests/heuristic_surface_test.rs`) | a decider in `codegen`/`analyzer`/`ir`/`typing`/`type_inference` matches a name literal, matches names in a `match` arm, or adds a `*fallback*`/`*legacy*` path | decide from a declaration, a parsed type or a solver fact (`docs/spec/convergence-burndown.md`, "Heuristic surface") |
+| `[unknown_receivers]` grew: `more method calls on a receiver whose type the compiler does not know` (`tests/unknown_receiver_ratchet_test.rs`) | a program of this repository calls a method on a value the Rust backend cannot type, more often than its directory's row allows | make the compiler type the receiver; for a new program, raise the row on purpose with `# ratchet-raise <value>: <reason>` |
 
 ## Local workflow
 
 - Check: `cargo test --release --test all architecture`
 - After shrinking a number: `scripts/ratchet-tighten.sh` lowers every ceiling to the measurement (it never raises one). `scripts/update-architecture-baselines.sh` does the architecture file alone.
 - Heuristic surface: `cargo test --release --test all heuristic_surface_test` (baseline `docs/heuristic-allowlist.toml`).
+- Unknown receivers: `cargo test --release --test all unknown_receiver_ratchet_test` (ceilings `docs/unknown-receivers.toml`).
 - Baselines: `docs/architecture-allowlist.toml`; contracts: `docs/MODULE_MAP.toml`; graph: `deps.md`, `deps.dot`, built on demand by `scripts/docs_gen.sh --out` into `target/docs-gen/` (not committed).
 
 ## Ratchets are inequalities
