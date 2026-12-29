@@ -25,6 +25,8 @@ Repository tooling written in interpreted Windjammer (`wj run scripts/wj/<script
 - `disk_janitor.wj` (docs/dev/disk-hygiene.md): `report` / `clean --dry-run|--apply` / `gate --floor-gb N` for build output and scratch we created (shared cargo target, worktree targets, `wj-*` temp dirs); never deletes another session's dirs or a target a cargo/rustc process uses; `--selftest` includes a mutation check. `scripts/slot_gate.sh` is its shell front door for builds.
 - `changelog_collect.wj` (no original): folds `changelog.d/*.md` fragments into `[Unreleased]` of `CHANGELOG.md` and deletes them; `--check` validates fragment format, `--dry-run` previews, `--selftest` runs `tests/changelog_fragments` (valid and malformed fixtures, expected output) and `--selftest --mutant` drops a fragment and must exit 1.
 
+- `ci.wj kaizen` (via `scripts/wj/ci.sh kaizen`): one pass over the gates that need no cargo (US English, changelog fragments, orphan tests, versions, release scorecard `--check`, zero-test guard): one line per gate, then `KAIZEN: PASS` or `KAIZEN: FAIL n of m`. `scripts/ci/selftest/kaizen_selftest.sh` plants one violation per gate in a scratch clone and requires each to turn the verdict red.
+
 ## Invariants
 - Run from the repository root; paths are relative to it.
 - A script that starts a program names it through `env` or `sh` (a package grant cannot name an arbitrary path), so those two are the only broad process grants.
