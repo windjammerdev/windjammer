@@ -240,7 +240,10 @@ fn a_receiver_whose_type_another_file_declares() {
     let tmp = tempfile::tempdir().unwrap();
     let at = |path: &str, text: &str| fs::write(tmp.path().join(path), text).unwrap();
     fs::create_dir(tmp.path().join("src")).unwrap();
-    at("wj.toml", "[package]\nname = \"links\"\nversion = \"0.1.0\"\n");
+    at(
+        "wj.toml",
+        "[package]\nname = \"links\"\nversion = \"0.1.0\"\n",
+    );
     at(
         "src/shapes.wj",
         "pub struct Cell { pub v: int }

@@ -146,7 +146,13 @@ pub fn resolve_program_named<'a>(files: &[ParsedFile<'a>], crate_names: &[String
 /// [`resolve_program_named`], with `script_root` set when the program is one script mounted as the root module
 /// (see [`Collected::script_root`]), and `core` what std declares of the core types: with it a receiver taken out of a
 /// container has its type ([`CallResolution::receiver`]).
-pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[String], own_name: Option<&str>, script_root: bool, core: &dyn CoreTypes) -> ResolvedProgram<'a> {
+pub fn resolve_program_script<'a>(
+    files: &[ParsedFile<'a>],
+    crate_names: &[String],
+    own_name: Option<&str>,
+    script_root: bool,
+    core: &dyn CoreTypes,
+) -> ResolvedProgram<'a> {
     let mut collected = collect::collect(files);
     collected.script_root = script_root;
     collected.own_name = own_name.filter(|n| !crate_names.iter().any(|c| c == n)).map(str::to_string);

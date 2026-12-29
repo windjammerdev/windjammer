@@ -281,7 +281,13 @@ fn reach_in(
         .iter()
         .map(|(s, p)| ParsedFile::new(s.module_path.clone(), s.file.clone(), p))
         .collect();
-    let r = crate::resolve::resolve_program_script(&inputs, &[], own, script, &crate::resolve::NoCoreTypes);
+    let r = crate::resolve::resolve_program_script(
+        &inputs,
+        &[],
+        own,
+        script,
+        &crate::resolve::NoCoreTypes,
+    );
     let c = &r.collected;
     let (graph, unknown) = edges(&r, programs);
     let mut hashes: HashMap<DefId, String> = c

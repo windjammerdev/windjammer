@@ -103,7 +103,9 @@ impl Ty {
         match (self, other) {
             (Ty::Unknown, other) => other,
             (Ty::Def(d, a), Ty::Def(e, b)) if d == e && a.is_empty() => Ty::Def(e, b),
-            (Ty::Def(d, a), Ty::Def(e, b)) if d == e && a.len() == b.len() => Ty::Def(d, both(a, b)),
+            (Ty::Def(d, a), Ty::Def(e, b)) if d == e && a.len() == b.len() => {
+                Ty::Def(d, both(a, b))
+            }
             (Ty::Core(h, a), Ty::Core(k, b)) if h == k => Ty::Core(h, both(a, b)),
             (Ty::Tuple(a), Ty::Tuple(b)) if a.len() == b.len() => Ty::Tuple(both(a, b)),
             (known, _) => known,
@@ -140,7 +142,10 @@ impl Callee {
 }
 
 fn open_params<'t>(params: impl IntoIterator<Item = &'t String>) -> HashMap<String, Ty> {
-    params.into_iter().map(|p| (p.clone(), Ty::Unknown)).collect()
+    params
+        .into_iter()
+        .map(|p| (p.clone(), Ty::Unknown))
+        .collect()
 }
 
 fn declared_params(params: &[Parameter<'_>]) -> Vec<(String, Type)> {
@@ -170,14 +175,28 @@ fn fix(declared: &Type, got: &Ty, params: &mut HashMap<String, Ty>) {
         return;
     }
     match (declared, got) {
-        (Type::FunctionPointer { params: ps, return_type: ret } | Type::ClosureTrait { params: ps, return_type: ret, .. }, Ty::Callable(takes, gives)) => {
+        (
+            Type::FunctionPointer {
+                params: ps,
+                return_type: ret,
+            }
+            | Type::ClosureTrait {
+                params: ps,
+                return_type: ret,
+                ..
+            },
+            Ty::Callable(takes, gives),
+        ) => {
             ps.iter().zip(takes).for_each(|(p, t)| fix(p, t, params));
             if let Some(ret) = ret {
                 fix(ret, gives, params);
             }
         }
         (_, Ty::Def(_, args) | Ty::Core(_, args) | Ty::Tuple(args)) => {
-            parts(declared).into_iter().zip(args).for_each(|(p, a)| fix(p, a, params));
+            parts(declared)
+                .into_iter()
+                .zip(args)
+                .for_each(|(p, a)| fix(p, a, params));
         }
         _ => {}
     }
@@ -191,13 +210,35 @@ pub(super) struct Types<'t, 'a> {
 
 impl Types<'_, '_> {
     /// The scope of a body: its module, `Self`, and its type parameters with their bounds.
-    pub(super) fn body_scope(&self, module: DefId, this: Option<Scope>, params: &[TypeParam], bounds: &[(String, Vec<String>)], generics: &[String]) -> Scope {
-        let mut scope = this.unwrap_or(Scope { module: Some(module), this: Ty::Unknown, params: HashMap::new(), aliases: 0 });
+    pub(super) fn body_scope(
+        &self,
+        module: DefId,
+        this: Option<Scope>,
+        params: &[TypeParam],
+        bounds: &[(String, Vec<String>)],
+        generics: &[String],
+    ) -> Scope {
+        let mut scope = this.unwrap_or(Scope {
+            module: Some(module),
+            this: Ty::Unknown,
+            params: HashMap::new(),
+            aliases: 0,
+        });
         for g in generics {
-            let own = params.iter().filter(|p| p.name == *g).flat_map(|p| &p.bounds);
+            let own = params
+                .iter()
+                .filter(|p| p.name == *g)
+                .flat_map(|p| &p.bounds);
             let written = bounds.iter().filter(|(p, _)| p == g).flat_map(|(_, b)| b);
-            let traits: Vec<TraitRef> = own.chain(written).map(|b| self.trait_ref(module, b)).collect();
-            let bounded = if traits.is_empty() { Ty::Unknown } else { Ty::Bounds(traits) };
+            let traits: Vec<TraitRef> = own
+                .chain(written)
+                .map(|b| self.trait_ref(module, b))
+                .collect();
+            let bounded = if traits.is_empty() {
+                Ty::Unknown
+            } else {
+                Ty::Bounds(traits)
+            };
             let slot = scope.params.entry(g.clone()).or_insert(Ty::Unknown);
             *slot = std::mem::replace(slot, Ty::Unknown).or(bounded);
         }
@@ -208,7 +249,13 @@ impl Types<'_, '_> {
     pub(super) fn impl_scope(&self, i: usize) -> Scope {
         let imp = &self.c.impls[i];
         let block = imp.block;
-        let mut scope = self.body_scope(imp.module, None, &block.type_params, &block.where_clause, &imp.generics);
+        let mut scope = self.body_scope(
+            imp.module,
+            None,
+            &block.type_params,
+            &block.where_clause,
+            &imp.generics,
+        );
         scope.this = self.impl_target(&scope, i);
         scope
     }
@@ -217,7 +264,10 @@ impl Types<'_, '_> {
     pub(super) fn trait_scope(&self, t: DefId) -> Scope {
         let def = self.c.defs.get(t);
         let mut scope = self.body_scope(def.module, None, &[], &[], &[]);
-        scope.this = Ty::Bounds(vec![TraitRef { def: Some(t), name: def.name.clone() }]);
+        scope.this = Ty::Bounds(vec![TraitRef {
+            def: Some(t),
+            name: def.name.clone(),
+        }]);
         scope
     }
 
@@ -226,35 +276,67 @@ impl Types<'_, '_> {
         let args = imp.block.target_type_args.iter();
         match imp.self_def {
             Some(d) => Ty::Def(d, args.map(|a| self.written(scope, a)).collect()),
-            None => self.written(scope, &Type::Parameterized(imp.type_name.clone(), imp.block.target_type_args.clone())),
+            None => self.written(
+                scope,
+                &Type::Parameterized(imp.type_name.clone(), imp.block.target_type_args.clone()),
+            ),
         }
     }
 
     fn trait_ref(&self, module: DefId, name: &str) -> TraitRef {
         let base = super::collect::base_type_name(name);
         let segs: Vec<String> = base.split("::").map(str::to_string).collect();
-        let def = self.c.resolve_type_path(module, &segs).into_iter().find_map(|f| match f {
-            Found::Def(d) if self.c.trait_decls.contains_key(&d) => Some(d),
-            _ => None,
-        });
-        TraitRef { def, name: segs.last().cloned().unwrap_or_default() }
+        let def = self
+            .c
+            .resolve_type_path(module, &segs)
+            .into_iter()
+            .find_map(|f| match f {
+                Found::Def(d) if self.c.trait_decls.contains_key(&d) => Some(d),
+                _ => None,
+            });
+        TraitRef {
+            def,
+            name: segs.last().cloned().unwrap_or_default(),
+        }
     }
 
     /// The type `t` as written in `scope`.
     pub(super) fn written(&self, scope: &Scope, t: &Type) -> Ty {
-        let of = |ts: &[&Type]| ts.iter().map(|t| self.written(scope, t)).collect::<Vec<Ty>>();
+        let of = |ts: &[&Type]| {
+            ts.iter()
+                .map(|t| self.written(scope, t))
+                .collect::<Vec<Ty>>()
+        };
         match t {
             Type::Reference(t) | Type::MutableReference(t) => self.written(scope, t),
             Type::Vec(e) => Ty::vec(self.written(scope, e)),
             Type::Array(e, n) => Ty::Core(Type::Array(Box::new(hole(0)), *n), of(&[e])),
             Type::Option(e) => Ty::Core(Type::Option(Box::new(hole(0))), of(&[e])),
-            Type::Result(v, e) => Ty::Core(Type::Result(Box::new(hole(0)), Box::new(hole(1))), of(&[v, e])),
+            Type::Result(v, e) => Ty::Core(
+                Type::Result(Box::new(hole(0)), Box::new(hole(1))),
+                of(&[v, e]),
+            ),
             Type::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.written(scope, t)).collect()),
-            Type::FunctionPointer { params, return_type } | Type::ClosureTrait { params, return_type, .. } => {
-                let gives = return_type.as_ref().map_or(Ty::Unknown, |r| self.written(scope, r));
-                Ty::Callable(params.iter().map(|p| self.written(scope, p)).collect(), Box::new(gives))
+            Type::FunctionPointer {
+                params,
+                return_type,
             }
-            Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool | Type::String => Ty::Core(t.clone(), Vec::new()),
+            | Type::ClosureTrait {
+                params,
+                return_type,
+                ..
+            } => {
+                let gives = return_type
+                    .as_ref()
+                    .map_or(Ty::Unknown, |r| self.written(scope, r));
+                Ty::Callable(
+                    params.iter().map(|p| self.written(scope, p)).collect(),
+                    Box::new(gives),
+                )
+            }
+            Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool | Type::String => {
+                Ty::Core(t.clone(), Vec::new())
+            }
             Type::Parameterized(n, args) => self.named(scope, n, args),
             Type::Custom(n) => self.named(scope, n, &[]),
             Type::Generic(n) => scope.params.get(n).cloned().unwrap_or(Ty::Unknown),
@@ -273,7 +355,11 @@ impl Types<'_, '_> {
         if let Some(t) = scope.params.get(name) {
             return t.clone();
         }
-        let given = || args.iter().map(|a| self.written(scope, a)).collect::<Vec<Ty>>();
+        let given = || {
+            args.iter()
+                .map(|a| self.written(scope, a))
+                .collect::<Vec<Ty>>()
+        };
         let core = |name: &str| {
             let head = match args.is_empty() {
                 true => Type::Custom(name.to_string()),
@@ -288,11 +374,22 @@ impl Types<'_, '_> {
         match self.c.resolve_type_path(module, &segs).as_slice() {
             [Found::Def(d)] => match self.c.defs.get(*d).kind {
                 DefKind::Struct | DefKind::Enum => Ty::Def(*d, given()),
-                DefKind::Trait => Ty::Bounds(vec![TraitRef { def: Some(*d), name: self.c.defs.get(*d).name.clone() }]),
+                DefKind::Trait => Ty::Bounds(vec![TraitRef {
+                    def: Some(*d),
+                    name: self.c.defs.get(*d).name.clone(),
+                }]),
                 DefKind::TypeAlias if scope.aliases < 16 => match self.c.alias_types.get(d) {
                     Some(target) => {
                         let module = Some(self.c.defs.get(*d).module);
-                        self.written(&Scope { module, this: Ty::Unknown, params: HashMap::new(), aliases: scope.aliases + 1 }, target)
+                        self.written(
+                            &Scope {
+                                module,
+                                this: Ty::Unknown,
+                                params: HashMap::new(),
+                                aliases: scope.aliases + 1,
+                            },
+                            target,
+                        )
                     }
                     None => Ty::Unknown,
                 },
@@ -320,7 +417,11 @@ impl Types<'_, '_> {
         Scope {
             module: Some(self.c.defs.get(d).module),
             this: Ty::Def(d, args.to_vec()),
-            params: params.iter().enumerate().map(|(i, p)| (p.name.clone(), given(i))).collect(),
+            params: params
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (p.name.clone(), given(i)))
+                .collect(),
             aliases: 0,
         }
     }
@@ -330,15 +431,24 @@ impl Types<'_, '_> {
         let index = field.parse::<usize>().ok();
         match &self.pointed_at(value) {
             Ty::Def(d, args) => {
-                let Some(decl) = self.c.struct_decls.get(d) else { return Ty::Unknown };
-                let named = decl.fields.iter().find(|f| f.name == *field).map(|f| &f.field_type);
+                let Some(decl) = self.c.struct_decls.get(d) else {
+                    return Ty::Unknown;
+                };
+                let named = decl
+                    .fields
+                    .iter()
+                    .find(|f| f.name == *field)
+                    .map(|f| &f.field_type);
                 let placed = || decl.tuple_fields.as_ref()?.get(index?);
                 match named.or_else(placed) {
                     Some(t) => self.written(&self.declaration_scope(*d, args), t),
                     None => Ty::Unknown,
                 }
             }
-            Ty::Tuple(ts) => index.and_then(|i| ts.get(i)).cloned().unwrap_or(Ty::Unknown),
+            Ty::Tuple(ts) => index
+                .and_then(|i| ts.get(i))
+                .cloned()
+                .unwrap_or(Ty::Unknown),
             Ty::Open(o) => Ty::Open(OpenTy::Field(Box::new(o.clone()), field.to_string())),
             _ => Ty::Unknown,
         }
@@ -350,16 +460,25 @@ impl Types<'_, '_> {
         match value {
             Ty::Core(_, args) => {
                 let slot = constructor(name).and_then(|(_, slot)| slot);
-                slot.and_then(|i| args.get(i)).map(|t| (String::new(), t.clone())).into_iter().collect()
+                slot.and_then(|i| args.get(i))
+                    .map(|t| (String::new(), t.clone()))
+                    .into_iter()
+                    .collect()
             }
             Ty::Open(o) if constructor(name).is_some_and(|(_, slot)| slot == Some(0)) => {
-                vec![(String::new(), Ty::Open(OpenTy::Payload(Box::new(o.clone()))))]
+                vec![(
+                    String::new(),
+                    Ty::Open(OpenTy::Payload(Box::new(o.clone()))),
+                )]
             }
             Ty::Def(d, args) => {
                 let leaf = name.rsplit("::").next().unwrap_or(name);
                 let scope = self.declaration_scope(*d, args);
                 let declared = self.variant_payload(*d, leaf);
-                declared.iter().map(|(n, t)| (n.clone(), self.written(&scope, t))).collect()
+                declared
+                    .iter()
+                    .map(|(n, t)| (n.clone(), self.written(&scope, t)))
+                    .collect()
             }
             _ => Vec::new(),
         }
@@ -367,8 +486,13 @@ impl Types<'_, '_> {
 
     fn variant_payload(&self, d: DefId, leaf: &str) -> Vec<(String, Type)> {
         let decl = self.c.enum_decls.get(&d);
-        match decl.and_then(|e| e.variants.iter().find(|v| v.name == *leaf)).map(|v| &v.data) {
-            Some(EnumVariantData::Tuple(ts)) => ts.iter().map(|t| (String::new(), t.clone())).collect(),
+        match decl
+            .and_then(|e| e.variants.iter().find(|v| v.name == *leaf))
+            .map(|v| &v.data)
+        {
+            Some(EnumVariantData::Tuple(ts)) => {
+                ts.iter().map(|t| (String::new(), t.clone())).collect()
+            }
             Some(EnumVariantData::Struct(fs)) => fs.clone(),
             _ => Vec::new(),
         }
@@ -382,7 +506,11 @@ impl Types<'_, '_> {
                 let value = &self.pointed_at(value);
                 let over = |by: &str| self.core_result(value, by);
                 // `into_iter`, or `iter` of a type std declares only that for, gives an iterator; else the value is one
-                match over("into_iter").or_else(|| over("iter")).as_ref().unwrap_or(value) {
+                match over("into_iter")
+                    .or_else(|| over("iter"))
+                    .as_ref()
+                    .unwrap_or(value)
+                {
                     Ty::Core(_, args) if args.len() == 1 => args[0].clone(),
                     _ => Ty::Unknown,
                 }
@@ -395,7 +523,9 @@ impl Types<'_, '_> {
     pub(super) fn indexed(&self, value: &Ty) -> Ty {
         match value {
             Ty::Open(o) => Ty::Open(OpenTy::Element(Box::new(o.clone()))),
-            _ => self.core_result(value, "get").map_or(Ty::Unknown, |held| self.unwrapped(&held)),
+            _ => self
+                .core_result(value, "get")
+                .map_or(Ty::Unknown, |held| self.unwrapped(&held)),
         }
     }
 
@@ -414,9 +544,18 @@ impl Types<'_, '_> {
 
     fn core_callee(&self, f: CoreFn, this: Ty, args: &[Ty]) -> Callee {
         let mut params = open_params(&f.generics);
-        params.extend(args.iter().enumerate().map(|(i, t)| (format!("#{i}"), t.clone())));
+        params.extend(
+            args.iter()
+                .enumerate()
+                .map(|(i, t)| (format!("#{i}"), t.clone())),
+        );
         Callee {
-            scope: Scope { module: None, this, params, aliases: 0 },
+            scope: Scope {
+                module: None,
+                this,
+                params,
+                aliases: 0,
+            },
             target: None,
             params: f.params.into_iter().map(|t| (String::new(), t)).collect(),
             ret: f.ret,
@@ -428,8 +567,20 @@ impl Types<'_, '_> {
         match value {
             Ty::Core(head, args) => match self.core.pointee(head) {
                 Some(t) => {
-                    let params = args.iter().enumerate().map(|(i, t)| (format!("#{i}"), t.clone())).collect();
-                    let target = self.written(&Scope { module: None, this: Ty::Unknown, params, aliases: 0 }, &t);
+                    let params = args
+                        .iter()
+                        .enumerate()
+                        .map(|(i, t)| (format!("#{i}"), t.clone()))
+                        .collect();
+                    let target = self.written(
+                        &Scope {
+                            module: None,
+                            this: Ty::Unknown,
+                            params,
+                            aliases: 0,
+                        },
+                        &t,
+                    );
                     self.pointed_at(&target)
                 }
                 None => value.clone(),
@@ -443,7 +594,9 @@ impl Types<'_, '_> {
         match value {
             Ty::Core(head, args) => match self.core.method(head, method) {
                 Some(f) => Some(self.core_callee(f, value.clone(), args)),
-                None => Some(self.pointed_at(value)).filter(|t| t != value).and_then(|t| self.method(&t, method)),
+                None => Some(self.pointed_at(value))
+                    .filter(|t| t != value)
+                    .and_then(|t| self.method(&t, method)),
             },
             Ty::Def(d, args) => self.program_method(*d, args, method),
             Ty::Bounds(traits) => {
@@ -473,19 +626,27 @@ impl Types<'_, '_> {
                 (Some(f), of_trait) => {
                     let mut callee = self.impl_fn(*f, i)?;
                     let target = &imp.block.target_type_args;
-                    target.iter().zip(args).for_each(|(t, a)| fix(t, a, &mut callee.scope.params));
+                    target
+                        .iter()
+                        .zip(args)
+                        .for_each(|(t, a)| fix(t, a, &mut callee.scope.params));
                     if of_trait.is_none() && imp.trait_name.is_none() {
                         return Some(callee); // an inherent method wins
                     }
                     found.push(callee);
                 }
-                (None, Some(t)) => found.extend(self.trait_method(t, &Ty::Def(d, args.to_vec()), method)),
+                (None, Some(t)) => {
+                    found.extend(self.trait_method(t, &Ty::Def(d, args.to_vec()), method))
+                }
                 (None, None) => {}
             }
         }
         // two traits that declare one result agree on what the call gives
         let ret = found.first()?.ret.clone();
-        found.iter().all(|c| c.ret == ret).then(|| found.swap_remove(0))
+        found
+            .iter()
+            .all(|c| c.ret == ret)
+            .then(|| found.swap_remove(0))
     }
 
     fn trait_method(&self, t: DefId, this: &Ty, method: &str) -> Option<Callee> {
@@ -506,9 +667,16 @@ impl Types<'_, '_> {
     }
 
     /// The trait among `traits` and the traits they require that declares `method`.
-    fn declaring(&self, traits: &[TraitRef], method: &str, seen: &mut Vec<DefId>) -> Option<TraitRef> {
+    fn declaring(
+        &self,
+        traits: &[TraitRef],
+        method: &str,
+        seen: &mut Vec<DefId>,
+    ) -> Option<TraitRef> {
         for t in traits {
-            let Some((d, decl)) = t.def.and_then(|d| Some((d, self.c.trait_decls.get(&d)?))) else { continue };
+            let Some((d, decl)) = t.def.and_then(|d| Some((d, self.c.trait_decls.get(&d)?))) else {
+                continue;
+            };
             if seen.contains(&d) {
                 continue;
             }
@@ -517,13 +685,22 @@ impl Types<'_, '_> {
                 return Some(t.clone());
             }
             let module = self.c.defs.get(d).module;
-            let required: Vec<TraitRef> = decl.supertraits.iter().map(|s| self.trait_ref(module, s)).collect();
+            let required: Vec<TraitRef> = decl
+                .supertraits
+                .iter()
+                .map(|s| self.trait_ref(module, s))
+                .collect();
             if let Some(found) = self.declaring(&required, method, seen) {
                 return Some(found);
             }
         }
         // a trait of another file is the one, when the traits seen here are not and no other can be
-        match traits.iter().filter(|t| t.def.is_none()).collect::<Vec<_>>().as_slice() {
+        match traits
+            .iter()
+            .filter(|t| t.def.is_none())
+            .collect::<Vec<_>>()
+            .as_slice()
+        {
             [only] => Some((*only).clone()),
             _ => None,
         }
@@ -534,7 +711,9 @@ impl Types<'_, '_> {
         match value {
             Ty::Def(d, _) => Some(ReceiverTy::Def(*d)),
             Ty::Core(head, _) => match self.pointed_at(value) {
-                t if t != *value && self.core.method(head, method).is_none() => self.receiver(&t, method),
+                t if t != *value && self.core.method(head, method).is_none() => {
+                    self.receiver(&t, method)
+                }
                 _ => Some(ReceiverTy::Core(head.clone())),
             },
             Ty::Open(o) => Some(ReceiverTy::Open(o.clone())),
@@ -568,7 +747,9 @@ impl Types<'_, '_> {
         let mut callee = self.free_fn(self.c.decls.get(&f)?, imp.module);
         callee.scope.params.extend(open_params(&imp.generics));
         callee.scope.this = self.impl_target(&callee.scope, i);
-        callee.target = imp.self_def.map(|d| (d, imp.block.target_type_args.clone()));
+        callee.target = imp
+            .self_def
+            .map(|d| (d, imp.block.target_type_args.clone()));
         Some(callee)
     }
 
@@ -577,21 +758,35 @@ impl Types<'_, '_> {
         let def = self.c.defs.get(id);
         let built = |d: DefId, payload: Vec<(String, Type)>| {
             let scope = self.declaration_scope(d, &[]);
-            Callee { target: Some((d, self.own_params(d))), scope, params: payload, ret: Some(Type::Custom("Self".into())) }
+            Callee {
+                target: Some((d, self.own_params(d))),
+                scope,
+                params: payload,
+                ret: Some(Type::Custom("Self".into())),
+            }
         };
         match def.kind {
-            DefKind::Fn | DefKind::ExternFn => Some(self.free_fn(self.c.decls.get(&id)?, def.module)),
+            DefKind::Fn | DefKind::ExternFn => {
+                Some(self.free_fn(self.c.decls.get(&id)?, def.module))
+            }
             DefKind::AssocFn { owner } => self.impl_fn(id, self.impl_of(owner)?),
             // `Grid::set(g, c)`: the receiver is the first argument
             DefKind::Method { owner } => {
                 let mut callee = self.impl_fn(id, self.impl_of(owner)?)?;
-                callee.params.insert(0, ("self".into(), Type::Custom("Self".into())));
+                callee
+                    .params
+                    .insert(0, ("self".into(), Type::Custom("Self".into())));
                 Some(callee)
             }
-            DefKind::Variant { owner } => Some(built(owner, self.variant_payload(owner, &def.name))),
+            DefKind::Variant { owner } => {
+                Some(built(owner, self.variant_payload(owner, &def.name)))
+            }
             DefKind::Struct => {
                 let fields = self.c.struct_decls.get(&id)?.tuple_fields.iter().flatten();
-                Some(built(id, fields.map(|t| (String::new(), t.clone())).collect()))
+                Some(built(
+                    id,
+                    fields.map(|t| (String::new(), t.clone())).collect(),
+                ))
             }
             _ => None,
         }
@@ -608,7 +803,10 @@ impl Types<'_, '_> {
             (_, Some(e)) => e.type_params.as_slice(),
             _ => &[],
         };
-        params.iter().map(|p| Type::Custom(p.name.clone())).collect()
+        params
+            .iter()
+            .map(|p| Type::Custom(p.name.clone()))
+            .collect()
     }
 
     /// `Name { field: value, .. }` as a call: each field is a parameter.
@@ -618,15 +816,28 @@ impl Types<'_, '_> {
         let segs: Vec<String> = name.split("::").map(str::to_string).collect();
         let id = match &ty {
             Ty::Def(d, _) => Some(*d),
-            _ => scope.module.and_then(|m| match self.c.lookup_path_value(m, &segs).as_slice() {
-                [Found::Def(d)] => Some(*d),
-                _ => None,
-            }),
+            _ => scope
+                .module
+                .and_then(|m| match self.c.lookup_path_value(m, &segs).as_slice() {
+                    [Found::Def(d)] => Some(*d),
+                    _ => None,
+                }),
         };
         let Some(id) = id else { return (ty, None) };
-        let Some(mut callee) = self.function(id) else { return (ty, None) };
-        if let Some(s) = self.c.struct_decls.get(&id).filter(|s| s.tuple_fields.is_none()) {
-            callee.params = s.fields.iter().map(|f| (f.name.clone(), f.field_type.clone())).collect();
+        let Some(mut callee) = self.function(id) else {
+            return (ty, None);
+        };
+        if let Some(s) = self
+            .c
+            .struct_decls
+            .get(&id)
+            .filter(|s| s.tuple_fields.is_none())
+        {
+            callee.params = s
+                .fields
+                .iter()
+                .map(|f| (f.name.clone(), f.field_type.clone()))
+                .collect();
         }
         (ty, Some(callee))
     }
@@ -652,7 +863,11 @@ impl Types<'_, '_> {
         let def = self.c.defs.get(id);
         match def.kind {
             DefKind::Fn | DefKind::ExternFn => self.function(id).map_or(Ty::Unknown, |f| {
-                let takes = f.params.iter().map(|(_, t)| self.written(&f.scope, t)).collect();
+                let takes = f
+                    .params
+                    .iter()
+                    .map(|(_, t)| self.written(&f.scope, t))
+                    .collect();
                 Ty::Callable(takes, Box::new(self.result(f)))
             }),
             DefKind::Variant { owner } => Ty::Def(owner, Vec::new()),
@@ -666,12 +881,22 @@ impl Types<'_, '_> {
 
     /// `t` as an item of `module` outside any function writes it.
     fn free_scope(&self, module: DefId, t: &Type) -> Ty {
-        self.written(&Scope { module: Some(module), this: Ty::Unknown, params: HashMap::new(), aliases: 0 }, t)
+        self.written(
+            &Scope {
+                module: Some(module),
+                this: Ty::Unknown,
+                params: HashMap::new(),
+                aliases: 0,
+            },
+            t,
+        )
     }
 
     /// The type argument `i` (the parameter `label` names) is declared to have, as far as the arguments before it fix it.
     pub(super) fn expected(&self, callee: &Callee, i: usize, label: Option<&str>) -> Ty {
-        callee.param(i, label).map_or(Ty::Unknown, |t| self.written(&callee.scope, t))
+        callee
+            .param(i, label)
+            .map_or(Ty::Unknown, |t| self.written(&callee.scope, t))
     }
 
     /// Argument `i` has the type `got`.
@@ -684,16 +909,36 @@ impl Types<'_, '_> {
     /// The type of the call's value, once its arguments are known.
     pub(super) fn result(&self, mut callee: Callee) -> Ty {
         if let Some((d, args)) = callee.target.take() {
-            callee.scope.this = Ty::Def(d, args.iter().map(|a| self.written(&callee.scope, a)).collect());
+            callee.scope.this = Ty::Def(
+                d,
+                args.iter()
+                    .map(|a| self.written(&callee.scope, a))
+                    .collect(),
+            );
         }
-        callee.ret.as_ref().map_or(Ty::Unknown, |r| self.written(&callee.scope, r))
+        callee
+            .ret
+            .as_ref()
+            .map_or(Ty::Unknown, |r| self.written(&callee.scope, r))
     }
 
     /// `value` after a call of its method: an argument can fix what an empty container holds (`xs.push(row)`).
     pub(super) fn refined(&self, value: &Ty, callee: &Callee) -> Ty {
-        let Ty::Core(head, args) = value else { return value.clone() };
-        let learned = |i: usize| callee.scope.params.get(&format!("#{i}")).cloned().unwrap_or(Ty::Unknown);
-        let args = args.iter().enumerate().map(|(i, a)| a.clone().or(learned(i)));
+        let Ty::Core(head, args) = value else {
+            return value.clone();
+        };
+        let learned = |i: usize| {
+            callee
+                .scope
+                .params
+                .get(&format!("#{i}"))
+                .cloned()
+                .unwrap_or(Ty::Unknown)
+        };
+        let args = args
+            .iter()
+            .enumerate()
+            .map(|(i, a)| a.clone().or(learned(i)));
         Ty::Core(head.clone(), args.collect())
     }
 }

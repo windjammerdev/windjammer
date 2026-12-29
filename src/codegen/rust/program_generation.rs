@@ -278,7 +278,10 @@ impl<'ast> CodeGenerator<'ast> {
     ) -> String {
         let mut imports = String::new();
         let mut body = String::new();
-        self.receiver_types = analyzed.first().map(|f| f.receiver_types.clone()).unwrap_or_default();
+        self.receiver_types = analyzed
+            .first()
+            .map(|f| f.receiver_types.clone())
+            .unwrap_or_default();
 
         // PRE-PASS: Structs that transitively contain trait objects must not auto-derive Debug/Clone.
         // Must run before `collect_partial_eq_types` (which calls `infer_derivable_traits`).

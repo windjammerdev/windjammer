@@ -58,8 +58,8 @@ pub use signature_registry::{install_layer_store, shared_entry, FunctionSignatur
 
 mod callee_links;
 mod core_types;
-pub use core_types::{call_facts, shared_core_surface, StdCoreTypes};
 pub use callee_links::LOCAL_CALLEE;
+pub use core_types::{call_facts, shared_core_surface, StdCoreTypes};
 
 pub use cache_locality::{
     cache_locality_json_report, AccessPatternKind, AoSoACandidate, CacheLocalityAnalysis,

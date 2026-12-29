@@ -538,7 +538,9 @@ pub fn pointee(ty: &crate::parser::ast::types::Type) -> Option<&crate::parser::a
     use crate::parser::ast::types::Type;
     match ty {
         Type::Reference(t) | Type::MutableReference(t) => pointee(t),
-        Type::Parameterized(name, args) if matches!(type_name_leaf(name), "Box" | "Rc" | "Arc") => args.first(),
+        Type::Parameterized(name, args) if matches!(type_name_leaf(name), "Box" | "Rc" | "Arc") => {
+            args.first()
+        }
         _ => None,
     }
 }

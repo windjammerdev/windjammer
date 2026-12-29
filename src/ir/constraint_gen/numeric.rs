@@ -231,7 +231,9 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     // unknown type names no method.
                     let ty = receiver_type.as_deref()?;
                     let of_trait = self.registry?.trait_method_of(ty, method);
-                    if let Some(sig) = of_trait.filter(|s| s.param_ownership.len() == arguments.len() + 1) {
+                    if let Some(sig) =
+                        of_trait.filter(|s| s.param_ownership.len() == arguments.len() + 1)
+                    {
                         return Some(sig);
                     }
                     self.resolve_callee_signature(method, arguments.len())

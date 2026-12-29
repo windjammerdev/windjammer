@@ -197,7 +197,13 @@ impl Interpreter {
         let script_root = all[0].module_path.is_empty()
             && !crate::module_system::project::is_crate_root_entry(&all[0].file);
         let resolve = || {
-            crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root, &crate::analyzer::StdCoreTypes)
+            crate::resolve::resolve_program_script(
+                &inputs,
+                &dep_names,
+                own.as_deref(),
+                script_root,
+                &crate::analyzer::StdCoreTypes,
+            )
         };
         // every test of a run loads the same project: one resolve serves them all (`parse_share.rs`)
         let resolved: std::sync::Arc<ResolvedProgram<'static>> = match self.parse_share.clone() {

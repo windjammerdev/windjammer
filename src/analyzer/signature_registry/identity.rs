@@ -300,7 +300,10 @@ impl SignatureRegistry {
             let base = path.split('<').next().unwrap_or(path);
             base.rsplit("::").next().unwrap_or(base).trim().to_string()
         };
-        self.type_traits.entry(leaf(ty)).or_default().insert(leaf(trait_name));
+        self.type_traits
+            .entry(leaf(ty))
+            .or_default()
+            .insert(leaf(trait_name));
     }
 
     /// [`Self::record_trait_of`] for every impl and trait among `items`, nested modules included.
@@ -313,7 +316,9 @@ impl SignatureRegistry {
                     of.for_each(|t| self.record_trait_of(&block.type_name, t));
                 }
                 Item::Trait { decl, .. } => {
-                    decl.supertraits.iter().for_each(|t| self.record_trait_of(&decl.name, t));
+                    decl.supertraits
+                        .iter()
+                        .for_each(|t| self.record_trait_of(&decl.name, t));
                 }
                 Item::Mod { items, .. } => self.record_traits_of(items),
                 _ => {}

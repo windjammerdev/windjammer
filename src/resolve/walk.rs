@@ -5,11 +5,11 @@ use super::def::{DefId, DefKind};
 use super::lookup::{Found, Ns};
 use super::paths::Ctx;
 use super::res::{full_path, CallKind, CallResolution, ExprKey, FnRef, OpenTy, Reason, Res};
+use super::res::{AmbiguousMethod, ExtensionCall, ExtensionCallKind, OpenTraitCall};
 use super::value_types::{Callee, CoreTypes, Scope, Ty, Types};
 use crate::parser::ast::core::{EnumPatternBinding, Expression, MatchArm, Pattern, Statement};
-use crate::parser::ast::operators::{BinaryOp, UnaryOp};
-use super::res::{AmbiguousMethod, ExtensionCall, ExtensionCallKind, OpenTraitCall};
 use crate::parser::ast::literals::Literal;
+use crate::parser::ast::operators::{BinaryOp, UnaryOp};
 use crate::parser::Type;
 use std::collections::{HashMap, HashSet};
 
@@ -82,7 +82,9 @@ fn body_scope(types: &Types<'_, '_>, body: &Body<'_>) -> Scope {
         (None, None) => None,
     };
     let decl = body.owner.and_then(|o| types.c.decls.get(&o));
-    let (params, bounds) = decl.map_or((&[][..], &[][..]), |d| (d.type_params.as_slice(), d.where_clause.as_slice()));
+    let (params, bounds) = decl.map_or((&[][..], &[][..]), |d| {
+        (d.type_params.as_slice(), d.where_clause.as_slice())
+    });
     types.body_scope(body.module, around, params, bounds, &body.generics)
 }
 
@@ -160,7 +162,9 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
 
     /// More is known of what `e` holds, when it is a local (`let mut rows = []`, then `rows.push(row)`).
     fn learn(&mut self, e: &Expression<'_>, ty: Ty) {
-        let Expression::Identifier { name, .. } = e else { return };
+        let Expression::Identifier { name, .. } = e else {
+            return;
+        };
         if let Some(known) = self.types.iter_mut().rev().find_map(|m| m.get_mut(name)) {
             *known = std::mem::replace(known, Ty::Unknown).or(ty);
         }
@@ -185,7 +189,13 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
 
     /// `x.m(..)` where the type of `x` (whatever expression it is) has no inherent `m` and two traits in scope provide
     /// one (E0034).
-    fn check_ambiguous(&mut self, call: &Expression<'_>, object: &Expression<'_>, of: &Ty, method: &str) {
+    fn check_ambiguous(
+        &mut self,
+        call: &Expression<'_>,
+        object: &Expression<'_>,
+        of: &Ty,
+        method: &str,
+    ) {
         let ty = match of {
             Ty::Def(ty, _) => *ty,
             // the type is not one the program declares: the running program knows it
@@ -309,7 +319,12 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
                 }
                 self.bind_pattern(pattern, &ty);
             }
-            Statement::Const { name, value, type_, .. } | Statement::Static { name, value, type_, .. } => {
+            Statement::Const {
+                name, value, type_, ..
+            }
+            | Statement::Static {
+                name, value, type_, ..
+            } => {
                 self.expr(value);
                 let ty = self.written(type_);
                 self.bind(name);
@@ -341,7 +356,9 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             }
             Statement::Match { value, arms, .. } => {
                 let of = self.expr(value);
-                return arms.iter().fold(Ty::Unknown, |ty, arm| ty.or(self.arm(arm, &of)));
+                return arms
+                    .iter()
+                    .fold(Ty::Unknown, |ty, arm| ty.or(self.arm(arm, &of)));
             }
             Statement::For {
                 pattern,
@@ -465,20 +482,30 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         let mut first = None;
         for (i, (label, a)) in args.iter().enumerate() {
             let label = label.as_deref();
-            let expected = callee.as_ref().map_or(Ty::Unknown, |c| self.types_of.expected(c, i, label));
+            let expected = callee
+                .as_ref()
+                .map_or(Ty::Unknown, |c| self.types_of.expected(c, i, label));
             let got = self.expr_as(a, &expected);
             if let Some(c) = &mut callee {
                 self.types_of.given(c, i, label, &got);
             }
             first.get_or_insert(got);
         }
-        (callee.map_or(Ty::Unknown, |c| self.types_of.result(c)), first)
+        (
+            callee.map_or(Ty::Unknown, |c| self.types_of.result(c)),
+            first,
+        )
     }
 
     /// `e` where a value of type `expected` stands: a closure's parameters have the types its taker declares.
     fn expr_as(&mut self, e: &Expression<'_>, expected: &Ty) -> Ty {
         match (e, expected) {
-            (Expression::Closure { parameters, body, .. }, Ty::Callable(takes, _)) => self.closure(parameters, body, takes),
+            (
+                Expression::Closure {
+                    parameters, body, ..
+                },
+                Ty::Callable(takes, _),
+            ) => self.closure(parameters, body, takes),
             _ => self.expr(e),
         }
     }
@@ -488,10 +515,15 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             let mut taken = Vec::new();
             for (i, p) in parameters.iter().enumerate() {
                 // a typed parameter is written `name: type` (`f: fn(int) -> int`), a taken-apart one `(a, b)`
-                let (name, written) = p.split_once(':').map_or((p.as_str(), None), |(n, t)| (n, Some(t.trim())));
+                let (name, written) = p
+                    .split_once(':')
+                    .map_or((p.as_str(), None), |(n, t)| (n, Some(t.trim())));
                 let expected = takes.get(i).cloned().unwrap_or(Ty::Unknown);
                 let ty = match written {
-                    Some(t) => w.types_of.named(&w.scope, t.trim_start_matches(['&', ' ']), &[]).or(expected),
+                    Some(t) => w
+                        .types_of
+                        .named(&w.scope, t.trim_start_matches(['&', ' ']), &[])
+                        .or(expected),
                     None => expected,
                 };
                 match p.trim().strip_prefix('(').and_then(|p| p.strip_suffix(')')) {
@@ -543,21 +575,27 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
                 }
                 let of = match object {
                     // `7.put(c)`: a number that nothing else gives a type is an `int` or a `float`
-                    Expression::Literal { value: Literal::Int(_), .. } => Ty::Core(Type::Int, Vec::new()),
-                    Expression::Literal { value: Literal::Float(_), .. } => Ty::Core(Type::Float, Vec::new()),
+                    Expression::Literal {
+                        value: Literal::Int(_),
+                        ..
+                    } => Ty::Core(Type::Int, Vec::new()),
+                    Expression::Literal {
+                        value: Literal::Float(_),
+                        ..
+                    } => Ty::Core(Type::Float, Vec::new()),
                     _ => self.expr(object),
                 };
                 self.check_ambiguous(e, object, &of, method);
                 self.method_call(e, method, arguments.len(), location);
                 let ty = self.types_of.receiver(&of, method);
-                let names_module = matches!(object, Expression::Identifier { name, .. } if !self.is_value(name));
+                let names_module =
+                    matches!(object, Expression::Identifier { name, .. } if !self.is_value(name));
                 if let Some(call) = self
                     .out
                     .last_mut()
                     .filter(|_| ty.is_some() || !names_module)
                 {
-                    call.receiver =
-                        Some((ExprKey(*object as *const Expression<'_> as usize), ty));
+                    call.receiver = Some((ExprKey(*object as *const Expression<'_> as usize), ty));
                 }
                 self.method_value(object, of, method, arguments)
             }
@@ -572,7 +610,13 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
     }
 
     /// The type of `of.method(args)`.
-    fn method_value(&mut self, object: &Expression<'_>, of: Ty, method: &str, args: &Args<'_>) -> Ty {
+    fn method_value(
+        &mut self,
+        object: &Expression<'_>,
+        of: Ty,
+        method: &str,
+        args: &Args<'_>,
+    ) -> Ty {
         let Some(mut callee) = self.types_of.method(&of, method) else {
             self.arguments(None, args);
             return self.types_of.undeclared_method(of, method);
@@ -590,15 +634,31 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
     fn expr_children(&mut self, e: &Expression<'_>) -> Ty {
         match e {
             Expression::Literal { value, .. } => return literal(value),
-            Expression::Binary { left, op, right, .. } => {
+            Expression::Binary {
+                left, op, right, ..
+            } => {
                 let ty = self.expr(left);
                 self.expr(right);
                 return match (op, ty) {
-                    (BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge | BinaryOp::And | BinaryOp::Or, _) => {
-                        Ty::Core(Type::Bool, Vec::new())
-                    }
+                    (
+                        BinaryOp::Eq
+                        | BinaryOp::Ne
+                        | BinaryOp::Lt
+                        | BinaryOp::Le
+                        | BinaryOp::Gt
+                        | BinaryOp::Ge
+                        | BinaryOp::And
+                        | BinaryOp::Or,
+                        _,
+                    ) => Ty::Core(Type::Bool, Vec::new()),
                     // arithmetic on numbers and text gives what its operands are
-                    (_, Ty::Core(t @ (Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::String), args)) => Ty::Core(t, args),
+                    (
+                        _,
+                        Ty::Core(
+                            t @ (Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::String),
+                            args,
+                        ),
+                    ) => Ty::Core(t, args),
                     _ => Ty::Unknown,
                 };
             }
@@ -685,7 +745,9 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
 
     /// The one type of all elements of a list.
     fn elements(&mut self, elements: &[&Expression<'_>]) -> Ty {
-        elements.iter().fold(Ty::Unknown, |ty, x| ty.or(self.expr(x)))
+        elements
+            .iter()
+            .fold(Ty::Unknown, |ty, x| ty.or(self.expr(x)))
     }
 
     /// A free function or `mod::f` used as a value.
@@ -699,7 +761,11 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         match res {
             Res::Def(id) => {
                 if matches!(self.c.defs.get(id).kind, DefKind::Fn | DefKind::ExternFn) {
-                    self.refs.push(FnRef { enclosing: self.body.owner, def: id, location: e.location() });
+                    self.refs.push(FnRef {
+                        enclosing: self.body.owner,
+                        def: id,
+                        location: e.location(),
+                    });
                 }
                 self.types_of.item(id)
             }
@@ -754,7 +820,14 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             } else {
                 self.c.resolve_free(&self.ctx, name)
             };
-            self.push_with_callee(call, callee, CallKind::Free, name.clone(), argc, res.clone());
+            self.push_with_callee(
+                call,
+                callee,
+                CallKind::Free,
+                name.clone(),
+                argc,
+                res.clone(),
+            );
             let calls_value = self.is_value(name);
             if let Some(pushed) = self.out.last_mut() {
                 pushed.calls_value = calls_value;
@@ -766,7 +839,14 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         }
         let segs: Vec<&str> = name.split("::").collect();
         let res = self.c.resolve_path(&self.ctx, &segs);
-        self.push_with_callee(call, callee, CallKind::Path, name.clone(), argc, res.clone());
+        self.push_with_callee(
+            call,
+            callee,
+            CallKind::Path,
+            name.clone(),
+            argc,
+            res.clone(),
+        );
         Named::Item(res)
     }
 
@@ -792,13 +872,17 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             Some(callee) => self.arguments(Some(callee), args).0,
             None if self.types_of.pointer_made_by(&path, Ty::Unknown).is_some() => {
                 let (_, first) = self.arguments(None, args);
-                self.types_of.pointer_made_by(&path, first.unwrap_or(Ty::Unknown)).unwrap_or(Ty::Unknown)
+                self.types_of
+                    .pointer_made_by(&path, first.unwrap_or(Ty::Unknown))
+                    .unwrap_or(Ty::Unknown)
             }
             None => {
                 let (_, first) = self.arguments(None, args);
                 match outside {
                     true => Ty::Open(OpenTy::ResultOf(path)),
-                    false => Ty::constructed(&path, first.unwrap_or(Ty::Unknown)).unwrap_or(Ty::Unknown),
+                    false => {
+                        Ty::constructed(&path, first.unwrap_or(Ty::Unknown)).unwrap_or(Ty::Unknown)
+                    }
                 }
             }
         }
@@ -807,9 +891,23 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
     /// `fs.write(..)` with `use std::fs` (or a program module `util.save()`): the same call as `fs::write(..)` / `util::save()`,
     /// resolved the same way, so every pass that reads calls (effects, taint) sees one spelling. Only when the receiver is a name
     /// in scope that is not a local, and the path resolves outside the program (std, runtime) or to a function.
-    fn module_dot_call(&mut self, e: &Expression<'_>, object: &Expression<'_>, method: &str, argc: usize) -> Option<Res> {
-        let Expression::Identifier { name, .. } = object else { return None };
-        if name.contains("::") || self.is_local(name) || self.c.lookup(self.ctx.module, name, super::Ns::Type).is_empty() {
+    fn module_dot_call(
+        &mut self,
+        e: &Expression<'_>,
+        object: &Expression<'_>,
+        method: &str,
+        argc: usize,
+    ) -> Option<Res> {
+        let Expression::Identifier { name, .. } = object else {
+            return None;
+        };
+        if name.contains("::")
+            || self.is_local(name)
+            || self
+                .c
+                .lookup(self.ctx.module, name, super::Ns::Type)
+                .is_empty()
+        {
             return None;
         }
         let res = self.c.resolve_path(&self.ctx, &[name.as_str(), method]);
@@ -819,7 +917,13 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             _ => false,
         };
         if is_module_fn {
-            self.push(e, CallKind::Path, format!("{name}::{method}"), argc, res.clone());
+            self.push(
+                e,
+                CallKind::Path,
+                format!("{name}::{method}"),
+                argc,
+                res.clone(),
+            );
         }
         is_module_fn.then_some(res)
     }

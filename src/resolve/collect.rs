@@ -418,7 +418,13 @@ impl<'a> Collected<'a> {
         self.add_name(module, &decl.name, id);
     }
 
-    fn collect_enum(&mut self, module: DefId, mp: &str, decl: &'a EnumDecl, loc: &Option<Location>) {
+    fn collect_enum(
+        &mut self,
+        module: DefId,
+        mp: &str,
+        decl: &'a EnumDecl,
+        loc: &Option<Location>,
+    ) {
         let id = self.alloc_in(module, DefKind::Enum, &decl.name, mp, loc);
         self.enum_decls.insert(id, decl);
         self.defs_mut(id).is_pub = decl.is_pub;

@@ -47,7 +47,11 @@ impl SignatureRegistry {
             if declared.is_some() {
                 return declared;
             }
-            let new: Vec<String> = traits.into_iter().filter(|t| !known.contains(t)).cloned().collect();
+            let new: Vec<String> = traits
+                .into_iter()
+                .filter(|t| !known.contains(t))
+                .cloned()
+                .collect();
             known.extend(new);
             next += 1;
         }
