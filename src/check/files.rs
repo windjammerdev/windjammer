@@ -28,11 +28,21 @@ pub fn collect_scoped(path: &Path, no_ignore: bool) -> Result<(Vec<PathBuf>, sup
 fn program_of(entry: &Path) -> Vec<PathBuf> {
     use crate::module_system::{project, script_modules, sources};
     let mut out: Vec<PathBuf> = Vec::new();
-    if let Some(manifest) = project::find_manifest_dir(entry).filter(|_| entry.file_name().is_some_and(|n| n == "main.wj" || n == "lib.wj")) {
+    if let Some(manifest) = project::find_manifest_dir(entry).filter(|_| {
+        entry
+            .file_name()
+            .is_some_and(|n| n == "main.wj" || n == "lib.wj")
+    }) {
         let root = project::source_root_for(entry, Some(&manifest));
-        out.extend(sources::program_sources(&root, entry).unwrap_or_default().into_iter().map(|f| f.file));
+        out.extend(
+            sources::program_sources(&root, entry)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|f| f.file),
+        );
     }
-    let mut seen: std::collections::HashSet<PathBuf> = out.iter().map(|f| script_modules::canon(f)).collect();
+    let mut seen: std::collections::HashSet<PathBuf> =
+        out.iter().map(|f| script_modules::canon(f)).collect();
     let reached = script_modules::reached_files(entry);
     // a script that reaches its package's crate is checked in it, as the interpreter runs it (`sources::package_crate_modules`)
     let crate_modules = sources::package_crate_modules(entry, &reached).unwrap_or_default();
