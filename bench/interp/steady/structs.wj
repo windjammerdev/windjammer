@@ -1,0 +1,53 @@
+// Method calls on a small Copy struct: `size` steps of an accumulating vector, offset by the seed.
+use std::env
+use std::time::Instant
+
+const P: int = 1000000007
+
+fn fold(h: int, v: int) -> int {
+    (h * 31 + v % P + P) % P
+}
+
+struct V2 {
+    x: int,
+    y: int,
+}
+
+impl V2 {
+    fn add(self, o: V2) -> V2 {
+        V2 { x: self.x + o.x, y: self.y + o.y }
+    }
+    fn dot(self, o: V2) -> int {
+        self.x * o.x + self.y * o.y
+    }
+}
+
+fn kernel(size: int, seed: int) -> int {
+    let start = seed % 1000
+    let mut acc = V2 { x: start, y: 0 }
+    let mut s = 0
+    let mut i = 0
+    while i < size {
+        let v = V2 { x: i % 13, y: i % 7 }
+        acc = acc.add(v)
+        s += acc.dot(v) % 1000
+        i += 1
+    }
+    fold(fold(fold(seed, acc.x), acc.y), s)
+}
+
+fn main() {
+    let args = env::args()
+    let iters = args[1].parse::<int>() ?? 0
+    let size = args[2].parse::<int>() ?? 0
+    let mut seed = args[3].parse::<int>() ?? 0
+    let mut k = 1
+    while k <= iters {
+        let t0 = Instant::now()
+        seed = kernel(size, seed)
+        let ns = t0.elapsed().as_nanos()
+        eprintln("ITER_NS ${k} ${ns} ${seed}")
+        k += 1
+    }
+    println("${seed}")
+}

@@ -71,7 +71,12 @@ static SINKS: &[(&str, &[SinkUse])] = &[
     ("fs::rename", &[u(FsWrite, P0), u(FsWrite, Res::Arg(1))]),
     // changing the working directory changes what every relative path means
     ("fs::set_current_dir", &[u(EnvWrite, Res::Fixed("cwd"))]),
-    ("db::connect", &[u(FsWrite, P0)]),
+    // a connection may open other database files (`ATTACH`, `VACUUM INTO`), each asked of the grant when SQLite prepares
+    // the statement, which makes a compiled program install its grant
+    (
+        "db::connect",
+        &[u(FsWrite, P0), u(FsWrite, Res::ScopeOptional)],
+    ),
     // environment
     ("env::var", &[u(EnvRead, P0)]),
     ("env::get", &[u(EnvRead, P0)]),
@@ -288,6 +293,12 @@ pub fn is_not_sink(path: &str) -> bool {
             None => return false,
         }
     }
+}
+
+/// Every row of the sink table (path, uses).
+#[cfg(test)]
+pub(crate) fn rows() -> impl Iterator<Item = (&'static str, &'static [SinkUse])> {
+    SINKS.iter().map(|(n, u)| (*n, *u))
 }
 
 /// Every path in the sink table (the audits compare it with the runtimes).
