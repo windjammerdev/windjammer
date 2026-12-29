@@ -38,7 +38,9 @@ pub(super) fn sibling_programs(files: &[PathBuf]) -> Vec<crate::parser::Program<
         .iter()
         .filter_map(|f| {
             let source = std::fs::read_to_string(f).ok()?;
-            super::parse_wj_source(f, &source).ok().map(|(_, program)| program)
+            super::parse_wj_source(f, &source)
+                .ok()
+                .map(|(_, program)| program)
         })
         .collect()
 }
