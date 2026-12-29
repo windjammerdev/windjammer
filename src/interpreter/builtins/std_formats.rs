@@ -2,10 +2,11 @@
 //! of the configuration formats.
 //!
 //! Each format is an enum whose variants declare its words. A word is looked up once, where the text comes in ([`word`]),
-//! and everything after that decides by the variant. Log levels are read by `env_filter`, the crate that defines them.
+//! and everything after that decides by the variant. `RUST_LOG` is read by `env_filter`, the crate that defines its words.
 //! This file knows nothing about a program: it reads words, it decides nothing.
 
 use clap::ValueEnum;
+use log::LevelFilter;
 
 /// The variant that declares `text`, written exactly so.
 pub(crate) fn word<T: ValueEnum>(text: &str) -> Option<T> {
@@ -89,6 +90,33 @@ impl HttpMethod {
     }
 }
 
+/// `LogLevel` of `std/log.wj`, in the order of that declaration. A test holds both lists to each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(super) enum LogLevel {
+    Trace,
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+impl LogLevel {
+    /// The variant a program's `LogLevel` value stands for, by its place in the declaration.
+    pub(super) fn at(index: u32) -> Option<LogLevel> {
+        LogLevel::value_variants().get(index as usize).copied()
+    }
+
+    pub(super) fn filter(self) -> LevelFilter {
+        match self {
+            LogLevel::Trace => LevelFilter::Trace,
+            LogLevel::Debug => LevelFilter::Debug,
+            LogLevel::Info => LevelFilter::Info,
+            LogLevel::Warn => LevelFilter::Warn,
+            LogLevel::Error => LevelFilter::Error,
+        }
+    }
+}
+
 /// A coding of the `Transfer-Encoding` header (RFC 9112, section 7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 #[value(rename_all = "lower")]
@@ -131,19 +159,25 @@ mod tests {
     use crate::interpreter::loader::parse_source;
     use crate::parser::Item;
 
-    #[test]
-    fn http_methods_are_the_variants_of_std_http_in_order() {
-        let program = parse_source(include_str!("../../../std/http.wj"), "std/http.wj").unwrap();
-        let declared: Vec<String> = program
+    /// The variants that `source` declares for `name`, in order.
+    fn declared(name: &str, source: &str, file: &str) -> Vec<String> {
+        let program = parse_source(source, file).unwrap();
+        program
             .items
             .iter()
             .find_map(|item| match item {
-                Item::Enum { decl, .. } if decl.name == "HttpMethod" => {
+                Item::Enum { decl, .. } if decl.name == name => {
                     Some(decl.variants.iter().map(|v| v.name.clone()).collect())
                 }
                 _ => None,
             })
-            .expect("`HttpMethod` in std/http.wj");
+            .unwrap_or_else(|| panic!("`{name}` in {file}"))
+    }
+
+    #[test]
+    fn http_methods_are_the_variants_of_std_http_in_order() {
+        let source = include_str!("../../../std/http.wj");
+        let declared = declared("HttpMethod", source, "std/http.wj");
         let here: Vec<&str> = HttpMethod::value_variants()
             .iter()
             .map(|m| m.name())
@@ -153,6 +187,22 @@ mod tests {
             assert_eq!(m.index() as usize, i);
             assert_eq!(HttpMethod::read(&m.name().to_lowercase()), Some(*m));
         }
+    }
+
+    #[test]
+    fn log_levels_are_the_variants_of_std_log_in_order() {
+        let source = include_str!("../../../std/log.wj");
+        let declared = declared("LogLevel", source, "std/log.wj");
+        let here: Vec<String> = LogLevel::value_variants()
+            .iter()
+            .map(|l| format!("{l:?}"))
+            .collect();
+        assert_eq!(here, declared);
+        for (i, name) in declared.iter().enumerate() {
+            let level = LogLevel::at(i as u32).unwrap();
+            assert_eq!(level.filter(), name.parse::<LevelFilter>().unwrap());
+        }
+        assert_eq!(LogLevel::at(declared.len() as u32), None);
     }
 
     #[test]

@@ -2,9 +2,10 @@
 //! remaining `std::strings` helpers. Semantics mirror `crates/windjammer-runtime` (same results,
 //! same error strings: they are the host's `io::Error` texts).
 
+use super::std_formats::LogLevel;
 use super::*;
 use crate::interpreter::native::{downcast, Native};
-use log::Level;
+use log::{Level, LevelFilter};
 use rand::{Rng as _, SeedableRng};
 use std::any::Any;
 use std::path::Path;
@@ -499,10 +500,8 @@ fn register_uuid_log_strings(r: &mut Registry) {
         Ok(Value::Unit)
     });
     r.func("log::init_with_level", |it, a| {
-        let Value::Enum(level) = arg(&a, 0, "init_with_level")? else {
-            return Err(semantic("`log::init_with_level` expects a LogLevel"));
-        };
-        it.log_filter = Some(log_filter(it, Some(&level.variant))?);
+        let level = log_level(&arg(&a, 0, "init_with_level")?)?;
+        it.log_filter = Some(log_filter(it, Some(level))?);
         Ok(Value::Unit)
     });
     macro_rules! log_fn {
@@ -604,13 +603,26 @@ fn uuid7(ms: u64, rnd: &mut [u8; 16]) -> String {
 /// The target of every line `std::log` writes: the module of the runtime crate that calls the `log` macros.
 const LOG_TARGET: &str = "windjammer_runtime::log_mod";
 
+/// The filter that a program's `LogLevel` value asks for.
+fn log_level(v: &Value) -> R<LevelFilter> {
+    let level = match v {
+        Value::Enum(e) => LogLevel::at(e.idx),
+        _ => None,
+    };
+    level
+        .map(LogLevel::filter)
+        .ok_or_else(|| semantic("`log::init_with_level` expects a LogLevel"))
+}
+
 /// What `env_logger` prints when it starts with `default`: `RUST_LOG` when it is set, else the default, else errors only.
 /// Its own crate reads the text, so `off`, a level per module and `/pattern` mean the same as in the compiled program.
-fn log_filter(it: &mut Interpreter, default: Option<&str>) -> R<env_filter::Filter> {
+fn log_filter(it: &mut Interpreter, default: Option<LevelFilter>) -> R<env_filter::Filter> {
     let mut filter = env_filter::Builder::new();
-    if let Some(text) = rust_log(it)?.as_deref().or(default) {
-        filter.parse(text);
-    }
+    match (rust_log(it)?, default) {
+        (Some(text), _) => filter.parse(&text),
+        (None, Some(level)) => filter.filter_level(level),
+        (None, None) => &mut filter,
+    };
     Ok(filter.build())
 }
 
