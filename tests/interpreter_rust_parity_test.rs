@@ -615,3 +615,46 @@ fn main() {
         assert_eq!(got.code, want.code, "{engine}: exit status differs");
     }
 }
+
+/// `Trait::method(u)` with a method whose body moves `self` owns its receiver too: the object dies inside the call.
+#[test]
+fn a_trait_path_call_that_moves_self_drops_its_receiver() {
+    let Some(want) = rust(
+        r#"
+struct Noisy { n: i64 }
+impl Drop for Noisy { fn drop(&mut self) { println!("drop {}", self.n) } }
+trait Eat { fn eat(self) -> i64; }
+impl Eat for Noisy {
+    fn eat(self) -> i64 { let y = self; y.n }
+}
+fn main() {
+    let t = Noisy { n: 4 };
+    let e = Eat::eat(t);
+    println!("e {}", e);
+    println!("end");
+}
+"#,
+    ) else {
+        eprintln!("SKIPPED: rustc unavailable");
+        return;
+    };
+    let wj = r#"
+struct Noisy { n: int }
+impl Drop for Noisy { fn drop(&mut self) { println("drop ${self.n}") } }
+trait Eat { fn eat(self) -> int }
+impl Eat for Noisy {
+    fn eat(self) -> int { let y = self; y.n }
+}
+fn main() {
+    let t = Noisy { n: 4 }
+    let e = Eat::eat(t)
+    println("e ${e}")
+    println("end")
+}
+"#;
+    for engine in ["walker", "resolved"] {
+        let got = interp_with(wj, &["--engine", engine]);
+        assert_eq!(got.stdout, want.stdout, "{engine}: stdout differs");
+        assert_eq!(got.code, want.code, "{engine}: exit status differs");
+    }
+}
