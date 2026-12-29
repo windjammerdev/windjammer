@@ -19,14 +19,14 @@ pub enum Entry {
 
 impl Entry {
     /// Do the project's `[dev-dependencies]` exist for this entry?
-    pub fn sees_dev_dependencies(self) -> bool {
+    pub(crate) fn sees_dev_dependencies(self) -> bool {
         self == Entry::Test
     }
 
     /// The entry a source file of the project at `project_root` is: a test source is [`Entry::Test`], every other file
     /// [`Entry::Run`]. Judged on the path inside the project, so a project that itself sits under a `tests/` directory
     /// (a fixture) is not all tests.
-    pub fn of_source(project_root: &Path, file: &Path) -> Entry {
+    pub(crate) fn of_source(project_root: &Path, file: &Path) -> Entry {
         let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         let inside = file
             .strip_prefix(project_root)
@@ -44,7 +44,7 @@ impl Entry {
     }
 
     /// Short name, part of cache keys and messages (`run`, `test`).
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Entry::Run => "run",
             Entry::Test => "test",
@@ -55,7 +55,7 @@ impl Entry {
 /// Crate names (path spelling, `-` written `_`) the project at `manifest_dir` declares only under
 /// `[dev-dependencies]`, sorted. A crate under both tables is a dependency. No manifest, or one that does not
 /// parse: empty (the manifest's own errors are reported elsewhere).
-pub fn dev_only_names(manifest_dir: &Path) -> Vec<String> {
+pub(crate) fn dev_only_names(manifest_dir: &Path) -> Vec<String> {
     let Ok(text) = std::fs::read_to_string(manifest_dir.join("wj.toml")) else {
         return Vec::new();
     };
@@ -80,7 +80,7 @@ pub fn dev_only_names(manifest_dir: &Path) -> Vec<String> {
 
 /// The error text for a call into the dev-dependency `krate` from code whose entry does not see it. One wording
 /// for the checker (`WJ0224`) and the interpreter's loader.
-pub fn dev_dependency_message(krate: &str, manifest: &Path) -> String {
+pub(crate) fn dev_dependency_message(krate: &str, manifest: &Path) -> String {
     format!(
         "`{krate}` is a dev-dependency: {} declares it under [dev-dependencies], so only tests (`wj test`, test sources such as `tests/*.wj` and `*_test.wj`) can call it; `wj run` and `wj build` never load it",
         manifest.display()
