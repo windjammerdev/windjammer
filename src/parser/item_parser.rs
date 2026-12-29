@@ -254,7 +254,7 @@ impl Parser {
             // Check for decorator arguments: @route("/path") or @cache(ttl: 60)
             let arguments = if self.current_token() == &Token::LParen {
                 self.advance();
-                self.parse_decorator_arguments()?
+                self.parse_decorator_arguments(DecoratorKind::from_name(&name))?
             } else {
                 Vec::new()
             };
@@ -267,6 +267,7 @@ impl Parser {
 
     fn parse_decorator_arguments(
         &mut self,
+        kind: Option<DecoratorKind>,
     ) -> Result<Vec<(String, &'static Expression<'static>)>, String> {
         let mut args = Vec::new();
 
@@ -287,6 +288,9 @@ impl Parser {
                 // Named argument (key: value or key = value)
                 if let Token::Ident(key) = self.current_token() {
                     let key = key.clone();
+                    if kind == Some(DecoratorKind::Arg) {
+                        key.parse::<ArgOption>()?;
+                    }
                     self.advance();
                     self.advance(); // consume : or =
                     let value = self.parse_expression()?;
@@ -295,6 +299,9 @@ impl Parser {
                     unreachable!("is_named_arg should only be true for Ident");
                 }
             } else {
+                if kind == Some(DecoratorKind::Arg) {
+                    return Err(ArgOption::unnamed());
+                }
                 // Positional expression argument (parse full expression)
                 let expr = self.parse_expression()?;
                 args.push((String::new(), expr));

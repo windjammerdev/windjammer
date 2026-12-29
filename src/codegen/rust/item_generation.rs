@@ -259,47 +259,19 @@ impl<'ast> CodeGenerator<'ast> {
                     output.push_str(&format!("    #[serde(rename = {:?})]\n", wire));
                 }
             }
-            for decorator in field.decorators.iter().filter(|d| !d.is(DecoratorKind::Json)) {
-                // Handle @arg decorator specially - it's a clap field attribute
-                if decorator.is(DecoratorKind::Arg) {
-                    output.push_str("    #[arg(");
-                    let args: Vec<String> = decorator
-                        .arguments
-                        .iter()
-                        .map(|(key, expr)| {
-                            // Handle special cases for clap arguments
-                            match key.as_str() {
-                                "short" => {
-                                    // short takes a character literal
-                                    format!("short = {}", self.generate_initializer(expr))
-                                }
-                                "long" => {
-                                    // long takes a string literal
-                                    format!("long = {}", self.generate_initializer(expr))
-                                }
-                                "default_value" => {
-                                    format!("default_value = {}", self.generate_initializer(expr))
-                                }
-                                "help" => {
-                                    format!("help = {}", self.generate_initializer(expr))
-                                }
-                                _ => format!("{} = {}", key, self.generate_initializer(expr)),
-                            }
-                        })
-                        .collect();
-                    output.push_str(&args.join(", "));
-                    output.push_str(")]\n");
-                } else {
-                    // Generic decorator handling
-                    output.push_str(&format!("    #[{}(", decorator.name));
-                    let args: Vec<String> = decorator
-                        .arguments
-                        .iter()
-                        .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
-                        .collect();
-                    output.push_str(&args.join(", "));
-                    output.push_str(")]\n");
-                }
+            for decorator in field
+                .decorators
+                .iter()
+                .filter(|d| !d.is(DecoratorKind::Json))
+            {
+                output.push_str(&format!("    #[{}(", decorator.name));
+                let args: Vec<String> = decorator
+                    .arguments
+                    .iter()
+                    .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
+                    .collect();
+                output.push_str(&args.join(", "));
+                output.push_str(")]\n");
             }
             // In Windjammer, pub struct implies pub fields — the language doesn't
             // have Rust-style per-field privacy.  If the user explicitly marked the

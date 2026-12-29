@@ -9,6 +9,7 @@ pub mod core;
 pub mod decorator_kind;
 
 // Domain modules (extracted - independent, no circular deps)
+pub mod arg_attrs;
 pub mod builders;
 pub mod json_attrs;
 pub mod literals;
@@ -18,6 +19,7 @@ pub mod owner;
 pub mod types;
 
 // Re-export from domain modules
+pub use arg_attrs::ArgOption;
 pub use builders::*;
 pub use decorator_kind::{DecoratorKind, DerivableTrait};
 pub use json_attrs::{json_allows_unknown, json_rename};
