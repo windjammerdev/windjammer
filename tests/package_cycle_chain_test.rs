@@ -14,8 +14,12 @@
 //! key it was declared under (the root by its `[package]` name), as `wj.lock`'s cycle error does,
 //! and whose trailing path is the canonical directory of the package depended on again.
 
+#[path = "common/toml_path.rs"]
+mod toml_path;
+
 use std::fs;
 use std::path::Path;
+use toml_path::toml_path;
 
 fn write(root: &Path, rel: &str, text: &str) {
     let p = root.join(rel);
@@ -27,7 +31,7 @@ fn write(root: &Path, rel: &str, text: &str) {
 fn package(root: &Path, dir: &str, name: &str, deps: &[(&str, &str)]) {
     let deps: String = deps
         .iter()
-        .map(|(k, p)| format!("{k} = {{ path = \"{p}\" }}\n"))
+        .map(|(k, p)| format!("{k} = {{ path = {} }}\n", toml_path(Path::new(p))))
         .collect();
     write(
         root,
