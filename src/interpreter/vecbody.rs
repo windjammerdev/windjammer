@@ -442,21 +442,25 @@ impl VecBody {
         }
     }
 
+    /// Whether the body is packed as rows of `layout`.
+    pub(crate) fn has_rows(&self, layout: &Rc<RowLayout>) -> bool {
+        self.rows()
+            .is_some_and(|r| Rc::ptr_eq(r.layout(), layout) || **r.layout() == **layout)
+    }
+
     /// Hold this body's structs as rows of `layout`, when every element is one (`rowpack.rs`). Whether it does now. No
     /// element changes: every reader sees the values it saw.
+    ///
+    /// Rows that are there stay where they are: a loop that has the vector under two names builds a view for each, and
+    /// the second call must not free what the first view points into. Over the limit (`MAX_UNPACKED`) it only says no,
+    /// and the interpreter's write that follows, whose helpers drop every view, makes the unpacked form the storage.
     pub fn pack_rows(&mut self, layout: &Rc<RowLayout>) -> bool {
-        if self.unpacked >= MAX_UNPACKED {
-            if self.rows().is_some() {
-                self.bump();
-                self.unpack_in_place();
-            }
-            return false;
-        }
+        let over = self.unpacked >= MAX_UNPACKED;
         match &self.repr {
-            Repr::Packed(Packed::Rows(r), _) => {
-                Rc::ptr_eq(r.layout(), layout) || **r.layout() == **layout
+            Repr::Packed(Packed::Rows(_), cache) => {
+                self.has_rows(layout) && !(over && cache.get().is_some())
             }
-            Repr::Values(v) if !v.is_empty() => {
+            Repr::Values(v) if !v.is_empty() && !over => {
                 let Some(r) = RowPack::pack(v, layout) else {
                     return false;
                 };
@@ -1029,31 +1033,59 @@ mod tests {
     }
 
     /// Mutant "no limit" turns this red: a frame loop that packs the vector for one loop and unpacks it for the next
-    /// would do both every frame.
+    /// would do both every frame. A loop that gets no view writes through the interpreter's doors.
     #[test]
     fn a_vector_unpacked_again_and_again_is_left_unpacked() {
-        let machine_code_writes: fn(&mut VecBody) = |b| {
-            b.rows_ptr(true);
-        };
-        let interpreter_writes: fn(&mut VecBody) = |b| b.set_value(0, element(9, false, 9, 9, 9.0));
-        for write in [machine_code_writes, interpreter_writes] {
+        for interpreter_writes in [false, true] {
             let mut b = VecBody::from(elements());
-            let packed = (0..100)
-                .filter(|_| {
-                    let packed = b.pack_rows(&row_layout());
-                    write(&mut b);
-                    assert_eq!(b.iter().count(), b.len());
-                    write(&mut b);
-                    packed
-                })
-                .count();
-            assert!((1..=4).contains(&packed), "packed {packed} times");
+            let mut packed = 0;
+            for _ in 0..100 {
+                if b.pack_rows(&row_layout()) {
+                    packed += 1;
+                    b.rows_ptr(true).expect("packed as rows");
+                } else {
+                    b.set_value(0, element(9, false, 9, 9, 9.0));
+                }
+                assert_eq!(b.iter().count(), b.len());
+                if interpreter_writes {
+                    b.set_value(0, element(9, false, 9, 9, 9.0));
+                }
+            }
+            assert!((1..=5).contains(&packed), "packed {packed} times");
             assert!(b.rows().is_none());
         }
         let mut b = VecBody::from(elements());
-        assert!(
-            (0..100).all(|_| b.pack_rows(&row_layout()) && b.rows_ptr(true).is_some()),
-            "written only: stays packed"
+        for _ in 0..100 {
+            assert!(
+                b.pack_rows(&row_layout()) && b.rows_ptr(true).is_some(),
+                "written only: stays packed"
+            );
+        }
+    }
+
+    /// Two names of one vector have a view each: building the second leaves the rows under the first, over the limit too.
+    #[test]
+    fn packing_again_never_frees_rows_a_view_holds() {
+        let mut b = VecBody::from(elements());
+        assert!(b.pack_rows(&row_layout()));
+        for _ in 0..8 {
+            let _ = b.iter().count();
+            let (view, _) = b.rows_ptr(true).expect("packed as rows");
+            b.pack_rows(&row_layout());
+            assert_eq!(
+                b.rows_ptr(false).map(|p| p.0),
+                Some(view),
+                "the rows under a live view were freed"
+            );
+        }
+        // with the unpacked view built the vector is refused, and still not touched
+        let (view, _) = b.rows_ptr(false).expect("packed as rows");
+        assert_eq!(b.iter().count(), b.len());
+        assert!(!b.pack_rows(&row_layout()), "over the limit");
+        assert_eq!(
+            b.rows_ptr(false).map(|p| p.0),
+            Some(view),
+            "refusing frees nothing"
         );
     }
 

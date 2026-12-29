@@ -1,0 +1,47 @@
+// One vector bound to two parameters of a machine-code loop that writes through both, in a program that also asks for the
+// vector as a whole between the frames (a slice). Each name has its own view of the one block of packed rows, so building
+// the second view must not free the rows the first points into, however often the vector was unpacked before.
+struct P {
+    w: f32,
+    k: f32,
+}
+
+fn mix(p: Vec<P>, q: Vec<P>) {
+    let mut r = 0
+    while r < 2 {
+        let mut i = 0
+        while i < p.len() {
+            p[i].w += 0.25
+            q[i].k = q[i].k + p[i].w * 0.25
+            p[i].w = p[i].w * 0.5
+            i += 1
+        }
+        r += 1
+    }
+}
+
+fn main() {
+    let mut w: Vec<P> = Vec::new()
+    let mut n = 0
+    while n < 16 {
+        w.push(P { w: n as f32, k: 1.0 })
+        n += 1
+    }
+    let mut heads: f32 = 0.0
+    let mut frame = 0
+    while frame < 12 {
+        mix(w, w)
+        let head = w[0..2]
+        for e in head {
+            heads += e.w
+        }
+        frame += 1
+    }
+    let mut sw: f32 = 0.0
+    let mut sk: f32 = 0.0
+    for e in w {
+        sw += e.w
+        sk += e.k
+    }
+    println("sw = ${sw} sk = ${sk} heads = ${heads}")
+}

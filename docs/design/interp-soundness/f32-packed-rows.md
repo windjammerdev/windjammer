@@ -56,6 +56,10 @@ packed scalar vectors already use:
 - A write to a vector whose unpacked cache is built makes the cache the storage, so a program that alternates whole-vector
   reads with writes unpacks once and not once per write. A vector unpacked four times that way is not packed again
   (`MAX_UNPACKED`). Neither is visible: the elements are the same in both forms.
+- Building a view never frees rows. One vector under two names of a loop unit (`mix(w, w)`) has a view per name, and
+  `row_build` drops no view, so `pack_rows` leaves rows where they are, also when it refuses the vector for the limit.
+  They are freed only by a write through a helper, which drops every view first
+  (`tests/engine_parity/jit_f32_rows_alias_unpacked.wj`).
 - Every write moves `gen`, which is what a mirror of the vector watches ([vecinline.md](vecinline.md)).
 
 ## Reading and writing in machine code

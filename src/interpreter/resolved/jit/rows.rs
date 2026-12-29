@@ -182,7 +182,9 @@ unsafe fn row_build_packed(
             let Some(body) = Rc::get_mut(xs) else {
                 return false;
             };
-            if !body.pack_rows(layout) {
+            // `pack_rows` never frees rows, which another slot's view of this vector may point into. A loop that only
+            // reads takes the rows that are there
+            if !(!plan.writes && body.has_rows(layout)) && !body.pack_rows(layout) {
                 return false;
             }
             view = body.rows_ptr(plan.writes).map(|p| (p, packed));
