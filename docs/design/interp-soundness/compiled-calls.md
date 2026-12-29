@@ -14,7 +14,9 @@ imports. The closure compiler now lowers both. Counters: `importcall` and `field
 1. Same function. The search is the walker's (`call.rs::resolve_in`, `resolve_in_module`, `follow_import`), step for
    step, for the cases it takes: a type alias of that name refuses, then the module's own function, a constant (refuses),
    an `Import::Item`, whose module is searched in the same way. A path goes through child modules and module imports; a
-   first segment that is also a type refuses, as does any program with two types of one name. Everything else (std
+   first segment that is also a type refuses. Any program with two types of one name refuses, a single name too: the
+   walker looks a name up by its type key there (`type_key`), so `use a::Point` then `Point(n)` is not `a`'s function
+   `Point` when `a` also declares a struct `Point` and another module does too. Everything else (std
    functions, crate functions, variants, tuple structs, `drop`, `Self::`, `super::`, body `use` overlays, longer re-export
    chains than 16) returns `None`, which is the walker's own call.
 2. Same call. The site compiled is the one a function of the same module gets: arguments, `&mut` parameters, frame,

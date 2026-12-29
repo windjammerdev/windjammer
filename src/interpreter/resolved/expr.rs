@@ -545,7 +545,8 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
 /// Soundness: `docs/design/interp-soundness/compiled-calls.md`.
 fn imported_fn(cx: &Cx, name: &str) -> Option<Rc<FuncDef>> {
     let it = &*cx.it;
-    if name == "drop" || it.hot.is_some() || it.fast_off("importcall") {
+    // a program with two types of one name: the walker looks a name up by its type key (`type_key`), a single name too
+    if name == "drop" || it.hot.is_some() || it.fast_off("importcall") || !it.dup_types.is_empty() {
         return None;
     }
     let (mut module, mut name) = (cx.module, name);
@@ -556,7 +557,6 @@ fn imported_fn(cx: &Cx, name: &str) -> Option<Rc<FuncDef>> {
             if it.type_aliases.contains_key(first)
                 || it.structs.contains_key(first)
                 || it.enums.contains_key(first)
-                || !it.dup_types.is_empty()
             {
                 return None;
             }
