@@ -649,7 +649,11 @@ impl IntInference {
                         self.constrain_expr_to_int_type(expr, return_type);
                     }
                 }
-                self.collect_body_constraints(&decl.body, decl.return_type.as_ref(), ReturnPosition::Tail);
+                self.collect_body_constraints(
+                    &decl.body,
+                    decl.return_type.as_ref(),
+                    ReturnPosition::Tail,
+                );
                 // After body constraints, drop return MustBe conflicts for len-while counters
                 // by not having stamped return type in the pre-pass.
                 // TDD FIX: Restore saved var_types (clear function-local variables)
@@ -686,7 +690,11 @@ impl IntInference {
                             self.constrain_expr_to_int_type(expr, return_type);
                         }
                     }
-                    self.collect_body_constraints(&func.body, func.return_type.as_ref(), ReturnPosition::Tail);
+                    self.collect_body_constraints(
+                        &func.body,
+                        func.return_type.as_ref(),
+                        ReturnPosition::Tail,
+                    );
                     // TDD FIX: Restore saved var_types (clear function-local variables)
                     self.var_types = saved_var_types.clone();
                 }
