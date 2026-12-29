@@ -177,7 +177,7 @@ impl<'ast> CodeGenerator<'ast> {
         let Some(rt) = &self.current_function_return_type else {
             return true;
         };
-        match &*self.returned_value_type(rt) {
+        match Self::peel_option_result_payload(rt) {
             Type::Int32 | Type::Uint => true,
             Type::Custom(n) if matches!(n.as_str(), "i32" | "u32") => true,
             Type::Int | Type::Bool | Type::String | Type::Float => false,
