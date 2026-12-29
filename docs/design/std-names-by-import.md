@@ -31,7 +31,7 @@ Each name was run without an import through `wj check`, the interpreter and a co
 | other std types | `Rc`, `Arc`, `Cell`, `RefCell`, `Mutex`, `Duration`, `Instant`, `Ordering`, `BTreeMap`, `VecDeque`, `Path`, `Json`, `Regex` and more | `wj check` and the interpreter accept them, **the build refuses them** | 18 |
 | core types | `Vec`, `Option`, `Result`, `Some`, `None`, `Ok`, `Err`, number types | work everywhere | most |
 | `Box` | `Box` | works everywhere | 45 |
-| traits | `Clone`, `Display`, `Iterator`, `Add` and about 30 more | most work everywhere, the build refuses `Hash` | 39 |
+| traits | `Clone`, `Display`, `Iterator`, `Add` and 32 more | most work everywhere, the build refuses `Hash` | 35 |
 
 `int`, `float`, `bool` and `string` are keywords of the lexer, not names, and are not part of this.
 
@@ -97,8 +97,10 @@ that type, in a signature, a pattern or an error message.
 
 **No trait is in the core.** `+` applies `Add`, `"${x}"` applies `Display`, `for` applies `Iterator`, and none of that
 needs a name in scope. The syntax needs no import; a program that writes the name does, in an `impl`, a bound or a
-`dyn` type. 34 files name a trait of `std::fmt`, `std::clone`, `std::cmp`, `std::convert` or the like without an import.
-`@derive(Clone)` is not such a use, and neither is calling a trait's method.
+`dyn` type. The rule covers the 36 traits that the compiler accepts without an import today: the 15 in `PRELUDE_TYPES`
+(`src/resolve/prelude.rs`) and 21 in `STD_TYPE_NAMES` (`src/check/semantic/checker.rs`). 35 files name one of them
+without an import, all in this repository; section 11 has the command that lists them. `@derive(Clone)` and
+`@auto(Clone)` are not such a use, and neither is calling a trait's method.
 
 **`Box` is not either.** No syntax makes one, and a program that needs it, for a type that contains itself or for a
 `dyn` value, writes the name. `HashSet` has no literal, so it is imported too.
@@ -118,7 +120,7 @@ spelling.
 
 | declaration | what a plain function cannot do |
 |---|---|
-| `panic`, `todo`, `unreachable`, `fail` | never return. There is no type for that: `-> !` does not parse |
+| `panic`, `todo`, `unreachable`, and `fail`, which stays in `std::test` | never return. There is no type for that: `-> !` does not parse |
 | `assert`, `assert_eq`, `assert_ne` | evaluate the message only on failure (SPEC-INTR-002), and report the caller's line |
 | `debug` | print the argument's source text and position |
 | `print` and the streams | nothing. The marker only keeps the direct, faster output, and takes any value `${..}` can print, as today |
@@ -182,13 +184,13 @@ Counted with the resolver: a name counts when nothing in the file declares or im
 
 | | files | need a new import | print | asserts | stops | types, traits | more than one new line |
 |---|---|---|---|---|---|---|---|
-| windjammer | 3,307 | 2,591 | 2,357 | 256 | 38 | 82 | 149 |
+| windjammer | 3,307 | 2,591 | 2,357 | 256 | 38 | 79 | 146 |
 | windjammer-ecosystem | 559 | 287 | 99 | 187 | 9 | 4 | 14 |
 | windjammer-ui | 130 | 18 | 8 | 10 | 0 | 0 | 0 |
 | ambergate | 331 | 119 | 17 | 100 | 5 | 8 | 11 |
-| **together** | **4,327** | **3,015** | **2,481** | **553** | **52** | **94** | **174** |
+| **together** | **4,327** | **3,015** | **2,481** | **553** | **52** | **91** | **171** |
 | programs inside Rust tests | 1,627 | 1,615 | 1,447 | 169 | 17 | 26 | 57 |
-| examples in Markdown | 769 | 603 | 535 | 12 | 5 | 42 | 60 |
+| examples in Markdown | 769 | 601 | 535 | 12 | 5 | 40 | 58 |
 
 62 `.wj` files and 150 Markdown examples do not parse on purpose or are fragments, and are left out. The Rust tests
 count only strings that call one of these functions.
@@ -198,7 +200,8 @@ count only strings that call one of these functions.
 * **Output languages:** none needs work. A program that imports `println`, `assert_eq` and `HashMap` already runs
   compiled and as JavaScript, and its Go, TypeScript and WebAssembly code is generated without an error (not run).
 * **The interpreter** does not have `std::io::println` yet; #214 adds it.
-* **The core in numbers:** `Box` adds a line to 45 files and the traits to 34; 12 of these files needed none before.
+* **The core in numbers:** `Box` adds a line to 45 files and the traits to 35; 12 of these files needed none before. Two
+  of the 35, `std/net/mod.wj` and `std/test/mod.wj`, do not parse alone and are not among the 4,327.
   Nine files write `HashMap` without an import and stay as they are. A program that may not declare a core name stops 8
   files, all in this repository: tests, an example and a script. No program declares its own `HashMap`.
 
@@ -329,7 +332,7 @@ All decided on 2026-12-29.
 | 4 | Where `panic`, `todo` and `unreachable` live | a new `std::panic`; the asserts stay in `std::test` | six files outside tests import `std::test` to use `assert` |
 | 5 | A method call on a value of unknown type (section 8) | never guess: write the call as it stands, count such calls, refuse them once every receiver has a type | one test program gets a type annotation |
 | 6 | Does `Box` stay in the core? | no, it is imported from `std::boxed` | a line in 45 files |
-| 7 | Do the traits stay in the core? | no: the core holds only the types whose values the syntax makes, `HashMap` included | a line in 34 files |
+| 7 | Do the traits stay in the core? | no: the core holds only the types whose values the syntax makes, `HashMap` included | a line in 35 files |
 
 ## 11. The full list
 
@@ -374,7 +377,7 @@ otherwise.
 |---|---|---|---|
 | `i8` to `i128`, `u8` to `u128`, `isize`, `usize`, `f32`, `f64`, `char` | most | everywhere | core |
 | `Vec`, `Option`, `Result` | 1,779, 294, 477 | everywhere | core |
-| `Box` | 45 | everywhere | `std::boxed` (*new*, importable today) |
+| `Box` | 45 | everywhere | `std::boxed`: the import works today, the declaration in std is *new* |
 | `String`, `str` | | refused already: `string` | off the lists |
 | `HashMap` | 9 | everywhere | core |
 | `HashSet` | 3 | everywhere | `std::collections` |
@@ -386,14 +389,34 @@ otherwise.
 | `Ordering` | 0 | build refuses | `std::cmp` |
 | `Path`, `File`, `Json`, `Regex`, `Url`, `Uuid`, `Request`, `Response`, `Error`, `Formatter` and the rest of `STD_TYPE_NAMES` | 8 | build refuses those tried | their module |
 | `Map`, `OrderedMap`, `SlotMap` | 2 | nowhere | `std::map`, as today |
-| `Display`, `Debug` | 5, 3 | everywhere, as far as tried | `std::fmt` |
-| `Clone`, `Default` | 11, 1 | everywhere, as far as tried | `std::clone`, `std::default` |
-| `PartialEq`, `Eq`, `PartialOrd`, `Ord` | 4, 0, 1, 1 | everywhere, as far as tried | `std::cmp` |
+| `Display`, `Debug` | 5, 2 | everywhere, as far as tried | `std::fmt` |
+| `Clone`, `Default` | 8, 1 | everywhere, as far as tried | `std::clone`, `std::default` |
+| `PartialEq`, `Eq`, `PartialOrd`, `Ord` | 2, 0, 2, 1 | everywhere, as far as tried | `std::cmp` |
 | `Iterator`, `IntoIterator` | 1, 0 | everywhere, as far as tried | `std::iter` |
 | `From`, `Into`, `TryFrom`, `TryInto`, `AsRef`, `FromStr` | 5, 3, 0, 0, 0, 0 | everywhere, as far as tried | `std::convert`, `std::str` |
-| `Drop`, `Fn`, `FnMut`, `FnOnce` | 4, 3, 0, 0 | everywhere, as far as tried | `std::ops` |
-| `Hash` | 0 | build refuses, `@derive(Hash)` works | `std::hash` |
+| `Drop`, `Fn`, `FnMut`, `FnOnce` | 4, 4, 0, 0 | everywhere, as far as tried | `std::ops` |
+| `Hash`, `Hasher`, `Any` | 0 | build refuses, `@derive(Hash)` works | `std::hash`, `std::any` |
 | `Copy`, `Send`, `Sync`, `Sized`, `ToString` | 3, 0, 0, 0, 1 | everywhere, as far as tried | `std::marker`, `std::string`; importing them does not compile yet |
 | `Add`, `Sub`, `Mul`, `Div`, `Neg`, `Not`, `Index`, `Deref` | 5 | everywhere, as far as tried | `std::ops`; six files import `Add` already, and a UI package has its own `Div` |
 
 A decorator argument, `@derive(Clone)`, names a trait in a place of its own and needs no import.
+
+**How the trait files are counted.** This command lists every `.wj` file that names one of the 36 traits after `impl`,
+`dyn`, `:`, `+` or `=`, outside strings, comments and `@derive` or `@auto`, where the file neither imports nor declares
+that name. It prints 35 files here and none in windjammer-ecosystem, windjammer-ui and ambergate. The scan with the
+resolver finds the same files, apart from the two std modules that do not parse alone.
+
+```sh
+git ls-files '*.wj' | xargs perl -0777 -ne '
+  BEGIN { $t = "Add|Any|AsRef|Clone|Copy|Debug|Default|Deref|Display|Div|Drop|Eq|Fn|FnMut|FnOnce|From|FromStr"
+             . "|Hash|Hasher|Index|Into|IntoIterator|Iterator|Mul|Neg|Not|Ord|PartialEq|PartialOrd|Send|Sized"
+             . "|Sub|Sync|ToString|TryFrom|TryInto" }
+  s/"(\\.|[^"\\])*"|\/\/[^\n]*|\@(derive|auto)\([^)]*\)//g;
+  %known = ();
+  while (/\buse\s+([^\n{]*(\{[^}]*\})?)/g) { $known{$_} = 1 for $1 =~ /\w+/g }
+  $known{$1} = 1 while /\b(?:trait|struct|enum|type)\s+(\w+)/g;
+  s/\buse\s+[^\n{]*(\{[^}]*\})?//g;
+  %hit = ();
+  while (/(?:\bimpl(?:<[^>]*>)?\s|\bdyn\s|(?<!:):|\+|=)\s*($t)\b(?!\s*::)/g) { $hit{$1} = 1 unless $known{$1} }
+  print "$ARGV: @{[sort keys %hit]}\n" if %hit'
+```
