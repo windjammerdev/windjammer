@@ -336,6 +336,31 @@ pub(super) fn for_iterable_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic> 
     out
 }
 
+/// Only the closures that give another type than their place declares (WJ0003), as the analysis phase reports them.
+pub(super) fn closure_results_only(all: &[Parsed]) -> Vec<Diagnostic> {
+    let session = crate::program_analysis::ProgramAnalysis::new(super::analysis_mode());
+    let tables = std::cell::OnceCell::new();
+    let mut out = Vec::new();
+    for p in all
+        .iter()
+        .filter(|p| !is_shader(p) && super::closure_results::may_have_closures(p))
+    {
+        let key = crate::program_analysis::FileKey::new(&p.file, &p.text);
+        if let Ok(a) = &session.first_pass(&key, &p.program).result {
+            let tables = tables
+                .get_or_init(|| std::sync::Arc::new(StdlibTables::load_or_compute()))
+                .clone();
+            let fields =
+                crate::type_inference::struct_field_registry::local_struct_field_table(&p.program);
+            let module = crate::ir::IrPipeline::new()
+                .with_stdlib_tables(tables)
+                .lower_to_ir(&a.functions, &a.registry, Some(&fields));
+            super::closure_results::run(p, &a.functions, &module.functions, &mut out);
+        }
+    }
+    out
+}
+
 /// The name-resolution diagnostics of `parsed`, and the resolution itself (the semantic index reads it).
 pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &HashMap<String, &Parsed>, out: &mut Vec<Diagnostic>) -> resolve::ResolvedProgram<'a> {
     let (r, base, paths) = resolve_files(root, parsed);
@@ -589,7 +614,12 @@ fn analysis_phase(p: &Parsed, tables: std::sync::Arc<StdlibTables>, session: &cr
             }
             crate::debug_env::phase("check-numeric");
             let mut pipeline = crate::ir::IrPipeline::new().with_stdlib_tables(tables);
-            let module = pipeline.lower_to_ir(analyzed, registry, None);
+            let closures = super::closure_results::may_have_closures(p);
+            // the typed IR reads the widths the solver gives with the file's struct fields
+            let fields = closures.then(|| {
+                crate::type_inference::struct_field_registry::local_struct_field_table(&p.program)
+            });
+            let module = pipeline.lower_to_ir(analyzed, registry, fields.as_ref());
             crate::debug_env::phase("check-ir");
             use crate::ir::pipeline::DiagnosticSeverity as S;
             for d in &module.diagnostics {
@@ -602,6 +632,10 @@ fn analysis_phase(p: &Parsed, tables: std::sync::Arc<StdlibTables>, session: &cr
                     convert::ir(d.severity == S::Error, d.severity == S::Warning, &d.message)
                         .with_note(format!("in {}", p.file)),
                 );
+            }
+            if closures {
+                super::closure_results::run(p, analyzed, &module.functions, &mut out);
+                crate::debug_env::phase("check-closures");
             }
         }
         Err(e) => out.push(

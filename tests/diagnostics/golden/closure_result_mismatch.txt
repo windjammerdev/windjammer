@@ -1,0 +1,7 @@
+error[WJ0003]: mismatched types: expected `int`, found `string` in what the closure returns
+  --> closure_result_mismatch.wj:7:26
+  |
+7 |     println("${apply(|n| "item ${n}", 3)}")
+  |                          ^^^^^^^^^^^ expected `int`, found `string`
+  = help: the closure stands where the program declares the result `int`: change the value, or the declared function type
+  = explain: wj explain WJ0003

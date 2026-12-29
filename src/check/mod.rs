@@ -4,6 +4,7 @@
 mod ambient;
 pub mod build_gates;
 mod cache;
+mod closure_results;
 mod dep_imports;
 mod dep_sources;
 pub mod durable_sites;
@@ -265,6 +266,14 @@ fn std_names(program: &Program, modules: bool, paths: bool) -> Checked {
 /// The `WJ0210` diagnostics (a `for` loop over a value that is not iterable), exactly as `wj check` reports them.
 fn for_iterable(program: &Program) -> Checked {
     program.checked(silent(|| finish(project::for_iterable_only(&program.root, &parse_all(&program.sources)))))
+}
+
+/// The `WJ0003` diagnostics of closures that give another type than their place declares, exactly as `wj check` reports
+/// them.
+fn closure_results(program: &Program) -> Checked {
+    program.checked(silent(|| {
+        finish(project::closure_results_only(&parse_all(&program.sources)))
+    }))
 }
 
 /// The `WJ0035` diagnostics (an iterator used as a list), exactly as `wj check` reports them.
