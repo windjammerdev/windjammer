@@ -433,7 +433,7 @@ statement = "Shrink a failing project to a minimal, anonymized reproduction (del
 
 [[promise]]
 id = "wj reduce --oracle"
-statement = "Bug oracle: `rustc-error E0308[:regex]`, `panic` (alias `crash`), `miscompile`, or `cmd '<shell>'` (exit 0 = bug present)"
+statement = "Bug oracle: `rustc-error E0308[:regex]`, `panic` (alias `crash`), `miscompile`, `engines-disagree` (interpreter and compiled build disagree), or `cmd '<shell>'` (exit 0 = bug present)"
 
 [[promise]]
 id = "wj reduce --output"

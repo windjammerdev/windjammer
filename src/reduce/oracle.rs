@@ -64,7 +64,7 @@ impl Oracle {
         match spec {
             "panic" | "crash" => Ok(Oracle::Panic),
             "miscompile" => Ok(Oracle::Miscompile),
-            "engines-disagree" => Ok(Oracle::Engines(Arc::new(RealEngines))),
+            "engines-disagree" => Ok(Oracle::Engines(Arc::new(RealEngines::real()))),
             _ => bail!("unknown oracle `{spec}`; expected rustc-error E0308[:regex] | panic | crash | miscompile | engines-disagree | cmd '<shell>'"),
         }
     }
