@@ -9,6 +9,7 @@ Declarative tables of the built-in standard-library surface (ADR-0018). Today: t
 In: a method name and argument count. Out: a `Method` descriptor. For the lowering table: the declared traits with their decorators as text (`RawTrait`, handed over by `typing::core_surface`). Out: `LoweringTable { rows: (CoreType, method) -> Row }`.
 
 ## Invariants
+- `core_method::{VecMethod, MapMethod, StringMethod}` (each a `MethodId`) have one id per method `trait Vec`, `trait HashMap` and `trait String` declare with a receiver (generated into `core_method_id.rs`; `tests/core_method_ids_test.rs` keeps it fresh). A fast path that stands in for one declared method names its id (`core_method::is_method`).
 - One entry per (name, arity); Rust names are `wj_`-prefixed (they never collide with Rust std inherent methods).
 - `std/enumerable.wj` declares the same names (checked by `tests/enumerable_surface_test.rs`); `std/enumerable.wji` has one row per name plus the four keyed std methods (checked by `tests/enumerable_rows_test.rs`).
 - The lowering vocabulary (`Guard`, `Hook`, `Modifier`, `Fact`, `Rule`) names type shapes and emitter capabilities, never std methods; its variant counts are pinned by `tests/std_lowering_table_test.rs` (G6). A malformed decorator is an error, never a dropped rule.

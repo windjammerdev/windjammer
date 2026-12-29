@@ -452,7 +452,7 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         crate::debug_env::phase("main");
         if it.jit_debug {
             eprintln!("{}", it.fast.line());
-            eprintln!("{}", it.fallback.line());
+            eprintln!("{}", it.fallback.line(&it.walked));
         }
         if let Some(p) = &opts.result_json {
             let (steps, effect_calls, output_bytes) = it.usage();
