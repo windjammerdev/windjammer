@@ -168,6 +168,9 @@ fn record_bare_pass_call_hints<'ast>(
         let Some(sig) = registry.get_signature(&key) else {
             continue;
         };
+        if !plain_call_may_name(registry, &callee_name, &key, sig) {
+            continue;
+        }
         for (i, (_, arg)) in arguments.iter().enumerate() {
             if !is_bare_binding_pass(arg) {
                 continue;
@@ -192,6 +195,35 @@ fn record_bare_pass_call_hints<'ast>(
             hints.push((key.clone(), pidx, mode));
         }
     }
+}
+
+/// Whether the plain call `callee_name(..)` can call the function registered under `key`, by its declaration.
+///
+/// `callee_lookup_keys` matches every key ending in `::callee_name`, which includes the methods of every type
+/// (`Holder::fail` for a call `fail(what, n)`). A plain call never calls a method: its arguments do not line up
+/// with a method's formals (argument `i` would be applied to formal `i + 1`), so a hint recorded there rewrote
+/// another function's parameter mode. A bare name also never calls a type's associated function, which is called
+/// as `Type::f(..)`.
+fn plain_call_may_name(
+    registry: &SignatureRegistry,
+    callee_name: &str,
+    key: &str,
+    sig: &FunctionSignature,
+) -> bool {
+    if sig.has_self_receiver {
+        return false;
+    }
+    if callee_name.contains("::") {
+        return true;
+    }
+    let type_member = match key.rsplit_once("::") {
+        Some((owner, leaf)) => {
+            let owner_leaf = owner.rsplit("::").next().unwrap_or(owner);
+            format!("{owner_leaf}::{leaf}")
+        }
+        None => return true,
+    };
+    !registry.is_inherent_method_key(&type_member) && !registry.is_trait_impl_method_key(key)
 }
 
 pub(super) fn callee_name_from_expr(function: &Expression) -> Option<String> {
