@@ -386,16 +386,28 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
                     && path.starts_with("std::test")
                     && crate::migrations::removed_names::replacement(&c.callee).is_some() =>
             {
-                let new = crate::migrations::removed_names::replacement(&c.callee).unwrap_or_default();
-                let mut d = Diagnostic::error("WJ0002", format!("cannot find function `{}` in `std::test`", c.callee));
+                let new =
+                    crate::migrations::removed_names::replacement(&c.callee).unwrap_or_default();
+                let mut d = Diagnostic::error(
+                    "WJ0002",
+                    format!("cannot find function `{}` in `std::test`", c.callee),
+                );
                 if let Some(sp) = span_for(&c.location, &c.callee) {
-                    d = d.at(sp.clone().with_label("removed from std::test")).with_fix(Fix {
-                        description: format!("rename to `{new}`"),
-                        applicability: Applicability::MachineApplicable,
-                        edits: vec![Edit { span: crate::diagnostics::Span { label: None, ..sp }, replacement: new.to_string() }],
-                    });
+                    d = d
+                        .at(sp.clone().with_label("removed from std::test"))
+                        .with_fix(Fix {
+                            description: format!("rename to `{new}`"),
+                            applicability: Applicability::MachineApplicable,
+                            edits: vec![Edit {
+                                span: crate::diagnostics::Span { label: None, ..sp },
+                                replacement: new.to_string(),
+                            }],
+                        });
                 }
-                out.push(d.with_help(format!("`{}` was removed from `std::test`: use `{new}`", c.callee)));
+                out.push(d.with_help(format!(
+                    "`{}` was removed from `std::test`: use `{new}`",
+                    c.callee
+                )));
             }
             // Language intrinsics (`debug`, `todo`, ...) are provided by the compiler, not the program.
             Res::Unresolved(Reason::NotFound(_))

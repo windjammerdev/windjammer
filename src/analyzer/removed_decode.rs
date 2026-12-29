@@ -5,9 +5,9 @@
 //! it. Run by `wj build` and the compiled pipeline through `forbidden_rust_patterns`.
 
 use super::task_structure::children;
+use crate::migrations::removed_names;
 use crate::parser::ast::core::{Expression, Statement};
 use crate::parser::*;
-use crate::migrations::removed_names;
 
 /// Diagnostic code of a removed std name (the code `wj check` gives the same call).
 pub const CODE: &str = "WJ0002";

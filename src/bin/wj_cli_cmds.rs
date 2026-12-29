@@ -350,11 +350,24 @@ pub fn run(cli: Cli) -> Result<()> {
         Commands::Fmt { check, rust, paths } => {
             windjammer::cli::fmt::execute(check, &paths, rust)?;
         }
-        Commands::Fix { path, check, docs, to, from, apply, allow_dirty } => {
+        Commands::Fix {
+            path,
+            check,
+            docs,
+            to,
+            from,
+            apply,
+            allow_dirty,
+        } => {
             let path = path.unwrap_or_else(|| std::path::PathBuf::from("."));
             match to {
                 Some(to) => {
-                    let opts = windjammer::cli::fix_to::MigrateOptions { to, from, apply, allow_dirty };
+                    let opts = windjammer::cli::fix_to::MigrateOptions {
+                        to,
+                        from,
+                        apply,
+                        allow_dirty,
+                    };
                     windjammer::cli::fix_to::execute(&path, &opts)?;
                 }
                 None => {
