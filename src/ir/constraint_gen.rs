@@ -753,7 +753,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 self.expected_call_type = type_.clone().filter(|_| matches!(&**value, Expression::Call { .. }));
                 let val_var = self.walk_expression(value);
                 self.expected_call_type = None;
-                self.record_call_type(value);
+                self.record_bound_call_type(type_.as_ref(), value);
                 self.emit_owned_for_mut_local_of_param(*mutable, pattern, value);
                 if let (Pattern::Identifier(n) | Pattern::MutBinding(n), Expression::Identifier { .. }) = (pattern, &**value) {
                     self.let_aliases.insert(n.clone());

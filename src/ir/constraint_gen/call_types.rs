@@ -13,6 +13,18 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         }
     }
 
+    /// Record the declared type of the value `let x: annotation = value` binds. An annotation without a reference says
+    /// that the binding owns its value, so nothing is looked up for it.
+    pub(super) fn record_bound_call_type(
+        &mut self,
+        annotation: Option<&Type>,
+        value: &Expression<'ast>,
+    ) {
+        if annotation.is_none_or(crate::ir::element_views::mentions_reference) {
+            self.record_call_type(value);
+        }
+    }
+
     /// The static type of a call, link by link (`v.iter().enumerate()`, `v.max_by_key(f)`).
     fn call_type(&self, e: &Expression<'ast>) -> Option<Type> {
         let Expression::MethodCall {
