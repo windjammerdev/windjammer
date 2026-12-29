@@ -5,36 +5,38 @@
 //! implementation in any backend ("compiler will generate platform-specific code" never landed):
 //! they are loud errors here rather than a guess at what they should return.
 
+use super::std_formats::{spelling, ConfigFormat};
 use super::*;
 use std::collections::BTreeMap;
 
-fn normalize_format(format: &str) -> Result<&'static str, String> {
-    match format.trim().to_ascii_lowercase().as_str() {
-        "toml" => Ok("toml"),
-        "yaml" | "yml" => Ok("yaml"),
-        other => Err(format!("unknown config format: {other}")),
-    }
-}
-
 fn parse_value(text: &str, format: &str) -> Result<serde_json::Value, String> {
-    let format = normalize_format(format)?;
+    let format = ConfigFormat::read(format)?;
     if text.trim().is_empty() {
-        return Err(format!("empty {format}"));
+        return Err(format!("empty {}", spelling(&format)));
     }
-    if format == "toml" {
-        let v: toml::Value = toml::from_str(text).map_err(|e| format!("toml parse: {e}"))?;
-        serde_json::to_value(v).map_err(|e| format!("json encode: {e}"))
-    } else {
-        serde_yaml::from_str(text).map_err(|e| format!("yaml parse: {e}"))
+    match format {
+        ConfigFormat::Toml => {
+            let v: toml::Value = toml::from_str(text).map_err(|e| format!("toml parse: {e}"))?;
+            serde_json::to_value(v).map_err(|e| format!("json encode: {e}"))
+        }
+        ConfigFormat::Yaml => serde_yaml::from_str(text).map_err(|e| format!("yaml parse: {e}")),
     }
 }
 
-fn flatten(prefix: &str, v: &serde_json::Value, out: &mut BTreeMap<String, String>) -> Result<(), String> {
+fn flatten(
+    prefix: &str,
+    v: &serde_json::Value,
+    out: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
     use serde_json::Value as J;
     let leaf = match v {
         J::Object(m) => {
             for (k, child) in m {
-                let next = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+                let next = if prefix.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{prefix}.{k}")
+                };
                 flatten(&next, child, out)?;
             }
             return Ok(());

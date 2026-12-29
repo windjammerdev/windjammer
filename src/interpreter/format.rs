@@ -1,12 +1,56 @@
 //! `format!`-style rendering: Display, Debug (incl. `{:#?}`), width/fill/precision/radix specs.
 
+use super::builtins::std_formats;
 use super::engine::Interpreter;
 use super::error::{semantic, R};
 use super::int::IntTy;
 use super::place::deref_value;
 use super::value::*;
+use clap::ValueEnum;
 use std::cell::RefCell;
 use std::rc::Rc;
+
+/// The trait of `std::fmt` that renders a value: a variant's word is the format type that asks for it, `{:x}`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+enum FormatTrait {
+    #[default]
+    #[value(name = "")]
+    Display,
+    #[value(name = "?")]
+    Debug,
+    #[value(name = "x")]
+    LowerHex,
+    #[value(name = "X")]
+    UpperHex,
+    #[value(name = "b")]
+    Binary,
+    #[value(name = "o")]
+    Octal,
+    #[value(name = "e")]
+    LowerExp,
+    #[value(name = "E")]
+    UpperExp,
+}
+
+impl FormatTrait {
+    /// The trait that a format type asks for. Any other text is refused, with the format types there are.
+    fn asked_by(word: &str) -> R<FormatTrait> {
+        if word.is_empty() {
+            return Ok(FormatTrait::Display);
+        }
+        std_formats::word(word).ok_or_else(|| {
+            let known: Vec<String> = FormatTrait::value_variants()
+                .iter()
+                .filter(|t| **t != FormatTrait::Display)
+                .map(|t| format!("`{}`", std_formats::spelling(t)))
+                .collect();
+            semantic(format!(
+                "unknown format trait `{word}` (known: {})",
+                known.join(", ")
+            ))
+        })
+    }
+}
 
 #[derive(Default, Debug)]
 struct Spec {
@@ -17,7 +61,7 @@ struct Spec {
     zero: bool,
     width: Option<usize>,
     precision: Option<usize>,
-    ty: String,
+    ty: FormatTrait,
 }
 
 fn is_align(c: char) -> bool {
@@ -60,7 +104,7 @@ impl Interpreter {
                     Some((a, s)) => (a.trim().to_string(), s.to_string()),
                     None => (inner.trim().to_string(), String::new()),
                 };
-                let mut spec = parse_spec(&spec_s);
+                let mut spec = parse_spec(&spec_s)?;
                 // width/precision from arguments
                 let resolve_count = |this: &mut Interpreter, s: &str, next: &mut usize, used: &mut [bool]| -> R<Option<usize>> {
                     if s == "*" {
@@ -109,19 +153,30 @@ impl Interpreter {
                     if let Some(u) = used.get_mut(idx + 1) {
                         *u = true;
                     }
-                    args.get(idx + 1).cloned().ok_or_else(|| semantic("format argument index out of range"))?
+                    args.get(idx + 1)
+                        .cloned()
+                        .ok_or_else(|| semantic("format argument index out of range"))?
                 } else {
                     match self.lookup_var(&arg) {
                         Some(slot) => slot.borrow().clone(),
                         None => match self.eval_path_value(&arg) {
                             Ok(v) => v,
-                            Err(_) => return Err(semantic(format!("cannot find value `{}` in this scope", arg))),
+                            Err(_) => {
+                                return Err(semantic(format!(
+                                    "cannot find value `{}` in this scope",
+                                    arg
+                                )))
+                            }
                         },
                     }
                 };
                 let v = deref_value(v)?;
                 let body = self.render_with_spec(&v, &spec)?;
-                out.push_str(&if spec.ty == "?" { body } else { pad_to(&body, &spec, is_numeric(&v)) });
+                out.push_str(&if spec.ty == FormatTrait::Debug {
+                    body
+                } else {
+                    pad_to(&body, &spec, is_numeric(&v))
+                });
             } else if c == '}' {
                 if chars.get(i + 1) == Some(&'}') {
                     i += 2;
@@ -141,8 +196,8 @@ impl Interpreter {
     }
 
     fn render_with_spec(&mut self, v: &Value, spec: &Spec) -> R<String> {
-        match spec.ty.as_str() {
-            "" => {
+        match spec.ty {
+            FormatTrait::Display => {
                 let s = match (v, spec.precision) {
                     (Value::Float(f, t), Some(p)) => {
                         // test-only mutant `format` (debug builds): one digit too few after the point
@@ -155,31 +210,58 @@ impl Interpreter {
                 Ok(sign(s, v, spec))
             }
             // Debug hands the whole spec to the elements (see `debug_fmt_leaf`); the result is already padded
-            "?" => {
+            FormatTrait::Debug => {
                 let mut out = String::new();
                 self.debug_fmt_leaf(v, spec.alt, 0, &mut out, Some(spec))?;
                 Ok(out)
             }
-            "x" | "X" | "b" | "o" => {
+            FormatTrait::LowerHex
+            | FormatTrait::UpperHex
+            | FormatTrait::Binary
+            | FormatTrait::Octal => {
                 let Value::Int(n, t) = v else {
-                    return Err(semantic(format!("`{{:{}}}` needs an integer", spec.ty)));
+                    return Err(semantic(format!(
+                        "`{{:{}}}` needs an integer",
+                        std_formats::spelling(&spec.ty)
+                    )));
                 };
-                let u: u128 = if *n < 0 { (t.wrap(*n) + (1i128 << t.bits().min(127))) as u128 } else { *n as u128 };
-                let u: u128 = if *n < 0 && t.bits() == 128 { *n as u128 } else { u };
-                let (digits, prefix) = match spec.ty.as_str() {
-                    "x" => (format!("{:x}", u), "0x"),
-                    "X" => (format!("{:X}", u), "0x"),
-                    "b" => (format!("{:b}", u), "0b"),
+                let u: u128 = if *n < 0 {
+                    (t.wrap(*n) + (1i128 << t.bits().min(127))) as u128
+                } else {
+                    *n as u128
+                };
+                let u: u128 = if *n < 0 && t.bits() == 128 {
+                    *n as u128
+                } else {
+                    u
+                };
+                let (digits, prefix) = match spec.ty {
+                    FormatTrait::LowerHex => (format!("{:x}", u), "0x"),
+                    FormatTrait::UpperHex => (format!("{:X}", u), "0x"),
+                    FormatTrait::Binary => (format!("{:b}", u), "0b"),
                     _ => (format!("{:o}", u), "0o"),
                 };
-                Ok(sign(if spec.alt { format!("{}{}", prefix, digits) } else { digits }, v, spec))
+                Ok(sign(
+                    if spec.alt {
+                        format!("{}{}", prefix, digits)
+                    } else {
+                        digits
+                    },
+                    v,
+                    spec,
+                ))
             }
-            "e" | "E" => match v {
-                Value::Float(f, _) => Ok(sign(if spec.ty == "e" { format!("{:e}", f) } else { format!("{:E}", f) }, v, spec)),
-                Value::Int(n, _) => Ok(sign(if spec.ty == "e" { format!("{:e}", n) } else { format!("{:E}", n) }, v, spec)),
-                _ => Err(semantic("`{:e}` needs a number")),
-            },
-            other => Err(semantic(format!("unknown format trait `{}`", other))),
+            FormatTrait::LowerExp | FormatTrait::UpperExp => {
+                let lower = spec.ty == FormatTrait::LowerExp;
+                let text = match v {
+                    Value::Float(f, _) if lower => format!("{:e}", f),
+                    Value::Float(f, _) => format!("{:E}", f),
+                    Value::Int(n, _) if lower => format!("{:e}", n),
+                    Value::Int(n, _) => format!("{:E}", n),
+                    _ => return Err(semantic("`{:e}` needs a number")),
+                };
+                Ok(sign(text, v, spec))
+            }
         }
     }
 
@@ -571,7 +653,7 @@ fn spec_prec_arg(s: &str) -> Option<String> {
     Some(format!("{}$", &p[..idx]))
 }
 
-fn parse_spec(s: &str) -> Spec {
+fn parse_spec(s: &str) -> R<Spec> {
     let mut sp = Spec::default();
     let c: Vec<char> = s.chars().collect();
     let mut i = 0;
@@ -643,13 +725,9 @@ fn parse_spec(s: &str) -> Spec {
             sp.precision = p.parse().ok();
         }
     }
-    let rest: String = c[i..].iter().collect();
-    sp.ty = rest;
-    if sp.ty == "#?" {
-        sp.alt = true;
-        sp.ty = "?".into();
-    }
-    sp
+    let word: String = c[i..].iter().collect();
+    sp.ty = FormatTrait::asked_by(&word)?;
+    Ok(sp)
 }
 
 /// A `format` template whose placeholders are all a bare `{}` (escaped braces allowed), split at the
@@ -674,4 +752,24 @@ pub(crate) fn plain_template(t: &str, nargs: usize) -> Option<Vec<String>> {
         }
     }
     (pieces.len() == nargs + 1).then_some(pieces)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_format_type_names_its_trait_and_any_other_is_refused() {
+        for t in FormatTrait::value_variants() {
+            assert_eq!(
+                FormatTrait::asked_by(&std_formats::spelling(t)).unwrap(),
+                *t
+            );
+        }
+        assert_eq!(parse_spec(">#08.3E").unwrap().ty, FormatTrait::UpperExp);
+        assert!(parse_spec("#?").unwrap().alt);
+        for unknown in ["p", "xx", "hex", "D"] {
+            assert!(parse_spec(unknown).is_err(), "{unknown}");
+        }
+    }
 }

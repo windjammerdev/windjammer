@@ -261,8 +261,8 @@ pub struct Interpreter {
     pub property_cases: Option<usize>,
     /// The working directory the program set with `fs::set_current_dir` (the process keeps its own; see `virtual_cwd.rs`).
     pub(crate) virtual_cwd: Option<std::path::PathBuf>,
-    /// `std::log` threshold (0 = error .. 4 = trace); `None` until `log::init`.
-    pub(crate) log_level: Option<i32>,
+    /// Which lines of `std::log` are printed; `None` until `log::init`.
+    pub(crate) log_filter: Option<env_filter::Filter>,
     /// How `std::http` client calls are answered (default: refuse).
     pub(crate) http: super::builtins::std_http::HttpMode,
     /// Capability gate for sink calls (`caps.rs`); `None` = unrestricted (library and test use).
@@ -436,7 +436,7 @@ impl Interpreter {
             rng: None,
             property_cases: None,
             virtual_cwd: None,
-            log_level: None,
+            log_filter: None,
             http: Default::default(),
             caps: None,
             port: None,

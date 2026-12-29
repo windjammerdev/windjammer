@@ -11,6 +11,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+pub(crate) mod std_formats;
+
 mod arena;
 mod test_api;
 pub(crate) mod channel;

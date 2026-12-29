@@ -2,6 +2,7 @@
 //! `std::crypto` (hashes and base64) and `std::time` (`DateTime`). Backed by the same crates as
 //! `windjammer-runtime`, so results are identical to compiled programs.
 
+use super::std_formats::DurationUnit;
 use super::*;
 use crate::interpreter::native::{downcast, Native};
 use crate::parser::Type;
@@ -793,15 +794,8 @@ fn parse_duration_ms(text: &str) -> Result<i64, String> {
         while i < b.len() && !b[i].is_ascii_digit() {
             i += 1;
         }
-        let mult = match t[us..i].to_ascii_lowercase().as_str() {
-            "ms" => 1,
-            "s" => 1000,
-            "m" => 60_000,
-            "h" => 3_600_000,
-            "d" => 86_400_000,
-            _ => return Err("unknown duration unit".to_string()),
-        };
-        total = total.saturating_add(n.saturating_mul(mult));
+        let unit = DurationUnit::read(&t[us..i]).ok_or("unknown duration unit")?;
+        total = total.saturating_add(n.saturating_mul(unit.millis()));
         saw = true;
     }
     if !saw {
