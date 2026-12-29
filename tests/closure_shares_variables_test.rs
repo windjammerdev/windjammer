@@ -129,13 +129,19 @@ fn every_kind_of_value_is_shared() {
 
 #[test]
 fn a_method_or_a_function_that_writes_its_argument_writes_the_shared_variable() {
-    both(
-        &format!(
-            "struct P {{\n    x: int,\n}}\n\nimpl P {{\n    fn bump(self) {{\n        self.x += 1\n    }}\n}}\n\nfn add_ten(n: int) {{\n    n += 10\n}}\n\n{}",
-            with_list("    let mut p = P { x: 0 }\n    let mut n = 0\n    let out: Vec<int> = v.map(|x| {\n        p.bump()\n        add_ten(n)\n        x + 0\n    }).collect()\n    println(\"${out:?} ${p.x} ${n}\")")
-        ),
-        "[1, 2, 3] 3 30\n",
-    );
+    let items = "struct P {\n    x: int,\n}\n\nimpl P {\n    fn bump(self) {\n        self.x += 1\n    }\n    fn give(self, n: int) {\n        n += self.x\n    }\n    fn raise(n: int) {\n        n += 3\n    }\n}\n\nfn add_ten(n: int) {\n    n += 10\n}\n\n";
+    for (write, expected) in [
+        ("p.bump()", "5 0"),
+        ("p.give(n)", "2 6"),
+        ("add_ten(n)", "2 30"),
+        ("P::raise(n)", "2 9"),
+    ] {
+        let body = format!("    let mut p = P {{ x: 2 }}\n    let mut n = 0\n    let out: Vec<int> = v.map(|x| {{\n        {write}\n        x + 0\n    }}).collect()\n    println(\"${{out:?}} ${{p.x}} ${{n}}\")");
+        both(
+            &format!("{items}{}", with_list(&body)),
+            &format!("[1, 2, 3] {expected}\n"),
+        );
+    }
     // the type of `p` comes from a function's tuple, and only one of the methods named `bump` writes
     both(
         &format!(
