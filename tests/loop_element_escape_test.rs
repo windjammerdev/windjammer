@@ -410,6 +410,8 @@ fn a_matched_payload_and_an_alias_escape_like_the_element_they_name() {
         PAYLOADS,
         "a a a a a a\nb 6 a other 18 a\nb a b b 5 4\n",
     );
+    let rust = generated("escape-payloads-emitted", PAYLOADS);
+    assert!(!rust.contains(".clone().clone()"), "copied once: {rust}");
 }
 
 /// A payload the arm owns (the scrutinee was copied to free the map for the arm) is moved, not copied again.

@@ -615,6 +615,15 @@ mod tests {
         assert!(escapes(&src, "f", &["b"], &[("pairs", owned)]).is_empty());
         let held = format!("{TYPES}fn f(b: B) -> M {{\n let hit = b.ms.pick()\n match hit {{\n  Some(m) => m,\n  None => panic(\"\"),\n }}\n}}\n");
         let option = Type::Option(Box::new(Type::Reference(Box::new(one()))));
-        assert_eq!(escapes(&held, "f", &["b"], &[("pick", option)]), ["6 b"]);
+        assert_eq!(
+            escapes(&held, "f", &["b"], &[("pick", option.clone())]),
+            ["6 b"]
+        );
+        let whole =
+            format!("{TYPES}fn f(b: B) -> Option<M> {{\n let hit = b.ms.pick()\n return hit\n}}\n");
+        assert!(
+            escapes(&whole, "f", &["b"], &[("pick", option)]).is_empty(),
+            "`hit` owns the option; the parts are inside it"
+        );
     }
 }
