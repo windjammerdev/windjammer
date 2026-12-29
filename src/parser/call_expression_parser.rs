@@ -309,13 +309,7 @@ impl Parser {
 
                         // Desugar [..end] to .slice(0, end)
                         let end_expr = end.unwrap_or_else(|| {
-                            self.alloc_synthetic(Expression::MethodCall {
-                                object: self.alloc_synthetic(expr.clone()),
-                                method: "len".to_string(),
-                                type_args: None,
-                                arguments: vec![],
-                                location: dots,
-                            })
+                            self.length_call(self.alloc_synthetic(expr.clone()), dots)
                         });
 
                         self.alloc_synthetic(Expression::MethodCall {
@@ -343,7 +337,6 @@ impl Parser {
                         // Check if this is a slice or regular index
                         if self.current_token() == &Token::DotDot {
                             // [start..] or [start..end] - slice syntax
-                            // where an end that is left out stands: types are kept by location, so not the slice's own
                             let dots = self.current_location();
                             self.advance(); // consume '..'
                             let end = if self.current_token() != &Token::RBracket {
@@ -354,15 +347,7 @@ impl Parser {
                             self.expect(Token::RBracket)?;
 
                             // Desugar [start..end] to .slice(start, end)
-                            let end_expr = end.unwrap_or_else(|| {
-                                self.alloc_synthetic(Expression::MethodCall {
-                                    object: expr,
-                                    method: "len".to_string(),
-                                    type_args: None,
-                                    arguments: vec![],
-                                    location: dots,
-                                })
-                            });
+                            let end_expr = end.unwrap_or_else(|| self.length_call(expr, dots));
 
                             self.alloc_synthetic(Expression::MethodCall {
                                 object: expr,
@@ -488,5 +473,20 @@ impl Parser {
         }
 
         Ok(expr)
+    }
+    /// The end that `s[a..]` leaves out: `s.len()`, placed at the `..`. Types are kept by location, so it must not have the
+    /// location of the slice itself.
+    fn length_call(
+        &self,
+        object: &'static Expression<'static>,
+        dots: Option<crate::source_map::Location>,
+    ) -> &'static Expression<'static> {
+        self.alloc_synthetic(Expression::MethodCall {
+            object,
+            method: "len".to_string(),
+            type_args: None,
+            arguments: vec![],
+            location: dots,
+        })
     }
 }
