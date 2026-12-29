@@ -115,6 +115,8 @@ fn must_fail_editing_the_changelog_directly() {
     let base = String::from_utf8(Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&dir).output().unwrap().stdout).unwrap();
     let base = base.trim();
     // the gate script runs from its own checkout root, so give the scratch repo an untracked copy
+    // Keep it out of every commit: a tracked copy is deleted by `git checkout` of a base that lacks it (bash then exits 127).
+    std::fs::write(dir.join(".git/info/exclude"), "/scripts/\n").unwrap();
     std::fs::create_dir_all(dir.join("scripts/ci")).unwrap();
     std::fs::copy(root().join("scripts/ci/check_changelog_direct_edit.sh"), dir.join("scripts/ci/check_changelog_direct_edit.sh")).unwrap();
     let code = || changelog_gate_at(&dir, base).status.code();
@@ -158,7 +160,9 @@ fn must_fail_editing_the_changelog_directly() {
 }
 
 fn changelog_gate_at(repo: &Path, base: &str) -> std::process::Output {
-    Command::new("bash").arg(repo.join("scripts/ci/check_changelog_direct_edit.sh")).arg(base).current_dir(repo).output().unwrap()
+    let script = repo.join("scripts/ci/check_changelog_direct_edit.sh");
+    assert!(script.is_file(), "the gate script copy vanished from the scratch repo (a checkout deleted it?): {}", script.display());
+    Command::new("bash").arg(script).arg(base).current_dir(repo).output().unwrap()
 }
 
 /// `<section>."<key>" = N` (N in canonical decimal) or `<section>."<key>" = "text"`: `(section, key)`, else `None`.
