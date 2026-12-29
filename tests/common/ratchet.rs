@@ -170,7 +170,9 @@ pub fn stray_markers(label: &str, path: &str, text: &str) -> Vec<String> {
         .enumerate()
         .filter(|(_, l)| l.starts_with(RAISE_MARKER.trim_end()))
         .filter(|(i, _)| !lines.get(i + 1).is_some_and(|next| is_row(*next)))
-        .map(|(_, l)| format!("  {label}: {path}: `{l}` is not directly above the row of its own fragment"))
+        .map(|(_, l)| {
+            format!("  {label}: {path}: `{l}` is not directly above the row of its own fragment")
+        })
         .collect()
 }
 
@@ -202,21 +204,37 @@ pub fn row_raises(label: &str, b: &Rows, h: &Rows) -> Vec<String> {
 }
 
 /// Keys a PR raised on purpose (a new marker covering the head value), with the allowed value.
-pub fn raise_allowed(base: &str, head: &str, format: Format, section: Option<&str>) -> BTreeMap<String, u64> {
-    rows_raise_allowed(&parse_rows(base, format), &parse_rows(head, format), section)
+pub fn raise_allowed(
+    base: &str,
+    head: &str,
+    format: Format,
+    section: Option<&str>,
+) -> BTreeMap<String, u64> {
+    rows_raise_allowed(
+        &parse_rows(base, format),
+        &parse_rows(head, format),
+        section,
+    )
 }
 
 /// `raise_allowed` over rows already parsed (`parse_sources`).
 pub fn rows_raise_allowed(b: &Rows, h: &Rows, section: Option<&str>) -> BTreeMap<String, u64> {
     h.iter()
         .filter(|(id, _)| section.is_none_or(|s| id.0 == s))
-        .filter(|(id, r)| r.marker.is_some() && b.get(*id).and_then(|x| x.marker.as_ref()) != r.marker.as_ref())
+        .filter(|(id, r)| {
+            r.marker.is_some() && b.get(*id).and_then(|x| x.marker.as_ref()) != r.marker.as_ref()
+        })
         .filter_map(|(_, r)| r.raise.map(|n| (r.key.clone(), n)))
         .collect()
 }
 
 /// `measured(HEAD) <= measured(base)` per key, except keys a new marker raised. Returns violations.
-pub fn slack_reuse(label: &str, head: &Counts, base: &Counts, allowed: &BTreeMap<String, u64>) -> Vec<String> {
+pub fn slack_reuse(
+    label: &str,
+    head: &Counts,
+    base: &Counts,
+    allowed: &BTreeMap<String, u64>,
+) -> Vec<String> {
     let mut out = Vec::new();
     for (k, &m) in head {
         let b = base.get(k).copied().unwrap_or(0);
@@ -236,8 +254,15 @@ fn git_ok(repo: &Path, args: &[&str]) -> Option<String> {
 
 /// stdout of a successful git command, untrimmed (for `-z` output).
 fn git_raw(repo: &Path, args: &[&str]) -> Option<String> {
-    let o = Command::new("git").arg("-C").arg(repo).args(args).output().ok()?;
-    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+    let o = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .ok()?;
+    o.status
+        .success()
+        .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
 /// The base commit for the base guard. `env` is the value of `WJ_RATCHET_BASE`. `Ok(None)` only when `repo` is
@@ -305,7 +330,9 @@ fn fragment_paths(repo: &Path, dir: &str, out: &mut Vec<String>) {
 /// (`<name>.d`) in byte order of their paths. Empty when absent.
 pub fn read_sources(repo: &Path, rel: &str) -> Vec<Source> {
     if !repo.join(rel).is_dir() {
-        return std::fs::read_to_string(repo.join(rel)).map(|t| vec![(rel.to_string(), t)]).unwrap_or_default();
+        return std::fs::read_to_string(repo.join(rel))
+            .map(|t| vec![(rel.to_string(), t)])
+            .unwrap_or_default();
     }
     let mut paths = Vec::new();
     fragment_paths(repo, rel, &mut paths);
@@ -322,9 +349,15 @@ pub fn read_sources(repo: &Path, rel: &str) -> Vec<Source> {
 /// `read_sources` at the commit `base`. A folder that the base does not have yet is read from the file it
 /// replaced (`<name>.d` was `<name>.toml`), so the one pull request that splits a file compares against it.
 pub fn git_show_sources(repo: &Path, base: &str, rel: &str) -> Vec<Source> {
-    let listed = git_raw(repo, &["ls-tree", "-r", "-z", "--name-only", base, "--", rel]).unwrap_or_default();
-    let mut paths: Vec<&str> =
-        listed.split('\0').filter(|p| !p.is_empty() && *p != "README.md" && !p.ends_with("/README.md")).collect();
+    let listed = git_raw(
+        repo,
+        &["ls-tree", "-r", "-z", "--name-only", base, "--", rel],
+    )
+    .unwrap_or_default();
+    let mut paths: Vec<&str> = listed
+        .split('\0')
+        .filter(|p| !p.is_empty() && *p != "README.md" && !p.ends_with("/README.md"))
+        .collect();
     paths.sort();
     if paths.is_empty() {
         let stem_file = rel.strip_suffix(".d").map(|stem| format!("{stem}.toml"));
@@ -332,7 +365,10 @@ pub fn git_show_sources(repo: &Path, base: &str, rel: &str) -> Vec<Source> {
             .and_then(|file| git_show(repo, base, &file).map(|t| vec![(file, t)]))
             .unwrap_or_default();
     }
-    paths.into_iter().map(|p| (p.to_string(), git_show(repo, base, p).unwrap_or_default())).collect()
+    paths
+        .into_iter()
+        .map(|p| (p.to_string(), git_show(repo, base, p).unwrap_or_default()))
+        .collect()
 }
 
 /// Sources joined into one text, each ending with a newline so no fragment runs into the next one's first line.
