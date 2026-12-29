@@ -296,12 +296,9 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         if let Some(sig) = sig.as_ref().filter(|_| !surface) {
             self.emit_call_site_constraints(sig, &arg_vars, arguments);
         } else if !surface {
-            // A literal receiver keeps its default: rustc cannot infer a literal's width for a method call (E0689).
-            let receiver =
-                (!self.numeric_unmodelled.literal_receivers.contains(&obj_var)).then_some(obj_var);
-            self.numeric_unmodelled
-                .opaque
-                .extend(arg_vars.iter().copied().chain(receiver));
+            // The receiver keeps its own width: a method called on a value never fixes it (rustc refuses a literal, E0689,
+            // and would make a local an `i32`).
+            self.numeric_unmodelled.opaque.extend(arg_vars.iter().copied());
         }
         // NUM-USIZE (ADR-0028): a length or count whose user signature returns `usize` is an index source
         // (core-type lengths are typed by the surface above). An unresolved receiver may be a user type
