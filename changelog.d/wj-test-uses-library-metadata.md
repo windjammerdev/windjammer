@@ -1,0 +1,2 @@
+### Fixed
+- **`wj test` types a test's literals and clones from the library's own signatures.** For a crate whose `lib.rs` is `include!("gen/mod.rs")`, the harness looked for the library's `metadata.json` in the crate root instead of `gen/`, so field and parameter types were unknown and a `u64` comparison became `0_i64` (E0308). The harness and the build now share one search order (`gen/`, the root, `src/`), and the harness `Cargo.toml` forwards every dependency of the library, including crates a test names only by an inline path.

@@ -137,6 +137,40 @@ pub(crate) fn build_type_defining_modules_for_library_with_programs(
     Ok(map)
 }
 
+/// The directories searched for a library's `metadata.json`, in order: its generated output (`gen/`, post-codegen
+/// ownership and `emitted_rust_ref_params`), the library root itself, then `src/`.
+pub(crate) fn metadata_search_order(lib_root: &Path) -> [PathBuf; 3] {
+    [
+        lib_root.join("gen"),
+        lib_root.to_path_buf(),
+        lib_root.join("src"),
+    ]
+}
+
+/// The directory holding the `metadata.json` of the library rooted at `lib_root`, or `None`.
+///
+/// The one search order shared by build-time dependency discovery and the `wj test` harness, so both hand type
+/// inference the same library signatures. A `lib_root` that is itself a `metadata.json` file names its parent.
+pub(crate) fn find_library_metadata_root(lib_root: &Path) -> Option<PathBuf> {
+    metadata_search_order(lib_root)
+        .iter()
+        .find_map(|candidate| {
+            let meta_file = if candidate.is_file()
+                && candidate.file_name().is_some_and(|n| n == "metadata.json")
+            {
+                candidate.clone()
+            } else {
+                candidate.join("metadata.json")
+            };
+            meta_file.is_file().then(|| {
+                meta_file
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| candidate.clone())
+            })
+        })
+}
+
 /// Resolve `gen/` (or crate-root) directories that contain `metadata.json` for each
 /// `wj.toml` path dependency under `build_path`'s project.
 ///
@@ -178,26 +212,8 @@ pub(crate) fn discover_wj_toml_path_dependency_metadata(
             project_root.join(path_str)
         };
         let key = name.replace('-', "_");
-        // Prefer library gen/ output (post-codegen ownership + emitted_rust_ref_params).
-        let candidates = [dep_root.join("gen"), dep_root.clone(), dep_root.join("src")];
-        let mut found = None;
-        for candidate in &candidates {
-            let meta_file = if candidate.is_file()
-                && candidate.file_name().is_some_and(|n| n == "metadata.json")
-            {
-                candidate.clone()
-            } else {
-                candidate.join("metadata.json")
-            };
-            if meta_file.is_file() {
-                let root = meta_file
-                    .parent()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(|| candidate.clone());
-                found = Some(root);
-                break;
-            }
-        }
+        let candidates = metadata_search_order(&dep_root);
+        let mut found = find_library_metadata_root(&dep_root);
         // No metadata.json: a dependency with Windjammer sources is analyzed from them (never guessed).
         if found.is_none() {
             // `path = "../pkg/build"` names a package's generated output: its declarations are the package's sources.
@@ -489,5 +505,27 @@ dep-crate = { path = "../dep_crate" }
             Some(std::ffi::OsStr::new("gen")),
             "expected gen/ metadata root, got {found:?}"
         );
+    }
+
+    /// Needs cargo (`cargo test --lib dependency_resolution`).
+    ///
+    /// The shared search order is gen/, then the root, then src/. Must-fail mutants: searching the root before
+    /// gen/ (the first two assertions); dropping src/ (the third); returning the library root instead of the
+    /// directory that holds the file (all of them).
+    #[test]
+    fn library_metadata_root_searches_gen_then_root_then_src() {
+        let meta = r#"{"structs":{},"functions":{},"copy_structs":[],"version":"0"}"#;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let lib = tmp.path().join("lib");
+        for sub in ["gen", "src"] {
+            fs::create_dir_all(lib.join(sub)).unwrap();
+        }
+        assert_eq!(find_library_metadata_root(&lib), None);
+        fs::write(lib.join("src/metadata.json"), meta).unwrap();
+        assert_eq!(find_library_metadata_root(&lib), Some(lib.join("src")));
+        fs::write(lib.join("metadata.json"), meta).unwrap();
+        assert_eq!(find_library_metadata_root(&lib), Some(lib.clone()));
+        fs::write(lib.join("gen/metadata.json"), meta).unwrap();
+        assert_eq!(find_library_metadata_root(&lib), Some(lib.join("gen")));
     }
 }

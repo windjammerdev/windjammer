@@ -148,8 +148,11 @@ fn resolve_prebuilt_library(
         build_dir.clone()
     };
 
-    // Signatures / `emitted_rust_ref_params` live next to generated `lib.rs`.
-    let metadata_dir = build_dir.clone();
+    // Signatures / `emitted_rust_ref_params` live in the library's `metadata.json`, found with the search order the
+    // build uses for dependencies (`gen/`, the root, `src/`): a crate whose `lib.rs` is `include!("gen/mod.rs")`
+    // keeps it in `gen/`, not beside `lib.rs`.
+    let metadata_dir = crate::compiler::find_library_metadata_root(&build_dir)
+        .unwrap_or_else(|| build_dir.clone());
 
     println!(
         "   {} Using pre-built library at {} (lib: {}, dep path: {}, metadata: {})",
@@ -1012,7 +1015,8 @@ fn names_crate_path(code: &str, name: &str) -> bool {
 /// Crates named by the generated test modules (`use serde::..`, `use wj_regex::..`, or a path call such as
 /// `probe_testing::open_fake(..)`) that the harness `Cargo.toml` does not declare: `serde` gets the derive feature;
 /// other crates come from the project's `[dev-dependencies]`, then the library's dependencies, then the project's
-/// `[dependencies]` (a project with no library, whose tests call its Rust crates directly).
+/// `[dependencies]` (a project with no library, whose tests call its Rust crates directly). Every dependency of the
+/// library is forwarded too, named or not.
 fn test_crate_import_dependency_lines(
     output_dir: &Path,
     module_names: &[String],
@@ -1070,6 +1074,13 @@ fn test_crate_import_dependency_lines(
             }
         }
     }
+    // The tests are compiled against the library, so every crate the library depends on is forwarded, whether or not
+    // a generated test names it (a type from one can surface through the library's own signatures).
+    roots.extend(
+        lib_deps
+            .iter()
+            .flat_map(|t| t.keys().map(|k| k.replace('-', "_"))),
+    );
     let builtin = [
         "std",
         "core",
@@ -1389,6 +1400,38 @@ mod test_crate_dependency_tests {
             super::names_crate_path("::probe::Device", "probe")
                 && !super::names_crate_path("my_probe::x", "probe")
         );
+    }
+
+    /// Needs cargo (`cargo test --lib test_crate_dependency_tests`).
+    ///
+    /// A crate the library depends on is declared for the tests even when no test names it, and one named only by
+    /// an inline path (`dep_types::Id::new(1)`, no `use`) is declared too. Must-fail mutant: forward only the crates
+    /// found in `use` lines (`unnamed_dep` goes missing).
+    #[test]
+    fn every_library_dependency_is_forwarded_to_the_harness() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let lib = dir.path().join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(
+            lib.join("Cargo.toml"),
+            "[package]\nname=\"app\"\n[dependencies]\ndep-types = { path = \"../dep_types\" }\nunnamed-dep = { path = \"../unnamed\" }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("a_test.rs"),
+            "fn t() {\n    let _ = dep_types::Id::new(1);\n}\n",
+        )
+        .unwrap();
+        let lines = test_crate_import_dependency_lines(
+            dir.path(),
+            &["a_test".to_string()],
+            Some(&lib),
+            Some("app"),
+            None,
+        );
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines.iter().any(|l| l.starts_with("dep-types = ")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.starts_with("unnamed-dep = ")), "{lines:?}");
     }
 
     #[test]
