@@ -80,7 +80,7 @@ impl Classes {
             parent: (0..cs.num_vars()).collect(),
         };
         for k in cs.iter() {
-            if let Constraint::TypeEquals(a, b) = k {
+            if let Constraint::TypeEquals(a, b) | Constraint::Compared(a, b) = k {
                 let (ra, rb) = (c.find(a.0), c.find(b.0));
                 if ra != rb {
                     c.parent[ra as usize] = rb;

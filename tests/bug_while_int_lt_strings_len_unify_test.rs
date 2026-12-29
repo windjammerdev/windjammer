@@ -1,7 +1,7 @@
 //! `while end < strings.len(s)` with an `int` counter must unify (E0308 i64 vs usize).
 //!
-//! Annotated `let mut end: int = 0` keeps the binding as `i64`; codegen must cast
-//! `strings.len` (usize) rather than mark the counter as usize. Full `wj build`
+//! Annotated `let mut end: int = 0` keeps the binding as `i64`; codegen must convert for the comparison
+//! rather than mark the counter as usize. Full `wj build`
 //! cargo-checks the package (transpile-only can false-green for untyped `0`).
 
 #![cfg(any(
@@ -67,9 +67,10 @@ pub fn scan(text: string) -> int {
         status.success(),
         "while end < strings.len(text) must cargo-check (int vs usize):\n{generated}"
     );
+    // the counter stays an `int`, and the two values are compared in a type that holds both
     assert!(
-        generated.contains("as i64")
-            && (generated.contains("strings::len") || generated.contains("strings.len")),
-        "expected usize→i64 cast on strings.len side, got:\n{generated}"
+        generated.contains("let mut end: i64")
+            && generated.contains("(strings::len(&text) as i128)"),
+        "expected an i64 counter compared with the length by value, got:\n{generated}"
     );
 }

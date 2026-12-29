@@ -145,7 +145,7 @@ pub fn translate(rust_code: Option<&str>, msg: &str, label: Option<&str>) -> Tra
             format!("cannot move `{name}` out of a borrow (ownership: it is only borrowed here)"),
             Some("copy it with `.clone()`, or take the value by ownership"),
         ),
-        Some("E0499") | Some("E0502") | Some("E0505") | Some("E0506") => t(
+        Some("E0499") | Some("E0502") | Some("E0503") | Some("E0505") | Some("E0506") => t(
             "WJ0016",
             format!("`{name}` is borrowed in conflicting ways at the same time"),
             Some("a value read from it is still in use while it changes (the compiled build borrows reads instead of copying them): read what you need into a local before the change (`let v = obj.field`), or copy the value with `.clone()` (`let r = items[i].clone()`)"),
@@ -249,7 +249,16 @@ pub fn translate(rust_code: Option<&str>, msg: &str, label: Option<&str>) -> Tra
             wjify(msg),
             Some("rename one of them or delete the duplicate"),
         ),
-        Some("E0106") | Some("E0597") | Some("E0515") | Some("E0716") | Some("E0373") => t(
+        // A closure borrows a variable that it or its function writes (CLOS-SHARE): one that is kept longer cannot share it.
+        Some("E0373") | Some("E0597") => t(
+            "WJ0022",
+            match (rust_code, between(msg, "borrows `", "`")) {
+                (Some("E0373"), Some(shared)) => format!("the closure is kept after this function ends, so it cannot share `{shared}` with it"),
+                _ => wjify(msg),
+            },
+            Some("return an owned value instead of a reference to a local; a closure that is stored or returned gets a value of its own from a new variable (`let start = n` just before it, and `start` inside it)"),
+        ),
+        Some("E0106") | Some("E0515") | Some("E0716") => t(
             "WJ0022",
             wjify(msg),
             Some("return an owned value instead of a reference to a local"),
@@ -280,6 +289,29 @@ mod tests {
         let t = translate(Some("E9999"), "something odd with `i32`", None);
         assert_eq!(t.code, "WJ0099");
         assert!(t.message.contains("`int`"));
+    }
+
+    #[test]
+    fn a_kept_closure_names_the_variable_it_cannot_share() {
+        let msg = "closure may outlive the current function, but it borrows `n`, which is owned by the current function";
+        let t = translate(Some("E0373"), msg, None);
+        assert_eq!(
+            (t.code, t.message.as_str()),
+            (
+                "WJ0022",
+                "the closure is kept after this function ends, so it cannot share `n` with it"
+            )
+        );
+        assert!(t.help.is_some_and(|h| h.contains("`let start = n`")));
+        assert_eq!(
+            translate(
+                Some("E0503"),
+                "cannot use `n` because it was mutably borrowed",
+                None
+            )
+            .code,
+            "WJ0016"
+        );
     }
 
     #[test]

@@ -8,6 +8,7 @@
 use crate::codegen::rust::CodeGenerator;
 use crate::ir::safety_type::BaseType;
 use crate::parser::{Expression, Literal, Type, UnaryOp};
+use crate::type_inference::int_conversion_table::{is_lossless, IntWidth};
 
 /// Width each numeric literal was last printed at, keyed by AST node address: the literal printer's own decision,
 /// read back by the cast deciders instead of the generated text (`printed_*` below). `None`: printed bare.
@@ -97,7 +98,7 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// The expression's declared or inferred type is a reference to a `Copy` value (`&i64`).
-    fn is_borrowed_copy_value(&self, expr: &Expression<'ast>) -> bool {
+    pub(in crate::codegen::rust) fn is_borrowed_copy_value(&self, expr: &Expression<'ast>) -> bool {
         matches!(expr, Expression::Identifier { .. })
             && matches!(
                 self.infer_expression_type(expr),
@@ -206,6 +207,24 @@ impl<'ast> CodeGenerator<'ast> {
 }
 
 impl<'ast> CodeGenerator<'ast> {
+    /// NUM-COMPARE: the type of each side of a comparison that keeps two integer types (`i < n` with `i: int`, `n: usize`),
+    /// and a type that holds both. `None` where the solver gave the sides one type.
+    pub(in crate::codegen::rust) fn mixed_comparison_widths(
+        &self,
+        left: &Expression<'ast>,
+        right: &Expression<'ast>,
+    ) -> Option<(IntWidth, IntWidth, IntWidth)> {
+        let conversion_key = crate::ir::numeric_facts::conversion_key;
+        let key = (conversion_key(left)?, conversion_key(right)?);
+        let facts = self.current_ir_function.as_ref()?;
+        let (l, r) = facts.mixed_comparisons.get(&key)?;
+        let width = |t| IntWidth::from_name(rust_int_name(t)?);
+        let (l, r) = (width(l)?, width(r)?);
+        let holds_both = |t: &IntWidth| is_lossless(l, *t) && is_lossless(r, *t);
+        let common = [r, l, IntWidth::I64, IntWidth::I128];
+        Some((l, r, common.into_iter().find(holds_both)?))
+    }
+
     /// The operand is an integer by a fact, not a guess: a cast to a declared integer type, or a value the solver gave an
     /// integer width. Legacy float classes never apply to it (`whole * 10 + (b - 48) as i32` printed
     /// `(whole * 10) as f32 + ..`).

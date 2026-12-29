@@ -15,6 +15,15 @@ fn is_spawn_callee(function: &Expression<'_>) -> bool {
     }
 }
 
+/// `thread::spawn(..)`, written as a call or parsed as a method call on the module path: its closure runs on a new thread.
+pub(crate) fn starts_a_thread(call: &Expression<'_>) -> bool {
+    match call {
+        Expression::Call { function, .. } => is_spawn_callee(function),
+        Expression::MethodCall { method, .. } => method == "spawn",
+        _ => false,
+    }
+}
+
 fn mentions(name: &str, expr: &Expression<'_>) -> bool {
     match expr {
         Expression::Identifier { name: n, .. } => n == name,
@@ -71,8 +80,8 @@ fn stmt_mentions(name: &str, stmt: &Statement<'_>) -> bool {
 
 fn expr_has_spawn_capture(name: &str, expr: &Expression<'_>) -> bool {
     match expr {
-        Expression::Call { function, arguments, .. } => {
-            if is_spawn_callee(function)
+        Expression::Call { arguments, .. } => {
+            if starts_a_thread(expr)
                 && arguments
                     .iter()
                     .any(|(_, a)| matches!(a, Expression::Closure { body, .. } if mentions(name, body)))
@@ -81,9 +90,10 @@ fn expr_has_spawn_capture(name: &str, expr: &Expression<'_>) -> bool {
             }
             arguments.iter().any(|(_, a)| expr_has_spawn_capture(name, a))
         }
-        Expression::MethodCall { object, method, arguments, .. } => {
-            // `thread::spawn(..)` is parsed as a method call on the module path.
-            if method == "spawn"
+        Expression::MethodCall {
+            object, arguments, ..
+        } => {
+            if starts_a_thread(expr)
                 && arguments
                     .iter()
                     .any(|(_, a)| matches!(a, Expression::Closure { body, .. } if mentions(name, body)))

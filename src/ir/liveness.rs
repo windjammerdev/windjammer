@@ -339,7 +339,7 @@ impl Collector {
             Expression::Identifier { name, .. } => self.mention(name, Some(node_id(e))),
             Expression::Closure { body, parameters, .. } => {
                 self.closure_depth += 1;
-                for name in parameters.iter().flat_map(|p| closure_param_names(p)) {
+                for name in closure_param_names(parameters) {
                     self.declared_in.insert(name, self.current_loop());
                 }
                 self.expr(body);
@@ -420,7 +420,7 @@ impl Collector {
     }
 }
 
-fn pattern_names(p: &Pattern<'_>, out: &mut Vec<String>) {
+pub(crate) fn pattern_names(p: &Pattern<'_>, out: &mut Vec<String>) {
     use crate::parser::ast::core::EnumPatternBinding as B;
     match p {
         Pattern::Identifier(n) | Pattern::MutBinding(n) | Pattern::Ref(n) | Pattern::RefMut(n) => out.push(n.clone()),
@@ -625,8 +625,16 @@ fn root_name(e: &Expression<'_>) -> Option<String> {
     }
 }
 
+/// Names bound by a closure's parameters as written.
+pub(crate) fn closure_param_names(params: &[String]) -> Vec<String> {
+    params
+        .iter()
+        .flat_map(|p| names_of_closure_param(p))
+        .collect()
+}
+
 /// Names bound by a closure parameter as written: `x`, `x: int`, `(k, v)`, `mut acc`.
-fn closure_param_names(p: &str) -> Vec<String> {
+fn names_of_closure_param(p: &str) -> Vec<String> {
     let pattern = p.split(':').next().unwrap_or(p);
     pattern
         .split(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
@@ -640,7 +648,7 @@ fn closure_param_names(p: &str) -> Vec<String> {
 pub fn captures(params: &[String], body: &Expression<'_>) -> BTreeSet<String> {
     let mut c = Collector::default();
     let written: &[String] = params; // (a name that is not also a hash-typed field elsewhere in this directory)
-    for name in written.iter().flat_map(|p| closure_param_names(p)) {
+    for name in closure_param_names(written) {
         c.declared_in.insert(name, 0);
     }
     c.expr(body);

@@ -211,7 +211,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         // a method result, an operator expression, a loop element): the method is that type's.
         let typed = receiver_type.clone().or_else(|| self.user_receiver_type(object));
         let sig = typed
-            .and_then(|t| self.resolve_type_member(&t, method, arguments.len()))
+            .as_ref()
+            .and_then(|t| self.resolve_type_member(t, method, arguments.len()))
             .or_else(|| self.resolve_bound_method(object, method))
             .or_else(|| self.resolve_callee_signature(&qualified, arguments.len()))
             .or_else(|| {
@@ -280,13 +281,32 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             let receiver = (!self.numeric_unmodelled.literal_receivers.contains(&obj_var)).then_some(obj_var);
             self.numeric_unmodelled.opaque.extend(arg_vars.iter().copied().chain(receiver).chain([result]));
         }
-        // NUM-USIZE (ADR-0028): a length or count whose user signature returns `usize` is an index source
-        // (core-type lengths are typed by the surface above). An unresolved receiver may be a user type
-        // with its own `len`: its width is unknown.
-        let declared_ret = sig.as_ref().filter(|_| !surface).and_then(|s| s.return_type.as_ref()).map(parser_type_to_base_type);
-        let index_source = !surface && arguments.is_empty() && is_index_source_method(method) && declared_ret == Some(BaseType::Usize);
-        self.emit_call_result_type_constraints(result, sig.as_ref().filter(|_| !surface && !index_source), Some(method.as_str()), Some(obj_var));
-        if arguments.is_empty() && is_index_source_method(method) && !surface && !index_source && receiver_type.is_none() {
+        // NUM-USIZE (ADR-0028): a length or count whose signature returns `usize` is an index source where the receiver's
+        // type is unknown (core-type lengths are typed by the surface above). The `len` of a type the walk knows has the
+        // width it declares: nothing says that what a program's own method returns is a length, so it may exceed an `int`.
+        // An unresolved receiver may be a user type with its own `len`: its width is unknown.
+        let declared_ret = sig
+            .as_ref()
+            .filter(|_| !surface)
+            .and_then(|s| s.return_type.as_ref())
+            .map(parser_type_to_base_type);
+        let index_source = !surface
+            && arguments.is_empty()
+            && is_index_source_method(method)
+            && declared_ret == Some(BaseType::Usize)
+            && typed.is_none();
+        self.emit_call_result_type_constraints(
+            result,
+            sig.as_ref().filter(|_| !surface && !index_source),
+            Some(method.as_str()),
+            Some(obj_var),
+        );
+        if arguments.is_empty()
+            && is_index_source_method(method)
+            && !surface
+            && !index_source
+            && receiver_type.is_none()
+        {
             self.numeric_unmodelled.unknown_lengths.push(result);
         }
         if index_source {
@@ -999,6 +1019,26 @@ mod tests {
         let n = fc.var_map.params["n"];
         let t = fc.var_map.locals["t"];
         assert_eq!(r.types[t.0 as usize], Some(BaseType::I64), "n={:?} diags={:?} cs={:?}", r.types[n.0 as usize], r.diagnostics, fc.constraints.iter().collect::<Vec<_>>());
+    }
+
+    /// The `len` of a program's own type has the type it declares: it is not a length the walk may convert.
+    #[test]
+    fn a_programs_own_len_is_not_an_index_source() {
+        let src = "struct Big {\n    n: usize,\n}\n\nimpl Big {\n    fn len(self) -> usize {\n        self.n\n    }\n}\n\nfn big() -> Big {\n    Big { n: 1 }\n}\n\npub fn f(b: Big) -> bool {\n    b.len() == big().len()\n}\n";
+        let tokens = crate::lexer::Lexer::new(src).tokenize_with_locations();
+        let parser = Box::leak(Box::new(crate::parser::Parser::new(tokens)));
+        let program = Box::leak(Box::new(parser.parse().expect("parse")));
+        let (analyzed, registry, _) = crate::analyzer::Analyzer::new()
+            .analyze_program(program)
+            .expect("analyze");
+        let f = analyzed.iter().find(|a| a.decl.name == "f").unwrap();
+        let fc = generate_constraints_typed(
+            f,
+            Some(&registry),
+            None,
+            Some(&crate::typing::core_surface::CoreSurface::parse()),
+        );
+        assert!(fc.index_sources.is_empty(), "{:?}", fc.index_sources);
     }
 
     #[test]

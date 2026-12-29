@@ -1,0 +1,2 @@
+### Fixed
+- **A closure that changes a variable of its function now changes that variable in a compiled program too.** In `v.map(|x| { count += 1 .. })` the compiled program changed a copy, so `count` was still 0 afterwards; run by the interpreter, the same program counted. The compiled build now shares the variable. Where it cannot, because the closure is stored and its function goes on using the variable, the build stops with an error that names the variable; such a program printed a wrong value before.

@@ -34,6 +34,8 @@ pub struct SolverResult {
     pub class_of: Vec<u32>,
     /// Variables where two different exact integer widths met (the class has no single width).
     pub width_conflicts: Vec<ConstraintVar>,
+    /// Comparisons whose sides kept two different integer widths (NUM-COMPARE).
+    pub mixed_comparisons: Vec<(ConstraintVar, ConstraintVar)>,
     /// `HasPart` structure after solving: (container class, part, a variable of the part's class).
     pub parts: Vec<(u32, Part, ConstraintVar)>,
 }
@@ -191,6 +193,9 @@ pub struct Solver {
     /// NUM-USIZE preferences, resolved after every exact width is known.
     usize_prefs: Vec<ConstraintVar>,
     width_conflicts: Vec<ConstraintVar>,
+    /// NUM-COMPARE: comparisons decided after everything else, and those left with two widths.
+    late_comparisons: std::collections::BTreeSet<(u32, u32)>,
+    mixed_comparisons: Vec<(ConstraintVar, ConstraintVar)>,
     defaulted_roots: std::collections::HashSet<u32>,
     /// Region union-find for aliasing analysis.
     region_uf: RegionUnionFind,
@@ -219,6 +224,8 @@ impl Solver {
             numeric_classes: Vec::new(),
             usize_prefs: Vec::new(),
             width_conflicts: Vec::new(),
+            late_comparisons: Default::default(),
+            mixed_comparisons: Vec::new(),
             defaulted_roots: std::collections::HashSet::new(),
             region_uf: RegionUnionFind::new(),
             flows: Vec::new(),
@@ -230,7 +237,37 @@ impl Solver {
     }
 
     /// Solve all constraints and return the result.
-    pub fn solve(mut self, constraints: &ConstraintSet) -> SolverResult {
+    ///
+    /// NUM-COMPARE: a comparison joins its sides into one class unless that class would get two declared integer widths.
+    /// Whether it would is known once everything is solved, so the comparisons inside such a class are then decided last,
+    /// against the widths that declarations, returns, stores and arithmetic gave: `while i < n { .. } i` with `n: usize`
+    /// in a function that returns `int` counts in `int`.
+    pub fn solve(self, constraints: &ConstraintSet) -> SolverResult {
+        let joined = self.solve_once(constraints);
+        if joined.width_conflicts.is_empty() {
+            return joined;
+        }
+        let class = |v: &ConstraintVar| joined.class_of.get(v.0 as usize).copied();
+        let undecided: std::collections::BTreeSet<u32> =
+            joined.width_conflicts.iter().filter_map(class).collect();
+        let late: std::collections::BTreeSet<(u32, u32)> = constraints
+            .iter()
+            .filter_map(|c| match c {
+                Constraint::Compared(a, b) if class(a).is_some_and(|c| undecided.contains(&c)) => {
+                    Some((a.0, b.0))
+                }
+                _ => None,
+            })
+            .collect();
+        if late.is_empty() {
+            return joined;
+        }
+        let mut apart = Solver::new(constraints);
+        apart.late_comparisons = late;
+        apart.solve_once(constraints)
+    }
+
+    fn solve_once(mut self, constraints: &ConstraintSet) -> SolverResult {
         // Pass 1: Process all constraints
         for constraint in constraints.iter() {
             self.process_constraint(constraint);
@@ -239,6 +276,7 @@ impl Solver {
             }
         }
         self.resolve_deferred_flows();
+        self.resolve_late_comparisons();
 
         // Pass 2: Resolve deferred numeric class constraints.
         // For vars that have no type yet but are constrained to be numeric,
@@ -282,6 +320,7 @@ impl Solver {
         SolverResult {
             parts,
             width_conflicts: self.width_conflicts,
+            mixed_comparisons: self.mixed_comparisons,
             class_of,
             defaulted,
             types,
@@ -320,6 +359,12 @@ impl Solver {
                     }
                     self.merge_parts(if root == ra { rb } else { ra }, root);
                     self.sync_parts(root);
+                }
+            }
+
+            Constraint::Compared(a, b) => {
+                if !self.late_comparisons.contains(&(a.0, b.0)) {
+                    self.process_constraint(&Constraint::TypeEquals(*a, *b));
                 }
             }
 
@@ -532,6 +577,24 @@ impl Solver {
         }
     }
 
+    /// The comparisons `solve` put off: one class where the sides have one width or one of them has none, else apart.
+    fn resolve_late_comparisons(&mut self) {
+        for (a, b) in std::mem::take(&mut self.late_comparisons) {
+            let (a, b) = (ConstraintVar(a), ConstraintVar(b));
+            let width = |s: &mut Self, v: ConstraintVar| {
+                let root = s.uf.find(v.0);
+                s.types[root as usize].clone().filter(is_integer_type)
+            };
+            match (width(self, a), width(self, b)) {
+                (Some(x), Some(y)) if x != y => self.mixed_comparisons.push((a, b)),
+                _ => self.process_constraint(&Constraint::TypeEquals(a, b)),
+            }
+            while let Some(derived) = self.pending.pop() {
+                self.process_constraint(&derived);
+            }
+        }
+    }
+
     /// After `old` was unioned into `root`: `old`'s parts become `root`'s, and a part both had is unified.
     fn merge_parts(&mut self, old: u32, root: u32) {
         if old == root {
@@ -702,6 +765,43 @@ mod tests {
 
         assert!(result.diagnostics.is_empty());
         assert_eq!(result.types[0], Some(BaseType::I32));
+    }
+
+    /// NUM-COMPARE: `while j < n { j += 1 } j` with `n: usize` and an `int` result keeps both types.
+    #[test]
+    fn a_comparison_of_two_declared_widths_keeps_them_apart() {
+        for exact_first in [true, false] {
+            let mut cs = ConstraintSet::new();
+            let (j, n, returned, k) = (
+                cs.fresh_var(),
+                cs.fresh_var(),
+                cs.fresh_var(),
+                cs.fresh_var(),
+            );
+            let widths = [
+                Constraint::TypeIs(n, BaseType::Usize),
+                Constraint::TypeIs(returned, BaseType::I64),
+                Constraint::TypeEquals(j, returned),
+            ];
+            if exact_first {
+                widths.iter().for_each(|c| cs.add(c.clone()));
+            }
+            cs.add(Constraint::Compared(j, n));
+            cs.add(Constraint::Compared(k, n));
+            if !exact_first {
+                widths.iter().for_each(|c| cs.add(c.clone()));
+            }
+            let result = Solver::new(&cs).solve(&cs);
+            assert_eq!(result.types[j.0 as usize], Some(BaseType::I64));
+            assert_eq!(result.types[n.0 as usize], Some(BaseType::Usize));
+            assert_eq!(
+                result.types[k.0 as usize],
+                Some(BaseType::Usize),
+                "an untyped side takes the other's type"
+            );
+            assert_eq!(result.mixed_comparisons, vec![(j, n)]);
+            assert!(result.width_conflicts.is_empty());
+        }
     }
 
     #[test]

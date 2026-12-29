@@ -60,6 +60,8 @@ pub use cache_locality::{
     cache_locality_json_report, AccessPatternKind, AoSoACandidate, CacheLocalityAnalysis,
 };
 
+pub(crate) use spawn_capture::starts_a_thread;
+
 // Type alias for complex return type
 type ProgramAnalysisResult<'ast> = (
     Vec<AnalyzedFunction<'ast>>,

@@ -14,7 +14,7 @@
 mod test_utils;
 
 #[test]
-fn test_u32_compared_to_i32_inserts_cast() {
+fn test_u32_compared_to_i32_compares_the_values() {
     let source = r#"
 pub fn cmp_u32_i32(a: u32, b: i32) -> bool {
     a > b
@@ -22,9 +22,10 @@ pub fn cmp_u32_i32(a: u32, b: i32) -> bool {
 "#;
 
     let out = test_utils::compile_single(source);
+    // `b as u32` would turn -1 into the largest `u32`
     assert!(
-        out.contains("b as u32") || out.contains("(b as u32)"),
-        "expected `b as u32` (promote to u32), got:\n{}",
+        out.contains("(a as i64) > (b as i64)"),
+        "expected a comparison in a type that holds both, got:\n{}",
         out
     );
 }

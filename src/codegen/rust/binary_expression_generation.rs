@@ -12,6 +12,8 @@ use crate::parser::{BinaryOp, Expression, Literal, Pattern, Statement, Type, Una
 
 use super::{operators, string_analysis, CodeGenerator};
 
+mod mixed_comparison;
+
 impl<'ast> CodeGenerator<'ast> {
     fn type_is_signed_int(ty: &Type) -> bool {
         matches!(ty, Type::Int | Type::Int32)

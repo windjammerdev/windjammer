@@ -275,6 +275,7 @@ must outlive the call is cloned (CLONE-BORROWED-TO-OWNED).
 ### CLOS-MOVE-CAPTURE
 **Rule.** A closure that escapes the function (returned, stored, passed to a thread) captures by move every variable
 it names. A let-bound closure that never leaves the function borrows its captures (no `move`).
+A closure that shares a variable with its function (CLOS-SHARE) borrows in every slot.
 **Example.** `fn f(v: Vec<int>) -> int { let g = |i: int| v[i]; g(0) }` emits `let g = |i: i64| v[i as usize]`.
 **Status.** Implementation-defined (no ADR); the escape test is `codegen/rust/closure_escape.rs`. Still over-owns the
 captured parameter (D-CLOS-OVEROWN): `v` above is inferred `Vec<i64>` although the non-escaping closure only reads it.
@@ -284,6 +285,18 @@ after the closure's statement (`ir::liveness::read_after`) borrows instead of mo
 Escape fact: a closure stays in its function only in a known `Fn`/`FnMut` slot of its callee; a `FnOnce` slot
 (`thread::spawn`) or a callee whose closure parameter is unknown may keep it ('static), so it keeps `move` (a Copy
 capture is copied).
+
+### CLOS-SHARE
+**Rule (SPEC-CLOS-009).** A closure works on the variables it names, not on copies: the function sees what the closure
+writes, and the closure sees what the function writes while the closure may still run. Such a closure borrows; it is never
+`move`, because Rust's `move` gives it a copy of a Copy value and what either side writes is lost to the other without a
+message. The body of a closure handed to a new thread has its own copies, in every engine.
+**Example.** `let mut n = 0; let out = v.map(|x| { n += 1; x + n }).collect(); println("${n}")` emits `.map(|x| ..)`.
+**Status.** Conforms where Rust can express the borrow. A closure that is kept while its function goes on using the
+variable (stored in a struct or a list, or held by a lazy chain while the variable changes) is refused with WJ0016 or
+WJ0022, which names the variable. The decision is a scope-aware walk of the function body
+(`codegen/rust/shared_captures.rs`); what a call writes comes from the callee's declaration.
+Gate: `tests/closure_shares_variables_test.rs`.
 
 ### CLOS-MUT-CAPTURE
 **Rule.** A closure that mutates a captured variable needs the variable and the closure binding to be mutable.
@@ -380,6 +393,19 @@ the operand of `v[i]` (or a slice bound) is an index use. An integer class with 
 source or use is `usize` (a solved width, published as a fact); with an exact width it keeps that width.
 **Example.** `let mut i = 0; while i < v.len() { i = i + 1 }` emits `let mut i = 0_usize`.
 **Status.** Solver models it; the Rust backend reads it where a fact exists (convergence C4).
+
+A program's own method named `len` or `count` is not an index source where the type of its receiver is known: it has the
+type it declares (NUM-DECLARED).
+
+### NUM-COMPARE
+**Rule (SPEC-NUM-012).** The two sides of a comparison have one type, so an untyped counter takes the type of what it is
+compared with. Where other uses already give each side a declared integer type of its own, the comparison decides nothing:
+each side keeps its type, and the values are compared in a type that holds both.
+**Example.** `fn f(n: usize) -> int { let mut j = 0; while j < n { j += 1 } j }` counts in `int` and emits
+`while (j as i128) < (n as i128)`. Counted in `usize` and cast back, `j` would go on past the largest `int` and come back
+negative, where SPEC-NUM-002 stops.
+**Status.** Conforms: `ir::solver` decides such comparisons last, `IrFunction::mixed_comparisons` publishes the two types,
+and the backend prints them (`solver_widths.rs`). Gate: `tests/loop_counter_overflow_test.rs`.
 
 ### NUM-USE-WIDTH
 **Rule.** Each read of a local has the width of the binding it names. A name bound twice with different widths (a
