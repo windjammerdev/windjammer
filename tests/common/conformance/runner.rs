@@ -1,7 +1,7 @@
 //! Runs corpus programs over backends x seeds and judges each cell against the reference (`reference.rs`): the
 //! interpreter's output, itself checked against the independent oracle.
 
-use super::backends::{compile_and_run, Backend, Outcome, ALL_BACKENDS};
+use super::backends::{compile_and_run_with, Backend, Mutator, Outcome, ALL_BACKENDS};
 use super::compare::{divergence_report, first_divergence, Trace, Voice};
 use super::program::Program;
 use super::reference::{Basis, Reference, References};
@@ -86,8 +86,15 @@ pub fn judge(label: &str, expected: &Reference, got: &Trace) -> Option<String> {
     Some(report)
 }
 
-fn run_cell(wj: &Path, p: &Program, b: Backend, seed: u64, work: &Path) -> Result<Trace, String> {
-    match compile_and_run(wj, b, work, &p.source_for(seed)) {
+fn run_cell(
+    wj: &Path,
+    p: &Program,
+    b: Backend,
+    seed: u64,
+    work: &Path,
+    mutate: Option<Mutator>,
+) -> Result<Trace, String> {
+    match compile_and_run_with(wj, b, work, &p.source_for(seed), mutate) {
         Outcome::BuildFailed(e) => Err(format!("seed {seed}: build/toolchain failure: {}", e.lines().take(12).collect::<Vec<_>>().join(" | "))),
         Outcome::Ran(t, exec) => match p.stderr.check(&exec.stderr) {
             Some(why) => Err(format!("seed {seed}: stderr stream: {why}")),
@@ -117,6 +124,18 @@ pub fn eval_program(
     support: &Support,
     work_root: &Path,
 ) -> Verdict {
+    eval_program_with(refs, p, b, support, work_root, None)
+}
+
+/// The same after `mutate` has changed what the backend generated: the harness's own tests plant a defect this way.
+pub fn eval_program_with(
+    refs: &References,
+    p: &Program,
+    b: Backend,
+    support: &Support,
+    work_root: &Path,
+    mutate: Option<Mutator>,
+) -> Verdict {
     let mut result = Ok(());
     for &seed in &p.seeds {
         let work = work_root.join(format!("{}_{}_{}", p.name, b.name(), seed));
@@ -125,7 +144,7 @@ pub fn eval_program(
             .get(p, seed)
             .map_err(|e| format!("seed {seed}: no reference: {e}"))
             .and_then(|exp| {
-                let got = run_cell(refs.wj(), p, b, seed, &work)?;
+                let got = run_cell(refs.wj(), p, b, seed, &work, mutate)?;
                 match first_divergence(&exp.trace, &got) {
                     None => Ok(()),
                     Some(d) => Err(format!(

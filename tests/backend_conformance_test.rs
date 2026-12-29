@@ -18,7 +18,7 @@ use conformance::compare::{first_divergence, Trace};
 use conformance::genrun::{make_cases, shrink_report, Verdict as GenVerdict};
 use conformance::program::{self, Program};
 use conformance::reference::{without_check_report, Basis, References};
-use conformance::runner::{eval_program, run_all, Ctx, Verdict};
+use conformance::runner::{eval_program, eval_program_with, run_all, Ctx, Verdict};
 use conformance::support::Support;
 use conformance::toolchain::{Tool, ToolProbe};
 use conformance::{coverage, gen_ast, meta, mutation, oracle};
@@ -218,7 +218,7 @@ fn injected_backend_bugs_are_all_caught() {
                 .iter()
                 .find(|p| p.name == *name)
                 .unwrap_or_else(|| panic!("mutant {} targets unknown program {name}", m.name));
-            mutant_exposed_by(&refs, m.name, m.backend, &m.edits, p)
+            mutant_exposed_by(&refs, &m, p)
         });
         report.push_str(&format!(
             "{:<32} {}\n",
@@ -233,23 +233,23 @@ fn injected_backend_bugs_are_all_caught() {
     assert!(survivors.is_empty(), "harness failed to catch injected bugs: {survivors:?}\n{report}");
 }
 
-/// Whether the harness reports `p` once `edits` are planted in what `backend` generated for it.
-fn mutant_exposed_by(
-    refs: &References,
-    name: &str,
-    backend: Backend,
-    edits: &[mutation::Edit],
-    p: &Program,
-) -> bool {
+fn mutant_exposed_by(refs: &References, m: &mutation::Mutant, p: &Program) -> bool {
     let seed = p.seeds[0];
-    let work = work_dir(&format!("mut-{name}-{}", p.name));
+    let work = work_dir(&format!("mut-{}-{}", m.name, p.name));
     let expected = refs.get(p, seed).expect("reference");
-    let apply = |dir: &Path| mutation::apply(dir, edits);
-    match compile_and_run_with(refs.wj(), backend, &work, &p.source_for(seed), Some(&apply)) {
+    let apply = |dir: &Path| mutation::apply(dir, &m.edits);
+    match compile_and_run_with(
+        refs.wj(),
+        m.backend,
+        &work,
+        &p.source_for(seed),
+        Some(&apply),
+    ) {
         Outcome::BuildFailed(e) => {
             assert!(
                 !e.starts_with("mutation did not apply"),
-                "mutant {name} is a no-op on {}: {e}",
+                "mutant {} is a no-op on {}: {e}",
+                m.name,
                 p.name
             );
             true
@@ -317,9 +317,12 @@ fn a_backend_change_is_caught_with_the_interpreter_as_the_only_reference() {
             "{}: the untouched program must match the interpreter",
             backend.name()
         );
+        let plant = |dir: &Path| mutation::apply(dir, std::slice::from_ref(&edit));
+        let v = eval_program_with(&refs, p, backend, &Support::default(), &work, Some(&plant));
+        let voices = format!("interpreter != {} (line 1:", backend.name());
         assert!(
-            mutant_exposed_by(&refs, "planted", backend, &[edit], p),
-            "{}: a planted wrong result was not reported",
+            matches!(&v, Verdict::Fail(why) if why.contains(&voices)),
+            "{}: a planted wrong result was not reported: {v:?}",
             backend.name()
         );
     }
