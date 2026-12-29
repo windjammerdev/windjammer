@@ -20,15 +20,20 @@
 #           ids are labels and may differ when hunk positions moved)
 #         "DIFFERS old=<id> new=<id>" plus range-diff or file list, exit 1
 #         usage error, git error, merge conflict, merge bases that disagree,
-#         empty approved change, git older than 2.42: exit 2
+#         skipped rename detection, empty approved change, shallow repository,
+#         info/grafts, git older than 2.42: exit 2
 # Whitespace counts (git patch-id --verbatim needs git 2.40; merge-tree
 # --attr-source needs 2.42, so that is the minimum; older git exits 2 instead of
 # falling back to the whitespace-blind --stable).
 # Excluded paths are not compared; their changed lines and names are listed.
+#
+# Isolation: only the three commit names are resolved in the caller's
+# repository. Every later git call runs in a scratch bare repository that
+# borrows the caller's objects through objects/info/alternates, with no
+# global, system or repository config, no attribute files, no replace refs, no
+# grafts and no caller GIT_* environment. The caller's settings therefore
+# cannot change the verdict; the explicit -c pins below stay as a second layer.
 set -u
-export GIT_NO_REPLACE_OBJECTS=1
-# Caller pathspec switches would change what the excludes match.
-unset GIT_ICASE_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_LITERAL_PATHSPECS
 
 die() { echo "ERROR: $*" >&2; exit 2; }
 
@@ -55,21 +60,58 @@ old_in=${args[0]}
 new_in=${args[1]}
 trunk_in=${args[2]:-origin/next/v0.50.0}
 
-g() { git "$@"; }
-
-ver=$(g --version) || die "cannot run git"
+ver=$(git --version) || die "cannot run git"
 set -- $(printf '%s\n' "$ver" | sed 's/[^0-9.]*\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/')
 [ "$#" -eq 2 ] || die "cannot parse git version: $ver"
 if [ "$1" -lt 2 ] || { [ "$1" -eq 2 ] && [ "$2" -lt 42 ]; }; then
   die "git 2.42 or newer is required (merge-tree --attr-source; patch-id --verbatim) (found: $ver)"
 fi
 
-top=$(g rev-parse --show-toplevel) || die "not inside a git repository"
-cd "$top" || die "cannot enter $top"
+# --- Caller's repository: locate it and resolve the three names, nothing else.
+cg() { GIT_NO_REPLACE_OBJECTS=1 git "$@"; }
+caller_gd=$(cg rev-parse --absolute-git-dir) || die "not inside a git repository"
+objdir=$(cg rev-parse --path-format=absolute --git-path objects) || die "git rev-parse failed (objects)"
+fmt=$(cg rev-parse --show-object-format) || die "git rev-parse failed (object format)"
+shallow=$(cg rev-parse --is-shallow-repository) || die "git rev-parse failed (shallow)"
+# A shallow history hides parents and so moves merge bases; grafts rewrite
+# parents. Neither can be trusted for a merge-base decision.
+[ "$shallow" = false ] || die "shallow repository: merge bases are unreliable; fetch full history (git fetch --unshallow)"
+grafts=$(cg rev-parse --path-format=absolute --git-path info/grafts) || die "git rev-parse failed (grafts)"
+if [ -e "$grafts" ]; then die "$grafts exists; grafts rewrite parents and merge bases, remove it"; fi
+old=$(cg rev-parse --verify --quiet "${old_in}^{commit}") || die "unknown commit: $old_in"
+new=$(cg rev-parse --verify --quiet "${new_in}^{commit}") || die "unknown commit: $new_in"
+trunk=$(cg rev-parse --verify --quiet "${trunk_in}^{commit}") || die "unknown trunk: $trunk_in"
+# Object directories the caller reaches through the environment (a repository's
+# own objects/info/alternates is followed by git from $objdir).
+alts=("$objdir")
+if [ -n "${GIT_ALTERNATE_OBJECT_DIRECTORIES:-}" ]; then
+  IFS=: read -r -a env_alts <<<"$GIT_ALTERNATE_OBJECT_DIRECTORIES"
+  for a in "${env_alts[@]}"; do
+    [ -n "$a" ] || continue
+    case "$a" in \"*) die "quoted GIT_ALTERNATE_OBJECT_DIRECTORIES entries are not supported" ;; /*) ;; *) a=$PWD/$a ;; esac
+    alts+=("$a")
+  done
+fi
 
-old=$(g rev-parse --verify --quiet "${old_in}^{commit}") || die "unknown commit: $old_in"
-new=$(g rev-parse --verify --quiet "${new_in}^{commit}") || die "unknown commit: $new_in"
-trunk=$(g rev-parse --verify --quiet "${trunk_in}^{commit}") || die "unknown trunk: $trunk_in"
+# --- Scratch repository: every later git call runs here.
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/patch-id-carry.XXXXXX") || die "mktemp failed"
+trap 'rm -rf "$scratch"' EXIT
+trap 'exit 2' HUP INT TERM
+# Drop every caller GIT_* variable (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE,
+# GIT_OBJECT_DIRECTORY, GIT_ALTERNATE_OBJECT_DIRECTORIES, GIT_CONFIG_PARAMETERS,
+# GIT_CONFIG_COUNT, GIT_GRAFT_FILE, GIT_ATTR_SOURCE, the pathspec switches, ...)
+# except the path to git's own programs.
+while IFS= read -r v; do
+  case "$v" in GIT_EXEC_PATH) ;; GIT_*) unset "$v" ;; esac
+done < <(compgen -e)
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 LC_ALL=C
+cd "$scratch" || die "cannot enter $scratch"
+sg=$scratch/repo.git
+git init -q --bare --template= --object-format="$fmt" "$sg" || die "git init failed (scratch repository)"
+mkdir -p "$sg/objects/info" && printf '%s\n' "${alts[@]}" > "$sg/objects/info/alternates" || die "cannot write scratch alternates"
+
+g() { git --git-dir="$sg" -c core.attributesFile=/dev/null "$@"; }
+
 g merge-base --is-ancestor "$trunk" "$new"
 rc=$?
 if [ "$rc" -eq 1 ]; then die "NEW_HEAD $new_in does not contain TRUNK $trunk_in (merge trunk first)"; fi
@@ -82,7 +124,9 @@ bases=$(g merge-base --all "$old" "$trunk") || die "git merge-base --all failed"
 # exits 2 unless every merge base gives the same merged tree, so $base is
 # trusted only where all bases agree.
 
-DOPTS=(--no-color --no-renames --no-textconv --no-ext-diff --diff-algorithm=myers -U3 --inter-hunk-context=0 --no-indent-heuristic --src-prefix=a/ --dst-prefix=b/)
+# --ignore-submodules=none: gitlink changes always count, whatever
+# diff.ignoreSubmodules or a .gitmodules ignore= says.
+DOPTS=(--no-color --ignore-submodules=none --no-renames --no-textconv --no-ext-diff --diff-algorithm=myers -U3 --inter-hunk-context=0 --no-indent-heuristic --src-prefix=a/ --dst-prefix=b/)
 specs=(':(top)')
 for e in "${excludes[@]}"; do specs+=(":(top,exclude)$e"); done
 
@@ -104,19 +148,21 @@ old_id=$(pid "$old_diff") || die "patch-id failed (old)"
 if [ -z "$new_diff" ]; then new_id=empty; else new_id=$(pid "$new_diff") || die "patch-id failed (new)"; fi
 
 # The decision: clean merge of the approved change onto trunk, compared to NEW.
-# Merge attributes would let a conflict merge "cleanly": ignore tracked
-# .gitattributes (empty attr source), the user-level and system attribute
-# files, and refuse a local info/attributes file.
-info_attr=$(g rev-parse --git-path info/attributes) || die "git rev-parse failed"
-if [ -s "$info_attr" ]; then die "local $info_attr is set; it can change merge results, remove it"; fi
+# Merge attributes would let a conflict merge "cleanly": tracked .gitattributes
+# are ignored (empty attr source), and the scratch repository has no
+# info/attributes, user-level or system attribute file.
 empty_tree=$(g hash-object -t tree /dev/null) || die "git hash-object failed"
-# The reviewer's own merge settings must not change the merged tree either:
+# Merge settings that change the merged tree, pinned to git's defaults (the
+# scratch repository has no config, so these are the second layer):
 # renormalize (with autocrlf) rewrites line endings, renames=false turns a
 # rename/delete into a clean merge, directoryRenames moves new files, and a low
-# renameLimit disables rename detection. Explicit merge.* values also win over
-# the diff.renames and diff.renameLimit fallbacks.
+# renameLimit disables rename detection.
 MERGE_PINS=(-c merge.renormalize=false -c merge.renames=true -c merge.directoryRenames=conflict -c merge.renameLimit=7000)
-mt() { GIT_ATTR_NOSYSTEM=1 g -c core.attributesFile=/dev/null "${MERGE_PINS[@]}" --attr-source="$empty_tree" merge-tree --write-tree "$@"; }
+# Past the rename limit, merge-ort skips inexact rename detection and only
+# warns (on stderr, with --messages), so a rename/delete conflict can merge
+# "cleanly". That exits 2: no limit removes the cutoff (<=0 means 32767), so a
+# skipped detection is refused instead of trusted.
+mt() { GIT_ATTR_NOSYSTEM=1 g "${MERGE_PINS[@]}" --attr-source="$empty_tree" merge-tree --write-tree --messages "$@" 2>"$scratch/mt.err"; }
 # Criss-cross history has several merge bases. The virtual base (no
 # --merge-base) and each single base can merge differently, and the approved
 # diff shows only one of them, so every merge must give the same tree.
@@ -125,7 +171,10 @@ for b in "" $bases; do
   if [ -z "$b" ]; then mt_out=$(mt "$trunk" "$old"); else mt_out=$(mt --merge-base="$b" "$trunk" "$old"); fi
   mt_rc=$?
   if [ "$mt_rc" -eq 1 ]; then die "approved change does not merge cleanly onto $trunk_in"; fi
-  [ "$mt_rc" -eq 0 ] || die "git merge-tree failed (rc=$mt_rc)"
+  [ "$mt_rc" -eq 0 ] || { cat "$scratch/mt.err" >&2; die "git merge-tree failed (rc=$mt_rc)"; }
+  if grep -q 'rename detection was skipped' "$scratch/mt.err"; then
+    die "rename detection was skipped (more rename candidates than merge.renameLimit=7000); review by hand"
+  fi
   t=$(printf '%s\n' "$mt_out" | sed -n '1p')
   [ -n "$t" ] || die "git merge-tree printed no tree"
   if [ -z "$mt_tree" ]; then mt_tree=$t
@@ -135,7 +184,6 @@ done
 g diff --quiet "${DOPTS[@]}" "$mt_tree" "$new" -- "${specs[@]}"
 same_rc=$?
 [ "$same_rc" -le 1 ] || die "git diff failed (tree compare, rc=$same_rc)"
-
 # A type change (directory, file, symlink) at an excluded root is not carried.
 mode_of() { # $1=commit $2=path: first ls-tree field, exec bit folded away
   local l

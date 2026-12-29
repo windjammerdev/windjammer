@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Selftest for patch-id-carry.sh. Builds a throwaway repo and checks the cases,
-# then (unless PIC_NO_MUTANTS is set) plants mutants of the script and requires
-# the selftest to fail for each one.
+# Selftest for patch-id-carry.sh. Builds throwaway repos and checks the cases.
+#   bash scripts/patch-id-carry-selftest.sh                 cases only (fast)
+#   PIC_MUTANTS=1 bash scripts/patch-id-carry-selftest.sh   cases, then every
+#       mutant of the script, which must each make the cases fail. Mutants run
+#       in parallel, PIC_JOBS at a time (default: CPU count).
 # PIC_SCRIPT=<path> overrides the script under test.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
+self=$here/$(basename "$0")
 script=${PIC_SCRIPT:-$here/patch-id-carry.sh}
 script=$(cd "$(dirname "$script")" && pwd)/$(basename "$script")
 real_git=$(command -v git) || exit 2
@@ -14,6 +17,8 @@ export HOME="$tmp/home"; mkdir -p "$HOME"
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 unset GIT_NO_REPLACE_OBJECTS
+# The script's scratch repositories go here, so the cleanup can be checked.
+mkdir "$tmp/scratch"; export TMPDIR="$tmp/scratch"
 
 # git shim: PIC_SHIM=patchid makes patch-id fail; PIC_SHIM=oldver reports git 2.39.
 # PIC_SHIM=sysattr stands in for a system gitattributes file at \$PIC_SYSATTR
@@ -31,7 +36,12 @@ if [ "\${PIC_SHIM:-}" = sysattr ] && [ "\${GIT_ATTR_NOSYSTEM:-}" != 1 ]; then
   done
   [ -n "\$seen" ] || set -- -c "core.attributesFile=\$PIC_SYSATTR" "\$@"
 fi
-case "\${PIC_SHIM:-}:\$1" in
+sub= skip=
+for a; do
+  if [ -n "\$skip" ]; then skip=; continue; fi
+  case "\$a" in -c|-C) skip=1 ;; -*) ;; *) sub=\$a; break ;; esac
+done
+case "\${PIC_SHIM:-}:\${sub:-\$1}" in
   patchid:patch-id) exit 1 ;;
   patchempty:patch-id) cat >/dev/null; exit 0 ;;
   oldver:--version) echo "git version 2.39.0"; exit 0 ;;
@@ -40,7 +50,6 @@ esac
 exec "$real_git" "\$@"
 SHIM
 chmod +x "$tmp/shim/git"
-
 fails=0
 check() { # name, status(0 ok), detail
   if [ "$2" -eq 0 ]; then echo "PASS $1"; else echo "FAIL $1: $3"; fails=$((fails+1)); fi
@@ -144,7 +153,7 @@ want "i: git diff failure exits 2" 2 "*ERROR: git diff failed*"
 out=$(PIC_SHIM=patchid PATH="$tmp/shim:$PATH" "$script" "$old" "$new_a" trunk 2>&1); rc=$?
 want "j: patch-id failure exits 2" 2 "ERROR*patch-id failed*"
 
-# (k) git older than 2.40 exits 2, no fallback
+# (k) git older than 2.42 exits 2, no fallback
 out=$(PIC_SHIM=oldver PATH="$tmp/shim:$PATH" "$script" "$old" "$new_a" trunk 2>&1); rc=$?
 want "k: git older than 2.42 exits 2" 2 "ERROR*2.42*"
 out=$(PIC_SHIM=oldver41 PATH="$tmp/shim:$PATH" "$script" "$old" "$new_a" trunk 2>&1); rc=$?
@@ -238,7 +247,7 @@ unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
 run "$y_old" "$y_new" trunk
 want "p2: criss-cross merge dropping a trunk change exits 2" 2 "*ERROR*merge bases disagree*"
 
-# (q) a local merge=union attribute must not turn a conflict into a clean merge
+# (q) a local info/attributes merge=union is ignored: the conflict still exits 2
 r5="$tmp/repo5"; git init -q "$r5" && cd "$r5" || exit 2
 git checkout -q -b trunk; echo one > h.txt; git add -A; git commit -qm base
 git checkout -q -b feat; echo pr > h.txt; git commit -qam pr; q_old=$(git rev-parse HEAD)
@@ -247,7 +256,7 @@ git checkout -q feat; git merge -q -X ours --no-edit trunk >/dev/null 2>&1
 mkdir -p .git/info; echo 'h.txt merge=union' > .git/info/attributes
 run "$q_old" "$(git rev-parse HEAD)" trunk
 rm -f .git/info/attributes
-want "q: merge=union attribute still exits 2 on conflict" 2 "*ERROR*info/attributes*"
+want "q: info/attributes merge=union ignored, conflict exits 2" 2 "*ERROR*merge cleanly*"
 
 # (q2) a tracked .gitattributes merge=union is ignored: the conflict still exits 2
 r6="$tmp/repo6"; git init -q "$r6" && cd "$r6" || exit 2
@@ -362,28 +371,130 @@ want "v2: trailing-slash exclude compares the root, not its first child" 0 "CARR
 run --exclude '.config//' "$old" "$v_head" trunk
 want "v3: repeated trailing slashes are stripped" 0 "CARRY patch-id=*"
 
+
+# (w) gitlink changes count, whatever diff.ignoreSubmodules or .gitmodules say
+cd "$r" || exit 2
+trunk_sha=$(git rev-parse trunk)
+git checkout -q -b feat-w "$new_a"
+git update-index --add --cacheinfo "160000,1111111111111111111111111111111111111111,vendor/evil"; git commit -qm "add gitlink"
+w_add=$(git rev-parse HEAD)
+git config diff.ignoreSubmodules all
+run "$old" "$w_add" trunk
+git config --unset diff.ignoreSubmodules
+want "w1: new gitlink differs under repo diff.ignoreSubmodules=all" 1 "DIFFERS old=*"
+out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.ignoreSubmodules GIT_CONFIG_VALUE_0=all "$script" "$old" "$w_add" trunk 2>&1); rc=$?
+want "w2: GIT_CONFIG_COUNT diff.ignoreSubmodules=all is ignored" 1 "DIFFERS old=*"
+mkdir -p "$tmp/home2"; printf '[diff]\n\tignoreSubmodules = all\n' > "$tmp/home2/.gitconfig"
+out=$(HOME="$tmp/home2" GIT_CONFIG_GLOBAL="$tmp/home2/.gitconfig" "$script" "$old" "$w_add" trunk 2>&1); rc=$?
+want "w3: global diff.ignoreSubmodules=all is ignored" 1 "DIFFERS old=*"
+printf '[diff]\n\tignoreSubmodules = all\n' > "$tmp/inc.cfg"
+cp .git/config "$tmp/config.save"
+printf '[includeIf "gitdir:**/"]\n\tpath = %s\n' "$tmp/inc.cfg" >> .git/config
+run "$old" "$w_add" trunk
+cp "$tmp/config.save" .git/config
+want "w4: includeIf diff.ignoreSubmodules=all is ignored" 1 "DIFFERS old=*"
+git checkout -q -b feat-w5 "$old"
+git update-index --add --cacheinfo "160000,1111111111111111111111111111111111111111,vendor/evil"; git commit -qm "pr adds gitlink"
+w_old=$(git rev-parse HEAD)
+git merge -q --no-edit trunk >/dev/null 2>&1; w_ok=$(git rev-parse HEAD)
+run "$w_old" "$w_ok" trunk
+want "w5: approved gitlink carries across a clean merge" 0 "CARRY patch-id=*"
+git update-index --cacheinfo "160000,2222222222222222222222222222222222222222,vendor/evil"; git commit -qm "gitlink moved"
+w_bad=$(git rev-parse HEAD)
+printf '[submodule "evil"]\n\tpath = vendor/evil\n\tignore = all\n' > .gitmodules
+run "$w_old" "$w_bad" trunk
+rm -f .gitmodules
+want "w6: changed gitlink differs under a worktree .gitmodules ignore=all" 1 "DIFFERS old=*"
+
+# (l2) a replace ref on a tree must not hide the real content
+git replace "$(git rev-parse "$new_b^{tree}")" "$(git rev-parse "$new_a^{tree}")"
+run "$old" "$new_b" trunk
+git replace -d "$(git rev-parse "$new_b^{tree}")" >/dev/null
+want "l2: tree replace ref ignored, real tree compared" 1 "DIFFERS old=*"
+
+# (x) shallow history and grafts are refused
+git clone -q --depth 1 --branch trunk "file://$r" "$tmp/shallow" || exit 2
+runin "$tmp/shallow" HEAD HEAD HEAD
+want "x1: shallow repository exits 2" 2 "*ERROR*shallow repository*"
+printf '%s\n' "$old" > .git/info/grafts
+run "$old" "$new_a" trunk
+rm -f .git/info/grafts
+want "x2: info/grafts exits 2" 2 "*ERROR: */info/grafts exists*"
+printf '%s\n' "$old" > "$tmp/grafts"
+out=$(GIT_GRAFT_FILE="$tmp/grafts" "$script" "$old" "$new_a" trunk 2>&1); rc=$?
+want "x3: GIT_GRAFT_FILE exits 2" 2 "*ERROR: */grafts exists*"
+
+# (y) objects reached through alternates, and a caller GIT_DIR
+git clone -q --shared "$r" "$tmp/shared"
+runin "$tmp/shared" "$old" "$new_a" "$trunk_sha"
+want "y1: --shared clone carries a clean merge" 0 "CARRY patch-id=*"
+runin "$tmp/shared" "$old" "$new_b" "$trunk_sha"
+want "y2: --shared clone sees an extra line" 1 "DIFFERS old=*"
+mv "$tmp/shared/.git/objects/info/alternates" "$tmp/alternates.save"
+out=$(cd "$tmp/shared" && GIT_ALTERNATE_OBJECT_DIRECTORIES="$r/.git/objects" "$script" "$old" "$new_a" "$trunk_sha" 2>&1); rc=$?
+mv "$tmp/alternates.save" "$tmp/shared/.git/objects/info/alternates"
+want "y3: objects reached through GIT_ALTERNATE_OBJECT_DIRECTORIES" 0 "CARRY patch-id=*"
+out=$(cd "$tmp" && GIT_DIR="$r/.git" "$script" "$old" "$new_a" trunk 2>&1); rc=$?
+want "y4: GIT_DIR from outside the repository carries" 0 "CARRY patch-id=*"
+
+# (s256) a SHA-256 repository
+r11="$tmp/repo11"; git init -q --object-format=sha256 "$r11" && cd "$r11" || exit 2
+git checkout -q -b trunk; echo a > a; git add a; git commit -qm base
+git checkout -q -b feat; echo pr > pr; git add pr; git commit -qm pr; h_old=$(git rev-parse HEAD)
+git checkout -q trunk; echo b > b; git add b; git commit -qm t
+git checkout -q feat; git merge -q --no-edit trunk >/dev/null 2>&1
+run "$h_old" HEAD trunk
+want "s256: SHA-256 repository carries a clean merge" 0 "CARRY patch-id=*"
+
+# (z) skipped rename detection exits 2: past merge.renameLimit (7000) merge-ort
+# skips inexact renames, which turns a rename/delete conflict into a clean merge
+r12="$tmp/repo12"; git init -q "$r12" && cd "$r12" || exit 2
+awk -v n=7001 'BEGIN {
+  c = "t <t@example.invalid> 1577836800 +0000"
+  printf "commit refs/heads/trunk\nmark :1\ncommitter %s\ndata 4\nbase\n", c
+  for (i = 1; i <= n; i++) { s = sprintf("file %d\nalpha\nbeta\ngamma\ndelta\n", i); printf "M 100644 inline dir/f%d\ndata %d\n%s\n", i, length(s), s }
+  printf "commit refs/heads/feat\nmark :2\ncommitter %s\ndata 3\npr\nfrom :1\nD dir\n", c
+  printf "M 100644 inline pr.txt\ndata 3\npr\n\n"
+  printf "commit refs/heads/trunk\nmark :3\ncommitter %s\ndata 4\nmove\nfrom :1\nD dir\n", c
+  for (i = 1; i <= n; i++) { s = sprintf("file %d\nalpha\nbeta\ngamma\ndelta\nmore\n", i); printf "M 100644 inline newdir/g%d\ndata %d\n%s\n", i, length(s), s }
+  printf "commit refs/heads/new\nmark :4\ncommitter %s\ndata 4\nnew\nfrom :3\n", c
+  printf "M 100644 inline pr.txt\ndata 3\npr\n\n"
+}' | git fast-import --quiet || exit 2
+run feat new trunk
+want "z: skipped rename detection exits 2" 2 "*ERROR*rename detection was skipped*"
+
+# (zz) the scratch repositories are removed
+left=$(ls -A "$TMPDIR")
+check "zz: scratch repositories removed" $([ -z "$left" ] && echo 0 || echo 1) "left: $left"
+
 if [ "$fails" -ne 0 ]; then echo "selftest: $fails failure(s)"; exit 1; fi
 echo "selftest: all cases passed"
 
-# Must-fail runner: each mutant of the script has to make this selftest fail.
-[ -n "${PIC_NO_MUTANTS:-}" ] && exit 0
+# Must-fail runner (PIC_MUTANTS=1): each mutant of the script has to make the
+# cases above fail. Layers that back each other up (the scratch repository and
+# the explicit pins, flags and environment reset) are mutated together with the
+# isolation they back up, so each layer is tested as if the other had failed.
+# Not mutated, because no case can tell them apart from a layer above them:
+# GIT_CONFIG_NOSYSTEM=1 (the environment reset already drops GIT_CONFIG_SYSTEM,
+# and the real system file is not under test control) and the caller-side
+# GIT_NO_REPLACE_OBJECTS=1 (rev-parse returns the replaced commit's own id).
+[ "${PIC_MUTANTS:-}" = 1 ] || exit 0
 cd "$tmp" || exit 2
+: > "$tmp/mutants.txt"
 mfails=0
 mutant() { # name, sed expression
-  local m="$tmp/mutant-$1.sh" mrc
+  local m="$tmp/mutant-$1.sh"
   sed "$2" "$script" > "$m"
   if cmp -s "$m" "$script"; then echo "MUTANT $1: pattern did not apply"; mfails=$((mfails+1)); return; fi
   chmod +x "$m"
-  PIC_SCRIPT="$m" PIC_NO_MUTANTS=1 bash "$here/patch-id-carry-selftest.sh" >"$tmp/mutant-$1.log" 2>&1
-  mrc=$?
-  if [ "$mrc" -ne 0 ]; then echo "MUTANT $1: killed (selftest rc=$mrc)"; else echo "MUTANT $1: SURVIVED"; mfails=$((mfails+1)); fi
+  echo "$1" >> "$tmp/mutants.txt"
 }
+noiso='s/^g() { git --git-dir="\$sg" /g() { git --git-dir="$caller_gd" /'
+nosub='s/ --ignore-submodules=none//'
 mutant always-carry        's/^if \[ "\$same_rc" -eq 0 \]; then/if true; then/'
 mutant swallow-diff-error  's/|| die "git diff failed (new)"/|| true/'
 mutant pid-zeros-on-fail   's/|| die "patch-id failed (old)"/|| old_id=000000000000/; s/|| die "patch-id failed (new)"/|| new_id=000000000000/'
-mutant no-replace-export   's/^export GIT_NO_REPLACE_OBJECTS=1$/:/'
 mutant no-version-check    's/-lt 42/-lt 0/'
-mutant cwd-relative-specs  's/^cd "\$top" .*$/:/; s/^specs=(.*$/specs=(.)/'
 mutant allow-empty-old     's/^if \[ -z "\$old_diff" \]; then/if false; then/'
 mutant skip-ancestor-check 's/^if \[ "\$rc" -eq 1 \]; then die "NEW_HEAD.*$/:/'
 mutant patch-id-decides    's/^if \[ "\$same_rc" -eq 0 \]; then/if [ "$old_id" = "$new_id" ]; then/'
@@ -394,18 +505,39 @@ mutant virtual-base-only   's/^for b in "" \$bases; do$/for b in ""; do/'
 mutant no-base-agreement   's/^  elif \[ "\$t" != "\$mt_tree" \]; then die.*$/  else :/'
 mutant no-attr-source      's/ --attr-source="\$empty_tree" merge-tree/ merge-tree/'
 mutant no-attrfile-reset   's/ -c core.attributesFile=\/dev\/null / /'
-mutant no-attr-nosystem    's/^mt() { GIT_ATTR_NOSYSTEM=1 /mt() { /'
+mutant no-attr-nosystem    's/ GIT_ATTR_NOSYSTEM=1 / /; s/^mt() { GIT_ATTR_NOSYSTEM=1 /mt() { /'
 mutant no-glob-refusal     's/^    .*) die "--exclude takes a literal.*$/    :) ;;/'
-mutant no-info-attr-guard  's/^if \[ -s "\$info_attr" \]; then die.*$/:/'
 mutant no-type-check       's/if \[ "\$m1" != "\$m2" \]; then same_rc=1; fi/:/'
 mutant no-exclude          's/specs+=(":(top,exclude)\$e")/:/'
-mutant no-renormalize-pin  's/-c merge.renormalize=false //'
-mutant no-renames-pin      's/ -c merge.renames=true//'
-mutant no-dirrenames-pin   's/ -c merge.directoryRenames=conflict//'
-mutant no-renamelimit-pin  's/ -c merge.renameLimit=7000//'
-mutant no-pathspec-unset   's/^unset GIT_ICASE_PATHSPECS.*$/:/'
 mutant version-2-40        's/-lt 42/-lt 40/'
 mutant no-backslash-refusal 's/|\*.\\.\*) die/) die/'
 mutant no-slash-strip      's/^  while \[ "\${#e}".*$/  :/'
-if [ "$mfails" -ne 0 ]; then echo "must-fail: $mfails mutant(s) not killed"; exit 1; fi
-echo "must-fail: all mutants killed"
+mutant no-isolation        "$noiso"
+mutant no-env-scrub        's/GIT_\*) unset "\$v"/GIT_*) :/'
+mutant no-submodule-flag+no-isolation   "$nosub; $noiso"
+mutant no-submodule-flag+no-env-scrub   "$nosub"'; s/GIT_\*) unset "\$v"/GIT_*) :/'
+mutant no-submodule-flag+no-global-null "$nosub"'; s/^export GIT_CONFIG_GLOBAL=\/dev\/null /export /'
+mutant no-renormalize-pin+no-isolation  's/-c merge.renormalize=false //'"; $noiso"
+mutant no-renames-pin+no-isolation      's/ -c merge.renames=true//'"; $noiso"
+mutant no-dirrenames-pin+no-isolation   's/ -c merge.directoryRenames=conflict//'"; $noiso"
+mutant no-renamelimit-pin+no-isolation  's/ -c merge.renameLimit=7000//'"; $noiso"
+mutant no-shallow-refusal  's/^\[ "\$shallow" = false \] || die.*$/:/'
+mutant no-graft-refusal    's/^if \[ -e "\$grafts" \]; then die.*$/:/'
+mutant no-env-alternates   's/^if \[ -n "\${GIT_ALTERNATE_OBJECT_DIRECTORIES:-}" \]; then$/if false; then/'
+mutant no-rename-skip-check 's/^  if grep -q .rename detection was skipped.*$/  if false; then/'
+mutant no-merge-messages   's/ --write-tree --messages / --write-tree /'
+mutant no-scratch-cleanup  's/^trap .rm -rf "\$scratch". EXIT$/:/'
+jobs=${PIC_JOBS:-4}
+xargs -P "$jobs" -I{} bash -c 'PIC_SCRIPT="$1/mutant-$2.sh" PIC_MUTANTS= bash "$3" >"$1/mutant-$2.log" 2>&1; echo $? >"$1/mutant-$2.rc"' _ "$tmp" {} "$self" < "$tmp/mutants.txt"
+total=0
+while IFS= read -r n; do
+  total=$((total+1))
+  mrc=$(cat "$tmp/mutant-$n.rc" 2>/dev/null)
+  case "$mrc" in
+    0) echo "MUTANT $n: SURVIVED"; mfails=$((mfails+1)) ;;
+    [1-9]*) echo "MUTANT $n: killed (selftest rc=$mrc)" ;;
+    *) echo "MUTANT $n: no result"; mfails=$((mfails+1)) ;;
+  esac
+done < "$tmp/mutants.txt"
+if [ "$mfails" -ne 0 ]; then echo "must-fail: $mfails of $total mutant(s) not killed"; exit 1; fi
+echo "must-fail: all $total mutants killed"
