@@ -179,9 +179,9 @@ impl Program {
 /// The whole checker over `program`, as [`check_path`] runs it over a path, without the caches: one parse of each file,
 /// whatever the number of entry points that share the program (the interpreted `wj test` gate).
 pub(crate) fn check_program(program: &Program) -> Result<Checked> {
-    // the interpreter's clock port: the browser playground (wasm32) reaches this through the interpreted run's gate,
+    // the platform clock port: the browser playground (wasm32) reaches this through the interpreted run's gate,
     // and has no clock (tests/wasm_clock_gate_test.rs)
-    let start = crate::interpreter::engine::Epoch::now();
+    let start = crate::platform::Epoch::now();
     let found = run_with(&program.root, &program.sources, false, None).diagnostics;
     let mut checked = program.checked(found);
     checked.report.summary.files_checked = program.sources.len();
