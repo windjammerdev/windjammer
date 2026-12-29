@@ -517,7 +517,7 @@ pub enum Commands {
         #[arg(value_name = "PATH")]
         path: PathBuf,
 
-        /// Bug oracle: `rustc-error E0308[:regex]`, `panic` (alias `crash`), `miscompile`, or `cmd '<shell>'` (exit 0 = bug present)
+        /// Bug oracle: `rustc-error E0308[:regex]`, `panic` (alias `crash`), `miscompile`, `engines-disagree` (interpreter and compiled build disagree), or `cmd '<shell>'` (exit 0 = bug present)
         #[arg(long, value_name = "SPEC")]
         oracle: String,
 
