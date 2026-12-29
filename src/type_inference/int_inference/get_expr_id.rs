@@ -1,5 +1,17 @@
 impl IntInference {
     fn get_expr_id<'ast>(&mut self, expr: &Expression<'ast>) -> ExprId {
+        // A shift's value has its left operand's type, whatever the amount's width (`u64 >> u32` is
+        // a u64). So the shift is its left operand's type class: an expected type pushed onto the
+        // shift reaches the left operand, never the amount. A Binary's location is the token after
+        // its right operand, the same key the amount has, so without this the two would alias.
+        if let Expression::Binary {
+            left,
+            op: BinaryOp::Shl | BinaryOp::Shr,
+            ..
+        } = expr
+        {
+            return self.get_expr_id(left);
+        }
         let (line, col) = expr
             .location()
             .map(|loc| (loc.line, loc.column))

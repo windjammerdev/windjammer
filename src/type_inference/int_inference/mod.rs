@@ -3,7 +3,7 @@
 /// Tracks constraints for integer literals and unifies them across expressions.
 /// Mirrors FloatInference architecture. Defaults to i32 for unknown contexts (Rust convention).
 use crate::parser::ast::core::{Expression, Item, Statement};
-use crate::parser::ast::operators::BinaryOp;
+use crate::parser::ast::operators::{BinaryOp, CompoundOp};
 use crate::parser::ast::types::Type;
 use crate::parser::Program;
 use crate::type_inference::int_implicit_casts::{is_safe_implicit_cast, promote_types};
@@ -1020,6 +1020,14 @@ impl IntInference {
                 compound_op,
                 ..
             } => {
+                // `x <<= k` / `x >>= k`: the amount takes any integer type and never unifies with the
+                // target. Only an unsuffixed literal amount follows the target's type (harmless).
+                if matches!(compound_op, Some(CompoundOp::Shl | CompoundOp::Shr)) {
+                    self.collect_expression_constraints(target, return_type);
+                    self.collect_expression_constraints(value, None);
+                    self.propagate_typed_operand_to_literal_one_way(*value, *target);
+                    return;
+                }
                 self.collect_expression_constraints(target, return_type);
                 self.collect_expression_constraints(value, return_type);
                 let target_id = self.get_expr_id(target);
