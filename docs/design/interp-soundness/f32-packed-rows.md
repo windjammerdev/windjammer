@@ -44,7 +44,7 @@ Only `vecbody.rs` knows the representation (`tests/vecbody_chokepoint_test.rs` k
 packed scalar vectors already use:
 
 - `get_value(i)` builds element `i` from its row. A caller that needs `&Vec<Value>` gets the unpacked cache, built once
-  and dropped by every write. After more elements were built one by one than the vector has, `get_value` builds the cache
+  until the next write, which keeps it as the storage. After more elements were built one by one than the vector has, `get_value` builds the cache
   too, so a loop in the closure engine never costs more than a copy of the vector per write-free pass.
 - A read of one field (`v[i].f`, `v[i].a.f`) by the closure engine (`element_field` in `resolved/expr.rs`) or through a
   place (`Place::read`) reads the cell, not the element. The names are looked up in the layout, so a path that is no cell
@@ -53,6 +53,9 @@ packed scalar vectors already use:
   unpacked for good and the value is stored in the element. Which of the two happens is not visible.
 - `pop`, `truncate`, `swap` and `clear` work on the rows. Everything else that needs a slice (`sort`, `insert`, `remove`,
   `reverse`) unpacks through `DerefMut`.
+- A write to a vector whose unpacked cache is built makes the cache the storage, so a program that alternates whole-vector
+  reads with writes unpacks once and not once per write. A vector unpacked four times that way is not packed again
+  (`MAX_UNPACKED`). Neither is visible: the elements are the same in both forms.
 - Every write moves `gen`, which is what a mirror of the vector watches ([vecinline.md](vecinline.md)).
 
 ## Reading and writing in machine code

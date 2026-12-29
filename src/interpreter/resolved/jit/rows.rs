@@ -164,7 +164,8 @@ unsafe fn row_build_packed(
     unsafe {
         super::rt::with_value_mut(c, slot, |v| {
             let Value::Vec(xs) = v else { return false };
-            let packed = xs.rows().is_some();
+            // rows that were unpacked for a reader are packed anew by a loop that writes them: both forms cost the budget
+            let packed = xs.rows().is_some() && !(plan.writes && xs.rows_unpacked());
             if !packed && xs.len() as i64 > credit {
                 return false;
             }
