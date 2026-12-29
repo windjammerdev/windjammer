@@ -202,6 +202,16 @@ impl<T: Wire, E: Wire> Wire for Result<T, E> {
         }
     }
 }
+impl<T: Wire, const N: usize> Wire for [T; N] {
+    fn enc(self, o: &mut Vec<u8>) {
+        T::enc_vec(Vec::from(self), o)
+    }
+    fn dec(i: &mut &[u8]) -> Result<Self, String> {
+        let v = T::dec_vec(i)?;
+        let n = v.len();
+        v.try_into().map_err(|_| format!("expected an array of {N} elements, got {n}"))
+    }
+}
 macro_rules! tuples {
     ($(($n:expr; $($t:ident $i:tt),+))*) => {$(
         impl<$($t: Wire),+> Wire for ($($t,)+) {
@@ -258,6 +268,12 @@ fn htake<T: 'static>(id: u64) -> Result<T, String> {
                 }
             },
         }
+    })
+}
+fn hcopy<T: Copy + 'static>(id: u64) -> Result<T, String> {
+    HANDLES.with(|h| match h.borrow().1.get(&id) {
+        None => Err(format!("handle {id} is no longer valid (it was moved into an earlier call)")),
+        Some(b) => b.downcast_ref::<T>().copied().ok_or_else(|| format!("handle {id} holds another type")),
     })
 }
 fn hrestore<T: 'static>(id: u64, x: T) {

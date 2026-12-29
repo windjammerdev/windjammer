@@ -24,6 +24,21 @@ fn is_text(t: &crate::parser::Type) -> bool {
 fn passing<'a>(p: &'a crate::parser::Parameter<'_>) -> (&'a crate::parser::Type, &'static str, bool) {
     use crate::parser::Type;
     let t = &p.type_;
+    // the receiver keeps its slot, as analyzer signatures do (`has_self_receiver`): call sites index arguments past it
+    if p.name == "self" {
+        use crate::parser::ast::ownership::OwnershipHint;
+        let inner = match t {
+            Type::Reference(inner) | Type::MutableReference(inner) => inner,
+            _ => t,
+        };
+        return match (&p.ownership, t) {
+            (OwnershipHint::Mut, _) | (_, Type::MutableReference(_)) => {
+                (inner, "MutBorrowed", false)
+            }
+            (OwnershipHint::Ref, _) | (_, Type::Reference(_)) => (inner, "Borrowed", true),
+            _ => (inner, "Owned", false),
+        };
+    }
     // `@owned s: string` is Rust `String` by value: the call site hands over an owned `String`.
     if is_text(t) && p.has_decorator("owned") {
         return (t, "Owned", false);
@@ -44,11 +59,26 @@ pub(crate) fn surface_metadata(surface: &Surface) -> CrateMetadata {
     meta
 }
 
-/// Add `surface`'s functions to `meta`, each key prefixed with `prefix` (`"shout_ffi::"` for a module of the package).
+/// Add `surface`'s functions and value structs to `meta`, each key prefixed with `prefix` (`"shout_ffi::"` for a module
+/// of the package). A value struct's fields are published as a path dependency publishes its structs', so literals and
+/// field reads type as the crate's Rust struct does (ADR-0031 "Value structs").
 fn add_surface(meta: &mut CrateMetadata, surface: &Surface, prefix: &str) {
+    // Copy is what the surface declares (`@derive(Copy)`), never what the field types would allow
+    meta.declared_copy = true;
+    for v in &surface.values {
+        if v.copy {
+            meta.copy_structs.push(format!("{prefix}{}", v.name));
+        }
+        let fields = v
+            .fields
+            .iter()
+            .map(|(f, t)| (f.clone(), ModuleMetadata::serialize_type(t)))
+            .collect();
+        meta.structs.insert(format!("{prefix}{}", v.name), fields);
+    }
     let all = surface.fns.iter().map(|f| (None, *f)).chain(surface.methods.iter().map(|(t, f)| (Some(t.as_str()), *f)));
     for (ty, f) in all {
-        let passed: Vec<_> = f.parameters.iter().filter(|p| p.name != "self").map(|p| passing(p)).collect();
+        let passed: Vec<_> = f.parameters.iter().map(passing).collect();
         let sig = FunctionSignature {
             params: passed.iter().map(|(t, _, _)| ModuleMetadata::serialize_type(t)).collect(),
             formal_params: Vec::new(),
@@ -130,8 +160,62 @@ mod tests {
         assert_eq!(f.emitted_rust_ref_params, Some(vec![true, false, false]));
         let back = crate::metadata::try_analyzer_signature_from_metadata("f", f).expect("metadata must load");
         assert_eq!(back.param_types.len(), 3);
-        assert_eq!(back.return_type, Some(crate::parser::Type::Custom("usize".into())));
+        assert_eq!(
+            back.return_type,
+            Some(crate::parser::Type::Custom("usize".into()))
+        );
         assert!(m.functions["g"].params.is_empty() && m.functions["g"].return_type.is_none());
+    }
+
+    #[test]
+    fn value_structs_publish_their_fields() {
+        let s = rust_surface::parse_surface(
+            "demo",
+            PathBuf::from("rust/demo.wji"),
+            "pub struct Pair {\n    a: u32,\n    b: string,\n}\npub struct H {}\npub fn f(p: Pair) -> Pair\n".to_string(),
+        );
+        let m = surface_metadata(&s);
+        assert_eq!(m.structs["Pair"].len(), 2);
+        assert!(m.structs["Pair"].contains_key("a") && m.structs["Pair"].contains_key("b"));
+        assert!(
+            !m.structs.contains_key("H"),
+            "an opaque type has no fields to publish"
+        );
+        assert_eq!(m.functions["f"].param_ownership, ["Owned"]);
+    }
+
+    /// A crate struct whose fields are all `u32` but that does not derive Copy stays move-only; one the surface
+    /// declares `@derive(Copy)` is Copy. The shape of the fields decides nothing.
+    #[test]
+    fn copy_comes_from_the_declaration_not_the_field_shape() {
+        let s = rust_surface::parse_surface(
+            "demo",
+            PathBuf::from("rust/demo.wji"),
+            "@derive(Clone, Copy)\npub struct Two {\n    x: u32,\n    y: u32,\n}\npub struct Moved {\n    x: u32,\n    y: u32,\n}\npub fn f(a: Two, b: Moved) -> Two\n".to_string(),
+        );
+        let m = surface_metadata(&s);
+        assert_eq!(m.copy_structs, ["Two"]);
+        assert!(m.declared_copy);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("metadata.json"),
+            serde_json::to_string(&m).unwrap(),
+        )
+        .unwrap();
+        let mut registry = crate::analyzer::SignatureRegistry::new();
+        let mut analyzer = crate::analyzer::Analyzer::new();
+        let paths = HashMap::from([("demo".to_string(), dir.path().to_path_buf())]);
+        crate::metadata::merge_external_crate_metadata_with_aliases(
+            &paths,
+            &mut registry,
+            Some(&mut analyzer),
+        );
+        let copy = analyzer.get_copy_structs();
+        assert!(copy.iter().any(|n| n == "Two"), "declared Copy: {copy:?}");
+        assert!(
+            !copy.iter().any(|n| n == "Moved"),
+            "an all-u32 struct without the declaration is not Copy: {copy:?}"
+        );
     }
 
     #[test]
@@ -145,5 +229,28 @@ mod tests {
         assert_eq!(f.param_ownership, ["Borrowed", "MutBorrowed", "Owned"]);
         assert_eq!(f.emitted_rust_ref_params, Some(vec![true, false, false]));
         assert!(!f.params[0].contains('&') && !f.params[1].contains('&'), "{:?}", f.params);
+    }
+
+    #[test]
+    fn methods_keep_the_receiver_slot() {
+        let s = rust_surface::parse_surface(
+            "demo",
+            PathBuf::from("rust/demo.wji"),
+            "pub struct D {}\n\nimpl D {\n    pub fn new() -> D\n    pub fn put(&mut self, kind: string, n: u64) -> u64\n    pub fn get(&self, n: u64) -> u64\n}\n"
+                .to_string(),
+        );
+        let m = surface_metadata(&s);
+        let put = &m.functions["D::put"];
+        assert!(put.has_self_receiver);
+        // slot 0 is the receiver: `kind` is the borrowed `&str` at slot 1, not slot 0
+        assert_eq!(put.param_ownership, ["MutBorrowed", "Borrowed", "Owned"]);
+        assert_eq!(put.emitted_rust_ref_params, Some(vec![false, true, false]));
+        assert_eq!(m.functions["D::get"].param_ownership, ["Borrowed", "Owned"]);
+        let back = crate::metadata::try_analyzer_signature_from_metadata("D::put", put)
+            .expect("metadata must load");
+        assert_eq!(back.param_types.len(), 3);
+        assert!(
+            m.functions["D::new"].params.is_empty() && !m.functions["D::new"].has_self_receiver
+        );
     }
 }

@@ -347,7 +347,7 @@ impl<'ast> CodeGenerator<'ast> {
             &self.current_struct_literal_name,
             &self.current_struct_field_name,
         ) {
-            if let Some(fields) = self.lookup_struct_field_types(struct_name) {
+            if let Some(fields) = self.struct_literal_field_types(struct_name) {
                 if let Some(field_type) = fields.get(field_name) {
                     float_type_utilities::extract_float_type_from_context(field_type)
                 } else {

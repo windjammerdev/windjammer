@@ -121,6 +121,7 @@ rejection. The host's first frame is its cache key; a binary that announces anot
 | `&T` (incl. `&Vec<u8>` for Rust `&[u8]`) | decoded `T`, passed `&a0` | deref coercion does `&Vec<T>` to `&[T]`, as in the compiled call site |
 | `&mut T` | decoded `T`, passed `&mut a0`, sent back | copy-in/copy-out; the interpreter writes the place (`v` or `&mut v` at the call site) |
 | crate types (`Regex`, `Cow<str>`) | not yet | next rung: opaque handles (below) |
+| `[T; N]` | `[T; N]`, owned | the `Vec` wire layout; a length other than `N` is an error on either side, never truncated |
 
 The shim writes the declared return type on its binding (`let r: usize = ::strsim::levenshtein(&a0, &a1);`), so a
 surface that disagrees with the crate fails the host build exactly where it would fail the compiled build.
@@ -204,6 +205,10 @@ impl Error {
   table; decoding one by value (`self`, or an owned parameter) takes it out (later use of that handle is an error
   naming the id). `&self` / `&T` / `&mut T` parameters take the value out after every argument decoded, call, and put it
   back, so a failed decode loses nothing; a `&mut` handle needs no copy-out (the value never left the host).
+- **Copy handles.** `@copy pub struct Grid {}` marks a crate type that is `Copy` in Rust. Decoding one by value
+  copies it out of the table instead of taking it, so `cells(g, ..)` twice works as it does compiled (where `g` is
+  copied). The host's `hcopy` is bounded by `T: Copy`, so a `@copy` type the crate does not derive `Copy` for fails
+  the host build. `@copy` takes no arguments and is refused on a value struct (already copied field by field).
 - **Interpreter:** a handle is a `Value::Native` (`crate_host::handle`), shared by copies; the last copy's `Drop`
   queues the id, and the next request first sends one `__wj_release` frame with every queued id. A method call on a
   handle (`re.is_match(s)`) dispatches to `crate::Type::method` with the receiver first; `Type::new(..)` and
@@ -226,6 +231,54 @@ impl Error {
   returned instead of dying with the loop. `resolved/jit/osr.rs` now releases them (`close_body`), and the counter
   test checks it through a crate-side live-object count (`ctr::live()` is 1 interpreted and compiled).
 
+## Value structs (implemented)
+A surface struct **with fields** is a value struct: the program builds it, reads its fields and passes it by value,
+and the crate gets its own Rust struct. A struct with no fields stays an opaque handle (above); the two never mix.
+
+```windjammer
+// rust/vs.wji
+pub struct Pair {
+    a: u32,
+    b: string,
+}
+
+pub struct Nested {
+    p: Pair,
+    v: Vec<Pair>,
+    o: Option<Pair>,
+}
+
+pub fn nest(p: Pair, n: u32) -> Nested
+```
+
+- **Wire:** a tuple (tag 11, `u32` field count, then the fields in declaration order). There is no handle table and no
+  release: a value struct is copied each way, as the compiled build moves or clones it.
+- **Surface:** the fields must be the crate's public fields, one for one, with surface types the wire can carry
+  (`sig.rs`); a field that cannot cross, or a struct that contains itself, is named in the error
+  (`` `Pair.b` ``). A value struct has no `impl` block on the surface (only opaque types have methods there), and a
+  tuple struct or a struct with type parameters is a surface problem.
+- **Host:** `gen.rs` writes `impl Wire for ::krate::T` per value struct reachable from a surfaced signature. `dec`
+  builds the crate's struct with an exhaustive struct literal and `enc` reads every field, one line per field marked
+  `// wj-field krate::T.f`. A surface field whose name or type is not the crate's therefore fails rustc on a marked
+  line, and the host build error starts with the fields it names: `` the surface value struct field(s) `vs::Pair.bb`
+  disagree with the crate's struct ``. The crate's own definition is the only source of truth; nothing is guessed.
+- **Interpreter:** attaching the host registers each value struct as a struct of the program under its type name
+  (unless the program declares one of that name), so `Pair { a: 1, b: "x" }`, `p.a` and pattern matches work as on
+  any struct; a decoded value is an ordinary `Value::Struct`.
+- **Compiled build:** the surface metadata publishes the fields as a path dependency publishes its structs, so literals
+  and field reads type as the Rust struct does. Copy is what the surface declares: a surface struct written
+  `@derive(Copy)` is Copy, any other is move-only whatever its field types (the metadata says `declared_copy`, and shape
+  inference is skipped for it). The host build enforces the declaration: a line marked `// wj-copy krate::T` asserts
+  `T: Copy`, and a crate struct that is not Copy fails the build naming it (`` the surface declares `vs::Two`
+  `@derive(Copy)` but the crate's struct is not Copy ``). Crate paths resolve by declaration too: the fields of
+  `vs::Eight` are keyed `vs::Eight`, so a program struct or another crate's struct of the same short name never
+  supplies the widths of a literal.
+- **Record/replay and simulate:** the effect log stores a value struct as it stores any struct; a `--simulate` stub
+  cannot build one yet (the stub reader knows only the plain wire shapes).
+- **Must-fail mutants** (`scripts/verify-value-structs.sh`): `valuestruct-order` (the interpreter encodes fields in
+  reverse: `struct_fields` in `wire.rs` iterates `.rev()`) must turn the two-`u32` round trip red by assertion, not by
+  a decode error; `valuestruct-opaque` (a field-less struct is taken as a value: `is_value_struct` in
+  `rust_surface.rs` returns `true`) must turn the opaque handle tests red.
 ## Test-only surfaces (implemented)
 
 A crate under `[dev-dependencies]` with a surface (`rust/<crate>.wji`) is served to tests exactly as a

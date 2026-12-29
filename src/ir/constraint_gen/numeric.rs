@@ -540,13 +540,45 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     pub(super) fn declared_field_type(&self, receiver: &Type, field: &str) -> Option<Type> {
         let base = crate::ir::receiver_type::type_to_struct_base(receiver)?;
         let fields = self.struct_field_types?;
+        // Inside an inline module that binds the bare name to another struct than the root (its own `struct`, or a
+        // `use` of another crate: its `scoped_struct_key` entry), the module's declaration decides. The table is
+        // already that module's view, so its bare entry is that declaration; the root's `use vs::Eight` is not in
+        // scope there.
+        let module_bound = (!self.analyzed.module_path.is_empty() && !base.contains("::"))
+            .then(|| {
+                crate::type_inference::import_scope::scoped_struct_key(
+                    &self.analyzed.module_path,
+                    &base,
+                )
+            })
+            .filter(|key| fields.contains_key(key))
+            .and_then(|_| fields.get(base.as_str()));
         // The struct the file imports under this name (a homonym in another module is another struct), or the path
         // the type is written with (`Vec<crate::port::MaterialData>`).
-        let imported = self.analyzed.imported_paths.get(base.rsplit("::").next().unwrap_or(&base));
-        let written = base.strip_prefix("crate::").filter(|b| b.contains("::")).and_then(|b| fields.get(b));
-        let by_identity = written.or_else(|| imported.and_then(|p| fields.get(p.as_str()).or_else(|| fields.get(&format!("crate::{p}")))));
+        let imported = self
+            .analyzed
+            .imported_paths
+            .get(base.rsplit("::").next().unwrap_or(&base));
+        let written = base
+            .strip_prefix("crate::")
+            .filter(|b| b.contains("::"))
+            .and_then(|b| fields.get(b));
+        let by_identity = module_bound.or(written).or_else(|| {
+            imported.and_then(|p| {
+                fields
+                    .get(p.as_str())
+                    .or_else(|| fields.get(&format!("crate::{p}")))
+            })
+        });
         let ty = by_identity
-            .or_else(|| crate::type_inference::struct_field_registry::lookup_struct_field_map(fields, &base, &HashMap::new(), &HashMap::new()))?
+            .or_else(|| {
+                crate::type_inference::struct_field_registry::lookup_struct_field_map(
+                    fields,
+                    &base,
+                    &HashMap::new(),
+                    &HashMap::new(),
+                )
+            })?
             .get(field)?;
         Some(strip_refs(ty).clone()).filter(|t| !contains_generic(t))
     }

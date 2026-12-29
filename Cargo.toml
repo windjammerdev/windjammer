@@ -400,6 +400,11 @@ path = "tests/rust_crate_interop.rs"
 name = "interpreter_rust_crates"
 path = "tests/interpreter_rust_crates_test.rs"
 
+# The committed wj_gpu surface driving the crate's fake backend, interpreted and compiled: cargo test --release --test wj_gpu_surface
+[[test]]
+name = "wj_gpu_surface"
+path = "tests/wj_gpu_surface_test.rs"
+
 # ADR-0026 generator (wj rust-surface, cache surfaces, precedence, staleness, tracked-generated gate): cargo test --release --test rust_surface_generator
 [[test]]
 name = "rust_surface_generator"

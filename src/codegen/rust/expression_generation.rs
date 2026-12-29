@@ -1013,7 +1013,7 @@ impl<'ast> CodeGenerator<'ast> {
                         &self.current_struct_field_name,
                     ) {
                         if let Some(field_type) = self
-                            .lookup_struct_field_types(struct_name)
+                            .struct_literal_field_types(struct_name)
                             .and_then(|fields| fields.get(field_name))
                         {
                             if let Some(it) = Self::int_type_from_assignment_target(field_type) {
@@ -1074,7 +1074,7 @@ impl<'ast> CodeGenerator<'ast> {
                         &self.current_struct_field_name,
                     ) {
                         if let Some(field_type) = self
-                            .lookup_struct_field_types(struct_name)
+                            .struct_literal_field_types(struct_name)
                             .and_then(|fields| fields.get(field_name))
                         {
                             if let Some(suffix) =
@@ -1129,7 +1129,7 @@ impl<'ast> CodeGenerator<'ast> {
                                 &self.current_struct_literal_name,
                                 &self.current_struct_field_name,
                             ) {
-                                self.lookup_struct_field_types(struct_name)
+                                self.struct_literal_field_types(struct_name)
                                     .and_then(|fields| fields.get(field_name))
                                     .map(|ft| {
                                         float_type_utilities::extract_float_type_from_context(ft)

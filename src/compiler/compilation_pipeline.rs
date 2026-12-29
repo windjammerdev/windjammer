@@ -31,9 +31,22 @@ fn merge_external_metadata_paths(
     for (k, v) in discover_wj_import_dependency_metadata(build_path) {
         external_paths.entry(k).or_insert(v);
     }
-    // ADR-0026: Rust crate signature surfaces (`rust/<crate>.wji`) as crate metadata
+    // ADR-0026: Rust crate signature surfaces (`rust/<crate>.wji`) as crate metadata. A surface is the crate's
+    // declaration, so it replaces a path dependency found only by its `lib.rs` (Rust signatures read back, `u32`
+    // as `uint`, no value structs); a `metadata.json` a compiler wrote for that dependency is a declaration and stays,
+    // and the build says the surface is not used.
     for (k, v) in super::rust_surface_metadata::surface_metadata_paths(build_path) {
-        external_paths.entry(k).or_insert(v);
+        match external_paths.get(&k) {
+            Some(p) if p.join("metadata.json").is_file() => {
+                crate::neprintln!(
+                    "warning: rust/{k}.wji is not used: {} declares crate `{k}`",
+                    p.join("metadata.json").display()
+                );
+            }
+            _ => {
+                external_paths.insert(k, v);
+            }
+        }
     }
     for (name, p) in external_metadata {
         external_paths.insert(name.replace('-', "_"), (*p).to_path_buf());
@@ -270,9 +283,6 @@ pub fn build_project_with_config(
         numeric_inference.infer_program(&program);
         super::bail_on_inference_errors(&numeric_inference.errors, "Numeric", Some(file))?;
 
-        let cross_crate_field_types =
-            crate::metadata::load_merged_external_struct_fields(&external_paths, None);
-
         let copy_registry: HashSet<String> = analyzer.get_copy_structs().into_iter().collect();
         let explicit_copy: HashSet<String> =
             analyzer.get_explicit_copy_structs().into_iter().collect();
@@ -285,9 +295,7 @@ pub fn build_project_with_config(
         codegen.set_explicit_copy_types_registry(explicit_copy);
         codegen.set_numeric_inference(numeric_inference);
         super::apply_inferred_bounds_to_codegen(&mut codegen, &program);
-        if !cross_crate_field_types.is_empty() {
-            codegen.set_global_struct_field_types(cross_crate_field_types);
-        }
+        super::crate_struct_scope::set_codegen_crate_structs(&mut codegen, &external_paths);
         // Single-file builds skip compiling `std::` modules; still register their
         // struct/enum shapes so string→unit-enum field coercion works (HttpMethod).
         if let Ok(source_text) = std::fs::read_to_string(file) {
