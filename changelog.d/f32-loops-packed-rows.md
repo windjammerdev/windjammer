@@ -1,0 +1,2 @@
+### Improved
+- **Interpreted loops over `f32` structs and loops that call a small updating function run as one piece of machine code.** A `Vec` of structs with `f32` fields is kept as packed rows and computed in 32-bit registers, and in every program, `f64` and integer ones included, a loop's call statement is inlined when that is proved safe. Results are unchanged bit for bit. Measured on one Linux x86_64 machine; harness steadiness not yet met; steady figures to follow.

@@ -24,51 +24,157 @@ const CASES: &[(&str, &[&str])] = &[
     ("bench/interp/structs.wj", &["inline"]),
     ("bench/interp/vecpass.wj", &["vecretag"]),
     ("tests/engine_parity/vec_retag.wj", &["vecretag"]),
-    ("bench/interp/hashmap.wj", &["mapjit", "mapleanget", "mapleanins", "mapleantyped"]),
-    ("tests/engine_parity/kmap_intdense_sweep.wj", &["mapleanget", "mapleanins", "mapleantyped"]),
-    ("tests/engine_parity/jit_map_lean.wj", &["mapleanget", "mapleanins"]),
+    (
+        "bench/interp/hashmap.wj",
+        &["mapjit", "mapleanget", "mapleanins", "mapleantyped"],
+    ),
+    (
+        "tests/engine_parity/kmap_intdense_sweep.wj",
+        &["mapleanget", "mapleanins", "mapleantyped"],
+    ),
+    (
+        "tests/engine_parity/jit_map_lean.wj",
+        &["mapleanget", "mapleanins"],
+    ),
     ("tests/engine_parity/jit_map_ops.wj", &["mapjit"]),
-    ("bench/interp/sieve.wj", &["packed", "packedidx", "packedstore", "packedread", "pushinl", "pushflush"]),
-    ("tests/engine_parity/jit_push_inline.wj", &["pushinl", "pushflush"]),
-    ("tests/engine_parity/jit_vec_view.wj", &["packed", "packedread", "packedstore"]),
-    ("bench/interp/nbody.wj", &["vecresolve", "rowview", "placeargs", "fnunit", "hoisted"]),
+    (
+        "bench/interp/sieve.wj",
+        &[
+            "packed",
+            "packedidx",
+            "packedstore",
+            "packedread",
+            "pushinl",
+            "pushflush",
+        ],
+    ),
+    (
+        "tests/engine_parity/jit_push_inline.wj",
+        &["pushinl", "pushflush"],
+    ),
+    (
+        "tests/engine_parity/jit_vec_view.wj",
+        &["packed", "packedread", "packedstore"],
+    ),
+    // the step call is part of the loop's unit (`jit/inline_exact.rs`): the callee is no longer a unit of its own
+    (
+        "bench/interp/nbody.wj",
+        &[
+            "vecresolve",
+            "rowview",
+            "placeargs",
+            "stepinline",
+            "hoisted",
+        ],
+    ),
+    (
+        "tests/f32_parity/f32_step_calls.wj",
+        &["rowpack", "rowview", "stepinline", "fnunit", "hoisted"],
+    ),
+    (
+        "tests/f32_parity/f32_packed_places.wj",
+        &["rowpack", "rowview", "nestview", "hoisted"],
+    ),
     ("tests/engine_parity/jit_fnunit.wj", &["fnunit"]),
-    ("tests/engine_parity/jit_fnunit_boxed_params.wj", &["fnunit"]),
-    ("tests/engine_parity/jit_fnunit_param_writes.wj", &["fnunit"]),
+    (
+        "tests/engine_parity/jit_fnunit_boxed_params.wj",
+        &["fnunit"],
+    ),
+    (
+        "tests/engine_parity/jit_fnunit_param_writes.wj",
+        &["fnunit"],
+    ),
     ("tests/engine_parity/jit_row_views.wj", &["rowview"]),
-    ("tests/engine_parity/jit_hoist_pairs.wj", &["rowview", "hoisted", "hoistfail"]),
-    ("tests/engine_parity/jit_hoist_disqualified.wj", &["hoisted", "hoistfail"]),
+    (
+        "tests/engine_parity/jit_hoist_pairs.wj",
+        &["rowview", "hoisted", "hoistfail"],
+    ),
+    (
+        "tests/engine_parity/jit_hoist_disqualified.wj",
+        &["hoisted", "hoistfail"],
+    ),
     ("bench/interp/strings.wj", &["pushfmt", "lenfast", "lencmp"]),
     ("tests/engine_parity/len_cmp_cond.wj", &["lencmp"]),
     ("bench/interp/closures.wj", &["scalarpipe", "closurecreate"]),
-    ("tests/engine_parity/closures_compiled.wj", &["closureenv", "closurescope", "closurecreate", "closurecopy"]),
+    (
+        "tests/engine_parity/closures_compiled.wj",
+        &["closureenv", "closurescope", "closurecreate", "closurecopy"],
+    ),
     ("tests/engine_parity/scalar_pipe_taken.wj", &["scalarpipe"]),
-    ("tests/engine_parity/scalar_pipe_overflow.wj", &["scalarbail"]),
-    ("tests/engine_parity/str_fast.wj", &["fmt", "pushstr", "pushfmt"]),
+    (
+        "tests/engine_parity/scalar_pipe_overflow.wj",
+        &["scalarbail"],
+    ),
+    (
+        "tests/engine_parity/str_fast.wj",
+        &["fmt", "pushstr", "pushfmt"],
+    ),
     ("tests/engine_parity/jit_loop_inline.wj", &["inline"]),
-    ("tests/engine_parity/map_get_match.wj", &["mapget", "mapins", "unboxed"]),
+    (
+        "tests/engine_parity/map_get_match.wj",
+        &["mapget", "mapins", "unboxed"],
+    ),
     ("tests/engine_parity/map_get_wild.wj", &["mapget"]),
-    ("tests/engine_parity/option_arm_values.wj", &["mapget", "mapins"]),
+    (
+        "tests/engine_parity/option_arm_values.wj",
+        &["mapget", "mapins"],
+    ),
     ("tests/engine_parity/packed_vecs.wj", &["packed"]),
     ("tests/engine_parity/match_value.wj", &["matchval"]),
     ("tests/engine_parity/method_place_args.wj", &["argcopy"]),
     ("tests/engine_parity/f32_jit_scalar_loops.wj", &["f32units"]),
     ("tests/engine_parity/f32_jit_casts.wj", &["f32units"]),
     ("tests/engine_parity/f32_jit_compare.wj", &["f32units"]),
-    ("tests/engine_parity/f32_jit_fn_units.wj", &["f32units", "fnunit"]),
-    ("tests/engine_parity/jit_f32_open_literals.wj", &["f32units"]),
-    ("tests/engine_parity/f32_jit_containers.wj", &["f32units", "packedstore", "mapjit"]),
-    ("tests/engine_parity/f32_row_views.wj", &["f32units", "rowview", "hoisted", "fnunit"]),
-    ("tests/engine_parity/jit_f32_row_open_literals.wj", &["f32units", "rowview"]),
-    ("tests/engine_parity/f32_nested_rows.wj", &["f32units", "rowview", "nestview", "hoisted"]),
-    ("tests/engine_parity/jit_nested_row_open_literals.wj", &["f32units", "rowview", "nestview"]),
+    (
+        "tests/engine_parity/f32_jit_fn_units.wj",
+        &["f32units", "fnunit"],
+    ),
+    (
+        "tests/engine_parity/jit_f32_open_literals.wj",
+        &["f32units"],
+    ),
+    (
+        "tests/engine_parity/f32_jit_containers.wj",
+        &["f32units", "packedstore", "mapjit"],
+    ),
+    (
+        "tests/engine_parity/f32_row_views.wj",
+        &["f32units", "rowview", "hoisted", "fnunit"],
+    ),
+    (
+        "tests/engine_parity/jit_f32_row_open_literals.wj",
+        &["f32units", "rowview"],
+    ),
+    (
+        "tests/engine_parity/f32_nested_rows.wj",
+        &["f32units", "rowview", "nestview", "hoisted"],
+    ),
+    (
+        "tests/engine_parity/jit_nested_row_open_literals.wj",
+        &["f32units", "rowview", "nestview"],
+    ),
     ("tests/engine_parity/forin_struct.wj", &["forwb", "forref"]),
-    ("tests/engine_parity/forin_struct_alias.wj", &["forwb", "forref"]),
-    ("tests/engine_parity/f32_cell_rounded.wj", &["f32units", "f32cellround", "rowview", "hoisted", "fnunit"]),
-    ("tests/engine_parity/jit_f32_cell_unrounded.wj", &["f32units", "f32cellround"]),
+    (
+        "tests/engine_parity/forin_struct_alias.wj",
+        &["forwb", "forref"],
+    ),
+    (
+        "tests/engine_parity/f32_cell_rounded.wj",
+        &["f32units", "f32cellround", "rowview", "hoisted", "fnunit"],
+    ),
+    (
+        "tests/engine_parity/jit_f32_cell_unrounded.wj",
+        &["f32units", "f32cellround"],
+    ),
     ("tests/engine_parity/jit_ovf_elide_widths.wj", &["ovfelide"]),
-    ("tests/engine_parity/jit_ovf_elide_next.wj", &["nextelide", "ovfelide"]),
-    ("tests/engine_parity/jit_bounds_elide_accept.wj", &["boundselide", "rowview", "hoisted"]),
+    (
+        "tests/engine_parity/jit_ovf_elide_next.wj",
+        &["nextelide", "ovfelide"],
+    ),
+    (
+        "tests/engine_parity/jit_bounds_elide_accept.wj",
+        &["boundselide", "rowview", "hoisted"],
+    ),
 ];
 
 #[derive(Debug)]

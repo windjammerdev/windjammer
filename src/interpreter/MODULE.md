@@ -11,7 +11,7 @@ the interpreter must never print something the compiled program would not print.
   2 unsupported-in-interpreter, 1 other), or `RuntimeError { kind, message, span, backtrace }`.
 
 ## Layout (one concern per file)
-- `value.rs`, `int.rs`, `u128ops.rs`  value model; integer widths (`IntTy`) with Rust overflow rules; u128 bit patterns
+- `value.rs`, `int.rs`, `u128ops.rs`  value model; integer widths (`IntTy`) with Rust overflow rules; u128 bit patterns; `vecbody.rs`, `rowpack.rs` a `Vec`'s storage (boxed values, packed scalars, packed struct rows with 4-byte f32 cells)
 - `engine.rs`            `Interpreter` state, public entry points (`run`, `run_checked`, `call_main`)
 - `register.rs`, `loader.rs`, `project.rs`  definitions (`register::Extensions`: methods a package adds to another package's type, chosen per calling module); program file selection; whole-program module tree bound by `crate::resolve` (E0603 privacy)
 - `preflight.rs`, `deps.rs`, `host_bridge.rs`  `Unsupported`-feature detection (compiled-fallback trigger); dependencies as source (`graph::package_graph`, the compiled build's walk; a call into a module no manifest declares is refused at load naming the chain; `path = "../pkg/build"` is the package `../pkg`); `extern fn` bridge (ADR-0023); `crate_host/` Rust crate calls (ADR-0031): `sig.rs` surface fn -> wire types, `wire.rs` value encoding, `gen.rs` host binary source, `process.rs` the spawned host (pipes on fds 3/4), `stub.rs` `--simulate` stubs, `mod.rs` gate -> effect port -> call -> `&mut` copy-out

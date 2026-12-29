@@ -1,0 +1,39 @@
+// A loop that only counts steps and calls an updating function: its bound is a parameter, far beyond the vector's length,
+// and its counter indexes nothing. The bound is no length, so the loop's fast copy must be entered all the same
+// (`jit/bounds_elide.rs`, F7).
+struct P {
+    x: f32,
+    v: f32,
+}
+
+fn advance(ps: Vec<P>, dt: f32) {
+    let n = ps.len()
+    let mut i = 0
+    while i < n {
+        ps[i].v = ps[i].v - ps[i].x * dt
+        ps[i].x = ps[i].x + ps[i].v * dt
+        i += 1
+    }
+}
+
+fn run(steps: int, seed: int) -> f32 {
+    let mut ps: Vec<P> = Vec::new()
+    ps.push(P { x: 1.0, v: 0.5 })
+    ps.push(P { x: (seed % 10) as f32 * 0.1, v: -0.25 })
+    ps.push(P { x: -2.0, v: 0.0 })
+    // the counter has the name of the callee's index
+    let mut i = 0
+    while i < steps {
+        advance(ps, 0.01)
+        i += 1
+    }
+    ps[0].x + ps[1].x * ps[2].v
+}
+
+fn main() {
+    let mut k = 0
+    while k < 3 {
+        println("${run(5000 + k, k)}")
+        k += 1
+    }
+}

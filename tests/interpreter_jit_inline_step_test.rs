@@ -337,13 +337,34 @@ fn the_stepinline_counter_fires_exactly_where_the_callee_inlines() {
     ];
     for name in inlined {
         let r = run(&prog(name), "resolved", true, None, Arm::NONE, true);
-        assert!(stepinline(&r.err) > 0, "{name}: the step call was not inlined:\n{}", r.err);
+        assert!(
+            stepinline(&r.err) > 0,
+            "{name}: the step call was not inlined:\n{}",
+            r.err
+        );
+        // without the switch, only a call that machine code cannot leave after a store (`jit/inline_exact.rs`)
         let off = run(&prog(name), "resolved", false, None, Arm::NONE, true);
-        assert_eq!(stepinline(&off.err), 0, "{name}: inlined with the switch off");
+        assert_eq!(
+            stepinline(&off.err),
+            (name == "step_inline_nbody.wj") as u64,
+            "{name}: with the switch off"
+        );
     }
     for name in not {
         let r = run(&prog(name), "resolved", true, None, Arm::NONE, true);
-        assert_eq!(stepinline(&r.err), 0, "{name}: a call that must not inline did:\n{}", r.err);
+        assert_eq!(
+            stepinline(&r.err),
+            0,
+            "{name}: a call that must not inline did:\n{}",
+            r.err
+        );
+        let off = run(&prog(name), "resolved", false, None, Arm::NONE, true);
+        assert_eq!(
+            stepinline(&off.err),
+            0,
+            "{name}: inlined with the switch off:\n{}",
+            off.err
+        );
     }
 }
 

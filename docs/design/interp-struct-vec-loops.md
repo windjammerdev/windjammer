@@ -305,6 +305,10 @@ step 5 removes it.
 
 ## 7. Question 3: representation, packed rows
 
+**Status:** built for structs with at least one `f32` field, one level of nested structs included, and packed at the first
+row view machine code asks for: [interp-soundness/f32-packed-rows.md](interp-soundness/f32-packed-rows.md). The text below is
+the proposal.
+
 ### The idea
 
 `VecBody` already packs vectors of one scalar type (`Packed::Bool/Int/Float`, `src/interpreter/vecbody.rs`):

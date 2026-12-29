@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 7eaba01b88ea
+last_verified: d627bca747e4
 ---
 # Soundness: inlining a step-loop call into the loop's unit (`WJ_JIT_INLINE_STEP`, stage 1)
 
@@ -8,7 +8,7 @@ Design: stage 1 of the step-loop unit plan (interp-step-loop-unit.md on branch `
 `note_step_call` and `OsrSite::prime` in `src/interpreter/resolved/osr.rs`, the exit and registry hooks in
 `src/interpreter/resolved/jit/lower.rs` (`new_exit`, `exit_body`, `reg`, `native`) and the poisoned exit in
 `execute` (`src/interpreter/resolved/jit/osr.rs`). It is a DEBUG switch, off by default (`WJ_JIT_INLINE_STEP=1` or
-the hidden `wj run --jit-inline-step`); off, no call is recorded and no loop is primed. A loop's live-ins come from
+the hidden `wj run --jit-inline-step`); off, no loop is primed and only the calls of "Exact inlining" below are inlined. A loop's live-ins come from
 the ordinary analysis (`collect` in `jit/osr.rs`), which reads a call's arguments like any other operand, switch on or
 off (mutant `noargnames` leaves them out: the n-body call is then not inlined).
 
@@ -76,6 +76,26 @@ the n-body program (`deferinl`); mutants `inlparam`, `inlshadow`, `inldirty`, `i
 `return` (`step_inline_early_return.wj`, `step_inline_return_loop.wj`, `step_inline_return_trap.wj`; firing gate
 `nofast-inlreturn`) and mutants `inlret`, `inlretfall`, `inlretval`, each judged only after its program is shown to
 reach the code it changes.
+
+## Exact inlining (the default)
+Without the switch a step call is inlined only where the case in point 4 that fails loudly cannot happen
+(`src/interpreter/resolved/jit/inline_exact.rs`; test-only switch `nofast-stepinline`). While the call is lowered, every
+statement that sets `dirty` is recorded as a commit, and every branch to an exit as a use of it, each with its place in the
+lowering order and the callee loops around it.
+1. A commit can run before a use only if it was lowered earlier or if one loop of the callee holds both (the back edge).
+   Lowering order is source order, and a callee has no other backward jump. If no commit can run before any use, every exit
+   finds the caller's state as it was at the call, and running the call again is exact: points 1 to 3 above are unchanged.
+2. If one can, the lowering is thrown away and the unit is lowered with the call left to the closures. What decides is the
+   machine code that exists, not the source: a bounds check or an overflow check that was proved away is no use. Mutants
+   `exactorder` and `exactloop` drop one half of the rule each; their programs (`tests/f32_stops/step_exact_*.wj`) then
+   leave a call half-done, and the run stops with the internal error.
+3. The proofs hold in the fast copy of a versioned loop. The slow copy runs the call at the closure compiler's own call site,
+   as the native call below does.
+4. The stop poll and the debug builds' bounds oracle end the run with an error of their own. They resume nothing, so they
+   are no uses and are not poisoned.
+5. The loop is not primed (`deferinl`): it is compiled when it gets hot, by which time the callee may be a unit too.
+The `dirty` flag and its poisoned exits stay in the code, so a mistake in this argument stops a run and never repeats a store.
+`tests/interpreter_f32_compiled_bits_test.rs` holds the programs, and the scaling benchmark's n-body kernel must inline.
 
 ## Native call (step 2a)
 A call statement the switch does not inline (the callee returns a value, calls, prints, or an argument does not bind

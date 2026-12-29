@@ -139,6 +139,49 @@ fn timeout_stops_a_hot_for_range_loop_in_machine_code_cooperatively() {
     assert_stops_cooperatively(spin, "for range");
 }
 
+/// A loop over f32 fields whose step call runs inside the loop's machine code: the endless loop is the callee's, and
+/// stores nothing, so only its own look at the stop flag can end it.
+const F32_CALL: &str = "struct B {
+    x: f32,
+    v: f32,
+}
+
+fn settle(v: Vec<B>, lim: f32) {
+    let n = v.len()
+    let mut i = 0
+    let mut hits = 0
+    while i < n {
+        let mut a = v[i].x
+        while a < lim {
+            a = a * 0.5
+        }
+        if a > 2.0 { hits += 1 }
+        i += 1
+    }
+}
+
+@test
+fn test_spins_forever() {
+    let mut v: Vec<B> = Vec::new()
+    v.push(B { x: 0.25, v: 1.0 })
+    v.push(B { x: 0.5, v: 2.0 })
+    let mut step = 0
+    let mut lim: f32 = 0.0
+    while step < 100000 {
+        settle(v, lim)
+        step += 1
+        if step == 5000 {
+            lim = 1.0
+        }
+    }
+}
+";
+
+#[test]
+fn timeout_stops_a_hot_f32_loop_inside_an_inlined_call_cooperatively() {
+    assert_stops_cooperatively(F32_CALL, "f32 step call");
+}
+
 #[test]
 fn timeout_stops_a_call_heavy_test_without_loops_cooperatively() {
     let spin = "fn fib(n: int) -> int {\n    if n < 2 {\n        return n\n    }\n    return fib(n - 1) + fib(n - 2)\n}\n\n@test\nfn test_spins_forever() {\n    assert_eq(fib(70), 1)\n}\n";

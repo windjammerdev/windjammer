@@ -3,13 +3,14 @@
 //! An integer is 64 bits: the signed widths up to 64 bits, `u8`..`u32` and unsuffixed literals hold
 //! their value sign-extended; `u64`/`usize` hold it as an unsigned pattern. Every result the walker
 //! can produce in those widths fits, so machine code never needs a wider value (`i128`/`u128` stay
-//! in the closure engine). A float is an `f64`: an `f64`- or literal-typed one, or the walker's own
-//! carrier of an `f32` (`Value::Float(f64, F32)`, docs/design/interp-soundness/f32-scalars.md); a bool
-//! is 0/1. Every value keeps the walker's width tag, statically. An `f32` is a scalar as a
-//! local and inside a struct, a vector or a map (docs/design/interp-soundness/f32-rows.md): its carrier moves as its bits.
+//! in the closure engine). A float is an `f64`, or an `f32` in an `f32` register whose encoding is its 32 bits
+//! (docs/design/interp-soundness/f32-scalars.md); a bool is 0/1. Every value keeps the walker's width tag, statically.
+//! The walker holds an `f32` as an `f64` carrier (`Value::Float(f64, F32)`): `bits` and `value` convert exactly, and a
+//! carrier that no `f32` equals is not a value machine code holds (`f32_exact`), so its loop runs in the closures.
 
 use crate::interpreter::int::IntTy;
-use crate::interpreter::value::{FloatTy, Value};
+use crate::interpreter::rowpack::{f32_exact, CellTy, FieldTy, RowLayout};
+use crate::interpreter::value::{carrier_to_f32_bits, f32_bits_to_carrier, FloatTy, Value};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -55,6 +56,8 @@ pub(crate) struct Shape {
     pub(crate) scalars: bool,
     /// Has an `f32` field (derived from `fields`): a row view over it requires rounded f32 cells (`rows::fill`).
     pub(crate) f32s: bool,
+    /// `layout()`, once asked for.
+    packed: std::cell::OnceCell<Option<Rc<RowLayout>>>,
 }
 
 /// Two names are the same text; the values of one program share their name strings, so the pointer test
@@ -123,6 +126,10 @@ pub(crate) fn class_of_is(v: &Value, c: &Class) -> bool {
         Value::Map(m) if m.hashed => matches!(c, Class::Map(e) if *e == map_elem(m)),
         Value::Vec(items) => {
             let Class::Vec(e) = c else { return false };
+            if let Some(r) = items.rows().filter(|r| !r.is_empty()) {
+                // every row is a struct of the layout: the shape is its own exactly when it lays out the same
+                return matches!(e, Elem::Struct(sh) if sh.layout().is_some_and(|l| Rc::ptr_eq(l, r.layout()) || **l == **r.layout()));
+            }
             match items.get_value(0) {
                 None => *e == Elem::Unknown,
                 Some(x) => match (ty_of(&x), e) {
@@ -141,6 +148,13 @@ pub(crate) fn class_of_is(v: &Value, c: &Class) -> bool {
 }
 
 impl Shape {
+    /// The packed layout of a vector of such structs, if it has one (`row_layout`).
+    pub(crate) fn layout(&self) -> Option<&Rc<RowLayout>> {
+        self.packed
+            .get_or_init(|| row_layout(self).map(Rc::new))
+            .as_ref()
+    }
+
     pub(crate) fn field(&self, name: &str) -> Option<(usize, Ty)> {
         let i = self.fields.iter().position(|(n, _)| &**n == name)?;
         Some((i, self.fields[i].1?))
@@ -212,6 +226,7 @@ pub(crate) fn from_code(c: i64) -> Option<Ty> {
 pub(crate) fn ty_of(v: &Value) -> Option<Ty> {
     match v {
         Value::Int(i, t) if int_ok(*t) && fits_repr(*i, *t) => Some(Ty::Int(*t)),
+        Value::Float(x, FloatTy::F32) => f32_exact(*x).then_some(Ty::Flt(FloatTy::F32)),
         Value::Float(_, t) => Some(Ty::Flt(*t)),
         Value::Bool(_) => Some(Ty::Bool),
         _ => None,
@@ -223,7 +238,7 @@ pub(crate) fn ty_of(v: &Value) -> Option<Ty> {
 pub(crate) fn ty_is(v: &Value, t: &Option<Ty>) -> bool {
     let Some(t) = t else { return true };
     let r = match (v, t) {
-        (Value::Float(_, vt), Ty::Flt(t)) => vt == t,
+        (Value::Float(x, vt), Ty::Flt(t)) => vt == t && (*t != FloatTy::F32 || f32_exact(*x)),
         (Value::Int(i, vt), Ty::Int(t)) => vt == t && int_ok(*t) && fits_repr(*i, *t),
         (Value::Bool(_), Ty::Bool) => true,
         _ => false,
@@ -256,7 +271,7 @@ fn fits_repr(i: i128, t: IntTy) -> bool {
 pub(crate) fn bits(v: &Value, t: Ty) -> Option<i64> {
     match (v, t) {
         (Value::Int(i, vt), Ty::Int(t)) if *vt == t && fits_repr(*i, t) => Some(*i as i64),
-        (Value::Float(f, vt), Ty::Flt(t)) if *vt == t => Some(f.to_bits() as i64),
+        (Value::Float(f, vt), Ty::Flt(t)) if *vt == t => float_bits(*f, t),
         (Value::Bool(b), Ty::Bool) => Some(*b as i64),
         _ => None,
     }
@@ -267,9 +282,68 @@ pub(crate) fn value(x: i64, t: Ty) -> Value {
     match t {
         Ty::Int(t) if unsigned_repr(t) => Value::Int(x as u64 as i128, t),
         Ty::Int(t) => Value::Int(x as i128, t),
-        Ty::Flt(t) => Value::Float(f64::from_bits(x as u64), t),
+        Ty::Flt(t) => Value::Float(float_of(x, t), t),
         Ty::Bool => Value::Bool(x != 0),
     }
+}
+
+/// The encoding of a float the walker holds as `x` at type `t`: its 64 bits, or an `f32`'s 32 bits (`None`: `x` is no
+/// `f32`).
+#[inline(always)]
+pub(crate) fn float_bits(x: f64, t: FloatTy) -> Option<i64> {
+    match t {
+        FloatTy::F32 => f32_exact(x).then(|| carrier_to_f32_bits(x) as i64),
+        _ => Some(x.to_bits() as i64),
+    }
+}
+
+/// What the walker holds for the float `x` encodes at type `t`.
+#[inline(always)]
+pub(crate) fn float_of(x: i64, t: FloatTy) -> f64 {
+    match t {
+        FloatTy::F32 => f32_bits_to_carrier(x as u32),
+        _ => f64::from_bits(x as u64),
+    }
+}
+
+/// How a scalar type is held in a packed row (`rowpack.rs`); `None`: it is not (an open literal's type).
+fn cell_ty(t: Ty) -> Option<CellTy> {
+    Some(match t {
+        Ty::Int(IntTy::Lit | IntTy::I128 | IntTy::U128) | Ty::Flt(FloatTy::Lit) => return None,
+        Ty::Int(t) => CellTy::Int(t),
+        Ty::Flt(FloatTy::F64) => CellTy::F64,
+        Ty::Flt(FloatTy::F32) => CellTy::F32,
+        Ty::Bool => CellTy::Bool,
+    })
+}
+
+/// The packed layout of a vector of `sh` structs: `None` unless every field is a scalar or a struct of scalars, and one
+/// is an `f32`. (An `f32` is what the packing gains most on: a boxed field takes 48 bytes for its 4. Vectors of
+/// structs without one keep the table views of `rows.rs`.)
+pub(crate) fn row_layout(sh: &Shape) -> Option<RowLayout> {
+    if !(sh.f32s || sh.nested.iter().any(|(_, n)| n.f32s)) {
+        return None;
+    }
+    let fields = sh.fields.iter().enumerate().map(|(i, (n, t))| {
+        let f = match t {
+            Some(t) => FieldTy::Cell(cell_ty(*t)?),
+            None => {
+                let (_, inner) = sh.nested.iter().find(|(j, _)| *j == i)?;
+                let fields = inner
+                    .fields
+                    .iter()
+                    .map(|(m, t)| Some((m.clone(), cell_ty((*t)?)?)))
+                    .collect::<Option<_>>()?;
+                FieldTy::Nested {
+                    name: inner.name.clone(),
+                    copy: inner.copy,
+                    fields,
+                }
+            }
+        };
+        Some((n.clone(), f))
+    });
+    RowLayout::new(sh.name.clone(), sh.copy, fields.collect::<Option<_>>()?)
 }
 
 /// An integer as the walker holds it.
@@ -312,9 +386,23 @@ fn shape_of(s: &crate::interpreter::value::StructVal, nest: bool) -> Shape {
         _ => None,
     };
     // a struct of scalars has no nested ones: nothing more to look at
-    let nested = if nest && !scalars { s.fields.iter().enumerate().filter_map(nested).collect() } else { Vec::new() };
-    let f32s = fields.iter().any(|(_, t)| *t == Some(Ty::Flt(FloatTy::F32)));
-    Shape { name: s.name.clone(), fields, copy: s.copy, nested, scalars, f32s }
+    let nested = if nest && !scalars {
+        s.fields.iter().enumerate().filter_map(nested).collect()
+    } else {
+        Vec::new()
+    };
+    let f32s = fields
+        .iter()
+        .any(|(_, t)| *t == Some(Ty::Flt(FloatTy::F32)));
+    Shape {
+        name: s.name.clone(),
+        fields,
+        copy: s.copy,
+        nested,
+        scalars,
+        f32s,
+        packed: Default::default(),
+    }
 }
 
 /// A struct held directly, all of whose fields are scalars (and no destructor identity).

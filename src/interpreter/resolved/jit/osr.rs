@@ -35,6 +35,8 @@ pub(crate) struct Unit {
     plan: Plan,
     unplanned: Cell<u32>,
     dead: Cell<bool>,
+    /// A lean unit (`Hints::lean`) was not entered: `unit_for` compiles it again with both copies of its loop.
+    refused: Cell<bool>,
     /// The spill buffer and row-view tables of the last run, kept for the next one (a loop entered once per
     /// call of its function would otherwise allocate them on every call). Taken while a run uses them, so a
     /// nested run of the same unit allocates its own.
@@ -136,10 +138,12 @@ pub(crate) fn enter_body(it: &mut Interpreter, b: usize, site: &OsrSite) -> R<bo
 /// path) is compared; a cell that cannot be inspected counts as shared.
 ///
 /// Defensive, not load-bearing for the output (survivor mutant M2: without it no program differs, see
-/// `engine_parity/jit_fnunit_alias.wj`): two views of one vec reach the same memory, and every helper that can move or
-/// resize it (`push`, `index_set`, `field_set`, closure-run statements) clears ALL of the run's views, not one slot's.
-/// It stays so a future per-name view cache cannot silently go stale; `interpreter_fast_paths_test::
-/// function_units_refuse_aliased_parameters` fails when it is removed.
+/// `engine_parity/jit_fnunit_alias.wj`): two views of one vec reach the same memory, and every helper that writes it or can
+/// move or resize it (`push`, `index_set`, `field_set`, closure-run statements) clears ALL of the run's views, not one
+/// slot's. The helper that builds a row view (`rows::row_build`) clears none, so it must never free storage another view
+/// can point into (`VecBody::pack_rows`). Loop units rely on both rules alone: they have no guard like this one
+/// (`engine_parity/jit_f32_rows_alias_unpacked.wj`). It stays so a future per-name view cache cannot silently go stale;
+/// `interpreter_fast_paths_test::function_units_refuse_aliased_parameters` fails when it is removed.
 fn params_alias(it: &Interpreter, b: usize, site: &OsrSite) -> bool {
     let mut seen: [usize; 4] = [0; 4];
     let mut n = 0;
@@ -307,7 +311,7 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                 site.dead.set(true);
                 return None;
             }
-            let compiled = compile(it, site, &reg, &refs, &sig);
+            let compiled = compile(it, b, site, &reg, &refs, &sig, !it.fast_off("leanroot"));
             // GPU offload rung A0: the loop's eligibility for this classification, from the CPU unit's facts
             let gpu = ((it.jit_debug || it.gpu_force) && site.body.is_none()).then(|| {
                 let cpu = compiled.as_ref().map(|u| &u.plan).map_err(|why| why.as_str());
@@ -360,6 +364,9 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                         debug(it, site, "calls a function unit natively (WJ_JIT_INLINE_STEP)");
                     }
                     debug(it, site, "compiled");
+                    if site.body.is_none() {
+                        reg.note_loop_unit();
+                    }
                     Some(Rc::new(u))
                 }
                 Err(why) => {
@@ -371,6 +378,27 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
             site.units.borrow_mut().list.push(Entry { sig, unit: u.clone(), gpu });
             u
         }
+    };
+    // a lean unit whose preheader failed: once more, with both copies (switch `nofast-leanroot`, debug builds: at once)
+    let unit = match unit {
+        Some(u) if u.refused.get() => {
+            let sig = sig_of(it, b, &reg, &refs, counter);
+            let full = compile(it, b, site, &reg, &refs, &sig, false)
+                .ok()
+                .map(Rc::new);
+            debug(it, site, "compiled again with its slow copy");
+            if let Some(e) = site
+                .units
+                .borrow_mut()
+                .list
+                .iter_mut()
+                .find(|e| e.sig == sig)
+            {
+                e.unit = full.clone();
+            }
+            full
+        }
+        u => u,
     };
     match unit.filter(|u| !u.dead.get()) {
         Some(u) => Some((reg, u)),
@@ -462,6 +490,11 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     it.fast.mapleanget += ctx.lean_gets as u64;
     it.fast.mapleanins += ctx.lean_inss as u64;
     it.fast.mapleantyped += ctx.lean_typed as u64;
+    if exit == lower::NOT_ENTERED as usize {
+        unit.refused.set(true);
+        unit.give_back(buf);
+        return None;
+    }
     let e = &unit.plan.exits[exit];
     // debug builds and `WJ_JIT_SHADOW_CHECK`: an exit inside an inlined call finds each callee variable's value in its
     // slot (`shadow.rs`)
@@ -668,26 +701,65 @@ fn stmt_names(s: S, out: &mut Names) {
 fn expr_names(e: &'static Expression<'static>, out: &mut Names) {
     match e {
         Expression::Identifier { name, .. } => out.out.push(name.as_str()),
-        Expression::Binary { left, right, .. } | Expression::Index { object: left, index: right, .. } | Expression::Range { start: left, end: right, .. } => {
+        Expression::Binary { left, right, .. }
+        | Expression::Index {
+            object: left,
+            index: right,
+            ..
+        }
+        | Expression::Range {
+            start: left,
+            end: right,
+            ..
+        } => {
             expr_names(left, out);
             expr_names(right, out);
         }
-        Expression::Unary { operand: x, .. } | Expression::Cast { expr: x, .. } | Expression::FieldAccess { object: x, .. } => expr_names(x, out),
-        Expression::MethodCall { object, arguments, .. } => {
+        Expression::Unary { operand: x, .. }
+        | Expression::Cast { expr: x, .. }
+        | Expression::FieldAccess { object: x, .. } => expr_names(x, out),
+        Expression::MethodCall {
+            object, arguments, ..
+        } => {
             expr_names(object, out);
             arguments.iter().for_each(|(_, a)| expr_names(a, out));
         }
-        Expression::Call { arguments, .. } if out.args => arguments.iter().for_each(|(_, a)| expr_names(a, out)),
+        Expression::Call { arguments, .. } if out.args => {
+            arguments.iter().for_each(|(_, a)| expr_names(a, out))
+        }
         Expression::Block { statements, .. } => statements.iter().for_each(|s| stmt_names(s, out)),
         _ => {}
     }
 }
 
-fn compile(it: &mut Interpreter, site: &OsrSite, reg: &Reg, refs: &[(&'static str, usize)], sig: &[Class]) -> Result<Unit, String> {
-    let mut refs: Vec<(&'static str, usize, Class)> = refs.iter().zip(sig).map(|((n, s), c)| (*n, *s, c.clone())).collect();
+/// `lean`: `lower::Hints::lean`.
+fn compile(
+    it: &mut Interpreter,
+    b: usize,
+    site: &OsrSite,
+    reg: &Reg,
+    refs: &[(&'static str, usize)],
+    sig: &[Class],
+    lean: bool,
+) -> Result<Unit, String> {
+    let mut refs: Vec<(&'static str, usize, Class)> = refs
+        .iter()
+        .zip(sig)
+        .map(|((n, s), c)| (*n, *s, c.clone()))
+        .collect();
     if sig.len() > refs.len() {
         refs.push(("\0for", NO_SLOT, sig[refs.len()].clone())); // a `for` unit's counter width
     }
+    // read as they are: a boxed local is not looked into, it only loses the hint
+    let negative: Vec<usize> = refs
+        .iter()
+        .filter(|(_, s, _)| {
+            *s != NO_SLOT
+                && (reg.may_be_negative(*s)
+                    || matches!(it.rstack[b + s], Value::Int(v, _) if v < 0))
+        })
+        .map(|(_, s, _)| *s)
+        .collect();
     let mut jit = super::take_jit(it).ok_or("no Cranelift backend")?;
     let r = (|| {
         let module = &mut jit.module;
@@ -695,15 +767,41 @@ fn compile(it: &mut Interpreter, site: &OsrSite, reg: &Reg, refs: &[(&'static st
         let mut ctx = module.make_context();
         ctx.func.signature = lower::signature(ptr, module.target_config().default_call_conv);
         let mut fctx = FunctionBuilderContext::new();
-        let plan = lower::lower(&mut ctx.func, &mut fctx, it, site.body.map_or(lower::Root::Loop(site.stmt), lower::Root::Body), reg, &refs, ptr)?;
-        let id = module.declare_anonymous_function(&ctx.func.signature).map_err(|e| format!("{e:?}"))?;
-        module.define_function(id, &mut ctx).map_err(|e| format!("cranelift: {e:?}"))?;
+        let plan = lower::lower(
+            &mut ctx.func,
+            &mut fctx,
+            it,
+            site.body
+                .map_or(lower::Root::Loop(site.stmt), lower::Root::Body),
+            reg,
+            &refs,
+            lower::Hints {
+                negative: &negative,
+                lean,
+            },
+            ptr,
+        )?;
+        let id = module
+            .declare_anonymous_function(&ctx.func.signature)
+            .map_err(|e| format!("{e:?}"))?;
+        module
+            .define_function(id, &mut ctx)
+            .map_err(|e| format!("cranelift: {e:?}"))?;
         module.clear_context(&mut ctx);
-        module.finalize_definitions().map_err(|e| format!("{e:?}"))?;
+        module
+            .finalize_definitions()
+            .map_err(|e| format!("{e:?}"))?;
         let p = module.get_finalized_function(id);
         // SAFETY: the function was built with `lower::signature`, which is `UnitFn`'s.
         let f = unsafe { std::mem::transmute::<*const u8, UnitFn>(p) };
-        Ok(Unit { f, plan, unplanned: Cell::new(0), dead: Cell::new(false), spare: Default::default() })
+        Ok(Unit {
+            f,
+            plan,
+            unplanned: Cell::new(0),
+            dead: Cell::new(false),
+            refused: Cell::new(false),
+            spare: Default::default(),
+        })
     })();
     it.jit = Some(jit);
     r

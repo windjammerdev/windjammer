@@ -9,12 +9,12 @@
 //! and locations are produced by the code that always produces them.
 
 use super::Code;
+use crate::interpreter::engine::FuncDef;
 use crate::interpreter::engine::Interpreter;
 use crate::interpreter::error::R;
 use crate::interpreter::int::IntTy;
 use crate::interpreter::value::Value;
-use crate::interpreter::engine::FuncDef;
-use crate::parser::{Expression, Pattern, Statement};
+use crate::parser::{BinaryOp, CompoundOp, Expression, Literal, Pattern, Statement, UnaryOp};
 use crate::source_map::Location;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -62,10 +62,14 @@ pub(crate) struct Reg {
     /// The function unit's site, when the function can run as one (`compile.rs`): the loops of the function look
     /// there to hand their hotness to the whole body (`OsrSite::defer_to_body`).
     body_site: RefCell<std::rc::Weak<OsrSite>>,
-    /// `WJ_JIT_INLINE_PURE` / `_STEP`: recorded calls of module functions, keyed by the call expression (`expr.rs::call`).
+    /// Recorded calls of module functions, keyed by the call expression (`expr.rs::call`).
     calls: RefCell<HashMap<usize, Rc<CallReg>>>,
-    /// `WJ_JIT_INLINE_STEP`: call statements inside loops and the module function each one calls (`note_step_call`).
+    /// Call statements inside loops and the module function each one calls (`note_step_call`).
     steps: RefCell<HashMap<usize, Rc<FuncDef>>>,
+    /// Slots that may hold a negative value (`note_negative`).
+    negative: RefCell<HashSet<usize>>,
+    /// A loop of the function has machine code of its own (`OsrSite::body_due`).
+    loop_unit: Cell<bool>,
 }
 
 /// A recorded call of a module function whose result is not a small integer: the closure engine's own call site
@@ -85,20 +89,50 @@ impl Reg {
     pub(crate) fn set_body_site(&self, site: &Rc<OsrSite>) {
         *self.body_site.borrow_mut() = Rc::downgrade(site);
     }
+    #[cfg(feature = "jit")]
+    pub(crate) fn note_loop_unit(&self) {
+        self.loop_unit.set(true);
+    }
     pub(crate) fn record_stmt(&self, s: S, c: &SCode) {
         self.stmts.borrow_mut().insert(key(s), c.clone());
     }
     pub(crate) fn record_block(&self, list: &'static [S], info: BlockInfo) {
-        self.blocks.borrow_mut().insert(list.as_ptr() as usize, Rc::new(info));
+        self.blocks
+            .borrow_mut()
+            .insert(list.as_ptr() as usize, Rc::new(info));
     }
     pub(crate) fn record_for(&self, s: S, slot: Option<usize>, scope: BlockInfo) {
-        self.fors.borrow_mut().insert(key(s), Rc::new(ForInfo { slot, scope }));
+        self.fors
+            .borrow_mut()
+            .insert(key(s), Rc::new(ForInfo { slot, scope }));
     }
     pub(crate) fn for_info(&self, s: S) -> Option<Rc<ForInfo>> {
         self.fors.borrow().get(&key(s)).cloned()
     }
     pub(crate) fn record_let(&self, s: S, slot: usize) {
+        if matches!(
+            s,
+            Statement::Let {
+                value: Expression::Unary {
+                    op: UnaryOp::Neg,
+                    ..
+                },
+                ..
+            }
+        ) {
+            self.note_negative(slot);
+        }
         self.lets.borrow_mut().insert(key(s), slot);
+    }
+    /// The local of `slot` starts at a negated value (`let mut k = -1`), or an assignment other than an increment by a
+    /// literal gives it a value that is no literal (`k = 0 - 3`).
+    pub(crate) fn note_negative(&self, slot: usize) {
+        self.negative.borrow_mut().insert(slot);
+    }
+    /// May the local of `slot` be negative (`note_negative`)? A hint: `jit/bounds_elide.rs`, F6.
+    #[cfg(feature = "jit")]
+    pub(crate) fn may_be_negative(&self, slot: usize) -> bool {
+        self.negative.borrow().contains(&slot)
     }
     /// The final slot kinds of the pass (set once the pass is done).
     pub(crate) fn finish(&self, slot_ty: &[Option<IntTy>], boxed: &HashSet<usize>) {
@@ -135,13 +169,17 @@ impl Reg {
     pub(crate) fn step_callee(&self, s: S) -> Option<Rc<FuncDef>> {
         self.steps.borrow().get(&key(s)).cloned()
     }
+    /// Did the pass record any step call (`note_step_call`)?
+    pub(crate) fn has_steps(&self) -> bool {
+        !self.steps.borrow().is_empty()
+    }
     pub(crate) fn has_step_call(&self, list: &[S]) -> bool {
         let steps = self.steps.borrow();
         list.iter().any(|s| steps.contains_key(&key(*s)))
     }
 }
 
-/// `WJ_JIT_INLINE_STEP` (a debug switch, default off; stage 1 of docs/design/interp-step-loop-unit.md): record a call
+/// Record a call
 /// statement `f(a, b)` inside a loop whose callee machine code may inline (`jit/inline_step.rs`). Decided from facts
 /// only, right after the statement is compiled: `f` is the module function the closure compiler resolved for this
 /// call (its registered site, `Reg::call`: a local of that name in scope makes it a call of the local, which is never
@@ -169,6 +207,9 @@ pub(super) fn note_step_call(cx: &super::compile::Cx, s: S) {
         cx.reg.steps.borrow_mut().insert(key(s), f);
     }
 }
+
+/// How many times `jit_loop_hot` calls a function body waits when its loops have units of their own (`OsrSite::body_due`).
+const BODY_WAIT: u32 = 16;
 
 /// One `while` loop of compiled code: the locals visible at it, its hotness and its machine code.
 pub(crate) struct OsrSite {
@@ -222,6 +263,16 @@ impl OsrSite {
         self.hits.set(self.hits.get().saturating_add(1));
     }
 
+    /// A function body's site, armed: is its unit worth compiling now? A function whose loops already run as machine code
+    /// gains only the closures' work around them from a unit of the whole body, so it waits `BODY_WAIT` times as many
+    /// calls (switch `nofast-bodywait`). Only the time of compilation changes, as in `defer_to_body`.
+    pub(crate) fn body_due(&self, it: &Interpreter) -> bool {
+        self.has_unit()
+            || self.hits.get() >= it.jit_loop_hot.saturating_mul(BODY_WAIT)
+            || !self.reg.upgrade().is_some_and(|r| r.loop_unit.get())
+            || it.fast_off("bodywait")
+    }
+
     /// Wait another `jit_loop_hot` iterations before trying again.
     pub(crate) fn cool(&self) {
         self.hits.set(0);
@@ -256,7 +307,7 @@ impl OsrSite {
         if body.dead.get() || !calls_ok || calls >= it.jit_loop_hot {
             return false;
         }
-        body.hits.set(it.jit_loop_hot);
+        body.hits.set(it.jit_loop_hot.saturating_mul(BODY_WAIT));
         if !it.mutant("deferagain") {
             self.deferred.set(true);
         }
@@ -300,13 +351,38 @@ pub(crate) fn enter_body(_: &mut Interpreter, _: usize, _: &OsrSite) -> R<bool> 
 #[cfg(feature = "jit")]
 pub(crate) use super::jit::osr::{enter, enter_body, enter_for};
 
+/// An assignment to `name` that keeps a non-negative counter non-negative: `n = 3`, `n += 1`, `n = n + 1`.
+pub(super) fn counts_up(name: &str, value: &Expression, op: Option<CompoundOp>) -> bool {
+    let lit =
+        |e: &Expression| matches!(e, Expression::Literal { value: Literal::Int(k), .. } if *k >= 0);
+    match (op, value) {
+        (None | Some(CompoundOp::Add), v) if lit(v) => true,
+        (
+            None,
+            Expression::Binary {
+                left: Expression::Identifier { name: l, .. },
+                op: BinaryOp::Add,
+                right,
+                ..
+            },
+        ) => l == name && lit(right),
+        _ => false,
+    }
+}
+
 /// Release the locals of a finished block as `scoped` does (`compile.rs`).
-pub(crate) fn close_block<T>(it: &mut Interpreter, b: usize, info: Option<&BlockInfo>, r: R<T>) -> R<T> {
+pub(crate) fn close_block<T>(
+    it: &mut Interpreter,
+    b: usize,
+    info: Option<&BlockInfo>,
+    r: R<T>,
+) -> R<T> {
     let Some(info) = info else { return r };
     if info.clear.is_empty() {
         return r;
     }
-    if matches!(&r, Err(crate::interpreter::error::Ctl::Err(e)) if e.kind == crate::interpreter::error::ErrorKind::Panic) {
+    if matches!(&r, Err(crate::interpreter::error::Ctl::Err(e)) if e.kind == crate::interpreter::error::ErrorKind::Panic)
+    {
         for s in &info.poison {
             if let Value::Ref(p) = &it.rstack[b + s] {
                 crate::interpreter::scope::poison_if_guard(&p.slot.borrow());

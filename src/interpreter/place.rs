@@ -53,14 +53,43 @@ pub(crate) fn descend<'v>(cur: &'v mut Value, p: &Proj) -> R<&'v mut Value> {
                     .ok_or_else(|| panic_ctl("no such variant field")),
                 Payload::Tuple(vs) => {
                     let i: usize = name.parse().map_err(|_| panic_ctl("bad field"))?;
-                    vs.get_mut(i).ok_or_else(|| panic_ctl("variant field out of range"))
+                    vs.get_mut(i)
+                        .ok_or_else(|| panic_ctl("variant field out of range"))
                 }
                 _ => Err(panic_ctl("variant has no fields")),
             }
         }
         (Value::Ref(_), _) => Err(unsupported("projection through a stored reference")),
-        (v, p) => Err(panic_ctl(format!("cannot project {:?} out of {}", p, v.type_name()))),
+        (v, p) => Err(panic_ctl(format!(
+            "cannot project {:?} out of {}",
+            p,
+            v.type_name()
+        ))),
     }
+}
+
+/// Run `f` on the value at `path` inside `cur` with unique access (copy-on-write along the path). An element of a vector
+/// packed as rows has no `Value` of its own: `f` runs on the cell's value, or on the element built from its row, and
+/// what it leaves there is stored back (an error of `f` keeps what it wrote, as it does in place).
+pub(crate) fn with_path<T, F: FnOnce(&mut Value) -> R<T>>(
+    cur: &mut Value,
+    path: &[Proj],
+    f: F,
+) -> R<T> {
+    let mut cur = cur;
+    for (k, p) in path.iter().enumerate() {
+        if let (Value::Vec(v), Proj::Index(i)) = (&mut *cur, p) {
+            if v.rows().is_some_and(|r| *i < r.len()) {
+                let body = Rc::make_mut(v);
+                return match body.with_row_cell(&path[k..], f) {
+                    Ok(r) => r,
+                    Err(f) => body.with_element(*i, |x| with_path(x, &path[k + 1..], f)),
+                };
+            }
+        }
+        cur = descend(cur, p)?;
+    }
+    f(cur)
 }
 
 impl Place {
@@ -78,14 +107,34 @@ impl Place {
         Place { slot: self.slot.clone(), path, guard: self.guard.clone() }
     }
 
+    /// Is the target an element of a vector packed as rows, or a struct inside one?
+    fn is_row_struct(&self) -> bool {
+        let guard = self.slot.borrow();
+        let mut cur: &Value = &guard;
+        for (k, p) in self.path.iter().enumerate() {
+            cur = match (cur, p) {
+                (Value::Vec(v), Proj::Index(i)) => match (v.rows(), v.values()) {
+                    (Some(r), _) => {
+                        return *i < r.len() && r.layout().is_struct(&self.path[k + 1..])
+                    }
+                    (_, Some(xs)) if *i < xs.len() => &xs[*i],
+                    _ => return false,
+                },
+                (Value::Struct(s), Proj::Field(n)) => {
+                    match s.fields.iter().find(|(m, _)| **m == **n) {
+                        Some((_, x)) => x,
+                        None => return false,
+                    }
+                }
+                _ => return false,
+            };
+        }
+        false
+    }
+
     /// Run `f` on the target value with unique access (copy-on-write along the path).
     pub fn with_mut<T>(&self, f: impl FnOnce(&mut Value) -> R<T>) -> R<T> {
-        let mut guard = self.slot.borrow_mut();
-        let mut cur: &mut Value = &mut guard;
-        for p in &self.path {
-            cur = descend(cur, p)?;
-        }
-        f(cur)
+        with_path(&mut self.slot.borrow_mut(), &self.path, f)
     }
 
     /// Read (clone) the target value. Cheap: aggregates are `Rc`.
@@ -93,7 +142,13 @@ impl Place {
         let guard = self.slot.borrow();
         let mut cur: Value = guard.clone();
         drop(guard);
-        for p in &self.path {
+        for (k, p) in self.path.iter().enumerate() {
+            // a scalar field of an element of packed rows: read where it is, the element is not built
+            if let (Value::Vec(v), Proj::Index(_)) = (&cur, p) {
+                if let Some(x) = v.row_cell(&self.path[k..]) {
+                    return Ok(x);
+                }
+            }
             cur = project(&cur, p)?;
         }
         Ok(cur)
@@ -295,6 +350,10 @@ impl Interpreter {
                         Place::temp(v)
                     }
                 };
+                // an element of packed rows is a struct: it need not be built to see that
+                if base.is_row_struct() {
+                    return Ok(Some(base.proj(Proj::Field(field.as_str().into()))));
+                }
                 let bv = base.read()?;
                 let bv = match bv {
                     Value::Ref(p) => return Ok(Some(self.chase(*p)?.proj(Proj::Field(field.as_str().into())))),

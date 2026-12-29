@@ -165,7 +165,8 @@ impl Lo<'_, '_> {
         let late_scope = self.it.mutant("inlargscope");
         let caller_vars = self.vars.len();
         // every variable from here to the call's end is the callee's: its definitions get shadow stores (`shadow.rs`)
-        self.callee_first = Some(caller_vars);
+        // (only the debug switch resumes, one day, inside the callee)
+        self.callee_first = (self.steps == super::inline_exact::Steps::All).then_some(caller_vars);
         let mut bound = Vec::new();
         let mut late = Vec::new();
         let mut outs = Vec::new();
@@ -235,19 +236,33 @@ impl Lo<'_, '_> {
         for (n, b) in bound {
             self.bind(n, b);
         }
-        let late_ok = late.into_iter().all(|(n, ty, a)| match self.coerce_param(a, ty) {
-            Some(x) => {
-                let id = self.new_var(super::lower::NO_SLOT, x.ty, true);
-                self.def(id, x.v);
-                self.bind(n, Bind::Var(id));
-                true
-            }
-            None => false,
-        });
+        let late_ok = late
+            .into_iter()
+            .all(|(n, ty, a)| match self.coerce_param(a, ty) {
+                Some(x) => {
+                    let id = self.new_var(super::lower::NO_SLOT, x.ty, true);
+                    self.def(id, x.v);
+                    self.bind(n, Bind::Var(id));
+                    true
+                }
+                None => false,
+            });
         let saved = self.inl_reg.replace(callee);
         let join = self.b.create_block();
-        self.inl = Some(Inl { path_len: self.path.len(), dirty, loops: self.loops.len(), frames: self.frames.len(), join, rets: Vec::new(), params: table, names: f.params.iter().map(|p| p.name.as_str()).collect() });
+        self.inl = Some(Inl {
+            path_len: self.path.len(),
+            dirty,
+            loops: self.loops.len(),
+            frames: self.frames.len(),
+            join,
+            rets: Vec::new(),
+            params: table,
+            names: f.params.iter().map(|p| p.name.as_str()).collect(),
+        });
+        self.exact_begin();
+        self.bnd_call(list);
         let r = if late_ok { self.statements(list) } else { None };
+        self.exact_end();
         let rets = self.inl.take().map(|i| i.rets).unwrap_or_default();
         self.inl_reg = saved;
         while self.scope_count() > base {
@@ -360,6 +375,7 @@ impl Lo<'_, '_> {
         if !own {
             let one = self.b.ins().iconst(types::I64, 1);
             self.b.def_var(dirty, one);
+            self.exact_commit();
         }
     }
 

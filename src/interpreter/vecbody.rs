@@ -26,7 +26,8 @@
 //! fresh id from it and is reported dropped to the first, so ids from two sources never meet in one table.
 
 use super::int::IntTy;
-use super::value::{FloatTy, Value};
+use super::rowpack::{RowCell, RowLayout, RowPack};
+use super::value::{FloatTy, Proj, Value};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -42,6 +43,9 @@ pub enum Packed {
     /// `f32` elements, four bytes each, bit-exact (NaN payloads and signs survive). Built by the wire decoder and
     /// `to_f32s`; every element reads back as `Value::Float(carrier, F32)`.
     F32(Vec<f32>),
+    /// Structs of one declared layout, one flat row each (`rowpack.rs`). Built from an unpacked body by the first machine
+    /// code that works on its fields (`VecBody::pack_rows`).
+    Rows(RowPack),
 }
 
 /// The storage of a body (private: only this module's methods reach it, so every write passes the chokepoint).
@@ -60,7 +64,13 @@ pub struct VecBody {
     source: RefCell<Option<DropQueue>>,
     /// Bumped once by every mutable access (the chokepoint methods below).
     gen: u64,
+    /// How often this body, packed as rows, was unpacked as a whole and written after that (`MAX_UNPACKED`).
+    unpacked: u8,
 }
+
+/// A body unpacked this often between writes is not packed as rows again: a program that keeps asking for the whole
+/// vector pays for both forms every time around, and is faster on the unpacked one.
+const MAX_UNPACKED: u8 = 4;
 
 /// The ids of a source's bodies that were dropped, until the session takes them: shared by the source and every
 /// body it numbered (bodies are `Rc`-shared and not `Send`, so the queue never crosses threads).
@@ -153,6 +163,7 @@ impl Packed {
             Packed::Float(v, _) => v.len(),
             Packed::Bytes(v) => v.len(),
             Packed::F32(v) => v.len(),
+            Packed::Rows(r) => r.len(),
         }
     }
 
@@ -163,6 +174,7 @@ impl Packed {
             Packed::Float(v, t) => Value::Float(*v.get(i)?, *t),
             Packed::Bytes(v) => Value::Int(*v.get(i)? as i128, IntTy::U8),
             Packed::F32(v) => Value::Float(f32_carrier(*v.get(i)?), FloatTy::F32),
+            Packed::Rows(r) => return r.get(i),
         })
     }
 
@@ -171,8 +183,15 @@ impl Packed {
             Packed::Bool(v) => v.iter().map(|b| Value::Bool(*b)).collect(),
             Packed::Int(v, t) => v.iter().map(|x| Value::Int(*x as i128, *t)).collect(),
             Packed::Float(v, t) => v.iter().map(|x| Value::Float(*x, *t)).collect(),
-            Packed::Bytes(v) => v.iter().map(|x| Value::Int(*x as i128, IntTy::U8)).collect(),
-            Packed::F32(v) => v.iter().map(|x| Value::Float(f32_carrier(*x), FloatTy::F32)).collect(),
+            Packed::Bytes(v) => v
+                .iter()
+                .map(|x| Value::Int(*x as i128, IntTy::U8))
+                .collect(),
+            Packed::F32(v) => v
+                .iter()
+                .map(|x| Value::Float(f32_carrier(*x), FloatTy::F32))
+                .collect(),
+            Packed::Rows(r) => r.unpack(),
         }
     }
 
@@ -209,6 +228,7 @@ impl Packed {
                 Err(_) => false,
             },
             (Packed::F32(v), Value::Float(f, FloatTy::F32)) => at(v, i, carrier_f32(*f)),
+            (Packed::Rows(r), x) => r.put(i, x),
             _ => false,
         }
     }
@@ -246,7 +266,13 @@ impl std::ops::DerefMut for VecBody {
 
 impl VecBody {
     fn of(repr: Repr) -> VecBody {
-        VecBody { repr, id: Cell::new(0), source: RefCell::new(None), gen: 0 }
+        VecBody {
+            repr,
+            id: Cell::new(0),
+            source: RefCell::new(None),
+            gen: 0,
+            unpacked: 0,
+        }
     }
 
     /// The one place `gen` moves.
@@ -257,6 +283,9 @@ impl VecBody {
     /// The storage as `Vec<Value>`, unpacking a packed body for good (no bump: the callers bump).
     fn unpack_in_place(&mut self) -> &mut Vec<Value> {
         if let Repr::Packed(p, cache) = &mut self.repr {
+            if matches!(p, Packed::Rows(_)) {
+                self.unpacked = self.unpacked.saturating_add(1);
+            }
             let vals = cache.take().unwrap_or_else(|| p.unpack());
             self.repr = Repr::Values(vals);
         }
@@ -307,6 +336,12 @@ impl VecBody {
     pub fn get_value(&self, i: usize) -> Option<Value> {
         match &self.repr {
             Repr::Values(v) => v.get(i).map(Value::dup),
+            // whole elements of packed rows are built one by one only while that is cheaper than the unpacked form
+            Repr::Packed(Packed::Rows(r), cache) => match cache.get() {
+                Some(v) => v.get(i).map(Value::dup),
+                None if r.note_built() => cache.get_or_init(|| r.unpack()).get(i).map(Value::dup),
+                None => r.get(i),
+            },
             Repr::Packed(p, _) => p.get(i),
         }
     }
@@ -321,7 +356,10 @@ impl VecBody {
         match &self.repr {
             Repr::Packed(Packed::Int(v, t), _) => *t == IntTy::Lit && !v.is_empty(),
             Repr::Packed(Packed::Float(v, t), _) => *t == FloatTy::Lit && !v.is_empty(),
-            Repr::Packed(Packed::Bool(_) | Packed::Bytes(_) | Packed::F32(_), _) => false,
+            Repr::Packed(
+                Packed::Bool(_) | Packed::Bytes(_) | Packed::F32(_) | Packed::Rows(_),
+                _,
+            ) => false,
             Repr::Values(v) => v.first().is_some_and(super::coerce::needs_coerce),
         }
     }
@@ -389,6 +427,134 @@ impl VecBody {
         }
     }
 
+    /// Whether a body packed as rows has been unpacked as a whole for a reader. A write then makes that the storage: to
+    /// write the rows and drop the view would have the next such reader unpack every element again. (Machine code packs
+    /// it again within its budget, `resolved/jit/rows.rs`.)
+    pub(crate) fn rows_unpacked(&self) -> bool {
+        matches!(&self.repr, Repr::Packed(Packed::Rows(_), cache) if cache.get().is_some())
+    }
+
+    /// The rows of a body packed as struct rows.
+    pub fn rows(&self) -> Option<&RowPack> {
+        match &self.repr {
+            Repr::Packed(Packed::Rows(r), _) => Some(r),
+            _ => None,
+        }
+    }
+
+    /// Whether the body is packed as rows of `layout`.
+    pub(crate) fn has_rows(&self, layout: &Rc<RowLayout>) -> bool {
+        self.rows()
+            .is_some_and(|r| Rc::ptr_eq(r.layout(), layout) || **r.layout() == **layout)
+    }
+
+    /// Hold this body's structs as rows of `layout`, when every element is one (`rowpack.rs`). Whether it does now. No
+    /// element changes: every reader sees the values it saw.
+    ///
+    /// Rows that are there stay where they are: a loop that has the vector under two names builds a view for each, and
+    /// the second call must not free what the first view points into. Over the limit (`MAX_UNPACKED`) it only says no,
+    /// and the interpreter's write that follows, whose helpers drop every view, makes the unpacked form the storage.
+    pub fn pack_rows(&mut self, layout: &Rc<RowLayout>) -> bool {
+        let over = self.unpacked >= MAX_UNPACKED;
+        match &self.repr {
+            Repr::Packed(Packed::Rows(_), cache) => {
+                self.has_rows(layout) && !(over && cache.get().is_some())
+            }
+            Repr::Values(v) if !v.is_empty() && !over => {
+                let Some(r) = RowPack::pack(v, layout) else {
+                    return false;
+                };
+                self.bump();
+                self.repr = Repr::Packed(Packed::Rows(r), OnceCell::new());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A chokepoint door for raw readers and writers: the address of row 0 of a body packed as rows, and the number of
+    /// rows. `write`: the caller may store through it, so `gen` moves and the unpacked cache goes, as in `packed_mut`.
+    pub fn rows_ptr(&mut self, write: bool) -> Option<(*mut u64, usize)> {
+        self.rows()?;
+        if write {
+            self.bump();
+        }
+        match &mut self.repr {
+            Repr::Packed(Packed::Rows(r), cache) => {
+                if write {
+                    if cache.take().is_some() {
+                        self.unpacked = self.unpacked.saturating_add(1);
+                    }
+                    r.written();
+                }
+                let n = r.len();
+                Some((
+                    if write {
+                        r.data_mut()
+                    } else {
+                        r.data().cast_mut()
+                    },
+                    n,
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// The value at `path` (`[i].x`, `[i].pos.x`) of a body packed as rows, when it names a scalar cell.
+    pub(crate) fn row_cell(&self, path: &[Proj]) -> Option<Value> {
+        let (r, i, c) = self.row_at(path)?;
+        Some(r.cell(i, c))
+    }
+
+    fn row_at(&self, path: &[Proj]) -> Option<(&RowPack, usize, &RowCell)> {
+        let (Proj::Index(i), rest) = path.split_first()? else {
+            return None;
+        };
+        let r = self.rows()?;
+        (*i < r.len()).then_some((r, *i, r.layout().path(rest)?))
+    }
+
+    /// Run `f` on the scalar cell at `path` of a body packed as rows and store what it leaves there. `Err(f)`: `path`
+    /// names no scalar cell of it.
+    pub(crate) fn with_row_cell<T, F: FnOnce(&mut Value) -> T>(
+        &mut self,
+        path: &[Proj],
+        f: F,
+    ) -> Result<T, F> {
+        let Some((r, i, c)) = self.row_at(path) else {
+            return Err(f);
+        };
+        let (mut x, c) = (r.cell(i, c), c.clone());
+        let t = f(&mut x);
+        self.set_cell(i, &c, x);
+        Ok(t)
+    }
+
+    /// Store `x` into cell `c` of row `i` of a body packed as rows; a value the cell does not hold unpacks the body for
+    /// good and goes into the element.
+    pub(crate) fn set_cell(&mut self, i: usize, c: &RowCell, x: Value) {
+        self.bump();
+        let unpacked = self.rows_unpacked();
+        let Repr::Packed(Packed::Rows(r), _) = &mut self.repr else {
+            unreachable!("a body packed as rows")
+        };
+        r.written();
+        if !unpacked && r.put_cell(i, c, &x) {
+            return;
+        }
+        let at = r.layout().position(c).expect("a cell of the layout");
+        let Value::Struct(s) = &mut self.unpack_in_place()[i] else {
+            unreachable!("a row is a struct")
+        };
+        let field = &mut Rc::make_mut(s).fields[at.0].1;
+        match (at.1, field) {
+            (None, field) => *field = x,
+            (Some(j), Value::Struct(a)) => Rc::make_mut(a).fields[j].1 = x,
+            _ => unreachable!("a nested cell is in a struct"),
+        }
+    }
+
     /// The elements of an unpacked body (`None` for a packed one: no unpacking).
     pub fn values(&self) -> Option<&Vec<Value>> {
         match &self.repr {
@@ -424,8 +590,9 @@ impl VecBody {
     /// `self[i] = x` as a plain replacement (`i < len`); a value the packing cannot hold unpacks first.
     pub fn set_value(&mut self, i: usize, x: Value) {
         self.bump();
+        let unpacked = self.rows_unpacked();
         if let Repr::Packed(p, cache) = &mut self.repr {
-            if p.put(i, &x) {
+            if !unpacked && p.put(i, &x) {
                 cache.take();
                 return;
             }
@@ -433,10 +600,62 @@ impl VecBody {
         self.unpack_in_place()[i] = x;
     }
 
+    /// Element `i` (`i < len`) of a packed body: `f` runs on it, and what it leaves there is the element.
+    pub(crate) fn with_element<T>(&mut self, i: usize, f: impl FnOnce(&mut Value) -> T) -> T {
+        self.bump();
+        let build = match &self.repr {
+            Repr::Packed(Packed::Rows(r), cache) => cache.get().is_none() && !r.note_built(),
+            Repr::Packed(..) => true,
+            Repr::Values(_) => false,
+        };
+        if !build {
+            return f(&mut self.unpack_in_place()[i]);
+        }
+        let mut x = self.get_value(i).expect("in range");
+        let t = f(&mut x);
+        self.set_value(i, x);
+        t
+    }
+
+    /// `pop`, `truncate` and `swap` of a body packed as rows, on the rows (`None` / `false`: not packed as rows, or
+    /// `rows_unpacked`).
+    pub fn pop_row(&mut self) -> Option<Option<Value>> {
+        let r = self.rows()?;
+        if self.rows_unpacked() {
+            return None;
+        }
+        let n = r.len();
+        let last = n.checked_sub(1).and_then(|i| r.get(i));
+        self.truncate_rows(n.saturating_sub(1));
+        Some(last)
+    }
+
+    pub fn truncate_rows(&mut self, n: usize) -> bool {
+        if self.rows().is_none() || self.rows_unpacked() {
+            return false;
+        }
+        if let Some(Packed::Rows(r)) = self.packed_mut() {
+            r.truncate(n);
+        }
+        true
+    }
+
+    /// Swap rows `i` and `j` (both in range).
+    pub fn swap_rows(&mut self, i: usize, j: usize) -> bool {
+        if self.rows().is_none() || self.rows_unpacked() {
+            return false;
+        }
+        if let Some(Packed::Rows(r)) = self.packed_mut() {
+            r.swap(i, j);
+        }
+        true
+    }
+
     /// `push`: an empty vector starts packed when `x` is a packable scalar; a packed one stays packed
     /// while the elements keep its type.
     pub fn push_value(&mut self, x: Value) {
         self.bump();
+        let unpacked = self.rows_unpacked();
         match &mut self.repr {
             Repr::Values(v) if v.is_empty() => {
                 if let Some(mut p) = Packed::for_value(&x) {
@@ -448,7 +667,7 @@ impl VecBody {
             }
             Repr::Packed(p, cache) => {
                 let n = p.len();
-                if p.put(n, &x) {
+                if !unpacked && p.put(n, &x) {
                     cache.take();
                     return;
                 }
@@ -462,6 +681,9 @@ impl VecBody {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interpreter::int::IntTy;
+    use crate::interpreter::rowpack::{f32_exact, CellTy, FieldTy, RowLayout};
+    use crate::interpreter::value::{f32_bits_to_carrier, StructVal};
     use std::rc::Rc;
 
     fn floats(v: &[f64]) -> VecBody {
@@ -580,5 +802,412 @@ mod tests {
     fn debug_shows_the_storage_only() {
         assert_eq!(format!("{:?}", VecBody::default()), "Values([])");
         assert!(format!("{:?}", floats(&[1.0])).starts_with("Packed(Float([1.0], "));
+    }
+
+    fn name(s: &str) -> Rc<str> {
+        Rc::from(s)
+    }
+
+    fn strukt(n: &str, fields: Vec<(&str, Value)>) -> Value {
+        Value::Struct(Rc::new(StructVal {
+            name: name(n),
+            fields: fields.into_iter().map(|(f, x)| (name(f), x)).collect(),
+            copy: false,
+            uid: 0,
+        }))
+    }
+
+    fn single(bits: u32) -> Value {
+        Value::Float(f32_bits_to_carrier(bits), FloatTy::F32)
+    }
+
+    /// `E { p: P { x: f32, on: bool }, w: f32, k: i32, d: f64 }`.
+    fn element(x: u32, on: bool, w: u32, k: i128, d: f64) -> Value {
+        let p = strukt("P", vec![("x", single(x)), ("on", Value::Bool(on))]);
+        strukt(
+            "E",
+            vec![
+                ("p", p),
+                ("w", single(w)),
+                ("k", Value::Int(k, IntTy::I32)),
+                ("d", Value::Float(d, FloatTy::F64)),
+            ],
+        )
+    }
+
+    fn row_layout() -> Rc<RowLayout> {
+        let p = FieldTy::Nested {
+            name: name("P"),
+            copy: false,
+            fields: vec![(name("x"), CellTy::F32), (name("on"), CellTy::Bool)],
+        };
+        let fields = vec![
+            (name("p"), p),
+            (name("w"), FieldTy::Cell(CellTy::F32)),
+            (name("k"), FieldTy::Cell(CellTy::Int(IntTy::I32))),
+            (name("d"), FieldTy::Cell(CellTy::F64)),
+        ];
+        Rc::new(RowLayout::new(name("E"), false, fields).expect("a layout"))
+    }
+
+    /// Bit patterns an f32 cell must keep: zeros, infinities, quiet and signalling NaNs with a payload, a subnormal.
+    const SINGLES: [u32; 8] = [
+        0,
+        0x8000_0000,
+        0x7f80_0000,
+        0xff80_0000,
+        0x7fc0_0001,
+        0x7fa0_0000,
+        1,
+        0x3dcc_cccd,
+    ];
+
+    fn elements() -> Vec<Value> {
+        SINGLES
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                element(
+                    *b,
+                    i % 2 == 0,
+                    SINGLES[7 - i],
+                    i as i128 - 4,
+                    i as f64 * -0.1,
+                )
+            })
+            .collect()
+    }
+
+    fn rows() -> VecBody {
+        let mut b = VecBody::from(elements());
+        assert!(b.pack_rows(&row_layout()), "the elements fit");
+        b
+    }
+
+    /// Every bit of `x` (`Debug` prints a NaN without its payload).
+    fn exact(x: &Value) -> String {
+        match x {
+            Value::Struct(s) => format!(
+                "{}{}{}[{}]",
+                s.name,
+                s.copy,
+                s.uid,
+                s.fields
+                    .iter()
+                    .map(|(n, x)| format!("{n}:{}", exact(x)))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+            Value::Float(f, t) => format!("{:016x}{t:?}", f.to_bits()),
+            x => format!("{x:?}"),
+        }
+    }
+
+    fn all(b: &VecBody) -> Vec<String> {
+        (0..b.len())
+            .map(|i| exact(&b.get_value(i).expect("in range")))
+            .collect()
+    }
+
+    fn cell(path: &[&str]) -> crate::interpreter::rowpack::RowCell {
+        row_layout().named(path).expect("a cell").clone()
+    }
+
+    #[test]
+    fn packed_rows_hold_every_element_bit_for_bit() {
+        let want: Vec<String> = elements().iter().map(exact).collect();
+        let b = rows();
+        assert_eq!(
+            b.rows().expect("rows").layout().stride(),
+            32,
+            "two eight-byte cells, two f32s, one bool"
+        );
+        assert_eq!(all(&b), want, "one by one");
+        assert_eq!(b.iter().map(exact).collect::<Vec<_>>(), want, "unpacked");
+        assert!(b.rows().is_some(), "reading does not unpack");
+        assert!(b.get_value(8).is_none());
+        let c = b.clone();
+        assert_eq!(all(&c), want, "a copy");
+    }
+
+    /// An element that reading back would change does not qualify, and leaves the vector as it was.
+    #[test]
+    fn an_element_that_does_not_fit_is_not_packed() {
+        assert!(f32_exact(0.5) && !f32_exact(0.1) && !f32_exact(16777217.0));
+        let with = |f: &dyn Fn(&mut StructVal)| {
+            let Value::Struct(mut s) = element(1, true, 2, 3, 4.0) else {
+                unreachable!()
+            };
+            f(Rc::make_mut(&mut s));
+            Value::Struct(s)
+        };
+        let bad = [
+            (
+                "an f32 no f32 equals",
+                with(&|s| s.fields[1].1 = Value::Float(0.1, FloatTy::F32)),
+            ),
+            (
+                "an f64 in an f32 field",
+                with(&|s| s.fields[1].1 = Value::Float(0.5, FloatTy::F64)),
+            ),
+            (
+                "another integer width",
+                with(&|s| s.fields[2].1 = Value::Int(1, IntTy::I64)),
+            ),
+            (
+                "a scalar in the nested struct's place",
+                with(&|s| s.fields[0].1 = Value::Bool(true)),
+            ),
+            ("a destructor", with(&|s| s.uid = 7)),
+            ("a `Copy` struct", with(&|s| s.copy = true)),
+            ("another struct", with(&|s| s.name = name("F"))),
+            (
+                "a field more",
+                with(&|s| s.fields.push((name("z"), Value::Bool(true)))),
+            ),
+            ("another field name", with(&|s| s.fields[1].0 = name("v"))),
+        ];
+        for (what, x) in bad {
+            let mut items = elements();
+            items.push(x.clone());
+            let want: Vec<String> = items.iter().map(exact).collect();
+            let mut b = VecBody::from(items);
+            assert!(!b.pack_rows(&row_layout()), "{what}: packed");
+            assert_eq!(all(&b), want, "{what}");
+            // the same value stored into a packed vector unpacks it and is kept
+            let mut b = rows();
+            b.set_value(2, x.clone());
+            assert!(b.rows().is_none(), "{what}: still packed");
+            assert_eq!(
+                exact(&b.get_value(2).expect("in range")),
+                exact(&x),
+                "{what}"
+            );
+            assert_eq!(
+                all(&b)[3..],
+                elements().iter().map(exact).collect::<Vec<_>>()[3..],
+                "{what}: the others"
+            );
+        }
+    }
+
+    /// A reader that asks for the unpacked vector between two writes, over and over (a slice in a loop, the elements a
+    /// writing loop reads whole), has it unpacked once: the first write after it keeps the unpacked form.
+    #[test]
+    fn a_write_after_the_whole_vector_was_unpacked_keeps_it_unpacked() {
+        type Write = (&'static str, fn(&mut VecBody));
+        let writes: &[Write] = &[
+            ("cell", |b| {
+                b.set_cell(1, &cell(&["w"]), single(0x4000_0000))
+            }),
+            ("element", |b| b.set_value(0, element(9, false, 9, 9, 9.0))),
+            ("in place", |b| b.with_element(2, |_| ())),
+            ("push", |b| b.push_value(element(9, false, 9, 9, 9.0))),
+        ];
+        for (what, write) in writes {
+            let mut b = rows();
+            write(&mut b);
+            assert!(b.rows().is_some(), "{what}: a write alone unpacks nothing");
+            assert_eq!(b.iter().count(), b.len());
+            write(&mut b);
+            assert!(
+                b.rows().is_none(),
+                "{what}: the next reader would unpack every element again"
+            );
+        }
+        let mut b = rows();
+        assert_eq!(b.iter().count(), b.len());
+        assert!(
+            !b.truncate_rows(4) && !b.swap_rows(0, 1) && b.pop_row().is_none(),
+            "left to the unpacked vector"
+        );
+        // element by element, read and written back: unpacked once the budget of built elements is spent
+        let mut b = rows();
+        for i in 0..100 {
+            let i = i % b.len();
+            let x = b.get_value(i).expect("in range");
+            b.set_value(i, x);
+        }
+        assert!(b.rows().is_none(), "still packed");
+        assert_eq!(all(&b), elements().iter().map(exact).collect::<Vec<_>>());
+    }
+
+    /// Mutant "no limit" turns this red: a frame loop that packs the vector for one loop and unpacks it for the next
+    /// would do both every frame. A loop that gets no view writes through the interpreter's doors.
+    #[test]
+    fn a_vector_unpacked_again_and_again_is_left_unpacked() {
+        for interpreter_writes in [false, true] {
+            let mut b = VecBody::from(elements());
+            let mut packed = 0;
+            for _ in 0..100 {
+                if b.pack_rows(&row_layout()) {
+                    packed += 1;
+                    b.rows_ptr(true).expect("packed as rows");
+                } else {
+                    b.set_value(0, element(9, false, 9, 9, 9.0));
+                }
+                assert_eq!(b.iter().count(), b.len());
+                if interpreter_writes {
+                    b.set_value(0, element(9, false, 9, 9, 9.0));
+                }
+            }
+            assert!((1..=5).contains(&packed), "packed {packed} times");
+            assert!(b.rows().is_none());
+        }
+        let mut b = VecBody::from(elements());
+        for _ in 0..100 {
+            assert!(
+                b.pack_rows(&row_layout()) && b.rows_ptr(true).is_some(),
+                "written only: stays packed"
+            );
+        }
+    }
+
+    /// Two names of one vector have a view each: building the second leaves the rows under the first, over the limit too.
+    #[test]
+    fn packing_again_never_frees_rows_a_view_holds() {
+        let mut b = VecBody::from(elements());
+        assert!(b.pack_rows(&row_layout()));
+        for _ in 0..8 {
+            let _ = b.iter().count();
+            let (view, _) = b.rows_ptr(true).expect("packed as rows");
+            b.pack_rows(&row_layout());
+            assert_eq!(
+                b.rows_ptr(false).map(|p| p.0),
+                Some(view),
+                "the rows under a live view were freed"
+            );
+        }
+        // with the unpacked view built the vector is refused, and still not touched
+        let (view, _) = b.rows_ptr(false).expect("packed as rows");
+        assert_eq!(b.iter().count(), b.len());
+        assert!(!b.pack_rows(&row_layout()), "over the limit");
+        assert_eq!(
+            b.rows_ptr(false).map(|p| p.0),
+            Some(view),
+            "refusing frees nothing"
+        );
+    }
+
+    /// Every way to write a vector packed as rows moves `gen` (a mirror must notice) and drops the elements built before.
+    #[test]
+    fn every_write_to_packed_rows_is_seen() {
+        type Write = (&'static str, fn(&mut VecBody), fn(&mut Vec<Value>));
+        fn field(x: &mut Value, i: usize) -> &mut Value {
+            let Value::Struct(s) = x else { unreachable!() };
+            &mut Rc::make_mut(s).fields[i].1
+        }
+        let writes: &[Write] = &[
+            (
+                "cell",
+                |b| b.set_cell(1, &cell(&["w"]), single(0x4000_0000)),
+                |v| *field(&mut v[1], 1) = single(0x4000_0000),
+            ),
+            (
+                "nested cell",
+                |b| b.set_cell(1, &cell(&["p", "x"]), single(0x7fa0_0001)),
+                |v| *field(field(&mut v[1], 0), 0) = single(0x7fa0_0001),
+            ),
+            (
+                "cell of another type",
+                |b| b.set_cell(3, &cell(&["w"]), Value::Float(0.1, FloatTy::F32)),
+                |v| *field(&mut v[3], 1) = Value::Float(0.1, FloatTy::F32),
+            ),
+            (
+                "nested cell of another type",
+                |b| b.set_cell(3, &cell(&["p", "on"]), Value::Unit),
+                |v| *field(field(&mut v[3], 0), 1) = Value::Unit,
+            ),
+            (
+                "element",
+                |b| b.set_value(0, element(9, false, 9, 9, 9.0)),
+                |v| v[0] = element(9, false, 9, 9, 9.0),
+            ),
+            (
+                "in place",
+                |b| b.with_element(2, |x| *field(x, 2) = Value::Int(77, IntTy::I32)),
+                |v| *field(&mut v[2], 2) = Value::Int(77, IntTy::I32),
+            ),
+            (
+                "push",
+                |b| b.push_value(element(9, false, 9, 9, 9.0)),
+                |v| v.push(element(9, false, 9, 9, 9.0)),
+            ),
+            (
+                "pop",
+                |b| drop(b.pop_row().unwrap_or_else(|| b.pop())),
+                |v| drop(v.pop()),
+            ),
+            (
+                "truncate",
+                |b| {
+                    if !b.truncate_rows(3) {
+                        b.truncate(3);
+                    }
+                },
+                |v| v.truncate(3),
+            ),
+            (
+                "swap",
+                |b| {
+                    if !b.swap_rows(1, 6) {
+                        b.swap(1, 6);
+                    }
+                },
+                |v| v.swap(1, 6),
+            ),
+            ("as a slice", |b| b.reverse(), |v| v.reverse()),
+        ];
+        for ((what, write, model), built) in writes.iter().flat_map(|w| [(w, true), (w, false)]) {
+            let (mut b, mut v) = (rows(), elements());
+            if built {
+                assert_eq!(b.iter().count(), 8);
+            }
+            let g = b.gen();
+            write(&mut b);
+            model(&mut v);
+            assert_ne!(b.gen(), g, "{what}: gen");
+            let want: Vec<String> = v.iter().map(exact).collect();
+            assert_eq!(all(&b), want, "{what}: one by one");
+            assert_eq!(
+                b.iter().map(exact).collect::<Vec<_>>(),
+                want,
+                "{what}: unpacked"
+            );
+        }
+        let mut b = rows();
+        b.truncate_rows(0);
+        assert!(b.pop_row().is_some_and(|x| x.is_none()), "nothing to pop");
+        assert_eq!(b.len(), 0);
+    }
+
+    /// A raw writer gets the rows only through a door that moves `gen`; a reader's leaves it.
+    #[test]
+    fn the_door_to_the_rows_moves_gen_for_a_writer_only() {
+        let mut b = rows();
+        assert_eq!(b.iter().count(), 8);
+        let g = b.gen();
+        let (_, n) = b.rows_ptr(false).expect("rows");
+        assert_eq!((n, b.gen()), (8, g));
+        let (p, _) = b.rows_ptr(true).expect("rows");
+        assert_ne!(b.gen(), g);
+        let at = cell(&["w"]).at as usize;
+        // SAFETY: row 0 of a live, uniquely owned body; `at` is the offset of an f32 cell in it.
+        unsafe { p.cast::<u8>().add(at).cast::<u32>().write(0x4080_0000) };
+        assert_eq!(
+            exact(
+                &b.row_cell(&[Proj::Index(0), Proj::Field(name("w"))])
+                    .expect("a cell")
+            ),
+            exact(&single(0x4080_0000))
+        );
+        assert_eq!(
+            exact(&b[0]),
+            exact(&element(0, true, 0x4080_0000, -4, -0.0)),
+            "no element built before the write is served"
+        );
+        assert!(
+            floats(&[1.0]).rows_ptr(true).is_none() && !floats(&[1.0]).pack_rows(&row_layout())
+        );
     }
 }

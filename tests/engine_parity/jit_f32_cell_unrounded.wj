@@ -72,4 +72,46 @@ fn main() {
         m += 1
     }
     println("${acc.to_bits():016x} ${es[7].x.to_bits():08x}")
+
+    // D: a cell moved to another cell keeps the value it holds, unrounded or not; so does a signalling NaN stored by the
+    // loop itself and read back
+    let snan = f32::from_bits(u(0x7fa00000))
+    let mut fs = Vec::new()
+    n = 0
+    while n < 8 {
+        fs.push(C { x: big, d: 0.1 })
+        n += 1
+    }
+    fs[3].x = wide
+    let mut f = 0
+    while f < 40 {
+        fs[f % 3].x = fs[3].x
+        f += 1
+    }
+    println("${(fs[1].x as f64).to_bits():016x} ${(fs[3].x as f64).to_bits():016x} ${(fs[4].x as f64).to_bits():016x}")
+    let mut gs = Vec::new()
+    n = 0
+    while n < 8 {
+        gs.push(C { x: big, d: 0.1 })
+        n += 1
+    }
+    let mut put = big
+    f = 0
+    while f < 40 {
+        if f == 20 { put = snan }
+        gs[f % 3].x = put
+        gs[4].x = gs[f % 3].x
+        f += 1
+    }
+    println("${gs[1].x.to_bits():08x} ${gs[4].x.to_bits():08x} ${gs[5].x.to_bits():08x}")
+
+    // E: an f64 cell keeps its bits in f64 arithmetic
+    let mut wsum: f64 = 0.0
+    f = 0
+    while f < 40 {
+        gs[6].x = gs[6].x + 1.0
+        wsum = wsum + gs[f % 8].d
+        f += 1
+    }
+    println("${wsum.to_bits():016x}")
 }

@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: de90b29e29db
+last_verified: d627bca747e4
 ---
 # Soundness: nested struct fields through row views (stage N3 of [interp-struct-loops-nested.md](../interp-struct-loops-nested.md))
 
@@ -8,6 +8,9 @@ A row view ([hoist.md](hoist.md), [f32-rows.md](f32-rows.md), `src/interpreter/r
 code read and write `v[i].f` in place. This note covers `v[i].a.f`, where `a` is a struct held in the element: the
 entity with a `pos` and a `vel`. The claim is the flat one, one level down: what a unit reads from or stores into
 `v[i].a.f` through a view is what the walker's read or copy-on-write store would read or leave there.
+
+**Since [f32-packed-rows.md](f32-packed-rows.md)** the packed layout that step 0 leaves as the end state exists for structs
+with an f32 field. This note holds for every other shape.
 
 ## Step 0: the packed-rows verdict
 
@@ -128,6 +131,8 @@ and is not used for nested rows.
   marked loops are machine code and the counters `nestview`, `rowview` and `hoisted` fire. `nestview` is in the gate of
   `tests/interpreter_fast_paths_test.rs`.
 - Mutants (debug builds, `every_f32_rounding_rule_is_load_bearing`): `nestpath`, `nestshare`, `nestwrite` and
-  `rowstale` are each killed by `tests/f32_parity/f32_nested_rows.wj`; `f32rowlit` by
+  `rowstale` are each killed by `tests/f32_parity/f32_nested_rows_tagged.wj` (a string field keeps the elements boxed);
+  `f32rowlit` by
   `tests/engine_parity/jit_nested_row_open_literals.wj`. `nestcellfill` (no `cell_rounded` requirement on the
-  element's own f32 cells in `fill_nested`) is killed by `tests/engine_parity/jit_f32_cell_nested_unrounded.wj`.
+  element's own f32 cells in `fill_nested`) is killed by
+  `tests/engine_parity/jit_f32_cell_nested_unrounded_tagged.wj`.

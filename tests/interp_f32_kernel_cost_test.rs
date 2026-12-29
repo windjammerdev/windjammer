@@ -4,7 +4,7 @@
 //! - The writing loop runs as an index loop (counter `forwbdirect` once per call, `forwb` never), so it gets the
 //!   machine code of the hand-written index loop (`resolved/formut.rs`, on by default).
 //! - The steady time per entity-frame does not grow with the number of frames (10x the frames costs at most 1.6x
-//!   per frame; the best of several runs, so a loaded machine only widens the margin it already has).
+//!   per frame; the best of several runs; the machine code is compiled before the clock starts).
 //! - The writing loop costs at most 2x its hand-written index-loop twin at the same size (the closure engine's
 //!   write-back loop costs about 10-30x; same machine, same moment, so load cancels out).
 //!
@@ -23,7 +23,11 @@ const ENTITIES: u32 = 1000;
 const SMALL: u32 = 30;
 const LARGE: u32 = 300;
 const RUNS: usize = 5;
-/// Per-unit steady cost at LARGE over SMALL. Flat is 1.0 or below (warm-up is paid at SMALL); the margin is for noise.
+/// Frames run on another vector before the clock starts, by the same functions: the machine code is compiled by then.
+/// Compiling costs what about 300 frames cost, so with it on the clock the 30 frames of SMALL measured the compiler,
+/// and a kernel whose frames grow 7.75x passed the growth check (x1.09).
+const WARM: u32 = 30;
+/// Per-unit steady cost at LARGE over SMALL. Flat is 1.0; the margin is for noise.
 const MAX_GROWTH: f64 = 1.6;
 /// The writing loop over its index-loop twin at LARGE.
 const MAX_TWIN_RATIO: f64 = 2.0;
@@ -109,18 +113,16 @@ fn bounce(v: Vec<Entity>) {
 /// The frame loop. The growing variant (the growth check's mutant) runs the frame's work `1 + f / 10` times in frame
 /// `f`, the shape of a per-frame cost that grows with the frame count (a list that is appended to every frame and
 /// walked every frame). Its per-unit cost at LARGE over SMALL is the ratio of mean pass counts, (1 + 14.5) / (1 + 1) =
-/// 7.75x whatever share of the frame each function takes, so it fails MAX_GROWTH by more than 4x and a loaded machine or the warm-up
-/// paid at SMALL cannot hide it. (A side computation that grows, the earlier mutant, was too cheap next to the frame's
+/// 7.75x whatever share of the frame each function takes, so it fails MAX_GROWTH by more than 4x and a loaded machine
+/// cannot hide it. (A side computation that grows, the earlier mutant, was too cheap next to the frame's
 /// work in machine code to show past x1.3: it measured how fast the side loop was, not whether the check sees growth.)
 fn main_fn(frames: u32, growing: bool) -> String {
     let passes = if growing { "f / 10" } else { "0" };
     format!(
         "
-fn main() {{
-    let mut v = make({ENTITIES})
-    let t0 = time::now_unix_nano()
+fn run(v: Vec<Entity>, frames: int) {{
     let mut f = 0
-    while f < {frames} {{
+    while f < frames {{
         let mut r = 0
         while r <= {passes} {{
             integrate(v, 0.1)
@@ -129,6 +131,14 @@ fn main() {{
         }}
         f += 1
     }}
+}}
+
+fn main() {{
+    let mut w = make({ENTITIES})
+    run(w, {WARM})
+    let mut v = make({ENTITIES})
+    let t0 = time::now_unix_nano()
+    run(v, {frames})
     eprintln(\"STEADY_NS ${{time::now_unix_nano() - t0}}\")
     let mut sx: f32 = 0.0
     let mut sy: f32 = 0.0
@@ -190,10 +200,16 @@ fn run_once(dir: &Path, k: Kernel, frames: u32, env: &[(&str, &str)]) -> Run {
     Run { stdout, stderr, steady_ns }
 }
 
-/// The best steady time of `RUNS` runs, in ns per entity-frame.
-fn per_unit(dir: &Path, k: Kernel, frames: u32, env: &[(&str, &str)]) -> f64 {
-    let best = (0..RUNS).map(|_| run_once(dir, k, frames, env).steady_ns).min().unwrap();
-    best as f64 / (f64::from(ENTITIES) * f64::from(frames))
+/// The best steady time of `RUNS` runs of each of two programs, in ns per entity-frame. They take turns, so other work on
+/// the machine slows both.
+fn per_unit(dir: &Path, programs: [(Kernel, u32); 2], env: &[(&str, &str)]) -> [f64; 2] {
+    let mut best = [u64::MAX; 2];
+    for _ in 0..RUNS {
+        for (best, (k, frames)) in best.iter_mut().zip(programs) {
+            *best = run_once(dir, k, frames, env).steady_ns.min(*best);
+        }
+    }
+    [0, 1].map(|i| best[i] as f64 / (f64::from(ENTITIES) * f64::from(programs[i].1)))
 }
 
 fn counter(stderr: &str, name: &str) -> u64 {
@@ -204,8 +220,7 @@ fn counter(stderr: &str, name: &str) -> u64 {
 
 /// Growth of the per-unit cost from SMALL to LARGE frames, or the reason it is too high.
 fn growth_check(dir: &Path, k: Kernel, env: &[(&str, &str)]) -> Result<f64, String> {
-    let small = per_unit(dir, k, SMALL, env);
-    let large = per_unit(dir, k, LARGE, env);
+    let [small, large] = per_unit(dir, [(k, SMALL), (k, LARGE)], env);
     let g = large / small;
     if g > MAX_GROWTH {
         return Err(format!("per entity-frame {small:.1} ns at {SMALL} frames, {large:.1} ns at {LARGE}: x{g:.2} > x{MAX_GROWTH}"));
@@ -215,8 +230,11 @@ fn growth_check(dir: &Path, k: Kernel, env: &[(&str, &str)]) -> Result<f64, Stri
 
 /// The writing loop over its index-loop twin at LARGE frames, or the reason it is too high.
 fn twin_check(dir: &Path, env: &[(&str, &str)]) -> Result<f64, String> {
-    let ours = per_unit(dir, Kernel::WritingLoop, LARGE, env);
-    let twin = per_unit(dir, Kernel::IndexLoop, LARGE, env);
+    let [ours, twin] = per_unit(
+        dir,
+        [(Kernel::WritingLoop, LARGE), (Kernel::IndexLoop, LARGE)],
+        env,
+    );
     let r = ours / twin;
     if r > MAX_TWIN_RATIO {
         return Err(format!("writing loop {ours:.1} ns per entity-frame, index-loop twin {twin:.1}: x{r:.2} > x{MAX_TWIN_RATIO}"));
@@ -227,11 +245,29 @@ fn twin_check(dir: &Path, env: &[(&str, &str)]) -> Result<f64, String> {
 #[test]
 fn the_writing_loop_runs_as_an_index_loop_with_the_twins_output() {
     let d = tempfile::TempDir::new().unwrap();
-    let ours = run_once(d.path(), Kernel::WritingLoop, SMALL, &[("WJ_JIT_DEBUG", "1")]);
+    let ours = run_once(
+        d.path(),
+        Kernel::WritingLoop,
+        SMALL,
+        &[("WJ_JIT_DEBUG", "1")],
+    );
     let twin = run_once(d.path(), Kernel::IndexLoop, SMALL, &[]);
-    assert_eq!(ours.stdout, twin.stdout, "the writing loop and its index-loop twin print different results");
-    assert_eq!(counter(&ours.stderr, "forwbdirect"), u64::from(SMALL), "one index loop per call:\n{}", ours.stderr);
-    assert_eq!(counter(&ours.stderr, "forwb"), 0, "no write-back loop:\n{}", ours.stderr);
+    assert_eq!(
+        ours.stdout, twin.stdout,
+        "the writing loop and its index-loop twin print different results"
+    );
+    assert_eq!(
+        counter(&ours.stderr, "forwbdirect"),
+        u64::from(WARM + SMALL),
+        "one index loop per call:\n{}",
+        ours.stderr
+    );
+    assert_eq!(
+        counter(&ours.stderr, "forwb"),
+        0,
+        "no write-back loop:\n{}",
+        ours.stderr
+    );
 }
 
 #[test]

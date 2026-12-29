@@ -1,0 +1,39 @@
+// A call inside a hot loop that fails in the second half of its own loop (`jit/inline_exact.rs`): `v[i * 2]` is read
+// before the store of its iteration, but after the stores of the iterations before it. The call is not inlined (mutant
+// `exactloop` inlines it, and the run stops with an internal error).
+struct P {
+    x: f32,
+    y: f32,
+}
+
+fn make(n: int) -> Vec<P> {
+    let mut v: Vec<P> = Vec::new()
+    let mut i = 0
+    while i < n {
+        v.push(P { x: i as f32 * 0.5, y: 0.25 })
+        i += 1
+    }
+    v
+}
+
+fn halves(v: Vec<P>, m: int) {
+    let n = v.len()
+    let mut i = 0
+    while i < n {
+        if i < m {
+            let a = v[i * 2].y
+            v[i].x = v[i].x + a
+        }
+        i += 1
+    }
+}
+
+fn main() {
+    let mut v = make(10)
+    let mut step = 0
+    while step < 1000 {
+        halves(v, 5 + step / 900)
+        step += 1
+    }
+    println("${v[0].x}")
+}

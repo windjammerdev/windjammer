@@ -16,6 +16,11 @@
 //! earns some (`CREDIT_*`), so a loop that keeps invalidating its views never scans more than a
 //! constant factor of the helper work it already does.
 //!
+//! Packed rows (docs/design/interp-soundness/f32-packed-rows.md): when the shape has a packed layout
+//! (`kinds::row_layout`: scalars and structs of scalars, with an `f32` among them) the first build packs the vector
+//! (`rowpack.rs`), which costs the scan above once; from then on a build is one uniqueness check, and the view is the
+//! address of row 0 and the length. The elements have no owner but the vector's buffer, so nothing else is validated.
+//!
 //! Nested rows (docs/design/interp-soundness/nested-rows.md): for `v[i].a.f`, `a` a struct field, the table also keeps
 //! the address of `a`'s field array, per element, for every nested field the unit reads or writes (`RowPlan::used`).
 //! The nested struct must be uniquely owned too; one shared nested struct and the vector gets no view.
@@ -23,6 +28,7 @@
 use super::kinds::{cell_rounded, same_name, ty_is, Shape, Ty};
 use super::rt::Ctx;
 use crate::interpreter::int::IntTy;
+use crate::interpreter::rowpack::RowLayout;
 use crate::interpreter::value::{FloatTy, Value};
 use std::rc::Rc;
 
@@ -34,7 +40,7 @@ pub(crate) struct RowView {
     pub(crate) key: i64,
     /// Elements (the table has `RowPlan::stride` entries for each).
     pub(crate) len: i64,
-    /// Address of the table of element field-array addresses (`Ctx::row_tbls`).
+    /// Address of the table of element field-array addresses (`Ctx::row_tbls`), or of the packed row 0.
     pub(crate) tbl: i64,
 }
 
@@ -44,6 +50,10 @@ pub(crate) struct RowView {
 pub(crate) struct RowPlan {
     pub(crate) shape: Shape,
     pub(crate) used: u64,
+    /// The packed rows the unit's code works on (`Lo::row_packed`); `None`: the table view.
+    pub(crate) layout: Option<Rc<RowLayout>>,
+    /// The unit stores through the view.
+    pub(crate) writes: bool,
 }
 
 impl RowPlan {
@@ -111,6 +121,9 @@ pub(crate) unsafe extern "C" fn row_build(c: *mut Ctx, slot: i64, shape: i64, id
         return 0;
     }
     let plan = unsafe { &*(shape as *const RowPlan) };
+    if let Some(layout) = &plan.layout {
+        return unsafe { row_build_packed(c, slot, plan, layout, key) };
+    }
     if !plan.shape.nested.is_empty() {
         return unsafe { row_build_nested(c, slot, plan, key) };
     }
@@ -133,34 +146,134 @@ pub(crate) unsafe extern "C" fn row_build(c: *mut Ctx, slot: i64, shape: i64, id
     0
 }
 
+/// `row_build` for a shape with a packed layout: the vector packed if it is not yet (paid for like a table build), then
+/// its first row and its length.
+unsafe fn row_build_packed(
+    c: *mut Ctx,
+    slot: i64,
+    plan: &RowPlan,
+    layout: &Rc<RowLayout>,
+    key: i64,
+) -> i64 {
+    // SAFETY: as in `row_build`.
+    let ctx = unsafe { &mut *c };
+    let credit = ctx.row_credit;
+    // test-only mutant `rowpackshare` (debug builds): a vector someone else also holds gets a view too
+    let shared_ok = super::kinds::mutant(unsafe { &*ctx.it }, "rowpackshare");
+    let mut view = None;
+    unsafe {
+        super::rt::with_value_mut(c, slot, |v| {
+            let Value::Vec(xs) = v else { return false };
+            // rows that were unpacked for a reader are packed anew by a loop that writes them: both forms cost the budget
+            let packed = xs.rows().is_some() && !(plan.writes && xs.rows_unpacked());
+            if !packed && xs.len() as i64 > credit {
+                return false;
+            }
+            if shared_ok && Rc::get_mut(xs).is_none() {
+                // SAFETY (mutant only): the body is alive; writing it in place is the deliberate fault
+                let shared = &mut *(Rc::as_ptr(xs) as *mut crate::interpreter::vecbody::VecBody);
+                view = if shared.pack_rows(layout) {
+                    shared.rows_ptr(plan.writes).map(|p| (p, packed))
+                } else {
+                    None
+                };
+                return view.is_some();
+            }
+            let Some(body) = Rc::get_mut(xs) else {
+                return false;
+            };
+            // `pack_rows` never frees rows, which another slot's view of this vector may point into. A loop that only
+            // reads takes the rows that are there
+            if !(!plan.writes && body.has_rows(layout)) && !body.pack_rows(layout) {
+                return false;
+            }
+            view = body.rows_ptr(plan.writes).map(|p| (p, packed));
+            true
+        })
+    };
+    let Some(((ptr, len), packed)) = view else {
+        return 0;
+    };
+    // SAFETY: as above (the helper call is over).
+    let ctx = unsafe { &mut *c };
+    let fast = unsafe { &mut (*ctx.it).fast };
+    if !packed {
+        ctx.row_credit -= len as i64;
+        fast.rowpack += 1;
+    }
+    if plan.used != 0 {
+        fast.nestview += 1;
+    }
+    ctx.rows[slot as usize % ROWS] = RowView {
+        key,
+        len: len as i64,
+        tbl: ptr as i64,
+    };
+    0
+}
+
+/// Does `x` have the type `t` of a view's field, and, for an f32 one, a carrier the hardware narrowing gives back
+/// (`cell_rounded`: an f32, and no signalling NaN)? `loose` (test-only mutants): any f32-tagged carrier.
+fn field_ok(x: &Value, t: &Option<Ty>, loose: bool) -> bool {
+    match (x, t) {
+        (Value::Float(_, FloatTy::F32), Some(Ty::Flt(FloatTy::F32))) if loose => true,
+        _ => ty_is(x, t) && cell_rounded(x, t),
+    }
+}
+
 /// The field-array address of every element of the vector `v`, or `false` when it does not qualify. An f32 field must
-/// hold an f32 (`cell_rounded`): loads through the view are used as rounded operands.
-fn fill(v: &mut Value, shape: &Shape, credit: i64, tbl: &mut Vec<i64>, shared_ok: bool, unrounded_ok: bool) -> bool {
+/// hold an f32 (`cell_rounded`): loads through the view narrow the carrier and nothing else.
+fn fill(
+    v: &mut Value,
+    shape: &Shape,
+    credit: i64,
+    tbl: &mut Vec<i64>,
+    shared_ok: bool,
+    unrounded_ok: bool,
+) -> bool {
     let Value::Vec(xs) = v else { return false };
     if xs.len() as i64 > credit {
         return false;
     }
-    let Some(items) = Rc::get_mut(xs).and_then(|b| b.values_mut()) else { return false };
+    let Some(items) = Rc::get_mut(xs).and_then(|b| b.values_mut()) else {
+        return false;
+    };
     let rounding = shape.f32s && !unrounded_ok;
     for x in items.iter_mut() {
         let Value::Struct(s) = x else { return false };
         if shared_ok && Rc::get_mut(s).is_none() {
             // the mutant's view of a shared element (the checks below, without the ownership one)
-            if s.uid != 0 || !same_name(&s.name, &shape.name) || s.fields.len() != shape.fields.len() || !s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t) && (!rounding || cell_rounded(x, t))) {
+            if s.uid != 0
+                || !same_name(&s.name, &shape.name)
+                || s.fields.len() != shape.fields.len()
+                || !s
+                    .fields
+                    .iter()
+                    .zip(&shape.fields)
+                    .all(|((n, x), (m, t))| same_name(n, m) && field_ok(x, t, !rounding))
+            {
                 return false;
             }
             tbl.push(s.fields.as_ptr() as i64);
             continue;
         }
-        let Some(s) = Rc::get_mut(s) else { return false };
+        let Some(s) = Rc::get_mut(s) else {
+            return false;
+        };
         if s.uid != 0 || !same_name(&s.name, &shape.name) || s.fields.len() != shape.fields.len() {
             return false;
         }
         // two loops: a shape without f32 fields pays nothing for the rounding requirement
-        let same = if rounding {
-            s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t) && cell_rounded(x, t))
+        let same = if shape.f32s {
+            s.fields
+                .iter()
+                .zip(&shape.fields)
+                .all(|((n, x), (m, t))| same_name(n, m) && field_ok(x, t, !rounding))
         } else {
-            s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t))
+            s.fields
+                .iter()
+                .zip(&shape.fields)
+                .all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t))
         };
         if !same {
             return false;
@@ -211,17 +324,24 @@ fn fill_nested(v: &mut Value, plan: &RowPlan, credit: i64, tbl: &mut Vec<i64>, s
     if xs.len() as i64 * (1 + plan.used.count_ones() as i64) > credit {
         return false;
     }
-    let Some(items) = Rc::get_mut(xs).and_then(|b| b.values_mut()) else { return false };
+    let Some(items) = Rc::get_mut(xs).and_then(|b| b.values_mut()) else {
+        return false;
+    };
     for x in items.iter_mut() {
         let Value::Struct(s) = x else { return false };
-        let Some(s) = Rc::get_mut(s) else { return false };
+        let Some(s) = Rc::get_mut(s) else {
+            return false;
+        };
         if s.uid != 0 || !same_name(&s.name, &shape.name) || s.fields.len() != shape.fields.len() {
             return false;
         }
-        // the element's own f32 cells must hold f32s, as in `fill` (loads of them are used as rounded operands; the
-        // nested structs' cells are not: a nested load is not marked rounded)
-        let rounding = shape.f32s && !unrounded_ok;
-        if !s.fields.iter().zip(&shape.fields).all(|((n, x), (m, t))| same_name(n, m) && ty_is(x, t) && (!rounding || cell_rounded(x, t))) {
+        // the f32 cells must hold f32s, as in `fill`, the element's own and the nested structs'
+        if !s
+            .fields
+            .iter()
+            .zip(&shape.fields)
+            .all(|((n, x), (m, t))| same_name(n, m) && field_ok(x, t, unrounded_ok))
+        {
             return false;
         }
         let at = tbl.len();
@@ -231,7 +351,7 @@ fn fill_nested(v: &mut Value, plan: &RowPlan, credit: i64, tbl: &mut Vec<i64>, s
                 tbl.push(0);
                 continue;
             }
-            match nested(&mut s.fields[*fi].1, inner, shared_ok) {
+            match nested(&mut s.fields[*fi].1, inner, shared_ok, unrounded_ok) {
                 Some(p) => tbl.push(p),
                 None => return false,
             }
@@ -244,10 +364,16 @@ fn fill_nested(v: &mut Value, plan: &RowPlan, credit: i64, tbl: &mut Vec<i64>, s
 /// The field-array address of the nested struct `x`, when it is a uniquely owned struct of shape `inner` (no destructor
 /// identity, every typed field holding exactly its type): a store in place is then the walker's copy-on-write store
 /// with nothing to copy at either level.
-fn nested(x: &mut Value, inner: &Shape, shared_ok: bool) -> Option<i64> {
+fn nested(x: &mut Value, inner: &Shape, shared_ok: bool, unrounded_ok: bool) -> Option<i64> {
     let Value::Struct(n) = x else { return None };
     let ok = |n: &crate::interpreter::value::StructVal| {
-        n.uid == 0 && same_name(&n.name, &inner.name) && n.fields.len() == inner.fields.len() && n.fields.iter().zip(&inner.fields).all(|((a, x), (b, t))| same_name(a, b) && ty_is(x, t))
+        n.uid == 0
+            && same_name(&n.name, &inner.name)
+            && n.fields.len() == inner.fields.len()
+            && n.fields
+                .iter()
+                .zip(&inner.fields)
+                .all(|((a, x), (b, t))| same_name(a, b) && field_ok(x, t, unrounded_ok))
     };
     if shared_ok && Rc::get_mut(n).is_none() {
         return ok(n).then(|| n.fields.as_ptr() as i64);
