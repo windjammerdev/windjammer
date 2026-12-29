@@ -3,7 +3,7 @@
 #   bash scripts/patch-id-carry-selftest.sh                 cases only (fast)
 #   PIC_MUTANTS=1 bash scripts/patch-id-carry-selftest.sh   cases, then every
 #       mutant of the script, which must each make the cases fail. Mutants run
-#       in parallel, PIC_JOBS at a time (default: CPU count).
+#       in parallel, PIC_JOBS at a time (default 4).
 # PIC_SCRIPT=<path> overrides the script under test.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -24,9 +24,15 @@ mkdir "$tmp/scratch"; export TMPDIR="$tmp/scratch"
 # PIC_SHIM=sysattr stands in for a system gitattributes file at \$PIC_SYSATTR
 # (the real one sits at a fixed path such as /etc/gitattributes): unless
 # GIT_ATTR_NOSYSTEM=1, that file is read even when core.attributesFile is set.
+# PIC_SHIM=sysconfig stands in for the default system config file at
+# \$PIC_SYSCONFIG (such as /etc/gitconfig): git reads it unless
+# GIT_CONFIG_NOSYSTEM=1, also when GIT_CONFIG_SYSTEM is unset.
 mkdir "$tmp/shim"
 cat > "$tmp/shim/git" <<SHIM
 #!/bin/sh
+if [ "\${PIC_SHIM:-}" = sysconfig ] && [ "\${GIT_CONFIG_NOSYSTEM:-}" != 1 ]; then
+  GIT_CONFIG_SYSTEM=\$PIC_SYSCONFIG; export GIT_CONFIG_SYSTEM
+fi
 if [ "\${PIC_SHIM:-}" = sysattr ] && [ "\${GIT_ATTR_NOSYSTEM:-}" != 1 ]; then
   seen=
   for a; do
@@ -266,6 +272,16 @@ git checkout -q trunk; echo other > h.txt; git commit -qam "trunk edits same lin
 git checkout -q feat; git merge -q -X ours --no-edit trunk >/dev/null 2>&1
 run "$q2_old" "$(git rev-parse HEAD)" trunk
 want "q2: tracked merge=union attribute ignored, conflict exits 2" 2 "*ERROR*merge cleanly*"
+# The scratch repository is bare with an unborn HEAD, so it reads no tracked
+# attributes by itself. These two name a tree to read them from; the empty
+# --attr-source must still win.
+q2_new=$(git rev-parse HEAD); q2_trunk=$(git rev-parse trunk)
+out=$(GIT_ATTR_SOURCE="$q2_trunk" "$script" "$q2_old" "$q2_new" trunk 2>&1); rc=$?
+want "q2e: GIT_ATTR_SOURCE with merge=union ignored, conflict exits 2" 2 "*ERROR*merge cleanly*"
+git config attr.tree "$q2_trunk"
+run "$q2_old" "$q2_new" trunk
+git config --unset attr.tree
+want "q2t: repo attr.tree with merge=union ignored, conflict exits 2" 2 "*ERROR*merge cleanly*"
 
 # (q3) user-level and system attribute files must not turn a conflict clean
 cd "$r3" || exit 2
@@ -393,6 +409,8 @@ printf '[includeIf "gitdir:**/"]\n\tpath = %s\n' "$tmp/inc.cfg" >> .git/config
 run "$old" "$w_add" trunk
 cp "$tmp/config.save" .git/config
 want "w4: includeIf diff.ignoreSubmodules=all is ignored" 1 "DIFFERS old=*"
+out=$(unset GIT_CONFIG_NOSYSTEM; PIC_SHIM=sysconfig PIC_SYSCONFIG="$tmp/home2/.gitconfig" PATH="$tmp/shim:$PATH" "$script" "$old" "$w_add" trunk 2>&1); rc=$?
+want "w7: default system config diff.ignoreSubmodules=all is ignored" 1 "DIFFERS old=*"
 git checkout -q -b feat-w5 "$old"
 git update-index --add --cacheinfo "160000,1111111111111111111111111111111111111111,vendor/evil"; git commit -qm "pr adds gitlink"
 w_old=$(git rev-parse HEAD)
@@ -437,6 +455,13 @@ want "y3: objects reached through GIT_ALTERNATE_OBJECT_DIRECTORIES" 0 "CARRY pat
 out=$(cd "$tmp" && GIT_DIR="$r/.git" "$script" "$old" "$new_a" trunk 2>&1); rc=$?
 want "y4: GIT_DIR from outside the repository carries" 0 "CARRY patch-id=*"
 
+# (y5) a partial clone does not fetch missing blobs: exit 2, and the error says why
+git config uploadpack.allowFilter true
+git clone -q --no-checkout --filter=blob:none "file://$r" "$tmp/partial" || exit 2
+git config --unset uploadpack.allowFilter
+runin "$tmp/partial" "$old" "$new_a" "$trunk_sha"
+want "y5: partial clone with missing blobs exits 2, naming the cause" 2 "*ERROR*partial clone*"
+
 # (s256) a SHA-256 repository
 r11="$tmp/repo11"; git init -q --object-format=sha256 "$r11" && cd "$r11" || exit 2
 git checkout -q -b trunk; echo a > a; git add a; git commit -qm base
@@ -474,10 +499,16 @@ echo "selftest: all cases passed"
 # cases above fail. Layers that back each other up (the scratch repository and
 # the explicit pins, flags and environment reset) are mutated together with the
 # isolation they back up, so each layer is tested as if the other had failed.
-# Not mutated, because no case can tell them apart from a layer above them:
-# GIT_CONFIG_NOSYSTEM=1 (the environment reset already drops GIT_CONFIG_SYSTEM,
-# and the real system file is not under test control) and the caller-side
-# GIT_NO_REPLACE_OBJECTS=1 (rev-parse returns the replaced commit's own id).
+# A single mutant of such a layer survives by design and is not planted:
+# --ignore-submodules=none, GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1
+# and the empty --attr-source (the bare scratch repository reads no tracked
+# attributes unless GIT_ATTR_SOURCE or attr.tree name a tree). GIT_CONFIG_NOSYSTEM=1
+# is the only thing that keeps the default system config file out (the
+# environment reset drops GIT_CONFIG_SYSTEM, which makes git read the default
+# file), so it is mutated with --ignore-submodules=none and case w7.
+# Not mutated, because no case can tell it apart from a layer above it: the
+# caller-side GIT_NO_REPLACE_OBJECTS=1 (rev-parse returns the replaced
+# commit's own id).
 [ "${PIC_MUTANTS:-}" = 1 ] || exit 0
 cd "$tmp" || exit 2
 : > "$tmp/mutants.txt"
@@ -503,7 +534,12 @@ mutant no-empty-id-guard   's/^  \[ -n "\$out" \] || { echo "patch-id printed no
 mutant single-merge-base   's/^for b in "" \$bases; do$/for b in "$base"; do/'
 mutant virtual-base-only   's/^for b in "" \$bases; do$/for b in ""; do/'
 mutant no-base-agreement   's/^  elif \[ "\$t" != "\$mt_tree" \]; then die.*$/  else :/'
-mutant no-attr-source      's/ --attr-source="\$empty_tree" merge-tree/ merge-tree/'
+noattr='s/ --attr-source="\$empty_tree" merge-tree/ merge-tree/'
+noscrub='s/GIT_\*) unset "\$v"/GIT_*) :/'
+mutant no-attr-source+no-env-scrub  "$noattr; $noscrub"
+mutant no-attr-source+no-isolation  "$noattr; $noiso"
+mutant no-nosystem+no-submodule-flag 's/ GIT_CONFIG_NOSYSTEM=1 / /'"; $nosub"
+mutant no-partial-note     's/^  pc_note=" (this is a partial clone.*$/  :/'
 mutant no-attrfile-reset   's/ -c core.attributesFile=\/dev\/null / /'
 mutant no-attr-nosystem    's/ GIT_ATTR_NOSYSTEM=1 / /; s/^mt() { GIT_ATTR_NOSYSTEM=1 /mt() { /'
 mutant no-glob-refusal     's/^    .*) die "--exclude takes a literal.*$/    :) ;;/'

@@ -21,7 +21,8 @@
 #         "DIFFERS old=<id> new=<id>" plus range-diff or file list, exit 1
 #         usage error, git error, merge conflict, merge bases that disagree,
 #         skipped rename detection, empty approved change, shallow repository,
-#         info/grafts, git older than 2.42: exit 2
+#         info/grafts, git older than 2.42: exit 2. In a partial clone a
+#         missing blob is a git error (exit 2), and the message says so.
 # Whitespace counts (git patch-id --verbatim needs git 2.40; merge-tree
 # --attr-source needs 2.42, so that is the minimum; older git exits 2 instead of
 # falling back to the whitespace-blind --stable).
@@ -35,7 +36,8 @@
 # cannot change the verdict; the explicit -c pins below stay as a second layer.
 set -u
 
-die() { echo "ERROR: $*" >&2; exit 2; }
+pc_note=
+die() { echo "ERROR: $*$pc_note" >&2; exit 2; }
 
 excludes=()
 args=()
@@ -70,6 +72,12 @@ fi
 # --- Caller's repository: locate it and resolve the three names, nothing else.
 cg() { GIT_NO_REPLACE_OBJECTS=1 git "$@"; }
 caller_gd=$(cg rev-parse --absolute-git-dir) || die "not inside a git repository"
+# A partial clone fetches missing blobs lazily from its promisor remote. The
+# scratch repository has no remote, so a missing blob is a git error (exit 2);
+# every error then names the cause.
+if cg config --get-regexp '^(extensions\.partialclone|remote\..*\.promisor)$' >/dev/null 2>&1; then
+  pc_note=" (this is a partial clone: patch-id-carry does not fetch missing objects; fetch the blobs of OLD_HEAD, NEW_HEAD, TRUNK and their merge base first, for example with git fetch --refetch)"
+fi
 objdir=$(cg rev-parse --path-format=absolute --git-path objects) || die "git rev-parse failed (objects)"
 fmt=$(cg rev-parse --show-object-format) || die "git rev-parse failed (object format)"
 shallow=$(cg rev-parse --is-shallow-repository) || die "git rev-parse failed (shallow)"
