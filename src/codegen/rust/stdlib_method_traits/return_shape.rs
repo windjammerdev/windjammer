@@ -1,0 +1,177 @@
+//! What a method returns: `usize`, iterators, owned-self Option and Result adapters, and type-preserving results.
+
+use super::signature_lookup::{lookup_sig, return_type_is};
+use super::type_predicates::{is_closure_type, is_usize_type};
+use crate::analyzer::{FunctionSignature, OwnershipMode, SignatureRegistry};
+use crate::parser::Type;
+
+/// Does this method return `usize`?
+pub fn method_returns_usize_qualified(
+    method: &str,
+    receiver_type: Option<&str>,
+    registry: &SignatureRegistry,
+) -> bool {
+    if let Some(sig) = lookup_sig(method, receiver_type, registry) {
+        return return_type_is(sig, is_usize_type);
+    }
+    consensus_return_is_usize(method, registry)
+}
+
+pub(super) fn consensus_return_is_usize(method: &str, registry: &SignatureRegistry) -> bool {
+    let mut any = false;
+    for (_key, sig) in registry.signatures_for_method_name(method) {
+        any = true;
+        if !return_type_is(sig, is_usize_type) {
+            return false;
+        }
+    }
+    any
+}
+
+/// Does this method return an iterator?
+pub fn method_returns_iterator_qualified(
+    method: &str,
+    receiver_type: Option<&str>,
+    registry: &SignatureRegistry,
+) -> bool {
+    let sig = lookup_sig(method, receiver_type, registry);
+    sig.is_some_and(|s| {
+        return_type_is(s, |ty| {
+            crate::type_classification::is_untyped_iterator(ty)
+                || matches!(ty, Type::Parameterized(base, _) if base == crate::type_classification::ITERATOR_TYPE_NAME)
+        })
+    })
+}
+
+/// Whether calling this method yields something usable as a `for` iterable.
+///
+/// Covers explicit `Iterator` / `Iterator<item>` returns and consuming adapters
+/// whose meta return is `Self` with owned `self` (e.g. `into_iter`).
+pub fn method_returns_iterable_qualified(
+    method: &str,
+    receiver_type: Option<&str>,
+    registry: &SignatureRegistry,
+) -> bool {
+    if method_returns_iterator_qualified(method, receiver_type, registry) {
+        return true;
+    }
+    let sig = lookup_sig(method, receiver_type, registry);
+    sig.is_some_and(|s| {
+        s.has_self_receiver
+            && matches!(s.param_ownership.first(), Some(OwnershipMode::Owned))
+            && return_type_is(s, |ty| matches!(ty, Type::Custom(n) if n == "Self"))
+    })
+}
+
+/// Whether an `Option` adapter should lower as `.as_ref().method(...)` under `&self`.
+///
+/// True when `Option::{method}` takes owned `self` (needs `.as_ref()` under borrow).
+pub fn option_owned_self_method(method: &str, registry: &SignatureRegistry) -> bool {
+    owned_self_method_on(method, "Option", registry)
+}
+
+/// True when `Result::{method}` takes owned `self`.
+pub fn result_owned_self_method(method: &str, registry: &SignatureRegistry) -> bool {
+    owned_self_method_on(method, "Result", registry)
+}
+
+pub(super) fn owned_self_method_on(
+    method: &str,
+    parent: &str,
+    registry: &SignatureRegistry,
+) -> bool {
+    let Some(sig) = lookup_sig(method, Some(parent), registry) else {
+        return false;
+    };
+    sig.has_self_receiver && matches!(sig.param_ownership.first(), Some(OwnershipMode::Owned))
+}
+
+/// WJ stdlib_meta declares these with borrowed `Option` receivers; Rust's by-value
+/// `Option::map` / `and_then` / `or_else` still need the `as_ref` desugar.
+pub fn option_adapter_needs_as_ref(method: &str, registry: &SignatureRegistry) -> bool {
+    let Some(sig) = lookup_sig(method, Some("Option"), registry) else {
+        return false;
+    };
+    if !sig.has_self_receiver {
+        return false;
+    }
+    let borrowed_option_self = matches!(sig.param_ownership.first(), Some(OwnershipMode::Borrowed))
+        && sig.param_types.first().is_some_and(|t| {
+            matches!(
+                t,
+                Type::Reference(inner)
+                    if matches!(
+                        inner.as_ref(),
+                        Type::Custom(n) if n == "Option" || n.starts_with("Option<")
+                    ) || matches!(inner.as_ref(), Type::Option(_))
+            )
+        });
+    borrowed_option_self && sig.param_types.get(1).is_some_and(is_closure_type)
+}
+
+/// Item type from `Iterator<T>` return metadata (`Parameterized("Iterator", [T])`).
+pub fn iterator_item_type_from_sig(sig: &FunctionSignature) -> Option<Type> {
+    crate::type_classification::iterator_item(sig.return_type.as_ref()?).cloned()
+}
+
+/// Whether an iterator method yields owned Copy elements (e.g. `chars` → `char`).
+/// Driven by `Iterator<item>` return metadata — not method-name lists.
+pub fn method_yields_owned_iterator_elements_qualified(
+    method: &str,
+    receiver_type: Option<&str>,
+    registry: &SignatureRegistry,
+) -> bool {
+    owned_iterator_element_type_qualified(method, receiver_type, registry).is_some_and(|t| {
+        crate::codegen::rust::type_analysis_pure::is_copy_type(&t)
+            && !matches!(t, Type::Reference(_) | Type::MutableReference(_))
+    })
+}
+
+/// Element type for by-value string iterators from registry (`chars` → `char`).
+pub fn owned_iterator_element_type_qualified(
+    method: &str,
+    receiver_type: Option<&str>,
+    registry: &SignatureRegistry,
+) -> Option<Type> {
+    let sig = lookup_sig(method, receiver_type, registry)?;
+    let item = iterator_item_type_from_sig(sig)?;
+    // Owned Copy items (char, u8) — not `&str` / `&String` from split/lines.
+    if matches!(&item, Type::Reference(_) | Type::MutableReference(_)) {
+        return None;
+    }
+    if crate::codegen::rust::type_analysis_pure::is_copy_type(&item) {
+        Some(item)
+    } else {
+        None
+    }
+}
+
+pub(super) fn return_type_is_self(sig: &FunctionSignature) -> bool {
+    return_type_is(sig, |ty| matches!(ty, Type::Custom(n) if n == "Self"))
+}
+
+/// When `::{method}` is registered on many types, true only if every match returns `Self`.
+pub(super) fn consensus_return_is_self(method: &str, registry: &SignatureRegistry) -> bool {
+    let mut any = false;
+    for (_key, sig) in registry.signatures_for_method_name(method) {
+        any = true;
+        if !return_type_is_self(sig) {
+            return false;
+        }
+    }
+    any
+}
+
+/// Is this method type-preserving (return type == `Self`)?
+/// Driven by resolved signatures (and consensus when the receiver type is unknown).
+pub fn method_is_type_preserving_qualified(
+    method: &str,
+    receiver_type: Option<&str>,
+    registry: &SignatureRegistry,
+) -> bool {
+    if let Some(sig) = lookup_sig(method, receiver_type, registry) {
+        return return_type_is_self(sig);
+    }
+    // Ambiguous suffix (e.g. `clone` on many std types) — require unanimous `Self`.
+    consensus_return_is_self(method, registry)
+}
