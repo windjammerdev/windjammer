@@ -461,7 +461,7 @@ fn item_type(t: &Type) -> Option<&Type> {
 mod tests {
     use super::*;
 
-    /// The escaping parts of `name` in `src`, as `line root` of each use, in source order. `lent`: its lent
+    /// The escaping parts of `name` in `src`, in source order: `m:2 b` is the second `m` read in the body, a part of `b`. `lent`: its lent
     /// parameters. `calls`: the declared type of a call, by its method's name.
     fn escapes(src: &str, name: &str, lent: &[&str], calls: &[(&str, Type)]) -> Vec<String> {
         let tokens = crate::lexer::Lexer::new(src).tokenize_with_locations();
@@ -477,7 +477,7 @@ mod tests {
             .expect("fn");
         let params: Vec<&str> = decl.parameters.iter().map(|p| p.name.as_str()).collect();
         let read_after = crate::ir::liveness::read_after(&params, &decl.body, false);
-        let mut at = BTreeMap::new();
+        let mut at: BTreeMap<usize, (usize, String, usize)> = BTreeMap::new();
         let mut call_types = BTreeMap::new();
         visit(&decl.body, &mut |e| {
             if let Expression::MethodCall { method, .. } = e {
@@ -488,8 +488,9 @@ mod tests {
                         .map(|(_, t)| (node_id(e), t.clone())),
                 );
             }
-            if let Some(l) = e.location() {
-                at.insert(node_id(e), l.line);
+            if let Some(text) = field_text(e) {
+                let same = at.values().filter(|(_, t, _)| *t == text).count();
+                at.insert(node_id(e), (at.len(), text, same + 1));
             }
         });
         let lent = lent.iter().map(|s| s.to_string()).collect();
@@ -501,12 +502,23 @@ mod tests {
         };
         let mut out: Vec<(usize, String)> = escaping_parts(&decl.body, &facts)
             .into_iter()
-            .map(|(n, p)| (at[&n], p.root))
+            .map(|(n, p)| {
+                let (order, text, nth) = &at[&n];
+                (*order, format!("{text}:{nth} {}", p.root))
+            })
             .collect();
         out.sort();
-        out.into_iter()
-            .map(|(line, root)| format!("{line} {root}"))
-            .collect()
+        out.into_iter().map(|(_, part)| part).collect()
+    }
+
+    fn field_text(e: &Expression<'_>) -> Option<String> {
+        match e {
+            Expression::Identifier { name, .. } => Some(name.clone()),
+            Expression::FieldAccess { object, field, .. } => {
+                field_text(object).map(|o| format!("{o}.{field}"))
+            }
+            _ => None,
+        }
     }
 
     fn visit<'a>(body: &[&'a Statement<'a>], f: &mut dyn FnMut(&'a Expression<'a>)) {
@@ -563,7 +575,7 @@ mod tests {
         let src = format!("{TYPES}fn f(b: B) -> M {{\n for m in b.ms {{\n  take(m)\n  if ok(m.id) {{\n   return m\n  }}\n }}\n panic(\"\")\n}}\n");
         assert_eq!(
             escapes(&src, "f", &["b"], &[]),
-            ["7 b"],
+            ["m:2 b"],
             "the return; not the argument, whose formal decides"
         );
         assert!(
@@ -575,11 +587,11 @@ mod tests {
     #[test]
     fn an_owned_value_read_again_keeps_its_elements() {
         let src = format!("{TYPES}fn f() -> B {{\n let ms = make()\n let mut last = make_one()\n for m in ms {{\n  last = m\n }}\n B {{ ms: ms, one: Some(last) }}\n}}\n");
-        assert_eq!(escapes(&src, "f", &[], &[]), ["7 ms"]);
+        assert_eq!(escapes(&src, "f", &[], &[]), ["m:1 ms"]);
         let inside = format!("{TYPES}fn f(b: B) -> int {{\n let mut last = make_one()\n for m in b.ms {{\n  last = m\n  show(b)\n }}\n 0\n}}\n");
         assert_eq!(
             escapes(&inside, "f", &[], &[]),
-            ["6 b"],
+            ["m:1 b"],
             "the loop body reads `b` too"
         );
     }
@@ -589,12 +601,12 @@ mod tests {
         let src = format!("{TYPES}fn f(b: B) -> M {{\n for m in b.ms {{\n  let k = m\n  let mut own = m\n  if ok(own) {{\n   return own\n  }}\n  let s = [k, k]\n  let m = make_one()\n  return m\n }}\n match b.one {{\n  Some(o) => o,\n  None => panic(\"\"),\n }}\n}}\n");
         assert_eq!(
             escapes(&src, "f", &["b"], &[]),
-            ["6 b", "10 b", "10 b", "15 b"]
+            ["m:2 b", "k:1 b", "k:2 b", "o:1 b"]
         );
         let field = format!(
             "{TYPES}fn f(b: B) -> string {{\n for m in b.ms {{\n  return m.id\n }}\n \"\"\n}}\n"
         );
-        assert_eq!(escapes(&field, "f", &["b"], &[]), ["5 b"]);
+        assert_eq!(escapes(&field, "f", &["b"], &[]), ["m.id:1 b"]);
     }
 
     #[test]
@@ -608,7 +620,7 @@ mod tests {
         ]));
         assert_eq!(
             escapes(&src, "f", &["b"], &[("pairs", lent)]),
-            ["7 b"],
+            ["m:1 b"],
             "`m`, not the counter"
         );
         let owned = items(Type::Tuple(vec![Type::Custom("usize".into()), one()]));
@@ -617,7 +629,7 @@ mod tests {
         let option = Type::Option(Box::new(Type::Reference(Box::new(one()))));
         assert_eq!(
             escapes(&held, "f", &["b"], &[("pick", option.clone())]),
-            ["6 b"]
+            ["m:1 b"]
         );
         let whole =
             format!("{TYPES}fn f(b: B) -> Option<M> {{\n let hit = b.ms.pick()\n return hit\n}}\n");
