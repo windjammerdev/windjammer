@@ -1,0 +1,54 @@
+// Integer matrix multiply on flat vectors: size x size, entries shifted by the seed, every element of the product folded in.
+use std::env
+use std::time::Instant
+
+const P: int = 1000000007
+
+fn fold(h: int, v: int) -> int {
+    (h * 31 + v % P + P) % P
+}
+
+fn kernel(n: int, seed: int) -> int {
+    let shift = seed % 1000
+    let mut a: Vec<int> = Vec::new()
+    let mut b: Vec<int> = Vec::new()
+    let mut i = 0
+    while i < n * n {
+        a.push((i + shift) % 13 + 1)
+        b.push((i + shift) % 7 + 2)
+        i += 1
+    }
+    let mut h = seed
+    let mut r = 0
+    while r < n {
+        let mut col = 0
+        while col < n {
+            let mut s = 0
+            let mut k = 0
+            while k < n {
+                s += a[r * n + k] * b[k * n + col]
+                k += 1
+            }
+            h = fold(h, s)
+            col += 1
+        }
+        r += 1
+    }
+    h
+}
+
+fn main() {
+    let args = env::args()
+    let iters = args[1].parse::<int>() ?? 0
+    let size = args[2].parse::<int>() ?? 0
+    let mut seed = args[3].parse::<int>() ?? 0
+    let mut k = 1
+    while k <= iters {
+        let t0 = Instant::now()
+        seed = kernel(size, seed)
+        let ns = t0.elapsed().as_nanos()
+        eprintln("ITER_NS ${k} ${ns} ${seed}")
+        k += 1
+    }
+    println("${seed}")
+}

@@ -34,6 +34,8 @@ fn convert_info(i: &wgpu::AdapterInfo) -> AdapterInfo {
         backend: format!("{:?}", i.backend).to_lowercase(),
         driver: format!("{} {}", i.driver, i.driver_info).trim().to_string(),
         kind: convert_kind(i.device_type),
+        vendor: i.vendor,
+        device: i.device,
     }
 }
 

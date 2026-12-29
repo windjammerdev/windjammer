@@ -1,0 +1,59 @@
+// Sieve of Eratosthenes: 45 sieves of about `size` flags; the checksum so far moves the limit of the next one,
+// and every prime found is folded in.
+use std::env
+use std::time::Instant
+
+const P: int = 1000000007
+
+fn fold(h: int, v: int) -> int {
+    (h * 31 + v % P + P) % P
+}
+
+fn sieve(n: int, seed: int) -> int {
+    let mut flags: Vec<bool> = Vec::new()
+    let mut k = 0
+    while k < n {
+        flags.push(true)
+        k += 1
+    }
+    let mut h = seed
+    let mut i = 2
+    while i < n {
+        if flags[i] {
+            h = fold(h, i)
+            let mut j = i * i
+            while j < n {
+                flags[j] = false
+                j += i
+            }
+        }
+        i += 1
+    }
+    h
+}
+
+fn kernel(size: int, seed: int) -> int {
+    let mut h = seed
+    let mut r = 0
+    while r < 45 {
+        h = sieve(size + h % 1000, h)
+        r += 1
+    }
+    h
+}
+
+fn main() {
+    let args = env::args()
+    let iters = args[1].parse::<int>() ?? 0
+    let size = args[2].parse::<int>() ?? 0
+    let mut seed = args[3].parse::<int>() ?? 0
+    let mut k = 1
+    while k <= iters {
+        let t0 = Instant::now()
+        seed = kernel(size, seed)
+        let ns = t0.elapsed().as_nanos()
+        eprintln("ITER_NS ${k} ${ns} ${seed}")
+        k += 1
+    }
+    println("${seed}")
+}

@@ -190,6 +190,8 @@ fn quiet_attempt<T>(f: impl FnOnce() -> Option<T>) -> Option<T> {
 /// `f()` run quietly, or the message of the panic that ended it (the panic is caught; the thread's narration state
 /// is restored either way).
 pub fn caught_quietly<T>(f: impl FnOnce() -> Option<T>) -> Result<Option<T>, String> {
+    // a lease taken inside the quiet build beats on a quiet thread too
+    super::cache_gc::carry_narration_into_leases();
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         crate::narration::quietly(f)
     }))

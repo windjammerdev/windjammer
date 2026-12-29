@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: [ main, 'feature/**' ]
+    branches: [ main, 'next/**', 'feature/**' ]
   pull_request:
     branches: [ main, 'next/**' ]
 
@@ -60,6 +60,8 @@ jobs:
         run: cargo fmt --all -- --check
       
       - name: Run clippy
+        # PRs into next/** skip this step; the trunk push (next/**) and PRs into main still run it.
+        if: github.event_name != 'pull_request' || github.base_ref == 'main'
         run: |
           cargo clippy --all-targets --all-features -- \
             -D clippy::correctness \
@@ -74,6 +76,7 @@ jobs:
     # would move every count at once and be mistaken for a regression. The baselines were measured on nightly-2026-09-01
     # (rustc 1.100.0-nightly); the first run on the pin may need scripts/ci/clippy-ratchet.sh --rebase (see the PR that pinned it).
     name: Clippy ratchet (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -100,6 +103,7 @@ jobs:
 
   orphan-tests:
     name: Orphan Test Files
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -137,6 +141,7 @@ jobs:
 
   docs-truth:
     name: Docs Truth (generated docs, examples, links)
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -164,6 +169,7 @@ jobs:
 
   examples-gate:
     name: Examples (every example runs or checks, or does not exist)
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -180,6 +186,7 @@ jobs:
 
   version-check:
     name: Version Alignment
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -238,6 +245,7 @@ jobs:
   
   crate-size-check:
     name: Crate Size Validation
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -316,6 +324,7 @@ jobs:
 
   test:
     name: Test on ${{ matrix.os }} with Rust ${{ matrix.rust }}
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -489,6 +498,7 @@ jobs:
 
   coverage:
     name: Code Coverage
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -515,6 +525,7 @@ jobs:
 
   multi-target-tests:
     name: Multi-Target Compilation Tests
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -592,6 +603,7 @@ jobs:
 
   docker-build:
     name: Test Docker Build
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -652,6 +664,7 @@ jobs:
 
   publish-dryrun:
     name: Publish Dry-Run (Pre-merge Validation)
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
