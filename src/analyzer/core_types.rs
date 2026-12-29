@@ -149,6 +149,7 @@ impl Analyzer<'_> {
     pub(super) fn open_type(&self, way: &OpenTy, registry: &SignatureRegistry) -> Option<Type> {
         match way {
             OpenTy::Named(name) => Some(Type::Custom(name.clone())),
+            OpenTy::Core(t) => Some(t.clone()),
             OpenTy::ResultOf(path) => {
                 let leaf_at = |n: usize| {
                     path.rmatch_indices("::")
@@ -186,7 +187,10 @@ impl Analyzer<'_> {
                 let of = pointed_at(of);
                 let owner = type_to_registry_base(&of)?;
                 match lookup_callable_signature(method, Some(&owner), registry) {
-                    Some(sig) => returned(sig.return_type.as_ref()?, Some(&owner)),
+                    Some(sig) => match sig.return_type.as_ref()? {
+                        Type::Custom(this) if this == "Self" => Some(of),
+                        ret => Some(ret.clone()),
+                    },
                     // the derived `Clone::clone(&self) -> Self`
                     None if method == "clone" => Some(of),
                     None => StdCoreTypes.result_for_any(method),

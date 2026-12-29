@@ -666,9 +666,14 @@ impl Types<'_, '_> {
             value if method == CLONE => value,
             Ty::Open(o) => Ty::Open(OpenTy::Method(Box::new(o), method.to_string())),
             Ty::Unknown => Ty::Unknown,
-            _ => match self.core.result_for_any(method) {
-                Some(t) => Ty::Core(t, Vec::new()),
-                None => Ty::Unknown,
+            _ => match (self.core.result_for_any(method), value) {
+                (Some(t), _) => Ty::Core(t, Vec::new()),
+                // std's own signature may say (`string.as_bytes()`)
+                (None, Ty::Core(t, args)) if args.is_empty() => {
+                    let of = Box::new(OpenTy::Core(t));
+                    Ty::Open(OpenTy::Method(of, method.to_string()))
+                }
+                (None, _) => Ty::Unknown,
             },
         }
     }

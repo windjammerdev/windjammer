@@ -101,6 +101,8 @@ pub enum ReceiverTy {
 pub enum OpenTy {
     /// The type a `use` names, by its declared name.
     Named(String),
+    /// A type of the language or of std, without type arguments.
+    Core(Type),
     /// What the function at this path returns.
     ResultOf(String),
     /// The field of a struct or the part of a tuple.
