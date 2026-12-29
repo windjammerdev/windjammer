@@ -18,6 +18,8 @@ IR node types, lowering (`lower.rs`), constraints/solver, effects, taint, capabi
 ## Semantic facts (ADR-0017)
 `liveness.rs` (`last_uses` / `last_moves`, `dying_in`, `read_after`, `captures`, by AST node identity; the Rust backend's reuse clones and closure capture mode obey them, C6 MOVE-LAST-USE / CLONE-USE-AFTER-MOVE / CLOS-MOVE-CAPTURE) and `numeric_facts.rs` (ADR-0028: publishes the solver's widths as NUM-LITERAL-WIDTH, NUM-LOCAL-WIDTH, NUM-USIZE index-source widths and NUM-USIZE-TO-INT conversions; classes needing an index-use conversion or naming a shadowed local are held for the legacy path; a local bound to a borrow (`&x`, `opt.unwrap_or(&d)`) gets no NUM-LOCAL-WIDTH, since it holds a reference) are target-independent facts stored on `IrFunction`; backends consume them and never re-decide. `numeric_defaults.rs` only keeps the node and literal identities these facts are keyed by (its NUM-DEFAULT-INT pre-pass is deleted: the solver publishes the default).
 
+Uses after a move (`use_after_move/`, WJ0007): a forward walk over the source body with the solver's owned parameters and receivers and `IrFunction::read_types` (published on request). `read_after` says where to copy, this says what to refuse.
+
 Local types (`local_types.rs`): `IrFunction::local_types` by name for a name whose bindings agree, and
 `use_local_types` per read (identifier position) for a name bound several times with different types, so a later
 `let t: int` does not retype an earlier loop variable `t`.

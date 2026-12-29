@@ -183,6 +183,10 @@ fn scan_rust_file(
             if let Some(sig) = generic_returns::parse_sig(trimmed, module_name, &generics) {
                 let mark_sanitizer = pending_sanitizer;
                 pending_sanitizer = false;
+                if current_impl.is_none() && signature_parser::is_declared_never_returning(trimmed)
+                {
+                    registry.register_never_returning(&sig.name);
+                }
                 register_scanned_runtime_signature(
                     registry,
                     module_name,
@@ -496,6 +500,13 @@ mod tests {
         let sig = parse_function_signature(line, "process").unwrap();
         assert_eq!(sig.name, "process::exit");
         assert_eq!(sig.param_ownership, vec![OwnershipMode::Owned]);
+    }
+
+    #[test]
+    fn a_function_declared_to_never_return_is_recorded() {
+        let std = SignatureRegistry::stdlib();
+        assert!(std.never_returns("process::exit"));
+        assert!(!std.never_returns("process::run") && !std.never_returns("exit"));
     }
 
     #[test]

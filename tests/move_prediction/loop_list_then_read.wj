@@ -1,0 +1,38 @@
+// oracle: check
+// A variable written as an element of the list in a `for` header is moved into it, text and collections included; a later
+// read finds nothing (E0382).
+struct Item {
+    name: string,
+    tags: Vec<string>,
+}
+
+fn text() -> int {
+    let first = "a" + "b"
+    let mut n = 0
+    for s in [first, "c" + "d"] { // WJ0007
+        n += s.len() as int
+    }
+    n + first.len() as int
+}
+
+fn collection() -> int {
+    let xs: Vec<int> = [1, 2]
+    let mut n = 0
+    for ys in [xs, [3]] { // WJ0007
+        n += ys.len() as int
+    }
+    n + xs.len() as int
+}
+
+fn record() -> int {
+    let item = Item { name: "x", tags: ["t"] }
+    let mut n = 0
+    for i in [item] { // WJ0007
+        n += i.tags.len() as int
+    }
+    n + item.name.len() as int
+}
+
+fn main() {
+    println("${text()} ${collection()} ${record()}")
+}

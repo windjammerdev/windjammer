@@ -113,8 +113,8 @@ The check generator and the build generator are different functions of the same 
 module attached (the generator falls back to analyzer ownership and does not see the solver's published widths,
 NUM-LITERAL-WIDTH), uses one analyzer pass, no global registry and the default `CompilerConfig`. That is why
 `cli/widths_gate.rs` says the in-process check text is only a trigger: the two disagree on widths. The width
-gate is correct to use the build's text, and `moves::predict` is, by today's definition, a function of the check
-text. Both outputs are pinned by gates (`tests/move_prediction_test.rs`, `tests/width_prediction_test.rs`,
+gate is correct to use the build's text, and `moves::predict` is, by its definition, a function of the check text
+(since ADR-0030's third slice a test oracle only: `wj check` decides WJ0007 from the IR). Both outputs are pinned by gates (`tests/move_prediction_test.rs`, `tests/width_prediction_test.rs`,
 `tests/prediction_parity_test.rs`).
 
 Consequence for this design: the two emitted texts are not shareable without changing output, and this design

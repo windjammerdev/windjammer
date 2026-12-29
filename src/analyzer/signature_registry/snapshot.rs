@@ -59,6 +59,7 @@ struct Snapshot {
     runtime_non_copy_types: BTreeSet<String>,
     runtime_non_clone_types: BTreeSet<String>,
     taint_sanitizer_callees: BTreeSet<String>,
+    never_returning: BTreeSet<String>,
 }
 
 /// The registry's own collection types under short names: the stored layer is read straight into them (no iteration).
@@ -84,6 +85,7 @@ struct Stored {
     runtime_non_copy_types: StrSet,
     runtime_non_clone_types: StrSet,
     taint_sanitizer_callees: StrSet,
+    never_returning: BTreeSet<String>,
 }
 
 impl Stored {
@@ -103,6 +105,7 @@ impl Stored {
         r.runtime_non_copy_types = self.runtime_non_copy_types;
         r.runtime_non_clone_types = self.runtime_non_clone_types;
         r.taint_sanitizer_callees = self.taint_sanitizer_callees;
+        r.never_returning = self.never_returning;
         r
     }
 }
@@ -124,6 +127,7 @@ impl Snapshot {
             runtime_non_copy_types: r.runtime_non_copy_types.iter().cloned().collect(),
             runtime_non_clone_types: r.runtime_non_clone_types.iter().cloned().collect(),
             taint_sanitizer_callees: r.taint_sanitizer_callees.iter().cloned().collect(),
+            never_returning: r.never_returning.clone(),
         }
     }
 
@@ -143,6 +147,7 @@ impl Snapshot {
         r.runtime_non_copy_types = self.runtime_non_copy_types.into_iter().collect();
         r.runtime_non_clone_types = self.runtime_non_clone_types.into_iter().collect();
         r.taint_sanitizer_callees = self.taint_sanitizer_callees.into_iter().collect();
+        r.never_returning = self.never_returning;
         r
     }
 }

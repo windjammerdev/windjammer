@@ -343,8 +343,9 @@ fn macro_forms_say_what_to_write() {
 fn predicted_move_explains_ownership_without_rust_terms() {
     // A value that cannot be copied (it holds a channel end): the compiler copies every other value that is
     // used again, so only such values reach WJ0007.
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/move_prediction/receiver_non_clone.wj");
-    let d = windjammer::check::moves::predicted_moves(&p);
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/move_prediction/receiver_non_clone.wj");
+    let d = windjammer::check::moves::refused_moves(&p);
     assert_eq!(d.len(), 1, "{d:?}");
     let d = &d[0];
     assert_eq!(d.code, "WJ0007");

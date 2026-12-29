@@ -1,0 +1,131 @@
+// oracle: check
+// A move is wrong when some path leads from it to a read: the next turn of a loop, the code behind a branch, the rest of
+// the same expression (WJ0007). The marked lines are the moves, and rustc refuses each (E0382).
+use std::sync::mpsc
+
+// It holds a channel end, so no copy of it exists.
+struct Inbox {
+    rx: mpsc::Receiver<int>,
+    seen: int,
+}
+
+fn fresh(n: int) -> Inbox {
+    let pair = mpsc::channel()
+    Inbox { rx: pair.1, seen: n }
+}
+
+fn drain(inbox: Inbox) -> int {
+    let r = inbox.rx
+    inbox.seen
+}
+
+fn list_in_every_turn() -> int {
+    let i = fresh(1)
+    let mut n = 0
+    for k in 0..2 {
+        let xs = [i] // WJ0007
+        n += xs.len() as int + k
+    }
+    n
+}
+
+fn list_in_a_for_header_in_every_turn() -> int {
+    let i = fresh(1)
+    let mut n = 0
+    for k in 0..2 {
+        for x in [i, fresh(k)] { // WJ0007
+            n += x.seen
+        }
+    }
+    n
+}
+
+fn inner_break_keeps_the_outer_loop() -> int {
+    let i = fresh(1)
+    let mut n = 0
+    for a in 0..3 {
+        for b in 0..3 {
+            if a + b == 3 {
+                n += drain(i) // WJ0007
+                break
+            }
+        }
+    }
+    n
+}
+
+fn moved_then_continued() -> int {
+    let i = fresh(1)
+    let mut n = 0
+    for k in 0..3 {
+        if k > 0 {
+            n += drain(i) // WJ0007
+            continue
+        }
+        n += 1
+    }
+    n
+}
+
+fn new_value_on_one_branch_only() -> int {
+    let mut i = fresh(1)
+    let mut n = 0
+    while n < 3 {
+        n += drain(i) // WJ0007
+        if n < 3 {
+            i = fresh(n)
+        }
+    }
+    n
+}
+
+fn moved_on_one_branch() -> int {
+    let i = fresh(1)
+    if i.seen > 0 {
+        println("${drain(i)}") // WJ0007
+    }
+    i.seen
+}
+
+fn read_after_the_loop() -> int {
+    let i = fresh(1)
+    let mut n = 0
+    loop {
+        n += 1
+        if n > 3 {
+            n += drain(i) // WJ0007
+            break
+        }
+    }
+    n + i.seen
+}
+
+fn read_later_in_the_expression() -> int {
+    let i = fresh(1)
+    drain(i) + i.seen // WJ0007
+}
+
+fn value_of_a_branch() -> int {
+    let i = fresh(1)
+    let j = fresh(2)
+    let k = if i.seen > 0 {
+        fresh(3)
+    } else {
+        j // WJ0007
+    }
+    k.seen + j.seen
+}
+
+fn local_of_a_closure() -> int {
+    let f = |k: int| {
+        let i = fresh(k)
+        drain(i) + i.seen // WJ0007
+    }
+    f(1)
+}
+
+fn main() {
+    println("${list_in_every_turn()} ${list_in_a_for_header_in_every_turn()} ${inner_break_keeps_the_outer_loop()}")
+    println("${new_value_on_one_branch_only()} ${moved_on_one_branch()} ${read_after_the_loop()}")
+    println("${read_later_in_the_expression()} ${value_of_a_branch()} ${local_of_a_closure()} ${moved_then_continued()}")
+}

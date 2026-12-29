@@ -60,6 +60,8 @@ pub struct IrPipeline {
     config: IrPipelineConfig,
     /// Session-shared stdlib tables; `None` computes them for this pipeline.
     stdlib: Option<std::sync::Arc<StdlibTables>>,
+    /// Publish `IrFunction::read_types`.
+    read_types: bool,
 }
 
 /// Result of lowering a module to IR.
@@ -122,12 +124,22 @@ impl IrPipeline {
     }
 
     pub fn with_config(config: IrPipelineConfig) -> Self {
-        Self { config, stdlib: None }
+        Self {
+            config,
+            stdlib: None,
+            read_types: false,
+        }
     }
 
     /// Use tables computed once for the whole session instead of rebuilding them per pipeline.
     pub fn with_stdlib_tables(mut self, tables: std::sync::Arc<StdlibTables>) -> Self {
         self.stdlib = Some(tables);
+        self
+    }
+
+    /// Publish the declared type of every read (`IrFunction::read_types`), for `use_after_move`.
+    pub fn with_read_types(mut self) -> Self {
+        self.read_types = true;
         self
     }
 
@@ -247,6 +259,13 @@ impl IrPipeline {
                 write_back_param_types(&fc, &result, ir_fn);
 
                 crate::ir::numeric_facts::publish(&fc, &result, ir_fn);
+                if self.read_types {
+                    ir_fn.read_types = fc
+                        .ident_uses
+                        .iter()
+                        .filter_map(|(at, var)| Some((*at, fc.static_types.get(var)?.clone())))
+                        .collect();
+                }
 
                 ir_fn.record_ownership_stage("solver");
 

@@ -480,6 +480,13 @@ pub(super) fn parse_one_rust_param_type(
     parse_owned_rust_type_name(ty)
 }
 
+/// The header declares the result `!`.
+pub(super) fn is_declared_never_returning(header: &str) -> bool {
+    header
+        .rsplit_once("->")
+        .is_some_and(|(_, result)| result.trim_start().starts_with('!'))
+}
+
 fn parse_return_type_after_params(after_params: &str) -> Option<Type> {
     let rest = after_params.trim();
     let rest = rest.strip_prefix("->")?.trim();

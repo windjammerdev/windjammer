@@ -2201,7 +2201,8 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
     let _ = sh("rm -rf " + quote(one_dir))
     fails = expect(status(bt[find(bt, "ib_correctness_bugs") as usize]) == "MISSING", "ib_correctness_bugs with a tracker that prints no JSON array is not MISSING", fails)
     // results-file schema: every fixture file follows the contract; a malformed one is reported
-    for dir in [green_dir, red_dir] {
+    let fixture_dirs = [green_dir, red_dir]
+    for dir in fixture_dirs {
         for f in fs.read_dir(dir + "/results").unwrap_or(Vec::new()) {
             let p = f.path()
             match parse(fs.read_to_string(p).unwrap_or("")) {

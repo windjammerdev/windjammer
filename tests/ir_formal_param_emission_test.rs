@@ -67,6 +67,7 @@ fn wrap(name: string) -> Holder {
         usize_conversions: Default::default(),
         use_widths: Default::default(),
         use_local_types: Default::default(),
+        read_types: Default::default(),
         last_uses: Default::default(),
         element_reads: Default::default(),
         field_copy_sites: Default::default(),

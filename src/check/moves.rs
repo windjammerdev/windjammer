@@ -1,26 +1,38 @@
-//! Uses after a move that rustc would reject (E0382, reported as WJ0007), found by `wj check` and therefore
-//! before an interpreted run.
+//! The oracle of the move check: uses after a move read from the Rust the compiler generates for a file (in-process,
+//! no cargo; `ir::explain::moves`). `wj check` decides them from the IR (`used_after_move`, ADR-0030); this reader is
+//! kept for one release so a test can show that the IR verdict loses nothing (`tests/move_prediction_test.rs`).
 //!
-//! The interpreter copies values, so a program that uses a value after moving it runs interpreted and
-//! fails only when built. The prediction reads the Rust the compiler generates for the file (in-process,
-//! no cargo; `ir::explain::moves`), so it follows the compiler's own decisions about receivers, formals,
-//! clones and `Copy` types (ADR-0030). It runs in the per-file analysis phase, so the check cache keeps its
-//! result. A file the generator cannot handle on its own is skipped.
+//! The generated text itself is still made here for the width prediction and for WJ0016 (`borrow_moves`). A file the
+//! generator cannot handle on its own is skipped.
 
 use crate::diagnostics::{Diagnostic, Span};
 use crate::ir::explain::moves::{Move, MoveKind};
 use crate::program_analysis::{FileKey, Mode, ProgramAnalysis};
 
-pub use super::test_api::predicted_moves;
+pub use super::test_api::{predicted_moves, refused_moves};
 
-/// WJ0007 diagnostics for one parsed file.
-pub fn predict(program: &crate::parser::Program<'static>, source: &str, file: &str, session: &ProgramAnalysis) -> Vec<Diagnostic> {
+/// The oracle's WJ0007 diagnostics for one parsed file (the checker's own are `used_after_move`).
+pub(super) fn predict(
+    program: &crate::parser::Program<'static>,
+    source: &str,
+    file: &str,
+    session: &ProgramAnalysis,
+) -> Vec<Diagnostic> {
+    generate_shared(program, source, file, session)
+        .map_or_else(Vec::new, |rust| predict_from(&rust, source, file))
+}
+
+/// Generates the file's Rust, keeps it for the width trigger, and reports the fields it moves out of a borrow (WJ0016).
+pub(super) fn generated_borrow_moves(
+    program: &crate::parser::Program<'static>,
+    source: &str,
+    file: &str,
+    session: &ProgramAnalysis,
+) -> Vec<Diagnostic> {
     let rust = generate_shared(program, source, file, session);
     remember(file, source, &rust);
     rust.map_or_else(Vec::new, |rust| {
-        let mut out = predict_from(&rust, source, file);
-        out.extend(super::borrow_moves::predict(program, &rust, source, file));
-        out
+        super::borrow_moves::predict(program, &rust, source, file)
     })
 }
 
