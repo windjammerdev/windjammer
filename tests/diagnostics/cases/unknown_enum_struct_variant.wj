@@ -6,8 +6,10 @@ enum Shape {
 
 fn main() {
     let s = Shape::Triangle { side: 3 }
+//~@20+8 ERROR WJ0030 enum `Shape` has no variant named `Triangle`
     match s {
         Shape::Circle { radius } => println("${radius}"),
         Shape::Square { side } => println("${side}"),
     }
 }
+// oracle: check
