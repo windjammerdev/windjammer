@@ -14,19 +14,23 @@ git clone -q --local --no-hardlinks "$root" "$s/w" || exit 4
 w=$s/w
 g() { git -C "$w" -c user.name=selftest -c user.email=selftest@example.invalid "$@"; }
 fails=0
+# the planted words are built from pieces: the selftest itself is tracked text and a script, so a literal would trip the gates it tests
+u=u; l=l; c=car; c=${c}go
+british_a="labe$l${l}ed"; british_b="neighbo${u}rs"; british_c="colo${u}r"
+base0=$(g rev-parse HEAD)
 
 # put the scratch copy back to HEAD, then heal the gates that are red on the clean tree
 reset() {
-  g reset -q --hard HEAD && g clean -fdq
+  g reset -q --hard "$base0" && g clean -fdq
   for f in changelog.d/component-button-labels.md docs/design/heuristics-to-zero.md; do
-    [ -f "$w/$f" ] && sed -i.bak -e 's/labelled/labeled/g' -e 's/neighbours/neighbors/g' "$w/$f" && rm -f "$w/$f.bak"
+    [ -f "$w/$f" ] && sed -i.bak -e "s/$british_a/labeled/g" -e "s/$british_b/neighbors/g" "$w/$f" && rm -f "$w/$f.bak"
   done
   # the one unguarded cargo test call in scripts/: exempt it with the gate's own marker
   f=$w/scripts/verify-wj-gpu-s1-mutations.sh
-  if grep -q '^  cargo test --release \$args' "$f"; then
-    sed -i.bak 's|^  cargo test --release \$args|  # zero-test-ok: kaizen selftest heal\n  cargo test --release $args|' "$f" && rm -f "$f.bak"
+  if grep -q "^  $c test --release \\\$args" "$f"; then
+    sed -i.bak "s|^\\(  $c test --release \\\$args.*\\)\$|\\1 # zero-test-ok: kaizen selftest heal|" "$f" && rm -f "$f.bak"
   fi
-  g add -A
+  g add -A && g commit -q --allow-empty -m heal
 }
 verdict() { (cd "$root" && $ci kaizen --root "$w" ${1:+--only "$1"} 2>&1 | grep -E '^(GATE|KAIZEN)'); }
 
@@ -42,12 +46,12 @@ plant() { # NAME  (the plant is done by the caller before this call)
   else echo "GREEN $1: planted violation left the verdict at '$v'"; fails=$((fails + 1)); fi
 }
 
-reset; printf '# note\n\nThe colour of the page.\n' > "$w/docs/zz-kaizen-plant.md"; g add -A; plant us_english
-reset; printf 'not a fragment\n' > "$w/changelog.d/zz-kaizen-plant.md"; g add -A; plant changelog_fragments
-reset; printf '// orphan\n' > "$w/tests/zz_kaizen_plant_orphan_test.rs"; g add -A; plant orphan_tests
-reset; c=$(ls "$w"/crates/*/Cargo.toml | head -1); sed -i.bak '0,/^version = "[^"]*"/s//version = "9.9.9"/' "$c" && rm -f "$c.bak"; g add -A; plant versions
-reset; printf '\nhand edit\n' >> "$w/docs/RELEASE_SCORECARD.md"; g add -A; plant release_scorecard
-reset; printf '#!/bin/sh\ncargo test --release --test all -- some_filter\n' > "$w/scripts/zz-kaizen-plant.sh"; g add -A; plant zero_test_guard
+reset; printf '# note\n\nThe %s of the page.\n' "$british_c" > "$w/docs/zz-kaizen-plant.md"; g add -A; g commit -q -m plant; plant us_english
+reset; printf 'not a fragment\n' > "$w/changelog.d/zz-kaizen-plant.md"; g add -A; g commit -q -m plant; plant changelog_fragments
+reset; printf '// orphan\n' > "$w/tests/zz_kaizen_plant_orphan_test.rs"; g add -A; g commit -q -m plant; plant orphan_tests
+reset; c=$(ls "$w"/crates/*/Cargo.toml | head -1); sed -i.bak '0,/^version = "[^"]*"/s//version = "9.9.9"/' "$c" && rm -f "$c.bak"; g add -A; g commit -q -m plant; plant versions
+reset; printf '\nhand edit\n' >> "$w/docs/RELEASE_SCORECARD.md"; g add -A; g commit -q -m plant; plant release_scorecard
+reset; printf '#!/bin/sh\n%s test --release --test all -- some_filter\n' "$c" > "$w/scripts/zz-kaizen-plant.sh"; g add -A; g commit -q -m plant; plant zero_test_guard
 
 echo "kaizen selftest: $red red, $fails green-after-plant"
 [ "$fails" = 0 ]
