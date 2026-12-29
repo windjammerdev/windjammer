@@ -232,12 +232,19 @@ mod tests {
         assert!(password_hash_is_argon2id(&h));
         assert!(verify_password("correct horse", &h).unwrap());
         assert!(!verify_password("wrong", &h).unwrap());
-        assert_ne!(h, hash_password_argon2id("correct horse").unwrap(), "random salt");
+        assert_ne!(
+            h,
+            hash_password_argon2id("correct horse").unwrap(),
+            "random salt"
+        );
         #[cfg(not(target_arch = "wasm32"))]
         {
             let legacy = bcrypt::hash("pw", 4).unwrap();
             assert!(!password_hash_is_argon2id(&legacy));
-            assert!(verify_password("pw", &legacy).unwrap(), "verify_password still accepts bcrypt");
+            assert!(
+                verify_password("pw", &legacy).unwrap(),
+                "verify_password still accepts bcrypt"
+            );
         }
     }
 

@@ -9,12 +9,12 @@ use crate::caps;
 use crate::caps_core::grant::{Denial, Grant};
 use crate::caps_core::kind::EffectKind;
 #[cfg(all(feature = "net", not(target_arch = "wasm32")))]
-use crate::http::Response;
-use crate::{env, fs, process, random};
-#[cfg(all(feature = "net", not(target_arch = "wasm32")))]
 use crate::http;
+#[cfg(all(feature = "net", not(target_arch = "wasm32")))]
+use crate::http::Response;
 #[cfg(feature = "datetime")]
 use crate::time;
+use crate::{env, fs, process, random};
 use std::path::Path;
 
 fn fault(d: Denial) -> ! {
