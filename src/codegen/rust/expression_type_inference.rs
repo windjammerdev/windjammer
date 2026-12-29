@@ -584,10 +584,16 @@ impl<'ast> CodeGenerator<'ast> {
             // not from treating bare literals as i32 (that split `year % 400` → i64 % i32).
             // NUM-LITERAL-WIDTH: a width the solver fixed is the literal's type, the one it is printed at (`1_u64`),
             // so a binding of a list or tuple of such literals, and a copy of that binding, has that type too.
-            Expression::Literal { value: Literal::Int(_), .. } => self
+            Expression::Literal {
+                value: Literal::Int(_),
+                ..
+            } => self
                 .current_ir_function
                 .as_ref()
-                .and_then(|f| f.literal_widths.get(&crate::ir::numeric_defaults::literal_key(expr)?))
+                .and_then(|f| {
+                    f.literal_widths
+                        .get(&crate::ir::numeric_defaults::literal_key(expr)?)
+                })
                 .and_then(crate::codegen::rust::solver_widths::int_width_as_type)
                 .or_else(|| Some(Type::Int)),
             Expression::Literal { value, .. } => Self::literal_type(value),

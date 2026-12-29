@@ -62,13 +62,25 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 // `p.0` of a value with no declared type (a local bound to a list of tuple literals, its element):
                 // field 0 of the value's class, so a width a use fixes on the read reaches the tuple literal's
                 // field, and the reverse. A value of a declared type keeps the declared path above.
-                Expression::FieldAccess { field, .. } if field.parse::<u8>().is_ok() && self.static_type(object).is_none() => {
+                Expression::FieldAccess { field, .. }
+                    if field.parse::<u8>().is_ok() && self.static_type(object).is_none() =>
+                {
                     let i = field.parse::<u8>().expect("checked above");
                     self.cs.add_because(
-                        Constraint::HasPart(obj_var, crate::ir::constraints::Part::Field(i), field_var),
-                        origin("NUM-TUPLE", format!("`.{}` reads field {} of the tuple", field, i), &expr.location()),
+                        Constraint::HasPart(
+                            obj_var,
+                            crate::ir::constraints::Part::Field(i),
+                            field_var,
+                        ),
+                        origin(
+                            "NUM-TUPLE",
+                            format!("`.{}` reads field {} of the tuple", field, i),
+                            &expr.location(),
+                        ),
                     );
-                    self.numeric_unmodelled.tuple_projections.push((obj_var, field_var));
+                    self.numeric_unmodelled
+                        .tuple_projections
+                        .push((obj_var, field_var));
                 }
                 _ => self.numeric_unmodelled.unknown_fields.push(field_var),
             },

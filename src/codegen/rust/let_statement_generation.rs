@@ -740,7 +740,8 @@ impl<'ast> CodeGenerator<'ast> {
                     value,
                     Expression::MethodCall { .. } | Expression::MacroInvocation { .. }
                 );
-                let needs_collection_ascription_sv = !type_inferred_from_context && !self.let_value_is_scalar(value)
+                let needs_collection_ascription_sv = !type_inferred_from_context
+                    && !self.let_value_is_scalar(value)
                     && !Self::let_value_is_binding_copy(value)
                     && var_name.is_some_and(|vn| {
                         self.local_var_types.get(vn).is_some_and(|ty| {
@@ -1162,12 +1163,13 @@ impl<'ast> CodeGenerator<'ast> {
             } else {
                 // E0282: Emit type ascription for collection types inferred from
                 // forward-scanned .push()/.insert() usage
-                let needs_collection_ascription = !Self::let_value_is_binding_copy(value) && var_name.is_some_and(|vn| {
-                    self.local_var_types.get(vn).is_some_and(|ty| {
-                        matches!(ty, Type::Vec(_) | Type::Parameterized(_, _))
-                            && self.collection_ascription_is_valid(ty)
-                    })
-                });
+                let needs_collection_ascription = !Self::let_value_is_binding_copy(value)
+                    && var_name.is_some_and(|vn| {
+                        self.local_var_types.get(vn).is_some_and(|ty| {
+                            matches!(ty, Type::Vec(_) | Type::Parameterized(_, _))
+                                && self.collection_ascription_is_valid(ty)
+                        })
+                    });
                 let ascription_start = output.len(); if needs_collection_ascription {
                     let vn = var_name.unwrap();
                     let ty = self.local_var_types.get(vn).unwrap().clone();

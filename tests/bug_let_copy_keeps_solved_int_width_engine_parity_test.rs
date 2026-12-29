@@ -30,7 +30,11 @@ fn interpreted(dir: &Path) -> String {
         .arg(dir.join("main.wj"))
         .output()
         .expect("wj run --interpret");
-    assert!(o.status.success(), "interpreter failed:\n{}", String::from_utf8_lossy(&o.stderr));
+    assert!(
+        o.status.success(),
+        "interpreter failed:\n{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
     String::from_utf8_lossy(&o.stdout).to_string()
 }
 
@@ -46,7 +50,11 @@ fn compiled(dir: &Path) -> String {
         .args(["--no-cargo", "--no-lint"])
         .output()
         .expect("wj build");
-    assert!(b.status.success(), "wj build failed:\n{}", String::from_utf8_lossy(&b.stderr));
+    assert!(
+        b.status.success(),
+        "wj build failed:\n{}",
+        String::from_utf8_lossy(&b.stderr)
+    );
     let main_rs = fs::read_to_string(out.join("main.rs")).expect("main.rs");
     let bin = tmp.path().join("prog");
     let c = Command::new("rustc")

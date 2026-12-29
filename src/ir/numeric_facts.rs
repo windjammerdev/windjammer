@@ -109,9 +109,16 @@ fn held_classes(fc: &FunctionConstraints, result: &SolverResult) -> BTreeSet<u32
         held.extend(view.class(v));
     }
     // NUM-TUPLE: a field read of a value that is not a tuple by construction is a field of unknown type.
-    let tuple_classes: BTreeSet<u32> = u.tuple_values.iter().filter_map(|v| view.class(*v)).collect();
+    let tuple_classes: BTreeSet<u32> = u
+        .tuple_values
+        .iter()
+        .filter_map(|v| view.class(*v))
+        .collect();
     for &(object, field) in &u.tuple_projections {
-        if view.class(object).is_none_or(|c| !tuple_classes.contains(&c)) {
+        if view
+            .class(object)
+            .is_none_or(|c| !tuple_classes.contains(&c))
+        {
             held.extend(view.class(field));
         }
     }
