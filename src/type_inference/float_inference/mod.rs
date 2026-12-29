@@ -18,6 +18,9 @@ pub struct ExprId {
     /// Optional source location for debugging (may be duplicate within file)
     pub line: usize,
     pub col: usize,
+    /// How many expressions nested in this one end at the same token (0 for a leaf). A node and its trailing
+    /// operand share `line` and `col`; with `depth` the three name one node. The float inference keeps 0.
+    pub depth: usize,
 }
 
 /// Float type (f32 or f64)
@@ -548,6 +551,7 @@ mod hashmap_match_float_tests {
                 file_id: 2,
                 line: 37,
                 col: 9,
+                depth: 0,
             },
             FloatType::F32,
         );
@@ -577,6 +581,7 @@ mod hashmap_match_float_tests {
                 file_id: 3,
                 line: 37,
                 col: 9,
+                depth: 0,
             },
             FloatType::F32,
         );
