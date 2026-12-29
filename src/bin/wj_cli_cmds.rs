@@ -144,8 +144,21 @@ fn cmd_mcp_bind(server: &str, tools: Option<std::path::PathBuf>, stdio: Option<S
 }
 
 /// `wj run --pair-list FILE`: run every listed program interpreted and exit with the batch status.
-fn run_pair_list_and_exit(list: &std::path::Path, (hash_seed, sched_seed): (u64, u64), no_jit: bool, jit_loop_hot: Option<u32>, caps: String) -> ! {
-    let opts = windjammer::interpreter::runner::RunOptions { hash_seed, sched_seed, no_jit, jit_loop_hot, caps_mode: caps, ..Default::default() };
+fn run_pair_list_and_exit(
+    list: &std::path::Path,
+    (hash_seed, sched_seed): (u64, u64),
+    no_jit: bool,
+    jit_loop_hot: Option<u32>,
+    caps: windjammer::interpreter::caps::CapsSetting,
+) -> ! {
+    let opts = windjammer::interpreter::runner::RunOptions {
+        hash_seed,
+        sched_seed,
+        no_jit,
+        jit_loop_hot,
+        caps_mode: caps,
+        ..Default::default()
+    };
     std::process::exit(windjammer::interpreter::runner::run_pair_list(list, opts))
 }
 

@@ -1,5 +1,6 @@
 //! Persistent REPL session: definitions and `let` bindings survive between inputs.
 
+use super::caps::CapsSetting;
 use super::engine::Interpreter;
 use super::error::{ErrorKind, RuntimeError};
 use super::loader::parse_source;
@@ -81,7 +82,7 @@ fn new_repl_interpreter(scratch: Option<&super::caps::Scratch>) -> Interpreter {
     let mut it = Interpreter::new();
     it.guard_stack();
     let here = std::env::current_dir().unwrap_or_default().join("repl.wj");
-    if let Ok(gate) = super::caps::gate_for_run(&here, false, &[], false, "") {
+    if let Ok(gate) = super::caps::gate_for_run(&here, false, &[], false, CapsSetting::default()) {
         it.set_caps(gate.map(|g| {
             let g = g.for_tests();
             match scratch {

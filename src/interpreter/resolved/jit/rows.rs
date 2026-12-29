@@ -26,6 +26,8 @@ use crate::interpreter::int::IntTy;
 use crate::interpreter::value::{FloatTy, Value};
 use std::rc::Rc;
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 /// One row view (`Ctx::rows`), read by machine code.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -107,7 +109,7 @@ pub(crate) unsafe extern "C" fn row_build(c: *mut Ctx, slot: i64, shape: i64, id
     let at = slot as usize % ROWS;
     let key = row_key(slot as usize, idx as usize);
     ctx.row_credit += CREDIT_PER_MISS;
-    if ctx.rows[at].key == key || unsafe { (*ctx.it).fast_off("rowview") } {
+    if ctx.rows[at].key == key || unsafe { (*ctx.it).fast_off(FastPath::RowView) } {
         return 0;
     }
     let plan = unsafe { &*(shape as *const RowPlan) };
@@ -119,9 +121,9 @@ pub(crate) unsafe extern "C" fn row_build(c: *mut Ctx, slot: i64, shape: i64, id
     tbl.clear();
     let credit = ctx.row_credit;
     // test-only mutant `rowshared` (debug builds): an element someone else also holds gets a view too
-    let shared_ok = super::kinds::mutant(unsafe { &*ctx.it }, "rowshared");
+    let shared_ok = super::kinds::mutant(unsafe { &*ctx.it }, Mutant::RowShared);
     // test-only mutant `f32cellfill` (debug builds): a view over an f32 cell that does not hold an f32
-    let unrounded_ok = super::kinds::mutant(unsafe { &*ctx.it }, "f32cellfill");
+    let unrounded_ok = super::kinds::mutant(unsafe { &*ctx.it }, Mutant::F32CellFill);
     let built = unsafe { super::rt::with_value_mut(c, slot, |v| fill(v, shape, credit, &mut tbl, shared_ok, unrounded_ok)) };
     // SAFETY: as above (the helper call is over).
     let ctx = unsafe { &mut *c };
@@ -179,11 +181,16 @@ unsafe fn row_build_nested(c: *mut Ctx, slot: i64, plan: &RowPlan, key: i64) -> 
     tbl.clear();
     let credit = ctx.row_credit;
     // test-only mutant `nestshare` (debug builds): a nested struct someone else also holds is viewed too
-    let shared_ok = super::kinds::mutant(unsafe { &*ctx.it }, "nestshare");
+    let shared_ok = super::kinds::mutant(unsafe { &*ctx.it }, Mutant::NestShare);
     // test-only mutants (debug builds): `f32cellfill` as in `row_build`; `nestcellfill` leaves the requirement out of
     // `fill_nested` alone
-    let unrounded_ok = super::kinds::mutant(unsafe { &*ctx.it }, "f32cellfill") || super::kinds::mutant(unsafe { &*ctx.it }, "nestcellfill");
-    let built = unsafe { super::rt::with_value_mut(c, slot, |v| fill_nested(v, plan, credit, &mut tbl, shared_ok, unrounded_ok)) };
+    let unrounded_ok = super::kinds::mutant(unsafe { &*ctx.it }, Mutant::F32CellFill)
+        || super::kinds::mutant(unsafe { &*ctx.it }, Mutant::NestCellFill);
+    let built = unsafe {
+        super::rt::with_value_mut(c, slot, |v| {
+            fill_nested(v, plan, credit, &mut tbl, shared_ok, unrounded_ok)
+        })
+    };
     // SAFETY: as above (the helper call is over).
     let ctx = unsafe { &mut *c };
     if built {

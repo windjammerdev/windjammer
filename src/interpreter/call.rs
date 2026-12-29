@@ -12,6 +12,8 @@ use crate::source_map::Location;
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 pub(crate) enum Resolved {
     Func(Rc<FuncDef>),
     Const(usize, String),
@@ -403,9 +405,13 @@ impl Interpreter {
     /// parameter the callee only reads was rebuilt by `coerce` at every call (O(n) each). The local is retagged once.
     /// Soundness: `docs/design/interp-soundness/vecretag.md`.
     fn retag_local_arg(&mut self, a: &Expression<'_>, formal: Option<&Type>) {
-        let Expression::Identifier { name, .. } = a else { return };
-        let Some(to) = formal.and_then(super::resolved::vec_retag) else { return };
-        if self.fast_off("vecretag") {
+        let Expression::Identifier { name, .. } = a else {
+            return;
+        };
+        let Some(to) = formal.and_then(super::resolved::vec_retag) else {
+            return;
+        };
+        if self.fast_off(FastPath::VecRetag) {
             return;
         }
         let Some(slot) = self.lookup_var(name) else { return };
@@ -1281,7 +1287,7 @@ impl Interpreter {
             // still mention `self` (implicit receiver), so bind it. A body that writes `self.x` changes
             // the receiver, as the compiled `&mut self` does: it gets the receiver's place.
             // (test-only mutant `implicitself`, debug builds: the receiver by value again)
-            let by_value = cfg!(debug_assertions) && self.jit_mutant.as_deref() == Some("implicitself");
+            let by_value = self.mutant(Mutant::ImplicitSelf);
             let self_val = match place {
                 Some(p) if self.self_mutation(f) && !by_value => {
                     drop(recv);

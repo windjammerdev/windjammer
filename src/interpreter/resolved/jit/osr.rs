@@ -23,6 +23,8 @@ use cranelift_module::Module;
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 /// Classifications compiled per loop before it is given up.
 const MAX_SIGS: usize = 4;
 /// Failed checks (not `break`/`return`/the loop's end) after which a unit is given up.
@@ -119,7 +121,7 @@ pub(crate) fn enter(it: &mut Interpreter, b: usize, site: &OsrSite) -> R<bool> {
 /// prologue). `Ok(true)`: the body ran to its end (or failed/returned as the closure engine would have: `Err`);
 /// `Ok(false)`: nothing ran.
 pub(crate) fn enter_body(it: &mut Interpreter, b: usize, site: &OsrSite) -> R<bool> {
-    if it.fast_off("fnunit") || params_alias(it, b, site) {
+    if it.fast_off(FastPath::FnUnit) || params_alias(it, b, site) {
         site.cool();
         return Ok(false);
     }
@@ -207,7 +209,7 @@ pub(crate) fn enter_for(it: &mut Interpreter, b: usize, site: &OsrSite, i: i128,
         if let Some(p) = pending {
             // test-only mutant `gpudropcompare` (debug builds): the comparison never completes, as when the CPU
             // unit side-exits; the launch must then stay uncounted towards the full comparisons
-            if !it.mutant("gpudropcompare") {
+            if !it.mutant(Mutant::GpuDropCompare) {
                 super::gpu_launch::compare(it, b, site, p);
             }
         }
@@ -288,7 +290,7 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
         return None;
     }
     let reg = site.reg.upgrade()?;
-    let args = !it.mutant("noargnames");
+    let args = !it.mutant(Mutant::NoArgNames);
     let refs = site.units.borrow_mut().refs.get_or_insert_with(|| Rc::new(collect(site, args))).clone();
     // the classification a unit was compiled for, checked in place (no class is built on the way in)
     let found = site.units.borrow().list.iter().find(|e| sig_is(it, b, &reg, &refs, counter, &e.sig)).map(|e| e.unit.clone());
@@ -424,7 +426,7 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     }
     // an inlined step call stands for a frame too: the real call checks the depth before the callee runs
     // (test-only mutant `stepinlnoroom`, debug builds: a unit that inlines a step call skips the check)
-    let stepinl = unit.plan.stepinl && !it.mutant("stepinlnoroom");
+    let stepinl = unit.plan.stepinl && !it.mutant(Mutant::StepInlNoRoom);
     if (unit.plan.inlines || unit.plan.pureinl || stepinl) && !it.stack_room(INLINE_STACK) {
         it.fast.stackrefused += 1;
         return None; // the frames inlined calls stand for might not fit: the closures check

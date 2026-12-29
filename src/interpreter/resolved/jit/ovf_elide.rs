@@ -72,6 +72,8 @@ use crate::interpreter::resolved::osr::SlotKind;
 use crate::parser::{BinaryOp, CompoundOp, Expression, Literal, Pattern, Statement, UnaryOp};
 use cranelift_codegen::ir::InstBuilder;
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 /// The loop's bound: a local, an unsuffixed integer literal, or `v.len()` of a local `v`.
 #[derive(Clone, Copy)]
 enum Bound {
@@ -96,29 +98,39 @@ impl Lo<'_, '_> {
     /// forgets it after the body).
     pub(super) fn ovf_enter(&mut self, cond: E, body: &'static [S]) -> usize {
         let mark = self.ovf.len();
-        if self.it.fast_off("ovfelide") {
+        if self.it.fast_off(FastPath::OvfElide) {
             return mark;
         }
-        let Some(c) = candidate(self.it, cond, body) else { return mark };
-        let Some(Bind::Var(id)) = self.lookup(c.name).cloned() else { return mark };
-        let Ty::Int(t) = self.vars[id].ty else { return mark };
-        if !WIDTHS.contains(&t) || !self.unshared(id, "ovfboxed") {
+        let Some(c) = candidate(self.it, cond, body) else {
+            return mark;
+        };
+        let Some(Bind::Var(id)) = self.lookup(c.name).cloned() else {
+            return mark;
+        };
+        let Ty::Int(t) = self.vars[id].ty else {
+            return mark;
+        };
+        if !WIDTHS.contains(&t) || !self.unshared(id, Mutant::OvfBoxed) {
             return mark;
         }
-        let any = mutant(self.it, "ovfwidth");
+        let any = mutant(self.it, Mutant::OvfWidth);
         // a length bound is at most `isize::MAX`: it covers the 64-bit counters (`ovflen64`: any width)
-        let wide = mutant(self.it, "ovflen64") || matches!(t, IntTy::Lit | IntTy::I64 | IntTy::Isize | IntTy::Usize);
+        let wide = mutant(self.it, Mutant::OvfLen64)
+            || matches!(t, IntTy::Lit | IntTy::I64 | IntTy::Isize | IntTy::Usize);
         let ok = match c.bound {
             Bound::Var(e) => matches!(self.lookup(e), Some(Bind::Var(b)) if any || self.vars[*b].ty == Ty::Int(t) || (wide && self.ovf_len.contains(b))),
             Bound::Lit(k) => any || (k as i128) <= t.max(),
             // lowered by `lower_expr.rs::method` only for a `Vec` handle: the runtime `len`, which leaves on anything else
-            Bound::Len(v) => wide && (mutant(self.it, "ovflenvec") || matches!(self.lookup(v), Some(Bind::Handle(_, Class::Vec(_))))),
+            Bound::Len(v) => {
+                wide && (mutant(self.it, Mutant::OvfLenVec)
+                    || matches!(self.lookup(v), Some(Bind::Handle(_, Class::Vec(_)))))
+            }
         };
         if ok {
             self.ovf.push((c.inc as *const _ as usize, id));
             // `ovfnxtcond`: active in the condition too
-            if !self.it.fast_off("nextelide") {
-                self.nxt.push((mark, mutant(self.it, "ovfnxtcond")));
+            if !self.it.fast_off(FastPath::NextElide) {
+                self.nxt.push((mark, mutant(self.it, Mutant::OvfNxtCond)));
             }
         }
         mark
@@ -135,7 +147,7 @@ impl Lo<'_, '_> {
     /// Statement `s` is about to be lowered: when it is a noted increment, its counter's `j + 1` keeps its check from
     /// here on (test-only mutant `ovfnxttop`: it does not).
     pub(super) fn ovf_next_stmt(&mut self, s: S) {
-        if self.nxt.is_empty() || mutant(self.it, "ovfnxttop") {
+        if self.nxt.is_empty() || mutant(self.it, Mutant::OvfNxtTop) {
             return;
         }
         let key = s as *const _ as usize;
@@ -173,15 +185,31 @@ impl Lo<'_, '_> {
     /// refuses; a typed `let` of any call is refused: `lower.rs`, `Statement::Let`). Test-only mutants: `ovflenmut` (a `let mut` too), `ovflenname` (any method
     /// named `len`, however it was lowered), `ovflenany` (any value).
     pub(super) fn ovf_len_let(&mut self, id: usize, s: S, len_call: Option<E>) {
-        let Statement::Let { pattern, mutable, value, .. } = s else { return };
-        let fixed = (!*mutable && matches!(pattern, Pattern::Identifier(_))) || mutant(self.it, "ovflenmut");
+        let Statement::Let {
+            pattern,
+            mutable,
+            value,
+            ..
+        } = s
+        else {
+            return;
+        };
+        let fixed = (!*mutable && matches!(pattern, Pattern::Identifier(_)))
+            || mutant(self.it, Mutant::OvfLenMut);
         let is_len = match value {
-            Expression::MethodCall { object, method, arguments, type_args: None, .. } if method == "len" && arguments.is_empty() => {
-                len_call.is_some_and(|o| std::ptr::eq(o, *object)) || mutant(self.it, "ovflenname")
+            Expression::MethodCall {
+                object,
+                method,
+                arguments,
+                type_args: None,
+                ..
+            } if method == "len" && arguments.is_empty() => {
+                len_call.is_some_and(|o| std::ptr::eq(o, *object))
+                    || mutant(self.it, Mutant::OvfLenName)
             }
             _ => false,
         };
-        let len = is_len || mutant(self.it, "ovflenany");
+        let len = is_len || mutant(self.it, Mutant::OvfLenAny);
         if fixed && len && self.vars[id].ty == Ty::Int(IntTy::Usize) {
             self.ovf_len.push(id);
         }
@@ -209,7 +237,7 @@ impl Lo<'_, '_> {
     }
 
     /// Variable `id` is a local of a known slot that is not a walker slot (test-only mutant `any`: any slot).
-    pub(super) fn unshared(&self, id: usize, any: &str) -> bool {
+    pub(super) fn unshared(&self, id: usize, any: Mutant) -> bool {
         let slot = self.vars[id].slot;
         if mutant(self.it, any) {
             return true;
@@ -227,12 +255,20 @@ impl Lo<'_, '_> {
 
 /// The first `j < e` conjunct of `cond` whose increment the body's syntax allows to elide.
 fn candidate(it: &Interpreter, cond: E, body: &'static [S]) -> Option<Cand> {
-    let m = |n: &str| mutant(it, n);
+    let m = |n: Mutant| mutant(it, n);
     let mut cs = Vec::new();
-    conjuncts(cond, m("ovfor"), &mut cs);
+    conjuncts(cond, m(Mutant::OvfOr), &mut cs);
     for c in cs {
-        let Expression::Binary { left: Expression::Identifier { name, .. }, op, right, .. } = c else { continue };
-        if !(*op == BinaryOp::Lt || (*op == BinaryOp::Le && m("ovfle"))) {
+        let Expression::Binary {
+            left: Expression::Identifier { name, .. },
+            op,
+            right,
+            ..
+        } = c
+        else {
+            continue;
+        };
+        if !(*op == BinaryOp::Lt || (*op == BinaryOp::Le && m(Mutant::OvfLe))) {
             continue;
         }
         let bound = match right {
@@ -246,8 +282,15 @@ fn candidate(it: &Interpreter, cond: E, body: &'static [S]) -> Option<Cand> {
             _ => continue,
         };
         let name = name.as_str();
-        let Some(inc) = find_inc(body, name, m("ovfstep"), m("ovftop")) else { continue };
-        let scan = Scan { name, inc: Some(inc), defs: !m("ovfdefs"), alias: !m("ovfalias") };
+        let Some(inc) = find_inc(body, name, m(Mutant::OvfStep), m(Mutant::OvfTop)) else {
+            continue;
+        };
+        let scan = Scan {
+            name,
+            inc: Some(inc),
+            defs: !m(Mutant::OvfDefs),
+            alias: !m(Mutant::OvfAlias),
+        };
         if scan.expr(cond) && scan.block(body) {
             return Some(Cand { inc, name, bound });
         }

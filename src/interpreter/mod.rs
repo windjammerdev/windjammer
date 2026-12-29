@@ -49,6 +49,7 @@ mod iter;
 mod scalar_pipe;
 mod locks;
 mod moves;
+pub mod mutants;
 mod native;
 pub mod loader;
 mod ops;

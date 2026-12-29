@@ -16,6 +16,8 @@ use crate::interpreter::place::{deref_value, strip_refs};
 use crate::interpreter::value::Value;
 use crate::parser::{Expression, MatchArm, Pattern, Statement, UnaryOp};
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 struct Arm {
     pat: &'static Pattern<'static>,
     /// The arm's bindings: name -> slot.
@@ -52,7 +54,7 @@ pub(super) fn match_stmt(cx: &mut Cx, value: E, arms: &'static [MatchArm<'static
     let lookup = super::mapfast::map_get(cx, value);
     let opt_arms = lookup.is_some() && arms.iter().all(|a| opt_arm(cx.it, cx.module, a).is_some());
     let scrut = raw(cx, value)?.0;
-    let mut by_ref = cx.it.fast_off("matchval");
+    let mut by_ref = cx.it.fast_off(FastPath::MatchVal);
     let mut compiled = Vec::with_capacity(arms.len());
     for arm in arms {
         cx.enter();
@@ -63,9 +65,21 @@ pub(super) fn match_stmt(cx: &mut Cx, value: E, arms: &'static [MatchArm<'static
         names.retain(|n| !value_pattern(cx.it, cx.module, &arm.pattern, n));
         // a map lookup's arm that only reads its binding keeps it unboxed (unless the body still
         // needs a box, which the compile fixpoint then gives it)
-        let unboxed = opt_arms && !cx.it.fast_off("unboxed") && reads_only(arm.body, &names);
-        let slots: Vec<(&'static str, usize)> =
-            names.into_iter().map(|n| (n, if unboxed { cx.declare_local(n) } else { cx.declare_boxed(n) })).collect();
+        let unboxed =
+            opt_arms && !cx.it.fast_off(FastPath::Unboxed) && reads_only(arm.body, &names);
+        let slots: Vec<(&'static str, usize)> = names
+            .into_iter()
+            .map(|n| {
+                (
+                    n,
+                    if unboxed {
+                        cx.declare_local(n)
+                    } else {
+                        cx.declare_boxed(n)
+                    },
+                )
+            })
+            .collect();
         let plain = unboxed && slots.iter().all(|(_, s)| !cx.is_boxed(*s));
         let guard = match arm.guard {
             Some(g) => Some(expr_eval(cx, g)?.code()),
@@ -186,7 +200,7 @@ fn opt_arm(it: &Interpreter, module: usize, arm: &MatchArm<'static>) -> Option<O
 /// The first arm `found` matches, run as the generic path runs it (binding boxed, released after).
 fn opt_match(it: &mut Interpreter, b: usize, arms: &[Arm], kinds: &[Opt], found: Option<Value>) -> R {
     // test-only mutant (debug builds): `Some(_)` no longer matches, so the corpus must notice
-    let wild = !(cfg!(debug_assertions) && it.jit_mutant.as_deref() == Some("mapget"));
+    let wild = !it.mutant(Mutant::MapGet);
     for (arm, k) in arms.iter().zip(kinds) {
         match (k, &found) {
             (Opt::Any, _) | (Opt::None, None) => {}

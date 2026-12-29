@@ -9,6 +9,8 @@ use super::value::*;
 use crate::parser::{Expression, Pattern, Statement};
 use std::rc::Rc;
 
+use crate::interpreter::mutants::Mutant;
+
 impl Interpreter {
     /// Execute statements in the *current* scope; the value of the last statement is the result.
     pub(crate) fn exec_stmts(&mut self, stmts: &[&'static Statement<'static>]) -> R {
@@ -219,7 +221,7 @@ impl Interpreter {
         // `r = &mut x` on a variable holding a reference rebinds it, as Rust's reference assignment does;
         // following the new reference would instead write x's value through the old one
         // (test-only mutant `refwrite`, debug builds: write through)
-        let write_through = cfg!(debug_assertions) && self.jit_mutant.as_deref() == Some("refwrite");
+        let write_through = self.mutant(Mutant::RefWrite);
         if let (Expression::Identifier { name, .. }, Expression::Unary { op: crate::parser::UnaryOp::MutRef, .. }, None, false) =
             (target, value, op, write_through)
         {

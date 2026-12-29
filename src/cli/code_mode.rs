@@ -2,7 +2,7 @@
 //! happened. This is the library behind `windjammer-mcp`'s `execute` tool; `wj run --sandbox --bind --limits` is the same machinery
 //! with the process boundary moved to the caller.
 
-use crate::interpreter::caps::gate_for_run;
+use crate::interpreter::caps::{gate_for_run, CapsSetting};
 use crate::interpreter::engine::Interpreter;
 use crate::interpreter::limits::LimitSpec;
 use crate::interpreter::runner::{exit_code_for, with_big_stack};
@@ -82,7 +82,7 @@ fn run_checked(req: &Request, entry: &std::path::Path) -> Response {
     let mut it = Interpreter::new_capturing();
     it.guard_stack();
     it.set_engine_resolved(false); // limits tick in the tree walker
-    match gate_for_run(entry, true, &req.allow, false, "") {
+    match gate_for_run(entry, true, &req.allow, false, CapsSetting::default()) {
         Ok(gate) => it.set_caps(gate),
         Err(m) => return Response { exit: 1, stderr: m, ..Response::default() },
     }

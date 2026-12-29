@@ -28,6 +28,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use wj_gpu_worker::{kir, proto};
 
+use crate::interpreter::mutants::Mutant;
+
 /// Launches of a kernel compared in full against the CPU before its lanes are committed.
 const FULL: u32 = 8;
 /// Committed launches re-run one lane in `SAMPLE_EVERY` through the CPU unit, and never fewer than `SAMPLE_MIN`.
@@ -152,7 +154,7 @@ pub(crate) fn launch(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, 
         return Launched::Compare(Pending { site: g.clone(), gpu, flagged: true });
     }
     // test-only mutant `gpunoverify` (debug builds): trust the device: no comparison launches, no re-run lanes
-    let trust = it.mutant("gpunoverify");
+    let trust = it.mutant(Mutant::GpuNoVerify);
     // a launch counts towards `FULL` when `compare` has seen it agree, not when it is made
     if g.agreed.get() < FULL && !trust {
         say(it, site, &format!("ran on the worker ({n} lanes), compared in full with the CPU"));

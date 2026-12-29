@@ -33,6 +33,8 @@ use cranelift_codegen::flowgraph::ControlFlowGraph;
 use cranelift_codegen::ir::{types, Block, Function, Inst, InstBuilder, MemFlags, Value as V};
 use std::collections::HashMap;
 
+use crate::interpreter::mutants::Mutant;
+
 /// What made a shadow store.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Kind {
@@ -68,7 +70,7 @@ impl Lo<'_, '_> {
             Some(first) if id >= first => {}
             _ => return,
         }
-        if assign && self.it.mutant("dropstore") {
+        if assign && self.it.mutant(Mutant::DropStore) {
             return;
         }
         self.shadow_store(id, v, if assign { Kind::Assign } else { Kind::Let });
@@ -78,8 +80,15 @@ impl Lo<'_, '_> {
         let Some(block) = self.b.current_block() else { return };
         let x = self.to_bits(v, self.vars[id].ty);
         let first = self.callee_first.unwrap_or(id);
-        let at = if id > first && self.it.mutant("reuseslot") { id - 1 } else { id };
-        let inst = self.b.ins().store(MemFlags::trusted(), x, self.buf, (at * 8) as i32);
+        let at = if id > first && self.it.mutant(Mutant::ReuseSlot) {
+            id - 1
+        } else {
+            id
+        };
+        let inst = self
+            .b
+            .ins()
+            .store(MemFlags::trusted(), x, self.buf, (at * 8) as i32);
         let line = match self.it.jit_debug {
             true => self.path.last().and_then(|l| l.list.get(l.idx).copied()).and_then(crate::interpreter::resolved::osr::loc).map(|l| l.line),
             false => None,

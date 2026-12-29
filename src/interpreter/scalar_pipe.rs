@@ -14,6 +14,8 @@ use crate::parser::{BinaryOp, Expression, Literal, UnaryOp};
 use crate::source_map::Location;
 use std::rc::Rc;
 
+use crate::interpreter::mutants::FastPath;
+
 /// A closure body lowered once per source site: `x`, captured names and literals under `+ - * / %` and comparisons.
 pub(crate) struct Prog {
     root: Node,
@@ -375,7 +377,13 @@ pub(crate) fn sum(it: &mut Interpreter, s: &Iter, hint: Option<IntTy>) -> Option
 }
 
 fn plan<'a>(it: &mut Interpreter, s: &'a Iter) -> Option<Plan<'a>> {
-    if !it.engine_resolved || !it.drop_types.is_empty() || it.hot.is_some() || it.limits.is_some() || it.fast_off("scalarpipe") || it.fast_off("scalarbail") {
+    if !it.engine_resolved
+        || !it.drop_types.is_empty()
+        || it.hot.is_some()
+        || it.limits.is_some()
+        || it.fast_off(FastPath::ScalarPipe)
+        || it.fast_off(FastPath::ScalarBail)
+    {
         // a bail only exists for a chain that started typed, so switching `scalarbail` off means not starting one
         return None;
     }

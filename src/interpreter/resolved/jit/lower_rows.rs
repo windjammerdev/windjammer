@@ -11,6 +11,8 @@ use crate::interpreter::value::FloatTy;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{types, InstBuilder, MemFlags, Value as V};
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 /// A field machine code reaches through a row view.
 pub(super) struct Row<'s> {
     pub(super) slot: usize,
@@ -45,7 +47,11 @@ impl Lo<'_, '_> {
 
     /// Does machine code read `row` through a view?
     pub(super) fn row_ok(&self, row: &Row) -> bool {
-        row_field(row.ty) && !self.it.fast_off("rowview") && row.nest.is_none_or(|j| j < 64 && !self.it.fast_off("nestview"))
+        row_field(row.ty)
+            && !self.it.fast_off(FastPath::RowView)
+            && row
+                .nest
+                .is_none_or(|j| j < 64 && !self.it.fast_off(FastPath::NestView))
     }
 
     /// The plan's index of the view shape for `row`, which its code is about to use: a nested row's struct field is
@@ -137,7 +143,7 @@ impl Lo<'_, '_> {
     pub(super) fn row_load(&mut self, row: &Row, i: &Val, slow: impl FnOnce(&mut Self) -> Option<V>) -> Option<V> {
         // test-only mutant `f32rowwidth` (debug builds): an f32 field read as a 4-byte single, where the cell holds the
         // 8-byte carrier
-        let narrow = row.ty == Ty::Flt(FloatTy::F32) && mutant(self.it, "f32rowwidth");
+        let narrow = row.ty == Ty::Flt(FloatTy::F32) && mutant(self.it, Mutant::F32RowWidth);
         // an `i64` field's low word is its value (it fits: the view checked the type); a float field's payload is its
         // 64 bits, for an `f32` field too (the carrier)
         self.row_access(
@@ -161,7 +167,7 @@ impl Lo<'_, '_> {
     pub(super) fn row_store(&mut self, row: &Row, i: &Val, bits: V, guard: Option<V>, slow: impl FnOnce(&mut Self)) -> Option<()> {
         let int = matches!(row.ty, Ty::Int(_));
         // test-only mutant `f32rowwidth` (debug builds): an f32 field written as a 4-byte single
-        let narrow = row.ty == Ty::Flt(FloatTy::F32) && mutant(self.it, "f32rowwidth");
+        let narrow = row.ty == Ty::Flt(FloatTy::F32) && mutant(self.it, Mutant::F32RowWidth);
         let fast = |lo: &mut Self, addr: V| {
             let flags = MemFlags::trusted();
             if narrow {

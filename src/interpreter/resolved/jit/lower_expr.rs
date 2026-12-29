@@ -18,6 +18,8 @@ use crate::parser::{BinaryOp, CompoundOp, Expression, Literal, Statement, Type, 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{types, InstBuilder, Value as V};
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 fn is_cmp(op: BinaryOp) -> bool {
     matches!(op, BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge)
 }
@@ -83,7 +85,11 @@ impl Lo<'_, '_> {
                 Value::Float(_, FloatTy::Lit) => self.literal(&Literal::Float(*f))?,
                 Value::Float(c, FloatTy::F32) => {
                     // test-only mutant `f32nofold` (debug builds): the literal's f64 value, not rounded to f32
-                    let c = if mutant(self.it, "f32nofold") { *f } else { c };
+                    let c = if mutant(self.it, Mutant::F32NoFold) {
+                        *f
+                    } else {
+                        c
+                    };
                     Val::f32(self.b.ins().f64const(c))
                 }
                 _ => return None,
@@ -212,7 +218,7 @@ impl Lo<'_, '_> {
     /// An operand of an f32 operation, rounded as `ops::float_binary` rounds it (not again when it is known rounded).
     fn operand32(&mut self, x: Val) -> V {
         // test-only mutant `f32operand` (debug builds): operands are used as they are
-        if x.r32 || mutant(self.it, "f32operand") {
+        if x.r32 || mutant(self.it, Mutant::F32Operand) {
             x.v
         } else {
             self.round32(x.v)
@@ -239,7 +245,7 @@ impl Lo<'_, '_> {
     /// Test-only mutant `f32endround` (debug builds): the one rounding of a whole expression, where a variable takes
     /// its value. Otherwise `v` as it is.
     pub(super) fn stored32(&mut self, v: Val) -> Val {
-        if v.ty == Ty::Flt(FloatTy::F32) && mutant(self.it, "f32endround") {
+        if v.ty == Ty::Flt(FloatTy::F32) && mutant(self.it, Mutant::F32EndRound) {
             return Val::f32(self.round32(v.v));
         }
         v
@@ -250,7 +256,7 @@ impl Lo<'_, '_> {
     fn int_to_f32(&mut self, v: Val) -> Val {
         self.f32ops = true;
         // test-only mutant `f32cast` (debug builds): through f64, which rounds twice
-        if mutant(self.it, "f32cast") {
+        if mutant(self.it, Mutant::F32Cast) {
             let wide = match v.ty {
                 Ty::Int(t) if unsigned_repr(t) => self.b.ins().fcvt_from_uint(types::F64, v.v),
                 _ => self.b.ins().fcvt_from_sint(types::F64, v.v),
@@ -270,11 +276,16 @@ impl Lo<'_, '_> {
         let narrow = t == FloatTy::F32;
         // test-only mutants (debug builds): `f32litcmp` does not round a comparison's operands; `f32endround` rounds
         // nothing inside an expression (only what a variable is given: `stored32`)
-        let raw = (is_cmp(op) && mutant(self.it, "f32litcmp")) || mutant(self.it, "f32endround");
-        let (x, y) = if narrow && !raw { (self.operand32(x), self.operand32(y)) } else { (x.v, y.v) };
+        let raw = (is_cmp(op) && mutant(self.it, Mutant::F32LitCmp))
+            || mutant(self.it, Mutant::F32EndRound);
+        let (x, y) = if narrow && !raw {
+            (self.operand32(x), self.operand32(y))
+        } else {
+            (x.v, y.v)
+        };
         let cc = match op {
             BinaryOp::Eq => Some(FloatCC::Equal),
-            BinaryOp::Ne if mutant(self.it, "nan") => Some(FloatCC::OrderedNotEqual),
+            BinaryOp::Ne if mutant(self.it, Mutant::Nan) => Some(FloatCC::OrderedNotEqual),
             BinaryOp::Ne => Some(FloatCC::NotEqual),
             BinaryOp::Lt => Some(FloatCC::LessThan),
             BinaryOp::Le => Some(FloatCC::LessThanOrEqual),
@@ -296,7 +307,7 @@ impl Lo<'_, '_> {
         if narrow {
             self.f32ops = true;
             // test-only mutants (debug builds): `f32noround` and `f32endround` leave the result unrounded
-            if mutant(self.it, "f32noround") || mutant(self.it, "f32endround") {
+            if mutant(self.it, Mutant::F32NoRound) || mutant(self.it, Mutant::F32EndRound) {
                 return Some(Val::of(v, Ty::Flt(t)));
             }
             return Some(Val::f32(self.round32(v)));
@@ -327,7 +338,7 @@ impl Lo<'_, '_> {
 
     /// Leave unless `r` is in the range of `t` (widths narrower than 64 bits).
     fn range(&mut self, r: V, t: IntTy) {
-        if full_i64(t) || unsigned_repr(t) || mutant(self.it, "range") {
+        if full_i64(t) || unsigned_repr(t) || mutant(self.it, Mutant::Range) {
             return;
         }
         let lo = self.b.ins().icmp_imm(IntCC::SignedLessThan, r, t.min() as i64);
@@ -351,7 +362,7 @@ impl Lo<'_, '_> {
                         BinaryOp::Sub => self.b.ins().ssub_overflow(x, y),
                         _ => self.b.ins().smul_overflow(x, y),
                     };
-                    if !mutant(self.it, "overflow") {
+                    if !mutant(self.it, Mutant::Overflow) {
                         self.bail_if(of);
                     }
                     r
@@ -360,7 +371,7 @@ impl Lo<'_, '_> {
                     // a divisor known at compile time (`Val.k`: only a literal, or its negation) needs a guard only when it can trap
                     if b.k.is_none_or(|c| c == 0) {
                         let z = self.b.ins().icmp_imm(IntCC::Equal, y, 0);
-                        if !mutant(self.it, "divzero") {
+                        if !mutant(self.it, Mutant::DivZero) {
                             self.bail_if(z);
                         }
                     }
@@ -579,7 +590,7 @@ impl Lo<'_, '_> {
         Some(match (old, v.ty) {
             (Ty::Int(ot), Ty::Int(IntTy::Lit)) if ot != IntTy::Lit => {
                 // a literal that does not fit stays a literal: that is the closure engine's
-                if mutant(self.it, "retag") {
+                if mutant(self.it, Mutant::Retag) {
                 } else if unsigned_repr(ot) {
                     let neg = self.b.ins().icmp_imm(IntCC::SignedLessThan, v.v, 0);
                     self.bail_if(neg);
@@ -616,8 +627,16 @@ impl Lo<'_, '_> {
             "ceil" => self.b.ins().ceil(v.v),
             "trunc" => self.b.ins().trunc(v.v),
             // test-only mutant `f32nearest` (debug builds): ties to even, where `round` is half away from zero
-            "round" if t == FloatTy::F32 && mutant(self.it, "f32nearest") => self.b.ins().nearest(v.v),
-            "round" => self.call("round", rt::round as *const () as usize, &[v.v], true, false),
+            "round" if t == FloatTy::F32 && mutant(self.it, Mutant::F32Nearest) => {
+                self.b.ins().nearest(v.v)
+            }
+            "round" => self.call(
+                "round",
+                rt::round as *const () as usize,
+                &[v.v],
+                true,
+                false,
+            ),
             _ => return None,
         };
         // the walker's `fl`: the f64 function of the carrier, rounded to f32 with a NaN kept
@@ -638,7 +657,9 @@ impl Lo<'_, '_> {
         let Bind::Handle(slot, Class::Vec(_)) = self.lookup(name)?.clone() else { return None };
         let x = self.expr(arg)?;
         let bits = self.to_bits(x.v, x.ty);
-        let inline = self.pushfunnel && self.loops.last().is_some_and(|l| l.push_ok) && !self.it.fast_off("pushinl");
+        let inline = self.pushfunnel
+            && self.loops.last().is_some_and(|l| l.push_ok)
+            && !self.it.fast_off(FastPath::PushInl);
         let size = if inline { rt::push_elem(x.ty) } else { None };
         let s = self.k(slot as i64);
         let Some(size) = size else {
@@ -737,7 +758,9 @@ impl Lo<'_, '_> {
                 let a = [*slot as i64, code(i.ty), code(*ty)].map(|c| self.k(c));
                 let helper = |lo: &mut Self| lo.call("index_get", rt::index_get as *const () as usize, &[a[0], i.v, a[1], a[2]], false, true);
                 match rt::view_elem(*ty) {
-                    Some(size) if !self.it.fast_off("packedread") => (self.view_load(*slot, i, *ty, size, helper), *ty),
+                    Some(size) if !self.it.fast_off(FastPath::PackedRead) => {
+                        (self.view_load(*slot, i, *ty, size, helper), *ty)
+                    }
                     _ => (helper(self), *ty),
                 }
             }
@@ -756,9 +779,11 @@ impl Lo<'_, '_> {
                     // (docs/design/interp-soundness/f32-cell-rounded.md). `nofast-f32cellround` (debug builds) marks
                     // nothing; test-only mutants: `f32cellslow` trusts the helper's value, `f32cellf64` marks an f64
                     // cell too.
-                    let trust = ty == Ty::Flt(FloatTy::F32) && !self.it.fast_off("f32cellround");
-                    let check = trust && !mutant(self.it, "f32cellslow");
-                    rounded = trust || (ty == Ty::Flt(FloatTy::F64) && mutant(self.it, "f32cellf64"));
+                    let trust =
+                        ty == Ty::Flt(FloatTy::F32) && !self.it.fast_off(FastPath::F32CellRound);
+                    let check = trust && !mutant(self.it, Mutant::F32CellSlow);
+                    rounded = trust
+                        || (ty == Ty::Flt(FloatTy::F64) && mutant(self.it, Mutant::F32CellF64));
                     let slow = |lo: &mut Self| {
                         let r = helper(lo)?;
                         if check {
@@ -804,7 +829,7 @@ impl Lo<'_, '_> {
         }
         self.f32ops = true;
         // test-only mutant `f32rowlit` (debug builds): the literal's f64 bits go into the cell unrounded
-        if x.ty == Ty::Flt(FloatTy::Lit) && !mutant(self.it, "f32rowlit") {
+        if x.ty == Ty::Flt(FloatTy::Lit) && !mutant(self.it, Mutant::F32RowLit) {
             let r = self.round32(x.v);
             return self.to_bits(r, row.ty);
         }
@@ -814,7 +839,7 @@ impl Lo<'_, '_> {
     /// The position of `v[i].a.f`'s cell in `a`'s field array (`a` = `shape.nested[j]`).
     fn nested_hint(&self, shape: &Shape, j: usize, hint: usize) -> usize {
         // test-only mutant `nestpath` (debug builds): the view reaches the next field of the nested struct
-        if mutant(self.it, "nestpath") {
+        if mutant(self.it, Mutant::NestPath) {
             return (hint + 1) % shape.nested[j].1.fields.len();
         }
         hint
@@ -847,8 +872,11 @@ impl Lo<'_, '_> {
                         // f32: loads through the view trust the cell. Otherwise the helper stores it, which drops
                         // the views (docs/design/interp-soundness/f32-cell-rounded.md). Test-only mutant
                         // `f32cellstore` (debug builds): stored unchecked.
-                        let unknown = row.ty == Ty::Flt(FloatTy::F32) && x.ty == Ty::Flt(FloatTy::F32) && !x.r32;
-                        let guard = (unknown && !mutant(self.it, "f32cellstore")).then(|| self.fixed32(x.v));
+                        let unknown = row.ty == Ty::Flt(FloatTy::F32)
+                            && x.ty == Ty::Flt(FloatTy::F32)
+                            && !x.r32;
+                        let guard = (unknown && !mutant(self.it, Mutant::F32CellStore))
+                            .then(|| self.fixed32(x.v));
                         self.row_store(&row, i, cell, guard, helper)?
                     }
                     _ => helper(self),
@@ -902,7 +930,11 @@ impl Lo<'_, '_> {
         self.b.switch_to_block(fast);
         self.b.seal_block(fast);
         // test-only mutant `viewreadidx` (debug builds): every element read at index 0 (inside the vector)
-        let k = if mutant(self.it, "viewreadidx") { self.b.ins().iconst(types::I64, 0) } else { i.v };
+        let k = if mutant(self.it, Mutant::ViewReadIdx) {
+            self.b.ins().iconst(types::I64, 0)
+        } else {
+            i.v
+        };
         let off = self.b.ins().imul_imm(k, size);
         let addr = self.b.ins().iadd(ptr, off);
         let x = if size == 1 { self.b.ins().uload8(types::I64, flags, addr, 0) } else { self.b.ins().load(types::I64, flags, addr, 0) };
@@ -936,7 +968,11 @@ impl Lo<'_, '_> {
         self.b.switch_to_block(fast);
         self.b.seal_block(fast);
         // test-only mutant `viewidx` (debug builds): every element stored at index 0 (inside the vector)
-        let k = if mutant(self.it, "viewidx") { self.b.ins().iconst(types::I64, 0) } else { i.v };
+        let k = if mutant(self.it, Mutant::ViewIdx) {
+            self.b.ins().iconst(types::I64, 0)
+        } else {
+            i.v
+        };
         let off = self.b.ins().imul_imm(k, size);
         let addr = self.b.ins().iadd(ptr, off);
         if size == 1 {

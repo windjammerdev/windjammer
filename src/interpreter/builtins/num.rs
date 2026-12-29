@@ -4,6 +4,8 @@ use super::*;
 use crate::interpreter::ops::int_binary;
 use crate::parser::BinaryOp;
 
+use crate::interpreter::mutants::Mutant;
+
 fn int_of(v: &Value) -> (i128, IntTy) {
     match v {
         Value::Int(n, t) => (*n, *t),
@@ -65,7 +67,7 @@ macro_rules! float_fn {
             let (x, t) = float_of(v);
             let f: fn(f64) -> f64 = $f;
             // test-only mutant `float` (debug builds): `round` truncates
-            if $name == "round" && it.mutant("float") {
+            if $name == "round" && it.mutant(Mutant::Float) {
                 return Ok(fl(x.trunc(), t));
             }
             Ok(fl(f(x), t))
@@ -283,7 +285,11 @@ fn register_int(r: &mut Registry) {
         Ok(Value::Int(t.wrap(un >> s), t))
     });
     // test-only mutant `int` (debug builds): an overflowing checked add yields the wrapped value instead of None
-    int_pure!(r, "checked_add", |it, v, a| if it.mutant("int") { wrapping(BinaryOp::Add, v, &a).map(Value::some) } else { checked(BinaryOp::Add, v, &a) });
+    int_pure!(r, "checked_add", |it, v, a| if it.mutant(Mutant::Int) {
+        wrapping(BinaryOp::Add, v, &a).map(Value::some)
+    } else {
+        checked(BinaryOp::Add, v, &a)
+    });
     int_pure!(r, "checked_sub", |_, v, a| checked(BinaryOp::Sub, v, &a));
     int_pure!(r, "checked_mul", |_, v, a| checked(BinaryOp::Mul, v, &a));
     int_pure!(r, "checked_div", |_, v, a| checked(BinaryOp::Div, v, &a));

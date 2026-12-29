@@ -12,7 +12,7 @@ the interpreter must never print something the compiled program would not print.
 
 ## Layout (one concern per file)
 - `value.rs`, `int.rs`, `u128ops.rs`  value model; integer widths (`IntTy`) with Rust overflow rules; u128 bit patterns
-- `engine.rs`            `Interpreter` state, public entry points (`run`, `run_checked`, `call_main`)
+- `engine.rs`            `Interpreter` state, public entry points (`run`, `run_checked`, `call_main`); `mutants.rs` the test-only switches of `WJ_JIT_MUTANT` (debug builds): `Mutant` (a rule broken), `FastPath` (a path left out)
 - `register.rs`, `loader.rs`, `project.rs`  definitions (`register::Extensions`: methods a package adds to another package's type, chosen per calling module); program file selection; whole-program module tree bound by `crate::resolve` (E0603 privacy)
 - `preflight.rs`, `deps.rs`, `host_bridge.rs`  `Unsupported`-feature detection (compiled-fallback trigger); dependencies as source (`graph::package_graph`, the compiled build's walk; a call into a module no manifest declares is refused at load naming the chain; `path = "../pkg/build"` is the package `../pkg`); `extern fn` bridge (ADR-0023); `crate_host/` Rust crate calls (ADR-0031): `sig.rs` surface fn -> wire types, `wire.rs` value encoding, `gen.rs` host binary source, `process.rs` the spawned host (pipes on fds 3/4), `stub.rs` `--simulate` stubs, `mod.rs` gate -> effect port -> call -> `&mut` copy-out
 - `eval_expr.rs`, `eval_stmt.rs`, `pattern.rs`, `place.rs`  evaluation, patterns, `&mut` places

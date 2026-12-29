@@ -35,6 +35,8 @@ use super::Code;
 use crate::interpreter::value::{type_is_float, FloatTy};
 use crate::parser::{BinaryOp, CompoundOp, Expression, Literal, Pattern, Statement, Type, UnaryOp};
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 type S = &'static Statement<'static>;
 
 /// Hidden names of the lowered loop (not writable in source).
@@ -43,13 +45,20 @@ const IDX: &str = "#formut_i";
 
 /// Test-only mutants (debug builds, `WJ_JIT_MUTANT=<name>`): one rule of the scan is left out so the gates can show
 /// they would catch it.
-fn mutant(cx: &Cx, name: &str) -> bool {
-    cx.it.mutant(name)
+fn mutant(cx: &Cx, m: Mutant) -> bool {
+    cx.it.mutant(m)
 }
 
 /// The loop as an index loop, or `None` (the caller compiles the write-back loop as before).
-pub(super) fn lower(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, place: E, body: &'static [S], label: Option<&'static str>) -> Option<Code> {
-    if !cx.it.for_mut_lower || cx.it.fast_off("forwbdirect") {
+pub(super) fn lower(
+    cx: &mut Cx,
+    s: S,
+    pattern: &'static Pattern<'static>,
+    place: E,
+    body: &'static [S],
+    label: Option<&'static str>,
+) -> Option<Code> {
+    if !cx.it.for_mut_lower || cx.it.fast_off(FastPath::ForWbDirect) {
         return None;
     }
     let p = match pattern {
@@ -63,7 +72,7 @@ pub(super) fn lower(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, place
     if !body.iter().all(|st| scan.stmt(cx, st)) {
         return None;
     }
-    let short = mutant(cx, "formutbound");
+    let short = mutant(cx, Mutant::ForMutBound);
     // built once per statement (the AST lives for the whole run; the fixpoint compiles a function more than once)
     let list = *cx.it.for_mut_lowered.entry(s as *const _ as usize).or_insert_with(|| build(s, p, place, body, label, short));
     let code = block(cx, list)?;
@@ -101,17 +110,19 @@ impl Scan<'_> {
         match s {
             Statement::Assignment { target, value, compound_op, .. } => {
                 // test-only mutant `formutwhole`: a whole-variable assignment `p = x` is accepted (and left as it is)
-                if mutant(cx, "formutwhole") && matches!(target, Expression::Identifier { name, .. } if name == self.p) {
+                if mutant(cx, Mutant::ForMutWhole)
+                    && matches!(target, Expression::Identifier { name, .. } if name == self.p)
+                {
                     return true;
                 }
                 // test-only mutant `formutother`: an assignment to a place that is not a field path of `p` is
                 // accepted (indexing another collection can fail after the turn's earlier stores)
-                if mutant(cx, "formutother") && !self.rooted_at_p(target) {
+                if mutant(cx, Mutant::ForMutOther) && !self.rooted_at_p(target) {
                     return true;
                 }
                 // test-only mutant `formutfault`: any assignment to a field path of `p` is accepted, whatever its
                 // types and operators (integer arithmetic can trap after the turn's earlier stores)
-                if mutant(cx, "formutfault") && self.rooted_at_p(target) {
+                if mutant(cx, Mutant::ForMutFault) && self.rooted_at_p(target) {
                     return true;
                 }
                 if !matches!(compound_op, None | Some(CompoundOp::Add | CompoundOp::Sub | CompoundOp::Mul)) {
@@ -123,11 +134,15 @@ impl Scan<'_> {
                 }
             }
             // test-only mutant `formutshadow`: a `let` is accepted and the field paths after it are still rewritten
-            Statement::Let { pattern: Pattern::Identifier(_), else_block: None, .. } if mutant(cx, "formutshadow") => true,
+            Statement::Let {
+                pattern: Pattern::Identifier(_),
+                else_block: None,
+                ..
+            } if mutant(cx, Mutant::ForMutShadow) => true,
             // test-only mutant `formutexit`: a `continue` is accepted (the lowered loop's step is skipped)
-            Statement::Continue { label: None, .. } if mutant(cx, "formutexit") => true,
+            Statement::Continue { label: None, .. } if mutant(cx, Mutant::ForMutExit) => true,
             // test-only mutant `formutnest`: a nested loop is accepted without rewriting its body
-            Statement::For { .. } if mutant(cx, "formutnest") => true,
+            Statement::For { .. } if mutant(cx, Mutant::ForMutNest) => true,
             _ => false,
         }
     }
@@ -173,7 +188,7 @@ impl Scan<'_> {
                 let Some(slot) = cx.local(name) else { return false };
                 // test-only mutant `formutlocal`: any local is accepted (one without a declared float type can hold
                 // an integer, and mixed arithmetic fails)
-                if mutant(cx, "formutlocal") {
+                if mutant(cx, Mutant::ForMutLocal) {
                     return true;
                 }
                 !cx.is_boxed(slot) && cx.decl_ty(slot).and_then(|t| plain_float(cx, t)) == Some(w)

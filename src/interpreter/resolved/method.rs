@@ -26,6 +26,8 @@ use crate::interpreter::int::IntTy;
 use crate::parser::{BinaryOp, Expression, Type, UnaryOp};
 use crate::source_map::Location;
 
+use crate::interpreter::mutants::FastPath;
+
 enum Recv {
     /// A (boxed) local: its walker slot is the place.
     Local(usize),
@@ -86,9 +88,17 @@ fn method_call_generic(
         (Recv::Local(_), true) => {
             // the receiver and place arguments may be taken by `&mut`: boxed. Other arguments the walker
             // only reads when none holds a closure or a call: they keep their slots
-            let (places, reads): (Vec<E>, Vec<E>) = arguments.iter().map(|(_, a)| *a).partition(|a| Interpreter::is_place_expr(a));
-            if !cx.it.fast_off("argcopy") && reads.iter().all(|a| super::mapfast::simple(a)) {
-                Some(Island::with_copies(cx, &super::island::ast_text(&(object, &places)), &super::island::ast_text(&reads)))
+            let (places, reads): (Vec<E>, Vec<E>) = arguments
+                .iter()
+                .map(|(_, a)| *a)
+                .partition(|a| Interpreter::is_place_expr(a));
+            if !cx.it.fast_off(FastPath::ArgCopy) && reads.iter().all(|a| super::mapfast::simple(a))
+            {
+                Some(Island::with_copies(
+                    cx,
+                    &super::island::ast_text(&(object, &places)),
+                    &super::island::ast_text(&reads),
+                ))
             } else {
                 Some(Island::new(cx, &super::island::ast_text(&whole)))
             }
@@ -259,7 +269,7 @@ fn len_fast(cx: &mut Cx, object: E, method: &str, arguments: &[(Option<String>, 
     let Some(slot) = len_receiver(cx, object, method, arguments) else { return generic };
     let generic = generic.code();
     X::R(Box::new(move |it, b| {
-        if !it.fast_off("lenfast") {
+        if !it.fast_off(FastPath::LenFast) {
             if let Some(n) = local_len(&it.rstack[b + slot]) {
                 it.fast.lenfast += 1;
                 return Ok(Value::usize(n));
@@ -299,7 +309,7 @@ pub(super) fn len_cmp(cx: &Cx, left: E, op: BinaryOp, k: (i128, IntTy), loc: Opt
     let Expression::MethodCall { object, method, type_args: None, arguments, .. } = left else { return fallback };
     let Some(slot) = len_receiver(cx, object, method, arguments) else { return fallback };
     Box::new(move |it, b| {
-        if !it.fast_off("lencmp") && !it.fast_off("lenfast") {
+        if !it.fast_off(FastPath::LenCmp) && !it.fast_off(FastPath::LenFast) {
             if let Some(n) = local_len(&it.rstack[b + slot]) {
                 if let Some(c) = super::fast::int_cmp(op, n as i128, IntTy::Usize, k.0, k.1) {
                     it.mark(loc);

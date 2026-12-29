@@ -3,8 +3,11 @@
 //! This is the only module that touches process-level concerns (stdout/stderr text, exit codes,
 //! big-stack threads). The evaluator itself stays pure.
 
+use super::caps::CapsSetting;
 use super::compiled_facts::WidthShare;
+use super::mutants::{words, Mutant, Mutants};
 use super::parse_share::ParseShare;
+use clap::ValueEnum;
 
 /// The interpreter's debug and measurement switches, one definition for every command that runs programs in the
 /// interpreter (`wj run`, `wj test --interpret`): a switch added here reaches both, through `apply`.
@@ -21,8 +24,8 @@ pub struct JitSwitches {
     pub for_mut_lower: bool,
 
     /// Interpreted runs (debug builds only): leave one machine-code check out (mutation tests)
-    #[arg(long, value_name = "NAME", env = "WJ_JIT_MUTANT", hide = true)]
-    pub jit_mutant: Option<String>,
+    #[arg(long, value_name = "NAME", env = "WJ_JIT_MUTANT", hide = true, value_parser = Mutants::parse)]
+    pub jit_mutant: Option<Mutants>,
 
     /// Interpreted runs (resolved engine): inline a pure helper called in an expression (`s += get(v, i)`) into the
     /// loop's machine code (on by default; `WJ_JIT_INLINE_PURE=0` turns it off)
@@ -40,18 +43,44 @@ pub struct JitSwitches {
 
     /// Interpreted runs (resolved engine): `force` runs every eligible loop through the GPU worker, each result
     /// verified against the CPU (the output is the CPU's); `off` (the default) never does
-    #[arg(long, value_name = "MODE", env = "WJ_GPU", hide = true, default_value = "off", value_parser = ["off", "force"])]
-    pub gpu: String,
+    #[arg(
+        long,
+        value_name = "MODE",
+        env = "WJ_GPU",
+        hide = true,
+        value_enum,
+        default_value_t
+    )]
+    pub gpu: GpuMode,
 
     /// Interpreted runs: the GPU worker's spool directory (default: the user's cache directory)
     #[arg(long, value_name = "DIR", env = "WJ_GPU_SPOOL", hide = true)]
     pub gpu_spool: Option<PathBuf>,
 }
 
+/// What `--gpu` / `WJ_GPU` asks for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub enum GpuMode {
+    /// No loop goes to the GPU worker.
+    #[default]
+    Off,
+    /// Every eligible loop does, and its result is verified.
+    Force,
+}
+
 /// The switches as a command line without them sets them (the writing-loop lowering and the pure-helper inline are on by default).
 impl Default for JitSwitches {
     fn default() -> Self {
-        JitSwitches { jit_debug: false, for_mut_lower: true, jit_mutant: None, jit_inline_pure: true, jit_inline_step: false, jit_shadow_check: false, gpu: "off".into(), gpu_spool: None }
+        JitSwitches {
+            jit_debug: false,
+            for_mut_lower: true,
+            jit_mutant: None,
+            jit_inline_pure: true,
+            jit_inline_step: false,
+            jit_shadow_check: false,
+            gpu: GpuMode::Off,
+            gpu_spool: None,
+        }
     }
 }
 
@@ -60,14 +89,14 @@ impl JitSwitches {
     pub fn apply(&self, it: &mut Interpreter) {
         let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_pure, jit_inline_step, jit_shadow_check, gpu, gpu_spool } = self;
         it.jit_debug = *jit_debug;
-        it.jit_mutant = jit_mutant.clone();
+        it.mutants = jit_mutant.clone().unwrap_or_default();
         // mutant `switchplumb` (debug builds): the test path forgets the behavior switches (tests/interpreter_test_switches_test.rs)
-        let drop_plumbing = it.mutant("switchplumb");
+        let drop_plumbing = it.mutant(Mutant::SwitchPlumb);
         it.for_mut_lower = *for_mut_lower && !drop_plumbing;
         it.jit_inline_pure = *jit_inline_pure && !drop_plumbing;
         it.jit_inline_step = *jit_inline_step && !drop_plumbing;
         it.jit_shadow_check = *jit_shadow_check;
-        it.gpu_force = gpu == "force";
+        it.gpu_force = *gpu == GpuMode::Force;
         it.gpu_spool = gpu_spool.clone();
     }
 }
@@ -141,13 +170,66 @@ fn host_env() -> Vec<(String, String)> {
 /// `WJ_DEBUG_FRAME_LIMIT=N` (debug builds only; release builds ignore it): the main thread's recursion is limited to
 /// `N` nested calls instead of stack bytes (a task spawned by the program keeps its byte limit). The byte limit makes
 /// the failing call depend on frame sizes, so on the engine and build; a frame count makes it the same everywhere, which
-/// a test of where recursion stops needs (`tests/interpreter_jit_inline_step_test.rs`). Read from the run's snapshot of
-/// the environment, like `env::vars`.
-fn frame_limit(env: &[(String, String)]) -> Option<usize> {
+/// a test of where recursion stops needs (`tests/interpreter_jit_inline_step_test.rs`).
+fn frame_limit(env: &[(String, String)]) -> Result<Option<usize>, String> {
     if !cfg!(debug_assertions) {
-        return None;
+        return Ok(None);
     }
-    env.iter().find(|(k, _)| k == "WJ_DEBUG_FRAME_LIMIT").and_then(|(_, v)| v.trim().parse().ok())
+    let var = EnvSwitch::WjDebugFrameLimit;
+    let Some(text) = var.read(env) else {
+        return Ok(None);
+    };
+    match text.trim().parse() {
+        Ok(calls) => Ok(Some(calls)),
+        Err(_) => Err(format!("{}: `{text}` is not a number of calls", var.name())),
+    }
+}
+
+/// `WJ_TEST_ENGINE=walker|resolved`: the engine the tests of `wj test --interpret` run on (the drift gate compares the
+/// two). The resolved engine when it is not set, as for `wj run` (ADR-0020); the walker runs what that does not compile.
+fn test_engine(env: &[(String, String)]) -> Result<TestEngine, String> {
+    let var = EnvSwitch::WjTestEngine;
+    let Some(text) = var.read(env) else {
+        return Ok(TestEngine::Resolved);
+    };
+    TestEngine::from_str(text, false).map_err(|_| {
+        format!(
+            "{}: unknown engine `{text}` (known: {})",
+            var.name(),
+            words::<TestEngine>()
+        )
+    })
+}
+
+/// The variables the runner reads for itself, from the run's snapshot of the environment, like `env::vars`. A
+/// variable's name is its variant's: `WJ_TEST_ENGINE`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+#[value(rename_all = "SCREAMING_SNAKE_CASE")]
+enum EnvSwitch {
+    WjDebugFrameLimit,
+    WjTestEngine,
+}
+
+impl EnvSwitch {
+    fn name(self) -> String {
+        self.to_possible_value()
+            .map(|v| v.get_name().to_string())
+            .unwrap_or_default()
+    }
+
+    /// The variable's text; `None` when it is not set or empty.
+    fn read(self, env: &[(String, String)]) -> Option<&str> {
+        let name = self.name();
+        let (_, text) = env.iter().find(|(k, _)| *k == name)?;
+        Some(text.as_str()).filter(|t| !t.is_empty())
+    }
+}
+
+/// The two engines of the interpreter, as `WJ_TEST_ENGINE` names them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum TestEngine {
+    Walker,
+    Resolved,
 }
 
 pub fn entry_file(path: &Path) -> Result<PathBuf, String> {
@@ -195,7 +277,7 @@ pub struct RunOptions {
     /// `--allow EFFECT[=RESOURCE]` (repeatable).
     pub allow: Vec<String>,
     /// `--caps enforce|warn|off` (env `WJ_CAPS`): what the local profile does when no grant is given (default: enforce).
-    pub caps_mode: String,
+    pub caps_mode: CapsSetting,
     /// `--record LOG`: run live and write every effect to `LOG` (ADR-0021 E3).
     pub record: Option<PathBuf>,
     /// `--replay LOG`: answer every effect from `LOG`, perform none; seeds and arguments come from the log's header.
@@ -288,7 +370,7 @@ fn pair_run(file: &Path, resolved: bool, opts: &RunOptions) -> (i32, String, Str
     if super::caps::manifest_dir(file).is_some() {
         it.virtual_cwd = project_cwd(file);
     }
-    match super::caps::gate_for_run(file, false, &[], false, &opts.caps_mode) {
+    match super::caps::gate_for_run(file, false, &[], false, opts.caps_mode) {
         Ok(gate) => it.set_caps(gate),
         Err(m) => return (1, String::new(), format!("error: {m}\n")),
     }
@@ -350,8 +432,13 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         crate::debug_env::phase("interp-new");
         it.set_env_snapshot(host_env()); // host input, like `args`
         it.guard_stack();
-        if let Some(n) = frame_limit(&it.env_snapshot) {
-            (it.stack_guard, it.max_depth) = (None, n);
+        match frame_limit(&it.env_snapshot) {
+            Ok(Some(n)) => (it.stack_guard, it.max_depth) = (None, n),
+            Ok(None) => {}
+            Err(m) => {
+                eprintln!("error: {m}");
+                return RunOutcome::Exited(1);
+            }
         }
         it.hash_seed = opts.hash_seed;
         it.set_sched_seed(opts.sched_seed);
@@ -377,7 +464,13 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         if super::caps::manifest_dir(&entry).is_some() {
             it.virtual_cwd = project_cwd(&entry);
         }
-        match super::caps::gate_for_run(&entry, opts.sandbox, &opts.allow, opts.allow_network, &opts.caps_mode) {
+        match super::caps::gate_for_run(
+            &entry,
+            opts.sandbox,
+            &opts.allow,
+            opts.allow_network,
+            opts.caps_mode,
+        ) {
             Ok(gate) => it.set_caps(gate),
             Err(m) => {
                 eprintln!("error: {m}");
@@ -759,15 +852,23 @@ fn run_one_test(
         it.set_stop_flag(w.stop_flag());
     }
     let env = host_env();
-    // `WJ_TEST_ENGINE=walker` selects the tree walker (the drift gate compares the two engines on tests)
-    let walker = env.iter().any(|(k, v)| k == "WJ_TEST_ENGINE" && v == "walker");
+    let engine = match test_engine(&env) {
+        Ok(engine) => engine,
+        Err(m) => {
+            return TestResult {
+                file: spec.file,
+                name: spec.display_name,
+                passed: false,
+                message: m,
+            }
+        }
+    };
     it.set_env_snapshot(env);
     it.guard_stack();
-    // the resolved engine, as `wj run` (ADR-0020); the walker runs what it does not compile
-    it.set_engine_resolved(!walker);
+    it.set_engine_resolved(engine == TestEngine::Resolved);
     // tests are sandboxed like `wj run` (ADR-0021): the project's [capabilities], else the local profile
     let scratch = super::caps::Scratch::new();
-    match super::caps::gate_for_run(&spec.file, false, &[], false, "") {
+    match super::caps::gate_for_run(&spec.file, false, &[], false, CapsSetting::default()) {
         Ok(gate) => it.set_caps(gate.map(|g| {
             let g = g.for_tests();
             match &scratch {
@@ -997,5 +1098,38 @@ mod end_guard_tests {
             !tracker.is_running(),
             "the early return left the test marked as running"
         );
+    }
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::*;
+
+    fn env(name: &str, text: &str) -> Vec<(String, String)> {
+        vec![("PATH".into(), "/bin".into()), (name.into(), text.into())]
+    }
+
+    #[test]
+    fn the_test_engine_is_one_of_two_words() {
+        let engine = |text: &str| test_engine(&env("WJ_TEST_ENGINE", text));
+        assert_eq!(engine("walker"), Ok(TestEngine::Walker));
+        assert_eq!(engine("resolved"), Ok(TestEngine::Resolved));
+        assert_eq!(engine(""), Ok(TestEngine::Resolved));
+        assert_eq!(test_engine(&[]), Ok(TestEngine::Resolved));
+        assert_eq!(
+            engine("wlaker").unwrap_err(),
+            "WJ_TEST_ENGINE: unknown engine `wlaker` (known: walker, resolved)"
+        );
+    }
+
+    /// Debug builds only: a release build has no such switch and ignores the variable.
+    #[test]
+    fn the_frame_limit_is_a_number() {
+        let limit = |text: &str| frame_limit(&env("WJ_DEBUG_FRAME_LIMIT", text));
+        let debug = cfg!(debug_assertions);
+        assert_eq!(limit(" 40 "), Ok(debug.then_some(40)));
+        assert_eq!(limit(""), Ok(None));
+        assert_eq!(frame_limit(&[]), Ok(None));
+        assert_eq!(limit("forty").is_err(), debug);
     }
 }

@@ -7,6 +7,7 @@
 
 use super::builtins::Registry;
 use super::failure_locals::MainErrSite;
+use super::mutants::{FastPath, Mutant, Mutants};
 use super::error::{ErrorKind, Frame, RuntimeError, Span, R};
 use super::type_keys::{Tracked, TypeKeyMemo};
 use super::value::{Slot, Value};
@@ -217,9 +218,10 @@ pub struct Interpreter {
     /// (`--for-mut-lower` / `WJ_FOR_MUT_LOWER`; on by default, `WJ_FOR_MUT_LOWER=0` turns it off; `resolved/formut.rs`).
     pub(crate) for_mut_lower: bool,
     /// The lowered form of each accepted writing loop, by statement address (built once; `resolved/formut.rs`).
-    pub(crate) for_mut_lowered: std::collections::HashMap<usize, &'static [&'static crate::parser::Statement<'static>]>,
-    /// A machine-code check to leave out (`WJ_JIT_MUTANT`; honored in debug builds only).
-    pub(crate) jit_mutant: Option<String>,
+    pub(crate) for_mut_lowered:
+        std::collections::HashMap<usize, &'static [&'static crate::parser::Statement<'static>]>,
+    /// The test switches of this run (`WJ_JIT_MUTANT`; honored in debug builds only).
+    pub(crate) mutants: Mutants,
     /// `WJ_JIT_INLINE_PURE` (default on): a pure helper called in an expression is inlined into the unit
     /// (`jit/inline_pure.rs`).
     pub(crate) jit_inline_pure: bool,
@@ -413,7 +415,7 @@ impl Interpreter {
             jit_debug: false,
             for_mut_lower: true,
             for_mut_lowered: std::collections::HashMap::new(),
-            jit_mutant: None,
+            mutants: Mutants::default(),
             jit_inline_pure: true,
             jit_inline_step: false,
             jit_shadow_check: false,
@@ -900,15 +902,15 @@ impl Fallbacks {
 }
 
 impl Interpreter {
-    /// Test-only switch (debug builds, `WJ_JIT_MUTANT=<class>`, `a+b` for several): the named builtin class is deliberately broken, so the
-    /// drift gate's mutation checks can show they would notice (`tests/interpreter_builtin_mutants_test.rs`).
-    pub(crate) fn mutant(&self, class: &str) -> bool {
-        cfg!(debug_assertions) && self.jit_mutant.as_deref().is_some_and(|m| m.split('+').any(|p| p == class))
+    /// Test-only switch (debug builds, `WJ_JIT_MUTANT=<rule>`, `a+b` for several): the rule is deliberately broken, so the
+    /// mutation checks can show they would notice (`tests/interpreter_builtin_mutants_test.rs` for a builtin class).
+    pub(crate) fn mutant(&self, m: Mutant) -> bool {
+        cfg!(debug_assertions) && self.mutants.breaks(m)
     }
 
     /// Test-only switch (debug builds, `WJ_JIT_MUTANT=nofast-<path>`): the named fast path is not taken,
     /// so the gate that asserts each path fires can show it would notice.
-    pub(crate) fn fast_off(&self, path: &str) -> bool {
-        cfg!(debug_assertions) && self.jit_mutant.as_deref().and_then(|m| m.strip_prefix("nofast-")) == Some(path)
+    pub(crate) fn fast_off(&self, path: FastPath) -> bool {
+        cfg!(debug_assertions) && self.mutants.turns_off(path)
     }
 }

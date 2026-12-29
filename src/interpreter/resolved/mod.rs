@@ -16,6 +16,8 @@ mod closure;
 mod compile;
 mod expr;
 pub(crate) use expr::vec_retag;
+
+use crate::interpreter::mutants::Mutant;
 mod fast;
 mod forloop;
 mod formut;
@@ -308,7 +310,7 @@ impl Interpreter {
                 }
             }
             // an unboxed parameter holds no reference (one tag test; an integer argument continued above)
-            if !boxed && matches!(v, Value::Ref(_)) && !self.mutant("refparamdeopt") {
+            if !boxed && matches!(v, Value::Ref(_)) && !self.mutant(Mutant::RefParamDeopt) {
                 return Ok(false);
             }
             let v = std::mem::replace(&mut self.rstack[base + slot], Value::Unit);

@@ -334,8 +334,14 @@ pub enum Commands {
 
         /// Interpreted runs without a [capabilities] table: `enforce` (default) stops calls outside the project
         /// directory with exit status 126 and prints the exact fix, `warn` runs them with a warning, `off` disables the gate
-        #[arg(long, value_name = "MODE", env = "WJ_CAPS", default_value = "enforce")]
-        caps: String,
+        #[arg(
+            long,
+            value_name = "MODE",
+            env = "WJ_CAPS",
+            value_enum,
+            default_value_t
+        )]
+        caps: windjammer::interpreter::caps::CapsSetting,
 
         /// Defer drop optimization mode (auto, always, never)
         #[arg(long, value_name = "MODE", default_value = "auto", value_parser = ["auto", "always", "never"])]

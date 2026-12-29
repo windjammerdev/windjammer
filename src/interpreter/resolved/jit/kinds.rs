@@ -12,6 +12,8 @@ use crate::interpreter::int::IntTy;
 use crate::interpreter::value::{FloatTy, Value};
 use std::rc::Rc;
 
+use crate::interpreter::mutants::Mutant;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Ty {
     Int(IntTy),
@@ -350,8 +352,8 @@ pub(crate) fn class_of(v: &Value) -> Class {
 
 /// Test-only mutants (debug builds, `WJ_JIT_MUTANT=<name>`, `a+b` for several): a check of the machine code is left
 /// out so the differential tests can show they would catch its absence. Always off in release.
-pub(crate) fn mutant(it: &crate::interpreter::engine::Interpreter, name: &str) -> bool {
-    cfg!(debug_assertions) && it.jit_mutant.as_deref().is_some_and(|m| m.split('+').any(|p| p == name))
+pub(crate) fn mutant(it: &crate::interpreter::engine::Interpreter, m: Mutant) -> bool {
+    it.mutant(m)
 }
 
 #[cfg(test)]

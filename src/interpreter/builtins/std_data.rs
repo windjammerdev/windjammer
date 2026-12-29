@@ -7,6 +7,8 @@ use crate::interpreter::native::{downcast, Native};
 use crate::parser::Type;
 use std::any::Any;
 
+use crate::interpreter::mutants::Mutant;
+
 fn s(v: &str) -> Value {
     Value::str(v.to_string())
 }
@@ -129,7 +131,7 @@ fn native_json(v: &Value) -> Option<serde_json::Value> {
 fn encoded(it: &Interpreter, v: &Value, pretty: bool) -> Value {
     let wire = |n: &str| it.structs.get(n).map(|d| d.wire.clone());
     // test-only mutant `json` (debug builds): compact and pretty output swap
-    let pretty = pretty != it.mutant("json");
+    let pretty = pretty != it.mutant(Mutant::Json);
     match super::json_codec::encode(v, pretty, native_json, &wire) {
         Ok(t) => Value::ok(s(&t)),
         Err(e) => Value::err(s(&e)),

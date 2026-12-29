@@ -34,6 +34,8 @@ use crate::interpreter::engine::FuncDef;
 use crate::parser::{Expression, Pattern, Type};
 use std::rc::Rc;
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 /// How an argument binds its parameter.
 enum Arg {
     Scalar(Val),
@@ -44,13 +46,13 @@ enum Arg {
 impl Lo<'_, '_> {
     /// `f(args)` in expression position, inlined; `None` leaves the expression (and so its statement) to the closures.
     pub(super) fn pure_call(&mut self, e: E) -> Option<Val> {
-        if !self.it.jit_inline_pure || self.it.fast_off("inlinepure") {
+        if !self.it.jit_inline_pure || self.it.fast_off(FastPath::InlinePure) {
             return None;
         }
         let Expression::Call { function: Expression::Identifier { name, .. }, arguments, .. } = e else { return None };
         let f = match self.reg().call(e) {
             Some(c) => c.site.f.clone(),
-            None if super::kinds::mutant(self.it, "pureshadow") => self.it.modules[self.it.scope.module].funcs.get(name.as_str())?.clone(),
+            None if super::kinds::mutant(self.it, Mutant::PureShadow) => self.it.modules[self.it.scope.module].funcs.get(name.as_str())?.clone(),
             None => return self.pure_refused(e, "the call site is not a registered module-function call (a local of that name, or not recorded)"),
         };
         if let Some(why) = self.pure_shape(&f, arguments) {
@@ -60,7 +62,10 @@ impl Lo<'_, '_> {
             return self.pure_refused(e, "inline depth");
         }
         let mutated = self.it.param_mutation(&f);
-        if mutated.iter().any(|m| *m) && !super::kinds::mutant(self.it, "puremut") && !super::kinds::mutant(self.it, "purestore") {
+        if mutated.iter().any(|m| *m)
+            && !super::kinds::mutant(self.it, Mutant::PureMut)
+            && !super::kinds::mutant(self.it, Mutant::PureStore)
+        {
             return self.pure_refused(e, "the callee mutates a parameter");
         }
         // arguments in the caller's frame, left to right, bound as the callee binds them
@@ -80,7 +85,7 @@ impl Lo<'_, '_> {
         // the walker changes a vector argument at the call only when its first element is an untyped literal
         for (_, arg) in &bound {
             if let Arg::Handle(slot, Class::Vec(_)) = arg {
-                if !super::kinds::mutant(self.it, "pureguard") {
+                if !super::kinds::mutant(self.it, Mutant::PureGuard) {
                     self.vec_guard(*slot);
                 }
             }

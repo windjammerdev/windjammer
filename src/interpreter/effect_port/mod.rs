@@ -20,6 +20,7 @@ use super::error::{Ctl, ErrorKind, RuntimeError};
 use super::value::Value;
 use crate::ir::effect_facts::sinks;
 use log::{Event, Header};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 use std::collections::VecDeque;
 use std::io::Write;
@@ -228,29 +229,56 @@ fn effect_name(path: &str) -> String {
     sinks::lookup(path).and_then(|u| u.first()).map_or("host".to_string(), |u| u.effect.name())
 }
 
-fn rt_error_json(e: &RuntimeError) -> Json {
-    let (k, n) = match &e.kind {
-        ErrorKind::Panic => ("panic", 0),
-        ErrorKind::Unsupported => ("unsupported", 0),
-        ErrorKind::Semantic => ("semantic", 0),
-        ErrorKind::CapabilityDenied => ("denied", 0),
-        ErrorKind::Limit => ("limit", 0),
-        ErrorKind::Exit(n) => ("exit", *n),
-    };
-    json!({ "rt_error": { "kind": k, "code": n, "message": e.message } })
+/// An error a sink returned, as the log keeps it (`{"rt_error": {..}}`).
+#[derive(Serialize, Deserialize)]
+struct LoggedError {
+    kind: LoggedKind,
+    /// The status of `process::exit`, 0 for every other kind.
+    code: i32,
+    message: String,
 }
 
-fn rt_error_from(j: &Json) -> Option<RuntimeError> {
-    let e = j.get("rt_error")?;
-    let kind = match e["kind"].as_str()? {
-        "panic" => ErrorKind::Panic,
-        "unsupported" => ErrorKind::Unsupported,
-        "denied" => ErrorKind::CapabilityDenied,
-        "limit" => ErrorKind::Limit,
-        "exit" => ErrorKind::Exit(e["code"].as_i64().unwrap_or(1) as i32),
-        _ => ErrorKind::Semantic,
+/// The words of [`LoggedError::kind`].
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum LoggedKind {
+    Panic,
+    Unsupported,
+    Semantic,
+    Denied,
+    Limit,
+    Exit,
+}
+
+fn rt_error_json(e: &RuntimeError) -> Json {
+    let (kind, code) = match &e.kind {
+        ErrorKind::Panic => (LoggedKind::Panic, 0),
+        ErrorKind::Unsupported => (LoggedKind::Unsupported, 0),
+        ErrorKind::Semantic => (LoggedKind::Semantic, 0),
+        ErrorKind::CapabilityDenied => (LoggedKind::Denied, 0),
+        ErrorKind::Limit => (LoggedKind::Limit, 0),
+        ErrorKind::Exit(n) => (LoggedKind::Exit, *n),
     };
-    Some(RuntimeError::new(kind, e["message"].as_str().unwrap_or("").to_string()))
+    json!({ "rt_error": LoggedError { kind, code, message: e.message.clone() } })
+}
+
+/// The error a logged result holds, `None` when it holds a value. A log is written by `--record` and may be edited by
+/// hand: an error of a kind there is not ends the replay, with the kinds there are.
+fn rt_error_from(j: &Json) -> Result<Option<RuntimeError>, String> {
+    let Some(e) = j.get("rt_error") else {
+        return Ok(None);
+    };
+    let e = LoggedError::deserialize(e)
+        .map_err(|m| format!("the effect log holds an error that cannot be read: {m}"))?;
+    let kind = match e.kind {
+        LoggedKind::Panic => ErrorKind::Panic,
+        LoggedKind::Unsupported => ErrorKind::Unsupported,
+        LoggedKind::Semantic => ErrorKind::Semantic,
+        LoggedKind::Denied => ErrorKind::CapabilityDenied,
+        LoggedKind::Limit => ErrorKind::Limit,
+        LoggedKind::Exit => ErrorKind::Exit(e.code),
+    };
+    Ok(Some(RuntimeError::new(kind, e.message)))
 }
 
 impl Interpreter {
@@ -332,8 +360,9 @@ impl Interpreter {
         match r {
             Err(e) => Err(Ctl::Err(Box::new(e))),
             Ok(j) => match rt_error_from(&j) {
-                Some(e) => Err(Ctl::Err(Box::new(e))),
-                None => codec::decode(&j).map_err(|m| fail(ErrorKind::Semantic, m)),
+                Ok(Some(e)) => Err(Ctl::Err(Box::new(e))),
+                Ok(None) => codec::decode(&j).map_err(|m| fail(ErrorKind::Semantic, m)),
+                Err(m) => Err(fail(ErrorKind::Semantic, m)),
             },
         }
     }
@@ -467,7 +496,36 @@ mod tests {
     #[test]
     fn handle_sinks_are_sink_rows() {
         for h in super::HANDLE_SINKS {
-            assert!(crate::ir::effect_facts::sinks::lookup(h).is_some(), "{h} is not a sink");
+            assert!(
+                crate::ir::effect_facts::sinks::lookup(h).is_some(),
+                "{h} is not a sink"
+            );
         }
+    }
+}
+
+#[cfg(test)]
+mod logged_error_tests {
+    use super::*;
+
+    /// The words of a log are fixed: a log written before still replays, and a new one reads the same.
+    #[test]
+    fn a_logged_error_keeps_its_words_and_reads_back() {
+        let kinds = [
+            (ErrorKind::Panic, "panic", 0),
+            (ErrorKind::Unsupported, "unsupported", 0),
+            (ErrorKind::Semantic, "semantic", 0),
+            (ErrorKind::CapabilityDenied, "denied", 0),
+            (ErrorKind::Limit, "limit", 0),
+            (ErrorKind::Exit(7), "exit", 7),
+        ];
+        for (kind, word, code) in kinds {
+            let j = rt_error_json(&RuntimeError::new(kind.clone(), "boom"));
+            let error = json!({ "kind": word, "code": code, "message": "boom" });
+            assert_eq!(j, json!({ "rt_error": error }));
+            let back = rt_error_from(&j).unwrap().unwrap();
+            assert_eq!((back.kind, back.message.as_str()), (kind, "boom"));
+        }
+        assert!(rt_error_from(&json!(1)).unwrap().is_none());
     }
 }

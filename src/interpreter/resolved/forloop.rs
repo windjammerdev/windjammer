@@ -27,6 +27,8 @@ use crate::interpreter::value::{Place, Proj, Value};
 use crate::parser::{Expression, Pattern, Statement, UnaryOp};
 use std::rc::Rc;
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 type S = &'static Statement<'static>;
 
 /// The loop variable's slot (in a new scope the caller pops), or `Err(())` for an unsupported pattern. `boxed`: the
@@ -78,14 +80,14 @@ fn var_and_body(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, ty: Optio
 
 /// Test-only mutants (debug builds, `WJ_JIT_MUTANT=<name>`): one rule of the loop forms is broken so the differential
 /// tests can show they would catch it. Always off in release.
-fn mutant(it: &Interpreter, name: &str) -> bool {
-    cfg!(debug_assertions) && it.jit_mutant.as_deref() == Some(name)
+fn mutant(it: &Interpreter, m: Mutant) -> bool {
+    it.mutant(m)
 }
 
 pub(super) fn for_stmt(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, iterable: E, body: &'static [S], label: Option<&'static str>) -> Option<Code> {
     // ADR-0049: `for p in mut v` writes through to each element of `v`
     let target = Interpreter::writing_loop_place(iterable);
-    if target.is_some() && cx.it.fast_off("forwb") {
+    if target.is_some() && cx.it.fast_off(FastPath::ForWb) {
         return None;
     }
     // a body that uses the variable only through field paths may run as an index loop (`formut.rs`; off by default)
@@ -130,7 +132,7 @@ pub(super) fn for_stmt(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, it
     if place.is_none() && !raw {
         return plain_for(cx, s, src, pattern, body, label, site);
     }
-    if raw && cx.it.fast_off("forref") {
+    if raw && cx.it.fast_off(FastPath::ForRef) {
         return None;
     }
     let (slot, kind, open, scope, names) = var_and_open_body(cx, s, pattern, body, raw)?;
@@ -152,9 +154,9 @@ pub(super) fn for_stmt(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, it
             it.fast.forref += 1;
             // test-only mutants (debug builds). `forrefsnap`: a reference is iterated as the collection it reaches
             // was; `forsnapref`: a collection the local holds is iterated by reference to the local
-            if mutant(it, "forrefsnap") {
+            if mutant(it, Mutant::ForRefSnap) {
                 v = crate::interpreter::place::strip_refs(v)?;
-            } else if mutant(it, "forsnapref") && !matches!(v, Value::Ref(_)) {
+            } else if mutant(it, Mutant::ForSnapRef) && !matches!(v, Value::Ref(_)) {
                 if let Some(Value::Ref(p)) = boxed.map(|(_, s)| &it.rstack[b + s]) {
                     v = Value::Ref(Box::new(Place::of_slot(p.slot.clone())));
                 }
@@ -225,7 +227,7 @@ type Turn<'a> = (&'a Code, &'a BlockInfo, &'a [(&'static str, usize)], usize);
 fn write_back(it: &mut Interpreter, b: usize, (place, n): (&Place, usize), (slot, kind): (Option<usize>, Kind), (body, scope, names, body_from): Turn, label: Option<&'static str>) -> R {
     // test-only mutant (debug builds). `wbskip`: the variable is not stored back. When an element is read and how often
     // the length is read cannot be observed: the body of a writing loop cannot name its collection (WJ0202, ADR-0049)
-    let skip = mutant(it, "wbskip");
+    let skip = mutant(it, Mutant::WbSkip);
     let mut i = 0;
     while i < n {
         it.poll_stop()?;

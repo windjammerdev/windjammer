@@ -14,6 +14,8 @@ use crate::interpreter::int::IntTy;
 use crate::parser::{EnumPatternBinding as P, Expression, MatchArm, Pattern, Statement, UnaryOp};
 use cranelift_codegen::ir::{types, InstBuilder, MemFlags};
 
+use crate::interpreter::mutants::FastPath;
+
 /// What an arm of the `match` takes.
 enum Arm {
     /// `Some(name)` / `Some(_)`.
@@ -48,7 +50,7 @@ fn arm_kind(it: &Interpreter, arm: &'static MatchArm<'static>) -> Option<Arm> {
 impl Lo<'_, '_> {
     /// The map local `m.get(k)` / `m.get(&k)` reads: its slot, the class's value type, and the key expression.
     fn map_lookup(&self, value: E) -> Option<(usize, Elem, E)> {
-        if self.it.fast_off("mapjit") {
+        if self.it.fast_off(FastPath::MapJit) {
             return None;
         }
         let Expression::MethodCall { object: Expression::Identifier { name, .. }, method, type_args: None, arguments, .. } = value else { return None };
@@ -215,8 +217,17 @@ impl Lo<'_, '_> {
 
     /// `m.insert(k, x)` on a map local with an integer key and a scalar value. `None`: not such a call.
     pub(super) fn map_insert(&mut self, e: E) -> Option<Option<()>> {
-        let Expression::MethodCall { object: Expression::Identifier { name, .. }, method, type_args: None, arguments, .. } = e else { return None };
-        if method != "insert" || self.it.fast_off("mapjit") {
+        let Expression::MethodCall {
+            object: Expression::Identifier { name, .. },
+            method,
+            type_args: None,
+            arguments,
+            ..
+        } = e
+        else {
+            return None;
+        };
+        if method != "insert" || self.it.fast_off(FastPath::MapJit) {
             return None;
         }
         let Bind::Handle(slot, Class::Map(_)) = self.lookup(name)?.clone() else { return None };

@@ -10,7 +10,19 @@
 
 use super::engine::Interpreter;
 use super::error::{Ctl, ErrorKind, RuntimeError};
+use super::mutants::words;
+use clap::ValueEnum;
 use std::time::{Duration, Instant};
+
+/// The names `--limits` takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum LimitName {
+    Fuel,
+    Wall,
+    Output,
+    Calls,
+    Mem,
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LimitSpec {
@@ -26,15 +38,27 @@ impl LimitSpec {
     pub fn parse(text: &str) -> Result<LimitSpec, String> {
         let mut s = LimitSpec::default();
         for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-            let (k, v) = part.split_once('=').ok_or_else(|| format!("--limits takes name=value pairs, found `{part}`"))?;
-            let num = |v: &str| -> Result<f64, String> { v.trim().parse::<f64>().map_err(|_| format!("--limits {k}: `{v}` is not a number")) };
-            match k.trim() {
-                "fuel" => s.fuel = Some(num(v)? as u64),
-                "wall" => s.wall = Some(Duration::from_secs_f64(num(v)?.max(0.0))),
-                "output" => s.output = Some(num(v)? as usize),
-                "calls" => s.calls = Some(num(v)? as usize),
-                "mem" => s.mem_mb = Some(num(v)? as u64),
-                other => return Err(format!("--limits: unknown limit `{other}` (known: fuel, wall, output, calls, mem)")),
+            let (k, v) = part
+                .split_once('=')
+                .ok_or_else(|| format!("--limits takes name=value pairs, found `{part}`"))?;
+            let num = |v: &str| -> Result<f64, String> {
+                v.trim()
+                    .parse::<f64>()
+                    .map_err(|_| format!("--limits {k}: `{v}` is not a number"))
+            };
+            let name = k.trim();
+            let limit = LimitName::from_str(name, false).map_err(|_| {
+                format!(
+                    "--limits: unknown limit `{name}` (known: {})",
+                    words::<LimitName>()
+                )
+            })?;
+            match limit {
+                LimitName::Fuel => s.fuel = Some(num(v)? as u64),
+                LimitName::Wall => s.wall = Some(Duration::from_secs_f64(num(v)?.max(0.0))),
+                LimitName::Output => s.output = Some(num(v)? as usize),
+                LimitName::Calls => s.calls = Some(num(v)? as usize),
+                LimitName::Mem => s.mem_mb = Some(num(v)? as u64),
             }
         }
         Ok(s)
@@ -177,7 +201,11 @@ mod tests {
         assert_eq!((s.fuel, s.output, s.calls, s.mem_mb), (Some(1_000_000), Some(100), Some(3), Some(64)));
         assert_eq!(s.wall, Some(Duration::from_millis(2500)));
         assert!(LimitSpec::parse("fuel").is_err());
-        assert!(LimitSpec::parse("speed=1").is_err());
+        assert_eq!(
+            LimitSpec::parse("speed=1").unwrap_err(),
+            "--limits: unknown limit `speed` (known: fuel, wall, output, calls, mem)"
+        );
+        assert!(LimitSpec::parse("Fuel=1").is_err());
         assert!(LimitSpec::parse("fuel=lots").is_err());
     }
 

@@ -48,6 +48,8 @@ use crate::parser::{Expression, Statement};
 use cranelift_codegen::ir::{types, Block, InstBuilder};
 use cranelift_frontend::Variable;
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 /// Offset of an inlined callee's slots in the hoisting analysis (its frame's slots are not the loop's).
 pub(super) const SLOTS: usize = 1 << 24;
 
@@ -89,8 +91,14 @@ impl Lo<'_, '_> {
     /// `i64`, `inlf32as64` an `f32` as `f64`.
     fn param_cell(&self, id: usize, ty: Ty) -> ParamCell {
         let rebuilt = match ty {
-            Ty::Int(_) if self.it.mutant("inlwidth") => Ty::Int(crate::interpreter::int::IntTy::I64),
-            Ty::Flt(crate::interpreter::value::FloatTy::F32) if self.it.mutant("inlf32as64") => Ty::Flt(crate::interpreter::value::FloatTy::F64),
+            Ty::Int(_) if self.it.mutant(Mutant::InlWidth) => {
+                Ty::Int(crate::interpreter::int::IntTy::I64)
+            }
+            Ty::Flt(crate::interpreter::value::FloatTy::F32)
+                if self.it.mutant(Mutant::InlF32As64) =>
+            {
+                Ty::Flt(crate::interpreter::value::FloatTy::F64)
+            }
             t => t,
         };
         ParamCell { buf: id, ty: rebuilt }
@@ -99,7 +107,7 @@ impl Lo<'_, '_> {
     /// `None`: `s` is not a recorded step call (lowered as before). `Some(None)`: it is one and could not be inlined
     /// (the unit is refused; `lower::lower` retries without inlining).
     pub(super) fn step_inline(&mut self, s: S) -> Option<Option<bool>> {
-        if !self.frames.is_empty() || self.inl.is_some() || self.it.fast_off("stepinline") {
+        if !self.frames.is_empty() || self.inl.is_some() || self.it.fast_off(FastPath::StepInline) {
             return None;
         }
         let f = self.reg().step_callee(s)?;
@@ -118,8 +126,13 @@ impl Lo<'_, '_> {
                     Some(Bind::Handle(slot, c @ (Class::Vec(_) | Class::Map(_) | Class::Struct(_)))) if m || vec_retag(&p.type_).is_none() => Arg::Handle(*slot, c.clone()),
                     Some(Bind::Struct(sid)) if m => Arg::Struct(*sid),
                     Some(Bind::Var(_)) if !m && !self.struct_valued(a) => Arg::Scalar(a, false),
-                    Some(Bind::Var(id)) if m && !self.it.fast_off("inlmutparam") => Arg::Place(*id),
-                    Some(Bind::Var(_)) if m => return self.not_inlined(s, "a mutated scalar parameter (nofast-inlmutparam)"),
+                    Some(Bind::Var(id)) if m && !self.it.fast_off(FastPath::InlMutParam) => {
+                        Arg::Place(*id)
+                    }
+                    Some(Bind::Var(_)) if m => {
+                        return self
+                            .not_inlined(s, "a mutated scalar parameter (nofast-inlmutparam)")
+                    }
                     b => {
                         let what = match b {
                             None => "not a local of the loop".to_string(),
@@ -132,13 +145,23 @@ impl Lo<'_, '_> {
                 },
                 // a field or index place of a mutated parameter: the walker passes the place and the callee's writes
                 // reach it (a store to a handle, not modeled here; mutant `inlfieldplace` binds a copy)
-                _ if m && Interpreter::is_place_expr(a) && !self.it.mutant("inlfieldplace") => {
+                _ if m
+                    && Interpreter::is_place_expr(a)
+                    && !self.it.mutant(Mutant::InlFieldPlace) =>
+                {
                     return self.not_inlined(s, &format!("argument {} is a field or index place of a parameter the callee mutates", i + 1));
                 }
-                _ if self.struct_valued(a) => return self.not_inlined(s, &format!("argument {} is a struct value (a copy)", i + 1)),
-                _ if m && self.it.fast_off("inlmutparam") => return self.not_inlined(s, "a mutated scalar parameter (nofast-inlmutparam)"),
+                _ if self.struct_valued(a) => {
+                    return self
+                        .not_inlined(s, &format!("argument {} is a struct value (a copy)", i + 1))
+                }
+                _ if m && self.it.fast_off(FastPath::InlMutParam) => {
+                    return self.not_inlined(s, "a mutated scalar parameter (nofast-inlmutparam)")
+                }
                 Expression::Literal { .. } => Arg::Scalar(a, false),
-                _ if self.it.fast_off("inlargexpr") => return self.not_inlined(s, "an expression argument (nofast-inlargexpr)"),
+                _ if self.it.fast_off(FastPath::InlArgExpr) => {
+                    return self.not_inlined(s, "an expression argument (nofast-inlargexpr)")
+                }
                 _ => Arg::Scalar(a, true),
             };
             argexpr |= matches!(arg, Arg::Scalar(_, true));
@@ -146,15 +169,32 @@ impl Lo<'_, '_> {
             args.push((p.name.as_str(), &p.type_, arg));
         }
         // two references to one local: a copy each would lose a write (mutant `inlaliasok`)
-        let places: Vec<usize> = args.iter().filter_map(|(_, _, a)| if let Arg::Place(id) = a { Some(*id) } else { None }).collect();
-        if places.iter().enumerate().any(|(k, id)| places[..k].contains(id)) && !self.it.mutant("inlaliasok") {
-            return self.not_inlined(s, "one local is passed to two parameters the callee mutates");
+        let places: Vec<usize> = args
+            .iter()
+            .filter_map(|(_, _, a)| {
+                if let Arg::Place(id) = a {
+                    Some(*id)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if places
+            .iter()
+            .enumerate()
+            .any(|(k, id)| places[..k].contains(id))
+            && !self.it.mutant(Mutant::InlAliasOk)
+        {
+            return self.not_inlined(
+                s,
+                "one local is passed to two parameters the callee mutates",
+            );
         }
         let list: &'static [S] = f.body;
         if args.len() != f.params.len() || !list.iter().all(|s| callee.code(s).is_some() && crate::interpreter::resolved::osr::loc(s).is_some()) {
             return self.not_inlined(s, "a callee statement the closure engine cannot resume at");
         }
-        if self.it.mutant("inlparam") && args.len() >= 2 {
+        if self.it.mutant(Mutant::InlParam) && args.len() >= 2 {
             let (l, r) = args.split_at_mut(1);
             std::mem::swap(&mut l[0].2, &mut r[0].2); // binds the first two parameters crosswise
         }
@@ -162,7 +202,7 @@ impl Lo<'_, '_> {
         self.inl_failed = true;
         // every argument is evaluated in the caller's frame, before the callee's is pushed (mutant `inlargscope`
         // evaluates expression arguments inside the callee's frame, after the other parameters are bound)
-        let late_scope = self.it.mutant("inlargscope");
+        let late_scope = self.it.mutant(Mutant::InlArgScope);
         let caller_vars = self.vars.len();
         // every variable from here to the call's end is the callee's: its definitions get shadow stores (`shadow.rs`)
         self.callee_first = Some(caller_vars);
@@ -179,14 +219,19 @@ impl Lo<'_, '_> {
                     Bind::Handle(slot, c)
                 }
                 Arg::Struct(sid) => {
-                    let mut cells: Vec<ParamCell> = self.struct_spill(sid).fields.iter().map(|(_, b, t)| ParamCell { buf: *b, ty: *t }).collect();
-                    if self.it.mutant("inlstructfield") && cells.len() >= 2 {
+                    let mut cells: Vec<ParamCell> = self
+                        .struct_spill(sid)
+                        .fields
+                        .iter()
+                        .map(|(_, b, t)| ParamCell { buf: *b, ty: *t })
+                        .collect();
+                    if self.it.mutant(Mutant::InlStructField) && cells.len() >= 2 {
                         let (a, b) = (cells[0].buf, cells[1].buf);
                         cells[0].buf = b;
                         cells[1].buf = a;
                     }
                     // mutant `inlfieldcell`: the table leaves out the struct's last field
-                    if self.it.mutant("inlfieldcell") {
+                    if self.it.mutant(Mutant::InlFieldCell) {
                         cells.pop();
                     }
                     table.push(ParamEntry { name, kind: ParamKind::MutStruct, cells });
@@ -204,14 +249,20 @@ impl Lo<'_, '_> {
                     let id = self.new_var(super::lower::NO_SLOT, x.ty, true);
                     self.def(id, x.v);
                     // mutant `inlentry`: the table has no entry for the first scalar passed by value
-                    if !(self.it.mutant("inlentry") && table.iter().all(|e| e.kind != ParamKind::ByValue)) {
-                        table.push(ParamEntry { name, kind: ParamKind::ByValue, cells: vec![self.param_cell(id, x.ty)] });
+                    if !(self.it.mutant(Mutant::InlEntry)
+                        && table.iter().all(|e| e.kind != ParamKind::ByValue))
+                    {
+                        table.push(ParamEntry {
+                            name,
+                            kind: ParamKind::ByValue,
+                            cells: vec![self.param_cell(id, x.ty)],
+                        });
                     }
                     Bind::Var(id)
                 }
                 // mutant `inlparamalias`: the parameter is the caller's variable itself (an exit inside the callee
                 // then resumes at the call with the caller's variable already written)
-                Arg::Place(id) if self.it.mutant("inlparamalias") => Bind::Var(id),
+                Arg::Place(id) if self.it.mutant(Mutant::InlParamAlias) => Bind::Var(id),
                 Arg::Place(id) => {
                     // the walker's reference is not coerced: the frame variable starts as the caller's value and type
                     let (v, ty) = (self.b.use_var(self.vars[id].var), self.vars[id].ty);
@@ -219,8 +270,16 @@ impl Lo<'_, '_> {
                     self.def(p, v);
                     outs.push((id, p));
                     // mutant `inlplacecell`: the table's cell is the caller's variable, not the callee's copy
-                    let cell = if self.it.mutant("inlplacecell") { self.param_cell(id, ty) } else { self.param_cell(p, ty) };
-                    table.push(ParamEntry { name, kind: ParamKind::Place, cells: vec![cell] });
+                    let cell = if self.it.mutant(Mutant::InlPlaceCell) {
+                        self.param_cell(id, ty)
+                    } else {
+                        self.param_cell(p, ty)
+                    };
+                    table.push(ParamEntry {
+                        name,
+                        kind: ParamKind::Place,
+                        cells: vec![cell],
+                    });
                     Bind::Var(p)
                 }
             };
@@ -290,7 +349,7 @@ impl Lo<'_, '_> {
         };
         // the end of the call: each place argument receives its parameter's last value, as the walker's writes
         // through the reference left it (mutant `inlnocopyout` drops this)
-        if !ended && !self.it.mutant("inlnocopyout") {
+        if !ended && !self.it.mutant(Mutant::InlNoCopyOut) {
             for (id, p) in outs {
                 let v = Val::of(self.b.use_var(self.vars[p].var), self.vars[p].ty);
                 if self.set_var(id, v).is_none() {
@@ -315,20 +374,20 @@ impl Lo<'_, '_> {
         if inl.frames != frames {
             return None; // not the step call's own statement (expression inlines lower no statements: unreachable)
         }
-        if value.is_some() && !self.it.mutant("inlretval") {
+        if value.is_some() && !self.it.mutant(Mutant::InlRetVal) {
             // the walker evaluates the value (it can trap there): the native call keeps that exact
             self.refused(|| "a `return` with a value inside an inlined call".into());
             return None;
         }
-        if self.it.fast_off("inlreturn") {
+        if self.it.fast_off(FastPath::InlReturn) {
             self.refused(|| "a `return` inside an inlined call (nofast-inlreturn)".into());
             return None;
         }
-        if self.it.mutant("inlret") {
+        if self.it.mutant(Mutant::InlRet) {
             self.exit_now(true); // the return as the unit's exit: it resumes at the call, which runs again
             return Some(true);
         }
-        if self.it.mutant("inlretfall") {
+        if self.it.mutant(Mutant::InlRetFall) {
             return Some(false); // the return goes on with the callee's next statement
         }
         let tys = self.tys();

@@ -20,6 +20,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 /// A statement's compiled code, shared by its block and the registry.
 pub(crate) type SCode = Rc<dyn Fn(&mut Interpreter, usize) -> R>;
 type S = &'static Statement<'static>;
@@ -157,10 +159,12 @@ pub(super) fn note_step_call(cx: &super::compile::Cx, s: S) {
     }
     let f = match cx.reg.call(e) {
         Some(c) => c.site.f.clone(),
-        None if cx.it.mutant("inlshadow") => match cx.it.modules[cx.module].funcs.get(name.as_str()) {
-            Some(f) => f.clone(),
-            None => return,
-        },
+        None if cx.it.mutant(Mutant::InlShadow) => {
+            match cx.it.modules[cx.module].funcs.get(name.as_str()) {
+                Some(f) => f.clone(),
+                None => return,
+            }
+        }
         None => return,
     };
     let plain = f.ret.is_none() && f.type_params.is_empty() && f.decorators.is_empty() && !f.is_async && !f.is_extern && f.self_ty.is_none();
@@ -211,7 +215,7 @@ impl OsrSite {
     /// Try machine code at the next head (`WJ_JIT_INLINE_STEP`: a loop with a call to inline is compiled first, before
     /// the callee's own loops get hot; mutant `deferinl` leaves the loop to get hot as any other).
     pub(crate) fn prime(&self, it: &Interpreter) {
-        if !it.mutant("deferinl") {
+        if !it.mutant(Mutant::DeferInl) {
             self.hits.set(it.jit_loop_hot);
         }
     }
@@ -242,22 +246,22 @@ impl OsrSite {
     #[inline(never)]
     pub(crate) fn defer_to_body(&self, it: &Interpreter) -> bool {
         const DEFER_CALLS: u32 = 3;
-        if self.deferred.get() || self.body.is_some() || it.fast_off("loopdefer") {
+        if self.deferred.get() || self.body.is_some() || it.fast_off(FastPath::LoopDefer) {
             return false;
         }
         // a loop that already has a unit (it ran hot in an earlier call) keeps it: entering it is cheaper than compiling the body
-        if self.has_unit() && !it.mutant("deferunit") {
+        if self.has_unit() && !it.mutant(Mutant::DeferUnit) {
             return false;
         }
         let Some(reg) = self.reg.upgrade() else { return false };
         let Some(body) = reg.body_site.borrow().upgrade() else { return false };
         let calls = body.hits.get();
-        let calls_ok = calls >= DEFER_CALLS || it.mutant("deferearly");
+        let calls_ok = calls >= DEFER_CALLS || it.mutant(Mutant::DeferEarly);
         if body.dead.get() || !calls_ok || calls >= it.jit_loop_hot {
             return false;
         }
         body.hits.set(it.jit_loop_hot);
-        if !it.mutant("deferagain") {
+        if !it.mutant(Mutant::DeferAgain) {
             self.deferred.set(true);
         }
         self.cool();
