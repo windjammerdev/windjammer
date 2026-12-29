@@ -114,7 +114,9 @@ fn program(body: &str) -> String {
 #[test]
 fn cmp_mul_and_div_of_len() {
     both_engines(
-        &program(r#"    println("${m["a"] <= 3 * body.len()} ${m["a"] >= body.len() / 2} ${m["a"] > 3 * body.len()}")"#),
+        &program(
+            r#"    println("${m["a"] <= 3 * body.len()} ${m["a"] >= body.len() / 2} ${m["a"] > 3 * body.len()}")"#,
+        ),
         "true true false\n",
     );
 }
@@ -132,7 +134,9 @@ fn cmp_add_sub_mod_of_len() {
 #[test]
 fn cmp_len_times_len() {
     both_engines(
-        &program(r#"    println("${m["a"] <= body.len() * body.len()} ${m["a"] == body.len() * body.len()}")"#),
+        &program(
+            r#"    println("${m["a"] <= body.len() * body.len()} ${m["a"] == body.len() * body.len()}")"#,
+        ),
         "true false\n",
     );
 }
@@ -140,7 +144,9 @@ fn cmp_len_times_len() {
 #[test]
 fn cast_on_the_left_side() {
     both_engines(
-        &program(r#"    println("${3 * body.len() >= m["a"]} ${body.len() / 2 < m["b"]} ${body.len() + 1 == m["a"]}")"#),
+        &program(
+            r#"    println("${3 * body.len() >= m["a"]} ${body.len() / 2 < m["b"]} ${body.len() + 1 == m["a"]}")"#,
+        ),
         "true false true\n",
     );
 }
@@ -148,7 +154,9 @@ fn cast_on_the_left_side() {
 #[test]
 fn arith_with_len_product() {
     both_engines(
-        &program(r#"    println("${m["a"] + 3 * body.len()} ${m["a"] - body.len() / 2} ${m["a"] * (body.len() + 1)}")"#),
+        &program(
+            r#"    println("${m["a"] + 3 * body.len()} ${m["a"] - body.len() / 2} ${m["a"] * (body.len() + 1)}")"#,
+        ),
         "13 3 16\n",
     );
 }
