@@ -49,6 +49,27 @@ fn types_equivalent_for_collect(a: &Type, b: &Type) -> bool {
     peel_type_reference(a) == peel_type_reference(b)
 }
 
+/// Two known element types of which neither converts to the other on its own: a number, a `bool`, a `char` and text. Of the
+/// integers only a byte is told apart (`text.bytes()`): the width of the others can still be open.
+fn are_different_scalars(a: &Type, b: &Type) -> bool {
+    fn class(t: &Type) -> Option<u8> {
+        use crate::type_classification::{is_float_type, is_integer_type};
+        match peel_type_reference(t) {
+            t if crate::codegen::rust::types::is_windjammer_text_type(t) => Some(0),
+            Type::Bool => Some(1),
+            Type::Int | Type::Int32 | Type::Uint => Some(2),
+            Type::Float => Some(3),
+            Type::Custom(n) if n == "char" => Some(4),
+            Type::Custom(n) if n == "bool" => Some(1),
+            Type::Custom(n) if n == "u8" => Some(5),
+            Type::Custom(n) if is_integer_type(n) => Some(2),
+            Type::Custom(n) if is_float_type(n) => Some(3),
+            _ => None,
+        }
+    }
+    matches!((class(a), class(b)), (Some(a), Some(b)) if a != b)
+}
+
 fn iterator_item_needs_owned_adapter(iter_item: &Type, target_elem: &Type) -> bool {
     matches!(iter_item, Type::Reference(_) | Type::MutableReference(_))
         && !matches!(target_elem, Type::Reference(_) | Type::MutableReference(_))
@@ -528,10 +549,14 @@ impl CodeGenerator<'_> {
         receiver_type_name: Option<&str>,
         targets: &[Type],
     ) -> String {
-        if method != "collect" || targets.len() != 1 || self.receiver_defines_method(receiver_type_name, "collect") {
+        if method != "collect"
+            || targets.len() != 1
+            || self.receiver_defines_method(receiver_type_name, "collect")
+        {
             return String::new();
         }
-        self.compute_collect_lowering(collect_receiver, Some(&targets[0])).0
+        self.compute_collect_lowering(collect_receiver, Some(&targets[0]))
+            .0
     }
 
     /// Type-directed `.collect()` lowering: adapter suffix (`.copied()`, etc.) and turbofish.
@@ -540,16 +565,28 @@ impl CodeGenerator<'_> {
         collect_receiver: &Expression,
         explicit_target: Option<&Type>,
     ) -> (String, String) {
-        let iter_item = self.infer_iterator_item_type_at_expr(collect_receiver).or_else(|| match collect_receiver {
-            // an unknown receiver (`read_to_string(..).unwrap_or("")` lines): the declaration of the producer says the item
-            Expression::MethodCall { method, .. } => self.core_surface().unique_iterator_item(method),
-            _ => None,
-        });
-        let target_ty = explicit_target.or(self.collect_target_type.as_ref()).or_else(|| {
-            self.current_function_return_type
-                .as_ref()
-                .filter(|t| type_is_collect_turbofish_target(t))
-        });
+        let iter_item = self
+            .infer_iterator_item_type_at_expr(collect_receiver)
+            .or_else(|| match collect_receiver {
+                // an unknown receiver (`read_to_string(..).unwrap_or("")` lines): the declaration of the producer says the item
+                Expression::MethodCall { method, .. } => {
+                    self.core_surface().unique_iterator_item(method)
+                }
+                _ => None,
+            });
+        // the function's return type is only a guess at what a list is for: not when it cannot hold the items
+        let holds_the_items = |t: &&Type| {
+            let held = collect_target_element_type(t);
+            !matches!((&iter_item, &held), (Some(i), Some(h)) if are_different_scalars(i, h))
+        };
+        let target_ty = explicit_target
+            .or(self.collect_target_type.as_ref().filter(holds_the_items))
+            .or_else(|| {
+                self.current_function_return_type
+                    .as_ref()
+                    .filter(|t| type_is_collect_turbofish_target(t))
+                    .filter(holds_the_items)
+            });
         let target_elem = target_ty
             .as_ref()
             .and_then(|t| collect_target_element_type(t));

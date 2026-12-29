@@ -1454,7 +1454,8 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
-    /// After `let mut owned = ref_binding.clone()`, the local is `V`, not `&V`.
+    /// After `let mut owned = ref_binding.clone()`, the local is `V`, not `&V`; after `let mut body = raw.to_string()`
+    /// (a mutable alias of borrowed text, `text_alias_let`) it is an owned `string`, so a later `body = raw[1..]` copies.
     fn note_owned_local_after_ref_clone(
         &mut self,
         var_name: Option<&str>,
@@ -1462,13 +1463,19 @@ impl<'ast> CodeGenerator<'ast> {
         value_str: &str,
     ) {
         self.note_text_slice_local(var_name, value, value_str);
-        if !value_str.ends_with(".clone()") {
-            return;
-        }
         let Expression::Identifier { name, .. } = value else {
             return;
         };
         let Some(vn) = var_name else { return };
+        if value_str
+            .strip_suffix(".to_string()")
+            .is_some_and(|v| v == name)
+        {
+            self.local_var_types.insert(vn.to_string(), Type::String);
+        }
+        if !value_str.ends_with(".clone()") {
+            return;
+        }
         let Some(rhs) = self.local_var_types.get(name.as_str()).cloned() else {
             return;
         };

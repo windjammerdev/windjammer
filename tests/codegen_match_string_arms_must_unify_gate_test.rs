@@ -15,7 +15,7 @@
 //! Dogfood (a large downstream application `json.wj` analytics schema parse):
 //! ```ignore
 //! let dims = match dims_raw.find("]") {
-//!     Some(end) => dims_raw.substring(0, end + 1),
+//!     Some(end) => dims_raw[0..end + 1],
 //!     None => dims_raw,
 //! }
 //! ```
@@ -38,7 +38,7 @@ fn match_string_arms_substring_vs_binding_must_unify_owned() {
         r#"
 pub fn clip_or_all(raw: string) -> string {
     match raw.find("]") {
-        Some(end) => raw.substring(0, end + 1),
+        Some(end) => raw[0..end + 1],
         None => raw,
     }
 }

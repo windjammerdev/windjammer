@@ -22,7 +22,7 @@ pub fn parse_json_string_array(section: string) -> Vec<string> {
     let mut i = 0
     let len = section.len()
     while i < len {
-        let ch = section.substring(i, i + 1)
+        let ch = section[i..i + 1]
         if ch == "\"" {
             i = i + 1
         } else {

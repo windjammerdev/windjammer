@@ -410,7 +410,7 @@ fn main() {
 fn len_to_int_formal_substring_must_cargo_check() {
     let source = r#"
 pub fn field_end(obj: string, start: int) -> int {
-    let rest = obj.substring(start, obj.len())
+    let rest = obj[start..obj.len()]
     rest.len()
 }
 

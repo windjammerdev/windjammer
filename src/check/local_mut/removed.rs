@@ -324,7 +324,7 @@ pub fn diagnostic(
 
 /// The text of the call whose method name is at `start..end`: from its `.` to its `)`, and its arguments. `None` when
 /// the name is not written as `.name(..)`, or an argument would change its meaning in another place (a comment, a line
-/// break, an operator that binds more loosely than a range).
+/// break inside it, an operator that binds more loosely than a range).
 fn call_text(text: &str, start: usize, end: usize) -> Option<(usize, usize, Vec<&str>)> {
     let dot = text[..start].strip_suffix('.')?.len();
     let open = end + text[end..].strip_prefix('(').map(|_| 0)?;
@@ -377,6 +377,10 @@ mod tests {
         );
         assert_eq!(call("s.gone()[0]"), Some((".gone()", vec![])));
         assert_eq!(
+            call("s.gone(1,\n    2)"),
+            Some((".gone(1,\n    2)", vec!["1", "2"]))
+        );
+        assert_eq!(
             call("s.gone(\")\", 'x')"),
             Some((".gone(\")\", 'x')", vec!["\")\"", "'x'"]))
         );
@@ -396,6 +400,15 @@ mod tests {
             None,
             "`??` binds more loosely than a range"
         );
-        assert_eq!(call("s.gone(1,\n    2)"), None);
+        assert_eq!(
+            call("s.gone(1, f(\n    2))"),
+            None,
+            "an argument over two lines"
+        );
+        assert_eq!(
+            call("s.gone(1, 2 // why\n)"),
+            None,
+            "a comment would be lost"
+        );
     }
 }

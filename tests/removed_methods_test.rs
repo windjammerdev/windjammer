@@ -133,6 +133,78 @@ fn no_engine_has_a_removed_method() {
     assert!(bad.is_empty(), "removed std methods:\n{}", bad.join("\n"));
 }
 
+/// The methods a row's `form` (the text of ADR-0039) writes as `.name(`.
+fn names_in(form: &str) -> BTreeSet<String> {
+    form.split('.')
+        .skip(1)
+        .filter_map(|rest| rest.split_once('('))
+        .map(|(name, _)| name)
+        .filter(|n| n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Rows whose `methods` and `form` disagree: a listed method the form does not write, or one the form writes that is not
+/// listed though no engine has it for the row's types (it would then be refused without its replacement).
+fn rows_that_miss_a_method(rows: &str) -> Vec<String> {
+    #[derive(serde::Deserialize)]
+    struct Row {
+        id: String,
+        form: String,
+        #[serde(default)]
+        methods: Vec<RemovedMethod>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Rows {
+        removed: Vec<Row>,
+    }
+    let rows: Rows = toml::from_str(rows).expect("the removed rows");
+    let core = CoreSurface::parse_sources(
+        include_str!("../std/rust_core.wji"),
+        include_str!("../std/enumerable.wji"),
+    );
+    let registry = Registry::standard();
+    let mut bad = Vec::new();
+    for row in rows.removed.iter().filter(|r| !r.methods.is_empty()) {
+        let written = names_in(&row.form);
+        let listed: BTreeSet<String> = row.methods.iter().map(|m| m.name.clone()).collect();
+        let types: BTreeSet<&str> = row.methods.iter().map(|m| m.on.as_str()).collect();
+        let still_there = |name: &str| {
+            types.iter().any(|t| {
+                let kind = KINDS.iter().find(|(_, ts)| ts.contains(t)).map(|(k, _)| *k);
+                core.declared(t, name).is_some()
+                    || kind.is_some_and(|k| registry.methods_of(k).iter().any(|(n, _)| *n == name))
+            })
+        };
+        for name in listed.difference(&written) {
+            bad.push(format!("{}: `{name}` is not in `{}`", row.id, row.form));
+        }
+        for name in written.difference(&listed).filter(|n| !still_there(n)) {
+            bad.push(format!(
+                "{}: `.{name}` is gone, but not in `methods`",
+                row.id
+            ));
+        }
+    }
+    bad
+}
+
+#[test]
+fn a_row_lists_the_methods_its_form_writes() {
+    let surface = include_str!("../docs/std_surface.toml");
+    let rows = &surface[surface.find("\nremoved = [").expect("the removed rows")..];
+    assert_eq!(rows_that_miss_a_method(rows), Vec::<String>::new());
+    // a method that falls out of its row, and one that is misspelled
+    let gone = rows.replacen("name = \"xor\"", "name = \"and\"", 1);
+    assert_eq!(rows_that_miss_a_method(&gone).len(), 1, "a dropped method");
+    let misspelled = rows.replacen("name = \"xor\"", "name = \"xorr\"", 1);
+    assert_eq!(
+        rows_that_miss_a_method(&misspelled).len(),
+        2,
+        "a misspelled method"
+    );
+}
+
 /// One function per row, which calls the removed method on a receiver of its type.
 fn calls_of_every_row() -> String {
     let mut src = String::from("use std::collections::{HashMap, BTreeMap, HashSet}\n\n");

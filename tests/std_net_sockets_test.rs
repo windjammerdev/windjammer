@@ -436,7 +436,7 @@ fn main() {
         }
     } else {
         match UdpSocket::bind("127.0.0.1:0") {
-            Ok(u) => match u.send_to("x".as_bytes().to_vec(), host) {
+            Ok(u) => match u.send_to("x".bytes().collect(), host) {
                 Ok(_) => println("sent"),
                 Err(e) => println("error ${e}"),
             },

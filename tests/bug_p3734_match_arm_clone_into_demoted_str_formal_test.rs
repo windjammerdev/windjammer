@@ -31,7 +31,7 @@ pub fn json_i64_field(json: string, key: string) -> int {
 
 pub fn keep_owned(json: string, key: string) -> string {
     match json.find(key) {
-        Some(idx) => json.substring(idx, json.len()),
+        Some(idx) => json[idx..json.len()],
         None => json,
     }
 }

@@ -189,7 +189,7 @@ pub fn json_string_field(obj: string, key: string) -> Option<string> {
     let needle = "\"" + key + "\""
     match obj.find(needle) {
         Some(idx) => {
-            let after = obj.substring(idx, obj.len())
+            let after = obj[idx..obj.len()]
             Some(after)
         },
         None => None,

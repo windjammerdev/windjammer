@@ -123,7 +123,7 @@ impl OctreeNode {
     }
     fn value(self) -> u8 { self.value }
     fn child_count(self) -> i32 {
-        self.children.as_ref().map(|c| c.len() as i32).unwrap_or(0)
+        self.children.map(|c| c.len() as i32).unwrap_or(0)
     }
     fn subdivide(self) {
         if !self.is_leaf() { return; }
@@ -165,7 +165,7 @@ impl OctreeNode {
         self.children.is_none()
     }
     fn child_count(self) -> i32 {
-        self.children.as_ref().map(|c| c.len() as i32).unwrap_or(0)
+        self.children.map(|c| c.len() as i32).unwrap_or(0)
     }
     fn subdivide(self) {
         if !self.is_leaf() { return; }

@@ -40,12 +40,12 @@ pub fn field_after_colon(json: string, key: string) -> string {
     let needle = "\"" + key + "\""
     match json.find(needle) {
         Some(idx) => {
-            let after = json.substring(idx, json.len())
+            let after = json[idx..json.len()]
             match after.find(":") {
                 Some(c) => {
-                    let inner = after.substring(c + 1, after.len())
+                    let inner = after[c + 1..after.len()]
                     match inner.find("\"") {
-                        Some(q) => inner.substring(0, q),
+                        Some(q) => inner[0..q],
                         None => inner,
                     }
                 },

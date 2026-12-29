@@ -238,7 +238,7 @@ fn main() {
         Some(_) => println(\"words\"),
         None => println(\"unbalanced\"),
     }
-    let bytes: Vec<u8> = \"123456789\".as_bytes().to_vec()
+    let bytes: Vec<u8> = \"123456789\".bytes().collect()
     println(\"${crc32fast::hash(bytes)}\")
 }
 ";
