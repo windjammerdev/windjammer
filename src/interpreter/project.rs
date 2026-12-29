@@ -328,7 +328,12 @@ impl Interpreter {
                 let e = c.defs.get(owner);
                 let m = *ids.get(&e.module)?;
                 let key = self.declared_type_key(m, &e.name);
-                let idx = self.enums.get(&key)?.variants.iter().position(|v| v.name == d.name)?;
+                let idx = self
+                    .enums
+                    .get(&key)?
+                    .variants
+                    .iter()
+                    .position(|v| v.name == d.name)?;
                 Some(Import::Variant(key, idx))
             }
             _ => ids.get(&d.module).map(|&m| Import::Item(m, d.name.clone())),
@@ -416,7 +421,13 @@ impl Interpreter {
             let segs = [n.clone()];
             let found: Vec<DefId> = if target.kind == DefKind::Enum {
                 // an enum is no module scope: its members are its variants (a scope lookup in it has nothing to read)
-                c.members.get(&target.id).into_iter().flatten().copied().filter(|v| c.defs.get(*v).name == n).collect()
+                c.members
+                    .get(&target.id)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|v| c.defs.get(*v).name == n)
+                    .collect()
             } else {
                 c.lookup(target.id, &segs[0], crate::resolve::Ns::Type)
                     .into_iter()

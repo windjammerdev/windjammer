@@ -278,10 +278,15 @@ impl Interpreter {
                     // import binds anything (a path re-read later could reach the import itself: `use C::C`); an
                     // item path only when no registered enum answers (a top-level `use` above its `enum`)
                     let full = segs[i..].join("::");
-                    let local = alias.map(|s| s.to_string()).unwrap_or(segs.last().unwrap().clone());
+                    let local = alias
+                        .map(|s| s.to_string())
+                        .unwrap_or(segs.last().unwrap().clone());
                     let key = self.type_key(cur, &seg).to_string();
                     let variant = match &segs[i + 1..] {
-                        [v] => self.enums.get(&key).and_then(|en| en.variants.iter().position(|d| d.name == v.as_str())),
+                        [v] => self
+                            .enums
+                            .get(&key)
+                            .and_then(|en| en.variants.iter().position(|d| d.name == v.as_str())),
                         _ => None,
                     };
                     let imp = match variant {

@@ -90,7 +90,10 @@ impl<'a> Collected<'a> {
         };
         let mut out = Vec::new();
         for ns in [Ns::Type, Ns::Value] {
-            let mut guard = Guard { resolving: vec![(module, index)], ..Guard::default() };
+            let mut guard = Guard {
+                resolving: vec![(module, index)],
+                ..Guard::default()
+            };
             out.extend(self.resolve_use_path(module, &u.segments, ns, &mut guard));
         }
         out
@@ -183,7 +186,9 @@ impl<'a> Collected<'a> {
             .map(|d| Found::Def(*d))
             .collect();
         for (index, u) in scope.uses.iter().enumerate() {
-            if u.binding != Binding::Named(name.to_string()) || guard.resolving.contains(&(module, index)) {
+            if u.binding != Binding::Named(name.to_string())
+                || guard.resolving.contains(&(module, index))
+            {
                 continue;
             }
             guard.resolving.push((module, index));
