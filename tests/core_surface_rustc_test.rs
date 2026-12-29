@@ -65,6 +65,123 @@ fn receiver(type_name: &str, generics: &[String], by_ref: bool) -> String {
     format!("{}<{}>", type_name, args.join(", "))
 }
 
+/// The text of the entry's `@rust` rule without a guard, with the receiver `r` and the given arguments: what the Rust backend
+/// prints for the call in place of `r.method(..)`. A rule of a method declared to return a reference is the place behind it.
+fn unguarded_rust_rule(
+    surface: &CoreSurface,
+    ty: &str,
+    method: &str,
+    args: &[String],
+    ret: Option<&Type>,
+) -> Option<String> {
+    let rule = surface
+        .decorators(ty, method)
+        .iter()
+        .find(|d| d.name == "rust" && !d.args.iter().any(|(k, _)| k == "when"))?;
+    let (_, template) = rule.args.iter().find(|(k, _)| k == "emit")?;
+    let params = surface
+        .raw_trait(ty)
+        .methods
+        .into_iter()
+        .find(|m| m.name == method)?
+        .params;
+    let text = params
+        .iter()
+        .zip(args)
+        .fold(template.replace("{self}", "r"), |t, (p, a)| {
+            t.replace(&format!("{{{p}}}"), a)
+        });
+    Some(if matches!(ret, Some(Type::Reference(_))) {
+        format!("&{text}")
+    } else {
+        text
+    })
+}
+
+/// The guarded `@rust` rules, each on a call its guard holds for: rustc accepts the text at the type the call has.
+#[test]
+fn every_guarded_rust_rule_typechecks_in_rustc() {
+    let surface = CoreSurface::parse();
+    let mut src = String::from("#![allow(unused, clippy::all)]\nuse std::collections::*;\nfn arg<A>() -> A { unimplemented!() }\n");
+    let mut n = 0;
+    for t in surface.declared_traits() {
+        for m in &t.methods {
+            for d in m.decorators.iter().filter(|d| d.name == "rust") {
+                let get = |key: &str| {
+                    d.args
+                        .iter()
+                        .find(|(k, _)| k == key)
+                        .map(|(_, v)| v.as_str())
+                };
+                let (Some(template), Some(guard)) = (get("emit"), get("when")) else {
+                    continue;
+                };
+                // the receivers the guard holds for, and the type of the value given for an element or a number
+                let (receivers, value, result): (Vec<&str>, &str, &str) = match guard {
+                    "elem_text" => (vec!["Vec<String>"], "String", "bool"),
+                    "elem_str" => (
+                        vec!["[&'static str; 2]", "Vec<&'static str>"],
+                        "&str",
+                        "bool",
+                    ),
+                    "r_float" => (vec!["()"], "f64", "f64"),
+                    // every type whose calls are lowered by the row
+                    "vs_zero" => match t.name.as_str() {
+                        "Vec" if m.name == "capacity" => (vec!["Vec<i64>"], "()", "bool"),
+                        "Vec" => (vec!["Vec<i64>", "VecDeque<i64>", "[i64; 2]"], "()", "bool"),
+                        "HashMap" => (
+                            vec!["HashMap<String, i64>", "BTreeMap<String, i64>"],
+                            "()",
+                            "bool",
+                        ),
+                        "HashSet" => (vec!["HashSet<i64>", "BTreeSet<i64>"], "()", "bool"),
+                        other => (vec![other], "()", "bool"),
+                    },
+                    other => panic!(
+                        "{}::{}: a guard this test has no call for: `{other}`",
+                        t.name, m.name
+                    ),
+                };
+                for receiver in receivers {
+                    let mut text = template.replace("{self}", "r").replace("{R.rust}", value);
+                    for p in &m.params {
+                        text = text.replace(&format!("{{{p}}}"), p);
+                    }
+                    let params: String =
+                        m.params.iter().map(|p| format!(", {p}: {value}")).collect();
+                    src.push_str(&format!(
+                        "fn g{n}(r: {receiver}{params}) {{ let _x: {result} = {text}; }}\n"
+                    ));
+                    n += 1;
+                }
+            }
+        }
+    }
+    assert!(n >= 15, "only {n} guarded rules were checked:\n{src}");
+    let dir = tempfile::TempDir::new().unwrap();
+    let file = dir.path().join("rules.rs");
+    std::fs::write(&file, &src).unwrap();
+    let out = std::process::Command::new("rustc")
+        .args([
+            "--crate-type",
+            "lib",
+            "--edition",
+            "2021",
+            "--emit",
+            "metadata",
+            "--out-dir",
+        ])
+        .arg(dir.path())
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "a `@rust` rule of std/rust_core.wji disagrees with rustc:\n{}\n--- generated\n{src}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 #[test]
 fn every_core_surface_entry_typechecks_in_rustc() {
     // `ThreadPanic` is the surface's name for a joined thread's panic payload.
@@ -105,6 +222,7 @@ fn every_core_surface_entry_typechecks_in_rustc() {
                 "F32" => "f32".to_string(),
                 "F64" => "f64".to_string(),
                 "Char" => "char".to_string(),
+                "Cmp" => "std::cmp".to_string(),
                 _ => receiver(ty, &generics, false).replacen('<', "::<", 1),
             };
             // `@constant`: an associated constant (`i64::MAX`), written without a call
@@ -120,7 +238,7 @@ fn every_core_surface_entry_typechecks_in_rustc() {
         let by_ref = ty == "Option" && matches!(method.as_str(), "copied" | "cloned");
         // `Integer<T>` and `Float<T>` are the numeric types themselves (checked on `i64` and `f64`).
         // An `Iterator<T>` is checked on a concrete iterator (over references for `cloned` / `copied`).
-        let iterator = ty == "Iterator";
+        let iterator = matches!(ty.as_str(), "Iterator" | "DoubleEndedIterator");
         // `@rustc(on = "u64")`: the integer type an entry that Rust declares only on some integer types is checked on
         // (`is_power_of_two` exists on unsigned types, `abs_diff` returns `T` there)
         let checked_on: Option<String> = surface.decorators(ty, method).iter().find(|d| d.name == "rustc").and_then(|d| d.args.iter().find(|(k, _)| k == "on")).map(|(_, v)| v.clone());
@@ -135,7 +253,7 @@ fn every_core_surface_entry_typechecks_in_rustc() {
             "F32" => "f32".to_string(),
             "F64" => "f64".to_string(),
             "Iterator" if matches!(method.as_str(), "cloned" | "copied") => "std::slice::Iter<'static, i64>".to_string(),
-            "Iterator" => "std::vec::IntoIter<i64>".to_string(),
+            "Iterator" | "DoubleEndedIterator" => "std::vec::IntoIter<i64>".to_string(),
             _ => receiver(ty, &generics, by_ref),
         };
         let args: Vec<String> = params.iter().map(|p| format!("arg::<{}>()", rust(p, false))).collect();
@@ -148,6 +266,8 @@ fn every_core_surface_entry_typechecks_in_rustc() {
         };
         // The result: the declared type, except a method generic's error type is rustc's (`F::Err`); an iterator
         // result is collected into a `Vec` of its element.
+        // the text of the entry's own `@rust` rule: the backend prints it in place of the method, which Rust may not have
+        let own_text = unguarded_rust_rule(&surface, ty, method, &args, ret.as_ref());
         let (ret_ty, tail) = match ret {
             Some(Type::Parameterized(n, xs)) if n == "Iterator" => (format!("Vec<{}>", rust(&xs[0], false)), ".collect()"),
             // the width traits declare `Vec<u8>`; Rust's `f32::to_le_bytes` is a `[u8; 4]` the lowering turns into a list
@@ -164,7 +284,9 @@ fn every_core_surface_entry_typechecks_in_rustc() {
             None => tail,
         };
         // `x[a..b]` is parsed as `x.slice(a, b)`: checked as the range index (the result is a slice of the receiver).
-        let line = if method == "slice" {
+        let line = if let Some(text) = own_text {
+            format!("fn e{i}(mut r: {recv}) {{ let _x: {ret_ty} = {text}; }}\n")
+        } else if method == "slice" {
             format!("fn e{i}(mut r: {recv}) {{ let _x = &r[{}..{}]; }}\n", args[0], args[1])
         } else {
             format!("fn e{i}(mut r: {recv}) {{ let _x: {ret_ty} = r.{method}{turbofish}({}){tail}; }}\n", args.join(", "))

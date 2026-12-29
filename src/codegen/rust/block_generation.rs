@@ -939,7 +939,7 @@ impl<'ast> CodeGenerator<'ast> {
         else {
             return None;
         };
-        if !Self::is_dead_string_init(value) {
+        if !self.is_dead_string_init(value) {
             return None;
         }
         let if_idx = i + 1;
@@ -972,16 +972,18 @@ impl<'ast> CodeGenerator<'ast> {
         Some((out, if_idx))
     }
 
-    fn is_dead_string_init(value: &Expression<'_>) -> bool {
+    fn is_dead_string_init(&self, value: &Expression<'ast>) -> bool {
         match value {
-            Expression::MethodCall { object, method, .. } if method == "to_string" => {
+            Expression::MethodCall { object, method, .. } => {
                 matches!(
                     &**object,
                     Expression::Literal {
                         value: crate::parser::Literal::String(s),
                         ..
                     } if s.is_empty()
-                )
+                ) && self
+                    .std_method(object, method)
+                    .is_some_and(|m| m.is_text_of_value())
             }
             Expression::Call {
                 function,
@@ -1051,5 +1053,40 @@ impl<'ast> CodeGenerator<'ast> {
             self.auto_clone_counter = self.block_expr_end_counter;
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod dead_string_init_tests {
+    use super::*;
+    use crate::analyzer::SignatureRegistry;
+    use crate::CompilationTarget;
+
+    #[test]
+    fn an_empty_texts_own_conversion_is_not_the_std_one() {
+        let literal: &'static Expression<'static> = Box::leak(Box::new(Expression::Literal {
+            value: crate::parser::Literal::String(String::new()),
+            location: None,
+        }));
+        let call = Expression::MethodCall {
+            object: literal,
+            method: "to_string".into(),
+            type_args: None,
+            arguments: Vec::new(),
+            location: None,
+        };
+        let mut g = CodeGenerator::new(SignatureRegistry::new(), CompilationTarget::Rust);
+        assert!(
+            g.is_dead_string_init(&call),
+            "the text of an empty text is an empty text"
+        );
+        g.struct_method_ast_formal_param_types
+            .entry("String".into())
+            .or_default()
+            .insert("to_string".into(), Default::default());
+        assert!(
+            !g.is_dead_string_init(&call),
+            "the program's own `to_string` of a text gives what it gives"
+        );
     }
 }

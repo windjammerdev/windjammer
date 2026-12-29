@@ -2,9 +2,11 @@
 //! owned piece of text in Windjammer, so a default that is owned text is applied to a clone of the stored value.
 //! `map.get(key) ?? []` is the same for any default that makes a value of its own.
 
+use super::callee::Callee;
 use crate::parser::*;
 
 use crate::codegen::rust::CodeGenerator;
+use crate::ir::stdlib_tables::{DOUBLE_ENDED_ITERATOR, ITERATOR};
 
 impl<'ast> CodeGenerator<'ast> {
     /// A call on an `Option<&T>` whose declared parameter (`std/rust_core.wji`) is the option's payload, given an owned
@@ -77,20 +79,40 @@ impl<'ast> CodeGenerator<'ast> {
         (takes_payload && owned).then(|| target.as_ref().clone())
     }
 
+    /// Whether an iterator declares `method` to hand back one of its own items: `Option<T>` over the iterator's `T` (`next`,
+    /// `last`, `nth`, and `next_back` of an iterator read from both ends).
+    pub(super) fn hands_back_item(&self, method: &str) -> bool {
+        let surface = self.core_surface();
+        let gives_item = |iterator: &str| {
+            matches!(surface.declared(iterator, method),
+                Some((generics, _, _, Some(Type::Option(r)))) if matches!((r.as_ref(), generics.first()), (Type::Generic(x) | Type::Custom(x), Some(t)) if x == t))
+        };
+        // the names are known without a parse of the declaration, which most programs do not need
+        let both_ends = surface
+            .declarers(method)
+            .iter()
+            .any(|t| t == DOUBLE_ENDED_ITERATOR);
+        gives_item(ITERATOR) || (both_ends && gives_item(DOUBLE_ENDED_ITERATOR))
+    }
+
     /// Whether `object` is `producer(..).<adapters>.next()` (or `last`, `nth`) over an iterator the surface declares to
     /// yield `&str` pieces (`split`, `lines`, `split_whitespace`), through adapters that keep the item.
-    fn option_of_text_piece(&self, object: &Expression<'ast>) -> bool {
+    pub(super) fn option_of_text_piece(&self, object: &Expression<'ast>) -> bool {
         let surface = self.core_surface();
         let keeps_item = |method: &str| {
-            matches!(surface.declared(crate::ir::stdlib_tables::ITERATOR, method),
+            matches!(surface.declared(ITERATOR, method),
                 Some((generics, _, _, Some(Type::Parameterized(_, p))))
                     if matches!((p.as_slice(), generics.first()), ([Type::Generic(x) | Type::Custom(x)], Some(t)) if x == t))
         };
-        let Expression::MethodCall { object: mut cur, method, .. } = object else { return false };
-        // the consumer hands back one item: `Option<T>` over the iterator's own `T`
-        let hands_back_item = matches!(surface.declared(crate::ir::stdlib_tables::ITERATOR, method),
-            Some((generics, _, _, Some(Type::Option(r)))) if matches!((r.as_ref(), generics.first()), (Type::Generic(x) | Type::Custom(x), Some(t)) if x == t));
-        if !hands_back_item {
+        let Expression::MethodCall {
+            object: mut cur,
+            method,
+            ..
+        } = object
+        else {
+            return false;
+        };
+        if !self.hands_back_item(method) {
             return false;
         }
         while let Expression::MethodCall { object: inner, method, .. } = cur {
@@ -99,7 +121,8 @@ impl<'ast> CodeGenerator<'ast> {
                 continue;
             }
             return matches!(surface.unique_iterator_item(method),
-                Some(Type::Reference(t)) if crate::codegen::rust::types::is_windjammer_text_type(&t));
+                Some(Type::Reference(t)) if crate::codegen::rust::types::is_windjammer_text_type(&t))
+                && !matches!(self.method_callee(inner, method), Callee::Program);
         }
         false
     }

@@ -2,6 +2,10 @@
 //! lowering rule per portable target, read from the `@js` / `@go` / `@example` decorators on the declarations in
 //! `std/rust_core.wji`.
 //!
+//! The Rust backend reads the same rows. Most std methods are the Rust method of the same name, so a row carries a
+//! `@rust` rule only where the Rust text differs (`text.substring(a, b)` is `text[a..b]`); no rule that applies means
+//! the plain Rust call.
+//!
 //! The portable emitters (JavaScript / TypeScript, Go) and the portable typer are interpreters of this table: a std
 //! method is added or changed in the declaration, never in an emitter. The vocabulary here (guards, hooks, modifiers,
 //! facts) names type shapes and emitter capabilities, never std methods; `tests/std_lowering_table_test.rs` pins how
@@ -12,21 +16,29 @@
 
 use std::collections::BTreeMap;
 
-/// A portable lowering target. TypeScript uses the JavaScript rules.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+/// A lowering target. TypeScript uses the JavaScript rules.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Target {
     Js,
     Go,
+    /// The Rust backend: a rule only where the text differs from the Rust method of the same name.
+    Rust,
 }
 
 impl Target {
-    pub const ALL: [Target; 2] = [Target::Js, Target::Go];
+    pub const ALL: [Target; 3] = [Target::Js, Target::Go, Target::Rust];
+
+    /// The targets every row needs a rule for: they have no method of the std name to fall back to.
+    pub const PORTABLE: [Target; 2] = [Target::Js, Target::Go];
 
     /// The decorator that carries this target's rules.
     pub fn decorator(self) -> &'static str {
         match self {
             Target::Js => "js",
             Target::Go => "go",
+            Target::Rust => "rust",
         }
     }
 }
@@ -156,10 +168,16 @@ pub enum Guard {
     RecvPartialOrd,
     /// The receiver is a list, an iterator or a range (Go's sequence helpers take a slice; a set or map is not one).
     RecvSeq,
+    /// The receiver is a list of owned texts (Rust: `Vec<String>`, whose `contains` takes a `&String` only).
+    ElemText,
+    /// The receiver is a list literal of texts (Rust: an array of `&str`).
+    ElemStr,
+    /// The call is compared with the literal `0`: the rule is the text of `call == 0`.
+    VsZero,
 }
 
 impl Guard {
-    pub const ALL: [Guard; 20] = [
+    pub const ALL: [Guard; 23] = [
         Guard::ElemPrim,
         Guard::ElemPrimNotBool,
         Guard::RecvWide,
@@ -180,6 +198,9 @@ impl Guard {
         Guard::RecvOrd,
         Guard::RecvPartialOrd,
         Guard::RecvSeq,
+        Guard::ElemText,
+        Guard::ElemStr,
+        Guard::VsZero,
     ];
 
     pub fn name(self) -> &'static str {
@@ -204,6 +225,9 @@ impl Guard {
             Guard::RecvOrd => "t_ord",
             Guard::RecvPartialOrd => "t_partial_ord",
             Guard::RecvSeq => "t_seq",
+            Guard::ElemText => "elem_text",
+            Guard::ElemStr => "elem_str",
+            Guard::VsZero => "vs_zero",
         }
     }
 }
@@ -279,10 +303,12 @@ pub enum Fact {
     /// The target's text of the debug formatter of a type (`$dbgStr`, `$dbgVec($dbgInt)`): what a `Result`'s `unwrap` prints
     /// of its error. Asked of the error type (`{E.dbg}`); a target whose runtime formats errors itself has no such fact.
     Dbg,
+    /// The Rust spelling of the type (`f64`).
+    Rust,
 }
 
 impl Fact {
-    pub const ALL: [Fact; 14] = [
+    pub const ALL: [Fact; 15] = [
         Fact::Bits,
         Fact::Signed,
         Fact::Wide,
@@ -297,6 +323,7 @@ impl Fact {
         Fact::Lo,
         Fact::Hi,
         Fact::Dbg,
+        Fact::Rust,
     ];
 
     pub fn name(self) -> &'static str {
@@ -315,6 +342,7 @@ impl Fact {
             Fact::Lo => "lo",
             Fact::Hi => "hi",
             Fact::Dbg => "dbg",
+            Fact::Rust => "rust",
         }
     }
 }
@@ -434,6 +462,16 @@ impl Row {
         self.rules.get(&target).map_or(&[], Vec::as_slice)
     }
 
+    /// A spelling only the Rust backend has a text for (`text.as_str()`): it is no method on the portable targets.
+    pub fn is_rust_only(&self) -> bool {
+        let unguarded = |r: &Rule| matches!(r, Rule::Emit { when, .. } if when.is_empty());
+        self.internal.is_some()
+            && self.rules(Target::Rust).iter().any(unguarded)
+            && Target::PORTABLE
+                .into_iter()
+                .all(|t| self.rules(t).is_empty())
+    }
+
     /// The rule that applies: the first whose guards all hold (`holds` answers each guard from the call's types).
     pub fn select(&self, target: Target, holds: impl Fn(Guard) -> bool) -> Option<&Rule> {
         self.rules(target).iter().find(|r| match r {
@@ -475,8 +513,9 @@ pub struct LoweringTable {
     /// The trait that declares the associated functions of a type spelling (`i64` -> `Integer`, `BTreeMap` -> itself).
     owners: BTreeMap<String, String>,
     requires: BTreeMap<String, BTreeMap<Target, Requirement>>,
-    /// `@adapts(to = "Iterator")`: the types whose rows a lookup falls to when the type has none (a list has the iterator's).
-    adapts: BTreeMap<CoreType, Vec<CoreType>>,
+    /// `@adapts(to = "Iterator")`, by trait: the types whose rows a lookup falls to when the type has none (a list has the
+    /// iterator's; a deque, which is no portable type of its own, has the list's).
+    adapts: BTreeMap<String, Vec<CoreType>>,
 }
 
 impl std::fmt::Debug for LoweringTable {
@@ -533,9 +572,13 @@ impl LoweringTable {
                 continue;
             }
             if d.name == "adapts" {
-                let ty = ty.ok_or_else(|| format!("trait `{}`: `@adapts` on a trait that is not a migrated std type", t.name))?;
-                let to = d.arg("to").and_then(CoreType::from_trait).ok_or_else(|| format!("trait `{}`: `@adapts` takes `to = \"<migrated trait>\"`", t.name))?;
-                table.adapts.entry(ty).or_default().push(to);
+                let to = d.arg("to").and_then(CoreType::from_trait).ok_or_else(|| {
+                    format!(
+                        "trait `{}`: `@adapts` takes `to = \"<migrated trait>\"`",
+                        t.name
+                    )
+                })?;
+                table.adapts.entry(t.name.clone()).or_default().push(to);
                 continue;
             }
             let target = target_of(&d.name).ok_or_else(|| format!("trait `{}`: decorator `@{}` is not a lowering decorator", t.name, d.name))?;
@@ -588,8 +631,25 @@ impl LoweringTable {
     /// The row a call of `name` on a value of `ty` is, with the type that declares it: the type's own, then the types it adapts
     /// (a list has the iterator's), then what every value has (`Any`). `ty` is `None` for a receiver no trait is declared for.
     pub fn lookup(&self, ty: Option<CoreType>, name: &str) -> Option<(CoreType, &Row)> {
-        let own = ty.into_iter().flat_map(|t| std::iter::once(t).chain(self.adapts.get(&t).into_iter().flatten().copied()));
-        own.chain(std::iter::once(CoreType::Any)).find_map(|t| Some((t, self.row(t, name)?)))
+        let own = ty
+            .into_iter()
+            .flat_map(|t| std::iter::once(t).chain(self.adapted(t.trait_name())));
+        own.chain(std::iter::once(CoreType::Any))
+            .find_map(|t| Some((t, self.row(t, name)?)))
+    }
+
+    /// [`Self::lookup`] for a declared trait, a migrated type's or not: `VecDeque` has no rows of its own and adapts to `Vec`.
+    pub fn lookup_declared(&self, trait_name: &str, name: &str) -> Option<(CoreType, &Row)> {
+        match CoreType::from_trait(trait_name) {
+            Some(ty) => self.lookup(Some(ty), name),
+            None => self
+                .adapted(trait_name)
+                .find_map(|ty| self.lookup(Some(ty), name)),
+        }
+    }
+
+    fn adapted(&self, trait_name: &str) -> impl Iterator<Item = CoreType> + '_ {
+        self.adapts.get(trait_name).into_iter().flatten().copied()
     }
 
     /// The method that gives a value's text on `target`: the row of `Any` declared with the display hook.
@@ -629,7 +689,16 @@ fn build_trait(t: &RawTrait) -> Result<TraitRows, String> {
             _ if m.is_static && (ty.is_some() || lowered) => {
                 built.statics.insert(m.name.clone(), row_of(&t.name, m)?);
             }
-            _ if lowered => return Err(format!("`{}::{}`: `@{}` on a trait that is not a migrated std type (CoreType)", t.name, m.name, m.decorators[0].name)),
+            // `@internal` alone lowers nothing: it says that a declaration is for the compiler, on any trait
+            _ if lowered => {
+                let row = row_of(&t.name, m)?;
+                if !row.rules.is_empty() || row.example.is_some() || row.from_context.is_some() {
+                    return Err(format!(
+                        "`{}::{}`: `@{}` on a trait that is not a migrated std type (CoreType)",
+                        t.name, m.name, m.decorators[0].name
+                    ));
+                }
+            }
             _ => {}
         }
     }
@@ -639,7 +708,6 @@ fn build_trait(t: &RawTrait) -> Result<TraitRows, String> {
 fn is_lowering_decorator(name: &str) -> bool {
     target_of(name).is_some() || name == "example" || name == "internal" || name == "result_from_context"
 }
-
 
 fn target_of(name: &str) -> Option<Target> {
     Target::ALL.into_iter().find(|t| t.decorator() == name)
@@ -801,5 +869,54 @@ mod tests {
         assert!(bad(dec("example", &[("src", "1.0")])).is_err());
         let off_type = RawTrait { name: "Instant".into(), decorators: vec![], methods: vec![method("push", vec![dec("js", &[("emit", "a")])])] };
         assert!(LoweringTable::from_declarations(&[off_type]).is_err());
+    }
+
+    #[test]
+    fn a_declaration_for_the_compiler_is_no_row_and_a_rule_on_an_unmigrated_trait_is_refused() {
+        let on = |decorators: Vec<RawDecorator>| {
+            let t = RawTrait {
+                name: "DoubleEndedIterator".into(),
+                decorators: vec![],
+                methods: vec![method("next_back", decorators)],
+            };
+            LoweringTable::from_declarations(&[t])
+        };
+        let internal = || dec("internal", &[("reason", "a removed spelling")]);
+        assert_eq!(on(vec![internal()]).unwrap().rows().count(), 0);
+        assert!(on(vec![dec("internal", &[])]).is_err(), "no reason");
+        assert!(on(vec![dec("js", &[("emit", "a")])])
+            .unwrap_err()
+            .contains("not a migrated std type"));
+        assert!(on(vec![internal(), dec("rust", &[("emit", "a")])])
+            .unwrap_err()
+            .contains("not a migrated std type"));
+    }
+
+    #[test]
+    fn a_spelling_only_rust_has_a_text_for_is_no_portable_method() {
+        let row = |decorators: Vec<RawDecorator>| {
+            let table = LoweringTable::from_declarations(&[float_trait(
+                vec![method("m", decorators)],
+                vec![],
+            )])
+            .unwrap();
+            table.row(CoreType::Float, "m").unwrap().is_rust_only()
+        };
+        let internal = || dec("internal", &[("reason", "a removed spelling")]);
+        let always = || dec("rust", &[("emit", "{self}")]);
+        assert!(row(vec![internal(), always()]));
+        assert!(!row(vec![internal()]), "nothing is said of Rust");
+        assert!(
+            !row(vec![
+                internal(),
+                dec("rust", &[("emit", "{self}"), ("when", "vs_zero")])
+            ]),
+            "elsewhere it is the Rust method"
+        );
+        assert!(!row(vec![
+            internal(),
+            always(),
+            dec("js", &[("emit", "a")])
+        ]));
     }
 }

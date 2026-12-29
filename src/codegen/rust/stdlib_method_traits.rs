@@ -271,26 +271,6 @@ pub fn is_known_readonly_qualified(
     )
 }
 
-/// Clippy-style `len() == 0` → `is_empty()` rewrite is only valid when:
-/// 1. the left-hand method is `len` (or `capacity` on types that also expose `is_empty`)
-/// 2. the *receiver type* has an `is_empty` signature in the registry
-///
-/// Do not use suffix/`usize` consensus here — user methods like
-/// `SimNetwork::pending_count() -> usize` must not become `is_empty()`.
-pub fn method_is_len_like_empty_check(
-    method: &str,
-    receiver_type: Option<&str>,
-    registry: &SignatureRegistry,
-) -> bool {
-    if method != "len" && method != "capacity" {
-        return false;
-    }
-    if !method_returns_usize_qualified(method, receiver_type, registry) {
-        return false;
-    }
-    lookup_sig("is_empty", receiver_type, registry).is_some()
-}
-
 /// Does this method return `usize`?
 pub fn method_returns_usize_qualified(
     method: &str,
@@ -1005,7 +985,7 @@ fn append_runtime_exported_type_uses(out: &mut String, rust_import: &str, lookup
 /// `net` → `platform::native::net`).
 ///
 /// Item paths (`async_runtime::sleep_ms_blocking`) import the item directly.
-/// Bare `_mod`/`_runtime` stems alias to the WJ name unless that name is a Rust keyword
+/// A runtime file declared under another WJ name is aliased to that name unless it is a Rust keyword
 /// (`async_runtime` → never `as async`; use a glob so item names stay in scope).
 pub fn format_runtime_std_use(module_name: &str, rust_stem: &str, alias: Option<&str>) -> String {
     let rust_import = format!("windjammer_runtime::{rust_stem}");
@@ -1023,12 +1003,7 @@ pub fn format_runtime_std_use(module_name: &str, rust_stem: &str, alias: Option<
         // `use std::async_runtime::sleep_ms_blocking` → item import (no keyword alias).
         return format!("use {rust_import}{rest};\n");
     }
-    let renamed = rust_stem.ends_with("_mod") || rust_stem.ends_with("_runtime");
-    if renamed {
-        let original_name = rust_stem
-            .strip_suffix("_mod")
-            .or_else(|| rust_stem.strip_suffix("_runtime"))
-            .unwrap_or(rust_stem);
+    if let Some(original_name) = SignatureRegistry::renamed_runtime_module(rust_stem) {
         if rust_ident_is_keyword(original_name) {
             // Glob keeps `sleep_ms_blocking` in scope without `as async`.
             return format!("use {rust_import}::*;\n");
@@ -1970,6 +1945,19 @@ mod pattern_registry_tests {
         let reg = SignatureRegistry::stdlib();
         assert!(!is_map_shared_get_call("get", Some("Holder"), reg));
         assert!(!map_has_get_mut_sibling(Some("Holder"), reg));
+    }
+
+    #[test]
+    fn a_runtime_file_is_renamed_by_its_declaration_only() {
+        // `csv_mod` is declared to be `std::csv`; a stem that only looks like one keeps its name
+        assert!(format_runtime_std_use("csv", "csv_mod", None).contains("csv_mod as csv;"));
+        for stem in ["blend_mod", "wasm_runtime"] {
+            assert!(
+                format_runtime_std_use(stem, stem, None)
+                    .contains(&format!("use windjammer_runtime::{stem};\n")),
+                "{stem}"
+            );
+        }
     }
 
     #[test]

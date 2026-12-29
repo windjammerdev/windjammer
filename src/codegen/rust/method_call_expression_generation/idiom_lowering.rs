@@ -19,7 +19,7 @@ pub(in crate::codegen::rust) struct SignedIndexDefault<'ast> {
     pub is_i64: bool,
 }
 
-fn peel_ref(ty: &Type) -> &Type {
+pub(super) fn peel_ref(ty: &Type) -> &Type {
     match ty {
         Type::Reference(t) | Type::MutableReference(t) => t,
         other => other,
@@ -175,10 +175,21 @@ impl<'ast> CodeGenerator<'ast> {
     /// Does the std declaration make `recv.method(d)` the payload default of an `Option<T>`/`Result<T, E>`: one parameter and a
     /// result of the payload type `T`? `lazy` asks for a default given as a function returning `T` (`unwrap_or_else`), otherwise
     /// the default is a `T` itself (`unwrap_or`). Decided by the declared signature, never by the method's name.
-    fn declares_payload_default(&self, recv: Option<&Type>, method: &str, lazy: bool) -> bool {
-        let Some(recv @ (Type::Option(payload) | Type::Result(payload, _))) = recv else { return false };
-        let Some(sig) = self.core_surface().method_signature(recv, method, &[]) else { return false };
-        let [param] = sig.params.as_slice() else { return false };
+    pub(super) fn declares_payload_default(
+        &self,
+        recv: Option<&Type>,
+        method: &str,
+        lazy: bool,
+    ) -> bool {
+        let Some(recv @ (Type::Option(payload) | Type::Result(payload, _))) = recv else {
+            return false;
+        };
+        let Some(sig) = self.core_surface().method_signature(recv, method, &[]) else {
+            return false;
+        };
+        let [param] = sig.params.as_slice() else {
+            return false;
+        };
         let payload = payload.as_ref();
         // An unfixed payload (`Type::Infer`) comes back from the surface as the declaration's generic.
         let is_payload = |t: &Type| t == payload || (matches!(payload, Type::Infer) && matches!(t, Type::Generic(_)));
@@ -283,24 +294,22 @@ impl<'ast> CodeGenerator<'ast> {
         }
         // `x ?? d` desugars to `unwrap_or_else(|| d)` (or `unwrap_or(d)`): both read the receiver by the one
         // decision below, so `??` emits what `unwrap_or` emits in the same position.
-        let lazy = args.len() == 1 && self.declares_payload_default(recv_ty.map(peel_ref), method, true);
-        if (lazy || (args.len() == 1 && self.declares_payload_default(recv_ty.map(peel_ref), method, false)))
-            && (self.read_payload_default_receiver_by_value(object, recv_ty, obj_str) || lazy) {
-                return;
-            }
+        let lazy =
+            args.len() == 1 && self.declares_payload_default(recv_ty.map(peel_ref), method, true);
+        if (lazy
+            || (args.len() == 1
+                && self.declares_payload_default(recv_ty.map(peel_ref), method, false)))
+            && (self.read_payload_default_receiver_by_value(object, recv_ty, obj_str) || lazy)
+        {
+            return;
+        }
         // `it.next()` on a synthetic `Vec<&T>` iterator type is `Option<&T>`.
-        let derived = match object {
-            Expression::MethodCall { object: it, method: m, .. }
-                if matches!(m.as_str(), "next" | "last" | "nth" | "next_back") =>
-            {
-                match self.infer_expression_type(it) {
-                    Some(Type::Vec(item)) => Some(Type::Option(item)),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        if args.len() != 1 || !self.declares_payload_default(recv_ty.or(derived.as_ref()), method, false) {
+        let derived = self
+            .handed_back_item(object)
+            .map(|item| Type::Option(Box::new(item)));
+        if args.len() != 1
+            || !self.declares_payload_default(recv_ty.or(derived.as_ref()), method, false)
+        {
             return;
         }
         let Some(Type::Option(inner)) = recv_ty.or(derived.as_ref()) else { return };

@@ -90,6 +90,17 @@ neither a reference nor a closure). Numeric method arguments take the declared p
 `cloned` / `copied` (the element type's own cloner). The spellings ADR-0039 removed have no rules (`to_vec`, `push_back` and its family, `append`, `extend_from_slice`,
 `sort_unstable`, `capacity`, `fill`, `inspect`; `drain` and `concat` were never portable): `capacity`, `extend_from_slice` and `get_mut` stay declared, `@internal`, for the Rust backend.
 The per-process parse leaves out the `@example` lines (step 0 of the stage: parse 1.19 -> 0.83 ms).
+>
+> What the Rust rules settled: `Target::Rust` reads the same rows. Rust has the std methods themselves, so a row carries a
+> `@rust(emit = "..")` rule only where the text differs (`{self}[{start}..{end}]` for `substring`), and no rule that applies means
+> the Rust method of the same name; the portable targets (`Target::PORTABLE`) still need a rule per row. The Rust backend finds
+> the row by the declaration of the receiver's type (`Callee` in `src/codegen/rust/method_call_expression_generation/callee.rs`), a
+> program's own type of any method name keeps its method, and an operand is printed by its declared type (an index as `usize`, a `&T`
+> parameter as the value behind the borrow). `vs_zero` is the one guard about the call's surroundings: the rule is the text of
+> `call == 0` (`{self}.is_empty()`). Forms that are a shape and not a text are read from the declaration without a rule: a result taken
+> from the context (`collect`), an iterator's method on a collection (`enumerate`), an item handed back (`next`, `last`), a payload
+> default (`unwrap_or`), a closure's error (`map_err`). `VecDeque`, `BTreeMap` and `BTreeSet` reach the rows of `Vec`, `HashMap` and
+> `HashSet` by `@adapts`.
 
 ## 1. Problem, in numbers
 

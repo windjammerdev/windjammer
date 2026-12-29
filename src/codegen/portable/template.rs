@@ -180,6 +180,11 @@ impl Template {
         Ok(Template { segs })
     }
 
+    /// The template is the receiver and nothing else (`{self}`): the call is its receiver.
+    pub fn is_receiver_alone(&self) -> bool {
+        matches!(self.segs.as_slice(), [Seg::Hole(Hole::SelfValue(None))])
+    }
+
     /// The holes, in order.
     pub fn holes(&self) -> impl Iterator<Item = &Hole> {
         self.segs.iter().filter_map(|s| match s {

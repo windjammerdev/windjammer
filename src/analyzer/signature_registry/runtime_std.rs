@@ -14,6 +14,11 @@ pub(super) fn declared_wj_name(stem: &str) -> Option<&'static str> {
 }
 
 impl SignatureRegistry {
+    /// The Windjammer name of a runtime file's module when it differs from the file stem (`csv_mod` is `std::csv`).
+    pub(crate) fn renamed_runtime_module(rust_stem: &str) -> Option<&'static str> {
+        declared_wj_name(rust_stem)
+    }
+
     /// Record a scanned WJ `std::module` name (`csv_mod` also registers `csv`).
     /// Identity only — does not map import paths to `windjammer_runtime::{stem}`.
     pub fn register_runtime_std_module(&mut self, rust_stem: &str) {

@@ -31,11 +31,29 @@ impl<'ast> CodeGenerator<'ast> {
                 return format!("({})", parts.join(", "));
             }
         }
-        if let Expression::MethodCall { object, method, arguments, .. } = value {
-            if method == "as_str" && arguments.is_empty() && arms.iter().any(|a| Self::pattern_has_str_literal(&a.pattern)) {
+        if let Expression::MethodCall {
+            object,
+            method,
+            arguments,
+            ..
+        } = value
+        {
+            if arms
+                .iter()
+                .any(|a| Self::pattern_has_str_literal(&a.pattern))
+                && self.is_identity_call(object, method, arguments)
+            {
                 let base = self.generate_expression(object);
                 let base = base.strip_suffix(".clone()").unwrap_or(&base);
-                return format!("{base}.as_str()");
+                return format!("{base}.{method}()");
+            }
+            // the program's own method of that name gives an owned text: the literal patterns match a view of it
+            if arms
+                .iter()
+                .any(|a| Self::pattern_has_str_literal(&a.pattern))
+                && self.is_own_method_with_a_std_rule(object, method)
+            {
+                return format!("&*{}", self.generate_expression(value));
             }
         }
         self.generate_expression(value)

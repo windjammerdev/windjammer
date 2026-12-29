@@ -17,9 +17,12 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use windjammer::codegen::portable::template::{Hole, Template};
+use windjammer::codegen::portable::template::{Hole, Template, TypeRef};
 use windjammer::interpreter::builtins::{Kind, Registry};
-use windjammer::stdlib_surface::lowering::{CoreType, Fact, Guard, Hook, LoweringTable, Modifier, RawTrait, Row, Rule, Target};
+use windjammer::parser::Type;
+use windjammer::stdlib_surface::lowering::{
+    ContextKind, CoreType, Fact, Guard, Hook, LoweringTable, Modifier, RawTrait, Row, Rule, Target,
+};
 use windjammer::typing::core_surface::CoreSurface;
 
 /// The types whose methods are migrated: every declaration of these traits needs a rule per target. A stage adds its
@@ -80,7 +83,7 @@ fn row_problems(core: &CoreSurface, table: &LoweringTable) -> Vec<String> {
     }
     // a trait's `requires` names a guard and gives the reason a refused call reports
     for t in core.declared_traits() {
-        for target in Target::ALL {
+        for target in Target::PORTABLE {
             if table.requirement(&t.name, target).is_some_and(|r| r.reason.trim().is_empty()) {
                 bad.push(format!("{}: empty `reason` of the `@{}` requirement", t.name, target.decorator()));
             }
@@ -107,10 +110,11 @@ fn row_problems(core: &CoreSurface, table: &LoweringTable) -> Vec<String> {
 fn check_row(id: &str, row: &Row, bad: &mut Vec<String>) {
     // an `@internal` row without rules is a form the compiler lowers before any emitter sees it (`clone` is a copy,
     // `x[a..b]` an index): it has no rule and no example to hold. One with rules (`powi`) is held to them.
-    if row.internal.is_some() && Target::ALL.iter().all(|t| row.rules(*t).is_empty()) {
+    check_rust_rules(id, row, bad);
+    if row.internal.is_some() && Target::PORTABLE.iter().all(|t| row.rules(*t).is_empty()) {
         return;
     }
-    for target in Target::ALL {
+    for target in Target::PORTABLE {
         let rules = row.rules(target);
         if rules.is_empty() {
             bad.push(format!("{id}: no `@{}` rule (give it `emit`, `hook` or `unsupported = \"reason\"`)", target.decorator()));
@@ -149,6 +153,50 @@ fn check_row(id: &str, row: &Row, bad: &mut Vec<String>) {
         None => bad.push(format!("{id}: no `@example` (G3 builds its program from it)")),
         Some(e) if e.src.trim().is_empty() || e.expect.trim().is_empty() => bad.push(format!("{id}: empty `@example`")),
         _ => {}
+    }
+}
+
+/// The guards a `@rust` rule may use: the ones the Rust backend answers. A guard it does not answer would never hold, and the
+/// rule would be dropped without a word.
+const RUST_GUARDS: &[Guard] = &[
+    Guard::ElemStr,
+    Guard::ElemText,
+    Guard::VsZero,
+    Guard::ResFloat,
+];
+
+/// `@rust` rules are text only (`emit`), with operands and guards the Rust backend answers. A row needs none, and a guarded list
+/// may end guarded: the call is then the Rust method of the same name.
+fn check_rust_rules(id: &str, row: &Row, bad: &mut Vec<String>) {
+    for rule in row.rules(Target::Rust) {
+        let Rule::Emit { template, when } = rule else {
+            bad.push(format!(
+                "{id}: a `@rust` rule takes `emit` (with `when`) only: {rule:?}"
+            ));
+            continue;
+        };
+        for g in when.iter().filter(|g| !RUST_GUARDS.contains(g)) {
+            bad.push(format!(
+                "{id}: the Rust backend does not answer the guard `{}` of `{template}`",
+                g.name()
+            ));
+        }
+        match Template::parse(template) {
+            Err(e) => bad.push(format!("{id}: {e}")),
+            Ok(t) => {
+                for h in t.holes() {
+                    let known = match h {
+                        Hole::SelfValue(None) => true,
+                        Hole::Arg(name, None) => row.params.contains(name),
+                        Hole::Fact(TypeRef::Result, Fact::Rust) => true,
+                        _ => false,
+                    };
+                    if !known {
+                        bad.push(format!("{id}: the Rust backend has no operand {h:?} for `{template}` (declared: {:?})", row.params));
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -194,6 +242,18 @@ fn the_row_checker_sees_a_planted_mistake() {
     assert!(plant("@js(emit = \"$max2({self}, {other})\")", "@js(emit = \"$max2({self}, {other})\", when = \"t_wide\")").iter().any(|p| p.contains("Integer::max") && p.contains("guarded")));
     assert!(plant("@js(emit = \"$sat({T.min}, {T.max}, {self} + {rhs})\")", "@js(unsupported = \"\")").iter().any(|p| p.contains("empty `unsupported` reason")));
     assert!(plant("{T.chk}({self} ** {exp})", "{T.chk}({self} ** {exp}){T.nope}").iter().any(|p| p.contains("unknown fact")));
+    // and the rules of the Rust backend: an unknown parameter, a guard it does not answer, a hook
+    assert!(plant("{self}[{start}..{end}]", "{self}[{start}..{stop}]")
+        .iter()
+        .any(|p| p.contains("String::substring") && p.contains("stop")));
+    assert!(plant("when = \"elem_text\"", "when = \"elem_prim\"")
+        .iter()
+        .any(|p| p.contains("Vec::contains") && p.contains("elem_prim")));
+    assert!(
+        plant("@rust(emit = \"{self}\")", "@rust(hook = \"display\")")
+            .iter()
+            .any(|p| p.contains("String::as_str") && p.contains("`emit`"))
+    );
     // the enumerable rows of std/enumerable.wji too
     let rows = read("std/enumerable.wji");
     let plant_row = |from: &str, to: &str| -> Vec<String> {
@@ -206,6 +266,159 @@ fn the_row_checker_sees_a_planted_mistake() {
     assert!(plant_row("@go(unsupported = \"Go has this helper for a list, an iterator or a range: collect the set or map into a list first\")\n    @example(given = \"let v: Vec<i64> = [1, 2, 3]\", src = \"v.to_list()", "@example(given = \"let v: Vec<i64> = [1, 2, 3]\", src = \"v.to_list()").iter().any(|p| p.contains("Enumerable::to_list") && p.contains("guarded")));
     // a row dropped from the file leaves its declaration without one
     assert!(plant_row("    fn tally(self) -> HashMap<T, i64>;\n", "    fn tally(self) -> HashMap<T, i64>;\n    fn tallied(self) -> HashMap<T, i64>;\n").iter().any(|p| p.contains("Enumerable::tallied") && p.contains("no `@js` rule")));
+}
+
+// ---------------------------------------------------------------------------------------------
+// the rules of the Rust backend
+// ---------------------------------------------------------------------------------------------
+
+/// The std calls whose Rust text is not the method of the same name: (declaration, guards, text). One row per special form the
+/// Rust backend used to recognise by the method's name. A new rule is a new entry here.
+const RUST_RULES: &[(&str, &[&str], &str)] = &[
+    ("Cmp::max", &["r_float"], "{R.rust}::max({a}, {b})"),
+    ("Cmp::min", &["r_float"], "{R.rust}::min({a}, {b})"),
+    ("HashMap::len", &["vs_zero"], "{self}.is_empty()"),
+    ("HashSet::len", &["vs_zero"], "{self}.is_empty()"),
+    ("String::as_str", &[], "{self}"),
+    ("String::capacity", &["vs_zero"], "{self}.is_empty()"),
+    ("String::len", &["vs_zero"], "{self}.is_empty()"),
+    ("String::substring", &[], "{self}[{start}..{end}]"),
+    ("Vec::capacity", &["vs_zero"], "{self}.is_empty()"),
+    (
+        "Vec::contains",
+        &["elem_str"],
+        "{self}.iter().any(|m| **m == *{value})",
+    ),
+    (
+        "Vec::contains",
+        &["elem_text"],
+        "{self}.iter().any(|m| *m == *{value})",
+    ),
+    ("Vec::len", &["vs_zero"], "{self}.is_empty()"),
+    (
+        "Vec::reversed",
+        &[],
+        "{self}.into_iter().rev().collect::<Vec<_>>()",
+    ),
+];
+
+#[test]
+fn the_rust_rules_are_the_listed_ones() {
+    let table = table();
+    let methods = table.rows().map(|(ty, row)| (ty.trait_name(), row));
+    let mut found: Vec<(String, Vec<&str>, String)> = Vec::new();
+    for (owner, row) in methods.chain(table.statics()) {
+        for rule in row.rules(Target::Rust) {
+            if let Rule::Emit { template, when } = rule {
+                found.push((
+                    format!("{owner}::{}", row.name),
+                    when.iter().map(|g| g.name()).collect(),
+                    template.clone(),
+                ));
+            }
+        }
+    }
+    found.sort();
+    let listed: Vec<(String, Vec<&str>, String)> = RUST_RULES
+        .iter()
+        .map(|(id, when, text)| (id.to_string(), when.to_vec(), text.to_string()))
+        .collect();
+    assert_eq!(found, listed);
+}
+
+/// The special forms that are no other text but a declared shape, each with the types that have it.
+#[test]
+fn the_shapes_the_rust_backend_reads_are_declared() {
+    let core = surface();
+    let table = table_of(&core);
+    let text = |t: &Type| format!("{t:?}");
+    // `collect` takes its type from the context, wherever a chain is gathered
+    for ty in [CoreType::Vec, CoreType::Iter] {
+        let gathers: Vec<&str> = table
+            .rows()
+            .filter(|(_, r)| r.from_context == Some(ContextKind::Collection))
+            .map(|(_, r)| r.name.as_str())
+            .collect();
+        assert_eq!(gathers, ["collect"]);
+        assert!(table.lookup(Some(ty), "collect").is_some(), "{ty:?}");
+    }
+    // `enumerate` is the iterator's: on a list it iterates the list
+    let list = Type::Vec(Box::new(Type::Int));
+    let iterator = Type::Parameterized("Iterator".into(), vec![Type::Int]);
+    assert!(
+        core.iterates_by_reference(&list, "enumerate")
+            && !core.iterates_by_reference(&iterator, "enumerate")
+    );
+    // `next`, `last`, `nth` and `next_back` hand back an item of the iterator
+    let both_ends = Type::Parameterized("DoubleEndedIterator".into(), vec![Type::Int]);
+    for (on, method) in [
+        (&iterator, "next"),
+        (&iterator, "last"),
+        (&iterator, "nth"),
+        (&both_ends, "next_back"),
+    ] {
+        let sig = core
+            .method_signature(on, method, &[])
+            .unwrap_or_else(|| panic!("{method} on {on:?}"));
+        assert_eq!(
+            sig.ret.as_ref().map(text),
+            Some(text(&Type::Option(Box::new(Type::Int)))),
+            "{method} on {on:?}"
+        );
+    }
+    // `unwrap_or(d)` takes and gives the payload; `map_err(f)` gives what `f` gives as the error
+    let result = Type::Result(Box::new(Type::Int), Box::new(Type::String));
+    let or = core
+        .method_signature(&result, "unwrap_or", &[])
+        .expect("Result::unwrap_or");
+    assert_eq!(
+        (
+            or.params.iter().map(text).collect::<Vec<_>>(),
+            or.ret.as_ref().map(text)
+        ),
+        (vec![text(&Type::Int)], Some(text(&Type::Int)))
+    );
+    let mapped = core
+        .method_signature(&result, "map_err", &[])
+        .expect("Result::map_err");
+    match (mapped.params.as_slice(), &mapped.ret) {
+        (
+            [Type::FunctionPointer {
+                return_type: Some(given),
+                ..
+            }],
+            Some(Type::Result(_, error)),
+        ) => assert_eq!(text(given), text(error)),
+        other => panic!("Result::map_err: {other:?}"),
+    }
+    // `to_string` is the text of a value on every type that declares it
+    for (ty, row) in table.rows().filter(|(_, r)| r.name == "to_string") {
+        assert!(
+            Target::PORTABLE
+                .iter()
+                .all(|t| row.rules(*t) == [Rule::Hook(Hook::Display)]),
+            "{ty:?}"
+        );
+    }
+}
+
+/// A std type that is no portable type of its own is lowered by the rows of the type it adapts to.
+#[test]
+fn a_deque_and_the_ordered_collections_have_the_rows_of_the_plain_ones() {
+    let table = table();
+    for (declared, ty) in [
+        ("VecDeque", CoreType::Vec),
+        ("BTreeMap", CoreType::Map),
+        ("BTreeSet", CoreType::Set),
+        ("Vec", CoreType::Vec),
+    ] {
+        assert_eq!(
+            table.lookup_declared(declared, "len").map(|(t, _)| t),
+            Some(ty),
+            "{declared}"
+        );
+    }
+    assert!(table.lookup_declared("Duration", "len").is_none());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -272,7 +485,6 @@ const REGISTERED_WITHOUT_ROW: &[(CoreType, &[&str])] = &[
         CoreType::String,
         &[
             "as_bytes",
-            "as_str",
             "char_count",
             "eq_ignore_ascii_case",
             "get",
@@ -293,7 +505,6 @@ const REGISTERED_WITHOUT_ROW: &[(CoreType, &[&str])] = &[
             "splitn",
             "strip_prefix",
             "strip_suffix",
-            "substring",
             "to_ascii_lowercase",
             "to_ascii_uppercase",
             "to_owned",
@@ -444,6 +655,7 @@ fn helpers_in(text: &str, target: Target) -> BTreeSet<String> {
         let c = chars[i];
         let starts = match target {
             Target::Js => c == '$' && chars.get(i + 1).is_some_and(|n| n.is_alphabetic()),
+            Target::Rust => false,
             Target::Go => c == 'w' && chars.get(i + 1) == Some(&'j') && chars.get(i + 2).is_some_and(|n| n.is_uppercase() || *n == '_' || *n == 'M') && (i == 0 || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '_')),
         };
         if starts {
@@ -468,6 +680,7 @@ fn defined_helpers(files: &[&str], target: Target) -> BTreeSet<String> {
             let line = line.trim_start();
             let rest = match target {
                 Target::Js => line.strip_prefix("export ").unwrap_or(line).strip_prefix("function ").or_else(|| line.strip_prefix("export ").unwrap_or(line).strip_prefix("const ")),
+                Target::Rust => None,
                 Target::Go => line.strip_prefix("func ").or_else(|| line.strip_prefix("var ")).or_else(|| line.strip_prefix("const ")),
             };
             if let Some(rest) = rest {
@@ -485,6 +698,7 @@ fn shim_files(target: Target) -> &'static [&'static str] {
     match target {
         Target::Js => &["std/runtime/js/wj_core.mjs", "std/runtime/js/wj_std.mjs"],
         Target::Go => &["std/runtime/go/wj_core.go", "std/runtime/go/wj_std.go"],
+        Target::Rust => &[],
     }
 }
 
@@ -507,7 +721,7 @@ fn row_templates(table: &LoweringTable, target: Target) -> Vec<(String, String)>
 fn every_helper_a_template_calls_is_defined_in_the_shim() {
     let table = table();
     let mut bad = Vec::new();
-    for target in Target::ALL {
+    for target in Target::PORTABLE {
         let defined = defined_helpers(shim_files(target), target);
         assert!(defined.len() > 20, "{target:?}: the shim scan found only {} helpers", defined.len());
         for (id, template) in row_templates(&table, target) {
@@ -573,6 +787,7 @@ fn is_helper_name(name: &str, target: Target) -> bool {
     match target {
         Target::Js => name.starts_with('$'),
         Target::Go => name.starts_with("wj"),
+        Target::Rust => false,
     }
 }
 
@@ -604,12 +819,12 @@ fn variants(source: &str, name: &str) -> Vec<String> {
 /// A new variant of one of these needs this test edited with the reason: the vocabulary names type shapes and
 /// emitter capabilities, never std methods (section 2.3 of the design).
 const VOCABULARY: &[(&str, usize, &str)] = &[
-    ("Guard", 20, "t_seq: the receiver is a list, an iterator or a range (Go's sequence helpers take a slice; a set or map is not one); r_int, r_float, r_set, r_map, r_str, r_result, r_option: the shape of the call's result type (`collect` into a set, map, string, `Result` or `Option`; `sum` of an integer or a float: the result is the expected type); ok_int, ok_f32, ok_f64, ok_bool: the `Ok` type of a `Result` result (`parse::<i32>()` picks its parser by it); elem_prim, elem_prim_not_bool: the shape of the receiver's element (Vec::contains, sort); t_wide, t_i32, t_u32: the receiver's own integer type (a 64-bit BigInt receiver; `wrapping_mul` on the 32-bit types is `Math.imul`). `f32` joins when a float row needs it; key_prim: a map key a JavaScript `Map` compares by value (the `requires` of the map traits); t_ord, t_partial_ord: the receiver has a total or a partial order the runtimes compare structurally (`cmp` and `partial_cmp` of `trait Any`: what a comparison of any other type is refused with)"),
+    ("Guard", 23, "elem_text, elem_str: the receiver is a list of owned texts (Rust's `Vec<String>::contains` takes a `&String` only) or a list literal of texts (an array of `&str`); vs_zero: the call is compared with the literal 0, which Rust writes as `is_empty()`; t_seq: the receiver is a list, an iterator or a range (Go's sequence helpers take a slice; a set or map is not one); r_int, r_float, r_set, r_map, r_str, r_result, r_option: the shape of the call's result type (`collect` into a set, map, string, `Result` or `Option`; `sum` of an integer or a float: the result is the expected type); ok_int, ok_f32, ok_f64, ok_bool: the `Ok` type of a `Result` result (`parse::<i32>()` picks its parser by it); elem_prim, elem_prim_not_bool: the shape of the receiver's element (Vec::contains, sort); t_wide, t_i32, t_u32: the receiver's own integer type (a 64-bit BigInt receiver; `wrapping_mul` on the 32-bit types is `Math.imul`). `f32` joins when a float row needs it; key_prim: a map key a JavaScript `Map` compares by value (the `requires` of the map traits); t_ord, t_partial_ord: the receiver has a total or a partial order the runtimes compare structurally (`cmp` and `partial_cmp` of `trait Any`: what a comparison of any other type is refused with)"),
     ("Hook", 3, "display: the type-directed `to_string` emitter; cast: the numeric conversion `i64::from(x)` / `f64::from(x)` prints from the argument's and the result's types (`num::cast`); clone: JavaScript's `cloned` / `copied` copy the elements with the element type's own cloner (the stage 6 hook)"),
     ("Modifier", 4, "arr: the receiver as an array for the JavaScript sequence helpers (`Array.from` of a set or map); f64: Go's operand widening for Float<T>; str: a `char` operand where Go wants a string (`string(rune(c))`); num: an integer JavaScript wants as a Number (`Number(n)`, a BigInt is not a length)"),
-    ("Fact", 14, "dbg: the target's debug formatter of a type, asked of a `Result`'s error type (`{E.dbg}`: `unwrap` and `expect` print the error with it; it needs the type, so a template cannot spell it, and Go's runtime formats errors itself); lo, hi: the bounds as BigInt literals (`-128n`: what `$parseInt` compares in, whatever the width); bits signed wide min max zero one chk go: the numeric helpers' facts of the Integer rows; wrap_open, wrap_close: the text that brackets an expression wrapped into T's range (asIntN(64, ..), `(.. | 0)`, `((.. << 24) >> 24)`: a template is linear, so the bracket is two facts)"),
+    ("Fact", 15, "rust: the Rust name of a type (`{R.rust}`: `std::cmp::min` of two floats is `f64::min`); dbg: the target's debug formatter of a type, asked of a `Result`'s error type (`{E.dbg}`: `unwrap` and `expect` print the error with it; it needs the type, so a template cannot spell it, and Go's runtime formats errors itself); lo, hi: the bounds as BigInt literals (`-128n`: what `$parseInt` compares in, whatever the width); bits signed wide min max zero one chk go: the numeric helpers' facts of the Integer rows; wrap_open, wrap_close: the text that brackets an expression wrapped into T's range (asIntN(64, ..), `(.. | 0)`, `((.. << 24) >> 24)`: a template is linear, so the bracket is two facts)"),
     ("Rule", 4, "Emit, Assign, Hook, Unsupported; `Assign` is JavaScript's place update (`(s = s + c, undefined)` for a string's `push`)"),
-    ("Target", 2, "Js, Go; TypeScript uses the JavaScript rules; `Rust` joins when the Rust backend reads the table"),
+    ("Target", 3, "Js, Go, Rust; TypeScript uses the JavaScript rules; Rust reads the rows too, with a rule only where its text is not the method of the same name"),
     ("CoreType", 13, "one per migrated std type (a stage adds its types): Float, Integer, Char, String, Option, Result, Map (HashMap and BTreeMap), Set (HashSet and BTreeSet), Vec, Iter (Iterator, Range), Enumerable (the enumerable family of std/enumerable.wji, which the sequences adapt to), Any (what every value has: to_string, cmp, partial_cmp), Ordering (std::cmp::Ordering: its constants and methods)"),
     ("Widen", 1, "F64"),
 ];

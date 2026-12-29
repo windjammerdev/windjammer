@@ -69,7 +69,10 @@ impl StdSurface {
     /// adapts, then `Any<T>`, whose `T` is the receiver. A number's own rows are asked for by the callers first.
     fn owner_of(&self, recv: &Ty, name: &str) -> Option<(CoreType, Vec<Ty>)> {
         let (ct, recv_args) = core_receiver(recv);
-        let (owner, _) = self.lowering.lookup(ct, name)?;
+        let (owner, _) = self
+            .lowering
+            .lookup(ct, name)
+            .filter(|(_, row)| !row.is_rust_only())?;
         Some((owner, owner_args(owner, recv, recv_args)))
     }
 
@@ -82,9 +85,21 @@ impl StdSurface {
 
     /// [`Self::declared_arg`] with the arguments before `index` known: a method generic they fix (`fold<A>(init: A, f: fn(A, T) -> A)`:
     /// `A` is the type of `init`) is fixed in the parameter's type too.
-    pub fn declared_arg_after(&self, recv: &Ty, name: &str, index: usize, prev: &[PExpr]) -> Option<Ty> {
-        if *recv == Ty::Str && self.lowering.row(CoreType::String, name).is_some() {
-            let (_, generics, params, _) = self.core.declared(CoreType::String.trait_name(), name)?;
+    pub fn declared_arg_after(
+        &self,
+        recv: &Ty,
+        name: &str,
+        index: usize,
+        prev: &[PExpr],
+    ) -> Option<Ty> {
+        if *recv == Ty::Str
+            && self
+                .lowering
+                .row(CoreType::String, name)
+                .is_some_and(|row| !row.is_rust_only())
+        {
+            let (_, generics, params, _) =
+                self.core.declared(CoreType::String.trait_name(), name)?;
             return Some(from_ast(params.get(index)?, &generics, &Aliases::default()));
         }
         if let Some((receiver, _)) = numeric_receiver(recv).filter(|(_, ct)| self.lowering.row(*ct, name).is_some()) {

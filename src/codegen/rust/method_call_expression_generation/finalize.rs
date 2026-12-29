@@ -3,6 +3,7 @@
 use crate::analyzer::OwnershipMode;
 use crate::parser::*;
 
+use super::callee::StdMethod;
 use crate::codegen::rust::CodeGenerator;
 
 impl<'ast> CodeGenerator<'ast> {
@@ -25,7 +26,17 @@ impl<'ast> CodeGenerator<'ast> {
         {
             obj_str = format!("({obj_str})");
         }
-        if let Some(done) = self.mc_fix_std_idiom_call(object, method, arguments, &mut obj_str, &mut args) { return done; }
+        let callee = self.std_method(object, method);
+        if let Some(done) = self.mc_fix_std_idiom_call(
+            callee.as_ref(),
+            object,
+            method,
+            arguments,
+            &mut obj_str,
+            &mut args,
+        ) {
+            return done;
+        }
         let resolved_signature =
             self.mc_select_call_site_signature(object, method, arguments, method_signature);
         let receiver_type_name = self
@@ -1536,9 +1547,17 @@ impl<'ast> CodeGenerator<'ast> {
         // Generate turbofish if present, or infer for collect() from return type
         let mut collect_adapter = String::new();
         let turbofish = if let Some(types) = type_args {
-            collect_adapter = self.explicit_collect_adapter(object, method, receiver_type_name.as_deref(), types);
-            format!("::<{}>", types.iter().map(|t| self.type_to_rust(t)).collect::<Vec<_>>().join(", "))
-        } else if method == "collect" && !self.receiver_defines_method(receiver_type_name.as_deref(), "collect") {
+            collect_adapter =
+                self.explicit_collect_adapter(object, method, receiver_type_name.as_deref(), types);
+            format!(
+                "::<{}>",
+                types
+                    .iter()
+                    .map(|t| self.type_to_rust(t))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        } else if callee.as_ref().is_some_and(StdMethod::gathers_into_context) {
             let (adapter, turbo) = self.compute_collect_lowering(object, None);
             collect_adapter = adapter;
             turbo
@@ -1554,36 +1573,12 @@ impl<'ast> CodeGenerator<'ast> {
             return format!("{}{}({})", obj_str, turbofish, args.join(", "));
         }
 
-        // Special case: substring(start, end) -> text[start..end] (or owned String in match arms)
-        if method == "substring" && args.len() == 2 {
-            use crate::codegen::rust::expression_utilities::strip_shared_borrow_prefix as peel;
-            let mut start_str = super::idiom_lowering::usize_bound(&peel(&args[0]));
-            let mut end_str = super::idiom_lowering::usize_bound(&peel(&args[1]));
-            if let Some((_, start_expr)) = arguments.first() {
-                self.maybe_cast_index_to_usize(&mut start_str, start_expr);
-            }
-            if let Some((_, end_expr)) = arguments.get(1) {
-                self.maybe_cast_index_to_usize(&mut end_str, end_expr);
-            }
-            let slice_inner = format!("{}[{}..{}]", obj_str, start_str, end_str);
-            let needs_owned = self.in_match_arm_needing_string
-                || self.coerce_string_literals_to_owned
-                || self.in_owned_value_context
-                || self.in_call_argument_generation
-                || (self.in_expression_context
-                    && crate::codegen::rust::string_utilities::return_type_expects_owned_string(
-                        &self.current_function_return_type,
-                    ));
-            if needs_owned {
-                return format!("({slice_inner}).to_string()");
-            }
-            // Chained receiver (`substring(..).trim()`): emit bare slice so precedence
-            // yields `(text[s..e]).trim()`, not `&(text[s..e].trim())`.
-            if self.in_field_access_object {
-                return slice_inner;
-            }
-            // Standalone / `let` binding: bare `[s..e]` is unsized — emit `&str`.
-            return format!("&{slice_inner}");
+        // the declaration's own Rust text of the call (`text.substring(a, b)` is `text[a..b]`)
+        if let Some(text) = callee
+            .as_ref()
+            .and_then(|c| self.lower_by_std_rule(c, object, arguments, &obj_str, &args))
+        {
+            return text;
         }
 
         // Signature-driven: owned String-producing args at `&str` / Pattern formals need
@@ -1945,23 +1940,11 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        // reversed() → into_iter().rev().collect::<Vec<_>>()
-        if method == "reversed" && processed_args.is_empty() {
-            return format!("{}.into_iter().rev().collect::<Vec<_>>()", obj_str);
-        }
-        // enumerate() → iter().enumerate()
-        // Rust Vec doesn't have .enumerate() — only iterators do.
-        // But if the object already ends with .iter(), .iter_mut(), or
-        // .into_iter(), don't add a redundant .iter() prefix.
-        if method == "enumerate" && processed_args.is_empty() {
-            let already_iterator = obj_str.ends_with(".iter()")
-                || obj_str.ends_with(".iter_mut()")
-                || obj_str.ends_with(".into_iter()");
-            if already_iterator {
-                return format!("{}.enumerate()", obj_str);
-            } else {
-                return format!("{}.iter().enumerate()", obj_str);
-            }
+        // `xs.enumerate()`: an iterator's method called on a collection iterates it
+        if callee.as_ref().is_some_and(StdMethod::iterates_receiver)
+            && !Self::receiver_text_is_iterator(&obj_str)
+        {
+            obj_str.push_str(".iter()");
         }
 
         self.pass_chars_to_text_by_value(inferred_receiver_ty.as_ref(), arguments, &mut processed_args);
