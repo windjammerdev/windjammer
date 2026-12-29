@@ -307,12 +307,8 @@ pub(crate) fn discover_wj_import_dependency_metadata(
             ) else {
                 continue;
             };
-            for candidate in [crate_dir.join("gen"), crate_dir.clone()] {
-                let meta = candidate.join("metadata.json");
-                if meta.is_file() {
-                    out.insert(key.clone(), candidate);
-                    break;
-                }
+            if let Some(root) = find_library_metadata_root(&crate_dir) {
+                out.insert(key.clone(), root);
             }
         }
     }
@@ -510,8 +506,8 @@ dep-crate = { path = "../dep_crate" }
     /// Needs cargo (`cargo test --lib dependency_resolution`).
     ///
     /// The shared search order is gen/, then the root, then src/. Must-fail mutants: searching the root before
-    /// gen/ (the first two assertions); dropping src/ (the third); returning the library root instead of the
-    /// directory that holds the file (all of them).
+    /// gen/ (the fourth assertion, where all three exist); dropping src/ (the second); returning the library root
+    /// instead of the directory that holds the file (the second and fourth).
     #[test]
     fn library_metadata_root_searches_gen_then_root_then_src() {
         let meta = r#"{"structs":{},"functions":{},"copy_structs":[],"version":"0"}"#;
