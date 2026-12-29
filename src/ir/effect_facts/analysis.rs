@@ -400,15 +400,7 @@ fn unknown_resource(k: EffectKind) -> (EffectKind, Resource) {
     (k, if resourceful { Resource::Computed } else { Resource::None })
 }
 
-/// The resolver reports the module an external callee came from (`std::fs`); the callee's last segment completes it.
-pub(super) fn full_path(external: &str, callee: &str) -> String {
-    let last = callee.rsplit("::").next().unwrap_or(callee);
-    if external == last || external.ends_with(&format!("::{last}")) {
-        external.to_string()
-    } else {
-        format!("{external}::{last}")
-    }
-}
+pub(super) use crate::resolve::full_path;
 
 /// Effects a call to the sink at `path` performs, with resources read from the call's literal arguments.
 pub(super) fn sink_uses(path: &str, c: &crate::resolve::CallResolution) -> Vec<(EffectKind, Resource)> {

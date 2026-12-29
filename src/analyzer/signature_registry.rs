@@ -155,6 +155,8 @@ pub struct SignatureRegistry {
     /// Keys two impls of one type define with different formals (`Mul<f32>` and `Mul<V>`); not in the snapshot.
     overloads: identity::Overloads,
     impl_method_traits: BTreeMap<String, String>, // `Type::method` of `impl Trait for Type` -> the declared `Trait`
+    /// Type -> the traits it has an `impl` of, and trait -> the traits it requires.
+    type_traits: BTreeMap<String, BTreeSet<String>>,
     /// Types and extension traits the dependencies declare.
     dependency: identity::DependencyFacts,
     /// `Type::method` keys of inherent impls (`impl Type`) the program declares.
@@ -240,6 +242,7 @@ impl SignatureRegistry {
             trait_method_keys: TraitKeySet::default(),
             trait_impl_method_keys: HashSet::new(),
             impl_method_traits: BTreeMap::new(),
+            type_traits: BTreeMap::new(),
             overloads: Default::default(),
             dependency: Default::default(),
             inherent_method_keys: HashSet::new(),
@@ -1481,6 +1484,9 @@ impl SignatureRegistry {
                         .split('<')
                         .next()
                         .unwrap_or(&block.type_name);
+                    if let Some(t) = &block.trait_name {
+                        registry.record_trait_of(base_type_name, t);
+                    }
                     for func in &block.functions {
                         let sig = Self::signature_stub_from_decl(func, &func.name);
                         let qualified_name = if module_prefix.is_empty() {
@@ -1506,6 +1512,9 @@ impl SignatureRegistry {
                     }
                 }
                 Item::Trait { decl, .. } => {
+                    for t in &decl.supertraits {
+                        registry.record_trait_of(&decl.name, t);
+                    }
                     for method in &decl.methods {
                         let has_self_receiver = method
                             .parameters
@@ -1834,6 +1843,9 @@ impl SignatureRegistry {
         self.trait_method_keys.extend(other.trait_method_keys.iter().cloned());
         self.trait_impl_method_keys.extend(other.trait_impl_method_keys.iter().cloned());
         self.impl_method_traits.extend(other.impl_method_traits.iter().map(|(k, v)| (k.clone(), v.clone())));
+        for (ty, traits) in &other.type_traits {
+            traits.iter().for_each(|t| self.record_trait_of(ty, t));
+        }
         self.overloads.extend_from(&other.overloads);
         self.dependency.merge_from(&other.dependency);
         self.inherent_method_keys.extend(other.inherent_method_keys.iter().cloned());

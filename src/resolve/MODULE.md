@@ -20,7 +20,8 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
    `constants.rs` - which `const` a bare name in a pattern denotes in a module (`constant_named`), and the enum it is a value of; codegen asks it before it takes the name for an enum's variant.
 3. `paths.rs`   - callee paths: `f`, `mod::f`, `Type::assoc`, `Self::assoc`, `Trait::m`, `Enum::V`.
 4. `walk.rs`    - walks bodies, tracks locals (shadowing), emits `CallResolution`s.
-   `local_calls.rs` - `call_facts`: per file, the callees that name a local value (a closure, a parameter) and the declared type of each method receiver. A pass that links a call to a signature asks this first, so a call is never linked by a name that something else also has.
+   `value_types.rs` - the type of each value the walk meets, from declarations alone (`Ty`): what a pattern binds, an element, a closure's parameter and result, a generic function's result, a bound. Core types come through the `CoreTypes` the caller passes (`analyzer::StdCoreTypes` reads `std/rust_core.wji`); a type that only another file declares stays open (`OpenTy`) for the caller to finish, and what no declaration says is `Unknown`.
+   `local_calls.rs` - `call_facts`: per file, the callees that name a local value (a closure, a parameter) and the type of each method receiver. A pass that links a call to a signature asks this first, so a call is never linked by a name that something else also has.
 5. `visibility.rs` - Rust's privacy rule (`private_uses`): a private item called, imported (`use`) or re-exported (`pub use`) outside its module and that module's descendants. The one check `wj check`, `wj build` and the interpreter share (WJ0019).
 6. `reexports.rs` - ADR-0040: `implicit_reexports` resolves every `use` and resolved path call a second time with the implicit child re-export rule switched off (`Guard::explicit_only`) and reports each step the two resolutions disagree on (WJ0194, with the `pub use` line that fixes it). Decided by declaration: the declaring module and its parent, never names.
 `def.rs` / `res.rs` / `uses.rs` / `prelude.rs` are data + normalization.
@@ -38,7 +39,7 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
 - A module-dot call (`fs.write(..)` with `use std::fs`, `util.save()` for a program module) is the same call as `fs::write(..)` / `util::save()`: same `CallKind::Path`, same `Res` (`walk::module_dot_call`), only when the receiver is in scope, not a local, and the path resolves outside the program or to a function. The effect and taint passes therefore have one classification for both spellings (gate: tests/effect_spelling_test.rs, scripts/wj/effect_spelling_gate.wj).
 
 ## Owns / never decides
-Owns: identity and lexical resolution. Never decides: types of expressions, ownership, codegen shape.
+Owns: identity and lexical resolution. Types a receiver from declarations, to find its method. Never decides: the types of numbers, whether a program is well typed, ownership, codegen shape.
 
 ## Allowed imports
 `crate::parser::ast`, `crate::source_map`. Not `analyzer`, `codegen`, `compiler`.

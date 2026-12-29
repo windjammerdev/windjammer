@@ -120,7 +120,9 @@ impl<'ast> Analyzer<'ast> {
         if matches!(receiver_type, Some("Vec" | "HashMap" | "HashSet" | "BTreeMap" | "BTreeSet" | "VecDeque")) {
             return false;
         }
-        registry.only_method_named(method).is_some_and(owned_self)
+        receiver_type
+            .and_then(|ty| registry.trait_method_of(ty, method))
+            .is_some_and(owned_self)
     }
 
     pub(crate) fn expr_calls_consuming_method(

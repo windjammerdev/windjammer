@@ -2,8 +2,9 @@
 //! `let` binds (`let join = |a, b| ..; join(x, y)`) is that value and links to no declared function, and a receiver whose
 //! type is declared links its method to that type. Names that other declarations share decide neither.
 
+use super::core_types::{pointed_at, receiver_name};
 use super::stdlib_method_traits::lookup_callable_signature;
-use super::{Analyzer, FunctionSignature, SignatureRegistry};
+use super::{Analyzer, FunctionSignature, ReceiverTypes, SignatureRegistry};
 use crate::parser::Expression;
 use crate::resolve::ReceiverType;
 
@@ -31,47 +32,24 @@ impl<'ast> Analyzer<'ast> {
         }
     }
 
-    /// The type of the receiver of `recv.f(..)` when the declarations fix it: `let d = Door { .. }`, a parameter
-    /// `d: Door`, or `let d = open_door()` with the result `registry` holds for a function of another file.
-    pub(crate) fn declared_receiver_type(
-        &self,
-        receiver: &Expression<'_>,
-        registry: &SignatureRegistry,
-    ) -> Option<String> {
-        match self
-            .call_facts
-            .receivers
-            .get(&(receiver as *const Expression<'_> as usize))?
-            .as_ref()?
-        {
+    /// The type of every method receiver the declarations fix it for; `registry` holds the functions of the other files.
+    pub(super) fn typed_receivers(&self, registry: &SignatureRegistry) -> ReceiverTypes {
+        let named = |ty: &ReceiverType| match ty {
             ReceiverType::Named(name) => Some(name.clone()),
-            ReceiverType::ResultOf(path) => {
-                let leaf_at = |n: usize| {
-                    path.rmatch_indices("::")
-                        .nth(n)
-                        .map_or(path.as_str(), |(i, _)| &path[i + 2..])
-                };
-                let sig = [path.as_str(), leaf_at(1)]
-                    .into_iter()
-                    .find_map(|key| registry.signature_declared_at(key));
-                let sig =
-                    sig.or_else(|| registry.imported_free_function(path).map(|(_, sig)| sig))?;
-                crate::type_classification::type_to_registry_base(sig.return_type.as_ref()?)
-            }
-        }
+            ReceiverType::Core(t) => receiver_name(t),
+            ReceiverType::Open(way) => receiver_name(&pointed_at(self.open_type(way, registry)?)),
+        };
+        let known = self.call_facts.receivers.iter();
+        known
+            .filter_map(|(at, ty)| Some((*at, named(ty.as_ref()?)?)))
+            .collect()
     }
 
-    /// [`Self::declared_receiver_type`] where the type is named, not the result of another file's function.
-    pub(crate) fn named_receiver_type(&self, receiver: &Expression<'_>) -> Option<String> {
-        match self
-            .call_facts
-            .receivers
-            .get(&(receiver as *const Expression<'_> as usize))?
-            .as_ref()?
-        {
-            ReceiverType::Named(name) => Some(name.clone()),
-            ReceiverType::ResultOf(_) => None,
-        }
+    /// The type of the receiver of `recv.f(..)` when the declarations fix it: `let d = Door { .. }`, a parameter
+    /// `d: Door`, an element of `doors: Vec<Door>`, or `let d = open_door()` with the result another file declares.
+    pub(crate) fn declared_receiver_type(&self, receiver: &Expression<'_>) -> Option<String> {
+        let at = receiver as *const Expression<'_> as usize;
+        self.receiver_types.get(&at).cloned()
     }
 
     /// `recv.f(..)` calls a method of the value `recv`, not the function `f` of a module `recv`.
@@ -104,14 +82,12 @@ impl<'ast> Analyzer<'ast> {
             let by_path = registry
                 .imported_free_function(&format!("{module}::{method}"))
                 .map(|(_, sig)| sig);
-            by_path
-                .or_else(|| registry.function_of_bare_call(method, None))
-                .filter(free)
+            by_path.filter(free)
         })
     }
 
-    /// The signature `object.method(..)` calls: a module's function, the method of the receiver's declared type, or,
-    /// where no declaration types the receiver, the only method of that name.
+    /// The signature `object.method(..)` calls: a module's function, or the method of the receiver's declared type. None
+    /// where no declaration types the receiver: the name alone says nothing of what is called.
     pub(crate) fn callee_of_method_call<'r>(
         &self,
         object: &Expression,
@@ -120,7 +96,7 @@ impl<'ast> Analyzer<'ast> {
     ) -> Option<&'r FunctionSignature> {
         self.module_dot_callee(object, method, registry)
             .or_else(|| {
-                let receiver = self.declared_receiver_type(object, registry);
+                let receiver = self.declared_receiver_type(object);
                 lookup_callable_signature(method, receiver.as_deref(), registry)
             })
     }

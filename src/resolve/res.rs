@@ -1,6 +1,7 @@
 //! Resolution results: what a call expression refers to, and the shadow-mode report.
 
 use super::def::DefId;
+use crate::parser::Type;
 use crate::source_map::Location;
 use std::collections::BTreeMap;
 
@@ -85,10 +86,31 @@ pub struct CallResolution {
 pub enum ReceiverTy {
     /// A struct or enum of the program.
     Def(DefId),
-    /// A type declared outside the program that a `use` names, by its declared name.
-    Import(String),
-    /// What the function outside the program at this path returns.
+    /// A value of which its traits are known (a type parameter, a trait object, `self` in a default method): the one of
+    /// them that declares the method.
+    Trait(DefId),
+    /// A type of the language or of std (`Vec<_>`, `string`). A type argument in it names nothing.
+    Core(Type),
+    /// What a declaration outside the program says.
+    Open(OpenTy),
+}
+
+/// A type that a declaration outside the program fixes, as the way to it: who holds that declaration can read it off
+/// (`t.rows.get(0)?` for a `t: Table` of another file is the payload of the result of `get` of the field `rows` of `Table`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenTy {
+    /// The type a `use` names, by its declared name.
+    Named(String),
+    /// What the function at this path returns.
     ResultOf(String),
+    /// The field of a struct or the part of a tuple.
+    Field(Box<OpenTy>, String),
+    /// What the method returns.
+    Method(Box<OpenTy>, String),
+    /// What indexing or iterating gives.
+    Element(Box<OpenTy>),
+    /// What an `Option` or `Result` holds.
+    Payload(Box<OpenTy>),
 }
 
 /// `x.m()` on a local of a known type that no inherent method answers while two traits in scope provide `m` (E0034).
@@ -278,5 +300,16 @@ fn call_diag(kind: DiagnosticKind, c: &CallResolution, what: &str) -> Diagnostic
         kind,
         message: format!("{} call to `{}`: {:?}", what, c.callee, c.res),
         location: c.location.clone(),
+    }
+}
+
+/// The path of an external callee: [`Reason::External`] holds the module it came from (`std::fs`), and the last segment
+/// of the call as written completes it.
+pub fn full_path(external: &str, callee: &str) -> String {
+    let last = callee.rsplit("::").next().unwrap_or(callee);
+    if external == last || external.ends_with(&format!("::{last}")) {
+        external.to_string()
+    } else {
+        format!("{external}::{last}")
     }
 }

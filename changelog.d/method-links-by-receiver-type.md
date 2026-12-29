@@ -1,0 +1,2 @@
+### Fixed
+- **A method call finds its method by the type of its receiver, never by the method's name alone.** A call on a list element, on what `match` or `for` binds, on a closure's parameter, on a generic function's result or on a bound type now reads the signature of that type's method. An unused type with a method of the same name no longer makes such a call lose a change to its argument in an interpreted run, or fail to compile.

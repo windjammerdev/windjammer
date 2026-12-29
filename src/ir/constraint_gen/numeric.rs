@@ -173,7 +173,11 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         method: &String,
         arguments: &[(Option<String>, &'ast Expression<'ast>)],
     ) -> ConstraintVar {
-        let receiver_type = self.receiver_type_name_for_method(object);
+        // What the declarations around the call say of the receiver, or how the file makes it (an element, a
+        // match's binding).
+        let receiver_type = self
+            .receiver_type_name_for_method(object)
+            .or_else(|| self.analyzed.receiver_type(object).map(str::to_string));
         if let Expression::MethodCall { type_args, .. } = expr {
             self.prepare_closure_param_types(object, method, arguments, type_args.as_deref().unwrap_or(&[]));
         }
@@ -223,17 +227,13 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     None
                 } else {
                     // A method call names a method, or a free function declaring the receiver as its first formal
-                    // (`fn flatten<T>(xs: Vec<Vec<T>>)`): never `fn len(c: List)` for an `int` receiver.
-                    let Some(ty) = receiver_type.as_deref() else {
-                        // `self` of no known type stands in a trait's default method: the method is a trait's
-                        let named = match object {
-                            Expression::Identifier { name, .. } if name == "self" => {
-                                self.registry?.only_trait_method_named(method)
-                            }
-                            _ => self.registry?.only_method_named(method),
-                        };
-                        return named.filter(|s| s.param_ownership.len() == arguments.len() + 1);
-                    };
+                    // (`fn flatten<T>(xs: Vec<Vec<T>>)`): never `fn len(c: List)` for an `int` receiver. A receiver of
+                    // unknown type names no method.
+                    let ty = receiver_type.as_deref()?;
+                    let of_trait = self.registry?.trait_method_of(ty, method);
+                    if let Some(sig) = of_trait.filter(|s| s.param_ownership.len() == arguments.len() + 1) {
+                        return Some(sig);
+                    }
                     self.resolve_callee_signature(method, arguments.len())
                         .filter(|s| {
                             s.has_self_receiver
@@ -294,18 +294,12 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         }
         // NUM-USIZE (ADR-0028): a length or count whose user signature returns `usize` is an index source
         // (core-type lengths are typed by the surface above). An unresolved receiver may be a user type
-        // with its own `len`: then the builtin types' `len` only sets a preference, never a callee.
-        let builtin_ret = || {
-            self.registry
-                .filter(|_| receiver_type.is_none())?
-                .builtin_types_return(method, arguments.len())
-        };
-        let declared_ret = match &sig {
-            Some(s) => s.return_type.as_ref(),
-            None => builtin_ret(),
-        }
-        .filter(|_| !surface)
-        .map(parser_type_to_base_type);
+        // with its own `len`: nothing is known of its result.
+        let declared_ret = sig
+            .as_ref()
+            .and_then(|s| s.return_type.as_ref())
+            .filter(|_| !surface)
+            .map(parser_type_to_base_type);
         let index_source = !surface
             && arguments.is_empty()
             && is_index_source_method(method)

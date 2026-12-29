@@ -26,6 +26,13 @@ impl<'ast> CodeGenerator<'ast> {
     /// BUG #8 FIX: Infer the type name from an expression
     /// This enables qualified method signature lookup (Type::method)
     pub(in crate::codegen::rust) fn infer_type_name(&self, expr: &Expression) -> Option<String> {
+        // A method's receiver has the type the declarations give it (an element, a match's binding).
+        let at = expr as *const Expression as usize;
+        let declared = self.receiver_types.get(&at).cloned();
+        declared.or_else(|| self.type_name_by_form(expr))
+    }
+
+    fn type_name_by_form(&self, expr: &Expression) -> Option<String> {
         match expr {
             Expression::Identifier { name, .. } => {
                 // "self" / "Self" refer to the current impl struct type

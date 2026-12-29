@@ -22,23 +22,15 @@ pub(crate) fn stdlib_receiver_lookup_candidates(receiver_type: &str) -> Vec<Stri
     crate::analyzer::stdlib_method_traits::stdlib_receiver_lookup_candidates(receiver_type)
 }
 
-/// Attempt a type-qualified signature lookup, trying multiple receiver type
-/// representations (e.g. `Vec`, `Vec<T>`, bare generic base).
+/// The signature the receiver's type declares, trying multiple receiver type representations (e.g. `Vec`, `Vec<T>`, bare
+/// generic base), or a trait it implements. None for a receiver of unknown type.
 fn lookup_sig<'a>(
     method: &str,
     receiver_type: Option<&str>,
     registry: &'a SignatureRegistry,
 ) -> Option<&'a FunctionSignature> {
     crate::analyzer::stdlib_method_traits::lookup_method_signature(method, receiver_type, registry)
-}
-
-/// Fallback when the receiver type is unknown: the only method of that name. Several types with such a method
-/// cannot be told apart and take the default behavior; a free function of that name is not a candidate.
-fn lookup_suffix<'a>(
-    method: &str,
-    registry: &'a SignatureRegistry,
-) -> Option<&'a FunctionSignature> {
-    registry.only_method_named(method)
+        .or_else(|| registry.trait_method_of(receiver_type?, method))
 }
 
 /// Get the first non-self parameter ownership mode.
@@ -298,9 +290,6 @@ pub fn method_returns_usize_qualified(
     if let Some(sig) = lookup_sig(method, receiver_type, registry) {
         return return_type_is(sig, is_usize_type);
     }
-    if let Some(sig) = lookup_suffix(method, registry) {
-        return return_type_is(sig, is_usize_type);
-    }
     consensus_return_is_usize(method, registry)
 }
 
@@ -321,8 +310,7 @@ pub fn method_returns_iterator_qualified(
     receiver_type: Option<&str>,
     registry: &SignatureRegistry,
 ) -> bool {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.is_some_and(|s| {
         return_type_is(s, |ty| {
             crate::type_classification::is_untyped_iterator(ty)
@@ -343,8 +331,7 @@ pub fn method_returns_iterable_qualified(
     if method_returns_iterator_qualified(method, receiver_type, registry) {
         return true;
     }
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.is_some_and(|s| {
         s.has_self_receiver
             && matches!(s.param_ownership.first(), Some(OwnershipMode::Owned))
@@ -418,8 +405,7 @@ pub fn owned_iterator_element_type_qualified(
     receiver_type: Option<&str>,
     registry: &SignatureRegistry,
 ) -> Option<Type> {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry))?;
+    let sig = lookup_sig(method, receiver_type, registry)?;
     let item = iterator_item_type_from_sig(sig)?;
     // Owned Copy items (char, u8) — not `&str` / `&String` from split/lines.
     if matches!(&item, Type::Reference(_) | Type::MutableReference(_)) {
@@ -468,9 +454,6 @@ pub fn method_is_type_preserving_qualified(
     if let Some(sig) = lookup_sig(method, receiver_type, registry) {
         return return_type_is_self(sig);
     }
-    if let Some(sig) = lookup_suffix(method, registry) {
-        return return_type_is_self(sig);
-    }
     // Ambiguous suffix (e.g. `clone` on many std types) — require unanimous `Self`.
     consensus_return_is_self(method, registry)
 }
@@ -482,8 +465,7 @@ pub fn method_is_storage_qualified(
     receiver_type: Option<&str>,
     registry: &SignatureRegistry,
 ) -> bool {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     if let Some(s) = sig {
         if !s.has_self_receiver || arg_count(s) == 0 {
             return false;
@@ -512,8 +494,7 @@ pub fn method_arg_needs_auto_borrow_at_index(
     registry: &SignatureRegistry,
     arg_index: usize,
 ) -> bool {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.is_some_and(|s| {
         let param_idx = s.arg_param_index(arg_index);
         s.param_types.get(param_idx).is_some_and(is_reference_type)
@@ -531,8 +512,7 @@ pub fn method_arg_expects_rust_str_ref_qualified(
     registry: &SignatureRegistry,
     arg_index: usize,
 ) -> bool {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.and_then(|s| {
         let idx = s.arg_param_index(arg_index);
         s.param_types.get(idx)
@@ -583,8 +563,7 @@ pub fn method_arg_expects_borrowed_reference_qualified(
     registry: &SignatureRegistry,
     arg_index: usize,
 ) -> bool {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.is_some_and(|s| method_arg_expects_borrowed_reference_from_sig(s, arg_index))
 }
 
@@ -674,8 +653,7 @@ pub fn method_is_capacity_cast_qualified(
     receiver_type: Option<&str>,
     registry: &SignatureRegistry,
 ) -> bool {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.is_some_and(|s| first_arg_type(s).is_some_and(is_usize_type))
 }
 
@@ -713,8 +691,7 @@ pub fn method_is_slice_search_qualified(
     receiver_type: Option<&str>,
     registry: &SignatureRegistry,
 ) -> bool {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.is_some_and(|s| {
         s.has_self_receiver
             && first_arg_ownership(s) == Some(OwnershipMode::Borrowed)
@@ -729,8 +706,7 @@ pub fn method_is_string_search_qualified(
     receiver_type: Option<&str>,
     registry: &SignatureRegistry,
 ) -> bool {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.is_some_and(|s| {
         s.has_self_receiver
             && first_arg_ownership(s) == Some(OwnershipMode::Borrowed)

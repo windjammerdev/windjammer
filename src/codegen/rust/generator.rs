@@ -111,6 +111,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) current_impl_instance_methods: std::collections::HashSet<String>, // Methods that take self
     /// Same-impl methods that codegen will emit with owned/`mut self` (consuming receiver).
     pub(crate) current_impl_consuming_self_methods: std::collections::HashSet<String>,
+    /// The type of each method receiver of the file being generated (`AnalyzedFunction::receiver_types`).
+    pub(crate) receiver_types: std::sync::Arc<crate::analyzer::ReceiverTypes>,
     /// `TypeName::method` keys for zero-arg methods that only return `self.method` Copy field.
     pub(crate) trivial_copy_field_accessors: std::collections::HashSet<String>,
     /// Generic type parameter names from the current impl block (for per-method where clauses).
@@ -518,6 +520,7 @@ impl<'ast> CodeGenerator<'ast> {
             struct_method_ast_param_field_written: std::collections::HashMap::new(),
             current_impl_instance_methods: std::collections::HashSet::new(),
             current_impl_consuming_self_methods: std::collections::HashSet::new(),
+            receiver_types: std::sync::Arc::default(),
             trivial_copy_field_accessors: std::collections::HashSet::new(),
             current_impl_generic_type_params: Vec::new(),
             current_impl_declared_bounds: Vec::new(),

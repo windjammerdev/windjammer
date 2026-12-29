@@ -1581,7 +1581,7 @@ impl<'ast> Analyzer<'ast> {
         if let Some(sig) = registry
             .get_signature(&qname)
             .or_else(|| registry.lookup_method(&qname))
-            .or_else(|| registry.only_method_named(method))
+            .or_else(|| registry.trait_method_of(&recv, method))
         {
             if sig.has_self_receiver {
                 return !matches!(

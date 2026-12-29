@@ -121,7 +121,7 @@ impl<'ast> Analyzer<'ast> {
         global_signatures: &std::sync::Arc<SignatureRegistry>,
     ) -> Result<ProgramAnalysisResult<'ast>, String> {
         crate::debug_env::count(crate::debug_env::Stage::AnalyzerPass);
-        self.call_facts = std::sync::Arc::new(crate::resolve::call_facts(program));
+        self.call_facts = super::call_facts(program);
         // THE PROPER SOLUTION: Multi-pass ownership analysis
         // Iterate until convergence - no workarounds, no heuristics, just correctness
 
@@ -261,6 +261,8 @@ impl<'ast> Analyzer<'ast> {
         const MAX_PASSES: usize = 10; // Safety limit to prevent infinite loops
 
         let mut registry = SignatureRegistry::layered(std::sync::Arc::clone(global_signatures));
+        registry.record_traits_of(&program.items);
+        self.receiver_types = std::sync::Arc::new(self.typed_receivers(&registry));
         let mut pass_number = 1;
 
         if self.ownership_preconverged {

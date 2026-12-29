@@ -533,6 +533,16 @@ pub fn is_ownership_wrapper_constructor_path(path: &str) -> bool {
     })
 }
 
+/// What the pointer type `ty` stands for (`T` of `Box<T>`, `Rc<T>`, `Arc<T>`): a call finds the methods of `T` on it.
+pub fn pointee(ty: &crate::parser::ast::types::Type) -> Option<&crate::parser::ast::types::Type> {
+    use crate::parser::ast::types::Type;
+    match ty {
+        Type::Reference(t) | Type::MutableReference(t) => pointee(t),
+        Type::Parameterized(name, args) if matches!(type_name_leaf(name), "Box" | "Rc" | "Arc") => args.first(),
+        _ => None,
+    }
+}
+
 /// MethodCall name that stores arguments (`Some`/`Ok`/`Err` or PascalCase variant).
 pub fn is_language_level_payload_method(method: &str) -> bool {
     is_option_result_payload_constructor(method)

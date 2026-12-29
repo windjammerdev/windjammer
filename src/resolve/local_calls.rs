@@ -1,8 +1,9 @@
 //! What a file's own declarations say of its calls: which name a local value (`let join = |a, b| ..; join(x, y)`, a
 //! `fn(..)` parameter `f` called as `f(x)`), and which program type each method call's receiver has.
 
-use super::{ParsedFile, ReceiverTy, ResolvedProgram};
+use super::{CoreTypes, OpenTy, ParsedFile, ReceiverTy, ResolvedProgram};
 use crate::parser::ast::core::{Expression, Program};
+use crate::parser::Type;
 use std::collections::{HashMap, HashSet};
 
 /// The declared facts of the calls in one file, by expression identity (the expression's address).
@@ -21,8 +22,10 @@ pub struct CallFacts {
 pub enum ReceiverType {
     /// The type's own name, wherever it is declared.
     Named(String),
-    /// What the function at this path returns; another file declares it.
-    ResultOf(String),
+    /// A type of the language or of std.
+    Core(Type),
+    /// What a declaration of another file says.
+    Open(OpenTy),
 }
 
 impl CallFacts {
@@ -36,9 +39,12 @@ impl CallFacts {
 impl ResolvedProgram<'_> {
     fn receiver_type(&self, ty: &ReceiverTy) -> ReceiverType {
         match ty {
-            ReceiverTy::Def(d) => ReceiverType::Named(self.defs().get(*d).name.clone()),
-            ReceiverTy::Import(name) => ReceiverType::Named(name.clone()),
-            ReceiverTy::ResultOf(path) => ReceiverType::ResultOf(path.clone()),
+            ReceiverTy::Def(d) | ReceiverTy::Trait(d) => {
+                ReceiverType::Named(self.defs().get(*d).name.clone())
+            }
+            ReceiverTy::Core(t) => ReceiverType::Core(t.clone()),
+            ReceiverTy::Open(OpenTy::Named(name)) => ReceiverType::Named(name.clone()),
+            ReceiverTy::Open(way) => ReceiverType::Open(way.clone()),
         }
     }
 
@@ -60,12 +66,9 @@ impl ResolvedProgram<'_> {
     }
 }
 
-/// [`ResolvedProgram::call_facts`] of one file on its own: a type another file declares is not known here.
-pub fn call_facts(program: &Program<'_>) -> CallFacts {
-    super::resolve_program(&[ParsedFile::new(
-        Vec::new(),
-        std::path::PathBuf::new(),
-        program,
-    )])
-    .call_facts()
+/// [`ResolvedProgram::call_facts`] of one file on its own: a type another file declares is known by the way to it. `core`
+/// says what std declares of the core types.
+pub fn call_facts(program: &Program<'_>, core: &dyn CoreTypes) -> CallFacts {
+    let file = ParsedFile::new(Vec::new(), std::path::PathBuf::new(), program);
+    super::resolve_program_script(&[file], &[], None, false, core).call_facts()
 }

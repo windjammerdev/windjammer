@@ -657,9 +657,8 @@ impl<'ast> Analyzer<'ast> {
         object: &Expression,
         checked_param: &str,
         checked_param_type: Option<&Type>,
-        registry: &SignatureRegistry,
     ) -> Option<String> {
-        self.declared_receiver_type(object, registry).or_else(|| {
+        self.declared_receiver_type(object).or_else(|| {
             self.receiver_type_base_for_param_method_call(checked_param, object, checked_param_type)
         })
     }
@@ -725,7 +724,6 @@ impl<'ast> Analyzer<'ast> {
                             object,
                             name,
                             param_type_hint,
-                            registry,
                         );
                         // `out.push(item)` stores owned `item` into the receiver — not
                         // `&mut item` (Vec::push self slot is MutBorrowed, arg is Owned).

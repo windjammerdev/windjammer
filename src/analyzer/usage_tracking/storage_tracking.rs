@@ -244,16 +244,11 @@ impl<'ast> Analyzer<'ast> {
         receiver_type: Option<&str>,
         registry: &'a SignatureRegistry,
     ) -> Option<&'a FunctionSignature> {
-        if let Some(ty) = receiver_type {
-            if let Some(sig) = crate::analyzer::stdlib_method_traits::lookup_method_signature(
-                method,
-                Some(ty),
-                registry,
-            ) {
-                return Some(sig);
-            }
-        }
-        registry.only_method_named(method)
+        crate::analyzer::stdlib_method_traits::lookup_callable_signature(
+            method,
+            receiver_type,
+            registry,
+        )
     }
 
     fn consensus_collection_owned_store(

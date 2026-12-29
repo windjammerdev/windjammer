@@ -294,6 +294,33 @@ impl SignatureRegistry {
         self.trait_impl_method_keys.insert(key);
     }
 
+    /// Record that `ty` has an `impl` of `trait_name`, or, for a trait, that it requires it.
+    pub fn record_trait_of(&mut self, ty: &str, trait_name: &str) {
+        let leaf = |path: &str| {
+            let base = path.split('<').next().unwrap_or(path);
+            base.rsplit("::").next().unwrap_or(base).trim().to_string()
+        };
+        self.type_traits.entry(leaf(ty)).or_default().insert(leaf(trait_name));
+    }
+
+    /// [`Self::record_trait_of`] for every impl and trait among `items`, nested modules included.
+    pub fn record_traits_of(&mut self, items: &[crate::parser::Item<'_>]) {
+        use crate::parser::Item;
+        for item in items {
+            match item {
+                Item::Impl { block, .. } => {
+                    let of = block.trait_name.iter();
+                    of.for_each(|t| self.record_trait_of(&block.type_name, t));
+                }
+                Item::Trait { decl, .. } => {
+                    decl.supertraits.iter().for_each(|t| self.record_trait_of(&decl.name, t));
+                }
+                Item::Mod { items, .. } => self.record_traits_of(items),
+                _ => {}
+            }
+        }
+    }
+
     /// The trait an impl method `Type::method` implements, as its `impl Trait for Type` declares it.
     pub fn impl_method_trait(&self, impl_key: &str) -> Option<&str> {
         self.layers().find_map(|reg| reg.impl_method_traits.get(impl_key)).map(String::as_str)

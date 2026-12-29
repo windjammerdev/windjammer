@@ -34,6 +34,15 @@ pub(crate) fn stdlib_receiver_lookup_candidates(receiver_type: &str) -> Vec<Stri
     if matches!(leaf, "Map") {
         push("HashMap");
     }
+    // the other spellings of a type an `impl` can be written for (`impl Named for i64`, `impl Named for string`)
+    match leaf {
+        "int" => push("i64"),
+        "i64" => push("int"),
+        "float" => push("f64"),
+        "f64" => push("float"),
+        "str" | "String" => push("string"),
+        _ => {}
+    }
     // Fixed-size arrays and slices use the `Vec` methods (`[1, 2].contains(&1)`); without this the lookup
     // fell through to an arbitrary homonym (`HashSet::contains`), which made codegen differ between runs.
     if matches!(leaf, "Array" | "Slice" | "slice") {
@@ -189,26 +198,8 @@ fn lookup_sig<'a>(
     None
 }
 
-fn lookup_unqualified<'a>(
-    method: &str,
-    registry: &'a SignatureRegistry,
-) -> Option<&'a FunctionSignature> {
-    if registry.has_method_name_collision(method) {
-        return None;
-    }
-    registry.get_signature(method)
-}
-
-fn lookup_suffix<'a>(
-    method: &str,
-    registry: &'a SignatureRegistry,
-) -> Option<&'a FunctionSignature> {
-    registry.only_method_named(method)
-}
-
-/// The signature `recv.method(..)` calls: the receiver's type declares it. A type that declares no such method can
-/// only call a trait's; an unknown type names the one method declared under that name. Never a free function that
-/// happens to share the name.
+/// The signature `recv.method(..)` calls: the receiver's type declares it, or a trait the type implements. A receiver of
+/// unknown type names no method, whatever functions have that name.
 pub(crate) fn lookup_callable_signature<'a>(
     method: &str,
     receiver_type: Option<&str>,
@@ -218,11 +209,8 @@ pub(crate) fn lookup_callable_signature<'a>(
     if method.contains("::") {
         return lookup_function_signature(method, receiver_type, registry);
     }
-    match receiver_type {
-        Some(_) => lookup_sig(method, receiver_type, registry)
-            .or_else(|| registry.only_trait_method_named(method)),
-        None => lookup_suffix(method, registry),
-    }
+    lookup_sig(method, receiver_type, registry)
+        .or_else(|| registry.trait_method_of(receiver_type?, method))
 }
 
 /// The signature the call `f(..)` / `a::f(..)` names. `enclosing_type` is the type of the impl the call stands in:
@@ -489,16 +477,6 @@ pub fn method_mutates_receiver_qualified(
         }
         return false;
     }
-    if let Some(sig) = lookup_suffix(method, registry) {
-        if sig.has_self_receiver {
-            return sig_mutates_receiver(sig);
-        }
-    }
-    if let Some(sig) = lookup_unqualified(method, registry) {
-        if sig.has_self_receiver {
-            return sig_mutates_receiver(sig);
-        }
-    }
     if consensus_mutates_receiver(method, registry) {
         return true;
     }
@@ -542,16 +520,6 @@ pub fn method_call_consumes_receiver(
         }
         return false;
     }
-    if let Some(sig) = lookup_suffix(method, registry) {
-        if sig.has_self_receiver && sig_consumes_receiver(sig) {
-            return true;
-        }
-    }
-    if let Some(sig) = lookup_unqualified(method, registry) {
-        if sig.has_self_receiver {
-            return sig_consumes_receiver(sig);
-        }
-    }
     false
 }
 
@@ -568,12 +536,6 @@ pub fn is_known_readonly_qualified(
             return sig_readonly_receiver(sig);
         }
         return false;
-    }
-    if let Some(sig) = lookup_suffix(method, registry) {
-        return sig_readonly_receiver(sig);
-    }
-    if let Some(sig) = lookup_unqualified(method, registry) {
-        return sig_readonly_receiver(sig);
     }
     consensus_readonly_receiver(method, registry)
 }
@@ -602,9 +564,6 @@ pub fn method_is_type_preserving_qualified(
     registry: &SignatureRegistry,
 ) -> bool {
     if let Some(sig) = lookup_sig(method, receiver_type, registry) {
-        return return_type_is_self(sig);
-    }
-    if let Some(sig) = lookup_suffix(method, registry) {
         return return_type_is_self(sig);
     }
     consensus_return_is_self(method, registry)
@@ -773,8 +732,7 @@ pub fn method_is_storage_qualified(
     receiver_type: Option<&str>,
     registry: &SignatureRegistry,
 ) -> bool {
-    let sig = lookup_sig(method, receiver_type, registry)
-        .or_else(|| lookup_unqualified(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.is_some_and(sig_is_storage_like)
 }
 
@@ -793,7 +751,7 @@ pub fn method_is_closure_taking_qualified(
         if lookup_sig(method, Some("Iterator"), stdlib).is_some_and(sig_is_closure_taking) {
             return true;
         }
-        return lookup_unqualified(method, registry).is_some_and(sig_is_closure_taking);
+        return false;
     }
     consensus_closure_taking_method(method, registry)
 }
@@ -804,8 +762,7 @@ pub fn method_is_string_search_qualified(
     receiver_type: Option<&str>,
     registry: &SignatureRegistry,
 ) -> bool {
-    let sig = lookup_sig(method, receiver_type, registry)
-        .or_else(|| lookup_unqualified(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.is_some_and(|s| {
         s.has_self_receiver
             && first_arg_ownership(s) == Some(OwnershipMode::Borrowed)
@@ -884,8 +841,7 @@ pub fn method_is_slice_search_qualified(
     receiver_type: Option<&str>,
     registry: &SignatureRegistry,
 ) -> bool {
-    let sig = lookup_sig(method, receiver_type, registry)
-        .or_else(|| lookup_unqualified(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.is_some_and(|s| {
         s.has_self_receiver
             && first_arg_ownership(s) == Some(OwnershipMode::Borrowed)
@@ -983,7 +939,8 @@ mod tests {
         reg.add_function("Offer::can_take".into(), sig);
 
         assert!(lookup_callable_signature("can_take", Some("Offer"), &reg).is_some());
-        assert!(lookup_callable_signature("can_take", None, &reg).is_some());
+        // one method of that name is not a reason: the receiver's type says which method is called
+        assert!(lookup_callable_signature("can_take", None, &reg).is_none());
         assert!(callable_arg_expects_mut_borrow(
             "can_take",
             Some("Offer"),
@@ -998,6 +955,28 @@ mod tests {
             true,
             &reg
         ));
+    }
+
+    /// `r.set(..)` on a receiver of unknown type calls no known method, even when the program declares only `Grid::set`.
+    #[test]
+    fn a_method_name_alone_links_nothing() {
+        let mut reg = SignatureRegistry::empty();
+        let method = |name: &str| FunctionSignature {
+            name: name.into(),
+            param_ownership: vec![OwnershipMode::Borrowed, OwnershipMode::MutBorrowed],
+            has_self_receiver: true,
+            ..Default::default()
+        };
+        reg.add_function("Grid::set".into(), method("Grid::set"));
+        reg.add_function("Put::put".into(), method("Put::put"));
+        assert!(lookup_callable_signature("set", None, &reg).is_none());
+        assert!(lookup_callable_signature("set", Some("Grid"), &reg).is_some());
+        // a trait's method: only for a type that implements it, also through a trait that requires it
+        assert!(lookup_callable_signature("put", Some("Grid"), &reg).is_none());
+        reg.record_trait_of("Grid", "shapes::Stored<int>");
+        reg.record_trait_of("Stored", "Put");
+        assert!(lookup_callable_signature("put", Some("Grid"), &reg).is_some());
+        assert!(lookup_callable_signature("put", None, &reg).is_none());
     }
 
     #[test]

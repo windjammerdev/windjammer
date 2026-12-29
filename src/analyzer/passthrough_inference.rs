@@ -35,7 +35,7 @@ impl<'ast> Analyzer<'ast> {
         object: &Expression,
         func: &FunctionDecl<'ast>,
     ) -> Option<String> {
-        if let Some(declared) = self.named_receiver_type(object) {
+        if let Some(declared) = self.declared_receiver_type(object) {
             return Some(declared);
         }
         match object {
@@ -208,9 +208,8 @@ impl<'ast> Analyzer<'ast> {
             // entries — require type-qualified keys (`HashMap::get`) for method passthrough.
             // But bare function calls like `set_if(grid)` use unqualified names that are
             // unique in the registry, so allow them through.
-            // For unqualified method calls, the only method of that name is unambiguous and safe to use.
-            let unqualified_method = !func_name.contains("::") && !is_bare_fn_call;
-            if unqualified_method && registry.only_method_named(func_name).is_none() {
+            // An unqualified method call has a receiver of unknown type: its name says nothing of what is called.
+            if !func_name.contains("::") && !is_bare_fn_call {
                 continue;
             }
             // Look up the callee signature (a bare call to an imported name: that free function), then:
@@ -222,13 +221,8 @@ impl<'ast> Analyzer<'ast> {
             let sig = match is_bare_fn_call
                 .then(|| self.imported_free_function(registry, func_name))
                 .flatten()
-                .or_else(|| {
-                    if unqualified_method {
-                        registry.only_method_named(func_name)
-                    } else {
-                        registry.lookup_method(func_name)
-                    }
-                }) {
+                .or_else(|| registry.lookup_method(func_name))
+            {
                 Some(s) => s,
                 None => {
                     if let Some(s) = registry.get_signature(func_name) {
@@ -648,8 +642,7 @@ impl<'ast> Analyzer<'ast> {
                     registry.get_signature(&format!("{obj}::{field}"))
                 }
                 _ => None,
-            }
-            .or_else(|| registry.only_method_named(field)),
+            },
             _ => return false,
         };
         callee

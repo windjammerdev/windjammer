@@ -692,8 +692,14 @@ impl<'ast> Analyzer<'ast> {
                                             == Some(&super::OwnershipMode::Owned);
                                 }
                             }
-                            // Fallback: bare method name
-                            if let Some(sig) = reg.only_method_named(method) {
+                            let receiver = self.declared_receiver_type(object);
+                            if let Some(sig) =
+                                super::stdlib_method_traits::lookup_callable_signature(
+                                    method,
+                                    receiver.as_deref(),
+                                    reg,
+                                )
+                            {
                                 return sig.has_self_receiver
                                     && sig.param_ownership.first()
                                         == Some(&super::OwnershipMode::Owned);
@@ -1276,8 +1282,7 @@ impl<'ast> Analyzer<'ast> {
                     reg.get_signature(&format!("{obj}::{field}"))
                 }
                 _ => None,
-            }
-            .or_else(|| reg.only_method_named(field)),
+            },
             _ => return false,
         };
         let Some(sig) = callee else {

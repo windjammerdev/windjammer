@@ -7,12 +7,7 @@ use super::effects::{stdlib_effect_declarations, EffectConstraint};
 use super::taint::{stdlib_sinks, stdlib_taint_sources, TaintConstraint};
 pub use crate::typing::core_surface::{surface_type_name, CoreSurface, ITERATOR};
 
-/// `std/rust_core.wji` parsed once per process (kept with the stdlib registry, like the other derived tables): the
-/// numeric solver's session copy, the portable backends and the Rust backend read the same parse.
-pub fn shared_core_surface() -> &'static CoreSurface {
-    struct Core(CoreSurface);
-    &crate::analyzer::SignatureRegistry::stdlib().derived().get_or_build(|| Core(CoreSurface::parse())).0
-}
+pub use crate::analyzer::shared_core_surface;
 
 /// The value slot of a std runtime type (`AtomicI64` -> `int`, the parameter of its declared `new`), from the std files
 /// parsed once per process (`crate::typing::std_types`).

@@ -103,7 +103,7 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
                 file: &p.file,
                 text: &p.text,
                 items: &p.program.items,
-                calls: &crate::resolve::call_facts(&p.program),
+                calls: &crate::analyzer::call_facts(&p.program),
             },
             out,
         );
@@ -327,7 +327,7 @@ pub(super) fn iterator_as_list_only(root: &Path, all: &[Parsed]) -> Vec<Diagnost
                 file: &p.file,
                 text: &p.text,
                 items: &p.program.items,
-                calls: &crate::resolve::call_facts(&p.program),
+                calls: &crate::analyzer::call_facts(&p.program),
             },
             &mut out,
         );

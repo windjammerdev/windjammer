@@ -299,7 +299,7 @@ impl<'ast> Analyzer<'ast> {
                     if self.expr_is_param_or_ref_to_param(param_name, arg_expr) {
                         if super::stdlib_method_traits::method_is_slice_search_qualified(
                             method,
-                            self.declared_receiver_type(object, registry).as_deref(),
+                            self.declared_receiver_type(object).as_deref(),
                             registry,
                         ) && idx == 0
                         {
@@ -308,7 +308,7 @@ impl<'ast> Analyzer<'ast> {
 
                         if crate::analyzer::Analyzer::method_call_argument_stores_owned_payload(
                             method,
-                            self.declared_receiver_type(object, registry).as_deref(),
+                            self.declared_receiver_type(object).as_deref(),
                             idx,
                             arguments.len(),
                             registry,
@@ -357,7 +357,11 @@ impl<'ast> Analyzer<'ast> {
                                 {
                                     None
                                 }
-                                _ => registry.only_method_named(method),
+                                _ => super::stdlib_method_traits::lookup_callable_signature(
+                                    method,
+                                    self.declared_receiver_type(object).as_deref(),
+                                    registry,
+                                ),
                             }
                         });
 
@@ -788,11 +792,9 @@ impl<'ast> Analyzer<'ast> {
                         continue;
                     }
                     let method_key = self.qualified_method_registry_key(object, method, func);
-                    let sig = match method_key.contains("::") {
-                        true => registry.lookup_method(&method_key),
-                        false => registry.only_method_named(&method_key),
-                    };
-                    if let Some(sig) = sig {
+                    // a key without its type is a receiver of unknown type, which names no method
+                    let typed = Some(method_key).filter(|key| key.contains("::"));
+                    if let Some(sig) = typed.and_then(|key| registry.lookup_method(&key)) {
                         let pidx = if sig.has_self_receiver { i + 1 } else { i };
                         if matches!(
                             sig.param_ownership.get(pidx),
