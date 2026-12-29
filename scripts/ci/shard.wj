@@ -22,7 +22,7 @@
 // mutants: `cargo mutants --shard K/N --timeout-multiplier 2`; a shard that tested 0 mutants fails.
 //
 // Writes the shard record to --out ALWAYS (the aggregate job reads it). Exit status: 0 when the shard ran what it was meant to
-// run (test failures are not an error here: the aggregate subtracts .config/known-test-failures.txt), 1 when it ran 0 tests,
+// run (test failures are not an error here: the aggregate subtracts .config/known-test-failures.d), 1 when it ran 0 tests,
 // did not cover its expected set, or tested 0 mutants (the zero-test rule of scripts/lib/test-count.sh), 2 on usage errors.
 use std::collections::HashMap
 use std::collections::HashSet

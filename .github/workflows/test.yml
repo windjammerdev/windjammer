@@ -440,28 +440,28 @@ jobs:
             sort > /tmp/actual-failures.txt
           
           # Compare against known failures (ignore # comments / blank lines)
-          KNOWN=".config/known-test-failures.txt"
-          if [ ! -f "$KNOWN" ]; then
+          KNOWN=".config/known-test-failures.d"
+          if [ ! -d "$KNOWN" ]; then
             echo "❌ No known-failures file found and tests failed"
             exit 1
           fi
-          grep -vE '^\s*(#|$)' "$KNOWN" | sort > /tmp/known-failures.txt || true
+          sh scripts/ci/frag_cat.sh "$KNOWN" | grep -vE '^\s*(#|$)' | sort > /tmp/known-failures.txt || true
           
           # Find NEW failures (in actual but not in known)
           NEW_FAILURES=$(comm -23 /tmp/actual-failures.txt /tmp/known-failures.txt)
           
           if [ -n "$NEW_FAILURES" ]; then
-            echo "❌ NEW test failures detected (not in known-test-failures.txt):"
+            echo "❌ NEW test failures detected (not in known-test-failures.d):"
             echo "$NEW_FAILURES"
             echo ""
-            echo "If these are expected, add them to .config/known-test-failures.txt"
+            echo "If these are expected, add them to .config/known-test-failures.d"
             exit 1
           fi
           
           # Find FIXED tests (in known but not in actual — celebrate!)
           FIXED=$(comm -23 /tmp/known-failures.txt /tmp/actual-failures.txt)
           if [ -n "$FIXED" ]; then
-            echo "🎉 Tests that are now PASSING (remove from known-test-failures.txt):"
+            echo "🎉 Tests that are now PASSING (remove from known-test-failures.d):"
             echo "$FIXED"
           fi
           

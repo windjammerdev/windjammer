@@ -1803,8 +1803,8 @@ fn cmd_fetch(cfg: Cfg, args: Vec<string>) -> int {
         return 11
     }
     run("printf '%s\\n' " + quote(m.out) + " > " + quote(dir + "/matrix.json"))
-    run("git -C " + quote(t.repo) + " show " + t.local_sha + ":.config/known-test-failures.txt > " + quote(dir + "/known.txt") + " 2>/dev/null || : > " + quote(dir + "/known.txt"))
-    let agg = run("sh " + quote(cfg.root + "/scripts/ci/aggregate.sh") + " " + quote(dir + "/matrix.json") + " " + quote(dir + "/dl") + " " + t.local_sha + " " + quote(dir + "/known.txt"))
+    run("mkdir -p " + quote(dir + "/known.d") + " && git -C " + quote(t.repo) + " archive " + t.local_sha + " .config/known-test-failures.d 2>/dev/null | tar -x -C " + quote(dir + "/known.d") + " 2>/dev/null; mkdir -p " + quote(dir + "/known.d/.config/known-test-failures.d"))
+    let agg = run("sh " + quote(cfg.root + "/scripts/ci/aggregate.sh") + " " + quote(dir + "/matrix.json") + " " + quote(dir + "/dl") + " " + t.local_sha + " " + quote(dir + "/known.d/.config/known-test-failures.d"))
     // the run's own result.json must be about the same tree
     let res = run("cat \"$(find " + quote(dir + "/dl") + " -name result.json -type f | head -1)\" 2>/dev/null")
     if strings.trim(res.out) != "" {
@@ -2058,7 +2058,7 @@ fn make_run_files(real: Cfg, w: World, run_id: string, fail: string, sha: string
     }
     let m = matrix_for("suite:linux:2") ?? "{}"
     run("printf '%s\\n' " + quote(m) + " > " + quote(w.dir + "/m.json"))
-    run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(w.dir + "/m.json") + " " + quote(dl) + " " + sha + " " + quote(w.src + "/.config/known-test-failures.txt") + " > " + quote(dl + "/result/result.json"))
+    run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(w.dir + "/m.json") + " " + quote(dl) + " " + sha + " " + quote(w.src + "/.config/known-test-failures.d") + " > " + quote(dl + "/result/result.json"))
 }
 
 fn set_runs(w: World, job_commit: string, run_id: string) {
