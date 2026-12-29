@@ -25,6 +25,29 @@ fn body_mut(v: &mut Value) -> &mut VecBody {
     }
 }
 
+fn first_of(v: &Value) -> Option<Value> {
+    vec_of(v).get_value(0)
+}
+
+/// `v.get(at)`: an element, or for a range a slice of them.
+fn vec_get(v: &Value, at: &Value) -> R<Value> {
+    let vv = vec_of(v);
+    match at {
+        Value::Int(i, _) => Ok(Value::option(
+            usize::try_from(*i).ok().and_then(|i| vv.get_value(i)),
+        )),
+        Value::Range(r, _) => {
+            let (x, y) = (r.0 as usize, r.1 as usize);
+            Ok(if x <= y && y <= vv.len() {
+                Value::some(Value::vec(vv[x..y].to_vec()))
+            } else {
+                Value::none()
+            })
+        }
+        _ => Err(semantic("`get` expects an index")),
+    }
+}
+
 fn last_of(v: &Value) -> Option<Value> {
     let b = vec_of(v);
     b.get_value(b.len().checked_sub(1)?)
@@ -38,11 +61,12 @@ fn pop_last(v: &mut Value) -> Option<Value> {
     }
 }
 
-fn shorten(v: &mut Value, n: usize) {
+fn shorten(v: &mut Value, n: usize) -> R<Value> {
     let b = body_mut(v);
     if !b.truncate_rows(n) {
         b.truncate(n);
     }
+    Ok(Value::Unit)
 }
 
 fn swap_items(v: &mut Value, i: usize, j: usize) -> R<Value> {
@@ -273,29 +297,11 @@ fn register_vec(r: &mut Registry) {
     r.pure(Kind::Vec, "to_vec", |_, v, _| Ok(v.clone()));
     r.pure(Kind::Vec, "as_slice", |_, v, _| Ok(v.clone()));
     r.pure(Kind::Vec, "into_boxed_slice", |_, v, _| Ok(v.clone()));
-    r.pure(Kind::Vec, "first", |_, v, _| {
-        Ok(Value::option(vec_of(v).get_value(0)))
-    });
+    r.pure(Kind::Vec, "first", |_, v, _| Ok(Value::option(first_of(v))));
     r.pure(Kind::Vec, "last", |_, v, _| Ok(Value::option(last_of(v))));
-    r.pure(Kind::Vec, "front", |_, v, _| {
-        Ok(Value::option(vec_of(v).get_value(0)))
-    });
+    r.pure(Kind::Vec, "front", |_, v, _| Ok(Value::option(first_of(v))));
     r.pure(Kind::Vec, "back", |_, v, _| Ok(Value::option(last_of(v))));
-    r.pure(Kind::Vec, "get", |_, v, a| match arg(&a, 0, "get")? {
-        Value::Int(i, _) => Ok(Value::option(
-            usize::try_from(i).ok().and_then(|i| vec_of(v).get_value(i)),
-        )),
-        Value::Range(r, _) => {
-            let vv = vec_of(v);
-            let (x, y) = (r.0 as usize, r.1 as usize);
-            Ok(if x <= y && y <= vv.len() {
-                Value::some(Value::vec(vv[x..y].to_vec()))
-            } else {
-                Value::none()
-            })
-        }
-        _ => Err(semantic("`get` expects an index")),
-    });
+    r.pure(Kind::Vec, "get", |_, v, a| vec_get(v, &arg(&a, 0, "get")?));
     r.pure(Kind::Vec, "contains", |_, v, a| {
         let x = arg(&a, 0, "contains")?;
         Ok(Value::Bool(vec_of(v).iter().any(|y| y.structural_eq(&x))))
@@ -418,13 +424,9 @@ fn register_vec(r: &mut Registry) {
             Value::some(vv.remove(0))
         })
     });
-    r.mutating(Kind::Vec, "clear", |_, v, _| {
-        shorten(v, 0);
-        Ok(Value::Unit)
-    });
+    r.mutating(Kind::Vec, "clear", |_, v, _| shorten(v, 0));
     r.mutating(Kind::Vec, "truncate", |_, v, a| {
-        shorten(v, arg_usize(&a, 0, "truncate")?);
-        Ok(Value::Unit)
+        shorten(v, arg_usize(&a, 0, "truncate")?)
     });
     r.mutating(Kind::Vec, "insert", |_, v, a| {
         let i = arg_usize(&a, 0, "insert")?;
