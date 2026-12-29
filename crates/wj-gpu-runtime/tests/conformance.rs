@@ -333,23 +333,7 @@ mod real_only {
     #[test]
     fn the_adapter_is_hardware_and_reports_itself() {
         let Some(d) = real_device() else { return };
-        let info = d.adapter_info();
-        eprintln!(
-            "adapter: {} / {} / {} / {} vendor={:#x} device={:#x} f16={} f64={}",
-            info.name,
-            info.backend,
-            info.driver,
-            info.kind.name(),
-            info.vendor,
-            info.device,
-            d.supports_shader_f16(),
-            d.supports_native_f64()
-        );
-        assert!(!info.name.is_empty() && info.backend != "fake");
-        // With the test switch on a GPU-less lane the adapter is software; `open_refuses_what_only_the_test_switch_admits`
-        // holds the policy there.
-        #[cfg(not(feature = "software-adapter-for-tests"))]
-        wj_gpu::check_adapter(&info).unwrap();
+        report_adapter(&d);
     }
 
     /// Gate G2 on a real driver stack. The test switch prefers hardware, so when it hands back a software adapter the
