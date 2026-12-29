@@ -181,3 +181,127 @@ fn main() {{
         "no temps when the later argument uses a different place or only reads a two-phase receiver:\n{code}"
     );
 }
+
+/// The built program prints what the interpreter prints; returns the generated Rust.
+fn compiled_matches_interpreter(src: &str, expected: &str) -> String {
+    let dir = TempDir::new().unwrap();
+    assert_eq!(
+        interpret(dir.path(), src),
+        expected,
+        "interpreter oracle (left-to-right evaluation)"
+    );
+    let (code, stdout) = build_and_run(dir.path(), src);
+    assert_eq!(
+        stdout, expected,
+        "compiled program must evaluate the receiver and arguments left to right\n{code}"
+    );
+    code
+}
+
+const COUNTER: &str = r#"
+struct Counter {
+    n: int,
+}
+
+impl Counter {
+    fn next(self) -> int {
+        self.n = self.n + 1
+        self.n - 1
+    }
+}
+"#;
+
+#[test]
+fn index_operand_of_a_borrowed_argument_runs_before_later_arguments() {
+    // `v[c.next()]` picks slot 0 before the second argument reads `c.n` (1) and `v.len()`.
+    let src = format!(
+        r#"{COUNTER}
+fn add_to(slot: int, x: int) {{
+    slot = slot + x
+}}
+
+fn main() {{
+    let mut c = Counter {{ n: 0 }}
+    let mut v = [10, 20, 30]
+    add_to(v[c.next()], v.len() as int * 100 + c.n)
+    println("${{v[0]}} ${{v[1]}} ${{v[2]}} ${{c.n}}")
+}}
+"#
+    );
+    let code = compiled_matches_interpreter(&src, "311 20 30 1\n");
+    assert!(code.contains("__wj_idx0_0"), "{code}");
+}
+
+#[test]
+fn index_operand_of_a_mut_receiver_runs_before_the_arguments() {
+    // `bags[c.next()]` picks bag 0 before the argument takes from bag 1 and reads `c.n`.
+    let src = format!(
+        r#"{COUNTER}
+struct Bag {{
+    items: Vec<int>,
+}}
+
+impl Bag {{
+    fn put(self, x: int) {{
+        self.items.push(x)
+    }}
+
+    fn take(self) -> int {{
+        self.items.pop().unwrap_or(0)
+    }}
+}}
+
+fn main() {{
+    let mut c = Counter {{ n: 0 }}
+    let mut bags = [Bag {{ items: [] }}, Bag {{ items: [7] }}]
+    bags[c.next()].put(bags[1].take() * 10 + c.n)
+    println("${{bags[0].items[0]}} ${{bags[1].items.len()}} ${{c.n}}")
+}}
+"#
+    );
+    let code = compiled_matches_interpreter(&src, "71 0 1\n");
+    assert!(code.contains("__wj_recv_idx0"), "{code}");
+}
+
+#[test]
+fn shared_argument_changed_by_a_later_argument_is_passed_as_its_copy() {
+    // `list` is passed (by value in the interpreter) before `grow(list)` pushes onto it: `pick` sees 2 items.
+    let src = format!(
+        r#"{RNG}
+fn grow(list: Vec<int>) -> int {{
+    list.push(9)
+    0
+}}
+
+fn pick(list: Vec<int>, rng: Rng, k: u64) -> int {{
+    rng.below(2)
+    list.len() as int * 100 + k as int
+}}
+
+fn main() {{
+    let mut rng = Rng {{ state: 7 }}
+    let mut list = [1, 2]
+    let r = pick(list, rng, grow(list) as u64 + rng.below(5))
+    println("${{r}} ${{list.len()}}")
+}}
+"#
+    );
+    let code = compiled_matches_interpreter(&src, "201 3\n");
+    assert!(code.contains(".clone()"), "{code}");
+}
+
+#[test]
+fn receiver_through_an_index_conflicts_with_any_later_use() {
+    // `IndexMut` takes no two-phase borrow: `v[i].push(v.len())` needs the length first.
+    let src = r#"
+fn main() {
+    let mut v = [[1], [2, 3]]
+    let mut i = 1
+    v[i].push(v.len() as int)
+    i = 0
+    v[i].push(v[1].len() as int)
+    println("${v[0].len()} ${v[1][2]} ${v[0][1]}")
+}
+"#;
+    compiled_matches_interpreter(src, "2 2 3\n");
+}

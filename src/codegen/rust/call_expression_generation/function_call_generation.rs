@@ -1121,16 +1121,17 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         }
     };
 
-    // Wrap extern string return with ffi_to_string
-    let call_result = if is_extern_call && returns_string {
+    // Wrap extern string return with ffi_to_string; the hoisted arguments go before the call.
+    let call_result = ffi_string_return(call_result, is_extern_call && returns_string);
+    CodeGenerator::with_arg_hoists(&mut_borrow_hoists, call_result)
+}
+
+/// An extern call returning a string (`FfiString`) is converted back with `ffi_to_string`.
+fn ffi_string_return(call_result: String, extern_returns_string: bool) -> String {
+    if extern_returns_string {
         format!("windjammer_runtime::ffi::ffi_to_string({})", call_result)
     } else {
         call_result
-    };
-    if mut_borrow_hoists.is_empty() {
-        call_result
-    } else {
-        format!("{{ {mut_borrow_hoists}{call_result} }}")
     }
 }
 
