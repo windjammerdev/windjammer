@@ -187,6 +187,42 @@ impl<'a> Locator<'a> {
             .map(|s| self.name_span(s, word))
     }
 
+    /// Span of `word` in the item whose location is its first token (a `use` item is located at its `use` keyword):
+    /// the first occurrence from there to the item's end (its `;`, or the end of its last line outside braces), else
+    /// what [`Self::word`] finds. Searching backwards first would land on an earlier mention of the same name, such as
+    /// the private definition a `pub use` re-exports.
+    pub fn word_in_item(&self, loc: &SourceLocation, word: &str) -> Option<Span> {
+        let text = self.ix.text();
+        let off = self.offset(loc)?.min(text.len());
+        let mut depth = 0usize;
+        let mut end = text.len();
+        for (i, ch) in text[off..].char_indices() {
+            let at = off + i;
+            if self.is_masked(at) {
+                continue;
+            }
+            match ch {
+                '{' => depth += 1,
+                '}' => depth = depth.saturating_sub(1),
+                ';' if depth == 0 => {
+                    end = at;
+                    break;
+                }
+                '\n' if depth == 0 => {
+                    end = at;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        text[off..end]
+            .match_indices(word)
+            .map(|(i, _)| off + i)
+            .find(|&s| self.word_here(s, word))
+            .map(|s| self.name_span(s, word))
+            .or_else(|| self.word(loc, word))
+    }
+
     /// Span of the name in the `nth` top-level (column 0) declaration `<kw> <name>`, optionally
     /// preceded by `pub` / `async`.
     pub fn top_level_decl(&self, kw: &str, name: &str, nth: usize) -> Option<Span> {
@@ -361,6 +397,25 @@ mod tests {
         // post-position: start of the next line
         let s = l.word(&loc(2, 1), "count").unwrap();
         assert_eq!((s.byte_start, s.byte_end), (8, 13));
+    }
+
+    #[test]
+    fn a_name_in_an_item_is_found_ahead_of_an_earlier_mention() {
+        let src =
+            "mod m {\n    fn generate() {\n    }\n}\nmod r {\n    pub use super::m::generate;\n}\n";
+        let ix = SourceIndex::new("f.wj", src);
+        let l = Locator::new(&ix);
+        // the item's location is its `use` keyword (line 6, column 9)
+        let s = l.word_in_item(&loc(6, 9), "generate").unwrap();
+        assert_eq!(ix.line_col(s.byte_start), (6, 23));
+        // the braced form, over several lines
+        let src = "fn b() {\n}\nuse a::{\n    c,\n    b,\n}\n";
+        let ix = SourceIndex::new("f.wj", src);
+        let s = Locator::new(&ix).word_in_item(&loc(3, 1), "b").unwrap();
+        assert_eq!(ix.line_col(s.byte_start), (5, 5));
+        // a name the item does not hold falls back to the search around the location
+        let s = Locator::new(&ix).word_in_item(&loc(5, 6), "c").unwrap();
+        assert_eq!(ix.line_col(s.byte_start), (4, 5));
     }
 
     #[test]
