@@ -29,7 +29,7 @@ Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 
 - `build_profile::own_bin_names`: the `[[bin]]` names of a run work directory carry its identity, because the version above separates build units but not the final executable path (`<profile>/<bin name>`). `wj build` keeps its documented names and holds `hold_final_executables` until it has copied the executable. Gate: tests/run_exe_identity_test.rs.
 
-- `entries`: directories of content-addressed `<key>.json` entries shared by checkouts (`analysis/`, `verdicts/`). Writers hold the directory's shared lock; `wj cache prune` skips a held directory and drops entries older than 30 days. Gate: tests/shared_analysis_cache_test.rs.
+- `entries`: directories of content-addressed `<key>.json` entries shared by checkouts (`analysis/`, `verdicts/`, `reports/`: what to attach to a compiler bug report, src/cli/backend_refusal.rs). Writers hold the directory's shared lock; `wj cache prune` skips a held directory and drops entries older than 30 days. Gate: tests/shared_analysis_cache_test.rs.
 
 ## Entry points
 `cache_root`, `target_dir(kind)`, `configure_cargo_command`, `apply_lean_build_env` (src/cargo_cache/mod.rs); `machine::{register, gc, daily, status, lease_root}` (the machine-wide index and GC behind `wj cache gc` and `wj cache status`); `build_profile::{apply_fast_dev_env, executables_from_cargo_json, publish_executables}` (the dev profile and documented-binary-location step shared by `wj build` and `wj run --compiled`).

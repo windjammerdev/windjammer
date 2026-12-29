@@ -108,6 +108,10 @@ pub struct WindjammerDiagnostic {
     /// The Rust source text rustc highlighted for the primary span (one line), used to locate the
     /// same expression in the `.wj` source.
     pub primary_text: Option<String>,
+    /// The backend's own code for the error (`E0308`).
+    pub backend_code: Option<String>,
+    /// The places in the generated Rust the backend pointed at.
+    pub generated_spans: Vec<RustcSpan>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,6 +309,8 @@ impl ErrorMapper {
             help,
             notes,
             fix,
+            backend_code: rustc_diag.code.as_ref().map(|c| c.code.clone()),
+            generated_spans: rustc_diag.spans.clone(),
             primary_text: primary_span
                 .text
                 .as_ref()
@@ -898,6 +904,8 @@ mod tests {
             notes: vec![],
             fix: None,
             primary_text: None,
+            backend_code: None,
+            generated_spans: vec![],
         };
 
         let formatted = diag.format();
@@ -994,6 +1002,8 @@ mod tests {
             notes: vec![],
             fix: None,
             primary_text: None,
+            backend_code: None,
+            generated_spans: vec![],
         };
 
         let help = diag.get_contextual_help();
@@ -1017,6 +1027,8 @@ mod tests {
             notes: vec![],
             fix: None,
             primary_text: None,
+            backend_code: None,
+            generated_spans: vec![],
         };
 
         let help = diag.get_contextual_help();

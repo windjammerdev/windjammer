@@ -5,6 +5,7 @@
 pub mod add;
 pub mod agent_files;
 pub mod agent_wrap;
+pub mod backend_refusal;
 pub mod build;
 pub mod build_caps;
 pub mod build_json;

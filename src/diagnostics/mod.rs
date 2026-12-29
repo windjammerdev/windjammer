@@ -3,6 +3,7 @@
 //! See `MODULE.md` and `docs/DIAGNOSTICS.md`.
 
 pub mod apply;
+pub mod backend_refusal;
 pub mod codes;
 mod codes_errors;
 mod codes_lints;
@@ -16,7 +17,7 @@ pub mod rustc_text;
 pub mod source;
 
 pub use model::{
-    Applicability, Category, Diagnostic, Docs, Edit, Fix, Origin, Report, Severity, Span, Summary,
-    SCHEMA_VERSION,
+    Applicability, Backend, Category, Diagnostic, Docs, Edit, Fix, Origin, Report, Severity, Span,
+    Summary, SCHEMA_VERSION,
 };
 pub use source::SourceIndex;

@@ -98,6 +98,21 @@ pub struct Mapping {
     pub wj_column: usize,
 }
 
+/// A method call the front end leaves to the compiled build: the compiler does not know the type of the value the
+/// method is called on, so it cannot tell whether the call is right. Rust's type check of the generated code decides.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct OpenCall {
+    /// The type whose `impl` or `extend` block holds the calling function; `None` for a free function.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_type: Option<String>,
+    /// The function that makes the call.
+    pub function: String,
+    pub method: String,
+    /// Line of the call in the Windjammer file (1-indexed); `None` when only the enclosing text's place is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wj_line: Option<usize>,
+}
+
 /// Source map that tracks all mappings from Rust to Windjammer
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SourceMap {
@@ -109,6 +124,9 @@ pub struct SourceMap {
     /// Workspace root path for relative path calculation (optional)
     #[serde(skip_serializing_if = "Option::is_none")]
     workspace_root: Option<PathBuf>,
+    /// The calls of this file on a value of unknown type
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    open_calls: Vec<OpenCall>,
     /// Internal index for fast lookup (not serialized)
     #[serde(skip)]
     lookup_index: HashMap<(PathBuf, usize), usize>, // Maps (rust_file, rust_line) -> index in mappings_vec
@@ -121,6 +139,7 @@ impl SourceMap {
             mappings_vec: Vec::new(),
             version: 1,
             workspace_root: None,
+            open_calls: Vec::new(),
             lookup_index: HashMap::new(),
         }
     }
@@ -128,6 +147,14 @@ impl SourceMap {
     /// Set the workspace root for relative path calculation
     pub fn set_workspace_root(&mut self, root: impl Into<PathBuf>) {
         self.workspace_root = Some(root.into());
+    }
+
+    pub fn set_open_calls(&mut self, calls: impl IntoIterator<Item = OpenCall>) {
+        self.open_calls = calls.into_iter().collect();
+    }
+
+    pub fn open_calls(&self) -> &[OpenCall] {
+        &self.open_calls
     }
 
     /// Convert an absolute path to a path relative to the workspace root

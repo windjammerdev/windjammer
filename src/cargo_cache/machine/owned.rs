@@ -25,13 +25,14 @@ const TEST_SCRATCH: &str = "test-scratch";
 const CARGO_TARGET: &str = "cargo-target";
 
 /// The stores and files wj writes at the top of a root.
-const STORES: [&str; 15] = [
+const STORES: [&str; 16] = [
     "analysis",
     "embedded",
     "host",
     "meta",
     "path-deps",
     "registry",
+    "reports",
     "run",
     "runs",
     "speculative",

@@ -119,6 +119,20 @@ pub struct Docs {
     pub url: String,
 }
 
+/// What the tool that compiles the generated code said (ADR-0042): data for tools and bug reports, never text for the
+/// reader.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Backend {
+    /// The tool that refused the generated code (`rustc`).
+    pub tool: String,
+    /// Its own code for the error (`E0308`), when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// On an internal error (`WJ0099`): the Windjammer code the backend's error translates to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reads_as: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Diagnostic {
     /// Stable code: `WJxxxx` (errors) or `Wxxxx` (lints). Never reused.
@@ -141,6 +155,9 @@ pub struct Diagnostic {
     /// How much the compiler trusts this diagnostic (`proven`, `high_confidence`, `heuristic`, `hint`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maturity: Option<String>,
+    /// Set when the diagnostic comes from the backend's refusal of the generated code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<Backend>,
 }
 
 impl Diagnostic {
@@ -163,6 +180,7 @@ impl Diagnostic {
                 url: format!("https://windjammer.dev/errors/{code}"),
             },
             maturity: info.map(|i| i.maturity.to_string()),
+            backend: None,
         }
     }
 

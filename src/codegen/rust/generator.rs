@@ -127,6 +127,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) current_function_params: Vec<crate::parser::Parameter<'ast>>,
     pub(crate) current_field_moved_params: std::collections::HashSet<String>,
     pub(crate) current_function_name: Option<String>,
+    /// Method calls written so far on a value whose type is not known here (recorded when source maps are asked for)
+    pub(crate) open_calls: std::collections::BTreeSet<crate::source_map::OpenCall>,
     pub(crate) current_function_is_async: bool, // `async fn`: Rust `.await`; elsewhere `t.await` is `t.wait()` (ADR-0004)
     pub(crate) current_function_type_bounds: Vec<(String, Vec<String>)>,
     pub(crate) current_function_return_type: Option<Type>,
@@ -525,6 +527,7 @@ impl<'ast> CodeGenerator<'ast> {
             current_function_params: Vec::new(),
             current_field_moved_params: std::collections::HashSet::new(),
             current_function_name: None,
+            open_calls: std::collections::BTreeSet::new(),
             current_function_is_async: false,
             current_function_type_bounds: Vec::new(),
             current_function_return_type: None,

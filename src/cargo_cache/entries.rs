@@ -54,6 +54,14 @@ pub fn verdicts_dir() -> PathBuf {
     super::cache_root().join("verdicts")
 }
 
+/// Bug reports to attach (`cli/backend_refusal.rs`): programs the compiler accepted and its backend refused.
+pub fn reports_dir() -> PathBuf {
+    super::cache_root().join("reports")
+}
+
+/// Entries kept in the reports directory (newest win).
+pub const REPORTS_MAX_ENTRIES: usize = 64;
+
 /// `<key>.json` for a hex-digest key; anything else never names a file.
 pub fn file_in(dir: &Path, key: &str) -> Option<PathBuf> {
     (key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())).then(|| dir.join(format!("{key}.json")))

@@ -143,7 +143,14 @@ pub(crate) fn generate_main_rust_code<'ast>(
             .global_signatures
             .merge(&generator.signature_registry);
 
-        codegen::rust::source_map_align::write_if_enabled(module_compiler.config.emit_source_maps, input_path, source, &output_file_path, &result);
+        codegen::rust::source_map_align::write_if_enabled(
+            module_compiler.config.emit_source_maps,
+            input_path,
+            source,
+            &output_file_path,
+            &result,
+            &generator.open_calls,
+        );
 
         return Ok(MainCodegenOutcome::RustCode(result));
     }
@@ -254,7 +261,14 @@ pub(crate) fn generate_main_rust_code<'ast>(
         .global_signatures
         .merge(&generator.signature_registry);
 
-    codegen::rust::source_map_align::write_if_enabled(module_compiler.config.emit_source_maps, input_path, source, &output_file_path, &result);
+    codegen::rust::source_map_align::write_if_enabled(
+        module_compiler.config.emit_source_maps,
+        input_path,
+        source,
+        &output_file_path,
+        &result,
+        &generator.open_calls,
+    );
 
     Ok(MainCodegenOutcome::RustCode(result))
 }

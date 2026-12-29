@@ -864,8 +864,11 @@ impl<'ast> CodeGenerator<'ast> {
                 method,
                 type_args,
                 arguments,
-                ..
-            } => self.generate_method_call_expression(object, method, type_args, arguments),
+                location,
+            } => {
+                self.note_open_call(object, method, location);
+                self.generate_method_call_expression(object, method, type_args, arguments)
+            }
             Expression::FieldAccess { object, field, .. } => {
                 self.generate_field_access(object, field, expr_to_generate)
             }

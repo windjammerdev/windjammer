@@ -1,7 +1,9 @@
 //! End-to-end gate for the agent-pack diagnostic requests R0-R3
 //! (docs/design/diagnostic-requests-from-agent-pack.md): `wj run --compiled` on a program that the
 //! generated Rust rejects must print a Windjammer diagnostic: the stable code, a `.wj` span on the
-//! right line, the fix hint, and NO rustc text (`main.rs`, `E0xxx`, `rustc --explain`).
+//! right line, the fix hint, and NO rustc text (`main.rs`, `E0xxx`, `rustc --explain`). `wj check` accepts these
+//! programs (it only predicts R1's refusal as a defect of the compiled build), so each is an internal error (`WJ0099`)
+//! that names the code it reads as and keeps the hint (tests/backend_refusal_test.rs).
 //!
 //! (The dropped-branch wording of R2 is covered by diag_hints_suite against real rustc output: no `.wj` program
 //! that reaches that rustc error is known today, the compiler accepts the shapes tried.)
@@ -17,7 +19,8 @@ use std::process::Command;
 struct Case {
     name: &'static str,
     src: &'static str,
-    code: &'static str,
+    /// The code the refusal reads as.
+    reads_as: &'static str,
     line: usize,
     hint: &'static [&'static str],
 }
@@ -30,21 +33,21 @@ const CASES: &[Case] = &[
     Case {
         name: "r1_len_in_closure_body",
         src: "fn main() {\n    let v = [1, 2, 3]\n    let f = |x: int| x + v.len()\n    println(\"${f(1)}\")\n}\n",
-        code: "WJ0003",
+        reads_as: "WJ0003",
         line: 3,
         hint: &["expected `int`, found `uint`", "as int"],
     },
     Case {
         name: "r2_char_for_string",
         src: "fn digit_char(d: int) -> string {\n    if d < 10 { (d + 48) as u8 as char } else { (d + 55) as u8 as char }\n}\nfn main() {\n    println(digit_char(3))\n}\n",
-        code: "WJ0003",
+        reads_as: "WJ0003",
         line: 2,
         hint: &["c.to_string()", "s.chars()"],
     },
     Case {
         name: "r3_collect_turbofish",
         src: "fn main() {\n    let line = \" a b  c \"\n    let rows = line.lines().map(|l| l.trim()).collect::<Vec<string>>()\n    println(\"${rows.len()}\")\n}\n",
-        code: "WJ0029",
+        reads_as: "WJ0029",
         line: 3,
         hint: &["add `.map(|s| s.to_string())` before `.collect()`", "cannot collect `&str` items into `Vec<string>`"],
     },
@@ -73,8 +76,13 @@ fn rustc_rejections_reach_the_user_as_windjammer_diagnostics() {
         if code == 0 {
             why.push("program unexpectedly compiled".to_string());
         }
-        if !err.contains(&format!("[{}]", c.code)) {
-            why.push(format!("missing code {}", c.code));
+        for want in [
+            "error[WJ0099]".to_string(),
+            format!("reads as {}", c.reads_as),
+        ] {
+            if !err.contains(&want) {
+                why.push(format!("missing `{want}`"));
+            }
         }
         if !err.contains(&format!("main.wj:{}:", c.line)) {
             why.push(format!("no `.wj` span on line {}", c.line));
