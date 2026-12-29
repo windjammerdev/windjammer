@@ -75,7 +75,9 @@ impl<'ast> CodeGenerator<'ast> {
                     // the default is the bare literal, not an owned copy of it (`""` prints as `String::new()`)
                     if args[0] == "String::new()" {
                         args[0] = "\"\"".to_string();
-                    } else if let (Some(open), Some(close)) = (args[0].find('"'), args[0].rfind('"')) {
+                    } else if let (Some(open), Some(close)) =
+                        (args[0].find('"'), args[0].rfind('"'))
+                    {
                         args[0] = args[0][open..=close].to_string();
                     }
                 }

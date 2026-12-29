@@ -74,23 +74,33 @@ fn main() {
 
 fn run(cmd: &mut Command) -> (bool, String) {
     let out = cmd.output().expect("spawn");
-    (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr))
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr),
+    )
 }
 
 fn interpreted(dir: &Path) -> String {
-    let (ok, out) = run(Command::new(test_utils::wj_binary()).args(["run", "--interpret", "main.wj"]).current_dir(dir));
+    let (ok, out) = run(Command::new(test_utils::wj_binary())
+        .args(["run", "--interpret", "main.wj"])
+        .current_dir(dir));
     assert!(ok, "interpreter failed:\n{out}");
     out.trim().to_string()
 }
 
 fn compiled(dir: &Path) -> Result<String, String> {
     let out_dir = dir.join("out");
-    let (ok, out) = run(Command::new(test_utils::wj_binary()).args(["build", "main.wj", "-o", "out", "--no-cargo"]).current_dir(dir));
+    let (ok, out) = run(Command::new(test_utils::wj_binary())
+        .args(["build", "main.wj", "-o", "out", "--no-cargo"])
+        .current_dir(dir));
     if !ok {
         return Err(format!("wj build failed:\n{out}"));
     }
     let rs = std::fs::read_to_string(out_dir.join("main.rs")).expect("generated main.rs");
-    let (ok, diag) = run(Command::new("rustc").args(["--edition", "2021", "-A", "warnings", "-o"]).arg(dir.join("prog")).arg(out_dir.join("main.rs")));
+    let (ok, diag) = run(Command::new("rustc")
+        .args(["--edition", "2021", "-A", "warnings", "-o"])
+        .arg(dir.join("prog"))
+        .arg(out_dir.join("main.rs")));
     if !ok {
         return Err(format!("rustc rejected the generated Rust:\n{diag}\n{rs}"));
     }
@@ -109,7 +119,9 @@ fn literal_text_shapes_compile_and_match_the_interpreter() {
         std::fs::write(dir.path().join("main.wj"), src).unwrap();
         let interp = interpreted(dir.path());
         if interp != *want {
-            failures.push(format!("[{name}] interpreter gave {interp:?}, want {want:?}"));
+            failures.push(format!(
+                "[{name}] interpreter gave {interp:?}, want {want:?}"
+            ));
             continue;
         }
         match compiled(dir.path()) {

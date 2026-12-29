@@ -182,15 +182,23 @@ fn own_literal_text_of_closures<'ast>(
     for (i, ((_, given), arg)) in arguments.iter().zip(args.iter_mut()).enumerate() {
         let is_literal_closure = matches!(
             given,
-            Expression::Closure { body: Expression::Literal { value: Literal::String(_), .. }, .. }
+            Expression::Closure {
+                body: Expression::Literal {
+                    value: Literal::String(_),
+                    ..
+                },
+                ..
+            }
         );
         if !is_literal_closure || !arg.ends_with('"') {
             continue;
         }
-        let gives_text = sig.formal_param_type(sig.arg_param_index(i)).is_some_and(|declared| {
-            matches!(declared, Type::FunctionPointer { return_type: Some(r), .. }
-                if crate::codegen::rust::types::is_windjammer_text_type(r))
-        });
+        let gives_text = sig
+            .formal_param_type(sig.arg_param_index(i))
+            .is_some_and(|declared| {
+                matches!(declared, Type::FunctionPointer { return_type: Some(r), .. }
+                    if crate::codegen::rust::types::is_windjammer_text_type(r))
+            });
         if gives_text {
             arg.push_str(".to_string()");
         }
