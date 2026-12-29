@@ -1,0 +1,1 @@
+bug_module_file_ctor_must_move_self_field_test::module_file_ctor_after_mut_helpers_must_move_self_field

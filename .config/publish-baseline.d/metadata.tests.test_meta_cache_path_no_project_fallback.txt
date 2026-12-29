@@ -1,0 +1,1 @@
+metadata::tests::test_meta_cache_path_no_project_fallback
