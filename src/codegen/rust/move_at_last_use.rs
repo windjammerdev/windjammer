@@ -124,7 +124,12 @@ impl<'ast> CodeGenerator<'ast> {
     /// passes through unchanged. With the liveness mutation (nothing read again) this never fires.
     /// The one CLONE-USE-AFTER-MOVE decision, for every consuming position. A read later in the same statement
     /// counts as "again" (`reread_in` already leaves out sibling `match`/`if` arms: `Ok(_) => (tx, true), Err(_) => (tx, false)`).
-    pub(in crate::codegen::rust) fn copy_if_read_again_at(&self, expr: &crate::parser::Expression<'_>, emitted: String, site: MoveSite) -> String {
+    pub(in crate::codegen::rust) fn copy_if_read_again_at(
+        &self,
+        expr: &crate::parser::Expression<'_>,
+        emitted: String,
+        site: MoveSite,
+    ) -> String {
         let emitted = self.copy_escaping_part(expr, emitted);
         // Never copy a value without `Clone`, whichever rule proposed it (a binding, a field such as a
         // channel end): the move stays, and `wj check` reports the later use (WJ0007) instead of rustc

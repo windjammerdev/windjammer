@@ -20,7 +20,6 @@ use super::safety_type::{BaseType, EffectSet, OwnedType, Region};
 use super::stdlib_tables::StdlibTables;
 use super::taint;
 use super::{constraint_gen, EffectSolver, ExecutionValidator, IrFunction, Solver, TaintSolver};
-use super::{constraint_gen, EffectSolver, ExecutionValidator, IrFunction, Solver, TaintSolver};
 use crate::parser::Type;
 use std::collections::HashMap;
 
