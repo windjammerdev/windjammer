@@ -126,7 +126,11 @@ fn a_result_written_self_is_the_type_of_its_impl() {
         for (ret, value, shown) in [
             ("GRID", "g", "made.level.inner"),
             ("(GRID, bool)", "(g, true)", "made.0.level.inner"),
-            ("Option<GRID>", "Some(g)", "made.map(|g| g.level.inner).unwrap_or(0)"),
+            (
+                "Option<GRID>",
+                "Some(g)",
+                "made.map(|g| g.level.inner).unwrap_or(0)",
+            ),
         ] {
             let rust = ["Self", "Grid"].map(|word| {
                 let src = format!(
@@ -156,7 +160,11 @@ fn a_literal_let_takes_the_width_the_result_holds() {
              pub fn started() -> Meter {{\n    let mut n = {literal}\n    n += 1\n    let level = Kept::new(n)\n    Meter {{ level: level }}\n}}\n\
              fn main() {{ println(\"${{started().level.inner}}\") }}\n"
         );
-        let expected = if field == "int" { "3000000001\n" } else { "4\n" };
+        let expected = if field == "int" {
+            "3000000001\n"
+        } else {
+            "4\n"
+        };
         agree(&[("main.wj", &src)], expected);
     }
 }

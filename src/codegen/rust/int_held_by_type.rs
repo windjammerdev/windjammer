@@ -144,11 +144,23 @@ mod tests {
         let enums = enums.map(|(key, payload)| (key.to_string(), payload));
         g.enum_variant_types.extend(enums);
         assert_eq!(g.type_holds_wj_int(&of("Elsewhere", &[Type::String])), None);
-        assert_eq!(g.type_holds_wj_int(&of("Elsewhere", &[Type::Int])), Some(true));
-        assert_eq!(g.type_holds_wj_int(&of("HashSet", &[Type::String])), Some(false));
-        assert_eq!(g.type_holds_wj_int(&of("Slot", &[Type::String])), Some(false));
+        assert_eq!(
+            g.type_holds_wj_int(&of("Elsewhere", &[Type::Int])),
+            Some(true)
+        );
+        assert_eq!(
+            g.type_holds_wj_int(&of("HashSet", &[Type::String])),
+            Some(false)
+        );
+        assert_eq!(
+            g.type_holds_wj_int(&of("Slot", &[Type::String])),
+            Some(false)
+        );
         let map = |value: Type| of("HashMap", &[Type::String, value]);
-        assert_eq!(g.type_holds_wj_int(&map(of("Elsewhere", &[Type::Bool]))), None);
+        assert_eq!(
+            g.type_holds_wj_int(&map(of("Elsewhere", &[Type::Bool]))),
+            None
+        );
         assert_eq!(g.type_holds_wj_int(&map(Type::Int)), Some(true));
     }
 
