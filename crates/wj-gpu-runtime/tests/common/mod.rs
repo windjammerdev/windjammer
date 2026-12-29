@@ -204,3 +204,30 @@ pub fn real_device() -> Option<Device> {
         None
     }
 }
+
+/// The adapter line a real-device test prints for each device it opens, so a log proves which adapter ran it.
+pub fn adapter_line(d: &Device) -> String {
+    let info = d.adapter_info();
+    format!(
+        "adapter: {} / {} / {} / {} vendor={:#x} device={:#x} f16={} f64={}",
+        info.name,
+        info.backend,
+        info.driver,
+        info.kind.name(),
+        info.vendor,
+        info.device,
+        d.supports_shader_f16(),
+        d.supports_native_f64()
+    )
+}
+
+/// Print `d`'s adapter line on stderr, at line start, and hold the adapter policy: a real device must name its
+/// adapter, and without the `software-adapter-for-tests` switch a CPU or software adapter fails (with the switch on a
+/// GPU-less lane the adapter is software, and `open_refuses_what_only_the_test_switch_admits` holds the policy there).
+pub fn report_adapter(d: &Device) {
+    eprintln!("{}", adapter_line(d));
+    let info = d.adapter_info();
+    assert!(!info.name.is_empty() && info.backend != "fake");
+    #[cfg(not(feature = "software-adapter-for-tests"))]
+    wj_gpu::check_adapter(&info).unwrap();
+}
