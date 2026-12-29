@@ -46,7 +46,7 @@ fn is_word_byte(c: u8) -> bool {
 }
 
 fn byte_at(s: string, i: usize) -> u8 {
-    s.as_bytes()[i]
+    s.bytes().collect()[i]
 }
 
 // the byte before `pos` is one of the word characters or of `extra`
@@ -58,7 +58,7 @@ fn prev_in(src: string, pos: usize, extra: string) -> bool {
     if is_word_byte(c) {
         return true
     }
-    for e in extra.as_bytes() {
+    for e in extra.bytes() {
         if e == c {
             return true
         }
@@ -266,7 +266,7 @@ fn in_plain_string(src: string, pos: usize) -> bool {
 fn call_sites(src: string, sigs: Vec<Sig>) -> Vec<Site> {
     let mut out = Vec::new()
     let finder = re("(\\w+)\\(")
-    let bytes = src.as_bytes()
+    let bytes = src.bytes().collect()
     for m in finder.find_all(src) {
         if prev_in(src, m.start(), ".:") {
             continue

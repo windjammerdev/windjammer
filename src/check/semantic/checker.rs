@@ -988,15 +988,34 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
         if self.cx.names.crate_types.iter().any(|t| !self.cx.idx.types.contains(t)) {
             return;
         }
-        let mut d = Diagnostic::error("WJ0015", format!("no method named `{method}` exists on any type in scope"));
-        let span = self.cx.loc.word(loc, method).or_else(|| self.cx.loc.first_use(method));
+        // A removed std method: judged by the receiver's type, with its replacement, in `local_mut::removed`.
+        if crate::stdlib_surface::removed_methods::RemovedMethods::load()
+            .named(method)
+            .is_some()
+        {
+            return;
+        }
+        let mut d = Diagnostic::error(
+            "WJ0015",
+            format!("no method named `{method}` exists on any type in scope"),
+        );
+        let span = self
+            .cx
+            .loc
+            .word(loc, method)
+            .or_else(|| self.cx.loc.first_use(method));
         if let Some(sp) = &span {
             d = d.at(sp.clone().with_label("unknown method"));
         }
         // `(0..n).reversed()`: the iterator method is `rev` (shared table with `wj fix`)
-        let range_rename = crate::stdlib_surface::removed_names::REMOVED_RANGE_METHODS.iter().find(|(old, _)| *old == method);
-        if let (Some((_, rev)), Some(sp), Expression::Range { .. }) = (range_rename, &span, object) {
-            d = d.with_help(format!("`{method}` does not exist: a range is iterated in reverse with `{rev}`"));
+        let range_rename = crate::stdlib_surface::removed_names::REMOVED_RANGE_METHODS
+            .iter()
+            .find(|(old, _)| *old == method);
+        if let (Some((_, rev)), Some(sp), Expression::Range { .. }) = (range_rename, &span, object)
+        {
+            d = d.with_help(format!(
+                "`{method}` does not exist: a range is iterated in reverse with `{rev}`"
+            ));
             let mut fix = replace_fix(sp, rev, format!("call `{rev}` instead"));
             fix.applicability = Applicability::MachineApplicable;
             d = d.with_fix(fix);
@@ -1004,7 +1023,10 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
             self.cx.out.push(d);
             return;
         }
-        let pool: Vec<String> = super::std_methods::KNOWN_METHODS.iter().map(|m| m.to_string()).collect();
+        let pool: Vec<String> = super::std_methods::KNOWN_METHODS
+            .iter()
+            .map(|m| m.to_string())
+            .collect();
         match (closest(method, pool.iter()), span) {
             (Some(best), Some(sp)) => {
                 d = d.with_help(format!("a method with a similar name exists: `{best}`"));

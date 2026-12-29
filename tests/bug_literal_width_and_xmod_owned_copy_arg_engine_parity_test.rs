@@ -13,7 +13,7 @@
 //! ADR-0022 parity regressions: the interpreter and the compiled program print the same output.
 //!
 //! 1. An untyped integer literal compared with a typed operand takes that operand's type:
-//!    `bytes[i] == 10` over `sql.as_bytes().to_vec()` is a `u8` comparison, not `i64`.
+//!    `bytes[i] == 10` over `sql.bytes().collect()` is a `u8` comparison, not `i64`.
 //! 2. A formal the callee declares by value (`find(self, id: Id)`) receives the argument by
 //!    value when the callee lives in another module (`registry.find(parent.parent_id)`).
 
@@ -81,7 +81,7 @@ fn untyped_literal_compared_with_to_vec_byte_takes_u8_in_both_engines() {
             "main.wj",
             r#"
 fn count_newlines(sql: string) -> usize {
-    let bytes = sql.as_bytes().to_vec()
+    let bytes = sql.bytes().collect()
     let mut n: usize = 0
     let mut i: usize = 0
     while i < bytes.len() {

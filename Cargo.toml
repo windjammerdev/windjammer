@@ -44,6 +44,8 @@ include = [
     # embedded by src/cli/agent_files.rs (include_str!)
     "docs/agent/templates/AGENTS.md",
     "docs/agent/claude-skill/SKILL.md",
+    # embedded by src/stdlib_surface/removed_methods.rs (include_str!)
+    "docs/std_surface.toml",
     "examples/verified/*.wj",
     "templates/**/*",
     "crates/windjammer-runtime/Cargo.toml",

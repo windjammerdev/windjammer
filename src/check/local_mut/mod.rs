@@ -15,6 +15,7 @@ pub mod fn_value;
 pub mod loop_copy;
 pub mod param_moved;
 pub mod receiver;
+pub mod removed;
 mod types;
 mod walk;
 
@@ -33,6 +34,7 @@ pub const CODE: &str = "WJ0051";
 /// Also the `WJ0211` diagnostics (`param_moved.rs`): parameters that are changed and given away.
 /// Also the `WJ0212` diagnostics (`fn_value.rs`): a function that changes a parameter, reached through a value.
 /// Also the `WJ0203` diagnostics (`receiver.rs`): the same facts and the same walk, with `self` as the watched binding.
+/// Also the `WJ0015` diagnostics of removed std methods (`removed.rs`): the same facts and the same walk.
 /// `root`: where the program's `wj.toml` is looked for.
 pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::program_analysis::ProgramAnalysis, root: Option<&std::path::Path>) -> Vec<Diagnostic> {
     let files: Vec<facts::SourceFile<'_>> = parsed.iter().map(|p| facts::SourceFile { name: p.file.as_str(), text: p.text.as_str(), program: &p.program }).collect();
@@ -41,12 +43,19 @@ pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::progr
     param_moved::kept_scalars(parsed, &mut facts);
     param_moved::lent_parameters(parsed, &mut facts);
     param_moved::run(parsed, &mut facts, &mut out);
-    for p in parsed {
+    let mut removed_calls = Vec::new();
+    for (n, p) in parsed.iter().enumerate() {
         if facts.unanalyzed.contains(&p.file) {
             continue;
         }
-        let mut w = Walker::new(&facts).with_loop_mut(p.parser.loop_mut_bindings());
+        let mut w = Walker::new(&facts)
+            .with_loop_mut(p.parser.loop_mut_bindings())
+            .watching_removed();
         functions(&p.program.items, &mut w);
+        let mut in_traits = Walker::new(&facts).watching_removed();
+        trait_bodies(&p.program.items, &mut in_traits);
+        w.removed.append(&mut in_traits.removed);
+        removed_calls.push((n, std::mem::take(&mut w.removed)));
         let ix = SourceIndex::new(p.file.clone(), &p.text);
         let loc = super::locate::Locator::new(&ix);
         let masked = super::locate::masked_ranges(&p.text);
@@ -63,6 +72,7 @@ pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::progr
     }
     fn_value::run(parsed, &facts, &mut out);
     receiver::run(parsed, &facts, root, &mut out);
+    removed::report(parsed, &facts, &removed_calls, root, &mut out);
     out
 }
 
@@ -72,6 +82,21 @@ fn functions(items: &[Item<'static>], w: &mut Walker<'_>) {
             Item::Function { decl, .. } => w.function(decl),
             Item::Impl { block, .. } => block.functions.iter().for_each(|f| w.function(f)),
             Item::Mod { items, .. } => functions(items, w),
+            _ => {}
+        }
+    }
+}
+
+/// The default bodies of traits: no binding of them is judged, their method calls are.
+fn trait_bodies(items: &[Item<'static>], w: &mut Walker<'_>) {
+    for item in items {
+        match item {
+            Item::Trait { decl, .. } => decl.methods.iter().for_each(|m| {
+                if let Some(body) = &m.body {
+                    w.body(&m.parameters, body);
+                }
+            }),
+            Item::Mod { items, .. } => trait_bodies(items, w),
             _ => {}
         }
     }

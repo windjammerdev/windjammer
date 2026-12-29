@@ -3,7 +3,7 @@
 // expect: e
 fn char_at(s: string, i: usize) -> string {
     let end: usize = i + 1
-    s.substring(i, end)
+    s[i..end]
 }
 
 fn main() {

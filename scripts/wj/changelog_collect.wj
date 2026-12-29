@@ -31,7 +31,7 @@ fn validate(text: string) -> string {
             if !line.starts_with("### ") {
                 return "first line must be a category header such as `### Fixed`"
             }
-            header = line.substring(4, line.len())
+            header = line[4..]
             if !categories().contains(header) {
                 return "unknown category `${header}` (use one of: ${strings.join(categories(), ", ")})"
             }
@@ -57,7 +57,7 @@ fn category_of(text: string) -> string {
     for raw in strings.split_lines(text) {
         let line = raw.trim_end()
         if line.starts_with("### ") {
-            return line.substring(4, line.len())
+            return line[4..]
         }
     }
     ""

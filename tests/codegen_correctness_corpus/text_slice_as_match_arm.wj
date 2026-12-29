@@ -1,0 +1,64 @@
+// A slice as one arm of a `match` is borrowed text in the generated code; beside an owned name or a literal it was not
+// copied, and the build failed with E0308. The interpreter gives every arm its own text.
+// expect: [1] [ xb  ac abc d ab yz b
+use std::collections::HashMap
+
+fn head(names: Vec<string>, k: int) -> string {
+    let first = names[0]
+    match k {
+        0 => first,
+        1 => names[1][0..1],
+        _ => first[0..2],
+    }
+}
+
+fn key(m: HashMap<string, string>, k: string) -> string {
+    match m.get(k) {
+        Some(v) => v[1..v.len()],
+        None => k,
+    }
+}
+
+fn dims(raw: string) -> string {
+    let cut = match raw.find("]") {
+        Some(end) => raw[0..end + 1],
+        None => raw,
+    }
+    cut
+}
+
+fn from(json: string) -> string {
+    match json.find("x") {
+        Some(idx) => json[idx..json.len()],
+        None => "",
+    }
+}
+
+fn nested(json: string) -> string {
+    match json.find("a") {
+        None => "",
+        Some(i) => {
+            let after = json[i..json.len()]
+            match after.find("b") {
+                None => "",
+                Some(q) => after[0..q],
+            }
+        }
+    }
+}
+
+fn bracket(raw: string) -> string {
+    let word = match raw.find("[") {
+        Some(i) => raw[i..i + 1],
+        None => "none",
+    }
+    word
+}
+
+fn main() {
+    let names = ["abc", "def"]
+    let mut m: HashMap<string, string> = HashMap::new()
+    m.insert("a", "xyz")
+    print("${dims("[1]2")} ${bracket("[1]2")} ${from("axb")} ${from("a")} ${nested("xacb")} ")
+    println("${head(names, 0)} ${head(names, 1)} ${head(names, 2)} ${key(m, "a")} ${key(m, "b")}")
+}

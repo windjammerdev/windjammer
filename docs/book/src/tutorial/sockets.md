@@ -69,7 +69,7 @@ use std::net::UdpSocket
 fn main() -> Result<(), string> {
     let a = UdpSocket::bind("127.0.0.1:0")?
     let b = UdpSocket::bind("127.0.0.1:0")?
-    let sent = a.send_to("hello".as_bytes().to_vec(), b.local_addr())?
+    let sent = a.send_to("hello".bytes().collect(), b.local_addr())?
     let (data, from) = b.recv_from(64)?
     println("sent ${sent} bytes, received ${data.len()}, from a: ${from == a.local_addr()}")
     Ok(())

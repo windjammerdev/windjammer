@@ -120,7 +120,7 @@ pub fn object_slices(array_json: string) -> Vec<string> {
             if depth == 0 {
                 match start {
                     Some(s) => {
-                        out.push(array_json.substring(s, i + 1))
+                        out.push(array_json[s..i + 1])
                         start = None
                     },
                     None => {},
@@ -160,7 +160,7 @@ pub fn value_end(rest: string) -> int {
 
 pub fn slice_num(rest: string) -> string {
     let end = value_end(rest)
-    rest.substring(0, end).trim().to_string()
+    rest[0..end].trim().to_string()
 }
 
 fn main() {
@@ -196,7 +196,7 @@ pub fn value_end(rest: string) -> int {
 
 pub fn slice_num(rest: string) -> string {
     let end = value_end(rest)
-    rest.substring(0, end).trim().to_string()
+    rest[0..end].trim().to_string()
 }
 
 fn main() {
@@ -222,7 +222,7 @@ fn substring_match_arm_must_return_owned_string() {
 pub fn after_key(json: string, key: string) -> string {
     let needle = "\"" + key + "\""
     match json.find(needle) {
-        Some(idx) => json.substring(idx, json.len()),
+        Some(idx) => json[idx..json.len()],
         None => "",
     }
 }

@@ -44,12 +44,20 @@ pub fn classify(msg: &str) -> Option<Classified> {
             ),
         };
     }
-    if let (Some(m), Some(ty)) = (between(msg, "no method named `", "`"), between(msg, "value of type `", "`")) {
-        return if is_fallible(ty) {
+    if let (Some(m), Some(ty)) = (
+        between(msg, "no method named `", "`"),
+        between(msg, "value of type `", "`"),
+    ) {
+        let removed = crate::stdlib_surface::removed_methods::RemovedMethods::load();
+        return if let Some(row) = removed.on_value_type(ty, m) {
+            c("WJ0015", row.message(), &row.help())
+        } else if is_fallible(ty) {
             c(
                 "WJ0015",
                 format!("a `{ty}` has no method `{m}`: the value may be an error or absent"),
-                &format!("get the inner value first: `x ?? default`, or `x?`, then call `.{m}()` on it"),
+                &format!(
+                    "get the inner value first: `x ?? default`, or `x?`, then call `.{m}()` on it"
+                ),
             )
         } else if ty == "fn" {
             c(

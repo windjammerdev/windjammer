@@ -33,11 +33,11 @@ fn compare(a: V, b: V, kind: int) -> int {
         return 0
     }
     let x = match a {
-        V::T(s) => s.as_bytes().to_vec(),
+        V::T(s) => s.bytes().collect(),
         _ => Vec::new(),
     }
     let y = match b {
-        V::T(s) => s.as_bytes().to_vec(),
+        V::T(s) => s.bytes().collect(),
         _ => Vec::new(),
     }
     cmp_bytes(x, y)

@@ -300,20 +300,6 @@ fn register_vec(r: &mut Registry) {
         }
         Ok(Value::tuple(vec![Value::vec(vv[..n].to_vec()), Value::vec(vv[n..].to_vec())]))
     });
-    r.pure(Kind::Vec, "split_first", |_, v, _| {
-        let vv = vec_of(v);
-        Ok(match vv.split_first() {
-            Some((h, t)) => Value::some(Value::tuple(vec![h.clone(), Value::vec(t.to_vec())])),
-            None => Value::none(),
-        })
-    });
-    r.pure(Kind::Vec, "split_last", |_, v, _| {
-        let vv = vec_of(v);
-        Ok(match vv.split_last() {
-            Some((l, init)) => Value::some(Value::tuple(vec![l.clone(), Value::vec(init.to_vec())])),
-            None => Value::none(),
-        })
-    });
     r.pure(Kind::Vec, "binary_search", |_, v, a| {
         let x = arg(&a, 0, "binary_search")?;
         let vv = vec_of(v);
@@ -327,19 +313,6 @@ fn register_vec(r: &mut Registry) {
             }
         }
         Ok(Value::err(Value::usize(lo)))
-    });
-    r.pure(Kind::Vec, "is_sorted", |_, v, _| {
-        let vv = vec_of(v);
-        Ok(Value::Bool(vv.windows(2).all(|w| w[0].structural_cmp(&w[1]) != Ordering::Greater)))
-    });
-    r.pure(Kind::Vec, "repeat", |_, v, a| {
-        let n = arg_usize(&a, 0, "repeat")?;
-        let vv = vec_of(v);
-        let mut out = Vec::with_capacity(vv.len() * n);
-        for _ in 0..n {
-            out.extend(vv.iter().cloned());
-        }
-        Ok(Value::vec(out))
     });
 
     r.mutating(Kind::Vec, "push", vec_push);
@@ -407,13 +380,6 @@ fn register_vec(r: &mut Registry) {
         vec_mut(v).resize(n, x);
         Ok(Value::Unit)
     });
-    r.mutating(Kind::Vec, "fill", |_, v, a| {
-        let x = arg(&a, 0, "fill")?;
-        for e in vec_mut(v).iter_mut() {
-            *e = x.clone();
-        }
-        Ok(Value::Unit)
-    });
     r.mutating(Kind::Vec, "extend", |it, v, a| {
         let src = arg(&a, 0, "extend")?;
         let new = items(it, &src)?;
@@ -470,22 +436,6 @@ fn register_vec(r: &mut Registry) {
         vec_mut(v).dedup_by(|a, b| a.structural_eq(b));
         Ok(Value::Unit)
     });
-    r.mutating(Kind::Vec, "dedup_by_key", |it, v, a| {
-        let f = arg(&a, 0, "dedup_by_key")?;
-        let src = vec_mut(v).clone();
-        let mut out: Vec<Value> = Vec::new();
-        let mut last: Option<Value> = None;
-        for x in src {
-            let k = call(it, &f, vec![x.clone()])?;
-            if last.as_ref().map(|l| l.structural_eq(&k)).unwrap_or(false) {
-                continue;
-            }
-            last = Some(k);
-            out.push(x);
-        }
-        *vec_mut(v) = out;
-        Ok(Value::Unit)
-    });
     r.mutating(Kind::Vec, "retain", |it, v, a| {
         let f = arg(&a, 0, "retain")?;
         let src = vec_mut(v).clone();
@@ -515,21 +465,12 @@ fn register_vec(r: &mut Registry) {
         vec_mut(v).sort_by(|a, b| a.structural_cmp(b));
         Ok(Value::Unit)
     });
-    r.mutating(Kind::Vec, "sort_unstable", |_, v, _| {
-        vec_mut(v).sort_by(|a, b| a.structural_cmp(b));
-        Ok(Value::Unit)
-    });
     r.mutating(Kind::Vec, "sort_by", |it, v, a| {
         let f = arg(&a, 0, "sort_by")?;
         sort_items(vec_mut(v), |x, y| ord_from_closure(it, &f, x, y))?;
         Ok(Value::Unit)
     });
-    r.mutating(Kind::Vec, "sort_unstable_by", |it, v, a| {
-        let f = arg(&a, 0, "sort_unstable_by")?;
-        sort_items(vec_mut(v), |x, y| ord_from_closure(it, &f, x, y))?;
-        Ok(Value::Unit)
-    });
-    for name in ["sort_by_key", "sort_unstable_by_key", "sort_by_cached_key"] {
+    for name in ["sort_by_key", "sort_by_cached_key"] {
         r.mutating(Kind::Vec, name, |it, v, a| {
             let f = arg(&a, 0, "sort_by_key")?;
             let src = vec_mut(v).clone();
@@ -551,14 +492,6 @@ fn register_vec(r: &mut Registry) {
         let i = arg_int(&a, 0, "get_mut")?;
         let n = vec_of(&p.read()?).len() as i128;
         Ok(if i >= 0 && i < n { Value::some(Value::Ref(Box::new(p.proj(Proj::Index(i as usize))))) } else { Value::none() })
-    });
-    r.place(Kind::Vec, "first_mut", |_, p, _| {
-        let n = vec_of(&p.read()?).len();
-        Ok(if n > 0 { Value::some(Value::Ref(Box::new(p.proj(Proj::Index(0))))) } else { Value::none() })
-    });
-    r.place(Kind::Vec, "last_mut", |_, p, _| {
-        let n = vec_of(&p.read()?).len();
-        Ok(if n > 0 { Value::some(Value::Ref(Box::new(p.proj(Proj::Index(n - 1))))) } else { Value::none() })
     });
     r.place(Kind::Vec, "front_mut", |_, p, _| {
         let n = vec_of(&p.read()?).len();

@@ -39,7 +39,7 @@ struct Case {
 
 fn checksum(s: string) -> string {
     let mut h = 17
-    for b in s.as_bytes() {
+    for b in s.bytes() {
         h = (h * 31 + (b as int)) % 1000000007
     }
     "${s.len()}:${h}"

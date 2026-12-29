@@ -50,7 +50,7 @@ const COMMON: &[&str] = &[
     "if v.len() > 4 { let tail = v.split_off(3)\n    println(\"${tail:?}\") }",
     "let mut w: Vec<TY> = [X]\n    v.append(w)",
     "if v.len() > 2 { let gone: Vec<TY> = v.drain(1..2).collect()\n    println(\"${gone:?}\") }",
-    "v.fill(X)",
+    "v = [X; v.len()]",
     "v.clear()",
 ];
 

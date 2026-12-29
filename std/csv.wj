@@ -5,7 +5,7 @@ use csv
 
 // Read CSV from string, returns vector of string records
 fn parse(data: string) -> Result<Vec<Vec<string>>, string> {
-    let mut reader = csv.Reader.from_reader(data.as_bytes())
+    let mut reader = csv.Reader.from_reader(data.bytes().collect())
     let mut records = Vec.new()
     
     for result in reader.records() {
@@ -19,7 +19,7 @@ fn parse(data: string) -> Result<Vec<Vec<string>>, string> {
 
 // Read CSV with headers, returns headers and data separately
 fn parse_with_headers(data: string) -> Result<(Vec<string>, Vec<Vec<string>>), string> {
-    let mut reader = csv.Reader.from_reader(data.as_bytes())
+    let mut reader = csv.Reader.from_reader(data.bytes().collect())
     
     // Get headers
     let headers = reader.headers()?
@@ -89,7 +89,7 @@ fn parse_bytes(data: &[u8]) -> Result<Vec<Vec<string>>, string> {
 fn reader_with_delimiter(data: string, delimiter: u8) -> csv.ReaderBuilder {
     csv.ReaderBuilder.new()
         .delimiter(delimiter)
-        .from_reader(data.as_bytes())
+        .from_reader(data.bytes().collect())
 }
 
 // Create a CSV writer with custom delimiter

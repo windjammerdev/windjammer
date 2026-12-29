@@ -1,0 +1,2 @@
+### Removed
+- **The std methods ADR-0039 removed are refused everywhere, with what to write instead.** `s.substring(a, b)`, `s.as_bytes()`, `o.map_or(d, f)`, `o.is_some_and(f)`, `xs.sort_unstable()` and the other removed spellings are WJ0015 in `wj check`, `wj run`, `wj build` and `wj test`, naming the replacement; `wj fix` rewrites the calls that have a direct one (`s[a..b]`, `s.bytes().collect()`, `xs.sort()`). Before, the interpreter still ran them and a build could fail inside the generated Rust. A method of that name on your own type is not affected.

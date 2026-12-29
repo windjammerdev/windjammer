@@ -85,6 +85,9 @@ pub struct Walker<'f> {
     by_value: std::collections::HashMap<usize, LoopCopy>,
     /// WJ0208: the first change of each such variable, with the loop it copies in.
     pub copies: Vec<(Found, LoopCopy)>,
+    /// Record the calls `removed.rs` asks about.
+    watch_removed: bool,
+    pub removed: Vec<super::removed::Call>,
 }
 
 impl Env for Walker<'_> {
@@ -172,7 +175,15 @@ impl<'f> Walker<'f> {
             values: Default::default(),
             by_value: Default::default(),
             copies: Vec::new(),
+            watch_removed: false,
+            removed: Vec::new(),
         }
+    }
+
+    /// Record the calls of removed std methods.
+    pub fn watching_removed(mut self) -> Self {
+        self.watch_removed = true;
+        self
     }
 
     /// Record the first change of `self` in every function walked (its receiver is a shared borrow).
@@ -531,7 +542,16 @@ impl<'f> Walker<'f> {
 
     pub(super) fn expr(&mut self, e: &Expression<'_>) {
         match e {
-            Expression::MethodCall { object, method, arguments, .. } => {
+            Expression::MethodCall {
+                object,
+                method,
+                arguments,
+                location,
+                ..
+            } => {
+                if self.watch_removed {
+                    self.removed_call(object, method, location);
+                }
                 self.method_call(object, method, arguments);
                 self.receiver_reads(object);
                 for (_, a) in arguments {
@@ -648,7 +668,32 @@ impl<'f> Walker<'f> {
         }
     }
 
-    fn method_call(&mut self, object: &Expression<'_>, method: &str, arguments: &[(Option<String>, &Expression<'_>)]) {
+    fn removed_call(&mut self, object: &Expression<'_>, method: &str, location: &SourceLocation) {
+        use super::removed::{asks, Call, Receiver};
+        let receiver = match (types::type_of(self.facts, self, object), object) {
+            (Some(t), _) => Receiver::Typed(t),
+            (None, Expression::Identifier { name, .. })
+                if self.lookup(name).is_none() && name != "self" =>
+            {
+                Receiver::Named(name.clone())
+            }
+            (None, _) => Receiver::Unknown,
+        };
+        if asks(self.facts, &receiver, method) {
+            self.removed.push(Call {
+                receiver,
+                method: method.to_string(),
+                at: self.written_at(location),
+            });
+        }
+    }
+
+    fn method_call(
+        &mut self,
+        object: &Expression<'_>,
+        method: &str,
+        arguments: &[(Option<String>, &Expression<'_>)],
+    ) {
         // `Type::f(..)` written as a call on the type name
         if let Expression::Identifier { name, .. } = object {
             if self.lookup(name).is_none() && name != "self" {

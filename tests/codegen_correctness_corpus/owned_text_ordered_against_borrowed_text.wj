@@ -27,7 +27,7 @@ pub fn compare(a: string, b: string) -> string {
 }
 
 pub fn first_before(items: Vec<Item>, bound: string) -> string {
-    let head = items[0].date.substring(0, 4)
+    let head = items[0].date[0..4]
     let full = items[1].date + ""
     "${head < full} ${bound <= items[0].date}"
 }

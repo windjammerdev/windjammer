@@ -65,18 +65,6 @@ pub(super) fn needs_iter_prefix_for(
     !already && recv_ty.is_some_and(is_collection)
 }
 
-/// Drop a defaulted `_i32`/`_i64` suffix from a bare integer literal (slice bounds are `usize`).
-pub(super) fn usize_bound(b: &str) -> String {
-    for suffix in ["_i32", "_i64"] {
-        if let Some(d) = b.strip_suffix(suffix) {
-            if !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()) {
-                return d.to_string();
-            }
-        }
-    }
-    b.to_string()
-}
-
 impl<'ast> CodeGenerator<'ast> {
     /// `w.clone()` where `w` is declared a reference to text (`&str` from `split`/`lines`/`chars`, a `&str` formal):
     /// `Clone` on a `&str` keeps the `&str`, but Windjammer `string.clone()` is an owned string, so it lowers to

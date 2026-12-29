@@ -43,7 +43,7 @@ struct Opts {
 
 fn checksum(s: string) -> string {
     let mut h = 17
-    for b in s.as_bytes() {
+    for b in s.bytes() {
         h = (h * 31 + (b as int)) % 1000000007
     }
     "${s.len()}:${h}"
@@ -56,7 +56,7 @@ fn loc_of(text: string) -> string {
         return ""
     }
     let p = at.unwrap_or(0)
-    let bytes = text.as_bytes()
+    let bytes = text.bytes().collect()
     let mut start = p
     while start > 0 && bytes[start - 1] != 32 && bytes[start - 1] != 10 && bytes[start - 1] != 40 && bytes[start - 1] != 34 {
         start -= 1

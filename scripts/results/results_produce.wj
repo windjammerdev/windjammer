@@ -194,7 +194,7 @@ fn parse_suite(text: string, known: Vec<string>) -> Result<Suite, string> {
             passed = passed + max0(count_before(line, "passed;"))
             failed = failed + max0(count_before(line, "failed;"))
         } else if strings.starts_with(line, "test ") && strings.ends_with(line, " ... FAILED") {
-            let name = line.substring(5, line.len() - 11)
+            let name = line[5..line.len() - 11]
             if !names.contains(name) {
                 names.push(name)
             }
@@ -306,7 +306,7 @@ fn parse_series(text: string) -> Result<Vec<string>, string> {
     let mut bodies: Vec<string> = Vec::new()
     for line in strings.split_lines(text) {
         if strings.starts_with(line, "N=") {
-            sizes.push(strings.trim(line.substring(2, line.len())))
+            sizes.push(strings.trim(line[2..]))
             bodies.push("")
         } else if bodies.len() > 0 {
             let k = bodies.len() - 1
@@ -339,7 +339,7 @@ fn exit_status_of(text: string) -> int {
     for line in strings.split_lines(text) {
         let t = strings.trim(line)
         if strings.starts_with(t, "exit status: ") {
-            st = t.substring(13, t.len()).parse::<int>() ?? -1
+            st = t[13..].parse::<int>() ?? -1
         }
     }
     st
@@ -351,7 +351,7 @@ fn parse_fmt(text: string) -> Result<int, string> {
     let mut errors = 0
     for line in strings.split_lines(text) {
         if strings.starts_with(line, "Diff in ") {
-            let rest = line.substring(8, line.len())
+            let rest = line[8..]
             let mut path = rest
             if strings.contains(rest, " at line ") {
                 path = strings.split(rest, " at line ")[0]
@@ -464,7 +464,7 @@ fn parse_pilot(text: string) -> Result<Vec<string>, string> {
         for line in strings.split_lines(text) {
             let t = strings.trim(line)
             if strings.starts_with(t, key + ":") || strings.starts_with(t, key + "=") {
-                found = strings.trim(t.substring(key.len() + 1, t.len()))
+                found = strings.trim(t[key.len() + 1..])
             }
         }
         if found == "" || (found.parse::<f64>() ?? -1.0e9) < -1.0e8 {

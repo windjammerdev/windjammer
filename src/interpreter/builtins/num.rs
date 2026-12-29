@@ -676,7 +676,6 @@ fn register_bool_char(r: &mut Registry) {
     r.pure(Kind::Char, "to_uppercase", |_, v, _| Ok(new_iter(ch(v).to_uppercase().map(Value::Char).collect())));
     r.pure(Kind::Char, "to_lowercase", |_, v, _| Ok(new_iter(ch(v).to_lowercase().map(Value::Char).collect())));
     r.pure(Kind::Char, "to_string", |_, v, _| Ok(Value::str(ch(v).to_string())));
-    r.pure(Kind::Char, "len_utf8", |_, v, _| Ok(Value::usize(ch(v).len_utf8())));
     r.pure(Kind::Char, "to_digit", |_, v, a| {
         let radix = arg_int(&a, 0, "to_digit")? as u32;
         Ok(match ch(v).to_digit(radix) {

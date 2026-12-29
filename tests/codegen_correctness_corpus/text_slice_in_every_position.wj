@@ -5,7 +5,7 @@
 // expect: he lo
 // expect: hel+lo yes
 fn tail_substring(s: string, i: int) -> string {
-    s.substring(i, i + 1)
+    s[i..i + 1]
 }
 
 fn tail_slice(s: string, i: int) -> string {
@@ -14,7 +14,7 @@ fn tail_slice(s: string, i: int) -> string {
 
 fn return_substring(s: string, i: int) -> string {
     if i < 10 {
-        return s.substring(i, i + 1)
+        return s[i..i + 1]
     }
     ""
 }
@@ -33,14 +33,14 @@ fn shout(t: string) -> string {
 fn main() {
     let s = "hello"
     println("${tail_substring(s, 1)} ${tail_slice(s, 1)} ${return_substring(s, 2)} ${return_slice(s, 3)}")
-    let a = s.substring(0, 2)
+    let a = s[0..2]
     let b = s[3..5]
     println("${a} ${b}")
-    let mut joined = s.substring(0, 3) + "+"
+    let mut joined = s[0..3] + "+"
     joined = joined + s[3..5]
     let mut owned = ""
-    owned = s.substring(0, 1)
+    owned = s[0..1]
     let same = owned == s[0..1]
     println("${joined} ${if same { "yes" } else { "no" }}")
-    let _ = shout(s.substring(0, 1))
+    let _ = shout(s[0..1])
 }

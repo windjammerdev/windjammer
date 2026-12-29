@@ -1544,38 +1544,6 @@ impl<'ast> CodeGenerator<'ast> {
             return format!("{}{}({})", obj_str, turbofish, args.join(", "));
         }
 
-        // Special case: substring(start, end) -> text[start..end] (or owned String in match arms)
-        if method == "substring" && args.len() == 2 {
-            use crate::codegen::rust::expression_utilities::strip_shared_borrow_prefix as peel;
-            let mut start_str = super::idiom_lowering::usize_bound(&peel(&args[0]));
-            let mut end_str = super::idiom_lowering::usize_bound(&peel(&args[1]));
-            if let Some((_, start_expr)) = arguments.first() {
-                self.maybe_cast_index_to_usize(&mut start_str, start_expr);
-            }
-            if let Some((_, end_expr)) = arguments.get(1) {
-                self.maybe_cast_index_to_usize(&mut end_str, end_expr);
-            }
-            let slice_inner = format!("{}[{}..{}]", obj_str, start_str, end_str);
-            let needs_owned = self.in_match_arm_needing_string
-                || self.coerce_string_literals_to_owned
-                || self.in_owned_value_context
-                || self.in_call_argument_generation
-                || (self.in_expression_context
-                    && crate::codegen::rust::string_utilities::return_type_expects_owned_string(
-                        &self.current_function_return_type,
-                    ));
-            if needs_owned {
-                return format!("({slice_inner}).to_string()");
-            }
-            // Chained receiver (`substring(..).trim()`): emit bare slice so precedence
-            // yields `(text[s..e]).trim()`, not `&(text[s..e].trim())`.
-            if self.in_field_access_object {
-                return slice_inner;
-            }
-            // Standalone / `let` binding: bare `[s..e]` is unsized — emit `&str`.
-            return format!("&{slice_inner}");
-        }
-
         // Signature-driven: owned String-producing args at `&str` / Pattern formals need
         // a borrow (or bare literal). Prefer `&expr.to_string()` so source `.to_string()`
         // remains visible (TDD). Text receivers include `&str` formals — registry keys are

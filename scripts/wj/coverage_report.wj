@@ -53,7 +53,7 @@ fn module_of(rel: string) -> string {
     }
     let last = parts[1]
     if last.ends_with(".rs") {
-        return last.substring(0, last.len() - 3)
+        return last[0..last.len() - 3]
     }
     last
 }
@@ -86,7 +86,7 @@ fn aggregate(export: Json, root: string, scope: string) -> Json {
         if !name.starts_with(prefix) {
             continue
         }
-        let rel = name.substring(prefix.len(), name.len())
+        let rel = name[prefix.len()..]
         if !rel.starts_with("src/") {
             continue
         }

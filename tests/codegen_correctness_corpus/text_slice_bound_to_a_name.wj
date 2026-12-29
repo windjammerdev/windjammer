@@ -1,0 +1,49 @@
+// A slice bound to a name is borrowed text in the generated code: returned, or wrapped in `Some`, `Ok` or `Err`, it is
+// copied. The end that `s[1..]` leaves out had the location of the slice itself, so the name was typed as a number.
+// expect: y Some("ab") Some("y") Ok("y") Err("") Some("a") Some("y") xy
+fn tail(obj: string) -> string {
+    let after = obj[1..]
+    after
+}
+
+fn whole(obj: string) -> string {
+    let after = obj[..]
+    after
+}
+
+fn field(obj: string, key: string) -> Option<string> {
+    match obj.find(key) {
+        Some(idx) => {
+            let after = obj[idx..obj.len()]
+            Some(after)
+        }
+        None => None,
+    }
+}
+
+fn rest(obj: string) -> Option<string> {
+    let after = obj[1..]
+    Some(after)
+}
+
+fn res(obj: string) -> Result<string, string> {
+    let after = obj[1..]
+    if after.len() == 0 {
+        return Err(after)
+    }
+    Ok(after)
+}
+
+fn trimmed(obj: string) -> Option<string> {
+    let after = obj.trim()
+    Some(after)
+}
+
+fn direct(obj: string) -> Option<string> {
+    Some(obj[1..])
+}
+
+fn main() {
+    print("${tail("xy")} ${field("xab", "a"):?} ${rest("xy"):?} ${res("xy"):?} ${res("x"):?} ")
+    println("${trimmed(" a "):?} ${direct("xy"):?} ${whole("xy")}")
+}

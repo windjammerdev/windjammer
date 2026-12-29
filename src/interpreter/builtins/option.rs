@@ -184,13 +184,6 @@ pub fn register(r: &mut Registry) {
     // ---------------- Option ----------------
     r.pure(Kind::Option, "is_some", |_, v, _| Ok(Value::Bool(is_some(v))));
     r.pure(Kind::Option, "is_none", |_, v, _| Ok(Value::Bool(!is_some(v))));
-    r.pure(Kind::Option, "is_some_and", |it, v, a| {
-        if !is_some(v) {
-            return Ok(Value::Bool(false));
-        }
-        let f = arg(&a, 0, "is_some_and")?;
-        Ok(Value::Bool(truthy(&call(it, &f, vec![payload(v).unwrap()])?)))
-    });
     r.pure(Kind::Option, "unwrap", |_, v, _| {
         payload(v).filter(|_| is_some(v)).ok_or_else(|| panic_ctl("called `Option::unwrap()` on a `None` value"))
     });
@@ -223,21 +216,6 @@ pub fn register(r: &mut Registry) {
         let f = arg(&a, 0, "map")?;
         Ok(Value::some(call(it, &f, vec![payload(v).unwrap()])?))
     });
-    r.pure(Kind::Option, "map_or", |it, v, a| {
-        if !is_some(v) {
-            return arg(&a, 0, "map_or");
-        }
-        let f = arg(&a, 1, "map_or")?;
-        call(it, &f, vec![payload(v).unwrap()])
-    });
-    r.pure(Kind::Option, "map_or_else", |it, v, a| {
-        if !is_some(v) {
-            let d = arg(&a, 0, "map_or_else")?;
-            return call(it, &d, vec![]);
-        }
-        let f = arg(&a, 1, "map_or_else")?;
-        call(it, &f, vec![payload(v).unwrap()])
-    });
     r.pure(Kind::Option, "and_then", |it, v, a| {
         if !is_some(v) {
             return Ok(Value::none());
@@ -245,74 +223,71 @@ pub fn register(r: &mut Registry) {
         let f = arg(&a, 0, "and_then")?;
         call(it, &f, vec![payload(v).unwrap()])
     });
-    r.pure(Kind::Option, "and", |_, v, a| if is_some(v) { arg(&a, 0, "and") } else { Ok(Value::none()) });
-    r.pure(Kind::Option, "or", |_, v, a| if is_some(v) { Ok(v.clone()) } else { arg(&a, 0, "or") });
-    r.pure(Kind::Option, "or_else", |it, v, a| {
+    r.pure(Kind::Option, "or", |_, v, a| {
         if is_some(v) {
             Ok(v.clone())
         } else {
-            let f = arg(&a, 0, "or_else")?;
-            call(it, &f, vec![])
+            arg(&a, 0, "or")
         }
-    });
-    r.pure(Kind::Option, "xor", |_, v, a| {
-        let o = arg(&a, 0, "xor")?;
-        Ok(match (is_some(v), is_some(&o)) {
-            (true, false) => v.clone(),
-            (false, true) => o,
-            _ => Value::none(),
-        })
     });
     r.pure(Kind::Option, "filter", |it, v, a| {
         if !is_some(v) {
             return Ok(Value::none());
         }
         let f = arg(&a, 0, "filter")?;
-        Ok(if truthy(&call(it, &f, vec![payload(v).unwrap()])?) { v.clone() } else { Value::none() })
+        Ok(if truthy(&call(it, &f, vec![payload(v).unwrap()])?) {
+            v.clone()
+        } else {
+            Value::none()
+        })
     });
-    r.pure(Kind::Option, "ok_or", |_, v, a| if is_some(v) { Ok(Value::ok(payload(v).unwrap())) } else { Ok(Value::err(arg(&a, 0, "ok_or")?)) });
-    r.pure(Kind::Option, "ok_or_else", |it, v, a| {
+    r.pure(Kind::Option, "ok_or", |_, v, a| {
         if is_some(v) {
             Ok(Value::ok(payload(v).unwrap()))
         } else {
-            let f = arg(&a, 0, "ok_or_else")?;
-            Ok(Value::err(call(it, &f, vec![])?))
+            Ok(Value::err(arg(&a, 0, "ok_or")?))
         }
     });
     r.pure(Kind::Option, "zip", |_, v, a| {
         let o = arg(&a, 0, "zip")?;
-        Ok(if is_some(v) && is_some(&o) { Value::some(Value::tuple(vec![payload(v).unwrap(), payload(&o).unwrap()])) } else { Value::none() })
+        Ok(if is_some(v) && is_some(&o) {
+            Value::some(Value::tuple(vec![
+                payload(v).unwrap(),
+                payload(&o).unwrap(),
+            ]))
+        } else {
+            Value::none()
+        })
     });
-    r.pure(Kind::Option, "flatten", |_, v, _| if is_some(v) { Ok(payload(v).unwrap()) } else { Ok(Value::none()) });
-    for name in ["as_ref", "as_deref", "cloned", "copied", "as_slice"] {
+    r.pure(Kind::Option, "flatten", |_, v, _| {
+        if is_some(v) {
+            Ok(payload(v).unwrap())
+        } else {
+            Ok(Value::none())
+        }
+    });
+    for name in ["cloned", "copied", "as_slice"] {
         r.pure(Kind::Option, name, |_, v, _| Ok(v.clone()));
     }
-    r.pure(Kind::Option, "iter", |_, v, _| Ok(new_iter(if is_some(v) { vec![payload(v).unwrap()] } else { vec![] })));
-    r.pure(Kind::Option, "into_iter", |_, v, _| Ok(new_iter(if is_some(v) { vec![payload(v).unwrap()] } else { vec![] })));
-    r.pure(Kind::Option, "unzip", |_, v, _| {
-        if let Some(Value::Tuple(t)) = payload(v).filter(|_| is_some(v)) {
-            return Ok(Value::tuple(vec![Value::some(t[0].clone()), Value::some(t[1].clone())]));
-        }
-        Ok(Value::tuple(vec![Value::none(), Value::none()]))
+    r.pure(Kind::Option, "iter", |_, v, _| {
+        Ok(new_iter(if is_some(v) {
+            vec![payload(v).unwrap()]
+        } else {
+            vec![]
+        }))
     });
-    r.mutating(Kind::Option, "take", |_, v, _| Ok(std::mem::replace(v, Value::none())));
-    r.mutating(Kind::Option, "replace", |_, v, a| Ok(std::mem::replace(v, Value::some(arg(&a, 0, "replace")?))));
-    r.mutating(Kind::Option, "insert", |_, v, a| {
-        *v = Value::some(arg(&a, 0, "insert")?);
-        Ok(Value::Unit)
+    r.pure(Kind::Option, "into_iter", |_, v, _| {
+        Ok(new_iter(if is_some(v) {
+            vec![payload(v).unwrap()]
+        } else {
+            vec![]
+        }))
     });
-    r.place(Kind::Option, "as_mut", |_, p, _| {
-        let cur = p.read()?;
-        Ok(if is_some(&cur) { Value::some(Value::Ref(Box::new(p.proj(Proj::Index(0))))) } else { Value::none() })
+    r.mutating(Kind::Option, "take", |_, v, _| {
+        Ok(std::mem::replace(v, Value::none()))
     });
-    r.place(Kind::Option, "get_or_insert_with", |it, p, a| {
-        let cur = p.read()?;
-        if !is_some(&cur) {
-            let f = arg(&a, 0, "get_or_insert_with")?;
-            let x = call(it, &f, vec![])?;
-            p.write(Value::some(x))?;
-        }
-        Ok(Value::Ref(Box::new(p.proj(Proj::Index(0)))))
+    r.mutating(Kind::Option, "replace", |_, v, a| {
+        Ok(std::mem::replace(v, Value::some(arg(&a, 0, "replace")?)))
     });
 
     // ---------------- Result ----------------
@@ -379,13 +354,6 @@ pub fn register(r: &mut Registry) {
         let f = arg(&a, 0, "map_err")?;
         Ok(Value::err(call(it, &f, vec![payload(v).unwrap()])?))
     });
-    r.pure(Kind::Result, "map_or", |it, v, a| {
-        if !is_ok(v) {
-            return arg(&a, 0, "map_or");
-        }
-        let f = arg(&a, 1, "map_or")?;
-        call(it, &f, vec![payload(v).unwrap()])
-    });
     r.pure(Kind::Result, "and_then", |it, v, a| {
         if !is_ok(v) {
             return Ok(v.clone());
@@ -393,22 +361,8 @@ pub fn register(r: &mut Registry) {
         let f = arg(&a, 0, "and_then")?;
         call(it, &f, vec![payload(v).unwrap()])
     });
-    r.pure(Kind::Result, "or_else", |it, v, a| {
-        if is_ok(v) {
-            return Ok(v.clone());
-        }
-        let f = arg(&a, 0, "or_else")?;
-        call(it, &f, vec![payload(v).unwrap()])
-    });
     r.pure(Kind::Result, "ok", |_, v, _| Ok(if is_ok(v) { Value::some(payload(v).unwrap()) } else { Value::none() }));
     r.pure(Kind::Result, "err", |_, v, _| Ok(if !is_ok(v) { Value::some(payload(v).unwrap()) } else { Value::none() }));
-    r.pure(Kind::Result, "is_ok_and", |it, v, a| {
-        if !is_ok(v) {
-            return Ok(Value::Bool(false));
-        }
-        let f = arg(&a, 0, "is_ok_and")?;
-        Ok(Value::Bool(truthy(&call(it, &f, vec![payload(v).unwrap()])?)))
-    });
     for name in ["as_ref", "as_deref", "cloned", "copied"] {
         r.pure(Kind::Result, name, |_, v, _| Ok(v.clone()));
     }

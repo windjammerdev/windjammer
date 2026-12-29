@@ -149,7 +149,7 @@ fn known_gap(list: string, name: string) -> string {
         if t != "" && !t.starts_with("#") {
             let parts = strings.split(t, " ")
             if parts.len() > 0 && parts[0] == name {
-                let reason = strings.trim(t.substring(name.len(), t.len()))
+                let reason = strings.trim(t[name.len()..])
                 if reason == "" {
                     return "listed"
                 }

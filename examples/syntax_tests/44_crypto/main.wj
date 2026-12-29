@@ -32,7 +32,7 @@ fn main() {
     println("3. Password Hashing:")
     match crypto.hash_password("my_password") {
         Ok(password_hash) => {
-            let preview = password_hash.substring(0, 20)
+            let preview = password_hash[0..20]
             println("   Password hash created: ${preview}")
             
             match crypto.verify_password("my_password", &password_hash) {
