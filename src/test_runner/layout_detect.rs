@@ -478,6 +478,10 @@ path = "build/lib.rs"
         )
         .unwrap();
         let msg = prebuilt_metadata_dir(root).unwrap_err().to_string();
-        assert!(msg.contains("/a") && msg.contains("/b"), "{msg}");
+        let (a, b) = (root.join("a"), root.join("b"));
+        assert!(
+            msg.contains(&a.display().to_string()) && msg.contains(&b.display().to_string()),
+            "{msg}"
+        );
     }
 }
