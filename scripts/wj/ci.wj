@@ -117,12 +117,6 @@ fn out_of(cmd: string) -> string {
     strings.trim(run(cmd).out)
 }
 
-// A fresh directory under the temp dir that a watcher removes (`trap ... EXIT`) once this process is gone, so a run that stops early
-// leaves nothing behind; the callers also remove it by hand as soon as they are done. "" when it cannot be made.
-fn scratch_in(prefix: string) -> string {
-    out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; d=$(mktemp -d \"$t/" + prefix + ".XXXXXX\") || exit 125; w=$PPID; (trap 'rm -rf \"$d\"' EXIT; while kill -0 $w 2>/dev/null; do sleep 1; done) >/dev/null 2>&1 </dev/null & printf '%s' \"$d\"")
-}
-
 fn git_in(dir: string, args: string) -> Out {
     run("git -C " + quote(dir) + " " + args)
 }
@@ -1203,7 +1197,7 @@ fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string
 
 // the body. force = true (WJ_CI_FORCE_TOOLS set): the harness's tool files replace the base's own, each logged "forced"; off by default
 fn make_job_commit_f(cfg: Cfg, repo: string, sha: string, lane: string, id: string, job: string, matrix: string, extra: Vec<string>, trailers: string, eco: string, force: bool) -> Gate {
-    let tmp = scratch_in("wj-ci-job")
+    let tmp = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-job.XXXXXX\"")
     if tmp == "" {
         return refuse(4, "cannot make a temp dir")
     }
@@ -1967,7 +1961,7 @@ fn world_cfg(real: Cfg, dir: string) -> Cfg {
 // a scratch world (see scripts/ci/selftest/world.sh)
 // mode 0: the lane branch is a job-spec commit on the work commit (what submit makes); any other mode: no lane branch
 fn make_world(real: Cfg, tag: string, known: string, job: string, mode: int, extra: Vec<string>) -> World {
-    let dir = scratch_in("wj-ci-st-" + tag)
+    let dir = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-st-" + tag + ".XXXXXX\"")
     run("sh " + quote(tool(real, "selftest/world.sh")) + " " + quote(dir) + " " + quote(known))
     let cfg = world_cfg(real, dir)
     let src = dir + "/src"
@@ -2935,7 +2929,7 @@ fn run_case(real: Cfg, name: string) -> bool {
     if name == "bw0" || name == "bw1" || name == "bw2" || name == "bw3" || name == "bw4" || name == "bw5" || name == "bw6" {
         // byte-compare gate on blob ids: the tested copy is the real batch workflow with bytes appended (a YAML-subset parser would be
         // blind to each of these), so the verdict must follow the bytes, not the YAML
-        let d = scratch_in("wj-ci-st-bw")
+        let d = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-st-bw.XXXXXX\"")
         let wf = quote(real.root + "/.github/workflows/batch-lane.yml")
         let base_blob = out_of("git hash-object " + wf)
         let extra = if name == "bw1" { "# x\\r  on:\\r  workflow_dispatch:\\n" }
