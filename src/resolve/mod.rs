@@ -1,6 +1,7 @@
 //! Identity-based name resolution (shadow mode). See `MODULE.md`.
 
 mod collect;
+mod constants;
 mod def;
 mod lookup;
 mod meanings;
@@ -13,6 +14,7 @@ mod visibility;
 mod walk;
 
 pub use collect::{BodyCode, Collected, ModuleScope};
+pub use constants::NamedConstant;
 pub use uses::{expand_use, same_crate_callee_key, Binding, UseDecl};
 pub use def::{Def, DefId, DefKind, DefTable};
 pub use lookup::{Found, Ns};

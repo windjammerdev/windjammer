@@ -1,0 +1,1904 @@
+// Picks the compiler's Rust tests a change can reach, so a pull request or a pre-train run tests what the change touches.
+// The full suite still runs on every train; this selection is the fast lane that gives early red.
+//
+//   wj run scripts/wj/select_tests.wj BASE HEAD [--filters]      the selection for the diff BASE..HEAD (run from the repository root)
+//   wj run scripts/wj/select_tests.wj --replay BASE HEAD --failed NAME,NAME,...
+//                                                                 exit 1 when a test that failed in a train's full run is not selected
+//   wj run scripts/wj/select_tests.wj --selftest [--mutant N|all]  the fixtures; --mutant must turn them red
+//
+// Output: one line per filter, then `selected N of M` and one `reason:` line per rule that fired (--filters prints the filters only).
+// The filters are the names scripts/ci/shard.wj takes with `--kind tests --names`:
+//   `module::`   a module of the consolidated binary: `cargo test --release --test all -- module::` (module = file stem, as build_support/test_modules.rs names it)
+//   `@NAME`      a [[test]] target of Cargo.toml: `cargo test --release --test NAME`
+//   `%lib`       the library unit tests: `cargo test --release --lib`
+//   `package:P`  a workspace member's own tests: `cargo test --release -p P`
+//   `ALL`        no narrowing: run everything
+// An empty selection prints no filter line and `selected 0 of M`.
+//
+// A failing git command is an error: the selector exits 2 and prints no selection (an empty selection is never the answer to a git failure).
+// So is a declared test-module list (always_selected, src_walkers, ...) that names a module tests/ no longer has: a renamed test would
+// otherwise drop out of every selection without a word. --selftest refuses a fixture set it cannot read or that has no cases.
+// The diff is BASE...HEAD, taken against `git merge-base BASE HEAD`, so a trunk that moved on neither adds nor hides paths.
+//
+// Rules, first match wins (a changed path no rule covers selects ALL: the selector fails open toward testing more). CI configuration comes
+// first, then build inputs, then full, then crate, then docs, so a readme under .github/actions/, std/, tests/fixtures/ or a crate, or a text
+// file src/ compiles in, is judged by where it lives before it counts as docs:
+//   ci           .github/workflows/, .github/actions/, scripts/ci/ (the workflows, their composite actions and the shard runner decide which
+//                tests run and how): ALL
+//   build input  a file the build compiles in (the targets of include_str!, include_bytes!, include! and #[path] outside src/*.rs and std/,
+//                a text file under src/ included that way among them; the paths build.rs and build_support/ name; the root Cargo.toml
+//                `include` list): %lib, the members that depend on the root or the owning crate, the owning package, the library-API, src-walking
+//                and binary-driven tests
+//   full         Cargo.toml, Cargo.lock, build.rs, build_support/, toolchain files, tests/common/, tests/all.rs, std/, src/lib.rs, src/main.rs,
+//                src/bin/, the pipeline directories (codegen, ir, parser, lexer, analyzer, type_inference, typing, resolve, optimizer), and every
+//                crate the root Cargo.toml names by path (normal, optional or dev dependency, or an include) with the crates those depend on by path: ALL
+//   crate        crates/c/: package:c (when c is a workspace member), the members that depend on c by path (transitively), and the tests
+//                that name the crate; a .md there also selects the docs-gate set
+//   docs         *.md, docs/**, licenses: the docs-gate set (architecture, sidecar_hygiene_test, docs_truth_test, agent_docs_test, book_test)
+//                and the tests that name the file or one of its directories
+//   test         tests/NAME.rs selects NAME:: and the tests that include it with #[path]; tests/dir/x.rs selects dir__x::; a [[test]] target file also selects @NAME
+//   test data    any other file under tests/: the tests whose source names it (the file, or any directory above it), the tests that include it, and,
+//                for a .wj file, the corpus walkers (formatter_corpus_test, local_mutability_precision_test); none of those: ALL
+//   sibling      src/foo.rs and src/foo/: the tests named foo or foo_*, the tests that name `windjammer::foo`, every test that uses the library API or reads src/ as text, %lib, and every test that drives
+//                the wj binary (the source has CARGO_BIN_EXE_, cargo_bin( or wj_binary(, directly or through a #[path]-included helper), and every
+//                workspace member that depends on the root package by path (`../..`), directly or through another member (a build input selects them too)
+//   named        scripts/ (outside scripts/ci/), .github/ (outside the CI configuration), tools/, bench*/, examples/, editors/...: the tests whose source names the file or a directory above it,
+//                and the tests that compile it through #[path] (a file under the directory of an included mod.rs, or of an included foo.rs's foo/);
+//                none of those: none
+//   walkers      on top of the rule above, any path under a top-level directory D (tests/, crates/, examples/, src/...) also selects the tests that
+//                walk D: a single directory name is too common a substring to be a mention key, so a test counts as walking D by what it reads,
+//                one file of it (the test, or a file it includes with #[path]) has both `join("D")` and a `read_dir` or `walk`, plus a declared list per directory
+//                (tests: test_key_separator_gate_test, feature_gate_guard_test; crates: toolchain_pin_gate)
+//   ratchets     every selection that is not ALL, even an empty one, also selects the whole-tree ratchets: tests whose verdict depends on the
+//                whole tree or on the merge base, so a train can turn them red through a combination no single diff reaches (the source, or a
+//                #[path]-included file, names `merge-base` or `merge_base`, plus the declared always_selected() list)
+//   readers      on top of the rule above, the library and member tests that read the file at run time: a Rust file under src/ (%lib) or under
+//                crates/c/src/ or crates/c/tests/ (package:c) that names the whole path, or that walks its top-level directory D (`join("D")` and
+//                `read_dir` or `walk` in the same file); a MODULE.md is not code, and a bare file name or a directory above the file is too common there
+//   cargo builds a src/ change (and a build input) also selects the tests that build the root crate with cargo under their own feature set
+//                (the source spawns cargo and reads CARGO_MANIFEST_DIR, plus the declared no_default_features_build_test)
+//
+// Size: a src/ change outside the pipeline directories selects most of the suite (about 2348 of 2374 units, workspace members included, at the time of writing), because the
+// library-API set stands in for the crate's import graph; the fast lane saves time for docs, scripts, test files and non-shared crates.
+//
+// The diff has no rename detection: a renamed file is its old path and its new path, so the tests that name the old one still run.
+//
+// Run with the ecosystem checkout the rest of scripts/wj needs (WJ_ECOSYSTEM), from the repository root.
+use std::env
+use std::fs
+use std::process
+use std::strings
+
+// What the selector knows about the tests at HEAD: the module names of the `all` binary, each module's file, the [[test]] targets
+// (name and file), and `mentions`, lines `TOKEN<TAB>MODULE`: a test module whose source contains TOKEN.
+// `includers` and `included` are parallel: the test file includers[i] has `#[path = "..."]` naming the (normalized) file included[i].
+// `binary` are the modules that drive the wj binary; `libapi` the modules that use the library's API (`windjammer::`), which any src/ change can
+// reach through the crate's own imports; `srcwalk` the modules that read src/ as text; `cargobuild` the modules that build the root crate with cargo;
+// `walkers` lines `DIR<TAB>MODULE`: a test module that walks the top-level directory DIR; `always` the whole-tree ratchets every selection includes. `inputs` are the files and directories the build compiles
+// in from outside src/ and std/ (include_str!, include_bytes!, include!, #[path], build.rs and build_support tables, Cargo.toml `include`) and
+// `input_owner` the crate each belongs to ("" for the root package). `full_crates` are the crates whose change reaches the root tests; `members` the workspace members.
+// `deps` are lines `MEMBER<TAB>DEP`: the workspace member depends on DEP by path (DEP "" is the root package). `readers` are lines `TOKEN<TAB>FILTER` and
+// `dir_readers` lines `DIR<TAB>FILTER`: a source file of the library (`%lib`) or of a member's own tests (`package:P`) names TOKEN, or walks the top-level DIR.
+struct Inventory {
+    modules: Vec<string>,
+    module_files: Vec<string>,
+    targets: Vec<string>,
+    target_files: Vec<string>,
+    mentions: Vec<string>,
+    includers: Vec<string>,
+    included: Vec<string>,
+    binary: Vec<string>,
+    full_crates: Vec<string>,
+    members: Vec<string>,
+    libapi: Vec<string>,
+    srcwalk: Vec<string>,
+    cargobuild: Vec<string>,
+    walkers: Vec<string>,
+    always: Vec<string>,
+    inputs: Vec<string>,
+    input_owner: Vec<string>,
+    deps: Vec<string>,
+    readers: Vec<string>,
+    dir_readers: Vec<string>,
+}
+
+fn empty_inventory() -> Inventory {
+    Inventory { modules: Vec::new(), module_files: Vec::new(), targets: Vec::new(), target_files: Vec::new(), mentions: Vec::new(), includers: Vec::new(), included: Vec::new(), binary: Vec::new(), full_crates: Vec::new(), members: Vec::new(), libapi: Vec::new(), srcwalk: Vec::new(), cargobuild: Vec::new(), walkers: Vec::new(), always: Vec::new(), inputs: Vec::new(), input_owner: Vec::new(), deps: Vec::new(), readers: Vec::new(), dir_readers: Vec::new() }
+}
+
+// One rule's answer for one changed path.
+struct Hit {
+    rule: string,
+    all: bool,
+    filters: Vec<string>,
+    note: string,
+}
+
+struct Selection {
+    all: bool,
+    filters: Vec<string>,
+    rules: Vec<string>,
+    rule_counts: Vec<int>,
+    rule_first: Vec<string>,
+}
+
+// Planted rule breaks for the must-fail check. 0 = the real rules.
+//   1 sibling rule drops its tests   2 an uncovered path selects none   3 the full-expansion rule selects none   4 test-data rule selects none
+//   5 the mention index is empty   6 a git failure gives an empty diff   7 no path-dependency crate is full   8 no ancestor-directory tokens
+//   9 a src/ change drops the binary-driven set   10 #[path] includers are not followed   11 docs select none   12 the corpus walkers are dropped
+//   13 includers are followed one level only   14 build inputs get no build-input rule   15 a src/ change drops the library-API and src-walker tests
+//   16 directory walkers are dropped   17 only tests/ has directory walkers (one-part directory keys lost)   18 a src/ change drops the cargo builders
+//   19 the whole-tree ratchets are not always selected   20 the diff detects renames (a renamed file's old path is lost)
+//   21 no member is selected for depending on a changed crate or the root   22 dependents are followed one level only
+//   23 the docs rule runs before the full and crate rules   24 the library and member tests that read files are dropped
+//   25 a CI configuration change is not a full selection   26 a non-Rust build input under src/ is treated as documentation
+//   27 a declared test module missing from tests/ goes unreported   28 a failing git ls-tree reads as an absent path
+//   29 a fixture set that loads nothing passes
+const MUTANTS: int = 29
+
+fn contains_str(v: Vec<string>, s: string) -> bool {
+    for x in v {
+        if x == s {
+            return true
+        }
+    }
+    false
+}
+
+fn push_unique(v: Vec<string>, s: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for x in v {
+        out.push(x)
+    }
+    if !contains_str(v, s) {
+        out.push(s)
+    }
+    out
+}
+
+fn first_component(p: string) -> string {
+    let parts = strings.split(p, "/")
+    parts[0]
+}
+
+fn basename(p: string) -> string {
+    let parts = strings.split(p, "/")
+    parts[parts.len() - 1]
+}
+
+fn is_docs(p: string) -> bool {
+    p.ends_with(".md") || p.starts_with("docs/") || p.starts_with("LICENSE") || p == "CODEOWNERS" || p.starts_with(".github/ISSUE_TEMPLATE/")
+}
+
+// the pipeline directories and files whose change reaches nearly every test
+fn is_core_src(stem: string) -> bool {
+    let core = ["codegen", "ir", "parser", "parser_impl", "lexer", "analyzer", "type_inference", "typing", "resolve", "optimizer", "inference", "bin", "main", "lib"]
+    contains_str(core, stem)
+}
+
+// The CI configuration: the workflows, their composite actions and the shard runner decide which tests run and how, so a change
+// to them can break any test's run without any test naming the file.
+fn is_ci_config(p: string) -> bool {
+    p.starts_with(".github/workflows/") || p.starts_with(".github/actions/") || p.starts_with("scripts/ci/")
+}
+
+fn is_named_dir(d: string) -> bool {
+    let named = ["scripts", ".github", "tools", "bench", "benches", "benchmarks", "examples", "editors", "vscode-extension", "fuzz", "results"]
+    contains_str(named, d)
+}
+
+// The tests the docs-gate set names: they read documentation, so any docs change selects them.
+fn docs_gate_set() -> Vec<string> {
+    ["architecture", "sidecar_hygiene_test", "docs_truth_test", "agent_docs_test", "book_test"]
+}
+
+// The tests that walk corpus directories by bare name (a test names `"tests"`, `"examples"` and so on, never the file): any .wj change
+// under tests/ or examples/ selects them.
+fn corpus_walkers() -> Vec<string> {
+    ["formatter_corpus_test", "local_mutability_precision_test"]
+}
+
+fn dirname(p: string) -> string {
+    let parts = strings.split(p, "/")
+    let mut out = ""
+    let mut i = 0
+    while i + 1 < parts.len() {
+        if i > 0 {
+            out = out + "/"
+        }
+        out = out + parts[i]
+        i += 1
+    }
+    out
+}
+
+// every directory above p that has at least two components (`tools/docs_truth`, `.github/workflows`, `tests/arena_programs`);
+// a single top-level directory name is too common a substring to be a key (the corpus walkers cover `tests` and `examples`)
+fn ancestor_dirs(p: string) -> Vec<string> {
+    let parts = strings.split(p, "/")
+    let mut out: Vec<string> = Vec::new()
+    let mut acc = ""
+    let mut i = 0
+    while i + 1 < parts.len() {
+        acc = if i == 0 { parts[0] } else { acc + "/" + parts[i] }
+        if i >= 1 {
+            out.push(acc)
+        }
+        i += 1
+    }
+    out
+}
+
+// `a/b/../c` against a directory: the normalized path, no leading `./`
+fn norm_join(dir: string, rel: string) -> string {
+    let mut out: Vec<string> = Vec::new()
+    for x in strings.split(dir, "/") {
+        if x != "" && x != "." {
+            out.push(x)
+        }
+    }
+    for x in strings.split(rel, "/") {
+        if x == ".." {
+            if out.len() > 0 {
+                out.pop()
+            }
+        } else if x != "" && x != "." {
+            out.push(x)
+        }
+    }
+    strings.join(out, "/")
+}
+
+// The text a test's source must contain for it to count as naming this path (the lookup keys of Inventory.mentions).
+fn mention_tokens(p: string, mutant: int) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let top = first_component(p)
+    let parts = strings.split(p, "/")
+    if top == "src" && parts.len() >= 2 && p.ends_with(".rs") {
+        out.push("windjammer::" + src_stem(p))
+    } else if top == "tests" && parts.len() >= 3 {
+        out.push("tests/" + parts[1])
+    } else if top == "crates" && parts.len() >= 2 {
+        out.push(strings.replace(parts[1], "-", "_"))
+    } else {
+        out.push(p)
+        let b = basename(p)
+        if b != "mod.rs" && b != "lib.rs" && b != "main.rs" {
+            out.push(b)
+        }
+        if (top == "examples" || top == "bench" || top == "benchmarks") && parts.len() >= 2 {
+            out.push(top + "/")
+        }
+    }
+    if mutant != 8 {
+        for d in ancestor_dirs(p) {
+            out = push_unique(out, d)
+        }
+    }
+    out
+}
+
+// src/foo.rs and src/foo/x.rs are both `foo`
+fn src_stem(p: string) -> string {
+    let parts = strings.split(p, "/")
+    let s = parts[1]
+    if s.ends_with(".rs") {
+        return s[0..s.len() - 3].to_string()
+    }
+    s
+}
+
+fn mentioned_modules(inv: Inventory, tokens: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for line in inv.mentions {
+        let parts = strings.split(line, "\t")
+        if parts.len() == 2 && contains_str(tokens, parts[0]) {
+            out = push_unique(out, parts[1])
+        }
+    }
+    out
+}
+
+fn sibling_modules(inv: Inventory, stem: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for m in inv.modules {
+        if m == stem || m.starts_with(stem + "_") {
+            out.push(m)
+        }
+    }
+    out
+}
+
+fn module_filters(mods: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for m in mods {
+        out.push(m + "::")
+    }
+    out
+}
+
+// Does `included` (a file some test pulls in with #[path]) compile p? p is the file itself, or lies under the directory of an included
+// mod.rs, or under the foo/ of an included foo.rs: the directory containment is a superset of what the `mod x;` declarations reach.
+fn covers(included: string, p: string) -> bool {
+    if included == p {
+        return true
+    }
+    if basename(included) == "mod.rs" {
+        return p.starts_with(dirname(included) + "/")
+    }
+    if included.ends_with(".rs") {
+        return p.starts_with(included[0..included.len() - 3].to_string() + "/")
+    }
+    false
+}
+
+// p and every test file that compiles it through #[path], and those files' own includers, to a fixpoint
+fn includer_files(inv: Inventory, p: string, mutant: int) -> Vec<string> {
+    let mut queue: Vec<string> = [p]
+    let mut i = 0
+    while i < queue.len() {
+        let cur = queue[i]
+        let mut j = 0
+        while j < inv.included.len() {
+            if covers(inv.included[j], cur) {
+                queue = push_unique(queue, inv.includers[j])
+            }
+            j += 1
+        }
+        if mutant == 13 {
+            return queue
+        }
+        i += 1
+    }
+    queue
+}
+
+// the modules whose source compiles p through #[path] (not p's own module)
+fn includer_modules(inv: Inventory, p: string, mutant: int) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    if mutant == 10 {
+        return out
+    }
+    for f in includer_files(inv, p, mutant) {
+        let m = module_of_file(inv, f)
+        if m != "" && f != p {
+            out = push_unique(out, m)
+        }
+    }
+    out
+}
+
+// the modules that drive the wj binary, and the [[test]] targets among them
+fn binary_filters(inv: Inventory) -> Vec<string> {
+    let mut out: Vec<string> = module_filters(inv.binary)
+    let mut i = 0
+    while i < inv.targets.len() {
+        if contains_str(inv.binary, module_of_file(inv, inv.target_files[i])) {
+            out.push("@" + inv.targets[i])
+        }
+        i += 1
+    }
+    out
+}
+
+fn existing_modules(inv: Inventory, names: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for n in names {
+        if contains_str(inv.modules, n) {
+            out.push(n)
+        }
+    }
+    out
+}
+
+// The declared lists name test modules by hand; a name tests/ no longer has (a renamed or removed test) would drop that test from
+// every selection without a word, so it is an error.
+fn missing_declared(inv: Inventory, mutant: int) -> Vec<string> {
+    let mut names: Vec<string> = Vec::new()
+    names = add_all(names, always_selected())
+    names = add_all(names, cargo_builders())
+    names = add_all(names, src_walkers())
+    names = add_all(names, docs_gate_set())
+    names = add_all(names, corpus_walkers())
+    for line in declared_dir_walkers() {
+        names = push_unique(names, strings.split(line, "\t")[1])
+    }
+    let mut out: Vec<string> = Vec::new()
+    if mutant == 27 {
+        return out
+    }
+    for n in names {
+        if !contains_str(inv.modules, n) {
+            out.push(n)
+        }
+    }
+    out
+}
+
+fn target_filters_of(inv: Inventory, mods: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let mut i = 0
+    while i < inv.targets.len() {
+        if contains_str(mods, module_of_file(inv, inv.target_files[i])) {
+            out.push("@" + inv.targets[i])
+        }
+        i += 1
+    }
+    out
+}
+
+fn add_all(base: Vec<string>, more: Vec<string>) -> Vec<string> {
+    let mut out = base
+    for f in more {
+        out = push_unique(out, f)
+    }
+    out
+}
+
+// the module a file under tests/ is, by the rule of build_support/test_modules.rs; "" when it is none
+fn module_of_file(inv: Inventory, p: string) -> string {
+    let mut i = 0
+    while i < inv.module_files.len() {
+        if inv.module_files[i] == p {
+            return inv.modules[i]
+        }
+        i += 1
+    }
+    ""
+}
+
+fn hit(rule: string, all: bool, filters: Vec<string>, note: string) -> Hit {
+    Hit { rule: rule, all: all, filters: filters, note: note }
+}
+
+// What any src/ change can reach beyond the tests that name it: every test that uses the library API (a module reaches src/foo through the crate's own
+// imports, and the import graph is not built, so a lib-API test cannot be proven unaffected) and the tests that read src/ as text.
+fn src_reach_modules(inv: Inventory, mutant: int) -> Vec<string> {
+    if mutant == 15 {
+        return Vec::new()
+    }
+    let reach = add_all(inv.libapi, inv.srcwalk)
+    if mutant == 18 {
+        return reach
+    }
+    add_all(reach, inv.cargobuild)
+}
+
+// The tests that walk the top-level directory of p (none for a file at the root): a test that reads every file under D is reached by any
+// change there, and `D` alone is never a mention key.
+fn dir_walker_modules(inv: Inventory, p: string, mutant: int) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let parts = strings.split(p, "/")
+    if mutant == 16 || parts.len() < 2 {
+        return out
+    }
+    let d = parts[0]
+    if mutant == 17 && d != "tests" {
+        return out
+    }
+    for line in inv.walkers {
+        let w = strings.split(line, "\t")
+        if w.len() == 2 && w[0] == d {
+            out = push_unique(out, w[1])
+        }
+    }
+    out
+}
+
+// The `package:P` filters of the workspace members that depend on `target` by path, directly or through other members ("" is the root package):
+// a change there can break their build or their tests.
+fn dependent_filters(inv: Inventory, target: string, mutant: int) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    if mutant == 21 {
+        return out
+    }
+    let mut queue: Vec<string> = [target]
+    let mut i = 0
+    while i < queue.len() {
+        for line in inv.deps {
+            let d = strings.split(line, "\t")
+            if d.len() == 2 && d[1] == queue[i] && contains_str(inv.members, d[0]) {
+                queue = push_unique(queue, d[0])
+                out = push_unique(out, "package:" + d[0])
+            }
+        }
+        if mutant == 22 {
+            return out
+        }
+        i += 1
+    }
+    out
+}
+
+// The library and member tests that read p at run time: the filters of the Rust files outside tests/ (src/, and each crate's src/ and tests/)
+// that name p, or walk its top-level directory.
+fn reader_filters(inv: Inventory, p: string, mutant: int) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    if mutant == 24 {
+        return out
+    }
+    // only the whole path: a bare file name (every README.md) or a directory above it (any path under scripts/wj) is too common in library code
+    for line in inv.readers {
+        let r = strings.split(line, "\t")
+        if r.len() == 2 && r[0] == p {
+            out = push_unique(out, r[1])
+        }
+    }
+    let parts = strings.split(p, "/")
+    if parts.len() >= 2 {
+        for line in inv.dir_readers {
+            let r = strings.split(line, "\t")
+            if r.len() == 2 && r[0] == parts[0] {
+                out = push_unique(out, r[1])
+            }
+        }
+    }
+    out
+}
+
+// the filters for these modules: the module itself, and its [[test]] target when it is one
+fn modules_to_filters(inv: Inventory, mods: Vec<string>) -> Vec<string> {
+    add_all(module_filters(mods), target_filters_of(inv, mods))
+}
+
+// the tests that name p (or a directory above it) or compile it through #[path]
+fn related_modules(inv: Inventory, p: string, mutant: int) -> Vec<string> {
+    add_all(mentioned_modules(inv, mention_tokens(p, mutant)), includer_modules(inv, p, mutant))
+}
+
+fn is_wj_data(p: string) -> bool {
+    p.ends_with(".wj")
+}
+
+fn walker_modules(inv: Inventory, mutant: int) -> Vec<string> {
+    if mutant == 12 {
+        return Vec::new()
+    }
+    existing_modules(inv, corpus_walkers())
+}
+
+fn full_hit(why: string, mutant: int) -> Hit {
+    if mutant == 3 {
+        return hit("full", false, Vec::new(), "MUTANT: full expansion dropped")
+    }
+    hit("full", true, Vec::new(), why)
+}
+
+fn rule_for(inv: Inventory, p: string, mutant: int) -> Hit {
+    let parts = strings.split(p, "/")
+    let top = parts[0]
+    if is_ci_config(p) && mutant != 25 {
+        return full_hit("CI configuration decides which tests run and how: every test", mutant)
+    }
+    // a file the build compiles in (include_str!, #[path], build.rs tables, the packaging list) reaches the library and the binary like a src/ change;
+    // a .rs file under src/ has its own, wider rule, but a text file src/ includes is a build input, not documentation
+    let src_rust = top == "src" && (p.ends_with(".rs") || mutant == 26)
+    if !src_rust && top != "crates" && mutant != 14 && is_build_input(inv, p) {
+        let mut flt: Vec<string> = ["%lib"]
+        flt = add_all(flt, dependent_filters(inv, "", mutant))
+        for o in input_owners(inv, p) {
+            if contains_str(inv.members, o) {
+                flt = push_unique(flt, "package:" + o)
+            }
+            flt = add_all(flt, dependent_filters(inv, o, mutant))
+        }
+        flt = add_all(flt, modules_to_filters(inv, add_all(related_modules(inv, p, mutant), src_reach_modules(inv, mutant))))
+        flt = add_all(flt, binary_filters(inv))
+        return hit("build input", false, flt, "compiled into the library or a binary: lib tests, the members that depend on it, the binary-driven tests and every test that uses the library")
+    }
+    if mutant == 23 && is_docs(p) {
+        return docs_hit(inv, p, mutant)
+    }
+    let is_full = p == "Cargo.toml" || p == "Cargo.lock" || p == "build.rs" || p == "rust-toolchain.toml" || p.starts_with("build_support/") || p.starts_with(".cargo/") || p.starts_with("std/") || p == "tests/all.rs" || p.starts_with("tests/common/") || p.starts_with("tests/fixtures/")
+    if is_full {
+        return full_hit("build inputs and shared test support select every test", mutant)
+    }
+    if top == "crates" && parts.len() >= 3 {
+        let c = parts[1]
+        if contains_str(inv.full_crates, c) && mutant != 7 {
+            return full_hit("crate " + c + " is a path dependency of the root package: every test", mutant)
+        }
+        let mut flt: Vec<string> = Vec::new()
+        if contains_str(inv.members, c) {
+            flt.push("package:" + c)
+        }
+        flt = add_all(flt, dependent_filters(inv, c, mutant))
+        let mut mods = related_modules(inv, p, mutant)
+        // a crate's own documentation is still documentation (a readme the crate embeds is also its doc tests, which the package filter runs)
+        if is_docs(p) && mutant != 11 {
+            mods = add_all(existing_modules(inv, docs_gate_set()), mods)
+        }
+        flt = add_all(flt, modules_to_filters(inv, mods))
+        return hit("crate", false, flt, "crate " + c + ", the members that depend on it and the tests that name it")
+    }
+    if is_docs(p) {
+        return docs_hit(inv, p, mutant)
+    }
+    if top == "src" && parts.len() >= 2 {
+        let stem = src_stem(p)
+        if is_core_src(stem) {
+            return full_hit("src/" + stem + " is the compiler pipeline", mutant)
+        }
+        if !p.ends_with(".rs") {
+            return uncovered(p, mutant)
+        }
+        let mut flt: Vec<string> = ["%lib"]
+        flt = add_all(flt, dependent_filters(inv, "", mutant))
+        if mutant != 1 {
+            let mut mods = sibling_modules(inv, stem)
+            mods = add_all(mods, related_modules(inv, p, mutant))
+            mods = add_all(mods, src_reach_modules(inv, mutant))
+            flt = add_all(flt, modules_to_filters(inv, mods))
+        }
+        // no src/ module is proven library-only, so every change here also reaches the tests that run the binary
+        if mutant != 9 {
+            flt = add_all(flt, binary_filters(inv))
+        }
+        return hit("sibling", false, flt, "src/" + stem + ": lib tests, the members that depend on the library, its siblings, the tests that name it, the library-API and src-walking tests and the binary-driven tests")
+    }
+    if top == "tests" && parts.len() >= 2 {
+        let m = module_of_file(inv, p)
+        let inc = includer_modules(inv, p, mutant)
+        if m != "" {
+            let mut flt: Vec<string> = [m + "::"]
+            flt = add_all(flt, target_filters_of(inv, [m]))
+            flt = add_all(flt, modules_to_filters(inv, inc))
+            return hit("test", false, flt, "a test file selects its own module and the tests that include it")
+        }
+        if p.ends_with(".rs") && parts.len() == 2 {
+            // a top-level file that is no module: a support file other tests include, or a test file HEAD no longer has
+            return hit("test", false, modules_to_filters(inv, inc), "a support file selects the tests that include it; a removed test file selects nothing")
+        }
+        let mut named = related_modules(inv, p, mutant)
+        if is_wj_data(p) {
+            named = add_all(named, walker_modules(inv, mutant))
+        }
+        if named.len() == 0 || mutant == 4 {
+            if mutant == 4 {
+                return hit("test data", false, Vec::new(), "MUTANT: test data dropped")
+            }
+            return hit("test data", true, Vec::new(), "no test names this data: every test")
+        }
+        return hit("test data", false, modules_to_filters(inv, named), "the tests whose source names this data, include it, or walk its corpus")
+    }
+    if parts.len() >= 2 && is_named_dir(top) {
+        let mut named = related_modules(inv, p, mutant)
+        if is_wj_data(p) && top == "examples" {
+            named = add_all(named, walker_modules(inv, mutant))
+        }
+        return hit("named", false, modules_to_filters(inv, named), "the tests whose source names this file or its directory, or compile it")
+    }
+    uncovered(p, mutant)
+}
+
+fn docs_hit(inv: Inventory, p: string, mutant: int) -> Hit {
+    let mut mods: Vec<string> = Vec::new()
+    if mutant != 11 {
+        mods = existing_modules(inv, docs_gate_set())
+    }
+    mods = add_all(mods, related_modules(inv, p, mutant))
+    hit("docs", false, modules_to_filters(inv, mods), "documentation selects the docs gates and the tests that name it")
+}
+
+fn uncovered(p: string, mutant: int) -> Hit {
+    if mutant == 2 {
+        return hit("uncovered", false, Vec::new(), "MUTANT: uncovered path selects none")
+    }
+    hit("uncovered", true, Vec::new(), "no rule covers " + p + ": every test")
+}
+
+fn select(inv: Inventory, changed: Vec<string>, mutant: int) -> Selection {
+    let mut sel = Selection { all: false, filters: Vec::new(), rules: Vec::new(), rule_counts: Vec::new(), rule_first: Vec::new() }
+    for p in changed {
+        let h = rule_for(inv, p, mutant)
+        if h.all {
+            sel.all = true
+        }
+        for f in h.filters {
+            sel.filters = push_unique(sel.filters, f)
+        }
+        sel = note_rule(sel, h.rule + ": " + h.note, p)
+        if !h.all {
+            let walk = dir_walker_modules(inv, p, mutant)
+            if walk.len() > 0 {
+                for f in modules_to_filters(inv, walk) {
+                    sel.filters = push_unique(sel.filters, f)
+                }
+                sel = note_rule(sel, "walkers: the tests that walk " + first_component(p) + "/", p)
+            }
+            let readers = reader_filters(inv, p, mutant)
+            if readers.len() > 0 {
+                for f in readers {
+                    sel.filters = push_unique(sel.filters, f)
+                }
+                sel = note_rule(sel, "readers: the library or member tests that read it at run time", p)
+            }
+        }
+    }
+    if !sel.all && mutant != 19 && inv.always.len() > 0 {
+        for f in modules_to_filters(inv, inv.always) {
+            sel.filters = push_unique(sel.filters, f)
+        }
+        sel = note_rule(sel, "ratchets: the whole-tree ratchets run on every selection", "(any diff)")
+    }
+    sel.filters.sort()
+    sel
+}
+
+// count one more path for the reason line `label`
+fn note_rule(s: Selection, label: string, p: string) -> Selection {
+    let mut sel = s
+    let mut found = -1
+    let mut i = 0
+    while i < sel.rules.len() {
+        if sel.rules[i] == label {
+            found = i as int
+        }
+        i += 1
+    }
+    if found >= 0 {
+        sel.rule_counts[found as usize] = sel.rule_counts[found as usize] + 1
+    } else {
+        sel.rules.push(label)
+        sel.rule_counts.push(1)
+        sel.rule_first.push(p)
+    }
+    sel
+}
+
+// the number of units there are to select: every module, every [[test]] target, the library tests and every member package
+fn total_units(inv: Inventory) -> int {
+    (inv.modules.len() + inv.targets.len() + inv.members.len()) as int + 1
+}
+
+fn selected_units(inv: Inventory, sel: Selection) -> int {
+    if sel.all {
+        return total_units(inv)
+    }
+    sel.filters.len() as int
+}
+
+// A failing test name is covered when everything is selected, or its module (first path segment), target or package is, or it is a lib test
+// and %lib is. Names: `module::test`, `@target::test`, `package:P::path::test`, or `%lib::path::test`.
+fn missed(inv: Inventory, sel: Selection, failed: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    if sel.all {
+        return out
+    }
+    for name in failed {
+        let t = strings.trim(name)
+        if t == "" {
+            continue
+        }
+        let parts = strings.split(t, "::")
+        let first = parts[0]
+        let mut covered = false
+        if first.starts_with("@") || first.starts_with("package:") {
+            covered = contains_str(sel.filters, first)
+        } else if first == "%lib" {
+            covered = contains_str(sel.filters, "%lib")
+        } else if contains_str(inv.modules, first) {
+            covered = contains_str(sel.filters, first + "::")
+        } else {
+            covered = contains_str(sel.filters, "%lib")
+        }
+        if !covered {
+            out.push(t)
+        }
+    }
+    out
+}
+
+fn render(inv: Inventory, sel: Selection, filters_only: bool) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    if sel.all {
+        out.push("ALL")
+    } else {
+        for f in sel.filters {
+            out.push(f)
+        }
+    }
+    if filters_only {
+        return out
+    }
+    let total = total_units(inv)
+    out.push("selected " + selected_units(inv, sel).to_string() + " of " + total.to_string())
+    let mut i = 0
+    while i < sel.rules.len() {
+        out.push("reason: " + sel.rules[i] + " (" + sel.rule_counts[i].to_string() + " path(s), first " + sel.rule_first[i] + ")")
+        i += 1
+    }
+    if sel.rules.len() == 0 {
+        out.push("reason: no changed path")
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The real inventory, from the git tree at HEAD
+
+struct Sh {
+    code: int,
+    out: string,
+}
+
+fn shx(cmd: string) -> Sh {
+    match process.run_with_output("sh", ["-c", cmd]) {
+        Ok(o) => Sh { code: o.status as int, out: o.stdout },
+        Err(_) => Sh { code: 127, out: "" },
+    }
+}
+
+// a git command that must succeed
+fn must(cmd: string) -> Result<string, string> {
+    let r = shx(cmd + " 2>/dev/null")
+    if r.code != 0 {
+        return Err("`" + cmd + "` failed with exit " + r.code.to_string())
+    }
+    Ok(r.out)
+}
+
+// a git grep: exit 1 is "no match"; anything above is a failure
+fn grep_lines(cmd: string) -> Result<Vec<string>, string> {
+    let r = shx(cmd)
+    if r.code > 1 {
+        return Err("`" + cmd + "` failed with exit " + r.code.to_string())
+    }
+    Ok(strings.split_lines(r.out))
+}
+
+// `REV:path` and `REV:path:rest` lines of git grep: (path, rest); path "" when the line has no rev
+fn grep_path(l: string) -> string {
+    match l.find(":") {
+        Some(at) => {
+            let tail = l[(at + 1)..l.len()].to_string()
+            match tail.find(":") {
+                Some(e) => tail[0..e].to_string(),
+                None => tail,
+            }
+        },
+        None => "",
+    }
+}
+
+fn shell_quote(s: string) -> string {
+    "'" + strings.replace(s, "'", "'\\''") + "'"
+}
+
+fn file_module(rel: string, has_test: bool) -> string {
+    // rel is below tests/
+    if !rel.ends_with(".rs") || rel.ends_with(".expected.rs") {
+        return ""
+    }
+    let parts = strings.split(rel, "/")
+    if parts.len() == 1 {
+        let stem = rel[0..rel.len() - 3].to_string()
+        if stem == "all" {
+            return ""
+        }
+        return stem
+    }
+    let mut i = 0
+    while i < parts.len() - 1 {
+        if parts[i].starts_with(".") || parts[i] == "common" || parts[i] == "fixtures" {
+            return ""
+        }
+        i += 1
+    }
+    if !has_test {
+        return ""
+    }
+    let stem = rel[0..rel.len() - 3].to_string()
+    let joined = strings.replace(stem, "/", "__")
+    let mut out = ""
+    for c in strings.chars(joined) {
+        if c.is_alphanumeric() || c == '_' {
+            out = out + c.to_string()
+        } else {
+            out = out + "_"
+        }
+    }
+    out
+}
+
+// `git` for the repository in the working directory, or `git -C DIR`
+fn git_in(repo: string) -> string {
+    if repo == "" {
+        return "git"
+    }
+    "git -C " + shell_quote(repo)
+}
+
+const BINARY_PATTERN: string = "CARGO_BIN_EXE_|cargo_bin\\(|wj_binary\\("
+const LIBAPI_PATTERN: string = "windjammer(::|;)|extern crate windjammer"
+const SRCWALK_PATTERN: string = "\"src\"|src/\\*"
+// a test builds the root crate with cargo: it spawns cargo and finds the crate through CARGO_MANIFEST_DIR (both, in the module or its includes)
+const CARGO_SPAWN_PATTERN: string = "Command::new\\((\"cargo\"|env!\\(\"CARGO\"\\))"
+const MANIFEST_DIR_PATTERN: string = "CARGO_MANIFEST_DIR"
+// a test walks a directory: it lists it (the walker check pairs this with `join("D")` in the same file)
+const WALK_PATTERN: string = "read_dir|[Ww]alk"
+
+// a test is a whole-tree ratchet when it compares the tree against the merge base (directly or through tests/common/ratchet.rs)
+const RATCHET_PATTERN: string = "merge-base|merge_base"
+
+// The whole-tree ratchets and invariants every selection includes, whatever the diff: they read the whole tree (or the docs' promise
+// registry, or pinned counters) and compare it with the merge base or a pin, so a combination of train members can turn them red when no
+// single member's diff reaches them. A declared list; RATCHET_PATTERN finds more.
+fn always_selected() -> Vec<string> {
+    ["architecture", "capability_reachability_test", "platform_cfg_gate_test", "promise_registry_test", "program_analysis_test", "heuristic_surface_test", "std_lowering_table_test", "std_runtime_parity_test", "std_path_capabilities_test"]
+}
+
+// the tests that build the root crate under a feature set no other test uses (a declared list; the patterns above find more)
+fn cargo_builders() -> Vec<string> {
+    ["no_default_features_build_test"]
+}
+
+// the tests that walk a top-level directory, `DIR<TAB>MODULE` (a declared list; `join("DIR")` with WALK_PATTERN finds more)
+fn declared_dir_walkers() -> Vec<string> {
+    ["tests\ttest_key_separator_gate_test", "tests\tfeature_gate_guard_test", "crates\ttoolchain_pin_gate"]
+}
+
+fn intersect(a: Vec<string>, b: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for x in a {
+        if contains_str(b, x) {
+            out.push(x)
+        }
+    }
+    out
+}
+
+// the tests that read src/ as text: ratchets and gates that walk every source file (a declared list; the pattern above finds more)
+fn src_walkers() -> Vec<string> {
+    ["architecture", "git_spawn_gate_test", "bare_name_lookup_ratchet_test", "location_dependence_ratchet_test", "heuristic_surface_test"]
+}
+
+// the modules whose source matches the pattern, directly or through a #[path]-included file that does
+fn modules_matching(g: string, h: string, inv: Inventory, pattern: string, mutant: int) -> Result<Vec<string>, string> {
+    Ok(modules_of_files(inv, files_matching(g, h, "-E", pattern, "tests")?, mutant))
+}
+
+// the source files outside tests/ whose tests run with the library or a member package
+const READER_ROOTS: string = "src 'crates/*/src/*' 'crates/*/tests/*'"
+
+// the files under the roots (shell words) that match, with a grep mode: -E for a pattern, -F for fixed text
+fn files_matching(g: string, h: string, mode: string, pattern: string, roots: string) -> Result<Vec<string>, string> {
+    let mut out: Vec<string> = Vec::new()
+    for l in grep_lines(g + " grep -l " + mode + " -e " + shell_quote(pattern) + " " + h + " -- " + roots)? {
+        let f = grep_path(l)
+        if f != "" {
+            out = push_unique(out, f)
+        }
+    }
+    Ok(out)
+}
+
+// the modules these files are, or are compiled into through #[path]
+fn modules_of_files(inv: Inventory, files: Vec<string>, mutant: int) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for f in files {
+        for x in includer_files(inv, f, mutant) {
+            let m = module_of_file(inv, x)
+            if m != "" {
+                out = push_unique(out, m)
+            }
+        }
+    }
+    out
+}
+
+// the filter whose tests a Rust file outside tests/ runs in: `%lib` for src/, `package:C` for a member crate C ("" for any other, and for
+// a file that is not Rust: a MODULE.md naming a path reads nothing)
+fn source_filter(inv: Inventory, f: string) -> string {
+    if !f.ends_with(".rs") {
+        return ""
+    }
+    let parts = strings.split(f, "/")
+    if parts[0] == "src" {
+        return "%lib"
+    }
+    if parts[0] == "crates" && parts.len() >= 3 && contains_str(inv.members, parts[1]) {
+        return "package:" + parts[1]
+    }
+    ""
+}
+
+// the quoted strings of one line
+fn quoted(line: string) -> Vec<string> {
+    let q = strings.split(line, "\"")
+    let mut out: Vec<string> = Vec::new()
+    let mut i = 1
+    while i < q.len() {
+        out.push(q[i])
+        i += 2
+    }
+    out
+}
+
+// Is path in head's tree? A failing git is an error, never an absent path.
+fn tree_has(g: string, head: string, path: string, mutant: int) -> Result<bool, string> {
+    let cmd = g + " ls-tree " + shell_quote(head) + " -- " + shell_quote(path)
+    if mutant == 28 {
+        let r = shx(cmd + " 2>/dev/null")
+        return Ok(r.code == 0 && strings.trim(r.out) != "")
+    }
+    Ok(strings.trim(must(cmd)?) != "")
+}
+
+fn owner_of_source(f: string) -> string {
+    let parts = strings.split(f, "/")
+    if parts[0] == "crates" && parts.len() >= 2 {
+        return parts[1]
+    }
+    ""
+}
+
+// Does glob pattern `pat` (a Cargo.toml `include` entry or a watched directory) match p?
+fn glob_matches(pat: string, p: string) -> bool {
+    match pat.find("*") {
+        Some(at) => {
+            let prefix = pat[0..at].to_string()
+            // the text after the final `*`
+            let parts = strings.split(pat, "*")
+            let suffix = parts[parts.len() - 1]
+            p.starts_with(prefix) && p.ends_with(suffix)
+        },
+        None => p == pat || p.starts_with(pat + "/"),
+    }
+}
+
+// The files the build compiles in from outside src/ and std/, with the crate each belongs to: the targets of include_str!, include_bytes!, include!
+// and #[path] in src/, build.rs, build_support/ and crates/, every path string that build.rs and build_support/ name, and the root Cargo.toml `include` list.
+fn load_inputs(g: string, head: string, inv: Inventory, mutant: int) -> Result<Inventory, string> {
+    let mut out = inv
+    let h = shell_quote(head)
+    let mut seen: Vec<string> = Vec::new()
+    let files = grep_lines(g + " grep -l -E -e " + shell_quote("include_str!|include_bytes!|include!|#\\[path") + " " + h + " -- src build.rs build_support crates")?
+    let mut all_files: Vec<string> = Vec::new()
+    for l in files {
+        let f = grep_path(l)
+        if f != "" {
+            all_files = push_unique(all_files, f)
+        }
+    }
+    for l in grep_lines(g + " grep -l -F -e '\"' " + h + " -- build.rs build_support")? {
+        let f = grep_path(l)
+        if f != "" {
+            all_files = push_unique(all_files, f)
+        }
+    }
+    for f in all_files {
+        let whole = f == "build.rs" || f.starts_with("build_support/")
+        let lines = strings.split_lines(must(g + " show " + shell_quote(head + ":" + f))?)
+        let owner = owner_of_source(f)
+        let mut i = 0
+        while i < lines.len() {
+            let l = lines[i]
+            let is_macro = l.contains("include_str!") || l.contains("include_bytes!") || l.contains("include!") || l.contains("#[path")
+            if is_macro || whole {
+                let mut cand: Vec<string> = quoted(l)
+                if is_macro && i + 1 < lines.len() {
+                    cand = add_all(cand, quoted(lines[i + 1]))
+                }
+                for s in cand {
+                    if s == "" || s.contains(" ") || s.contains("{") || s.contains("\\") || s.contains("$") || s.contains("*") {
+                        continue
+                    }
+                    if !s.contains("/") && !s.contains(".") {
+                        continue
+                    }
+                    let mut rels: Vec<string> = Vec::new()
+                    rels.push(norm_join("", s))
+                    if !whole {
+                        rels.push(norm_join(dirname(f), s))
+                    }
+                    for r in rels {
+                        if r == "" || (r.starts_with("src/") && r.ends_with(".rs")) || r.starts_with("std/") || r.starts_with("..") || contains_str(seen, r + "\t" + owner) {
+                            continue
+                        }
+                        seen.push(r + "\t" + owner)
+                        if tree_has(g, head, r, mutant)? {
+                            out.inputs.push(r)
+                            out.input_owner.push(owner)
+                            // a mod.rs brings its whole directory
+                            if r.ends_with("/mod.rs") {
+                                out.inputs.push(dirname(r))
+                                out.input_owner.push(owner)
+                            }
+                        }
+                    }
+                }
+            }
+            i += 1
+        }
+    }
+    // the packaging list is a cross-check: what the root manifest ships is compiled in or read at build time
+    let mut in_include = false
+    for l in strings.split_lines(must(g + " show " + shell_quote(head + ":Cargo.toml"))?) {
+        let t = strings.trim(l)
+        if t.starts_with("include") {
+            in_include = true
+        }
+        if in_include {
+            for e in quoted(t) {
+                if e.contains("/") && !e.starts_with("src/") && !e.starts_with("std/") {
+                    out.inputs.push(e)
+                    out.input_owner.push("")
+                }
+            }
+            if t.contains("]") {
+                in_include = false
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn is_build_input(inv: Inventory, p: string) -> bool {
+    let mut i = 0
+    while i < inv.inputs.len() {
+        if glob_matches(inv.inputs[i], p) || covers(inv.inputs[i], p) {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+fn input_owners(inv: Inventory, p: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let mut i = 0
+    while i < inv.inputs.len() {
+        if inv.input_owner[i] != "" && (glob_matches(inv.inputs[i], p) || covers(inv.inputs[i], p)) {
+            out = push_unique(out, inv.input_owner[i])
+        }
+        i += 1
+    }
+    out
+}
+
+// the names a Cargo.toml line refers to as `crates/NAME` or `../NAME` inside a quoted string
+fn crate_refs(line: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for tok in strings.split(line, "\"") {
+        if tok.starts_with("crates/") || tok.starts_with("../") {
+            let parts = strings.split(tok, "/")
+            if parts.len() >= 2 && parts[1] != ".." && parts[1] != "" {
+                out = push_unique(out, parts[1])
+            }
+        }
+    }
+    out
+}
+
+// The root package's crates: the workspace members, and the crates the root manifest names outside the members list (path dependencies,
+// optional, dev and includes), closed over the path dependencies those crates have themselves.
+fn load_crates(g: string, head: string, inv: Inventory) -> Result<Inventory, string> {
+    let mut out = inv
+    let manifest = must(g + " show " + shell_quote(head + ":Cargo.toml"))?
+    let mut in_members = false
+    let mut refs: Vec<string> = Vec::new()
+    for l in strings.split_lines(manifest) {
+        let t = strings.trim(l)
+        if t.starts_with("members") {
+            in_members = true
+        }
+        if in_members {
+            for c in crate_refs(t) {
+                out.members = push_unique(out.members, c)
+            }
+            if t.ends_with("]") || t.contains("]") {
+                in_members = false
+            }
+        } else {
+            for c in crate_refs(t) {
+                refs = push_unique(refs, c)
+            }
+        }
+    }
+    // each member's path dependencies on the root package (`../..`) and on other members: `MEMBER<TAB>DEP`
+    for m in out.members {
+        let sub = shx(g + " show " + shell_quote(head + ":crates/" + m + "/Cargo.toml") + " 2>/dev/null")
+        if sub.code != 0 {
+            continue
+        }
+        for l in strings.split_lines(sub.out) {
+            let t = strings.trim(l)
+            if !t.contains("{") || !t.contains("path") {
+                continue
+            }
+            for q in quoted(t) {
+                if q == "../.." || q == "../../" {
+                    out.deps = push_unique(out.deps, m + "\t")
+                }
+            }
+            for d in crate_refs(t) {
+                if contains_str(out.members, d) && d != m {
+                    out.deps = push_unique(out.deps, m + "\t" + d)
+                }
+            }
+        }
+    }
+    let mut i = 0
+    while i < refs.len() {
+        let c = refs[i]
+        out.full_crates = push_unique(out.full_crates, c)
+        let sub = shx(g + " show " + shell_quote(head + ":crates/" + c + "/Cargo.toml") + " 2>/dev/null")
+        if sub.code == 0 {
+            for l in strings.split_lines(sub.out) {
+                if l.contains("path") {
+                    for d in crate_refs(strings.trim(l)) {
+                        refs = push_unique(refs, d)
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    Ok(out)
+}
+
+fn git_inventory(g: string, head: string, changed: Vec<string>, mutant: int) -> Result<Inventory, string> {
+    let h = shell_quote(head)
+    let mut tests_with: Vec<string> = Vec::new()
+    for l in grep_lines(g + " grep -l -F -e '#[test]' " + h + " -- tests")? {
+        // lines are `REV:tests/x.rs`
+        match l.find(":tests/") {
+            Some(at) => { tests_with.push(l[(at + 7)..l.len()].to_string()) },
+            None => {},
+        }
+    }
+    let mut inv = empty_inventory()
+    for l in strings.split_lines(must(g + " ls-tree -r --name-only " + h + " -- tests")?) {
+        if !l.starts_with("tests/") {
+            continue
+        }
+        let rel = l[6..l.len()].to_string()
+        let m = file_module(rel, contains_str(tests_with, rel))
+        if m != "" {
+            inv.modules.push(m)
+            inv.module_files.push(l)
+        }
+    }
+    // [[test]] targets: `name = "x"` and `path = "tests/x.rs"` under a `[[test]]` header
+    let mut in_test = false
+    let mut cur_name = ""
+    for l in strings.split_lines(must(g + " show " + shell_quote(head + ":Cargo.toml"))?) {
+        let t = strings.trim(l)
+        if t.starts_with("[") {
+            in_test = t == "[[test]]"
+            cur_name = ""
+        } else if in_test && t.starts_with("name") {
+            cur_name = strings.trim(strings.replace(strings.split(t, "=")[1], "\"", ""))
+        } else if in_test && t.starts_with("path") && cur_name != "" {
+            inv.targets.push(cur_name)
+            inv.target_files.push(strings.trim(strings.replace(strings.split(t, "=")[1], "\"", "")))
+        }
+    }
+    inv = load_crates(g, head, inv)?
+    if mutant == 7 {
+        inv.full_crates = Vec::new()
+    }
+    // #[path = "..."] edges: the file that has the attribute, and the normalized file it names
+    for l in grep_lines(g + " grep -n -F -e '#[path' " + h + " -- tests")? {
+        let file = grep_path(l)
+        let q = strings.split(l, "\"")
+        if file != "" && q.len() >= 3 {
+            inv.includers.push(file)
+            inv.included.push(norm_join(dirname(file), q[1]))
+        }
+    }
+    // the modules that drive the wj binary, use the library API, or read src/ as text: the files that match, and everything that includes such a file
+    inv.binary = modules_matching(g, h, inv, BINARY_PATTERN, mutant)?
+    inv.libapi = modules_matching(g, h, inv, LIBAPI_PATTERN, mutant)?
+    inv.srcwalk = add_all(existing_modules(inv, src_walkers()), modules_matching(g, h, inv, SRCWALK_PATTERN, mutant)?)
+    let builds = intersect(modules_matching(g, h, inv, CARGO_SPAWN_PATTERN, mutant)?, modules_matching(g, h, inv, MANIFEST_DIR_PATTERN, mutant)?)
+    inv.cargobuild = add_all(existing_modules(inv, cargo_builders()), builds)
+    inv.always = add_all(existing_modules(inv, always_selected()), modules_matching(g, h, inv, RATCHET_PATTERN, mutant)?)
+    // the walkers of each top-level directory a changed path lies under
+    let walking = files_matching(g, h, "-E", WALK_PATTERN, "tests")?
+    let walking_src = files_matching(g, h, "-E", WALK_PATTERN, READER_ROOTS)?
+    let mut dirs: Vec<string> = Vec::new()
+    for p in changed {
+        if strings.split(p, "/").len() >= 2 {
+            dirs = push_unique(dirs, first_component(p))
+        }
+    }
+    for d in dirs {
+        for line in declared_dir_walkers() {
+            let w = strings.split(line, "\t")
+            if w[0] == d && contains_str(inv.modules, w[1]) {
+                inv.walkers = push_unique(inv.walkers, line)
+            }
+        }
+        // the same file joins D and lists it; the modules that are that file or include it
+        let joins = files_matching(g, h, "-F", "join(\"" + d + "\")", "tests")?
+        for m in modules_of_files(inv, intersect(joins, walking), mutant) {
+            inv.walkers = push_unique(inv.walkers, d + "\t" + m)
+        }
+        // the library and member code that walks D
+        let src_joins = files_matching(g, h, "-F", "join(\"" + d + "\")", READER_ROOTS)?
+        for f in intersect(src_joins, walking_src) {
+            let flt = source_filter(inv, f)
+            if flt != "" {
+                inv.dir_readers = push_unique(inv.dir_readers, d + "\t" + flt)
+            }
+        }
+    }
+    inv = load_inputs(g, head, inv, mutant)?
+    // the mention index, only for the tokens the changed paths ask for
+    let mut asked: Vec<string> = Vec::new()
+    for p in changed {
+        let top = first_component(p)
+        if top == "tests" || top == "src" || top == "crates" || is_named_dir(top) || is_docs(p) {
+            for t in mention_tokens(p, mutant) {
+                asked = push_unique(asked, t)
+            }
+        }
+    }
+    // the library and member code that names a changed path
+    for tok in changed {
+        for f in files_matching(g, h, "-F", tok, READER_ROOTS)? {
+            let flt = source_filter(inv, f)
+            if flt != "" {
+                inv.readers = push_unique(inv.readers, tok + "\t" + flt)
+            }
+        }
+    }
+    if mutant == 5 {
+        return Ok(inv)
+    }
+    for tok in asked {
+        for l in grep_lines(g + " grep -l -F -e " + shell_quote(tok) + " " + h + " -- tests")? {
+            let path = grep_path(l)
+            if path == "" {
+                continue
+            }
+            // a hit in a support file belongs to the tests that include it
+            let mut mods: Vec<string> = Vec::new()
+            let own = module_of_file(inv, path)
+            if own != "" {
+                mods.push(own)
+            }
+            if own == "" || contains_str(inv.included, path) {
+                for x in includer_files(inv, path, mutant) {
+                    let m = module_of_file(inv, x)
+                    if m != "" {
+                        mods = push_unique(mods, m)
+                    }
+                }
+            }
+            for m in mods {
+                inv.mentions.push(tok + "\t" + m)
+            }
+        }
+    }
+    Ok(inv)
+}
+
+// The paths BASE...HEAD changed: the diff from `git merge-base BASE HEAD`. An unresolvable BASE or HEAD, or any failing git, is an error.
+fn changed_files(g: string, base: string, head: string, mutant: int) -> Result<Vec<string>, string> {
+    let mut out: Vec<string> = Vec::new()
+    if mutant == 6 {
+        // planted break: the exit status is dropped, so a failure is an empty diff
+        for l in strings.split_lines(shx(g + " diff --name-only --no-renames " + shell_quote(base) + " " + shell_quote(head)).out) {
+            let t = strings.trim(l)
+            if t != "" {
+                out.push(t)
+            }
+        }
+        return Ok(out)
+    }
+    must(g + " rev-parse --verify --quiet " + shell_quote(head + "^{commit}"))?
+    must(g + " rev-parse --verify --quiet " + shell_quote(base + "^{commit}"))?
+    let mb = strings.trim(must(g + " merge-base " + shell_quote(base) + " " + shell_quote(head))?)
+    // a rename is a deletion and an addition: the old path is what the tests that name it name
+    let renames = if mutant == 20 { " -M" } else { " --no-renames" }
+    for l in strings.split_lines(must(g + " diff --name-only" + renames + " " + shell_quote(mb) + " " + shell_quote(head))?) {
+        let t = strings.trim(l)
+        if t != "" {
+            out.push(t)
+        }
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Fixtures: scripts/wj/select_tests_fixtures/inventory.txt (`module NAME FILE`, `target NAME FILE`, `mention TOKEN MODULE`,
+// `include INCLUDER_FILE INCLUDED_FILE`, `binary MODULE`, `libapi MODULE`, `srcwalk MODULE`, `cargobuild MODULE`, `walker DIR MODULE`, `always MODULE`, `input PATH OWNER|-`, `fullcrate CRATE`, `member CRATE`,
+// `dep MEMBER DEP|-`, `reader TOKEN FILTER`, `dirreader DIR FILTER`)
+// and cases.txt (blocks separated by `---`: `name:`, `changed:` lines, then `expect:` ALL, NONE or comma-separated filters,
+// and optionally `failed:` NAME and `covered:` yes|no for the replay check).
+
+const FIXTURE_DIR: string = "scripts/wj/select_tests_fixtures"
+
+fn load_inventory(path: string) -> Inventory {
+    let mut inv = empty_inventory()
+    for l in strings.split_lines(fs.read_to_string(path) ?? "") {
+        let w = strings.split_whitespace(l)
+        if w.len() == 3 && w[0] == "module" {
+            inv.modules.push(w[1])
+            inv.module_files.push(w[2])
+        } else if w.len() == 3 && w[0] == "target" {
+            inv.targets.push(w[1])
+            inv.target_files.push(w[2])
+        } else if w.len() == 3 && w[0] == "mention" {
+            inv.mentions.push(w[1] + "\t" + w[2])
+        } else if w.len() == 3 && w[0] == "include" {
+            inv.includers.push(w[1])
+            inv.included.push(w[2])
+        } else if w.len() == 2 && w[0] == "binary" {
+            inv.binary.push(w[1])
+        } else if w.len() == 2 && w[0] == "fullcrate" {
+            inv.full_crates.push(w[1])
+        } else if w.len() == 2 && w[0] == "member" {
+            inv.members.push(w[1])
+        } else if w.len() == 2 && w[0] == "libapi" {
+            inv.libapi.push(w[1])
+        } else if w.len() == 2 && w[0] == "srcwalk" {
+            inv.srcwalk.push(w[1])
+        } else if w.len() == 2 && w[0] == "always" {
+            inv.always.push(w[1])
+        } else if w.len() == 2 && w[0] == "cargobuild" {
+            inv.cargobuild.push(w[1])
+        } else if w.len() == 3 && w[0] == "walker" {
+            inv.walkers.push(w[1] + "\t" + w[2])
+        } else if w.len() == 3 && w[0] == "dep" {
+            inv.deps.push(w[1] + "\t" + (if w[2] == "-" { "" } else { w[2] }))
+        } else if w.len() == 3 && w[0] == "reader" {
+            inv.readers.push(w[1] + "\t" + w[2])
+        } else if w.len() == 3 && w[0] == "dirreader" {
+            inv.dir_readers.push(w[1] + "\t" + w[2])
+        } else if w.len() == 3 && w[0] == "input" {
+            inv.inputs.push(w[1])
+            inv.input_owner.push(if w[2] == "-" { "" } else { w[2] })
+        }
+    }
+    inv
+}
+
+struct Case {
+    name: string,
+    changed: Vec<string>,
+    expect: string,
+    failed: Vec<string>,
+    covered: string,
+}
+
+fn load_cases(path: string) -> Vec<Case> {
+    let mut out: Vec<Case> = Vec::new()
+    let mut cur = Case { name: "", changed: Vec::new(), expect: "", failed: Vec::new(), covered: "" }
+    let mut open = false
+    for l in strings.split_lines((fs.read_to_string(path) ?? "") + "\n---") {
+        let t = strings.trim(l)
+        if t == "---" {
+            if open {
+                out.push(cur)
+            }
+            cur = Case { name: "", changed: Vec::new(), expect: "", failed: Vec::new(), covered: "" }
+            open = false
+        } else if t.starts_with("name:") {
+            cur.name = strings.trim(t[5..t.len()].to_string())
+            open = true
+        } else if t.starts_with("changed:") {
+            cur.changed.push(strings.trim(t[8..t.len()].to_string()))
+        } else if t.starts_with("expect:") {
+            cur.expect = strings.trim(t[7..t.len()].to_string())
+        } else if t.starts_with("failed:") {
+            cur.failed.push(strings.trim(t[7..t.len()].to_string()))
+        } else if t.starts_with("covered:") {
+            cur.covered = strings.trim(t[8..t.len()].to_string())
+        }
+    }
+    out
+}
+
+fn selection_text(sel: Selection) -> string {
+    if sel.all {
+        return "ALL"
+    }
+    if sel.filters.len() == 0 {
+        return "NONE"
+    }
+    strings.join(sel.filters, ",")
+}
+
+// Why the fixture set in dir cannot be used (a file missing, unreadable or empty, or no case loaded), or "" when it can:
+// a selftest that loads nothing must fail, not pass with zero checks.
+fn fixture_refusal(dir: string, mutant: int) -> string {
+    if mutant == 29 {
+        return ""
+    }
+    for f in ["inventory.txt", "cases.txt", "repo.txt"] {
+        let path = dir + "/" + f
+        match fs.read_to_string(path) {
+            Ok(t) => {
+                if strings.trim(t) == "" {
+                    return path + " is empty"
+                }
+            },
+            Err(_) => { return path + " cannot be read" },
+        }
+    }
+    if load_cases(dir + "/cases.txt").len() == 0 {
+        return dir + "/cases.txt has no cases"
+    }
+    ""
+}
+
+// the number of failing checks of the guards: the fixture-set refusal and the declared-module check
+fn run_guard_checks(mutant: int, quiet: bool) -> int {
+    let mut bad = 0
+    if fixture_refusal(FIXTURE_DIR + "/no-such-dir", mutant) == "" {
+        bad += 1
+        if !quiet {
+            println("FAIL guard: a fixture directory with no files was not refused")
+        }
+    } else if !quiet {
+        println("ok   guard: an empty fixture set is refused")
+    }
+    // every declared name is missing from an empty tests/; take one away from a full one and it alone is reported
+    let names = missing_declared(empty_inventory(), mutant)
+    let mut inv = empty_inventory()
+    if names.len() > 0 {
+        let mut i = 1
+        while i < names.len() {
+            inv.modules.push(names[i])
+            i += 1
+        }
+    }
+    let gone = missing_declared(inv, mutant)
+    if names.len() == 0 || gone.len() != 1 || gone[0] != names[0] {
+        bad += 1
+        if !quiet {
+            println("FAIL guard: a declared module missing from tests/ was not reported")
+        }
+    } else if !quiet {
+        println("ok   guard: a declared module missing from tests/ is reported")
+    }
+    bad
+}
+
+// the number of failing checks
+fn run_fixtures(mutant: int, quiet: bool) -> int {
+    let refusal = fixture_refusal(FIXTURE_DIR, mutant)
+    if refusal != "" {
+        println("FAIL fixtures: " + refusal)
+        return 1
+    }
+    let inv = load_inventory(FIXTURE_DIR + "/inventory.txt")
+    let cases = load_cases(FIXTURE_DIR + "/cases.txt")
+    let mut bad = run_guard_checks(mutant, quiet)
+    for c in cases {
+        let sel = select(inv, c.changed, mutant)
+        let got = selection_text(sel)
+        let mut want_parts: Vec<string> = Vec::new()
+        for x in strings.split(c.expect, ",") {
+            want_parts.push(strings.trim(x))
+        }
+        want_parts.sort()
+        let want = strings.join(want_parts, ",")
+        if got != want {
+            bad += 1
+            if !quiet {
+                println("FAIL " + c.name + ": selected " + got + ", expected " + want)
+            }
+        } else if !quiet {
+            println("ok   " + c.name)
+        }
+        if c.covered != "" {
+            let miss = missed(inv, sel, c.failed)
+            let is_cov = if miss.len() == 0 { "yes" } else { "no" }
+            if is_cov != c.covered {
+                bad += 1
+                if !quiet {
+                    println("FAIL " + c.name + " (replay): covered " + is_cov + ", expected " + c.covered)
+                }
+            } else if !quiet {
+                println("ok   " + c.name + " (replay)")
+            }
+        }
+    }
+    bad += run_git_fixtures(mutant, quiet)
+    if !quiet {
+        println("fixtures: " + cases.len().to_string() + " cases and " + (git_cases().len() + 3).to_string() + " git-backed cases, " + bad.to_string() + " failing check(s), mutant " + mutant.to_string())
+    }
+    bad
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Git-backed fixtures: a temporary repository with a handful of tests, so `git_inventory` and `changed_files` run for real
+// (inventory.txt feeds the rules a canned inventory and cannot see a broken index or a swallowed git error).
+
+/// wj-taint: sanitizer
+/// A fixture file path from repo.txt (file contents): only a relative path of plain segments is accepted; anything else is "" and skipped.
+fn fixture_rel(name: string) -> string {
+    if name == "" || name.starts_with("/") || name.contains("\\") || name.contains("'") {
+        return ""
+    }
+    for seg in strings.split(name, "/") {
+        if seg == "" || seg == "." || seg == ".." {
+            return ""
+        }
+    }
+    name
+}
+
+// Build the fixture repository from repo.txt (blocks `=== PATH` then the file's lines) in a fresh temporary directory, with one commit; its path, or "".
+fn build_fixture_repo() -> string {
+    let made = shx("mktemp -d " + shell_quote(env.get_or("TMPDIR", "/tmp") + "/select_tests.XXXXXX"))
+    let d = strings.trim(made.out)
+    if made.code != 0 || d == "" {
+        println("fixture repo: mktemp failed " + made.code.to_string())
+        return ""
+    }
+    let mut path = ""
+    let mut body = ""
+    for l in strings.split_lines((fs.read_to_string(FIXTURE_DIR + "/repo.txt") ?? "") + "\n=== ") {
+        if l.starts_with("=== ") {
+            if path != "" {
+                let _ = fs.create_dir_all(d + "/" + dirname(path))
+                let _ = fs.write(d + "/" + path, body)
+            }
+            path = fixture_rel(strings.trim(l[4..l.len()].to_string()))
+            body = ""
+        } else {
+            body = body + l + "\n"
+        }
+    }
+    let git = "cd " + shell_quote(d) + " && git init -q . && git config user.name t && git config user.email t@example.invalid && git config commit.gpgsign false && git add -A && git commit -q -m base"
+    let r = shx(git + " 2>&1")
+    if r.code != 0 {
+        println("fixture repo: " + r.out)
+        return ""
+    }
+    d
+}
+
+// a commit on top of `base` that appends a line to each file (or renames it: `OLD>NEW`); its sha
+fn probe_commit(repo: string, base: string, files: Vec<string>) -> string {
+    let mut t = "cd " + shell_quote(repo) + " && git checkout -q -f " + base + " && "
+    for f in files {
+        let mv = strings.split(f, ">")
+        if mv.len() == 2 {
+            t = t + "git mv " + shell_quote(mv[0]) + " " + shell_quote(mv[1]) + " && "
+        } else {
+            t = t + "echo probe >> " + shell_quote(f) + " && "
+        }
+    }
+    t = t + "git commit -q -a -m probe && git rev-parse HEAD"
+    strings.trim(shx(t).out)
+}
+
+fn git_selection(repo: string, base: string, head: string, mutant: int) -> string {
+    let g = git_in(repo)
+    let changed = match changed_files(g, base, head, mutant) {
+        Ok(c) => c,
+        Err(e) => { return "ERROR" },
+    }
+    let inv = match git_inventory(g, head, changed, mutant) {
+        Ok(i) => i,
+        Err(e) => { return "ERROR" },
+    }
+    selection_text(select(inv, changed, mutant))
+}
+
+// (changed file, or `OLD>NEW` for a rename; expected selection); the selection text is ALL, NONE, ERROR or the sorted comma-joined filters
+fn git_cases() -> Vec<string> {
+    [
+        "src/foo/x.rs|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::,ratchet_base_test::,promise_registry_test::,package:lsp,package:mcp",
+        "tools/gate/claims.rs|@gate_test,gate_test::,package:mcp,architecture::,ratchet_base_test::,promise_registry_test::",
+        ".github/workflows/ci.yml|ALL",
+        ".github/actions/setup/action.yml|ALL",
+        "scripts/ci/shard.sh|ALL",
+        "src/help/text.md|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::,ratchet_base_test::,promise_registry_test::,package:lsp,package:mcp",
+        "tests/support_file.rs|includer_test::,support_file::,walks_tests_gate_test::,architecture::,ratchet_base_test::,promise_registry_test::",
+        "crates/wk/lib.rs|ALL",
+        "crates/wkdep/lib.rs|ALL",
+        "crates/lone/lib.rs|crate_pins_test::,package:lone,architecture::,ratchet_base_test::,promise_registry_test::",
+        "crates/outside/lib.rs|crate_pins_test::,architecture::,ratchet_base_test::,promise_registry_test::",
+        "crates/lsp/lib.rs|crate_pins_test::,package:lsp,package:mcp,architecture::,ratchet_base_test::,promise_registry_test::",
+        "crates/mcp/lib.rs|crate_pins_test::,package:mcp,architecture::,ratchet_base_test::,promise_registry_test::",
+        "src/aa.rs|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::,ratchet_base_test::,promise_registry_test::,package:lsp,package:mcp",
+        "docs/t.md|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::,ratchet_base_test::,promise_registry_test::,package:lsp,package:mcp",
+        "tools/t/y.rs|%lib,architecture::,builds_lib_test::,names_bb_test::,names_foo_test::,runs_b_test::,runs_wj_test::,ratchet_base_test::,promise_registry_test::,package:lsp,package:mcp",
+        "tests/chain_leaf.rs|chain_leaf::,chain_mid::,chain_top_test::,walks_tests_gate_test::,architecture::,ratchet_base_test::,promise_registry_test::",
+        "docs.md|agent_docs_test::,architecture::,book_test::,ratchet_base_test::,promise_registry_test::",
+        "scripts/x.sh|%lib,architecture::,promise_registry_test::,ratchet_base_test::",
+        "tools/old.cfg>tools/new.cfg|names_cfg_test::,architecture::,promise_registry_test::,ratchet_base_test::",
+    ]
+}
+
+// the number of failing checks of the git-backed fixtures
+fn run_git_fixtures(mutant: int, quiet: bool) -> int {
+    let repo = build_fixture_repo()
+    if repo == "" {
+        if !quiet {
+            println("FAIL git fixtures: the temporary repository could not be built")
+        }
+        return 1
+    }
+    let base = strings.trim(shx("cd " + shell_quote(repo) + " && git rev-parse HEAD").out)
+    let mut bad = 0
+    for c in git_cases() {
+        let w = strings.split(c, "|")
+        let head = probe_commit(repo, base, [w[0]])
+        let got = git_selection(repo, base, head, mutant)
+        let mut want_parts: Vec<string> = Vec::new()
+        for x in strings.split(w[1], ",") {
+            want_parts.push(x)
+        }
+        want_parts.sort()
+        let want = strings.join(want_parts, ",")
+        if got != want {
+            bad += 1
+            if !quiet {
+                println("FAIL git " + w[0] + ": selected " + got + ", expected " + want)
+            }
+        } else if !quiet {
+            println("ok   git " + w[0])
+        }
+    }
+    // a BASE git cannot resolve must be an error, never an empty selection
+    let head = probe_commit(repo, base, ["src/foo.rs"])
+    let bad_base = git_selection(repo, "deadbeefdeadbeef", head, mutant)
+    if bad_base != "ERROR" {
+        bad += 1
+        if !quiet {
+            println("FAIL git bad BASE: selected " + bad_base + ", expected ERROR")
+        }
+    } else if !quiet {
+        println("ok   git bad BASE")
+    }
+    // a git that fails while the inventory asks whether a path exists is an error, never an absent path
+    match tree_has(git_in(repo), "deadbeefdeadbeef", "docs.md", mutant) {
+        Err(_) => {
+            if !quiet {
+                println("ok   git tree lookup error")
+            }
+        },
+        Ok(_) => {
+            bad += 1
+            if !quiet {
+                println("FAIL git tree lookup error: read as a plain answer, expected an error")
+            }
+        },
+    }
+    // a BASE that is not an ancestor: the diff is against the merge-base, so only the head's own change shows
+    let other = probe_commit(repo, base, ["docs.md"])
+    let side = git_selection(repo, other, head, mutant)
+    let direct = git_selection(repo, base, head, mutant)
+    if side != direct {
+        bad += 1
+        if !quiet {
+            println("FAIL git merge-base: selected " + side + ", expected " + direct)
+        }
+    } else if !quiet {
+        println("ok   git merge-base")
+    }
+    shx("rm -rf " + shell_quote(repo))
+    bad
+}
+
+fn selftest(mutant_arg: string) -> int {
+    if mutant_arg == "" {
+        let bad = run_fixtures(0, false)
+        if bad > 0 {
+            return 1
+        }
+        println("selftest ok")
+        return 0
+    }
+    // must-fail: every planted break must turn at least one fixture red
+    let mut which: Vec<int> = Vec::new()
+    if mutant_arg == "all" {
+        let mut m = 1
+        while m <= MUTANTS {
+            which.push(m)
+            m += 1
+        }
+    } else {
+        which.push(mutant_arg.parse::<int>().unwrap_or(0))
+    }
+    let mut survived = 0
+    for m in which {
+        if m < 1 || m > MUTANTS {
+            println("unknown mutant " + m.to_string())
+            return 2
+        }
+        let bad = run_fixtures(m, true)
+        if bad == 0 {
+            println("mutant " + m.to_string() + ": SURVIVED (no fixture went red)")
+            survived += 1
+        } else {
+            println("mutant " + m.to_string() + ": caught by " + bad.to_string() + " check(s)")
+        }
+    }
+    if survived > 0 {
+        return 1
+    }
+    println("must-fail ok: every planted break turned a fixture red")
+    0
+}
+
+fn arg_value(args: Vec<string>, name: string, default: string) -> string {
+    let mut i = 1
+    while i + 1 < args.len() {
+        if args[i] == name {
+            return args[i + 1]
+        }
+        i += 1
+    }
+    default
+}
+
+fn has_flag(args: Vec<string>, name: string) -> bool {
+    contains_str(args, name)
+}
+
+// positional arguments: those that are not an option or an option's value
+fn positionals(args: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let mut i = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "--failed" || a == "--mutant" {
+            i += 2
+        } else if a.starts_with("--") {
+            i += 1
+        } else {
+            out.push(a)
+            i += 1
+        }
+    }
+    out
+}
+
+fn main() {
+    let args = env.args()
+    let pos = positionals(args)
+    if has_flag(args, "--selftest") {
+        process.exit(selftest(arg_value(args, "--mutant", "")))
+    }
+    if pos.len() != 2 {
+        println("usage: select_tests.wj BASE HEAD [--filters] | --replay BASE HEAD --failed NAME,NAME | --selftest [--mutant N|all]")
+        process.exit(2)
+    }
+    let base = pos[0]
+    let head = pos[1]
+    let g = git_in("")
+    let changed = match changed_files(g, base, head, 0) {
+        Ok(c) => c,
+        Err(e) => {
+            println("select_tests: " + e)
+            process.exit(2)
+            Vec::new()
+        },
+    }
+    let inv = match git_inventory(g, head, changed, 0) {
+        Ok(i) => i,
+        Err(e) => {
+            println("select_tests: " + e)
+            process.exit(2)
+            empty_inventory()
+        },
+    }
+    let gone = missing_declared(inv, 0)
+    if gone.len() > 0 {
+        println("select_tests: declared test module(s) not in tests/ at " + head + ": " + strings.join(gone, ", ") + " (update the declared lists)")
+        process.exit(2)
+    }
+    let sel = select(inv, changed, 0)
+    if has_flag(args, "--replay") {
+        let failed = strings.split(arg_value(args, "--failed", ""), ",")
+        let miss = missed(inv, sel, failed)
+        println("replay " + base + ".." + head + ": " + failed.len().to_string() + " failing test(s), " + miss.len().to_string() + " not selected, " + selection_text(sel))
+        for m in miss {
+            println("MISSED " + m)
+        }
+        process.exit(if miss.len() == 0 { 0 } else { 1 })
+    }
+    for l in render(inv, sel, has_flag(args, "--filters")) {
+        println(l)
+    }
+}

@@ -1,6 +1,6 @@
 //! The fake backend: CPU memory, no GPU. It emulates what the gates need to see: the 256-byte padded
 //! row readback, handle bookkeeping, validation. Compute passes run built-in programs chosen by entry
-//! point name (it cannot execute WGSL): `iota_u32` and `double_u32`, both over binding (0,0).
+//! point name (it cannot execute WGSL): `iota_u32`, `double_u32` and the G3 strand step, all over binding (0,0).
 //! Render passes apply their clear values to the color and depth targets.
 
 //! The fake backend: CPU memory, no GPU, test-only (it is not on the Windjammer surface). It emulates what
@@ -23,6 +23,8 @@ pub enum FakeProgram {
     IotaU32,
     /// word i = word i * 2 (wrapping)
     DoubleU32,
+    /// G3 strand step over 16-byte `vec4<f32>` points: p -> (p.y + p.z, p.x * 2, -p.w, p.x - p.z), each lane one f32 op.
+    StrandStepVec4F32,
 }
 
 /// What a registered entry point is.
@@ -77,6 +79,8 @@ impl FakeBackend {
             backend: "fake".to_string(),
             driver: "wj-gpu fake".to_string(),
             kind: DeviceKind::Discrete,
+            vendor: 0,
+            device: 0,
         })
     }
 
@@ -324,9 +328,16 @@ impl Backend for FakeBackend {
                         .and_then(|v| v.checked_add(threads))
                         .ok_or_else(|| format!("dispatch of {:?} workgroups overflows the u64 thread count", d))?;
                 }
-                let buf = self.buffers.get_mut(&target).ok_or("compute target buffer is not live")?;
-                let words = (buf.len() / 4) as u64;
-                let n = words.min(threads) as usize;
+                let buf = self
+                    .buffers
+                    .get_mut(&target)
+                    .ok_or("compute target buffer is not live")?;
+                let element = if program == FakeProgram::StrandStepVec4F32 {
+                    16
+                } else {
+                    4
+                };
+                let n = ((buf.len() / element) as u64).min(threads) as usize;
                 match program {
                     FakeProgram::IotaU32 => {
                         for i in 0..n {
@@ -338,6 +349,22 @@ impl Backend for FakeBackend {
                             let at = i * 4;
                             let v = u32::from_le_bytes([buf[at], buf[at + 1], buf[at + 2], buf[at + 3]]);
                             buf[at..at + 4].copy_from_slice(&v.wrapping_mul(2).to_le_bytes());
+                        }
+                    }
+                    FakeProgram::StrandStepVec4F32 => {
+                        for point in buf.as_chunks_mut::<16>().0.iter_mut().take(n) {
+                            let lane = |k: usize| {
+                                f32::from_le_bytes([
+                                    point[k * 4],
+                                    point[k * 4 + 1],
+                                    point[k * 4 + 2],
+                                    point[k * 4 + 3],
+                                ])
+                            };
+                            let (x, y, z, w) = (lane(0), lane(1), lane(2), lane(3));
+                            for (k, v) in [y + z, x * 2.0, -w, x - z].iter().enumerate() {
+                                point[k * 4..k * 4 + 4].copy_from_slice(&v.to_le_bytes());
+                            }
                         }
                     }
                 }

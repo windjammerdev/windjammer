@@ -1,0 +1,30 @@
+// A helper that stores is not pure. `count` changes the caller's vector; the same statement then passes a fresh vector
+// of untyped literals to `get`, whose guard leaves the unit for the walker's retag, and the statement runs again. Had
+// `count` been inlined (mutant `purestore`), its store would happen twice on each such exit.
+// `hits` starts with a typed value: an untyped first element would make the guard on `hits` leave before the store.
+fn count(hits: Vec<int>) -> int {
+    hits[0] += 1
+    1
+}
+
+fn get(v: Vec<float>, i: int) -> float {
+    v[i as usize]
+}
+
+fn main() {
+    let mut hits: Vec<int> = []
+    hits.push(0 as int)
+    let mut n = 0
+    let mut r = 0
+    while r < 3 {
+        let mut w: Vec<float> = Vec::new()
+        w.push(1.5)
+        let mut c = 0
+        while c < 1000 {
+            n += count(hits) + get(w, 0) as int
+            c += 1
+        }
+        r += 1
+    }
+    println("${n} ${hits[0]}")
+}
