@@ -251,6 +251,22 @@ pub fn env_read_all() {
     seal_environment();
     check(&EffectKind::EnvRead, Some("*"));
 }
+/// One call of SQLite's authorizer, which `db.rs` installs on every SQLite connection: a statement that opens another
+/// database file (`ATTACH`, `VACUUM INTO`) asks for it as [`db_open`] does (`sqlite_statement_use`). A denial stops the
+/// process like every check; `false` refuses the statement (SQLite reports it as not authorized).
+#[cfg_attr(not(feature = "db"), allow(dead_code))]
+pub(crate) fn db_statement(action: i32, arg1: Option<&str>, arg2: Option<&str>) -> bool {
+    use crate::caps_core::scope_match::{sqlite_statement_use, SqlFileUse};
+    match sqlite_statement_use(action, arg1, arg2) {
+        SqlFileUse::Free => true,
+        SqlFileUse::Write(file) => {
+            fs_write(file);
+            true
+        }
+        SqlFileUse::Refused => false,
+    }
+}
+
 /// A database connection string: a `postgres://` URL is a network connection, anything else a file.
 pub fn db_open(url: &str) {
     if url.starts_with("postgres://") || url.starts_with("postgresql://") {

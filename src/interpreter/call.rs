@@ -593,6 +593,7 @@ impl Interpreter {
         };
         Some(self.eval_args(rest, Some(&f), true).and_then(|args| {
             self.prepare_arg_moves(&f, rest, 0);
+            self.prepare_recv_move(&f, object);
             self.call_user_method(&f, recv, Some(place), args)
         }))
     }
@@ -1125,6 +1126,7 @@ impl Interpreter {
         }
         if let Some(f) = user {
             self.prepare_arg_moves(&f, arguments, 0);
+            self.prepare_recv_move(&f, object);
             return self.call_user_method(&f, recv, place, args);
         }
         let r = self.call_builtin_method(recv, place, method, args)?;
