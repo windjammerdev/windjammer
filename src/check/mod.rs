@@ -37,6 +37,8 @@ pub(crate) use semantic::visit;
 pub mod watch;
 pub mod widths;
 
+mod own_names;
+
 use crate::diagnostics::{Diagnostic, Report};
 use anyhow::Result;
 use std::collections::HashMap;
@@ -44,6 +46,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub use fix::{apply_fixes, FixOutcome};
+pub use own_names::CODE as REPLACED_BUILT_IN;
 
 #[derive(Debug, Clone)]
 pub struct CheckOptions {
@@ -274,7 +277,8 @@ fn iterator_as_list(program: &Program) -> Checked {
 
 /// The resolver-backed diagnostics a build stops on before generating code, exactly as `wj check` reports them:
 /// `WJ0013` (a call with the wrong number of arguments), `WJ0019` (a private item called, imported or
-/// re-exported outside its module) and `WJ0194` (a name the program reaches through an implicit module re-export).
+/// re-exported outside its module) and `WJ0194` (a name the program reaches through an implicit module re-export). The
+/// `W0022` warnings (a declaration that replaces a built-in name) are printed with them.
 fn resolver_errors(program: &Program) -> Checked {
     let parsed = parse_all(&program.sources);
     let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
@@ -285,7 +289,7 @@ fn resolver_errors(program: &Program) -> Checked {
     found.retain(|d| {
         matches!(
             d.code.as_str(),
-            "WJ0013" | "WJ0019" | "WJ0194" | "WJ0223" | "WJ0015"
+            "WJ0013" | "WJ0019" | "WJ0194" | "WJ0223" | "WJ0015" | own_names::CODE
         )
     });
     program.checked(finish(found))

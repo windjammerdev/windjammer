@@ -218,7 +218,7 @@ Other unimplemented built-ins (for example std modules such as `http`, `json`, `
 `interpreter/intrinsics.rs` evaluates `print/println/eprint/eprintln` (and `stdout.*`/`stderr.*` sugar, lowered by the parser),
 `panic/todo/unreachable`, `assert/assert_eq/assert_ne`, `debug(x)`, `format` and the list literal, for both the plain call and the
 deprecated `name!(..)` macro spelling (same code path; `dbg!` is `debug`, `unimplemented!`/`debug_assert*!` map onto it). A user
-function, import or local variable with an intrinsic's name shadows it. Behavior mirrors compiled Rust: stdout and stderr stay
+function, import or local variable with an intrinsic's name shadows it (a function the program declares: with the warning W0022). Behavior mirrors compiled Rust: stdout and stderr stay
 separate; panics exit 101 with Rust's text (`assertion failed: <cond>`, ``assertion `left == right` failed: <msg>\n  left: ..\n right: ..``,
 `not yet implemented: <msg>`, `internal error: entered unreachable code: <msg>`); `debug(x)` writes `[file:line:col] <expr> = <{:#?} value>`
 to stderr and returns `x`; a single message argument is printed verbatim (`println("{x}")` prints braces), several arguments are the

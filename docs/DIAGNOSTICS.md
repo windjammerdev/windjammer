@@ -65,6 +65,7 @@ invokes cargo or rustc and never writes generated code. Exit status is 1 when an
 | WJ0023 | forbidden Rust pattern (`.as_str()`, redundant `@derive`) |
 | WJ0024-0028 | effect, taint, execution-mode, numeric-inference and analysis errors |
 | W0001-W0008, W0010, W0011 | Rust-leakage lints and ADR-0014 deprecations |
+| W0022 | A declaration of the program replaces an always-available name (SPEC-INTR-009) |
 
 Moves, borrow conflicts, lifetimes and anything that needs expression types beyond the cases
 above still need rustc. Those errors are translated back to

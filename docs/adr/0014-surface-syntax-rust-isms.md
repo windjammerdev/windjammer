@@ -56,7 +56,8 @@ brings into scope (`use std::log::debug`, `use std::log::{debug, info}`, `use st
 same name, in the Rust lowering (`IdiomScratch::imported_std_fn_names`) and in the interpreter (`module_binds_name`).
 
 A name the program declares itself wins over the always-available one (`resolve::always_available`: the intrinsics, `drop`,
-the assertions, `Some`, `Option`, `Vec`, `HashMap` and the like) wherever the declaration is in scope. Each module is asked for itself (`Collected::replaces_always_available`): a `println` declared
+the assertions, `Some`, `Option`, `Vec`, `HashMap` and the like) wherever the declaration is in scope, and is reported once,
+at the declaration, as W0022. Each module is asked for itself (`Collected::replaces_always_available`): a `println` declared
 in one module changes nothing in another that does not import it. The `use std::collections::HashMap;` that the generated
 Rust gets on its own is left out of a file where `HashMap` is the program's. Gate: `tests/always_available_names_test.rs`.
 

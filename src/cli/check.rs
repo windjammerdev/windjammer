@@ -254,22 +254,42 @@ pub fn require_clean(path: &Path, show_lints: bool, format: render::Format) -> R
         let (found, built) = super::widths_gate::predicted_widths_via(path, false);
         let mut stderr = String::new();
         // the lints `wj build` refuses: a warning here, the program still runs
-        let lints: Vec<&crate::diagnostics::Diagnostic> = if show_lints { checked.report.diagnostics.iter().filter(|d| lint_error(d)).collect() } else { Vec::new() };
-        for d in &lints {
-            let mut d = (*d).clone();
+        let refused_by_build = checked.report.diagnostics.iter().any(lint_error);
+        // and the declarations that replace a built-in name, which every engine reports
+        let shown = |d: &&crate::diagnostics::Diagnostic| {
+            lint_error(d) || d.code == check::REPLACED_BUILT_IN
+        };
+        for d in checked
+            .report
+            .diagnostics
+            .iter()
+            .filter(shown)
+            .filter(|_| show_lints)
+        {
+            let mut d = d.clone();
             d.severity = crate::diagnostics::Severity::Warning;
-            for sp in d.primary_span.iter_mut().chain(d.secondary_spans.iter_mut()) {
+            for sp in d
+                .primary_span
+                .iter_mut()
+                .chain(d.secondary_spans.iter_mut())
+            {
                 sp.file = short(&sp.file);
             }
             stderr.push_str(&render::render_as(&d, &source_of, format));
             stderr.push('\n');
         }
-        if !lints.is_empty() {
-            stderr.push_str(&crate::linter::rust_leakage::run_note(&short(&path.display().to_string())));
+        if show_lints && refused_by_build {
+            stderr.push_str(&crate::linter::rust_leakage::run_note(&short(
+                &path.display().to_string(),
+            )));
         }
         for mut d in found {
             d.severity = crate::diagnostics::Severity::Warning;
-            d.message = d.message.replacen("the compiled build would reject this", "this runs interpreted, but the compiled build would reject it", 1);
+            d.message = d.message.replacen(
+                "the compiled build would reject this",
+                "this runs interpreted, but the compiled build would reject it",
+                1,
+            );
             for sp in d.primary_span.iter_mut() {
                 sp.file = short(&sp.file);
             }

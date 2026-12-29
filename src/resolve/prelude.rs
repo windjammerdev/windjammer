@@ -2,7 +2,7 @@
 //! backend read. Data only; no per-name behavior.
 //!
 //! A program that declares one of the always-available names ([`always_available`]) gets its own declaration, in every
-//! engine.
+//! engine, and the warning W0022. Making one more name always available therefore makes every program that declares it warn.
 //!
 //! The built-in functions are the entries of `intrinsics::Intrinsic`, and the test assertions those of
 //! `stdlib_surface::test_asserts`; neither is repeated here.

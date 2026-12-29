@@ -339,6 +339,7 @@ pub(super) fn for_iterable_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic> 
 pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &HashMap<String, &Parsed>, out: &mut Vec<Diagnostic>) -> resolve::ResolvedProgram<'a> {
     let (r, base, paths) = resolve_files(root, parsed);
     missing_module_imports(root, parsed, by_file, &r, &base, out);
+    super::own_names::run(&r, by_file, out);
     let span_for = |loc: &Option<crate::source_map::Location>, word: &str| {
         let l = loc.as_ref()?;
         let p = by_file.get(l.file.to_string_lossy().as_ref())?;

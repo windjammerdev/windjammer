@@ -23,7 +23,7 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
 5. `visibility.rs` - Rust's privacy rule (`private_uses`): a private item called, imported (`use`) or re-exported (`pub use`) outside its module and that module's descendants. The one check `wj check`, `wj build` and the interpreter share (WJ0019).
 6. `reexports.rs` - ADR-0040: `implicit_reexports` resolves every `use` and resolved path call a second time with the implicit child re-export rule switched off (`Guard::explicit_only`) and reports each step the two resolutions disagree on (WJ0194, with the `pub use` line that fixes it). Decided by declaration: the declaring module and its parent, never names.
 `def.rs` / `res.rs` / `uses.rs` are data + normalization.
-`prelude.rs` is the one list of names the language provides: `always_available` (usable without an import in every engine; a program that declares one takes it over) and the std types and traits the checker accepts by name. `Collected::replaces_always_available` says whether a module has taken one over; `has_unseen_glob` whether a `*` import of something not given may have.
+`prelude.rs` is the one list of names the language provides: `always_available` (usable without an import in every engine; a program that declares one takes it over, W0022) and the std types and traits the checker accepts by name. `Collected::replaces_always_available` says whether a module has taken one over; `has_unseen_glob` whether a `*` import of something not given may have.
 
 ## Invariants
 - A free name resolves through scope only; methods live in impls and never compete with free fns.
