@@ -170,6 +170,25 @@ fn a_closure_with_a_variable_of_its_own_still_works() {
     );
 }
 
+/// A stored closure takes its own copies when it only seems to share: its parameter `i` and its local `j` are not the
+/// loop's variables of those names.
+#[test]
+fn a_stored_closure_with_its_own_names_shares_nothing() {
+    both(
+        "fn main() {\n    let mut fs: Vec<Box<dyn Fn(int) -> int>> = Vec::new()\n    let mut i = 0\n    let mut j = 0\n    while i < 3 {\n        let k = i * 10\n        fs.push(Box::new(|i| {\n            let j = 1\n            i + j + k\n        }))\n        i += 1\n        j += 1\n    }\n    for f in fs {\n        println(\"${f(1)}\")\n    }\n    println(\"${i} ${j}\")\n}\n",
+        "2\n12\n22\n3 3\n",
+    );
+}
+
+/// A scoped thread ends before its variables do, so it shares them; a free thread has copies.
+#[test]
+fn a_scoped_thread_shares_and_a_free_thread_copies() {
+    both(
+        "use std::thread\n\nfn main() {\n    let mut n = 0\n    let seen = thread::scope(|s| {\n        let h = s.spawn(|| {\n            n += 1\n            n\n        })\n        h.join().unwrap()\n    })\n    println(\"${seen} ${n}\")\n    let h = thread::spawn(|| {\n        n += 5\n        n\n    })\n    println(\"${h.join().unwrap()} ${n}\")\n}\n",
+        "1 1\n6 1\n",
+    );
+}
+
 #[test]
 fn a_kept_closure_that_would_need_the_variable_after_its_function_is_refused() {
     refused_when_compiled(
@@ -189,5 +208,11 @@ fn a_kept_closure_that_would_need_the_variable_after_its_function_is_refused() {
         "[40, 50]\n",
         "WJ0016",
         "cut",
+    );
+    refused_when_compiled(
+        &with_list("    let mut n = 0\n    let show = || n\n    let out: Vec<int> = v.map(|x| {\n        n += 1\n        x + 0\n    }).collect()\n    println(\"${out:?} ${show()}\")"),
+        "[1, 2, 3] 3\n",
+        "WJ0016",
+        "n",
     );
 }
