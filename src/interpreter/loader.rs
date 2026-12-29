@@ -301,10 +301,28 @@ impl Interpreter {
         for (n, m) in kids {
             self.bind_glob_name(into, n, Import::Module(m));
         }
-        let mut types: Vec<&String> = self.structs.iter().filter(|(_, d)| d.module == from).map(|(k, _)| k).collect();
-        types.extend(self.enums.iter().filter(|(_, d)| d.module == from).map(|(k, _)| k));
-        types.extend(self.trait_methods.iter().filter(|(_, (home, _))| *home == from).map(|(k, _)| k));
-        let types: Vec<String> = types.into_iter().map(|k| display_type_name(k).to_string()).collect();
+        let mut types: Vec<&String> = self
+            .structs
+            .iter()
+            .filter(|(_, d)| d.module == from)
+            .map(|(k, _)| k)
+            .collect();
+        types.extend(
+            self.enums
+                .iter()
+                .filter(|(_, d)| d.module == from)
+                .map(|(k, _)| k),
+        );
+        types.extend(
+            self.trait_methods
+                .iter()
+                .filter(|(_, (home, _))| *home == from)
+                .map(|(k, _)| k),
+        );
+        let types: Vec<String> = types
+            .into_iter()
+            .map(|k| display_type_name(k).to_string())
+            .collect();
         for n in types {
             self.bind_glob_name(into, n.clone(), Import::Item(from, n));
         }
