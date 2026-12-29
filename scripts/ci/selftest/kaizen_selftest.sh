@@ -73,6 +73,11 @@ printf '#!/bin/sh\ncase "$*" in *check_versions.wj*) exit 127;; esac\nexec "%s" 
 pin "exit 127 from a gate reads FAIL, rc 1" "$(cd "$root" && WJ=$bin_dir/wj $ci kaizen --root "$w" --only versions 2>&1 | grep -E '^(GATE|KAIZEN)'; WJ=$bin_dir/wj $ci kaizen --root "$w" --only versions >/dev/null 2>&1; echo $?)" "GATE versions: FAIL (exit 127)
 KAIZEN: FAIL 1 of 1
 1"
+# a spawn error (sh cannot be found: the wrapper empties PATH before wj runs ci.wj) is FAIL, never PASS
+printf '#!/bin/sh\nPATH=/nonexistent exec "%s" "$@"\n' "$real_wj" > "$bin_dir/wjnp"; chmod +x "$bin_dir/wjnp"
+pin "a gate that cannot be spawned reads FAIL, rc 1" "$(cd "$root" && WJ=$bin_dir/wjnp $ci kaizen --root "$w" --only versions 2>&1 | grep -E '^(GATE|KAIZEN)'; WJ=$bin_dir/wjnp $ci kaizen --root "$w" --only versions >/dev/null 2>&1; echo $?)" "GATE versions: FAIL (exit 127)
+KAIZEN: FAIL 1 of 1
+1"
 pin "--only bogus is refused" "$(cd "$root" && $ci kaizen --root "$w" --only bogus 2>&1 | grep -E '^(GATE|KAIZEN)'; $ci kaizen --root "$w" --only bogus >/dev/null 2>&1; echo $?)" "KAIZEN: FAIL unknown gate 'bogus'
 1"
 pin "--only versions,bogus is refused, nothing runs" "$(cd "$root" && $ci kaizen --root "$w" --only versions,bogus 2>&1 | grep -E '^(GATE|KAIZEN)'; $ci kaizen --root "$w" --only versions,bogus >/dev/null 2>&1; echo $?)" "KAIZEN: FAIL unknown gate 'bogus'
