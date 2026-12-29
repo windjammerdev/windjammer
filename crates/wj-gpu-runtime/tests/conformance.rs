@@ -64,6 +64,39 @@ fn compute_golden_434k(d: &mut Device) {
     );
 }
 
+/// Gate G3 as the design states it: 434,000 structs (strand points, one vec4<f32> each) over 6,782 workgroups, the
+/// result read back with `read_buffer` and required BIT-equal to a CPU reference (compared as bit patterns, so -0.0
+/// against 0.0 or a NaN would count as a difference).
+fn compute_golden_434k_strand_points(d: &mut Device) {
+    let n: u32 = 434_000;
+    let input = strand_points(n);
+    let s = d.create_shader(STRAND_WGSL).unwrap();
+    let p = d.create_compute_pipeline(s, "strand_step").unwrap();
+    let bytes = u64::from(n) * 16;
+    let b = d.create_buffer("storage", bytes).unwrap();
+    d.write_buffer(b, 0, &f32x4_bytes(&input)).unwrap();
+    assert_eq!(n.div_ceil(64), 6_782);
+    d.dispatch(p, &[(0, 0, b)], [n.div_ceil(64), 1, 1]).unwrap();
+    let got = u32s(&d.read_buffer(b, 0, bytes).unwrap());
+    let want: Vec<u32> = input
+        .iter()
+        .flat_map(|p| strand_step_cpu(*p).map(f32::to_bits))
+        .collect();
+    assert_eq!(got.len(), want.len());
+    if let Some(i) = got.iter().zip(&want).position(|(a, b)| a != b) {
+        panic!(
+            "strand point {} lane {} is {:e} (bits {:#010x}), the CPU reference is {:e} (bits {:#010x}); input {:?}",
+            i / 4,
+            i % 4,
+            f32::from_bits(got[i]),
+            got[i],
+            f32::from_bits(want[i]),
+            want[i],
+            input[i / 4]
+        );
+    }
+}
+
 fn texture_padding_round_trips(d: &mut Device) {
     for (fmt, bpt, w, h) in [
         ("rgba8unorm", 4u32, 65u32, 7u32),
@@ -273,6 +306,7 @@ conformance!(
     compute_iota,
     double_four_elements,
     compute_golden_434k,
+    compute_golden_434k_strand_points,
     texture_padding_round_trips,
     render_clear_with_depth,
     bad_input_is_an_error_not_a_panic,
@@ -299,21 +333,7 @@ mod real_only {
     #[test]
     fn the_adapter_is_hardware_and_reports_itself() {
         let Some(d) = real_device() else { return };
-        let info = d.adapter_info();
-        eprintln!(
-            "adapter: {} / {} / {} / {} f16={} f64={}",
-            info.name,
-            info.backend,
-            info.driver,
-            info.kind.name(),
-            d.supports_shader_f16(),
-            d.supports_native_f64()
-        );
-        assert!(!info.name.is_empty() && info.backend != "fake");
-        // With the test switch on a GPU-less lane the adapter is software; `open_refuses_what_only_the_test_switch_admits`
-        // holds the policy there.
-        #[cfg(not(feature = "software-adapter-for-tests"))]
-        wj_gpu::check_adapter(&info).unwrap();
+        report_adapter(&d);
     }
 
     /// Gate G2 on a real driver stack. The test switch prefers hardware, so when it hands back a software adapter the
@@ -348,6 +368,40 @@ mod real_only {
                 );
             }
         }
+    }
+
+    /// Lavapipe's ids as wgpu reports them on the lavapipe lane: Vulkan's Mesa vendor id 0x10005, device 0, type cpu.
+    /// Honeykrisp (Apple Silicon hardware) reports the same ids, so they are not in the software id table: the refusal
+    /// comes from the cpu type, and with type, name and driver made innocent the same ids are admitted.
+    #[cfg(feature = "software-adapter-for-tests")]
+    #[test]
+    fn a_real_lavapipe_reports_mesas_ids_and_is_refused_by_its_type() {
+        let Some(switched) = real_device() else {
+            return;
+        };
+        let info = switched.adapter_info();
+        if !info.name.to_lowercase().contains("llvmpipe") {
+            return; // not lavapipe: nothing to pin here
+        }
+        assert_eq!(
+            (info.vendor, info.device, info.kind),
+            (0x10005, 0, wj_gpu::DeviceKind::Cpu),
+            "lavapipe reports: {:?}",
+            info
+        );
+        let e = wj_gpu::check_adapter(&info).unwrap_err();
+        assert!(e.contains("its device type is cpu"), "{}", e);
+        let anonymous = wj_gpu::AdapterInfo {
+            name: "Innocent GPU".to_string(),
+            driver: "innocent driver".to_string(),
+            kind: wj_gpu::DeviceKind::Integrated,
+            ..info.clone()
+        };
+        assert_eq!(
+            wj_gpu::check_adapter(&anonymous),
+            Ok(()),
+            "Mesa's ids alone must not refuse an adapter (Honeykrisp reports them)"
+        );
     }
 
     const DRAW_WGSL: &str = "struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\
@@ -405,6 +459,119 @@ mod real_only {
         assert!(depth
             .chunks(4)
             .all(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]) == 0.5));
+    }
+
+    /// Per-vertex `(x, y, z, id)`: the id rides flat to the fragment, which writes it to the r32uint target and
+    /// `(id, depth, 0, 1)` to the rgba32float one.
+    const ID_DEPTH_WGSL: &str = "struct V { @builtin(position) pos: vec4<f32>, @location(0) @interpolate(flat) id: u32 }\n\
+struct Out { @location(0) a: vec4<f32>, @location(1) b: u32 }\n\
+@vertex fn vs(@location(0) p: vec4<f32>) -> V { var v: V; v.pos = vec4<f32>(p.x, p.y, p.z, 1.0); v.id = u32(p.w); return v; }\n\
+@fragment fn fs(v: V) -> Out { var o: Out; o.a = vec4<f32>(f32(v.id), v.pos.z, 0.0, 1.0); o.b = v.id; return o; }\n";
+
+    /// Gate G4: one `draw_indexed` of two triangles with distinct ids and depths into 37x23 rgba32float + r32uint +
+    /// depth32float, checked at named texels. The NEAR triangle (id 22, depth 0.25) comes first in the index buffer
+    /// and the FAR one (id 11, depth 0.75) second, so at the texel they share only the depth test keeps the near one.
+    /// In texel space the far triangle covers `x + y < 28`, the near one `x > 8, y > 8, x + y < 48`; every named
+    /// texel center sits at least 2 texels from every edge, so no rasterization rule can move it. Both depths are
+    /// constant across their triangle and exact in f32.
+    #[test]
+    fn draw_indexed_37x23_ids_and_depth_at_named_texels() {
+        const FAR: (u32, f32) = (11, 0.75);
+        const NEAR: (u32, f32) = (22, 0.25);
+        const CLEAR: (u32, f32) = (0, 1.0);
+        // (x, y, what covers it, what it must hold)
+        const TEXELS: [(u32, u32, &str, (u32, f32)); 5] = [
+            (2, 2, "far only", FAR),
+            (2, 20, "far only", FAR),
+            (12, 12, "near over far", NEAR),
+            (25, 12, "near only", NEAR),
+            (34, 20, "neither (clear)", CLEAR),
+        ];
+        let Some(mut d) = real_device() else { return };
+        let (w, h) = (37u32, 23u32);
+        // texel-space corner -> NDC (y up, row 0 at the top)
+        let ndc = |x: f32, y: f32| [x / w as f32 * 2.0 - 1.0, 1.0 - y / h as f32 * 2.0];
+        let mut verts: Vec<f32> = Vec::new();
+        for (corners, (id, z)) in [
+            ([(8.0, 8.0), (40.0, 8.0), (8.0, 40.0)], NEAR),
+            ([(-1.0, -1.0), (29.0, -1.0), (-1.0, 29.0)], FAR),
+        ] {
+            for (x, y) in corners {
+                let [nx, ny] = ndc(x, y);
+                verts.extend([nx, ny, z, id as f32]);
+            }
+        }
+        let s = d.create_shader(ID_DEPTH_WGSL).unwrap();
+        let p = d
+            .create_render_pipeline(
+                s,
+                "vs",
+                "fs",
+                "float32x4",
+                "rgba32float,r32uint",
+                "depth32float",
+                "triangle-list",
+                "none",
+            )
+            .unwrap();
+        let a = d.create_texture(w, h, 1, "rgba32float", true).unwrap();
+        let b = d.create_texture(w, h, 1, "r32uint", true).unwrap();
+        let z = d.create_texture(w, h, 1, "depth32float", true).unwrap();
+        let vb = d.create_buffer("vertex", 6 * 16).unwrap();
+        d.write_buffer(
+            vb,
+            0,
+            &verts
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect::<Vec<u8>>(),
+        )
+        .unwrap();
+        let ib = d.create_buffer("index", 6 * 4).unwrap();
+        d.write_buffer(ib, 0, &le(&[0, 1, 2, 3, 4, 5])).unwrap();
+        let spec = RenderPassSpec {
+            pipeline: p,
+            binds: &[],
+            colors: &[(a, [0.0; 4]), (b, [0.0; 4])],
+            depth: Some((z, CLEAR.1)),
+            draws: &[(vb, ib, 6, 1)],
+        };
+        d.render(&spec).unwrap();
+        let f32s = |bytes: Vec<u8>| -> Vec<f32> {
+            bytes
+                .chunks(4)
+                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect()
+        };
+        let ids = u32s(&d.read_texture(b, 0).unwrap());
+        let depth = f32s(d.read_texture(z, 0).unwrap());
+        let color = f32s(d.read_texture(a, 0).unwrap());
+        assert_eq!(
+            (ids.len(), depth.len(), color.len()),
+            ((w * h) as usize, (w * h) as usize, (w * h * 4) as usize)
+        );
+        for (x, y, what, (id, dz)) in TEXELS {
+            let i = (y * w + x) as usize;
+            let got = (ids[i], depth[i], &color[i * 4..i * 4 + 4]);
+            let want_color: [f32; 4] = if id == 0 {
+                [0.0; 4]
+            } else {
+                [id as f32, dz, 0.0, 1.0]
+            };
+            assert!(
+                got.0 == id && got.1.to_bits() == dz.to_bits() && got.2 == want_color,
+                "texel ({}, {}) [{}]: id {} depth {} color {:?}, want id {} depth {} color {:?}",
+                x,
+                y,
+                what,
+                got.0,
+                got.1,
+                got.2,
+                id,
+                dz,
+                want_color
+            );
+        }
     }
 
     #[test]

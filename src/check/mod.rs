@@ -176,6 +176,17 @@ impl Program {
     }
 }
 
+/// The whole checker over `program`, as [`check_path`] runs it over a path, without the caches: one parse of each file,
+/// whatever the number of entry points that share the program (the interpreted `wj test` gate).
+pub(crate) fn check_program(program: &Program) -> Result<Checked> {
+    let start = Instant::now();
+    let found = run_with(&program.root, &program.sources, false, None).diagnostics;
+    let mut checked = program.checked(found);
+    checked.report.summary.files_checked = program.sources.len();
+    checked.report.summary.elapsed_ms = start.elapsed().as_millis() as u64;
+    Ok(checked)
+}
+
 /// The parsed files of `sources`; files that do not parse are left out.
 fn parse_all(sources: &[(String, String)]) -> Vec<front::Parsed> {
     let mut sink = Vec::new();

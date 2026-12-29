@@ -1,0 +1,2 @@
+### Fixed
+- **A number in a method that returns `Self` gets the width the type declares.** With `level: Kept<int>` in `Grid`, `let mut n = 3; n = n * 2; let level = Kept::new(n)` in `fn made() -> Self` was emitted as an `i32`, and the build failed (E0308), while the same method written `-> Grid` was right. A function whose result holds the `int` one level down (`-> Meter`, with `level: Kept<int>`) had the same failure.

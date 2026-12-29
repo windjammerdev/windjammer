@@ -779,7 +779,24 @@ fn run_interpreted_tests(path: Option<std::path::PathBuf>, (filter, reaching): (
         // the literal widths of a file are kept by content next to the cached runs, so a repeat run and every test of this one reuse them (`wj run` shares the same entries)
         windjammer::cli::check::share_run_facts();
     }
-    windjammer::test_runner::interpreted::run_interpreted(path.as_deref(), filter.as_deref(), reaching.as_deref(), list, allow_empty, json, sim, crates, switches, timeout)
+    windjammer::test_runner::interpreted::run_interpreted(
+        path.as_deref(),
+        filter.as_deref(),
+        reaching.as_deref(),
+        list,
+        allow_empty,
+        json,
+        sim,
+        crates,
+        switches,
+        timeout,
+        &|program| {
+            windjammer::cli::check::require_clean_program(
+                program,
+                windjammer::diagnostics::render::Format::Human,
+            )
+        },
+    )
 }
 
 fn sim_run(simulate: bool, seeds: Option<String>, seed: Option<u64>, faults: f64) -> anyhow::Result<Option<windjammer::interpreter::runner::SimRun>> {
