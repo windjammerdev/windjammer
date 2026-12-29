@@ -101,14 +101,24 @@ fn a_test_of_a_nested_project_runs_in_its_project_directory() {
 }
 
 /// The path of the root-relative spelling is the project's `build/`, which the grant does not cover: denied, and nothing in
-/// the sibling `build/` is touched.
+/// the sibling `build/` is touched. `wj test --interpret` runs `wj check` first, so the denial is the static WJ0041 for
+/// `./build/d` under the grant of `scripts/wj.toml`, and no test runs.
 #[test]
 fn a_root_relative_spelling_names_the_project_directory_and_is_denied() {
     let d = game_shape("    fs::remove_dir_all(\"build/d\").unwrap()");
     let (ok, out) = wj_test(d.path(), "scripts");
+    assert!(!ok, "{out}");
     assert!(
-        !ok && out.contains("capability denied: fs.write(./build/d)"),
+        out.contains("error[WJ0041]: `fs.write(./build/d)` is outside the grant"),
         "{out}"
+    );
+    assert!(
+        out.contains("grant in force: fs.write = [./*.txt, ../build/**] (from scripts/wj.toml)"),
+        "the grant is the nested project's own\n{out}"
+    );
+    assert!(
+        out.contains("not running the tests"),
+        "refused before any test runs\n{out}"
     );
     assert!(
         d.path().join("build/d/f").exists(),
