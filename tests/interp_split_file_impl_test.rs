@@ -19,19 +19,36 @@ fn write(dir: &Path, rel: &str, text: &str) {
 
 /// A package whose crate root (`root_file`) declares `world` (the type) and `world_impl` (its inherent impl).
 fn split_package(dir: &Path, root_file: &str, extra_modules: &[&str]) {
-    write(dir, "wj.toml", "[package]\nname = \"p\"\nversion = \"0.1.0\"\n");
+    write(
+        dir,
+        "wj.toml",
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\n",
+    );
     let mut decls = String::from("pub mod world\npub mod world_impl\n");
     for m in extra_modules {
         decls.push_str(&format!("pub mod {m}\n"));
     }
     write(dir, root_file, &decls);
     write(dir, "src/world.wj", "pub struct World {}\n");
-    write(dir, "src/world_impl.wj", "use crate::world::World\n\nimpl World {\n    pub fn new() -> i32 {\n        1\n    }\n}\n");
+    write(
+        dir,
+        "src/world_impl.wj",
+        "use crate::world::World\n\nimpl World {\n    pub fn new() -> i32 {\n        1\n    }\n}\n",
+    );
 }
 
 fn wj(dir: &Path, args: &[&str]) -> (i32, String, String) {
-    let o = Command::new(WJ).args(args).current_dir(dir).stdin(Stdio::null()).output().unwrap();
-    (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).to_string(), String::from_utf8_lossy(&o.stderr).to_string())
+    let o = Command::new(WJ)
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    (
+        o.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    )
 }
 
 fn run_script(dir: &Path, script: &str) -> (i32, String, String) {
@@ -85,7 +102,11 @@ fn a_script_that_reaches_nothing_of_the_crate_loads_nothing_more() {
     let d = tempfile::tempdir().unwrap();
     split_package(d.path(), "src/mod.wj", &[]);
     write(d.path(), "src/broken.wj", "pub fn oops( {\n");
-    write(d.path(), "tests/alone.wj", "fn main() {\n    println(\"alone\")\n}\n");
+    write(
+        d.path(),
+        "tests/alone.wj",
+        "fn main() {\n    println(\"alone\")\n}\n",
+    );
     let (code, out, err) = run_script(d.path(), "tests/alone.wj");
     assert_eq!((code, out.as_str()), (0, "alone\n"), "stderr:\n{err}");
 }

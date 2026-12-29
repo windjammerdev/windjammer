@@ -143,19 +143,34 @@ pub fn package_crate_root(file: &Path) -> Option<(PathBuf, PathBuf)> {
 /// module is given at its own module path ([`program_sources`]); the crate root file is left out (the script is the root
 /// of its run), and so is a module whose path `reached` already places. `wj check` (`check::files`) and the interpreter
 /// (`interpreter::project::script_sources`) both add these, so both see the same program.
-pub fn package_crate_modules(entry: &Path, reached: &[SourceFile]) -> std::io::Result<Vec<SourceFile>> {
-    let Some((root, crate_root)) = package_crate_root(entry) else { return Ok(Vec::new()) };
+pub fn package_crate_modules(
+    entry: &Path,
+    reached: &[SourceFile],
+) -> std::io::Result<Vec<SourceFile>> {
+    let Some((root, crate_root)) = package_crate_root(entry) else {
+        return Ok(Vec::new());
+    };
     let crate_files = program_sources(&root, &crate_root)?;
-    let in_crate: std::collections::HashSet<PathBuf> = crate_files.iter().map(|s| canon(&s.file)).collect();
+    let in_crate: std::collections::HashSet<PathBuf> =
+        crate_files.iter().map(|s| canon(&s.file)).collect();
     let entry_file = canon(entry);
-    let placed: std::collections::HashSet<PathBuf> = reached.iter().map(|s| canon(&s.file)).collect();
-    if !placed.iter().any(|f| *f != entry_file && in_crate.contains(f)) {
+    let placed: std::collections::HashSet<PathBuf> =
+        reached.iter().map(|s| canon(&s.file)).collect();
+    if !placed
+        .iter()
+        .any(|f| *f != entry_file && in_crate.contains(f))
+    {
         return Ok(Vec::new());
     }
-    let taken: std::collections::HashSet<&Vec<String>> = reached.iter().map(|s| &s.module_path).collect();
+    let taken: std::collections::HashSet<&Vec<String>> =
+        reached.iter().map(|s| &s.module_path).collect();
     Ok(crate_files
         .into_iter()
-        .filter(|s| !s.module_path.is_empty() && !taken.contains(&s.module_path) && !placed.contains(&canon(&s.file)))
+        .filter(|s| {
+            !s.module_path.is_empty()
+                && !taken.contains(&s.module_path)
+                && !placed.contains(&canon(&s.file))
+        })
         .collect())
 }
 

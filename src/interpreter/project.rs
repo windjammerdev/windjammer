@@ -123,9 +123,20 @@ pub fn script_sources(entry: &Path, share: Option<&super::parse_share::ParseShar
     }
     let mut files: Vec<LoadedFile> = found.into_iter().map(|(_, f)| f).collect();
     // a script that reaches its package's crate runs in it: an impl in a module it never names still belongs to the type
-    let reached: Vec<SourceFile> = files.iter().map(|f| SourceFile { module_path: f.module_path.clone(), file: f.file.clone() }).collect();
-    let rest = crate::module_system::sources::package_crate_modules(entry, &reached)
-        .map_err(|e| RuntimeError::new(ErrorKind::Semantic, format!("cannot read the package of {}: {}", entry.display(), e)))?;
+    let reached: Vec<SourceFile> = files
+        .iter()
+        .map(|f| SourceFile {
+            module_path: f.module_path.clone(),
+            file: f.file.clone(),
+        })
+        .collect();
+    let rest =
+        crate::module_system::sources::package_crate_modules(entry, &reached).map_err(|e| {
+            RuntimeError::new(
+                ErrorKind::Semantic,
+                format!("cannot read the package of {}: {}", entry.display(), e),
+            )
+        })?;
     for s in &rest {
         files.extend(parse_files(std::slice::from_ref(s), share)?);
     }
