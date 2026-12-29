@@ -426,7 +426,12 @@ impl<'ast> CodeGenerator<'ast> {
             self.in_owned_value_context = true;
         }
         let prev_in_call_arg = std::mem::replace(&mut self.in_call_argument_generation, true);
-        let result = self.generate_value_operand(arg);
+        let mut result = self.generate_value_operand(arg);
+        // `let rest = s[1..]` then `Some(rest)`: the name is borrowed text, the returned payload owns its text
+        let payload_is_borrowed = matches!(self.call_arg_expected_type, Some(Type::Reference(_)));
+        if matches!(arg, Expression::Identifier { .. }) && !payload_is_borrowed {
+            self.apply_owned_string_tail_coercion(&mut result, arg, false);
+        }
         self.in_call_argument_generation = prev_in_call_arg;
         self.in_owned_value_context = prev_owned_context;
         self.call_arg_expected_type = prev_expected;

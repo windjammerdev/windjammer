@@ -298,6 +298,7 @@ impl Parser {
                     // Check for slice syntax: [start..end], [start..], [..end]
                     if self.current_token() == &Token::DotDot {
                         // [..end] - slice from beginning
+                        let dots = self.current_location();
                         self.advance(); // consume '..'
                         let end = if self.current_token() != &Token::RBracket {
                             Some(self.parse_expression()?)
@@ -313,7 +314,7 @@ impl Parser {
                                 method: "len".to_string(),
                                 type_args: None,
                                 arguments: vec![],
-                                location: self.current_location(),
+                                location: dots,
                             })
                         });
 
@@ -342,6 +343,8 @@ impl Parser {
                         // Check if this is a slice or regular index
                         if self.current_token() == &Token::DotDot {
                             // [start..] or [start..end] - slice syntax
+                            // where an end that is left out stands: types are kept by location, so not the slice's own
+                            let dots = self.current_location();
                             self.advance(); // consume '..'
                             let end = if self.current_token() != &Token::RBracket {
                                 Some(self.parse_expression()?)
@@ -357,7 +360,7 @@ impl Parser {
                                     method: "len".to_string(),
                                     type_args: None,
                                     arguments: vec![],
-                                    location: self.current_location(),
+                                    location: dots,
                                 })
                             });
 
