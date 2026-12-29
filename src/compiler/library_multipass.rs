@@ -1024,6 +1024,14 @@ pub(crate) fn build_library_multipass(
                 // Per-file import aliases (`qs_get` → `wj_querystring::get`) overwrite analyzer Owned stubs before IR expected types are set.
                 let mut ir_reg = SignatureRegistry::layered(std::sync::Arc::clone(&final_global_registry));
                 crate::codegen::rust::program_generation::install_program_import_alias_signatures(&mut ir_reg, &parsed_programs[i]);
+                // C3: a bare call of a function this file declares names that declaration. The global bare key
+                // holds whichever same-named private function of a sibling module was merged last, and its
+                // formals would fix this file's argument literal widths (`0_u64` in a `u32` slot).
+                keep_own_definitions(
+                    &mut ir_reg,
+                    &analysis.registry,
+                    &own_definition_keys(&parsed_programs[i]),
+                );
                 let module = with_file_field_types(&mut library_fields, &parsed_programs[i], |fields| {
                     pipeline.lower_to_ir(&analysis.analyzed_functions, &ir_reg, Some(fields))
                 });
