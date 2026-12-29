@@ -161,6 +161,45 @@ fn changelog_gate_at(repo: &Path, base: &str) -> std::process::Output {
     Command::new("bash").arg(repo.join("scripts/ci/check_changelog_direct_edit.sh")).arg(base).current_dir(repo).output().unwrap()
 }
 
+/// `<section>."<key>" = N` (N in canonical decimal) or `<section>."<key>" = "text"`: `(section, key)`, else `None`.
+fn canonical_row(row: &str) -> Option<(&str, &str)> {
+    let (section, rest) = row.split_once(".\"")?;
+    let (key, value) = rest.split_once("\" = ")?;
+    let ident = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let plain = |s: &str| !s.contains('"') && !s.contains('\\');
+    let number = !value.is_empty() && value.chars().all(|c| c.is_ascii_digit()) && (value == "0" || !value.starts_with('0'));
+    let text = value.len() >= 2 && value.starts_with('"') && value.ends_with('"') && plain(&value[1..value.len() - 1]);
+    (ident(section) && !key.is_empty() && plain(key) && (number || text)).then_some((section, key))
+}
+
+/// The one form of a fragment in a TOML ceiling folder: an optional `# ratchet-raise N: reason` line, then exactly
+/// one canonical row, then nothing; its path under the folder (`rel`, `/`-separated) is `<section>/<key>.toml`.
+/// `None` when `text` has that form, else what is wrong.
+fn fragment_form_error(rel: &str, text: &str) -> Option<String> {
+    let Some(body) = text.strip_suffix('\n') else {
+        return Some("does not end with one newline".to_string());
+    };
+    let lines: Vec<&str> = body.split('\n').collect();
+    let (marker, row) = match lines.as_slice() {
+        [row] => (None, *row),
+        [marker, row] => (Some(*marker), *row),
+        _ => return Some(format!("has {} lines; a fragment is one row, under at most one raise marker", lines.len())),
+    };
+    if let Some(m) = marker {
+        let ok = m.strip_prefix(ratchet::RAISE_MARKER).and_then(|r| r.split_once(": ")).is_some_and(|(n, why)| {
+            !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) && !why.trim().is_empty()
+        });
+        if !ok {
+            return Some(format!("`{m}` is not a `{}N: reason` marker", ratchet::RAISE_MARKER));
+        }
+    }
+    let Some((section, key)) = canonical_row(row) else {
+        return Some(format!("`{row}` is not one canonical row `<section>.\"<key>\" = N` (or `= \"text\"`)"));
+    };
+    let want = format!("{section}/{key}.toml");
+    (rel != want).then(|| format!("holds the row for `{want}`"))
+}
+
 #[test]
 fn ceiling_folders_hold_one_row_per_fragment() {
     let mut bad = Vec::new();
@@ -169,23 +208,77 @@ fn ceiling_folders_hold_one_row_per_fragment() {
         if !dir.is_dir() {
             continue;
         }
-        let mut stack = vec![dir];
+        let mut stack = vec![dir.clone()];
         while let Some(d) = stack.pop() {
             for e in std::fs::read_dir(&d).unwrap().flatten() {
                 let p = e.path();
                 if p.is_dir() {
                     stack.push(p);
-                } else if p.file_name().map_or(false, |n| n != "README.md") {
-                    let text = std::fs::read_to_string(&p).unwrap_or_default();
-                    let rows = parse_rows(&text, *format).len();
-                    if rows != 1 {
-                        bad.push(format!("{} has {rows} rows", p.display()));
+                    continue;
+                }
+                if p.file_name().is_some_and(|n| n == "README.md") {
+                    continue;
+                }
+                let inner: Vec<String> = p
+                    .strip_prefix(&dir)
+                    .unwrap()
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                let text = std::fs::read_to_string(&p).unwrap_or_default();
+                let error = match format {
+                    Format::Toml => fragment_form_error(&inner.join("/"), &text),
+                    Format::Tsv | Format::Set => {
+                        let rows = parse_rows(&text, *format).len();
+                        (rows != 1).then(|| format!("has {rows} rows"))
                     }
+                };
+                if let Some(e) = error {
+                    bad.push(format!("{rel}/{}: {e}", inner.join("/")));
                 }
             }
         }
     }
-    assert!(bad.is_empty(), "a ceiling folder holds exactly one row per fragment (so PRs on different entries never conflict):\n{}", bad.join("\n"));
+    assert!(
+        bad.is_empty(),
+        "a ceiling folder holds exactly one canonical row per fragment, at the path its key names (so PRs on different \
+         entries never conflict):\n{}",
+        bad.join("\n")
+    );
+}
+
+#[test]
+fn must_fail_a_fragment_that_is_not_one_canonical_row() {
+    let ok = [
+        ("conventions/Ok.toml", "conventions.\"Ok\" = \"docs/spec/errors.md\"\n"),
+        ("name_matches/src/a.rs.toml", "name_matches.\"src/a.rs\" = 3\n"),
+        ("name_matches/src/a.rs.toml", "name_matches.\"src/a.rs\" = 0\n"),
+        ("name_matches/src/a.rs.toml", "# ratchet-raise 7: split\nname_matches.\"src/a.rs\" = 7\n"),
+    ];
+    for (rel, text) in ok {
+        assert_eq!(fragment_form_error(rel, text), None, "{rel}: {text:?}");
+    }
+    let bad = [
+        ("two rows", "name_matches.\"src/a.rs\" = 3\nname_matches.\"src/b.rs\" = 3\n"),
+        ("trailing comment", "name_matches.\"src/a.rs\" = 3 # note\n"),
+        ("hex value", "name_matches.\"src/a.rs\" = 0x63\n"),
+        ("underscore value", "name_matches.\"src/a.rs\" = 1_00\n"),
+        ("leading zero", "name_matches.\"src/a.rs\" = 07\n"),
+        ("literal key", "name_matches.'src/a.rs' = 3\n"),
+        ("section header", "[name_matches]\n\"src/a.rs\" = 3\n"),
+        ("no final newline", "name_matches.\"src/a.rs\" = 3"),
+        ("blank line after", "name_matches.\"src/a.rs\" = 3\n\n"),
+        ("marker below the row", "name_matches.\"src/a.rs\" = 3\n# ratchet-raise 3: x\n"),
+        ("blank under the marker", "# ratchet-raise 3: x\n\nname_matches.\"src/a.rs\" = 3\n"),
+        ("other comment", "# note\nname_matches.\"src/a.rs\" = 3\n"),
+        ("marker without reason", "# ratchet-raise 3:\nname_matches.\"src/a.rs\" = 3\n"),
+        ("other key", "name_matches.\"src/b.rs\" = 3\n"),
+        ("other section", "fallback_legacy.\"src/a.rs\" = 3\n"),
+        ("empty", ""),
+    ];
+    for (what, text) in bad {
+        assert!(fragment_form_error("name_matches/src/a.rs.toml", text).is_some(), "{what} must be refused: {text:?}");
+    }
 }
 
 #[test]
