@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: SHA_PLACEHOLDER
+last_verified: f27113c8ac5c
 ---
 # `@derive(GpuBytes)`: a struct's GPU byte view, on request
 
