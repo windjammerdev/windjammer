@@ -55,7 +55,9 @@ impl UnifiedNumericInference {
     pub fn new() -> Self {
         Self {
             float_collector: FloatInference::new(),
-            int_collector: IntInference::new(),
+            int_collector: IntInference::with_core_surface(
+                super::stdlib_tables::shared_core_surface().clone(),
+            ),
             errors: Vec::new(),
             solved: false,
         }
@@ -65,7 +67,9 @@ impl UnifiedNumericInference {
     pub fn from_float_only(float_inf: FloatInference) -> Self {
         Self {
             float_collector: float_inf,
-            int_collector: IntInference::new(),
+            int_collector: IntInference::with_core_surface(
+                super::stdlib_tables::shared_core_surface().clone(),
+            ),
             errors: Vec::new(),
             solved: true,
         }
@@ -240,6 +244,16 @@ impl UnifiedNumericInference {
     /// Export inferred variable types for IDE/MCP consumers.
     pub fn export_var_types(&self) -> HashMap<String, String> {
         self.int_collector.export_var_types()
+    }
+
+    /// The declared type of the constant `name` of the dependency crate `crate_key` (its `metadata.json`).
+    pub fn external_crate_const(&self, crate_key: &str, name: &str) -> Option<&Type> {
+        self.int_collector.external_crate_const(crate_key, name)
+    }
+
+    /// Does a dependency crate declare a constant `name`?
+    pub fn names_external_crate_const(&self, name: &str) -> bool {
+        self.int_collector.names_external_crate_const(name)
     }
 
     /// Library-wide const/static types from the int collector (for codegen peer suffixes).

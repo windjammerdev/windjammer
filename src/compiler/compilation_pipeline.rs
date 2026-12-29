@@ -161,15 +161,14 @@ pub fn build_project_with_config(
     }
 
     let mut deferred_lint_errors: Vec<String> = Vec::new();
-    let lone_files =
-        super::lone_script_modules::lone_script_files(path, &wj_files, library, config)?;
+    let build = super::lone_script_modules::LoneBuild::new(path, &wj_files, library, config)?;
     // the crate-wide pre-pass over the constants of every file of the build (as the library build does), so an
     // imported constant (`use crate::grid::SIZE`) types its uses in the importing module
-    let sibling_programs = super::lone_script_modules::sibling_programs(&lone_files);
+    let sibling_programs = super::lone_script_modules::sibling_programs(build.files());
     let crate_const_types = std::sync::Arc::new(Analyzer::library_const_types(&sibling_programs));
     let crate_const_table =
         crate::type_inference::const_table::ConstTable::from_programs(&sibling_programs);
-    for file in &lone_files {
+    for file in build.files() {
         let source = std::fs::read_to_string(file)?;
         let (_parser, program) = super::lone_script_modules::parse_lone_script(file, &source, path, &wj_files, library, config)?;
         if let Err(e) = super::emit_parser_warnings(&_parser) {
@@ -239,14 +238,8 @@ pub fn build_project_with_config(
             &mut registry,
         );
 
-        let mut numeric_inference = crate::ir::numeric_bridge::UnifiedNumericInference::new();
-        if !external_paths.is_empty() {
-            numeric_inference.set_external_crate_metadata_paths(&external_paths);
-            for (key, dir) in external_paths.iter() {
-                crate::metadata::load_string_const_names(dir).iter().for_each(|name| numeric_inference.register_string_const(name));
-                numeric_inference.add_external_crate_consts(key, crate::metadata::load_const_types_from_metadata(dir));
-            }
-        }
+        let mut numeric_inference =
+            super::library_codegen_inputs::numeric_inference_with_dependencies(&external_paths);
         numeric_inference.extend_const_types(&crate_const_table);
         numeric_inference.infer_program(&program);
         super::bail_on_inference_errors(&numeric_inference.errors, "Numeric", Some(file))?;
@@ -291,6 +284,7 @@ pub fn build_project_with_config(
             }
         }
 
+        build.set_constants(&mut codegen, file, &program);
         let output_file = if !wj_files.contains(file) { super::lone_script_modules::declared_module_output(path, file, output, &mut codegen)? } else if wj_files.len() > 1 && library {
             let base_path = crate::project_paths::entry_root(path);
             let src_base =

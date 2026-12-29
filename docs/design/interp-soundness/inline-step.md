@@ -99,11 +99,12 @@ native calls, and the five mutants.
 
 ## Pure helpers (S1)
 A call of a module function in expression position (`s += get(v, i)`) is lowered into the loop's unit as its value
-(`src/interpreter/resolved/jit/inline_pure.rs`, the `Expression::Call` arm of `expr_in` in `lower_expr.rs`; the same
-switch). It is the rule `lower_struct.rs::inline_call` already applies to a pure struct method (p3.md), for a module
-function. Counter: `inlinepure` (units with a pure inline); `nofast-inlinepure` leaves the call to the closures.
-1. Which call. The callee is the site the closure compiler registered for this call expression (`Reg::call`; with the
-   switch on, a small-integer result is registered too: the statement consumers of the registry require no return
+(`src/interpreter/resolved/jit/inline_pure.rs`, the `Expression::Call` arm of `expr_in` in `lower_expr.rs`). It is on
+by default, separate from the step switch; only `WJ_JIT_INLINE_PURE=0` turns it off (the hidden `--jit-inline-pure`
+can only turn it on). It is the rule `lower_struct.rs::inline_call` already applies to a pure struct method (p3.md),
+for a module function. Counter: `inlinepure` (units with a pure inline); `nofast-inlinepure` leaves the call to the closures.
+1. Which call. The callee is the site the closure compiler registered for this call expression (`Reg::call`; with this
+   switch or the step switch on, a small-integer result is registered too: the statement consumers of the registry require no return
    value). A local of that name in scope makes it a call of the local, which is never registered (mutant
    `pureshadow` looks the name up in the module instead). Facts only.
 2. Shape. A declared return type; no type parameters, decorators, `self`, `async` or `extern`; every parameter a
@@ -125,15 +126,19 @@ function. Counter: `inlinepure` (units with a pure inline); `nofast-inlinepure` 
    the exit resumes at the caller statement, whose real call reproduces any error with its location and backtrace
    (`jit_inline_pure_trap.wj`). The depth check the call stands for is the unit-entry stack check of `inline_call`.
 5. The mutated-parameter refusal is defense in depth: a body of `let`s and a tail cannot store, so no lowered body
-   mutates a parameter; mutant `puremut` only changes the `WJ_JIT_DEBUG` refusal reason.
+   mutates a parameter; mutant `puremut` only changes the `WJ_JIT_DEBUG` refusal reason. Mutant `purestore` removes
+   both layers (the refusal and the body rule): `jit_inline_pure_store.wj` then runs a store twice, because a later
+   guard of the same statement leaves the unit and the statement runs again.
+6. GPU offload reads the same registry but takes a call only with the step switch on, so this default changes no
+   offload decision.
 
 Pinned by the `jit_inline_pure_*.wj` programs in `tests/interpreter_jit_inline_step_test.rs`: walker parity with the
-switch on and off, default and eager hotness; the `inlinepure` counter on exactly the inlined programs (firing gate
-`nofast-inlinepure`); mutants `pureshadow`, `pureguard`, `puremut`.
+switches on and off, default and eager hotness; the `inlinepure` counter on exactly the inlined programs (firing gate
+`nofast-inlinepure`); mutants `pureshadow`, `pureguard`, `puremut`, `purestore`.
 
 ### Hoisted vector guard
 Inside a loop that cannot change the guarded vector, the guard of rule 3 runs once per run of the loop
-(`jit/hoist.rs::vec_guard`, `vbind_enter`; the same switch). Counter: `vbindhoist` (units with such a guard);
+(`jit/hoist.rs::vec_guard`, `vbind_enter`; the S1 switch). Counter: `vbindhoist` (units with such a guard);
 `nofast-vbindhoist` keeps every guard per call.
 1. What the guard computes. `rt::vec_bind_ok` reads the caller's slot (`with_slot`, following a `Value::Ref`) and
    answers from (a) the value the slot holds, (b) the body's element tag, (c) whether the body is empty and (d) for an
