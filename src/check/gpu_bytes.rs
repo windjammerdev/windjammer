@@ -4,13 +4,15 @@
 //! - `WJ0017` (trait bound not satisfied): a field whose type the derive does not allow, a struct without named
 //!   fields, or a generic struct. The derive has no byte layout to give it.
 //! - `WJ0021` (duplicate definition): the struct also writes its own `to_bytes` in an `impl` block.
+//! - `WJ0017` also refuses `GpuBytes` listed in `@auto(..)` (`crate::gpu_bytes::listed_in_auto`): the byte view has
+//!   one spelling, `@derive(GpuBytes)`, and the fix moves the name there.
 
 use super::front::Parsed;
 use super::locate::Locator;
 use super::semantic::Index;
-use crate::diagnostics::{Diagnostic, SourceIndex};
+use crate::diagnostics::{Applicability, Diagnostic, Edit, Fix, SourceIndex, Span};
 use crate::gpu_bytes::{Refusal, DERIVE_NAME, METHOD};
-use crate::parser::ast::core::{Item, StructDecl};
+use crate::parser::ast::core::{Expression, Item, StructDecl};
 use std::collections::HashMap;
 
 pub fn run(parsed: &[&Parsed], idx: &Index, out: &mut Vec<Diagnostic>) {
@@ -37,6 +39,9 @@ fn items(
                 *n += 1;
                 if crate::gpu_bytes::derives(decl) {
                     judge(decl, nth, idx, loc, out);
+                }
+                for listed in crate::gpu_bytes::listed_in_auto(&decl.decorators) {
+                    out.push(in_auto(decl, nth, listed, loc));
                 }
             }
             Item::Mod { items: inner, .. } => items(inner, idx, loc, seen, out),
@@ -97,4 +102,78 @@ fn judge(
         }
         out.push(d.with_help(format!("drop `{DERIVE_NAME}` from the `@derive(..)` to keep your own `{METHOD}`, or delete your `{METHOD}`")));
     }
+}
+
+/// `GpuBytes` listed in `@auto(..)`: `@auto` names Rust traits to derive, and `GpuBytes` is none, so the struct would
+/// get no `to_bytes` and rustc would refuse a `#[derive(GpuBytes)]`. Refused here, with a machine-applicable fix that
+/// takes the name out of `@auto(..)` and writes `@derive(GpuBytes)` on the line above.
+fn in_auto(decl: &StructDecl<'_>, nth: usize, listed: &Expression<'_>, loc: &Locator<'_>) -> Diagnostic {
+    let name = &decl.name;
+    let written = match listed {
+        Expression::Identifier { name, .. } => name.as_str(),
+        _ => DERIVE_NAME,
+    };
+    let mut d = Diagnostic::error(
+        "WJ0017",
+        format!("trait bound not satisfied: `{name}: {DERIVE_NAME}` cannot be asked for in `@auto(..)`"),
+    );
+    let at = loc
+        .word(&listed.location(), written)
+        .filter(|sp| loc.ix.text().get(sp.byte_start..sp.byte_end) == Some(written));
+    let label = format!("`@auto(..)` derives Rust traits; `{DERIVE_NAME}` is asked for with `@derive({DERIVE_NAME})`");
+    match &at {
+        Some(sp) => d = d.at(sp.clone().with_label(label)),
+        None => match loc.top_level_decl("struct", name, nth) {
+            Some(sp) => d = d.at(sp.with_label(label)),
+            None => d = d.with_note(label),
+        },
+    }
+    d = d.with_help(format!("write `@derive({DERIVE_NAME})` above the struct and drop `{written}` from `@auto(..)`"));
+    match at.and_then(|sp| move_to_derive(loc.ix, &sp)) {
+        Some(edits) => d.with_fix(Fix {
+            description: format!("move `{written}` from `@auto(..)` to `@derive({DERIVE_NAME})`"),
+            applicability: Applicability::MachineApplicable,
+            edits,
+        }),
+        None => d,
+    }
+}
+
+/// The edits that take the name at `sp` out of its `@auto(..)` list (with its comma, or the whole `(..)` when it is
+/// the only entry) and insert `@derive(GpuBytes)` on its own line, at the indentation of the line holding `@auto`.
+fn move_to_derive(six: &SourceIndex<'_>, sp: &Span) -> Option<Vec<Edit>> {
+    let text = six.text();
+    let (start, end) = (sp.byte_start, sp.byte_end);
+    let before = text.get(..start)?;
+    let after = text.get(end..)?;
+    let open = before.trim_end();
+    let close = after.trim_start();
+    let (from, to) = if open.ends_with('(') && close.starts_with(')') {
+        // the only entry: `@auto(GpuBytes)` becomes `@auto`
+        (open.len() - 1, text.len() - close.len() + 1)
+    } else if let Some(rest) = close.strip_prefix(',') {
+        // `GpuBytes, Clone`: drop the name, the comma and the space after it
+        (start, text.len() - rest.trim_start().len())
+    } else if open.ends_with(',') {
+        // `Clone, GpuBytes`: drop the comma before the name and the name
+        (open.len() - 1, end)
+    } else {
+        return None;
+    };
+    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+    let indent: String = text[line_start..].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    let line_start_at_auto = text[line_start..start].trim_start().starts_with('@');
+    if !line_start_at_auto {
+        return None;
+    }
+    Some(vec![
+        Edit {
+            span: six.span(line_start, line_start),
+            replacement: format!("{indent}@derive({DERIVE_NAME})\n"),
+        },
+        Edit {
+            span: six.span(from, to),
+            replacement: String::new(),
+        },
+    ])
 }

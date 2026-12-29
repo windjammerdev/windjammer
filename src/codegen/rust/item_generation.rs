@@ -122,7 +122,11 @@ impl<'ast> CodeGenerator<'ast> {
                             name: trait_name, ..
                         } = expr
                         {
-                            explicit_traits.push(trait_name.clone());
+                            // `GpuBytes` is no Rust trait and is asked for only in `@derive(..)`: `wj check` refuses it
+                            // here (WJ0017, `crate::gpu_bytes::listed_in_auto`), and no engine gives `to_bytes` for it
+                            if !crate::gpu_bytes::is_derive_name(trait_name) {
+                                explicit_traits.push(trait_name.clone());
+                            }
                         }
                     }
                     CodeGenerator::merge_standard_derive_traits(

@@ -242,3 +242,48 @@ fn main() {
         assert_eq!(String::from_utf8_lossy(&run.stdout), "4\n", "{engine}");
     }
 }
+
+/// `GpuBytes` in `@auto(..)` is refused at the struct with WJ0017 by `wj check` and `wj build`, and never reaches rustc
+/// as `#[derive(GpuBytes)]`. The machine-applicable fix moves the name to `@derive(GpuBytes)`, after which the program
+/// checks clean, builds without `GpuBytes` in the Rust, and `to_bytes` runs.
+#[test]
+fn gpu_bytes_in_auto_is_refused_with_wj0017_and_fixed_to_derive() {
+    let only = r#"@auto(GpuBytes)
+pub struct A {
+    pub x: f32,
+}
+
+fn main() {
+    let a = A { x: 2.0 }
+    println("${a.x}")
+}
+"#;
+    let listed = only.replace("@auto(GpuBytes)", "@auto(Clone, GpuBytes)");
+    for (tag, src, fixed) in [
+        ("gpubytes-auto-only", only.to_string(), "@derive(GpuBytes)\n@auto\npub struct A"),
+        ("gpubytes-auto-listed", listed, "@derive(GpuBytes)\n@auto(Clone)\npub struct A"),
+    ] {
+        refused_by_check_and_build(tag, &src, "WJ0017");
+        let d = project(&format!("{tag}-fix"), &src);
+        let check = wj(&d, &["check", "main.wj"]);
+        assert!(
+            text(&check).contains("@derive(GpuBytes)") && text(&check).contains("auto-fixable"),
+            "{tag}: the diagnostic must carry a machine-applicable fix to `@derive(GpuBytes)`:\n{}",
+            text(&check)
+        );
+        wj(&d, &["check", "--fix", "main.wj"]);
+        let after = std::fs::read_to_string(d.join("main.wj")).unwrap();
+        assert!(after.contains(fixed), "{tag}: `wj check --fix` must move the name to `@derive(GpuBytes)`:\n{after}");
+        std::fs::write(d.join("main.wj"), after.replace("${a.x}", "${a.to_bytes().len()}")).unwrap();
+        let recheck = wj(&d, &["check", "main.wj"]);
+        assert!(recheck.status.success(), "{tag}: the fixed program must check clean:\n{}", text(&recheck));
+        let build = wj(&d, &["build", "--no-cargo", "-o", "out", "main.wj"]);
+        assert!(build.status.success(), "{tag}: {}", text(&build));
+        let rust = generated_rust(&d.join("out"));
+        assert!(!rust.contains("GpuBytes"), "{tag}: `GpuBytes` must not reach rustc:\n{rust}");
+        assert!(rust.contains("fn to_bytes"), "{tag}: the fixed struct must get `to_bytes`:\n{rust}");
+        let run = wj(&d, &["run", "--interpret", "--no-lint", "main.wj"]);
+        assert!(run.status.success(), "{tag}: {}", text(&run));
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "4\n", "{tag}");
+    }
+}

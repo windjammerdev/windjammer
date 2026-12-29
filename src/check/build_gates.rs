@@ -34,7 +34,7 @@ pub fn stop(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
         format!("{n} `for` loop(s) over a value that is not iterable (WJ0210)")
     })?;
     gate(&super::gpu_bytes(program), false, emit, |n, _| {
-        format!("{n} `@derive(GpuBytes)` struct(s) the derive cannot lay out, or that also write `to_bytes`")
+        format!("{n} `GpuBytes` error(s): a struct the derive cannot lay out, a second `to_bytes`, or `GpuBytes` in `@auto(..)`")
     })?;
     gate(&super::taint_findings(program), true, emit, |n, _| {
         format!("{n} flow(s) of untrusted data into a command, file path or query (WJ0173)")

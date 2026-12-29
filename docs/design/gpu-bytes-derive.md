@@ -53,6 +53,9 @@ run ([`src/check/gpu_bytes.rs`](../../src/check/gpu_bytes.rs), also run by `chec
 
 - **WJ0017** (trait bound not satisfied), `trait bound not satisfied: \`Label: GpuBytes\``: a field type the derive does
   not allow, a struct without named fields, or a generic struct. The label names the field.
+- **WJ0017** also refuses `GpuBytes` listed in `@auto(..)`: `@auto` derives Rust traits, and the byte view has one
+  spelling. The fix (`wj check --fix`) moves the name to `@derive(GpuBytes)`. No engine gives `to_bytes` for it, and
+  the Rust backend never writes it into `#[derive(..)]`.
 - **WJ0021** (duplicate definition): the struct also writes its own `to_bytes` in an `impl` block. Keep one: drop
   `GpuBytes` from the derive list to keep the hand-written method, or delete it to keep the derived one.
 

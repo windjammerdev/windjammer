@@ -426,7 +426,9 @@ impl Index {
                             .insert(tr.clone());
                         let ms: Vec<String> = if crate::gpu_bytes::is_derive_name(&tr) {
                             // `@derive(GpuBytes)` gives `to_bytes` (`crate::gpu_bytes`), whatever traits the project
-                            // names; `@auto(GpuBytes)` gives nothing, as in the interpreter and the Rust backend
+                            // names. `@auto(GpuBytes)` gives no `to_bytes` in any engine: `wj check` and `wj build`
+                            // refuse it at the struct (WJ0017, `crate::gpu_bytes::listed_in_auto`), the interpreter
+                            // skips it, and the Rust backend leaves it out of `#[derive(..)]`
                             if !crate::gpu_bytes::derives(decl) {
                                 continue;
                             }

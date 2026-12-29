@@ -9,7 +9,7 @@
 //! (`codegen/rust/item_generation.rs`) all read this module; none of them keeps its own list. Design note:
 //! `docs/design/gpu-bytes-derive.md`.
 
-use crate::parser::{Decorator, DecoratorKind, StructDecl, Type};
+use crate::parser::{Decorator, DecoratorKind, Expression, StructDecl, Type};
 
 /// The name a struct lists in `@derive(..)` to ask for the byte view.
 pub const DERIVE_NAME: &str = "GpuBytes";
@@ -112,6 +112,26 @@ pub fn derives_in(decorators: &[Decorator<'_>]) -> bool {
             d.collect_trait_identifiers(&mut names);
             names.iter().any(|n| is_derive_name(n))
         })
+}
+
+/// Each `GpuBytes` listed in an `@auto(..)` of this decorator list, as written. The byte view has one spelling,
+/// `@derive(GpuBytes)`: `wj check` refuses each of these at the struct (WJ0017, with a fix that moves it to
+/// `@derive(GpuBytes)`), and no engine gives the struct `to_bytes` for it.
+pub fn listed_in_auto<'ast>(decorators: &[Decorator<'ast>]) -> Vec<&'ast Expression<'ast>> {
+    fn walk<'ast>(e: &'ast Expression<'ast>, out: &mut Vec<&'ast Expression<'ast>>) {
+        match e {
+            Expression::Identifier { name, .. } if is_derive_name(name) => out.push(e),
+            Expression::Tuple { elements, .. } => elements.iter().for_each(|&x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for d in decorators.iter().filter(|d| d.is(DecoratorKind::Auto)) {
+        for (_key, expr) in &d.arguments {
+            walk(*expr, &mut out);
+        }
+    }
+    out
 }
 
 /// Is `d` a `@derive(..)` that lists a trait besides `GpuBytes` (or lists nothing, `@derive()`)? `GpuBytes` is no Rust trait: a `@derive(GpuBytes)`
