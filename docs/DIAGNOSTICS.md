@@ -66,12 +66,28 @@ invokes cargo or rustc and never writes generated code. Exit status is 1 when an
 | WJ0024-0028 | effect, taint, execution-mode, numeric-inference and analysis errors |
 | W0001-W0008, W0010, W0011 | Rust-leakage lints and ADR-0014 deprecations |
 
-Moves, borrow conflicts, lifetimes and anything that needs expression types beyond the cases
-above still need rustc. Those errors are translated back to
-`.wj` source with WJ codes by `src/error_mapper.rs` + `src/diagnostics/rustc_text.rs`
-(ADR-0005, option C). Each such code has `origin: "rustc_mapped"`: it is a front-end coverage gap,
-tracked in `wj explain CODE` ("Detection: found by rustc and translated").
-A rustc error with no translation becomes `WJ0099` ("internal: please report"), never raw rustc text.
+### When the generated code does not compile
+
+`wj check` decides whether a program is correct. Every command that compiles (`wj build`, `wj build --check`,
+`wj build --json --check`, `wj run --compiled`, `wj run --verify`) judges a rustc error by what the check says of the
+program (`src/cli/backend_refusal.rs`, ADR-0042 section 3):
+
+| The program | What is reported |
+|-------------|------------------|
+| the check refuses it | the rustc errors, translated to `.wj` source and WJ codes (`src/error_mapper.rs`, `src/diagnostics/rustc_text.rs`), `origin: "rustc_mapped"` |
+| the check accepts it | `WJ0099`, `origin: "internal"`: a bug in the compiler. The translation stays as a description: the message in parentheses, its help and the code it reads as (`backend.reads_as` in JSON). No fix is offered |
+| the check accepts it, and the error is at a method call on a value whose type the compiler does not know | the translated error, with a note that says why it comes from the compiled build. The check leaves these calls open instead of guessing; the code generator records them in the `.rs.map` file |
+| the check accepts it, and the error is at a use of a Rust library item that no signature surface declares | the same: the check has nothing to judge the use by |
+| the code generator lacks a signature and says so in the generated code | `WJ0098`, as before |
+
+An internal error names a report file: the program, the generated code and what the backend said, under
+`<cache root>/reports/` (one per program, newest 64 kept, removed by `wj cache prune`). Nothing is sent anywhere.
+A width conflict only the compiled build would refuse (ADR-0033) is a prediction about the backend and does not count as
+a refusal by the check. Errors in Rust the compiler did not write (a dependency, a Rust file beside the program) keep
+their translation. A rustc error with no translation is `WJ0099` too, never raw rustc text; `--raw-errors` shows rustc's
+own words.
+
+The scorecard row `backend_rejects_after_clean_check` counts the programs of the drift corpus that end this way.
 
 ## Schema
 
@@ -104,7 +120,7 @@ A rustc error with no translation becomes `WJ0099` ("internal: please report"), 
 * **`wj explain CODE`** prints explanation, cause, fix and a wrong/corrected example. `wj explain E0308`
   accepts rustc codes too.
 * `wj build --json` runs the front end first, then codegen, then (with `--check`) cargo with every rustc
-  error translated. Exit status is non-zero on any error. `wj test --json` adds `schema_version`,
+  error reported as above. Exit status is non-zero on any error. `wj test --json` adds `schema_version`,
   `command` and `diagnostics` to its existing result object.
 
 ## Speed and caching

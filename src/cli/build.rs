@@ -93,7 +93,8 @@ pub fn execute(
         .with_skip_cargo_toml_generation(no_generate_cargo_toml)
         .with_entry_use_paths_name_sibling_modules(path.is_file() && !library)
         .with_unchecked_arithmetic(options.unchecked_arithmetic)
-        .with_emit_source_maps(options.source_maps || check)
+        // the line maps locate an error of the generated code in the `.wj` file (`backend_refusal`)
+        .with_emit_source_maps(options.source_maps || check || run_cargo)
         .with_mem_report(options.mem_report);
     let report = crate::mem_report::MemReport::new(config.mem_report);
     report.phase("build start");
@@ -204,6 +205,7 @@ pub fn execute(
         // Run cargo check if requested
         if check {
             check_with_cargo(
+                path,
                 output_dir,
                 raw_errors,
                 fix,
@@ -223,7 +225,7 @@ pub fn execute(
             // published at <output>/target/<profile>/ so the documented location holds.
             let _ = crate::cargo_cache::reclaim();
             let mut cargo = std::process::Command::new("cargo");
-            cargo.arg("build").arg("--message-format=json-render-diagnostics");
+            cargo.arg("build").arg("--message-format=json");
             if release {
                 cargo.arg("--release");
             } else {
@@ -231,18 +233,27 @@ pub fn execute(
             }
             let _tree = crate::cargo_cache::configure_cargo_command(&mut cargo, crate::cargo_cache::TargetKind::Shared);
             let published = crate::cargo_cache::build_profile::hold_final_executables();
+            let mut said = String::new();
             let cargo_status = cargo
                 .current_dir(output_dir)
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::inherit())
                 .output()
                 .and_then(|out| {
-                    crate::cli::verdict::record_cargo_json(path, out.status.success(), &String::from_utf8_lossy(&out.stdout), release);
+                    said = String::from_utf8_lossy(&out.stdout).into_owned();
+                    crate::cli::verdict::record_cargo_json(
+                        path,
+                        out.status.success(),
+                        &said,
+                        release,
+                    );
                     if out.status.success() {
-                        let exes = crate::cargo_cache::build_profile::executables_from_cargo_json(
-                            &String::from_utf8_lossy(&out.stdout),
-                        );
-                        crate::cargo_cache::build_profile::publish_executables(output_dir, release, &exes)?;
+                        crate::neprint!("{}", super::backend_refusal::rendered(&said));
+                        let exes =
+                            crate::cargo_cache::build_profile::executables_from_cargo_json(&said);
+                        crate::cargo_cache::build_profile::publish_executables(
+                            output_dir, release, &exes,
+                        )?;
                     }
                     Ok(out.status)
                 });
@@ -261,7 +272,11 @@ pub fn execute(
                         crate::nprintln!("  cd {:?} && cargo run", output_dir);
                     }
                 }
+                Ok(_) if !raw_errors && report_refusal(path, output_dir, &said, None) => {
+                    return Err(anyhow::anyhow!("the generated code does not compile"));
+                }
                 Ok(status) => {
+                    crate::neprint!("{}", super::backend_refusal::rendered(&said));
                     crate::nprintln!(
                         "{} Cargo build failed with exit code: {:?}",
                         "❌".red().bold(),
@@ -409,8 +424,43 @@ fn build_wgsl(path: &Path, config: &crate::codegen::backend::CodegenConfig) -> R
     Ok(())
 }
 
+/// Print the errors of a failed build of the generated crate, those in `only` if a file is named. `false`: cargo's output
+/// holds no compiler error, so its own text is the report.
+fn report_refusal(
+    source: &Path,
+    output_dir: &Path,
+    cargo_output: &str,
+    only: Option<&Path>,
+) -> bool {
+    let refusal = super::backend_refusal::report(
+        &super::backend_refusal::Built { source, output_dir },
+        cargo_output,
+    );
+    if refusal.unparsed {
+        return false;
+    }
+    let format = crate::diagnostics::render::Format::parse(
+        crate::toolchain::env::get("WJ_ERROR_FORMAT").as_deref(),
+    );
+    let shown = refusal.diagnostics.iter().filter(|d| {
+        only.is_none_or(|f| {
+            d.primary_span
+                .as_ref()
+                .is_some_and(|s| Path::new(&s.file).ends_with(f))
+        })
+    });
+    for d in shown {
+        crate::neprintln!(
+            "{}",
+            crate::diagnostics::render::render_as(d, &|f| std::fs::read_to_string(f).ok(), format)
+        );
+    }
+    true
+}
+
 /// Run cargo build on the generated Rust code and display errors with source mapping
 fn check_with_cargo(
+    source: &Path,
     output_dir: &Path,
     show_raw_errors: bool,
     apply_fixes: bool,
@@ -466,6 +516,13 @@ fn check_with_cargo(
             crate::nprintln!("{} Rust compilation errors (raw):", "Error:".red().bold());
             crate::nprintln!("{}", combined_output);
             return Err(anyhow::anyhow!("Rust compilation failed"));
+        }
+
+        // A program the front end accepts met a bug in the compiler: there is nothing in it to fix or to retry.
+        if super::check::accepts(source)
+            && report_refusal(source, output_dir, &combined_output, filter_file)
+        {
+            return Err(anyhow::anyhow!("the generated code does not compile"));
         }
 
         // Load all source maps from the output directory

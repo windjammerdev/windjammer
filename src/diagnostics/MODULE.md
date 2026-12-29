@@ -11,6 +11,7 @@ In: native diagnostics of each producer (lints, surface-syntax findings, IR solv
 - Only `machine_applicable` fixes are ever applied automatically; overlapping fixes are skipped whole.
 - Lines/columns are 1-based chars; byte offsets are 0-based half-open.
 - A rustc error that has no translation becomes `WJ0099`, never raw rustc text. `wj run --compiled`, `wj build` and `wj build --json` all go through `rustc_text` + `rustc_map`.
+- A rustc error in a program the front end accepts is `WJ0099` with its translation as a description (`backend_refusal::internal_error`), except where the front end has nothing to judge by: a method call on a value of unknown type, which the code generator recorded (`source_map::OpenCall`), or an item of a Rust library without a declaration (`backend_refusal::{place, Unjudged}`). Who accepts a program is decided by the caller (`src/cli/backend_refusal.rs`). Gate: tests/backend_refusal_test.rs.
 - Every translated error carries a one-line help saying what to write; a mechanical fix (`hints::FixHint`) becomes an edit only when the expression is found exactly once on the mapped `.wj` line (`rustc_map::locate_fix`), and is `maybe_incorrect`.
 - Corpus gate: tests/diag_hints_corpus.rs replays every failure recorded in bench/agent-dx/results/pilot*; uncovered kinds are ratcheted in tests/diag_hints_ratchet/.
 

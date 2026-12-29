@@ -292,10 +292,17 @@ fn compile_or_report(output_dir: &Path, release: bool, source: &Path, format: cr
         crate::cli::verdict::record(source, crate::cli::verdict::Outcome::Accepted, release);
         return Ok(Ok(String::from_utf8_lossy(&out.stdout).into_owned()));
     }
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout));
-    let diags = crate::cli::build_json::map_cargo_failure_in(output_dir, &text, Some(if source.is_dir() { source } else { source.parent().unwrap_or(Path::new(".")) }));
-    let only_unparsed = diags.len() == 1 && diags[0].message.contains("could not be parsed");
-    if !only_unparsed && !diags.is_empty() {
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stderr),
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let refusal = crate::cli::backend_refusal::report(
+        &crate::cli::backend_refusal::Built { source, output_dir },
+        &text,
+    );
+    let (diags, only_unparsed) = (refusal.diagnostics, refusal.unparsed);
+    if !only_unparsed {
         // a compile error is a property of the content and the compiler: later interpreted runs mention it (ADR-0033)
         let errors = diags.iter().filter(|d| d.is_error()).count().max(1);
         let first = diags.first().map(crate::cli::verdict::summary);

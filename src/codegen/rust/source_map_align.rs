@@ -10,8 +10,8 @@
 //! Consumers: `wj build --source-maps` writes the map as `<out>/<file>.rs.map`, and
 //! `wj build --check` uses it to translate rustc errors back to `.wj` lines.
 
-use crate::source_map::SourceMap;
-use std::collections::BTreeMap;
+use crate::source_map::{OpenCall, SourceMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Build the map for one file. `rust_file` is the path the map is keyed by (as the error mapper
@@ -58,11 +58,13 @@ pub fn write_if_enabled(
     wj_src: &str,
     rust_file: &Path,
     rust_src: &str,
+    open_calls: &BTreeSet<OpenCall>,
 ) {
     if !enabled {
         return;
     }
-    let map = build_source_map(wj_file, wj_src, rust_file, rust_src);
+    let mut map = build_source_map(wj_file, wj_src, rust_file, rust_src);
+    map.set_open_calls(open_calls.iter().cloned());
     if let Err(e) = map.save_to_file(rust_file.with_extension("rs.map")) {
         crate::neprintln!("Warning: Failed to save source map: {}", e);
     }

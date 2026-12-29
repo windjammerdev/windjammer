@@ -1,22 +1,22 @@
 # fixture
-d0 | x
-d1 | x
-d2 | x
-d3 | x
-d4 | x
-d5 | x
-d6 | x
-d7 | x
-d8 | x
-d9 | x
-d10 | x
-d11 | x
-d12 | x
-d13 | x
-d14 | x
-d15 | x
-d16 | x
-d17 | x
-d18 | x
-d19 | x
-d20 | x
+d0 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d1 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d2 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d3 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d4 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d5 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d6 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d7 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d8 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d9 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d10 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d11 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d12 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d13 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d14 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d15 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d16 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d17 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d18 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d19 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x
+d20 | walker=exit0:1:5 resolved=exit0:1:5 compiled=exit1:0:17 | x

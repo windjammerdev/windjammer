@@ -189,6 +189,7 @@ pub(crate) fn write_generated_rust_and_meta<'ast>(
             &source,
             output_file,
             &rust_code,
+            &codegen.open_calls,
         );
         let fingerprint = Some(if let Some(epoch) = dep_epoch {
             incremental::compute_fingerprint_with_dep_epoch_and_output(&source, epoch, &rust_code)

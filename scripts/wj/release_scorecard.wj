@@ -128,6 +128,7 @@ fn specs() -> Vec<Metric> {
     // 1 correctness
     s.push(m("known_test_failures", 1, "Known failing tests (ledger lines)", "tests", "max", 0.0, 40.0, "file .config/known-test-failures.txt"))
     s.push(m("drift_ledger", 1, "Interpreter/compiled drift ledger lines", "lines", "max", 0.0, 20.0, "file tests/drift_corpus/known_divergences.txt"))
+    s.push(m("backend_rejects_after_clean_check", 1, "Drift-corpus programs the front end accepts and the backend refuses (compiler bugs)", "programs", "max", 0.0, 20.0, "file tests/drift_corpus/known_divergences.txt"))
     s.push(m("rustc_rejects", 1, "Golden programs rustc rejects", "programs", "max", 0.0, 25.0, "file tests/golden/rustc_rejects.txt"))
     s.push(m("friction_events_open", 1, "Open agent-friction events", "events", "max", 0.0, 5.0, "file docs/generated/measured.json"))
     s.push(m("friction_over_ratchet", 1, "Agent-cost measures worse than their ratchet", "measures", "max", 0.0, 0.0, "file bench/agent-dx/friction/ratchet.json"))
@@ -567,6 +568,30 @@ fn file_count(ms: Vec<Metric>, c: Ctx, id: string, path: string) -> Vec<Metric> 
     }
 }
 
+// Ledger lines of programs that ran interpreted, which the front end therefore accepts, and whose compiled build was
+// refused: `case | walker=A resolved=B compiled=C | reason | owner`, where C is what `drift_corpus.wj` records for a
+// build that never produced a program.
+const BUILD_REFUSED: string = "exit1:0:17"
+
+fn engine_result(line: string, engine: string) -> string {
+    for part in strings.split(line, " ") {
+        if strings.starts_with(part, engine + "=") {
+            return part[(engine.len() + 1)..].to_string()
+        }
+    }
+    ""
+}
+
+fn backend_rejects(ledger: string) -> f64 {
+    let mut n = 0.0
+    for line in strings.split_lines(ledger) {
+        if is_entry(line) && engine_result(line, "compiled") == BUILD_REFUSED && engine_result(line, "walker") != BUILD_REFUSED {
+            n = n + 1.0
+        }
+    }
+    n
+}
+
 fn json_file(c: Ctx, path: string) -> Option<Json> {
     match read(c.root + "/" + path) {
         Some(t) => parse(t).ok(),
@@ -636,6 +661,10 @@ fn collect_files(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let mut r = ms
     r = file_count(r, c, "known_test_failures", ".config/known-test-failures.txt")
     r = file_count(r, c, "drift_ledger", "tests/drift_corpus/known_divergences.txt")
+    r = match read(c.root + "/tests/drift_corpus/known_divergences.txt") {
+        Some(t) => set(r, "backend_rejects_after_clean_check", backend_rejects(t), "tests/drift_corpus/known_divergences.txt"),
+        None => unavailable(r, "backend_rejects_after_clean_check", "missing", "missing file tests/drift_corpus/known_divergences.txt"),
+    }
     r = file_count(r, c, "rustc_rejects", "tests/golden/rustc_rejects.txt")
     r = file_count(r, c, "hygiene_allowlist", "docs/public-hygiene-allowlist.txt")
     r = measured_into(r, c, "friction_events_open", "cost.friction.events_open")
@@ -1630,6 +1659,11 @@ fn check_selftest(green_dir: string, t: int, fails_in: Vec<string>) -> Vec<strin
     let ms = collect(c)
     let row = ms[find(ms, "ib_parity_divergences") as usize]
     fails = expect(row.state == "ok" && row.value == 2.0, "check fixture: ib_parity_divergences reads ${row.state} ${fmt(row.value)}, want ok 2", fails)
+    // a refused build counts, a compiled run that answers differently and a program the interpreter refuses too do not
+    let refused = "a | walker=exit0:2:5 resolved=exit0:2:5 compiled=exit1:0:17 | r | owner: x\n"
+    let other = "b | walker=exit0:2:5 resolved=exit0:2:5 compiled=exit0:2:9 | r | owner: x\nc | walker=exit1:0:17 resolved=exit0:2:5 compiled=exit1:0:17 | r | owner: x\n"
+    let rejects = backend_rejects("# note\n" + refused + other)
+    fails = expect(rejects == 1.0, "backend_rejects counts ${fmt(rejects)} of three ledger lines, want the refused build only", fails)
     write_outputs(dir, ms, c, "selftest")
     let clean = check_problems(dir, c.results, c.max_age, t)
     fails = expect(clean.len() == 0, "--check on freshly written outputs: ${clean.len()} problems, want 0", fails)
@@ -1663,14 +1697,15 @@ fn check_selftest(green_dir: string, t: int, fails_in: Vec<string>) -> Vec<strin
     write_outputs(dir, ms, c, "selftest")
     let _ = sh("rm -f " + quote(ledger))
     let gone = check_problems(dir, c.results, c.max_age, t)
-    // two rows read that ledger (drift_ledger and ib_parity_divergences): each is reported, nothing else is
+    // three rows read that ledger (drift_ledger, backend_rejects_after_clean_check and ib_parity_divergences): each is
+    // reported, nothing else is
     let mut named = 0
     for g in gone {
         if strings.contains(g, "evidence file tests/drift_corpus/known_divergences.txt is gone") {
             named = named + 1
         }
     }
-    fails = expect(gone.len() == 2 && named == 2, "--check with the evidence file gone: ${gone.len()} problems (${named} naming known_divergences.txt), want 2 naming it", fails)
+    fails = expect(gone.len() == 3 && named == 3, "--check with the evidence file gone: ${gone.len()} problems (${named} naming known_divergences.txt), want 3 naming it", fails)
     // a stale page: outputs generated more than COMMITTED_MAX_AGE days before the check fail it, within it pass
     write_outputs(dir, ms, c, "selftest")
     let _ = fs.write(ledger, "case_a\ncase_b\n")

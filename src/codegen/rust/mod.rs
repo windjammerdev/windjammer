@@ -97,6 +97,7 @@ pub mod method_receiver_resolution;
 pub mod method_signature;
 mod move_at_last_use;
 mod mut_scalar_args;
+mod open_calls;
 pub mod operator_generation;
 pub mod operators;
 pub mod optional_chain_lowering;

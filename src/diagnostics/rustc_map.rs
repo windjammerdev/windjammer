@@ -1,6 +1,8 @@
 //! Shared-schema view of rustc errors that were translated by [`crate::error_mapper`].
 
-use super::model::{Applicability, Category, Diagnostic, Edit, Fix, Origin, Severity, Span};
+use super::model::{
+    Applicability, Backend, Category, Diagnostic, Edit, Fix, Origin, Severity, Span,
+};
 use super::source::SourceIndex;
 use crate::error_mapper::{DiagnosticLevel, WindjammerDiagnostic};
 use crate::source_map::Location;
@@ -148,6 +150,11 @@ pub fn from_windjammer(d: &WindjammerDiagnostic, cache: &mut SourceCache) -> Dia
             out.notes.push(note);
         }
     }
+    out.backend = Some(Backend {
+        tool: "rustc".to_string(),
+        code: d.backend_code.clone(),
+        reads_as: None,
+    });
     out.help = d.help.clone();
     out.notes.extend(d.notes.iter().cloned());
     if code == "WJ0031" && !source_line_has_deref(cache, out.primary_span.as_ref()) {

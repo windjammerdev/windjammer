@@ -1,11 +1,11 @@
 //! `wj build --json`: the shared diagnostics schema for builds.
 //!
 //! Order: front-end check (structured, no rustc) -> codegen -> optionally `cargo build` with
-//! rustc errors translated through the error mapper. Exit status is non-zero on any error.
+//! the backend's errors reported by `backend_refusal`. Exit status is non-zero on any error.
 
 use crate::check::{self, CheckOptions};
-use crate::diagnostics::rustc_map::{self, SourceCache};
-use crate::diagnostics::{Diagnostic, Report, Severity};
+use crate::cli::backend_refusal::{self, Built};
+use crate::diagnostics::{Diagnostic, Report};
 use anyhow::Result;
 use std::path::Path;
 
@@ -52,13 +52,13 @@ pub fn run(b: JsonBuild<'_>) -> Result<()> {
     if let Err(e) = built {
         diags.push(Diagnostic::error("WJ0028", format!("{e}")));
     } else if b.run_cargo_check {
-        diags.extend(cargo_diagnostics(b.output_dir));
+        diags.extend(cargo_diagnostics(b.path, b.output_dir));
     }
     emit(Report::new("build", diags), files)
 }
 
 /// Run `cargo build` in the generated crate and translate every rustc error.
-fn cargo_diagnostics(output_dir: &Path) -> Vec<Diagnostic> {
+fn cargo_diagnostics(source: &Path, output_dir: &Path) -> Vec<Diagnostic> {
     let out = std::process::Command::new("cargo")
         .args(["build", "--message-format=json"])
         .current_dir(output_dir)
@@ -74,32 +74,5 @@ fn cargo_diagnostics(output_dir: &Path) -> Vec<Diagnostic> {
         String::from_utf8_lossy(&out.stderr),
         String::from_utf8_lossy(&out.stdout)
     );
-    map_cargo_failure(output_dir, &text)
-}
-
-/// Translate the text of a failed `cargo build --message-format=json` into Windjammer diagnostics
-/// (never raw rustc text: untranslatable errors become WJ0099).
-pub(crate) fn map_cargo_failure(output_dir: &Path, text: &str) -> Vec<Diagnostic> {
-    map_cargo_failure_in(output_dir, text, None)
-}
-
-/// As [`map_cargo_failure`], resolving relative `.wj` paths against `source_root` (the project being run).
-pub(crate) fn map_cargo_failure_in(output_dir: &Path, text: &str, source_root: Option<&Path>) -> Vec<Diagnostic> {
-    let text = text.to_string();
-    let maps = super::build::load_source_maps_quiet(output_dir).unwrap_or_else(|_| crate::source_map::SourceMap::new());
-    let mapped = crate::error_mapper::ErrorMapper::new(maps).map_rustc_output(&text);
-    let mut cache = source_root.map_or_else(SourceCache::default, SourceCache::with_root);
-    let diags: Vec<Diagnostic> = mapped
-        .iter()
-        .filter(|d| d.level == crate::error_mapper::DiagnosticLevel::Error)
-        .map(|d| rustc_map::from_windjammer(d, &mut cache))
-        .collect();
-    if diags.is_empty() {
-        return vec![Diagnostic::new(
-            "WJ0099",
-            Severity::Error,
-            "the generated code failed to compile and the error could not be parsed",
-        )];
-    }
-    diags
+    backend_refusal::report(&Built { source, output_dir }, &text).diagnostics
 }

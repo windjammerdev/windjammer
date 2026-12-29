@@ -3,7 +3,8 @@
 // For every case: `wj check --json` (front end), then for cases the front end accepts, build the
 // generated crate with cargo and compare raw rustc errors with the mapped `wj build --json` output.
 //   leak        = a rustc error reached the user (front end did not catch the case)
-//   unmapped    = a leaked rustc error that came out as WJ0099 or without a .wj location
+//   unmapped    = a leaked rustc error that came out without a translation (WJ0099 that reads as no other code) or
+//                 without a .wj location
 //   baseline    = leaked errors whose rustc code the pre-change registry had no WJ code for
 use std::env
 use std::fs
@@ -52,6 +53,12 @@ fn error_diagnostics(ds: Vec<Json>) -> Vec<Json> {
 
 fn code_of(d: Json) -> string {
     as_str(get(d, "code") ?? object()) ?? ""
+}
+
+// The code a rustc error was translated to: the one an internal error reads as (`backend.reads_as`), else its own.
+fn translation_of(d: Json) -> string {
+    let backend = get(d, "backend") ?? object()
+    as_str(get(backend, "reads_as") ?? object()) ?? code_of(d)
 }
 
 fn is_old_mapped(code: string) -> bool {
@@ -160,10 +167,11 @@ fn main() {
         let mut unm = 0
         let mut err_codes: Vec<string> = Vec::new()
         for d in errs {
-            err_codes.push(code_of(d))
+            let code = translation_of(d)
+            err_codes.push(code)
             let span = get(d, "primary_span") ?? object()
             let file = as_str(get(span, "file") ?? object()) ?? ""
-            if code_of(d) == "WJ0099" || !file.ends_with(".wj") {
+            if code == "WJ0099" || !file.ends_with(".wj") {
                 unm = unm + 1
             }
         }

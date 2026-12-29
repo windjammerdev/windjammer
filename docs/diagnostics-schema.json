@@ -80,6 +80,16 @@
           "required": ["explain", "url"],
           "properties": { "explain": { "type": "string", "description": "shell command, e.g. `wj explain WJ0001`" }, "url": { "type": "string" } }
         },
+        "backend": {
+          "type": "object",
+          "description": "The backend's own error behind a `rustc_mapped` diagnostic or an internal error (ADR-0042): for tools and bug reports, never shown to the reader.",
+          "required": ["tool"],
+          "properties": {
+            "tool": { "enum": ["rustc"] },
+            "code": { "type": "string", "description": "the backend's code, e.g. `E0308`, when it has one" },
+            "reads_as": { "type": "string", "pattern": "^WJ[0-9]{4}$", "description": "on an internal error (`WJ0099`): the Windjammer code the backend's error translates to" }
+          }
+        },
         "stack": {
           "type": "array",
           "description": "`run` only: Windjammer frames, innermost first; `span` is the place the frame is executing (the failing expression for frame 0, the call site for the others)",

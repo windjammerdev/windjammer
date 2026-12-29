@@ -301,6 +301,26 @@ pub fn require_clean(path: &Path, show_lints: bool, format: render::Format) -> R
     )
 }
 
+/// Whether the language accepts the program at `path`: what an interpreted run asks ([`require_clean`]), with nothing
+/// printed. A width prediction (`widths_gate`) is no refusal: it foresees a defect of the backend (ADR-0033).
+pub fn accepts(path: &Path) -> bool {
+    share_registry_layer();
+    let use_cache = check::effects::manifest_path(path).is_some();
+    if use_cache {
+        share_analysis();
+    }
+    let checked =
+        crate::quiet_panics::quietly(|| check::check_path(path, &CheckOptions::new(use_cache)));
+    checked.is_ok_and(|c| {
+        let refusals = c
+            .report
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error() && !is_lint_code(&d.code));
+        c.report.summary.files_checked > 0 && refusals.count() == 0
+    })
+}
+
 /// A Rust-leakage lint code: `W` and four digits (`WJ0003` is a compile error).
 fn is_lint_code(code: &str) -> bool {
     code.len() == 5 && code.starts_with('W') && code[1..].bytes().all(|b| b.is_ascii_digit())
