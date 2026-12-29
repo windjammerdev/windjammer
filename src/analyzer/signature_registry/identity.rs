@@ -321,6 +321,10 @@ impl SignatureRegistry {
 
     /// Take over what `other` knows of the types and impls it declares.
     pub(super) fn merge_declared_facts(&mut self, other: &Self) {
+        self.trait_method_keys
+            .extend(other.trait_method_keys.iter().cloned());
+        self.trait_impl_method_keys
+            .extend(other.trait_impl_method_keys.iter().cloned());
         let of_trait = other.impl_method_traits.iter();
         self.impl_method_traits
             .extend(of_trait.map(|(k, v)| (k.clone(), v.clone())));

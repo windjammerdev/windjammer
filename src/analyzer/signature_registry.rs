@@ -1829,10 +1829,6 @@ impl SignatureRegistry {
             .extend(other.type_collision_keys.iter().cloned());
         self.ownership_collision_keys
             .extend(other.ownership_collision_keys.iter().cloned());
-        self.trait_method_keys
-            .extend(other.trait_method_keys.iter().cloned());
-        self.trait_impl_method_keys
-            .extend(other.trait_impl_method_keys.iter().cloned());
         self.merge_declared_facts(other);
         self.runtime_std_modules
             .extend(other.runtime_std_modules.iter().cloned());
