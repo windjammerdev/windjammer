@@ -24,6 +24,12 @@
 //! - The wrap is limited to comparisons (`is_comparison && ...`): `arith_with_len_product` fails.
 //! - `cast_source_needs_parens` returns `true` for every binary operand (double parentheses):
 //!   `already_parenthesized_operand_is_not_wrapped_twice` fails.
+//! - Either `narrow_unsigned` cast (`{} as usize`, left or right) passes the unwrapped string:
+//!   `narrow_unsigned_side_cast_to_usize` fails.
+//! - Either `expression_narrow_signed_width_for_len_compare` cast (`({} as i32)`, left or right) passes the
+//!   unwrapped string: `narrow_signed_width_cast_of_len_arith` fails.
+//! - Either `expression_unsigned_width_for_len_cast` cast (`({} as u16)`, left or right) passes the unwrapped
+//!   string: `narrow_unsigned_width_cast_of_len_arith` fails.
 
 use std::fs;
 use std::path::Path;
@@ -172,5 +178,51 @@ fn already_parenthesized_operand_is_not_wrapped_twice() {
         main_rs.contains("((body.len() + 1_usize) as i64)")
             && !main_rs.contains("(((body.len() + 1_usize)) as i64)"),
         "the parenthesized operand should be cast with one pair of parentheses:\n{main_rs}"
+    );
+}
+
+/// Like `program`, with a map of the given narrow width instead of `int`.
+fn program_of(width: &str, body: &str) -> String {
+    format!(
+        "use std::collections::HashMap\n\nfn counts() -> HashMap<string, {width}> {{\n    let mut m: HashMap<string, {width}> = HashMap::new()\n    m.insert(\"a\", 4)\n    m.insert(\"b\", 1)\n    m\n}}\n\nfn main() {{\n    let body = [1, 2, 3]\n    let m = counts()\n{body}\n}}\n"
+    )
+}
+
+/// Covers `narrow_unsigned`, `{} as usize` on the narrow unsigned side, left (`m["a"] * m["b"] <= ...`) and
+/// right (`... >= m["a"] * m["b"]`): `(m["a"] * m["b"]) as usize`.
+#[test]
+fn narrow_unsigned_side_cast_to_usize() {
+    both_engines(
+        &program_of(
+            "u32",
+            r#"    println("${m["a"] * m["b"] <= body.len()} ${body.len() >= m["a"] * m["b"]}")"#,
+        ),
+        "false false\n",
+    );
+}
+
+/// Covers `expression_narrow_signed_width_for_len_compare`, `({} as i32)` on the usize side, right
+/// (`m["a"] <= 3 * body.len()`) and left (`3 * body.len() < m["a"]`): `((3_usize * body.len()) as i32)`.
+#[test]
+fn narrow_signed_width_cast_of_len_arith() {
+    both_engines(
+        &program_of(
+            "i32",
+            r#"    println("${m["a"] <= 3 * body.len()} ${3 * body.len() < m["a"]}")"#,
+        ),
+        "true false\n",
+    );
+}
+
+/// Covers `expression_unsigned_width_for_len_cast`, `({} as u16)` on the usize side, right and left:
+/// `((3_usize * body.len()) as u16)`.
+#[test]
+fn narrow_unsigned_width_cast_of_len_arith() {
+    both_engines(
+        &program_of(
+            "u16",
+            r#"    println("${m["a"] <= 3 * body.len()} ${3 * body.len() < m["a"]}")"#,
+        ),
+        "true false\n",
     );
 }
