@@ -243,7 +243,7 @@ fn program(fam: string, seed: int) -> string {
 
 fn checksum(s: string) -> string {
     let mut h = 17
-    for b in s.as_bytes() {
+    for b in s.bytes() {
         h = (h * 31 + (b as int)) % 1000000007
     }
     "${s.len()}:${h}"
@@ -265,7 +265,7 @@ fn panic_loc(stderr: string, status: int) -> string {
         match line.find(".wj:") {
             Some(i) => {
                 let mut start = i
-                let bytes = line.as_bytes()
+                let bytes = line.bytes().collect()
                 while start > 0 && bytes[start - 1] != 32 && bytes[start - 1] != 40 {
                     start -= 1
                 }

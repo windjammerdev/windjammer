@@ -108,7 +108,7 @@ fn is_letter(c: u8) -> bool {
 
 // 0 = lower case, 1 = Capitalized, 2 = UPPER, 3 = mixed (never a finding)
 fn case_class(word: string) -> int {
-    let b = word.as_bytes()
+    let b = word.bytes().collect()
     let mut upper = 0
     let mut lower = 0
     for c in b {
@@ -244,7 +244,7 @@ fn american_cased(original: string) -> string {
         return strings.to_upper(a)
     }
     if class == 1 {
-        return strings.to_upper(a[0..1].to_string()) + a[1..a.len()].to_string()
+        return strings.to_upper(a[0..1].to_string()) + a[1..].to_string()
     }
     a
 }
@@ -257,7 +257,7 @@ fn rewrite(text: string, hits: Vec<Hit>) -> string {
         out = out + text[at..h.start].to_string() + american_cased(h.original)
         at = h.end
     }
-    out + text[at..text.len()].to_string()
+    out + text[at..].to_string()
 }
 
 fn find_hits(rx: regex.Regex, text: string) -> Vec<Hit> {
@@ -266,7 +266,7 @@ fn find_hits(rx: regex.Regex, text: string) -> Vec<Hit> {
     if ms.len() == 0 {
         return hits
     }
-    let b = text.as_bytes()
+    let b = text.bytes().collect()
     let mut line = 1
     let mut pos = 0
     for m in ms {
@@ -337,7 +337,7 @@ fn parse_allow(text: string) -> Result<Vec<Allow>, string> {
         if f.len() < 3 {
             return Err("allow-list line ${n}: want `path | word | reason`")
         }
-        let reason = strings.trim(strings.join(f[2..f.len()].to_vec(), "|"))
+        let reason = strings.trim(strings.join(f[2..].to_vec(), "|"))
         if reason.len() < 8 {
             return Err("allow-list line ${n}: every exception needs a reason (got `${reason}`)")
         }

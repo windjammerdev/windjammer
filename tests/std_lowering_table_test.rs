@@ -237,18 +237,43 @@ fn kinds_of(ty: CoreType) -> Vec<Kind> {
     }]
 }
 
+/// Surface types without rows of their own whose values are of a migrated type's receiver kind (one `Kind::Map` serves
+/// both maps, one `Kind::Float` both widths): their declarations count for that kind too.
+fn declared_beside(ty: CoreType) -> &'static [&'static str] {
+    match ty {
+        CoreType::Float => &["F32", "F64"],
+        CoreType::Vec => &["VecDeque"],
+        CoreType::Map => &["BTreeMap"],
+        CoreType::Set => &["BTreeSet"],
+        _ => &[],
+    }
+}
+
 /// Methods the interpreter registers for a type that its trait does not declare yet. Each list may only shrink: declare
-/// the method (with rules) and delete the entry. Float: `to_bits`, `to_le_bytes` and `to_be_bytes` are declared on the
-/// width traits `F32` / `F64`, whose rows are not written yet; `total_cmp` needs `Ordering`. Integer: the byte
-/// conversions are the width traits' too, `overflowing_*` return tuples and `next_power_of_two` needs the unsigned
+/// the method (with rules) and delete the entry. A method docs/std_surface.toml lists as removed is never put here: the
+/// front end refuses it, and tests/removed_methods_test.rs holds the interpreter to it. Float: `total_cmp` needs
+/// `Ordering`. Integer: the byte conversions are the width traits', `overflowing_*` return tuples and `next_power_of_two` needs the unsigned
 /// types alone, and the ASCII methods of a `u8` belong with the char stage.
 const REGISTERED_WITHOUT_ROW: &[(CoreType, &[&str])] = &[
-    (CoreType::Float, &["copysign", "cosh", "exp2", "log", "recip", "rem_euclid", "sinh", "tanh", "to_be_bytes", "to_bits", "to_le_bytes", "total_cmp"]),
+    (
+        CoreType::Float,
+        &[
+            "copysign",
+            "cosh",
+            "exp2",
+            "log",
+            "recip",
+            "rem_euclid",
+            "sinh",
+            "tanh",
+            "total_cmp",
+        ],
+    ),
     (
         CoreType::Integer,
         &["is_ascii_alphabetic", "is_ascii_digit", "is_ascii_whitespace", "next_power_of_two", "overflowing_add", "overflowing_mul", "to_ascii_lowercase", "to_ascii_uppercase", "to_be_bytes", "to_le_bytes"],
     ),
-    // Char: the spellings ADR-0039 removed (R060-R063, R057) have no declaration; `is_control` is a canonical row that has no lowering yet.
+    // Char: the spellings ADR-0039 removed (R060-R062, R057) have no declaration; `is_control` is a canonical row that has no lowering yet.
     (
         CoreType::Char,
         &[
@@ -262,38 +287,27 @@ const REGISTERED_WITHOUT_ROW: &[(CoreType, &[&str])] = &[
             "is_ascii_whitespace",
             "is_control",
             "is_numeric",
-            "len_utf8",
             "to_ascii_lowercase",
             "to_ascii_uppercase",
         ],
     ),
-    // String: the removed spellings (R050-R057) have no declaration; the others are canonical rows without a lowering yet.
+    // String: the removed spellings (R050, R051, R057) have no declaration; the others are canonical rows without a lowering yet.
     (
         CoreType::String,
         &[
-            "as_bytes",
             "as_str",
-            "char_count",
             "eq_ignore_ascii_case",
             "get",
-            "insert",
-            "insert_str",
-            "into_bytes",
             "into_string",
             "is_char_boundary",
             "matches",
-            "remove",
             "replacen",
-            "reserve",
             "rsplit",
             "rsplit_once",
-            "split_ascii_whitespace",
             "split_once",
-            "split_terminator",
             "splitn",
             "strip_prefix",
             "strip_suffix",
-            "substring",
             "to_ascii_lowercase",
             "to_ascii_uppercase",
             "to_owned",
@@ -302,39 +316,34 @@ const REGISTERED_WITHOUT_ROW: &[(CoreType, &[&str])] = &[
             "trim_start_matches",
         ],
     ),
-    // Option: the removed spellings (R045-R048: map_or, is_some_and, or_else, as_ref, xor, ...) and `?.`'s `__opt_chain` have no
-    // declaration; the others are canonical rows (`and`, `or`, `zip`, `flatten`, `replace`, `insert`) without a lowering yet.
+    // Option: `?.`'s `__opt_chain`, `iter`, `into_iter` and `as_slice` have no declaration; the others are canonical rows
+    // (`or`, `zip`, `flatten`, `replace`) without a lowering yet.
     (
         CoreType::Option,
         &[
             "__opt_chain",
-            "and",
-            "as_deref",
-            "as_mut",
-            "as_ref",
             "as_slice",
             "flatten",
-            "get_or_insert_with",
-            "insert",
             "into_iter",
-            "is_some_and",
             "iter",
-            "map_or",
-            "map_or_else",
-            "ok_or_else",
             "or",
-            "or_else",
             "replace",
-            "unzip",
-            "xor",
             "zip",
         ],
     ),
-    // Result: `expect_err` (R044), `is_ok_and` (R046), `map_or` (R045), `or_else` (R047) are removed spellings; `as_ref` and the
-    // others are Rust adapters the interpreter accepts.
-    (CoreType::Result, &["as_deref", "as_ref", "cloned", "copied", "expect_err", "is_ok_and", "iter", "map_or", "or_else"]),
-    // Map: `iter`, `iter_mut`, `into_iter` (R010), `into_keys`, `into_values`, `values_mut`, `remove_entry` (R091) and `get_or_insert`
-    // (R092) are removed spellings with no declaration; `entry` is lowered as a statement (`m.entry(k).or_insert(v)`, portable/lower/stmt.rs);
+    // Result: `expect_err` (R044) is a removed spelling; `as_ref` and the others are Rust adapters the interpreter accepts.
+    (
+        CoreType::Result,
+        &[
+            "as_deref",
+            "as_ref",
+            "cloned",
+            "copied",
+            "expect_err",
+            "iter",
+        ],
+    ),
+    // Map: `iter`, `iter_mut`, `into_iter` (R010) and `get_or_insert` (R092) are removed spellings with no declaration; `entry` is lowered as a statement (`m.entry(k).or_insert(v)`, portable/lower/stmt.rs);
     // the others are canonical rows (`first_key_value`, `range`, `retain`, `extend`, ...) without a lowering yet.
     (
         CoreType::Map,
@@ -344,30 +353,75 @@ const REGISTERED_WITHOUT_ROW: &[(CoreType, &[&str])] = &[
             "first_key_value",
             "get_or_insert",
             "into_iter",
-            "into_keys",
-            "into_values",
             "iter",
             "iter_mut",
             "last_key_value",
             "pop_first",
             "pop_last",
             "range",
-            "remove_entry",
             "retain",
-            "values_mut",
         ],
     ),
     // Set: `iter` and `into_iter` are removed spellings (R010); the others are canonical rows without a lowering yet.
     (
         CoreType::Set,
-        &["difference", "extend", "first", "intersection", "into_iter", "is_disjoint", "is_subset", "is_superset", "iter", "last", "retain", "symmetric_difference", "take", "union"],
+        &[
+            "difference",
+            "extend",
+            "first",
+            "intersection",
+            "into_iter",
+            "is_disjoint",
+            "is_subset",
+            "is_superset",
+            "iter",
+            "retain",
+            "symmetric_difference",
+            "union",
+        ],
     ),
-    // Vec: the spellings ADR-0039 removed (push_back and its family, to_vec, append, sort_unstable*, fill), the VecDeque and slice methods, and the
+    // Vec: the spellings ADR-0039 removed that are still accepted (to_vec, append, as_slice, into_boxed_slice), two slice methods of `VecDeque`, and the
     // enumerable / ordering methods (sort_by*, concat, drain, rotate_*, resize, starts_with, ...) that stages 8's tables take over.
-    (CoreType::Vec, &["append", "as_slice", "back", "back_mut", "concat", "dedup_by_key", "drain", "ends_with", "fill", "first_mut", "front", "front_mut", "into_boxed_slice", "is_sorted", "last_mut", "pop_back", "pop_front", "push_back", "push_front", "repeat", "resize", "rotate_left", "rotate_right", "sort_by_cached_key", "sort_unstable", "sort_unstable_by", "sort_unstable_by_key", "split_first", "split_last", "starts_with", "to_vec"]),
+    (
+        CoreType::Vec,
+        &[
+            "append",
+            "as_slice",
+            "back_mut",
+            "concat",
+            "drain",
+            "ends_with",
+            "front_mut",
+            "into_boxed_slice",
+            "resize",
+            "rotate_left",
+            "rotate_right",
+            "sort_by_cached_key",
+            "starts_with",
+            "to_vec",
+        ],
+    ),
     // Iterator: the interpreter registers every sequence method on `Kind::Iter` (lists, sets, maps and ranges share it): the ordering family
     // and the sequence methods a list or map has (`len`, `iter`, `contains`). The enumerable family is `trait Enumerable`'s rows.
-    (CoreType::Iter, &["by_ref", "clone", "cmp", "contains", "cycle", "eq", "find_map", "flatten", "fuse", "inspect", "into_iter", "is_empty", "iter", "len", "next_back", "next_if", "peek", "reduce", "rposition", "scan", "unzip"]),
+    (
+        CoreType::Iter,
+        &[
+            "clone",
+            "cmp",
+            "contains",
+            "cycle",
+            "eq",
+            "flatten",
+            "into_iter",
+            "is_empty",
+            "iter",
+            "len",
+            "next_if",
+            "peek",
+            "scan",
+            "unzip",
+        ],
+    ),
     // Any: the trait methods every value has in Rust (`clone`, `cmp`, `into`, ...); only `to_string` is a portable row.
     (CoreType::Any, &["as_mut", "as_ref", "borrow", "borrow_mut", "clone", "deref", "eq", "ge", "gt", "hash", "into", "le", "lt", "max", "min", "ne", "to_owned", "to_vec", "try_into"]),
 
@@ -401,19 +455,29 @@ fn every_row_is_registered_in_the_interpreter_with_the_same_mutability() {
     assert!(bad.is_empty(), "rows against the interpreter registry:\n{}", bad.join("\n"));
 }
 
-#[test]
-fn every_registered_method_is_a_row_or_on_the_shrinking_list() {
-    let table = table();
+/// Every registered method that no declaration has and no list holds, and every entry of a list that no longer belongs on it.
+fn registry_problems(
+    registered_for: &dyn Fn(CoreType) -> Vec<&'static str>,
+    list: &[(CoreType, &[&str])],
+) -> Vec<String> {
+    let core = surface();
+    let table = table_of(&core);
     let mut bad = Vec::new();
     for ty in MIGRATED {
         // the enumerable rows are checked under the sequence types that register them (a lookup reaches them by `@adapts`)
         if *ty == CoreType::Enumerable {
             continue;
         }
-        let registered = Registry::standard().methods_of(kind_of(*ty));
-        let listed_for: &[&str] = REGISTERED_WITHOUT_ROW.iter().find(|(t, _)| t == ty).map_or(&[], |(_, l)| l);
-        for (name, _) in &registered {
-            let is_row = table.row(*ty, name).is_some() || table.lookup(Some(*ty), name).is_some_and(|(owner, _)| owner == CoreType::Enumerable);
+        let registered = registered_for(*ty);
+        let listed_for: &[&str] = list.iter().find(|(t, _)| t == ty).map_or(&[], |(_, l)| l);
+        for name in &registered {
+            let is_row = table.row(*ty, name).is_some()
+                || table
+                    .lookup(Some(*ty), name)
+                    .is_some_and(|(owner, _)| owner == CoreType::Enumerable)
+                || declared_beside(*ty)
+                    .iter()
+                    .any(|t| core.declared(t, name).is_some());
             let listed = listed_for.contains(name);
             if !is_row && !listed {
                 bad.push(format!("the interpreter registers the {} method `{name}`, which `trait {}` does not declare (declare it with rules, or mark it `@internal`)", ty.noun(), ty.trait_name()));
@@ -423,12 +487,70 @@ fn every_registered_method_is_a_row_or_on_the_shrinking_list() {
             }
         }
         for name in listed_for {
-            if !registered.iter().any(|(n, _)| n == name) {
+            if !registered.contains(name) {
                 bad.push(format!("`{name}` is on the {} list of REGISTERED_WITHOUT_ROW but the interpreter no longer registers it: delete it", ty.trait_name()));
             }
         }
     }
-    assert!(bad.is_empty(), "interpreter registry against the rows:\n{}", bad.join("\n"));
+    bad
+}
+
+fn registered_methods(ty: CoreType) -> Vec<&'static str> {
+    Registry::standard()
+        .methods_of(kind_of(ty))
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect()
+}
+
+#[test]
+fn every_registered_method_is_a_row_or_on_the_shrinking_list() {
+    let bad = registry_problems(&registered_methods, REGISTERED_WITHOUT_ROW);
+    assert!(
+        bad.is_empty(),
+        "interpreter registry against the rows:\n{}",
+        bad.join("\n")
+    );
+}
+
+#[test]
+fn the_registry_gate_sees_a_planted_method() {
+    let with = |planted: &'static str| {
+        move |ty: CoreType| {
+            let mut names = registered_methods(ty);
+            names.extend((ty == CoreType::String).then_some(planted));
+            names
+        }
+    };
+    // a removed method that comes back, and a method nobody declared
+    for planted in ["substring", "shout"] {
+        let bad = registry_problems(&with(planted), REGISTERED_WITHOUT_ROW);
+        assert!(
+            bad.len() == 1
+                && bad[0].contains(&format!(
+                    "`{planted}`, which `trait String` does not declare"
+                )),
+            "{bad:?}"
+        );
+    }
+    // an entry for a method that is gone, and one for a method that is declared
+    let bad = registry_problems(
+        &|ty| {
+            if ty == CoreType::Ordering {
+                registered_methods(ty)
+            } else {
+                Vec::new()
+            }
+        },
+        &[(CoreType::Ordering, &["gone", "is_eq"])],
+    );
+    assert!(
+        bad.len() == 2
+            && bad[0].contains("`is_eq` is a row now")
+            && bad[1].contains("`gone`")
+            && bad[1].contains("no longer registers it"),
+        "{bad:?}"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -18,10 +18,10 @@ impl<'ast> CodeGenerator<'ast> {
         match value {
             Expression::Identifier { .. } => true,
             Expression::Index { index, .. } => matches!(index, Expression::Range { .. }),
-            // `text[a..b]` is parsed as the desugared `slice(a, b)` / `substring(a, b)`
-            Expression::MethodCall { method, arguments, .. } => {
-                matches!(method.as_str(), "slice" | "substring") && arguments.len() == 2
-            }
+            // `text[a..b]` is parsed as the desugared `slice(a, b)`
+            Expression::MethodCall {
+                method, arguments, ..
+            } => method == "slice" && arguments.len() == 2,
             _ => false,
         }
     }

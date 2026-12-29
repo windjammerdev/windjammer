@@ -150,31 +150,80 @@ fn collect(path: &Path, out: &mut Vec<PathBuf>, docs: bool) -> Result<()> {
 }
 
 /// Insert `mut` where a local binding is changed without it (WJ0051), in the program at `path` and, with `docs`, in
-/// every ```wj code fence of the `.md` files under it (each fence is its own program). Returns (files, edits).
+/// every ```wj code fence of the `.md` files under it (each fence is its own program). The same check finds the calls
+/// of removed std methods (WJ0015): one with a replacement for its text is rewritten. Returns (files, edits).
 fn add_missing_mut(path: &Path, check: bool, docs: bool) -> Result<(usize, usize)> {
     let has_wj = path.is_dir() || path.extension().is_some_and(|e| e == "wj");
     let checked = if has_wj {
         crate::check::local_mutability(path)?
     } else {
-        crate::check::Checked { report: crate::diagnostics::Report::new("check", Vec::new()), scope: Default::default(), sources: Default::default() }
+        crate::check::Checked {
+            report: crate::diagnostics::Report::new("check", Vec::new()),
+            scope: Default::default(),
+            sources: Default::default(),
+        }
     };
     let outcome = crate::check::apply_fixes(&checked.report.diagnostics, &checked.sources, !check)?;
     for f in &outcome.files_skipped {
-        crate::neprintln!("warning: {f}: adding `mut` would not parse; left unchanged");
+        crate::neprintln!("warning: {f}: the rewrites would not parse; left unchanged");
     }
     // only a diagnostic with a fix gets a `mut`: a changed loop copy (WJ0208) is the author's choice of two rewrites
-    for d in checked.report.diagnostics.iter().filter(|d| !d.fixes.is_empty()) {
-        let Some(decl) = d.secondary_spans.first().filter(|s| !outcome.files_skipped.contains(&s.file)) else { continue };
-        let name = checked.sources.get(&decl.file).and_then(|t| t.get(decl.byte_start..decl.byte_end)).unwrap_or("?");
+    for d in checked
+        .report
+        .diagnostics
+        .iter()
+        .filter(|d| !d.fixes.is_empty())
+    {
+        if d.code == crate::check::local_mut::removed::CODE {
+            if let Some(at) = d
+                .primary_span
+                .as_ref()
+                .filter(|s| !outcome.files_skipped.contains(&s.file))
+            {
+                let verb = if check { "is needed" } else { "done" };
+                crate::nprintln!(
+                    "{}:{}: {}: rewrite {verb} ({})",
+                    at.file,
+                    at.line_start,
+                    d.message,
+                    d.code
+                );
+            }
+            continue;
+        }
+        let Some(decl) = d
+            .secondary_spans
+            .first()
+            .filter(|s| !outcome.files_skipped.contains(&s.file))
+        else {
+            continue;
+        };
+        let name = checked
+            .sources
+            .get(&decl.file)
+            .and_then(|t| t.get(decl.byte_start..decl.byte_end))
+            .unwrap_or("?");
         let verb = if check { "is missing" } else { "added" };
-        let what = if d.code == crate::check::local_mut::param_moved::CODE { "a local copy" } else { "`mut`" };
-        crate::nprintln!("{}:{}: `{name}` is changed: {what} {verb} ({})", decl.file, decl.line_start, d.code);
+        let what = if d.code == crate::check::local_mut::param_moved::CODE {
+            "a local copy"
+        } else {
+            "`mut`"
+        };
+        crate::nprintln!(
+            "{}:{}: `{name}` is changed: {what} {verb} ({})",
+            decl.file,
+            decl.line_start,
+            d.code
+        );
     }
     let (mut files, mut edits) = (outcome.files_changed, outcome.edits_applied);
     if docs {
         let mut md = Vec::new();
         collect(path, &mut md, true)?;
-        for file in md.iter().filter(|p| p.extension().is_some_and(|e| e == "md")) {
+        for file in md
+            .iter()
+            .filter(|p| p.extension().is_some_and(|e| e == "md"))
+        {
             let text = fs::read_to_string(file)?;
             let (new, n) = mut_in_fences(&text);
             if n > 0 {

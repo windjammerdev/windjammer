@@ -45,7 +45,6 @@ pub enum IterSrc {
     StepBy(Iter, usize, Cell<bool>),
     TakeWhile(Iter, Value, Cell<bool>),
     SkipWhile(Iter, Value, Cell<bool>),
-    Inspect(Iter, Value),
     Scan { inner: Iter, state: Place, f: Value, done: Cell<bool> },
     Cycle { inner: Iter, buf: RefCell<Vec<Value>>, idx: Cell<usize>, replaying: Cell<bool> },
     Rev(Iter),
@@ -273,13 +272,6 @@ fn advance(it: &mut Interpreter, s: &Iter) -> R<Option<Value>> {
                 }
             }
         },
-        IterSrc::Inspect(inner, f) => match next(it, inner)? {
-            Some(x) => {
-                it.call_value1(f, x.clone())?;
-                Ok(Some(x))
-            }
-            None => Ok(None),
-        },
         IterSrc::Scan { inner, state, f, done } => {
             if done.get() {
                 return Ok(None);
@@ -346,7 +338,7 @@ fn advance(it: &mut Interpreter, s: &Iter) -> R<Option<Value>> {
 pub fn double_ended(s: &Iter) -> bool {
     match &s.src {
         IterSrc::Buf { .. } | IterSrc::Range { .. } => true,
-        IterSrc::Map(i, _) | IterSrc::Filter(i, _) | IterSrc::Inspect(i, _) | IterSrc::Rev(i) => double_ended(i),
+        IterSrc::Map(i, _) | IterSrc::Filter(i, _) | IterSrc::Rev(i) => double_ended(i),
         IterSrc::Chain(a, b, _) => double_ended(a) && double_ended(b),
         _ => false,
     }
@@ -384,13 +376,6 @@ pub fn next_back(it: &mut Interpreter, s: &Iter) -> R<Option<Value>> {
                 }
             }
         },
-        IterSrc::Inspect(inner, f) => match next_back(it, inner)? {
-            Some(x) => {
-                it.call_value1(f, x.clone())?;
-                Ok(Some(x))
-            }
-            None => Ok(None),
-        },
         IterSrc::Rev(inner) => next(it, inner),
         IterSrc::Chain(a, b, _) => match next_back(it, b)? {
             Some(x) => Ok(Some(x)),
@@ -408,7 +393,11 @@ pub fn inexact_type(s: &Iter) -> Option<&'static str> {
         return s.inexact;
     }
     match &s.src {
-        IterSrc::Map(i, _) | IterSrc::Inspect(i, _) | IterSrc::Rev(i) | IterSrc::Enumerate(i, _) | IterSrc::Take(i, _) | IterSrc::Skip(i, _) => inexact_type(i),
+        IterSrc::Map(i, _)
+        | IterSrc::Rev(i)
+        | IterSrc::Enumerate(i, _)
+        | IterSrc::Take(i, _)
+        | IterSrc::Skip(i, _) => inexact_type(i),
         IterSrc::Zip(a, b) => inexact_type(a).or_else(|| inexact_type(b)),
         _ => None,
     }
@@ -427,7 +416,7 @@ pub fn exact_len(s: &Iter) -> Option<usize> {
             }
             (end.get() - cur.get()).max(0) as usize
         }
-        IterSrc::Map(i, _) | IterSrc::Inspect(i, _) | IterSrc::Rev(i) | IterSrc::Enumerate(i, _) => exact_len(i)?,
+        IterSrc::Map(i, _) | IterSrc::Rev(i) | IterSrc::Enumerate(i, _) => exact_len(i)?,
         IterSrc::Take(i, n) => exact_len(i)?.min(n.get()),
         IterSrc::Skip(i, n) => exact_len(i)?.saturating_sub(n.get()),
         IterSrc::Zip(a, b) => exact_len(a)?.min(exact_len(b)?),
@@ -456,7 +445,6 @@ pub fn clone_iter(s: &Iter) -> Iter {
         StepBy(i, n, st) => StepBy(c(i), *n, Cell::new(st.get())),
         TakeWhile(i, f, d) => TakeWhile(c(i), f.clone(), Cell::new(d.get())),
         SkipWhile(i, f, d) => SkipWhile(c(i), f.clone(), Cell::new(d.get())),
-        Inspect(i, f) => Inspect(c(i), f.clone()),
         Scan { inner, state, f, done } => {
             Scan { inner: c(inner), state: Place::temp(state.read().unwrap_or(Value::Unit)), f: f.clone(), done: Cell::new(done.get()) }
         }

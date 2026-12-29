@@ -12,6 +12,9 @@
 //! 3. Qualified use works end to end: a constant read as `mod.NAME` and `mod::NAME` through the real interpreter,
 //!    for every registered std module constant.
 //!
+//! 4. The other direction: a function registered in a std module is declared by `std/` or the runtime, or is on
+//!    `ONLY_THE_INTERPRETER_HAS`. (Methods: gate G4 of tests/std_lowering_table_test.rs, also in both directions.)
+//!
 //! The lists are ratchets: they may only shrink. A listed name that gains a builtin must be removed; a new
 //! declaration without a builtin fails. (Arity is not checked: builtins take `&[Value]`.)
 
@@ -305,6 +308,103 @@ fn read_list(path: &Path) -> BTreeSet<String> {
 
 fn missing_from(registry: &Registry, declared: &BTreeSet<String>) -> BTreeSet<String> {
     declared.iter().filter(|d| !registry.has_function(d) && registry.constant(d).is_none()).cloned().collect()
+}
+
+/// Functions of std modules that only the interpreter has: `wj check` accepts a call and `wj build` then fails on it. The list
+/// only shrinks: give the function a body in the runtime and a declaration in `std/`, or delete the builtin, and delete its line.
+const ONLY_THE_INTERPRETER_HAS: &[&str] = &[
+    "cli::args",
+    "http::content_type",
+    "time::now_unix_nano",
+    "time::to_rfc3339",
+];
+
+/// The registered functions of the modules `declared` knows that it does not declare, apart from `listed`, and the listed ones
+/// that are gone or declared. A path into a module of Rust's own library (`mem::swap`, which compiles as it stands), an
+/// associated function (`HashMap::new`) and a global (`assert_some`) are no functions of a std module.
+fn undeclared_builtins(
+    registered: &[&'static str],
+    declared: &BTreeSet<String>,
+    listed: &[&str],
+) -> Vec<String> {
+    let modules: BTreeSet<&str> = declared
+        .iter()
+        .filter_map(|d| d.split_once("::"))
+        .map(|(m, _)| m)
+        .collect();
+    let of_a_std_module = |p: &str| {
+        let mut segments: Vec<&str> = p.split("::").collect();
+        segments.pop();
+        segments.first().is_some_and(|m| modules.contains(m))
+            && !segments
+                .iter()
+                .any(|s| s.starts_with(|c: char| c.is_uppercase()))
+    };
+    let undeclared: BTreeSet<&str> = registered
+        .iter()
+        .copied()
+        .filter(|p| of_a_std_module(p) && !declared.contains(*p))
+        .collect();
+    let new = undeclared.iter().filter(|p| !listed.contains(p)).map(|p| format!("`{p}` has a builtin, but neither std/ nor the runtime declares it: a compiled program cannot call it"));
+    let stale = listed.iter().filter(|p| !undeclared.contains(**p)).map(|p| format!("`{p}` is declared now, or its builtin is gone: delete it from ONLY_THE_INTERPRETER_HAS"));
+    new.chain(stale).collect()
+}
+
+/// What compiled programs can call: everything std/ and the runtime declare.
+fn declared_functions() -> BTreeSet<String> {
+    let mut all = declared_std();
+    all.extend(declared_runtime());
+    all.extend(COMPILED_ONLY.iter().map(|s| s.to_string()));
+    all
+}
+
+/// The other half of the two gates below (a declaration has a builtin): a builtin has a declaration.
+#[test]
+fn every_builtin_function_of_a_std_module_is_declared() {
+    let registered = Registry::standard().function_paths();
+    assert!(
+        registered.iter().filter(|p| p.contains("::")).count() > 300,
+        "the registry lists its functions"
+    );
+    let bad = undeclared_builtins(&registered, &declared_functions(), ONLY_THE_INTERPRETER_HAS);
+    assert!(
+        bad.is_empty(),
+        "module functions of the interpreter:\n{}",
+        bad.join("\n")
+    );
+}
+
+#[test]
+fn the_undeclared_builtin_scan_sees_a_planted_function() {
+    let declared: BTreeSet<String> = ["fs::read", "time::now", "sync::atomic::fence"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let real = [
+        "fs::read",
+        "time::now",
+        "sync::atomic::fence",
+        "mem::swap",
+        "thread::Builder::new",
+        "HashMap::new",
+        "assert_some",
+    ];
+    assert_eq!(
+        undeclared_builtins(&real, &declared, &[]),
+        Vec::<String>::new()
+    );
+    let planted: Vec<&'static str> = real
+        .into_iter()
+        .chain(["fs::slurp", "sync::atomic::spin"])
+        .collect();
+    assert_eq!(undeclared_builtins(&planted, &declared, &[]).len(), 2);
+    assert!(undeclared_builtins(&planted, &declared, &["fs::slurp"])[0]
+        .contains("`sync::atomic::spin` has a builtin"));
+    let stale = undeclared_builtins(&real, &declared, &["fs::slurp", "fs::read"]);
+    assert!(
+        stale.len() == 2 && stale.iter().all(|b| b.contains("delete it")),
+        "{stale:?}"
+    );
 }
 
 fn check_ratchet(declared: BTreeSet<String>, list: &str, header: &str, what: &str) {

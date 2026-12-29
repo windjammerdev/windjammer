@@ -53,9 +53,7 @@ pub fn register(r: &mut Registry) {
     r.pure(Kind::Map, "contains_key", |_, v, a| Ok(Value::Bool(map_of(v).contains_key(&Key(arg(&a, 0, "contains_key")?)))));
     r.pure(Kind::Map, "get_or_insert", |_, v, _| Ok(v.clone()));
     r.pure(Kind::Map, "keys", |it, v, _| Ok(new_iter(map_of(v).ordered_keys(it.hash_seed))));
-    r.pure(Kind::Map, "into_keys", |it, v, _| Ok(new_iter(map_of(v).ordered_keys(it.hash_seed))));
     r.pure(Kind::Map, "values", |it, v, _| Ok(new_iter(map_of(v).ordered_values(it.hash_seed))));
-    r.pure(Kind::Map, "into_values", |it, v, _| Ok(new_iter(map_of(v).ordered_values(it.hash_seed))));
     r.pure(Kind::Map, "iter", |it, v, _| Ok(new_iter(map_of(v).ordered(it.hash_seed).into_iter().map(|(k, x)| tup(&k, &x)).collect())));
     r.pure(Kind::Map, "into_iter", |it, v, _| Ok(new_iter(map_of(v).ordered(it.hash_seed).into_iter().map(|(k, x)| tup(&k, &x)).collect())));
     r.pure(Kind::Map, "first_key_value", |_, v, _| Ok(Value::option(map_of(v).iter().next().map(|(k, x)| tup(&k, &x)))));
@@ -76,10 +74,6 @@ pub fn register(r: &mut Registry) {
     r.mutating(Kind::Map, "remove", |it, v, a| {
         let old = map_mut(v).remove(&Key(arg(&a, 0, "remove")?));
         Ok(Value::option(if it.mutant("map") { None } else { old }))
-    });
-    r.mutating(Kind::Map, "remove_entry", |_, v, a| {
-        let k = Key(arg(&a, 0, "remove_entry")?);
-        Ok(Value::option(map_mut(v).remove_entry(&k).map(|(k, x)| tup(&k, &x))))
     });
     r.mutating(Kind::Map, "clear", |_, v, _| {
         map_mut(v).clear();
@@ -126,10 +120,6 @@ pub fn register(r: &mut Registry) {
     r.place(Kind::Map, "iter_mut", |it, p, _| {
         let keys: Vec<Value> = map_of(&p.read()?).ordered_keys(it.hash_seed);
         Ok(new_iter(keys.into_iter().map(|k| Value::tuple(vec![k.clone(), Value::Ref(Box::new(p.proj(Proj::Key(k))))])).collect()))
-    });
-    r.place(Kind::Map, "values_mut", |it, p, _| {
-        let keys: Vec<Value> = map_of(&p.read()?).ordered_keys(it.hash_seed);
-        Ok(new_iter(keys.into_iter().map(|k| Value::Ref(Box::new(p.proj(Proj::Key(k))))).collect()))
     });
 
     // ---------------- Entry ----------------

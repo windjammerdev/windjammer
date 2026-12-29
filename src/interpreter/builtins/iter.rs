@@ -58,7 +58,7 @@ fn register_sources(r: &mut Registry) {
 }
 
 fn register_adaptors(r: &mut Registry) {
-    for name in ["iter", "into_iter", "peekable", "by_ref", "cloned", "copied", "fuse"] {
+    for name in ["iter", "into_iter", "peekable", "cloned", "copied"] {
         r.pure(Kind::Iter, name, |it, v, _| Ok(Value::Iter(it_of(it, v)?)));
     }
     r.pure(Kind::Iter, "clone", |_, v, _| match v {
@@ -113,7 +113,6 @@ fn register_adaptors(r: &mut Registry) {
     r.pure(Kind::Iter, "skip_while", |it, v, a| {
         Ok(adapt(IterSrc::SkipWhile(it_of(it, v)?, arg(&a, 0, "skip_while")?, Cell::new(true))))
     });
-    r.pure(Kind::Iter, "inspect", |it, v, a| Ok(adapt(IterSrc::Inspect(it_of(it, v)?, arg(&a, 0, "inspect")?))));
     r.pure(Kind::Iter, "scan", |it, v, a| {
         let state = Place::temp(arg(&a, 0, "scan")?);
         Ok(adapt(IterSrc::Scan { inner: it_of(it, v)?, state, f: arg(&a, 1, "scan")?, done: Cell::new(false) }))
@@ -143,10 +142,6 @@ fn register_consumers(r: &mut Registry) {
     r.pure(Kind::Iter, "next", |it, v, _| {
         let s = require_iter(v, "next")?;
         Ok(Value::option(proto::next(it, &s)?))
-    });
-    r.pure(Kind::Iter, "next_back", |it, v, _| {
-        let s = require_iter(v, "next_back")?;
-        Ok(Value::option(proto::next_back(it, &s)?))
     });
     r.pure(Kind::Iter, "peek", |it, v, _| {
         let s = require_iter(v, "peek")?;
@@ -186,18 +181,6 @@ fn register_consumers(r: &mut Registry) {
             Ok(true)
         })?;
         Ok(acc)
-    });
-    r.pure(Kind::Iter, "reduce", |it, v, a| {
-        let f = arg(&a, 0, "reduce")?;
-        let mut acc: Option<Value> = None;
-        each(it, v, |it, x| {
-            acc = Some(match acc.take() {
-                None => x,
-                Some(p) => call(it, &f, vec![p, x])?,
-            });
-            Ok(true)
-        })?;
-        Ok(Value::option(acc))
     });
     r.pure(Kind::Iter, "sum", |it, v, _| {
         let hint = it.type_hint.take();
@@ -379,19 +362,6 @@ fn register_search(r: &mut Registry) {
         })?;
         Ok(Value::option(found))
     });
-    r.pure(Kind::Iter, "find_map", |it, v, a| {
-        let f = arg(&a, 0, "find_map")?;
-        let mut found = None;
-        each(it, v, |it, x| {
-            let res = call(it, &f, vec![x])?;
-            if let Some(Some(_)) = res.as_option() {
-                found = Some(res);
-                return Ok(false);
-            }
-            Ok(true)
-        })?;
-        Ok(found.unwrap_or_else(Value::none))
-    });
     r.pure(Kind::Iter, "position", |it, v, a| {
         let f = arg(&a, 0, "position")?;
         let mut i = 0usize;
@@ -405,15 +375,5 @@ fn register_search(r: &mut Registry) {
             Ok(true)
         })?;
         Ok(Value::option(found))
-    });
-    r.pure(Kind::Iter, "rposition", |it, v, a| {
-        let f = arg(&a, 0, "rposition")?;
-        let xs = drain(it, v)?;
-        for (i, x) in xs.into_iter().enumerate().rev() {
-            if truthy(&call(it, &f, vec![x])?) {
-                return Ok(Value::some(Value::usize(i)));
-            }
-        }
-        Ok(Value::none())
     });
 }

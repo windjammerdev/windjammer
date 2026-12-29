@@ -379,7 +379,7 @@ fn expected_producer(name: string) -> string {
     if !strings.ends_with(name, ".json") {
         return ""
     }
-    let stem = name.substring(0, name.len() - 5)
+    let stem = name[0..name.len() - 5]
     for s in ["suite", "explain-counts", "build-meter", "engine-transpile", "pilot7", "targets", "fmt", "ecosystem", "docs"] {
         if stem == s {
             return "scripts/results/results_produce.wj " + s
@@ -507,7 +507,7 @@ fn load_rfile(c: Ctx, name: string, enforce_age: bool) -> RFile {
     if why != "" {
         return RFile { state: "missing", note: why, epoch: epoch, commit: commit, values: values, doc: doc }
     }
-    let short = commit.substring(0, 12)
+    let short = commit[0..12]
     if enforce_age && age > c.max_age {
         return RFile { state: "stale", note: "results/${name} at ${short} is ${fmt(age)} days old (limit ${fmt(c.max_age)})", epoch: epoch, commit: commit, values: values, doc: doc }
     }
@@ -1888,7 +1888,7 @@ fn check_provenance(scratch: string, green_dir: string, t: int, fails: Vec<strin
     let _ = fs.write(file, real_file)
     let ms = collect(fixture_ctx(dir, t, ""))
     let row = ms[find(ms, "eco_sweep_failing") as usize]
-    f = expect(status(row) == "GREEN" && strings.contains(row.note, head.substring(0, 12)), "provenance control: eco_sweep_failing gave ${status(row)} (${row.note}), want GREEN showing the commit", f)
+    f = expect(status(row) == "GREEN" && strings.contains(row.note, head[0..12]), "provenance control: eco_sweep_failing gave ${status(row)} (${row.note}), want GREEN showing the commit", f)
     f = expect(results_provenance_problems(dir, dir + "/results", t, Vec::new()).len() == 0, "provenance control: --check reports a results problem for a well-formed file", f)
     // --check's own shape: the outputs are rendered outside the checkout, and the commits still resolve in the checkout
     let render = scratch + "/provenance-render"

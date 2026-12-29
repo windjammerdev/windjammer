@@ -598,10 +598,7 @@ fn note_count(notes: Json) -> int {
 
 // results/interp-vs-rust.json -> results/interp-vs-rust.invalid.json
 fn invalid_path(path: string) -> string {
-    if path.ends_with(".json") { path.substring(
-        0,
-        path.len() - 5,
-    ) + ".invalid.json" } else { path + ".invalid.json" }
+    if path.ends_with(".json") { path[0..path.len() - 5] + ".invalid.json" } else { path + ".invalid.json" }
 }
 
 fn meets(class: string, s: ClassStat) -> bool {
@@ -1276,7 +1273,7 @@ fn real_status(
     let mut k = 0
     for d in docs {
         k += 1
-        let file = "${dir}/${mode.substring(2, mode.len())}-${label}-${k}.json"
+        let file = "${dir}/${mode[2..]}-${label}-${k}.json"
         match fs::write(file, dumps(d, 1, false) + "\n") {
             Ok(_) => args.push(file),
             Err(e) => {
@@ -1692,7 +1689,7 @@ fn die(msg: string) {
 fn trim_nl(s: string) -> string {
     let mut t = s
     while t.ends_with("\n") || t.ends_with("\r") {
-        t = t.substring(0, t.len() - 1)
+        t = t[0..t.len() - 1]
     }
     t
 }
@@ -1727,9 +1724,9 @@ fn exe_from_cargo_json(text: string) -> string {
         if line.contains("\"compiler-artifact\"") {
             match line.find("\"executable\":\"") {
                 Some(i) => {
-                    let rest = line.substring(i + 14, line.len())
+                    let rest = line[i + 14..]
                     match rest.find("\"") {
-                        Some(j) => { exe = rest.substring(0, j).replace("\\\\", "\\") },
+                        Some(j) => { exe = rest[0..j].replace("\\\\", "\\") },
                         None => {},
                     }
                 },
@@ -2479,7 +2476,7 @@ fn file_mode(mode: string, args: Vec<string>) -> int {
 
 fn parent_of(path: string) -> string {
     match path.rfind("/") {
-        Some(i) => if i == 0 { "/" } else { path.substring(0, i) },
+        Some(i) => if i == 0 { "/" } else { path[0..i] },
         None => ".",
     }
 }

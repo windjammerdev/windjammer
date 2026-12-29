@@ -26,4 +26,11 @@ impl Registry {
         v.sort_unstable();
         v
     }
+    /// Every registered function path, sorted (`caps.rs` requires each authority-module builtin to be classified, and
+    /// `tests/std_interpreter_agreement_test.rs` each module function to be declared).
+    pub fn function_paths(&self) -> Vec<&'static str> {
+        let mut v: Vec<&'static str> = self.funcs.keys().copied().collect();
+        v.sort_unstable();
+        v
+    }
 }

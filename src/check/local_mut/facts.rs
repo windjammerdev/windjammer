@@ -30,6 +30,8 @@ pub struct Callable {
 #[derive(Default)]
 pub struct Facts {
     pub core: Option<&'static CoreSurface>,
+    /// The std methods that were removed, read when a call of an undeclared method asks (`removed.rs`).
+    pub removed: std::sync::OnceLock<crate::stdlib_surface::removed_methods::RemovedMethods>,
     /// `(type, method)` by the type's last path segment. `None`: two declarations disagree (not decided).
     methods: HashMap<(String, String), Option<Callable>>,
     /// Free functions by name (last path segment). `None`: ambiguous.
@@ -126,6 +128,7 @@ impl Facts {
         crate::debug_env::count(crate::debug_env::Stage::FactsBuild);
         let mut facts = Facts {
             core: Some(crate::ir::stdlib_tables::shared_core_surface()),
+            removed: Default::default(),
             ..Default::default()
         };
         for f in files {

@@ -2,12 +2,12 @@
 // expect: x true
 // expect: x false
 fn bare(name: string) -> string {
-    if name.starts_with("!") { name.substring(1, name.len()) } else { name }
+    if name.starts_with("!") { name[1..] } else { name }
 }
 
 fn known(name: string) -> bool {
     let names = ["x", "y"]
-    let b = if name.starts_with("!") { name.substring(1, name.len()) } else { name }
+    let b = if name.starts_with("!") { name[1..] } else { name }
     names.contains(b)
 }
 

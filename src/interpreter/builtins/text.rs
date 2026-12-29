@@ -173,15 +173,12 @@ pub fn register(r: &mut Registry) {
     r.pure(Kind::Str, "trim_end", |_, v, _| Ok(Value::str(sv(v).trim_end())));
     r.pure(Kind::Str, "chars", |_, v, _| Ok(Value::Iter(crate::interpreter::iter::IterState::from_items_inexact(sv(v).chars().map(Value::Char).collect(), "Chars"))));
     r.pure(Kind::Str, "bytes", |_, v, _| Ok(new_iter(sv(v).bytes().map(|b| Value::Int(b as i128, IntTy::U8)).collect())));
-    r.pure(Kind::Str, "as_bytes", |_, v, _| Ok(Value::vec(sv(v).bytes().map(|b| Value::Int(b as i128, IntTy::U8)).collect())));
-    r.pure(Kind::Str, "into_bytes", |_, v, _| Ok(Value::vec(sv(v).bytes().map(|b| Value::Int(b as i128, IntTy::U8)).collect())));
     r.pure(Kind::Str, "char_indices", |_, v, _| {
         let items = sv(v).char_indices().map(|(i, c)| Value::tuple(vec![Value::usize(i), Value::Char(c)])).collect();
         Ok(Value::Iter(crate::interpreter::iter::IterState::from_items_inexact(items, "CharIndices")))
     });
     r.pure(Kind::Str, "lines", |_, v, _| Ok(strs(sv(v).lines().map(|l| l.to_string()).collect())));
     r.pure(Kind::Str, "split_whitespace", |_, v, _| Ok(strs(sv(v).split_whitespace().map(|l| l.to_string()).collect())));
-    r.pure(Kind::Str, "split_ascii_whitespace", |_, v, _| Ok(strs(sv(v).split_whitespace().map(|l| l.to_string()).collect())));
     r.pure(Kind::Str, "split", |it, v, a| {
         let p = pat(arg(&a, 0, "split")?)?;
         Ok(strs(split_parts(it, &sv(v), &p, None)?))
@@ -195,14 +192,6 @@ pub fn register(r: &mut Registry) {
         let p = pat(arg(&a, 0, "rsplit")?)?;
         let mut parts = split_parts(it, &sv(v), &p, None)?;
         parts.reverse();
-        Ok(strs(parts))
-    });
-    r.pure(Kind::Str, "split_terminator", |it, v, a| {
-        let p = pat(arg(&a, 0, "split_terminator")?)?;
-        let mut parts = split_parts(it, &sv(v), &p, None)?;
-        if parts.last().map(|s| s.is_empty()).unwrap_or(false) {
-            parts.pop();
-        }
         Ok(strs(parts))
     });
     r.pure(Kind::Str, "split_once", |it, v, a| {
@@ -354,12 +343,6 @@ pub fn register(r: &mut Registry) {
     });
     r.pure(Kind::Str, "is_char_boundary", |_, v, a| Ok(Value::Bool(sv(v).is_char_boundary(arg_usize(&a, 0, "is_char_boundary")?))));
     r.pure(Kind::Str, "eq_ignore_ascii_case", |_, v, a| Ok(Value::Bool(sv(v).eq_ignore_ascii_case(&arg_str(&a, 0, "eq_ignore_ascii_case")?))));
-    r.pure(Kind::Str, "char_count", |_, v, _| Ok(Value::usize(sv(v).chars().count())));
-    r.pure(Kind::Str, "substring", |it, v, a| {
-        // byte offsets, like slicing
-        let (x, y) = (arg_int(&a, 0, "substring")?, arg_int(&a, 1, "substring")?);
-        it.index_value(v, &Value::range(x, y, IntTy::Usize))
-    });
     r.pure(Kind::Str, "capacity", |_, v, _| Ok(Value::usize(sv(v).capacity())));
 
     r.mutating(Kind::Str, "push", |_, v, a| {
@@ -397,33 +380,6 @@ pub fn register(r: &mut Registry) {
         }
         Ok(Value::Unit)
     });
-    r.mutating(Kind::Str, "insert", |_, v, a| {
-        let i = arg_usize(&a, 0, "insert")?;
-        let c = arg(&a, 1, "insert")?;
-        if let (Value::Str(s), Value::Char(c)) = (v, c) {
-            Rc::make_mut(s).insert(i, c);
-        }
-        Ok(Value::Unit)
-    });
-    r.mutating(Kind::Str, "insert_str", |_, v, a| {
-        let i = arg_usize(&a, 0, "insert_str")?;
-        let t = arg_str(&a, 1, "insert_str")?;
-        if let Value::Str(s) = v {
-            Rc::make_mut(s).insert_str(i, &t);
-        }
-        Ok(Value::Unit)
-    });
-    r.mutating(Kind::Str, "remove", |_, v, a| {
-        let i = arg_usize(&a, 0, "remove")?;
-        if let Value::Str(s) = v {
-            if i >= s.len() {
-                return Err(panic_ctl("cannot remove a char from the end of a string"));
-            }
-            return Ok(Value::Char(Rc::make_mut(s).remove(i)));
-        }
-        Ok(Value::Unit)
-    });
-    r.mutating(Kind::Str, "reserve", |_, _, _| Ok(Value::Unit));
 }
 
 fn trim_with(it: &mut Interpreter, s: &str, p: &Pat, start: bool, end: bool) -> R {

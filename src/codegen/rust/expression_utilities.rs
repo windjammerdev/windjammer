@@ -334,17 +334,6 @@ pub fn coerce_borrowed_arg_to_owned(expr_str: &str) -> String {
     }
 }
 
-/// Strip a single shared borrow (`&T`), never mutilating `&mut T` into `mut T`.
-pub fn strip_shared_borrow_prefix(expr_str: &str) -> String {
-    if let Some(rest) = expr_str.strip_prefix("&mut ") {
-        return rest.to_string();
-    }
-    if let Some(rest) = expr_str.strip_prefix('&') {
-        return rest.to_string();
-    }
-    expr_str.to_string()
-}
-
 /// Check whether an identifier is already a `&mut` reference, either through
 /// explicit declaration (`param: &mut T`) or through ownership inference.
 pub fn is_identifier_already_mut_ref(

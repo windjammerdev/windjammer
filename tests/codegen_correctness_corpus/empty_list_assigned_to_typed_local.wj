@@ -4,7 +4,7 @@ use std::encoding
 // `cur = Vec::new()` for a local declared `Vec<u8>` keeps the local's type; it was emitted `Vec::<String>::new()`
 // from the function's `Vec<string>` return type.
 fn split(text: string) -> Vec<string> {
-    let b = text.as_bytes().to_vec()
+    let b = text.bytes().collect()
     let mut out: Vec<string> = Vec::new()
     let mut cur: Vec<u8> = Vec::new()
     let mut i: usize = 0

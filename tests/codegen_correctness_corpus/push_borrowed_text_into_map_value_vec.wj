@@ -12,7 +12,7 @@ fn group(text: string) -> HashMap<string, Vec<string>> {
         match seg.find("}") {
             None => {},
             Some(at) => {
-                let name = seg.substring(0, at)
+                let name = seg[0..at]
                 names.push(name)
             },
         }

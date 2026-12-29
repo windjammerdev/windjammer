@@ -7,6 +7,7 @@ pub mod enumerable;
 pub mod int_receivers;
 pub mod known_methods;
 pub mod lowering;
+pub mod removed_methods;
 pub mod removed_names;
 pub mod std_functions;
 pub mod std_modules;

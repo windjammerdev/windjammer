@@ -15,6 +15,7 @@ In: a method name and argument count. Out: a `Method` descriptor. For the loweri
 
 ## Owns
 Which collection methods exist, their argument kinds and result shapes.
+- `removed_methods::RemovedMethods` is what ADR-0039 removed: the `methods` of the `removed` rows of docs/std_surface.toml, each with its type and what to write instead. No engine has such a method, no declaration names it, and `check::local_mut::removed` refuses a call of it (tests/removed_methods_test.rs).
 
 ## Never decides
 Ownership, clones, integer widths (IR solver), how a backend prints a call.

@@ -20,8 +20,8 @@ pub fn scan(text: string) -> Scanned {
         match seg.find("}") {
             None => { clean = false },
             Some(at) => {
-                let name = seg.substring(0, at)
-                if is_token_name(name) && !seg.substring(at + 1, seg.len()).contains("}") {
+                let name = seg[0..at]
+                if is_token_name(name) && !seg[at + 1..].contains("}") {
                     names.push(name)
                 } else {
                     clean = false

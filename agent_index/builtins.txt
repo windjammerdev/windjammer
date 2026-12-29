@@ -41,10 +41,7 @@ Vec | rotate_left | v.rotate_left(n: int) | rotate elements left
 Vec | rotate_right | v.rotate_right(n: int) | rotate elements right
 Vec | to_vec | v.to_vec() -> Vec<T> | owned copy of a list or slice
 Vec | concat | v.concat() | join a list of lists
-Vec | sort_unstable | v.sort_unstable() | faster sort, equal elements may reorder
 Vec | get_mut | v.get_mut(i: int) -> Option<&mut T> | bounds-checked mutable access
-Vec | first_mut | v.first_mut() -> Option<&mut T> | mutable first element
-Vec | last_mut | v.last_mut() -> Option<&mut T> | mutable last element
 Vec | first | v.first() -> Option<T> | first element
 Vec | last | v.last() -> Option<T> | last element
 Vec | join | v.join(sep: string) -> string | join strings
@@ -108,14 +105,12 @@ string | rfind | s.rfind(pat: string) -> Option<int> | byte index of last match
 string | replacen | s.replacen(from: string, to: string, n: int) -> string | replace the first n matches
 string | char_indices | s.char_indices() | iterate (byte index, char) pairs
 string | bytes | s.bytes() | iterate bytes
-string | as_bytes | s.as_bytes() -> Vec<u8> | the UTF-8 bytes
 string | to_string | s.to_string() -> string | owned copy
 string | to_ascii_uppercase | s.to_ascii_uppercase() -> string | ASCII upper-case copy
 string | to_ascii_lowercase | s.to_ascii_lowercase() -> string | ASCII lower-case copy
 string | eq_ignore_ascii_case | s.eq_ignore_ascii_case(t: string) -> bool | case-insensitive ASCII equality
 string | push | s.push(c: char) | append one char (s must be `let mut`)
 string | pop | s.pop() -> Option<char> | remove the last char
-string | insert | s.insert(i: int, c: char) | insert a char at byte index i
 string | truncate | s.truncate(n: int) | keep the first n bytes
 string | clear | s.clear() | empty the string
 string | matches | s.matches(pat: string) | iterate non-overlapping matches
@@ -141,7 +136,6 @@ char | is_ascii_hexdigit | c.is_ascii_hexdigit() -> bool | 0-9, a-f, A-F test
 char | is_ascii_whitespace | c.is_ascii_whitespace() -> bool | ASCII space, tab, newline test
 char | is_control | c.is_control() -> bool | control character test
 char | is_digit | c.is_digit(radix: int) -> bool | digit test in a radix, e.g. 'f'.is_digit(16)
-char | len_utf8 | c.len_utf8() -> int | bytes needed to encode the char
 char | to_string | c.to_string() -> string | one-character string
 Option | unwrap_or | o.unwrap_or(default) -> T | value or default (prefer over unwrap)
 Option | map | o.map(|x| expr) -> Option<U> | transform the Some value
@@ -152,17 +146,11 @@ Option | ok_or | o.ok_or(err) -> Result<T, E> | convert to Result
 Option | take | o.take() -> Option<T> | move the value out, leaving None
 Option | unwrap_or_else | o.unwrap_or_else(|| expr) -> T | value or computed default
 Option | unwrap_or_default | o.unwrap_or_default() -> T | value or the type's default
-Option | map_or | o.map_or(default, |x| expr) -> U | map or default
 Option | filter | o.filter(|x| cond) -> Option<T> | keep Some only when cond holds
 Option | or | a.or(b) -> Option<T> | a if Some, else b
-Option | or_else | o.or_else(|| option) -> Option<T> | a if Some, else compute
-Option | ok_or_else | o.ok_or_else(|| err) -> Result<T, E> | convert to Result with a computed error
-Option | is_some_and | o.is_some_and(|x| cond) -> bool | Some and the condition holds
 Option | zip | a.zip(b) -> Option<(T, U)> | pair two Somes
 Option | flatten | o.flatten() -> Option<T> | collapse Option<Option<T>>
 Option | replace | o.replace(x) -> Option<T> | store x, return the old value
-Option | and | a.and(b) -> Option<U> | b if a is Some
-Option | xor | a.xor(b) -> Option<T> | whichever is Some, if exactly one is
 Result | map_err | r.map_err(|e| expr) -> Result<T, F> | transform the error
 Result | unwrap_or | r.unwrap_or(default) -> T | Ok value or default
 Result | ok | r.ok() -> Option<T> | drop the error
@@ -170,12 +158,9 @@ Result | is_ok | r.is_ok() -> bool | true for Ok
 Result | is_err | r.is_err() -> bool | true for Err
 Result | err | r.err() -> Option<E> | drop the Ok value
 Result | and_then | r.and_then(|x| result) -> Result<U, E> | chain fallible steps
-Result | or_else | r.or_else(|e| result) -> Result<T, F> | recover from an Err
 Result | unwrap_or_else | r.unwrap_or_else(|e| expr) -> T | Ok value or computed default
 Result | unwrap_or_default | r.unwrap_or_default() -> T | Ok value or the type's default
 Result | map | r.map(|x| expr) -> Result<U, E> | transform the Ok value
-Result | map_or | r.map_or(default, |x| expr) -> U | map or default
-Result | is_ok_and | r.is_ok_and(|x| cond) -> bool | Ok and the condition holds
 Result | ? | expr? | return early with the Err (or None) from the enclosing function
 HashMap | insert | m.insert(k, v) | add or replace an entry
 HashMap | get | m.get(k) -> Option<V> | lookup
@@ -190,10 +175,6 @@ HashMap | clear | m.clear() | remove every entry
 HashMap | get_mut | m.get_mut(k) -> Option<&mut V> | mutable lookup
 HashMap | retain | m.retain(|k, v| cond) | keep entries where cond holds
 HashMap | extend | m.extend(other) | add every entry of another map
-HashMap | values_mut | m.values_mut() | iterate values mutably
-HashMap | into_keys | m.into_keys() | consume the map into its keys
-HashMap | into_values | m.into_values() | consume the map into its values
-HashMap | remove_entry | m.remove_entry(k) -> Option<(K, V)> | delete and return the pair
 HashSet | insert | s.insert(x) | add an element
 HashSet | contains | s.contains(&x) -> bool | membership
 HashSet | union | a.union(&b) | elements in either set

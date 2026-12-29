@@ -89,10 +89,10 @@ pub fn parse_loads(text: string) -> Vec<f64> {
     let mut out: Vec<f64> = Vec::new()
     match text.find("load average") {
         Some(i) => {
-            let rest = text.substring(i, text.len())
+            let rest = text[i..]
             match rest.find(":") {
                 Some(c) => {
-                    let tail = strings.replace(strings.trim(rest.substring(c + (1 as usize), rest.len())), ",", " ")
+                    let tail = strings.replace(strings.trim(rest[c + (1 as usize)..]), ",", " ")
                     for tok in strings.split_whitespace(tail) {
                         out.push(tok.parse::<f64>() ?? 0.0)
                     }
@@ -114,11 +114,11 @@ pub fn parse_load(text: string) -> f64 {
     let at = text.find(marker)
     match at {
         Some(i) => {
-            let rest = text.substring(i, text.len())
+            let rest = text[i..]
             let colon = rest.find(":")
             match colon {
                 Some(c) => {
-                    let tail = strings.trim(rest.substring(c + (1 as usize), rest.len()))
+                    let tail = strings.trim(rest[c + (1 as usize)..])
                     let cleaned = strings.replace(tail, ",", " ")
                     let parts = strings.split_whitespace(cleaned)
                     if parts.len() == 0 {

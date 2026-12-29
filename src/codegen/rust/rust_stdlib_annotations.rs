@@ -10,11 +10,10 @@
 const STRIP_REDUNDANT: &[&str] = &["as_str"];
 
 /// Windjammer syntax sugar methods that desugar to different Rust patterns:
-/// - `substring(start, end)` -> `[start..end]`
 /// - `slice(start, end)` -> `[start..end]`
 /// - `reversed()` -> `rev().collect()`
 /// - `enumerate()` -> `iter().enumerate()`
-const DESUGARED: &[&str] = &["substring", "slice", "reversed", "enumerate"];
+const DESUGARED: &[&str] = &["slice", "reversed", "enumerate"];
 
 pub fn is_strip_redundant(method: &str) -> bool {
     STRIP_REDUNDANT.contains(&method)
