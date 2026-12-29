@@ -5,8 +5,19 @@
 use super::*;
 
 impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
-    /// Record the declared type of `e` when it is a call and its declarations say it.
+    /// Record the declared type of `e` when it is a call and its declarations say it. A collection of numbers hands out
+    /// only numbers, and a copy of a number is the number, so nothing is looked up for a call on one.
     pub(super) fn record_call_type(&mut self, e: &Expression<'ast>) {
+        let mut receiver = e;
+        while let Expression::MethodCall { object, .. } = receiver {
+            receiver = object;
+        }
+        if self
+            .static_type(receiver)
+            .is_some_and(|t| self.holds_only_scalars(&t))
+        {
+            return;
+        }
         if let Some(ty) = self.call_type(e) {
             self.call_types
                 .insert(crate::ir::numeric_defaults::node_id(e), ty);
@@ -22,6 +33,21 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     ) {
         if annotation.is_none_or(crate::ir::element_views::mentions_reference) {
             self.record_call_type(value);
+        }
+    }
+
+    /// `t` is a scalar, or a core type made of scalars only (`HashMap<int, int>`).
+    fn holds_only_scalars(&self, t: &Type) -> bool {
+        match t {
+            Type::Reference(x) | Type::MutableReference(x) => self.holds_only_scalars(x),
+            Type::Option(x) | Type::Vec(x) | Type::Array(x, _) => self.holds_only_scalars(x),
+            Type::Result(a, b) => self.holds_only_scalars(a) && self.holds_only_scalars(b),
+            Type::Tuple(xs) => xs.iter().all(|x| self.holds_only_scalars(x)),
+            Type::Parameterized(n, xs) => {
+                self.core_surface.is_some_and(|s| s.declares_type(n))
+                    && xs.iter().all(|x| self.holds_only_scalars(x))
+            }
+            other => parser_type_to_base_type(other).is_scalar(),
         }
     }
 
