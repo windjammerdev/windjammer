@@ -298,14 +298,10 @@ impl<'ast> CodeGenerator<'ast> {
         if self.expression_produces_usize(expr) {
             return false;
         }
-        // Untyped integer: Rust infers `usize` next to `.len()` — never force `len() as i64`.
-        if matches!(
-            expr,
-            Expression::Literal {
-                value: Literal::Int(_),
-                ..
-            }
-        ) {
+        // Untyped integer: Rust infers `usize` next to `.len()` — never force `len() as i64`. A literal-only
+        // expression (`200 * 2`, folded to one literal) is untyped too; its default `int` is not a signed peer.
+        // A negative one (`-1`) is: it falls through to the signed cast.
+        if crate::codegen::rust::type_casting::literal_only_int_is_widthless(expr) {
             return false;
         }
         if let Some(t) = self.infer_expression_type(expr) {
