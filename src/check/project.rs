@@ -96,6 +96,8 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     super::match_variants::run(parsed, &idx, out);
     // a `for` loop over a value whose declared type has no iteration protocol (WJ0210)
     super::for_iterable::run(parsed, &idx, out);
+    // `@derive(GpuBytes)` on a struct it cannot lay out, or beside a user-written `to_bytes` (WJ0017 / WJ0021)
+    super::gpu_bytes::run(parsed, &idx, out);
     if let Some(dir) = &manifest_dir {
         super::rust_surface_health::run(dir, &crates, out);
     }
@@ -333,6 +335,15 @@ pub(super) fn for_iterable_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic> 
     let idx = semantic_index(root, &parsed);
     let mut out = Vec::new();
     super::for_iterable::run(&parsed, &idx, &mut out);
+    out
+}
+
+/// The `@derive(GpuBytes)` diagnostics only (what `wj build` runs before generating code).
+pub(super) fn gpu_bytes_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic> {
+    let parsed: Vec<&Parsed> = all.iter().filter(|p| !is_shader(p)).collect();
+    let idx = semantic_index(root, &parsed);
+    let mut out = Vec::new();
+    super::gpu_bytes::run(&parsed, &idx, &mut out);
     out
 }
 

@@ -82,7 +82,7 @@ Tests: `tests/compiler_findings_batch3_test.rs` (each emits Rust for a small pro
 
 | Test | Status |
 |---|---|
-| `user_to_bytes_method_replaces_the_generated_one` | fixed (the GPU `to_bytes` is skipped when the type has its own) |
+| `user_to_bytes_method_replaces_the_generated_one` | fixed (`to_bytes` is generated only for a struct that asks with `@derive(GpuBytes)`, and that derive beside a user-written `to_bytes` is refused as WJ0021; see `docs/design/gpu-bytes-derive.md`) |
 | `slice_to_string_is_not_borrowed_after_conversion` | fixed (`s[a..].to_string()` converts the slice, no leading `&`; a receiver slice is parenthesised) |
 | `f64_from_bits_has_a_boundary_signature`, `u64_literals_above_i64_max_lex_and_emit`, `if_else_literal_arm_takes_u64_from_vec_element`, `nested_vec_literals_follow_i64_formal`, `cross_module_readonly_param_stays_borrowed`, `user_get_method_called_across_modules_keeps_owned_formals` | pass (guards) |
 | `user_method_named_contains_keeps_its_owned_formal` | open: `self.contains(r.k)` on a user method named like a std lookup emits `self.contains(&r.k)`; the borrow is added in the method-argument finalize stage by a name-keyed rule that the type-qualified guards tried so far do not reach |

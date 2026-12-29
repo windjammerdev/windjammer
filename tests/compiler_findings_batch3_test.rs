@@ -73,7 +73,7 @@ fn project_type_checks(files: &[(&str, &str)]) {
     }
 }
 
-/// A user-defined `to_bytes` on a plain-field struct wins over the auto-generated GPU serializer (no duplicate definition).
+/// A user-defined `to_bytes` on a plain-field struct is the only one: the GPU serializer is generated only for `@derive(GpuBytes)`.
 #[test]
 fn user_to_bytes_method_replaces_the_generated_one() {
     type_checks(r#"pub struct Pair {

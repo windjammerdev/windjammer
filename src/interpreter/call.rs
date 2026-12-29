@@ -1343,10 +1343,80 @@ impl Interpreter {
             if let Some(f) = self.builtins.native_method(&sv.name, method) {
                 return f(self, &recv, args);
             }
+            // `@derive(GpuBytes)`: the struct's fields as GPU bytes, in the layout `crate::gpu_bytes` defines
+            if method == crate::gpu_bytes::METHOD
+                && args.is_empty()
+                && self.declared_traits.contains(&(
+                    sv.name.to_string(),
+                    crate::gpu_bytes::DERIVE_NAME.to_string(),
+                ))
+            {
+                return self.gpu_bytes(sv);
+            }
         }
         let kind = Kind::of(&recv);
         let imp = self.builtins.method(kind, method);
         self.run_builtin_method(imp, kind, recv, place, method, args)
+    }
+
+    /// `to_bytes()` of a `@derive(GpuBytes)` struct value: each field in declaration order, encoded as its declared type
+    /// (`crate::gpu_bytes`), the same bytes the compiled `to_bytes` gives.
+    fn gpu_bytes(&self, sv: &StructVal) -> R {
+        use crate::gpu_bytes::{encode_scalar, GpuField, ScalarValue};
+        fn put(f: &GpuField, v: &Value, out: &mut Vec<u8>) -> Result<(), Ctl> {
+            match (f, v) {
+                (GpuField::Array(inner, n), Value::Vec(body)) if body.len() == *n => {
+                    for i in 0..*n {
+                        let el = body
+                            .get_value(i)
+                            .ok_or_else(|| semantic("`to_bytes`: array element out of range"))?;
+                        put(inner, &el, out)?;
+                    }
+                    Ok(())
+                }
+                (GpuField::Scalar(s), v) => {
+                    let sv = match v {
+                        Value::Float(x, FloatTy::F32) => {
+                            ScalarValue::F32(super::vecbody::carrier_f32(*x))
+                        }
+                        Value::Float(x, _) => ScalarValue::Float(*x),
+                        Value::Int(i, _) => ScalarValue::Int(*i),
+                        Value::Bool(b) => ScalarValue::Bool(*b),
+                        other => {
+                            return Err(semantic(format!(
+                                "`to_bytes`: a `{s:?}` field holds {}",
+                                other.type_name()
+                            )))
+                        }
+                    };
+                    encode_scalar(*s, sv, out);
+                    Ok(())
+                }
+                (GpuField::Array(_, n), other) => Err(semantic(format!(
+                    "`to_bytes`: a `[_; {n}]` field holds {}",
+                    other.type_name()
+                ))),
+            }
+        }
+        let def = self
+            .structs
+            .get(&*sv.name)
+            .ok_or_else(|| semantic(format!("`to_bytes`: unknown struct `{}`", sv.name)))?;
+        let mut out = Vec::new();
+        for ((field, ty), (_, v)) in def.fields.iter().zip(&sv.fields) {
+            let f = GpuField::of(ty).ok_or_else(|| {
+                semantic(format!(
+                    "`{}::to_bytes`: field `{field}` has a type `@derive(GpuBytes)` does not allow",
+                    sv.name
+                ))
+            })?;
+            put(&f, v, &mut out)?;
+        }
+        Ok(Value::vec(
+            out.into_iter()
+                .map(|b| Value::Int(i128::from(b), super::int::IntTy::U8))
+                .collect(),
+        ))
     }
 
     /// Does `call_builtin_method` dispatch `recv` by its kind alone (so the implementation found for

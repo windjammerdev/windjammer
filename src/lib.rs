@@ -69,6 +69,9 @@ pub use syntax_highlighter_stub as syntax_highlighter;
 pub mod compiler;
 pub mod compiler_database;
 pub mod decorator_registry;
+
+pub mod gpu_bytes; // `@derive(GpuBytes)`: allowed field types and byte layout, shared by check, interpreter and codegen
+
 pub mod ejector;
 pub mod error_mapper;
 pub mod toolchain; // identity, pin, stale warning, doctor, install-dev
