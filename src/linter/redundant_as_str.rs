@@ -6,8 +6,17 @@
 
 const PATTERN: &str = ".as_str()";
 
-/// Byte offsets of every `.as_str()` call in code (not in strings, chars or comments).
+/// Byte offsets of every `.as_str()` call in code (not in strings, chars or comments). None in a file that declares
+/// its own `fn as_str`: there a call may be that method (`self.as_str()` on an enum), and deleting it changes the type.
 pub fn find(source: &str) -> Vec<usize> {
+    if !in_code(source, "fn as_str(").is_empty() {
+        return Vec::new();
+    }
+    in_code(source, PATTERN)
+}
+
+/// Byte offsets of `pattern` in code (not in strings, chars or comments).
+fn in_code(source: &str, pattern: &str) -> Vec<usize> {
     let b = source.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -47,9 +56,9 @@ pub fn find(source: &str) -> Vec<usize> {
             b'\'' if b.get(i + 2) == Some(&b'\'') || (b.get(i + 1) == Some(&b'\\') && b.get(i + 3) == Some(&b'\'')) => {
                 i += if b.get(i + 1) == Some(&b'\\') { 4 } else { 3 };
             }
-            _ if b[i..].starts_with(PATTERN.as_bytes()) => {
+            _ if b[i..].starts_with(pattern.as_bytes()) => {
                 out.push(i);
-                i += PATTERN.len();
+                i += pattern.len();
             }
             _ => i += 1,
         }
@@ -87,6 +96,15 @@ mod tests {
         assert!(fixed.contains("match s {"), "{fixed}");
         assert!(fixed.contains("\".as_str()\""), "{fixed}");
         assert_eq!(fix(&fixed), fixed);
+    }
+
+    #[test]
+    fn a_file_with_its_own_as_str_method_is_left_alone() {
+        let src = "impl M {\n    pub fn as_str(self) -> string {\n        \"GET\"\n    }\n    pub fn to_string(self) -> string {\n        self.as_str()\n    }\n}\n";
+        assert!(find(src).is_empty());
+        assert_eq!(fix(src), src);
+        // a declaration only in a comment or a string does not count
+        assert_eq!(find("// fn as_str(\nlet t = x.as_str()\n").len(), 1);
     }
 
     #[test]
