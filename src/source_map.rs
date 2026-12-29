@@ -99,7 +99,7 @@ pub struct Mapping {
 }
 
 /// A method call the front end may leave to the compiled build: the compiler does not know the type of the value the
-/// method is called on, or has no declaration of the method, so it cannot tell whether the call is right. Rust's type
+/// method is called on, or the program does not declare that type, so it cannot tell whether the call is right. Rust's type
 /// check of the generated code decides.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct OpenCall {
@@ -108,7 +108,7 @@ pub struct OpenCall {
     pub in_type: Option<String>,
     /// The function that makes the call.
     pub function: String,
-    /// The value's type when it is known by name and no declaration of the method is; `None` when the type is unknown.
+    /// The value's type when it is known by name but not declared by the program; `None` when the type is unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_type: Option<String>,
     pub method: String,

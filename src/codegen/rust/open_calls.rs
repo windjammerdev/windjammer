@@ -1,7 +1,7 @@
-//! Method calls on a value whose type the generator does not know, and on a named type that declares no such method (a
-//! type of a Rust library, whose methods the program may not have declared). The front end cannot judge such a call: it is
-//! written as it stands and Rust's type check of the generated code decides. The list travels in the file's source map, so
-//! a refusal at one of these calls is told apart from a defect of the generated code (`cli::backend_refusal`).
+//! Method calls on a value whose type the generator does not know, or whose named type the program does not declare (a
+//! type of a Rust library: `cli::backend_refusal` knows whether a surface declares the method). The front end has nothing
+//! to judge such a call by: it is written as it stands and Rust's type check of the generated code decides. The list
+//! travels in the file's source map, so a refusal at one of these calls is told apart from a defect of the generated code.
 
 use super::CodeGenerator;
 use crate::parser::Expression;
@@ -25,14 +25,13 @@ impl<'ast> CodeGenerator<'ast> {
         if on_a_path {
             return;
         }
+        // a type of the program declares its methods
         let on_type = self.infer_type_name(object);
-        let declared = |ty: &String| {
-            let name = format!("{ty}::{method}");
-            self.signature_registry.get_signature(&name).is_some()
+        let judged = match &on_type {
+            Some(ty) => self.struct_field_types.contains_key(ty),
+            None => self.infer_expression_type(object).is_some(),
         };
-        if on_type.as_ref().is_some_and(declared)
-            || (on_type.is_none() && self.infer_expression_type(object).is_some())
-        {
+        if judged {
             return;
         }
         // an expression inside `${..}` has no file: its line is the interpolation's own
