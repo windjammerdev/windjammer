@@ -17,7 +17,7 @@
 //   switch-qual --from-tsv FILE      lines `set<TAB>kernel<TAB>parity(0|1)<TAB>cpu_off_s<TAB>cpu_on_s`
 //   heuristics --root DIR            scan DIR/src/interpreter instead of the repository's
 // `heuristics --parity [--dir src/ir]` runs the same scan over the compiler directories the Rust gate counts and compares it with
-// docs/heuristic-allowlist.toml (the port is exact when it prints `parity OK`).
+// docs/heuristic-allowlist.d (the port is exact when it prints `parity OK`).
 // Run from the repository root. Standard library only: no WJ_ECOSYSTEM needed.
 use std::env
 use std::fs
@@ -1032,22 +1032,22 @@ fn wj_std_modules(root: string) -> Vec<string> {
     v
 }
 
-/// The `[conventions]` names of docs/heuristic-allowlist.toml and the three per-file sections.
+/// The `[conventions]` names of docs/heuristic-allowlist.d and the three per-file sections.
 fn allowlist(root: string) -> (Vec<string>, Vec<(string, string, int)>) {
     let mut conv: Vec<string> = Vec::new()
     let mut per: Vec<(string, string, int)> = Vec::new()
-    let text = match sh_in(root, "cat docs/heuristic-allowlist.toml") {
+    let text = match sh_in(root, "sh scripts/ci/frag_cat.sh docs/heuristic-allowlist.d") {
         Ok(o) => o.stdout,
         Err(_) => "",
     }
-    let mut section = ""
     for l in strings.split_lines(text) {
         let t = strings.trim(l)
-        if strings.starts_with(t, "[") && strings.ends_with(t, "]") {
-            section = t.substring(1, t.len() - 1)
-        } else if strings.starts_with(t, "\"") && strings.contains(t, "\" = ") {
-            let parts = strings.split(t, "\" = ")
-            let key = parts[0].substring(1, parts[0].len())
+        // a fragment row: section."key" = value
+        if strings.contains(t, ".\"") && strings.contains(t, "\" = ") && !strings.starts_with(t, "#") {
+            let at = strings.split(t, ".\"")
+            let section = at[0]
+            let parts = strings.split(t.substring(section.len() + 2, t.len()), "\" = ")
+            let key = parts[0]
             if section == "conventions" {
                 conv.push(key)
             } else {
@@ -1138,7 +1138,7 @@ fn cmd_heuristics(args: Vec<string>) {
         if bad > 0 {
             die("heuristics parity: ${bad} mismatch(es) over ${seen} counted file sections")
         }
-        println("parity OK: ${seen} file sections agree with docs/heuristic-allowlist.toml")
+        println("parity OK: ${seen} file sections agree with docs/heuristic-allowlist.d")
         return
     }
     let mut sites = 0

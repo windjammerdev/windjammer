@@ -3,7 +3,8 @@
 //! * The base guard: with `WJ_RATCHET_BASE=<merge-base sha>` (scripts/lib/ratchet-base.sh) no ceiling row may rise
 //!   above its value at the merge-base without a new `# ratchet-raise <value>: <reason>` marker above it. This also
 //!   proves a `scripts/ratchet-tighten.sh` PR only lowers values (`ratchet_diff_only_lowers`).
-//! * The format gate: ceiling rows are separated by a blank line, so two PRs editing neighboring rows merge cleanly.
+//! * The format gate: ceiling rows are separated by a blank line, so two PRs editing neighboring rows merge cleanly;
+//!   a ceiling folder (`*.d`) holds one fragment per row instead.
 //! * Must-fail fixtures: a raised ceiling, reused slack, a grown function and a conflicting merge each go red.
 
 #[path = "common/arch_scan.rs"]
@@ -60,10 +61,40 @@ fn adjacent_rows(text: &str, format: Format) -> Vec<String> {
 fn ceiling_files_separate_rows_with_a_blank_line() {
     let mut bad = Vec::new();
     for (rel, format) in ratchet::CEILING_FILES {
+        if root().join(rel).is_dir() {
+            continue;
+        }
         let text = std::fs::read_to_string(root().join(rel)).unwrap_or_default();
         bad.extend(adjacent_rows(&text, *format).into_iter().map(|l| format!("{rel}:{l}")));
     }
     assert!(bad.is_empty(), "ceiling rows need a blank line between them (neighboring edits then merge cleanly):\n{}", bad.join("\n"));
+}
+
+#[test]
+fn ceiling_folders_hold_one_row_per_fragment() {
+    let mut bad = Vec::new();
+    for (rel, format) in ratchet::CEILING_FILES {
+        let dir = root().join(rel);
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut stack = vec![dir];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.file_name().map_or(false, |n| n != "README.md") {
+                    let text = std::fs::read_to_string(&p).unwrap_or_default();
+                    let rows = parse_rows(&text, *format).len();
+                    if rows != 1 {
+                        bad.push(format!("{} has {rows} rows", p.display()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "a ceiling folder holds exactly one row per fragment (so PRs on different entries never conflict):\n{}", bad.join("\n"));
 }
 
 #[test]

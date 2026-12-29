@@ -126,14 +126,14 @@ fn m(id: string, crit: int, title: string, unit: string, dir: string, green: f64
 fn specs() -> Vec<Metric> {
     let mut s: Vec<Metric> = Vec::new()
     // 1 correctness
-    s.push(m("known_test_failures", 1, "Known failing tests (ledger lines)", "tests", "max", 0.0, 40.0, "file .config/known-test-failures.txt"))
+    s.push(m("known_test_failures", 1, "Known failing tests (ledger lines)", "tests", "max", 0.0, 40.0, "file .config/known-test-failures.d"))
     s.push(m("drift_ledger", 1, "Interpreter/compiled drift ledger lines", "lines", "max", 0.0, 20.0, "file tests/drift_corpus/known_divergences.txt"))
     s.push(m("rustc_rejects", 1, "Golden programs rustc rejects", "programs", "max", 0.0, 25.0, "file tests/golden/rustc_rejects.txt"))
     s.push(m("friction_events_open", 1, "Open agent-friction events", "events", "max", 0.0, 5.0, "file docs/generated/measured.json"))
     s.push(m("friction_over_ratchet", 1, "Agent-cost measures worse than their ratchet", "measures", "max", 0.0, 0.0, "file bench/agent-dx/friction/ratchet.json"))
     s.push(m("width_owners", 1, "D-WIDTH-OWNERS findings (recorded baseline)", "findings", "max", 0.0, 20.0, "file tests/golden/explain_counts.txt"))
     s.push(m("width_owners_over_ratchet", 1, "D-WIDTH-OWNERS live count above its ratchet", "findings", "max", 0.0, 0.0, "results explain-counts.json"))
-    s.push(m("heuristic_surface", 1, "Heuristic surface (name matches, arm names, fallback/legacy)", "sites", "max", 0.0, 0.0, "file docs/heuristic-allowlist.toml"))
+    s.push(m("heuristic_surface", 1, "Heuristic surface (name matches, arm names, fallback/legacy)", "sites", "max", 0.0, 0.0, "file docs/heuristic-allowlist.d"))
     s.push(m("heuristic_published_gap", 1, "Heuristic total published in the burn-down differs from the allow-list", "sites", "max", 0.0, 0.0, "file docs/spec/convergence-burndown.md"))
     s.push(m("ownership_conflicts", 1, "Ownership design-conflict tests ledgered (open)", "tests", "max", 0.0, 10.0, "file docs/spec/convergence-burndown.md"))
     // 2 interpreter
@@ -222,7 +222,33 @@ fn fmt(v: f64) -> string {
     "${r}"
 }
 
+// Every fragment file under a folder, joined in byte order of the paths (README.md is not a fragment).
+fn fragment_paths(dir: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for e in fs.read_dir(dir).unwrap_or(Vec::new()) {
+        let p = e.path()
+        if fs.is_dir(p) {
+            for q in fragment_paths(p) {
+                out.push(q)
+            }
+        } else if !strings.ends_with(p, "/README.md") {
+            out.push(p)
+        }
+    }
+    out
+}
+
+// A file, or a folder of one-entry fragments read as one text.
 fn read(path: string) -> Option<string> {
+    if fs.is_dir(path) {
+        let mut paths = fragment_paths(path)
+        paths.sort()
+        let mut text = ""
+        for p in paths {
+            text = text + (fs.read_to_string(p).ok() ?? "")
+        }
+        return Some(text)
+    }
     if fs.is_file(path) {
         return fs.read_to_string(path).ok()
     }
@@ -602,12 +628,9 @@ fn trailing_number(line: string) -> f64 {
 
 fn heuristic_total(text: string) -> f64 {
     let mut total = 0.0
-    let mut counted = false
     for line in strings.split_lines(text) {
         let t = strings.trim(line)
-        if strings.starts_with(t, "[") {
-            counted = t == "[name_matches]" || t == "[match_arm_names]" || t == "[fallback_legacy]"
-        } else if counted && strings.starts_with(t, "\"") && strings.contains(t, " = ") {
+        if strings.starts_with(t, "name_matches.\"") || strings.starts_with(t, "match_arm_names.\"") || strings.starts_with(t, "fallback_legacy.\"") {
             total = total + trailing_number(t)
         }
     }
@@ -634,7 +657,7 @@ fn section_after(text: string, header: string) -> string {
 
 fn collect_files(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let mut r = ms
-    r = file_count(r, c, "known_test_failures", ".config/known-test-failures.txt")
+    r = file_count(r, c, "known_test_failures", ".config/known-test-failures.d")
     r = file_count(r, c, "drift_ledger", "tests/drift_corpus/known_divergences.txt")
     r = file_count(r, c, "rustc_rejects", "tests/golden/rustc_rejects.txt")
     r = file_count(r, c, "hygiene_allowlist", "docs/public-hygiene-allowlist.txt")
@@ -681,15 +704,15 @@ fn collect_files(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
         None => r = unavailable(r, "width_owners", "missing", "tests/golden/explain_counts.txt absent"),
     }
 
-    let heur = match read(c.root + "/docs/heuristic-allowlist.toml") {
+    let heur = match read(c.root + "/docs/heuristic-allowlist.d") {
         Some(t) => heuristic_total(t),
         None => -1.0,
     }
     if heur < 0.0 {
-        r = unavailable(r, "heuristic_surface", "missing", "docs/heuristic-allowlist.toml absent")
-        r = unavailable(r, "heuristic_published_gap", "missing", "docs/heuristic-allowlist.toml absent")
+        r = unavailable(r, "heuristic_surface", "missing", "docs/heuristic-allowlist.d absent")
+        r = unavailable(r, "heuristic_published_gap", "missing", "docs/heuristic-allowlist.d absent")
     } else {
-        r = set(r, "heuristic_surface", heur, "docs/heuristic-allowlist.toml")
+        r = set(r, "heuristic_surface", heur, "docs/heuristic-allowlist.d")
     }
 
     match read(c.root + "/docs/spec/convergence-burndown.md") {
@@ -1713,7 +1736,7 @@ fn also_bad(k: ProducerCase, more: Vec<string>) -> ProducerCase {
 
 fn producer_cases() -> Vec<ProducerCase> {
     let p = FIXTURES + "/producers"
-    let known = "--known " + p + "/suite.known.txt "
+    let known = "--known " + p + "/suite.known.d "
     let mut v: Vec<ProducerCase> = Vec::new()
     v.push(also_bad(pc("suite.json", "results_produce", "suite", known + "--from-log " + p + "/suite.good.log", known + "--from-log " + p + "/suite.bad.log", ["new_failures=1", "known_failures_seen=1", "total=5"]), [known + "--from-log " + p + "/suite.cut.log"]))
     v.push(also_bad(pc("explain-counts.json", "results_produce", "explain-counts", "--from-log " + p + "/explain-counts.good.log", "--from-log " + p + "/explain-counts.bad.log", ["d_width_owners=19"]), ["--from-log " + p + "/explain-counts.nofilter.log"]))
@@ -2194,7 +2217,7 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
     fails = expect(sx.state == "ok" && sx.value == 1.0, "ib_node_rows_lost with only a start-up loss gave ${fmt(sx.value)} (${sx.note})", fails)
     // heuristics at 0 (roadmap M3): one allow-listed site is already RED
     let _ = sh("rm -rf " + quote(one_dir) + " && cp -R " + quote(green_dir) + " " + quote(one_dir))
-    let _ = fs.write(one_dir + "/docs/heuristic-allowlist.toml", "[name_matches]\n\"src/a.rs\" = 1\n")
+    let _ = fs.write(one_dir + "/docs/heuristic-allowlist.d/name_matches/src/a.rs.toml", "name_matches.\"src/a.rs\" = 1\n")
     let hs = collect(fixture_ctx(one_dir, t, ""))
     let hx = hs[find(hs, "heuristic_surface") as usize]
     fails = expect(status(hx) == "RED", "heuristic_surface with one allow-listed site gave ${status(hx)} (${hx.note})", fails)

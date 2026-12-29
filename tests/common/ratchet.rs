@@ -7,7 +7,9 @@
 //!   (`# ratchet-raise <value>: <reason>`). Source-scan ratchets also compare `measured(HEAD) <= measured(base)`, so
 //!   slack that an earlier improvement left in a ceiling can never be reused by a regression.
 //! * Lowering is done only by `scripts/ratchet-tighten.sh` (the `regenerate*` tests). It never raises a row.
-//! * Rows are separated by a blank line so two PRs that edit neighboring rows merge without a conflict.
+//! * Rows are separated by a blank line so two PRs that edit neighboring rows merge without a conflict. A ceiling
+//!   that many PRs edit is a folder (`<name>.d`) of one-row fragment files instead, so two PRs touching different
+//!   rows touch different files; `read_ceiling` joins it in byte order of the paths.
 //!
 //! `WJ_RATCHET_BASE` is optional: when unset, the base is the merge-base with the trunk refs in `BASE_REFS`, so a
 //! plain `cargo test` runs the guard too. In a git checkout with no resolvable base it fails closed. Without git
@@ -26,8 +28,8 @@ pub const RAISE_MARKER: &str = "# ratchet-raise ";
 /// How the rows of a ceiling file are written.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
-    /// TOML: `[section]` headers, `"key" = N` or `"key" = "text"` (presence counts as 1) rows, and
-    /// `[[allow]]` blocks with `file = ".."` and `max = N`.
+    /// TOML: `[section]` headers, `"key" = N` or `"key" = "text"` (presence counts as 1) rows, `section."key" = N`
+    /// rows (the one-row fragments of a `.d` folder), and `[[allow]]` blocks with `file = ".."` and `max = N`.
     Toml,
     /// `path<TAB>count` lines.
     Tsv,
@@ -60,6 +62,13 @@ fn split_row(t: &str) -> Option<(&str, &str)> {
     }
     let (k, v) = t.split_once('=')?;
     Some((k.trim(), v.trim()))
+}
+
+/// `section."key" = value` (a fragment row): the section and the `"key" = value` rest.
+fn dotted_row(t: &str) -> Option<(&str, &str)> {
+    let (sec, rest) = t.split_once(".\"")?;
+    let ident = !sec.is_empty() && sec.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    ident.then(|| (sec, &t[sec.len() + 1..])).filter(|_| rest.contains('"'))
 }
 
 fn unquote(s: &str) -> String {
@@ -100,6 +109,13 @@ pub fn parse_rows(text: &str, format: Format) -> BTreeMap<(String, String), Row>
                     file = None;
                 } else if t.starts_with('[') {
                     section = t.trim_matches(|c| c == '[' || c == ']').to_string();
+                } else if let Some((sec, rest)) = dotted_row(t) {
+                    if sec != "conventions" {
+                        if let Some((k, v)) = split_row(rest) {
+                            let n = if v.starts_with('"') { 1 } else { v.parse().unwrap_or(0) };
+                            push(sec, unquote(k), n, &mut pending);
+                        }
+                    }
                 } else if let Some((k, v)) = split_row(t) {
                     if section == "allow" {
                         match k {
@@ -220,6 +236,44 @@ pub fn git_show(repo: &Path, base: &str, rel: &str) -> Option<String> {
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
+/// Fragment files under `dir` (relative to `repo`), as `/`-separated paths in byte order; `README.md` is not one.
+fn fragment_paths(repo: &Path, dir: &str, out: &mut Vec<String>) {
+    let Ok(rd) = std::fs::read_dir(repo.join(dir)) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let rel = format!("{dir}/{name}");
+        if e.path().is_dir() {
+            fragment_paths(repo, &rel, out);
+        } else if name != "README.md" {
+            out.push(rel);
+        }
+    }
+}
+
+/// The text of a ceiling at the working tree: a file, or a folder of one-row fragments (`<name>.d`) joined in
+/// byte order of their paths, which reads as one file of `section."key" = N` rows. Empty when absent.
+pub fn read_ceiling(repo: &Path, rel: &str) -> String {
+    if !repo.join(rel).is_dir() {
+        return std::fs::read_to_string(repo.join(rel)).unwrap_or_default();
+    }
+    let mut paths = Vec::new();
+    fragment_paths(repo, rel, &mut paths);
+    paths.sort();
+    paths.iter().map(|p| std::fs::read_to_string(repo.join(p)).unwrap_or_default()).collect()
+}
+
+/// `read_ceiling` at the commit `base`. A folder that the base does not have yet is read from the file it
+/// replaced (`<name>.d` was `<name>.toml`), so the one pull request that splits a file compares against it.
+pub fn git_show_ceiling(repo: &Path, base: &str, rel: &str) -> Option<String> {
+    let listed = git_ok(repo, &["ls-tree", "-r", "--name-only", base, "--", rel]).unwrap_or_default();
+    let mut paths: Vec<&str> = listed.lines().filter(|p| !p.ends_with("/README.md")).collect();
+    paths.sort();
+    if paths.is_empty() {
+        return rel.strip_suffix(".d").and_then(|stem| git_show(repo, base, &format!("{stem}.toml")));
+    }
+    Some(paths.iter().map(|p| git_show(repo, base, p).unwrap_or_default()).collect())
+}
+
 /// Extract `dirs` of the base tree into the empty directory `dest` (`git archive | tar -x`). Callers pass a
 /// `Scratch` (tests/common/scratch.rs) so the directory is removed on drop.
 pub fn base_tree(repo: &Path, base: &str, dirs: &[&str], dest: &Path) -> bool {
@@ -264,7 +318,7 @@ pub fn render_toml_rows(sections: &[(&str, Vec<(String, String)>)]) -> String {
 /// A ceiling file the guard checks: path and format.
 pub const CEILING_FILES: &[(&str, Format)] = &[
     ("docs/architecture-allowlist.toml", Format::Toml),
-    ("docs/heuristic-allowlist.toml", Format::Toml),
+    ("docs/heuristic-allowlist.d", Format::Toml),
     ("docs/bare-name-lookup-baseline.toml", Format::Toml),
     ("docs/location-dependence-baseline.toml", Format::Toml),
     ("docs/test-isolation-allowlist.toml", Format::Toml),
@@ -278,8 +332,8 @@ pub const CEILING_FILES: &[(&str, Format)] = &[
 pub fn guard_files(repo: &Path, base: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (rel, format) in CEILING_FILES {
-        let head = std::fs::read_to_string(repo.join(rel)).unwrap_or_default();
-        let base_text = git_show(repo, base, rel).unwrap_or_default();
+        let head = read_ceiling(repo, rel);
+        let base_text = git_show_ceiling(repo, base, rel).unwrap_or_default();
         out.extend(ceiling_raises(rel, &base_text, &head, *format));
     }
     out
@@ -316,8 +370,8 @@ pub fn check_against_base(
         return Vec::new();
     }
     let base_measured = measure_base(dest);
-    let base_text = git_show(repo, &base, ceiling.rel).unwrap_or_default();
-    let head_text = std::fs::read_to_string(repo.join(ceiling.rel)).unwrap_or_default();
+    let base_text = git_show_ceiling(repo, &base, ceiling.rel).unwrap_or_default();
+    let head_text = read_ceiling(repo, ceiling.rel);
     let allowed = raise_allowed(&base_text, &head_text, ceiling.format, ceiling.section);
     slack_reuse(label, head, &base_measured, &allowed)
 }
