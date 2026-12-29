@@ -148,6 +148,33 @@ fn infer_dogfood_build_layout(project_root: &Path, opts: &mut TestRunOptions) {
     }
 }
 
+/// Directory holding the prebuilt library's `metadata.json` (its declared signatures and struct
+/// fields), decided by what the library's `lib.rs` declares. A generated `lib.rs` sits beside its
+/// metadata; a hand-written `lib.rs` that `include!`s the generated tree (`include!("gen/mod.rs")`)
+/// declares that tree's directory. Falls back to `build_dir` when neither declares metadata.
+pub(super) fn prebuilt_metadata_dir(build_dir: &Path) -> PathBuf {
+    if build_dir.join("metadata.json").is_file() {
+        return build_dir.to_path_buf();
+    }
+    let lib_rs = fs::read_to_string(build_dir.join("lib.rs")).unwrap_or_default();
+    included_rust_paths(&lib_rs)
+        .into_iter()
+        .filter_map(|p| build_dir.join(p).parent().map(Path::to_path_buf))
+        .find(|dir| dir.join("metadata.json").is_file())
+        .unwrap_or_else(|| build_dir.to_path_buf())
+}
+
+/// Literal paths of the `include!("...")` items in a Rust source.
+fn included_rust_paths(source: &str) -> Vec<String> {
+    source
+        .match_indices("include!(")
+        .filter_map(|(at, m)| {
+            let rest = source[at + m.len()..].trim_start().strip_prefix('"')?;
+            Some(rest[..rest.find('"')?].to_string())
+        })
+        .collect()
+}
+
 fn dir_has_wj_sources(dir: &Path) -> bool {
     fs::read_dir(dir).is_ok_and(|rd| {
         rd.flatten()
@@ -349,5 +376,34 @@ path = "build/lib.rs"
         let mut opts = TestRunOptions::default();
         apply_inferred_test_options(root, &mut opts);
         assert!(opts.module_file);
+    }
+
+    #[test]
+    fn prebuilt_metadata_dir_follows_the_lib_rs_include_declaration() {
+        // A crate-root `lib.rs` of `include!("gen/mod.rs");` declares its generated tree in gen/,
+        // and that is where `metadata.json` lives; the crate root holds none.
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("gen")).unwrap();
+        fs::write(root.join("lib.rs"), "include!(\"gen/mod.rs\");\n").unwrap();
+        fs::write(root.join("gen/metadata.json"), "{}").unwrap();
+        assert_eq!(prebuilt_metadata_dir(root), root.join("gen"));
+        // Metadata beside `lib.rs` (a generated `build/lib.rs`) wins over any include.
+        fs::write(root.join("metadata.json"), "{}").unwrap();
+        assert_eq!(prebuilt_metadata_dir(root), root.to_path_buf());
+    }
+
+    #[test]
+    fn prebuilt_metadata_dir_falls_back_when_no_declared_tree_has_metadata() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("lib.rs"), "include!(\"gen/mod.rs\");\n").unwrap();
+        assert_eq!(prebuilt_metadata_dir(root), root.to_path_buf());
+        assert_eq!(
+            included_rust_paths(
+                "include!( \"a/mod.rs\");\ninclude!(concat!(env!(\"OUT_DIR\"), \"/x.rs\"));"
+            ),
+            vec!["a/mod.rs".to_string()]
+        );
     }
 }
