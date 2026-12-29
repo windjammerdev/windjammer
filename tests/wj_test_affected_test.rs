@@ -291,7 +291,10 @@ fn runs_everything(d: &Path, args: &[&str], reason: &str) {
     assert!(text.contains(&format!("{} passed", want.len())), "{text}");
     assert!(text.contains(reason), "expected {reason:?} in:\n{text}");
     assert!(text.contains("running every doctest"), "{text}");
-    assert!(text.contains("doctest ") && text.contains("(pub fn double) ... ok"), "the doctest must run:\n{text}");
+    assert!(
+        text.contains("doctest ") && text.contains("(pub fn double) ... ok"),
+        "the doctest must run:\n{text}"
+    );
 }
 
 #[test]
@@ -396,7 +399,10 @@ fn outside_a_git_work_tree_runs_every_test() {
     );
     assert_eq!(o.status.code(), Some(0), "{text}");
     for t in every_test() {
-        assert!(text.contains(&format!("::{t} ... ok")), "{t} did not run:\n{text}");
+        assert!(
+            text.contains(&format!("::{t} ... ok")),
+            "{t} did not run:\n{text}"
+        );
     }
     assert!(text.contains("3 passed"), "{text}");
     assert!(text.contains("running every doctest"), "{text}");
@@ -417,7 +423,10 @@ fn a_body_change_only_a_doctest_covers_fails_the_run() {
     ] {
         let (out, err, code) = wj(d, args);
         let text = format!("{out}{err}");
-        assert_ne!(code, 0, "{args:?} must fail on the broken doc example:\n{text}");
+        assert_ne!(
+            code, 0,
+            "{args:?} must fail on the broken doc example:\n{text}"
+        );
         assert!(text.contains("running every doctest"), "{text}");
         assert!(text.contains("(pub fn double) ... FAILED"), "{text}");
     }
@@ -435,7 +444,10 @@ fn a_doc_comment_only_edit_runs_the_doctests() {
     let (ran, code, text) = interpreted(d, &[]);
     assert!(ran.is_empty(), "{text}");
     assert_eq!(code, 0, "{text}");
-    assert!(text.contains("(pub fn double) ... ok"), "the doctest must run:\n{text}");
+    assert!(
+        text.contains("(pub fn double) ... ok"),
+        "the doctest must run:\n{text}"
+    );
     // only the example changes, to a wrong expectation: the run fails
     let pkg = repo();
     let d = pkg.path();
@@ -452,7 +464,10 @@ fn a_clean_work_tree_runs_no_doctest() {
     let (ran, code, text) = interpreted(pkg.path(), &[]);
     assert!(ran.is_empty(), "{text}");
     assert_eq!(code, 0, "{text}");
-    assert!(text.contains("no doctest runs: nothing changed since HEAD"), "{text}");
+    assert!(
+        text.contains("no doctest runs: nothing changed since HEAD"),
+        "{text}"
+    );
     assert!(!text.contains("(pub fn double) ..."), "{text}");
 }
 
@@ -472,6 +487,46 @@ fn a_test_with_an_unresolved_call_always_runs() {
     let (names, text) = listed(d, &[]);
     assert_eq!(names, set(&["test_odd"]), "{text}");
     assert!(text.contains("test_odd: its reach is unknown"), "{text}");
+}
+
+/// A type with an inherent method, which a test reaches only through a glob `use` in its body.
+const KINDS: &str = r#"
+pub mod kinds {
+    pub struct Thing {
+        pub v: int,
+    }
+
+    impl Thing {
+        pub fn make() -> int {
+            11
+        }
+    }
+}
+"#;
+
+#[test]
+fn an_edit_to_a_method_reached_through_a_body_local_glob_selects_its_test() {
+    // the review's probe: the resolver does not bind `use shapes::kinds::*`, so `Thing::make` must be resolved through
+    // the glob's module; before, the test reached `Thing` but not `make`, and this edit selected nothing
+    let pkg = repo();
+    let d = pkg.path();
+    let lib = fs::read_to_string(d.join("src/lib.wj")).unwrap();
+    fs::write(d.join("src/lib.wj"), format!("{lib}{KINDS}")).unwrap();
+    fs::write(
+        d.join("tests/glob_test.wj"),
+        "@test\nfn test_glob_assoc() {\n    use shapes::kinds::*\n    assert_eq(Thing::make(), 11)\n}\n",
+    )
+    .unwrap();
+    git(d, &["add", "-A"]);
+    git(d, &["commit", "-q", "-m", "kinds"]);
+    edit_lib(d, "            11\n", "            12\n");
+    let (names, text) = listed(d, &[]);
+    assert_eq!(names, set(&["test_glob_assoc"]), "{text}");
+    assert!(text.contains("test_glob_assoc: reaches"), "{text}");
+    // and the selected test runs and goes red on the edit
+    let (ran, code, text) = interpreted(d, &[]);
+    assert_eq!(ran, set(&["test_glob_assoc"]), "{text}");
+    assert_ne!(code, 0, "the edit must fail the selected test:\n{text}");
 }
 
 #[test]

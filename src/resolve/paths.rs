@@ -52,6 +52,18 @@ impl<'a> Collected<'a> {
         self.finish_member(cur, segs[last], &text)
     }
 
+    /// Resolve a `::`-qualified path as written in `module`, outside any impl, trait or generic parameter (a path a
+    /// glob `use` brings into a body, resolved from the module the glob names).
+    pub fn resolve_path_in(&self, module: DefId, segs: &[&str]) -> Res {
+        let ctx = Ctx {
+            module,
+            impl_idx: None,
+            trait_def: None,
+            generics: &[],
+        };
+        self.resolve_path(&ctx, segs)
+    }
+
     fn path_start(&self, ctx: &Ctx<'_>, first: &str, text: &str) -> Start {
         if first == "Self" {
             return self.self_start(ctx, text);

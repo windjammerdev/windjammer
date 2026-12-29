@@ -146,8 +146,10 @@ test result: ok. 2 passed; 0 failed
 ```
 
 The selection errs toward running a test: a test reaches every method of a type it uses through a trait, such as an
-operator or `Display`, since those run without a call that names them. When no test reaches `NAME`, `wj test` fails
-and says so; `--allow-empty` makes that a success.
+operator or `Display`, since those run without a call that names them. A test whose reach is unknown (it calls
+something the selection cannot resolve; see `--affected` below) counts as reaching every `NAME`, so it is always
+selected. When no test reaches `NAME`, `wj test` fails and says so; `--allow-empty` makes that a success. While a test
+of unknown reach exists, that failure cannot happen.
 
 ## Running the tests a change can affect
 
@@ -159,7 +161,8 @@ is listed with the reason, so `wj test --list --affected --base main` shows what
 The selection never guesses. When the change cannot be mapped to definitions, every test runs and `wj test` prints
 why: outside a git work tree, in a shallow clone, with an unknown revision, after a change to a manifest or a deleted
 file, a change outside any definition (such as an import), a removed definition or a changed constant. A test that
-calls something the selection cannot resolve (an unknown name, or a call through a generic parameter) always runs.
+calls something the selection cannot resolve (an unknown name, a call through a generic parameter, or a path that a
+glob `use` inside its body may supply but that names no definition) always runs.
 When nothing a test reaches changed, no test function runs and the run passes.
 
 Examples in documentation comments have no reach to select them by, so `--affected` runs every one of them whenever

@@ -18,6 +18,7 @@ pub use constants::NamedConstant;
 pub use uses::{expand_use, same_crate_callee_key, Binding, UseDecl};
 pub use def::{Def, DefId, DefKind, DefTable};
 pub use lookup::{Found, Ns};
+pub(crate) use lookup::EXTERN_ROOTS;
 pub use meanings::{Meanings, Outside};
 pub use prelude::is_prelude_type;
 pub use reexports::{implicit_reexports, relative_path, ImplicitReexport};
