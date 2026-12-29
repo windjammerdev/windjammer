@@ -113,7 +113,7 @@ prog_bit_counting.wj	0f989f7900226b59
 prog_csv_parse.wj	e6fa8999a0fbc585
 prog_event_handlers.wj	05de9c2b964036c3
 prog_game_of_life.wj	783bb8f8ab2d5e6d
-prog_lru_cache.wj	8a4cb217a4c05046
+prog_lru_cache.wj	3b66657acc3da2c8
 prog_matrix_transpose.wj	6f9ce57ea40e347b
 prog_priority_scheduler.wj	3949ab6e90654d6d
 prog_queue_simulation.wj	8c70463263bb0976
@@ -146,7 +146,7 @@ struct_derive_debug_eq.wj	349c06404fd521c5
 struct_method_chain_mut.wj	cd82e1d38a503106
 struct_nested.wj	6adc2a0f7a255073
 struct_update_copy.wj	e6ff0f3eaabfab4d
-struct_with_vec_field.wj	11e5878584e875dc
+struct_with_vec_field.wj	c1c18a8d326e8f03
 testing_basic_test.wj	5a284e166eb86f6f
 testing_cases_test.wj	93a1ba08b2f23816
 testing_collections_test.wj	a608afbd58ebf101
@@ -160,7 +160,7 @@ trait_default_and_override.wj	4e98e63ae7aa3aab
 trait_display_to_string.wj	b80ba74cada65010
 trait_dyn_dispatch.wj	43f2e02d7fa1dec3
 trait_generic_bound.wj	88cdef81f6904d8c
-vec_2d_grid.wj	0555b279b2df422c
+vec_2d_grid.wj	561c6cc90ef4af4c
 vec_basics.wj	e2bba7420da2ff73
 vec_contains_position.wj	54602916406b293a
 vec_insert_remove.wj	38371a62a62de837
