@@ -305,3 +305,133 @@ fn main() {
 "#;
     compiled_matches_interpreter(src, "2 2 3\n");
 }
+
+/// The interpreter prints `expected`; the generated Rust is either refused by rustc with the borrow conflict
+/// (nothing hoisted) or prints `expected` too. It never compiles to a different answer.
+fn compiled_never_differs(src: &str, expected: &str) {
+    let dir = TempDir::new().unwrap();
+    assert_eq!(interpret(dir.path(), src), expected, "interpreter oracle");
+    let file = dir.path().join("p.wj");
+    fs::write(&file, src).unwrap();
+    let out = Command::new(WJ)
+        .args(["build", "--no-cargo", "-o"])
+        .arg(dir.path().join("out"))
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "wj build failed:\n{}", text(&out));
+    let rs = dir.path().join("out").join("p.rs");
+    let code = fs::read_to_string(&rs).unwrap();
+    let bin = dir.path().join("p_bin");
+    let rustc = Command::new("rustc")
+        .args(["--edition=2021", "-o"])
+        .arg(&bin)
+        .arg(&rs)
+        .output()
+        .unwrap();
+    if !rustc.status.success() {
+        let err = text(&rustc);
+        assert!(
+            err.contains("E0499") || err.contains("E0502"),
+            "a refused call must keep its borrow error\n{code}\n{err}"
+        );
+        return;
+    }
+    let run = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        expected,
+        "compiled program must not read a place after a hoisted argument changed it\n{code}"
+    );
+}
+
+const GROW: &str = r#"
+fn grow(list: Vec<int>) -> u64 {
+    list.push(9)
+    0
+}
+"#;
+
+#[test]
+fn shared_argument_whose_element_a_later_argument_changes_is_passed_as_its_copy() {
+    // `grow(lists[0])` changes `lists` through an element. Killed by accepting only binding and field paths as
+    // a passed place (an `Index` argument is then not a change, and `pick` sees 3 items: `301 3`).
+    let src = format!(
+        r#"{RNG}{GROW}
+fn pick(lists: Vec<Vec<int>>, rng: Rng, k: u64) -> int {{
+    rng.below(2)
+    lists[0].len() as int * 100 + k as int
+}}
+
+fn main() {{
+    let mut rng = Rng {{ state: 7 }}
+    let mut lists = [[1, 2], [3]]
+    let r = pick(lists, rng, grow(lists[0]) + rng.below(5))
+    println("${{r}} ${{lists[0].len()}}")
+}}
+"#
+    );
+    let code = compiled_matches_interpreter(&src, "201 3\n");
+    assert!(code.contains(".clone()"), "{code}");
+}
+
+#[test]
+fn receiver_whose_element_a_later_argument_changes_is_not_read_late() {
+    // The receiver `s` is read after `grow(s.lists[0])` changes it unless the hoist cancels. Killed by accepting
+    // only binding and field paths as a passed place, and by dropping the changed-receiver cancel
+    // (`changed_by_hoist(0, ..)`): both compile and print `301 3`.
+    let src = format!(
+        r#"{RNG}{GROW}
+struct Shelf {{
+    lists: Vec<Vec<int>>,
+}}
+
+impl Shelf {{
+    fn first_len(self, rng: Rng, k: u64) -> int {{
+        rng.below(2)
+        self.lists[0].len() as int * 100 + k as int
+    }}
+}}
+
+fn main() {{
+    let mut rng = Rng {{ state: 7 }}
+    let mut s = Shelf {{ lists: [[1, 2], [3]] }}
+    let r = s.first_len(rng, grow(s.lists[0]) + rng.below(5))
+    println("${{r}} ${{s.lists[0].len()}}")
+}}
+"#
+    );
+    compiled_never_differs(&src, "201 3\n");
+}
+
+#[test]
+fn receiver_that_is_not_a_place_cancels_the_hoist() {
+    // `Holder::of(list.len())` runs before `grow(list)` in the interpreter. Killed by keeping a receiver that is
+    // not a place (it would run after the hoisted argument and see 3 items: `301 3`).
+    let src = format!(
+        r#"{RNG}{GROW}
+struct Holder {{
+    n: int,
+}}
+
+impl Holder {{
+    fn of(n: int) -> Holder {{
+        Holder {{ n: n }}
+    }}
+
+    fn add(self, rng: Rng, k: u64) -> int {{
+        rng.below(2)
+        self.n * 100 + k as int
+    }}
+}}
+
+fn main() {{
+    let mut rng = Rng {{ state: 7 }}
+    let mut list = [1, 2]
+    let r = Holder::of(list.len() as int).add(rng, grow(list) + rng.below(5))
+    println("${{r}} ${{list.len()}}")
+}}
+"#
+    );
+    compiled_never_differs(&src, "201 3\n");
+}

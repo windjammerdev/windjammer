@@ -398,10 +398,8 @@ impl<'ast> CodeGenerator<'ast> {
                 ..
             } if change => {
                 let on_place = place_of(object).is_some_and(|p| overlaps(&p, place));
-                // Passing the place itself on may borrow it mutably (an inferred `&mut` formal).
-                let passes_place = arguments
-                    .iter()
-                    .any(|(_, a)| Self::is_bare_place_overlapping(a, place));
+                // Passing the place, or an element of it, on may borrow it mutably (an inferred `&mut` formal).
+                let passes_place = arguments.iter().any(|(_, a)| Self::passes_place(a, place));
                 let unknown = touch == Touch::MayChange;
                 (on_place && self.method_call_changes_receiver(object, method, unknown))
                     || passes_place
@@ -410,9 +408,7 @@ impl<'ast> CodeGenerator<'ast> {
                         .any(|c| self.expression_touches_place(c, place, touch))
             }
             Expression::Call { arguments, .. } if change => {
-                arguments
-                    .iter()
-                    .any(|(_, a)| Self::is_bare_place_overlapping(a, place))
+                arguments.iter().any(|(_, a)| Self::passes_place(a, place))
                     || children(e)
                         .into_iter()
                         .any(|c| self.expression_touches_place(c, place, touch))
@@ -423,11 +419,16 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
-    fn is_bare_place_overlapping(arg: &Expression<'_>, place: &str) -> bool {
-        matches!(
+    /// The argument passes the place, or a part of it (`v`, `v.x`, `v[0]`, `s.lists[i]`), on to a formal that may
+    /// borrow it mutably. An explicit shared borrow (`&v`) cannot change it.
+    fn passes_place(arg: &Expression<'_>, place: &str) -> bool {
+        !matches!(
             arg,
-            Expression::Identifier { .. } | Expression::FieldAccess { .. }
-        ) && path_of(arg).is_some_and(|p| overlaps(&p, place))
+            Expression::Unary {
+                op: UnaryOp::Ref,
+                ..
+            }
+        ) && place_of(arg).is_some_and(|p| overlaps(&p, place))
     }
 
     fn expression_mentions_root(e: &Expression<'_>, root: &str) -> bool {
