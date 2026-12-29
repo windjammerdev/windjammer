@@ -50,7 +50,7 @@ fn compile_rust(code: &str) -> (bool, String) {
 fn test_trait_impl_matches_trait_signature_f32() {
     let code = r#"
 pub trait GameLoop {
-    fn update(delta: f32) {}
+    fn update(self, delta: f32) {}
 }
 
 pub struct MyGame {}
@@ -118,8 +118,8 @@ pub struct Input { pub key: int }
 pub struct RenderContext { pub width: int }
 
 pub trait GameLoop {
-    fn update(input: Input) {}
-    fn render(ctx: RenderContext) {}
+    fn update(self, input: Input) {}
+    fn render(self, ctx: RenderContext) {}
 }
 
 pub struct MyGame {}

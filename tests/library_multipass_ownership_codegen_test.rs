@@ -2352,8 +2352,8 @@ fn test_trait_impl_readonly_self_not_upgraded_for_mutating_callee() {
         "input/input_port.wj",
         r#"
 pub trait InputPort {
-    fn is_key_pressed(key: i32) -> bool
-    fn is_key_just_pressed(key: i32) -> bool
+    fn is_key_pressed(self, key: i32) -> bool
+    fn is_key_just_pressed(self, key: i32) -> bool
 }
 
 pub struct MockInputPort {
@@ -2474,8 +2474,8 @@ fn test_trait_impl_mut_receiver_matches_trait_contract() {
         "rendering/render_port.wj",
         r#"
 pub trait RenderPort {
-    fn initialize()
-    fn set_camera(camera: i32)
+    fn initialize(self)
+    fn set_camera(self, camera: i32)
 }
 
 pub struct MockRenderer {

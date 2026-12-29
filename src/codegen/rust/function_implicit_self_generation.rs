@@ -44,6 +44,20 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// Whether the trait `trait_name` (as written at the impl) declares `method` without a `self` parameter: an
+    /// associated function (ADR-0051). A trait this compilation has not analyzed answers `false`.
+    pub(in crate::codegen::rust) fn trait_declares_without_self(&self, trait_name: &str, method: &str) -> bool {
+        let methods = self.analyzed_trait_methods.get(trait_name).or_else(|| {
+            trait_name
+                .rfind("::")
+                .map(|i| &trait_name[i + 2..])
+                .and_then(|key| self.analyzed_trait_methods.get(key))
+        });
+        methods
+            .and_then(|m| m.get(method))
+            .is_some_and(|m| !m.decl.parameters.iter().any(|p| p.name == "self"))
+    }
+
     /// Extend `params` with implicit receiver when inferred or required by trait/field access.
     pub(in crate::codegen::rust) fn extend_implicit_self_parameters(
         &mut self,
@@ -77,6 +91,16 @@ impl<'ast> CodeGenerator<'ast> {
                 false
             }
         };
+
+        // ADR-0051: an implementation of a trait method follows the trait's declaration. A trait that declares the
+        // method without `self` declares an associated function, so the implementation takes no receiver however
+        // its body reads (a body that needs one is WJ0225, reported by the check pass).
+        if self.in_trait_impl && !has_explicit_self {
+            let trait_name = self.current_trait_impl_name.clone();
+            if trait_name.is_some_and(|t| self.trait_declares_without_self(&t, &func.name)) {
+                return;
+            }
+        }
 
         // Priority 1: Use analyzer's inferred self if available
         // E0053 FIX: For trait impls, use TRAIT's ownership (impl must match trait exactly)

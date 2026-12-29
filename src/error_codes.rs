@@ -623,6 +623,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             rust_codes: vec![],
             maturity: GuaranteeMaturity::HighConfidence,
         });
+        self.register(WjErrorCode {
+            code: "WJ0225".to_string(),
+            title: "Trait method written without `self` needs a receiver".to_string(),
+            explanation: "A trait method that writes no `self` parameter is an associated function, as in Rust (ADR-0051): it is called as `Type::name(..)` or `T::name(..)` and no value is passed. An implementation of that method, or the trait's own default body, that declares `self`, mentions `self`, or reads a field of its type by its bare name needs a receiver the trait does not declare. The compiled build rejects it, so it is refused here, before any code is generated or run, by `wj check`, `wj build` and `wj run` alike, and the interpreter refuses a call `value.name()` of such a function with the same code. A method that reads or changes the value writes `self` in the trait, exactly as it does in the implementation. Methods outside a trait implementation are not affected.".to_string(),
+            causes: vec!["The trait declares `fn label() -> string` with no `self` and `impl Trait for T` uses `self` in `label`.".to_string()],
+            solutions: vec!["Write `self` on the trait's method (`fn label(self) -> string`) when it works on a value; keep the method without `self` when it is an associated function and do not use `self` in its implementations.".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
     }
 
     /// ADR-0002: explicit `let mut` (WJ0051).

@@ -1,6 +1,6 @@
 
 trait Renderable {
-    fn render() -> string
+    fn render(self) -> string
 }
 
 struct Button {

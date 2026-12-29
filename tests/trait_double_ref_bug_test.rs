@@ -47,7 +47,7 @@ use crate::input::Input
 
 pub trait GameLoop {
     // Omit `self` — impl body mutates fields, merged signature uses &mut self
-    fn update(input: Input) {
+    fn update(self, input: Input) {
         // Default implementation
     }
 }

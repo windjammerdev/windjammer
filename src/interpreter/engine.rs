@@ -39,6 +39,9 @@ pub struct FuncDef {
     /// A trait's default method instantiated for an implementor: the trait's key. Inside it, `self.m()` for a method `m`
     /// the trait declares is that trait's `m` (Rust's `Self: Trait`), not another trait's `m` of the same name.
     pub bound_trait: Option<Rc<str>>,
+    /// The key of the trait whose method this is (a trait impl's method or a trait default). When that trait declares
+    /// the method without `self` it is an associated function (ADR-0051) and is never called on a value.
+    pub trait_method: Option<Rc<str>>,
 }
 
 pub struct StructDef {

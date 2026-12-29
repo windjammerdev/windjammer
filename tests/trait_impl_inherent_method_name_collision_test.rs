@@ -54,7 +54,7 @@ pub struct PayloadB {}
 pub struct Worker {}
 
 pub trait Port {
-    fn deliver(p: PayloadA)
+    fn deliver(self, p: PayloadA)
 }
 
 impl Worker {

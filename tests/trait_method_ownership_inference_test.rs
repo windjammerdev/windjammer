@@ -23,8 +23,8 @@ mod test_utils;
 fn test_trait_method_infers_mut_self() {
     let source = r#"
 pub trait Counter {
-    fn increment()
-    fn reset()
+    fn increment(self)
+    fn reset(self)
 }
 "#;
 
@@ -51,8 +51,8 @@ fn test_trait_method_abstract_with_return_defaults_to_ref_self() {
     // Void abstract methods default to `&mut self` (see increment/reset tests).
     let source = r#"
 pub trait Readable {
-    fn get_value() -> i32
-    fn is_empty() -> bool
+    fn get_value(self) -> i32
+    fn is_empty(self) -> bool
 }
 "#;
 
@@ -76,8 +76,8 @@ pub trait Readable {
 fn test_trait_method_with_params_infers_mut_self() {
     let source = r#"
 pub trait Renderer {
-    fn set_camera(camera: i32)
-    fn upload_data(data: Vec<u8>)
+    fn set_camera(self, camera: i32)
+    fn upload_data(self, data: Vec<u8>)
 }
 "#;
 
@@ -102,7 +102,7 @@ pub trait Renderer {
 fn test_trait_impl_infers_self_from_trait() {
     let source = r#"
 pub trait Incrementable {
-    fn increment()
+    fn increment(self)
 }
 
 pub struct Counter {

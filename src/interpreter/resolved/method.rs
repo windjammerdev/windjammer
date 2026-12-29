@@ -141,6 +141,9 @@ fn method_call_generic(
         }
         // `call_user_method` -> `call_func_run` for a compiled method with a `self` receiver: the
         // arguments go straight into the callee's parameter slots (after `self`)
+        if let Some(e) = user.as_ref().and_then(|f| it.receiverless_trait_call(f)) {
+            return Err(e);
+        }
         if let Some(f) = &user {
             if let Some(c) = cache.compiled(it, f) {
                 let base = it.rstack.len();

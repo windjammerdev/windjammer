@@ -1,10 +1,10 @@
 
 trait Employee {
-    fn work() -> string
+    fn work(self) -> string
 }
 
 trait Manager: Employee {
-    fn manage() -> string
+    fn manage(self) -> string
 }
 
 struct Boss {

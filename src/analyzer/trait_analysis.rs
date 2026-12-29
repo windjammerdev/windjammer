@@ -381,31 +381,11 @@ impl<'ast> Analyzer<'ast> {
             }
         }
 
-        // E0053 FIX: Instance methods without `self` in the signature still need a receiver
-        // entry so impl matching and codegen can attach &self or &mut self.
-        //
-        // WINDJAMMER WAY: Omit `self` in source for every instance method (init, update, render).
-        // Receiver strength comes from body analysis and impl merging — never from void-return
-        // defaults or method names.
-        //
-        // Associated functions: no receiver in Rust. Detect from return type
-        // (`-> Self` / `-> TraitName`), not factory method names.
-        let has_explicit_self = func.parameters.iter().any(|p| p.name == "self");
-        let returns_associated_type = matches!(
-            &func.return_type,
-            Some(Type::Custom(name))
-                if name == "Self" || trait_name.is_some_and(|t| t == name.as_str())
-        );
-        let is_associated_fn = !has_explicit_self && returns_associated_type;
-        if !analyzed.inferred_ownership.contains_key("self") && !is_associated_fn {
-            let receiver = if let Some(name) = trait_name {
-                self.infer_trait_self_receiver(func, registry, trait_method_returns_self, name)
-            } else {
-                self.infer_trait_self_receiver_from_body(func, registry)
-            };
-            analyzed
-                .inferred_ownership
-                .insert("self".to_string(), receiver);
+        // A trait method that writes no `self` is an associated function (ADR-0051): it has no receiver, whatever
+        // its return type or its body mentions (a body that needs one is WJ0225). The receiver is decided by the
+        // declaration alone, so an implementation's `self` never reaches the trait's entry.
+        if !func.parameters.iter().any(|p| p.name == "self") {
+            analyzed.inferred_ownership.remove("self");
         }
 
         Ok(analyzed)

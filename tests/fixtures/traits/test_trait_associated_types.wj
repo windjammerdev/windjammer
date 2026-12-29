@@ -1,7 +1,7 @@
 
 trait Container {
     type Item
-    fn get(index: int) -> Item
+    fn get(self, index: int) -> Item
 }
 
 struct Vec {

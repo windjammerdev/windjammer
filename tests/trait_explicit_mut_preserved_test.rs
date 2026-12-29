@@ -43,7 +43,7 @@ pub trait GameLoop {
     }
     
     // Omit self on read-only hooks — body analysis yields &self
-    fn render() {
+    fn render(self) {
         // Empty default implementation
     }
 }

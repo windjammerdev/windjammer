@@ -38,7 +38,7 @@ pub struct MaterialData {
 }
 
 pub trait RenderPort {
-    fn upload_materials(materials: Vec<MaterialData>)
+    fn upload_materials(self, materials: Vec<MaterialData>)
 }
 "#,
     );

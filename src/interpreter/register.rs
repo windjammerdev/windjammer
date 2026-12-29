@@ -159,6 +159,7 @@ impl Interpreter {
             mutated: OnceCell::new(),
             self_mutated: OnceCell::new(),
             bound_trait: None,
+            trait_method: None,
         })
     }
 
@@ -185,6 +186,7 @@ impl Interpreter {
             mutated: OnceCell::new(),
             self_mutated: OnceCell::new(),
             bound_trait: Some(Rc::from(trait_key)),
+            trait_method: Some(Rc::from(trait_key)),
         }))
     }
 
@@ -378,7 +380,10 @@ impl Interpreter {
                 .get(&ty)
                 .is_some_and(|&m| self.crate_root_module(m) != package);
         for func in &block.functions {
-            let f = self.func_from_decl(func, module, Some(&ty), &block.type_params);
+            let mut f = self.func_from_decl(func, module, Some(&ty), &block.type_params);
+            if let (Some(tr), Some(def)) = (&tr_key, Rc::get_mut(&mut f)) {
+                def.trait_method = Some(Rc::from(tr.as_str()));
+            }
             if let (Some("From"), Some([src]), "from") =
                 (block.trait_name.as_deref(), block.trait_type_args.as_deref(), func.name.as_str())
             {

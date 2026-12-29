@@ -55,7 +55,7 @@ pub struct LightingConfig {
 }
 
 pub trait Port {
-    fn set_lighting(data: LightingData)
+    fn set_lighting(self, data: LightingData)
 }
 
 pub struct Gpu {
