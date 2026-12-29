@@ -9,12 +9,17 @@
 #   TRUNK defaults to origin/next/v0.50.0 and must be the freshly fetched trunk
 #   tip (a stale TRUNK hides changes that already sit under it). NEW_HEAD must
 #   contain TRUNK.
-#   --exclude is repeatable (default .config); pathspecs are relative to the
-#   repository top level, whatever the current directory. A type change at an
-#   excluded path (directory, file, symlink) counts as DIFFERS.
-# Output: "CARRY patch-id=<12 hex>"  exit 0  (same change)
+#   --exclude is repeatable (default .config). It names a literal path relative
+#   to the repository top level, whatever the current directory; globs and
+#   pathspec magic (any of * ? [ or a leading :) exit 2. Excludes are meant for
+#   config roots only: an excluded path is never compared, so excluding code
+#   hides it from the decision. A type change at an excluded path (directory,
+#   file, symlink) counts as DIFFERS.
+# Output: "CARRY patch-id=<12 hex> new=<12 hex>"  exit 0  (same change; the
+#           ids are labels and may differ when hunk positions moved)
 #         "DIFFERS old=<id> new=<id>" plus range-diff or file list, exit 1
-#         usage error, git error, merge conflict, empty approved change, git older than 2.40: exit 2
+#         usage error, git error, merge conflict, merge bases that disagree,
+#         empty approved change, git older than 2.40: exit 2
 # Whitespace counts (git patch-id --verbatim, needs git 2.40 or newer; older git
 # exits 2 instead of falling back to the whitespace-blind --stable).
 # Excluded paths are not compared; their changed lines and names are listed.
@@ -28,12 +33,17 @@ args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --exclude) [ $# -ge 2 ] || die "--exclude needs a pathspec"; excludes+=("$2"); shift 2 ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) awk 'NR>1 && /^#/{print; next} NR>1{exit}' "$0"; exit 0 ;;
     *) args+=("$1"); shift ;;
   esac
 done
 [ "${#args[@]}" -ge 2 ] && [ "${#args[@]}" -le 3 ] || die "usage: $0 [--exclude PATHSPEC]... OLD_HEAD NEW_HEAD [TRUNK]"
 [ "${#excludes[@]}" -gt 0 ] || excludes=(.config)
+for e in "${excludes[@]}"; do
+  case "$e" in
+    ''|:*|*'*'*|*'?'*|*'['*) die "--exclude takes a literal config path, not a glob or pathspec magic: '$e'" ;;
+  esac
+done
 old_in=${args[0]}
 new_in=${args[1]}
 trunk_in=${args[2]:-origin/next/v0.50.0}
@@ -59,6 +69,11 @@ if [ "$rc" -eq 1 ]; then die "NEW_HEAD $new_in does not contain TRUNK $trunk_in 
 [ "$rc" -eq 0 ] || die "git merge-base --is-ancestor failed (rc=$rc)"
 base=$(g merge-base "$old" "$trunk") || die "no merge-base between $old_in and $trunk_in"
 [ -n "$base" ] || die "empty merge-base"
+bases=$(g merge-base --all "$old" "$trunk") || die "git merge-base --all failed"
+# The single $base drives the labels and reports below (the approved diff, its
+# patch-id, the excluded-path report, the range-diff). The decision itself
+# exits 2 unless every merge base gives the same merged tree, so $base is
+# trusted only where all bases agree.
 
 DOPTS=(--no-color --no-renames --no-textconv --no-ext-diff --diff-algorithm=myers -U3 --inter-hunk-context=0 --no-indent-heuristic --src-prefix=a/ --dst-prefix=b/)
 specs=(':(top)')
@@ -83,17 +98,27 @@ if [ -z "$new_diff" ]; then new_id=empty; else new_id=$(pid "$new_diff") || die 
 
 # The decision: clean merge of the approved change onto trunk, compared to NEW.
 # Merge attributes would let a conflict merge "cleanly": ignore tracked
-# .gitattributes (empty attr source) and refuse a local info/attributes file.
+# .gitattributes (empty attr source), the user-level and system attribute
+# files, and refuse a local info/attributes file.
 info_attr=$(g rev-parse --git-path info/attributes) || die "git rev-parse failed"
 if [ -s "$info_attr" ]; then die "local $info_attr is set; it can change merge results, remove it"; fi
-# No --merge-base: like git merge, merge-tree builds a virtual base when there
-# are several merge bases (criss-cross history); one arbitrary base would not.
-mt_out=$(g --attr-source="$(g hash-object -t tree /dev/null)" merge-tree --write-tree "$trunk" "$old")
-mt_rc=$?
-if [ "$mt_rc" -eq 1 ]; then die "approved change does not merge cleanly onto $trunk_in"; fi
-[ "$mt_rc" -eq 0 ] || die "git merge-tree failed (rc=$mt_rc)"
-mt_tree=$(printf '%s\n' "$mt_out" | sed -n '1p')
-[ -n "$mt_tree" ] || die "git merge-tree printed no tree"
+empty_tree=$(g hash-object -t tree /dev/null) || die "git hash-object failed"
+mt() { GIT_ATTR_NOSYSTEM=1 g -c core.attributesFile=/dev/null --attr-source="$empty_tree" merge-tree --write-tree "$@"; }
+# Criss-cross history has several merge bases. The virtual base (no
+# --merge-base) and each single base can merge differently, and the approved
+# diff shows only one of them, so every merge must give the same tree.
+mt_tree=
+for b in "" $bases; do
+  if [ -z "$b" ]; then mt_out=$(mt "$trunk" "$old"); else mt_out=$(mt --merge-base="$b" "$trunk" "$old"); fi
+  mt_rc=$?
+  if [ "$mt_rc" -eq 1 ]; then die "approved change does not merge cleanly onto $trunk_in"; fi
+  [ "$mt_rc" -eq 0 ] || die "git merge-tree failed (rc=$mt_rc)"
+  t=$(printf '%s\n' "$mt_out" | sed -n '1p')
+  [ -n "$t" ] || die "git merge-tree printed no tree"
+  if [ -z "$mt_tree" ]; then mt_tree=$t
+  elif [ "$t" != "$mt_tree" ]; then die "merge bases disagree: merging the approved change onto $trunk_in gives different trees per merge base; review by hand"
+  fi
+done
 g diff --quiet "${DOPTS[@]}" "$mt_tree" "$new" -- "${specs[@]}"
 same_rc=$?
 [ "$same_rc" -le 1 ] || die "git diff failed (tree compare, rc=$same_rc)"
@@ -136,7 +161,7 @@ report_excluded() {
 }
 
 if [ "$same_rc" -eq 0 ]; then
-  echo "CARRY patch-id=$old_id"
+  echo "CARRY patch-id=$old_id new=$new_id"
   report_excluded
   exit 0
 fi

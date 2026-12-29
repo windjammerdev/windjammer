@@ -16,9 +16,21 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t
 unset GIT_NO_REPLACE_OBJECTS
 
 # git shim: PIC_SHIM=patchid makes patch-id fail; PIC_SHIM=oldver reports git 2.39.
+# PIC_SHIM=sysattr stands in for a system gitattributes file at \$PIC_SYSATTR
+# (the real one sits at a fixed path such as /etc/gitattributes): unless
+# GIT_ATTR_NOSYSTEM=1, that file is read even when core.attributesFile is set.
 mkdir "$tmp/shim"
 cat > "$tmp/shim/git" <<SHIM
 #!/bin/sh
+if [ "\${PIC_SHIM:-}" = sysattr ] && [ "\${GIT_ATTR_NOSYSTEM:-}" != 1 ]; then
+  seen=
+  for a; do
+    shift
+    case "\$a" in core.attributesFile=/dev/null) a="core.attributesFile=\$PIC_SYSATTR"; seen=1 ;; esac
+    set -- "\$@" "\$a"
+  done
+  [ -n "\$seen" ] || set -- -c "core.attributesFile=\$PIC_SYSATTR" "\$@"
+fi
 case "\${PIC_SHIM:-}:\$1" in
   patchid:patch-id) exit 1 ;;
   patchempty:patch-id) cat >/dev/null; exit 0 ;;
@@ -197,10 +209,31 @@ check "p0: fixture has several merge bases" $(( nb > 1 ? 0 : 1 )) "bases=$nb"
 sb=$(git merge-base "$x_old" trunk); b2=$(git rev-parse :/B2)
 check "p0b: merge-base picks the feat-side base" $([ "$sb" = "$b2" ] && echo 0 || echo 1) "picked=$sb b2=$b2"
 unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
+# The virtual base and the single bases merge differently here, so neither
+# can be trusted alone: both heads exit 2 for a review by hand.
 run "$x_old" "$x_ok" trunk
-want "p1: criss-cross honest merge carries" 0 "CARRY patch-id=*"
+want "p1: criss-cross with disagreeing merge bases exits 2" 2 "*ERROR*merge bases disagree*"
 run "$x_old" "$x_bad" trunk
-want "p: criss-cross head undoing a trunk change differs" 1 "DIFFERS old=*"
+want "p: criss-cross head undoing a trunk change exits 2" 2 "*ERROR*merge bases disagree*"
+
+# (p2) criss-cross merge on the PR branch silently drops a trunk change: the
+# approved diff (from the single merge base) never shows it, so a head that
+# reverts it on trunk must not carry
+r7="$tmp/repo7"; git init -q "$r7" && cd "$r7" || exit 2
+printf 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\n' > f; git checkout -q -b trunk; git add f; tk; git commit -qm W
+git branch side
+git checkout -q side; sed 's/^l8$/B/' f > f.tmp && mv f.tmp f; tk; git commit -qam b; y_b=$(git rev-parse HEAD)
+git checkout -q trunk; sed 's/^l2$/A/' f > f.tmp && mv f.tmp f; tk; git commit -qam a; y_a=$(git rev-parse HEAD)
+tk; git merge -q --no-edit side >/dev/null 2>&1
+git checkout -q -b feat "$y_b"; tk; git merge -q --no-edit "$y_a" >/dev/null 2>&1
+sed 's/^B$/l8/' f > f.tmp && mv f.tmp f; tk; git commit -q --amend -am "merge, drops b"
+echo pr > pr.txt; git add pr.txt; tk; git commit -qm pr; y_old=$(git rev-parse HEAD)
+git checkout -q -b new trunk; tk; git merge -q --no-edit "$y_old" >/dev/null 2>&1; y_new=$(git rev-parse HEAD)
+nb=$(git merge-base --all "$y_old" trunk | wc -l | tr -d ' ')
+check "p2-0: fixture has several merge bases" $(( nb > 1 ? 0 : 1 )) "bases=$nb"
+unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
+run "$y_old" "$y_new" trunk
+want "p2: criss-cross merge dropping a trunk change exits 2" 2 "*ERROR*merge bases disagree*"
 
 # (q) a local merge=union attribute must not turn a conflict into a clean merge
 r5="$tmp/repo5"; git init -q "$r5" && cd "$r5" || exit 2
@@ -222,12 +255,37 @@ git checkout -q feat; git merge -q -X ours --no-edit trunk >/dev/null 2>&1
 run "$q2_old" "$(git rev-parse HEAD)" trunk
 want "q2: tracked merge=union attribute ignored, conflict exits 2" 2 "*ERROR*merge cleanly*"
 
+# (q3) user-level and system attribute files must not turn a conflict clean
+cd "$r3" || exit 2
+git checkout -q feat; printf 'other\npr\n' > h.txt; git commit -qam "hand resolution"; c_new=$(git rev-parse HEAD)
+echo 'h.txt merge=union' > "$tmp/union-attrs"
+printf '[core]\n\tattributesFile = %s\n' "$tmp/union-attrs" > "$tmp/attrs.gitconfig"
+out=$(GIT_CONFIG_GLOBAL="$tmp/attrs.gitconfig" "$script" "$c_old" "$c_new" trunk 2>&1); rc=$?
+want "q3: core.attributesFile merge=union ignored, conflict exits 2" 2 "*ERROR*merge cleanly*"
+mkdir -p "$tmp/xdg/git"; cp "$tmp/union-attrs" "$tmp/xdg/git/attributes"
+out=$(XDG_CONFIG_HOME="$tmp/xdg" "$script" "$c_old" "$c_new" trunk 2>&1); rc=$?
+want "q3x: user-level git/attributes merge=union ignored, conflict exits 2" 2 "*ERROR*merge cleanly*"
+out=$(unset GIT_CONFIG_NOSYSTEM; GIT_CONFIG_SYSTEM="$tmp/attrs.gitconfig" "$script" "$c_old" "$c_new" trunk 2>&1); rc=$?
+want "q4: system config core.attributesFile merge=union ignored, conflict exits 2" 2 "*ERROR*merge cleanly*"
+out=$(PIC_SHIM=sysattr PIC_SYSATTR="$tmp/union-attrs" PATH="$tmp/shim:$PATH" "$script" "$c_old" "$c_new" trunk 2>&1); rc=$?
+want "q5: system gitattributes merge=union ignored, conflict exits 2" 2 "*ERROR*merge cleanly*"
+
 # (r) a type change at the excluded root differs
 cd "$r" || exit 2
 git checkout -q -b feat-r "$new_a"
 git rm -q -r .config; ln -s scripts .config; git add -A; git commit -qm "config becomes symlink"
 run "$old" "$(git rev-parse HEAD)" trunk
 want "r: excluded root type change differs" 1 "DIFFERS old=*"
+
+# (s) glob and pathspec-magic excludes are refused: the type-change check
+# needs a literal path
+r_new=$(git rev-parse HEAD)
+run --exclude '.conf*' "$old" "$r_new" trunk
+want "s: glob exclude exits 2" 2 "*ERROR*literal config path*"
+run --exclude ':(glob).config' "$old" "$r_new" trunk
+want "s2: pathspec-magic exclude exits 2" 2 "*ERROR*literal config path*"
+run --exclude '.config' "$old" "$new_a" trunk
+want "s3: literal exclude still carries, new id shown" 0 "CARRY patch-id=* new=*"
 
 if [ "$fails" -ne 0 ]; then echo "selftest: $fails failure(s)"; exit 1; fi
 echo "selftest: all cases passed"
@@ -256,8 +314,13 @@ mutant skip-ancestor-check 's/^if \[ "\$rc" -eq 1 \]; then die "NEW_HEAD.*$/:/'
 mutant patch-id-decides    's/^if \[ "\$same_rc" -eq 0 \]; then/if [ "$old_id" = "$new_id" ]; then/'
 mutant new-id-from-old     's/new_id=empty;/new_id=$old_id;/'
 mutant no-empty-id-guard   's/^  \[ -n "\$out" \] || { echo "patch-id printed nothing.*$/  :/'
-mutant single-merge-base   's/merge-tree --write-tree "\$trunk" "\$old"/merge-tree --write-tree --merge-base="$base" "$trunk" "$old"/'
-mutant no-attr-source      's/g --attr-source=.* merge-tree --write-tree/g merge-tree --write-tree/'
+mutant single-merge-base   's/^for b in "" \$bases; do$/for b in "$base"; do/'
+mutant virtual-base-only   's/^for b in "" \$bases; do$/for b in ""; do/'
+mutant no-base-agreement   's/^  elif \[ "\$t" != "\$mt_tree" \]; then die.*$/  else :/'
+mutant no-attr-source      's/ --attr-source="\$empty_tree" merge-tree/ merge-tree/'
+mutant no-attrfile-reset   's/ -c core.attributesFile=\/dev\/null / /'
+mutant no-attr-nosystem    's/^mt() { GIT_ATTR_NOSYSTEM=1 /mt() { /'
+mutant no-glob-refusal     's/^    .*) die "--exclude takes a literal.*$/    :) ;;/'
 mutant no-info-attr-guard  's/^if \[ -s "\$info_attr" \]; then die.*$/:/'
 mutant no-type-check       's/if \[ "\$m1" != "\$m2" \]; then same_rc=1; fi/:/'
 mutant no-exclude          's/specs+=(":(top,exclude)\$e")/:/'
