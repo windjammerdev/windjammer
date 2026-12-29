@@ -216,7 +216,7 @@ fn an_indirect_dependency_cycle_is_named() {
         "{out}"
     );
     assert!(
-        out.contains("the Rust half of the dependencies of")
+        out.contains("does not resolve")
             && !out.contains("no host bridge provides it"),
         "{out}"
     );

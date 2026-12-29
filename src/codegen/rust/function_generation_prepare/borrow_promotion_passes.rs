@@ -1,7 +1,6 @@
 //! Formal-ownership passes run during setup: promote readonly params to borrows, keep owned formals for key and try-op forwards.
 
 use crate::analyzer::*;
-use crate::codegen::rust::type_analysis;
 use crate::codegen::rust::CodeGenerator;
 use crate::parser::*;
 
@@ -410,7 +409,7 @@ impl<'ast> CodeGenerator<'ast> {
             if param.name == "self" {
                 continue;
             }
-            if type_analysis::is_copy_type(&param.type_) {
+            if self.is_type_copy(&param.type_) {
                 continue;
             }
             if self.inferred_borrowed_params.contains(&param.name)

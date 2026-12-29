@@ -558,8 +558,16 @@ pub fn plan(root: &Path, old: &BTreeMap<String, LockEntry>, policy: Policy) -> R
             if n.kind == DepKind::Rust && n.root.is_none() {
                 continue; // a registry (Cargo) dependency: Cargo.lock owns it
             }
-            if stack.contains(&n.name) {
-                return Err(format!("dependency cycle: {} -> {}", stack.join(" -> "), n.name));
+            if let Some(at) = stack.iter().position(|s| *s == n.name) {
+                // keyed by name, the project itself is not on the stack: the chain starts at the
+                // first key declared again
+                let dir = n
+                    .root
+                    .as_deref()
+                    .map(|d| std::fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf()));
+                let dir = dir.as_deref().unwrap_or(Path::new(&n.source));
+                let chain = stack[at..].iter().map(String::as_str);
+                return Err(graph::cycle_message(chain, &n.name, dir));
             }
             names.push(n.name.clone());
             if let Some((seen, _)) = nodes.get(&n.name) {
