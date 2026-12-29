@@ -384,9 +384,6 @@ impl<'ast> CodeGenerator<'ast> {
         signature: Option<&crate::analyzer::FunctionSignature>,
         receiver_type_name: Option<&str>,
     ) -> String {
-        if coerced.contains("string_to_ffi(") {
-            return coerced;
-        }
         let is_closure_arg = matches!(arg_expr, Expression::Closure { .. })
             || matches!(
                 arg_expr,

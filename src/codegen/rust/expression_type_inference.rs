@@ -744,26 +744,23 @@ impl<'ast> CodeGenerator<'ast> {
                 let elem = self.list_item_type(elements.first()?)?;
                 Some(Type::Array(Box::new(elem), elements.len()))
             }
-            // TDD FIX: Macro invocations return known types
-            // format!() always returns String
-            // vec![] returns Vec<T> (but we don't infer T here)
-            Expression::MacroInvocation {
-                name,
-                args,
-                ..
-            } => {
-                match name.as_str() {
-                    "format" => Some(Type::String),
-                    "panic" => None, // Never returns (diverges)
-                    "println" | "print" | "eprintln" | "eprint" => None, // Returns ()
-                    "vec" => {
-                        // `let v = vec![1.0, 2.0]` must register `Vec<Float>` so `v[i]` knows the
-                        // element is Copy and we do not emit `&v[i]` (E0308) or `*&v[i]` (E0614).
-                        let elem_ty = args.first().and_then(|e| self.infer_expression_type(e).or_else(|| self.struct_literal_type(e)));
-                        elem_ty.map(|t| Type::Vec(Box::new(t)))
-                    }
-                    _ => None,
+            // A macro node has the type the built-in it stands for makes: text or a list. The others give no value
+            // (a print, an assertion, `panic`), and a macro of Rust's own says nothing about its type here.
+            Expression::MacroInvocation { name, args, .. } => {
+                let intrinsic = super::intrinsic_lowering::macro_node_intrinsic(name)?;
+                if intrinsic.makes_text() {
+                    return Some(Type::String);
                 }
+                if !intrinsic.makes_list() {
+                    return None;
+                }
+                // `let v = vec![1.0, 2.0]` must register `Vec<Float>` so `v[i]` knows the
+                // element is Copy and we do not emit `&v[i]` (E0308) or `*&v[i]` (E0614).
+                let first = args.first()?;
+                let elem_ty = self
+                    .infer_expression_type(first)
+                    .or_else(|| self.struct_literal_type(first))?;
+                Some(Type::Vec(Box::new(elem_ty)))
             }
             _ => None,
         }
