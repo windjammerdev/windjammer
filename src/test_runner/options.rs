@@ -35,8 +35,20 @@ pub struct TestRunOptions {
     pub list: bool,
     /// Exit successfully when no tests are found (default: finding none is an error).
     pub allow_empty: bool,
-    /// Keep only the tests that reach a definition with this name, path or path suffix (`--reaching NAME`).
-    pub reaching: Option<String>,
+    /// Which discovered tests run (`--reaching NAME`, `--affected [--base REV]`); default: all of them.
+    pub selection: Selection,
+}
+
+/// Which discovered tests a run keeps, before `--filter` applies.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Selection {
+    /// Every discovered test.
+    #[default]
+    All,
+    /// `--reaching NAME`: the tests that reach a definition with this name, path or path suffix.
+    Reaching(String),
+    /// `--affected [--base REV]`: the tests a change since `base` can affect; every test when that cannot be told.
+    Affected { base: String },
 }
 
 impl Default for TestRunOptions {
@@ -59,7 +71,7 @@ impl Default for TestRunOptions {
             no_generate_cargo_toml: false,
             list: false,
             allow_empty: false,
-            reaching: None,
+            selection: Selection::All,
         }
     }
 }

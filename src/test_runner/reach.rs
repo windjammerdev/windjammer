@@ -104,6 +104,8 @@ pub(crate) struct ReachIndex {
     /// The defs of each loaded program, and the name its package is imported by.
     programs: Vec<(Vec<Reached>, Option<String>)>,
     tests: HashMap<(PathBuf, String), (usize, Vec<u32>)>,
+    /// Every file of every loaded program, canonical.
+    sources: HashSet<PathBuf>,
 }
 
 impl ReachIndex {
@@ -117,6 +119,9 @@ impl ReachIndex {
                 .iter()
                 .map(|s| parse(&s.file).map(|p| (s.clone(), p)))
                 .collect::<Result<Vec<_>, _>>()?;
+            index
+                .sources
+                .extend(group.sources.iter().map(|s| canon(&s.file)));
             let owned: Vec<(&TestFunction, Vec<String>)> =
                 group.tests.iter().map(|(t, m)| (*t, m.clone())).collect();
             let (defs, reach) = reach_in(&programs, group.script, group.own.as_deref(), &owned);
@@ -134,6 +139,17 @@ impl ReachIndex {
         let (at, ids) = self.tests.get(&key(test))?;
         let (defs, _) = &self.programs[*at];
         Some(ids.iter().map(move |i| &defs[*i as usize]))
+    }
+
+    /// `file` (canonical) is a file of a program a test runs in.
+    pub(crate) fn is_source(&self, file: &Path) -> bool {
+        self.sources.contains(file)
+    }
+
+    /// Some definition of a loaded program has this [`super::def_hash`].
+    pub(crate) fn knows(&self, hash: &str) -> bool {
+        let mut defs = self.programs.iter().flat_map(|(defs, _)| defs);
+        defs.any(|d| d.hash.as_deref() == Some(hash))
     }
 
     /// `test` reaches a definition named `name` (see [`Reached::is_named`]); a path may start with `crate::` or the
@@ -261,7 +277,7 @@ fn parse(file: &Path) -> Result<Program<'static>, String> {
     parse_text(file, &text)
 }
 
-fn parse_text(file: &Path, text: &str) -> Result<Program<'static>, String> {
+pub(super) fn parse_text(file: &Path, text: &str) -> Result<Program<'static>, String> {
     let tokens = crate::lexer::Lexer::new(text).tokenize_with_locations();
     let name = file.to_string_lossy().to_string();
     crate::parser::Parser::new_with_source(tokens, name, text.to_string())
@@ -928,6 +944,19 @@ mod tests {
         let index = index_of(src, &[sum.clone(), plain.clone()]);
         assert!(index.reaches(&sum, "V::add"), "{index:?}");
         assert!(!index.reaches(&plain, "V::add"), "{index:?}");
+    }
+
+    #[test]
+    fn the_index_knows_the_hash_of_each_definition_as_the_parser_gives_it() {
+        // `--affected` hashes the definitions of a changed file from its own parse: the index must hold the same hash
+        let src = "fn helper() -> int { 1 }\n@test\nfn test_it() { assert_eq(helper(), 1) }\n";
+        let index = index_of(src, &[fixture_test("test_it", TestScope::TopLevel)]);
+        let program = parse_text(Path::new("elsewhere.wj"), src).expect("parses");
+        let Item::Function { decl, .. } = &program.items[0] else {
+            panic!("helper is a function")
+        };
+        assert!(index.knows(&super::super::def_hash::fn_hash(decl)));
+        assert!(!index.knows("not-a-hash"));
     }
 
     #[test]

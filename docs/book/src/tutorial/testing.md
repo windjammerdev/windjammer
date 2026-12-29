@@ -149,6 +149,18 @@ The selection errs toward running a test: a test reaches every method of a type 
 operator or `Display`, since those run without a call that names them. When no test reaches `NAME`, `wj test` fails
 and says so; `--allow-empty` makes that a success.
 
+## Running the tests a change can affect
+
+`--affected` runs only the tests your change can reach. It asks git what changed since `--base` (default `HEAD`; the
+work tree is compared, untracked files included), finds the definitions whose content changed, and keeps each test
+whose file changed or that reaches one of them. A comment or a re-indented line changes no definition. Each kept test
+is listed with the reason, so `wj test --list --affected --base main` shows what a branch puts at risk.
+
+The selection never guesses. When the change cannot be mapped to definitions, every test runs and `wj test` prints
+why: outside a git work tree, in a shallow clone, with an unknown revision, after a change to a manifest or a deleted
+file, a change outside any definition (such as an import), a removed definition or a changed constant. When nothing a
+test reaches changed, no test runs and the run passes.
+
 ## Examples in documentation comments
 
 A fenced example inside a `///` doc comment is a test too. `wj test` runs every one, in the module they document, so an

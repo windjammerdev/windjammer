@@ -9,6 +9,7 @@
 use anyhow::Result;
 use std::path::Path;
 
+mod affected;
 mod def_hash;
 mod layout_detect;
 mod options;
@@ -22,7 +23,7 @@ mod test_reporting;
 mod util;
 
 pub mod interpreted;
-pub use options::TestRunOptions;
+pub use options::{Selection, TestRunOptions};
 pub use test_execution::rewrite_test_crate_imports;
 pub use util::{copy_dir_recursive, path_to_toml_string};
 
@@ -73,9 +74,7 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
         anyhow::bail!("{}", discovery.error_summary());
     }
     let discovered = discovery.test_count();
-    if let Some(name) = opts.reaching.as_deref() {
-        keep_reaching(&mut discovery, name)?;
-    }
+    keep_selected(&mut discovery, &opts.selection, test_dir, opts.json)?;
 
     if opts.list {
         print_listing(&discovery, opts.json);
@@ -85,8 +84,8 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
     if discovered == 0 {
         return report_no_tests(test_dir, opts.allow_empty, opts.json);
     }
-    if let (Some(name), 0) = (opts.reaching.as_deref(), discovery.test_count()) {
-        return report_none_reaching(name, discovered, opts.allow_empty);
+    if opts.selection != Selection::All && discovery.test_count() == 0 {
+        return report_none_selected(&opts.selection, discovered, opts.allow_empty);
     }
 
     let selected = select_files(&discovery.files, opts.filter.as_deref());
@@ -181,9 +180,9 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
     cmd.args(test_thread_args(&opts));
     // the job cap reaches every child through `WJ_PARENT_JOBS`, exported once at startup (`toolchain::jobs::init`)
 
-    // libtest's arguments: with `--reaching`, the exact path of each selected test (its file may hold others);
-    // otherwise the filter, which libtest matches as a substring
-    let exact: Option<Vec<String>> = opts.reaching.as_ref().map(|_| {
+    // libtest's arguments: with `--reaching` or `--affected`, the exact path of each selected test (its file may hold
+    // others); otherwise the filter, which libtest matches as a substring
+    let exact: Option<Vec<String>> = (opts.selection != Selection::All).then(|| {
         let tests = selected.iter().flat_map(|f| f.tests.iter().map(move |t| (f, t)));
         let tests = tests.filter(|(_, t)| test_matches(t, opts.filter.as_deref()));
         tests.map(|(f, t)| test_harness::cargo_test_path(&f.module_name, t)).collect()
@@ -415,6 +414,77 @@ fn print_listing(discovery: &test_discovery::Discovery, json: bool) {
         discovery.test_count(),
         discovery.files.len()
     );
+}
+
+/// Keep the tests `selection` picks, and the files that still have a test. `root` is the tested path; `json` sends
+/// what `--affected` says about its choice to stderr, so stdout stays one JSON document.
+fn keep_selected(
+    discovery: &mut test_discovery::Discovery,
+    selection: &Selection,
+    root: &Path,
+    json: bool,
+) -> Result<()> {
+    match selection {
+        Selection::All => Ok(()),
+        Selection::Reaching(name) => keep_reaching(discovery, name),
+        Selection::Affected { base } => {
+            keep_affected(discovery, base, root, json);
+            Ok(())
+        }
+    }
+}
+
+/// `--affected [--base REV]`: keep the tests a change since `base` can affect ([`affected::select`]), and say how
+/// many were kept and why each one was; when the change set cannot be mapped to definitions, keep every test and say
+/// why.
+fn keep_affected(discovery: &mut test_discovery::Discovery, base: &str, root: &Path, json: bool) {
+    let say = |line: String| {
+        if json {
+            eprintln!("{line}")
+        } else {
+            println!("{line}")
+        }
+    };
+    let total = discovery.test_count();
+    let tests: Vec<&test_extraction::TestFunction> =
+        discovery.files.iter().flat_map(|f| &f.tests).collect();
+    let why = match affected::select(&tests, base, root) {
+        affected::Affected::Everything(reason) => {
+            say(format!(
+                "--affected: running every test ({total}): {reason}"
+            ));
+            return;
+        }
+        affected::Affected::Selected(why) => why,
+    };
+    let kept = why.iter().filter(|w| w.is_some()).count();
+    if kept == 0 {
+        say(format!("--affected: 0 selected of {total} test(s): no test reaches a definition changed since {base}"));
+    } else {
+        say(format!(
+            "--affected: {kept} of {total} test(s) selected, changed since {base}"
+        ));
+        for (t, w) in tests.iter().zip(&why) {
+            if let Some(w) = w {
+                say(format!("  {}: {w}", t.display_name()));
+            }
+        }
+    }
+    let mut why = why.into_iter();
+    for file in &mut discovery.files {
+        file.tests.retain(|_| why.next().flatten().is_some());
+    }
+    discovery.files.retain(|f| !f.tests.is_empty());
+}
+
+/// The selection kept none of the `discovered` tests. `--reaching` names a definition, so none reaching it is an error
+/// unless `--allow-empty` was given; `--affected` keeping none means nothing a test reaches changed, which is a pass
+/// (and was said when the tests were selected).
+fn report_none_selected(selection: &Selection, discovered: usize, allow_empty: bool) -> Result<()> {
+    match selection {
+        Selection::Reaching(name) => report_none_reaching(name, discovered, allow_empty),
+        Selection::All | Selection::Affected { .. } => Ok(()),
+    }
 }
 
 /// `--reaching NAME`: keep the tests whose reach ([`reach::ReachIndex`]) holds a definition named `NAME` (its name, its

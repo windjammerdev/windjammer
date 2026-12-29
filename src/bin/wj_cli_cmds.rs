@@ -420,12 +420,15 @@ pub fn run(cli: Cli) -> Result<()> {
     Ok(())
 }
 
-/// `wj test`: doctests first, then the interpreted or compiled run (`--reaching` selects tests by what they reach).
+/// `wj test`: doctests first, then the interpreted or compiled run (`--reaching` and `--affected` select tests by what
+/// they reach).
 fn cmd_test(command: Commands) -> Result<()> {
     let Commands::Test {
         path,
         filter,
         reaching,
+        affected,
+        base,
         nocapture,
         parallel,
         jobs,
@@ -455,10 +458,22 @@ fn cmd_test(command: Commands) -> Result<()> {
     if watch {
         test_watch_and_exit(path.as_deref());
     }
+    use windjammer::test_runner::Selection;
+    let selection = match (reaching, affected) {
+        (Some(name), _) => Selection::Reaching(name),
+        (None, true) => Selection::Affected {
+            base: base.unwrap_or_else(|| "HEAD".to_string()),
+        },
+        (None, false) => Selection::All,
+    };
     // ADR-0018: doctests run first (interpreter; `--compiled` also through Rust). Not in `--list`/`--json`, nor
-    // with `--reaching` (a doctest is no test function). A doctest failure is reported and remembered; the tests
-    // still run, and the run ends non-zero.
-    let (doc_count, doc_failed) = if list || json || reaching.is_some() { (0, 0) } else { run_doctests(path.as_deref(), filter.as_deref(), compiled)? };
+    // with `--reaching` or `--affected` (a doctest is no test function). A doctest failure is reported and remembered;
+    // the tests still run, and the run ends non-zero.
+    let (doc_count, doc_failed) = if list || json || selection != Selection::All {
+        (0, 0)
+    } else {
+        run_doctests(path.as_deref(), filter.as_deref(), compiled)?
+    };
     if doc {
         if doc_failed > 0 {
             std::process::exit(1);
@@ -467,7 +482,16 @@ fn cmd_test(command: Commands) -> Result<()> {
     }
     let allow_empty = allow_empty || doc_count > 0;
     if interpret {
-        run_interpreted_tests(path, (filter, reaching), list, allow_empty, json, (simulate, seeds, seed, faults), timeout.map(std::time::Duration::from_secs), switches)?;
+        run_interpreted_tests(
+            path,
+            (filter, selection),
+            list,
+            allow_empty,
+            json,
+            (simulate, seeds, seed, faults),
+            timeout.map(std::time::Duration::from_secs),
+            switches,
+        )?;
         exit_if_doctests_failed(doc_failed);
         return Ok(());
     }
@@ -489,7 +513,7 @@ fn cmd_test(command: Commands) -> Result<()> {
         no_generate_cargo_toml,
         list,
         allow_empty,
-        reaching,
+        selection,
     })?;
     exit_if_doctests_failed(doc_failed);
     Ok(())
@@ -760,7 +784,16 @@ fn parse_seed_range(text: &str) -> anyhow::Result<std::ops::RangeInclusive<u64>>
 
 /// `wj test --simulate` options: the seeds to try and the fault rate.
 /// `wj test --interpret`: the simulation setup, the crate host, then the interpreted run.
-fn run_interpreted_tests(path: Option<std::path::PathBuf>, (filter, reaching): (Option<String>, Option<String>), list: bool, allow_empty: bool, json: bool, sim_args: (bool, Option<String>, Option<u64>, f64), timeout: Option<std::time::Duration>, switches: windjammer::interpreter::runner::JitSwitches) -> Result<()> {
+fn run_interpreted_tests(
+    path: Option<std::path::PathBuf>,
+    (filter, selection): (Option<String>, windjammer::test_runner::Selection),
+    list: bool,
+    allow_empty: bool,
+    json: bool,
+    sim_args: (bool, Option<String>, Option<u64>, f64),
+    timeout: Option<std::time::Duration>,
+    switches: windjammer::interpreter::runner::JitSwitches,
+) -> Result<()> {
     let (simulate, seeds, seed, faults) = sim_args;
     let sim = sim_run(simulate, seeds, seed, faults)?;
     // ADR-0031: the crate host for the project's surfaced Rust crates (built once, cached)
@@ -782,7 +815,7 @@ fn run_interpreted_tests(path: Option<std::path::PathBuf>, (filter, reaching): (
     windjammer::test_runner::interpreted::run_interpreted(
         path.as_deref(),
         filter.as_deref(),
-        reaching.as_deref(),
+        &selection,
         list,
         allow_empty,
         json,

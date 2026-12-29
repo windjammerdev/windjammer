@@ -380,6 +380,20 @@ pub enum Commands {
         #[arg(long, value_name = "NAME", conflicts_with = "doc")]
         reaching: Option<String>,
 
+        /// Run (or with --list, list) only the tests a change since --base can affect: a test runs when its file
+        /// changed or it reaches a definition whose content changed (comment and layout edits change none)
+        ///
+        /// The change set is git's: the base against the work tree, untracked files included. When it cannot be mapped
+        /// to definitions (no git work tree, a shallow clone, an unknown revision, a changed file that is not a .wj
+        /// source of the tested programs, a change outside any definition, a removed definition, a changed constant),
+        /// every test runs and the run says why. Doctests do not run with --affected.
+        #[arg(long, conflicts_with_all = ["doc", "reaching"])]
+        affected: bool,
+
+        /// With --affected: the revision the change set starts from (default: HEAD)
+        #[arg(long, value_name = "REV", requires = "affected")]
+        base: Option<String>,
+
         /// Show output from passing tests
         #[arg(long)]
         nocapture: bool,
