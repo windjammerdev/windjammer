@@ -281,7 +281,8 @@ fn missing_module_imports(root: &Path, parsed: &[&Parsed], by_file: &HashMap<Str
             if let Some(p) = by_file.get(loc.file.to_string_lossy().as_ref()) {
                 let ix = SourceIndex::new(p.file.clone(), &p.text);
                 let sl = Some(loc.clone());
-                if let Some(sp) = Locator::new(&ix).word(&sl, head) {
+                // the item is located at its `use` keyword: the name is ahead of it
+                if let Some(sp) = Locator::new(&ix).word_in_item(&sl, head) {
                     d = d.at(sp.with_label("no such module"));
                 }
             }
@@ -475,7 +476,19 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
         let def = r.defs().get(pu.def);
         let last = pu.written.rsplit("::").next().unwrap_or(&pu.written).to_string();
         let mut d = Diagnostic::error("WJ0019", pu.message(&r));
-        let sp = span_for(pu.location, &last).or_else(|| {
+        // an import or re-export is located at its `use` keyword: the name is ahead of it, in the item
+        let in_use = |loc: &Option<crate::source_map::Location>, word: &str| {
+            let l = loc.as_ref()?;
+            let p = by_file.get(l.file.to_string_lossy().as_ref())?;
+            let ix = SourceIndex::new(p.file.clone(), &p.text);
+            Locator::new(&ix).word_in_item(loc, word)
+        };
+        let at_item = if pu.kind == resolve::PrivateUseKind::Call {
+            span_for(pu.location, &last)
+        } else {
+            in_use(pu.location, &last)
+        };
+        let sp = at_item.or_else(|| {
             let p = by_file.values().find(|p| p.text.contains(&last))?;
             let ix = SourceIndex::new(p.file.clone(), &p.text);
             Locator::new(&ix).first_use(&last)
