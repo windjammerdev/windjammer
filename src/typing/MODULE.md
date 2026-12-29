@@ -5,16 +5,17 @@ The single owner of static types (option C, `docs/design/numeric-width-redesign.
 typed surface of the Rust core types (`std/rust_core.wji`): `Vec`, `VecDeque`, `HashMap`, `BTreeMap`, `HashSet`,
 `BTreeSet`, `Option`, `Result`, `String`, and the methods of every integer and float type (`Integer<T>`, `Float<T>`: `T` is the receiver's own type).
 
-The typed IR, part 1 (one front end), types every expression of a function body from the core surface and the program's own declarations. It is shadow only: no refusal and no code comes from it. Each module uses only modules above it (`tests/typed_declarations_test.rs`):
+The typed IR, part 1 (one front end), types every expression of a function body from the core surface and the program's own declarations. One refusal comes from it, a closure that gives another type than its place declares (`check/closure_results.rs`); no code does yet. Each module uses only modules above it (`tests/typed_declarations_test.rs`):
 - `value_type.rs` what a value is; `type_parameters.rs` what `T` stands for in one use
-- `signature.rs` what a call takes and gives; `declarations.rs` the program's fields, variants and signatures
+- `operand_types.rs` literals, operators, and when a value is certainly of another type than a declaration
+- `signature.rs` what a call takes and gives; `declarations.rs` the program's fields, variants, traits and signatures, and what a body sees of them (its type parameters with the traits they must implement; `Self` is one in a trait's own declaration)
 - `typed_body.rs` what is recorded per expression; `core_signatures.rs` the core surface as signatures
-- `operand_types.rs` literals and operators; `pattern_types.rs` the names a pattern binds; `scope.rs` the locals; `names.rs` every other name
+- `pattern_types.rs` the names a pattern binds; `scope.rs` the locals; `names.rs` every other name
 - `expr_types.rs` the walk over statements and expressions, the only recursive part
 
 ## Inputs/Outputs
 In: a receiver's static type, a method name, a turbofish. Out: the instantiated parameter and result types.
-In: a function, `Declarations`, the solver's widths and ownership facts (`Solved`, `ParamUses`, filled by `ir::typed`). Out: `TypedBody`, per expression its `ValueType`, the width it is converted to, and what a read does to the value (`Use`).
+In: a function, `Declarations`, the solver's widths and ownership facts (`Solved`, `ParamUses`, filled by `ir::typed`). Out: `TypedBody`, per expression its `ValueType`, the width it is converted to, and what a read does to the value (`Use`); and `WrongResult`, per closure value of another type than the declaration spells.
 
 ## Invariants
 - The surface is data (`std/rust_core.wji`, Windjammer syntax), parsed once with the Windjammer parser.
@@ -24,8 +25,10 @@ In: a function, `Declarations`, the solver's widths and ownership facts (`Solved
 - `ValueType` and `Use` record meaning, never an output language's spelling: text is one type, a borrow is not a type, a number has its exact width, and a type only Rust has is `Opaque(BackendType)`. `Use` is ADR-0017's facts: `Moved` is `consumed`, `Changed` is `mutated` / `lent_mut`, `Copied` is `needs_copy`, `Shared` is a use that is none of these.
 - What no declaration or use fixes is `Opaque` with a reason, never a guess, and so is a use that depends on a larger value (`None`). The count over tests/conformance_programs may only fall (`tests/golden/ir_opaque_exprs.txt`).
 
+- A refusal needs certainty: only a closure result that a declaration spells is judged, never one an argument, a use or a number default chose, and never against an opaque type. A name that two modules declare is what both declarations say, and a name the file also imports from elsewhere has no declaration here.
+
 ## Owns
-Which core-type methods exist and their types; the static type of every expression (shadow).
+Which core-type methods exist and their types; the static type of every expression.
 
 ## Never decides
 Widths (the IR numeric solver does), ownership, how a backend prints a call.
@@ -40,5 +43,5 @@ Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 `expr_types::type_function` types a function; `ir::typed::type_module` runs it over a module.
 
 ## Tests
-`tests/typed_declarations_test.rs` (declared types, the module order); `tests/ir_opaque_exprs_test.rs` (the count, a planted untyped form, and what the types and uses say). Unit tests in `core_surface.rs`; `tests/core_surface_rustc_test.rs` (every entry type-checks in rustc).
+`tests/typed_declarations_test.rs` (declared types, the module order); `tests/ir_opaque_exprs_test.rs` (the count, a planted untyped form, and what the types and uses say); `tests/closure_result_check_test.rs` (the refusal, and what is not judged). Unit tests in `core_surface.rs`; `tests/core_surface_rustc_test.rs` (every entry type-checks in rustc).
 Run: `cargo test --lib typing::`.

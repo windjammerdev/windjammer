@@ -42,10 +42,13 @@ fn signature(
         .collect();
     let read = |t: &Type| {
         let own = |n: &str, _| is_parameter(n).then(|| ValueType::Param(core(n)));
-        ValueType::declared(t, &own).substitute(&known)
+        ValueType::declared(t, &own)
     };
-    let params: Vec<ValueType> = params.iter().map(read).collect();
-    let result = result.as_ref().map_or(ValueType::Unit, read);
+    let spelled: Vec<ValueType> = params.iter().map(read).collect();
+    let params: Vec<ValueType> = spelled.iter().map(|t| t.substitute(&known)).collect();
+    let result = result
+        .as_ref()
+        .map_or(ValueType::Unit, |t| read(t).substitute(&known));
     params
         .iter()
         .chain([&result])
@@ -56,6 +59,7 @@ fn signature(
         receiver: receiver.then_some(ValueType::Unit),
         receiver_params: generics.iter().map(|n| core(n)).collect(),
         params,
+        spelled: Some(spelled),
         result,
     }
 }

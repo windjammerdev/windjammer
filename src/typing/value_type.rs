@@ -284,6 +284,51 @@ impl ValueType {
         }
     }
 
+    /// The type as a program writes it, for a message.
+    pub fn spelled(&self) -> String {
+        let all = |ts: &[ValueType]| {
+            let names: Vec<String> = ts.iter().map(ValueType::spelled).collect();
+            names.join(", ")
+        };
+        let of = |name: &str, ts: &[ValueType]| match ts {
+            [] => name.to_string(),
+            _ => format!("{name}<{}>", all(ts)),
+        };
+        match self {
+            ValueType::Unit => "()".to_string(),
+            ValueType::Never => "!".to_string(),
+            ValueType::Bool => "bool".to_string(),
+            ValueType::Char => "char".to_string(),
+            ValueType::Text => "string".to_string(),
+            t if *t == Self::INT => "int".to_string(),
+            t if *t == Self::FLOAT => "float".to_string(),
+            ValueType::Int { signed, width } => match (signed, width) {
+                (true, Width::Index) => "isize".to_string(),
+                (false, Width::Index) => "usize".to_string(),
+                (false, Width::Bits(64)) => "uint".to_string(),
+                (true, Width::Bits(n)) => format!("i{n}"),
+                (false, Width::Bits(n)) => format!("u{n}"),
+            },
+            ValueType::Float { bits } => format!("f{bits}"),
+            ValueType::List(t) => format!("Vec<{}>", t.spelled()),
+            ValueType::FixedList(t, n) => format!("[{}; {n}]", t.spelled()),
+            ValueType::Optional(t) => format!("Option<{}>", t.spelled()),
+            ValueType::Outcome(t, e) => format!("Result<{}, {}>", t.spelled(), e.spelled()),
+            ValueType::Range(t) => format!("Range<{}>", t.spelled()),
+            ValueType::Tuple(ts) => format!("({})", all(ts)),
+            ValueType::Function { params, result } => {
+                format!("fn({}) -> {}", all(params), result.spelled())
+            }
+            ValueType::Core(c, ts) => {
+                let name = CORE_NAMES.iter().find(|(k, _)| k == c);
+                of(name.map_or("_", |(_, n)| n), ts)
+            }
+            ValueType::User(n, ts) => of(n, ts),
+            ValueType::Param(n) => n.clone(),
+            ValueType::Name | ValueType::Opaque(_) => "_".to_string(),
+        }
+    }
+
     pub fn is_number(&self) -> bool {
         matches!(self, ValueType::Int { .. } | ValueType::Float { .. })
     }

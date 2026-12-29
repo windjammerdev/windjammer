@@ -5,7 +5,7 @@ use super::type_parameters::{open, Bindings};
 use super::value_type::{opaque, ValueType, Why};
 
 /// The declared signature of a function or method; its type parameters are `ValueType::Param`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Signature {
     pub generics: Vec<String>,
     /// The value it is called on, for a method.
@@ -13,10 +13,35 @@ pub struct Signature {
     /// The type parameters of the receiver's type, in the order it declares them, where `receiver` does not say.
     pub receiver_params: Vec<String>,
     pub params: Vec<ValueType>,
+    /// The parameters as the declaration spells them, where `params` already says what the receiver's type parameters
+    /// stand for.
+    pub spelled: Option<Vec<ValueType>>,
     pub result: ValueType,
 }
 
 impl Signature {
+    /// What two declarations of one name both say (`X::from` for `From<int>` and for `From<string>`): where they differ,
+    /// nothing. `None` when they do not even take the same number of arguments.
+    pub(super) fn common(&self, other: &Signature) -> Option<Signature> {
+        let same_form = self.params.len() == other.params.len()
+            && self.generics == other.generics
+            && self.receiver == other.receiver;
+        let both = |a: &ValueType, b: &ValueType| {
+            if a == b {
+                a.clone()
+            } else {
+                opaque(Why::Undeclared)
+            }
+        };
+        same_form.then(|| Signature {
+            params: (self.params.iter().zip(&other.params))
+                .map(|(a, b)| both(a, b))
+                .collect(),
+            result: both(&self.result, &other.result),
+            ..self.clone()
+        })
+    }
+
     /// Of a value that holds a function.
     pub(super) fn of_value(params: Vec<ValueType>, result: ValueType) -> Signature {
         Signature {
@@ -24,6 +49,7 @@ impl Signature {
             receiver: None,
             receiver_params: Vec::new(),
             params,
+            spelled: None,
             result,
         }
     }
@@ -51,6 +77,11 @@ impl Call {
         Call { signature, bound }
     }
 
+    /// What type parameters the call does not fix stand for (those of the trait that declares a method).
+    pub(super) fn know(&mut self, known: Bindings) {
+        self.bound.extend(known);
+    }
+
     /// The value it is called on has type `ty`.
     pub(super) fn on(&mut self, ty: &ValueType) {
         if let Some(r) = &self.signature.receiver {
@@ -71,6 +102,12 @@ impl Call {
     /// Argument `i` has type `ty`.
     pub(super) fn learn(&mut self, i: usize, ty: &ValueType) {
         self.slot(i).bind(ty, &mut self.bound);
+    }
+
+    /// The type the declaration itself spells for argument `i`: what no receiver, argument or use chose.
+    pub(super) fn declares(&self, i: usize) -> Option<&ValueType> {
+        let s = &self.signature;
+        s.spelled.as_ref().unwrap_or(&s.params).get(i)
     }
 
     fn slot(&self, i: usize) -> ValueType {
