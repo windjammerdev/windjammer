@@ -307,8 +307,9 @@ impl<'ast> Analyzer<'ast> {
         }
         if let Expression::MethodCall { object, method, .. } = expr {
             if self.is_in_receiver_chain(binding, object) {
-                let receiver_base =
-                    self.receiver_type_base_for_param_method_call(binding, object, None);
+                let receiver_base = self
+                    .receiver_type_base_for_param_method_call(binding, object, None)
+                    .or_else(|| self.declared_receiver_type(object));
                 return super::stdlib_method_traits::method_call_mutates_receiver(
                     method,
                     receiver_base.as_deref(),
@@ -682,8 +683,9 @@ impl<'ast> Analyzer<'ast> {
                     if let Some(writes) = bounded.and_then(|ty| self.bound_method_writes(&ty, method, registry)) {
                         return writes;
                     }
-                    let receiver_base =
-                        self.receiver_base_by_declaration(name, object, registry, param_type_hint);
+                    let receiver_base = self
+                        .receiver_base_by_declaration(name, object, registry, param_type_hint)
+                        .or_else(|| self.declared_receiver_type(object));
                     if super::stdlib_method_traits::method_call_mutates_receiver(
                         method,
                         receiver_base.as_deref(),
@@ -913,8 +915,9 @@ impl<'ast> Analyzer<'ast> {
         if !self.is_in_receiver_chain(param_name, object) {
             return false;
         }
-        let receiver_base =
-            self.receiver_type_base_for_param_method_call(param_name, object, Some(param_type));
+        let receiver_base = self
+            .receiver_type_base_for_param_method_call(param_name, object, Some(param_type))
+            .or_else(|| self.declared_receiver_type(object));
         if super::stdlib_method_traits::method_call_mutates_receiver(
             method,
             receiver_base.as_deref(),

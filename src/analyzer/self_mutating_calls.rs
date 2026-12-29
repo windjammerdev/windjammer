@@ -298,7 +298,9 @@ impl<'ast> Analyzer<'ast> {
             }
         }
 
-        let receiver_base = self.self_field_call_receiver_type_base(object, Some(reg));
+        let receiver_base = self
+            .self_field_call_receiver_type_base(object, Some(reg))
+            .or_else(|| self.declared_receiver_type(object));
         super::stdlib_method_traits::method_call_mutates_receiver(
             method,
             receiver_base.as_deref(),
@@ -522,7 +524,9 @@ impl<'ast> Analyzer<'ast> {
                 if let Expression::Identifier { name, .. } = &**object {
                     if var_names.contains(name) {
                         if let Some(reg) = registry {
-                            let receiver_base = binding_type_bases.get(name).map(String::as_str);
+                            let declared = self.declared_receiver_type(object);
+                            let bound = binding_type_bases.get(name).map(String::as_str);
+                            let receiver_base = bound.or(declared.as_deref());
                             if super::stdlib_method_traits::method_call_mutates_receiver(
                                 method,
                                 receiver_base,
