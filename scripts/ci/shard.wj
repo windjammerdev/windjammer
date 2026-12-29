@@ -108,15 +108,18 @@ fn bucket_modules(listed: Vec<string>, k: int, n: int) -> Vec<string> {
             continue
         }
         seen.insert(prefix)
-        let own = *idx.get(parts[0]).unwrap()
+        let own = match idx.get(parts[0]) {
+            Some(o) => *o,
+            None => continue,
+        }
         let mut si = 0
         while si < parts.len() - 1 {
             let seg = parts[si]
             let mut p = 0
             while p < seg.len() {
                 let cand = seg[p..seg.len()].to_string()
-                if idx.contains_key(cand) {
-                    let ra = uf_find(parent, *idx.get(cand).unwrap())
+                if let Some(c) = idx.get(cand) {
+                    let ra = uf_find(parent, *c)
                     let rb = uf_find(parent, own)
                     if ra != rb {
                         parent[ra as usize] = rb
@@ -399,7 +402,8 @@ fn final_counts(lines: Vec<string>) -> Counts {
 // same rule as final_counts' last result line). A third source, independent of the per-test lines and of the results file.
 fn failures_list(lines: Vec<string>) -> Vec<string> {
     let mut out: Vec<string> = Vec::new()
-    let mut start = -1
+    // `lines.len()` when there is no `failures:` line
+    let mut start = lines.len()
     let mut i = 0
     while i < lines.len() {
         if lines[i] == "failures:" {
@@ -407,7 +411,7 @@ fn failures_list(lines: Vec<string>) -> Vec<string> {
         }
         i += 1
     }
-    if start < 0 {
+    if start == lines.len() {
         return out
     }
     let mut j = start + 1
