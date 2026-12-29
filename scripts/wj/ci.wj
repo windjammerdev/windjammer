@@ -21,6 +21,7 @@
 //   ci.sh release ID          print the delete command; once the remote lane is gone, free the lane and delete the local branch
 //   ci.sh list                tickets, lanes and last results
 //   ci.sh free-lane [--job J] print the lane (ci/lane-1..4) a submit of J would take; exit 14 when all four are busy
+//   ci.sh kaizen [--root DIR] [--only a,b] [--verbose]   every cheap repo invariant in one pass: one line per gate, then KAIZEN: PASS or KAIZEN: FAIL n of m
 //   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1b-m10, w1-w4) shown refused; d1 (diff_scan cache keyed by
 //        the full shas, one-pass matcher, invalid-byte fixture); pd1 (a planted term in an unpublished batch commit is refused and never pushed, the
 //        same batch without it is pushed); h2 (an unwritable WJ_CI_HOME is its own error, exit 16); hc2 (an encoding header, a graft or a shallow boundary cannot hide a term from the scan); hc1 (a term added then removed in the batch refuses under a
@@ -3617,10 +3618,78 @@ fn selftest_verdict(failed: Vec<string>, np: string, nf: string, ns: string) -> 
     Gate { code: 0, msg: "selftest OK" + (if ns != "0" { " (" + ns + " skipped)" } else { "" }) + ": every gate passed its clean case and refused each mutant" }
 }
 
+// ---- kaizen: every cheap repo invariant, one verdict -----------------------------------------------------------------------------------
+// `ci.sh kaizen [--root DIR] [--only a,b] [--verbose]` runs each gate that needs no cargo, as its own script does, and prints one line per
+// gate and then the verdict (`KAIZEN: PASS` or `KAIZEN: FAIL n of m`). It calls the existing gates and judges nothing itself. Exit 0 or 1.
+// The gates that need cargo (the heuristic allowlist, docs budgets and module maps are cargo tests, fmt PR lines needs rustfmt on a base)
+// stay in the merge gate; private scans run separately. Proof that each gate turns the verdict red: scripts/ci/selftest/kaizen_selftest.sh.
+struct KGate {
+    name: string,
+    cmd: string,
+}
+
+fn kaizen_gates() -> Vec<KGate> {
+    let w = quote(getenv_or("WJ", "wj")) + " run --allow process --allow 'fs.read=**' --allow env.read "
+    let mut g: Vec<KGate> = Vec::new()
+    g.push(KGate { name: "us_english", cmd: w + "scripts/wj/us_english_gate.wj ." })
+    g.push(KGate { name: "changelog_fragments", cmd: w + "scripts/wj/changelog_collect.wj --check" })
+    g.push(KGate { name: "orphan_tests", cmd: w + "scripts/wj/check_orphan_tests.wj" })
+    g.push(KGate { name: "versions", cmd: w + "scripts/wj/check_versions.wj" })
+    g.push(KGate { name: "release_scorecard", cmd: w + "scripts/wj/release_scorecard.wj -- --check" })
+    g.push(KGate { name: "zero_test_guard", cmd: "sh scripts/lib/zero-test-gate.sh" })
+    g
+}
+
+fn cmd_kaizen(args: Vec<string>) -> int {
+    let root = flag(args, "--root", ".")
+    let only = flag(args, "--only", "")
+    let verbose = has_flag(args, "--verbose")
+    let wanted = strings.split(only, ",")
+    let mut total = 0
+    let mut failed = 0
+    for g in kaizen_gates() {
+        let mut pick = only == ""
+        for n in wanted {
+            if n == g.name {
+                pick = true
+            }
+        }
+        if !pick {
+            continue
+        }
+        total += 1
+        let r = run_in(root, g.cmd + " 2>&1")
+        if r.status == 0 {
+            println("GATE " + g.name + ": PASS")
+        } else {
+            failed += 1
+            println("GATE " + g.name + ": FAIL (exit " + r.status.to_string() + ")")
+            if verbose {
+                let lines = strings.split_lines(r.out)
+                let mut i = if lines.len() > 5 { lines.len() - 5 } else { 0 }
+                while i < lines.len() {
+                    println("    " + lines[i])
+                    i += 1
+                }
+            }
+        }
+    }
+    if total == 0 {
+        println("KAIZEN: FAIL no gate selected")
+        return 1
+    }
+    if failed == 0 {
+        println("KAIZEN: PASS")
+        return 0
+    }
+    println("KAIZEN: FAIL " + failed.to_string() + " of " + total.to_string())
+    1
+}
+
 fn main() {
     let args = env.args()
     if args.len() < 2 {
-        say("usage: ci.sh submit|status|wait|fetch|release|list|free-lane|selftest ...  (see the header of scripts/wj/ci.wj)")
+        say("usage: ci.sh submit|status|wait|fetch|release|list|free-lane|selftest|kaizen ...  (see the header of scripts/wj/ci.wj)")
         process.exit(4)
     }
     let cfg = cfg_from_env()
@@ -3647,6 +3716,8 @@ fn main() {
         cmd_free_lane(cfg, rest)
     } else if cmd == "selftest" {
         cmd_selftest(cfg, rest)
+    } else if cmd == "kaizen" {
+        cmd_kaizen(rest)
     } else {
         say("unknown command '" + cmd + "'")
         4
