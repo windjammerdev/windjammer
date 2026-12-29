@@ -133,10 +133,7 @@ impl<'ast> Analyzer<'ast> {
     /// constant as `module::NAME` (`small::LIMIT`) by the file that declares it. A bare name declared with two
     /// different types is left out: a use resolves it by its own file's declaration or by `module::NAME`.
     pub fn library_const_types(programs: &[crate::parser::Program<'_>]) -> HashMap<String, Type> {
-        let table = crate::type_inference::const_table::ConstTable::from_programs(programs);
-        let mut out = table.agreed();
-        out.extend(table.qualified());
-        out
+        crate::type_inference::const_table::ConstTable::from_programs(programs).declared_types()
     }
 
     fn new_with_shared_copy_structs(copy_structs: Arc<HashSet<String>>) -> Self {

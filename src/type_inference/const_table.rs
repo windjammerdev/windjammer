@@ -80,20 +80,29 @@ impl ConstTable {
     /// The table of every top-level `const` / `static` of a crate, read from the parsed programs of all its files
     /// (the crate-wide pre-pass: no cached metadata and no file order involved).
     pub fn from_programs(programs: &[crate::parser::Program<'_>]) -> Self {
-        use crate::parser::ast::core::Item;
         let mut table = ConstTable::default();
         for program in programs {
-            let Some(file) = program.items.first().and_then(|i| i.location()).map(|l| l.file.to_string_lossy().to_string())
-            else {
-                continue;
-            };
-            for item in &program.items {
-                if let Item::Const { name, type_, .. } | Item::Static { name, type_, .. } = item {
-                    table.insert(&file, name.clone(), type_.clone());
-                }
-            }
+            table.insert_program(program);
         }
         table
+    }
+
+    /// Add every top-level `const` / `static` of one parsed file.
+    pub fn insert_program(&mut self, program: &crate::parser::Program<'_>) {
+        use crate::parser::ast::core::Item;
+        let Some(file) = program
+            .items
+            .first()
+            .and_then(|i| i.location())
+            .map(|l| l.file.to_string_lossy().to_string())
+        else {
+            return;
+        };
+        for item in &program.items {
+            if let Item::Const { name, type_, .. } | Item::Static { name, type_, .. } = item {
+                self.insert(&file, name.clone(), type_.clone());
+            }
+        }
     }
 
     /// `module::NAME` -> type for every constant whose module (the declaring file's `<module>.wj` or
@@ -115,6 +124,14 @@ impl ConstTable {
             }
         }
         out.into_iter().filter_map(|(k, t)| t.map(|t| (k, t))).collect()
+    }
+
+    /// What analysis and codegen read a constant's type by: a bare name when every declaration of it agrees, and
+    /// each constant as `module::NAME` by the file that declares it.
+    pub fn declared_types(&self) -> HashMap<String, Type> {
+        let mut out = self.agreed();
+        out.extend(self.qualified());
+        out
     }
 
     /// Names whose declarations agree, with their types (what codegen imports across modules).

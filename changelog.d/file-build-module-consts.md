@@ -1,0 +1,2 @@
+### Fixed
+- **Building a `main.wj` on its own reads constants from its sibling modules at their declared type.** With `wj build main.wj`, or `wj run --compiled main.wj` without a `wj.toml`, a module that imports `pub const SIZE: i32` from another module now computes with it as `i32` (also in a range added to it), and an imported `string` constant is owned where a `String` is required, as in a project build; before, the generated Rust failed to compile.

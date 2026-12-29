@@ -289,6 +289,16 @@ impl LoneBuild {
         &self.files
     }
 
+    /// The top-level `const` / `static` items every file of the build declares (none for a lone file): a module reads
+    /// the declared type of a constant another module declares (`use crate::grid::SIZE`), as in a project build.
+    pub(super) fn constants(&self) -> crate::type_inference::const_table::ConstTable {
+        let mut consts = crate::type_inference::const_table::ConstTable::default();
+        for m in &self.modules {
+            consts.insert_program(&m.program);
+        }
+        consts
+    }
+
     /// The generator of `file` learns the constants its patterns can name, wherever the build declares them.
     pub(super) fn set_constants(
         &self,

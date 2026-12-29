@@ -162,6 +162,8 @@ pub fn build_project_with_config(
 
     let mut deferred_lint_errors: Vec<String> = Vec::new();
     let build = super::lone_script_modules::LoneBuild::new(path, &wj_files, library, config)?;
+    // a module reads the declared type of a constant another file of the build declares (`use crate::grid::SIZE`)
+    let build_const_types = std::sync::Arc::new(build.constants().declared_types());
     for file in build.files() {
         let source = std::fs::read_to_string(file)?;
         let (_parser, program) = super::lone_script_modules::parse_lone_script(file, &source, path, &wj_files, library, config)?;
@@ -246,6 +248,7 @@ pub fn build_project_with_config(
         let copy_structs_set: HashSet<String> = copy_structs_list.into_iter().collect();
 
         let mut analyzer_pass2 = Analyzer::new_with_copy_structs(copy_structs_set);
+        analyzer_pass2.seed_module_const_types(build_const_types.clone());
         analyzer_pass2
             .check_forbidden_rust_patterns(&program)
             .map_err(|e| anyhow::anyhow!("{}", e))?;
