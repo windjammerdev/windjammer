@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # Decide whether a review approval carries from an approved head to a new head
-# after a trunk merge: compare the patch-id of the PR's own change against its
-# merge-base with trunk to the patch-id of the new head against current trunk.
+# after a trunk merge. CARRY is decided by trees: the clean merge of the approved
+# change onto trunk (git merge-tree) must equal NEW_HEAD outside the excluded
+# paths. The patch-ids of the two changes are shown as labels only (patch-id
+# ignores hunk positions, so it must never decide).
 #
 # Usage: scripts/patch-id-carry.sh [--exclude PATHSPEC]... OLD_HEAD NEW_HEAD [TRUNK]
-#   TRUNK defaults to origin/next/v0.50.0. NEW_HEAD must contain TRUNK.
+#   TRUNK defaults to origin/next/v0.50.0 and must be the freshly fetched trunk
+#   tip (a stale TRUNK hides changes that already sit under it). NEW_HEAD must
+#   contain TRUNK.
 #   --exclude is repeatable (default .config); pathspecs are relative to the
 #   repository top level, whatever the current directory.
 # Output: "CARRY patch-id=<12 hex>"  exit 0  (same change)
 #         "DIFFERS old=<id> new=<id>" plus range-diff or file list, exit 1
-#         usage error, git error, empty approved change, git older than 2.40: exit 2
+#         usage error, git error, merge conflict, empty approved change, git older than 2.40: exit 2
 # Whitespace counts (git patch-id --verbatim, needs git 2.40 or newer; older git
 # exits 2 instead of falling back to the whitespace-blind --stable).
 # Excluded paths are not compared; their changed lines and names are listed.
@@ -23,7 +27,7 @@ args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --exclude) [ $# -ge 2 ] || die "--exclude needs a pathspec"; excludes+=("$2"); shift 2 ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) args+=("$1"); shift ;;
   esac
 done
@@ -55,7 +59,7 @@ if [ "$rc" -eq 1 ]; then die "NEW_HEAD $new_in does not contain TRUNK $trunk_in 
 base=$(g merge-base "$old" "$trunk") || die "no merge-base between $old_in and $trunk_in"
 [ -n "$base" ] || die "empty merge-base"
 
-DOPTS=(--no-color --no-renames --no-textconv --no-ext-diff --diff-algorithm=myers)
+DOPTS=(--no-color --no-renames --no-textconv --no-ext-diff --diff-algorithm=myers -U3 --inter-hunk-context=0 --no-indent-heuristic --src-prefix=a/ --dst-prefix=b/)
 specs=(':(top)')
 for e in "${excludes[@]}"; do specs+=(":(top,exclude)$e"); done
 
@@ -69,12 +73,23 @@ fi
 pid() {
   local out
   out=$(printf '%s\n' "$1" | g patch-id --verbatim) || return 1
-  [ -n "$out" ] || return 1
+  [ -n "$out" ] || { echo "patch-id printed nothing" >&2; return 1; }
   set -- $out
   printf '%s\n' "${1:0:12}"
 }
 old_id=$(pid "$old_diff") || die "patch-id failed (old)"
 if [ -z "$new_diff" ]; then new_id=empty; else new_id=$(pid "$new_diff") || die "patch-id failed (new)"; fi
+
+# The decision: clean merge of the approved change onto trunk, compared to NEW.
+mt_out=$(g merge-tree --write-tree --merge-base="$base" "$trunk" "$old")
+mt_rc=$?
+if [ "$mt_rc" -eq 1 ]; then die "approved change does not merge cleanly onto $trunk_in"; fi
+[ "$mt_rc" -eq 0 ] || die "git merge-tree failed (rc=$mt_rc)"
+mt_tree=$(printf '%s\n' "$mt_out" | sed -n '1p')
+[ -n "$mt_tree" ] || die "git merge-tree printed no tree"
+g diff --quiet "${DOPTS[@]}" "$mt_tree" "$new" -- "${specs[@]}"
+same_rc=$?
+[ "$same_rc" -le 1 ] || die "git diff failed (tree compare, rc=$same_rc)"
 
 # Changed lines and names under the excluded paths, reported separately.
 ex_specs=()
@@ -100,7 +115,7 @@ report_excluded() {
   fi
 }
 
-if [ "$old_id" = "$new_id" ]; then
+if [ "$same_rc" -eq 0 ]; then
   echo "CARRY patch-id=$old_id"
   report_excluded
   exit 0

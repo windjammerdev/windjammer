@@ -21,6 +21,7 @@ cat > "$tmp/shim/git" <<SHIM
 #!/bin/sh
 case "\${PIC_SHIM:-}:\$1" in
   patchid:patch-id) exit 1 ;;
+  patchempty:patch-id) cat >/dev/null; exit 0 ;;
   oldver:--version) echo "git version 2.39.0"; exit 0 ;;
 esac
 exec "$real_git" "\$@"
@@ -140,6 +141,43 @@ run "$old" "$new_b" trunk
 git replace -d "$new_b" >/dev/null
 want "l: replace ref ignored, real head compared" 1 "DIFFERS old=*"
 
+# (m) a hunk moved to another function with identical context differs
+out=$(PIC_SHIM=patchempty PATH="$tmp/shim:$PATH" "$script" "$old" "$new_a" trunk 2>&1); rc=$?
+want "m0: patch-id printing nothing exits 2" 2 "*ERROR*patch-id failed*"
+gen() { # extra line placed in function $1 (a, b or none)
+  local f
+  for f in a b; do
+    printf 'fn %s() {\n    let r = load();\n    let s = r;\n    work(r);\n' "$f"
+    [ "$1" = "$f" ] && printf '    check(r);\n'
+    printf '    return r;\n}\n\n'
+  done
+}
+r2="$tmp/repo2"; git init -q "$r2" && cd "$r2" || exit 2
+git checkout -q -b trunk
+gen none > c.wj; echo a > g.txt; git add -A; git commit -qm base
+git checkout -q -b feat; gen a > c.wj; git commit -qam "insert in a"; m_old=$(git rev-parse HEAD)
+git checkout -q trunk; echo b >> g.txt; git commit -qam "unrelated"
+git checkout -q feat; git merge -q --no-edit trunk; m_ok=$(git rev-parse HEAD)
+run "$m_old" "$m_ok" trunk
+want "m1: clean merge carries" 0 "CARRY patch-id=*"
+gen b > c.wj; git commit -qam "move to b"
+run "$m_old" "$(git rev-parse HEAD)" trunk
+want "m: moved hunk with identical context differs" 1 "DIFFERS old=*"
+
+# (n) NEW equal to TRUNK (whole change dropped) differs
+git checkout -q -b dropped trunk; git commit -q --allow-empty -m "same tree as trunk"
+run "$m_old" "$(git rev-parse HEAD)" trunk
+want "n: new head equal to trunk differs, exit 1" 1 "DIFFERS old=* new=empty*"
+
+# (o) a conflicting merge of the approved change exits 2
+r3="$tmp/repo3"; git init -q "$r3" && cd "$r3" || exit 2
+git checkout -q -b trunk; echo one > h.txt; git add -A; git commit -qm base
+git checkout -q -b feat; echo pr > h.txt; git commit -qam pr; c_old=$(git rev-parse HEAD)
+git checkout -q trunk; echo other > h.txt; git commit -qam "trunk edits same line"
+git checkout -q feat; git merge -q -X ours --no-edit trunk >/dev/null 2>&1
+run "$c_old" "$(git rev-parse HEAD)" trunk
+want "o: conflicting approved change exits 2" 2 "*ERROR*merge cleanly*"
+
 if [ "$fails" -ne 0 ]; then echo "selftest: $fails failure(s)"; exit 1; fi
 echo "selftest: all cases passed"
 
@@ -156,14 +194,17 @@ mutant() { # name, sed expression
   mrc=$?
   if [ "$mrc" -ne 0 ]; then echo "MUTANT $1: killed (selftest rc=$mrc)"; else echo "MUTANT $1: SURVIVED"; mfails=$((mfails+1)); fi
 }
-mutant always-carry        's/^if \[ "\$old_id" = "\$new_id" \]; then/if true; then/'
+mutant always-carry        's/^if \[ "\$same_rc" -eq 0 \]; then/if true; then/'
 mutant swallow-diff-error  's/|| die "git diff failed (new)"/|| true/'
 mutant pid-zeros-on-fail   's/|| die "patch-id failed (old)"/|| old_id=000000000000/; s/|| die "patch-id failed (new)"/|| new_id=000000000000/'
 mutant no-replace-export   's/^export GIT_NO_REPLACE_OBJECTS=1$/:/'
-mutant stable-not-verbatim 's/--verbatim/--stable/'
+mutant no-version-check    's/-lt 40/-lt 0/'
 mutant cwd-relative-specs  's/^cd "\$top" .*$/:/; s/^specs=(.*$/specs=(.)/'
 mutant allow-empty-old     's/^if \[ -z "\$old_diff" \]; then/if false; then/'
 mutant skip-ancestor-check 's/^if \[ "\$rc" -eq 1 \]; then die "NEW_HEAD.*$/:/'
+mutant patch-id-decides    's/^if \[ "\$same_rc" -eq 0 \]; then/if [ "$old_id" = "$new_id" ]; then/'
+mutant new-id-from-old     's/new_id=empty;/new_id=$old_id;/'
+mutant no-empty-id-guard   's/^  \[ -n "\$out" \] || { echo "patch-id printed nothing.*$/  :/'
 mutant no-exclude          's/specs+=(":(top,exclude)\$e")/:/'
 if [ "$mfails" -ne 0 ]; then echo "must-fail: $mfails mutant(s) not killed"; exit 1; fi
 echo "must-fail: all mutants killed"
