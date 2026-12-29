@@ -425,10 +425,11 @@ mod tests {
         ("error.rs", "env::current_dir", "shortens a source path in an error message for display; the directory never becomes a program value"),
         ("engine.rs", "env::vars(", "a doc comment on `set_env_snapshot`; the snapshot is the runner's and `env::vars()` reads it through the port"),
         ("limits.rs", "Instant::now()", "the start of the wall-clock limit: a resource limit the program cannot read"),
+        ("test_watchdog.rs", "Instant::now()", "the start of the `wj test --timeout` limit: a resource limit the program cannot read"),
+        ("crate_host/wire/block_tests.rs", "env::temp_dir", "an ignored unit test (`mod block_tests` is cfg(test)) writes the generated host source there for rustc; never a program value"),
         ("runner.rs", "env::vars(", "the one read of the process environment, handed to the interpreter as the snapshot `env::vars()` returns"),
         ("sched.rs", "Instant::now()", "accounting for real sleeps in the scheduler (slept_ns), not a reading the program can see"),
         ("runner.rs", "env::current_dir", "locating the entry file"),
-        ("runner.rs", "env::temp_dir", "the simulated world's temp directory when no scratch directory could be made; the program sees the world's"),
         ("runner.rs", "OsRng", "choosing the seed that --record puts in the header"),
     ];
 

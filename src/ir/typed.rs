@@ -128,16 +128,16 @@ fn solved(a: &AnalyzedFunction<'_>, f: &IrFunction, declarations: &Declarations)
         .collect();
     s.reads
         .extend(f.use_widths.iter().map(|(k, t)| (*k, ty(t))));
-    s.conversions = f
+    s.index_sources = f
         .index_source_widths
         .iter()
         .map(|(k, t)| (*k, ty(t)))
         .collect();
-    s.conversions.extend(
-        f.usize_conversions
-            .iter()
-            .map(|((l, c, _), t)| ((*l, *c), ty(t))),
-    );
+    s.conversions = f
+        .usize_conversions
+        .iter()
+        .map(|(k, t)| (*k, ty(t)))
+        .collect();
     let borrowed = |n: &&str| {
         f.param_types
             .get(*n)

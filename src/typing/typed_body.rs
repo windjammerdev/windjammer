@@ -15,6 +15,36 @@ pub enum Use {
     Copied,
 }
 
+/// Where a NUM-USIZE-TO-INT conversion goes: the expression's source position and its kind (a
+/// binary expression and the token after it can share a position). A binary expression has the position after its last
+/// operand, which `a - b / 2` shares with `b / 2`: its first operand's position tells the two apart.
+pub type ConversionKey = (usize, usize, u8, (usize, usize));
+
+/// Key of an expression that may carry a conversion (`None` without a position).
+pub fn conversion_key(e: &Expression<'_>) -> Option<ConversionKey> {
+    use Expression as E;
+    let kind = match e {
+        E::Identifier { .. } => 1,
+        E::Binary { .. } => 2,
+        E::MethodCall { .. } => 3,
+        E::Call { .. } => 4,
+        E::Index { .. } => 5,
+        E::FieldAccess { .. } => 6,
+        _ => 0,
+    };
+    let mut first = e;
+    while let E::Binary { left, .. } = first {
+        first = left;
+    }
+    let start = if kind == 2 {
+        first.location()?
+    } else {
+        e.location()?
+    };
+    let l = e.location()?;
+    Some((l.line, l.column, kind, (start.line, start.column)))
+}
+
 /// What the numeric solver and the ownership passes decided about one function, in value terms. A key is a source
 /// position (line, column); `copies` and `last_reads` hold node identities.
 #[derive(Debug, Default)]
@@ -22,8 +52,10 @@ pub struct Solved {
     pub literals: BTreeMap<(usize, usize), ValueType>,
     pub locals: BTreeMap<String, ValueType>,
     pub reads: BTreeMap<(usize, usize), ValueType>,
-    /// Index values stored at another width: where the conversion is, and the width it gives.
-    pub conversions: BTreeMap<(usize, usize), ValueType>,
+    /// Index values (`len()`) of another width: where they are made, and that width.
+    pub index_sources: BTreeMap<(usize, usize), ValueType>,
+    /// Index values stored at another width: the expression, and the width the conversion gives.
+    pub conversions: BTreeMap<ConversionKey, ValueType>,
     /// The parameters the function shares or changes, and leaves with the caller.
     pub kept_by_caller: BTreeSet<String>,
     pub copies: BTreeSet<usize>,

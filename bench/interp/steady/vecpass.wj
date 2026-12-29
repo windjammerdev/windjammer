@@ -1,0 +1,47 @@
+// A vector of 100,000 floats passed by value to a function that reads one element, `size` times; the seed sets the first
+// element and the stride.
+use std::env
+use std::time::Instant
+
+const P: int = 1000000007
+
+fn fold(h: int, v: int) -> int {
+    (h * 31 + v % P + P) % P
+}
+
+fn get(v: Vec<float>, i: int) -> float {
+    v[i as usize]
+}
+
+fn kernel(size: int, seed: int) -> int {
+    let mut v: Vec<float> = Vec::new()
+    let mut k = 0
+    while k < 100000 {
+        v.push(((k + seed) % 1000) as float)
+        k += 1
+    }
+    let stride = seed % 1000 + 1
+    let mut s = 0.0
+    let mut c = 0
+    while c < size {
+        s += get(v, c * stride % 100000)
+        c += 1
+    }
+    fold(seed, s as int)
+}
+
+fn main() {
+    let args = env::args()
+    let iters = args[1].parse::<int>() ?? 0
+    let size = args[2].parse::<int>() ?? 0
+    let mut seed = args[3].parse::<int>() ?? 0
+    let mut k = 1
+    while k <= iters {
+        let t0 = Instant::now()
+        seed = kernel(size, seed)
+        let ns = t0.elapsed().as_nanos()
+        eprintln("ITER_NS ${k} ${ns} ${seed}")
+        k += 1
+    }
+    println("${seed}")
+}

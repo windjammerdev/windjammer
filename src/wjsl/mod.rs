@@ -25,6 +25,8 @@ pub mod wgsl_printer;
 
 use std::path::Path;
 
+pub(crate) use lexer::{Lexer, Token};
+
 pub use ast::*;
 pub use parser::parse_wjsl;
 pub use parser::parse_wjsl_with_filename;

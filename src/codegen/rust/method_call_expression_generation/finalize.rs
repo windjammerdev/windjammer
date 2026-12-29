@@ -852,20 +852,10 @@ impl<'ast> CodeGenerator<'ast> {
                             if formal_is_owned_string {
                                 // P3.376: module `const …: string` constants (by declaration) lower
                                 // to `&'static str`; owned `string` formals need `.to_string()`.
-                                let arg_is_string_const = arguments.get(i).is_some_and(|(_, arg_expr)| {
-                                    let name = match arg_expr {
-                                        Expression::Identifier { name, .. } => Some(name.as_str()),
-                                        Expression::FieldAccess { field, .. } => Some(field.as_str()),
-                                        _ => None,
-                                    };
-                                    name.is_some_and(|n| {
-                                        crate::codegen::rust::string_utilities::is_string_const_identifier(
-                                            n,
-                                            self.auto_clone_analysis.as_ref(),
-                                            Some(&self.module_string_consts),
-                                        )
-                                    })
-                                });
+                                // A struct field named like a const or a literal binding is not one (#125).
+                                let arg_is_string_const = arguments
+                                    .get(i)
+                                    .is_some_and(|(_, arg_expr)| self.expression_is_static_str_value(arg_expr));
                                 if arg_is_string_const && !arg_str.ends_with(".to_string()") {
                                     return format!("{}.to_string()", arg_str);
                                 }
@@ -1964,7 +1954,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        // TDD FIX (Bug #3): Extract format!() / write!-block macros in method arguments too
+        self.pass_chars_to_text_by_value(inferred_receiver_ty.as_ref(), arguments, &mut processed_args);
         let needs_format_temp = |arg_str: &str| -> bool {
             arg_str.contains("format!(") || arg_str.contains("write!(&mut __s,")
         };

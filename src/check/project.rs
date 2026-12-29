@@ -79,8 +79,12 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     let idx = Index::build(&programs, &resolved.collected);
     crate::debug_env::phase("check-calls-index");
     // ADR-0026: calls into Rust crates checked against `rust/<crate>.wji`
-    let manifest_dir = super::effects::manifest_path(root).and_then(|m| m.parent().map(std::path::Path::to_path_buf));
-    let crates = manifest_dir.as_deref().map(crate::package::rust_surface::load).unwrap_or_default();
+    let manifest_dir = super::effects::manifest_path(root)
+        .and_then(|m| m.parent().map(std::path::Path::to_path_buf));
+    let crates = manifest_dir
+        .as_deref()
+        .map(|d| crate::package::rust_surface::load(d, crate::package::Entry::Test))
+        .unwrap_or_default();
     crate::debug_env::phase("check-calls-crates");
     super::rust_calls::run(&crates, &idx, parsed, out);
     crate::debug_env::phase("check-calls-rust");
@@ -277,7 +281,8 @@ fn missing_module_imports(root: &Path, parsed: &[&Parsed], by_file: &HashMap<Str
             if let Some(p) = by_file.get(loc.file.to_string_lossy().as_ref()) {
                 let ix = SourceIndex::new(p.file.clone(), &p.text);
                 let sl = Some(loc.clone());
-                if let Some(sp) = Locator::new(&ix).word(&sl, head) {
+                // the item is located at its `use` keyword: the name is ahead of it
+                if let Some(sp) = Locator::new(&ix).word_in_item(&sl, head) {
                     d = d.at(sp.with_label("no such module"));
                 }
             }
@@ -471,7 +476,19 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
         let def = r.defs().get(pu.def);
         let last = pu.written.rsplit("::").next().unwrap_or(&pu.written).to_string();
         let mut d = Diagnostic::error("WJ0019", pu.message(&r));
-        let sp = span_for(pu.location, &last).or_else(|| {
+        // an import or re-export is located at its `use` keyword: the name is ahead of it, in the item
+        let in_use = |loc: &Option<crate::source_map::Location>, word: &str| {
+            let l = loc.as_ref()?;
+            let p = by_file.get(l.file.to_string_lossy().as_ref())?;
+            let ix = SourceIndex::new(p.file.clone(), &p.text);
+            Locator::new(&ix).word_in_item(loc, word)
+        };
+        let at_item = if pu.kind == resolve::PrivateUseKind::Call {
+            span_for(pu.location, &last)
+        } else {
+            in_use(pu.location, &last)
+        };
+        let sp = at_item.or_else(|| {
             let p = by_file.values().find(|p| p.text.contains(&last))?;
             let ix = SourceIndex::new(p.file.clone(), &p.text);
             Locator::new(&ix).first_use(&last)
@@ -506,6 +523,27 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
                 d = d.at(sp.with_label("no such module or item"));
             }
             out.push(d.with_help("check the path, or create / declare the module"));
+        }
+    }
+    // WJ0006: `use crate::name` with no wj.toml above the file to mark the crate root (the interpreter refuses the same
+    // path when it loads the program: `interpreter::project::script_sources`)
+    if root.is_file() {
+        // the files this check parsed are walked as parsed, not parsed again (the stage ledger: tests/stage_counters_test.rs)
+        let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let items: HashMap<std::path::PathBuf, &'a [crate::parser::Item<'static>]> =
+            parsed.iter().copied().map(|p: &'a Parsed| (canon(Path::new(&p.file)), &p.program.items[..])).collect();
+        for m in crate::module_system::script_modules::missing_crate_modules_given(root, |f| items.get(f).copied()) {
+            let mut d = Diagnostic::error("WJ0006", m.message());
+            let at = Some(crate::source_map::Location { file: m.file.clone(), line: m.location.line, column: m.location.column });
+            let sp = span_for(&at, &m.name).or_else(|| {
+                let p = by_file.values().find(|p| crate::module_system::script_modules::same_file(Path::new(&p.file), &m.file))?;
+                let ix = SourceIndex::new(p.file.clone(), &p.text);
+                Locator::new(&ix).first_use(&m.name)
+            });
+            if let Some(sp) = sp {
+                d = d.at(sp.with_label("no module or item of this name beside the file"));
+            }
+            out.push(d.with_help(m.help()));
         }
     }
     // WJ0006: an import of an item a Windjammer source dependency does not declare (`dep_imports.rs`)

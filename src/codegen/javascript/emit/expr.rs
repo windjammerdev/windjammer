@@ -1,6 +1,6 @@
 //! Expression emission (expressions are pure trees after flattening).
 
-use super::names::{ident, js_string, prop, variant_class};
+use super::names::{ident, js_string, method, prop, variant_class};
 use super::num;
 use super::Js;
 use crate::codegen::portable::ir::*;
@@ -226,7 +226,7 @@ impl<'m> Js<'m> {
     }
 
     pub fn method_name(&self, name: &str) -> String {
-        let n = ident(name);
+        let n = method(name);
         if self.field_names.contains(name) { format!("{n}$m") } else { n }
     }
 }
