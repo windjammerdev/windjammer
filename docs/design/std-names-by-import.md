@@ -12,8 +12,9 @@ last_verified: 87222beba2ce
 traits without importing them, and nine lists in the compiler say which. The engines disagree about 19 of those types,
 and `wj check` misses a misspelled std function when its module is not imported. Under this design every std name has
 one rule: it is declared in std, a program imports it, and two meanings for one name are an error. Only the core
-stays: the number types, `Vec`, `Option`, `Result`, their constructors, and 15 traits that the syntax itself applies.
-It costs a new line in 3,015 of 4,327 `.wj` files, which `wj fix` can learn to write.
+stays: the types whose values the syntax itself makes, which are the number types, `char`, `Vec`, `Option`, `Result`
+and `HashMap`, with their constructors. It costs a new line in 3,015 of 4,327 `.wj` files, which `wj fix` can learn to
+write.
 
 ## 1. What needs no import today
 
@@ -63,8 +64,8 @@ time. Its price is the line in every file that prints. B removes the lists as we
 and its clash rule is weaker. C is the smallest change and leaves the cause in place.
 
 A pure A is not practical. `[1, 2]` is a `Vec` and `int?` is an `Option`, so a file would have to import what its own
-syntax produces. So **A holds for functions, modules and most types, and B's mechanism serves only a small core with no
-functions in it.**
+syntax produces. So **A holds for functions, modules, traits and most types, and B's mechanism serves only a small
+core with no functions in it.**
 
 ## 3. The rules
 
@@ -82,33 +83,28 @@ functions in it.**
 
 ### Why each core name is there
 
-A name is in the core only when the language's own syntax makes such a value or applies such a trait. Whoever uses
-only the syntax still meets that name: in a signature, a pattern, a bound or an error message.
+The core holds a type only when the language's own syntax makes values of it. Whoever uses only the syntax still meets
+that type, in a signature, a pattern or an error message.
 
-| core name | the syntax that needs it |
+| core name | the syntax that makes one |
 |---|---|
-| `i8` to `i128`, `u8` to `u128`, `isize`, `usize`, `f32`, `f64` | a number literal takes one of these types, and `as` names one |
+| `i8` to `i128`, `u8` to `u128`, `isize`, `usize`, `f32`, `f64` | a number literal, or `as` |
 | `char` | the literal `'a'` |
 | `Vec` | the literal `[1, 2]` |
+| `HashMap` | the literal `{"a": 1}` |
 | `Option`, `Some`, `None` | `T?` is an `Option`; the constructors are the only way to make one or match on it |
 | `Result`, `Ok`, `Err` | `e?` takes one apart; the same for its constructors |
-| `Display`, `Debug` | `"${x}"`, `"${x:?}"` |
-| `PartialEq`, `PartialOrd` | `==`, `<` |
-| `Eq`, `Hash` | the keys of the literal `{"a": 1}` |
-| `Copy`, `Clone` | using a value a second time copies it |
-| `Iterator`, `IntoIterator` | `for x in xs` |
-| `From` | `e?` converts the error with it (SPEC-ERR-006) |
-| `Drop` | runs at the end of a scope |
-| `Fn`, `FnMut`, `FnOnce` | the type of a closure, `impl Fn(int) -> int` |
 
-**Out for want of a reason.** `Box` (choice 6): no syntax makes one, and a program that needs it, for a type that
-contains itself or for a `dyn` value, writes the name. `Default`, `Ord`, `Into`, `TryFrom`, `TryInto`, `AsRef`,
-`FromStr`, `ToString`, `Send`, `Sync` and `Sized`: they are reached by a method, a derive or a bound, never by syntax.
-`@derive(Default)` is not a use of the name in scope and needs no import. Five files write one of these names.
+**No trait is in the core.** `+` applies `Add`, `"${x}"` applies `Display`, `for` applies `Iterator`, and none of that
+needs a name in scope. The syntax needs no import; a program that writes the name does, in an `impl`, a bound or a
+`dyn` type. 34 files name a trait of `std::fmt`, `std::clone`, `std::cmp`, `std::convert` or the like without an import.
+`@derive(Clone)` is not such a use, and neither is calling a trait's method.
 
-**Out although they pass the test.** `HashMap` is what `{"a": 1}` makes, and `Add` is what `+` applies. The syntax
-needs no import; the names do. 232 of the 241 files that write `HashMap` import it already, only the few types that
-define an operator name `Add`, and a core name can never be a program's own, which would take `Div` from a UI package.
+**`Box` is not either.** No syntax makes one, and a program that needs it, for a type that contains itself or for a
+`dyn` value, writes the name. `HashSet` has no literal, so it is imported too.
+
+**Importing a core name is allowed** and changes nothing. 232 files import `HashMap` today, and `wj fix` may drop the
+line.
 
 **An own `Box` becomes legal.** The Rust backend writes `Box` itself when a struct stores a function
 (`on: fn(int) -> int`). Beside a program's own `struct Box` that code does not compile today. It has to write the full
@@ -127,7 +123,7 @@ spelling.
 | `debug` | print the argument's source text and position |
 | `print` and the streams | nothing. The marker only keeps the direct, faster output, and takes any value `${..}` can print, as today |
 | `println("{}", x)`, `println!(..)`, `vec![..]` | take format strings and macro forms. These go with ADR-0039's removals, before the functions move |
-| core types, `Box` and `HashMap` | be the result of a literal, `?`, `T?`, `for` or an operator; `Box` also `*b` |
+| core types and `Box` | be the result of a literal, `?`, `T?`, `for` or an operator; `Box` also `*b` |
 
 The other test asserts, `drop` and every module function need nothing: they are declared in std or the runtime today.
 
@@ -184,15 +180,15 @@ error[WJ0002]: cannot find function `println` in this scope
 
 Counted with the resolver: a name counts when nothing in the file declares or imports it.
 
-| | files | need a new import | print | asserts | stops | std types | more than one new line |
+| | files | need a new import | print | asserts | stops | types, traits | more than one new line |
 |---|---|---|---|---|---|---|---|
-| windjammer | 3,307 | 2,589 | 2,357 | 256 | 38 | 64 | 135 |
-| windjammer-ecosystem | 559 | 287 | 99 | 187 | 9 | 6 | 16 |
+| windjammer | 3,307 | 2,591 | 2,357 | 256 | 38 | 82 | 149 |
+| windjammer-ecosystem | 559 | 287 | 99 | 187 | 9 | 4 | 14 |
 | windjammer-ui | 130 | 18 | 8 | 10 | 0 | 0 | 0 |
-| ambergate | 331 | 121 | 17 | 100 | 5 | 10 | 11 |
-| **together** | **4,327** | **3,015** | **2,481** | **553** | **52** | **80** | **162** |
-| programs inside Rust tests | 1,627 | 1,615 | 1,447 | 169 | 17 | 24 | 57 |
-| examples in Markdown | 769 | 599 | 535 | 12 | 5 | 30 | 51 |
+| ambergate | 331 | 119 | 17 | 100 | 5 | 8 | 11 |
+| **together** | **4,327** | **3,015** | **2,481** | **553** | **52** | **94** | **174** |
+| programs inside Rust tests | 1,627 | 1,615 | 1,447 | 169 | 17 | 26 | 57 |
+| examples in Markdown | 769 | 603 | 535 | 12 | 5 | 42 | 60 |
 
 62 `.wj` files and 150 Markdown examples do not parse on purpose or are fragments, and are left out. The Rust tests
 count only strings that call one of these functions.
@@ -202,9 +198,9 @@ count only strings that call one of these functions.
 * **Output languages:** none needs work. A program that imports `println`, `assert_eq` and `HashMap` already runs
   compiled and as JavaScript, and its Go, TypeScript and WebAssembly code is generated without an error (not run).
 * **The interpreter** does not have `std::io::println` yet; #214 adds it.
-* **The core in numbers:** `Box` adds a line to 45 files, and 10 of them needed none before. The core traits are named
-  in 31 files. A program that may not declare a core name stops 10 files, all in this repository: tests, examples and
-  a script.
+* **The core in numbers:** `Box` adds a line to 45 files and the traits to 34; 12 of these files needed none before.
+  Nine files write `HashMap` without an import and stay as they are. A program that may not declare a core name stops 8
+  files, all in this repository: tests, an example and a script. No program declares its own `HashMap`.
 
 ## 6. Migration
 
@@ -296,7 +292,9 @@ Measured with #619's compiler over the 2,360 programs and packages of this repos
 | refuse the call | the program has to state the type | 211 programs, most of them as clear as `t0.elapsed().as_nanos()` |
 
 **Decided: never pick, then refuse** (2026-12-29). Not picking has no guess in it, and a wrong case is a compile error
-instead of a different method. Refusing today would blame programs for what the compiler has not worked out yet. So:
+instead of a different method. Refusing today would blame programs for what the compiler has not worked out yet. An
+annotation is not always a way out either: in `v.sort_by(|a, b| a.cmp(b))` the compiled build does not accept a type
+written on `a`. So:
 
 1. merge #619, which is strictly better than trunk, and change its rule for unknown receivers to "write the call as it
    stands", there or in the next pull request;
@@ -326,11 +324,12 @@ All decided on 2026-12-29.
 | # | choice | decision | cost |
 |---|---|---|---|
 | 1 | Written imports (A), an implied prelude (B) or reserved globals (C) | A, written imports | a new line in 3,015 files and in every new program that prints |
-| 2 | May a program declare its own `Option` or another core name? | no, it is an error | 10 files rename a type |
+| 2 | May a program declare its own `Option` or another core name? | no, it is an error | 8 files rename a type |
 | 3 | One rewrite together with ADR-0041, or imports first | one rewrite | imports wait until the print change is built |
 | 4 | Where `panic`, `todo` and `unreachable` live | a new `std::panic`; the asserts stay in `std::test` | six files outside tests import `std::test` to use `assert` |
 | 5 | A method call on a value of unknown type (section 8) | never guess: write the call as it stands, count such calls, refuse them once every receiver has a type | one test program gets a type annotation |
 | 6 | Does `Box` stay in the core? | no, it is imported from `std::boxed` | a line in 45 files |
+| 7 | Do the traits stay in the core? | no: the core holds only the types whose values the syntax makes, `HashMap` included | a line in 34 files |
 
 ## 11. The full list
 
@@ -377,7 +376,8 @@ otherwise.
 | `Vec`, `Option`, `Result` | 1,779, 294, 477 | everywhere | core |
 | `Box` | 45 | everywhere | `std::boxed` (*new*, importable today) |
 | `String`, `str` | | refused already: `string` | off the lists |
-| `HashMap`, `HashSet` | 9, 3 | everywhere | `std::collections` |
+| `HashMap` | 9 | everywhere | core |
+| `HashSet` | 3 | everywhere | `std::collections` |
 | `BTreeMap`, `BTreeSet`, `VecDeque` | 3, 2, 1 | build refuses | `std::collections` |
 | `BinaryHeap` | 0 | nowhere | `std::collections` |
 | `Rc`, `Weak`, `Cell`, `RefCell` | 0 | build refuses those tried | `std::rc`, `std::cell` |
@@ -386,10 +386,14 @@ otherwise.
 | `Ordering` | 0 | build refuses | `std::cmp` |
 | `Path`, `File`, `Json`, `Regex`, `Url`, `Uuid`, `Request`, `Response`, `Error`, `Formatter` and the rest of `STD_TYPE_NAMES` | 8 | build refuses those tried | their module |
 | `Map`, `OrderedMap`, `SlotMap` | 2 | nowhere | `std::map`, as today |
-| `Clone`, `Copy`, `Debug`, `Display`, `Drop`, `Eq`, `PartialEq`, `PartialOrd`, `Iterator`, `IntoIterator`, `From`, `Fn`, `FnMut`, `FnOnce` | 31 | everywhere, as far as tried | core |
-| `Default`, `Ord`, `Into`, `TryFrom`, `TryInto`, `AsRef`, `FromStr` | 1, 1, 3, 0, 0, 0, 0 | everywhere, as far as tried | `std::default`, `std::cmp`, `std::convert`, `std::str`, all importable today |
-| `ToString`, `Send`, `Sync`, `Sized` | 1, 0, 0, 0 | everywhere, as far as tried | `std::string`, `std::marker`; importing them does not compile yet |
-| `Hash` | 0 | build refuses, `@derive(Hash)` works | core |
+| `Display`, `Debug` | 5, 3 | everywhere, as far as tried | `std::fmt` |
+| `Clone`, `Default` | 11, 1 | everywhere, as far as tried | `std::clone`, `std::default` |
+| `PartialEq`, `Eq`, `PartialOrd`, `Ord` | 4, 0, 1, 1 | everywhere, as far as tried | `std::cmp` |
+| `Iterator`, `IntoIterator` | 1, 0 | everywhere, as far as tried | `std::iter` |
+| `From`, `Into`, `TryFrom`, `TryInto`, `AsRef`, `FromStr` | 5, 3, 0, 0, 0, 0 | everywhere, as far as tried | `std::convert`, `std::str` |
+| `Drop`, `Fn`, `FnMut`, `FnOnce` | 4, 3, 0, 0 | everywhere, as far as tried | `std::ops` |
+| `Hash` | 0 | build refuses, `@derive(Hash)` works | `std::hash` |
+| `Copy`, `Send`, `Sync`, `Sized`, `ToString` | 3, 0, 0, 0, 1 | everywhere, as far as tried | `std::marker`, `std::string`; importing them does not compile yet |
 | `Add`, `Sub`, `Mul`, `Div`, `Neg`, `Not`, `Index`, `Deref` | 5 | everywhere, as far as tried | `std::ops`; six files import `Add` already, and a UI package has its own `Div` |
 
 A decorator argument, `@derive(Clone)`, names a trait in a place of its own and needs no import.
