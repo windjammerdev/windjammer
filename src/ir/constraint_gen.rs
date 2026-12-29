@@ -109,12 +109,12 @@ pub struct FunctionConstraints {
     pub element_stores: Vec<(crate::ir::numeric_facts::ConversionKey, ConstraintVar, ConstraintVar)>,
     /// Index uses whose expression can carry a conversion (`v[i]`, an argument at a `usize` formal): (key, var).
     pub index_use_keys: Vec<(crate::ir::numeric_facts::ConversionKey, ConstraintVar)>,
-    /// Each read of a local or parameter (by the identifier's source position) and the variable of the binding it
-    /// reads (lexical scoping): a width published per use names the right binding when a name is rebound.
-    pub ident_uses: Vec<((usize, usize), ConstraintVar)>,
     /// The declared type of each call a loop iterates, a `match` takes apart or a `let` binds, by the call's node
     /// (`constraint_gen::call_types`): a reference in it is a part of the receiver.
     pub call_types: std::collections::BTreeMap<usize, Type>,
+    /// Each read of a local or parameter (by the identifier's source position) and the variable of the binding it
+    /// reads (lexical scoping): a width published per use names the right binding when a name is rebound.
+    pub ident_uses: Vec<((usize, usize), ConstraintVar)>,
 }
 
 /// Walks the AST body and emits constraints for the unified solver.
@@ -1490,8 +1490,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             index_uses: self.index_uses,
             element_stores: self.element_stores,
             index_use_keys: self.index_use_keys,
-            ident_uses: self.ident_uses,
             call_types: self.call_types,
+            ident_uses: self.ident_uses,
             execution_constraints: self.execution_constraints,
         }
     }
