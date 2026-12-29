@@ -442,3 +442,41 @@ fn moving_an_uncloneable_field_out_consumes_self_but_a_cloneable_one_borrows() {
     assert!(rs.contains("fn with_seen(self"), "a moved channel end needs an owned receiver:\n{rs}");
     assert!(rs.contains("fn snapshot(&self"), "a cloneable field is cloned at the read under &self:\n{rs}");
 }
+
+/// An unused `Vec` formal of a private associated function borrows (OWN-READONLY), so a caller that keeps the
+/// argument passes `&files`, not `files.clone()`. A private free function keeps the owned formal (a sink, as
+/// `drop` is), and so does a `pub` one, its contract with Rust callers.
+#[test]
+fn unused_vec_formal_of_a_private_associated_function_borrows() {
+    let rs = single_file(
+        r#"fn sink(files: Vec<string>) {}
+
+pub struct Tally {
+    pub n: int,
+}
+
+impl Tally {
+    fn hash(files: Vec<string>) -> int {
+        0
+    }
+
+    pub fn stub(files: Vec<string>) -> int {
+        0
+    }
+
+    pub fn count(dir: string) -> Tally {
+        let files = vec![dir]
+        let a = Self::hash(files)
+        let b = Self::stub(files.clone())
+        let n = a + b + files.len() as int
+        sink(files)
+        Tally { n: n }
+    }
+}
+"#,
+    );
+    assert!(rs.contains("fn hash(_files: &Vec<String>)"), "private unused formal must borrow:\n{rs}");
+    assert!(rs.contains("Self::hash(&files)"), "the caller lends the vector:\n{rs}");
+    assert!(rs.contains("pub fn stub(_files: Vec<String>)"), "a pub unused formal stays owned:\n{rs}");
+    assert!(rs.contains("fn sink(_files: Vec<String>)"), "a private free sink stays owned:\n{rs}");
+}

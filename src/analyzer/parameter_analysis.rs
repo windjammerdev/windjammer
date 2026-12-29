@@ -604,10 +604,9 @@ impl<'ast> Analyzer<'ast> {
         //
         // P3.609: discard-only stubs (`let _ = data`) are the same contract — demoting
         // to `&Vec<u8>` forced `add(..., &vec![…])` at call sites (engine component_storage).
+        // A private associated function borrows instead: see `unused_vec_formal_stays_owned`.
         if crate::type_classification::type_is_vec_container(param_type) {
-            if !body
-                .iter()
-                .any(|stmt| self.statement_uses_identifier(param_name, stmt))
+            if self.unused_vec_formal_stays_owned(param_name, body, func)
                 || self.param_only_used_in_discarding_lets(param_name, body)
             {
                 return Ok(OwnershipMode::Owned);
@@ -1614,5 +1613,27 @@ impl<'ast> Analyzer<'ast> {
             }
             _ => false,
         }
+    }
+}
+
+impl<'ast> Analyzer<'ast> {
+    /// An unused `Vec` formal stays owned, except in a private associated function of an inherent `impl`. Such a
+    /// function is no stub, FFI or sink contract (those are `pub`, `extern` or free functions), so its formal
+    /// borrows and a caller that reuses the argument passes `&files`, not `files.clone()`, as for an unused private
+    /// `string` formal.
+    fn unused_vec_formal_stays_owned(
+        &self,
+        param_name: &str,
+        body: &[&'ast Statement<'ast>],
+        func: &FunctionDecl<'ast>,
+    ) -> bool {
+        let private_associated = !func.is_pub
+            && !func.is_extern
+            && func.parent_type.is_some()
+            && func.impl_trait.is_none();
+        !private_associated
+            && !body
+                .iter()
+                .any(|stmt| self.statement_uses_identifier(param_name, stmt))
     }
 }
