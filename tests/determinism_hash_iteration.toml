@@ -7,6 +7,11 @@
 "src/analyzer/optimization_detectors/loop_optimization_detection.rs" = 1
 "src/analyzer/program_initialization.rs" = 2
 "src/analyzer/self_dispatch_for_loops.rs" = 1
+"src/analyzer/signature_registry/identity.rs" = 1
+"src/analyzer/signature_registry/lookup.rs" = 1
+"src/analyzer/signature_registry/merge.rs" = 9
+"src/analyzer/signature_registry/runtime_registry.rs" = 1
+"src/analyzer/signature_registry/snapshot.rs" = 20
 "src/analyzer/trait_analysis.rs" = 1
 "src/codegen/portable/env.rs" = 4
 "src/codegen/portable/flatten.rs" = 6

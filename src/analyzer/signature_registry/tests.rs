@@ -110,7 +110,10 @@ fn merge_layered_fallback_keeps_mixed_owned_over_importer_stub() {
         vec![OwnershipMode::Borrowed, OwnershipMode::Owned],
         "layered merge must not overlay importer [true,true] over fallback mixed formals"
     );
-    assert!(!local.has_signature_locally("require_nonempty"));
+    assert!(
+        !local.signatures.contains_key("require_nonempty"),
+        "the merge must not add a local entry over the fallback"
+    );
 }
 
 #[test]

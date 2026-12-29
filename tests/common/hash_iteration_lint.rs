@@ -42,11 +42,23 @@ fn hash_names(src: &str) -> BTreeSet<String> {
     names
 }
 
+/// Drops a leading `pub`, `pub(crate)`, `pub(super)` or `pub(in path)` from a field declaration.
+fn strip_visibility(l: &str) -> &str {
+    let Some(rest) = l.strip_prefix("pub") else { return l };
+    if let Some(r) = rest.strip_prefix(' ') {
+        return r;
+    }
+    match rest.strip_prefix('(').and_then(|r| r.split_once(')')) {
+        Some((_, after)) => after.trim_start(),
+        None => l,
+    }
+}
+
 /// Struct fields with a hash type (`    name: HashMap<..`, at field indentation).
 fn field_names(src: &str) -> BTreeSet<String> {
     src.lines()
         .filter(|l| l.starts_with("    ") && !l.trim_start().starts_with("let ") && (l.contains(": HashMap<") || l.contains(": HashSet<")))
-        .filter_map(|l| l.trim_start().trim_start_matches("pub(crate) ").trim_start_matches("pub ").split(':').next().map(|n| n.trim().to_string()))
+        .filter_map(|l| strip_visibility(l.trim_start()).split(':').next().map(|n| n.trim().to_string()))
         .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_') && n.len() > 3)
         .collect()
 }
@@ -96,6 +108,20 @@ fn walk(d: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
+/// Hash-typed field names declared in every ancestor module file of `f`: for `a/b/c.rs` these are the fields of
+/// `a/b.rs` and `a.rs` (when they exist), i.e. `<dir>.rs` for each ancestor directory `<dir>`.
+fn parent_module_fields(f: &Path) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for dir in f.ancestors().skip(1) {
+        let Some(name) = dir.file_name() else { break };
+        let module_file = dir.with_file_name(format!("{}.rs", name.to_string_lossy()));
+        if let Ok(src) = std::fs::read_to_string(&module_file) {
+            names.extend(field_names(&src));
+        }
+    }
+    names
+}
+
 pub fn measure(root: &Path) -> BTreeMap<String, usize> {
     let mut files = Vec::new();
     for d in DIRS {
@@ -104,13 +130,17 @@ pub fn measure(root: &Path) -> BTreeMap<String, usize> {
     // Fields are often declared in `mod.rs` and iterated in a sibling file: share `self.<field>` names, but only
     // within one directory. Sharing across the whole tree flagged every `Vec` that happens to be called `fields`,
     // `params` or `enums` in an unrelated module as soon as any file declared a hash container with that name.
+    // A module file `foo.rs` also covers its own `foo/` directory (at any depth), so splitting `foo.rs` into
+    // `foo/*.rs` children keeps its hash-typed fields visible to the moved code.
     let mut by_dir: BTreeMap<std::path::PathBuf, BTreeSet<String>> = BTreeMap::new();
     for f in &files {
         by_dir.entry(f.parent().unwrap().to_path_buf()).or_default().extend(field_names(&std::fs::read_to_string(f).unwrap()));
     }
     let mut out = BTreeMap::new();
     for f in &files {
-        let n = scan_with(&std::fs::read_to_string(f).unwrap(), &by_dir[f.parent().unwrap()]).len();
+        let mut extra = by_dir[f.parent().unwrap()].clone();
+        extra.extend(parent_module_fields(f));
+        let n = scan_with(&std::fs::read_to_string(f).unwrap(), &extra).len();
         if n > 0 {
             out.insert(f.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"), n);
         }

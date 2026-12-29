@@ -477,8 +477,6 @@
 
 "src/codegen/rust/string_utilities.rs" = 2029
 
-"src/stdlib_scanner.rs" = 2081
-
 [long_functions]
 
 "src/analyzer/function_analysis.rs::analyze_function" = 614

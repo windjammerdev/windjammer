@@ -1,0 +1,2 @@
+### Changed
+- **A dependency cycle names each package by the key it was declared under, from `wj build` and `wj.lock` alike.** The error reads ``dependency cycle through `app`: `app` -> `lib` -> `app` (dir)``, with the project named by its `[package]` name and the canonical directory of the package depended on again at the end; `wj.lock`'s cycle error used to be a bare chain of names with no directory.
