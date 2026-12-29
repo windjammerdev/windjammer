@@ -133,7 +133,7 @@ decision is made:
 Not judged: a type or callee declared in another file; a value taken apart by `match` or `if let`; a list literal that is
 the receiver of a call; a parameter the solver lends although the body gives it away.
 
-A variable in the list of a `for` header was the one place where the compiler did not copy a value that is read again. That
+The compiler did not copy a variable in the list of a `for` header when it was read again, as it does in other lists. That
 was a gap in the code generator, not a rule: it copies there now (CLONE-LOOP), and nothing is refused for it.
 
 ## Kill criteria
