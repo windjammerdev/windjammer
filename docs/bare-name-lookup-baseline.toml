@@ -1,13 +1,11 @@
 # Bare-name signature lookups per file (tests/bare_name_lookup_ratchet_test.rs). CEILINGS: measured <= ceiling; lowered only by scripts/ratchet-tighten.sh; one row per key, blank line between rows.
-# Total: 104
+# Total: 88
 
 [bare_name_lookups]
 
 "src/analyzer/passthrough_inference.rs" = 1
 
 "src/analyzer/signature_registry.rs" = 1
-
-"src/analyzer/stdlib_method_traits.rs" = 1
 
 "src/analyzer/usage_tracking/storage_tracking.rs" = 1
 
