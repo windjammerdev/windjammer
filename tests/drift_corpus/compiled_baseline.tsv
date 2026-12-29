@@ -1674,7 +1674,7 @@ examples/verified/struct_derive_debug_eq.wj	exit0:39:416095743
 examples/verified/struct_method_chain_mut.wj	exit0:5:534143557	
 examples/verified/struct_nested.wj	exit0:43:761945434	
 examples/verified/struct_update_copy.wj	exit0:12:952383584	
-examples/verified/struct_with_vec_field.wj	exit1:0:17	
+examples/verified/struct_with_vec_field.wj	exit0:32:788667674	
 examples/verified/trait_basics.wj	exit0:24:71783604	
 examples/verified/trait_default_and_override.wj	exit0:31:705084401	
 examples/verified/trait_display_to_string.wj	exit0:28:82137834	

@@ -1,5 +1,5 @@
 // tags: struct, vec, methods, mutation
-// rust: gap error[E0282]: type annotations needed
+// rust: ok
 // expect: 3 items, total 60
 // expect: cheapest: pen
 struct Item { name: string, price: int }
