@@ -18,6 +18,16 @@
 //! submodule. The dependent binds the receiver from that imported function (`let mut ix = make_index(..)`): the
 //! receiver's type comes from the function's declared return type, which the `use` path names, so `ix.scan(..)`
 //! resolves to `Index::scan` and its `Vec<u8>` formals.
+//!
+//! Mutants these tests kill:
+//! - `binding_shadows_item` forced to `false`: the four `*_shadows_imported_function` tests (the import arm resolves
+//!   `build` to the dependency's `make_index`, types `st` as `Index` and emits `Index::scan`'s `t: usize` formal).
+//! - closure parameters dropped from `inner_binding_named`: `closure_parameter_shadows_imported_function`.
+//! - the early return for a shadowed name removed from `signature_lookup_callee_name`: the four shadow tests.
+//! - `import_names_dependency_module` always `true`: `type_import_path_call_is_the_associated_function` (the type
+//!   import `use dep::m::Index` would name the free `dep::open`, and its `Vec<u8>` formal would type `Index::open(4)`).
+//! - `import_names_dependency_module` always `false`, or the `m::f` branch of `imported_callee` returning `None`: the
+//!   module-qualified and aliased-module constructor tests.
 
 use std::fs;
 use std::path::Path;
@@ -91,12 +101,17 @@ pub fn make_range(start: Vec<u8>, end: Vec<u8>) -> Range {
 
 /// Builds the two packages and returns the dependent's generated `main.rs`.
 fn dependent_main_rs(root: &Path, app_main: &str) -> String {
+    dependent_main_rs_with_dep(root, DEP_STORE, app_main)
+}
+
+/// Builds the two packages, the dependency's `store` module from `dep_store`, and returns the dependent's `main.rs`.
+fn dependent_main_rs_with_dep(root: &Path, dep_store: &str, app_main: &str) -> String {
     write(
         &root.join("dep/wj.toml"),
         "[package]\nname = \"lvx_dep\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[lib]\n",
     );
     write(&root.join("dep/src/mod.wj"), DEP_MOD);
-    write(&root.join("dep/src/store.wj"), DEP_STORE);
+    write(&root.join("dep/src/store.wj"), dep_store);
     write(
         &root.join("app/wj.toml"),
         "[package]\nname = \"lvx_app\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[dependencies]\nlvx_dep = { path = \"../dep\" }\n",
@@ -281,15 +296,17 @@ fn list_literal_into_same_crate_method_vec_formal_is_vec() {
     );
 }
 
-// A binding named like the imported function (a parameter, a local, a match binding or a closure parameter) is the
-// callee: the `use` does not name it. Each fixture is built with and without the `use` line, and the emitted call on
-// the receiver must be the same in both. With the import read through the binding, `st` would take the imported
-// function's return type (`Index`) and `scan` would bind to `Index::scan`, another declaration than the one called.
+// A binding that an import also names (a parameter, a local, a match binding or a closure parameter) is the callee: the
+// `use` does not name it. The binding is `build`, which the dependency does not declare, and the import is
+// `use lvx_dep::store::make_index as build`. Without the import, `build(4)` names no item. With it, `build(4)` would
+// name the dependency's `make_index` only if the shadow rule failed: `st` would then take `Index`, and `scan` would bind
+// to `Index::scan`, whose `t: usize` formal shows as `as usize` on the first argument.
 
 const FRESH: &str =
     "fn fresh(n: usize) -> Store {\n    Store { ranges: Vec::with_capacity(n) }\n}\n";
 
-/// The `st.scan(..)` lines of the dependent built from `body`, with and without `use lvx_dep::store::make_index`.
+/// The `st.scan(..)` lines of the dependent built from `body`, with and without
+/// `use lvx_dep::store::make_index as build`.
 fn scan_lines_with_and_without_import(body: &str) -> (Vec<String>, Vec<String>) {
     let lines = |import: &str| {
         let tmp = TempDir::new().expect("tempdir");
@@ -305,17 +322,27 @@ fn scan_lines_with_and_without_import(body: &str) -> (Vec<String>, Vec<String>) 
         assert!(!scans.is_empty(), "no `st.scan(` line:\n{main_rs}");
         scans
     };
-    (lines("use lvx_dep::store::make_index"), lines(""))
+    (lines("use lvx_dep::store::make_index as build"), lines(""))
 }
 
-fn assert_binding_shadows_import(kind: &str, body: &str) {
+/// The import arm never binds `scan` to `Index::scan`. With `same_as_without_import`, the import must not change the
+/// call at all.
+fn assert_binding_shadows_import(kind: &str, body: &str, same_as_without_import: bool) {
     let (with_import, without_import) = scan_lines_with_and_without_import(body);
-    assert_eq!(
-        with_import, without_import,
-        "a {kind} named `make_index` shadows `use lvx_dep::store::make_index`: the import must not change the call"
+    assert!(
+        !with_import.iter().any(|l| l.contains("as usize")),
+        "a {kind} named `build` shadows `use lvx_dep::store::make_index as build`: `st` is not `Index`:\n{with_import:?}"
     );
+    if same_as_without_import {
+        assert_eq!(
+            with_import, without_import,
+            "a {kind} named `build` shadows `use lvx_dep::store::make_index as build`: the import must not change the call"
+        );
+    }
 }
 
+/// The closure fixture's `5` literal differs between the arms for a reason unrelated to the import (`5` with it,
+/// `5_i32` without), so it checks only the `Index::scan` formal.
 #[test]
 fn closure_parameter_shadows_imported_function() {
     assert_binding_shadows_import(
@@ -326,13 +353,14 @@ fn run(f: fn(fn(usize) -> Store) -> usize, b: fn(usize) -> Store) -> usize {
 }
 
 fn main() {
-    let n = run(|make_index: fn(usize) -> Store| {
-        let mut st = make_index(4)
+    let n = run(|build: fn(usize) -> Store| {
+        let mut st = build(4)
         st.scan([78], [79], 5).len()
     }, fresh)
     println("${n}")
 }
 "#,
+        false,
     );
 }
 
@@ -341,8 +369,8 @@ fn function_parameter_shadows_imported_function() {
     assert_binding_shadows_import(
         "function parameter",
         r#"
-fn count(make_index: fn(usize) -> Store) -> usize {
-    let mut st = make_index(4)
+fn count(build: fn(usize) -> Store) -> usize {
+    let mut st = build(4)
     st.scan([78], [79], 5).len()
 }
 
@@ -350,6 +378,7 @@ fn main() {
     println("${count(fresh)}")
 }
 "#,
+        true,
     );
 }
 
@@ -359,8 +388,8 @@ fn local_binding_shadows_imported_function() {
         "local",
         r#"
 fn count() -> usize {
-    let make_index = |n: usize| Store { ranges: Vec::with_capacity(n) }
-    let mut st = make_index(4)
+    let build = |n: usize| Store { ranges: Vec::with_capacity(n) }
+    let mut st = build(4)
     st.scan([78], [79], 5).len()
 }
 
@@ -368,6 +397,7 @@ fn main() {
     println("${count()}")
 }
 "#,
+        true,
     );
 }
 
@@ -378,8 +408,8 @@ fn match_binding_shadows_imported_function() {
         r#"
 fn count(maker: Option<fn(usize) -> Store>) -> usize {
     match maker {
-        Some(make_index) => {
-            let mut st = make_index(4)
+        Some(build) => {
+            let mut st = build(4)
             st.scan([78], [79], 5).len()
         }
         None => 0,
@@ -390,5 +420,37 @@ fn main() {
     println("${count(Some(fresh))}")
 }
 "#,
+        true,
+    );
+}
+
+/// `use dep::m::Index` imports a type, not a module: `Index::open(4)` is the associated function `Index::open`, never
+/// the dependency's free `open`, whose `Vec<u8>` formal would otherwise type the `4`.
+#[test]
+fn type_import_path_call_is_the_associated_function() {
+    let tmp = TempDir::new().expect("tempdir");
+    let dep_store = format!(
+        "{DEP_STORE}\nimpl Index {{\n    pub fn open(capacity: usize) -> Index {{\n        Index {{ ranges: Vec::with_capacity(capacity) }}\n    }}\n}}\n\npub fn open(path: Vec<u8>) -> Store {{\n    Store {{ ranges: Vec::new() }}\n}}\n"
+    );
+    let main_rs = dependent_main_rs_with_dep(
+        tmp.path(),
+        &dep_store,
+        r#"
+use lvx_dep::store::Index
+
+fn count(t: usize) -> usize {
+    let mut ix = Index::open(4)
+    ix.scan(t, [78], [79]).len()
+}
+
+fn main() {
+    println("${count(0)}")
+}
+"#,
+    );
+    assert!(main_rs.contains("Index::open(4_usize)"), "{main_rs}");
+    assert!(
+        main_rs.contains("ix.scan(t, vec![78_u8], vec![79_u8])"),
+        "{main_rs}"
     );
 }
