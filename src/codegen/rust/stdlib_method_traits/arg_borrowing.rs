@@ -1,6 +1,6 @@
 //! Whether a call argument is auto-borrowed or expects a Rust `&str` or other reference.
 
-use super::signature_lookup::{lookup_sig};
+use super::signature_lookup::lookup_sig;
 use super::type_predicates::{is_reference_type, is_str_reference};
 use crate::analyzer::{FunctionSignature, OwnershipMode, SignatureRegistry};
 use crate::parser::Type;

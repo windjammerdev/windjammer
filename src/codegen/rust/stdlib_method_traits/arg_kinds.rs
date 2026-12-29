@@ -1,9 +1,7 @@
 //! What kind of argument a method takes: index, capacity, closure, slice or string search, string pattern, or stored value.
 
 use super::arg_borrowing::method_arg_expects_rust_str_ref_qualified;
-use super::signature_lookup::{
-    arg_count, first_arg_ownership, first_arg_type, lookup_sig,
-};
+use super::signature_lookup::{arg_count, first_arg_ownership, first_arg_type, lookup_sig};
 use super::type_predicates::{is_closure_type, is_reference_type, is_str_reference, is_usize_type};
 use crate::analyzer::{OwnershipMode, SignatureRegistry};
 
