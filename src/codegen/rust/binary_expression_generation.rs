@@ -250,49 +250,21 @@ impl<'ast> CodeGenerator<'ast> {
         // TDD FIX: Optimize .len() comparisons to .is_empty()
         // Clippy warns about .len() == 0, .len() != 0, .len() > 0
         // Transform to .is_empty() or !.is_empty()
-        if let Expression::MethodCall {
-            object,
-            method,
-            arguments,
-            ..
-        } = left
-        {
-            if crate::codegen::rust::stdlib_method_traits::method_is_len_like_empty_check(
-                method,
-                self.infer_expression_type(object)
-                    .as_ref()
-                    .and_then(Self::type_to_name)
-                    .as_deref(),
-                &self.signature_registry,
-            ) && arguments.is_empty()
-            {
-                // Check if comparing to 0
-                if let Expression::Literal {
+        if matches!(op, BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Gt)
+            && matches!(
+                right,
+                Expression::Literal {
                     value: Literal::Int(0),
                     ..
-                } = right
-                {
-                    match op {
-                        BinaryOp::Eq => {
-                            // .len() == 0 → .is_empty()
-                            let prev = self.in_field_access_object;
-                            self.in_field_access_object = true;
-                            let obj_str = self.generate_expression(object);
-                            self.in_field_access_object = prev;
-                            return format!("{}.is_empty()", obj_str);
-                        }
-                        BinaryOp::Ne | BinaryOp::Gt => {
-                            // .len() != 0 → !.is_empty()
-                            // .len() > 0 → !.is_empty()
-                            let prev = self.in_field_access_object;
-                            self.in_field_access_object = true;
-                            let obj_str = self.generate_expression(object);
-                            self.in_field_access_object = prev;
-                            return format!("!{}.is_empty()", obj_str);
-                        }
-                        _ => {}
-                    }
                 }
+            )
+        {
+            if let Some(is_zero) = self.lower_comparison_with_zero(left) {
+                return if matches!(op, BinaryOp::Eq) {
+                    is_zero
+                } else {
+                    format!("!{is_zero}")
+                };
             }
         }
 
@@ -1069,9 +1041,12 @@ impl<'ast> CodeGenerator<'ast> {
                         && (self.inferred_borrowed_params.contains(name.as_str())
                             || self.borrowed_iterator_vars.contains(name))
                 }
-                Expression::MethodCall { method, .. } => {
-                    super::rust_stdlib_annotations::is_strip_redundant(method)
-                }
+                Expression::MethodCall {
+                    object,
+                    method,
+                    arguments,
+                    ..
+                } => self.is_identity_call(object, method, arguments),
                 _ => false,
             };
 
@@ -1081,9 +1056,12 @@ impl<'ast> CodeGenerator<'ast> {
                         && (self.inferred_borrowed_params.contains(name.as_str())
                             || self.borrowed_iterator_vars.contains(name))
                 }
-                Expression::MethodCall { method, .. } => {
-                    super::rust_stdlib_annotations::is_strip_redundant(method)
-                }
+                Expression::MethodCall {
+                    object,
+                    method,
+                    arguments,
+                    ..
+                } => self.is_identity_call(object, method, arguments),
                 _ => false,
             };
 

@@ -523,6 +523,9 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
     function: &Expression<'ast>,
     arguments: &[(Option<String>, &'ast Expression<'ast>)],
 ) -> String {
+    if let Some(text) = gen.lower_std_function(func_name, arguments) {
+        return text;
+    }
     let mut func_str = gen.generate_callee_expression(function, func_name);
     // A closure literal in callee position (`x |> |v| ..` => `(|v| ..)(x)`) needs parens.
     if matches!(function, Expression::Closure { .. }) {
@@ -549,17 +552,6 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
             .map(|(m, _)| m)
             .unwrap_or("random");
         func_str = format!("{module}::{rt_method}");
-    }
-
-    // Bare `min(a, b)` on floats → Rust float min (no unqualified `min` in scope).
-    if func_name == "min" && arguments.len() == 2 {
-        use crate::type_inference::FloatType;
-        let lc = gen.float_class_for_binary_operand(arguments[0].1);
-        let rc = gen.float_class_for_binary_operand(arguments[1].1);
-        func_str = match (lc, rc) {
-            (Some(FloatType::F64), _) | (_, Some(FloatType::F64)) => "f64::min".to_string(),
-            _ => "f32::min".to_string(),
-        };
     }
 
     // E0282 turbofish: `Type::new()` → `Type::<T>::new()` when return type provides args.

@@ -78,3 +78,16 @@ fn format_runtime_std_use_still_aliases_log_mod() {
         "non-keyword _mod stems still alias; got {bare}"
     );
 }
+
+#[test]
+fn a_runtime_file_is_renamed_by_its_declaration_only() {
+    // `csv_mod` is declared to be `std::csv`; a stem that only looks like one keeps its name
+    assert!(format_runtime_std_use("csv", "csv_mod", None).contains("csv_mod as csv;"));
+    for stem in ["blend_mod", "wasm_runtime"] {
+        assert!(
+            format_runtime_std_use(stem, stem, None)
+                .contains(&format!("use windjammer_runtime::{stem};\n")),
+            "{stem}"
+        );
+    }
+}

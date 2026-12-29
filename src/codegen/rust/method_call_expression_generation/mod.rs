@@ -5,6 +5,7 @@
 use crate::parser::*;
 
 mod arguments;
+mod callee;
 mod element_closure_params;
 pub(in crate::codegen::rust) use element_closure_params::reference_depth;
 mod finalize;
@@ -58,18 +59,9 @@ impl<'ast> CodeGenerator<'ast> {
             return format!("{base}.to_string()");
         }
         // `.as_str()` is identity in Windjammer (W0012): lower exactly like the receiver alone.
-        if method == "as_str" && arguments.is_empty() {
+        if self.is_identity_call(object, method, arguments) {
             return self.generate_expression(object);
         }
-        if super::rust_stdlib_annotations::is_strip_redundant(method) && arguments.is_empty() {
-            if let Expression::Identifier { name, .. } = object {
-                let is_borrowed = self.inferred_borrowed_params.contains(name.as_str());
-                if is_borrowed {
-                    return self.generate_expression(object);
-                }
-            }
-        }
-
         if arguments.is_empty() {
             let receiver_type = self
                 .infer_type_name(object)

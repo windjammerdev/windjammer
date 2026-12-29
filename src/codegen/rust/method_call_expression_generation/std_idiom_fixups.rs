@@ -2,6 +2,7 @@
 
 use crate::parser::*;
 
+use super::callee::StdMethod;
 use crate::codegen::rust::CodeGenerator;
 
 impl<'ast> CodeGenerator<'ast> {
@@ -9,15 +10,13 @@ impl<'ast> CodeGenerator<'ast> {
     /// `lines().next().unwrap_or("0")` and direct iterator adapters on collections.
     pub(super) fn mc_fix_std_idiom_call(
         &mut self,
+        callee: Option<&StdMethod>,
         object: &Expression<'ast>,
         method: &str,
         arguments: &[(Option<String>, &'ast Expression<'ast>)],
         obj_str: &mut String,
         args: &mut [String],
     ) -> Option<String> {
-        if let Some(lowered) = self.mc_lower_string_vec_contains(object, method, arguments, obj_str, args) {
-            return Some(lowered);
-        }
         if let Some(lowered) = self.mc_lower_text_option_copy(object, method, args, obj_str) {
             return Some(lowered);
         }
@@ -25,22 +24,15 @@ impl<'ast> CodeGenerator<'ast> {
             return Some(lowered);
         }
         // `map_err(|_| "literal")` into a `Result<_, string>`: the error is an owned `String`
-        if method == "map_err" && args.len() == 1 {
-            if let Some((_, Expression::Closure { body: Expression::Literal { value: Literal::String(_), .. }, .. })) = arguments.first() {
-                if args[0].ends_with('"') {
-                    args[0].push_str(".to_string()");
-                }
-            }
-        }
-        // `entry(key)` takes the key by value: a text key that is a borrowed slice becomes an owned `String`
-        if method == "entry" && args.len() == 1 && args[0].chars().all(|c| c.is_alphanumeric() || c == '_') {
-            if let Some((_, key)) = arguments.first() {
-                if matches!(key, Expression::Identifier { .. })
-                    && (self.expression_produces_str_ref(key)
-                        || matches!(key, Expression::Identifier { name, .. } if self.idiom.str_slice_loop_vars.contains(name))
-                        || self.infer_expression_type(key).is_some_and(|t| matches!(&t, Type::Reference(p) if crate::codegen::rust::types::is_windjammer_text_type(p))))
-                {
-                    args[0].push_str(".to_string()");
+        if arguments
+            .iter()
+            .any(|(_, a)| Self::is_closure_of_a_literal_text(a))
+        {
+            for i in self.arguments_giving_owned_text(callee, object, method, arguments) {
+                if let (Some((_, given)), Some(arg)) = (arguments.get(i), args.get_mut(i)) {
+                    if Self::is_closure_of_a_literal_text(given) && arg.ends_with('"') {
+                        arg.push_str(".to_string()");
+                    }
                 }
             }
         }
@@ -62,7 +54,18 @@ impl<'ast> CodeGenerator<'ast> {
         // `Option<&T>` type, in `idiom_lowering::lower_option_default_and_cmp`.
         // `opt.unwrap_or("lit")` on an `Option<&str>` (`lines().next()`, `split(..).next()`): the default
         // stays `&str`; coercing the literal to an owned `String` is a type error there.
-        if method == "unwrap_or" && args.len() == 1 {
+        let literal_default = matches!(
+            arguments,
+            [(
+                _,
+                Expression::Literal { .. }
+                    | Expression::Unary {
+                        op: UnaryOp::Ref,
+                        ..
+                    }
+            )]
+        );
+        if args.len() == 1 && literal_default && self.is_payload_default(object, method) {
             if let Some((_, Expression::Literal { value: Literal::String(_), .. })) = arguments.first() {
                 let recv_is_str_ref = obj_str.contains(".lines()")
                     || obj_str.contains(".split_whitespace()")
@@ -86,15 +89,8 @@ impl<'ast> CodeGenerator<'ast> {
         }
         // `strings.chars(t).collect()`: the runtime returns the pieces as a `Vec`, which is
         // not an iterator; the interpreter's value is.
-        if method == "collect" && args.is_empty() {
-            if let Expression::MethodCall { object: module, method: producer, .. } = object {
-                if matches!(&**module, Expression::Identifier { name, .. } if name == "strings")
-                    && matches!(producer.as_str(), "chars" | "split" | "split_lines" | "split_whitespace")
-                    && !obj_str.ends_with(".into_iter()")
-                {
-                    obj_str.push_str(".into_iter()");
-                }
-            }
+        if callee.is_some_and(|c| self.gathers_a_returned_collection(c, object)) {
+            obj_str.push_str(".into_iter()");
         }
         let inferred_receiver_ty = self.infer_expression_type(object);
         // Direct iteration: `v.map(f)` / `v.filter(p)` on a collection is `v.iter().map(f)` in Rust
@@ -204,45 +200,26 @@ impl<'ast> CodeGenerator<'ast> {
         known_slice.then(|| obj_str.to_string())
     }
 
-    /// `Vec<string>.contains(x)` with a text argument (`&str` formal, literal, `String`): `Vec<String>::contains`
-    /// only accepts `&String`, so compare elements by value: `v.iter().any(|m| *m == *x)`.
-    fn mc_lower_string_vec_contains(
-        &self,
-        object: &Expression<'ast>,
-        method: &str,
-        arguments: &[(Option<String>, &'ast Expression<'ast>)],
-        obj_str: &str,
-        args: &[String],
-    ) -> Option<String> {
-        if method != "contains" || arguments.len() != 1 || args.len() != 1 {
-            return None;
+    fn is_closure_of_a_literal_text(e: &Expression<'_>) -> bool {
+        matches!(
+            e,
+            Expression::Closure {
+                body: Expression::Literal {
+                    value: Literal::String(_),
+                    ..
+                },
+                ..
+            }
+        )
+    }
+
+    /// The value behind a borrow, from the text of an argument printed for a `&T` parameter.
+    pub(super) fn place_behind_borrow(printed: &str) -> &str {
+        let mut place = printed.trim();
+        while let Some(rest) = place.strip_prefix('&') {
+            place = rest.trim_start();
         }
-        let recv_ty = self.infer_expression_type(object)?;
-        if !self.type_is_string_element_vec(&recv_ty) {
-            return None;
-        }
-        let arg_expr = arguments[0].1;
-        let arg_is_text = matches!(arg_expr, Expression::Literal { value: crate::parser::Literal::String(_), .. })
-            || self.infer_expression_type(arg_expr).is_some_and(|t| {
-                crate::codegen::rust::types::is_windjammer_text_type(
-                    crate::codegen::rust::collection_detection::peel_type_reference(&t),
-                )
-            });
-        if !arg_is_text {
-            return None;
-        }
-        let mut x = args[0].trim();
-        while let Some(rest) = x.strip_prefix('&') {
-            x = rest.trim_start();
-        }
-        let x = x.strip_suffix(".to_string()").unwrap_or(x);
-        // A list literal (or a local holding one) is an array of `&str`: its elements are slices, so both sides
-        // are compared as `str`. A `Vec<String>` holds `String` elements: `*m` is the `String`.
-        let slice_elements = matches!(object, Expression::Array { .. }) || matches!(recv_ty, Type::Array(..));
-        if slice_elements {
-            return Some(format!("{obj_str}.iter().any(|m| **m == *{x})"));
-        }
-        Some(format!("{obj_str}.iter().any(|m| *m == *{x})"))
+        place.strip_suffix(".to_string()").unwrap_or(place)
     }
 
     /// The owned copy of a borrowed view passed to an owned slot (`toks.push(s[i..j])` into `Vec<string>`), when the
@@ -312,23 +289,15 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// `it.next()` where `it` was bound to a `lines()` / `split(..)` / `split_whitespace()` iterator.
-    fn receiver_is_text_iterator_next(&self, object: &Expression<'ast>) -> bool {
+    pub(super) fn receiver_is_text_iterator_next(&self, object: &Expression<'ast>) -> bool {
         let Expression::MethodCall { object: inner, method, .. } = object else {
             return false;
         };
-        if method != "next" {
-            return false;
-        }
-        match &**inner {
-            Expression::Identifier { name, .. } => self.idiom.text_iterator_locals.contains(name),
-            Expression::MethodCall { method: m, .. } => {
-                matches!(m.as_str(), "lines" | "split" | "split_whitespace")
-            }
-            _ => false,
-        }
+        let text_iterator_local = matches!(&**inner, Expression::Identifier { name, .. } if self.idiom.text_iterator_locals.contains(name));
+        (text_iterator_local && self.hands_back_item(method)) || self.option_of_text_piece(object)
     }
 
-    fn receiver_text_is_iterator(obj_str: &str) -> bool {
+    pub(super) fn receiver_text_is_iterator(obj_str: &str) -> bool {
         const ITER_SUFFIXES: &[&str] = &[
             ".iter()", ".iter_mut()", ".into_iter()", ".chars()", ".bytes()", ".lines()",
             ".keys()", ".values()", ".drain(..)", ".split_whitespace()",

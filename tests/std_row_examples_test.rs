@@ -113,7 +113,7 @@ fn examples() -> Vec<Case> {
             let e = row.example.as_ref()?;
             // unsupported on a target: its only rule says so (a row with a guarded rule and an `unsupported` fallback, like
             // `parse`, works for the types its guards name)
-            let unsupported = Target::ALL
+            let unsupported = Target::PORTABLE
                 .into_iter()
                 .filter_map(|t| match row.rules(t) {
                     [Rule::Unsupported(why)] => Some((t, why.clone())),
@@ -273,6 +273,8 @@ fn unsupported_rows_are_the_pinned_list_and_are_refused_with_their_reason() {
             let (name, backend) = match t {
                 Target::Js => ("js", "javascript"),
                 Target::Go => ("go", "go"),
+                // the examples run as compiled Rust too, and a row has no `unsupported` rule there
+                Target::Rust => continue,
             };
             let d = dir.path().join(format!("{}_{name}", c.id.replace("::", "_")));
             std::fs::create_dir_all(&d).unwrap();

@@ -10,8 +10,8 @@
 
 use crate::parser::ast::core::Item;
 use crate::parser::Type;
-use crate::stdlib_surface::lowering::{LoweringTable, RawDecorator, RawMethod, RawTrait};
-use std::collections::BTreeMap;
+use crate::stdlib_surface::lowering::{LoweringTable, RawDecorator, RawMethod, RawTrait, Target};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 const SURFACE: &str = include_str!("../../std/rust_core.wji");
@@ -122,6 +122,15 @@ struct Inner {
     traits: BTreeMap<String, TraitChunk>,
     /// The enumerable methods every sequence has (`std/enumerable.wj`, trait `Enumerable<T>`), by method name.
     enumerable: OnceLock<BTreeMap<String, Entry>>,
+    /// Every declared method name with its declarations (a line scan, nothing is parsed).
+    method_names: OnceLock<BTreeMap<String, NamedMethods>>,
+}
+
+/// The declarations of one method name: the traits, and the decorators written on any of them.
+#[derive(Debug, Default)]
+struct NamedMethods {
+    traits: Vec<String>,
+    decorators: BTreeSet<String>,
 }
 
 /// The parsed surface, keyed by (type, method). Cloning shares the parse.
@@ -156,7 +165,13 @@ impl From<SurfaceRepr> for CoreSurface {
             let chunk = TraitChunk::new(trait_lines, text, rows_only.contains(&n));
             (n, chunk)
         });
-        CoreSurface { inner: Arc::new(Inner { traits: traits.collect(), enumerable: OnceLock::new() }) }
+        CoreSurface {
+            inner: Arc::new(Inner {
+                traits: traits.collect(),
+                enumerable: OnceLock::new(),
+                method_names: OnceLock::new(),
+            }),
+        }
     }
 }
 
@@ -211,7 +226,13 @@ impl CoreSurface {
         for (name, chunk) in split_traits(rows, examples, true) {
             assert!(traits.insert(name.clone(), chunk).is_none(), "{ROWS_PATH}: `trait {name}` is declared in {SURFACE_PATH} too");
         }
-        CoreSurface { inner: Arc::new(Inner { traits, enumerable: OnceLock::new() }) }
+        CoreSurface {
+            inner: Arc::new(Inner {
+                traits,
+                enumerable: OnceLock::new(),
+                method_names: OnceLock::new(),
+            }),
+        }
     }
 
     fn enumerable(&self) -> &BTreeMap<String, Entry> {
@@ -220,6 +241,51 @@ impl CoreSurface {
             collect_entries(ENUMERABLE, "std/enumerable.wj", &mut table);
             table.into_values().flatten().collect()
         })
+    }
+
+    fn method_names(&self) -> &BTreeMap<String, NamedMethods> {
+        self.inner.method_names.get_or_init(|| {
+            let mut names: BTreeMap<String, NamedMethods> = BTreeMap::new();
+            for (trait_name, chunk) in &self.inner.traits {
+                let mut above: Vec<String> = Vec::new();
+                for line in chunk.text.lines().map(str::trim) {
+                    let word = |text: &str| {
+                        text.chars()
+                            .take_while(|c| c.is_alphanumeric() || *c == '_')
+                            .collect::<String>()
+                    };
+                    if let Some(decorator) = line.strip_prefix('@') {
+                        above.push(word(decorator));
+                    } else if let Some(method) = line.strip_prefix("fn ") {
+                        let named = names.entry(word(method)).or_default();
+                        named.traits.push(trait_name.clone());
+                        named.decorators.extend(above.drain(..));
+                    }
+                }
+            }
+            names
+        })
+    }
+
+    /// Whether any std type declares a method of this name: asked before a receiver's type is inferred, which walks the whole
+    /// call chain. It decides nothing by itself.
+    pub fn declares_method(&self, method: &str) -> bool {
+        self.method_names().contains_key(method)
+    }
+
+    /// Whether a declaration of a method of this name carries a rule for `target` (as cheap, and as undecided, as
+    /// [`Self::declares_method`]).
+    pub fn has_rule(&self, target: Target, method: &str) -> bool {
+        self.method_names()
+            .get(method)
+            .is_some_and(|m| m.decorators.contains(target.decorator()))
+    }
+
+    /// The std types that declare `method`, in name order (`collect`: the iterator alone).
+    pub fn declarers(&self, method: &str) -> &[String] {
+        self.method_names()
+            .get(method)
+            .map_or(&[], |m| m.traits.as_slice())
     }
 
     /// The declared entry of `type_name::method`.
@@ -515,6 +581,8 @@ pub fn surface_type_name(receiver: &Type) -> Option<&'static str> {
 
 /// The surface type whose methods are the iterator adapters (`map`, `filter`, ..).
 pub const ITERATOR: &str = crate::type_classification::ITERATOR_TYPE_NAME;
+/// The surface type that declares what only an iterator read from both ends has (`next_back`).
+pub const DOUBLE_ENDED_ITERATOR: &str = "DoubleEndedIterator";
 
 /// The surface types whose one type parameter is an element (`Vec<T>`, `Iterator<T>`, the sets).
 const ELEMENT_CONTAINERS: [&str; 6] = ["Vec", "VecDeque", "HashSet", "BTreeSet", "Iterator", "List"];
@@ -554,9 +622,27 @@ pub fn self_type(type_name: &str, generics: &[String]) -> Type {
 
 /// The surface type a receiver type names, with its type arguments (`&Vec<int>` -> `Vec`, `[int]`).
 fn head(receiver: &Type) -> Option<(&'static str, Vec<Type>)> {
-    const NAMES: [&str; 19] = [
-        "Vec", "VecDeque", "HashMap", "BTreeMap", "HashSet", "BTreeSet", "Option", "Result", "String", "Iterator", "List", "JoinHandle", "Task",
-        "Sender", "Receiver", "thread", "sync", "Duration", "Instant",
+    const NAMES: [&str; 20] = [
+        "Vec",
+        "VecDeque",
+        "HashMap",
+        "BTreeMap",
+        "HashSet",
+        "BTreeSet",
+        "Option",
+        "Result",
+        "String",
+        "Iterator",
+        "List",
+        "JoinHandle",
+        "Task",
+        "Sender",
+        "Receiver",
+        "thread",
+        "sync",
+        "Duration",
+        "Instant",
+        DOUBLE_ENDED_ITERATOR,
     ];
     // Windjammer's `List<T>` (the enumerable methods' result) is the surface's `Vec<T>`; the `thread` module's
     // functions are declared on the surface trait `Thread` (`thread` is a keyword, so it cannot name a trait).

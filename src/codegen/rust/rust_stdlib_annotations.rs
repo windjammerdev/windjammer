@@ -9,13 +9,6 @@
 /// The Rust codegen strips these calls to avoid redundant conversions.
 const STRIP_REDUNDANT: &[&str] = &["as_str"];
 
-/// Windjammer syntax sugar methods that desugar to different Rust patterns:
-/// - `substring(start, end)` -> `[start..end]`
-/// - `slice(start, end)` -> `[start..end]`
-/// - `reversed()` -> `rev().collect()`
-/// - `enumerate()` -> `iter().enumerate()`
-const DESUGARED: &[&str] = &["substring", "slice", "reversed", "enumerate"];
-
 pub fn is_strip_redundant(method: &str) -> bool {
     STRIP_REDUNDANT.contains(&method)
 }

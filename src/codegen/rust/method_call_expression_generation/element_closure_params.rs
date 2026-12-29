@@ -23,7 +23,7 @@ pub(in crate::codegen::rust) struct BoundParams {
     depths: Vec<(String, Option<usize>)>,
 }
 
-fn is_iterator(t: &Type) -> bool {
+pub(super) fn is_iterator(t: &Type) -> bool {
     surface_type_name(t).is_some_and(|head| head.eq(ITERATOR))
 }
 

@@ -101,7 +101,7 @@ pub(super) fn append_runtime_exported_type_uses(
 /// `net` → `platform::native::net`).
 ///
 /// Item paths (`async_runtime::sleep_ms_blocking`) import the item directly.
-/// Bare `_mod`/`_runtime` stems alias to the WJ name unless that name is a Rust keyword
+/// A runtime file declared under another WJ name is aliased to that name unless it is a Rust keyword
 /// (`async_runtime` → never `as async`; use a glob so item names stay in scope).
 pub fn format_runtime_std_use(module_name: &str, rust_stem: &str, alias: Option<&str>) -> String {
     let rust_import = format!("windjammer_runtime::{rust_stem}");
@@ -119,12 +119,7 @@ pub fn format_runtime_std_use(module_name: &str, rust_stem: &str, alias: Option<
         // `use std::async_runtime::sleep_ms_blocking` → item import (no keyword alias).
         return format!("use {rust_import}{rest};\n");
     }
-    let renamed = rust_stem.ends_with("_mod") || rust_stem.ends_with("_runtime");
-    if renamed {
-        let original_name = rust_stem
-            .strip_suffix("_mod")
-            .or_else(|| rust_stem.strip_suffix("_runtime"))
-            .unwrap_or(rust_stem);
+    if let Some(original_name) = SignatureRegistry::renamed_runtime_module(rust_stem) {
         if rust_ident_is_keyword(original_name) {
             // Glob keeps `sleep_ms_blocking` in scope without `as async`.
             return format!("use {rust_import}::*;\n");

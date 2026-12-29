@@ -42,6 +42,30 @@ impl SignatureRegistry {
         self.layers().find_map(|reg| reg.overloads.0.get(key)).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether a type that `is_known` refuses declares a method named `method`, on this layer or one below. It says that a bare
+    /// name is ambiguous and gives no signature: no call is resolved by it.
+    pub fn another_type_declares_method(
+        &self,
+        method: &str,
+        is_known: impl Fn(&str) -> bool,
+    ) -> bool {
+        self.layers().any(|reg| {
+            reg.method_index
+                .get(method)
+                .into_iter()
+                .flatten()
+                .any(|key| {
+                    let owner = key.rsplit_once("::").map_or("", |(owner, _)| {
+                        crate::type_classification::type_name_leaf(owner)
+                    });
+                    reg.signatures
+                        .get(key)
+                        .is_some_and(|sig| sig.has_self_receiver)
+                        && !is_known(owner)
+                })
+        })
+    }
+
     /// Index `Type::method` under `method`; buckets stay sorted so "first homonym" is deterministic.
     /// True when [`Self::add_function`]`(name, sig)` would leave this registry unchanged: this layer already
     /// holds exactly `sig` under `name` and `name` is in the method index.

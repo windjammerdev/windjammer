@@ -34,9 +34,11 @@ pub trait Vec<T> {
     fn from(items: Vec<T>) -> Vec<T>;
     @js(emit = "BigInt({self}.length)")
     @go(emit = "uint(len({self}))")
+    @rust(emit = "{self}.is_empty()", when = "vs_zero")
     @example(given = "let v: Vec<i32> = [1, 2, 3]", src = "v.len()", expect = "3")
     fn len(self) -> usize;
     @internal(reason = "removed spelling (ADR-0039 R085, a storage detail): declared for the Rust backend")
+    @rust(emit = "{self}.is_empty()", when = "vs_zero")
     fn capacity(self) -> usize;
     @js(emit = "({self}.length === 0)")
     @go(emit = "(len({self}) == 0)")
@@ -102,6 +104,8 @@ pub trait Vec<T> {
     @js(emit = "{self}.some((x) => $eq(x, {value}))")
     @go(emit = "wjContains({self}, {value})", when = "elem_prim")
     @go(emit = "wjContainsEq({self}, {value})")
+    @rust(emit = "{self}.iter().any(|m| **m == *{value})", when = "elem_str")
+    @rust(emit = "{self}.iter().any(|m| *m == *{value})", when = "elem_text")
     @example(given = "let v: Vec<i32> = [1, 2]", src = "v.contains(2)", expect = "true")
     fn contains(self, value: &T) -> bool;
     @js(emit = "({self}.length = 0)")
@@ -130,6 +134,9 @@ pub trait Vec<T> {
     @go(emit = "wjReverseInPlace({self})")
     @example(given = "let mut v: Vec<i32> = [1, 2]; v.reverse()", src = "v.get(0).unwrap_or(0)", expect = "2")
     fn reverse(&mut self);
+    @internal(reason = "removed spelling (`xs.rev()` is the canonical one): declared for the Rust backend")
+    @rust(emit = "{self}.into_iter().rev().collect::<Vec<_>>()")
+    fn reversed(self) -> Vec<T>;
     @js(emit = "$dedup({self})")
     @go(emit = "wjDedup({&self})")
     @example(given = "let mut v: Vec<i32> = [1, 1, 2]; v.dedup()", src = "v.len()", expect = "2")
@@ -404,6 +411,8 @@ pub trait Iterator<T> {
     fn collect(self) -> Vec<T>;
 }
 
+// A deque is a list with two ends: a call on one is lowered by the list's row.
+@adapts(to = "Vec")
 pub trait VecDeque<T> {
     fn new() -> VecDeque<T>;
     fn clone(self) -> VecDeque<T>;
@@ -446,6 +455,7 @@ pub trait HashMap<K, V> {
     fn clone(self) -> HashMap<K, V>;
     @js(emit = "BigInt({self}.size)")
     @go(emit = "uint(len({self}))")
+    @rust(emit = "{self}.is_empty()", when = "vs_zero")
     @example(given = "let mut m: HashMap<i32, i32> = HashMap::new(); m.insert(1, 10); m.insert(2, 20)", src = "m.len()", expect = "2")
     fn len(self) -> usize;
     @js(emit = "({self}.size === 0)")
@@ -487,6 +497,7 @@ pub trait HashMap<K, V> {
 }
 
 @js(requires = "key_prim", reason = "HashMap/HashSet key type `{K}` (only integer, string, char and bool keys)")
+@adapts(to = "HashMap")
 pub trait BTreeMap<K, V> {
     @js(emit = "new Map()")
     @go(emit = "{R.go}{{}}")
@@ -516,6 +527,7 @@ pub trait HashSet<T> {
     fn clone(self) -> HashSet<T>;
     @js(emit = "BigInt({self}.size)")
     @go(emit = "uint(len({self}))")
+    @rust(emit = "{self}.is_empty()", when = "vs_zero")
     @example(given = "let mut s: HashSet<i32> = HashSet::new(); s.insert(1); s.insert(2)", src = "s.len()", expect = "2")
     fn len(self) -> usize;
     @js(emit = "({self}.size === 0)")
@@ -540,6 +552,7 @@ pub trait HashSet<T> {
     fn clear(&mut self);
 }
 
+@adapts(to = "HashSet")
 pub trait BTreeSet<T> {
     @js(emit = "new Set()")
     @go(emit = "{R.go}{{}}")
@@ -691,9 +704,10 @@ pub trait Result<T, E> {
 // its target from the expected type: `ok_int`, `ok_f32`, `ok_f64` and `ok_bool` select on the `Ok` type of the result, and
 // `{O.lo}`, `{O.hi}`, `{O.wide}`, `{O.go}` are facts about an integer one. A row marked `@internal` is not a spelling a
 // program writes: `clone` is a copy and `x[a..b]` an index before any emitter sees them. The spellings ADR-0039 removed
-// (`to_owned`, `as_str`, `into_string`, `substring`, `as_bytes`, `to_ascii_uppercase`, ...) have no row: a portable backend
-// refuses them; `push_str` and `capacity` stay declared for the Rust side (the receiver-mode check reads them) and are
-// `unsupported` on the portable targets.
+// (`to_owned`, `into_string`, `as_bytes`, `to_ascii_uppercase`, ...) have no row: a portable backend refuses them. `as_str`
+// and `substring` are removed too, but the Rust backend lowers them (`@rust`), so they are `@internal` rows; `push_str` and
+// `capacity` stay declared for the Rust side (the receiver-mode check reads them) and are `unsupported` on the portable
+// targets.
 @owner(names = "string")
 pub trait String {
     @js(emit = "\"\"")
@@ -712,10 +726,12 @@ pub trait String {
     fn clone(self) -> String;
     @js(emit = "BigInt($strlen({self}))")
     @go(emit = "uint(len({self}))")
+    @rust(emit = "{self}.is_empty()", when = "vs_zero")
     @example(given = "let s = \"héllo\"", src = "s.len()", expect = "6")
     fn len(self) -> usize;
     @js(unsupported = "capacity is a storage detail, not part of the portable string surface (ADR-0039 R056)")
     @go(unsupported = "capacity is a storage detail, not part of the portable string surface (ADR-0039 R056)")
+    @rust(emit = "{self}.is_empty()", when = "vs_zero")
     @example(given = "let s = \"abc\"", src = "s.capacity() >= 3", expect = "true")
     fn capacity(self) -> usize;
     @js(emit = "({self}.length === 0)")
@@ -832,6 +848,12 @@ pub trait String {
     @go(emit = "wjStrReplace({self}, {pattern:str}, {replacement:str})")
     @example(given = "let s = \"hello\"", src = "s.replace(\"l\", \"L\")", expect = "heLLo")
     fn replace(self, pattern: &str, replacement: &str) -> String;
+    @internal(reason = "removed spelling (ADR-0039 R053: `s[a..b]`): declared for the Rust backend")
+    @rust(emit = "{self}[{start}..{end}]")
+    fn substring(self, start: usize, end: usize) -> &str;
+    @internal(reason = "removed spelling (ADR-0039 R051): one string type, so the call is its receiver; declared for the Rust backend")
+    @rust(emit = "{self}")
+    fn as_str(self) -> String;
 }
 
 // `char` methods (the receiver is a `char`; checked against rustc on `char`). Lowering rows as for `String` above. A
@@ -924,6 +946,24 @@ pub trait Sync {
 // `Thread` because `thread` is a keyword.
 pub trait Thread {
     fn spawn<T>(f: fn() -> T) -> JoinHandle<T>;
+}
+
+// What only an iterator that is read from both ends has.
+pub trait DoubleEndedIterator<T> {
+    @internal(reason = "removed spelling (ADR-0039 R023): declared for the Rust backend, which reads that it hands back an item, as `rev().next()` does")
+    fn next_back(&mut self) -> Option<T>;
+}
+
+// The `std::cmp` functions, declared on `Cmp` (the module's name). Rust's own take a type with a total order only, so on
+// floats the call is the float type's function, which is what the interpreter computes.
+@owner(names = "std::cmp")
+pub trait Cmp {
+    @internal(reason = "no portable lowering yet: declared for the Rust backend")
+    @rust(emit = "{R.rust}::min({a}, {b})", when = "r_float")
+    fn min<T>(a: T, b: T) -> T;
+    @internal(reason = "no portable lowering yet: declared for the Rust backend")
+    @rust(emit = "{R.rust}::max({a}, {b})", when = "r_float")
+    fn max<T>(a: T, b: T) -> T;
 }
 
 // `std::time::Duration` and `Instant` are the standard library's own types in compiled code and in the interpreter
