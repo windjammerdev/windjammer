@@ -294,36 +294,42 @@ impl SignatureRegistry {
         self.trait_impl_method_keys.insert(key);
     }
 
-    /// Record that `ty` has an `impl` of `trait_name`, or, for a trait, that it requires it.
-    pub fn record_trait_of(&mut self, ty: &str, trait_name: &str) {
-        let leaf = |path: &str| {
-            let base = path.split('<').next().unwrap_or(path);
-            base.rsplit("::").next().unwrap_or(base).trim().to_string()
-        };
-        self.type_traits
-            .entry(leaf(ty))
-            .or_default()
-            .insert(leaf(trait_name));
+    /// Take over what `other` knows of the types and impls it declares.
+    pub(super) fn merge_declared_facts(&mut self, other: &Self) {
+        let of_trait = other.impl_method_traits.iter();
+        self.impl_method_traits
+            .extend(of_trait.map(|(k, v)| (k.clone(), v.clone())));
+        self.type_facts.merge_from(&other.type_facts);
+        self.overloads.extend_from(&other.overloads);
+        self.dependency.merge_from(&other.dependency);
+        self.inherent_method_keys
+            .extend(other.inherent_method_keys.iter().cloned());
     }
 
-    /// [`Self::record_trait_of`] for every impl and trait among `items`, nested modules included.
-    pub fn record_traits_of(&mut self, items: &[crate::parser::Item<'_>]) {
-        use crate::parser::Item;
+    /// Record that `ty` has an `impl` of `trait_name`, or, for a trait, that it requires it.
+    pub fn record_trait_of(&mut self, ty: &str, trait_name: &str) {
+        self.type_facts.record_trait_of(ty, trait_name);
+    }
+
+    /// Record the traits and variants that `items` declare, nested modules included.
+    pub fn record_type_facts(&mut self, items: &[crate::parser::Item<'_>]) {
         for item in items {
-            match item {
-                Item::Impl { block, .. } => {
-                    let of = block.trait_name.iter();
-                    of.for_each(|t| self.record_trait_of(&block.type_name, t));
-                }
-                Item::Trait { decl, .. } => {
-                    decl.supertraits
-                        .iter()
-                        .for_each(|t| self.record_trait_of(&decl.name, t));
-                }
-                Item::Mod { items, .. } => self.record_traits_of(items),
-                _ => {}
+            self.type_facts.record(item);
+            if let crate::parser::Item::Mod { items, .. } = item {
+                self.record_type_facts(items);
             }
         }
+    }
+
+    /// The declared type of `field` (`0` of a tuple variant) of the enum variant at `path`.
+    pub fn variant_field(&self, path: &str, field: &str) -> Option<&crate::parser::Type> {
+        self.layers()
+            .find_map(|reg| reg.type_facts.variant_field(path, field))
+    }
+
+    /// `path` names a variant of an enum this registry knows.
+    pub fn is_variant(&self, path: &str) -> bool {
+        self.layers().any(|reg| reg.type_facts.is_variant(path))
     }
 
     /// The trait an impl method `Type::method` implements, as its `impl Trait for Type` declares it.

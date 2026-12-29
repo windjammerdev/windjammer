@@ -105,6 +105,8 @@ pub enum OpenTy {
     ResultOf(String),
     /// The field of a struct or the part of a tuple.
     Field(Box<OpenTy>, String),
+    /// The field of the enum variant at this path (`0` of a tuple variant).
+    VariantField(String, String),
     /// What the method returns.
     Method(Box<OpenTy>, String),
     /// What indexing or iterating gives.

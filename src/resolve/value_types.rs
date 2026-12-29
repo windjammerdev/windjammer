@@ -7,6 +7,7 @@ use super::def::{DefId, DefKind};
 use super::lookup::Found;
 use super::prelude::{constructor, is_prelude_type};
 use super::res::{OpenTy, ReceiverTy};
+use super::uses::{Binding, UseDecl};
 use crate::parser::ast::core::{EnumVariantData, FunctionDecl, Parameter};
 use crate::parser::ast::types::TypeParam;
 use crate::parser::Type;
@@ -122,6 +123,33 @@ pub(super) struct Scope {
     params: HashMap<String, Ty>,
     /// `type` aliases followed so far (an alias of itself ends).
     aliases: usize,
+}
+
+/// What a pattern's variant holds.
+pub(super) enum Held {
+    /// The payloads with their field names (none in a tuple variant).
+    Known(Vec<(String, Ty)>),
+    /// What the variant at this path declares in another file.
+    Declared(String),
+}
+
+impl Held {
+    pub(super) fn placed(&self, i: usize) -> Ty {
+        match self {
+            Held::Known(held) => held.get(i).map_or(Ty::Unknown, |(_, t)| t.clone()),
+            Held::Declared(path) => Ty::Open(OpenTy::VariantField(path.clone(), i.to_string())),
+        }
+    }
+
+    pub(super) fn named(&self, field: &str) -> Ty {
+        match self {
+            Held::Known(held) => {
+                let of_field = held.iter().find(|(n, _)| n == field);
+                of_field.map_or(Ty::Unknown, |(_, t)| t.clone())
+            }
+            Held::Declared(path) => Ty::Open(OpenTy::VariantField(path.clone(), field.to_string())),
+        }
+    }
 }
 
 /// The declaration a call names, while the call's arguments fix its type parameters.
@@ -348,6 +376,16 @@ impl Types<'_, '_> {
         }
     }
 
+    /// The path `segs` stands for when a `use` of `module` names its first segment. The resolver's own answer for a path
+    /// outside the program ends at the first module it was not given.
+    pub(super) fn imported(&self, module: DefId, segs: &[String]) -> Option<Vec<String>> {
+        let (first, rest) = segs.split_first()?;
+        let mut uses = self.c.modules.get(&module)?.uses.iter();
+        let named = |u: &&UseDecl| u.binding == Binding::Named(first.clone());
+        let path = uses.rfind(named)?.segments.iter();
+        Some(path.chain(rest).cloned().collect())
+    }
+
     pub(super) fn named(&self, scope: &Scope, name: &str, args: &[Type]) -> Ty {
         if name == "Self" {
             return scope.this.clone();
@@ -395,11 +433,15 @@ impl Types<'_, '_> {
                 },
                 _ => Ty::Unknown,
             },
-            [Found::External(path)] if path.len() > 1 => match path.last() {
-                Some(leaf) if path[0] == "std" => core(leaf),
-                Some(leaf) => Ty::Open(OpenTy::Named(leaf.clone())),
-                None => Ty::Unknown,
-            },
+            [Found::External(path)] if path.len() > 1 => {
+                let written = self.imported(module, &segs).unwrap_or(segs);
+                match written.last() {
+                    // the module stays: `std::sync::mpsc::Receiver` is not the `Receiver` of `std::sync`
+                    Some(_) if path[0] == "std" => core(&written.join("::")),
+                    Some(leaf) => Ty::Open(OpenTy::Named(leaf.clone())),
+                    None => Ty::Unknown,
+                }
+            }
             // a lone name: the prelude's, else a type parameter of the function that declares it or an undeclared type
             _ if segs.len() == 1 && is_prelude_type(name) => core(name),
             _ => Ty::Unknown,
@@ -454,33 +496,39 @@ impl Types<'_, '_> {
         }
     }
 
-    /// What `name` of `Name(..)` in a pattern holds, matched against a value of type `value`: the payloads with their
-    /// field names (`Some(x)` holds what the option holds, `Shape::Circle(c)` what the enum's variant declares).
-    pub(super) fn payload(&self, value: &Ty, name: &str) -> Vec<(String, Ty)> {
+    /// What `name` of `Name(..)` in a pattern holds, matched against a value of type `value` (`Some(x)` holds what the
+    /// option holds, `Shape::Circle(c)` what the enum's variant declares).
+    pub(super) fn payload(&self, scope: &Scope, value: &Ty, name: &str) -> Held {
         match value {
             Ty::Core(_, args) => {
                 let slot = constructor(name).and_then(|(_, slot)| slot);
-                slot.and_then(|i| args.get(i))
-                    .map(|t| (String::new(), t.clone()))
-                    .into_iter()
-                    .collect()
+                let held = slot.and_then(|i| args.get(i));
+                Held::Known(
+                    held.map(|t| (String::new(), t.clone()))
+                        .into_iter()
+                        .collect(),
+                )
             }
             Ty::Open(o) if constructor(name).is_some_and(|(_, slot)| slot == Some(0)) => {
-                vec![(
-                    String::new(),
-                    Ty::Open(OpenTy::Payload(Box::new(o.clone()))),
-                )]
+                let held = Ty::Open(OpenTy::Payload(Box::new(o.clone())));
+                Held::Known(vec![(String::new(), held)])
             }
             Ty::Def(d, args) => {
                 let leaf = name.rsplit("::").next().unwrap_or(name);
                 let scope = self.declaration_scope(*d, args);
                 let declared = self.variant_payload(*d, leaf);
-                declared
-                    .iter()
-                    .map(|(n, t)| (n.clone(), self.written(&scope, t)))
-                    .collect()
+                let written = |(n, t): &(String, Type)| (n.clone(), self.written(&scope, t));
+                Held::Known(declared.iter().map(written).collect())
             }
-            _ => Vec::new(),
+            // the pattern names the enum, whatever the value is
+            _ => match name.rsplit_once("::") {
+                Some((owner, leaf)) => match self.named(scope, owner, &[]) {
+                    Ty::Open(OpenTy::Named(owner)) => Held::Declared(format!("{owner}::{leaf}")),
+                    of @ Ty::Def(..) => self.payload(scope, &of, name),
+                    _ => Held::Known(Vec::new()),
+                },
+                None => Held::Known(Vec::new()),
+            },
         }
     }
 

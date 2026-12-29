@@ -140,6 +140,12 @@ pub type ReceiverTypes = HashMap<usize, String>;
 pub type TypeAliases = Arc<HashMap<String, (Vec<String>, Type)>>;
 
 impl<'ast> AnalyzedFunction<'ast> {
+    /// The receiver types of the file whose functions `analyzed` are.
+    pub fn receiver_types_of(analyzed: &[Self]) -> Arc<ReceiverTypes> {
+        let any = analyzed.first();
+        any.map(|f| f.receiver_types.clone()).unwrap_or_default()
+    }
+
     /// The registry name of the type of `receiver`, the receiver of a method call in the body.
     pub fn receiver_type(&self, receiver: &Expression<'_>) -> Option<&str> {
         let at = receiver as *const Expression<'_> as usize;

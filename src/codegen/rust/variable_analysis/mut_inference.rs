@@ -451,21 +451,27 @@ impl<'ast> CodeGenerator<'ast> {
                 if let Expression::Identifier { name, .. } = &**object {
                     if name == var_name {
                         // PRIORITY 1: Type-qualified SignatureRegistry lookup
-                        let type_name = self
-                            .current_function_params
-                            .iter()
-                            .find(|p| p.name == var_name)
-                            .and_then(|p| match &p.type_ {
-                                crate::parser::Type::Custom(name) => Some(name.clone()),
-                                crate::parser::Type::Parameterized(name, _) => Some(name.clone()),
-                                _ => None,
-                            })
-                            .or_else(|| {
-                                self.local_var_types
-                                    .get(var_name)
-                                    .and_then(Self::type_to_name)
-                            })
-                            .or_else(|| self.infer_local_var_type_from_body(var_name));
+                        let at = &**object as *const Expression as usize;
+                        let declared = self.receiver_types.get(&at).cloned();
+                        let by_form = || {
+                            self.current_function_params
+                                .iter()
+                                .find(|p| p.name == var_name)
+                                .and_then(|p| match &p.type_ {
+                                    crate::parser::Type::Custom(name) => Some(name.clone()),
+                                    crate::parser::Type::Parameterized(name, _) => {
+                                        Some(name.clone())
+                                    }
+                                    _ => None,
+                                })
+                                .or_else(|| {
+                                    self.local_var_types
+                                        .get(var_name)
+                                        .and_then(Self::type_to_name)
+                                })
+                                .or_else(|| self.infer_local_var_type_from_body(var_name))
+                        };
+                        let type_name = declared.or_else(by_form);
 
                         if let Some(ref type_name) = type_name {
                             let base = type_name.split('<').next().unwrap_or(type_name.as_str());

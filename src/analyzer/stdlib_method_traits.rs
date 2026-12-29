@@ -12,6 +12,9 @@ use super::{FunctionSignature, OwnershipMode, SignatureRegistry};
 // Mutating/readonly-receiver detection is signature-driven (see consensus_*).
 // Do not reintroduce method-name lists for ownership decisions.
 
+/// The two spellings of one built-in type.
+const SPELLINGS: [(&str, &str); 3] = [("int", "i64"), ("float", "f64"), ("String", "string")];
+
 /// Receiver type names to try for `Type::method` registry lookup.
 ///
 /// Handles generics (`HashMap<K,V>`), module prefixes (`std::collections::HashMap`),
@@ -34,15 +37,13 @@ pub(crate) fn stdlib_receiver_lookup_candidates(receiver_type: &str) -> Vec<Stri
     if matches!(leaf, "Map") {
         push("HashMap");
     }
-    // the other spellings of a type an `impl` can be written for (`impl Named for i64`, `impl Named for string`)
-    match leaf {
-        "int" => push("i64"),
-        "i64" => push("int"),
-        "float" => push("f64"),
-        "f64" => push("float"),
-        "str" | "String" => push("string"),
-        _ => {}
-    }
+    // an `impl` is keyed by the type as it is written there (`impl Named for i64`, `impl Named for string`)
+    let other = |(a, b): &(&'static str, &'static str)| match leaf {
+        l if l == *a => Some(*b),
+        l if l == *b => Some(*a),
+        _ => None,
+    };
+    SPELLINGS.iter().filter_map(other).for_each(&mut push);
     // Fixed-size arrays and slices use the `Vec` methods (`[1, 2].contains(&1)`); without this the lookup
     // fell through to an arbitrary homonym (`HashSet::contains`), which made codegen differ between runs.
     if matches!(leaf, "Array" | "Slice" | "slice") {

@@ -261,7 +261,7 @@ impl<'ast> Analyzer<'ast> {
         const MAX_PASSES: usize = 10; // Safety limit to prevent infinite loops
 
         let mut registry = SignatureRegistry::layered(std::sync::Arc::clone(global_signatures));
-        registry.record_traits_of(&program.items);
+        registry.record_type_facts(&program.items);
         self.receiver_types = std::sync::Arc::new(self.typed_receivers(&registry));
         let mut pass_number = 1;
 

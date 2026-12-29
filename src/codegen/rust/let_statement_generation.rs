@@ -1385,7 +1385,7 @@ impl<'ast> CodeGenerator<'ast> {
                     return super::self_analysis::method_is_mutating(
                         method,
                         Some(&self.signature_registry),
-                        None,
+                        self.infer_type_name(object).as_deref(),
                         Some(&self.self_receiver_upgrades),
                     );
                 }
@@ -1443,7 +1443,7 @@ impl<'ast> CodeGenerator<'ast> {
                 (is_var || is_field_of_var) && super::self_analysis::method_is_mutating(
                         method,
                         Some(&self.signature_registry),
-                        None,
+                        self.infer_type_name(object).as_deref(),
                         Some(&self.self_receiver_upgrades),
                     )
             }

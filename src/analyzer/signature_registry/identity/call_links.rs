@@ -37,7 +37,7 @@ impl SignatureRegistry {
         while next < known.len() {
             let traits: Vec<&String> = self
                 .layers()
-                .filter_map(|reg| reg.type_traits.get(&known[next]))
+                .filter_map(|reg| reg.type_facts.traits_of(&known[next]))
                 .flatten()
                 .collect();
             let declared = traits.iter().find_map(|t| {

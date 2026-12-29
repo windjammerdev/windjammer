@@ -151,6 +151,7 @@ impl<'ast> CodeGenerator<'ast> {
             Some(&self.struct_field_types),
             Some(&self.self_receiver_upgrades),
             &|t| self.is_unit_declared_type(t),
+            &self.receiver_types,
         )
     }
 

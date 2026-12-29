@@ -6,7 +6,7 @@ use super::lookup::{Found, Ns};
 use super::paths::Ctx;
 use super::res::{full_path, CallKind, CallResolution, ExprKey, FnRef, OpenTy, Reason, Res};
 use super::res::{AmbiguousMethod, ExtensionCall, ExtensionCallKind, OpenTraitCall};
-use super::value_types::{Callee, CoreTypes, Scope, Ty, Types};
+use super::value_types::{Callee, CoreTypes, Held, Scope, Ty, Types};
 use crate::parser::ast::core::{EnumPatternBinding, Expression, MatchArm, Pattern, Statement};
 use crate::parser::ast::literals::Literal;
 use crate::parser::ast::operators::{BinaryOp, UnaryOp};
@@ -448,7 +448,7 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             Pattern::Or(ps) => ps.iter().for_each(|q| self.bind_pattern(q, of)),
             Pattern::Reference(q) => self.bind_pattern(q, of),
             Pattern::EnumVariant(name, b) => {
-                let held = self.types_of.payload(of, name);
+                let held = self.types_of.payload(&self.scope, of, name);
                 self.bind_payload(b, &held);
             }
             Pattern::Wildcard | Pattern::Literal(_) | Pattern::Range { .. } => {}
@@ -462,19 +462,16 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         }
     }
 
-    fn bind_payload(&mut self, b: &EnumPatternBinding<'_>, held: &[(String, Ty)]) {
-        let nth = |i: usize| held.get(i).map_or(Ty::Unknown, |(_, t)| t.clone());
+    fn bind_payload(&mut self, b: &EnumPatternBinding<'_>, held: &Held) {
         match b {
             EnumPatternBinding::Single(n) => {
                 self.bind(n);
-                self.set_type(n, nth(0));
+                self.set_type(n, held.placed(0));
             }
-            EnumPatternBinding::Tuple(ps) => self.bind_parts(ps, |_, i| nth(i)),
+            EnumPatternBinding::Tuple(ps) => self.bind_parts(ps, |_, i| held.placed(i)),
             EnumPatternBinding::Struct(fields, _) => {
                 for (field, q) in fields {
-                    let of_field = held.iter().find(|(n, _)| n == field);
-                    let ty = of_field.map_or(Ty::Unknown, |(_, t)| t.clone());
-                    self.bind_pattern(q, &ty);
+                    self.bind_pattern(q, &held.named(field));
                 }
             }
             EnumPatternBinding::None | EnumPatternBinding::Wildcard => {}
@@ -870,7 +867,14 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         let (path, outside) = match res {
             Res::Def(id) => return self.arguments(self.types_of.function(id), args).0,
             Res::Prim(path) => (path, false),
-            Res::Unresolved(Reason::External(path)) => (full_path(&path, written), true),
+            Res::Unresolved(Reason::External(path)) => {
+                let segs: Vec<String> = written.split("::").map(str::to_string).collect();
+                let imported = self.types_of.imported(self.ctx.module, &segs);
+                (
+                    imported.map_or_else(|| full_path(&path, written), |p| p.join("::")),
+                    true,
+                )
+            }
             _ => return self.arguments(None, args).0,
         };
         match self.types_of.core_function(&path) {

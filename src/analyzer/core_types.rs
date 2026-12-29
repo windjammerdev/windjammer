@@ -6,7 +6,7 @@ use super::{Analyzer, SignatureRegistry};
 use crate::parser::{Program, Type};
 use crate::resolve::{CallFacts, CoreFn, CoreTypes, OpenTy};
 use crate::type_classification::{pointee, type_to_registry_base};
-use crate::typing::core_surface::{self_type, CoreSurface};
+use crate::typing::core_surface::{self_type, surface_type_name, CoreSurface};
 
 /// `std/rust_core.wji` parsed once per process (kept with the stdlib registry, like the other derived tables): the
 /// numeric solver's session copy, the portable backends and the Rust backend read the same parse.
@@ -109,6 +109,10 @@ pub(super) fn receiver_name(t: &Type) -> Option<String> {
     match t {
         Type::Int => Some("int".into()),
         Type::Float => Some("float".into()),
+        // by the name std declares its methods under (`List` is a `Vec`)
+        Type::Parameterized(..) => surface_type_name(t)
+            .map(str::to_string)
+            .or_else(|| type_to_registry_base(t)),
         _ => type_to_registry_base(t),
     }
 }
@@ -143,6 +147,9 @@ impl Analyzer<'_> {
                         .nth(n)
                         .map_or(path.as_str(), |(i, _)| &path[i + 2..])
                 };
+                if registry.is_variant(path) {
+                    return Some(Type::Custom(leaf_at(1).rsplit_once("::")?.0.to_string()));
+                }
                 let sig = [path.as_str(), leaf_at(1)]
                     .into_iter()
                     .find_map(|key| registry.signature_declared_at(key));
@@ -151,6 +158,7 @@ impl Analyzer<'_> {
                 let owner = leaf_at(1).rsplit_once("::").map(|(owner, _)| owner);
                 returned(sig.return_type.as_ref()?, owner)
             }
+            OpenTy::VariantField(variant, field) => registry.variant_field(variant, field).cloned(),
             OpenTy::Field(of, field) => {
                 let of = pointed_at(self.open_type(of, registry)?);
                 if let Type::Tuple(parts) = &of {
