@@ -12,6 +12,8 @@ use crate::parser::{BinaryOp, Expression, Literal, Pattern, Statement, Type, Una
 
 use super::{operators, string_analysis, CodeGenerator};
 
+mod mixed_comparison;
+
 impl<'ast> CodeGenerator<'ast> {
     fn type_is_signed_int(ty: &Type) -> bool {
         matches!(ty, Type::Int | Type::Int32)
@@ -1299,13 +1301,7 @@ impl<'ast> CodeGenerator<'ast> {
 
 impl<'ast> CodeGenerator<'ast> {
     /// One operand of `left op right`, in parentheses where Rust reads the nested operator differently.
-    pub(in crate::codegen::rust) fn generate_binary_operand(
-        &mut self,
-        op: &BinaryOp,
-        operand: &Expression<'ast>,
-        is_right: bool,
-        parent_is_cmp: bool,
-    ) -> String {
+    fn generate_binary_operand(&mut self, op: &BinaryOp, operand: &Expression<'ast>, is_right: bool, parent_is_cmp: bool) -> String {
         let Expression::Binary { op: child, .. } = operand else {
             return if is_right { self.generate_value_operand(operand) } else { self.generate_left_operand(operand) };
         };
