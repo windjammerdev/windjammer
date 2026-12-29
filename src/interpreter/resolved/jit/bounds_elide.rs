@@ -99,6 +99,8 @@ use crate::parser::{BinaryOp, Expression, Literal, Pattern, Statement};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{types, InstBuilder, MemFlags, Value as V};
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 /// A `while` loop's conjunct `j < n` that held at its head (proof, 1).
 struct Rec {
     j: usize,
@@ -158,9 +160,21 @@ impl Lo<'_, '_> {
     /// `lower_expr.rs::method` lowered a runtime `len` for) and whether its value is known non-negative (proof, 3).
     /// Test-only mutants: `bndmut` (a `let mut`), `bndlen` (any value, of every slot), `bndnninit` (any value).
     pub(super) fn bnd_let(&self, s: S, len_call: Option<E>) -> LetFacts {
-        let Statement::Let { pattern, mutable, value, .. } = s else { return LetFacts { len: None, nn: false, decl: None } };
-        let m = |n: &str| mutant(self.it, n);
-        let fixed = (!*mutable && matches!(pattern, Pattern::Identifier(_))) || m("bndmut");
+        let Statement::Let {
+            pattern,
+            mutable,
+            value,
+            ..
+        } = s
+        else {
+            return LetFacts {
+                len: None,
+                nn: false,
+                decl: None,
+            };
+        };
+        let m = |n: Mutant| mutant(self.it, n);
+        let fixed = (!*mutable && matches!(pattern, Pattern::Identifier(_))) || m(Mutant::BndMut);
         let vec = match value {
             Expression::MethodCall { object, method, arguments, type_args: None, .. }
                 if method == "len" && arguments.is_empty() && len_call.is_some_and(|o| std::ptr::eq(o, *object)) =>
@@ -177,13 +191,15 @@ impl Lo<'_, '_> {
         };
         let len = if !fixed {
             None
-        } else if vec.is_none() && m("bndlen") {
+        } else if vec.is_none() && m(Mutant::BndLen) {
             Some(NO_SLOT)
         } else {
             vec
         };
         let key = s as *const _ as usize;
-        let nn = self.mode == Mode::Fast && self.bnd.lets.contains(&key) && (m("bndnninit") || self.nonneg(value));
+        let nn = self.mode == Mode::Fast
+            && self.bnd.lets.contains(&key)
+            && (m(Mutant::BndNnInit) || self.nonneg(value));
         let decl = match pattern {
             Pattern::Identifier(n) | Pattern::MutBinding(n) if self.decl_nn(value) => Some(n.as_str()),
             _ => None,
@@ -251,11 +267,20 @@ impl Lo<'_, '_> {
             "a fast copy inside a fast copy"
         );
         let mut facts = Vec::new();
-        if self.it.fast_off("boundselide") {
+        if self.it.fast_off(FastPath::BoundsElide) {
             return facts;
         }
-        let [or, le, any_slot, guard, nnp, alias, white, any_decl] =
-            ["bndor", "bndle", "bndslot", "bndguard", "bndnnp", "bndalias", "bndwhite", "bnddecl"].map(|n| mutant(self.it, n));
+        let [or, le, any_slot, guard, nnp, alias, white, any_decl] = [
+            Mutant::BndOr,
+            Mutant::BndLe,
+            Mutant::BndSlot,
+            Mutant::BndGuard,
+            Mutant::BndNnp,
+            Mutant::BndAlias,
+            Mutant::BndWhite,
+            Mutant::BndDecl,
+        ]
+        .map(|n| mutant(self.it, n));
         let mut ps = Vec::new();
         pairs(cond, body, or, le, &mut ps);
         let mut js: Vec<&'static str> = Vec::new();
@@ -338,7 +363,14 @@ impl Lo<'_, '_> {
         if self.mode != Mode::Fast || self.bnd.p.is_empty() {
             return mark;
         }
-        let [or, le, any_cond, defs, alias] = ["bndor", "bndle", "bndcond", "bnddefs", "bndalias"].map(|n| mutant(self.it, n));
+        let [or, le, any_cond, defs, alias] = [
+            Mutant::BndOr,
+            Mutant::BndLe,
+            Mutant::BndCond,
+            Mutant::BndDefs,
+            Mutant::BndAlias,
+        ]
+        .map(|n| mutant(self.it, n));
         let mut cs = Vec::new();
         conjuncts(cond, or, &mut cs);
         for (k, c) in cs.iter().enumerate() {
@@ -352,9 +384,15 @@ impl Lo<'_, '_> {
             if !(scan.expr(cond) && scan.block(body)) {
                 continue;
             }
-            let (Some(Bind::Var(jid)), Some(Bind::Var(nid))) = (self.lookup(j).cloned(), self.lookup(n).cloned()) else { continue };
-            let Ty::Int(t) = self.vars[jid].ty else { continue };
-            if !self.unshared(jid, "bndboxed") {
+            let (Some(Bind::Var(jid)), Some(Bind::Var(nid))) =
+                (self.lookup(j).cloned(), self.lookup(n).cloned())
+            else {
+                continue;
+            };
+            let Ty::Int(t) = self.vars[jid].ty else {
+                continue;
+            };
+            if !self.unshared(jid, Mutant::BndBoxed) {
                 continue;
             }
             let inc = inc.map_or(0, |s| s as *const _ as usize);
@@ -369,7 +407,7 @@ impl Lo<'_, '_> {
 
     /// Statement `s` is about to be lowered: the records it increments end (test-only mutant `bndtop`: they go on).
     pub(super) fn bnd_stmt(&mut self, s: S) {
-        if self.bnd.recs.is_empty() || mutant(self.it, "bndtop") {
+        if self.bnd.recs.is_empty() || mutant(self.it, Mutant::BndTop) {
             return;
         }
         let key = s as *const _ as usize;
@@ -386,7 +424,7 @@ impl Lo<'_, '_> {
         if self.mode != Mode::Fast {
             return false;
         }
-        let name = mutant(self.it, "bndname");
+        let name = mutant(self.it, Mutant::BndName);
         let b = &self.bnd;
         let proved = b.recs.iter().any(|r| {
             r.active
@@ -403,7 +441,7 @@ impl Lo<'_, '_> {
 
     /// `bnd_elide` for an index hoisted to a loop's preheader (test-only mutant `bndhoist`: any).
     pub(super) fn bnd_elide_hoisted(&mut self, var: usize, slot: usize, idx: usize) -> bool {
-        if self.mode == Mode::Fast && mutant(self.it, "bndhoist") {
+        if self.mode == Mode::Fast && mutant(self.it, Mutant::BndHoist) {
             self.bnd.elided = true;
             return true;
         }

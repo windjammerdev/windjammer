@@ -14,6 +14,8 @@ use super::value::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use crate::interpreter::mutants::Mutant;
+
 pub type Iter = Rc<IterState>;
 
 /// Materializing more items than this from one iterator is reported instead of looping forever.
@@ -89,7 +91,7 @@ pub fn as_iter(it: &mut Interpreter, v: Value) -> R<Iter> {
         // nor has items is not iterable (it must not go back to `to_items`, which sends natives here)
         Value::Native(n) => {
             let v = Value::Native(n);
-            if it.mutant("iternative") {
+            if it.mutant(Mutant::IterNative) {
                 return Ok(IterState::from_items(it.to_items(v)?));
             }
             if let Some(Value::Iter(i)) = super::builtins::channel::receiver_iter(&v, false) {

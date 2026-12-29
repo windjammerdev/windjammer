@@ -30,6 +30,8 @@ use crate::source_map::Location;
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 pub(super) type E = &'static Expression<'static>;
 pub(super) type S = &'static Statement<'static>;
 type Loc = Option<&'static Location>;
@@ -85,7 +87,7 @@ impl Cx<'_> {
     /// receiver has no user methods (`find_user_method` looks only at structs and enums), so no call
     /// on it takes a place argument by `&mut`.
     pub(super) fn builtin_collection(&self, slot: usize) -> bool {
-        self.collections.contains(&slot) && !self.it.fast_off("collectionargs")
+        self.collections.contains(&slot) && !self.it.fast_off(FastPath::CollectionArgs)
     }
     /// Remember a `let` of a builtin map or set type (`builtin_collection`).
     fn note_collection(&mut self, slot: Option<usize>, ty: Option<&'static Type>) {
@@ -729,7 +731,7 @@ fn stmt_island(cx: &mut Cx, s: S) -> Option<Code> {
             // no slot, so the name still reaches the local or the variant it named before the `let`
             // (docs/design/interp-soundness/declared-type-guards.md); a lone identifier pattern is bound directly
             if !matches!(pattern, Pattern::Identifier(_) | Pattern::MutBinding(_))
-                && !cx.it.mutant("letvalpat")
+                && !cx.it.mutant(Mutant::LetValPat)
             {
                 names.retain(|n| !super::matching::value_pattern(cx.it, cx.module, pattern, n));
             }

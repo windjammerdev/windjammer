@@ -23,9 +23,28 @@ pub enum CapMode {
 }
 
 /// What the local profile does when no grant is given (ADR-0021 D1). The owner decided on 2026-10-19 to enforce it
-/// from this release on (it was staged as warn-then-enforce at 0.51.0). `gate_for_run` reads only this constant;
+/// from this release on (it was staged as warn-then-enforce at 0.51.0). `CapsSetting::default` reads only this constant;
 /// `--caps warn|off` / `WJ_CAPS=warn|off` remain explicit opt-outs.
 pub const LOCAL_PROFILE_MODE: CapMode = CapMode::Enforce;
+
+/// The words of `--caps` / `WJ_CAPS`: a run without a grant of its own stops at a denied sink ([`CapMode::Enforce`]),
+/// goes on with a warning ([`CapMode::Warn`]), or has no gate at all (`off`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum CapsSetting {
+    Enforce,
+    Warn,
+    Off,
+}
+
+/// Without the flag: [`LOCAL_PROFILE_MODE`].
+impl Default for CapsSetting {
+    fn default() -> Self {
+        match LOCAL_PROFILE_MODE {
+            CapMode::Enforce => CapsSetting::Enforce,
+            CapMode::Warn => CapsSetting::Warn,
+        }
+    }
+}
 
 /// What a gated write found: the checked handle, the finished operation, its error, or "do it by name" (no gate applies).
 pub enum WriteOpen {
@@ -149,8 +168,14 @@ pub(crate) fn manifest_dir(start: &Path) -> Option<PathBuf> {
 ///   grants from `[capabilities.dependencies.NAME]` and `.wj-capabilities.lock`);
 /// * otherwise the local profile (project directory + `time`/`random`/`console`) in [`LOCAL_PROFILE_MODE`]
 ///   (`--caps enforce|warn|off` / `WJ_CAPS` override it).
-pub fn gate_for_run(entry: &Path, sandbox: bool, allow: &[String], allow_network: bool, caps_mode: &str) -> Result<Option<CapGate>, String> {
-    if caps_mode == "off" && !sandbox && allow.is_empty() {
+pub fn gate_for_run(
+    entry: &Path,
+    sandbox: bool,
+    allow: &[String],
+    allow_network: bool,
+    caps: CapsSetting,
+) -> Result<Option<CapGate>, String> {
+    if caps == CapsSetting::Off && !sandbox && allow.is_empty() {
         return Ok(None);
     }
     let dir = manifest_dir(entry);
@@ -185,12 +210,12 @@ pub fn gate_for_run(entry: &Path, sandbox: bool, allow: &[String], allow_network
             app.allow_flag("net.listen=*")?;
         }
     }
-    // an explicit grant is always enforced; the local profile follows the flag, then the release default
-    let mode = match caps_mode {
+    // an explicit grant is always enforced; the local profile follows the setting
+    let mode = match caps {
         _ if explicit => CapMode::Enforce,
-        "enforce" => CapMode::Enforce,
-        "warn" => CapMode::Warn,
-        _ => LOCAL_PROFILE_MODE,
+        CapsSetting::Warn => CapMode::Warn,
+        // `off` gets here only beside `--sandbox` or `--allow`, which are explicit
+        CapsSetting::Enforce | CapsSetting::Off => CapMode::Enforce,
     };
     let local_profile = local_profile && allow.is_empty() && !allow_network;
     Ok(CapGate::with_packages(grants, mode).map(|mut g| {
@@ -619,10 +644,20 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let entry = dir.join("m.wj");
         std::fs::write(&entry, "fn main() {}\n").unwrap();
-        let default = gate_for_run(&entry, false, &[], false, "").unwrap().expect("a gate by default");
+        let default = gate_for_run(&entry, false, &[], false, CapsSetting::default())
+            .unwrap()
+            .expect("a gate by default");
         assert_eq!(default.mode, CapMode::Enforce);
-        assert_eq!(gate_for_run(&entry, false, &[], false, "warn").unwrap().unwrap().mode, CapMode::Warn);
-        assert!(gate_for_run(&entry, false, &[], false, "off").unwrap().is_none());
+        assert_eq!(
+            gate_for_run(&entry, false, &[], false, CapsSetting::Warn)
+                .unwrap()
+                .unwrap()
+                .mode,
+            CapMode::Warn
+        );
+        assert!(gate_for_run(&entry, false, &[], false, CapsSetting::Off)
+            .unwrap()
+            .is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -635,7 +670,15 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let entry = dir.join("m.wj");
         std::fs::write(&entry, "fn main() {}\n").unwrap();
-        let g = gate_for_run(&entry, false, &["fs.write=$TMP/**".to_string()], false, "").unwrap().expect("an explicit grant");
+        let g = gate_for_run(
+            &entry,
+            false,
+            &["fs.write=$TMP/**".to_string()],
+            false,
+            CapsSetting::default(),
+        )
+        .unwrap()
+        .expect("an explicit grant");
         let named = std::env::temp_dir().join("wj-allow-probe").join("a.txt");
         assert!(g.grant.check(&EffectKind::FsWrite, Some(&named.to_string_lossy())).is_ok(), "{}", named.display());
         let resolved = std::fs::canonicalize(std::env::temp_dir()).unwrap().join("b.txt");

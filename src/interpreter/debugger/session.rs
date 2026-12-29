@@ -2,6 +2,7 @@
 //! journal (`--replay`) or the seeded world (`--simulate`); `back` starts a fresh interpreter and runs it to the
 //! earlier step. Deterministic replay is what makes the re-execution land in the same state.
 
+use super::super::caps::CapsSetting;
 use super::super::engine::Interpreter;
 use super::super::error::ErrorKind;
 use super::super::runner::{exit_code_for, install_simulation, main_result_code, setup_effect_port, with_big_stack, RunOptions};
@@ -36,7 +37,13 @@ fn prepare(spec: &SessionSpec) -> Result<Interpreter, String> {
     it.guard_stack();
     it.set_engine_resolved(false);
     it.set_jit(false);
-    it.set_caps(super::super::caps::gate_for_run(&spec.entry, false, &spec.allow, false, "enforce")?);
+    it.set_caps(super::super::caps::gate_for_run(
+        &spec.entry,
+        false,
+        &spec.allow,
+        false,
+        CapsSetting::Enforce,
+    )?);
     match &spec.source {
         Source::Log(log) => {
             let opts = RunOptions { replay: Some(log.clone()), ..RunOptions::default() };

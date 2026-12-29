@@ -16,6 +16,8 @@ use crate::interpreter::value::{Key, Value};
 use crate::parser::{Expression, Statement, UnaryOp};
 use std::rc::Rc;
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 /// `m.get(k)` on a map local, looked up in place.
 pub(super) struct MapGet {
     map: Code,
@@ -25,7 +27,7 @@ pub(super) struct MapGet {
 impl MapGet {
     /// `Ok(None)`: the receiver is not a map (the generic call decides).
     pub(super) fn run(&self, it: &mut Interpreter, b: usize) -> R<Option<Option<Value>>> {
-        if it.fast_off("mapget") {
+        if it.fast_off(FastPath::MapGet) {
             return Ok(None);
         }
         let m = (self.map)(it, b)?;
@@ -98,15 +100,16 @@ pub(super) fn insert_stmt(cx: &mut Cx, s: S) -> Option<Code> {
     let (kc, xc) = (expr(cx, k)?.code(), expr(cx, x)?.code());
     Some(Box::new(move |it, b| {
         // another receiver (a `Vec`'s `insert(i, x)`...), or a box in use: the generic call
-        if it.fast_off("mapins") || !local_map(&mut it.rstack[b + slot], |_| ()) {
+        if it.fast_off(FastPath::MapIns) || !local_map(&mut it.rstack[b + slot], |_| ()) {
             return generic(it, b);
         }
         it.fast.mapins += 1;
         let k = strip_refs(kc(it, b)?)?;
         let x = strip_refs(xc(it, b)?)?;
-        it.mark(loc); // as the generic call marks the call once its arguments are evaluated
+        // as the generic call marks the call once its arguments are evaluated
+        it.mark(loc);
         // test-only mutant (debug builds): a map another binding shares is not written (no copy)
-        let skip_shared = cfg!(debug_assertions) && it.jit_mutant.as_deref() == Some("mapins");
+        let skip_shared = it.mutant(Mutant::MapIns);
         local_map(&mut it.rstack[b + slot], |km| {
             if !(skip_shared && Rc::strong_count(km) > 1) {
                 // the old value (if any) is dropped here, as the builtin's `Option` would have been

@@ -22,6 +22,8 @@ use crate::parser::{BinaryOp, Expression, Literal, Type, UnaryOp};
 use crate::source_map::Location;
 use std::rc::Rc;
 
+use crate::interpreter::mutants::FastPath;
+
 type Loc = Option<&'static Location>;
 
 /// A compiled expression.
@@ -333,7 +335,7 @@ pub(super) fn expr(cx: &mut Cx, e: E) -> Option<X> {
             };
             X::V(Box::new(move |it, b| {
                 it.mark(loc);
-                if let Some(pieces) = pieces.as_ref().filter(|_| !it.fast_off("fmt")) {
+                if let Some(pieces) = pieces.as_ref().filter(|_| !it.fast_off(FastPath::Fmt)) {
                     let mut out = String::new();
                     super::strfast::append_plain(it, b, pieces, &cs[1..], &mut out)?;
                     it.fast.fmt += 1;
@@ -442,7 +444,10 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
         // a parameter the callee mutates gets the place its argument resolves to (`place::arg`), as `eval_args` does
         let mutated = cx.it.param_mutation(&f);
         let places = mutated.iter().any(|m| *m);
-        if (places && cx.it.fast_off("placeargs")) || !f.type_params.is_empty() || f.params.first().is_some_and(|p| p.name == "self") {
+        if (places && cx.it.fast_off(FastPath::PlaceArgs))
+            || !f.type_params.is_empty()
+            || f.params.first().is_some_and(|p| p.name == "self")
+        {
             return None;
         }
         // arguments are plain values in the walker (`eval_raw_for_arg`), except an explicit `&mut x`
@@ -454,7 +459,9 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
             .map(|(i, e)| match mutated.get(i) {
                 Some(true) if Interpreter::is_place_expr(e) && !cx.it.is_const_rooted(cx.module, e, &|n| cx.local(n).is_some()) => Some(X::V(super::place::arg(cx, e)?)),
                 _ => {
-                    let to = if mutated.get(i).copied().unwrap_or(false) || cx.it.fast_off("vecretag") {
+                    let to = if mutated.get(i).copied().unwrap_or(false)
+                        || cx.it.fast_off(FastPath::VecRetag)
+                    {
                         None
                     } else {
                         f.params.get(i).and_then(|p| vec_retag(&p.type_))

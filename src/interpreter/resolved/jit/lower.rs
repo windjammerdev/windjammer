@@ -25,6 +25,8 @@ use cranelift_codegen::ir::{types, AbiParam, Block, Function, InstBuilder, MemFl
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use std::collections::HashMap;
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 pub(super) type E = &'static Expression<'static>;
 pub(super) type S = &'static Statement<'static>;
 /// Where an exit resumes: the statement at `path.last()`, nested in the statements before it (an
@@ -484,13 +486,15 @@ fn lower_versioned(
     step_ok: bool,
 ) -> Result<Plan, String> {
     // `hoisted`/`hoistfail` count the fast/slow copies of the versioned loops; the switch is `hoist` (all three names are accepted, so the firing gate can name the counter)
-    let versioning = !(it.fast_off("hoist") || it.fast_off("hoisted") || it.fast_off("hoistfail"));
+    let versioning = !(it.fast_off(FastPath::Hoist)
+        || it.fast_off(FastPath::Hoisted)
+        || it.fast_off(FastPath::HoistFail));
     let sig = func.signature.clone();
     let mode = if versioning { Mode::Analyze } else { Mode::Plain };
     let (plan, info, _) = lower_pass(func, fctx, it, root, reg, refs, ptr, mode, Info::new(), step_ok)?;
     // a loop with hoistable vector guards (`hoist.rs::vbind_enter`; switch `nofast-vbindhoist`) also needs pass B
-    let any = super::kinds::mutant(it, "vbindany");
-    let vbind = !it.fast_off("vbindhoist");
+    let any = super::kinds::mutant(it, Mutant::VbindAny);
+    let vbind = !it.fast_off(FastPath::VbindHoist);
     if !versioning || !info.values().any(|l| (!l.unsafe_ && !l.rows.is_empty()) || (vbind && l.guards(any).next().is_some())) {
         return Ok(plan);
     }
@@ -518,7 +522,7 @@ fn lower_pass(
     info: Info,
     step_ok: bool,
 ) -> Result<(Plan, Info, bool), String> {
-    let it_fast_off = it.fast_off("pushinl");
+    let it_fast_off = it.fast_off(FastPath::PushInl);
     let mut b = FunctionBuilder::new(func, fctx);
     let entry = b.create_block();
     b.append_block_params_for_function_params(entry);
@@ -628,7 +632,7 @@ fn lower_pass(
         return Err(lo.why.unwrap_or_default());
     }
     // test-only switch `nofast-f32units` (debug builds): a unit with an f32 value is refused, as before the f32 stage
-    if lo.f32ops && lo.it.fast_off("f32units") {
+    if lo.f32ops && lo.it.fast_off(FastPath::F32Units) {
         return Err("f32 values are switched off".into());
     }
     // every closure-run statement costs a spill and reload of the variables in scope around it: a loop
@@ -656,7 +660,7 @@ fn lower_pass(
     let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, ovfelide: lo.ovfelide, boundselide: lo.bnd.elided, nextelide: lo.nextelide, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf, shadow: base, exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
     let (info, broken) = (lo.info, lo.broken);
     // mutant `dropkeptb`: pass B's prune drops the assignments' stores it keeps
-    let drop_assign = mode == Mode::Version && lo.it.mutant("dropkeptb");
+    let drop_assign = mode == Mode::Version && lo.it.mutant(Mutant::DropKeptB);
     super::shadow::prune(func, &shadow, &pending, &plan.exits, debug, drop_assign);
     Ok((plan, info, broken))
 }
@@ -778,7 +782,11 @@ impl Lo<'_, '_> {
         let inl = self.inl.as_ref()?;
         let top = self.frames.first().copied().unwrap_or(self.scopes.len());
         // the callee's scopes end where a nested inlined frame's begin (mutant `inlpurepath` takes them all)
-        let end = if self.it.mutant("inlpurepath") { self.scopes.len() } else { self.frames.get(1).copied().unwrap_or(self.scopes.len()) };
+        let end = if self.it.mutant(Mutant::InlPurePath) {
+            self.scopes.len()
+        } else {
+            self.frames.get(1).copied().unwrap_or(self.scopes.len())
+        };
         let theirs = |b: usize| caller.iter().any(|sp| sp.buf == b);
         let (mut spills, mut names) = (Vec::new(), Vec::new());
         for scope in &self.scopes[top..end.max(top)] {
@@ -824,7 +832,9 @@ impl Lo<'_, '_> {
         let mut scope_params = Vec::new();
         if let Some(scope) = self.scopes.get(top) {
             for name in &inl.names {
-                let found = scope.iter().find(|(n, _)| n == name).filter(|_| !(self.it.mutant("inlmissingparam") && Some(name) == inl.names.first()));
+                let found = scope.iter().find(|(n, _)| n == name).filter(|_| {
+                    !(self.it.mutant(Mutant::InlMissingParam) && Some(name) == inl.names.first())
+                });
                 let Some((_, bind)) = found else {
                     scope_params.push(ScopeParam { name, kind: ScopeKind::Missing, cells: Vec::new() });
                     continue;
@@ -852,7 +862,7 @@ impl Lo<'_, '_> {
         self.exits.push(Exit { path, spills, planned, after: false, structs, poison: false, callee });
         let id = self.exits.len() - 1;
         if let Some(i) = &self.inl {
-            if !self.it.mutant("inldirty") {
+            if !self.it.mutant(Mutant::InlDirty) {
                 self.exit_dirty.insert(id, i.dirty);
             }
         }
@@ -1262,7 +1272,9 @@ impl Lo<'_, '_> {
         }
         let Statement::Expression { expr: e @ Expression::Call { .. }, .. } = s else { return None };
         let c = self.reg.call(e)?;
-        if !crate::interpreter::resolved::compile::fn_unit_ok(&c.site.f) || self.it.fast_off("callunit") {
+        if !crate::interpreter::resolved::compile::fn_unit_ok(&c.site.f)
+            || self.it.fast_off(FastPath::CallUnit)
+        {
             return None;
         }
         Some(c)

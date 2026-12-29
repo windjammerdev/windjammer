@@ -19,6 +19,8 @@ use crate::interpreter::value::{Callable, Place, Slot, Value};
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use crate::interpreter::mutants::FastPath;
+
 pub(crate) struct CompiledClosure {
     /// The environment's variable names this form was compiled for (in order).
     env_names: Vec<&'static str>,
@@ -47,8 +49,12 @@ pub(crate) struct CompiledClosure {
 /// of the locals its body names (boxed, so the closure and the function share them), not every local of the scope as
 /// the walker's capture holds. Reads and writes through the environment are the same (a name the body does not use
 /// is never looked up); only the boxing changes: the function's other locals stay plain slots.
-pub(super) fn create(cx: &mut super::compile::Cx, parameters: &'static [String], body: E) -> Option<super::expr::X> {
-    if cx.closure_body || cx.it.fast_off("closurecreate") {
+pub(super) fn create(
+    cx: &mut super::compile::Cx,
+    parameters: &'static [String],
+    body: E,
+) -> Option<super::expr::X> {
+    if cx.closure_body || cx.it.fast_off(FastPath::ClosureCreate) {
         return None;
     }
     let text = super::island::ast_text(&body);
@@ -97,7 +103,7 @@ fn compile(it: &mut Interpreter, params: &'static [String], body: E, env: &[(&'s
     // A body that is one expression with no call, closure, assignment, block or macro cannot change an environment
     // slot while it runs: its free names may be plain slots holding a copy of the value at the call (no reference
     // boxed per name per call). Whatever still needs a walker slot (an island naming it) is boxed by the fixpoint.
-    let by_value = !it.fast_off("closurecopy")
+    let by_value = !it.fast_off(FastPath::ClosureCopy)
         && !["Call {", "MethodCall {", "Closure {", "Assignment", "MacroInvocation", "Block {", "Await", "Spawn", "Async", "Scope {", "Select {"].iter().any(|w| text.contains(w));
     let boxed_init: HashSet<usize> = if by_value { HashSet::new() } else { (0..free.len()).collect() };
     let (nslots, pslots, body_code, boxed, free_boxed) = fixpoint(it, &unit, boxed_init, |cx| {
@@ -155,7 +161,9 @@ impl Interpreter {
             }
         };
         // the environment shape is checked once per closure value (its environment never changes shape)
-        if std::ptr::eq(cc.checked.borrow().as_ptr(), Rc::as_ptr(c)) && !self.fast_off("closureenv") {
+        if std::ptr::eq(cc.checked.borrow().as_ptr(), Rc::as_ptr(c))
+            && !self.fast_off(FastPath::ClosureEnv)
+        {
             self.fast.closureenv += 1;
         } else {
             if cc.env_names.len() != env.len() || cc.env_names.iter().zip(env.iter()).any(|(a, (b, _))| a != b) {
@@ -219,8 +227,14 @@ impl Interpreter {
         // code runs in an empty scope of its module), the body runs in it: islands install their own and
         // nothing compiled leaves a variable, mark or defer behind
         let s = &self.scope;
-        let same = s.module == *module && s.self_ty == *self_ty && s.ret_ty.is_none() && s.vars.is_empty() && s.marks.is_empty() && s.defers.is_empty() && s.tparams.is_empty();
-        let swap = !same || self.fast_off("closurescope");
+        let same = s.module == *module
+            && s.self_ty == *self_ty
+            && s.ret_ty.is_none()
+            && s.vars.is_empty()
+            && s.marks.is_empty()
+            && s.defers.is_empty()
+            && s.tparams.is_empty();
+        let swap = !same || self.fast_off(FastPath::ClosureScope);
         if swap {
             let mut scope = Scope::new(*module);
             scope.self_ty = self_ty.clone();

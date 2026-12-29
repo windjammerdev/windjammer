@@ -14,6 +14,8 @@ use super::rt;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{types, InstBuilder, MemFlags, Value as V};
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 impl Lo<'_, '_> {
     /// Pass A: a variable (walker slot `slot`) is defined here: every active loop assigns it.
     pub(super) fn note_def(&mut self, slot: usize) {
@@ -123,10 +125,10 @@ impl Lo<'_, '_> {
     /// invariant (`LoopInfo::guards`) that no enclosing loop already owns. Returns the `vcache` mark to restore.
     fn vbind_enter(&mut self, key: usize) -> usize {
         let mark = self.vcache.len();
-        if self.mode == Mode::Analyze || self.it.fast_off("vbindhoist") {
+        if self.mode == Mode::Analyze || self.it.fast_off(FastPath::VbindHoist) {
             return mark;
         }
-        let any = super::kinds::mutant(self.it, "vbindany");
+        let any = super::kinds::mutant(self.it, Mutant::VbindAny);
         let Some(slots) = self.info.get(&key).map(|l| l.guards(any).collect::<Vec<_>>()) else { return mark };
         for slot in slots {
             if self.vcache.iter().any(|(s, _)| *s == slot) {

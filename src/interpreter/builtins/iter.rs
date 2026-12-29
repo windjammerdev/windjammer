@@ -6,6 +6,8 @@ use crate::interpreter::iter::{self as proto, IterSrc};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 
+use crate::interpreter::mutants::Mutant;
+
 fn it_of(it: &mut Interpreter, v: &Value) -> R<Iter> {
     proto::as_iter(it, v.clone())
 }
@@ -97,7 +99,11 @@ fn register_adaptors(r: &mut Registry) {
     // test-only mutant `iter` (debug builds): `skip(n)` skips one element too few
     r.pure(Kind::Iter, "skip", |it, v, a| {
         let n = arg_usize(&a, 0, "skip")?;
-        let n = if it.mutant("iter") { n.saturating_sub(1) } else { n };
+        let n = if it.mutant(Mutant::Iter) {
+            n.saturating_sub(1)
+        } else {
+            n
+        };
         Ok(adapt(IterSrc::Skip(it_of(it, v)?, Cell::new(n))))
     });
     r.pure(Kind::Iter, "step_by", |it, v, a| {

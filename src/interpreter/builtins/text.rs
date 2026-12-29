@@ -2,6 +2,8 @@
 
 use super::*;
 
+use crate::interpreter::mutants::Mutant;
+
 enum Pat {
     Str(String),
     Chars(Vec<char>),
@@ -167,7 +169,11 @@ pub fn register(r: &mut Registry) {
     // test-only mutant `string` (debug builds): `trim` keeps the trailing whitespace
     r.pure(Kind::Str, "trim", |it, v, _| {
         let s = sv(v);
-        Ok(Value::str(if it.mutant("string") { s.trim_start() } else { s.trim() }))
+        Ok(Value::str(if it.mutant(Mutant::String) {
+            s.trim_start()
+        } else {
+            s.trim()
+        }))
     });
     r.pure(Kind::Str, "trim_start", |_, v, _| Ok(Value::str(sv(v).trim_start())));
     r.pure(Kind::Str, "trim_end", |_, v, _| Ok(Value::str(sv(v).trim_end())));

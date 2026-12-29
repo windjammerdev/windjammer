@@ -19,6 +19,8 @@ use crate::parser::{Expression, Pattern, Statement, Type};
 use cranelift_codegen::ir::{types, InstBuilder, MemFlags};
 use std::rc::Rc;
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 /// A struct local: its type, `copy` flag and one variable per field (declaration order).
 pub(crate) struct VStruct {
     name: Rc<str>,
@@ -186,7 +188,10 @@ impl Lo<'_, '_> {
     pub(super) fn inline_call(&mut self, object: E, method: &str, args: &'static [(Option<String>, E)]) -> Option<Out> {
         // the receiver's name is its declared type key, the key methods are registered under, so
         // same-name types in different modules find their own methods
-        if self.frames.len() >= MAX_INLINE || self.it.fast_off("inline") || !self.struct_valued(object) {
+        if self.frames.len() >= MAX_INLINE
+            || self.it.fast_off(FastPath::Inline)
+            || !self.struct_valued(object)
+        {
             return None;
         }
         let recv = self.vexpr(object)?;
@@ -255,8 +260,14 @@ impl Lo<'_, '_> {
         let (last, init) = f.body.split_last()?;
         for s in init {
             // test-only mutant `purestore`: the callee may store (`inline_pure.rs`)
-            if let Statement::Assignment { target, value, compound_op, .. } = s {
-                if super::kinds::mutant(self.it, "purestore") {
+            if let Statement::Assignment {
+                target,
+                value,
+                compound_op,
+                ..
+            } = s
+            {
+                if super::kinds::mutant(self.it, Mutant::PureStore) {
                     self.assign(target, value, *compound_op)?;
                     continue;
                 }

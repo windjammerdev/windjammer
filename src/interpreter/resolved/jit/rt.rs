@@ -15,6 +15,8 @@ use crate::interpreter::value::{Proj, Value};
 use crate::parser::BinaryOp;
 use std::rc::Rc;
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 /// What machine code passes every helper: the interpreter, the frame base, and the failure flag.
 #[repr(C)]
 pub(crate) struct Ctx {
@@ -299,12 +301,12 @@ fn store(slot: &mut Value, x: i64, t: i64) -> Option<i64> {
 /// `v[i]` (an element of type `want`).
 pub(crate) unsafe extern "C" fn index_get(c: *mut Ctx, slot: i64, i: i64, it: i64, want: i64) -> i64 {
     // SAFETY: as in `with_slot`.
-    let off_by_one = unsafe { mutant(&*(*c).it, "bounds") };
-    let direct_off = unsafe { (*(*c).it).fast_off("packedidx") };
+    let off_by_one = unsafe { mutant(&*(*c).it, Mutant::Bounds) };
+    let direct_off = unsafe { (*(*c).it).fast_off(FastPath::PackedIdx) };
     let mut direct = false;
-    let view_off = unsafe { (*(*c).it).fast_off("packedread") };
+    let view_off = unsafe { (*(*c).it).fast_off(FastPath::PackedRead) };
     // test-only mutant `readviewshared` (debug builds): a read view of a body someone else shares
-    let shared_ok = unsafe { mutant(&*(*c).it, "readviewshared") };
+    let shared_ok = unsafe { mutant(&*(*c).it, Mutant::ReadViewShared) };
     let mut fill = None;
     let r = unsafe {
         with_cell(c, slot, |v| {
@@ -401,7 +403,7 @@ pub(crate) unsafe extern "C" fn index_nested_set(c: *mut Ctx, slot: i64, i: i64,
     // the store may retag the field (or copy what a view points into)
     unsafe { (*c).clear_rows() };
     // test-only mutant `nestwrite` (debug builds): the nested struct is written where it is, shared or not
-    let through = unsafe { mutant(&*(*c).it, "nestwrite") };
+    let through = unsafe { mutant(&*(*c).it, Mutant::NestWrite) };
     unsafe {
         with_cell_mut(c, slot, |v| {
             let k = index(i, it)?;
@@ -441,7 +443,12 @@ pub(crate) unsafe extern "C" fn index_set(c: *mut Ctx, slot: i64, i: i64, it: i6
     // SAFETY: as in `with_slot`; the interpreter is not borrowed across the call below.
     // an element replaced through the helper may not be the struct a row view points into
     unsafe { (*c).clear_rows() };
-    let (direct_off, view_off) = unsafe { ((*(*c).it).fast_off("packedidx"), (*(*c).it).fast_off("packedstore")) };
+    let (direct_off, view_off) = unsafe {
+        (
+            (*(*c).it).fast_off(FastPath::PackedIdx),
+            (*(*c).it).fast_off(FastPath::PackedStore),
+        )
+    };
     let mut direct = None;
     let r = unsafe {
         with_cell_mut(c, slot, |v| {
@@ -550,10 +557,10 @@ pub(crate) unsafe extern "C" fn push(c: *mut Ctx, slot: i64, x: i64, xt: i64) ->
         (*c).views = Default::default();
         (*c).clear_rows();
     }
-    let off = unsafe { (*(*c).it).fast_off("packed") };
+    let off = unsafe { (*(*c).it).fast_off(FastPath::Packed) };
     let mut packed = false;
     // a packed vector of the pushed element's type: the element appended to the packing, no `Value` (`lean_push`)
-    if !off && !unsafe { (*(*c).it).fast_off("leanpush") } {
+    if !off && !unsafe { (*(*c).it).fast_off(FastPath::LeanPush) } {
         if let Some(Some(true)) = unsafe { lean_value(c, slot, |v| match v {
             Value::Vec(xs) => Some(lean_push(xs, x, xt)),
             _ => None,
@@ -598,7 +605,8 @@ pub(crate) unsafe extern "C" fn push(c: *mut Ctx, slot: i64, x: i64, xt: i64) ->
 unsafe fn arm_push(c: *mut Ctx, slot: i64, xt: i64) {
     use crate::interpreter::vecbody::Packed;
     // `pushflush` counts the write-backs of an armed record, so it has no switch of its own: `nofast-pushflush` refuses to arm, as `nofast-pushinl` does
-    if unsafe { (*(*c).it).fast_off("pushinl") || (*(*c).it).fast_off("pushflush") } {
+    if unsafe { (*(*c).it).fast_off(FastPath::PushInl) || (*(*c).it).fast_off(FastPath::PushFlush) }
+    {
         return;
     }
     let Some(t) = from_code(xt) else { return };
@@ -704,13 +712,16 @@ fn lean_bits(x: &Value, want: i64) -> Option<i64> {
 /// Fails, changing nothing, when the local holds no map or the value is not a scalar of type `want`.
 /// A map the local reaches (directly or through plain references) is read without the `with_slot`/`peek` machinery (`lean_map`).
 pub(crate) unsafe extern "C" fn map_get(c: *mut Ctx, slot: i64, k: i64, kt: i64, want: i64) -> i64 {
-    if let (Some(t), false) = (int_ty(kt), cfg!(debug_assertions) && unsafe { (*(*c).it).fast_off("mapleanget") }) {
+    if let (Some(t), false) = (
+        int_ty(kt),
+        cfg!(debug_assertions) && unsafe { (*(*c).it).fast_off(FastPath::MapLeanGet) },
+    ) {
         // SAFETY: as in `with_slot`.
-        let miss = mutant(unsafe { &*(*c).it }, "mapleanfound");
+        let miss = mutant(unsafe { &*(*c).it }, Mutant::MapLeanFound);
         // test-only `nofast-mapleantyped` (debug builds): the typed array is not asked, `get_int` answers as before the typed stores
         // (cfg'd, so the release lookup is the one without the switch: no inlining change on the hot path)
         #[cfg(debug_assertions)]
-        let no_typed = unsafe { (*(*c).it).fast_off("mapleantyped") };
+        let no_typed = unsafe { (*(*c).it).fast_off(FastPath::MapLeanTyped) };
         let r = unsafe {
             lean_map(c, slot, |km| match {
                 #[cfg(debug_assertions)]
@@ -778,8 +789,19 @@ unsafe fn map_get_general(c: *mut Ctx, slot: i64, k: i64, kt: i64, want: i64) ->
 /// `m.insert(k, x)` statement of a map local (`mapfast::insert_stmt`): the map made unique, the key and the
 /// value stored as the walker's values. Fails, changing nothing, when the local holds no map.
 /// A map the local reaches (directly or through plain references) is written without the `with_slot`/`poke` machinery (`lean_map`).
-pub(crate) unsafe extern "C" fn map_insert(c: *mut Ctx, slot: i64, k: i64, kt: i64, x: i64, xt: i64) -> i64 {
-    if let (Some(t), Some(xty), false) = (int_ty(kt), from_code(xt), cfg!(debug_assertions) && unsafe { (*(*c).it).fast_off("mapleanins") }) {
+pub(crate) unsafe extern "C" fn map_insert(
+    c: *mut Ctx,
+    slot: i64,
+    k: i64,
+    kt: i64,
+    x: i64,
+    xt: i64,
+) -> i64 {
+    if let (Some(t), Some(xty), false) = (
+        int_ty(kt),
+        from_code(xt),
+        cfg!(debug_assertions) && unsafe { (*(*c).it).fast_off(FastPath::MapLeanIns) },
+    ) {
         let done = unsafe {
             lean_map(c, slot, |km| {
                 let km = Rc::make_mut(km);
@@ -888,14 +910,14 @@ pub(crate) unsafe extern "C" fn call_unit(c: *mut Ctx, buf: i64, k: i64) -> i64 
 unsafe fn around(c: *mut Ctx, buf: i64, k: i64, native: bool) -> i64 {
     let ctx = unsafe { &mut *c };
     let itp = ctx.it;
-    let m = |name: &str| native && mutant(unsafe { &*itp }, name);
+    let m = |name: Mutant| native && mutant(unsafe { &*itp }, name);
     // closure code may rebind a reference the unit resolved (`r = &mut b`, `Ctx::cells`): resolve again after it
     // (test-only mutant `vecstale`, debug builds: keep the stale resolution)
-    let keep = m("callkeepviews");
-    if !mutant(unsafe { &*ctx.it }, "vecstale") && !keep {
+    let keep = m(Mutant::CallKeepViews);
+    if !mutant(unsafe { &*ctx.it }, Mutant::VecStale) && !keep {
         ctx.cells.clear();
         // (test-only mutant `cellhitstale`: the hit table keeps pointing at the old resolution)
-        if !mutant(unsafe { &*ctx.it }, "cellhitstale") {
+        if !mutant(unsafe { &*ctx.it }, Mutant::CellHitStale) {
             ctx.cell_hit = [(0, 0); CELL_HITS];
         }
     }
@@ -904,10 +926,15 @@ unsafe fn around(c: *mut Ctx, buf: i64, k: i64, native: bool) -> i64 {
     }
     // closure code may share, replace or retype an element a row view points into
     // (test-only mutant `rowstale`, debug builds: the views are kept)
-    if !mutant(unsafe { &*ctx.it }, "rowstale") && !keep {
+    if !mutant(unsafe { &*ctx.it }, Mutant::RowStale) && !keep {
         ctx.clear_rows();
     }
-    let (nospill, nomark, swallow, noreload) = (m("callnospill"), m("callnomark"), m("callswallow"), m("callnoreload"));
+    let (nospill, nomark, swallow, noreload) = (
+        m(Mutant::CallNoSpill),
+        m(Mutant::CallNoMark),
+        m(Mutant::CallSwallow),
+        m(Mutant::CallNoReload),
+    );
     let (it, plan, reg, b) = unsafe { (&mut *ctx.it, &*ctx.plan, &*ctx.reg, ctx.base) };
     let buf = buf as *mut i64;
     let st = &plan.stmts[k as usize];
@@ -920,7 +947,7 @@ unsafe fn around(c: *mut Ctx, buf: i64, k: i64, native: bool) -> i64 {
         // SAFETY: `buf` has `nbuf` slots, every struct field index is one of them.
         let all = unsafe { std::slice::from_raw_parts_mut(buf, plan.nbuf.max(1)) };
         // test-only mutant `box`: the first write after a struct `let` fills the previous binding's box
-        let reuse = mutant(it, "box");
+        let reuse = mutant(it, Mutant::Box);
         for sp in st.structs.iter().filter(|_| !nospill) {
             super::osr::write(it, b + sp.slot, reg.kind(sp.slot), super::osr::make_struct(sp, all), sp.fresh && !reuse);
         }
@@ -1037,7 +1064,7 @@ unsafe fn local_cell_miss(c: *mut Ctx, slot: i64) -> Option<usize> {
         Some(i) => i,
         None => {
             let it = unsafe { &*ctx.it };
-            if it.fast_off("vecresolve") {
+            if it.fast_off(FastPath::VecResolve) {
                 return None;
             }
             let cell = resolve_cell(it.rstack.get(ctx.base + slot as usize)?);

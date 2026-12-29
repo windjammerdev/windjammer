@@ -9,6 +9,8 @@ use crate::parser::{EnumPatternBinding, Expression, Pattern, Statement, Type, Un
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use crate::interpreter::mutants::Mutant;
+
 /// Names the body mutates (`all`), names it only reassigns whole with `=` (`rebound`), and names it passes to a method
 /// some but not every user type's version of which mutates (`asked`).
 #[derive(Default)]
@@ -109,7 +111,7 @@ pub fn analyze(it: &mut Interpreter, f: &Rc<FuncDef>) -> (Vec<bool>, bool) {
         let mutated = set.contains(name)
             || (set.rebound.contains(name)
                 && if crate::analyzer::written_params::is_shared_scalar_formal(p) {
-                    !(cfg!(debug_assertions) && it.jit_mutant.as_deref() == Some("paramassign"))
+                    !it.mutant(Mutant::ParamAssign)
                 } else {
                     it.compiled_mut_ref(f, name).unwrap_or(true)
                 })

@@ -116,6 +116,16 @@ stdout_has = ["exists true"]
 output_has = ["warning[WJ0040]", "secret.txt) is outside this project's capabilities"]
 
 [[case]]
+name = "run --caps refuses a mode it does not know and lists the three there are"
+polarity = "negative"
+covers = ["wj run --caps"]
+files = { "m.wj" = "fn main() {\n    println(\"ran\")\n}\n" }
+args = ["run", "--interpret", "--caps", "warm", "{w}/m.wj"]
+exit = 2
+output_has = ["invalid value 'warm'", "enforce, warn, off"]
+output_lacks = ["ran"]
+
+[[case]]
 name = "explain-effects --json reports a parse error"
 polarity = "negative"
 covers = ["wj explain-effects --json"]

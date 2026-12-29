@@ -36,6 +36,8 @@ use crate::interpreter::value::{type_is_float, FloatTy, Value};
 use crate::parser::{BinaryOp, CompoundOp, Expression, Literal, Pattern, Statement, Type, UnaryOp};
 use std::rc::Rc;
 
+use crate::interpreter::mutants::Mutant;
+
 /// The eligibility rules of design §2.1. E10 and E11 are decided at entry in A0 (`Guard::Bounds`, `Guard::Unique`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Rule {
@@ -243,8 +245,14 @@ pub(crate) fn decide(it: &mut Interpreter, site: &OsrSite, reg: &Reg, refs: &[(&
         },
     };
     if it.jit_debug {
-        let caps = DeviceCaps { f64: crate::debug_env::equals("WJ_GPU_DEVICE", "f64") };
-        eprintln!("[gpu] loop {} -> {}", at(site), line(&d, &admit(&d, &caps, mutant(it, "gpuanyf64"))));
+        let caps = DeviceCaps {
+            f64: crate::debug_env::equals("WJ_GPU_DEVICE", "f64"),
+        };
+        eprintln!(
+            "[gpu] loop {} -> {}",
+            at(site),
+            line(&d, &admit(&d, &caps, mutant(it, Mutant::GpuAnyF64)))
+        );
     }
     d
 }
@@ -905,7 +913,9 @@ impl An<'_> {
             return no(Rule::E5, "the callee calls a function (v1 inlines leaf helpers only, so no recursion)");
         }
         // test-only mutant `gpuspelling`: a call spelled like a float method is taken for that method
-        if let (Expression::Identifier { name, .. }, true) = (function, mutant(self.it, "gpuspelling")) {
+        if let (Expression::Identifier { name, .. }, true) =
+            (function, mutant(self.it, Mutant::GpuSpelling))
+        {
             if let (Some((f, 0)), [(_, a)]) = (float_method(name), arguments) {
                 let x = self.float(a, "an argument")?;
                 self.guard_for(f);
@@ -992,7 +1002,7 @@ impl An<'_> {
         if !self.vecs.iter().any(|v| v.written) {
             return no(Rule::E6, "the loop stores into no float vector");
         }
-        if !mutant(self.it, "gpunoe7") {
+        if !mutant(self.it, Mutant::GpuNoE7) {
             for v in self.vecs.iter().filter(|v| v.written) {
                 if let Some(c) = v.reads.iter().find(|c| **c != 0) {
                     return no(Rule::E7, format!("`{}` is written at [i] and read at [i{c:+}] (a dependence across iterations)", v.name));

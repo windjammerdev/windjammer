@@ -16,6 +16,8 @@ use crate::interpreter::value::Value;
 use crate::parser::{Expression, Statement};
 use std::rc::Rc;
 
+use crate::interpreter::mutants::FastPath;
+
 /// The string a local holds directly or through its box (no projection, no lock guard).
 fn local_str(v: &mut Value, f: impl FnOnce(&mut Rc<String>)) -> bool {
     match v {
@@ -50,7 +52,7 @@ pub(super) fn push_str_stmt(cx: &mut Cx, s: S) -> Option<Code> {
     let generic = expr(cx, call)?.code();
     if let Some((pieces, args, floc)) = plain_format(cx, x) {
         return Some(Box::new(move |it, b| {
-            if it.fast_off("pushfmt") || !local_str(&mut it.rstack[b + slot], |_| ()) {
+            if it.fast_off(FastPath::PushFmt) || !local_str(&mut it.rstack[b + slot], |_| ()) {
                 return generic(it, b);
             }
             it.mark(floc);
@@ -75,7 +77,7 @@ pub(super) fn push_str_stmt(cx: &mut Cx, s: S) -> Option<Code> {
     }
     let xc = expr(cx, x)?.code();
     Some(Box::new(move |it, b| {
-        if it.fast_off("pushstr") || !local_str(&mut it.rstack[b + slot], |_| ()) {
+        if it.fast_off(FastPath::PushStr) || !local_str(&mut it.rstack[b + slot], |_| ()) {
             return generic(it, b);
         }
         let x = xc(it, b)?;

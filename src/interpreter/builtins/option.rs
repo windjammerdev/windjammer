@@ -3,6 +3,8 @@
 use super::*;
 use std::cmp::Ordering;
 
+use crate::interpreter::mutants::Mutant;
+
 fn payload(v: &Value) -> Option<Value> {
     match v {
         Value::Enum(e) => match &e.payload {
@@ -31,7 +33,7 @@ fn truthy(v: &Value) -> bool {
 
 // test-only mutant `option` (debug builds): `unwrap_or` answers the default even for a `Some`
 fn option_unwrap_or(it: &mut Interpreter, v: &Value, a: Vec<Value>) -> R {
-    if is_some(v) && !it.mutant("option") {
+    if is_some(v) && !it.mutant(Mutant::Option) {
         Ok(payload(v).unwrap())
     } else {
         arg(&a, 0, "unwrap_or")

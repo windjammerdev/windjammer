@@ -7,6 +7,8 @@ use crate::interpreter::vecbody::VecBody;
 use crate::parser::Type;
 use std::cmp::Ordering;
 
+use crate::interpreter::mutants::{FastPath, Mutant};
+
 fn vec_of(v: &Value) -> Rc<VecBody> {
     match v {
         Value::Vec(x) => x.clone(),
@@ -186,7 +188,7 @@ pub fn register(r: &mut Registry) {
 
 // test-only mutant `seq` (debug builds): `reverse` leaves the vector as it is
 fn reverse_vec(it: &mut Interpreter, v: &mut Value, _: Vec<Value>) -> R {
-    if !it.mutant("seq") {
+    if !it.mutant(Mutant::Seq) {
         vec_mut(v).reverse();
     }
     Ok(Value::Unit)
@@ -573,7 +575,7 @@ fn register_vec(r: &mut Registry) {
 /// `v.push(x)`: packed while the elements keep one scalar type (counted for the fast-path gate).
 fn vec_push(it: &mut Interpreter, v: &mut Value, a: Vec<Value>) -> R {
     let x = arg(&a, 0, "push")?;
-    if it.fast_off("packed") {
+    if it.fast_off(FastPath::Packed) {
         vec_mut(v).push(x);
         return Ok(Value::Unit);
     }

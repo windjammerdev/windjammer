@@ -5,6 +5,8 @@
 use super::*;
 use std::borrow::Cow;
 
+use crate::interpreter::mutants::Mutant;
+
 type M = KMap;
 
 fn map_of(v: &Value) -> Rc<KMap> {
@@ -75,7 +77,11 @@ pub fn register(r: &mut Registry) {
     // test-only mutant `map` (debug builds): `remove` reports a miss for a key it did remove
     r.mutating(Kind::Map, "remove", |it, v, a| {
         let old = map_mut(v).remove(&Key(arg(&a, 0, "remove")?));
-        Ok(Value::option(if it.mutant("map") { None } else { old }))
+        Ok(Value::option(if it.mutant(Mutant::Map) {
+            None
+        } else {
+            old
+        }))
     });
     r.mutating(Kind::Map, "remove_entry", |_, v, a| {
         let k = Key(arg(&a, 0, "remove_entry")?);
