@@ -215,6 +215,8 @@ pub(super) struct DependencyFacts {
     pub(super) declared_types:
         std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     pub(super) extension_traits: std::collections::BTreeSet<String>,
+    /// The fields of their structs and variants, and the traits their types implement.
+    pub(super) types: super::type_facts::TypeFacts,
 }
 
 impl DependencyFacts {
@@ -229,6 +231,7 @@ impl DependencyFacts {
         }
         self.extension_traits
             .extend(other.extension_traits.iter().cloned());
+        self.types.merge_from(&other.types);
     }
 }
 
@@ -272,6 +275,28 @@ impl SignatureRegistry {
     /// Record an extension trait a dependency declares, as the path a `use` names (`dep_crate::module::Trait`).
     pub fn record_dependency_extension_trait(&mut self, path: String) {
         self.dependency.extension_traits.insert(path);
+    }
+
+    /// Record what a dependency's struct (`Table`) or enum variant (`Shape::Big`) holds, by field name.
+    pub fn record_dependency_fields(
+        &mut self,
+        key: &str,
+        fields: Vec<(String, crate::parser::Type)>,
+    ) {
+        self.dependency
+            .types
+            .record_held(key.to_string(), Some(fields));
+    }
+
+    /// Record that a dependency's type `ty` implements `trait_name`, or, for a trait, that it requires it.
+    pub fn record_dependency_trait_of(&mut self, ty: &str, trait_name: &str) {
+        self.dependency.types.record_trait_of(ty, trait_name);
+    }
+
+    /// The declared type of `field` of the struct `name` of a dependency.
+    pub fn dependency_struct_field(&self, name: &str, field: &str) -> Option<&crate::parser::Type> {
+        self.layers()
+            .find_map(|reg| reg.dependency.types.held_at(name, field))
     }
 
     /// Every dependency extension trait path (this layer and the layers below), sorted.
@@ -321,15 +346,21 @@ impl SignatureRegistry {
         }
     }
 
+    /// What this program declares of its types, nearest layer first, then what its dependencies declare of theirs.
+    pub(super) fn declared_types(&self) -> impl Iterator<Item = &super::type_facts::TypeFacts> {
+        let own = self.layers().map(|reg| &reg.type_facts);
+        own.chain(self.layers().map(|reg| &reg.dependency.types))
+    }
+
     /// The declared type of `field` (`0` of a tuple variant) of the enum variant at `path`.
     pub fn variant_field(&self, path: &str, field: &str) -> Option<&crate::parser::Type> {
-        self.layers()
-            .find_map(|reg| reg.type_facts.variant_field(path, field))
+        let declares = self.declared_types().find(|t| t.is_variant(path))?;
+        declares.variant_field(path, field)
     }
 
     /// `path` names a variant of an enum this registry knows.
     pub fn is_variant(&self, path: &str) -> bool {
-        self.layers().any(|reg| reg.type_facts.is_variant(path))
+        self.declared_types().any(|t| t.is_variant(path))
     }
 
     /// The trait an impl method `Type::method` implements, as its `impl Trait for Type` declares it.

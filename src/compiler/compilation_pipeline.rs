@@ -384,9 +384,10 @@ pub fn build_project_with_config(
                         local_keys.push(name.clone());
                     }
                 }
-                local_keys.sort();
-                local_keys.dedup();
             }
+            local_keys.extend(crate::metadata::trait_method_keys(&program.items));
+            local_keys.sort();
+            local_keys.dedup();
             for name in local_keys {
                 let sig = post_codegen
                     .get_signature(&name)

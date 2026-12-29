@@ -50,33 +50,66 @@ fn load(external: &HashMap<String, PathBuf>, dep: &str) -> Option<CrateMetadata>
 
 /// Add to `meta` the entries of every dependency item the crate's `programs` re-export with `pub use`.
 /// `external` maps a dependency's crate key to its metadata root.
-pub fn carry_reexports(meta: &mut CrateMetadata, programs: &[crate::parser::Program], external: &HashMap<String, PathBuf>) {
+pub fn carry_reexports(
+    meta: &mut CrateMetadata,
+    programs: &[crate::parser::Program],
+    external: &HashMap<String, PathBuf>,
+) {
     let mut loaded: HashMap<String, Option<CrateMetadata>> = HashMap::new();
     let mut serde: Vec<String> = meta.serde_types.clone().unwrap_or_default();
     let mut declared: Vec<String> = meta.declared_types.clone().unwrap_or_default();
     for program in programs {
         for (dep, carried) in public_dependency_uses(program, external) {
-            let Some(from) = loaded.entry(dep.clone()).or_insert_with(|| load(external, &dep)).as_ref() else { continue };
+            let Some(from) = loaded
+                .entry(dep.clone())
+                .or_insert_with(|| load(external, &dep))
+                .as_ref()
+            else {
+                continue;
+            };
             let (name, alias) = match &carried {
                 Carried::Item { name, alias } => (Some(name.as_str()), alias.as_str()),
                 Carried::Everything => (None, ""),
             };
             // `Name` itself, or a member of the type `Name` (`Name::method`, `Name::Variant`).
             let is_item = |key: &str| name.is_none_or(|n| key == n);
-            let of_item = |key: &str| name.is_none_or(|n| key == n || key.split_once("::").is_some_and(|(owner, _)| owner == n));
+            let of_item = |key: &str| {
+                name.is_none_or(|n| {
+                    key == n || key.split_once("::").is_some_and(|(owner, _)| owner == n)
+                })
+            };
             for (key, sig) in &from.functions {
                 if !of_item(key) {
                     continue;
                 }
                 // A renamed function is imported under its new name; a type keeps its declared name in every signature.
-                let key = if name == Some(key.as_str()) { alias.to_string() } else { key.clone() };
+                let key = if name == Some(key.as_str()) {
+                    alias.to_string()
+                } else {
+                    key.clone()
+                };
                 meta.functions.entry(key).or_insert_with(|| sig.clone());
             }
             for (key, fields) in from.structs.iter().filter(|(k, _)| is_item(k)) {
-                meta.structs.entry(key.clone()).or_insert_with(|| fields.clone());
+                meta.structs
+                    .entry(key.clone())
+                    .or_insert_with(|| fields.clone());
             }
             for (key, payloads) in from.variant_payloads.iter().filter(|(k, _)| of_item(k)) {
-                meta.variant_payloads.entry(key.clone()).or_insert_with(|| payloads.clone());
+                meta.variant_payloads
+                    .entry(key.clone())
+                    .or_insert_with(|| payloads.clone());
+            }
+            for (key, fields) in from.variant_fields.iter().filter(|(k, _)| of_item(k)) {
+                meta.variant_fields
+                    .entry(key.clone())
+                    .or_insert_with(|| fields.clone());
+            }
+            for (key, traits) in from.traits.iter().filter(|(k, _)| is_item(k)) {
+                meta.traits
+                    .entry(key.clone())
+                    .or_default()
+                    .extend(traits.iter().cloned());
             }
             for (key, ty) in from.consts.iter().filter(|(k, _)| is_item(k)) {
                 meta.consts.entry(key.clone()).or_insert_with(|| ty.clone());

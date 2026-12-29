@@ -234,19 +234,8 @@ fn main() {
     assert_eq!(stdout, "7\n8\n9\n10\n");
 }
 
-/// The types, the list and the functions are declared in another file.
-#[test]
-fn a_receiver_whose_type_another_file_declares() {
-    let tmp = tempfile::tempdir().unwrap();
-    let at = |path: &str, text: &str| fs::write(tmp.path().join(path), text).unwrap();
-    fs::create_dir(tmp.path().join("src")).unwrap();
-    at(
-        "wj.toml",
-        "[package]\nname = \"links\"\nversion = \"0.1.0\"\n",
-    );
-    at(
-        "src/shapes.wj",
-        "pub struct Cell { pub v: int }
+/// The types, the functions and the trait that another file or another package declares.
+const SHAPES: &str = "pub struct Cell { pub v: int }
 pub struct Grid { pub k: int }
 impl Grid { pub fn set(self, c: Cell) { c.v = self.k } }
 pub struct Row { pub k: int }
@@ -254,9 +243,14 @@ impl Row { pub fn set(self, c: Cell) -> int { c.v + self.k } }
 pub struct Table { pub rows: Vec<Grid>, pub main: Grid }
 impl Table { pub fn top(self) -> Option<Grid> { self.rows.first().cloned() } }
 pub fn table() -> Table { Table { rows: [Grid { k: 7 }], main: Grid { k: 7 } } }
-pub enum Shape { Big(Grid), Dot }
-",
-    );
+pub enum Shape { Big(Grid), Small { g: Grid }, Dot }
+pub fn small() -> Shape { Shape::Small { g: Grid { k: 7 } } }
+pub trait Put { fn put(self, c: Cell) }
+impl Put for Grid { fn put(self, c: Cell) { c.v = self.k } }
+";
+
+/// `src/main.wj` of a package in `dir`, which finds `SHAPES` under the name `shapes`: every write leaves 7.
+fn main_over_shapes_prints_seven(dir: &Path) {
     let bodies = [
         "t.main.set(c)",
         "t.rows[0].set(c)",
@@ -264,9 +258,14 @@ pub enum Shape { Big(Grid), Dot }
         "match t.rows.get(0) { Some(r) => r.set(c), None => {} }",
         "for r in t.rows { r.set(c) }",
         "if let Some(r) = t.top() { r.set(c) }",
-        "match Shape::Big(Grid { k: 7 }) { Shape::Big(g) => g.set(c), Shape::Dot => {} }",
+        "match Shape::Big(Grid { k: 7 }) { Shape::Big(g) => g.set(c), Shape::Small { g } => g.set(c), Shape::Dot => {} }",
+        "match small() { Shape::Big(g) => g.set(c), Shape::Small { g } => g.set(c), Shape::Dot => {} }",
+        "bound(t.rows[0].clone(), c)",
     ];
-    let mut main = "use shapes::{Cell, Grid, Shape, Table, table}\n".to_string();
+    let mut main = "use shapes::{Cell, Grid, Put, Shape, Table, small, table}
+fn bound<T: Put>(p: T, c: Cell) { p.put(c) }
+"
+    .to_string();
     for (i, body) in bodies.iter().enumerate() {
         main += &format!("fn write{i}(t: Table, c: Cell) {{ {body} }}\n");
     }
@@ -275,9 +274,38 @@ pub enum Shape { Big(Grid), Dot }
         main += &format!("    let mut c{i} = Cell {{ v: 1 }}\n    write{i}(t, c{i})\n    println(\"{i} ${{c{i}.v}}\")\n");
     }
     main += "}\n";
-    at("src/main.wj", &main);
+    fs::write(dir.join("src/main.wj"), main).unwrap();
     let expected: String = (0..bodies.len()).map(|i| format!("{i} 7\n")).collect();
-    prints(tmp.path(), ".", &expected);
+    prints(dir, ".", &expected);
+}
+
+/// A package `name` in `dir`: its `wj.toml` and its `src` folder.
+fn package(dir: &Path, name: &str, dependencies: &str) {
+    fs::create_dir_all(dir.join("src")).unwrap();
+    let toml = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{dependencies}");
+    fs::write(dir.join("wj.toml"), toml).unwrap();
+}
+
+#[test]
+fn a_receiver_whose_type_another_file_declares() {
+    let tmp = tempfile::tempdir().unwrap();
+    package(tmp.path(), "links", "");
+    fs::write(tmp.path().join("src/shapes.wj"), SHAPES).unwrap();
+    main_over_shapes_prints_seven(tmp.path());
+}
+
+#[test]
+fn a_receiver_whose_type_another_package_declares() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (lib, app) = (tmp.path().join("shapes"), tmp.path().join("app"));
+    package(&lib, "shapes", "");
+    fs::write(lib.join("src/lib.wj"), SHAPES).unwrap();
+    package(
+        &app,
+        "app",
+        "\n[dependencies]\nshapes = { path = \"../shapes\" }\n",
+    );
+    main_over_shapes_prints_seven(&app);
 }
 
 /// `len` of a program's own type is what that type declares. The receiver's type is only known through `pick`, and a

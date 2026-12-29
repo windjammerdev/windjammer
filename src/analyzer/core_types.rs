@@ -164,8 +164,11 @@ impl Analyzer<'_> {
                 if let Type::Tuple(parts) = &of {
                     return parts.get(field.parse::<usize>().ok()?).cloned();
                 }
-                let fields = self.lookup_struct_fields_for_type(&type_to_registry_base(&of)?)?;
-                fields.get(field.as_str()).cloned()
+                let name = type_to_registry_base(&of)?;
+                match self.lookup_struct_fields_for_type(&name) {
+                    Some(fields) => fields.get(field.as_str()).cloned(),
+                    None => registry.dependency_struct_field(&name, field).cloned(),
+                }
             }
             OpenTy::Method(of, method) => {
                 let of = self.open_type(of, registry)?;

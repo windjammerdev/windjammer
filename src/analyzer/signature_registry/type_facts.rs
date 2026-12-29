@@ -1,6 +1,6 @@
 //! What a program declares of its types beside their functions: which traits a type implements (or a trait requires) and
-//! what each enum variant holds. A method the type does not declare itself is one of those traits'; a value that a
-//! variant's pattern binds has the type declared here.
+//! what each enum variant holds; of a dependency's types, what each struct holds too. A method the type does not declare
+//! itself is one of those traits'; a value that a variant's pattern binds has the type declared here.
 
 use crate::parser::{EnumVariantData, Item, Type};
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +16,8 @@ pub(super) struct TypeFacts {
     /// Type -> the traits it has an `impl` of; trait -> the traits it requires.
     traits: BTreeMap<String, BTreeSet<String>>,
     /// `Enum::Variant` -> the fields (`0`, `1` of a tuple variant). None where two enums of one name differ in it.
-    variants: BTreeMap<String, Option<Vec<(String, Type)>>>,
+    /// `Name`: the fields of a struct a dependency declares (the analyzer keeps those of the program's own).
+    held: BTreeMap<String, Option<Vec<(String, Type)>>>,
 }
 
 impl TypeFacts {
@@ -25,8 +26,8 @@ impl TypeFacts {
         of.insert(leaf(trait_name).to_string());
     }
 
-    fn record_variant(&mut self, key: String, held: Option<Vec<(String, Type)>>) {
-        let known = self.variants.entry(key).or_insert_with(|| held.clone());
+    pub(super) fn record_held(&mut self, key: String, held: Option<Vec<(String, Type)>>) {
+        let known = self.held.entry(key).or_insert_with(|| held.clone());
         if *known != held {
             *known = None;
         }
@@ -53,7 +54,7 @@ impl TypeFacts {
                         }
                         EnumVariantData::Struct(fields) => fields.clone(),
                     };
-                    self.record_variant(format!("{}::{}", decl.name, v.name), Some(held));
+                    self.record_held(format!("{}::{}", decl.name, v.name), Some(held));
                 }
             }
             _ => {}
@@ -65,8 +66,8 @@ impl TypeFacts {
             let own = self.traits.entry(ty.clone()).or_default();
             own.extend(traits.iter().cloned());
         }
-        for (key, held) in &other.variants {
-            self.record_variant(key.clone(), held.clone());
+        for (key, held) in &other.held {
+            self.record_held(key.clone(), held.clone());
         }
     }
 
@@ -76,15 +77,23 @@ impl TypeFacts {
 
     /// The type of `field` of the variant at `path` (`shapes::Shape::Big`).
     pub(super) fn variant_field(&self, path: &str, field: &str) -> Option<&Type> {
-        let (owner, variant) = path.rsplit_once("::")?;
-        let held = self.variants.get(&format!("{}::{variant}", leaf(owner)))?;
-        let named = held.as_ref()?.iter().find(|(name, _)| name == field);
-        named.map(|(_, t)| t)
+        self.held_at(&variant_key(path)?, field)
+    }
+
+    /// The type of `field` of what is recorded as `key`.
+    pub(super) fn held_at(&self, key: &str, field: &str) -> Option<&Type> {
+        let named = self.held.get(key)?.as_ref()?;
+        named.iter().find(|(name, _)| name == field).map(|(_, t)| t)
     }
 
     /// `path` names a variant.
     pub(super) fn is_variant(&self, path: &str) -> bool {
-        let named = path.rsplit_once("::").map(|(owner, variant)| format!("{}::{variant}", leaf(owner)));
-        named.is_some_and(|key| self.variants.contains_key(&key))
+        variant_key(path).is_some_and(|key| self.held.contains_key(&key))
     }
+}
+
+/// `Shape::Big` of `shapes::Shape::Big`.
+fn variant_key(path: &str) -> Option<String> {
+    let (owner, variant) = path.rsplit_once("::")?;
+    Some(format!("{}::{variant}", leaf(owner)))
 }
