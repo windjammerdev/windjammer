@@ -60,8 +60,14 @@ fn check_clean(dir: &Path) {
 fn check_refuses(dir: &Path, want: &str) {
     let o = check(dir);
     let t = text(&o);
-    assert!(!o.status.success(), "wj check must refuse the program:\n{t}");
-    assert!(t.contains("WJ0027") && t.contains(want), "expected WJ0027 `{want}`:\n{t}");
+    assert!(
+        !o.status.success(),
+        "wj check must refuse the program:\n{t}"
+    );
+    assert!(
+        t.contains("WJ0027") && t.contains(want),
+        "expected WJ0027 `{want}`:\n{t}"
+    );
 }
 
 fn interpreted(dir: &Path) -> String {
@@ -94,7 +100,11 @@ fn compiled(dir: &Path) -> String {
         .args(["--edition", "2021", "-A", "warnings"])
         .output()
         .expect("rustc");
-    assert!(c.status.success(), "generated Rust does not compile:\n{}", text(&c));
+    assert!(
+        c.status.success(),
+        "generated Rust does not compile:\n{}",
+        text(&c)
+    );
     let r = Command::new(&bin).output().unwrap();
     assert!(r.status.success());
     String::from_utf8_lossy(&r.stdout).to_string()
@@ -108,7 +118,11 @@ fn assert_valid_with_parity(src: &str, want: &[&str]) {
     let interp = interpreted(tmp.path());
     let lines: Vec<&str> = interp.lines().map(str::trim).collect();
     assert_eq!(lines, want, "interpreter output");
-    assert_eq!(compiled(tmp.path()), interp, "compiled output differs from the interpreter");
+    assert_eq!(
+        compiled(tmp.path()),
+        interp,
+        "compiled output differs from the interpreter"
+    );
 }
 
 /// Mutant: constrain every expression statement to the return type (`return_type` in place of
