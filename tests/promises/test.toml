@@ -243,6 +243,22 @@ stdout_has = ["1 passed; 0 failed"]
 output_lacks = ["limit exceeded"]
 
 [[case]]
+name = "test --jit-inline-pure --jit-debug: the pure helper inlines in the test's interpreter, stdout as without"
+polarity = "positive"
+files = { "t/m_test.wj" = "fn get(v: Vec<float>, i: int) -> float {\n    v[i as usize]\n}\n\n@test\nfn test_pure() {\n    let mut v: Vec<float> = []\n    let mut k = 0\n    while k < 100 {\n        v.push(k as float)\n        k += 1\n    }\n    let mut s = 0.0\n    let mut c = 0\n    while c < 1000 {\n        s += get(v, c % 100)\n        c += 1\n    }\n    assert_eq(s, 49500.0)\n}\n" }
+args = ["test", "--interpret", "--jit-inline-pure", "--jit-debug", "{w}/t"]
+stdout_has = ["test_pure ... ok", "1 passed; 0 failed"]
+stderr_has = ["[fast]", "inlinepure 1"]
+
+[[case]]
+name = "test --jit-inline-pure takes no value"
+polarity = "negative"
+files = { "t/m_test.wj" = "fn get(v: Vec<float>, i: int) -> float {\n    v[i as usize]\n}\n\n@test\nfn test_pure() {\n    let mut v: Vec<float> = []\n    let mut k = 0\n    while k < 100 {\n        v.push(k as float)\n        k += 1\n    }\n    let mut s = 0.0\n    let mut c = 0\n    while c < 1000 {\n        s += get(v, c % 100)\n        c += 1\n    }\n    assert_eq(s, 49500.0)\n}\n" }
+args = ["test", "--interpret", "--jit-inline-pure=yes", "{w}/t"]
+exit = 2
+output_has = ["unexpected value"]
+
+[[case]]
 name = "test --reaching runs only the tests that reach a definition"
 polarity = "positive"
 files = { "t/shapes_test.wj" = "trait Shape {\n    fn area(self) -> int\n}\n\nstruct Square {\n    side: int,\n}\n\nimpl Shape for Square {\n    fn area(self) -> int {\n        self.side * self.side\n    }\n}\n\nconst SCALE: int = 3\n\nfn total(s: Square) -> int {\n    s.area()\n}\n\n@test\nfn test_area() {\n    assert_eq(total(Square { side: 2 }), 4)\n}\n\n@test\nfn test_scale() {\n    assert_eq(SCALE, 3)\n}\n" }

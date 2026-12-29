@@ -14,7 +14,7 @@ use std::path::Path;
 
 /// The discovered tests as interpreter specs, filtered like the compiled run (a test is selected
 /// when its name or display path contains the filter).
-pub fn specs_for(discovery: &Discovery, filter: Option<&str>) -> Vec<TestSpec> {
+pub(super) fn specs_for(discovery: &Discovery, filter: Option<&str>) -> Vec<TestSpec> {
     let mut sites: std::collections::HashMap<std::path::PathBuf, Vec<(std::path::PathBuf, usize, usize)>> = std::collections::HashMap::new();
     select_files(&discovery.files, filter)
         .into_iter()
@@ -45,6 +45,7 @@ pub use super::test_api::discover_specs;
 /// `timeout`: `--timeout`, a test still running after it stops the run, naming the test and its file.
 /// `reaching`: `--reaching NAME`, run (or list) only the tests that reach a definition named `NAME`.
 /// `limits`: `--limits`, the resource limits each test runs under; a test that exceeds one ends the run with status 124.
+/// `whole_check`: the whole `wj check` over one program of the run, injected by the caller (`cli::check::require_clean_program`).
 pub fn run_interpreted(
     path: Option<&Path>,
     filter: Option<&str>,
@@ -57,6 +58,7 @@ pub fn run_interpreted(
     switches: crate::interpreter::runner::JitSwitches,
     timeout: Option<std::time::Duration>,
     limits: Option<crate::interpreter::limits::LimitSpec>,
+    whole_check: &dyn Fn(&crate::check::Program) -> Result<()>,
 ) -> Result<()> {
     let test_dir = path.unwrap_or_else(|| Path::new("."));
     if !test_dir.exists() {
@@ -99,7 +101,8 @@ pub fn run_interpreted(
         );
     }
     // what stops the compiled tests before code is generated stops the interpreted ones before any runs
-    crate::check::build_gates::stop_tests(specs.iter().map(|s| s.file.as_path()))?;
+    // `whole_check` is the caller's whole `wj check` over each program (the CLI layer owns it; the runner stays below it)
+    crate::check::build_gates::check_tests(specs.iter().map(|s| s.file.as_path()), whole_check)?;
     let (mut results, timed_out) = crate::interpreter::runner::run_specs_watched(
         specs, sim, crates, switches, timeout, json, limits,
     );

@@ -24,6 +24,11 @@ pub struct JitSwitches {
     #[arg(long, value_name = "NAME", env = "WJ_JIT_MUTANT", hide = true)]
     pub jit_mutant: Option<String>,
 
+    /// Interpreted runs (resolved engine): inline a pure helper called in an expression (`s += get(v, i)`) into the
+    /// loop's machine code (on by default; `WJ_JIT_INLINE_PURE=0` turns it off)
+    #[arg(long, env = "WJ_JIT_INLINE_PURE", hide = true, action = clap::ArgAction::SetTrue, default_value = "true", value_parser = clap::builder::FalseyValueParser::new())]
+    pub jit_inline_pure: bool,
+
     /// Interpreted runs (debug switch): inline a step loop's call statement into the loop's machine code, or call it natively
     #[arg(long, env = "WJ_JIT_INLINE_STEP", hide = true, action = clap::ArgAction::SetTrue, value_parser = clap::builder::FalseyValueParser::new())]
     pub jit_inline_step: bool,
@@ -43,22 +48,23 @@ pub struct JitSwitches {
     pub gpu_spool: Option<PathBuf>,
 }
 
-/// The switches as a command line without them sets them (the writing-loop lowering is on by default).
+/// The switches as a command line without them sets them (the writing-loop lowering and the pure-helper inline are on by default).
 impl Default for JitSwitches {
     fn default() -> Self {
-        JitSwitches { jit_debug: false, for_mut_lower: true, jit_mutant: None, jit_inline_step: false, jit_shadow_check: false, gpu: "off".into(), gpu_spool: None }
+        JitSwitches { jit_debug: false, for_mut_lower: true, jit_mutant: None, jit_inline_pure: true, jit_inline_step: false, jit_shadow_check: false, gpu: "off".into(), gpu_spool: None }
     }
 }
 
 impl JitSwitches {
     /// Sets the switches on a fresh interpreter (every interpreter a command creates for a program or a test).
     pub fn apply(&self, it: &mut Interpreter) {
-        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_step, jit_shadow_check, gpu, gpu_spool } = self;
+        let JitSwitches { jit_debug, for_mut_lower, jit_mutant, jit_inline_pure, jit_inline_step, jit_shadow_check, gpu, gpu_spool } = self;
         it.jit_debug = *jit_debug;
         it.jit_mutant = jit_mutant.clone();
-        // mutant `switchplumb` (debug builds): the test path forgets the two behavior switches (tests/interpreter_test_switches_test.rs)
+        // mutant `switchplumb` (debug builds): the test path forgets the behavior switches (tests/interpreter_test_switches_test.rs)
         let drop_plumbing = it.mutant("switchplumb");
         it.for_mut_lower = *for_mut_lower && !drop_plumbing;
+        it.jit_inline_pure = *jit_inline_pure && !drop_plumbing;
         it.jit_inline_step = *jit_inline_step && !drop_plumbing;
         it.jit_shadow_check = *jit_shadow_check;
         it.gpu_force = gpu == "force";
@@ -281,6 +287,9 @@ fn pair_run(file: &Path, resolved: bool, opts: &RunOptions) -> (i32, String, Str
     if let Some(n) = opts.jit_loop_hot {
         it.jit_loop_hot = n;
     }
+    if super::caps::manifest_dir(file).is_some() {
+        it.virtual_cwd = project_cwd(file);
+    }
     match super::caps::gate_for_run(file, false, &[], false, &opts.caps_mode) {
         Ok(gate) => it.set_caps(gate),
         Err(m) => return (1, String::new(), format!("error: {m}\n")),
@@ -365,6 +374,10 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
             }
         } else if opts.allow_network {
             it.set_http_mode(super::builtins::std_http::HttpMode::Real);
+        }
+        // a project's relative paths mean its manifest directory (where its grant is anchored), whether or not a grant is enforced
+        if super::caps::manifest_dir(&entry).is_some() {
+            it.virtual_cwd = project_cwd(&entry);
         }
         match super::caps::gate_for_run(&entry, opts.sandbox, &opts.allow, opts.allow_network, &opts.caps_mode) {
             Ok(gate) => it.set_caps(gate),
@@ -860,17 +873,25 @@ fn run_one_test(
     }
 }
 
-/// The project root of `file` when the process's working directory is not inside it (a test of a nested project run
-/// from an outer root). The test's relative paths then resolve against its own project, the root its capability grant
-/// covers; the process keeps its directory (see `virtual_cwd.rs`).
-fn project_cwd(file: &Path) -> Option<PathBuf> {
-    let cwd = std::env::current_dir().ok()?;
+/// The directory relative paths mean for `file`. A project (a `wj.toml` at or above the file): always its manifest
+/// directory, the base its capability grant is anchored to and the static pass resolves against, whatever directory the
+/// process was started in (a subfolder of the project included). A lone file: its directory, when the process is
+/// elsewhere. The process keeps its directory (see `virtual_cwd.rs`).
+pub(crate) fn project_cwd(file: &Path) -> Option<PathBuf> {
     let root = super::caps::project_root(file);
-    let canon_cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
-    if canon_cwd.starts_with(&root) {
-        return None;
+    if super::caps::manifest_dir(file).is_none() {
+        let cwd = std::env::current_dir().ok()?;
+        if std::fs::canonicalize(&cwd)
+            .unwrap_or(cwd)
+            .starts_with(&root)
+        {
+            return None;
+        }
     }
-    std::fs::canonicalize(&root).ok().filter(|r| r.is_dir())
+    std::fs::canonicalize(&root)
+        .ok()
+        .filter(|r| r.is_dir())
+        .map(super::virtual_cwd::stored_cwd)
 }
 
 /// Put the interpreter in the simulated world for `cfg.seed`: virtual clock, seeded random numbers, scheduler and hash
@@ -882,7 +903,7 @@ pub fn install_simulation(it: &mut Interpreter, cfg: &super::effect_port::sim::S
     it.set_sched_seed(cfg.seed);
     it.set_deterministic_time(true);
     it.rng = Some(rand::rngs::StdRng::seed_from_u64(cfg.seed));
-    // relative paths resolve where the capability gate resolves them: the process's working directory
+    // relative paths resolve where the capability gate resolves them: the program's working directory (the project's manifest directory for a project)
     let cwd = std::fs::canonicalize(it.current_dir_io().unwrap_or_default()).unwrap_or_default();
     let mut world = World::new(cfg, &cwd, tmp);
     world.load_fixtures(project);

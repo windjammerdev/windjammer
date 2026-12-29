@@ -2,7 +2,6 @@
 
 use crate::analyzer::{Analyzer, SignatureRegistry};
 use crate::parser::*;
-use std::collections::HashMap;
 
 impl<'ast> Analyzer<'ast> {
     pub(in crate::analyzer) fn expr_is_identifier(&self, expr: &Expression, name: &str) -> bool {
