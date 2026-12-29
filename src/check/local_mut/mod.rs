@@ -3,9 +3,10 @@
 //! machine-applicable fix that inserts `mut `.
 //!
 //! Decided from declarations and solver facts (`facts.rs`): a method changes its receiver when the IR solver gives
-//! it `&mut self` (user types) or `std/rust_core.wji` declares it `&mut self` (core types); an argument is changed
-//! when the solver lends that parameter `&mut`. Bindings whose value the declarations do not decide are only judged
-//! by assignments to the binding itself, so the check never reports a binding that is not changed.
+//! it `&mut self` (user types), or `std/rust_core.wji` (core types) or its std module (`std::net::TcpStream`) declares
+//! it `&mut self`; an argument is changed when the solver lends that parameter `&mut`. Bindings whose value the
+//! declarations do not decide are only judged by assignments to the binding itself, so the check never reports a
+//! binding that is not changed.
 //!
 //! One run covers the whole program (every file at once), so `wj check`, `wj build` and `wj run` report the same.
 
@@ -15,6 +16,7 @@ pub mod fn_value;
 pub mod loop_copy;
 pub mod param_moved;
 pub mod receiver;
+mod std_names;
 mod types;
 mod walk;
 
@@ -34,9 +36,26 @@ pub const CODE: &str = "WJ0051";
 /// Also the `WJ0212` diagnostics (`fn_value.rs`): a function that changes a parameter, reached through a value.
 /// Also the `WJ0203` diagnostics (`receiver.rs`): the same facts and the same walk, with `self` as the watched binding.
 /// `root`: where the program's `wj.toml` is looked for.
-pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::program_analysis::ProgramAnalysis, root: Option<&std::path::Path>) -> Vec<Diagnostic> {
-    let files: Vec<facts::SourceFile<'_>> = parsed.iter().map(|p| facts::SourceFile { name: p.file.as_str(), text: p.text.as_str(), program: &p.program }).collect();
-    let mut facts = facts::Facts::build(&files, tables, session);
+pub fn run(
+    parsed: &[&Parsed],
+    tables: Arc<StdlibTables>,
+    session: &crate::program_analysis::ProgramAnalysis,
+    root: Option<&std::path::Path>,
+) -> Vec<Diagnostic> {
+    let files: Vec<facts::SourceFile<'_>> = parsed
+        .iter()
+        .map(|p| facts::SourceFile {
+            name: p.file.as_str(),
+            text: p.text.as_str(),
+            program: &p.program,
+        })
+        .collect();
+    let mut facts = facts::Facts::build(
+        &files,
+        tables,
+        session,
+        std_names::StdNames::of(parsed, root),
+    );
     let mut out = Vec::new();
     param_moved::kept_scalars(parsed, &mut facts);
     param_moved::lent_parameters(parsed, &mut facts);

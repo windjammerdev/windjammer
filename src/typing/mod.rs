@@ -4,4 +4,5 @@
 pub mod core_surface;
 mod test_api;
 
+pub mod std_receivers;
 pub mod std_types;

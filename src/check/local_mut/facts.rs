@@ -1,35 +1,30 @@
 //! Whole-program facts the mutability check reads: which methods change their receiver and which parameters are
 //! lent for change, decided by the IR solver (user code) and by the `&mut self` declarations of
-//! `std/rust_core.wji` (core types); declared field, payload and result types. Nothing here matches names.
+//! `std/rust_core.wji` (core types) and of the std modules the program reaches (`std/**/*.wj`, `std_names.rs`);
+//! declared field, payload and result types. Nothing here matches names.
 
 use crate::analyzer::trait_receivers::TraitReceivers;
 use crate::analyzer::SignatureRegistry;
-use crate::program_analysis::{Analyzed, FileKey, Globals, ProgramAnalysis};
 use crate::ir::safety_type::OwnedType;
 use crate::ir::stdlib_tables::StdlibTables;
 use crate::parser::ast::core::{EnumVariantData, FunctionDecl, Item, Program};
 use crate::parser::Type;
+use crate::program_analysis::{Analyzed, FileKey, Globals, ProgramAnalysis};
+use crate::resolve::DefId;
 use crate::type_classification::type_name_leaf;
 use crate::typing::core_surface::CoreSurface;
+use crate::typing::std_receivers::lent_for_change;
+pub use crate::typing::std_receivers::Callable;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-/// One callable as the solver decided it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Callable {
-    /// The receiver is `&mut self`.
-    pub changes_receiver: bool,
-    /// Declared with a `self` receiver.
-    pub has_self: bool,
-    /// Per value parameter (receiver excluded): lent for change (`&mut`).
-    pub lends_param: Vec<bool>,
-    /// The declared result type (`Self` replaced by the impl type).
-    pub ret: Option<Type>,
-}
+use super::std_names::{std_type, StdNames};
 
 #[derive(Default)]
-pub struct Facts {
+pub struct Facts<'a> {
     pub core: Option<&'static CoreSurface>,
+    /// The std types the program names.
+    pub std: StdNames<'a>,
     /// `(type, method)` by the type's last path segment. `None`: two declarations disagree (not decided).
     methods: HashMap<(String, String), Option<Callable>>,
     /// Free functions by name (last path segment). `None`: ambiguous.
@@ -59,8 +54,14 @@ pub struct Facts {
     trait_impls: HashMap<String, Vec<String>>,
 }
 
-fn strip_generics(name: &str) -> &str {
-    type_name_leaf(name)
+/// What the facts know a type by: the last segment of its name for a type of the program, the full path for a std type,
+/// which a program's own type of that last name is not.
+pub fn type_key(name: &str) -> &str {
+    if std_type(name).is_some() {
+        name
+    } else {
+        type_name_leaf(name)
+    }
 }
 
 fn self_to(t: &Type, owner: &str) -> Type {
@@ -114,7 +115,7 @@ pub struct SourceFile<'a> {
     pub program: &'a Program<'static>,
 }
 
-impl Facts {
+impl<'a> Facts<'a> {
     /// Facts for every file of one program: two analyzer passes (the second with the signatures of all files, as
     /// the build does; more rounds while a trait method's write still travels), then the IR solver per file. The first pass is the analysis the rest of the check already
     /// has (`session`), the second is computed here once per program.
@@ -122,14 +123,17 @@ impl Facts {
         files: &[SourceFile<'_>],
         tables: Arc<StdlibTables>,
         session: &ProgramAnalysis,
+        std: StdNames<'a>,
     ) -> Self {
         crate::debug_env::count(crate::debug_env::Stage::FactsBuild);
         let mut facts = Facts {
             core: Some(crate::ir::stdlib_tables::shared_core_surface()),
+            std,
             ..Default::default()
         };
         for f in files {
-            facts.declarations(&f.program.items);
+            let module = facts.std.module_of_file(f.name);
+            facts.declarations(&f.program.items, module);
         }
         for n in std::mem::take(&mut facts.conflicting) {
             facts.fields.remove(&n);
@@ -156,6 +160,10 @@ impl Facts {
         }
         let trait_receivers = Arc::new(trait_receivers);
         let struct_fields: HashMap<String, HashMap<String, Type>> = facts.fields.clone();
+        for f in files {
+            let module = facts.std.module_of_file(f.name);
+            facts.std_field_types(&f.program.items, module);
+        }
         let round = |n: usize, global: &Arc<SignatureRegistry>, unanalyzed: &HashSet<String>| {
             let globals = if n == 2 { Globals::Merged(merged.clone()) } else { Globals::Round(merged.clone(), n) };
             let solve = |(f, key): (&SourceFile<'_>, &FileKey)| {
@@ -200,11 +208,45 @@ impl Facts {
         facts
     }
 
-    fn declarations(&mut self, items: &[Item<'static>]) {
+    /// The declared field and payload types, with the std types among them under their one name: each is read in the
+    /// module that declares it.
+    fn std_field_types(&mut self, items: &[Item<'static>], module: Option<DefId>) {
         for item in items {
             match item {
                 Item::Struct { decl, .. } => {
-                    let name = strip_generics(&decl.name).to_string();
+                    for t in self
+                        .fields
+                        .get_mut(type_key(&decl.name))
+                        .into_iter()
+                        .flat_map(HashMap::values_mut)
+                    {
+                        *t = self.std.see(module, t);
+                    }
+                }
+                Item::Enum { decl, .. } => {
+                    for t in self
+                        .variants
+                        .get_mut(type_key(&decl.name))
+                        .into_iter()
+                        .flat_map(HashMap::values_mut)
+                        .flatten()
+                    {
+                        *t = self.std.see(module, t);
+                    }
+                }
+                Item::Mod { name, items, .. } => {
+                    self.std_field_types(items, self.std.inline(module, name))
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn declarations(&mut self, items: &[Item<'static>], module: Option<DefId>) {
+        for item in items {
+            match item {
+                Item::Struct { decl, .. } => {
+                    let name = type_key(&decl.name).to_string();
                     self.types.insert(name.clone());
                     let fields = decl.fields.iter().map(|f| (f.name.clone(), f.field_type.clone()));
                     // tuple structs: fields `0`, `1`, ...
@@ -221,7 +263,7 @@ impl Facts {
                     }
                 }
                 Item::Enum { decl, .. } => {
-                    let name = strip_generics(&decl.name).to_string();
+                    let name = type_key(&decl.name).to_string();
                     self.types.insert(name.clone());
                     let declared: HashMap<String, Vec<Type>> = decl
                         .variants
@@ -240,11 +282,16 @@ impl Facts {
                         }
                     }
                 }
-                Item::Mod { items, .. } => self.declarations(items),
-                Item::Trait { decl, .. } => self.trait_methods(decl),
+                Item::Mod { name, items, .. } => {
+                    self.declarations(items, self.std.inline(module, name))
+                }
+                Item::Trait { decl, .. } => self.trait_methods(decl, module),
                 Item::Impl { block, .. } => {
                     if let Some(t) = &block.trait_name {
-                        self.trait_impls.entry(strip_generics(t).to_string()).or_default().push(strip_generics(&block.type_name).to_string());
+                        self.trait_impls
+                            .entry(type_key(t).to_string())
+                            .or_default()
+                            .push(type_key(&block.type_name).to_string());
                     }
                 }
                 _ => {}
@@ -254,19 +301,28 @@ impl Facts {
 
     /// A trait's methods, by their declared receivers: a call through `dyn Trait` (or `Box<dyn Trait>`) of a `&mut self`
     /// method changes the value it is called on.
-    fn trait_methods(&mut self, decl: &crate::parser::ast::core::TraitDecl<'static>) {
-        let name = strip_generics(&decl.name).to_string();
+    fn trait_methods(
+        &mut self,
+        decl: &crate::parser::ast::core::TraitDecl<'static>,
+        module: Option<DefId>,
+    ) {
+        let name = type_key(&decl.name).to_string();
         self.types.insert(name.clone());
         for m in &decl.methods {
-            let lends = |p: &crate::parser::ast::core::Parameter<'_>| {
-                matches!(p.ownership, crate::parser::ast::ownership::OwnershipHint::Mut) || matches!(p.type_, Type::MutableReference(_))
-            };
             let receiver = m.parameters.iter().find(|p| p.name == "self");
             let c = Callable {
-                changes_receiver: receiver.is_some_and(lends),
+                changes_receiver: receiver.is_some_and(lent_for_change),
                 has_self: receiver.is_some(),
-                lends_param: m.parameters.iter().filter(|p| p.name != "self").map(|p| lends(p) && !is_copy_scalar(&p.type_)).collect(),
-                ret: m.return_type.as_ref().map(|t| self_to(t, &name)),
+                lends_param: m
+                    .parameters
+                    .iter()
+                    .filter(|p| p.name != "self")
+                    .map(|p| lent_for_change(p) && !is_copy_scalar(&p.type_))
+                    .collect(),
+                ret: m
+                    .return_type
+                    .as_ref()
+                    .map(|t| self.std.see(module, &self_to(t, &name))),
             };
             insert(&mut self.methods, (name.clone(), m.name.clone()), c);
             self.record_formals(Some(name.clone()), &m.name, &m.parameters);
@@ -308,10 +364,18 @@ impl Facts {
         }
     }
 
-    fn record(&mut self, file: &str, decl: &FunctionDecl<'static>, modes: &HashMap<String, OwnedType>) {
-        let owner = decl.parent_type.as_deref().map(|p| strip_generics(p).to_string());
+    fn record(
+        &mut self,
+        file: &str,
+        decl: &FunctionDecl<'static>,
+        modes: &HashMap<String, OwnedType>,
+    ) {
+        let owner = decl.parent_type.as_deref().map(|p| type_key(p).to_string());
         let has_self = decl.parameters.iter().any(|p| p.name == "self");
-        let lends = |name: &str, declared: &Type| matches!(modes.get(name), Some(OwnedType::MutRef(_))) || matches!(declared, Type::MutableReference(_));
+        let lends = |name: &str, declared: &Type| {
+            matches!(modes.get(name), Some(OwnedType::MutRef(_)))
+                || matches!(declared, Type::MutableReference(_))
+        };
         let lends_param = decl
             .parameters
             .iter()
@@ -323,6 +387,7 @@ impl Facts {
             Some(o) => self_to(t, o),
             None => t.clone(),
         });
+        let ret = ret.map(|t| self.std.see(self.std.module_of_copy(file, decl), &t));
         let c = Callable { changes_receiver, has_self, lends_param, ret };
         let kept: Vec<bool> = decl.parameters.iter().filter(|p| p.name != "self").map(|p| matches!(modes.get(&p.name), Some(OwnedType::Owned))).collect();
         self.kept
@@ -341,24 +406,40 @@ impl Facts {
         }
     }
 
-    /// The method `name` of the user type `ty` (last path segment), when one declaration decides it.
+    /// The method `name` of the type `ty` (a program's by its last path segment, a std module's by its full path), when
+    /// one declaration decides it.
     pub fn method(&self, ty: &str, name: &str) -> Option<&Callable> {
-        self.methods.get(&(strip_generics(ty).to_string(), name.to_string()))?.as_ref()
+        if let Some(t) = std_type(ty) {
+            return t.method(name);
+        }
+        self.methods
+            .get(&(type_key(ty).to_string(), name.to_string()))?
+            .as_ref()
     }
 
     /// Which value parameters of `owner::name` (or the free function) are the callee's own.
     pub fn kept(&self, owner: Option<&str>, name: &str) -> Option<&Vec<bool>> {
-        self.kept.get(&(owner.map(|o| strip_generics(o).to_string()), type_name_leaf(name).to_string()))?.as_ref()
+        self.kept
+            .get(&(
+                owner.map(|o| type_key(o).to_string()),
+                type_name_leaf(name).to_string(),
+            ))?
+            .as_ref()
     }
 
     pub fn kept_scalars(&self, owner: Option<&str>, name: &str) -> Option<&Vec<bool>> {
-        self.kept_scalars.get(&(owner.map(|o| strip_generics(o).to_string()), type_name_leaf(name).to_string()))
+        self.kept_scalars.get(&(
+            owner.map(|o| type_key(o).to_string()),
+            type_name_leaf(name).to_string(),
+        ))
     }
 
     /// The value parameter `index` of `owner::name` is not lent.
     pub fn not_lent(&mut self, owner: Option<&str>, name: &str, index: usize) {
         let c = match owner {
-            Some(o) => self.methods.get_mut(&(strip_generics(o).to_string(), name.to_string())),
+            Some(o) => self
+                .methods
+                .get_mut(&(type_key(o).to_string(), name.to_string())),
             None => self.fns.get_mut(name),
         };
         if let Some(l) = c.and_then(Option::as_mut).and_then(|c| c.lends_param.get_mut(index)) {
@@ -368,7 +449,12 @@ impl Facts {
 
     /// The value parameters marked in `lent` are not `owner::name`'s own. Whether this changes one.
     pub fn clear_kept(&mut self, owner: Option<&str>, name: &str, lent: &[bool]) -> bool {
-        let Some(Some(kept)) = self.kept.get_mut(&(owner.map(|o| strip_generics(o).to_string()), name.to_string())) else { return false };
+        let Some(Some(kept)) = self
+            .kept
+            .get_mut(&(owner.map(|o| type_key(o).to_string()), name.to_string()))
+        else {
+            return false;
+        };
         let before = kept.clone();
         kept.iter_mut().zip(lent).for_each(|(k, l)| *k &= !l);
         *kept != before
@@ -376,7 +462,10 @@ impl Facts {
 
     /// Whether this adds one.
     pub fn add_kept_scalars(&mut self, owner: Option<&str>, name: &str, gives: &[bool]) -> bool {
-        let known = self.kept_scalars.entry((owner.map(|o| strip_generics(o).to_string()), name.to_string())).or_default();
+        let known = self
+            .kept_scalars
+            .entry((owner.map(|o| type_key(o).to_string()), name.to_string()))
+            .or_default();
         known.resize(known.len().max(gives.len()), false);
         let before = known.clone();
         gives.iter().enumerate().for_each(|(i, g)| known[i] |= g);
@@ -385,7 +474,12 @@ impl Facts {
 
     /// The declared value parameters of `owner::name` (or the free function), when its declarations agree.
     pub fn formals(&self, owner: Option<&str>, name: &str) -> Option<&Vec<(String, Type)>> {
-        self.formals.get(&(owner.map(|o| strip_generics(o).to_string()), type_name_leaf(name).to_string()))?.as_ref()
+        self.formals
+            .get(&(
+                owner.map(|o| type_key(o).to_string()),
+                type_name_leaf(name).to_string(),
+            ))?
+            .as_ref()
     }
 
     /// The free function `name` (last path segment), when one declaration decides it.

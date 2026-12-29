@@ -7,6 +7,11 @@ typed surface of the Rust core types (`std/rust_core.wji`): `Vec`, `VecDeque`, `
 
 ## Inputs/Outputs
 In: a receiver's static type, a method name, a turbofish. Out: the instantiated parameter and result types.
+`std_receivers.rs`: in, the full path of a type a std module declares (`std::net::TcpStream`); out, what each of its methods
+does with its receiver and returns (`StdReceivers::named`, through `ir::stdlib_tables::std_receivers()`). A std module is
+parsed the first time one of its types is asked for; a core type that a std module declares too is the core surface's.
+Gates: `check::local_mut::std_names` (no `&mut self` of std is lost) and `tests/std_receiver_mutability_test.rs` (the
+declared receivers are the runtime's).
 
 ## Invariants
 - The surface is data (`std/rust_core.wji`, Windjammer syntax), parsed once with the Windjammer parser.

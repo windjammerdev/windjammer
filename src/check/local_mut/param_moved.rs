@@ -9,7 +9,7 @@
 //! or a bool has no such mode (it is copied): a callee takes it when its own body gives it away. An expression computed
 //! from it (`n * 2`) and a local copy (`let t = n`) are reads.
 
-use super::facts::Facts;
+use super::facts::{type_key, Facts};
 use super::types::{self, is_reference, strip_refs};
 use super::walk::{Change, Found, Kind, Walker};
 use crate::check::front::Parsed;
@@ -128,11 +128,21 @@ impl Walker<'_> {
     }
 
     /// A call by name: a constructor stores its arguments, a function keeps some of them.
-    pub(super) fn call_leaves(&mut self, name: &str, arguments: &[(Option<String>, &Expression<'_>)]) {
-        let (owner, f) = types::path_call(self.facts, name);
+    pub(super) fn call_leaves(
+        &mut self,
+        name: &str,
+        arguments: &[(Option<String>, &Expression<'_>)],
+    ) {
+        let (owner, f) = types::path_call(self.facts, self, name);
         let leaf = type_name_leaf(name);
-        let variant = owner.is_some_and(|o| self.facts.variants.get(type_name_leaf(o)).is_some_and(|vs| vs.contains_key(leaf)));
-        if variant || is_option_result_payload_constructor(leaf) || self.facts.types.contains(leaf) {
+        let variant = owner.is_some_and(|o| {
+            self.facts
+                .variants
+                .get(type_key(o))
+                .is_some_and(|vs| vs.contains_key(leaf))
+        });
+        if variant || is_option_result_payload_constructor(leaf) || self.facts.types.contains(leaf)
+        {
             for (_, a) in arguments {
                 self.values.expect_by_value(a);
                 self.leaves(a, Leaves::Stored);

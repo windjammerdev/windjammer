@@ -8,7 +8,8 @@
 //! What a function changes is the fact a direct call uses: the parameters the solver lends and its receiver. A parameter
 //! declared `mut` is a private copy and is not lent.
 
-use super::facts::{Callable, Facts};
+use super::facts::{type_key, Callable, Facts};
+use super::std_names::std_type;
 use super::types::{self, strip_refs};
 use super::walk::{place_root, Binding, Change, Found, Kind, Walker};
 use crate::check::front::Parsed;
@@ -120,6 +121,9 @@ impl<'f> Walker<'f> {
         if self.values.scope.is_none() {
             return;
         }
+        if owner.is_some_and(|o| std_type(o).is_some()) {
+            return; // what a std function does with a closure is not declared
+        }
         let owner = owner.filter(|o| self.facts.types.contains(type_name_leaf(o)));
         if let Some(formals) = self.facts.formals(owner, name) {
             for (i, (label, a)) in arguments.iter().enumerate() {
@@ -189,10 +193,10 @@ impl<'f> Walker<'f> {
         if self.values.scope.is_none() || self.lookup(name).is_some() {
             return;
         }
-        let (owner, f) = types::path_call(self.facts, name);
+        let (owner, f) = types::path_call(self.facts, self, name);
         let owner = match (owner, name.rsplit("::").nth(1)) {
             (None, Some("Self")) => self.self_type_name(),
-            _ => owner.map(|o| type_name_leaf(o).to_string()),
+            _ => owner.map(|o| type_key(o).to_string()),
         };
         if let Some(changes) = self.changed_by(owner.as_deref(), f, name) {
             let at = self.written_at(location);

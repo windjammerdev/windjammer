@@ -1,15 +1,21 @@
 //! Static types of local expressions, as far as declarations decide them: annotations, struct literals, declared
-//! results of functions and methods (user and `std/rust_core.wji`), declared field and payload types. `None` when
+//! results of functions and methods (user, std and `std/rust_core.wji`), declared field and payload types. `None` when
 //! any step is unknown; the check then reports nothing about that value.
 
 use super::facts::Facts;
+use super::std_names::std_type;
 use crate::parser::ast::core::Expression;
 use crate::parser::{Literal, Type, UnaryOp};
 use crate::type_classification::type_name_leaf;
 
-/// What the types need from the walker: the type of a binding in scope, and whether a name is a binding.
+/// What the types need from the walker: the type of a binding in scope, whether a name is a binding, and what the module
+/// it walks means by the name of a std type.
 pub trait Env {
     fn binding_type(&self, name: &str) -> Option<Option<Type>>;
+    /// The one name of the std type written `written` (`std_names.rs`).
+    fn std_name(&self, written: &str) -> Option<&'static str>;
+    /// `t` as written, with every std type under its one name.
+    fn see(&self, t: &Type) -> Type;
 }
 
 pub fn strip_refs(t: &Type) -> &Type {
@@ -23,8 +29,13 @@ pub fn is_reference(t: &Type) -> bool {
     matches!(t, Type::Reference(_) | Type::MutableReference(_))
 }
 
-/// The user type a (dereferenced) type names, by its last path segment, when the program declares it.
+/// The declared type a (dereferenced) type names: a program's by its last path segment, a std module's by its full path.
 pub fn user_type<'t>(facts: &Facts, t: &'t Type) -> Option<&'t str> {
+    if let Type::Custom(n) | Type::Parameterized(n, _) = strip_refs(t) {
+        if std_type(n).is_some() {
+            return Some(n);
+        }
+    }
     match strip_refs(t) {
         // a box changes what it holds: `Box<dyn System>` takes the trait's declared receivers
         Type::Parameterized(n, args) if type_name_leaf(n) == "Box" && args.len() == 1 => user_type(facts, &args[0]),
@@ -37,7 +48,13 @@ pub fn user_type<'t>(facts: &Facts, t: &'t Type) -> Option<&'t str> {
 }
 
 /// `Type::f` / `module::Type::f` / `module::f` split into (type, function); the type is `None` for a free function.
-pub fn path_call<'n>(facts: &Facts, path: &'n str) -> (Option<&'n str>, &'n str) {
+/// A std type is given by its full path.
+pub fn path_call<'n>(facts: &Facts, env: &dyn Env, path: &'n str) -> (Option<&'n str>, &'n str) {
+    if let Some((owner, f)) = path.rsplit_once("::") {
+        if let Some(std) = env.std_name(owner) {
+            return (Some(std), f);
+        }
+    }
     let mut parts = path.rsplitn(3, "::");
     let f = parts.next().unwrap_or(path);
     let owner = parts.next().filter(|t| facts.types.contains(type_name_leaf(t)) || is_core_type(facts, t));
@@ -62,18 +79,33 @@ pub fn type_of(facts: &Facts, env: &dyn Env, e: &Expression<'_>) -> Option<Type>
             Literal::Char(_) => Some(Type::Custom("char".to_string())),
         },
         Expression::StructLiteral { name, .. } => {
+            if let Some(std) = env.std_name(name) {
+                return Some(Type::Custom(std.to_string()));
+            }
             let leaf = type_name_leaf(name);
-            facts.types.contains(leaf).then(|| Type::Custom(leaf.to_string()))
+            facts
+                .types
+                .contains(leaf)
+                .then(|| Type::Custom(leaf.to_string()))
         }
         Expression::Array { elements, .. } => {
-            let elem = elements.first().and_then(|x| type_of(facts, env, x)).unwrap_or(Type::Infer);
+            let elem = elements
+                .first()
+                .and_then(|x| type_of(facts, env, x))
+                .unwrap_or(Type::Infer);
             Some(Type::Vec(Box::new(elem)))
         }
-        Expression::MapLiteral { .. } => Some(Type::Parameterized("HashMap".to_string(), vec![Type::Infer, Type::Infer])),
-        Expression::Tuple { elements, .. } => {
-            Some(Type::Tuple(elements.iter().map(|x| type_of(facts, env, x).unwrap_or(Type::Infer)).collect()))
-        }
-        Expression::Cast { type_, .. } => Some(type_.clone()),
+        Expression::MapLiteral { .. } => Some(Type::Parameterized(
+            "HashMap".to_string(),
+            vec![Type::Infer, Type::Infer],
+        )),
+        Expression::Tuple { elements, .. } => Some(Type::Tuple(
+            elements
+                .iter()
+                .map(|x| type_of(facts, env, x).unwrap_or(Type::Infer))
+                .collect(),
+        )),
+        Expression::Cast { type_, .. } => Some(env.see(type_)),
         Expression::Unary { op, operand, .. } => {
             let t = type_of(facts, env, operand)?;
             match op {
@@ -117,7 +149,7 @@ pub fn type_of(facts: &Facts, env: &dyn Env, e: &Expression<'_>) -> Option<Type>
                 let inner = type_of(facts, env, arguments[0].1).unwrap_or(Type::Infer);
                 return Some(Type::Option(Box::new(inner)));
             }
-            let (owner, f) = path_call(facts, name);
+            let (owner, f) = path_call(facts, env, name);
             match owner {
                 Some(o) => static_result(facts, o, f),
                 None => facts.function(name).and_then(|c| c.ret.clone()),
@@ -126,6 +158,12 @@ pub fn type_of(facts: &Facts, env: &dyn Env, e: &Expression<'_>) -> Option<Type>
         Expression::MethodCall { object, method, type_args, .. } => {
             // `Counter::new()` parsed as a call on the type name
             if let Expression::Identifier { name, .. } = &**object {
+                if let Some(std) = env
+                    .std_name(name)
+                    .filter(|_| env.binding_type(name).is_none())
+                {
+                    return static_result(facts, std, method);
+                }
                 if env.binding_type(name).is_none() && (facts.types.contains(type_name_leaf(name)) || is_core_type(facts, name)) {
                     return static_result(facts, name, method);
                 }
@@ -152,6 +190,9 @@ pub fn type_of(facts: &Facts, env: &dyn Env, e: &Expression<'_>) -> Option<Type>
 fn static_result(facts: &Facts, owner: &str, f: &str) -> Option<Type> {
     if let Some(c) = facts.method(owner, f) {
         return c.ret.clone();
+    }
+    if std_type(owner).is_some() {
+        return None;
     }
     let core = facts.core.as_ref()?;
     let leaf = type_name_leaf(owner);
