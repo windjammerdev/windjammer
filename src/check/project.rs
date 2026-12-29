@@ -164,7 +164,17 @@ fn resolve_files<'a>(root: &Path, parsed: &[&'a Parsed]) -> (resolve::ResolvedPr
     let paths = module_paths(root, base, parsed);
     let inputs: Vec<ParsedFile<'_>> =
         parsed.iter().zip(&paths).map(|(p, module)| ParsedFile::new(module.clone(), Path::new(&p.file).to_path_buf(), &p.program)).collect();
-    (resolve::resolve_program(&inputs), base.to_path_buf(), paths)
+    (typed_resolve(&inputs, &[], None), base.to_path_buf(), paths)
+}
+
+/// [`resolve::resolve_program_named`] with std's declarations, so that an element of a list has its type too (WJ0214).
+fn typed_resolve<'a>(
+    files: &[ParsedFile<'a>],
+    crates: &[String],
+    own: Option<&str>,
+) -> resolve::ResolvedProgram<'a> {
+    let std = &crate::analyzer::StdCoreTypes;
+    resolve::resolve_program_script(files, crates, own, false, std)
 }
 
 /// Is some inherent `impl` in `items` on a type the file does not declare (a method a package may add to another's type)?
@@ -232,7 +242,7 @@ fn extension_call_diagnostics(
     );
     let names: Vec<String> = deps.iter().map(|d| d.name.clone()).collect();
     let own = crate::module_system::project::own_lib_name(&dir);
-    let r = resolve::resolve_program_named(&inputs, &names, own.as_deref());
+    let r = typed_resolve(&inputs, &names, own.as_deref());
     for x in &r.extension_calls {
         // a call inside a dependency is that package's own check's to report
         let Some((p, ns)) = parsed
