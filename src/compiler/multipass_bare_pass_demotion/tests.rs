@@ -788,7 +788,7 @@ fn on_startup(buf: Vec<u8>) -> int {
 
     let refs: Vec<&Program> = programs.to_vec();
     let start = Instant::now();
-    restore_pub_owned_non_copy_api_formals(&mut registry, &refs);
+    restore_pub_owned_non_copy_api_formals(&mut registry, &refs, &[]);
     let elapsed = start.elapsed();
     assert!(
         elapsed < Duration::from_millis(500),
@@ -839,7 +839,7 @@ fn caller_{i}(store: Store{i}) -> Store{i} {{
 
     let refs: Vec<&Program> = programs.to_vec();
     let start = Instant::now();
-    restore_pub_owned_non_copy_api_formals(&mut registry, &refs);
+    restore_pub_owned_non_copy_api_formals(&mut registry, &refs, &[]);
     let elapsed = start.elapsed();
     assert!(
         elapsed < Duration::from_millis(800),

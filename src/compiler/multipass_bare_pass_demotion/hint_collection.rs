@@ -12,10 +12,11 @@ use super::hard_owned_forwarding::{
 };
 use super::owned_callee_forwarding::param_used_only_as_match_scrutinee;
 use super::param_usage::{param_moved_into_let_binding, param_stored_in_struct_literal};
-use super::HardOwnedCache;
+use super::BarePassContext;
 use crate::analyzer::{FunctionSignature, OwnershipMode, SignatureRegistry};
+use crate::ir::local_scope::LocalCallees;
 use crate::parser::{Expression, Item, Program, Statement, Type};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 /// The names a caller's plain call `f(..)` can mean (C3 lexical scope): its module's own top-level functions,
 /// the names it imports by `use`, and the bindings of the function the call is in.
@@ -23,7 +24,7 @@ pub(super) struct CallerScope {
     module_path: Vec<String>,
     own_functions: HashSet<String>,
     imports: HashMap<String, String>,
-    locals: BTreeSet<String>,
+    locals: LocalCallees,
 }
 
 impl CallerScope {
@@ -40,39 +41,46 @@ impl CallerScope {
             module_path: module_path.to_vec(),
             own_functions,
             imports: crate::parser::use_imports::imported_paths(&program.items),
-            locals: BTreeSet::new(),
+            locals: LocalCallees::default(),
         }
     }
 
     fn in_function(&mut self, decl: &crate::parser::FunctionDecl) {
-        self.locals = decl.parameters.iter().map(|p| p.name.clone()).collect();
-        callable_let_names(&decl.body, &mut self.locals);
+        self.locals = LocalCallees::of_function(decl);
     }
 
     /// The registry key of the free function the plain call `name(..)` calls, when the caller's scope names one:
     /// its module's own declaration or the declaration it imports. `None` when neither is registered (a glob
     /// import, the prelude, a name the registry does not hold): every homonym key stays a candidate then.
+    /// Every lookup is keyed by the declaring module's path, never by the bare name alone.
     fn declared_callee_key(&self, registry: &SignatureRegistry, name: &str) -> Option<String> {
         if self.own_functions.contains(name) {
-            if self.module_path.is_empty() {
-                return registry.get_signature(name).map(|_| name.to_string());
-            }
-            let scoped = format!("{}::{name}", self.module_path.join("::"));
+            let scoped = if self.module_path.is_empty() {
+                name.to_string()
+            } else {
+                format!("{}::{name}", self.module_path.join("::"))
+            };
             return registry.imported_free_function(&scoped).map(|(key, _)| key);
         }
         let path = self.imports.get(name)?;
         registry.imported_free_function(path).map(|(key, _)| key)
     }
 
-    /// Whether the plain call `name(..)` can call the function under `key`. A local binding of the name (a
-    /// closure, a parameter) is what the call calls, so no registered function is. Otherwise, when the scope
-    /// names a declaration, only its keys qualify, and the bare key only when it holds that same declaration
-    /// (the bare key is last-writer-wins across modules).
-    fn admits(&self, registry: &SignatureRegistry, name: &str, key: &str) -> bool {
+    /// Whether the plain call `call` (`name(..)`) can call the function under `key`. A local binding of the name
+    /// (a closure, a parameter, a match-arm binding: the IR's scope rule, see [`LocalCallees`]) is what the call
+    /// calls, so no registered function is. Otherwise, when the scope names a declaration, only its keys qualify,
+    /// and the bare key only when it holds that same declaration (the bare key is last-writer-wins across modules).
+    fn admits(
+        &self,
+        registry: &SignatureRegistry,
+        call: &Expression,
+        name: &str,
+        key: &str,
+    ) -> bool {
         if name.contains("::") {
             return true;
         }
-        if self.locals.contains(name) {
+        if self.locals.calls_local(call) {
             return false;
         }
         let Some(declared) = self.declared_callee_key(registry, name) else {
@@ -86,71 +94,12 @@ impl CallerScope {
             return false;
         }
         match (
-            registry.get_signature(key),
-            registry.get_signature(&declared),
+            registry.signature_declared_at(key),
+            registry.signature_declared_at(&declared),
         ) {
             (Some(bare), Some(own)) => bare.declares_same_function(own),
             _ => false,
         }
-    }
-}
-
-/// The `let` bindings in `stmts` (and the blocks nested in them) that hold a callable value: a closure or another
-/// function (`let fail = |..| ..`, `let fail = report`). `let width = width(items)` binds a value, not a callable.
-fn callable_let_names(stmts: &[&Statement], out: &mut BTreeSet<String>) {
-    for stmt in stmts {
-        match stmt {
-            Statement::Let {
-                pattern,
-                value,
-                else_block,
-                ..
-            } => {
-                if let crate::parser::Pattern::Identifier(name)
-                | crate::parser::Pattern::MutBinding(name) = pattern
-                {
-                    if matches!(
-                        value,
-                        Expression::Closure { .. } | Expression::Identifier { .. }
-                    ) {
-                        out.insert(name.clone());
-                    }
-                }
-                callable_let_names_in_expr(value, out);
-                if let Some(b) = else_block {
-                    callable_let_names(b, out);
-                }
-            }
-            Statement::Expression { expr, .. }
-            | Statement::Return {
-                value: Some(expr), ..
-            } => callable_let_names_in_expr(expr, out),
-            Statement::If {
-                then_block,
-                else_block,
-                ..
-            } => {
-                callable_let_names(then_block, out);
-                if let Some(b) = else_block {
-                    callable_let_names(b, out);
-                }
-            }
-            Statement::While { body, .. } | Statement::For { body, .. } => {
-                callable_let_names(body, out);
-            }
-            Statement::Match { arms, .. } => {
-                for arm in arms {
-                    callable_let_names_in_expr(arm.body, out);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn callable_let_names_in_expr(expr: &Expression, out: &mut BTreeSet<String>) {
-    if let Expression::Block { statements, .. } = expr {
-        callable_let_names(statements, out);
     }
 }
 
@@ -255,7 +204,9 @@ fn visit_expr_for_calls(
             arguments,
             ..
         } => {
-            record_bare_pass_call_hints(function, arguments, registry, copy_types, scope, hints);
+            record_bare_pass_call_hints(
+                expr, function, arguments, registry, copy_types, scope, hints,
+            );
             visit_expr_for_calls(function, programs, registry, copy_types, scope, hints);
             for (_, arg) in arguments {
                 visit_expr_for_calls(arg, programs, registry, copy_types, scope, hints);
@@ -298,6 +249,7 @@ fn visit_expr_for_calls(
 }
 
 fn record_bare_pass_call_hints<'ast>(
+    call: &Expression,
     function: &'ast Expression<'ast>,
     arguments: &[(Option<String>, &'ast Expression<'ast>)],
     registry: &SignatureRegistry,
@@ -313,7 +265,7 @@ fn record_bare_pass_call_hints<'ast>(
             continue;
         };
         if !plain_call_may_name(registry, &callee_name, &key, sig)
-            || !scope.admits(registry, &callee_name, &key)
+            || !scope.admits(registry, call, &callee_name, &key)
         {
             continue;
         }
@@ -495,7 +447,7 @@ pub(super) fn bare_pass_hint_should_skip(
     param_idx: usize,
     mode: OwnershipMode,
     copy_types: &HashSet<String>,
-    cache: &HardOwnedCache,
+    cache: &BarePassContext,
 ) -> bool {
     let Some(sig) = registry.get_signature(callee_key) else {
         return false;
@@ -542,9 +494,11 @@ pub(super) fn bare_pass_hint_should_skip(
         return true;
     }
     let Some((param_name, body)) =
-        find_function_body_for_registry_key(programs, callee_key, param_idx)
+        find_function_body_for_registry_key(programs, callee_key, param_idx, cache)
     else {
-        return false;
+        // Two sibling modules declare the name and the key names neither: no body is the callee's, so the
+        // formal keeps its declared ownership rather than taking hints checked against neither.
+        return super::free_fn_key_is_ambiguous(programs, callee_key, cache);
     };
 
     match mode {

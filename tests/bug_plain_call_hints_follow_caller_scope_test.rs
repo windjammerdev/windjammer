@@ -15,6 +15,10 @@
 //! same-named private function of a sibling module, never on a free function when the name is a local closure,
 //! and never on a trait's static function. Each layout runs on the interpreter and as a compiled program, and
 //! builds as a library.
+//!
+//! The passthrough pass follows the same scope: a call through a closure bound by a `let`, inside an `if` block,
+//! or by a match arm forwards to the closure, not to a sibling's same-named free function. And a key's body is its
+//! own module's: a sibling's homonym body is never chosen by module order.
 
 use std::fs;
 use std::path::Path;
@@ -87,8 +91,8 @@ fn rustc(out: &Path, root: &str, crate_type: &str, bin: &Path) {
     );
 }
 
-/// `modules` run from `main` on both engines, and build as a library on their own.
-fn assert_layout(main: &str, modules: &[(&str, &str)], want: &str) {
+/// `modules` run from `main` on both engines, and build as a library on their own. Returns the library's Rust.
+fn assert_layout(main: &str, modules: &[(&str, &str)], want: &str) -> String {
     let tmp = TempDir::new().unwrap();
     let src = tmp.path().join("src");
     let mut files = modules.to_vec();
@@ -129,6 +133,7 @@ fn assert_layout(main: &str, modules: &[(&str, &str)], want: &str) {
         "lib",
         &tmp.path().join("liblayout.rlib"),
     );
+    generated_sources(&lib_out)
 }
 
 /// Two sibling modules each declare a private `note`; one passes a bare binding, the other's `note` keeps its
@@ -221,4 +226,138 @@ pub fn measure(text: string) -> usize {
 "#;
     let main = "mod ta\nmod tb\nfn main() {\n    let w = ta::build()\n    println(\"${w.label} ${tb::measure(\"abc\")}\")\n}\n";
     assert_layout(main, &[("ta.wj", TA), ("tb.wj", TB)], "w 5\n");
+}
+
+/// `pa`'s private `note` reads its text; `pb`'s `run_b` forwards its own through a local closure named `note`
+/// that stores it (`pb` binds and calls it). `run_b` keeps an owned `text` in the program and in the library.
+fn assert_local_closure_forward(pb: &str) {
+    const PA: &str = r#"fn note(code: u32, text: string) -> usize {
+    text.len() + (code as usize)
+}
+
+pub fn run_a() -> usize {
+    note(3, "negative")
+}
+"#;
+    let main = "mod pa\nmod pb\nfn main() {\n    println(\"${pa::run_a()} ${pb::demo()}\")\n}\n";
+    let lib = assert_layout(main, &[("pa.wj", PA), ("pb.wj", pb)], "11 5\n");
+    assert!(
+        lib.contains("pub fn run_b(text: String)"),
+        "run_b forwards text to a closure that stores it:\n{lib}"
+    );
+}
+
+const DEMO: &str = r#"
+pub fn demo() -> usize {
+    run_b("abc")
+}
+"#;
+
+/// A `let`-bound closure named like a sibling's free function.
+#[test]
+fn passthrough_follows_let_bound_closure() {
+    let pb = format!(
+        "{}{DEMO}",
+        r#"pub fn run_b(text: string) -> usize {
+    let note = |c: u32, t: string| {
+        let mut kept: Vec<string> = Vec::new()
+        kept.push(t)
+        kept.len() + (c as usize)
+    }
+    let c = 4
+    note(c, text)
+}
+"#
+    );
+    assert_local_closure_forward(&pb);
+}
+
+/// The same closure bound inside an `if` block.
+#[test]
+fn passthrough_follows_closure_bound_in_if_block() {
+    let pb = format!(
+        "{}{DEMO}",
+        r#"pub fn run_b(text: string) -> usize {
+    let c = 4
+    let keep = true
+    if keep {
+        let note = |c: u32, t: string| {
+            let mut kept: Vec<string> = Vec::new()
+            kept.push(t)
+            kept.len() + (c as usize)
+        }
+        return note(c, text)
+    }
+    0
+}
+"#
+    );
+    assert_local_closure_forward(&pb);
+}
+
+/// The same closure bound by a match arm.
+#[test]
+fn passthrough_follows_closure_bound_by_match_arm() {
+    let pb = format!(
+        "{}{DEMO}",
+        r#"pub fn run_b(text: string) -> usize {
+    let keep = |c: u32, t: string| {
+        let mut kept: Vec<string> = Vec::new()
+        kept.push(t)
+        kept.len() + (c as usize)
+    }
+    let c = 4
+    match Some(keep) {
+        Some(note) => note(c, text),
+        None => 0,
+    }
+}
+"#
+    );
+    assert_local_closure_forward(&pb);
+}
+
+/// `pb`'s private `note` stores its text and `run_b` forwards its own to it; a sibling `sibling` declares a `note`
+/// that only reads. `run_b` keeps an owned `text` whichever module comes first.
+fn assert_homonym_body_is_own_module(sibling: &str) {
+    const READER: &str = r#"fn note(code: u32, text: string) -> usize {
+    text.len() + (code as usize)
+}
+
+pub fn run_a() -> usize {
+    note(3, "negative")
+}
+"#;
+    const PB: &str = r#"fn note(code: u32, msg: string) -> usize {
+    let mut kept: Vec<string> = Vec::new()
+    kept.push(msg)
+    kept.len() + (code as usize)
+}
+
+pub fn run_b(text: string) -> usize {
+    let c = 4
+    note(c, text)
+}
+"#;
+    let main = format!(
+        "mod {sibling}\nmod pb\nfn main() {{\n    println(\"${{{sibling}::run_a()}} ${{pb::run_b(\"abc\")}}\")\n}}\n"
+    );
+    let file = format!("{sibling}.wj");
+    let lib = assert_layout(&main, &[(file.as_str(), READER), ("pb.wj", PB)], "11 5\n");
+    assert!(
+        lib.contains("pub fn run_b(text: String)"),
+        "run_b forwards text to its own module's storing note:\n{lib}"
+    );
+}
+
+/// The reading homonym's module sorts before `pb`.
+#[test]
+fn homonym_body_is_own_module_when_sibling_sorts_first() {
+    assert_homonym_body_is_own_module("pa");
+}
+
+/// The reading homonym's module sorts after `pb`.
+#[test]
+fn homonym_body_is_own_module_when_sibling_sorts_last() {
+    assert_homonym_body_is_own_module("pz");
 }

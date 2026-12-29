@@ -32,27 +32,49 @@ pub use owned_formal_restore::{
     restore_owned_formals_forwarded_to_owned_callees, restore_pub_owned_non_copy_api_formals,
 };
 
-/// Memoizes `callee_arg_is_hard_owned` during a promote/restore pass (a large multi-crate project has
-/// ~16k sigs; uncached body walks are pathological). Owned by the pass entry point.
-pub(crate) struct HardOwnedCache {
+/// One promote/restore pass's context: where each program sits in the crate (`module_paths[i]` is the module path
+/// of `programs[i]`; empty when the caller does not know them) and the memo of `callee_arg_is_hard_owned` (a large
+/// multi-crate project has ~16k sigs; uncached body walks are pathological). Owned by the pass entry point.
+pub(crate) struct BarePassContext {
     enabled: bool,
     memo: RefCell<HashMap<(String, usize), bool>>,
+    module_paths: Vec<Vec<String>>,
 }
 
-impl HardOwnedCache {
-    /// Memoizing cache scoped to one pass.
-    pub(crate) fn memoizing() -> Self {
+/// Which declaration a registry key names among the modules that declare a free function of its leaf name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DeclaringModule {
+    /// The module paths are unknown: the caller keeps its program-order rule.
+    Unknown,
+    /// No module declares it.
+    None,
+    /// `programs[i]` declares it.
+    One(usize),
+    /// Several modules declare it and the key does not say which (a bare key no root declaration holds).
+    Ambiguous,
+}
+
+impl BarePassContext {
+    /// Memoizing context scoped to one pass over programs at `module_paths`.
+    pub(crate) fn memoizing_in_modules(module_paths: &[Vec<String>]) -> Self {
         Self {
             enabled: true,
             memo: RefCell::new(HashMap::new()),
+            module_paths: module_paths.to_vec(),
         }
     }
 
-    /// Pass-through: every lookup recomputes (entry points outside a promote pass).
+    /// Pass-through: every lookup recomputes (entry points outside a promote pass), module paths unknown.
     pub(crate) fn uncached() -> Self {
+        Self::uncached_in_modules(&[])
+    }
+
+    /// Pass-through over programs at `module_paths`.
+    pub(crate) fn uncached_in_modules(module_paths: &[Vec<String>]) -> Self {
         Self {
             enabled: false,
             memo: RefCell::new(HashMap::new()),
+            module_paths: module_paths.to_vec(),
         }
     }
 
@@ -65,6 +87,108 @@ impl HardOwnedCache {
             self.memo.borrow_mut().insert(key, value);
         }
     }
+
+    /// See [`declaring_module`], over this pass's module paths.
+    pub(super) fn declaring_module(
+        &self,
+        registry_key: &str,
+        candidates: impl IntoIterator<Item = usize>,
+    ) -> DeclaringModule {
+        declaring_module(&self.module_paths, registry_key, candidates)
+    }
+}
+
+/// The program among `candidates` (indexes of the programs that declare a free function named like the key's leaf,
+/// in program order) whose declaration the free-function key `registry_key` names (C3 lexical scope): `m::f` is the
+/// one module `m` declares, and the bare `f` the crate root's. Otherwise the only candidate, when there is one; never
+/// the first or last by module order. `module_paths[i]` is the module path of program `i` (empty: unknown).
+fn declaring_module(
+    module_paths: &[Vec<String>],
+    registry_key: &str,
+    candidates: impl IntoIterator<Item = usize>,
+) -> DeclaringModule {
+    if module_paths.is_empty() {
+        return DeclaringModule::Unknown;
+    }
+    let key = registry_key.strip_prefix("crate::").unwrap_or(registry_key);
+    let module = key.rsplit_once("::").map_or("", |(m, _)| m);
+    let candidates: Vec<usize> = candidates.into_iter().collect();
+    let path_of = |i: usize| {
+        module_paths
+            .get(i)
+            .map(|p| p.join("::"))
+            .unwrap_or_default()
+    };
+    if let Some(&exact) = candidates.iter().find(|&&i| path_of(i) == module) {
+        return DeclaringModule::One(exact);
+    }
+    match candidates.as_slice() {
+        [] => DeclaringModule::None,
+        [only] => DeclaringModule::One(*only),
+        _ => DeclaringModule::Ambiguous,
+    }
+}
+
+/// Whether `registry_key` is a free-function key that names no one declaration: several modules declare its leaf
+/// name and the key does not say which. Such a key's hints are vetoed: its signature is whichever homonym merged last.
+pub(super) fn free_fn_key_is_ambiguous(
+    programs: &[&Program],
+    registry_key: &str,
+    ctx: &BarePassContext,
+) -> bool {
+    !registry_key_is_type_qualified_method(registry_key)
+        && declaring_program(programs, registry_key, ctx) == DeclaringModule::Ambiguous
+}
+
+/// Whether the free function `registry_key` names satisfies `pred`: the one declaration it resolves to by module
+/// path, or, with the module paths unknown, any declaration of its leaf name.
+pub(super) fn free_fn_named_satisfies(
+    programs: &[&Program],
+    registry_key: &str,
+    ctx: &BarePassContext,
+    pred: impl Fn(&FunctionDecl) -> bool,
+) -> bool {
+    match declaring_program(programs, registry_key, ctx) {
+        DeclaringModule::Unknown => programs.iter().any(|program| {
+            program.items.iter().any(|item| {
+                matches!(item, Item::Function { decl, .. }
+                    if owned_formal_restore::registry_key_simple_name_is(registry_key, &decl.name)
+                        && pred(decl))
+            })
+        }),
+        DeclaringModule::One(i) => {
+            free_fn_named_by_key(programs[i], registry_key).is_some_and(pred)
+        }
+        DeclaringModule::None | DeclaringModule::Ambiguous => false,
+    }
+}
+
+fn declaring_program(
+    programs: &[&Program],
+    registry_key: &str,
+    ctx: &BarePassContext,
+) -> DeclaringModule {
+    let candidates = programs
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| free_fn_named_by_key(p, registry_key).is_some())
+        .map(|(i, _)| i);
+    ctx.declaring_module(registry_key, candidates)
+}
+
+/// `program`'s top-level function named like `registry_key`'s leaf.
+fn free_fn_named_by_key<'p>(
+    program: &'p Program,
+    registry_key: &str,
+) -> Option<&'p FunctionDecl<'p>> {
+    program.items.iter().find_map(|item| match item {
+        Item::Function { decl, .. }
+            if owned_formal_restore::registry_key_simple_name_is(registry_key, &decl.name) =>
+        {
+            Some(decl)
+        }
+        _ => None,
+    })
 }
 
 /// Precomputed AST indexes for bare-pass restore (P3.585).
@@ -73,8 +197,11 @@ impl HardOwnedCache {
 /// body for each of ~O(registry × params) slots — minutes/CPU-bound on
 /// a database project `a large multi-crate project` (~1k files, ~16k sigs).
 struct ProgramLookup<'a> {
-    /// Free-function simple name → decl (last wins; used for body + pub checks).
-    free_fns: HashMap<String, &'a FunctionDecl<'a>>,
+    /// Free-function simple name → its declarations, as `(program index, decl)` in program order (body + pub
+    /// checks resolve a key among them by module path, see [`declaring_module`]).
+    free_fns: HashMap<String, Vec<(usize, &'a FunctionDecl<'a>)>>,
+    /// `module_paths[i]` is the module path of program `i` (empty: unknown).
+    module_paths: Vec<Vec<String>>,
     /// `(TypeLeaf, method)` → method decl.
     methods: HashMap<(String, String), &'a FunctionDecl<'a>>,
     /// Callee simple names that appear in a multi-callee bare-pass probe
@@ -83,16 +210,19 @@ struct ProgramLookup<'a> {
 }
 
 impl<'a> ProgramLookup<'a> {
-    fn build(programs: &'a [&Program<'a>]) -> Self {
-        let mut free_fns = HashMap::new();
+    fn build(programs: &'a [&Program<'a>], ctx: &BarePassContext) -> Self {
+        let mut free_fns: HashMap<String, Vec<(usize, &'a FunctionDecl<'a>)>> = HashMap::new();
         let mut methods = HashMap::new();
         let mut multi_bare_targets = HashSet::new();
-        for program in programs {
+        for (i, program) in programs.iter().enumerate() {
             for item in &program.items {
                 match item {
                     Item::Function { decl, .. } if decl.parent_type.is_none() => {
                         Self::note_multi_bare(decl, &mut multi_bare_targets);
-                        free_fns.insert(decl.name.clone(), decl);
+                        free_fns
+                            .entry(decl.name.clone())
+                            .or_default()
+                            .push((i, decl));
                     }
                     Item::Impl { block, .. } => {
                         for method in &block.functions {
@@ -106,6 +236,7 @@ impl<'a> ProgramLookup<'a> {
         }
         Self {
             free_fns,
+            module_paths: ctx.module_paths.clone(),
             methods,
             multi_bare_targets,
         }
@@ -121,10 +252,24 @@ impl<'a> ProgramLookup<'a> {
         }
     }
 
-    fn is_pub_free_fn(&self, callee_key: &str) -> bool {
+    /// The free function `callee_key` names (see [`declaring_module`]); with the module paths unknown, the last
+    /// declaration of its leaf name.
+    fn free_fn(&self, callee_key: &str) -> Option<&'a FunctionDecl<'a>> {
         let simple = callee_key.rsplit("::").next().unwrap_or(callee_key);
-        self.free_fns
-            .get(simple)
+        let decls = self.free_fns.get(simple)?;
+        match declaring_module(
+            &self.module_paths,
+            callee_key,
+            decls.iter().map(|(i, _)| *i),
+        ) {
+            DeclaringModule::Unknown => decls.last().map(|(_, d)| *d),
+            DeclaringModule::One(i) => decls.iter().find(|(j, _)| *j == i).map(|(_, d)| *d),
+            DeclaringModule::None | DeclaringModule::Ambiguous => None,
+        }
+    }
+
+    fn is_pub_free_fn(&self, callee_key: &str) -> bool {
+        self.free_fn(callee_key)
             .is_some_and(|decl| decl.is_pub && decl.parent_type.is_none())
     }
 
@@ -132,10 +277,7 @@ impl<'a> ProgramLookup<'a> {
         if registry_key_is_type_qualified_method(callee_key) {
             return None;
         }
-        let simple = callee_key.rsplit("::").next().unwrap_or(callee_key);
-        self.free_fns
-            .get(simple)
-            .copied()
+        self.free_fn(callee_key)
             .filter(|decl| decl.is_pub && decl.parent_type.is_none())
     }
 
@@ -171,7 +313,7 @@ impl<'a> ProgramLookup<'a> {
                 .get(&(parent_leaf.to_string(), simple.to_string()))
                 .copied()
         } else {
-            self.free_fns.get(simple).copied()
+            self.free_fn(registry_key)
         }?;
         let param = non_self_param(&decl.parameters, param_idx)?;
         Some((param.name.as_str(), decl.body.as_slice()))
@@ -180,7 +322,9 @@ impl<'a> ProgramLookup<'a> {
 
 /// Scan all library programs for bare-identifier call sites and promote callee
 /// `param_ownership` in the merged global registry before per-file codegen.
-/// Every program is taken as the crate root module; see [`promote_callees_from_bare_pass_callers_in_modules`].
+/// The module paths are unknown here (unit tests only); builds call
+/// [`promote_callees_from_bare_pass_callers_in_modules`].
+#[cfg(test)]
 pub fn promote_callees_from_bare_pass_callers(
     registry: &mut SignatureRegistry,
     programs: &[&Program],
@@ -189,20 +333,28 @@ pub fn promote_callees_from_bare_pass_callers(
     promote_callees_from_bare_pass_callers_in_modules(registry, programs, &[], copy_types);
 }
 
-/// [`promote_callees_from_bare_pass_callers`] knowing each program's module path (`module_paths[i]` is the
-/// path of `programs[i]`; a missing entry is the crate root). A plain call records its hints on the function
-/// its own module declares or imports, never on a same-named function of a sibling module.
+/// Scan all library programs for bare-identifier call sites and promote callee `param_ownership` in the merged
+/// global registry before per-file codegen, knowing each program's module path (`module_paths[i]` is the path of
+/// `programs[i]`; a missing entry is the crate root). A plain call records its hints on the function its own module
+/// declares or imports, never on a same-named function of a sibling module, and a key's body is its own module's.
 pub fn promote_callees_from_bare_pass_callers_in_modules(
     registry: &mut SignatureRegistry,
     programs: &[&Program],
     module_paths: &[Vec<String>],
     copy_types: &std::collections::HashSet<String>,
 ) {
-    let cache = HardOwnedCache::memoizing();
+    let cache = BarePassContext::memoizing_in_modules(module_paths);
     let mut hints: Vec<(String, usize, OwnershipMode)> = Vec::new();
     for (i, program) in programs.iter().enumerate() {
         let module_path = module_paths.get(i).map(Vec::as_slice).unwrap_or(&[]);
-        collect_bare_pass_hints(program, module_path, programs, registry, copy_types, &mut hints);
+        collect_bare_pass_hints(
+            program,
+            module_path,
+            programs,
+            registry,
+            copy_types,
+            &mut hints,
+        );
     }
     hints.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
     hints.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
