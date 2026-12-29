@@ -61,11 +61,7 @@ pub const TOOLCHAIN_ENV: &str = "WJ_TOOLCHAIN_EXE";
 
 /// True for an environment variable the toolchain reserves ([`TOOLCHAIN_ENV`]); names are case-insensitive on Windows.
 pub fn reserved_env(name: &str) -> bool {
-    if cfg!(windows) {
-        name.eq_ignore_ascii_case(TOOLCHAIN_ENV)
-    } else {
-        name == TOOLCHAIN_ENV
-    }
+    super::super::platform_core::env_names_equal(name, TOOLCHAIN_ENV)
 }
 
 /// The denial for a write of a reserved variable: no grant allows it, so the fix names none.
