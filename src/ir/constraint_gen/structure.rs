@@ -117,6 +117,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     pub(super) fn walk_match_arms(&mut self, value: ConstraintVar, scrutinee: &Expression<'ast>, arms: &[MatchArm<'ast>]) -> Vec<ConstraintVar> {
         let mut out = Vec::new();
         let scrutinee_ty = self.static_type(scrutinee);
+        self.record_call_type(scrutinee);
         let mut arm_types: Vec<Option<Type>> = Vec::new();
         for arm in arms {
             self.scopes.push(HashMap::new());

@@ -90,7 +90,9 @@ pub fn os_temp_root() -> PathBuf {
 
 /// Stable cache location for expensive shared inputs (inside the shared cargo cache root).
 pub fn shared_cache_dir(name: &str) -> PathBuf {
-    let d = windjammer::cargo_cache::cache_root().join("test-scratch").join(name);
+    let d = windjammer::cargo_cache::cache_root()
+        .join("test-scratch")
+        .join(name);
     std::fs::create_dir_all(&d).expect("create shared cache dir");
     d
 }
@@ -102,15 +104,31 @@ pub fn shared_cache_dir(name: &str) -> PathBuf {
 /// `name` is the test function's name inside the calling module (`module_path!()` supplies the module).
 pub fn run_ignored_test_in_child(module: &str, name: &str, envs: &[(&str, &std::ffi::OsStr)]) {
     // `all::cargo_cache_active_test` in the consolidated binary, the crate name alone in a standalone one
-    let filter = module.split_once("::").map_or(name.to_string(), |(_, m)| format!("{m}::{name}"));
+    let filter = module
+        .split_once("::")
+        .map_or(name.to_string(), |(_, m)| format!("{m}::{name}"));
     let mut c = std::process::Command::new(std::env::current_exe().expect("test binary"));
-    c.args([filter.as_str(), "--exact", "--ignored", "--nocapture", "--test-threads=1"]).env(CHILD_MARKER, "1");
+    c.args([
+        filter.as_str(),
+        "--exact",
+        "--ignored",
+        "--nocapture",
+        "--test-threads=1",
+    ])
+    .env(CHILD_MARKER, "1");
     for (k, v) in envs {
         c.env(k, v);
     }
     let out = c.output().expect("run test child");
-    let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(out.status.success() && text.contains("1 passed"), "child test {filter} failed:\n{text}");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out.status.success() && text.contains("1 passed"),
+        "child test {filter} failed:\n{text}"
+    );
 }
 
 /// Set in the child that [`run_ignored_test_in_child`] starts; the `#[ignore]`d body returns at once without it, so a
@@ -126,7 +144,11 @@ fn process_alive(pid: u32) -> bool {
     if Path::new("/proc/self").exists() {
         return Path::new(&format!("/proc/{pid}")).exists();
     }
-    std::process::Command::new("kill").args(["-0", &pid.to_string()]).stderr(std::process::Stdio::null()).status().map_or(true, |s| s.success())
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_or(true, |s| s.success())
 }
 
 /// Remove the scratch directories that killed test processes left behind: a test run that is killed (a timeout, a
@@ -140,19 +162,33 @@ fn reap_dead_scratch() {
         if Scratch::keep_requested() {
             return;
         }
-        let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
+        let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+            return;
+        };
         let idle = std::time::Duration::from_secs(10 * 60);
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            let Some(rest) = name.strip_prefix("wj-") else { continue };
+            let Some(rest) = name.strip_prefix("wj-") else {
+                continue;
+            };
             // wj-meta* is the shared crate-metadata cache (global_meta_cache_dir), never test scratch
             if rest.starts_with("meta") {
                 continue;
             }
             let mut parts = rest.rsplitn(3, '-');
-            let (Some(n), Some(pid), Some(_tag)) = (parts.next(), parts.next(), parts.next()) else { continue };
-            let (Ok(_), Ok(pid)) = (n.parse::<u32>(), pid.parse::<u32>()) else { continue };
-            let untouched = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > idle);
+            let (Some(n), Some(pid), Some(_tag)) = (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            let (Ok(_), Ok(pid)) = (n.parse::<u32>(), pid.parse::<u32>()) else {
+                continue;
+            };
+            let untouched = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > idle);
             if pid != std::process::id() && untouched && !process_alive(pid) {
                 let _ = std::fs::remove_dir_all(e.path());
             }

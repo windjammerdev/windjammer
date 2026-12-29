@@ -21,6 +21,8 @@ const SURFACE_PATH: &str = "std/rust_core.wji";
 /// only: the typed surface of the enumerable methods stays `std/enumerable.wj`, and the rustc gate does not read them.
 const ROWS: &str = include_str!("../../std/enumerable.wji");
 const ROWS_PATH: &str = "std/enumerable.wji";
+/// The trait those rows declare.
+const ENUMERABLE_ROWS: &str = "Enumerable";
 
 /// One declared method: the generics of its type and of the method, the parameter types (no receiver), the result.
 #[derive(Debug, Clone)]
@@ -470,6 +472,21 @@ impl CoreSurface {
     /// [`Self::is_adapter_on_collection`] for a receiver given as a type.
     pub fn is_adapter_on_type(&self, receiver: &Type, method: &str) -> bool {
         surface_type_name(receiver).is_some_and(|name| self.is_adapter_on_collection(name, method))
+    }
+
+    /// The result of a method the enumerable rows declare as handing back one element (`v.max_by_key(f)`, `Option<T>`),
+    /// for this receiver: called on a sequence it iterates it by reference, so the element is `&T`; on an iterator it is
+    /// the iterator's own item. `None` for a method the receiver's type declares itself, and for any other result.
+    pub fn selected_element(&self, receiver: &Type, method: &str) -> Option<Type> {
+        let (name, args) = head(receiver)?;
+        let [item] = args.as_slice() else { return None };
+        if !is_element_container(name) || self.has(name, method) || self.enumerable().contains_key(method) {
+            return None;
+        }
+        let e = self.get(ENUMERABLE_ROWS, method)?;
+        let selects = matches!(&e.ret, Some(Type::Option(t)) if matches!(&**t, Type::Generic(g) | Type::Custom(g) if Some(g) == e.type_generics.first()));
+        let item = if name == ITERATOR { item.clone() } else { Type::Reference(Box::new(item.clone())) };
+        selects.then(|| Type::Option(Box::new(item)))
     }
 
     /// Whether `type_name::name` is declared without `self` (an associated function).

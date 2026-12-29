@@ -223,7 +223,8 @@ impl<'ast> CodeGenerator<'ast> {
             output.push_str(&format!(" '{l}"));
         }
         if let Some(v) = value {
-            let v = self.generate_expression(v);
+            let value = self.generate_expression(v);
+            let v = self.copy_escaping_part(v, value);
             output.push(' ');
             output.push_str(&v);
         }

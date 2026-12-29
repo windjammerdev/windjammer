@@ -18,6 +18,7 @@ use crate::analyzer::{AnalyzedFunction, FunctionSignature, OwnershipMode, Signat
 pub(crate) mod numeric;
 mod stored;
 mod call_result;
+mod call_types;
 mod opaque_receiver;
 mod structure;
 pub(crate) mod text_formals;
@@ -109,6 +110,9 @@ pub struct FunctionConstraints {
     /// Each read of a local or parameter (by the identifier's source position) and the variable of the binding it
     /// reads (lexical scoping): a width published per use names the right binding when a name is rebound.
     pub ident_uses: Vec<((usize, usize), ConstraintVar)>,
+    /// The declared type of each call a loop iterates, a `match` takes apart or a `let` binds, by the call's node
+    /// (`part_types`): a reference in it is a part of the receiver.
+    pub call_types: std::collections::BTreeMap<usize, Type>,
 }
 
 /// Walks the AST body and emits constraints for the unified solver.
@@ -153,6 +157,8 @@ struct AstConstraintWalker<'a, 'ast> {
     var_static_types: HashMap<ConstraintVar, Type>,
     /// The declared type a `match` value has when its arms agree on one (by the scrutinee's node).
     match_static_types: HashMap<usize, Type>,
+    /// See [`FunctionConstraints::call_types`].
+    call_types: std::collections::BTreeMap<usize, Type>,
     core_surface: Option<&'a crate::typing::core_surface::CoreSurface>,
     /// Negated integer literals and loop bindings whose element type is not modeled.
     numeric_unmodelled: numeric::Unmodelled,
@@ -361,6 +367,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             scopes: vec![HashMap::new()],
             var_static_types: HashMap::new(),
             match_static_types: HashMap::new(),
+            call_types: Default::default(),
             core_surface: None,
             binding_vars: Vec::new(),
             numeric_unmodelled: Default::default(),
@@ -744,6 +751,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 self.expected_call_type = type_.clone().filter(|_| matches!(&**value, Expression::Call { .. }));
                 let val_var = self.walk_expression(value);
                 self.expected_call_type = None;
+                self.record_call_type(value);
                 self.emit_owned_for_mut_local_of_param(*mutable, pattern, value);
                 if let (Pattern::Identifier(n) | Pattern::MutBinding(n), Expression::Identifier { .. }) = (pattern, &**value) {
                     self.let_aliases.insert(n.clone());
@@ -869,6 +877,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                         self.writing_loop_target(operand);
                     }
                     let it = self.walk_expression(iterable);
+                    self.record_call_type(iterable);
                     let loop_var = self.bind_loop_pattern(pattern, iterable);
                     self.type_loop_element(loop_var, it, iterable);
                 }
@@ -1480,6 +1489,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             element_stores: self.element_stores,
             index_use_keys: self.index_use_keys,
             ident_uses: self.ident_uses,
+            call_types: self.call_types,
             execution_constraints: self.execution_constraints,
         }
     }

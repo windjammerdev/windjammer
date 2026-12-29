@@ -25,6 +25,7 @@ pub mod constraints;
 pub mod context;
 pub mod effect_facts;
 pub mod effects;
+pub mod element_views;
 pub mod emission_contract;
 pub mod execution;
 pub mod explain;

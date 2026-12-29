@@ -44,6 +44,7 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
 
+            return_str = self.copy_escaping_part(e, return_str);
             self.apply_owned_string_tail_coercion(&mut return_str, e, false);
 
             {

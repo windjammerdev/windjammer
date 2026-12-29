@@ -19,6 +19,7 @@ use super::effects::{self, EffectConstraint};
 use super::safety_type::{BaseType, EffectSet, OwnedType, Region};
 use super::stdlib_tables::StdlibTables;
 use super::taint;
+use crate::parser::Type;
 use super::{constraint_gen, EffectSolver, ExecutionValidator, IrFunction, Solver, TaintSolver};
 use std::collections::HashMap;
 
@@ -199,6 +200,7 @@ impl IrPipeline {
         let mut taint_constraints_forwarded: Vec<taint::TaintConstraint> = Vec::new();
         let mut execution_constraints_forwarded: Vec<super::execution::ExecutionConstraint> = Vec::new();
         let core_surface = self.core_surface();
+        let mut call_types = Vec::with_capacity(analyzed.len());
 
         for (i, af) in analyzed.iter().enumerate() {
             let fc = constraint_gen::generate_constraints_typed(af, Some(registry), Some(struct_field_types), Some(core_surface));
@@ -277,6 +279,7 @@ impl IrPipeline {
                 // Write local variable types from solver, per binding (`local_types.rs`).
                 crate::ir::local_types::publish(&fc, &result, ir_fn);
             }
+            call_types.push(fc.call_types);
         }
 
 
@@ -379,6 +382,9 @@ impl IrPipeline {
         // CLONE-BORROWED-TO-OWNED sites from the final parameter ownership (C6, `clone_facts`).
         for f in functions.iter_mut() {
             f.clone_sites = crate::ir::clone_facts::borrowed_returned_fields(&f.returned_fields, &f.param_types);
+        }
+        for ((f, af), calls) in functions.iter_mut().zip(analyzed).zip(&call_types) {
+            f.escaping_parts = escaping_parts_of(f, &af.decl, calls);
         }
 
         // Stage 6: Collect results into IrModule
@@ -574,6 +580,15 @@ fn write_back_param_types(
     }
 }
 
+
+/// The parts of shared values `decl` consumes as owned (`element_views`), from the final ownership of its parameters.
+fn escaping_parts_of(f: &IrFunction, decl: &crate::parser::FunctionDecl<'_>, call_types: &std::collections::BTreeMap<usize, Type>) -> std::collections::BTreeMap<usize, crate::ir::element_views::EscapingPart> {
+    let params: Vec<&str> = decl.parameters.iter().map(|p| p.name.as_str()).collect();
+    let lent = f.param_types.iter().filter(|(_, t)| matches!(t.ownership, OwnedType::Ref(_) | OwnedType::MutRef(_))).map(|(n, _)| n.clone()).collect();
+    let returns_owned = decl.return_type.as_ref().is_some_and(|t| !crate::ir::element_views::mentions_reference(t));
+    let read_after = crate::ir::liveness::read_after(&params, &decl.body, false);
+    crate::ir::element_views::escaping_parts(&decl.body, &crate::ir::element_views::Facts { lent: &lent, read_after: &read_after, call_types, returns_owned })
+}
 
 #[cfg(test)]
 mod tests {
