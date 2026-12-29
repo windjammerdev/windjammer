@@ -94,34 +94,67 @@ fn branch_does_not_edit_changelog_directly() {
 fn must_fail_editing_the_changelog_directly() {
     let dir = scratch::Scratch::new("changelog-gate");
     let git = |args: &[&str]| {
-        let o = Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@example.com"]).args(args).current_dir(&dir).output().unwrap();
+        let o = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
         assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
     };
-    git(&["init", "-q"]);
+    let append = |text: &str| {
+        let old = std::fs::read_to_string(dir.join("CHANGELOG.md")).unwrap();
+        std::fs::write(dir.join("CHANGELOG.md"), old + text).unwrap();
+    };
+    git(&["init", "-q", "-b", "main"]);
     std::fs::create_dir_all(dir.join("changelog.d")).unwrap();
-    std::fs::write(dir.join("CHANGELOG.md"), "# Changelog\n").unwrap();
-    std::fs::write(dir.join("changelog.d/old.md"), "### Fixed\n\n- old\n").unwrap();
+    std::fs::write(dir.join("CHANGELOG.md"), "# Changelog\n\n## [Unreleased]\n").unwrap();
+    std::fs::write(dir.join("changelog.d/old.md"), "### Fixed\n- old\n").unwrap();
     git(&["add", "-A"]);
     git(&["commit", "-qm", "base"]);
     let base = String::from_utf8(Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&dir).output().unwrap().stdout).unwrap();
     let base = base.trim();
-    // a fragment alone is fine
-    std::fs::write(dir.join("changelog.d/new.md"), "### Fixed\n\n- new\n").unwrap();
-    git(&["add", "-A"]);
-    git(&["commit", "-qm", "fragment"]);
-    // the gate script runs from its own checkout root, so give the scratch repo a copy
+    // the gate script runs from its own checkout root, so give the scratch repo an untracked copy
     std::fs::create_dir_all(dir.join("scripts/ci")).unwrap();
     std::fs::copy(root().join("scripts/ci/check_changelog_direct_edit.sh"), dir.join("scripts/ci/check_changelog_direct_edit.sh")).unwrap();
-    let gate = |repo: &Path| changelog_gate_at(repo, base);
-    assert!(gate(&dir).status.success(), "a fragment-only branch must pass");
+    let code = || changelog_gate_at(&dir, base).status.code();
+    // a fragment alone is fine
+    std::fs::write(dir.join("changelog.d/new.md"), "### Fixed\n- new\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "fragment"]);
+    assert_eq!(code(), Some(0), "a fragment-only branch must pass");
     // a direct edit goes red
-    std::fs::write(dir.join("CHANGELOG.md"), "# Changelog\n\n- direct\n").unwrap();
+    append("\n- direct\n");
     git(&["commit", "-qam", "direct edit"]);
-    assert_eq!(gate(&dir).status.code(), Some(1), "a direct CHANGELOG.md edit must fail the gate");
-    // a release fold (fragment deleted in the same diff) is allowed
+    assert_eq!(code(), Some(1), "a direct CHANGELOG.md edit must fail the gate");
+    // a release fold (the deleted fragment's bullet moves into CHANGELOG.md) is allowed
+    git(&["checkout", "-q", "-b", "fold", base]);
     git(&["rm", "-q", "changelog.d/old.md"]);
-    git(&["commit", "-qm", "fold"]);
-    assert!(gate(&dir).status.success(), "a fold that deletes fragments must pass");
+    append("\n### Fixed\n- old\n");
+    git(&["commit", "-qam", "fold"]);
+    assert_eq!(code(), Some(0), "a fold that moves deleted fragments' bullets into CHANGELOG.md must pass");
+    // injection: deleting any fragment does not license any CHANGELOG.md edit
+    git(&["checkout", "-q", "-b", "inject", base]);
+    git(&["rm", "-q", "changelog.d/old.md"]);
+    append("- injected\n");
+    git(&["commit", "-qam", "inject"]);
+    assert_eq!(code(), Some(1), "a bullet that no deleted fragment holds must fail the gate");
+    // a fold may not use a fragment's bullet twice, add prose, or remove a line
+    for (branch, from, edit) in [
+        ("twice", base, "\n### Fixed\n- old\n- old\n"),
+        ("prose", base, "\n### Fixed\n- old\nprose\n"),
+    ] {
+        git(&["checkout", "-q", "-b", branch, from]);
+        git(&["rm", "-q", "changelog.d/old.md"]);
+        append(edit);
+        git(&["commit", "-qam", branch]);
+        assert_eq!(code(), Some(1), "{branch}: must fail the gate");
+    }
+    git(&["checkout", "-q", "-b", "removed", "fold"]);
+    let text = std::fs::read_to_string(dir.join("CHANGELOG.md")).unwrap();
+    std::fs::write(dir.join("CHANGELOG.md"), text.replacen("# Changelog\n", "", 1)).unwrap();
+    git(&["commit", "-qam", "removed"]);
+    assert_eq!(code(), Some(1), "a fold that removes a CHANGELOG.md line must fail the gate");
 }
 
 fn changelog_gate_at(repo: &Path, base: &str) -> std::process::Output {
