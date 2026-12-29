@@ -374,7 +374,7 @@ section 7. An unknown word is refused with a message that lists the known ones, 
 | 6 | the gate at zero (section 7, second part) | |
 
 `min` is worth fixing before step 3 if a small repair is wanted: the rule can ask whether the program declares the
-function, as its neighbours do. It is a stopgap that S5 deletes.
+function, as its neighbors do. It is a stopgap that S5 deletes.
 
 For the interpreter's first slice, S1 removes the most sites in one pull request (120 of 559) and needs no new
 mechanism.
