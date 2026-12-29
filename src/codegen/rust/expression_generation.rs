@@ -118,7 +118,7 @@ impl<'ast> CodeGenerator<'ast> {
     /// An expression without `&mut self` (const, static, attribute and test-case initializers). `None` when a
     /// node has no form here: a caller with `&mut self` then takes the full generator.
     pub(crate) fn generate_expression_immut(&self, expr: &Expression) -> Option<String> {
-        use crate::parser::ast::operators::{BinaryOp, UnaryOp};
+        use crate::parser::ast::operators::UnaryOp;
 
         Some(match expr {
             Expression::Literal { value: lit, .. } => self.generate_literal_with_context(lit, expr),

@@ -156,12 +156,8 @@ pub fn handle_types(sigs: &[CrateFnSig]) -> Vec<String> {
     out
 }
 
-/// The host's `main.rs` for `sigs`; `key` is the cache key the host announces when it starts.
-pub fn host_source(key: &str, sigs: &[CrateFnSig]) -> String {
-    host_source_with_copy(key, sigs, &[])
-}
-
-/// The host source, and for each value struct in `copy` (`crate::Type`, the surface declares `@derive(Copy)`) a marked
+/// The host's `main.rs` for `sigs`; `key` is the cache key the host announces when it starts. For each value struct
+/// in `copy` (`crate::Type`, the surface declares `@derive(Copy)`) a marked
 /// line that fails the host build unless the crate's struct is `Copy`: the compiled build takes Copy from that
 /// declaration, so the crate has to agree with it.
 pub fn host_source_with_copy(key: &str, sigs: &[CrateFnSig], copy: &[String]) -> String {
@@ -233,6 +229,10 @@ pub fn host_source_with_copy(key: &str, sigs: &[CrateFnSig], copy: &[String]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn host_source(key: &str, sigs: &[CrateFnSig]) -> String {
+        host_source_with_copy(key, sigs, &[])
+    }
 
     fn sig(name: &str, params: Vec<(Pass, WireTy)>, ret: WireTy) -> CrateFnSig {
         CrateFnSig {

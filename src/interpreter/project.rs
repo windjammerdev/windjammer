@@ -277,6 +277,13 @@ impl Interpreter {
         self.finish_registration()
     }
 
+    /// Test helper: the module at `path` (created on the way), as a loaded dependency module would be.
+    #[cfg(test)]
+    pub(crate) fn module_at_for_test(&mut self, path: &[&str]) -> usize {
+        let path: Vec<String> = path.iter().map(|s| s.to_string()).collect();
+        self.ensure_module_path(&path, Path::new("test.wj"))
+    }
+
     /// Module index for a module path, creating directory/file modules on the way.
     fn ensure_module_path(&mut self, path: &[String], file: &Path) -> usize {
         let mut cur = 0;
