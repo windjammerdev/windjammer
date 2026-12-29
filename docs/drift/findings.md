@@ -314,8 +314,8 @@ compiled side's ownership inference also depends on the binding's mutability her
 
 ## P. The first rustc error of every known divergence
 
-Until now 25 of the 30 ledger lines said "WJ0003 width family, not reduced". `scripts/wj/drift_first.wj` builds each case and
-records where rustc stops: a number's width is the cause of 4 of the 30. Ten lines changed their owner stream. No case
+Until now 25 of the 29 ledger lines said "WJ0003 width family, not reduced". `scripts/wj/drift_first.wj` builds each case and
+records where rustc stops: a number's width is the cause of 4 of the 29. Ten lines changed their owner stream. No case
 differs in output: each is a build that fails.
 
 | Case | First error | Cause | Owner |
@@ -334,7 +334,6 @@ differs in output: each is a build that fails.
 | `examples/verified/prog_lru_cache.wj` | E0308 | a key is passed by value where it is borrowed | `codegen-refs` |
 | `examples/verified/result_collect_all_or_nothing.wj` | E0308 | a `collect` into a `Result` is written as one into a list | `codegen-types` |
 | `examples/verified/struct_with_vec_field.wj` | E0507 | a field is moved out of a borrowed match binding | `codegen-ownership` |
-| `examples/verified/vec_2d_grid.wj` | E0277 | rows that are lists are copied as if they were numbers | `codegen-refs` |
 | `conformance_programs/110_std_math.wj` | E0425 | `math::pow`, `clamp_f64` and `hypot` are missing in the runtime | `runtime-surface` |
 | `conformance_programs/111_std_strings.wj` | E0425 | `strings::repeat` and `char_count` are missing in the runtime | `runtime-surface` |
 | `conformance_programs/74_vec_algorithms.wj` | E0308 | a list of numbers is written as text because its chunks go to a function called `join` | `codegen-types` |
@@ -356,19 +355,19 @@ differs in output: each is a build that fails.
 | `repros/gap_substring_concat.wj` | E0308 | a removed method still runs interpreted, and its owned result is added to owned text | `interp-check` |
 | `net/gap_stream_without_mut.wj` | E0596 | a method a std module declares as changing its receiver is called on a binding without `mut` | `interp-check` |
 
-By cause, over the 35 lines:
+By cause, over the 34 lines:
 
 | Cause | Lines | Decided today by |
 |---|---|---|
-| A reference where a value is wanted, or the reverse (`codegen-refs`) | 12 | the generator, at the use |
+| A reference where a value is wanted, or the reverse (`codegen-refs`) | 11 | the generator, at the use |
 | A type the generator infers: text, `collect`, function values, names (`codegen-types`) | 8 | the generator |
 | A number's width (`numeric-width`) | 4 | the generator, from the literal |
 | What a closure or a match binding owns (`codegen-ownership`) | 3 | the solver and the generator |
 | A std item one side lacks or types differently (`runtime-surface`) | 4 | two tables of std |
 | A wrong program that the check accepts (`interp-check`) | 4 | nobody before rustc |
 
-Five programs joined the corpus, minimal forms of gaps found outside it (`gap_*`); the ledger ceiling rises 30 to 35 for
-their lines. Two of them say more than their first error:
+Five programs joined the corpus, minimal forms of gaps found outside it (`gap_*`). The ledger ceiling is the number of lines,
+34: the 29 known before and these five. Two of them say more than their first error:
 
 - `gap_split_len`: `wj check` reports `split(..).len()` (WJ0035) where the receiver is a parameter or a local, and misses it
   where it is a field or a loop variable. It reads declared types only. The refused form, on a local, is held by
@@ -377,6 +376,6 @@ their lines. Two of them say more than their first error:
   `std/rust_core.wji`. The `&mut self` methods of the std modules (`std/net/mod.wj`) are not read.
 
 A sixth gap is two files, so it is a package and has no ledger line: `repro_packages/jit_sibling_helper`. A hot loop calls a
-function of a sibling file that calls its own private helpers. The walker, the closure engine and the compiled build print
-`400`; with machine code on, the default interpreted run stops with `can't resolve symbol wj_floor_div_..` (owner:
-interpreter). `tests/drift_gap_programs_test.rs` holds what the other modes print and how this one fails.
+function of a sibling file that calls its own private helpers. Machine code stopped with `can't resolve symbol
+wj_floor_div_..` until a function entered the machine-code module only together with everything it calls; now every mode
+prints `400`, and `tests/drift_gap_programs_test.rs` holds that.

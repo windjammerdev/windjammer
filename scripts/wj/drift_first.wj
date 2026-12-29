@@ -102,12 +102,16 @@ fn main() {
     while i < args.len() {
         if args[i] == "--record" {
             record = true
-        } else if args[i] == "--only" {
-            only = args[i + 1]
+        } else if (args[i] == "--only" || args[i] == "--ledger") && i + 1 < args.len() {
+            if args[i] == "--only" {
+                only = args[i + 1]
+            } else {
+                ledger = args[i + 1]
+            }
             i += 1
-        } else if args[i] == "--ledger" {
-            ledger = args[i + 1]
-            i += 1
+        } else {
+            println("cannot read `${args[i]}`: usage: drift_first.wj <wj-binary> [--record] [--only SUBSTR] [--ledger FILE]")
+            process.exit(2)
         }
         i += 1
     }

@@ -60,8 +60,7 @@ fn split_len_on_a_local_is_refused_in_every_mode() {
 }
 
 /// `repro_packages/jit_sibling_helper`: a hot loop that calls a function of a sibling file, which calls its own private
-/// helpers. Every mode prints 400, except that machine code still stops on a helper it left out. When that
-/// is fixed the last run prints 400 too, and the second arm can go.
+/// helpers. Machine code once stopped on a helper it had left out; every mode prints 400.
 #[test]
 fn a_helper_of_a_sibling_file_in_a_hot_loop() {
     let from = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -75,18 +74,11 @@ fn a_helper_of_a_sibling_file_in_a_hot_loop() {
     for args in [
         &["run", "--interpret", "--engine", "walker"][..],
         &["run", "--interpret", "--no-jit"],
+        &["run", "--interpret"],
         &["run", "--compiled"],
     ] {
         let (ok, stdout, stderr) = wj(args, &main);
         assert!(ok, "{args:?}:\n{stdout}{stderr}");
         assert_eq!(stdout, "400\n", "{args:?}");
-    }
-    let (ok, stdout, stderr) = wj(&["run", "--interpret"], &main);
-    match ok {
-        true => assert_eq!(stdout, "400\n"),
-        false => assert!(
-            stderr.contains("can't resolve symbol wj_floor_div") && stdout.is_empty(),
-            "a new failure of machine code:\n{stdout}{stderr}"
-        ),
     }
 }

@@ -99,6 +99,7 @@ fn main() {
     checks.push(Check { name: "a first error without a place fails", out: run_ledger(wj, dir, failing, "${stops} first=E0308 ${own}", "--first", ""), exit: 1, needle: "nofirst   b" })
     checks.push(Check { name: "a failed build has a first error", out: run_ledger(wj, dir, failing, "${stops} first=none ${own}", "--first", ""), exit: 1, needle: "nofirst   b" })
     checks.push(Check { name: "an output difference has none", out: run_ledger(wj, dir, split, "b | walker=pass resolved=fail compiled=pass | planted first=none ${own}", "--first", ""), exit: 0, needle: "" })
+    checks.push(Check { name: "drift_first refuses an option without its value", out: sh_out("${quote(wj)} run --interpret scripts/wj/drift_first.wj ${quote(wj)} --only 2>&1; echo \"exit=$?\""), exit: 1, needle: "cannot read `--only`" })
     checks.push(Check { name: "too few cases fail", out: run_ledger(wj, dir, agree, "", "--min-cases 5", ""), exit: 1, needle: "vacuous" })
     checks.push(Check { name: "an empty run fails", out: run_ledger(wj, dir, "", "", "--min-cases 1", ""), exit: 1, needle: "vacuous" })
     // --prune removes a vanished divergence from the ledger file, and only that
