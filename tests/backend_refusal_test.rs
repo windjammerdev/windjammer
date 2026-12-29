@@ -428,6 +428,8 @@ fn with_a_library(name: &str, main: &str, edit: &str) -> Case {
     case
 }
 
+const SURFACE: &str = "pub struct Widget {}\n\nimpl Widget {\n    pub fn new(n: i64) -> Widget\n    pub fn size(&self) -> i64\n}\n";
+
 const USES_WIDGET: &str = "use widget::Widget\n\nfn double(n: int) -> int {\n    let twice = n * 2\n    twice\n}\n\nfn main() {\n    let w = Widget::new(\"three\")\n    println(\"${w.area()} ${double(4)}\")\n}\n";
 
 #[test]
@@ -461,6 +463,15 @@ fn a_defect_in_a_program_that_uses_a_library_is_the_compilers() {
     let t = case.wj(&["run", "--compiled", "p"]).text;
     assert!(t.contains(&header("WJ0099")), "{t}");
     assert!(!t.contains(&header("WJ0003")), "{t}");
+
+    // a call the program did declare is the compiler's to get right
+    let plant = "s/Widget::new(.*);/Widget::new();/";
+    let case = with_a_library("refusal-library-declared", &good, plant);
+    std::fs::create_dir_all(case.dir.join("p/rust")).unwrap();
+    std::fs::write(case.dir.join("p/rust/widget.wji"), SURFACE).unwrap();
+    let t = case.wj(&["run", "--compiled", "p"]).text;
+    assert!(t.contains(&header("WJ0099")), "{t}");
+    assert!(!t.contains("has no declaration of"), "{t}");
 }
 
 #[test]
