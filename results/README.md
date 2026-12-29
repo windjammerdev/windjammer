@@ -42,7 +42,7 @@ All files are written by the PC verification flow. Key names are the contract.
 
 | File | Keys | Measured by |
 |---|---|---|
-| `suite.json` | `new_failures` (failures not in `.config/known-test-failures.txt`), `known_failures_seen`, `total`; `commit` = the head tested | the full `cargo test --release --test all` run on the integration head (`generated_epoch` = when it finished) |
+| `suite.json` | `new_failures` (failures not in `.config/known-test-failures.d`), `known_failures_seen`, `total`; `commit` = the head tested | the full `cargo test --release --test all` run on the integration head (`generated_epoch` = when it finished) |
 | `explain-counts.json` | `d_width_owners` (the `ID N` count the convergence gate 3 prints for D-WIDTH-OWNERS) | the convergence gate 3, run with `WJ_GATE_FILTER` set |
 | `build-meter.json` | `n50_rss_mb`, `n100_rss_mb`, `n200_rss_mb`, `n50_wall_s`, `n100_wall_s`, `n200_wall_s` | the synthetic library-build meter at N=50/100/200 |
 | `engine-transpile.json` | `peak_rss_mb`, `wall_s` | the flagship engine library transpile |
@@ -120,7 +120,7 @@ changes this table).
 
 | File | Measure (from the repository root) | OS / needs | Producer |
 |---|---|---|---|
-| `suite.json` | `cargo test --release --test all` (through your build gate) on the integration head; `new_failures` = failing tests not in `.config/known-test-failures.txt`, `known_failures_seen` = those that are, `total` = tests run | any OS; a quiet machine, one whole suite at a time | producer: `results_produce.wj` (`--from-log`) |
+| `suite.json` | `cargo test --release --test all` (through your build gate) on the integration head; `new_failures` = failing tests not in `.config/known-test-failures.d`, `known_failures_seen` = those that are, `total` = tests run | any OS; a quiet machine, one whole suite at a time | producer: `results_produce.wj` (`--from-log`) |
 | `explain-counts.json` | `WJ_GATE_FILTER=tests/ cargo test --release --test all convergence_gates_test::gate3 -- --nocapture` (through your build gate); `d_width_owners` = its `ID N` line for D-WIDTH-OWNERS. A log without `WJ_GATE_FILTER` prints no counts and is refused | any OS; needs a build | producer: `results_produce.wj` (`--from-log`) |
 | `build-meter.json` | synthetic library builds at N=50/100/200 under `/usr/bin/time -l` (macOS) or `-v` (GNU), the way `scripts/wj/build_ceiling_gate.wj` measures one build (`wj run --allow process --allow 'fs.read=**' --allow 'fs.write=**' scripts/wj/build_ceiling_gate.wj <wj-binary>`) | macOS or Linux; a quiet machine | producer: `results_produce.wj` (the N series; refuses a build that exited non-zero) |
 | `engine-transpile.json` | `wj build --no-cargo` of the flagship engine library under `/usr/bin/time -l`/`-v`; `peak_rss_mb`, `wall_s` | macOS or Linux; needs the engine checkout | producer: `results_produce.wj` (`--from-log`) |
