@@ -479,7 +479,18 @@ impl CoreSurface {
 
     /// The signature of `receiver.method::<turbofish>(..)`, instantiated, or `None` when the receiver is not a
     /// surface type or the method is not declared for it. Generics left unfixed come back as `Type::Generic`.
-    pub fn method_signature(&self, receiver: &Type, method: &str, turbofish: &[Type]) -> Option<MethodSig> {
+    /// What std declares for the values of every type (`to_string`, `cmp`): the last place a method is looked for.
+    pub fn of_any(&self, method: &str) -> Option<MethodSig> {
+        let (_, _, params, ret) = self.declared("Any", method)?;
+        Some(MethodSig { params, ret })
+    }
+
+    pub fn method_signature(
+        &self,
+        receiver: &Type,
+        method: &str,
+        turbofish: &[Type],
+    ) -> Option<MethodSig> {
         if let Some(width_trait) = float_width_trait(receiver) {
             if let Some((_, _, params, ret)) = self.declared(width_trait, method) {
                 return Some(MethodSig { params, ret });

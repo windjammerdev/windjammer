@@ -229,16 +229,17 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        // Unknown element type: unique/consensus `&mut self`, not "any type
-        // has this method name".
+        // No element type inferred here: the declared type of each receiver, else consensus `&mut self`, not
+        // "any type has this method name".
         let mut methods_on_var = Vec::new();
         for stmt in body {
             Self::collect_methods_called_on(stmt, loop_var, &mut methods_on_var);
         }
-        for method_name in &methods_on_var {
+        for (at, method_name) in &methods_on_var {
+            let declared = self.receiver_types.get(at);
             if crate::analyzer::stdlib_method_traits::method_mutates_receiver_qualified(
                 method_name,
-                None,
+                declared.map(String::as_str),
                 &self.signature_registry,
             ) {
                 return true;
@@ -247,7 +248,11 @@ impl<'ast> CodeGenerator<'ast> {
         false
     }
 
-    fn collect_methods_called_on(stmt: &Statement, var_name: &str, methods: &mut Vec<String>) {
+    fn collect_methods_called_on(
+        stmt: &Statement,
+        var_name: &str,
+        methods: &mut Vec<(usize, String)>,
+    ) {
         match stmt {
             Statement::Expression { expr, .. } => {
                 Self::collect_methods_from_expr(expr, var_name, methods);
@@ -283,7 +288,11 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
-    fn collect_methods_from_expr(expr: &Expression, var_name: &str, methods: &mut Vec<String>) {
+    fn collect_methods_from_expr(
+        expr: &Expression,
+        var_name: &str,
+        methods: &mut Vec<(usize, String)>,
+    ) {
         match expr {
             Expression::MethodCall {
                 object,
@@ -292,7 +301,7 @@ impl<'ast> CodeGenerator<'ast> {
                 ..
             } => {
                 if matches!(&**object, Expression::Identifier { name, .. } if name == var_name) {
-                    methods.push(method.clone());
+                    methods.push((&**object as *const Expression as usize, method.clone()));
                 }
                 Self::collect_methods_from_expr(object, var_name, methods);
                 for (_, arg) in arguments {

@@ -242,7 +242,9 @@ impl<'ast> CodeGenerator<'ast> {
         } = value
         {
             let callee = match function {
-                Expression::Identifier { name, .. } => Some(name.as_str()),
+                Expression::Identifier { name, .. } if !self.calls_local_value(function) => {
+                    Some(name.as_str())
+                }
                 _ => None,
             };
             patch_match_scrutinee_call_args(&mut value_str, arguments, callee, false);

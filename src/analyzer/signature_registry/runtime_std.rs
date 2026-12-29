@@ -26,6 +26,20 @@ impl SignatureRegistry {
         }
     }
 
+    /// Whether the std type at `path` (`std::net::Request`) is another one than the `Request` this registry keys methods
+    /// by: two runtime modules declare a type of that name, and the key is the other module's (`std::http::Request`).
+    pub(crate) fn std_type_shares_its_key(&self, path: &str) -> bool {
+        let Some((module, name)) = path.strip_prefix("std::").and_then(|p| p.rsplit_once("::"))
+        else {
+            return false;
+        };
+        let stem = self.runtime_rust_stem(module).unwrap_or(module);
+        let declares = |m: &str| self.runtime_exported_types_for_module(m).contains(&name);
+        self.runtime_module_for_type(name).is_some_and(|owner| {
+            owner != module && owner != stem && (declares(module) || declares(stem))
+        })
+    }
+
     /// Every scanned WJ runtime std module name and every WJ name with a runtime file stem, across all layers, sorted and
     /// without duplicates. Test-only: the std module table test checks the table against it.
     #[cfg(test)]
@@ -39,6 +53,14 @@ impl SignatureRegistry {
 #[cfg(test)]
 mod tests {
     use super::RUNTIME_STEM_WJ_NAMES;
+
+    #[test]
+    fn a_type_name_of_two_std_modules_keys_one_of_them() {
+        let std = super::SignatureRegistry::stdlib();
+        assert!(std.std_type_shares_its_key("std::net::Request"));
+        assert!(!std.std_type_shares_its_key("std::http::Request"));
+        assert!(!std.std_type_shares_its_key("std::collections::HashMap"));
+    }
 
     #[test]
     fn the_stem_table_is_every_renamed_runtime_file() {

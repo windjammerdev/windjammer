@@ -438,3 +438,61 @@ fn stale_metadata_named_by_its_file_is_rebuilt_from_the_source_beside_it() {
         Some(false)
     );
 }
+
+/// What a dependency declares of its types reaches a dependent through `metadata.json`.
+#[test]
+fn a_dependency_says_what_its_types_hold_and_implement() {
+    use crate::parser::Type;
+    let source = "pub struct Grid { pub k: int }
+pub struct Table { pub main: Grid }
+pub enum Shape { Big(Grid), Small { g: Grid }, Dot }
+pub trait Named { fn name(self) -> int { 3 } }
+pub trait Put: Named { fn put(self, k: int) -> int }
+impl Put for Grid { fn put(self, k: int) -> int { k } }
+";
+    let mut lexer = crate::lexer::Lexer::new(source);
+    let parser = Box::leak(Box::new(crate::parser::Parser::new(
+        lexer.tokenize_with_locations(),
+    )));
+    let program = parser.parse().unwrap();
+    let mut meta = CrateMetadata::new();
+    merge_file_skeleton_into_crate(&mut meta, std::path::Path::new("lib.wj"), &program);
+    let name = meta.functions.get("Grid::put").unwrap().clone();
+    meta.functions.insert(
+        "Named::name".into(),
+        FunctionSignature {
+            has_self_receiver: true,
+            is_trait_method: true,
+            ..name
+        },
+    );
+    let keys = with_trait_methods(vec!["Table::top".to_string()], &program.items);
+    assert_eq!(keys, ["Named::name", "Put::put", "Table::top"]);
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        tmp.path().join("metadata.json"),
+        serde_json::to_string(&meta).unwrap(),
+    )
+    .unwrap();
+    let mut registry = crate::analyzer::SignatureRegistry::new();
+    let external = HashMap::from([("shapes".to_string(), tmp.path().to_path_buf())]);
+    merge_external_crate_metadata_with_aliases(&external, &mut registry, None);
+
+    let grid = Type::Custom("Grid".into());
+    assert_eq!(
+        registry.dependency_struct_field("Table", "main"),
+        Some(&grid)
+    );
+    assert_eq!(
+        registry.variant_field("shapes::Shape::Big", "0"),
+        Some(&grid)
+    );
+    assert_eq!(registry.variant_field("Shape::Small", "g"), Some(&grid));
+    assert_eq!(registry.variant_field("Shape::Small", "h"), None);
+    assert!(
+        registry.trait_method_of("Grid", "name").is_some(),
+        "through the trait that `Put` requires"
+    );
+    assert!(registry.trait_method_of("Table", "name").is_none());
+}

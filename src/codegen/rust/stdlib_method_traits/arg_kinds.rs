@@ -1,9 +1,7 @@
 //! What kind of argument a method takes: index, capacity, closure, slice or string search, string pattern, or stored value.
 
 use super::arg_borrowing::method_arg_expects_rust_str_ref_qualified;
-use super::signature_lookup::{
-    arg_count, first_arg_ownership, first_arg_type, lookup_sig, lookup_suffix,
-};
+use super::signature_lookup::{arg_count, first_arg_ownership, first_arg_type, lookup_sig};
 use super::type_predicates::{is_closure_type, is_reference_type, is_str_reference, is_usize_type};
 use crate::analyzer::{OwnershipMode, SignatureRegistry};
 
@@ -13,8 +11,7 @@ pub fn method_is_capacity_cast_qualified(
     receiver_type: Option<&str>,
     registry: &SignatureRegistry,
 ) -> bool {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.is_some_and(|s| first_arg_type(s).is_some_and(is_usize_type))
 }
 
@@ -52,8 +49,7 @@ pub fn method_is_slice_search_qualified(
     receiver_type: Option<&str>,
     registry: &SignatureRegistry,
 ) -> bool {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.is_some_and(|s| {
         s.has_self_receiver
             && first_arg_ownership(s) == Some(OwnershipMode::Borrowed)
@@ -68,8 +64,7 @@ pub fn method_is_string_search_qualified(
     receiver_type: Option<&str>,
     registry: &SignatureRegistry,
 ) -> bool {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.is_some_and(|s| {
         s.has_self_receiver
             && first_arg_ownership(s) == Some(OwnershipMode::Borrowed)
@@ -94,8 +89,7 @@ pub fn method_is_storage_qualified(
     receiver_type: Option<&str>,
     registry: &SignatureRegistry,
 ) -> bool {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     if let Some(s) = sig {
         if !s.has_self_receiver || arg_count(s) == 0 {
             return false;

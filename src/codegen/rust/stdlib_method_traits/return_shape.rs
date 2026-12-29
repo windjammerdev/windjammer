@@ -1,6 +1,6 @@
 //! What a method returns: `usize`, iterators, owned-self Option and Result adapters, and type-preserving results.
 
-use super::signature_lookup::{lookup_sig, lookup_suffix, return_type_is};
+use super::signature_lookup::{lookup_sig, return_type_is};
 use super::type_predicates::{is_closure_type, is_usize_type};
 use crate::analyzer::{FunctionSignature, OwnershipMode, SignatureRegistry};
 use crate::parser::Type;
@@ -12,9 +12,6 @@ pub fn method_returns_usize_qualified(
     registry: &SignatureRegistry,
 ) -> bool {
     if let Some(sig) = lookup_sig(method, receiver_type, registry) {
-        return return_type_is(sig, is_usize_type);
-    }
-    if let Some(sig) = lookup_suffix(method, registry) {
         return return_type_is(sig, is_usize_type);
     }
     consensus_return_is_usize(method, registry)
@@ -37,8 +34,7 @@ pub fn method_returns_iterator_qualified(
     receiver_type: Option<&str>,
     registry: &SignatureRegistry,
 ) -> bool {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.is_some_and(|s| {
         return_type_is(s, |ty| {
             crate::type_classification::is_untyped_iterator(ty)
@@ -59,8 +55,7 @@ pub fn method_returns_iterable_qualified(
     if method_returns_iterator_qualified(method, receiver_type, registry) {
         return true;
     }
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.is_some_and(|s| {
         s.has_self_receiver
             && matches!(s.param_ownership.first(), Some(OwnershipMode::Owned))
@@ -138,8 +133,7 @@ pub fn owned_iterator_element_type_qualified(
     receiver_type: Option<&str>,
     registry: &SignatureRegistry,
 ) -> Option<Type> {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry))?;
+    let sig = lookup_sig(method, receiver_type, registry)?;
     let item = iterator_item_type_from_sig(sig)?;
     // Owned Copy items (char, u8) — not `&str` / `&String` from split/lines.
     if matches!(&item, Type::Reference(_) | Type::MutableReference(_)) {
@@ -176,9 +170,6 @@ pub fn method_is_type_preserving_qualified(
     registry: &SignatureRegistry,
 ) -> bool {
     if let Some(sig) = lookup_sig(method, receiver_type, registry) {
-        return return_type_is_self(sig);
-    }
-    if let Some(sig) = lookup_suffix(method, registry) {
         return return_type_is_self(sig);
     }
     // Ambiguous suffix (e.g. `clone` on many std types) — require unanimous `Self`.

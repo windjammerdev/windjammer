@@ -8,10 +8,9 @@
 // - Mutate struct fields
 // - Modify self parameters
 // - Modify variables
-//
 // These functions are used by the ownership inference system to determine
 // whether methods need `&self`, `&mut self`, or `self` parameters.
-use crate::analyzer::{OwnershipMode, SignatureRegistry};
+use crate::analyzer::{OwnershipMode, ReceiverTypes, SignatureRegistry};
 use crate::parser::{Expression, FunctionDecl, Pattern, Statement, Type};
 use std::collections::HashSet;
 
@@ -900,6 +899,7 @@ pub fn function_modifies_self_or_derived_local(
     >,
     receiver_upgrades: Option<&std::collections::HashMap<String, crate::analyzer::OwnershipMode>>,
     declared: &dyn Fn(&str) -> bool,
+    types: &ReceiverTypes,
 ) -> bool {
     if function_modifies_self(func, registry, struct_name, field_types, receiver_upgrades) {
         return true;
@@ -912,7 +912,7 @@ pub fn function_modifies_self_or_derived_local(
             }
         }
     }
-    self_field_get_binding_is_mutated(func, registry, struct_name, field_types, declared)
+    self_field_get_binding_is_mutated(func, registry, struct_name, field_types, declared, types)
 }
 
 // =============================================================================
@@ -932,6 +932,7 @@ fn self_field_get_binding_is_mutated(
         &std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>,
     >,
     declared: &dyn Fn(&str) -> bool,
+    types: &ReceiverTypes,
 ) -> bool {
     let stdlib = SignatureRegistry::stdlib();
     let reg = registry.unwrap_or(stdlib);
@@ -941,7 +942,7 @@ fn self_field_get_binding_is_mutated(
         return false;
     }
     for stmt in &func.body {
-        if match_or_if_let_mutates_get_binding(stmt, &get_bindings, registry, struct_name) {
+        if match_or_if_let_mutates_get_binding(stmt, &get_bindings, registry, types) {
             return true;
         }
     }
@@ -983,7 +984,7 @@ fn match_or_if_let_mutates_get_binding(
     stmt: &Statement,
     get_bindings: &HashSet<String>,
     registry: Option<&SignatureRegistry>,
-    struct_name: Option<&str>,
+    types: &ReceiverTypes,
 ) -> bool {
     match stmt {
         Statement::Match { value, arms, .. } => {
@@ -994,14 +995,13 @@ fn match_or_if_let_mutates_get_binding(
             if scrutinee_var.is_some_and(|v| get_bindings.contains(v)) {
                 for arm in arms.iter() {
                     if let Some(binding) = extract_some_binding(&arm.pattern) {
-                        if match_arm_body_mutates_var(arm.body, binding, registry, struct_name) {
+                        if match_arm_body_mutates_var(arm.body, binding, registry, types) {
                             return true;
                         }
                     }
                     if let Some(bindings) = extract_tuple_some_bindings(&arm.pattern) {
                         for binding in &bindings {
-                            if match_arm_body_mutates_var(arm.body, binding, registry, struct_name)
-                            {
+                            if match_arm_body_mutates_var(arm.body, binding, registry, types) {
                                 return true;
                             }
                         }
@@ -1019,10 +1019,7 @@ fn match_or_if_let_mutates_get_binding(
                                     find_binding_for_var_in_tuple_match(value, name, &arm.pattern)
                                 {
                                     if match_arm_body_mutates_var(
-                                        arm.body,
-                                        binding,
-                                        registry,
-                                        struct_name,
+                                        arm.body, binding, registry, types,
                                     ) {
                                         return true;
                                     }
@@ -1036,7 +1033,7 @@ fn match_or_if_let_mutates_get_binding(
             arms.iter().any(|arm| {
                 if let Expression::Block { statements, .. } = arm.body {
                     statements.iter().any(|s| {
-                        match_or_if_let_mutates_get_binding(s, get_bindings, registry, struct_name)
+                        match_or_if_let_mutates_get_binding(s, get_bindings, registry, types)
                     })
                 } else {
                     false
@@ -1048,19 +1045,20 @@ fn match_or_if_let_mutates_get_binding(
             else_block,
             ..
         } => {
-            then_block.iter().any(|s| {
-                match_or_if_let_mutates_get_binding(s, get_bindings, registry, struct_name)
-            }) || else_block.as_ref().is_some_and(|b| {
-                b.iter().any(|s| {
-                    match_or_if_let_mutates_get_binding(s, get_bindings, registry, struct_name)
+            then_block
+                .iter()
+                .any(|s| match_or_if_let_mutates_get_binding(s, get_bindings, registry, types))
+                || else_block.as_ref().is_some_and(|b| {
+                    b.iter().any(|s| {
+                        match_or_if_let_mutates_get_binding(s, get_bindings, registry, types)
+                    })
                 })
-            })
         }
         Statement::While { body, .. }
         | Statement::For { body, .. }
         | Statement::Loop { body, .. } => body
             .iter()
-            .any(|s| match_or_if_let_mutates_get_binding(s, get_bindings, registry, struct_name)),
+            .any(|s| match_or_if_let_mutates_get_binding(s, get_bindings, registry, types)),
         _ => false,
     }
 }
@@ -1121,15 +1119,15 @@ fn match_arm_body_mutates_var(
     body: &Expression,
     var_name: &str,
     registry: Option<&SignatureRegistry>,
-    struct_name: Option<&str>,
+    types: &ReceiverTypes,
 ) -> bool {
     match body {
         Expression::Block { statements, .. } => statements
             .iter()
-            .any(|s| statement_mutates_var(s, var_name, registry, struct_name)),
+            .any(|s| statement_mutates_var(s, var_name, registry, types)),
         Expression::MethodCall { object, method, .. } => {
             if expression_is_var(object, var_name) {
-                return method_is_mutating(method, registry, struct_name, None);
+                return method_is_mutating(method, registry, receiver_type(types, object), None);
             }
             false
         }
@@ -1142,15 +1140,13 @@ fn statement_mutates_var(
     stmt: &Statement,
     var_name: &str,
     registry: Option<&SignatureRegistry>,
-    struct_name: Option<&str>,
+    types: &ReceiverTypes,
 ) -> bool {
     match stmt {
         Statement::Assignment { target, .. } => {
             expression_references_variable_or_field(target, var_name)
         }
-        Statement::Expression { expr, .. } => {
-            expr_mutates_var(expr, var_name, registry, struct_name)
-        }
+        Statement::Expression { expr, .. } => expr_mutates_var(expr, var_name, registry, types),
         Statement::If {
             then_block,
             else_block,
@@ -1158,24 +1154,24 @@ fn statement_mutates_var(
         } => {
             then_block
                 .iter()
-                .any(|s| statement_mutates_var(s, var_name, registry, struct_name))
+                .any(|s| statement_mutates_var(s, var_name, registry, types))
                 || else_block.as_ref().is_some_and(|b| {
                     b.iter()
-                        .any(|s| statement_mutates_var(s, var_name, registry, struct_name))
+                        .any(|s| statement_mutates_var(s, var_name, registry, types))
                 })
         }
         Statement::While { body, .. }
         | Statement::For { body, .. }
         | Statement::Loop { body, .. } => body
             .iter()
-            .any(|s| statement_mutates_var(s, var_name, registry, struct_name)),
+            .any(|s| statement_mutates_var(s, var_name, registry, types)),
         Statement::Match { arms, .. } => arms.iter().any(|arm| {
             if let Expression::Block { statements, .. } = arm.body {
                 statements
                     .iter()
-                    .any(|s| statement_mutates_var(s, var_name, registry, struct_name))
+                    .any(|s| statement_mutates_var(s, var_name, registry, types))
             } else {
-                expr_mutates_var(arm.body, var_name, registry, struct_name)
+                expr_mutates_var(arm.body, var_name, registry, types)
             }
         }),
         _ => false,
@@ -1187,12 +1183,12 @@ fn expr_mutates_var(
     expr: &Expression,
     var_name: &str,
     registry: Option<&SignatureRegistry>,
-    struct_name: Option<&str>,
+    types: &ReceiverTypes,
 ) -> bool {
     match expr {
         Expression::MethodCall { object, method, .. } => {
             if expression_is_var(object, var_name) || expression_is_field_of_var(object, var_name) {
-                if method_is_mutating(method, registry, struct_name, None) {
+                if method_is_mutating(method, registry, receiver_type(types, object), None) {
                     return true;
                 }
             }
@@ -1200,9 +1196,15 @@ fn expr_mutates_var(
         }
         Expression::Block { statements, .. } => statements
             .iter()
-            .any(|s| statement_mutates_var(s, var_name, registry, struct_name)),
+            .any(|s| statement_mutates_var(s, var_name, registry, types)),
         _ => false,
     }
+}
+
+/// The type the declarations give the receiver of a method call.
+fn receiver_type<'t>(types: &'t ReceiverTypes, receiver: &Expression) -> Option<&'t str> {
+    let at = receiver as *const Expression as usize;
+    types.get(&at).map(String::as_str)
 }
 
 fn expression_is_var(expr: &Expression, var_name: &str) -> bool {

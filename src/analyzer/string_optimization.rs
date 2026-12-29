@@ -297,29 +297,10 @@ impl<'ast> Analyzer<'ast> {
 
                     // Check if this argument is &param or param
                     if self.expr_is_param_or_ref_to_param(param_name, arg_expr) {
-                        // CONSERVATIVE HEURISTIC: If parameter is passed to a method on self (e.g., self.log(message)),
-                        // and we don't have signature information, conservatively assume owned String is needed.
-                        // This handles transitive dependencies like info(message) → log(message) → push(message).
-                        // Known read-only methods are excluded from this heuristic.
-                        let is_self_method = match &**object {
-                            Expression::Identifier { name, .. } => name == "self",
-                            // Also handle self.field (e.g., self.data.insert(...))
-                            Expression::FieldAccess { object: inner, .. } => {
-                                matches!(&**inner, Expression::Identifier { name, .. } if name == "self")
-                            }
-                            _ => false,
-                        };
-
-                        // Self-method calls (self.log(message), self.data.insert(key, val)):
-                        // If ownership analyzer determined the param as Borrowed, then the
-                        // downstream method that receives it will also have its string param
-                        // analyzed. Known problematic stdlib methods (contains, push, insert)
-                        // are handled by special cases below.
-                        // No extra conservative block needed for self methods.
-                        let _ = is_self_method;
-
                         if super::stdlib_method_traits::method_is_slice_search_qualified(
-                            method, None, registry,
+                            method,
+                            self.declared_receiver_type(object).as_deref(),
+                            registry,
                         ) && idx == 0
                         {
                             return true;
@@ -327,7 +308,7 @@ impl<'ast> Analyzer<'ast> {
 
                         if crate::analyzer::Analyzer::method_call_argument_stores_owned_payload(
                             method,
-                            None,
+                            self.declared_receiver_type(object).as_deref(),
                             idx,
                             arguments.len(),
                             registry,
@@ -376,7 +357,11 @@ impl<'ast> Analyzer<'ast> {
                                 {
                                     None
                                 }
-                                _ => registry.lookup_method(method),
+                                _ => super::stdlib_method_traits::lookup_callable_signature(
+                                    method,
+                                    self.declared_receiver_type(object).as_deref(),
+                                    registry,
+                                ),
                             }
                         });
 
@@ -462,9 +447,9 @@ impl<'ast> Analyzer<'ast> {
                 }
 
                 if let Expression::Identifier { name: fn_name, .. } = &**function {
-                    // Enum variants (Some, None, Ok, Err, MyEnum::Variant) consume
-                    // their arguments. Detect enum variants vs module-qualified fn
-                    // calls: enum variants have an uppercase final component.
+                    let fn_name = self.link_name(function, fn_name);
+                    // Enum variants (Some, None, Ok, Err, MyEnum::Variant) consume their arguments. Detect enum variants
+                    // vs module-qualified fn calls: enum variants have an uppercase final component.
                     let is_enum_variant =
                         crate::type_classification::is_option_result_constructor(fn_name)
                             || crate::type_classification::is_enum_variant_constructor_path(
@@ -743,7 +728,9 @@ impl<'ast> Analyzer<'ast> {
                                 &**object,
                                 Expression::Identifier { name, .. } if receiver_ok(name)
                             ),
-                            Expression::Identifier { name, .. } => receiver_ok(name),
+                            Expression::Identifier { name, .. } => {
+                                receiver_ok(self.link_name(function, name))
+                            }
                             _ => false,
                         };
                         if !ok {
@@ -805,10 +792,9 @@ impl<'ast> Analyzer<'ast> {
                         continue;
                     }
                     let method_key = self.qualified_method_registry_key(object, method, func);
-                    let sig = registry
-                        .lookup_method(&method_key)
-                        .or_else(|| registry.get_signature(&method_key));
-                    if let Some(sig) = sig {
+                    // a key without its type is a receiver of unknown type, which names no method
+                    let typed = Some(method_key).filter(|key| key.contains("::"));
+                    if let Some(sig) = typed.and_then(|key| registry.lookup_method(&key)) {
                         let pidx = if sig.has_self_receiver { i + 1 } else { i };
                         if matches!(
                             sig.param_ownership.get(pidx),
@@ -835,7 +821,8 @@ impl<'ast> Analyzer<'ast> {
                     return false;
                 }
                 if let Expression::Identifier { name, .. } = &**function {
-                    if matches!(name.as_str(), "println" | "print" | "eprintln" | "eprint") {
+                    let name = self.link_name(function, name);
+                    if matches!(name, "println" | "print" | "eprintln" | "eprint") {
                         return false;
                     }
                     if let Some(sig) = self

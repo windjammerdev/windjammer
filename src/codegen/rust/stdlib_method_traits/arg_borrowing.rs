@@ -1,6 +1,6 @@
 //! Whether a call argument is auto-borrowed or expects a Rust `&str` or other reference.
 
-use super::signature_lookup::{lookup_sig, lookup_suffix};
+use super::signature_lookup::lookup_sig;
 use super::type_predicates::{is_reference_type, is_str_reference};
 use crate::analyzer::{FunctionSignature, OwnershipMode, SignatureRegistry};
 use crate::parser::Type;
@@ -12,8 +12,7 @@ pub fn method_arg_needs_auto_borrow_at_index(
     registry: &SignatureRegistry,
     arg_index: usize,
 ) -> bool {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.is_some_and(|s| {
         let param_idx = s.arg_param_index(arg_index);
         s.param_types.get(param_idx).is_some_and(is_reference_type)
@@ -31,8 +30,7 @@ pub fn method_arg_expects_rust_str_ref_qualified(
     registry: &SignatureRegistry,
     arg_index: usize,
 ) -> bool {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.and_then(|s| {
         let idx = s.arg_param_index(arg_index);
         s.param_types.get(idx)
@@ -83,8 +81,7 @@ pub fn method_arg_expects_borrowed_reference_qualified(
     registry: &SignatureRegistry,
     arg_index: usize,
 ) -> bool {
-    let sig =
-        lookup_sig(method, receiver_type, registry).or_else(|| lookup_suffix(method, registry));
+    let sig = lookup_sig(method, receiver_type, registry);
     sig.is_some_and(|s| method_arg_expects_borrowed_reference_from_sig(s, arg_index))
 }
 

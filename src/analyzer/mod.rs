@@ -54,7 +54,14 @@ pub mod type_collector;
 mod usage_tracking;
 pub(crate) mod written_params;
 
-pub use signature_registry::{install_layer_store, shared_entry, FunctionSignature, LayerStore, SignatureRegistry};
+pub use signature_registry::{
+    install_layer_store, shared_entry, FunctionSignature, LayerStore, SignatureRegistry,
+};
+
+mod callee_links;
+mod core_types;
+pub use callee_links::LOCAL_CALLEE;
+pub use core_types::{call_facts, shared_core_surface, StdCoreTypes};
 
 pub use cache_locality::{
     cache_locality_json_report, AccessPatternKind, AoSoACandidate, CacheLocalityAnalysis,
@@ -122,12 +129,29 @@ pub struct AnalyzedFunction<'ast> {
     pub imported_paths: Arc<HashMap<String, String>>,
     /// The traits each bound-typed parameter (`impl T`, `D: T`, `dyn T`) is known by, supertraits included.
     pub param_traits: std::collections::BTreeMap<String, Vec<String>>,
+    /// The type of each method receiver of the file, where the declarations fix it (`callee_links.rs`).
+    pub receiver_types: Arc<ReceiverTypes>,
 }
+
+/// Method receivers by expression identity (the expression's address), with the name their type has in a registry key.
+pub type ReceiverTypes = HashMap<usize, String>;
 
 /// `type` aliases by name: (the alias's generic parameters, its target type).
 pub type TypeAliases = Arc<HashMap<String, (Vec<String>, Type)>>;
 
 impl<'ast> AnalyzedFunction<'ast> {
+    /// The receiver types of the file whose functions `analyzed` are.
+    pub fn receiver_types_of(analyzed: &[Self]) -> Arc<ReceiverTypes> {
+        let any = analyzed.first();
+        any.map(|f| f.receiver_types.clone()).unwrap_or_default()
+    }
+
+    /// The registry name of the type of `receiver`, the receiver of a method call in the body.
+    pub fn receiver_type(&self, receiver: &Expression<'_>) -> Option<&str> {
+        let at = receiver as *const Expression<'_> as usize;
+        self.receiver_types.get(&at).map(String::as_str)
+    }
+
     /// True when this is the analysis of `decl` itself, not of a same-name definition elsewhere
     /// (another module or impl). Bodies are arena references shared with the AST, so they identify
     /// the definition; body-less declarations fall back to the signature.
@@ -399,6 +423,10 @@ pub struct Analyzer<'ast> {
     /// When true, global ownership already converged (library Step 3) — skip
     /// per-file multi-pass ownership loop in analyze_program_with_global_arc.
     pub ownership_preconverged: bool,
+    /// What the analyzed file's declarations say of its calls (`callee_links.rs`).
+    call_facts: crate::resolve::CallFacts,
+    /// The registry name of each method receiver's type (`AnalyzedFunction::receiver_types`).
+    receiver_types: Arc<ReceiverTypes>,
     /// Top-level module functions in the current file (for mutual-recursion string contracts).
     top_level_functions: Option<HashMap<String, crate::parser::ast::FunctionDecl<'ast>>>,
     /// Recursion guards for the self-mutation walkers (owned by this analyzer pass).
@@ -433,6 +461,8 @@ impl<'ast> Analyzer<'ast> {
             struct_defining_module_paths: Arc::new(HashMap::new()),
             convergence_only: false,
             ownership_preconverged: false,
+            call_facts: crate::resolve::CallFacts::default(),
+            receiver_types: Arc::default(),
             top_level_functions: None,
             recursion_depths: RecursionDepths::default(),
         }

@@ -789,7 +789,6 @@ impl<'ast> Analyzer<'ast> {
                 inferred_ownership.insert(param.name.clone(), OwnershipMode::MutBorrowed);
             }
         }
-
         self.settle_written_params(func, registry, &mut inferred_ownership, &returned_parameters);
         let inferred_param_types: Vec<Type> = func
             .parameters
@@ -812,6 +811,7 @@ impl<'ast> Analyzer<'ast> {
 
         Ok(AnalyzedFunction {
             decl: func.clone(),
+            receiver_types: self.receiver_types.clone(),
             inferred_ownership,
             inferred_param_types,
             mutated_variables,

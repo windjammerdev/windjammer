@@ -277,7 +277,8 @@ impl<'ast> Analyzer<'ast> {
     ) -> bool {
         super::stdlib_method_traits::callable_arg_expects_mut_borrow(
             method,
-            self.receiver_type_base_for_method_object(receiver)
+            self.receiver_declaring(receiver, method, reg)
+                .or_else(|| self.receiver_type_base_for_method_object(receiver))
                 .as_deref(),
             arg_idx,
             false,
@@ -318,8 +319,10 @@ impl<'ast> Analyzer<'ast> {
                 if let Expression::Identifier { name, .. } = &**object {
                     if name == id {
                         if let Some(reg) = registry {
-                            let receiver_base =
+                            let declared = self.receiver_declaring(object, method, reg);
+                            let bound =
                                 binding_type_bases.and_then(|m| m.get(id).map(String::as_str));
+                            let receiver_base = bound.or(declared.as_deref());
                             if super::stdlib_method_traits::method_call_mutates_receiver(
                                 method,
                                 receiver_base,

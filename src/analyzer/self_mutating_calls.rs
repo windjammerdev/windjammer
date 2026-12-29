@@ -200,7 +200,12 @@ impl<'ast> Analyzer<'ast> {
                 // e.g. handle_player_input(self.game.player, delta_time) needs &mut self
                 if let Some(reg) = registry {
                     if let Some(func_name) = self.call_function_name(function) {
-                        if let Some(sig) = reg.get_signature(func_name) {
+                        if let Some(sig) = reg.function_of_bare_call(
+                            func_name,
+                            self.self_impl_context
+                                .as_ref()
+                                .map(|c| c.impl_type_base.as_str()),
+                        ) {
                             for (arg_idx, (_, arg)) in arguments.iter().enumerate() {
                                 if self.expression_traces_to_self(arg) {
                                     // Self-field passed as argument - check if callee expects &mut
@@ -262,7 +267,7 @@ impl<'ast> Analyzer<'ast> {
     /// Extract function name from a Call's function expression (Identifier or FieldAccess)
     pub(crate) fn call_function_name<'a>(&self, expr: &'a Expression<'a>) -> Option<&'a str> {
         match expr {
-            Expression::Identifier { name, .. } => Some(name.as_str()),
+            Expression::Identifier { name, .. } => Some(self.link_name(expr, name)),
             Expression::FieldAccess { field, .. } => Some(field.as_str()),
             _ => None,
         }
@@ -293,7 +298,9 @@ impl<'ast> Analyzer<'ast> {
             }
         }
 
-        let receiver_base = self.self_field_call_receiver_type_base(object, Some(reg));
+        let receiver_base = self
+            .self_field_call_receiver_type_base(object, Some(reg))
+            .or_else(|| self.receiver_declaring(object, method, reg));
         super::stdlib_method_traits::method_call_mutates_receiver(
             method,
             receiver_base.as_deref(),
@@ -517,7 +524,9 @@ impl<'ast> Analyzer<'ast> {
                 if let Expression::Identifier { name, .. } = &**object {
                     if var_names.contains(name) {
                         if let Some(reg) = registry {
-                            let receiver_base = binding_type_bases.get(name).map(String::as_str);
+                            let declared = self.receiver_declaring(object, method, reg);
+                            let bound = binding_type_bases.get(name).map(String::as_str);
+                            let receiver_base = bound.or(declared.as_deref());
                             if super::stdlib_method_traits::method_call_mutates_receiver(
                                 method,
                                 receiver_base,

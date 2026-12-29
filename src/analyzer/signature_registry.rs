@@ -11,6 +11,7 @@ mod derived;
 mod identity;
 mod runtime_std;
 mod snapshot;
+mod type_facts;
 pub use snapshot::{install_layer_store, shared_entry, LayerStore};
 
 /// True when `a` and `b` differ only by shared/mut ref wrapping of the same inner type
@@ -155,6 +156,7 @@ pub struct SignatureRegistry {
     /// Keys two impls of one type define with different formals (`Mul<f32>` and `Mul<V>`); not in the snapshot.
     overloads: identity::Overloads,
     impl_method_traits: BTreeMap<String, String>, // `Type::method` of `impl Trait for Type` -> the declared `Trait`
+    type_facts: type_facts::TypeFacts, // the traits a type implements, what an enum's variants hold
     /// Types and extension traits the dependencies declare.
     dependency: identity::DependencyFacts,
     /// `Type::method` keys of inherent impls (`impl Type`) the program declares.
@@ -240,6 +242,7 @@ impl SignatureRegistry {
             trait_method_keys: TraitKeySet::default(),
             trait_impl_method_keys: HashSet::new(),
             impl_method_traits: BTreeMap::new(),
+            type_facts: Default::default(),
             overloads: Default::default(),
             dependency: Default::default(),
             inherent_method_keys: HashSet::new(),
@@ -1461,8 +1464,8 @@ impl SignatureRegistry {
         registry: &mut Self,
     ) {
         use crate::parser::ast::core::Item;
-
         for item in items {
+            registry.type_facts.record(item);
             match item {
                 Item::Function { decl, .. } => {
                     let sig = Self::signature_stub_from_decl(decl, &decl.name);
@@ -1822,14 +1825,11 @@ impl SignatureRegistry {
             }
             self.signatures.insert(name.clone(), sig.clone());
         }
-        self.type_collision_keys.extend(other.type_collision_keys.iter().cloned());
-        self.ownership_collision_keys.extend(other.ownership_collision_keys.iter().cloned());
-        self.trait_method_keys.extend(other.trait_method_keys.iter().cloned());
-        self.trait_impl_method_keys.extend(other.trait_impl_method_keys.iter().cloned());
-        self.impl_method_traits.extend(other.impl_method_traits.iter().map(|(k, v)| (k.clone(), v.clone())));
-        self.overloads.extend_from(&other.overloads);
-        self.dependency.merge_from(&other.dependency);
-        self.inherent_method_keys.extend(other.inherent_method_keys.iter().cloned());
+        self.type_collision_keys
+            .extend(other.type_collision_keys.iter().cloned());
+        self.ownership_collision_keys
+            .extend(other.ownership_collision_keys.iter().cloned());
+        self.merge_declared_facts(other);
         self.runtime_std_modules
             .extend(other.runtime_std_modules.iter().cloned());
         self.runtime_std_rust_stems

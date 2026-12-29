@@ -72,6 +72,10 @@ pub struct Collected<'a> {
     pub trait_decls: HashMap<DefId, &'a TraitDecl<'a>>,
     /// Struct def -> its declaration (field types: the type of `x.f`, see `walk.rs`).
     pub struct_decls: HashMap<DefId, &'a StructDecl<'a>>,
+    /// Enum def -> its declaration (the payload types of its variants).
+    pub enum_decls: HashMap<DefId, &'a EnumDecl>,
+    /// Alias def -> the type it stands for.
+    pub alias_types: HashMap<DefId, &'a Type>,
     /// Const def -> its declared type (what a constant in a pattern can match, see `constants.rs`).
     pub const_types: HashMap<DefId, &'a Type>,
     pub diagnostics: Vec<Diagnostic>,
@@ -102,6 +106,8 @@ pub fn collect<'a>(files: &[ParsedFile<'a>]) -> Collected<'a> {
         trait_method_decorators: HashMap::new(),
         trait_decls: HashMap::new(),
         struct_decls: HashMap::new(),
+        enum_decls: HashMap::new(),
+        alias_types: HashMap::new(),
         const_types: HashMap::new(),
         diagnostics: Vec::new(),
         crate_roots: std::collections::HashSet::new(),
@@ -278,6 +284,7 @@ impl<'a> Collected<'a> {
                 let id = self.alloc_in(module, DefKind::TypeAlias, name, &mp, location);
                 self.defs_set_pub(id, *is_pub);
                 self.set_alias_target(id, target);
+                self.alias_types.insert(id, target);
                 self.add_name(module, name, id);
             }
             Item::Use {
@@ -411,8 +418,15 @@ impl<'a> Collected<'a> {
         self.add_name(module, &decl.name, id);
     }
 
-    fn collect_enum(&mut self, module: DefId, mp: &str, decl: &EnumDecl, loc: &Option<Location>) {
+    fn collect_enum(
+        &mut self,
+        module: DefId,
+        mp: &str,
+        decl: &'a EnumDecl,
+        loc: &Option<Location>,
+    ) {
         let id = self.alloc_in(module, DefKind::Enum, &decl.name, mp, loc);
+        self.enum_decls.insert(id, decl);
         self.defs_mut(id).is_pub = decl.is_pub;
         self.add_name(module, &decl.name, id);
         let prefix = join(mp, &decl.name);

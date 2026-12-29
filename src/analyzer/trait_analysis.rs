@@ -72,35 +72,101 @@ impl<'ast> Analyzer<'ast> {
     /// parameter that an impl body mutates in place makes the trait's formal (and so every impl's and every
     /// caller's) a mutable borrow, and the caller sees the change. A parameter declared `mut` stays the callee's
     /// own copy (SPEC-OWN-008). Monotone: returns whether a formal was raised, so the passes run again.
-    pub(super) fn raise_trait_params_mutated_by_impls(&mut self, program: &Program<'ast>, registry: &SignatureRegistry) -> bool {
+    pub(super) fn raise_trait_params_mutated_by_impls(
+        &mut self,
+        program: &Program<'ast>,
+        registry: &SignatureRegistry,
+    ) -> bool {
+        self.raise_trait_params_where(program, registry, |_| true)
+    }
+
+    /// [`Self::infer_trait_signatures_from_impls`] for the library-wide trait methods. The traits `program` itself declares
+    /// also get the formals their impls raise: the file's own analysis gave them to its callers, so the traits must be
+    /// generated with them.
+    pub fn infer_library_trait_signatures(
+        &mut self,
+        program: &Program<'ast>,
+        registry: &SignatureRegistry,
+    ) -> Result<(), String> {
+        let declares = |name: &str| {
+            program
+                .items
+                .iter()
+                .any(|i| matches!(i, Item::Trait { decl, .. } if decl.name == name))
+        };
+        self.raise_trait_params_where(program, registry, declares);
+        self.infer_trait_signatures_from_impls(program, registry)
+    }
+
+    fn raise_trait_params_where(
+        &mut self,
+        program: &Program<'ast>,
+        registry: &SignatureRegistry,
+        of: impl Fn(&str) -> bool,
+    ) -> bool {
         let by_value = |p: &Parameter<'_>| {
-            p.name != "self" && !p.is_mutable && matches!(p.ownership, OwnershipHint::Inferred)
+            p.name != "self"
+                && !p.is_mutable
+                && matches!(p.ownership, OwnershipHint::Inferred)
                 && !matches!(p.type_, Type::Reference(_) | Type::MutableReference(_))
         };
         let mut raised = Vec::new();
         for item in &program.items {
-            let Item::Impl { block, .. } = item else { continue };
-            let Some(trait_name) = block.trait_name.as_deref() else { continue };
+            let Item::Impl { block, .. } = item else {
+                continue;
+            };
+            let Some(trait_name) = block.trait_name.as_deref() else {
+                continue;
+            };
             let key = trait_name.rsplit("::").next().unwrap_or(trait_name);
-            let Some(methods) = self.analyzed_trait_methods.get(trait_name).or_else(|| self.analyzed_trait_methods.get(key)) else { continue };
+            if !of(key) {
+                continue;
+            }
+            let Some(methods) = self
+                .analyzed_trait_methods
+                .get(trait_name)
+                .or_else(|| self.analyzed_trait_methods.get(key))
+            else {
+                continue;
+            };
             for func in &block.functions {
-                let Some(trait_fn) = methods.get(&func.name) else { continue };
+                let Some(trait_fn) = methods.get(&func.name) else {
+                    continue;
+                };
                 let trait_params = trait_fn.decl.parameters.iter().filter(|p| p.name != "self");
-                for (trait_param, impl_param) in trait_params.zip(func.parameters.iter().filter(|p| p.name != "self")) {
+                for (trait_param, impl_param) in
+                    trait_params.zip(func.parameters.iter().filter(|p| p.name != "self"))
+                {
                     if by_value(trait_param)
                         && by_value(impl_param)
-                        && trait_fn.inferred_ownership.get(&trait_param.name) != Some(&OwnershipMode::MutBorrowed)
-                        && self.is_mutated_in_place(&impl_param.name, &func.body, registry, Some(&impl_param.type_))
+                        && trait_fn.inferred_ownership.get(&trait_param.name)
+                            != Some(&OwnershipMode::MutBorrowed)
+                        && self.is_mutated_in_place(
+                            &impl_param.name,
+                            &func.body,
+                            registry,
+                            Some(&impl_param.type_),
+                        )
                     {
-                        raised.push((trait_name.to_string(), key.to_string(), func.name.clone(), trait_param.name.clone()));
+                        raised.push((
+                            trait_name.to_string(),
+                            key.to_string(),
+                            func.name.clone(),
+                            trait_param.name.clone(),
+                        ));
                     }
                 }
             }
         }
         for (trait_name, key, method, param) in &raised {
             for k in [trait_name, key] {
-                if let Some(m) = self.analyzed_trait_methods.get_mut(k).and_then(|ms| ms.get_mut(method)) {
-                    m.inferred_ownership.insert(param.clone(), OwnershipMode::MutBorrowed);
+                if let Some(m) = self
+                    .analyzed_trait_methods
+                    .get_mut(k)
+                    .and_then(|ms| ms.get_mut(method))
+                {
+                    m.inferred_ownership
+                        .insert(param.clone(), OwnershipMode::MutBorrowed);
                 }
             }
         }

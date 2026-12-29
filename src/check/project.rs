@@ -103,7 +103,12 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     for p in parsed {
         semantic::check_file(
             &idx,
-            &FileInput { file: &p.file, text: &p.text, items: &p.program.items },
+            &FileInput {
+                file: &p.file,
+                text: &p.text,
+                items: &p.program.items,
+                calls: &crate::analyzer::call_facts(&p.program),
+            },
             out,
         );
     }
@@ -157,9 +162,24 @@ fn resolve_files<'a>(root: &Path, parsed: &[&'a Parsed]) -> (resolve::ResolvedPr
         root
     };
     let paths = module_paths(root, base, parsed);
-    let inputs: Vec<ParsedFile<'_>> =
-        parsed.iter().zip(&paths).map(|(p, module)| ParsedFile::new(module.clone(), Path::new(&p.file).to_path_buf(), &p.program)).collect();
-    (resolve::resolve_program(&inputs), base.to_path_buf(), paths)
+    let inputs: Vec<ParsedFile<'_>> = parsed
+        .iter()
+        .zip(&paths)
+        .map(|(p, module)| {
+            ParsedFile::new(module.clone(), Path::new(&p.file).to_path_buf(), &p.program)
+        })
+        .collect();
+    (typed_resolve(&inputs, &[], None), base.to_path_buf(), paths)
+}
+
+/// [`resolve::resolve_program_named`] with std's declarations, so that an element of a list has its type too (WJ0214).
+fn typed_resolve<'a>(
+    files: &[ParsedFile<'a>],
+    crates: &[String],
+    own: Option<&str>,
+) -> resolve::ResolvedProgram<'a> {
+    let std = &crate::analyzer::StdCoreTypes;
+    resolve::resolve_program_script(files, crates, own, false, std)
 }
 
 /// Is some inherent `impl` in `items` on a type the file does not declare (a method a package may add to another's type)?
@@ -227,7 +247,7 @@ fn extension_call_diagnostics(
     );
     let names: Vec<String> = deps.iter().map(|d| d.name.clone()).collect();
     let own = crate::module_system::project::own_lib_name(&dir);
-    let r = resolve::resolve_program_named(&inputs, &names, own.as_deref());
+    let r = typed_resolve(&inputs, &names, own.as_deref());
     for x in &r.extension_calls {
         // a call inside a dependency is that package's own check's to report
         let Some((p, ns)) = parsed
@@ -321,7 +341,16 @@ pub(super) fn iterator_as_list_only(root: &Path, all: &[Parsed]) -> Vec<Diagnost
     let idx = semantic_index(root, &parsed);
     let mut out = Vec::new();
     for p in &parsed {
-        semantic::check_file(&idx, &FileInput { file: &p.file, text: &p.text, items: &p.program.items }, &mut out);
+        semantic::check_file(
+            &idx,
+            &FileInput {
+                file: &p.file,
+                text: &p.text,
+                items: &p.program.items,
+                calls: &crate::analyzer::call_facts(&p.program),
+            },
+            &mut out,
+        );
     }
     out.retain(|d| d.code == "WJ0035");
     out

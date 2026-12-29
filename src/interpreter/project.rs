@@ -197,7 +197,13 @@ impl Interpreter {
         let script_root = all[0].module_path.is_empty()
             && !crate::module_system::project::is_crate_root_entry(&all[0].file);
         let resolve = || {
-            crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root)
+            crate::resolve::resolve_program_script(
+                &inputs,
+                &dep_names,
+                own.as_deref(),
+                script_root,
+                &crate::analyzer::StdCoreTypes,
+            )
         };
         // every test of a run loads the same project: one resolve serves them all (`parse_share.rs`)
         let resolved: std::sync::Arc<ResolvedProgram<'static>> = match self.parse_share.clone() {
@@ -244,6 +250,16 @@ impl Interpreter {
         // impl blocks name their type and trait through the scope just bound (`use a::Show as S; impl S for P`)
         for (m, block) in impls {
             self.register_impl(m, block);
+        }
+        for (receiver, ty) in resolved.calls.iter().filter_map(|c| c.receiver.as_ref()) {
+            let Some(crate::resolve::ReceiverTy::Def(ty)) = ty else {
+                continue;
+            };
+            let d = resolved.collected.defs.get(*ty);
+            if let Some(&m) = module_ids.get(&d.module) {
+                self.receiver_types
+                    .insert(receiver.0, self.declared_type_key(m, &d.name));
+            }
         }
         // methods a package adds to another package's type: the rule `wj check` applies (WJ0223, WJ0015), at load
         self.note_extension_imports(&resolved, &module_ids);

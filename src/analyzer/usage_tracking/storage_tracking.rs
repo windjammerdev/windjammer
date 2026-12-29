@@ -219,7 +219,7 @@ impl<'ast> Analyzer<'ast> {
             return true;
         }
         if let Some(sig) =
-            Self::resolve_method_signature_for_storage(method, receiver_type, arg_count, registry)
+            Self::resolve_method_signature_for_storage(method, receiver_type, registry)
         {
             let key = receiver_type.map(|ty| {
                 let base = ty.split('<').next().unwrap_or(ty);
@@ -242,25 +242,13 @@ impl<'ast> Analyzer<'ast> {
     fn resolve_method_signature_for_storage<'a>(
         method: &str,
         receiver_type: Option<&str>,
-        arg_count: usize,
         registry: &'a SignatureRegistry,
     ) -> Option<&'a FunctionSignature> {
-        if let Some(ty) = receiver_type {
-            if let Some(sig) = crate::analyzer::stdlib_method_traits::lookup_method_signature(
-                method,
-                Some(ty),
-                registry,
-            ) {
-                return Some(sig);
-            }
-        }
-        let _ = arg_count;
-        if !registry.has_collision(method) {
-            if let Some(sig) = registry.get_signature(method) {
-                return Some(sig);
-            }
-        }
-        registry.find_unique_signature_ending_with(method)
+        crate::analyzer::stdlib_method_traits::lookup_callable_signature(
+            method,
+            receiver_type,
+            registry,
+        )
     }
 
     fn consensus_collection_owned_store(

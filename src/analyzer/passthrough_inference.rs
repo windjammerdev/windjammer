@@ -4,7 +4,7 @@
 
 use crate::parser::*;
 
-
+use super::callee_links::CalleeForm;
 use super::stdlib_method_traits;
 use super::{Analyzer, OwnershipMode, SignatureRegistry};
 
@@ -35,6 +35,9 @@ impl<'ast> Analyzer<'ast> {
         object: &Expression,
         func: &FunctionDecl<'ast>,
     ) -> Option<String> {
+        if let Some(declared) = self.declared_receiver_type(object) {
+            return Some(declared);
+        }
         match object {
             Expression::Identifier { name, .. } if name == "self" => func
                 .parent_type
@@ -160,8 +163,8 @@ impl<'ast> Analyzer<'ast> {
         }
 
         // Then check for pass-through calls (parameter passed AS argument)
-        // (func_name, arg_position, is_self_field_call, is_bare_fn_call)
-        let mut passthrough_calls: Vec<(String, usize, bool, bool)> = Vec::new();
+        // (func_name, arg_position, is_self_field_call, form)
+        let mut passthrough_calls: Vec<(String, usize, bool, CalleeForm)> = Vec::new();
         self.collect_passthrough_calls(param_name, body, func, &mut passthrough_calls);
 
         if crate::debug_env::enabled("WJ_DEBUG_PASSTHROUGH") {
@@ -190,7 +193,8 @@ impl<'ast> Analyzer<'ast> {
             Self::param_receiver_type_name(param_type),
             Some("Vec" | "HashMap" | "HashSet" | "BTreeMap" | "BTreeSet" | "VecDeque")
         );
-        for (func_name, arg_position, _is_field, is_bare_fn_call) in &passthrough_calls {
+        for (func_name, arg_position, _is_field, form) in &passthrough_calls {
+            let is_bare_fn_call = &(*form == CalleeForm::Bare);
             // Iterator adapters called on a std collection borrow it (codegen inserts `.iter()`); the
             // by-value `self` of `Iterator::sum` says nothing about the collection itself.
             if std_collection_param
@@ -204,16 +208,9 @@ impl<'ast> Analyzer<'ast> {
             // entries — require type-qualified keys (`HashMap::get`) for method passthrough.
             // But bare function calls like `set_if(grid)` use unqualified names that are
             // unique in the registry, so allow them through.
-            // For unqualified method calls, try a suffix lookup — if there's a unique
-            // `Type::method` entry, it's unambiguous and safe to use.
+            // An unqualified method call has a receiver of unknown type: its name says nothing of what is called.
             if !func_name.contains("::") && !is_bare_fn_call {
-                let suffix_pattern = format!("::{}", func_name);
-                let suffix_matches: Vec<_> = registry
-                    .signatures_matching_suffix(&suffix_pattern)
-                    .collect();
-                if suffix_matches.len() != 1 {
-                    continue;
-                }
+                continue;
             }
             // Look up the callee signature (a bare call to an imported name: that free function), then:
             // 1. Exact name (e.g., "place_marker" or "StationBuilder::place_marker")
@@ -231,7 +228,8 @@ impl<'ast> Analyzer<'ast> {
                     if let Some(s) = registry.get_signature(func_name) {
                         s
                     } else if let Some(simple) = func_name.rsplit("::").next() {
-                        if simple != func_name {
+                        // a method its type does not register yet is unknown, never the free function of its name
+                        if simple != func_name && *form != CalleeForm::Method {
                             match registry.get_signature(simple) {
                                 Some(s) => s,
                                 None => {
@@ -390,7 +388,7 @@ impl<'ast> Analyzer<'ast> {
         param_name: &str,
         expr: &Expression,
         func: &FunctionDecl<'ast>,
-        results: &mut Vec<(String, usize, bool, bool)>,
+        results: &mut Vec<(String, usize, bool, CalleeForm)>,
     ) {
         match expr {
             Expression::Call {
@@ -398,11 +396,15 @@ impl<'ast> Analyzer<'ast> {
                 arguments,
                 ..
             } => {
-                let is_bare = matches!(&**function, Expression::Identifier { .. });
+                let form = if matches!(&**function, Expression::Identifier { .. }) {
+                    CalleeForm::Bare
+                } else {
+                    CalleeForm::Path
+                };
                 for (i, (_name, arg)) in arguments.iter().enumerate() {
                     if self.expr_is_identifier(arg, param_name) {
                         if let Some(func_name) = self.extract_function_name(function) {
-                            results.push((func_name, i, false, is_bare));
+                            results.push((func_name, i, false, form));
                         }
                     }
                 }
@@ -427,7 +429,14 @@ impl<'ast> Analyzer<'ast> {
                         // Owned homonyms and forced Owned (demoted_str / parse_body).
                         let method_key =
                             self.module_or_type_qualified_callee_key(object, method, func);
-                        results.push((method_key, i, is_self_field_call, false));
+                        let is_method = !method_key.contains("::")
+                            || self.infer_receiver_type_base(object, func).is_some();
+                        let form = if is_method {
+                            CalleeForm::Method
+                        } else {
+                            CalleeForm::Path
+                        };
+                        results.push((method_key, i, is_self_field_call, form));
                     }
                 }
                 self.collect_passthrough_from_expr(param_name, object, func, results);
@@ -486,14 +495,14 @@ impl<'ast> Analyzer<'ast> {
                 if borrows_only {
                     for (i, arg) in args.iter().enumerate() {
                         if self.expr_is_identifier(arg, param_name) {
-                            results.push((name.clone(), i, false, true));
+                            results.push((name.clone(), i, false, CalleeForm::Bare));
                         }
                         self.collect_passthrough_from_expr(param_name, arg, func, results);
                     }
                 } else {
                     for arg in args {
                         if self.expr_is_identifier(arg, param_name) {
-                            results.push((name.clone(), 0, false, true));
+                            results.push((name.clone(), 0, false, CalleeForm::Bare));
                         }
                         self.collect_passthrough_from_expr(param_name, arg, func, results);
                     }
@@ -538,16 +547,18 @@ impl<'ast> Analyzer<'ast> {
                 }
             }
             Expression::MethodCall {
-                method, arguments, ..
+                object,
+                method,
+                arguments,
+                ..
             } => {
                 for (i, (_, arg)) in arguments.iter().enumerate() {
                     if self
                         .expr_is_non_copy_field_projection_from_param(param_name, param_type, arg)
                     {
                         *saw_projection = true;
-                        let borrowed = registry
-                            .lookup_method(method)
-                            .or_else(|| registry.get_signature(method))
+                        let borrowed = self
+                            .callee_of_method_call(object, method, registry)
                             .and_then(|sig| {
                                 let idx = sig.arg_param_index(i);
                                 sig.param_ownership.get(idx).copied()
@@ -622,28 +633,19 @@ impl<'ast> Analyzer<'ast> {
         arg_index: usize,
         registry: &SignatureRegistry,
     ) -> bool {
-        let name = match function {
-            Expression::Identifier { name, .. } => name.as_str(),
-            Expression::FieldAccess { object, field, .. } => {
-                if let Expression::Identifier { name: obj, .. } = &**object {
-                    let key = format!("{obj}::{field}");
-                    if let Some(sig) = registry
-                        .get_signature(&key)
-                        .or_else(|| registry.lookup_method(field))
-                    {
-                        let idx = sig.arg_param_index(arg_index);
-                        return sig.param_ownership.get(idx).is_some_and(|m| {
-                            matches!(m, OwnershipMode::Borrowed | OwnershipMode::MutBorrowed)
-                        });
-                    }
-                }
-                field.as_str()
+        let callee = match function {
+            Expression::Identifier { name, .. } => {
+                registry.function_of_bare_call(self.link_name(function, name), None)
             }
+            Expression::FieldAccess { object, field, .. } => match &**object {
+                Expression::Identifier { name: obj, .. } => {
+                    registry.get_signature(&format!("{obj}::{field}"))
+                }
+                _ => None,
+            },
             _ => return false,
         };
-        registry
-            .get_signature(name)
-            .or_else(|| registry.lookup_method(name))
+        callee
             .and_then(|sig| {
                 let idx = sig.arg_param_index(arg_index);
                 sig.param_ownership.get(idx).copied()
@@ -664,11 +666,11 @@ impl<'ast> Analyzer<'ast> {
             return false;
         };
 
-        let mut passthrough_calls: Vec<(String, usize, bool, bool)> = Vec::new();
+        let mut passthrough_calls: Vec<(String, usize, bool, CalleeForm)> = Vec::new();
         self.collect_passthrough_calls(param_name, &func.body, func, &mut passthrough_calls);
 
-        for (callee_name, arg_pos, _is_field, is_bare) in passthrough_calls {
-            if !is_bare {
+        for (callee_name, arg_pos, _is_field, form) in passthrough_calls {
+            if form != CalleeForm::Bare {
                 continue;
             }
             if callee_name == func.name {
@@ -683,7 +685,7 @@ impl<'ast> Analyzer<'ast> {
             if !Self::is_windjammer_text_param_type(&callee_param.type_) {
                 continue;
             }
-            let mut back_calls: Vec<(String, usize, bool, bool)> = Vec::new();
+            let mut back_calls: Vec<(String, usize, bool, CalleeForm)> = Vec::new();
             self.collect_passthrough_calls(
                 &callee_param.name,
                 &callee_decl.body,
@@ -692,7 +694,7 @@ impl<'ast> Analyzer<'ast> {
             );
             if back_calls
                 .iter()
-                .any(|(name, _, _, bare)| *bare && name == &func.name)
+                .any(|(name, _, _, form)| *form == CalleeForm::Bare && name == &func.name)
             {
                 return true;
             }

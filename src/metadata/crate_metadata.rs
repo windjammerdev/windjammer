@@ -255,6 +255,13 @@ pub struct CrateMetadata {
     /// passed to another crate's `Value::Int64(..)` has the declared payload width).
     #[serde(default)]
     pub variant_payloads: std::collections::BTreeMap<String, Vec<String>>,
+    /// Struct-variant fields: `Enum::Variant` -> `(field, serialized Type)` in order.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub variant_fields: std::collections::BTreeMap<String, Vec<(String, String)>>,
+    /// Type -> the traits it has an `impl` of; trait -> the traits it requires. A dependent's call of a method the type
+    /// does not declare itself names one of these traits'.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub traits: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     /// Top-level `const` / `static` declarations: name -> serialized declared Type (a dependent's numeric inference
     /// types `assert_eq(GAIN, 0.5)` from the declaration: a float literal takes the constant's width). A name two
     /// files declare with different types is left out.
@@ -291,6 +298,8 @@ impl CrateMetadata {
             copy_structs: Vec::new(),
             string_consts: Vec::new(),
             variant_payloads: Default::default(),
+            variant_fields: Default::default(),
+            traits: Default::default(),
             consts: Default::default(),
             serde_types: None,
             declared_types: None,
@@ -301,19 +310,90 @@ impl CrateMetadata {
 
     /// Whether there is anything to publish in `metadata.json`.
     pub fn has_entries(&self) -> bool {
-        !self.structs.is_empty() || !self.functions.is_empty() || !self.variant_payloads.is_empty() || !self.consts.is_empty()
+        !self.structs.is_empty()
+            || !self.functions.is_empty()
+            || !self.variant_payloads.is_empty()
+            || !self.consts.is_empty()
     }
 
     /// The facts a crate's parsed programs declare: string constants, tuple-variant payloads and constant types.
     pub fn collect_program_facts(&mut self, programs: &[crate::parser::Program]) {
         self.string_consts.clear();
         for program in programs {
-            self.string_consts.extend(collect_string_const_names(program));
-            self.variant_payloads.extend(collect_variant_payloads(program));
+            self.string_consts
+                .extend(collect_string_const_names(program));
+            self.variant_payloads
+                .extend(collect_variant_payloads(program));
+            self.collect_type_facts(&program.items);
         }
         self.string_consts.sort();
         self.string_consts.dedup();
         self.consts = collect_const_types(programs);
+    }
+
+    /// The struct variants and the traits of the types that `items` declare (nested modules included).
+    pub(in crate::metadata) fn collect_type_facts(&mut self, items: &[crate::parser::Item]) {
+        use crate::parser::{EnumVariantData, Item};
+        for item in items {
+            let (of, traits) = match item {
+                Item::Impl { block, .. } => (&block.type_name, block.trait_name.as_slice()),
+                Item::Trait { decl, .. } => (&decl.name, decl.supertraits.as_slice()),
+                Item::Enum { decl, .. } => {
+                    for v in &decl.variants {
+                        if let EnumVariantData::Struct(fields) = &v.data {
+                            let held = fields
+                                .iter()
+                                .map(|(name, t)| (name.clone(), ModuleMetadata::serialize_type(t)));
+                            self.variant_fields
+                                .insert(format!("{}::{}", decl.name, v.name), held.collect());
+                        }
+                    }
+                    continue;
+                }
+                Item::Mod { items, .. } => {
+                    self.collect_type_facts(items);
+                    continue;
+                }
+                _ => continue,
+            };
+            if !traits.is_empty() {
+                self.traits
+                    .entry(of.clone())
+                    .or_default()
+                    .extend(traits.iter().cloned());
+            }
+        }
+    }
+
+    /// Tell `registry` what this crate declares of its types: what a struct and a variant hold, the traits of each type.
+    fn record_types_in(&self, registry: &mut crate::analyzer::SignatureRegistry) {
+        let typed =
+            |(name, t): (String, &String)| Some((name, ModuleMetadata::deserialize_type(t)?));
+        for (name, fields) in &self.structs {
+            let fields: std::collections::BTreeMap<_, _> = fields.iter().collect();
+            let held = fields
+                .into_iter()
+                .filter_map(|(field, t)| typed((field.clone(), t)));
+            registry.record_dependency_fields(name, held.collect());
+        }
+        for (name, types) in &self.variant_payloads {
+            let held = types
+                .iter()
+                .enumerate()
+                .filter_map(|(i, t)| typed((i.to_string(), t)));
+            registry.record_dependency_fields(name, held.collect());
+        }
+        for (name, fields) in &self.variant_fields {
+            let held = fields
+                .iter()
+                .filter_map(|(field, t)| typed((field.clone(), t)));
+            registry.record_dependency_fields(name, held.collect());
+        }
+        for (ty, traits) in &self.traits {
+            traits
+                .iter()
+                .for_each(|t| registry.record_dependency_trait_of(ty, t));
+        }
     }
 
     /// Merge in struct/function data from a ModuleMetadata
@@ -363,8 +443,30 @@ pub fn extract_struct_field_types(
     result
 }
 
+/// `keys` with `Trait::method` of every method that the traits in `items` declare (nested modules included), sorted.
+pub fn with_trait_methods(mut keys: Vec<String>, items: &[crate::parser::Item]) -> Vec<String> {
+    for item in items {
+        match item {
+            crate::parser::Item::Trait { decl, .. } => {
+                keys.extend(
+                    decl.methods
+                        .iter()
+                        .map(|m| format!("{}::{}", decl.name, m.name)),
+                );
+            }
+            crate::parser::Item::Mod { items, .. } => keys = with_trait_methods(keys, items),
+            _ => {}
+        }
+    }
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
 /// Tuple-variant payload types of every enum a program declares (nested modules included), for `metadata.json`.
-pub fn collect_variant_payloads(program: &crate::parser::Program) -> std::collections::BTreeMap<String, Vec<String>> {
+pub fn collect_variant_payloads(
+    program: &crate::parser::Program,
+) -> std::collections::BTreeMap<String, Vec<String>> {
     fn walk(item: &crate::parser::Item, out: &mut std::collections::BTreeMap<String, Vec<String>>) {
         match item {
             crate::parser::Item::Enum { decl, .. } => {
@@ -595,6 +697,7 @@ pub(in crate::metadata) fn merge_crate_metadata_file_with_alias(
         registry.record_dependency_declared_types(alias, types);
     }
     if let Some(alias) = crate_alias {
+        crate_meta.record_types_in(registry);
         for path in &crate_meta.extension_traits {
             registry.record_dependency_extension_trait(format!("{alias}::{path}"));
         }

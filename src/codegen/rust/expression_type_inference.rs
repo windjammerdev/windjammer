@@ -714,9 +714,9 @@ impl<'ast> CodeGenerator<'ast> {
                             }
                         }
                     }
-                    if let Some(sig) = self.get_signature_with_global(name.as_str()) {
-                        // P3.342: instantiate return type from call args so
-                        // `let tx = send(pair.0, 7)` is `Sender<i64>`, not `Sender<T>`.
+                    let callee = self.link_name(function, name);
+                    if let Some(sig) = self.get_signature_with_global(callee) {
+                        // P3.342: with the call's argument types, `send(pair.0, 7)` is `Sender<i64>`, not `Sender<T>`.
                         return sig.return_type.as_ref().map(|ret| {
                             Self::instantiate_fn_return_from_args(ret, sig, arguments, |arg| {
                                 self.infer_expression_type(arg)
@@ -1125,9 +1125,9 @@ impl<'ast> CodeGenerator<'ast> {
     fn declared_unit_call(&self, expr: &Expression) -> bool {
         match expr {
             Expression::Call { function, .. } => match &**function {
-                Expression::Identifier { name, .. } => {
-                    self.get_signature_with_global(name).is_some_and(|sig| sig.return_type.is_none())
-                }
+                Expression::Identifier { name, .. } if !self.calls_local_value(function) => self
+                    .get_signature_with_global(name)
+                    .is_some_and(|sig| sig.return_type.is_none()),
                 _ => false,
             },
             Expression::MethodCall { object, method, .. } => {

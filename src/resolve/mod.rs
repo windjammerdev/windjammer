@@ -10,6 +10,7 @@ mod prelude;
 mod reexports;
 mod res;
 mod uses;
+mod value_types;
 mod visibility;
 mod walk;
 
@@ -27,6 +28,11 @@ pub use res::{
     DiagnosticKind, ExprKey, ExtensionCall, ExtensionCallKind, FnRef, OpenTraitCall, Reason, Res,
     ResolveReport,
 };
+
+mod local_calls;
+pub use local_calls::{call_facts, CallFacts, ReceiverType};
+pub use res::{full_path, OpenTy, ReceiverTy};
+pub use value_types::{CoreFn, CoreTypes, NoCoreTypes};
 
 use crate::parser::ast::core::Program;
 use std::path::{Path, PathBuf};
@@ -128,18 +134,32 @@ pub fn resolve_program<'a>(files: &[ParsedFile<'a>]) -> ResolvedProgram<'a> {
 
 /// Like [`resolve_program`], with dependency crates mounted at `crate_names` (single-segment module paths):
 /// inside such a crate `crate::` names its own root.
-pub fn resolve_program_with_crates<'a>(files: &[ParsedFile<'a>], crate_names: &[String]) -> ResolvedProgram<'a> {
+pub fn resolve_program_with_crates<'a>(
+    files: &[ParsedFile<'a>],
+    crate_names: &[String],
+) -> ResolvedProgram<'a> {
     resolve_program_named(files, crate_names, None)
 }
 
 /// [`resolve_program_with_crates`] for a program that may name itself by its library name (`own_name`).
-pub fn resolve_program_named<'a>(files: &[ParsedFile<'a>], crate_names: &[String], own_name: Option<&str>) -> ResolvedProgram<'a> {
-    resolve_program_script(files, crate_names, own_name, false)
+pub fn resolve_program_named<'a>(
+    files: &[ParsedFile<'a>],
+    crate_names: &[String],
+    own_name: Option<&str>,
+) -> ResolvedProgram<'a> {
+    resolve_program_script(files, crate_names, own_name, false, &NoCoreTypes)
 }
 
 /// [`resolve_program_named`], with `script_root` set when the program is one script mounted as the root module
-/// (see [`Collected::script_root`]).
-pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[String], own_name: Option<&str>, script_root: bool) -> ResolvedProgram<'a> {
+/// (see [`Collected::script_root`]), and `core` what std declares of the core types: with it a receiver taken out of a
+/// container has its type ([`CallResolution::receiver`]).
+pub fn resolve_program_script<'a>(
+    files: &[ParsedFile<'a>],
+    crate_names: &[String],
+    own_name: Option<&str>,
+    script_root: bool,
+    core: &dyn CoreTypes,
+) -> ResolvedProgram<'a> {
     let mut collected = collect::collect(files);
     collected.script_root = script_root;
     collected.own_name = own_name.filter(|n| !crate_names.iter().any(|c| c == n)).map(str::to_string);
@@ -155,7 +175,7 @@ pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[Strin
         ambiguous_methods,
         open_trait_calls,
         extension_calls,
-    } = walk::resolve_bodies(&collected);
+    } = walk::resolve_bodies(&collected, core);
     let report = ResolveReport::from_calls(&calls, std::mem::take(&mut collected.diagnostics));
     ResolvedProgram {
         collected,

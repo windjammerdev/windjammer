@@ -38,6 +38,11 @@ const LOOKUPS: &[&str] = &[
     "method_keys_for",
     "trait_definition_sigs_for_method",
     "global_trait_owned_plain_string_arg",
+    "function_of_bare_call",
+    // removed: a method is found by its receiver's type. They stay listed so that none comes back uncounted.
+    "only_method_named",
+    "only_trait_method_named",
+    "builtin_types_return",
 ];
 
 /// Bindings that hold a callee's bare last segment.

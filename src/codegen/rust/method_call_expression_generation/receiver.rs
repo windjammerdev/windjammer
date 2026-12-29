@@ -151,10 +151,7 @@ impl<'ast> CodeGenerator<'ast> {
                                         self.get_signature_with_global(&trait_q)
                                     })
                                 })
-                                .or_else(|| {
-                                    self.signature_registry
-                                        .find_unique_signature_ending_with(&format!("::{method}"))
-                                })
+                                .or_else(|| self.signature_registry.trait_method_of(&tn, method))
                         } else {
                             None
                         };

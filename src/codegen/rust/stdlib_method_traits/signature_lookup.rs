@@ -1,4 +1,4 @@
-//! Registry signature lookup: candidate keys, qualified and suffix lookups, and first-argument and receiver accessors.
+//! Registry signature lookup: candidate keys, the receiver type's own lookup, and first-argument and receiver accessors.
 
 use crate::analyzer::{FunctionSignature, OwnershipMode, SignatureRegistry};
 use crate::parser::Type;
@@ -11,25 +11,15 @@ pub(crate) fn stdlib_receiver_lookup_candidates(receiver_type: &str) -> Vec<Stri
     crate::analyzer::stdlib_method_traits::stdlib_receiver_lookup_candidates(receiver_type)
 }
 
-/// Attempt a type-qualified signature lookup, trying multiple receiver type
-/// representations (e.g. `Vec`, `Vec<T>`, bare generic base).
+/// The signature the receiver's type declares, trying multiple receiver type representations (e.g. `Vec`, `Vec<T>`, bare
+/// generic base), or a trait it implements. None for a receiver of unknown type.
 pub(super) fn lookup_sig<'a>(
     method: &str,
     receiver_type: Option<&str>,
     registry: &'a SignatureRegistry,
 ) -> Option<&'a FunctionSignature> {
     crate::analyzer::stdlib_method_traits::lookup_method_signature(method, receiver_type, registry)
-}
-
-/// Suffix lookup fallback: finds signatures registered as `Type::method`
-/// when the receiver type is unknown. Only returns a result when there is
-/// exactly one candidate — if multiple types define the same method name,
-/// we cannot disambiguate and must use default behavior.
-pub(super) fn lookup_suffix<'a>(
-    method: &str,
-    registry: &'a SignatureRegistry,
-) -> Option<&'a FunctionSignature> {
-    registry.find_unique_signature_ending_with(method)
+        .or_else(|| registry.trait_method_of(receiver_type?, method))
 }
 
 /// Get the first non-self parameter ownership mode.

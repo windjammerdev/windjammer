@@ -105,3 +105,17 @@ pub fn is_prelude_value(name: &str) -> bool {
 pub fn is_prelude_type(name: &str) -> bool {
     PRELUDE_TYPES.contains(&name)
 }
+
+/// The prelude's constructors of `Option` and `Result`: whether the value is a `Result`, and which type argument the
+/// payload has.
+const CONSTRUCTORS: &[(&str, bool, Option<usize>)] = &[
+    ("Some", false, Some(0)),
+    ("None", false, None),
+    ("Ok", true, Some(0)),
+    ("Err", true, Some(1)),
+];
+
+pub(super) fn constructor(name: &str) -> Option<(bool, Option<usize>)> {
+    let row = CONSTRUCTORS.iter().find(|(n, _, _)| *n == name)?;
+    Some((row.1, row.2))
+}
