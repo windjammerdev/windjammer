@@ -256,12 +256,29 @@ fn extension_call_diagnostics(
 /// `use state_model` where nothing is named `state_model`: no module of the program, no module file beside the
 /// importing file or in the package, no standard-library module, no declared dependency. (A qualified `use
 /// axum::Router` can name a Rust crate the program's `wj.toml` does not list; a bare module import cannot.)
-fn missing_module_imports(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, r: &resolve::ResolvedProgram<'_>, base: &Path, out: &mut Vec<Diagnostic>) {
+fn missing_module_imports(
+    root: &Path,
+    parsed: &[&Parsed],
+    by_file: &HashMap<String, &Parsed>,
+    r: &resolve::ResolvedProgram<'_>,
+    base: &Path,
+    out: &mut Vec<Diagnostic>,
+) {
     let deps = manifest_deps(root);
-    let mut modules: Vec<String> = r.defs().iter().filter(|d| matches!(d.kind, DefKind::Module)).map(|d| d.name.clone()).filter(|n| !n.is_empty()).collect();
+    let mut modules: Vec<String> = r
+        .defs()
+        .iter()
+        .filter(|d| matches!(d.kind, DefKind::Module))
+        .map(|d| d.name.clone())
+        .filter(|n| !n.is_empty())
+        .collect();
     modules.sort();
     modules.dedup();
-    let on_disk = |dir: &Path, name: &str| dir.join(format!("{name}.wj")).is_file() || dir.join(name).join("mod.wj").is_file() || dir.join(name).is_dir();
+    let on_disk = |dir: &Path, name: &str| {
+        dir.join(format!("{name}.wj")).is_file()
+            || dir.join(name).join("mod.wj").is_file()
+            || dir.join(name).is_dir()
+    };
     for (mdef, scope) in &r.collected.modules {
         for (index, u) in scope.uses.iter().enumerate() {
             let [head] = u.segments.as_slice() else {
@@ -287,7 +304,10 @@ fn missing_module_imports(root: &Path, parsed: &[&Parsed], by_file: &HashMap<Str
             if known {
                 continue;
             }
-            let mut d = Diagnostic::error("WJ0006", format!("unresolved import `{head}`: no module named `{head}`"));
+            let mut d = Diagnostic::error(
+                "WJ0006",
+                format!("unresolved import `{head}`: no module named `{head}`"),
+            );
             if let Some(p) = by_file.get(loc.file.to_string_lossy().as_ref()) {
                 let ix = SourceIndex::new(p.file.clone(), &p.text);
                 let sl = Some(loc.clone());
