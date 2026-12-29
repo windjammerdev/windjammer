@@ -45,6 +45,14 @@ impl EnumVariantTable {
         &self.map
     }
 
+    /// The payload types of every variant of the enum at `path`, one after the other; `None` when no enum has that path.
+    pub fn payloads_of<'t>(&'t self, path: &'t str) -> Option<impl Iterator<Item = &'t Type>> {
+        let of_path = |key: &&String| key.len() > path.len(); // a key without `::` is no variant of itself
+        let mut keys = self.by_enum.get(path)?.iter().filter(of_path).peekable();
+        keys.peek()?;
+        Some(keys.filter_map(|key| self.map.get(key)).flatten())
+    }
+
     /// Every variant whose enum path is `enum_name` or `name`, or whose enum's last segment is `base`:
     /// `Some(true)` when all of them are unit variants, `Some(false)` when one has a payload, `None` when
     /// there is none.
@@ -110,5 +118,20 @@ mod tests {
             assert_eq!(t.unit_only(name, enum_name, base), scan(&t, name, enum_name, base), "{name}");
         }
         assert_eq!(t.len(), 6);
+    }
+
+    #[test]
+    fn payloads_are_those_of_the_enum_itself() {
+        let mut t = EnumVariantTable::default();
+        t.insert("Shape::Dot".into(), vec![]);
+        t.insert("Shape::Line".into(), vec![Type::Int32, Type::Int]);
+        t.insert("ShapeKind::Named".into(), vec![Type::String]);
+        t.insert("geo::Shape::Text".into(), vec![Type::String]);
+        t.insert("Mode".into(), vec![Type::Bool]);
+        let payloads = |path: &str| Some(t.payloads_of(path)?.cloned().collect::<Vec<_>>());
+        assert_eq!(payloads("Shape"), Some(vec![Type::Int32, Type::Int]));
+        assert_eq!(payloads("geo::Shape"), Some(vec![Type::String]));
+        assert_eq!(payloads("Sha"), None);
+        assert_eq!(payloads("Mode"), None);
     }
 }

@@ -138,7 +138,7 @@ impl<'ast> CodeGenerator<'ast> {
         &self,
         ret_ty: &Type,
     ) -> Type {
-        match Self::peel_option_result_payload(ret_ty) {
+        match &*self.returned_value_type(ret_ty) {
             Type::Int32 => Type::Int32,
             Type::Int => Type::Int,
             Type::Uint => Type::Uint,
@@ -152,7 +152,7 @@ impl<'ast> CodeGenerator<'ast> {
             {
                 Type::Custom(name.clone())
             }
-            Type::Custom(name) if self.struct_fields_include_wj_int(name) => Type::Int,
+            Type::Custom(_) if self.type_holds_wj_int(ret_ty) == Some(true) => Type::Int,
             Type::Tuple(elems) => {
                 if self.type_holds_wj_int(ret_ty) == Some(true) {
                     Type::Int
@@ -172,22 +172,12 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
-    pub(in crate::codegen::rust) fn struct_fields_include_wj_int(&self, struct_name: &str) -> bool {
-        let base = struct_name.split('<').next().unwrap_or(struct_name);
-        let Some(fields) = self.lookup_struct_field_types(base) else {
-            return false;
-        };
-        fields.values().any(|t| {
-            matches!(t, Type::Int) || matches!(t, Type::Custom(n) if n == "int" || n == "i64")
-        })
-    }
-
     /// P3.353: void builders / narrow-return fns default coordinate locals to i32/u32 width.
     pub(in crate::codegen::rust) fn function_prefers_i32_coord_locals(&self) -> bool {
         let Some(rt) = &self.current_function_return_type else {
             return true;
         };
-        match Self::peel_option_result_payload(rt) {
+        match &*self.returned_value_type(rt) {
             Type::Int32 | Type::Uint => true,
             Type::Custom(n) if matches!(n.as_str(), "i32" | "u32") => true,
             Type::Int | Type::Bool | Type::String | Type::Float => false,
