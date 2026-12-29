@@ -324,8 +324,12 @@ impl Interpreter {
         match d.kind {
             DefKind::Module => ids.get(&d.id).map(|&m| Import::Module(m)),
             DefKind::Variant { owner } => {
+                // by declaration: the enum the resolver found, keyed as it was registered in its own module
                 let e = c.defs.get(owner);
-                ids.get(&e.module).map(|&m| Import::Item(m, format!("{}::{}", e.name, d.name)))
+                let m = *ids.get(&e.module)?;
+                let key = self.declared_type_key(m, &e.name);
+                let idx = self.enums.get(&key)?.variants.iter().position(|v| v.name == d.name)?;
+                Some(Import::Variant(key, idx))
             }
             _ => ids.get(&d.module).map(|&m| Import::Item(m, d.name.clone())),
         }
@@ -337,10 +341,9 @@ impl Interpreter {
         scopes.sort_by_key(|(d, _)| **d);
         for (mdef, scope) in scopes {
             let Some(&m) = ids.get(mdef) else { continue };
-            for u in &scope.uses {
+            for (index, u) in scope.uses.iter().enumerate() {
                 let segs = &u.segments;
-                let mut found: Vec<Found> = c.resolve_type_path(*mdef, segs);
-                found.extend(c.lookup_path_value(*mdef, segs));
+                let found: Vec<Found> = c.resolve_own_use(*mdef, index);
                 let defs: Vec<&Def> = found.iter().filter_map(|f| match f { Found::Def(d) => Some(c.defs.get(*d)), _ => None }).collect();
                 match &u.binding {
                     crate::resolve::Binding::Named(local) => {
@@ -411,15 +414,19 @@ impl Interpreter {
         names.dedup();
         for n in names {
             let segs = [n.clone()];
-            let mut found: Vec<DefId> = Vec::new();
-            for f in c.lookup(target.id, &segs[0], crate::resolve::Ns::Type).into_iter().chain(c.lookup(target.id, &segs[0], crate::resolve::Ns::Value)) {
-                if let Found::Def(d) = f {
-                    found.push(d);
-                }
-            }
-            if target.kind == DefKind::Enum {
-                found = c.members.get(&target.id).into_iter().flatten().copied().filter(|v| c.defs.get(*v).name == n).collect();
-            }
+            let found: Vec<DefId> = if target.kind == DefKind::Enum {
+                // an enum is no module scope: its members are its variants (a scope lookup in it has nothing to read)
+                c.members.get(&target.id).into_iter().flatten().copied().filter(|v| c.defs.get(*v).name == n).collect()
+            } else {
+                c.lookup(target.id, &segs[0], crate::resolve::Ns::Type)
+                    .into_iter()
+                    .chain(c.lookup(target.id, &segs[0], crate::resolve::Ns::Value))
+                    .filter_map(|f| match f {
+                        Found::Def(d) => Some(d),
+                        Found::External(_) => None,
+                    })
+                    .collect()
+            };
             let pick = found.iter().map(|d| c.defs.get(*d)).find(|d| c.is_visible_from(d, from) && !matches!(d.kind, DefKind::Impl));
             if let Some(d) = pick {
                 if let Some(imp) = self.import_for(c, ids, d) {

@@ -172,8 +172,8 @@ pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[Strin
 fn check_imports(c: &mut Collected<'_>) {
     let mut diags = Vec::new();
     for (module, scope) in &c.modules {
-        for u in &scope.uses {
-            if !import_is_bad(c, *module, u) {
+        for (index, u) in scope.uses.iter().enumerate() {
+            if !c.resolve_own_use(*module, index).is_empty() {
                 continue;
             }
             diags.push(Diagnostic {
@@ -186,7 +186,3 @@ fn check_imports(c: &mut Collected<'_>) {
     c.diagnostics.extend(diags);
 }
 
-fn import_is_bad(c: &Collected<'_>, module: DefId, u: &uses::UseDecl) -> bool {
-    c.resolve_type_path(module, &u.segments).is_empty()
-        && c.lookup_path_value(module, &u.segments).is_empty()
-}

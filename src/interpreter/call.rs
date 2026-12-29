@@ -54,6 +54,8 @@ impl Interpreter {
                 segs.extend_from_slice(rest);
                 self.resolve_in(m, &segs)
             }
+            // a variant has no members: `V::x` through a variant import names nothing
+            Import::Variant(en, idx) => Ok(rest.is_empty().then_some(Resolved::Variant(en, idx))),
         }
     }
 
