@@ -330,10 +330,9 @@ impl<'ast> CodeGenerator<'ast> {
                 let qualified = receiver_type_name
                     .map(|rt| format!("{rt}::{method}"))
                     .unwrap_or_else(|| method.to_string());
-                if let Some(gs) = global
-                    .get_signature(&qualified)
-                    .or_else(|| global.get_signature(method))
-                {
+                // The receiver's own `Type::method` only: the bare name is whatever free
+                // function or other type's method shares it, not this callee.
+                if let Some(gs) = global.get_signature(&qualified) {
                     let pidx = gs.arg_param_index(arg_index);
                     if crate::ir::emission_contract::callee_emits_shared_rust_ref_param(gs, pidx)
                         && !coerced.starts_with('&')

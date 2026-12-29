@@ -1,5 +1,5 @@
 # Bare-name signature lookups per file (tests/bare_name_lookup_ratchet_test.rs). CEILINGS: measured <= ceiling; lowered only by scripts/ratchet-tighten.sh; one row per key, blank line between rows.
-# Total: 104
+# Total: 103
 
 [bare_name_lookups]
 
@@ -69,9 +69,6 @@
 
 # ratchet-raise 1: moved unchanged from ir_call_site.rs by the module split; the section total is the same
 "src/codegen/rust/ir_call_site/numeric_formal_casts.rs" = 1
-
-# ratchet-raise 1: moved unchanged from ir_call_site.rs by the module split; the section total is the same
-"src/codegen/rust/ir_call_site/registry_and_runtime_std_args.rs" = 1
 
 # ratchet-raise 2: moved unchanged from ir_call_site.rs by the module split; the section total is the same
 "src/codegen/rust/ir_call_site/safety_type_inference.rs" = 2
