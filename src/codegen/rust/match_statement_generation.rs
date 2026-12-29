@@ -1067,12 +1067,7 @@ impl<'ast> CodeGenerator<'ast> {
                 || borrow_break_as_ref
         };
 
-        let needs_string_conversion = string_utilities::match_arms_need_owned_string_coercion(
-            arms,
-            self.infer_expression_type(value).as_ref(),
-            &self.current_function_return_type,
-            |body| self.expr_suggests_owned_string_coercion(body),
-        );
+        let needs_string_conversion = self.arms_need_owned_text(value, arms);
 
         let old_in_statement_match = self.in_statement_match;
         let match_is_statement = self.current_function_return_type.is_none();
@@ -1333,6 +1328,7 @@ impl<'ast> CodeGenerator<'ast> {
             let mut arm_str = self.generate_expression(arm.body);
             self.in_void_block = old_void_block;
             self.cast_usize_arm_to_return_int(&mut arm_str, arm.body);
+            self.own_borrowed_text_arm(&mut arm_str, arm.body, arms);
             self.in_match_arm_needing_string = old_in_match_arm;
 
             // `Some(value.clone())` does not end with `.clone()` — still rewrite
@@ -1470,10 +1466,49 @@ impl<'ast> CodeGenerator<'ast> {
         output
     }
 
+    /// Does the value of this `match` own its text, so that every arm has to give an owned `string`?
+    pub(in crate::codegen::rust) fn arms_need_owned_text(
+        &self,
+        value: &Expression<'ast>,
+        arms: &[MatchArm<'ast>],
+    ) -> bool {
+        let owned = |body: &Expression<'ast>| self.expr_suggests_owned_string_coercion(body);
+        string_utilities::match_arms_need_owned_string_coercion(
+            arms,
+            self.infer_expression_type(value).as_ref(),
+            &self.current_function_return_type,
+            owned,
+        ) || (arms.iter().any(|a| self.is_text_slice(a.body))
+            && arms
+                .iter()
+                .any(|a| !self.is_text_slice(a.body) && owned(a.body)))
+    }
+
+    /// `Some(i) => s[i..n], None => s`: the slice is borrowed text, and the plain name beside it may be. Copied where the
+    /// `match` owns its text (`in_match_arm_needing_string`).
+    pub(in crate::codegen::rust) fn own_borrowed_text_arm(
+        &self,
+        arm_str: &mut String,
+        body: &Expression<'ast>,
+        arms: &[MatchArm<'ast>],
+    ) {
+        let borrowed = self.is_text_slice(body)
+            || matches!(body, Expression::Identifier { .. })
+                && arms.iter().any(|a| self.is_text_slice(a.body));
+        if self.in_match_arm_needing_string && borrowed {
+            self.apply_owned_string_tail_coercion(arm_str, body, false);
+        }
+    }
+
     /// Close a `match`. A scalar scrutinee (integer, string) whose arms are all literals or ranges, with no
     /// wildcard, gets a panicking fallback arm: the spec says a value no arm covers panics at run time, and
     /// rustc cannot see that ranges plus a missing wildcard are the program's own gap.
-    fn close_match(&mut self, output: &mut String, value: &Expression<'ast>, arms: &[MatchArm<'ast>]) {
+    fn close_match(
+        &mut self,
+        output: &mut String,
+        value: &Expression<'ast>,
+        arms: &[MatchArm<'ast>],
+    ) {
         fn literal_or_range(p: &Pattern<'_>) -> bool {
             match p {
                 Pattern::Literal(_) | Pattern::Range { .. } => true,
@@ -1481,13 +1516,20 @@ impl<'ast> CodeGenerator<'ast> {
                 _ => false,
             }
         }
-        let literal_only = !arms.is_empty() && arms.iter().all(|a| a.guard.is_none() && literal_or_range(&a.pattern));
+        let literal_only = !arms.is_empty()
+            && arms
+                .iter()
+                .all(|a| a.guard.is_none() && literal_or_range(&a.pattern));
         let scalar = literal_only
             && self.infer_expression_type(value).is_some_and(|t| {
-                Self::int_type_from_assignment_target(&t).is_some() || crate::codegen::rust::types::is_windjammer_text_type(&t)
+                Self::int_type_from_assignment_target(&t).is_some()
+                    || crate::codegen::rust::types::is_windjammer_text_type(&t)
             });
         if scalar {
-            output.push_str(&format!("{}_ => panic!(\"non-exhaustive match\"),\n", self.indent()));
+            output.push_str(&format!(
+                "{}_ => panic!(\"non-exhaustive match\"),\n",
+                self.indent()
+            ));
         }
         self.indent_level -= 1;
         output.push_str(&self.indent());

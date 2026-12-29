@@ -526,13 +526,8 @@ impl<'ast> CodeGenerator<'ast> {
                 self.indent_level += 1;
 
                 // WINDJAMMER PHILOSOPHY: Detect if any arm returns String and convert all arms
-                let needs_string_conversion_from_type = self.coerce_string_literals_to_owned
-                    || string_utilities::match_arms_need_owned_string_coercion(
-                        arms,
-                        self.infer_expression_type(value).as_ref(),
-                        &self.current_function_return_type,
-                        |body| self.expr_suggests_owned_string_coercion(body),
-                    );
+                let needs_string_conversion_from_type =
+                    self.coerce_string_literals_to_owned || self.arms_need_owned_text(value, arms);
 
                 // Set context flag BEFORE generating arms
                 let old_in_match_arm = self.in_match_arm_needing_string;
@@ -579,7 +574,8 @@ impl<'ast> CodeGenerator<'ast> {
                     }
 
                     self.offer_arm_tuple_slots(arm.body, &sibling_tuple);
-                    let body_str = self.generate_match_value_arm_body(arm.body, &bound_vars);
+                    let mut body_str = self.generate_match_value_arm_body(arm.body, &bound_vars);
+                    self.own_borrowed_text_arm(&mut body_str, arm.body, arms);
 
                     for (var_name, _) in &match_bound_type_entries {
                         self.local_var_types.remove(var_name);

@@ -1227,4 +1227,8 @@ impl<'ast> CodeGenerator<'ast> {
                 )
             })
     }
+    /// `text[a..b]` as written: borrowed text in the generated code.
+    pub(in crate::codegen::rust) fn is_text_slice(&self, e: &Expression<'ast>) -> bool {
+        self.expr_is_slice_sugar(e) && self.is_text_slice_expr(e)
+    }
 }
