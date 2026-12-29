@@ -70,6 +70,64 @@ fn ceiling_files_separate_rows_with_a_blank_line() {
     assert!(bad.is_empty(), "ceiling rows need a blank line between them (neighboring edits then merge cleanly):\n{}", bad.join("\n"));
 }
 
+fn changelog_gate(repo: &Path, base: &str) -> std::process::Output {
+    Command::new("bash")
+        .arg(root().join("scripts/ci/check_changelog_direct_edit.sh"))
+        .arg(base)
+        .current_dir(repo)
+        .output()
+        .expect("run scripts/ci/check_changelog_direct_edit.sh")
+}
+
+/// A pull request never edits CHANGELOG.md; it adds a changelog.d fragment (changelog.d/README.md).
+#[test]
+fn branch_does_not_edit_changelog_directly() {
+    let Some(base) = ratchet::base_commit(root()) else {
+        ratchet::note_no_base("changelog direct-edit gate");
+        return;
+    };
+    let out = changelog_gate(root(), &base);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+}
+
+#[test]
+fn must_fail_editing_the_changelog_directly() {
+    let dir = scratch::Scratch::new("changelog-gate");
+    let git = |args: &[&str]| {
+        let o = Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@example.com"]).args(args).current_dir(&dir).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    };
+    git(&["init", "-q"]);
+    std::fs::create_dir_all(dir.join("changelog.d")).unwrap();
+    std::fs::write(dir.join("CHANGELOG.md"), "# Changelog\n").unwrap();
+    std::fs::write(dir.join("changelog.d/old.md"), "### Fixed\n\n- old\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "base"]);
+    let base = String::from_utf8(Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&dir).output().unwrap().stdout).unwrap();
+    let base = base.trim();
+    // a fragment alone is fine
+    std::fs::write(dir.join("changelog.d/new.md"), "### Fixed\n\n- new\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "fragment"]);
+    // the gate script runs from its own checkout root, so give the scratch repo a copy
+    std::fs::create_dir_all(dir.join("scripts/ci")).unwrap();
+    std::fs::copy(root().join("scripts/ci/check_changelog_direct_edit.sh"), dir.join("scripts/ci/check_changelog_direct_edit.sh")).unwrap();
+    let gate = |repo: &Path| changelog_gate_at(repo, base);
+    assert!(gate(&dir).status.success(), "a fragment-only branch must pass");
+    // a direct edit goes red
+    std::fs::write(dir.join("CHANGELOG.md"), "# Changelog\n\n- direct\n").unwrap();
+    git(&["commit", "-qam", "direct edit"]);
+    assert_eq!(gate(&dir).status.code(), Some(1), "a direct CHANGELOG.md edit must fail the gate");
+    // a release fold (fragment deleted in the same diff) is allowed
+    git(&["rm", "-q", "changelog.d/old.md"]);
+    git(&["commit", "-qm", "fold"]);
+    assert!(gate(&dir).status.success(), "a fold that deletes fragments must pass");
+}
+
+fn changelog_gate_at(repo: &Path, base: &str) -> std::process::Output {
+    Command::new("bash").arg(repo.join("scripts/ci/check_changelog_direct_edit.sh")).arg(base).current_dir(repo).output().unwrap()
+}
+
 #[test]
 fn ceiling_folders_hold_one_row_per_fragment() {
     let mut bad = Vec::new();
