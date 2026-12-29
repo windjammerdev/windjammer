@@ -92,6 +92,14 @@ fn stmt_id(s: &Statement<'_>) -> usize {
 }
 
 impl Collector {
+    fn names_read(&self) -> BTreeSet<String> {
+        self.mentions
+            .iter()
+            .filter(|(_, ms)| ms.iter().any(|m| m.node.is_some()))
+            .map(|(n, _)| n.clone())
+            .collect()
+    }
+
     fn current_loop(&self) -> usize {
         self.loop_stack.last().copied().unwrap_or(0)
     }
@@ -528,18 +536,14 @@ pub fn reread_in(stmt: &Statement<'_>) -> BTreeSet<usize> {
 pub fn reads_in(stmt: &Statement<'_>) -> BTreeSet<String> {
     let mut c = Collector::default();
     c.stmt(stmt);
-    c.mentions.iter().filter(|(_, ms)| ms.iter().any(|m| m.node.is_some())).map(|(n, _)| n.clone()).collect()
+    c.names_read()
 }
 
 /// Names read inside `e`.
 pub fn reads_of(e: &Expression<'_>) -> BTreeSet<String> {
     let mut c = Collector::default();
     c.expr(e);
-    c.mentions
-        .iter()
-        .filter(|(_, ms)| ms.iter().any(|m| m.node.is_some()))
-        .map(|(n, _)| n.clone())
-        .collect()
+    c.names_read()
 }
 
 /// Bindings that are owned values in every backend: parameters and plain `let` bindings.

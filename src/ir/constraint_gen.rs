@@ -15,17 +15,16 @@
 //! derives ownership from declared types, body usage, and registry call-site unification.
 
 use crate::analyzer::{AnalyzedFunction, FunctionSignature, OwnershipMode, SignatureRegistry};
-pub(crate) mod numeric;
-mod stored;
 mod call_result;
 mod call_types;
 pub(crate) mod numeric;
-pub(crate) mod numeric;
-pub(crate) mod numeric;
 mod opaque_receiver;
+mod stored;
 mod structure;
 pub(crate) mod text_formals;
-use numeric::{emit_numeric_class_constraint, is_int_literal_tree, literal_rule, literal_to_base_type};
+use numeric::{
+    emit_numeric_class_constraint, is_int_literal_tree, literal_rule, literal_to_base_type,
+};
 
 use crate::ir::constraints::{Constraint, ConstraintOrigin, ConstraintSet, ConstraintVar};
 use crate::ir::execution::{CallLocation, CallSite, ExecutionConstraint};
@@ -114,7 +113,7 @@ pub struct FunctionConstraints {
     /// reads (lexical scoping): a width published per use names the right binding when a name is rebound.
     pub ident_uses: Vec<((usize, usize), ConstraintVar)>,
     /// The declared type of each call a loop iterates, a `match` takes apart or a `let` binds, by the call's node
-    /// (`part_types`): a reference in it is a part of the receiver.
+    /// (`constraint_gen::call_types`): a reference in it is a part of the receiver.
     pub call_types: std::collections::BTreeMap<usize, Type>,
 }
 
