@@ -275,6 +275,7 @@ must outlive the call is cloned (CLONE-BORROWED-TO-OWNED).
 ### CLOS-MOVE-CAPTURE
 **Rule.** A closure that escapes the function (returned, stored, passed to a thread) captures by move every variable
 it names. A let-bound closure that never leaves the function borrows its captures (no `move`).
+A closure that shares a variable with its function (CLOS-SHARE) borrows in every slot.
 **Example.** `fn f(v: Vec<int>) -> int { let g = |i: int| v[i]; g(0) }` emits `let g = |i: i64| v[i as usize]`.
 **Status.** Implementation-defined (no ADR); the escape test is `codegen/rust/closure_escape.rs`. Still over-owns the
 captured parameter (D-CLOS-OVEROWN): `v` above is inferred `Vec<i64>` although the non-escaping closure only reads it.
@@ -284,6 +285,18 @@ after the closure's statement (`ir::liveness::read_after`) borrows instead of mo
 Escape fact: a closure stays in its function only in a known `Fn`/`FnMut` slot of its callee; a `FnOnce` slot
 (`thread::spawn`) or a callee whose closure parameter is unknown may keep it ('static), so it keeps `move` (a Copy
 capture is copied).
+
+### CLOS-SHARE
+**Rule (SPEC-CLOS-009).** A closure works on the variables it names, not on copies: the function sees what the closure
+writes, and the closure sees what the function writes while the closure may still run. Such a closure borrows; it is never
+`move`, because Rust's `move` gives it a copy of a Copy value and what either side writes is lost to the other without a
+message. The body of a closure handed to a new thread has its own copies, in every engine.
+**Example.** `let mut n = 0; let out = v.map(|x| { n += 1; x + n }).collect(); println("${n}")` emits `.map(|x| ..)`.
+**Status.** Conforms where Rust can express the borrow. A closure that is kept while its function goes on using the
+variable (stored in a struct or a list, or held by a lazy chain while the variable changes) is refused with WJ0016 or
+WJ0022, which names the variable. The decision is a scope-aware walk of the function body
+(`codegen/rust/shared_captures.rs`); what a call writes comes from the callee's declaration.
+Gate: `tests/closure_shares_variables_test.rs`.
 
 ### CLOS-MUT-CAPTURE
 **Rule.** A closure that mutates a captured variable needs the variable and the closure binding to be mutable.

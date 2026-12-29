@@ -70,6 +70,7 @@ pub const RULES: &[Rule] = rules![
     ("RET-OWNED", Return, "Function results are owned values"),
     ("RET-NO-BORROW", Return, "A function never returns a borrow of its parameters"),
     ("CLOS-MOVE-CAPTURE", Closure, "A closure captures the variables it names by move"),
+    ("CLOS-SHARE", Closure, "A closure and its function share a variable that either of them writes, so the closure borrows it"),
     ("CLOS-MUT-CAPTURE", Closure, "A closure that mutates a captured variable makes it mutable"),
     ("FIELD-OWNED", Field, "Struct fields own their values"),
     ("NUM-DECLARED", Number, "A declared numeric type is exact"),

@@ -149,6 +149,9 @@ impl<'ast> CodeGenerator<'ast> {
 
         let needs_move = if captures_self {
             false
+        } else if self.closure_shares_a_written_variable(body) {
+            // CLOS-SHARE: `move` would give the closure a copy, and what either side writes would be lost to the other
+            false
         } else if is_compiler_generated {
             true
         } else if borrows_captures {

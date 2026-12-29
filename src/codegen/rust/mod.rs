@@ -113,6 +113,7 @@ pub mod rust_coercion_rules;
 mod same_crate_callee;
 pub mod self_analysis;
 mod self_field_get_call;
+mod shared_captures;
 pub mod signature_promotion;
 pub mod simd_transform;
 mod slice_arg_to_vec;
