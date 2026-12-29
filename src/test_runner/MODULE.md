@@ -37,7 +37,9 @@ tests/interpret_test_runs_checker_test.rs).
   its trait impls.
 - `--affected` fails closed: when the change set cannot be mapped to definitions (no work tree, a shallow clone, an
   unknown revision, a non-source or deleted file, a change outside any definition, a removed definition, a changed
-  constant or static), every test runs and the run prints why. Keeping no test is a pass.
+  constant or static), every test runs and the run prints why. A call the resolver leaves unresolved (not std or
+  external) makes the caller's reach unknown, so its tests run. Doctests have no reach: every doctest runs whenever
+  anything changed or the change set cannot be computed. Keeping no test is a pass.
 - The harness `lib.rs` declares exactly the modules that were compiled.
 - Module names are unique: stem if unique, else root-relative path joined by `__`.
 

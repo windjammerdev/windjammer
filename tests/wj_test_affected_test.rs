@@ -13,7 +13,8 @@
 //! `wj test --affected [--base REV]`: only the tests that reach a definition changed since REV (default `HEAD`) are
 //! listed and run. When the change set cannot be mapped to definitions (no git work tree, a shallow clone, an unknown
 //! revision, a changed file outside the tested programs, a change outside any definition, a removed definition, a
-//! changed constant), every test runs and the run says why.
+//! changed constant), every test runs and the run says why. Doctests have no reach: every doctest runs whenever
+//! anything changed, and on every fallback.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -75,6 +76,15 @@ pub fn perimeter(s: Square) -> int {
 
 pub fn unused() -> int {
     0
+}
+
+/// Doubles a number. Only this example calls it.
+///
+/// ```wj
+/// assert_eq(double(2), 4)
+/// ```
+pub fn double(n: int) -> int {
+    n * 2
 }
 "#;
 
@@ -264,7 +274,8 @@ fn a_new_test_file_selects_its_tests() {
     assert_eq!(listed(d, &[]).0, set(&["test_limit"]));
 }
 
-/// `--affected` ran every test and printed `reason`.
+/// `--affected` listed every test with `reason`, then ran every one of them (a reason printed over a run that skipped
+/// tests fails here) and every doctest.
 fn runs_everything(d: &Path, args: &[&str], reason: &str) {
     let (names, text) = listed(d, args);
     let mut want = every_test();
@@ -274,6 +285,13 @@ fn runs_everything(d: &Path, args: &[&str], reason: &str) {
     assert_eq!(names, want, "{text}");
     assert!(text.contains("running every test"), "{text}");
     assert!(text.contains(reason), "expected {reason:?} in:\n{text}");
+    let (ran, code, text) = interpreted(d, args);
+    assert_eq!(ran, want, "every test must run:\n{text}");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains(&format!("{} passed", want.len())), "{text}");
+    assert!(text.contains(reason), "expected {reason:?} in:\n{text}");
+    assert!(text.contains("running every doctest"), "{text}");
+    assert!(text.contains("doctest ") && text.contains("(pub fn double) ... ok"), "the doctest must run:\n{text}");
 }
 
 #[test]
@@ -364,6 +382,96 @@ fn outside_a_git_work_tree_runs_every_test() {
     assert!(text.contains("running every test"), "{text}");
     assert!(text.contains("not inside a git work tree"), "{text}");
     assert!(text.contains("3 test(s) in 2 file(s)"), "{text}");
+    // and the run executes every test and every doctest
+    let o = Command::new(WJ)
+        .args(["test", "--interpret", "--affected"])
+        .current_dir(&d)
+        .env("GIT_CEILING_DIRECTORIES", tmp.path())
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert_eq!(o.status.code(), Some(0), "{text}");
+    for t in every_test() {
+        assert!(text.contains(&format!("::{t} ... ok")), "{t} did not run:\n{text}");
+    }
+    assert!(text.contains("3 passed"), "{text}");
+    assert!(text.contains("running every doctest"), "{text}");
+    assert!(text.contains("(pub fn double) ... ok"), "{text}");
+}
+
+#[test]
+fn a_body_change_only_a_doctest_covers_fails_the_run() {
+    // the review's probe: no test function calls `double`, only its doc example does; `n * 3` breaks the example
+    let pkg = repo();
+    let d = pkg.path();
+    edit_lib(d, "n * 2", "n * 3");
+    let (names, text) = listed(d, &[]);
+    assert!(names.is_empty(), "no test function reaches double:\n{text}");
+    for args in [
+        &["test", "--affected"][..],
+        &["test", "--interpret", "--affected"][..],
+    ] {
+        let (out, err, code) = wj(d, args);
+        let text = format!("{out}{err}");
+        assert_ne!(code, 0, "{args:?} must fail on the broken doc example:\n{text}");
+        assert!(text.contains("running every doctest"), "{text}");
+        assert!(text.contains("(pub fn double) ... FAILED"), "{text}");
+    }
+    // plain `wj test` agrees
+    let (out, err, code) = wj(d, &["test", "--interpret"]);
+    assert_ne!(code, 0, "{out}{err}");
+}
+
+#[test]
+fn a_doc_comment_only_edit_runs_the_doctests() {
+    let pkg = repo();
+    let d = pkg.path();
+    // only the prose changes: no definition changes, yet the doctests run (and pass)
+    edit_lib(d, "/// Doubles a number.", "/// Twice a number.");
+    let (ran, code, text) = interpreted(d, &[]);
+    assert!(ran.is_empty(), "{text}");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("(pub fn double) ... ok"), "the doctest must run:\n{text}");
+    // only the example changes, to a wrong expectation: the run fails
+    let pkg = repo();
+    let d = pkg.path();
+    edit_lib(d, "double(2), 4", "double(2), 5");
+    let (ran, code, text) = interpreted(d, &[]);
+    assert!(ran.is_empty(), "{text}");
+    assert_ne!(code, 0, "the broken example must fail the run:\n{text}");
+    assert!(text.contains("(pub fn double) ... FAILED"), "{text}");
+}
+
+#[test]
+fn a_clean_work_tree_runs_no_doctest() {
+    let pkg = repo();
+    let (ran, code, text) = interpreted(pkg.path(), &[]);
+    assert!(ran.is_empty(), "{text}");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("no doctest runs: nothing changed since HEAD"), "{text}");
+    assert!(!text.contains("(pub fn double) ..."), "{text}");
+}
+
+#[test]
+fn a_test_with_an_unresolved_call_always_runs() {
+    let pkg = repo();
+    let d = pkg.path();
+    // `mystery` resolves to nothing the selection can see, so what the test reaches is unknown
+    fs::write(
+        d.join("tests/odd_test.wj"),
+        "@test\nfn test_odd() {\n    assert_eq(mystery(), 1)\n}\n",
+    )
+    .unwrap();
+    git(d, &["add", "-A"]);
+    git(d, &["commit", "-q", "-m", "odd"]);
+    edit_lib(d, "    0\n", "    1\n");
+    let (names, text) = listed(d, &[]);
+    assert_eq!(names, set(&["test_odd"]), "{text}");
+    assert!(text.contains("test_odd: its reach is unknown"), "{text}");
 }
 
 #[test]

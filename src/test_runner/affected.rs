@@ -10,6 +10,13 @@
 //! tested programs (a manifest, std, a deleted file), a file that does not parse, a change outside any definition (an
 //! import, a module, a macro, an impl header), a removed or renamed definition, a changed constant or static, or a
 //! changed definition the reach index does not know.
+//!
+//! Doctests are not test functions and have no reach: [`doctests_why`] runs every one of them whenever anything changed
+//! since the base, and whenever the change set cannot be computed.
+//!
+//! The change set is the repository's work tree. It does not see ignored files, inputs outside the repository (a path
+//! dependency or data file elsewhere) or an upgrade of `wj` and its standard library; after one of those, run the
+//! whole suite.
 
 use super::reach::ReachIndex;
 use super::test_extraction::TestFunction;
@@ -33,6 +40,18 @@ pub(crate) fn select(tests: &[&TestFunction], base: &str, start: &Path) -> Affec
             Affected::Selected(tests.iter().map(|t| changes.why(&index, t)).collect())
         }
         Err(reason) => Affected::Everything(reason),
+    }
+}
+
+/// Why `--affected` runs the doctests: `None` only when git shows nothing changed since `base` (no file differs and no
+/// untracked file is left unignored). A doctest has no reach to select it by, so any change runs every doctest, and so
+/// does every case where the change set cannot be computed.
+pub(crate) fn doctests_why(base: &str, start: &Path) -> Option<String> {
+    let files = Repo::open(start, base).and_then(|repo| repo.changed_files());
+    match files {
+        Ok(files) if files.is_empty() => None,
+        Ok(files) => Some(format!("{} file(s) changed since {base}", files.len())),
+        Err(reason) => Some(reason),
     }
 }
 

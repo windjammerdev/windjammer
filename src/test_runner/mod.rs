@@ -416,6 +416,12 @@ fn print_listing(discovery: &test_discovery::Discovery, json: bool) {
     );
 }
 
+/// `wj test --affected [--base REV]` runs the doctests when this is `Some(reason)`: something changed since `base`, or
+/// the change set cannot be computed (see [`affected::doctests_why`]). `start` is the tested path.
+pub fn affected_doctests_why(base: &str, start: &Path) -> Option<String> {
+    affected::doctests_why(base, start)
+}
+
 /// Keep the tests `selection` picks, and the files that still have a test. `root` is the tested path; `json` sends
 /// what `--affected` says about its choice to stderr, so stdout stays one JSON document.
 fn keep_selected(

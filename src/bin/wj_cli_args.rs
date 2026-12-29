@@ -386,7 +386,9 @@ pub enum Commands {
         /// The change set is git's: the base against the work tree, untracked files included. When it cannot be mapped
         /// to definitions (no git work tree, a shallow clone, an unknown revision, a changed file that is not a .wj
         /// source of the tested programs, a change outside any definition, a removed definition, a changed constant),
-        /// every test runs and the run says why. Doctests do not run with --affected.
+        /// every test runs and the run says why. Doctests have no reach: every doctest runs when anything changed
+        /// since --base or the change set cannot be computed. Not seen: ignored files, inputs outside the repository,
+        /// and an upgrade of wj or its standard library.
         #[arg(long, conflicts_with_all = ["doc", "reaching"])]
         affected: bool,
 

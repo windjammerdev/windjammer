@@ -467,12 +467,31 @@ fn cmd_test(command: Commands) -> Result<()> {
         (None, false) => Selection::All,
     };
     // ADR-0018: doctests run first (interpreter; `--compiled` also through Rust). Not in `--list`/`--json`, nor
-    // with `--reaching` or `--affected` (a doctest is no test function). A doctest failure is reported and remembered;
-    // the tests still run, and the run ends non-zero.
-    let (doc_count, doc_failed) = if list || json || selection != Selection::All {
-        (0, 0)
-    } else {
+    // with `--reaching` (a doctest is no test function). `--affected` fails closed: a doctest has no reach, so every
+    // doctest runs when anything changed since the base or the change set cannot be computed. A doctest failure is
+    // reported and remembered; the tests still run, and the run ends non-zero.
+    let run_docs = match &selection {
+        _ if list || json => false,
+        Selection::All => true,
+        Selection::Reaching(_) => false,
+        Selection::Affected { base } => {
+            let start = path.as_deref().unwrap_or_else(|| std::path::Path::new("."));
+            match windjammer::test_runner::affected_doctests_why(base, start) {
+                Some(why) => {
+                    println!("--affected: running every doctest: {why}");
+                    true
+                }
+                None => {
+                    println!("--affected: no doctest runs: nothing changed since {base}");
+                    false
+                }
+            }
+        }
+    };
+    let (doc_count, doc_failed) = if run_docs {
         run_doctests(path.as_deref(), filter.as_deref(), compiled)?
+    } else {
+        (0, 0)
     };
     if doc {
         if doc_failed > 0 {

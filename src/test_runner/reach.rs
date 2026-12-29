@@ -14,7 +14,8 @@ use crate::check::semantic::{walk_block, walk_expr, walk_function, walk_item, Vi
 use crate::module_system::sources::{SourceFile, TestProgram};
 use crate::parser::{Expression, Item, Program, Statement};
 use crate::resolve::{
-    expand_use, Binding, Collected, DefId, DefKind, Found, Ns, ParsedFile, Res, ResolvedProgram,
+    expand_use, Binding, Collected, DefId, DefKind, Found, Ns, ParsedFile, Reason, Res,
+    ResolvedProgram,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -411,13 +412,30 @@ fn edges(
             g.entry(from).or_default().insert(to);
         }
     };
+    // defs whose reach cannot be told; a test whose closure holds one counts as reaching everything
+    let mut unknown: HashSet<DefId> = HashSet::new();
+    // defs that call a name the resolver did not find; unknown unless a body-local glob `use` (which the resolver does
+    // not bind, and `Uses` below links item by item) can supply it
+    let mut not_found: Vec<DefId> = Vec::new();
     // what the resolver decided
     for call in &r.calls {
         let Some(from) = call.enclosing else { continue };
         match &call.res {
             Res::Def(d) => add(from, *d),
             Res::Ambiguous(ds) | Res::MethodCandidates(ds) => ds.iter().for_each(|d| add(from, *d)),
-            Res::Local(_) | Res::Prim(_) | Res::Unresolved(_) => {}
+            Res::Local(_) | Res::Prim(_) => {}
+            // outside the program (std, the runtime, another crate), or a method name no program type declares with
+            // that arity: no program def runs
+            Res::Unresolved(Reason::External(_) | Reason::NoMethodCandidate(_)) => {}
+            // a computed callee is a function value or closure, and the def it came from is reached where it was
+            // named (`fn_refs` below) or built
+            Res::Unresolved(Reason::Dynamic) => {}
+            Res::Unresolved(Reason::NotFound(_)) => not_found.push(from),
+            // an associated item the type does not declare, or `T::f` on a generic parameter: what runs is decided
+            // later, and may be a program def, so the reach is unknown
+            Res::Unresolved(Reason::NoAssocItem(_) | Reason::GenericDispatch(_)) => {
+                unknown.insert(from);
+            }
         }
     }
     for f in &r.fn_refs {
@@ -462,7 +480,7 @@ fn edges(
         }
     }
     // names written in signatures, bodies and attributes
-    let mut unknown: HashSet<DefId> = HashSet::new();
+    let mut globbed: HashSet<DefId> = HashSet::new();
     let mut uses = |owner: DefId, module: DefId, walk: &mut dyn FnMut(&mut Uses<'_, '_>)| {
         let mut v = Uses {
             c,
@@ -470,10 +488,14 @@ fn edges(
             found: HashSet::new(),
             imported: HashMap::new(),
             unknown: false,
+            globbed: false,
         };
         walk(&mut v);
         if v.unknown {
             unknown.insert(owner);
+        }
+        if v.globbed {
+            globbed.insert(owner);
         }
         for d in v.found {
             add(owner, d);
@@ -501,6 +523,7 @@ fn edges(
             });
         }
     }
+    unknown.extend(not_found.into_iter().filter(|d| !globbed.contains(d)));
     (g, unknown)
 }
 
@@ -550,6 +573,8 @@ struct Uses<'c, 'a> {
     imported: HashMap<String, Vec<String>>,
     /// A glob `use` inside the body names a module that does not resolve: what it imports is unknown.
     unknown: bool,
+    /// The body holds a glob `use`: a name the resolver did not find may come from it (and is linked through it).
+    globbed: bool,
 }
 
 impl Uses<'_, '_> {
@@ -588,6 +613,7 @@ impl Uses<'_, '_> {
                     }
                 }
                 Binding::Glob => {
+                    self.globbed = true;
                     if target.is_empty() {
                         self.unknown = true;
                     }
@@ -778,6 +804,40 @@ mod tests {
         assert_eq!(index.reach(&local).map(|r| r.count()), Some(0));
         assert!(index.reaches(&local, "anything"));
         assert!(!index.reaches(&plain, "anything"));
+    }
+
+    #[test]
+    fn an_unresolved_call_leaves_the_reach_unknown() {
+        // a name the resolver cannot find, an associated item the type does not declare, and a call through a generic
+        // parameter may each run a program def at run time: the reach is unknown, so the test counts as reaching
+        // anything. A std call, a method no program type declares, and a plain call stay known.
+        let src = "trait Make {\n    fn make() -> int\n}\n\
+                   struct Unit { v: int }\n\
+                   impl Make for Unit {\n    fn make() -> int { 1 }\n}\n\
+                   fn build<T: Make>(x: T) -> int { T::make() }\n\
+                   fn known() -> int { 2 }\n\
+                   @test\nfn test_missing() { assert_eq(mystery(1), 1) }\n\
+                   @test\nfn test_no_assoc() { assert_eq(Unit::nothing(), 1) }\n\
+                   @test\nfn test_generic() { assert_eq(build(Unit { v: 1 }), 1) }\n\
+                   @test\nfn test_known() {\n    let v = \"ab\"\n    assert_eq(v.len(), 2)\n    assert_eq(known(), 2)\n}\n";
+        let names = [
+            "test_missing",
+            "test_no_assoc",
+            "test_generic",
+            "test_known",
+        ];
+        let tests: Vec<TestFunction> = names
+            .iter()
+            .map(|n| fixture_test(n, TestScope::TopLevel))
+            .collect();
+        let index = index_of(src, &tests);
+        for t in &tests[..3] {
+            assert_eq!(index.reach(t).map(|r| r.count()), Some(0), "{}", t.name);
+            assert!(index.reaches(t, "anything"), "{}", t.name);
+        }
+        let known = &tests[3];
+        assert!(index.reaches(known, "known"));
+        assert!(!index.reaches(known, "anything"));
     }
 
     #[test]

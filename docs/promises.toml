@@ -646,7 +646,7 @@ statement = "Run (or with --list, list) only the tests that reach the definition
 
 [[promise]]
 id = "wj test --affected"
-statement = "Run (or with --list, list) only the tests a change since --base can affect; every test, with the reason, when the change cannot be mapped to definitions"
+statement = "Run (or with --list, list) only the tests a change since --base can affect; every test, with the reason, when the change cannot be mapped to definitions; every doctest whenever anything changed"
 
 [[promise]]
 id = "wj test --base"

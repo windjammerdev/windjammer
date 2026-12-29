@@ -158,8 +158,16 @@ is listed with the reason, so `wj test --list --affected --base main` shows what
 
 The selection never guesses. When the change cannot be mapped to definitions, every test runs and `wj test` prints
 why: outside a git work tree, in a shallow clone, with an unknown revision, after a change to a manifest or a deleted
-file, a change outside any definition (such as an import), a removed definition or a changed constant. When nothing a
-test reaches changed, no test runs and the run passes.
+file, a change outside any definition (such as an import), a removed definition or a changed constant. A test that
+calls something the selection cannot resolve (an unknown name, or a call through a generic parameter) always runs.
+When nothing a test reaches changed, no test function runs and the run passes.
+
+Examples in documentation comments have no reach to select them by, so `--affected` runs every one of them whenever
+anything changed since `--base`, and whenever it runs every test. Only a work tree with no change skips them.
+
+The change set is what git sees in the repository. It does not see ignored files, inputs outside the repository (a
+path dependency or a data file elsewhere), or an upgrade of `wj` and its standard library. After one of those, run
+`wj test` without `--affected`.
 
 ## Examples in documentation comments
 
