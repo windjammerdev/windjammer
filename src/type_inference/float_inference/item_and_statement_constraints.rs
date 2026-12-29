@@ -4,6 +4,7 @@ impl FloatInference {
             Item::Function { decl, .. } => {
                 // THE WINDJAMMER WAY: Clear cache for each function to ensure proper scoping
                 self.expr_id_cache.clear();
+                self.begin_function_scope();
 
                 // TDD FIX: Register function parameters for type tracking
                 for param in &decl.parameters {
@@ -11,16 +12,7 @@ impl FloatInference {
                         .insert(param.name.clone(), param.type_.clone());
                 }
 
-                // TDD FIX: Handle implicit returns FIRST (before collecting constraints)
-                // This populates var_element_types so that .push()/.insert() can use them
-                if let Some(Statement::Expression { expr, .. }) = decl.body.last() {
-                    // This is an implicit return - store variable element types
-                    if let Some(return_type) = &decl.return_type {
-                        self.constrain_expr_to_type(expr, return_type);
-                    }
-                }
-
-                // Collect return type constraints (now var_element_types is populated)
+                // Collect return type constraints
                 for stmt in decl.body.iter() {
                     self.collect_statement_constraints(stmt, decl.return_type.as_ref());
                 }
@@ -38,18 +30,12 @@ impl FloatInference {
                 for func in &block.functions {
                     // THE WINDJAMMER WAY: Clear cache for each method to ensure proper scoping
                     self.expr_id_cache.clear();
+                    self.begin_function_scope();
 
                     // TDD FIX: Register function parameters for type tracking
                     for param in &func.parameters {
                         self.var_types
                             .insert(param.name.clone(), param.type_.clone());
-                    }
-
-                    // TDD FIX: Handle implicit returns FIRST (before collecting constraints)
-                    if let Some(Statement::Expression { expr, .. }) = func.body.last() {
-                        if let Some(return_type) = &func.return_type {
-                            self.constrain_expr_to_type(expr, return_type);
-                        }
                     }
 
                     for stmt in func.body.iter() {

@@ -155,7 +155,7 @@ impl<'ast> CodeGenerator<'ast> {
         };
 
         // Generate the expression
-        let mut result = self.generate_expression_immut(arg_expr);
+        let mut result = self.generate_initializer(arg_expr);
 
         // Add .to_string() if needed (only for owned String params)
         if needs_to_string {

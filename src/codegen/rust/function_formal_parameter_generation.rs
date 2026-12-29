@@ -11,6 +11,7 @@ use super::CodeGenerator;
 mod demotion;
 mod early_formals;
 mod emitted_formal;
+mod into_formals;
 mod mode_types;
 mod ownership_hints;
 mod ownership_mode;
@@ -410,6 +411,7 @@ impl<'ast> CodeGenerator<'ast> {
                 && self
                     .param_assigned_bare_to_self_or_local_field(func.body.as_slice(), &param.name)
                 && !Self::param_used_in_binary_comparison(&param.name, &func.body)
+                && self.every_use_converts_into_text(&func.body, &param.name)
                 && func.return_type.as_ref().is_some_and(|t| {
                     matches!(
                         t,
@@ -443,12 +445,9 @@ impl<'ast> CodeGenerator<'ast> {
         if Self::count_param_identifier_uses(&param.name, &func.body) >= 2 {
             return false;
         }
-        // Enum variant payloads are concrete `String` — Into formals omit `.into()` at
-        // construction sites and break ownership gates (`Shape::Named(name)`).
-        if crate::analyzer::field_enum_borrow::param_consumed_by_enum_variant_ctor(
-            &param.name,
-            &func.body,
-        ) {
+        // Enum variant payloads, list and tuple elements are concrete `String` — Into formals
+        // omit `.into()` there (`Shape::Named(name)`, `query([Value::Text(name)])`).
+        if !self.every_use_converts_into_text(&func.body, &param.name) {
             return false;
         }
         let Some(ret) = func.return_type.as_ref() else {
@@ -665,10 +664,7 @@ impl<'ast> CodeGenerator<'ast> {
         if Self::param_used_in_binary_comparison(&param.name, &func.body) {
             return false;
         }
-        if crate::analyzer::field_enum_borrow::param_consumed_by_enum_variant_ctor(
-            &param.name,
-            &func.body,
-        ) {
+        if !self.every_use_converts_into_text(&func.body, &param.name) {
             return false;
         }
         // Signature-driven: at least one *method* forward site must expect owned String /

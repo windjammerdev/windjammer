@@ -4,7 +4,6 @@
 
 use crate::parser::*;
 
-use std::collections::HashMap;
 
 use super::stdlib_method_traits;
 use super::{Analyzer, OwnershipMode, SignatureRegistry};

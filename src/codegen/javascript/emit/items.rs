@@ -1,6 +1,6 @@
 //! Module-level emission: classes, functions, constants, entry point.
 
-use super::names::{ident, js_string, prop, variant_class};
+use super::names::{ctor_param, ident, js_string, prop, variant_class};
 use super::Js;
 use crate::codegen::portable::ir::*;
 use crate::codegen::portable::ty::Ty;
@@ -22,11 +22,11 @@ impl<'m> Js<'m> {
             let ann = if self.ts { format!(": {}", self.ts_type(&c.ty)) } else { String::new() };
             self.line(&format!("export const {}{ann} = {v};", ident(&c.name)));
         }
-        if m.fns.iter().any(|f| f.name == "main") {
+        if let Some(entry) = m.entry_fn() {
             if let Some(install) = self.capability_install.clone() {
                 self.line(&format!("{install};"));
             }
-            self.line("$run(main, import.meta.url);");
+            self.line(&format!("$run({}, import.meta.url);", ident(&entry.name)));
         }
         Ok(())
     }
@@ -89,7 +89,16 @@ impl<'m> Js<'m> {
     }
 
     fn ctor(&mut self, fields: &[(String, Ty)], is_variant: bool, tag: Option<&str>) {
-        let ps: Vec<String> = fields.iter().map(|(n, t)| if self.ts { format!("{}: {}", prop(n), self.ts_type(t)) } else { prop(n) }).collect();
+        let ps: Vec<String> = fields
+            .iter()
+            .map(|(n, t)| {
+                if self.ts {
+                    format!("{}: {}", ctor_param(n), self.ts_type(t))
+                } else {
+                    ctor_param(n)
+                }
+            })
+            .collect();
         self.line(&format!("constructor({}) {{", ps.join(", ")));
         self.ind += 1;
         if is_variant {
@@ -99,7 +108,7 @@ impl<'m> Js<'m> {
             self.line(&format!("this.$t = {};", js_string(t)));
         }
         for (n, _) in fields {
-            self.line(&format!("this.{0} = {0};", prop(n)));
+            self.line(&format!("this.{} = {};", prop(n), ctor_param(n)));
         }
         self.ind -= 1;
         self.line("}");

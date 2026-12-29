@@ -103,6 +103,7 @@ pub mod optional_chain_lowering;
 pub mod owned_string_tail_coercion;
 mod param_shadow_scope;
 pub mod pattern_analysis;
+pub mod pattern_constants;
 pub mod pattern_generation;
 mod program_facts;
 pub mod program_generation;

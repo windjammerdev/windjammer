@@ -5313,6 +5313,7 @@ dependencies = [
  "js-sys",
  "jsonwebtoken",
  "libc",
+ "libsqlite3-sys",
  "log",
  "mime_guess",
  "once_cell",

@@ -51,17 +51,7 @@
 
 "src/analyzer/usage_tracking/storage_tracking.rs" = 2
 
-"src/codegen/go/emit/items.rs" = 1
-
-"src/codegen/go/emit/names.rs" = 2
-
 "src/codegen/go/emit/stmt.rs" = 2
-
-"src/codegen/javascript/emit/fmt.rs" = 1
-
-"src/codegen/javascript/emit/items.rs" = 1
-
-"src/codegen/javascript/emit/names.rs" = 3
 
 "src/codegen/portable/lower/arena.rs" = 5
 
@@ -160,7 +150,14 @@
 
 "src/codegen/rust/statement_generation.rs" = 8
 
-"src/codegen/rust/stdlib_method_traits.rs" = 8
+# ratchet-raise 2: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/receiver_mutation.rs" = 2
+
+# ratchet-raise 2: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/return_shape.rs" = 2
+
+# ratchet-raise 4: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/std_imports.rs" = 4
 
 "src/codegen/rust/string_analysis.rs" = 2
 
@@ -175,12 +172,6 @@
 "src/codegen/rust/types.rs" = 8
 
 "src/codegen/rust/variable_analysis/collection_element_inference.rs" = 1
-
-"src/codegen/wasm_component_generator.rs" = 1
-
-"src/codegen/wgsl/codegen.rs" = 1
-
-"src/codegen/wgsl/shader_metadata.rs" = 5
 
 "src/ir/coercion.rs" = 1
 
@@ -212,11 +203,7 @@
 
 "src/ir/taint.rs" = 2
 
-"src/type_inference/float_inference/solve_constraints.rs" = 1
-
 "src/type_inference/float_inference/type_helpers.rs" = 5
-
-"src/type_inference/int_inference/literal_inference.rs" = 4
 
 "src/type_inference/struct_field_registry.rs" = 1
 
@@ -229,10 +216,6 @@
 "src/analyzer/optimization_detectors/const_smallvec_detection.rs" = 1
 
 "src/analyzer/parameter_analysis.rs" = 5
-
-"src/codegen/backend.rs" = 11
-
-"src/codegen/javascript/emit/refs.rs" = 2
 
 "src/codegen/portable/lower/call.rs" = 3
 
@@ -278,12 +261,6 @@
 
 "src/codegen/rust/variable_analysis/collection_element_inference.rs" = 1
 
-"src/codegen/wasm_component_generator.rs" = 3
-
-"src/codegen/wgsl/codegen.rs" = 2
-
-"src/codegen/wgsl/types.rs" = 9
-
 "src/ir/constraint_gen/numeric.rs" = 3
 
 "src/ir/effect_facts/durable.rs" = 16
@@ -301,8 +278,6 @@
 "src/ir/taint.rs" = 3
 
 "src/type_inference/float_inference/type_helpers.rs" = 3
-
-"src/type_inference/int_inference/literal_inference.rs" = 25
 
 "src/typing/core_surface.rs" = 1
 
@@ -330,7 +305,11 @@
 
 "src/codegen/rust/runtime_signatures.rs" = 1
 
-"src/codegen/rust/stdlib_method_traits.rs" = 2
+# ratchet-raise 1: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/runtime_borrow.rs" = 1
+
+# ratchet-raise 1: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/std_imports.rs" = 1
 
 "src/codegen/rust/variable_analysis/collection_element_inference.rs" = 4
 
