@@ -110,11 +110,7 @@ pub struct FunctionConstraints {
     /// reads (lexical scoping): a width published per use names the right binding when a name is rebound.
     pub ident_uses: Vec<((usize, usize), ConstraintVar)>,
     /// Each comparison (by its operands' conversion keys) and the variables of its sides (NUM-COMPARE).
-    pub comparisons: Vec<(
-        crate::ir::numeric_facts::ComparisonKey,
-        ConstraintVar,
-        ConstraintVar,
-    )>,
+    pub comparisons: Vec<(crate::ir::node::ComparisonKey, ConstraintVar, ConstraintVar)>,
 }
 
 /// Walks the AST body and emits constraints for the unified solver.
@@ -140,14 +136,14 @@ struct AstConstraintWalker<'a, 'ast> {
     literal_vars: Vec<((usize, usize), ConstraintVar)>,
     index_sources: Vec<((usize, usize), ConstraintVar)>,
     index_uses: Vec<ConstraintVar>,
-    element_stores: Vec<(crate::ir::numeric_facts::ConversionKey, ConstraintVar, ConstraintVar)>,
-    index_use_keys: Vec<(crate::ir::numeric_facts::ConversionKey, ConstraintVar)>,
-    ident_uses: Vec<((usize, usize), ConstraintVar)>,
-    comparisons: Vec<(
-        crate::ir::numeric_facts::ComparisonKey,
+    element_stores: Vec<(
+        crate::ir::numeric_facts::ConversionKey,
         ConstraintVar,
         ConstraintVar,
     )>,
+    index_use_keys: Vec<(crate::ir::numeric_facts::ConversionKey, ConstraintVar)>,
+    ident_uses: Vec<((usize, usize), ConstraintVar)>,
+    comparisons: Vec<(crate::ir::node::ComparisonKey, ConstraintVar, ConstraintVar)>,
     /// Declared types of annotated locals (`let q: VecDeque<int> = ...`), for receiver classification.
     local_decl_types: HashMap<String, BaseType>,
     /// Names bound by `for v in a..b`.

@@ -19,9 +19,6 @@ use std::collections::BTreeSet;
 /// operand, which `a - b / 2` shares with `b / 2`: its first operand's position tells the two apart.
 pub type ConversionKey = (usize, usize, u8, (usize, usize));
 
-/// A comparison, by the keys of its two operands (NUM-COMPARE).
-pub type ComparisonKey = (ConversionKey, ConversionKey);
-
 /// Key of an expression that may carry a conversion (`None` without a position).
 pub fn conversion_key(e: &crate::parser::Expression<'_>) -> Option<ConversionKey> {
     use crate::parser::Expression as E;

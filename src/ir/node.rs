@@ -80,6 +80,12 @@ pub fn ownership_mode_to_owned_type(mode: OwnershipMode, region_counter: &mut u3
     }
 }
 
+/// A comparison, by the keys of its two operands (NUM-COMPARE).
+pub type ComparisonKey = (
+    crate::ir::numeric_facts::ConversionKey,
+    crate::ir::numeric_facts::ConversionKey,
+);
+
 /// An IR-level function — carries safety types for all parameters and locals.
 #[derive(Debug, Clone)]
 pub struct IrFunction {
@@ -152,7 +158,7 @@ pub struct IrFunction {
     /// Semantic fact NUM-COMPARE: the widths of the two sides of a comparison that keep two declared integer types
     /// (`i < n` with `i: int` and `n: usize`). A backend compares the values, never one side cut to the other's type.
     pub mixed_comparisons: std::collections::BTreeMap<
-        crate::ir::numeric_facts::ComparisonKey,
+        ComparisonKey,
         (
             crate::ir::safety_type::BaseType,
             crate::ir::safety_type::BaseType,
