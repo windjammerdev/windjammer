@@ -308,7 +308,15 @@ fn store(slot: &mut Value, x: i64, t: i64) -> Option<i64> {
 
 /// `=` of `x` into a cell of packed row `k` (`cell`: found in the layout): `store` on the cell's value, the body made
 /// unique first; a value the cell does not hold unpacks the body.
-fn row_store(xs: &mut Rc<crate::interpreter::vecbody::VecBody>, k: usize, cell: impl FnOnce(&crate::interpreter::rowpack::RowLayout) -> Option<&crate::interpreter::rowpack::RowCell>, x: i64, t: i64) -> Option<i64> {
+fn row_store(
+    xs: &mut Rc<crate::interpreter::vecbody::VecBody>,
+    k: usize,
+    cell: impl FnOnce(
+        &crate::interpreter::rowpack::RowLayout,
+    ) -> Option<&crate::interpreter::rowpack::RowCell>,
+    x: i64,
+    t: i64,
+) -> Option<i64> {
     let r = xs.rows().filter(|r| k < r.len())?;
     let c = cell(r.layout())?.clone();
     let mut v = r.cell(k, &c);
@@ -379,13 +387,33 @@ fn read_view(xs: &Rc<crate::interpreter::vecbody::VecBody>, want: Ty, shared_ok:
 }
 
 /// `v[i].f`.
-pub(crate) unsafe extern "C" fn index_field_get(c: *mut Ctx, slot: i64, i: i64, it: i64, fp: i64, fl: i64, hint: i64, id: i64, want: i64) -> i64 {
+pub(crate) unsafe extern "C" fn index_field_get(
+    c: *mut Ctx,
+    slot: i64,
+    i: i64,
+    it: i64,
+    fp: i64,
+    fl: i64,
+    hint: i64,
+    id: i64,
+    want: i64,
+) -> i64 {
     // test-only mutant `f32cellslow` (debug builds): a cell that holds no f32 is rounded to one instead of refused
     let slow_ok = unsafe { mutant(&*(*c).it, "f32cellslow") };
     unsafe {
         with_cell(c, slot, |v| {
-            let (k, want, f) = (index(i, it)?, from_code(want)?, FieldRef::new(fp, fl, hint, id));
-            let get = |x: &Value| if slow_ok { float_rounded(x, want) } else { bits(x, want) };
+            let (k, want, f) = (
+                index(i, it)?,
+                from_code(want)?,
+                FieldRef::new(fp, fl, hint, id),
+            );
+            let get = |x: &Value| {
+                if slow_ok {
+                    float_rounded(x, want)
+                } else {
+                    bits(x, want)
+                }
+            };
             match v {
                 Value::Vec(xs) => match xs.rows() {
                     Some(r) if k < r.len() => get(&r.cell(k, row_cell(r.layout(), f)?)),
@@ -399,7 +427,10 @@ pub(crate) unsafe extern "C" fn index_field_get(c: *mut Ctx, slot: i64, i: i64, 
 }
 
 /// The cell of `f` in a packed row, `f` named as in `field`.
-fn row_cell(l: &crate::interpreter::rowpack::RowLayout, f: FieldRef) -> Option<&crate::interpreter::rowpack::RowCell> {
+fn row_cell(
+    l: &crate::interpreter::rowpack::RowLayout,
+    f: FieldRef,
+) -> Option<&crate::interpreter::rowpack::RowCell> {
     match l.cell(f.hint, None) {
         Some(c) if f.is(&c.name) => Some(c),
         _ => l.path(&[Proj::Field(f.name.into())]),
@@ -409,13 +440,22 @@ fn row_cell(l: &crate::interpreter::rowpack::RowLayout, f: FieldRef) -> Option<&
 /// Test-only (mutant `f32cellslow`): `bits` of a float, rounded when it is no f32.
 fn float_rounded(x: &Value, want: Ty) -> Option<i64> {
     match (x, want) {
-        (Value::Float(x, t), Ty::Flt(w)) if *t == w && w == crate::interpreter::value::FloatTy::F32 => Some((*x as f32).to_bits() as i64),
+        (Value::Float(x, t), Ty::Flt(w))
+            if *t == w && w == crate::interpreter::value::FloatTy::F32 =>
+        {
+            Some((*x as f32).to_bits() as i64)
+        }
         _ => bits(x, want),
     }
 }
 
 /// The cell `v.a.f` of a packed row: field `hint` of nested struct `j` of `shape` (the names checked).
-fn nested_cell<'l>(l: &'l crate::interpreter::rowpack::RowLayout, shape: &super::kinds::Shape, j: usize, hint: usize) -> Option<&'l crate::interpreter::rowpack::RowCell> {
+fn nested_cell<'l>(
+    l: &'l crate::interpreter::rowpack::RowLayout,
+    shape: &super::kinds::Shape,
+    j: usize,
+    hint: usize,
+) -> Option<&'l crate::interpreter::rowpack::RowCell> {
     let (fi, inner) = shape.nested.get(j)?;
     let c = l.cell(*fi, Some(hint))?;
     super::kinds::same_name(&c.name, &inner.fields.get(hint)?.0).then_some(c)
@@ -431,9 +471,18 @@ pub(crate) unsafe extern "C" fn index_nested_get(c: *mut Ctx, slot: i64, i: i64,
             let shape = &(*(plan as *const super::rows::RowPlan)).shape;
             match v {
                 Value::Vec(xs) => match xs.rows() {
-                    Some(r) if k < r.len() => bits(&r.cell(k, nested_cell(r.layout(), shape, j as usize, hint as usize)?), want),
+                    Some(r) if k < r.len() => bits(
+                        &r.cell(
+                            k,
+                            nested_cell(r.layout(), shape, j as usize, hint as usize)?,
+                        ),
+                        want,
+                    ),
                     Some(_) => None,
-                    None => bits(nested_field(xs.get(k)?, shape, j as usize, hint as usize)?, want),
+                    None => bits(
+                        nested_field(xs.get(k)?, shape, j as usize, hint as usize)?,
+                        want,
+                    ),
                 },
                 _ => None,
             }
@@ -464,14 +513,23 @@ pub(crate) unsafe extern "C" fn index_nested_set(c: *mut Ctx, slot: i64, i: i64,
             let shape = &(*(plan as *const super::rows::RowPlan)).shape;
             let (j, hint) = (j as usize, hint as usize);
             match v {
-                Value::Vec(xs) if xs.rows().is_some() => row_store(xs, k, |l| nested_cell(l, shape, j, hint), x, xt),
+                Value::Vec(xs) if xs.rows().is_some() => {
+                    row_store(xs, k, |l| nested_cell(l, shape, j, hint), x, xt)
+                }
                 // the field must exist before anything is made unique (as `descend` checks it)
-                Value::Vec(xs) if k < xs.len() && nested_field(&xs[k], shape, j, hint).is_some() => {
-                    let Value::Struct(s) = &mut Rc::make_mut(xs)[k] else { return None };
-                    let Value::Struct(a) = &mut Rc::make_mut(s).fields[shape.nested[j].0].1 else { return None };
+                Value::Vec(xs)
+                    if k < xs.len() && nested_field(&xs[k], shape, j, hint).is_some() =>
+                {
+                    let Value::Struct(s) = &mut Rc::make_mut(xs)[k] else {
+                        return None;
+                    };
+                    let Value::Struct(a) = &mut Rc::make_mut(s).fields[shape.nested[j].0].1 else {
+                        return None;
+                    };
                     if through {
                         // SAFETY (mutant only): the struct is alive; the write is the deliberate fault
-                        let shared = &mut *(Rc::as_ptr(a) as *mut crate::interpreter::value::StructVal);
+                        let shared =
+                            &mut *(Rc::as_ptr(a) as *mut crate::interpreter::value::StructVal);
                         return store(&mut shared.fields[hint].1, x, xt);
                     }
                     store(&mut Rc::make_mut(a).fields[hint].1, x, xt)
@@ -539,16 +597,31 @@ pub(crate) unsafe extern "C" fn index_set(c: *mut Ctx, slot: i64, i: i64, it: i6
 }
 
 /// `v[i].f = x`.
-pub(crate) unsafe extern "C" fn index_field_set(c: *mut Ctx, slot: i64, i: i64, it: i64, fp: i64, fl: i64, hint: i64, id: i64, x: i64, xt: i64) -> i64 {
+pub(crate) unsafe extern "C" fn index_field_set(
+    c: *mut Ctx,
+    slot: i64,
+    i: i64,
+    it: i64,
+    fp: i64,
+    fl: i64,
+    hint: i64,
+    id: i64,
+    x: i64,
+    xt: i64,
+) -> i64 {
     // the store may retag the field (or copy what a view points into)
     unsafe { (*c).clear_rows() };
     unsafe {
         with_cell_mut(c, slot, |v| {
             let (k, f) = (index(i, it)?, FieldRef::new(fp, fl, hint, id));
             match v {
-                Value::Vec(xs) if xs.rows().is_some() => row_store(xs, k, |l| row_cell(l, f), x, xt),
+                Value::Vec(xs) if xs.rows().is_some() => {
+                    row_store(xs, k, |l| row_cell(l, f), x, xt)
+                }
                 // the field must exist before anything is made unique (as `descend` checks it)
-                Value::Vec(xs) if k < xs.len() && field(&xs[k], f).is_some() => store(field_mut(&mut Rc::make_mut(xs)[k], f)?, x, xt),
+                Value::Vec(xs) if k < xs.len() && field(&xs[k], f).is_some() => {
+                    store(field_mut(&mut Rc::make_mut(xs)[k], f)?, x, xt)
+                }
                 _ => None,
             }
         })

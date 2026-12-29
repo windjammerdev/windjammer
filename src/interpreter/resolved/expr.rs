@@ -481,14 +481,31 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
         if places {
             cx.it.fast.placeargs += 1;
         }
-        let ret = f.ret.and_then(IntTy::from_type).filter(|t| small(*t) && !f.is_async && !f.is_extern);
-        let widths = args.iter().map(|a| if let X::I(_, u) = a { Some(*u) } else { None }).collect();
-        let site = Rc::new(Site { f, args, widths, target: std::cell::OnceCell::new() });
+        let ret = f
+            .ret
+            .and_then(IntTy::from_type)
+            .filter(|t| small(*t) && !f.is_async && !f.is_extern);
+        let widths = args
+            .iter()
+            .map(|a| if let X::I(_, u) = a { Some(*u) } else { None })
+            .collect();
+        let site = Rc::new(Site {
+            f,
+            args,
+            widths,
+            target: std::cell::OnceCell::new(),
+        });
         // a recorded call is registered with its site (`jit/inline_exact.rs`, `WJ_JIT_INLINE_PURE`, `_STEP`), so machine code calls (or inlines)
         // exactly the function this closure calls (`osr::CallReg`); a small-integer result included (a pure helper,
         // `jit/inline_pure.rs`; the statement consumers require no return value)
         if cx.recording() {
-            cx.reg.record_call(e, super::osr::CallReg { site: site.clone(), loc });
+            cx.reg.record_call(
+                e,
+                super::osr::CallReg {
+                    site: site.clone(),
+                    loc,
+                },
+            );
         }
         return Some(match ret {
             Some(t) => X::I(
@@ -657,13 +674,24 @@ fn fill_frame(it: &mut Interpreter, b: usize, c: &CompiledFn, args: &[X]) -> R<u
 /// `v[i].f` and `v[i].a.f`: the element, then its fields, as the general path reads them. A cell of a vector packed as
 /// rows (`rowpack.rs`) is read from its row: the element is not built. `Some(None)`: not such an expression.
 fn element_field(cx: &mut Cx, e: E) -> Option<Option<X>> {
-    let mut fields: Vec<(&'static str, Option<&'static crate::source_map::Location>, FieldCache)> = Vec::new();
+    let mut fields: Vec<(
+        &'static str,
+        Option<&'static crate::source_map::Location>,
+        FieldCache,
+    )> = Vec::new();
     let mut at = e;
-    while let Expression::FieldAccess { object, field, location } = at {
+    while let Expression::FieldAccess {
+        object,
+        field,
+        location,
+    } = at
+    {
         fields.push((field.as_str(), location.as_ref(), FieldCache::default()));
         at = object;
     }
-    let Expression::Index { object, index, .. } = at else { return Some(None) };
+    let Expression::Index { object, index, .. } = at else {
+        return Some(None);
+    };
     if fields.len() > 2 {
         return Some(None);
     }

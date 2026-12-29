@@ -150,7 +150,9 @@ pub(crate) fn class_of_is(v: &Value, c: &Class) -> bool {
 impl Shape {
     /// The packed layout of a vector of such structs, if it has one (`row_layout`).
     pub(crate) fn layout(&self) -> Option<&Rc<RowLayout>> {
-        self.packed.get_or_init(|| row_layout(self).map(Rc::new)).as_ref()
+        self.packed
+            .get_or_init(|| row_layout(self).map(Rc::new))
+            .as_ref()
     }
 
     pub(crate) fn field(&self, name: &str) -> Option<(usize, Ty)> {
@@ -327,8 +329,16 @@ pub(crate) fn row_layout(sh: &Shape) -> Option<RowLayout> {
             Some(t) => FieldTy::Cell(cell_ty(*t)?),
             None => {
                 let (_, inner) = sh.nested.iter().find(|(j, _)| *j == i)?;
-                let fields = inner.fields.iter().map(|(m, t)| Some((m.clone(), cell_ty((*t)?)?))).collect::<Option<_>>()?;
-                FieldTy::Nested { name: inner.name.clone(), copy: inner.copy, fields }
+                let fields = inner
+                    .fields
+                    .iter()
+                    .map(|(m, t)| Some((m.clone(), cell_ty((*t)?)?)))
+                    .collect::<Option<_>>()?;
+                FieldTy::Nested {
+                    name: inner.name.clone(),
+                    copy: inner.copy,
+                    fields,
+                }
             }
         };
         Some((n.clone(), f))
@@ -376,9 +386,23 @@ fn shape_of(s: &crate::interpreter::value::StructVal, nest: bool) -> Shape {
         _ => None,
     };
     // a struct of scalars has no nested ones: nothing more to look at
-    let nested = if nest && !scalars { s.fields.iter().enumerate().filter_map(nested).collect() } else { Vec::new() };
-    let f32s = fields.iter().any(|(_, t)| *t == Some(Ty::Flt(FloatTy::F32)));
-    Shape { name: s.name.clone(), fields, copy: s.copy, nested, scalars, f32s, packed: Default::default() }
+    let nested = if nest && !scalars {
+        s.fields.iter().enumerate().filter_map(nested).collect()
+    } else {
+        Vec::new()
+    };
+    let f32s = fields
+        .iter()
+        .any(|(_, t)| *t == Some(Ty::Flt(FloatTy::F32)));
+    Shape {
+        name: s.name.clone(),
+        fields,
+        copy: s.copy,
+        nested,
+        scalars,
+        f32s,
+        packed: Default::default(),
+    }
 }
 
 /// A struct held directly, all of whose fields are scalars (and no destructor identity).

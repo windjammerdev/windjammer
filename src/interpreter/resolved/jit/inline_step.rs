@@ -236,18 +236,29 @@ impl Lo<'_, '_> {
         for (n, b) in bound {
             self.bind(n, b);
         }
-        let late_ok = late.into_iter().all(|(n, ty, a)| match self.coerce_param(a, ty) {
-            Some(x) => {
-                let id = self.new_var(super::lower::NO_SLOT, x.ty, true);
-                self.def(id, x.v);
-                self.bind(n, Bind::Var(id));
-                true
-            }
-            None => false,
-        });
+        let late_ok = late
+            .into_iter()
+            .all(|(n, ty, a)| match self.coerce_param(a, ty) {
+                Some(x) => {
+                    let id = self.new_var(super::lower::NO_SLOT, x.ty, true);
+                    self.def(id, x.v);
+                    self.bind(n, Bind::Var(id));
+                    true
+                }
+                None => false,
+            });
         let saved = self.inl_reg.replace(callee);
         let join = self.b.create_block();
-        self.inl = Some(Inl { path_len: self.path.len(), dirty, loops: self.loops.len(), frames: self.frames.len(), join, rets: Vec::new(), params: table, names: f.params.iter().map(|p| p.name.as_str()).collect() });
+        self.inl = Some(Inl {
+            path_len: self.path.len(),
+            dirty,
+            loops: self.loops.len(),
+            frames: self.frames.len(),
+            join,
+            rets: Vec::new(),
+            params: table,
+            names: f.params.iter().map(|p| p.name.as_str()).collect(),
+        });
         self.exact_begin();
         self.bnd_call(list);
         let r = if late_ok { self.statements(list) } else { None };

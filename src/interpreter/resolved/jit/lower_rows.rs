@@ -27,7 +27,10 @@ pub(super) struct Row<'s> {
 impl Row<'_> {
     /// Bytes of table per element, and the offset in them of the entry holding the field array this row reads.
     fn entry(&self) -> (i64, i32) {
-        (8 * RowPlan::stride(self.shape), self.nest.map_or(0, |j| 8 * (1 + j as i32)))
+        (
+            8 * RowPlan::stride(self.shape),
+            self.nest.map_or(0, |j| 8 * (1 + j as i32)),
+        )
     }
 }
 
@@ -56,7 +59,11 @@ impl Lo<'_, '_> {
 
     /// Does machine code read `row` through a view?
     pub(super) fn row_ok(&self, row: &Row) -> bool {
-        (row_field(row.ty) || self.row_packed(row.shape)) && !self.it.fast_off("rowview") && row.nest.is_none_or(|j| j < 64 && !self.it.fast_off("nestview"))
+        (row_field(row.ty) || self.row_packed(row.shape))
+            && !self.it.fast_off("rowview")
+            && row
+                .nest
+                .is_none_or(|j| j < 64 && !self.it.fast_off("nestview"))
     }
 
     /// Does a view of such elements work on packed rows (`rowpack.rs`)? `nofast-rowpack` (debug builds): never.
@@ -96,7 +103,11 @@ impl Lo<'_, '_> {
     pub(super) fn row_at(&mut self, row: &Row, tbl: V, i: V, elem: Option<V>) -> At {
         if let Some((_, at)) = self.row_cell_at(row) {
             let base = elem.unwrap_or_else(|| self.row_element(row.shape, tbl, i));
-            return At { base, off: at, packed: true };
+            return At {
+                base,
+                off: at,
+                packed: true,
+            };
         }
         let base = match elem.filter(|_| row.nest.is_none()) {
             Some(fields) => fields,
@@ -104,12 +115,23 @@ impl Lo<'_, '_> {
                 let (step, entry_off) = row.entry();
                 let k = self.b.ins().imul_imm(i, step);
                 let entry = self.b.ins().iadd(tbl, k);
-                self.b.ins().load(types::I64, MemFlags::trusted(), entry, entry_off)
+                self.b
+                    .ins()
+                    .load(types::I64, MemFlags::trusted(), entry, entry_off)
             }
         };
         let lay = rows::layout();
-        let off = row.hint as i64 * lay.stride + if matches!(row.ty, Ty::Flt(_)) { lay.float } else { lay.int };
-        At { base, off: off as i32, packed: false }
+        let off = row.hint as i64 * lay.stride
+            + if matches!(row.ty, Ty::Flt(_)) {
+                lay.float
+            } else {
+                lay.int
+            };
+        At {
+            base,
+            off: off as i32,
+            packed: false,
+        }
     }
 
     /// The plan's index of the view shape for `row`, which its code is about to use: a nested row's struct field is
@@ -124,11 +146,23 @@ impl Lo<'_, '_> {
 
     /// The plan's index of the view shape for `slot`.
     pub(super) fn row_shape(&mut self, slot: usize, shape: &Shape) -> usize {
-        match self.row_shapes.iter().position(|(s, p)| *s == slot && p.shape == *shape) {
+        match self
+            .row_shapes
+            .iter()
+            .position(|(s, p)| *s == slot && p.shape == *shape)
+        {
             Some(i) => i,
             None => {
                 let layout = shape.layout().filter(|_| self.row_packed(shape)).cloned();
-                self.row_shapes.push((slot, Box::new(RowPlan { shape: shape.clone(), used: 0, layout, writes: false })));
+                self.row_shapes.push((
+                    slot,
+                    Box::new(RowPlan {
+                        shape: shape.clone(),
+                        used: 0,
+                        layout,
+                        writes: false,
+                    }),
+                ));
                 self.row_shapes.len() - 1
             }
         }
@@ -138,7 +172,15 @@ impl Lo<'_, '_> {
     /// built. Returns the value of type `ty` both paths give (`load`: the value read).
     /// `guard`: a condition the fast block also needs (a stored f32 value is no signalling NaN); without it the access is
     /// the slow one, and a fast copy, which has none, leaves the loop.
-    fn row_access(&mut self, row: &Row, i: &Val, ty: CTy, guard: Option<V>, fast: impl FnOnce(&mut Self, At) -> Option<V>, slow: impl FnOnce(&mut Self) -> Option<V>) -> Option<V> {
+    fn row_access(
+        &mut self,
+        row: &Row,
+        i: &Val,
+        ty: CTy,
+        guard: Option<V>,
+        fast: impl FnOnce(&mut Self, At) -> Option<V>,
+        slow: impl FnOnce(&mut Self) -> Option<V>,
+    ) -> Option<V> {
         match self.mode {
             Mode::Fast => {
                 if let Some(g) = guard {
@@ -164,7 +206,11 @@ impl Lo<'_, '_> {
             Some(g) => self.b.ins().band(hit, g),
             None => hit,
         };
-        let (fb, sb, join) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        let (fb, sb, join) = (
+            self.b.create_block(),
+            self.b.create_block(),
+            self.b.create_block(),
+        );
         let out = self.b.declare_var(ty);
         self.b.ins().brif(hit, fb, &[], sb, &[]);
         self.b.switch_to_block(fb);
@@ -193,7 +239,12 @@ impl Lo<'_, '_> {
     }
 
     /// Read `row`'s field of element `i`; `slow` calls the helper (its encoding).
-    pub(super) fn row_load(&mut self, row: &Row, i: &Val, slow: impl FnOnce(&mut Self) -> Option<V>) -> Option<V> {
+    pub(super) fn row_load(
+        &mut self,
+        row: &Row,
+        i: &Val,
+        slow: impl FnOnce(&mut Self) -> Option<V>,
+    ) -> Option<V> {
         let ty = row.ty;
         // test-only mutant `f32rowwidth` (debug builds): an f32 cell read at the other width (a packed row's four bytes
         // as part of eight, a boxed field's 8-byte carrier as four)
@@ -221,7 +272,13 @@ impl Lo<'_, '_> {
 
     /// Store `x` into `row`'s field of element `i` as the walker's `=` leaves it (`retag`: an open literal takes the
     /// field's type, rounded for an f32 field); `slow` calls the helper.
-    pub(super) fn row_store(&mut self, row: &Row, i: &Val, x: Val, slow: impl FnOnce(&mut Self)) -> Option<()> {
+    pub(super) fn row_store(
+        &mut self,
+        row: &Row,
+        i: &Val,
+        x: Val,
+        slow: impl FnOnce(&mut Self),
+    ) -> Option<()> {
         let idx = self.row_plan(row);
         self.row_shapes[idx].1.writes = true;
         let ty = row.ty;
@@ -230,14 +287,19 @@ impl Lo<'_, '_> {
         self.f32ops |= f32;
         let v = if f32 && x.ty != ty {
             // test-only mutant `f32rowlit` (debug builds): the literal is not rounded to the nearest f32
-            if mutant(self.it, "f32rowlit") { self.chopped(x.v) } else { self.b.ins().fdemote(types::F32, x.v) }
+            if mutant(self.it, "f32rowlit") {
+                self.chopped(x.v)
+            } else {
+                self.b.ins().fdemote(types::F32, x.v)
+            }
         } else {
             x.v
         };
         // A boxed cell is loaded through its view by the hardware narrowing, which quiets a signalling NaN: one goes in
         // through the helper, which drops the views (docs/design/interp-soundness/f32-cell-rounded.md). Test-only mutant
         // `f32cellstore` (debug builds): stored unchecked.
-        let guard = (f32 && !packed && x.ty == ty && !x.r32 && !mutant(self.it, "f32cellstore")).then(|| self.quiet32(x.v));
+        let guard = (f32 && !packed && x.ty == ty && !x.r32 && !mutant(self.it, "f32cellstore"))
+            .then(|| self.quiet32(x.v));
         // test-only mutant `f32rowwidth` (debug builds): an f32 cell written at the other width
         let wrong = f32 && mutant(self.it, "f32rowwidth");
         let fast = move |lo: &mut Self, c: At| {

@@ -381,9 +381,17 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
     let unit = match unit {
         Some(u) if u.refused.get() => {
             let sig = sig_of(it, b, &reg, &refs, counter);
-            let full = compile(it, b, site, &reg, &refs, &sig, false).ok().map(Rc::new);
+            let full = compile(it, b, site, &reg, &refs, &sig, false)
+                .ok()
+                .map(Rc::new);
             debug(it, site, "compiled again with its slow copy");
-            if let Some(e) = site.units.borrow_mut().list.iter_mut().find(|e| e.sig == sig) {
+            if let Some(e) = site
+                .units
+                .borrow_mut()
+                .list
+                .iter_mut()
+                .find(|e| e.sig == sig)
+            {
                 e.unit = full.clone();
             }
             full
@@ -691,29 +699,65 @@ fn stmt_names(s: S, out: &mut Names) {
 fn expr_names(e: &'static Expression<'static>, out: &mut Names) {
     match e {
         Expression::Identifier { name, .. } => out.out.push(name.as_str()),
-        Expression::Binary { left, right, .. } | Expression::Index { object: left, index: right, .. } | Expression::Range { start: left, end: right, .. } => {
+        Expression::Binary { left, right, .. }
+        | Expression::Index {
+            object: left,
+            index: right,
+            ..
+        }
+        | Expression::Range {
+            start: left,
+            end: right,
+            ..
+        } => {
             expr_names(left, out);
             expr_names(right, out);
         }
-        Expression::Unary { operand: x, .. } | Expression::Cast { expr: x, .. } | Expression::FieldAccess { object: x, .. } => expr_names(x, out),
-        Expression::MethodCall { object, arguments, .. } => {
+        Expression::Unary { operand: x, .. }
+        | Expression::Cast { expr: x, .. }
+        | Expression::FieldAccess { object: x, .. } => expr_names(x, out),
+        Expression::MethodCall {
+            object, arguments, ..
+        } => {
             expr_names(object, out);
             arguments.iter().for_each(|(_, a)| expr_names(a, out));
         }
-        Expression::Call { arguments, .. } if out.args => arguments.iter().for_each(|(_, a)| expr_names(a, out)),
+        Expression::Call { arguments, .. } if out.args => {
+            arguments.iter().for_each(|(_, a)| expr_names(a, out))
+        }
         Expression::Block { statements, .. } => statements.iter().for_each(|s| stmt_names(s, out)),
         _ => {}
     }
 }
 
 /// `lean`: `lower::Hints::lean`.
-fn compile(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, refs: &[(&'static str, usize)], sig: &[Class], lean: bool) -> Result<Unit, String> {
-    let mut refs: Vec<(&'static str, usize, Class)> = refs.iter().zip(sig).map(|((n, s), c)| (*n, *s, c.clone())).collect();
+fn compile(
+    it: &mut Interpreter,
+    b: usize,
+    site: &OsrSite,
+    reg: &Reg,
+    refs: &[(&'static str, usize)],
+    sig: &[Class],
+    lean: bool,
+) -> Result<Unit, String> {
+    let mut refs: Vec<(&'static str, usize, Class)> = refs
+        .iter()
+        .zip(sig)
+        .map(|((n, s), c)| (*n, *s, c.clone()))
+        .collect();
     if sig.len() > refs.len() {
         refs.push(("\0for", NO_SLOT, sig[refs.len()].clone())); // a `for` unit's counter width
     }
     // read as they are: a boxed local is not looked into, it only loses the hint
-    let negative: Vec<usize> = refs.iter().filter(|(_, s, _)| *s != NO_SLOT && (reg.may_be_negative(*s) || matches!(it.rstack[b + s], Value::Int(v, _) if v < 0))).map(|(_, s, _)| *s).collect();
+    let negative: Vec<usize> = refs
+        .iter()
+        .filter(|(_, s, _)| {
+            *s != NO_SLOT
+                && (reg.may_be_negative(*s)
+                    || matches!(it.rstack[b + s], Value::Int(v, _) if v < 0))
+        })
+        .map(|(_, s, _)| *s)
+        .collect();
     let mut jit = super::take_jit(it).ok_or("no Cranelift backend")?;
     let r = (|| {
         let module = &mut jit.module;
@@ -721,15 +765,41 @@ fn compile(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, refs: &[(&
         let mut ctx = module.make_context();
         ctx.func.signature = lower::signature(ptr, module.target_config().default_call_conv);
         let mut fctx = FunctionBuilderContext::new();
-        let plan = lower::lower(&mut ctx.func, &mut fctx, it, site.body.map_or(lower::Root::Loop(site.stmt), lower::Root::Body), reg, &refs, lower::Hints { negative: &negative, lean }, ptr)?;
-        let id = module.declare_anonymous_function(&ctx.func.signature).map_err(|e| format!("{e:?}"))?;
-        module.define_function(id, &mut ctx).map_err(|e| format!("cranelift: {e:?}"))?;
+        let plan = lower::lower(
+            &mut ctx.func,
+            &mut fctx,
+            it,
+            site.body
+                .map_or(lower::Root::Loop(site.stmt), lower::Root::Body),
+            reg,
+            &refs,
+            lower::Hints {
+                negative: &negative,
+                lean,
+            },
+            ptr,
+        )?;
+        let id = module
+            .declare_anonymous_function(&ctx.func.signature)
+            .map_err(|e| format!("{e:?}"))?;
+        module
+            .define_function(id, &mut ctx)
+            .map_err(|e| format!("cranelift: {e:?}"))?;
         module.clear_context(&mut ctx);
-        module.finalize_definitions().map_err(|e| format!("{e:?}"))?;
+        module
+            .finalize_definitions()
+            .map_err(|e| format!("{e:?}"))?;
         let p = module.get_finalized_function(id);
         // SAFETY: the function was built with `lower::signature`, which is `UnitFn`'s.
         let f = unsafe { std::mem::transmute::<*const u8, UnitFn>(p) };
-        Ok(Unit { f, plan, unplanned: Cell::new(0), dead: Cell::new(false), refused: Cell::new(false), spare: Default::default() })
+        Ok(Unit {
+            f,
+            plan,
+            unplanned: Cell::new(0),
+            dead: Cell::new(false),
+            refused: Cell::new(false),
+            spare: Default::default(),
+        })
     })();
     it.jit = Some(jit);
     r

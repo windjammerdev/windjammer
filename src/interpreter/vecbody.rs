@@ -177,8 +177,14 @@ impl Packed {
             Packed::Bool(v) => v.iter().map(|b| Value::Bool(*b)).collect(),
             Packed::Int(v, t) => v.iter().map(|x| Value::Int(*x as i128, *t)).collect(),
             Packed::Float(v, t) => v.iter().map(|x| Value::Float(*x, *t)).collect(),
-            Packed::Bytes(v) => v.iter().map(|x| Value::Int(*x as i128, IntTy::U8)).collect(),
-            Packed::F32(v) => v.iter().map(|x| Value::Float(f32_carrier(*x), FloatTy::F32)).collect(),
+            Packed::Bytes(v) => v
+                .iter()
+                .map(|x| Value::Int(*x as i128, IntTy::U8))
+                .collect(),
+            Packed::F32(v) => v
+                .iter()
+                .map(|x| Value::Float(f32_carrier(*x), FloatTy::F32))
+                .collect(),
             Packed::Rows(r) => r.unpack(),
         }
     }
@@ -335,7 +341,10 @@ impl VecBody {
         match &self.repr {
             Repr::Packed(Packed::Int(v, t), _) => *t == IntTy::Lit && !v.is_empty(),
             Repr::Packed(Packed::Float(v, t), _) => *t == FloatTy::Lit && !v.is_empty(),
-            Repr::Packed(Packed::Bool(_) | Packed::Bytes(_) | Packed::F32(_) | Packed::Rows(_), _) => false,
+            Repr::Packed(
+                Packed::Bool(_) | Packed::Bytes(_) | Packed::F32(_) | Packed::Rows(_),
+                _,
+            ) => false,
             Repr::Values(v) => v.first().is_some_and(super::coerce::needs_coerce),
         }
     }
@@ -415,9 +424,13 @@ impl VecBody {
     /// element changes: every reader sees the values it saw.
     pub fn pack_rows(&mut self, layout: &Rc<RowLayout>) -> bool {
         match &self.repr {
-            Repr::Packed(Packed::Rows(r), _) => Rc::ptr_eq(r.layout(), layout) || **r.layout() == **layout,
+            Repr::Packed(Packed::Rows(r), _) => {
+                Rc::ptr_eq(r.layout(), layout) || **r.layout() == **layout
+            }
             Repr::Values(v) if !v.is_empty() => {
-                let Some(r) = RowPack::pack(v, layout) else { return false };
+                let Some(r) = RowPack::pack(v, layout) else {
+                    return false;
+                };
                 self.bump();
                 self.repr = Repr::Packed(Packed::Rows(r), OnceCell::new());
                 true
@@ -440,7 +453,14 @@ impl VecBody {
                     r.written();
                 }
                 let n = r.len();
-                Some((if write { r.data_mut() } else { r.data().cast_mut() }, n))
+                Some((
+                    if write {
+                        r.data_mut()
+                    } else {
+                        r.data().cast_mut()
+                    },
+                    n,
+                ))
             }
             _ => None,
         }
@@ -453,15 +473,23 @@ impl VecBody {
     }
 
     fn row_at(&self, path: &[Proj]) -> Option<(&RowPack, usize, &RowCell)> {
-        let (Proj::Index(i), rest) = path.split_first()? else { return None };
+        let (Proj::Index(i), rest) = path.split_first()? else {
+            return None;
+        };
         let r = self.rows()?;
         (*i < r.len()).then_some((r, *i, r.layout().path(rest)?))
     }
 
     /// Run `f` on the scalar cell at `path` of a body packed as rows and store what it leaves there. `Err(f)`: `path`
     /// names no scalar cell of it.
-    pub(crate) fn with_row_cell<T, F: FnOnce(&mut Value) -> T>(&mut self, path: &[Proj], f: F) -> Result<T, F> {
-        let Some((r, i, c)) = self.row_at(path) else { return Err(f) };
+    pub(crate) fn with_row_cell<T, F: FnOnce(&mut Value) -> T>(
+        &mut self,
+        path: &[Proj],
+        f: F,
+    ) -> Result<T, F> {
+        let Some((r, i, c)) = self.row_at(path) else {
+            return Err(f);
+        };
         let (mut x, c) = (r.cell(i, c), c.clone());
         let t = f(&mut x);
         self.set_cell(i, &c, x);
@@ -472,14 +500,18 @@ impl VecBody {
     /// good and goes into the element.
     pub(crate) fn set_cell(&mut self, i: usize, c: &RowCell, x: Value) {
         self.bump();
-        let Repr::Packed(Packed::Rows(r), cache) = &mut self.repr else { unreachable!("a body packed as rows") };
+        let Repr::Packed(Packed::Rows(r), cache) = &mut self.repr else {
+            unreachable!("a body packed as rows")
+        };
         cache.take();
         r.written();
         if r.put_cell(i, c, &x) {
             return;
         }
         let at = r.layout().position(c).expect("a cell of the layout");
-        let Value::Struct(s) = &mut self.unpack_in_place()[i] else { unreachable!("a row is a struct") };
+        let Value::Struct(s) = &mut self.unpack_in_place()[i] else {
+            unreachable!("a row is a struct")
+        };
         let field = &mut Rc::make_mut(s).fields[at.0].1;
         match (at.1, field) {
             (None, field) => *field = x,
@@ -735,7 +767,12 @@ mod tests {
     }
 
     fn strukt(n: &str, fields: Vec<(&str, Value)>) -> Value {
-        Value::Struct(Rc::new(StructVal { name: name(n), fields: fields.into_iter().map(|(f, x)| (name(f), x)).collect(), copy: false, uid: 0 }))
+        Value::Struct(Rc::new(StructVal {
+            name: name(n),
+            fields: fields.into_iter().map(|(f, x)| (name(f), x)).collect(),
+            copy: false,
+            uid: 0,
+        }))
     }
 
     fn single(bits: u32) -> Value {
@@ -745,20 +782,58 @@ mod tests {
     /// `E { p: P { x: f32, on: bool }, w: f32, k: i32, d: f64 }`.
     fn element(x: u32, on: bool, w: u32, k: i128, d: f64) -> Value {
         let p = strukt("P", vec![("x", single(x)), ("on", Value::Bool(on))]);
-        strukt("E", vec![("p", p), ("w", single(w)), ("k", Value::Int(k, IntTy::I32)), ("d", Value::Float(d, FloatTy::F64))])
+        strukt(
+            "E",
+            vec![
+                ("p", p),
+                ("w", single(w)),
+                ("k", Value::Int(k, IntTy::I32)),
+                ("d", Value::Float(d, FloatTy::F64)),
+            ],
+        )
     }
 
     fn row_layout() -> Rc<RowLayout> {
-        let p = FieldTy::Nested { name: name("P"), copy: false, fields: vec![(name("x"), CellTy::F32), (name("on"), CellTy::Bool)] };
-        let fields = vec![(name("p"), p), (name("w"), FieldTy::Cell(CellTy::F32)), (name("k"), FieldTy::Cell(CellTy::Int(IntTy::I32))), (name("d"), FieldTy::Cell(CellTy::F64))];
+        let p = FieldTy::Nested {
+            name: name("P"),
+            copy: false,
+            fields: vec![(name("x"), CellTy::F32), (name("on"), CellTy::Bool)],
+        };
+        let fields = vec![
+            (name("p"), p),
+            (name("w"), FieldTy::Cell(CellTy::F32)),
+            (name("k"), FieldTy::Cell(CellTy::Int(IntTy::I32))),
+            (name("d"), FieldTy::Cell(CellTy::F64)),
+        ];
         Rc::new(RowLayout::new(name("E"), false, fields).expect("a layout"))
     }
 
     /// Bit patterns an f32 cell must keep: zeros, infinities, quiet and signalling NaNs with a payload, a subnormal.
-    const SINGLES: [u32; 8] = [0, 0x8000_0000, 0x7f80_0000, 0xff80_0000, 0x7fc0_0001, 0x7fa0_0000, 1, 0x3dcc_cccd];
+    const SINGLES: [u32; 8] = [
+        0,
+        0x8000_0000,
+        0x7f80_0000,
+        0xff80_0000,
+        0x7fc0_0001,
+        0x7fa0_0000,
+        1,
+        0x3dcc_cccd,
+    ];
 
     fn elements() -> Vec<Value> {
-        SINGLES.iter().enumerate().map(|(i, b)| element(*b, i % 2 == 0, SINGLES[7 - i], i as i128 - 4, i as f64 * -0.1)).collect()
+        SINGLES
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                element(
+                    *b,
+                    i % 2 == 0,
+                    SINGLES[7 - i],
+                    i as i128 - 4,
+                    i as f64 * -0.1,
+                )
+            })
+            .collect()
     }
 
     fn rows() -> VecBody {
@@ -770,14 +845,26 @@ mod tests {
     /// Every bit of `x` (`Debug` prints a NaN without its payload).
     fn exact(x: &Value) -> String {
         match x {
-            Value::Struct(s) => format!("{}{}{}[{}]", s.name, s.copy, s.uid, s.fields.iter().map(|(n, x)| format!("{n}:{}", exact(x))).collect::<Vec<_>>().join(",")),
+            Value::Struct(s) => format!(
+                "{}{}{}[{}]",
+                s.name,
+                s.copy,
+                s.uid,
+                s.fields
+                    .iter()
+                    .map(|(n, x)| format!("{n}:{}", exact(x)))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
             Value::Float(f, t) => format!("{:016x}{t:?}", f.to_bits()),
             x => format!("{x:?}"),
         }
     }
 
     fn all(b: &VecBody) -> Vec<String> {
-        (0..b.len()).map(|i| exact(&b.get_value(i).expect("in range"))).collect()
+        (0..b.len())
+            .map(|i| exact(&b.get_value(i).expect("in range")))
+            .collect()
     }
 
     fn cell(path: &[&str]) -> crate::interpreter::rowpack::RowCell {
@@ -788,7 +875,11 @@ mod tests {
     fn packed_rows_hold_every_element_bit_for_bit() {
         let want: Vec<String> = elements().iter().map(exact).collect();
         let b = rows();
-        assert_eq!(b.rows().expect("rows").layout().stride(), 32, "two eight-byte cells, two f32s, one bool");
+        assert_eq!(
+            b.rows().expect("rows").layout().stride(),
+            32,
+            "two eight-byte cells, two f32s, one bool"
+        );
         assert_eq!(all(&b), want, "one by one");
         assert_eq!(b.iter().map(exact).collect::<Vec<_>>(), want, "unpacked");
         assert!(b.rows().is_some(), "reading does not unpack");
@@ -802,19 +893,36 @@ mod tests {
     fn an_element_that_does_not_fit_is_not_packed() {
         assert!(f32_exact(0.5) && !f32_exact(0.1) && !f32_exact(16777217.0));
         let with = |f: &dyn Fn(&mut StructVal)| {
-            let Value::Struct(mut s) = element(1, true, 2, 3, 4.0) else { unreachable!() };
+            let Value::Struct(mut s) = element(1, true, 2, 3, 4.0) else {
+                unreachable!()
+            };
             f(Rc::make_mut(&mut s));
             Value::Struct(s)
         };
         let bad = [
-            ("an f32 no f32 equals", with(&|s| s.fields[1].1 = Value::Float(0.1, FloatTy::F32))),
-            ("an f64 in an f32 field", with(&|s| s.fields[1].1 = Value::Float(0.5, FloatTy::F64))),
-            ("another integer width", with(&|s| s.fields[2].1 = Value::Int(1, IntTy::I64))),
-            ("a scalar in the nested struct's place", with(&|s| s.fields[0].1 = Value::Bool(true))),
+            (
+                "an f32 no f32 equals",
+                with(&|s| s.fields[1].1 = Value::Float(0.1, FloatTy::F32)),
+            ),
+            (
+                "an f64 in an f32 field",
+                with(&|s| s.fields[1].1 = Value::Float(0.5, FloatTy::F64)),
+            ),
+            (
+                "another integer width",
+                with(&|s| s.fields[2].1 = Value::Int(1, IntTy::I64)),
+            ),
+            (
+                "a scalar in the nested struct's place",
+                with(&|s| s.fields[0].1 = Value::Bool(true)),
+            ),
             ("a destructor", with(&|s| s.uid = 7)),
             ("a `Copy` struct", with(&|s| s.copy = true)),
             ("another struct", with(&|s| s.name = name("F"))),
-            ("a field more", with(&|s| s.fields.push((name("z"), Value::Bool(true))))),
+            (
+                "a field more",
+                with(&|s| s.fields.push((name("z"), Value::Bool(true)))),
+            ),
             ("another field name", with(&|s| s.fields[1].0 = name("v"))),
         ];
         for (what, x) in bad {
@@ -828,8 +936,16 @@ mod tests {
             let mut b = rows();
             b.set_value(2, x.clone());
             assert!(b.rows().is_none(), "{what}: still packed");
-            assert_eq!(exact(&b.get_value(2).expect("in range")), exact(&x), "{what}");
-            assert_eq!(all(&b)[3..], elements().iter().map(exact).collect::<Vec<_>>()[3..], "{what}: the others");
+            assert_eq!(
+                exact(&b.get_value(2).expect("in range")),
+                exact(&x),
+                "{what}"
+            );
+            assert_eq!(
+                all(&b)[3..],
+                elements().iter().map(exact).collect::<Vec<_>>()[3..],
+                "{what}: the others"
+            );
         }
     }
 
@@ -842,28 +958,72 @@ mod tests {
             &mut Rc::make_mut(s).fields[i].1
         }
         let writes: &[Write] = &[
-            ("cell", |b| b.set_cell(1, &cell(&["w"]), single(0x4000_0000)), |v| *field(&mut v[1], 1) = single(0x4000_0000)),
-            ("nested cell", |b| b.set_cell(1, &cell(&["p", "x"]), single(0x7fa0_0001)), |v| *field(field(&mut v[1], 0), 0) = single(0x7fa0_0001)),
-            ("cell of another type", |b| b.set_cell(3, &cell(&["w"]), Value::Float(0.1, FloatTy::F32)), |v| *field(&mut v[3], 1) = Value::Float(0.1, FloatTy::F32)),
-            ("nested cell of another type", |b| b.set_cell(3, &cell(&["p", "on"]), Value::Unit), |v| *field(field(&mut v[3], 0), 1) = Value::Unit),
-            ("element", |b| b.set_value(0, element(9, false, 9, 9, 9.0)), |v| v[0] = element(9, false, 9, 9, 9.0)),
-            ("in place", |b| b.with_element(2, |x| *field(x, 2) = Value::Int(77, IntTy::I32)), |v| *field(&mut v[2], 2) = Value::Int(77, IntTy::I32)),
-            ("push", |b| b.push_value(element(9, false, 9, 9, 9.0)), |v| v.push(element(9, false, 9, 9, 9.0))),
-            ("pop", |b| assert!(b.pop_row().is_some_and(|x| x.is_some())), |v| drop(v.pop())),
-            ("truncate", |b| assert!(b.truncate_rows(3)), |v| v.truncate(3)),
+            (
+                "cell",
+                |b| b.set_cell(1, &cell(&["w"]), single(0x4000_0000)),
+                |v| *field(&mut v[1], 1) = single(0x4000_0000),
+            ),
+            (
+                "nested cell",
+                |b| b.set_cell(1, &cell(&["p", "x"]), single(0x7fa0_0001)),
+                |v| *field(field(&mut v[1], 0), 0) = single(0x7fa0_0001),
+            ),
+            (
+                "cell of another type",
+                |b| b.set_cell(3, &cell(&["w"]), Value::Float(0.1, FloatTy::F32)),
+                |v| *field(&mut v[3], 1) = Value::Float(0.1, FloatTy::F32),
+            ),
+            (
+                "nested cell of another type",
+                |b| b.set_cell(3, &cell(&["p", "on"]), Value::Unit),
+                |v| *field(field(&mut v[3], 0), 1) = Value::Unit,
+            ),
+            (
+                "element",
+                |b| b.set_value(0, element(9, false, 9, 9, 9.0)),
+                |v| v[0] = element(9, false, 9, 9, 9.0),
+            ),
+            (
+                "in place",
+                |b| b.with_element(2, |x| *field(x, 2) = Value::Int(77, IntTy::I32)),
+                |v| *field(&mut v[2], 2) = Value::Int(77, IntTy::I32),
+            ),
+            (
+                "push",
+                |b| b.push_value(element(9, false, 9, 9, 9.0)),
+                |v| v.push(element(9, false, 9, 9, 9.0)),
+            ),
+            (
+                "pop",
+                |b| assert!(b.pop_row().is_some_and(|x| x.is_some())),
+                |v| drop(v.pop()),
+            ),
+            (
+                "truncate",
+                |b| assert!(b.truncate_rows(3)),
+                |v| v.truncate(3),
+            ),
             ("swap", |b| assert!(b.swap_rows(1, 6)), |v| v.swap(1, 6)),
             ("as a slice", |b| b.reverse(), |v| v.reverse()),
         ];
         for (what, write, model) in writes {
             let (mut b, mut v) = (rows(), elements());
-            assert_eq!(b.iter().count(), 8, "the elements are built before the write");
+            assert_eq!(
+                b.iter().count(),
+                8,
+                "the elements are built before the write"
+            );
             let g = b.gen();
             write(&mut b);
             model(&mut v);
             assert_ne!(b.gen(), g, "{what}: gen");
             let want: Vec<String> = v.iter().map(exact).collect();
             assert_eq!(all(&b), want, "{what}: one by one");
-            assert_eq!(b.iter().map(exact).collect::<Vec<_>>(), want, "{what}: unpacked");
+            assert_eq!(
+                b.iter().map(exact).collect::<Vec<_>>(),
+                want,
+                "{what}: unpacked"
+            );
         }
         let mut b = rows();
         b.truncate_rows(0);
@@ -884,8 +1044,20 @@ mod tests {
         let at = cell(&["w"]).at as usize;
         // SAFETY: row 0 of a live, uniquely owned body; `at` is the offset of an f32 cell in it.
         unsafe { p.cast::<u8>().add(at).cast::<u32>().write(0x4080_0000) };
-        assert_eq!(exact(&b.row_cell(&[Proj::Index(0), Proj::Field(name("w"))]).expect("a cell")), exact(&single(0x4080_0000)));
-        assert_eq!(exact(&b[0]), exact(&element(0, true, 0x4080_0000, -4, -0.0)), "no element built before the write is served");
-        assert!(floats(&[1.0]).rows_ptr(true).is_none() && !floats(&[1.0]).pack_rows(&row_layout()));
+        assert_eq!(
+            exact(
+                &b.row_cell(&[Proj::Index(0), Proj::Field(name("w"))])
+                    .expect("a cell")
+            ),
+            exact(&single(0x4080_0000))
+        );
+        assert_eq!(
+            exact(&b[0]),
+            exact(&element(0, true, 0x4080_0000, -4, -0.0)),
+            "no element built before the write is served"
+        );
+        assert!(
+            floats(&[1.0]).rows_ptr(true).is_none() && !floats(&[1.0]).pack_rows(&row_layout())
+        );
     }
 }

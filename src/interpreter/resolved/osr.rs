@@ -9,11 +9,11 @@
 //! and locations are produced by the code that always produces them.
 
 use super::Code;
+use crate::interpreter::engine::FuncDef;
 use crate::interpreter::engine::Interpreter;
 use crate::interpreter::error::R;
 use crate::interpreter::int::IntTy;
 use crate::interpreter::value::Value;
-use crate::interpreter::engine::FuncDef;
 use crate::parser::{BinaryOp, CompoundOp, Expression, Literal, Pattern, Statement, UnaryOp};
 use crate::source_map::Location;
 use std::cell::{Cell, RefCell};
@@ -97,16 +97,29 @@ impl Reg {
         self.stmts.borrow_mut().insert(key(s), c.clone());
     }
     pub(crate) fn record_block(&self, list: &'static [S], info: BlockInfo) {
-        self.blocks.borrow_mut().insert(list.as_ptr() as usize, Rc::new(info));
+        self.blocks
+            .borrow_mut()
+            .insert(list.as_ptr() as usize, Rc::new(info));
     }
     pub(crate) fn record_for(&self, s: S, slot: Option<usize>, scope: BlockInfo) {
-        self.fors.borrow_mut().insert(key(s), Rc::new(ForInfo { slot, scope }));
+        self.fors
+            .borrow_mut()
+            .insert(key(s), Rc::new(ForInfo { slot, scope }));
     }
     pub(crate) fn for_info(&self, s: S) -> Option<Rc<ForInfo>> {
         self.fors.borrow().get(&key(s)).cloned()
     }
     pub(crate) fn record_let(&self, s: S, slot: usize) {
-        if matches!(s, Statement::Let { value: Expression::Unary { op: UnaryOp::Neg, .. }, .. }) {
+        if matches!(
+            s,
+            Statement::Let {
+                value: Expression::Unary {
+                    op: UnaryOp::Neg,
+                    ..
+                },
+                ..
+            }
+        ) {
             self.note_negative(slot);
         }
         self.lets.borrow_mut().insert(key(s), slot);
@@ -340,21 +353,36 @@ pub(crate) use super::jit::osr::{enter, enter_body, enter_for};
 
 /// An assignment to `name` that keeps a non-negative counter non-negative: `n = 3`, `n += 1`, `n = n + 1`.
 pub(super) fn counts_up(name: &str, value: &Expression, op: Option<CompoundOp>) -> bool {
-    let lit = |e: &Expression| matches!(e, Expression::Literal { value: Literal::Int(k), .. } if *k >= 0);
+    let lit =
+        |e: &Expression| matches!(e, Expression::Literal { value: Literal::Int(k), .. } if *k >= 0);
     match (op, value) {
         (None | Some(CompoundOp::Add), v) if lit(v) => true,
-        (None, Expression::Binary { left: Expression::Identifier { name: l, .. }, op: BinaryOp::Add, right, .. }) => l == name && lit(right),
+        (
+            None,
+            Expression::Binary {
+                left: Expression::Identifier { name: l, .. },
+                op: BinaryOp::Add,
+                right,
+                ..
+            },
+        ) => l == name && lit(right),
         _ => false,
     }
 }
 
 /// Release the locals of a finished block as `scoped` does (`compile.rs`).
-pub(crate) fn close_block<T>(it: &mut Interpreter, b: usize, info: Option<&BlockInfo>, r: R<T>) -> R<T> {
+pub(crate) fn close_block<T>(
+    it: &mut Interpreter,
+    b: usize,
+    info: Option<&BlockInfo>,
+    r: R<T>,
+) -> R<T> {
     let Some(info) = info else { return r };
     if info.clear.is_empty() {
         return r;
     }
-    if matches!(&r, Err(crate::interpreter::error::Ctl::Err(e)) if e.kind == crate::interpreter::error::ErrorKind::Panic) {
+    if matches!(&r, Err(crate::interpreter::error::Ctl::Err(e)) if e.kind == crate::interpreter::error::ErrorKind::Panic)
+    {
         for s in &info.poison {
             if let Value::Ref(p) = &it.rstack[b + s] {
                 crate::interpreter::scope::poison_if_guard(&p.slot.borrow());

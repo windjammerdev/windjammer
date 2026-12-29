@@ -195,46 +195,146 @@ fn every_f32_rounding_rule_is_load_bearing() {
 /// (`[fast]`, `[fallback]`) that show the program reaches the mutated code without it.
 #[cfg(debug_assertions)]
 const F32_MUTANTS: &[(&str, &str, &[&str])] = &[
-    ("f32noround", "tests/f32_parity/f32_jit_casts.wj", &["f32units"]),
-    ("f32endround", "tests/f32_parity/f32_jit_scalar_loops.wj", &["f32units"]),
-    ("f32litcmp", "tests/engine_parity/jit_f32_open_literals.wj", &["f32units"]),
-    ("f32nearest", "tests/f32_parity/f32_jit_fn_units.wj", &["f32units", "fnunit"]),
-    ("f32operand", "tests/engine_parity/jit_f32_open_literals.wj", &["f32units"]),
-    ("f32nofold", "tests/f32_parity/f32_jit_scalar_loops.wj", &["f32units"]),
-    ("f32cast", "tests/f32_parity/f32_jit_casts.wj", &["f32units"]),
+    (
+        "f32noround",
+        "tests/f32_parity/f32_jit_casts.wj",
+        &["f32units"],
+    ),
+    (
+        "f32endround",
+        "tests/f32_parity/f32_jit_scalar_loops.wj",
+        &["f32units"],
+    ),
+    (
+        "f32litcmp",
+        "tests/engine_parity/jit_f32_open_literals.wj",
+        &["f32units"],
+    ),
+    (
+        "f32nearest",
+        "tests/f32_parity/f32_jit_fn_units.wj",
+        &["f32units", "fnunit"],
+    ),
+    (
+        "f32operand",
+        "tests/engine_parity/jit_f32_open_literals.wj",
+        &["f32units"],
+    ),
+    (
+        "f32nofold",
+        "tests/f32_parity/f32_jit_scalar_loops.wj",
+        &["f32units"],
+    ),
+    (
+        "f32cast",
+        "tests/f32_parity/f32_jit_casts.wj",
+        &["f32units"],
+    ),
     // row views of f32 fields (`rows.rs`, `lower_rows.rs`): the cell's width, the rounding of a stored literal, the
     // unique-owner precondition of a view, and its clearing by a closure-run statement
-    ("f32rowwidth", "tests/f32_parity/f32_row_views.wj", &["rowview", "hoisted"]),
-    ("f32rowlit", "tests/engine_parity/jit_f32_row_open_literals.wj", &["rowview", "f32units"]),
-    ("rowshared", "tests/f32_parity/f32_row_views_tagged.wj", &["rowview", "hoisted"]),
-    ("rowstale", "tests/f32_parity/f32_row_views_tagged.wj", &["rowview"]),
+    (
+        "f32rowwidth",
+        "tests/f32_parity/f32_row_views.wj",
+        &["rowview", "hoisted"],
+    ),
+    (
+        "f32rowlit",
+        "tests/engine_parity/jit_f32_row_open_literals.wj",
+        &["rowview", "f32units"],
+    ),
+    (
+        "rowshared",
+        "tests/f32_parity/f32_row_views_tagged.wj",
+        &["rowview", "hoisted"],
+    ),
+    (
+        "rowstale",
+        "tests/f32_parity/f32_row_views_tagged.wj",
+        &["rowview"],
+    ),
     // nested row views (`docs/design/interp-soundness/nested-rows.md`): the nested field's place in the view, the
     // unique-owner precondition of a nested struct (in the view and in the helper's store), the clearing of the view
     // when a nested struct is copied out or replaced, and the rounding of a literal stored into a nested f32 cell
-    ("nestpath", "tests/f32_parity/f32_nested_rows_tagged.wj", &["nestview"]),
-    ("nestshare", "tests/f32_parity/f32_nested_rows_tagged.wj", &["nestview"]),
-    ("nestwrite", "tests/f32_parity/f32_nested_rows_tagged.wj", &["nestview"]),
-    ("rowstale", "tests/f32_parity/f32_nested_rows.wj", &["rowview"]),
-    ("f32rowlit", "tests/engine_parity/jit_nested_row_open_literals.wj", &["rowview", "nestview"]),
+    (
+        "nestpath",
+        "tests/f32_parity/f32_nested_rows_tagged.wj",
+        &["nestview"],
+    ),
+    (
+        "nestshare",
+        "tests/f32_parity/f32_nested_rows_tagged.wj",
+        &["nestview"],
+    ),
+    (
+        "nestwrite",
+        "tests/f32_parity/f32_nested_rows_tagged.wj",
+        &["nestview"],
+    ),
+    (
+        "rowstale",
+        "tests/f32_parity/f32_nested_rows.wj",
+        &["rowview"],
+    ),
+    (
+        "f32rowlit",
+        "tests/engine_parity/jit_nested_row_open_literals.wj",
+        &["rowview", "nestview"],
+    ),
     // `for` loops over a vector of structs (`resolved/forloop.rs`, docs/design/interp-soundness/for-in-struct.md): the
     // store of the loop variable into its element when its turn ends, the element read when its turn comes (not when
     // the loop starts), the length read once, a reference iterated by reference, and a held vector iterated as it was
     ("wbskip", "tests/f32_parity/forin_struct.wj", &["forwb"]),
     // (forin_struct.wj takes the reference path too, but no loop there changes what the reference reaches mid-loop)
-    ("forrefsnap", "tests/engine_parity/forin_struct_alias.wj", &["forref"]),
-    ("forsnapref", "tests/engine_parity/forin_struct_alias.wj", &["forref"]),
+    (
+        "forrefsnap",
+        "tests/engine_parity/forin_struct_alias.wj",
+        &["forref"],
+    ),
+    (
+        "forsnapref",
+        "tests/engine_parity/forin_struct_alias.wj",
+        &["forref"],
+    ),
     // loads of f32 cells marked known rounded (`docs/design/interp-soundness/f32-cell-rounded.md`): a view over an
     // unrounded cell, the helper's value trusted, an unrounded value stored through a view, an f64 cell marked too
-    ("f32cellfill", "tests/engine_parity/jit_f32_cell_unrounded_tagged.wj", &["f32cellround", "rowview"]),
-    ("f32cellslow", "tests/engine_parity/jit_f32_cell_unrounded_tagged.wj", &["f32cellround", "rowview"]),
-    ("f32cellstore", "tests/engine_parity/jit_f32_cell_unrounded_tagged.wj", &["f32cellround", "rowview"]),
-    ("f32cellf64", "tests/engine_parity/jit_f32_cell_unrounded_tagged.wj", &["f32cellround", "rowview"]),
+    (
+        "f32cellfill",
+        "tests/engine_parity/jit_f32_cell_unrounded_tagged.wj",
+        &["f32cellround", "rowview"],
+    ),
+    (
+        "f32cellslow",
+        "tests/engine_parity/jit_f32_cell_unrounded_tagged.wj",
+        &["f32cellround", "rowview"],
+    ),
+    (
+        "f32cellstore",
+        "tests/engine_parity/jit_f32_cell_unrounded_tagged.wj",
+        &["f32cellround", "rowview"],
+    ),
+    (
+        "f32cellf64",
+        "tests/engine_parity/jit_f32_cell_unrounded_tagged.wj",
+        &["f32cellround", "rowview"],
+    ),
     // the same requirement in the view of a shape with nested structs (`fill_nested`): an element's own unrounded cell
-    ("nestcellfill", "tests/engine_parity/jit_f32_cell_nested_unrounded_tagged.wj", &["nestview", "f32cellround"]),
+    (
+        "nestcellfill",
+        "tests/engine_parity/jit_f32_cell_nested_unrounded_tagged.wj",
+        &["nestview", "f32cellround"],
+    ),
     // a compound `let` declares a slot for a value-pattern name (`docs/design/interp-soundness/declared-type-guards.md`)
-    ("letvalpat", "tests/engine_parity/let_value_pattern_shadow.wj", &[]),
+    (
+        "letvalpat",
+        "tests/engine_parity/let_value_pattern_shadow.wj",
+        &[],
+    ),
     // a reference reaching an unboxed parameter deopts the call to the walker (guard 3)
-    ("refparamdeopt", "tests/engine_parity/param_ref_deopt.wj", &["deopt"]),
+    (
+        "refparamdeopt",
+        "tests/engine_parity/param_ref_deopt.wj",
+        &["deopt"],
+    ),
 ];
 
 /// Loads of f32 cells are used as f32 operands without a second rounding
@@ -268,21 +368,47 @@ fn the_f32_kernels_run_as_machine_code_on_packed_rows() {
         let p = root.join(format!("bench/interp/scaling/gen/1x/{program}.wj"));
         let report = default_report(&p);
         let get = |n: &str| counter(&report, "[fast] ", n);
-        assert_eq!(get("rowpack"), 1, "{program}: its vector is packed once and stays packed\n{report}");
-        assert!(get("hoisted") > 0 && get("f32cellround") > 0, "{program}: no loop ran on the packed rows\n{report}");
-        assert_eq!(get("stepinline") > 0, inlined, "{program}: the step call\n{report}");
+        assert_eq!(
+            get("rowpack"),
+            1,
+            "{program}: its vector is packed once and stays packed\n{report}"
+        );
+        assert!(
+            get("hoisted") > 0 && get("f32cellround") > 0,
+            "{program}: no loop ran on the packed rows\n{report}"
+        );
+        assert_eq!(
+            get("stepinline") > 0,
+            inlined,
+            "{program}: the step call\n{report}"
+        );
         if inlined {
-            assert_eq!(counter(&report, "[fallback] ", "jitrefused"), 0, "{program}: a loop was refused\n{report}");
+            assert_eq!(
+                counter(&report, "[fallback] ", "jitrefused"),
+                0,
+                "{program}: a loop was refused\n{report}"
+            );
             // 256 steps in the closures before the loop is hot; every later one stays in machine code
-            assert!(get("fnunit") < 300, "{program}: the step calls still leave the loop's machine code\n{report}");
+            assert!(
+                get("fnunit") < 300,
+                "{program}: the step calls still leave the loop's machine code\n{report}"
+            );
         }
     }
 }
 
 fn default_report(p: &Path) -> String {
     let mut c = Command::new(WJ);
-    c.env_remove("WJ_JIT").env_remove("WJ_JIT_LOOP_HOT").env("WJ_JIT_DEBUG", "1");
-    let o = Arm::NONE.apply(&mut c).args(["run", "--interpret", "--no-lint", "--engine", "resolved"]).arg(p).stdin(std::process::Stdio::null()).output().unwrap();
+    c.env_remove("WJ_JIT")
+        .env_remove("WJ_JIT_LOOP_HOT")
+        .env("WJ_JIT_DEBUG", "1");
+    let o = Arm::NONE
+        .apply(&mut c)
+        .args(["run", "--interpret", "--no-lint", "--engine", "resolved"])
+        .arg(p)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
     String::from_utf8_lossy(&o.stderr).into()
 }
 
@@ -292,11 +418,20 @@ fn default_report(p: &Path) -> String {
 #[test]
 fn loops_that_index_out_of_range_stop_where_the_walker_stops() {
     for (_, name) in STOPS {
-        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/f32_stops").join(name);
+        let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/f32_stops")
+            .join(name);
         let walker = stopped(&p, "walker", None, Arm::NONE);
-        assert!(walker.1.contains("index out of bounds"), "{name}: the walker does not stop: {walker:?}");
+        assert!(
+            walker.1.contains("index out of bounds"),
+            "{name}: the walker does not stop: {walker:?}"
+        );
         for hot in [None, Some("0")] {
-            assert_eq!(stopped(&p, "resolved", hot, Arm::NONE), walker, "{name} (hot {hot:?})");
+            assert_eq!(
+                stopped(&p, "resolved", hot, Arm::NONE),
+                walker,
+                "{name} (hot {hot:?})"
+            );
         }
     }
 }
@@ -315,10 +450,18 @@ const STOPS: &[(&str, &str)] = &[
 #[cfg(debug_assertions)]
 fn every_condition_of_the_packed_row_proofs_is_load_bearing() {
     for (m, name) in STOPS {
-        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/f32_stops").join(name);
+        let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/f32_stops")
+            .join(name);
         let reach = |o: &(String, String, Option<i32>)| o.1.contains("index out of bounds");
-        mutant::killed(name, m, &|a| stopped(&p, "resolved", None, a), ("the run stops with the walker's error", &reach), &|_, m| m.1.contains("internal: "))
-            .unwrap_or_else(|e| panic!("{e}"));
+        mutant::killed(
+            name,
+            m,
+            &|a| stopped(&p, "resolved", None, a),
+            ("the run stops with the walker's error", &reach),
+            &|_, m| m.1.contains("internal: "),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
     }
 }
 
@@ -330,10 +473,23 @@ fn stopped(p: &Path, engine: &str, hot: Option<&str>, arm: Arm) -> (String, Stri
     if let Some(h) = hot {
         c.env("WJ_JIT_LOOP_HOT", h);
     }
-    let o = c.args(["run", "--interpret", "--no-lint", "--engine", engine]).arg(p).stdin(std::process::Stdio::null()).output().unwrap();
+    let o = c
+        .args(["run", "--interpret", "--no-lint", "--engine", engine])
+        .arg(p)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
     let err = String::from_utf8_lossy(&o.stderr);
-    let head = err.split("locals in `").next().unwrap_or_default().to_string();
-    (String::from_utf8_lossy(&o.stdout).into(), head, o.status.code())
+    let head = err
+        .split("locals in `")
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    (
+        String::from_utf8_lossy(&o.stdout).into(),
+        head,
+        o.status.code(),
+    )
 }
 
 /// The first unit of a loop over packed rows is its fast copy alone. Where that copy cannot be entered, the loop is
@@ -341,15 +497,29 @@ fn stopped(p: &Path, engine: &str, hot: Option<&str>, arm: Arm) -> (String, Stri
 /// compared with the walker's and compiled Rust's by the first test of this file).
 #[test]
 fn a_loop_whose_fast_copy_is_not_entered_is_compiled_again() {
-    let report = default_report(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/f32_parity/f32_unit_twice.wj"));
-    let again = report.lines().filter(|l| l.contains("compiled again with its slow copy")).count();
+    let report = default_report(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/f32_parity/f32_unit_twice.wj"),
+    );
+    let again = report
+        .lines()
+        .filter(|l| l.contains("compiled again with its slow copy"))
+        .count();
     assert_eq!(again, 2, "`beyond` and `below`, once each\n{report}");
-    assert!(counter(&report, "[fast] ", "hoistfail") > 40, "the slow copies did not run\n{report}");
+    assert!(
+        counter(&report, "[fast] ", "hoistfail") > 40,
+        "the slow copies did not run\n{report}"
+    );
     assert_eq!(counter(&report, "[fallback] ", "jitdead"), 0, "{report}");
     // a loop whose fast copy is entered never needs the other one; a bound of a counter that indexes nothing is no length
-    for p in ["bench/interp/scaling/gen/1x/ecsf32.wj", "tests/f32_parity/f32_step_bound.wj"] {
+    for p in [
+        "bench/interp/scaling/gen/1x/ecsf32.wj",
+        "tests/f32_parity/f32_step_bound.wj",
+    ] {
         let report = default_report(&Path::new(env!("CARGO_MANIFEST_DIR")).join(p));
-        assert!(!report.contains("compiled again") && counter(&report, "[fast] ", "hoisted") > 0, "{p}: {report}");
+        assert!(
+            !report.contains("compiled again") && counter(&report, "[fast] ", "hoisted") > 0,
+            "{p}: {report}"
+        );
         assert_eq!(counter(&report, "[fast] ", "hoistfail"), 0, "{p}: {report}");
     }
 }
@@ -367,13 +537,26 @@ fn random_f32_kernels_print_the_same_bits_in_every_engine_and_compiled_rust() {
         std::fs::write(&p, random_kernels(seed)).unwrap();
         let rust = compiled(&p);
         assert_eq!(rust.lines().count(), KERNELS, "seed {seed}: {rust}");
-        assert_eq!(interpreted(&p, "walker", None), rust, "seed {seed}: walker differs from compiled Rust\n{}", random_kernels(seed));
+        assert_eq!(
+            interpreted(&p, "walker", None),
+            rust,
+            "seed {seed}: walker differs from compiled Rust\n{}",
+            random_kernels(seed)
+        );
         for hot in [None, Some("0")] {
-            assert_eq!(interpreted(&p, "resolved", hot), rust, "seed {seed}: machine code (hot {hot:?}) differs from compiled Rust\n{}", random_kernels(seed));
+            assert_eq!(
+                interpreted(&p, "resolved", hot),
+                rust,
+                "seed {seed}: machine code (hot {hot:?}) differs from compiled Rust\n{}",
+                random_kernels(seed)
+            );
         }
         inlined += counter(&default_report(&p), "[fast] ", "stepinline");
     }
-    assert!(inlined > 0, "no kernel's call was inlined: the test does not reach that code");
+    assert!(
+        inlined > 0,
+        "no kernel's call was inlined: the test does not reach that code"
+    );
 }
 
 const KERNELS: usize = 12;
@@ -389,7 +572,11 @@ fn random_kernels(seed: u64) -> String {
         if pairs {
             src += "        let mut j = i + 1\n        while j < n {\n";
         }
-        let (pad, idx): (&str, &[&str]) = if pairs { ("            ", &["i", "j"]) } else { ("        ", &["i"]) };
+        let (pad, idx): (&str, &[&str]) = if pairs {
+            ("            ", &["i", "j"])
+        } else {
+            ("        ", &["i"])
+        };
         for s in 0..3 + g.below(4) {
             let (at, e) = (idx[g.below(idx.len())], g.expr(idx, 3));
             let f = FIELDS[g.below(FIELDS.len())];
@@ -417,12 +604,19 @@ struct Gen(u64);
 
 impl Gen {
     fn below(&mut self, n: usize) -> usize {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((self.0 >> 33) % n as u64) as usize
     }
 
     fn place(&mut self, idx: &[&str]) -> String {
-        format!("v[{}].{}", idx[self.below(idx.len())], FIELDS[self.below(FIELDS.len())])
+        format!(
+            "v[{}].{}",
+            idx[self.below(idx.len())],
+            FIELDS[self.below(FIELDS.len())]
+        )
     }
 
     /// An f32 expression over the fields of the elements `idx`, the parameter `c` and literals.

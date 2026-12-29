@@ -914,14 +914,24 @@ impl An<'_> {
         }
         // calls are also registered for the inlines that are on by default (`inline_exact.rs`, `inline_pure.rs`); offload takes
         // them with the step switch only
-        let Some(c) = self.reg.call(e).filter(|_| self.it.jit_inline_step) else { return no(Rule::E5, "not a call of a module function the closure compiler resolved (a builtin, an intrinsic or a local)") };
+        let Some(c) = self.reg.call(e).filter(|_| self.it.jit_inline_step) else {
+            return no(Rule::E5, "not a call of a module function the closure compiler resolved (a builtin, an intrinsic or a local)");
+        };
         let f = c.site.f.clone();
         self.inline(&f, arguments)
     }
 
     fn inline(&mut self, f: &Rc<FuncDef>, arguments: &'static [(Option<String>, E)]) -> Res<V> {
-        if !f.type_params.is_empty() || f.is_async || f.is_extern || f.self_ty.is_some() || !f.decorators.is_empty() {
-            return no(Rule::E5, "the callee is generic, async, extern, decorated or a method");
+        if !f.type_params.is_empty()
+            || f.is_async
+            || f.is_extern
+            || f.self_ty.is_some()
+            || !f.decorators.is_empty()
+        {
+            return no(
+                Rule::E5,
+                "the callee is generic, async, extern, decorated or a method",
+            );
         }
         if f.params.len() != arguments.len() || arguments.iter().any(|(l, _)| l.is_some()) {
             return no(Rule::E5, "arity or a labeled argument");

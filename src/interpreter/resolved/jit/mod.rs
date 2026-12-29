@@ -22,27 +22,27 @@ use cranelift_module::{FuncId, Linkage, Module, ModuleReloc};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-mod lower;
-mod lower_expr;
-mod lower_struct;
-mod lower_rows;
-mod hoist;
-mod pushscan;
-mod lower_map;
-mod inline_exact;
-mod inline_step;
-mod inline_pure;
-mod ovf_elide;
 mod bounds_elide;
-mod shadow;
-mod offload;
 pub(crate) mod gpu_launch;
 #[cfg(unix)]
 mod gpu_residency;
-pub(crate) mod osr;
-mod rt;
-mod rows;
+mod hoist;
+mod inline_exact;
+mod inline_pure;
+mod inline_step;
 mod kinds;
+mod lower;
+mod lower_expr;
+mod lower_map;
+mod lower_rows;
+mod lower_struct;
+mod offload;
+pub(crate) mod osr;
+mod ovf_elide;
+mod pushscan;
+mod rows;
+mod rt;
+mod shadow;
 
 type E = &'static Expression<'static>;
 type S = &'static Statement<'static>;
@@ -104,10 +104,29 @@ impl Jit {
         flags.set("opt_level", "speed").ok()?;
         // the check that the IR is well formed runs in debug builds (every test program's units); it costs about a tenth of a
         // compilation
-        flags.set("enable_verifier", if cfg!(debug_assertions) { "true" } else { "false" }).ok()?;
-        let isa = cranelift_native::builder().ok()?.finish(settings::Flags::new(flags)).ok()?;
-        let module = JITModule::new(JITBuilder::with_isa(isa, cranelift_module::default_libcall_names()));
-        Some(Jit { module, done: HashMap::new(), keep: Vec::new() })
+        flags
+            .set(
+                "enable_verifier",
+                if cfg!(debug_assertions) {
+                    "true"
+                } else {
+                    "false"
+                },
+            )
+            .ok()?;
+        let isa = cranelift_native::builder()
+            .ok()?
+            .finish(settings::Flags::new(flags))
+            .ok()?;
+        let module = JITModule::new(JITBuilder::with_isa(
+            isa,
+            cranelift_module::default_libcall_names(),
+        ));
+        Some(Jit {
+            module,
+            done: HashMap::new(),
+            keep: Vec::new(),
+        })
     }
 }
 

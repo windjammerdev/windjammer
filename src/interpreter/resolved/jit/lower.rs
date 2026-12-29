@@ -15,15 +15,17 @@
 //! to the closure engine, which runs the remaining iterations.
 
 use super::inline_exact::Steps;
-use super::rt;
 use super::kinds::{int_ok, unsigned_repr, Class, Shape, Ty};
-use crate::interpreter::int::IntTy;
+use super::rt;
 use crate::interpreter::engine::Interpreter;
+use crate::interpreter::int::IntTy;
 use crate::interpreter::resolved::osr::{loc, Reg};
 use crate::interpreter::value::FloatTy;
 use crate::parser::{Expression, Pattern, Statement};
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{types, AbiParam, Block, Function, InstBuilder, MemFlags, SigRef, Type as CTy, Value as V};
+use cranelift_codegen::ir::{
+    types, AbiParam, Block, Function, InstBuilder, MemFlags, SigRef, Type as CTy, Value as V,
+};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use std::collections::HashMap;
 
@@ -312,12 +314,22 @@ pub(super) struct Val {
 
 impl Val {
     pub(super) fn of(v: V, ty: Ty) -> Val {
-        Val { v, ty, k: None, r32: false }
+        Val {
+            v,
+            ty,
+            k: None,
+            r32: false,
+        }
     }
 
     /// An f32 value known not to be a signalling NaN.
     pub(super) fn f32(v: V) -> Val {
-        Val { v, ty: Ty::Flt(FloatTy::F32), k: None, r32: true }
+        Val {
+            v,
+            ty: Ty::Flt(FloatTy::F32),
+            k: None,
+            r32: true,
+        }
     }
 }
 
@@ -518,23 +530,61 @@ fn lower_versioned(
     // `hoisted`/`hoistfail` count the fast/slow copies of the versioned loops; the switch is `hoist` (all three names are accepted, so the firing gate can name the counter)
     let versioning = !(it.fast_off("hoist") || it.fast_off("hoisted") || it.fast_off("hoistfail"));
     let sig = func.signature.clone();
-    let mode = if versioning { Mode::Analyze } else { Mode::Plain };
-    let (plan, info, inexact) = lower_pass(func, fctx, it, root, reg, refs, hints, ptr, mode, Info::new(), steps)?;
+    let mode = if versioning {
+        Mode::Analyze
+    } else {
+        Mode::Plain
+    };
+    let (plan, info, inexact) = lower_pass(
+        func,
+        fctx,
+        it,
+        root,
+        reg,
+        refs,
+        hints,
+        ptr,
+        mode,
+        Info::new(),
+        steps,
+    )?;
     // no call can be inlined: the unit is the one without step calls (`Steps::Off`)
     if steps == Steps::Exact && !plan.stepinl {
         return Err("no step call to inline".into());
     }
     // an inlined call that machine code can leave after a store: only a versioned copy without that exit will do
-    let kept = |plan| if inexact { Err("an inlined call can be left after it changed state".to_string()) } else { Ok(plan) };
+    let kept = |plan| {
+        if inexact {
+            Err("an inlined call can be left after it changed state".to_string())
+        } else {
+            Ok(plan)
+        }
+    };
     // a loop with hoistable vector guards (`hoist.rs::vbind_enter`; switch `nofast-vbindhoist`) also needs pass B
     let any = super::kinds::mutant(it, "vbindany");
     let vbind = !it.fast_off("vbindhoist");
-    if !versioning || !info.values().any(|l| (!l.unsafe_ && !l.rows.is_empty()) || (vbind && l.guards(any).next().is_some())) {
+    if !versioning
+        || !info.values().any(|l| {
+            (!l.unsafe_ && !l.rows.is_empty()) || (vbind && l.guards(any).next().is_some())
+        })
+    {
         return kept(plan);
     }
     let mut f2 = Function::new();
     f2.signature = sig;
-    match lower_pass(&mut f2, fctx, it, root, reg, refs, hints, ptr, Mode::Version, info, steps) {
+    match lower_pass(
+        &mut f2,
+        fctx,
+        it,
+        root,
+        reg,
+        refs,
+        hints,
+        ptr,
+        Mode::Version,
+        info,
+        steps,
+    ) {
         Ok((plan2, _, false)) if steps != Steps::Exact || plan2.stepinl => {
             *func = f2;
             Ok(plan2)
@@ -621,12 +671,15 @@ fn lower_pass(
         exact: Default::default(),
         below_zero: Vec::new(),
         lean: hints.lean,
-        pushfunnel: !it_fast_off && match root {
-            Root::Loop(s) => super::pushscan::site(s),
-            Root::Body(l) => super::pushscan::has_site(l),
-        },
+        pushfunnel: !it_fast_off
+            && match root {
+                Root::Loop(s) => super::pushscan::site(s),
+                Root::Body(l) => super::pushscan::has_site(l),
+            },
         unit_label: match root {
-            Root::Loop(Statement::While { label, .. } | Statement::For { label, .. }) => label.as_deref(),
+            Root::Loop(Statement::While { label, .. } | Statement::For { label, .. }) => {
+                label.as_deref()
+            }
             _ => None,
         },
     };
@@ -659,7 +712,13 @@ fn lower_pass(
     }
     let (ok, counter) = match root {
         Root::Body(list) => (lo.unit_body(list).is_some(), None),
-        Root::Loop(Statement::While { condition, body, .. }) => (lo.root_loop(Some(condition), body, |lo| lo.unit_loop(condition, body)).is_some(), None),
+        Root::Loop(Statement::While {
+            condition, body, ..
+        }) => (
+            lo.root_loop(Some(condition), body, |lo| lo.unit_loop(condition, body))
+                .is_some(),
+            None,
+        ),
         Root::Loop(stmt @ Statement::For { pattern, body, .. }) => {
             let ty = match refs.last() {
                 Some((_, _, Class::Scalar(Ty::Int(t)))) => *t,
@@ -697,10 +756,39 @@ fn lower_pass(
     lo.b.seal_all_blocks();
     lo.b.finalize();
     let shadow = std::mem::take(&mut lo.shadow);
-    let debug = lo.it.jit_debug.then_some(if mode == Mode::Analyze { "pass A" } else { "pass B" });
+    let debug = lo.it.jit_debug.then_some(if mode == Mode::Analyze {
+        "pass A"
+    } else {
+        "pass B"
+    });
     let base = lo.shadow_base;
-    let nbuf = if base > 0 { 2 * base + 1 } else { lo.vars.len() };
-    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, ovfelide: lo.ovfelide, boundselide: lo.bnd.elided, nextelide: lo.nextelide, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf, shadow: base, exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
+    let nbuf = if base > 0 {
+        2 * base + 1
+    } else {
+        lo.vars.len()
+    };
+    let plan = Plan {
+        live,
+        live_structs,
+        inlines: lo.inlines,
+        stepinl: lo.stepinl,
+        retinl: lo.retinl,
+        pureinl: lo.pureinl,
+        ovfelide: lo.ovfelide,
+        boundselide: lo.bnd.elided,
+        nextelide: lo.nextelide,
+        vbindhoist: lo.vbindhoist,
+        argexpr: lo.argexpr,
+        mutparam: lo.mutparam,
+        f32ops: lo.f32ops,
+        f32cell: lo.f32cell,
+        counter,
+        nbuf,
+        shadow: base,
+        exits: lo.exits,
+        stmts: lo.stmts,
+        row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect(),
+    };
     let (info, broken) = (lo.info, lo.broken || inexact);
     // mutant `dropkeptb`: pass B's prune drops the assignments' stores it keeps
     let drop_assign = mode == Mode::Version && lo.it.mutant("dropkeptb");
@@ -904,8 +992,20 @@ impl Lo<'_, '_> {
             None => self.path.clone(),
         };
         // what resuming inside the callee needs: the debug switch only (an exact inlining always resumes at the call)
-        let callee = if self.steps == Steps::All { self.callee_exit(&spills) } else { None };
-        self.exits.push(Exit { path, spills, planned, after: false, structs, poison: false, callee });
+        let callee = if self.steps == Steps::All {
+            self.callee_exit(&spills)
+        } else {
+            None
+        };
+        self.exits.push(Exit {
+            path,
+            spills,
+            planned,
+            after: false,
+            structs,
+            poison: false,
+            callee,
+        });
         let id = self.exits.len() - 1;
         if let Some(i) = &self.inl {
             if !self.it.mutant("inldirty") {
@@ -1033,7 +1133,10 @@ impl Lo<'_, '_> {
     /// the stop error. One load of the flag's address and one of the byte per iteration. The helper is called
     /// directly, not through `Lo::call`: the trap is no helper call of the fast copy (`note_call`).
     pub(super) fn poll_stop(&mut self) {
-        let at = self.b.ins().load(types::I64, MemFlags::trusted(), self.ctx, rt::STOP);
+        let at = self
+            .b
+            .ins()
+            .load(types::I64, MemFlags::trusted(), self.ctx, rt::STOP);
         // the flag is set by another thread, so its load is atomic: an ordinary one is taken for a read of memory nothing
         // here writes, and the value an enclosing loop's poll read is reused, so a loop inside it (an inlined call's) that
         // stores nothing would never see the stop. Test-only mutant `stopplain` (debug builds): the ordinary load.
@@ -1327,15 +1430,26 @@ impl Lo<'_, '_> {
     fn native_call(&self, s: S) -> Option<std::rc::Rc<crate::interpreter::resolved::osr::CallReg>> {
         // by default only the slow copy's calls of functions the fast copy inlines (`inline_exact.rs`)
         let on = match self.steps {
-            Steps::Exact => matches!(self.mode, Mode::Version | Mode::Plain) && self.reg.step_callee(s).is_some(),
+            Steps::Exact => {
+                matches!(self.mode, Mode::Version | Mode::Plain)
+                    && self.reg.step_callee(s).is_some()
+            }
             _ => self.it.jit_inline_step,
         };
         if !on || !self.frames.is_empty() || self.inl.is_some() {
             return None;
         }
-        let Statement::Expression { expr: e @ Expression::Call { .. }, .. } = s else { return None };
+        let Statement::Expression {
+            expr: e @ Expression::Call { .. },
+            ..
+        } = s
+        else {
+            return None;
+        };
         let c = self.reg.call(e)?;
-        if !crate::interpreter::resolved::compile::fn_unit_ok(&c.site.f) || self.it.fast_off("callunit") {
+        if !crate::interpreter::resolved::compile::fn_unit_ok(&c.site.f)
+            || self.it.fast_off("callunit")
+        {
             return None;
         }
         Some(c)
@@ -1511,25 +1625,49 @@ impl Lo<'_, '_> {
 
     /// A `for` unit: the counter and end arrive in the spill buffer (after the live-ins), the
     /// exclusive end already applied; reaching the end exits at the head with the counter.
-    fn unit_for(&mut self, s: S, pattern: &'static Pattern<'static>, body: &'static [S], ty: IntTy) -> Option<()> {
+    fn unit_for(
+        &mut self,
+        s: S,
+        pattern: &'static Pattern<'static>,
+        body: &'static [S],
+        ty: IntTy,
+    ) -> Option<()> {
         self.check_block(body)?;
         let t = Ty::Int(ty);
         let (c0, e0) = (self.vars.len(), self.vars.len() + 1);
-        let c0v = self.b.ins().load(types::I64, MemFlags::trusted(), self.buf, (c0 * 8) as i32);
-        let e0v = self.b.ins().load(types::I64, MemFlags::trusted(), self.buf, (e0 * 8) as i32);
+        let c0v = self
+            .b
+            .ins()
+            .load(types::I64, MemFlags::trusted(), self.buf, (c0 * 8) as i32);
+        let e0v = self
+            .b
+            .ins()
+            .load(types::I64, MemFlags::trusted(), self.buf, (e0 * 8) as i32);
         let c = self.hidden("\0counter", t, c0v);
         let e = self.hidden("\0end", t, e0v);
-        self.root_loop(None, body, |lo| lo.unit_for_once(s, pattern, body, ty, (c, e)))
+        self.root_loop(None, body, |lo| {
+            lo.unit_for_once(s, pattern, body, ty, (c, e))
+        })
     }
 
-    fn unit_for_once(&mut self, s: S, pattern: &'static Pattern<'static>, body: &'static [S], ty: IntTy, (c, e): (usize, usize)) -> Option<()> {
+    fn unit_for_once(
+        &mut self,
+        s: S,
+        pattern: &'static Pattern<'static>,
+        body: &'static [S],
+        ty: IntTy,
+        (c, e): (usize, usize),
+    ) -> Option<()> {
         let t = Ty::Int(ty);
         let head = self.b.create_block();
         self.b.ins().jump(head, &[]);
         self.b.switch_to_block(head);
         let tys0 = self.tys();
         self.poll_stop();
-        let (cv, ev) = (self.b.use_var(self.vars[c].var), self.b.use_var(self.vars[e].var));
+        let (cv, ev) = (
+            self.b.use_var(self.vars[c].var),
+            self.b.use_var(self.vars[e].var),
+        );
         let go = self.below(cv, ev, ty, false);
         let (bb, out) = (self.b.create_block(), self.b.create_block());
         self.b.ins().brif(go, bb, &[], out, &[]);

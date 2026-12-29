@@ -173,12 +173,32 @@ impl Lo<'_, '_> {
     /// `lower_expr.rs::method` lowered a runtime `len` for) and whether its value is known non-negative (proof, 3).
     /// Test-only mutants: `bndmut` (a `let mut`), `bndlen` (any value, of every slot), `bndnninit` (any value).
     pub(super) fn bnd_let(&self, s: S, len_call: Option<E>) -> LetFacts {
-        let Statement::Let { pattern, mutable, value, .. } = s else { return LetFacts { len: None, nn: false, name: "", decl: None } };
+        let Statement::Let {
+            pattern,
+            mutable,
+            value,
+            ..
+        } = s
+        else {
+            return LetFacts {
+                len: None,
+                nn: false,
+                name: "",
+                decl: None,
+            };
+        };
         let m = |n: &str| mutant(self.it, n);
         let fixed = (!*mutable && matches!(pattern, Pattern::Identifier(_))) || m("bndmut");
         let vec = match value {
-            Expression::MethodCall { object, method, arguments, type_args: None, .. }
-                if method == "len" && arguments.is_empty() && len_call.is_some_and(|o| std::ptr::eq(o, *object)) =>
+            Expression::MethodCall {
+                object,
+                method,
+                arguments,
+                type_args: None,
+                ..
+            } if method == "len"
+                && arguments.is_empty()
+                && len_call.is_some_and(|o| std::ptr::eq(o, *object)) =>
             {
                 match object {
                     Expression::Identifier { name, .. } => match self.lookup(name) {
@@ -198,16 +218,25 @@ impl Lo<'_, '_> {
             vec
         };
         let key = s as *const _ as usize;
-        let nn = self.mode == Mode::Fast && self.bnd.lets.contains(&key) && (m("bndnninit") || self.nonneg(value));
+        let nn = self.mode == Mode::Fast
+            && self.bnd.lets.contains(&key)
+            && (m("bndnninit") || self.nonneg(value));
         let decl = match pattern {
-            Pattern::Identifier(n) | Pattern::MutBinding(n) if self.decl_nn(value) => Some(n.as_str()),
+            Pattern::Identifier(n) | Pattern::MutBinding(n) if self.decl_nn(value) => {
+                Some(n.as_str())
+            }
             _ => None,
         };
         let name = match pattern {
             Pattern::Identifier(n) | Pattern::MutBinding(n) => n.as_str(),
             _ => "",
         };
-        LetFacts { len, nn, name, decl }
+        LetFacts {
+            len,
+            nn,
+            name,
+            decl,
+        }
     }
 
     /// After a `let` bound variable `id`: keep what `bnd_let` found (a length is a `usize`; `bndlen`: any integer).
@@ -224,9 +253,15 @@ impl Lo<'_, '_> {
                     // `bndinslot`: of every row view; `bndlen` and `bndslot` reach here with `bndguard`, whose compare at `P`
                     // guards their other half)
                     let m = |n: &str| mutant(self.it, n);
-                    let any = m("bndinslot") || (m("bndguard") && (slot == NO_SLOT || m("bndslot")));
+                    let any =
+                        m("bndinslot") || (m("bndguard") && (slot == NO_SLOT || m("bndslot")));
                     for h in self.hrows.iter().filter(|h| any || h.slot == slot) {
-                        self.bnd.p.push(Len { n: id, name: f.name, slot: h.slot, idx: h.idx });
+                        self.bnd.p.push(Len {
+                            n: id,
+                            name: f.name,
+                            slot: h.slot,
+                            idx: h.idx,
+                        });
                     }
                 }
             }
@@ -274,23 +309,36 @@ impl Lo<'_, '_> {
     /// At the preheader `P` of versioned loop `V` (`cond`, `body`) whose rows are `plan` (slot, shape index, shape,
     /// view offset): the facts its fast copy may use, and the compares `P` makes for them (empty: none). Test-only
     /// mutants: `bndslot`, `bndguard`, `bndnnp`.
-    pub(super) fn bnd_plan(&mut self, cond: Option<E>, body: &'static [S], plan: &[(usize, usize, i64, i32)], root: bool) -> Vec<Fact> {
+    pub(super) fn bnd_plan(
+        &mut self,
+        cond: Option<E>,
+        body: &'static [S],
+        plan: &[(usize, usize, i64, i32)],
+        root: bool,
+    ) -> Vec<Fact> {
         debug_assert!(
-            self.bnd.p.is_empty() && self.bnd.nn.is_empty() && self.bnd.lets.is_empty() && self.bnd.recs.is_empty(),
+            self.bnd.p.is_empty()
+                && self.bnd.nn.is_empty()
+                && self.bnd.lets.is_empty()
+                && self.bnd.recs.is_empty(),
             "a fast copy inside a fast copy"
         );
         let mut facts = Vec::new();
         if self.it.fast_off("boundselide") {
             return facts;
         }
-        let [or, le, any_slot, guard, nnp, alias, white, any_decl] =
-            ["bndor", "bndle", "bndslot", "bndguard", "bndnnp", "bndalias", "bndwhite", "bnddecl"].map(|n| mutant(self.it, n));
+        let [or, le, any_slot, guard, nnp, alias, white, any_decl] = [
+            "bndor", "bndle", "bndslot", "bndguard", "bndnnp", "bndalias", "bndwhite", "bnddecl",
+        ]
+        .map(|n| mutant(self.it, n));
         let mut ps = Vec::new();
         pairs(cond, body, or, le, &mut ps);
         self.bnd_lets(&ps, cond, body);
         let mut js: Vec<&'static str> = Vec::new();
         for (j, n) in ps {
-            let Some(Bind::Var(nid)) = self.lookup(n).cloned() else { continue };
+            let Some(Bind::Var(nid)) = self.lookup(n).cloned() else {
+                continue;
+            };
             let vslot = match self.bnd.len.iter().find(|(v, _)| *v == nid) {
                 Some(&(_, vslot)) => vslot,
                 // F7: a bound the unit was entered with, which nothing in the loop defines: the length of any row that `j`
@@ -323,11 +371,19 @@ impl Lo<'_, '_> {
             if !nn_ok(j, cond, body, alias, white, &mut Vec::new()) {
                 continue;
             }
-            let Some(Bind::Var(jid)) = self.lookup(j).cloned() else { continue };
-            if matches!(self.vars[jid].ty, Ty::Int(t) if !unsigned_repr(t)) && !self.bnd.nn.contains(&jid) {
+            let Some(Bind::Var(jid)) = self.lookup(j).cloned() else {
+                continue;
+            };
+            if matches!(self.vars[jid].ty, Ty::Int(t) if !unsigned_repr(t))
+                && !self.bnd.nn.contains(&jid)
+            {
                 // F6: a live-in `j` the unit declared non-negative and has only incremented since, else no compare
                 // (the unit's own loop: one that was not negative when the unit was compiled)
-                let eligible = if root { !self.below_zero.contains(&jid) } else { self.bnd.decl.iter().any(|d| d.0 == jid) };
+                let eligible = if root {
+                    !self.below_zero.contains(&jid)
+                } else {
+                    self.bnd.decl.iter().any(|d| d.0 == jid)
+                };
                 if !any_decl && !eligible {
                     continue;
                 }
@@ -354,7 +410,12 @@ impl Lo<'_, '_> {
     }
 
     /// The `let`s in `cond` and `body` that may bind an index of `ps` known non-negative (proof, 3).
-    fn bnd_lets(&mut self, ps: &[(&'static str, &'static str)], cond: Option<E>, body: &'static [S]) {
+    fn bnd_lets(
+        &mut self,
+        ps: &[(&'static str, &'static str)],
+        cond: Option<E>,
+        body: &'static [S],
+    ) {
         let [alias, white] = ["bndalias", "bndwhite"].map(|n| mutant(self.it, n));
         let mut js: Vec<&'static str> = ps.iter().map(|p| p.0).collect();
         js.sort_unstable();
@@ -373,15 +434,24 @@ impl Lo<'_, '_> {
             _ => None,
         };
         let own = |is: usize| at.map_or(is < super::inline_step::SLOTS, |at| is == at);
-        self.info.get(&(body.as_ptr() as usize)).is_some_and(|l| l.cands.iter().any(|(s, _, name, is)| *s == slot && *name == j && own(*is)))
+        self.info.get(&(body.as_ptr() as usize)).is_some_and(|l| {
+            l.cands
+                .iter()
+                .any(|(s, _, name, is)| *s == slot && *name == j && own(*is))
+        })
     }
 
     /// Is variable `n` an integer that no statement of the unit's own loop `body` defines (pass A's `LoopInfo::defs`, by
     /// walker slot)? Test-only mutant `bndfixed` (debug builds): any integer.
     fn fixed_bound(&self, body: &'static [S], n: usize) -> bool {
         let slot = self.vars[n].slot;
-        let defined = self.info.get(&(body.as_ptr() as usize)).is_none_or(|l| l.defs.contains(&slot));
-        matches!(self.vars[n].ty, Ty::Int(_)) && slot != NO_SLOT && (!defined || mutant(self.it, "bndfixed"))
+        let defined = self
+            .info
+            .get(&(body.as_ptr() as usize))
+            .is_none_or(|l| l.defs.contains(&slot));
+        matches!(self.vars[n].ty, Ty::Int(_))
+            && slot != NO_SLOT
+            && (!defined || mutant(self.it, "bndfixed"))
     }
 
     /// The conjunction of `facts` (at `P`, after the views were validated).

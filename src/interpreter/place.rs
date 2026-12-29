@@ -53,20 +53,29 @@ pub(crate) fn descend<'v>(cur: &'v mut Value, p: &Proj) -> R<&'v mut Value> {
                     .ok_or_else(|| panic_ctl("no such variant field")),
                 Payload::Tuple(vs) => {
                     let i: usize = name.parse().map_err(|_| panic_ctl("bad field"))?;
-                    vs.get_mut(i).ok_or_else(|| panic_ctl("variant field out of range"))
+                    vs.get_mut(i)
+                        .ok_or_else(|| panic_ctl("variant field out of range"))
                 }
                 _ => Err(panic_ctl("variant has no fields")),
             }
         }
         (Value::Ref(_), _) => Err(unsupported("projection through a stored reference")),
-        (v, p) => Err(panic_ctl(format!("cannot project {:?} out of {}", p, v.type_name()))),
+        (v, p) => Err(panic_ctl(format!(
+            "cannot project {:?} out of {}",
+            p,
+            v.type_name()
+        ))),
     }
 }
 
 /// Run `f` on the value at `path` inside `cur` with unique access (copy-on-write along the path). An element of a vector
 /// packed as rows has no `Value` of its own: `f` runs on the cell's value, or on the element built from its row, and
 /// what it leaves there is stored back (an error of `f` keeps what it wrote, as it does in place).
-pub(crate) fn with_path<T, F: FnOnce(&mut Value) -> R<T>>(cur: &mut Value, path: &[Proj], f: F) -> R<T> {
+pub(crate) fn with_path<T, F: FnOnce(&mut Value) -> R<T>>(
+    cur: &mut Value,
+    path: &[Proj],
+    f: F,
+) -> R<T> {
     let mut cur = cur;
     for (k, p) in path.iter().enumerate() {
         if let (Value::Vec(v), Proj::Index(i)) = (&mut *cur, p) {
@@ -105,14 +114,18 @@ impl Place {
         for (k, p) in self.path.iter().enumerate() {
             cur = match (cur, p) {
                 (Value::Vec(v), Proj::Index(i)) => match (v.rows(), v.values()) {
-                    (Some(r), _) => return *i < r.len() && r.layout().is_struct(&self.path[k + 1..]),
+                    (Some(r), _) => {
+                        return *i < r.len() && r.layout().is_struct(&self.path[k + 1..])
+                    }
                     (_, Some(xs)) if *i < xs.len() => &xs[*i],
                     _ => return false,
                 },
-                (Value::Struct(s), Proj::Field(n)) => match s.fields.iter().find(|(m, _)| **m == **n) {
-                    Some((_, x)) => x,
-                    None => return false,
-                },
+                (Value::Struct(s), Proj::Field(n)) => {
+                    match s.fields.iter().find(|(m, _)| **m == **n) {
+                        Some((_, x)) => x,
+                        None => return false,
+                    }
+                }
                 _ => return false,
             };
         }

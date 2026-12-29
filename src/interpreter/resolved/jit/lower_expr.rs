@@ -42,10 +42,23 @@ fn icc(op: BinaryOp, signed: bool) -> Option<IntCC> {
 /// A place a statement stores to: a `Vec` element, a field of one, or a field of a struct local.
 enum Target {
     Index(usize, Elem, Val),
-    IndexField(usize, Shape, Val, &'static str, Option<(usize, &'static str)>),
+    IndexField(
+        usize,
+        Shape,
+        Val,
+        &'static str,
+        Option<(usize, &'static str)>,
+    ),
     Field(usize, Shape, &'static str),
     /// `v[i].a.f`, `a` a struct field of the element: (slot, element shape, index, `a`, `f`, the index's variable).
-    Nested(usize, Shape, Val, &'static str, &'static str, Option<(usize, &'static str)>),
+    Nested(
+        usize,
+        Shape,
+        Val,
+        &'static str,
+        &'static str,
+        Option<(usize, &'static str)>,
+    ),
 }
 
 impl Lo<'_, '_> {
@@ -210,7 +223,11 @@ impl Lo<'_, '_> {
     /// `f32noround` (debug builds): rounded toward zero, so a result is one unit off whenever it should round up.
     fn narrow(&mut self, x: V) -> V {
         self.f32ops = true;
-        let x = if mutant(self.it, "f32noround") { self.chop(x) } else { x };
+        let x = if mutant(self.it, "f32noround") {
+            self.chop(x)
+        } else {
+            x
+        };
         self.b.ins().fdemote(types::F32, x)
     }
 
@@ -252,7 +269,10 @@ impl Lo<'_, '_> {
             return d;
         }
         let flags = MemFlags::new();
-        let (b, n) = (self.b.ins().bitcast(types::I64, flags, d), self.b.ins().bitcast(types::I32, flags, x));
+        let (b, n) = (
+            self.b.ins().bitcast(types::I64, flags, d),
+            self.b.ins().bitcast(types::I32, flags, x),
+        );
         let n = self.b.ins().uextend(types::I64, n);
         let q = self.b.ins().ishl_imm(n, 29);
         let q = self.b.ins().band_imm(q, 1i64 << 51);
@@ -267,7 +287,10 @@ impl Lo<'_, '_> {
     pub(super) fn exact32(&mut self, d: V, n: V) -> V {
         let back = self.b.ins().fpromote(types::F64, n);
         let flags = MemFlags::new();
-        let (a, b) = (self.b.ins().bitcast(types::I64, flags, back), self.b.ins().bitcast(types::I64, flags, d));
+        let (a, b) = (
+            self.b.ins().bitcast(types::I64, flags, back),
+            self.b.ins().bitcast(types::I64, flags, d),
+        );
         self.b.ins().icmp(IntCC::Equal, a, b)
     }
 
@@ -276,7 +299,9 @@ impl Lo<'_, '_> {
         let n = self.b.ins().bitcast(types::I32, MemFlags::new(), x);
         let n = self.b.ins().band_imm(n, 0x7fff_ffff);
         let k = self.b.ins().iadd_imm(n, -0x7f80_0001);
-        self.b.ins().icmp_imm(IntCC::UnsignedGreaterThanOrEqual, k, 0x003f_ffff)
+        self.b
+            .ins()
+            .icmp_imm(IntCC::UnsignedGreaterThanOrEqual, k, 0x003f_ffff)
     }
 
     /// An operand of an f32 operation: an f32 as it is, an open literal's f64 rounded once (`ops::float_binary`).
@@ -329,7 +354,11 @@ impl Lo<'_, '_> {
             // literal the compiled program types f32
             let m = |n: &str| mutant(self.it, n);
             let keep = m("f32endround");
-            if keep || m("f32nofold") || (is_cmp(op) && m("f32litcmp")) || (!is_cmp(op) && m("f32operand")) {
+            if keep
+                || m("f32nofold")
+                || (is_cmp(op) && m("f32litcmp"))
+                || (!is_cmp(op) && m("f32operand"))
+            {
                 let (a, b) = (self.wide32(x), self.wide32(y));
                 let r = self.float_op(op, a, b)?;
                 if r.ty == Ty::Bool {
@@ -342,10 +371,17 @@ impl Lo<'_, '_> {
                 return Some(Val::f32(n));
             }
         }
-        let (a, b) = if t == FloatTy::F32 { (self.operand32(x), self.operand32(y)) } else { (x.v, y.v) };
+        let (a, b) = if t == FloatTy::F32 {
+            (self.operand32(x), self.operand32(y))
+        } else {
+            (x.v, y.v)
+        };
         if t == FloatTy::F32 && op == BinaryOp::Mod {
             // the remainder of two f32s is an f32: computed on the carriers, as the walker does
-            let (a, b) = (self.b.ins().fpromote(types::F64, a), self.b.ins().fpromote(types::F64, b));
+            let (a, b) = (
+                self.b.ins().fpromote(types::F64, a),
+                self.b.ins().fpromote(types::F64, b),
+            );
             let r = self.float_op(op, a, b)?;
             return Some(Val::f32(self.narrow(r.v)));
         }
@@ -354,12 +390,22 @@ impl Lo<'_, '_> {
             r = Val::f32(r.v);
             if mutant(self.it, "f32noround") {
                 // the result in f64, rounded toward zero instead of to the nearest f32
-                let (a, b) = (self.b.ins().fpromote(types::F64, a), self.b.ins().fpromote(types::F64, b));
+                let (a, b) = (
+                    self.b.ins().fpromote(types::F64, a),
+                    self.b.ins().fpromote(types::F64, b),
+                );
                 let w = self.float_op(op, a, b)?;
                 r = Val::f32(self.narrow(w.v));
             }
         }
-        Some(if r.ty == Ty::Bool { r } else { Val { ty: Ty::Flt(t), ..r } })
+        Some(if r.ty == Ty::Bool {
+            r
+        } else {
+            Val {
+                ty: Ty::Flt(t),
+                ..r
+            }
+        })
     }
 
     /// `x op y` on two floats of one width (a comparison gives a bool).
@@ -636,7 +682,10 @@ impl Lo<'_, '_> {
         }
         match type_is_float(&ty) {
             Some(FloatTy::F64) => Some(match v.ty {
-                Ty::Int(IntTy::Lit) => Val::of(self.b.ins().fcvt_from_sint(types::F64, v.v), Ty::Flt(FloatTy::F64)),
+                Ty::Int(IntTy::Lit) => Val::of(
+                    self.b.ins().fcvt_from_sint(types::F64, v.v),
+                    Ty::Flt(FloatTy::F64),
+                ),
                 // the walker relabels the carrier
                 Ty::Flt(FloatTy::F32) => Val::of(self.carrier(v.v, v.r32), Ty::Flt(FloatTy::F64)),
                 Ty::Flt(_) => Val::of(v.v, Ty::Flt(FloatTy::F64)),
@@ -694,7 +743,14 @@ impl Lo<'_, '_> {
         let f32 = t == FloatTy::F32;
         let r = match method {
             "sqrt" => self.b.ins().sqrt(v.v),
-            "abs" => return Some(Val { v: self.b.ins().fabs(v.v), ty: v.ty, k: None, r32: v.r32 }),
+            "abs" => {
+                return Some(Val {
+                    v: self.b.ins().fabs(v.v),
+                    ty: v.ty,
+                    k: None,
+                    r32: v.r32,
+                })
+            }
             "floor" => self.b.ins().floor(v.v),
             "ceil" => self.b.ins().ceil(v.v),
             "trunc" => self.b.ins().trunc(v.v),
@@ -712,7 +768,12 @@ impl Lo<'_, '_> {
             _ => return None,
         };
         // an f32 `sqrt` rounds once, as the walker's f64 one and its rounding do (f32-scalars.md); the others are exact
-        Some(Val { v: r, ty: v.ty, k: None, r32: f32 })
+        Some(Val {
+            v: r,
+            ty: v.ty,
+            k: None,
+            r32: f32,
+        })
     }
 
     /// An expression statement: `v.push(x)` on a `Vec` local, `m.insert(k, x)` on a map local.
@@ -846,10 +907,32 @@ impl Lo<'_, '_> {
                 // the helper's value is whatever the walker holds: a cell that holds no f32 leaves the loop (`kinds::bits`);
                 // its arguments are made where it is called, so an access through a view carries none of them
                 let helper = |lo: &mut Self| {
-                    let a = [*slot as i64, code(i.ty), f.as_ptr() as i64, f.len() as i64, hint as i64, id, code(ty)].map(|c| lo.k(c));
-                    Some(lo.call("index_field_get", rt::index_field_get as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], a[5], a[6]], false, true))
+                    let a = [
+                        *slot as i64,
+                        code(i.ty),
+                        f.as_ptr() as i64,
+                        f.len() as i64,
+                        hint as i64,
+                        id,
+                        code(ty),
+                    ]
+                    .map(|c| lo.k(c));
+                    Some(lo.call(
+                        "index_field_get",
+                        rt::index_field_get as *const () as usize,
+                        &[a[0], i.v, a[1], a[2], a[3], a[4], a[5], a[6]],
+                        false,
+                        true,
+                    ))
                 };
-                let row = Row { slot: *slot, shape, hint, ty, index: *var, nest: None };
+                let row = Row {
+                    slot: *slot,
+                    shape,
+                    hint,
+                    ty,
+                    index: *var,
+                    nest: None,
+                };
                 if self.row_ok(&row) {
                     return self.row_value(&row, i, helper);
                 }
@@ -860,10 +943,31 @@ impl Lo<'_, '_> {
                 let idx = self.row_shape(*slot, shape);
                 let plan = &*self.row_shapes[idx].1 as *const rows::RowPlan as i64;
                 let helper = |lo: &mut Self| {
-                    let a = [*slot as i64, code(i.ty), plan, j as i64, hint as i64, code(ty)].map(|c| lo.k(c));
-                    Some(lo.call("index_nested_get", rt::index_nested_get as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], a[5]], false, true))
+                    let a = [
+                        *slot as i64,
+                        code(i.ty),
+                        plan,
+                        j as i64,
+                        hint as i64,
+                        code(ty),
+                    ]
+                    .map(|c| lo.k(c));
+                    Some(lo.call(
+                        "index_nested_get",
+                        rt::index_nested_get as *const () as usize,
+                        &[a[0], i.v, a[1], a[2], a[3], a[4], a[5]],
+                        false,
+                        true,
+                    ))
                 };
-                let row = Row { slot: *slot, shape, hint: self.nested_hint(shape, j, hint), ty, index: *var, nest: Some(j) };
+                let row = Row {
+                    slot: *slot,
+                    shape,
+                    hint: self.nested_hint(shape, j, hint),
+                    ty,
+                    index: *var,
+                    nest: Some(j),
+                };
                 if self.row_ok(&row) {
                     return self.row_value(&row, i, helper);
                 }
@@ -883,7 +987,12 @@ impl Lo<'_, '_> {
 
     /// `row`'s field of element `i`, through its view (`lower_rows.rs`). An f32 cell is used as it is loaded: no rounding
     /// (the counter `f32cellround`; docs/design/interp-soundness/f32-cell-rounded.md).
-    fn row_value(&mut self, row: &Row, i: &Val, helper: impl FnOnce(&mut Self) -> Option<V>) -> Option<Val> {
+    fn row_value(
+        &mut self,
+        row: &Row,
+        i: &Val,
+        helper: impl FnOnce(&mut Self) -> Option<V>,
+    ) -> Option<Val> {
         let mut v = self.row_load(row, i, helper)?;
         let f32 = row.ty == Ty::Flt(FloatTy::F32);
         self.f32ops |= f32;
@@ -927,7 +1036,13 @@ impl Lo<'_, '_> {
                     Some(size) => self.view_store(*slot, i, x, bits, size),
                     None => {
                         let a = [*slot as i64, code(i.ty)].map(|c| self.k(c));
-                        self.call("index_set", rt::index_set as *const () as usize, &[a[0], i.v, a[1], bits, xt], false, true);
+                        self.call(
+                            "index_set",
+                            rt::index_set as *const () as usize,
+                            &[a[0], i.v, a[1], bits, xt],
+                            false,
+                            true,
+                        );
                     }
                 }
             }
@@ -936,11 +1051,34 @@ impl Lo<'_, '_> {
                 let id = shape.fields[hint].0.as_ptr() as i64;
                 let helper = |lo: &mut Self| {
                     let (bits, xt) = arg(lo);
-                    let a = [*slot as i64, code(i.ty), f.as_ptr() as i64, f.len() as i64, hint as i64, id].map(|c| lo.k(c));
-                    lo.call("index_field_set", rt::index_field_set as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], a[5], bits, xt], false, true);
+                    let a = [
+                        *slot as i64,
+                        code(i.ty),
+                        f.as_ptr() as i64,
+                        f.len() as i64,
+                        hint as i64,
+                        id,
+                    ]
+                    .map(|c| lo.k(c));
+                    lo.call(
+                        "index_field_set",
+                        rt::index_field_set as *const () as usize,
+                        &[a[0], i.v, a[1], a[2], a[3], a[4], a[5], bits, xt],
+                        false,
+                        true,
+                    );
                 };
-                match shape.fields[hint].1.map(|ty| Row { slot: *slot, shape, hint, ty, index: *var, nest: None }) {
-                    Some(row) if self.row_store_ok(&row, x.ty) => self.row_store(&row, i, x, helper)?,
+                match shape.fields[hint].1.map(|ty| Row {
+                    slot: *slot,
+                    shape,
+                    hint,
+                    ty,
+                    index: *var,
+                    nest: None,
+                }) {
+                    Some(row) if self.row_store_ok(&row, x.ty) => {
+                        self.row_store(&row, i, x, helper)?
+                    }
                     _ => helper(self),
                 }
             }
@@ -950,10 +1088,24 @@ impl Lo<'_, '_> {
                 let plan = &*self.row_shapes[idx].1 as *const rows::RowPlan as i64;
                 let helper = |lo: &mut Self| {
                     let (bits, xt) = arg(lo);
-                    let a = [*slot as i64, code(i.ty), plan, j as i64, hint as i64].map(|c| lo.k(c));
-                    lo.call("index_nested_set", rt::index_nested_set as *const () as usize, &[a[0], i.v, a[1], a[2], a[3], a[4], bits, xt], false, true);
+                    let a =
+                        [*slot as i64, code(i.ty), plan, j as i64, hint as i64].map(|c| lo.k(c));
+                    lo.call(
+                        "index_nested_set",
+                        rt::index_nested_set as *const () as usize,
+                        &[a[0], i.v, a[1], a[2], a[3], a[4], bits, xt],
+                        false,
+                        true,
+                    );
                 };
-                let row = Row { slot: *slot, shape, hint: self.nested_hint(shape, j, hint), ty, index: *var, nest: Some(j) };
+                let row = Row {
+                    slot: *slot,
+                    shape,
+                    hint: self.nested_hint(shape, j, hint),
+                    ty,
+                    index: *var,
+                    nest: Some(j),
+                };
                 if self.row_store_ok(&row, x.ty) {
                     self.row_store(&row, i, x, helper)?
                 } else {
@@ -964,8 +1116,21 @@ impl Lo<'_, '_> {
                 let hint = shape.fields.iter().position(|(n, _)| &**n == *f)?;
                 let id = shape.fields[hint].0.as_ptr() as i64;
                 let (bits, xt) = arg(self);
-                let a = [*slot as i64, f.as_ptr() as i64, f.len() as i64, hint as i64, id].map(|c| self.k(c));
-                self.call("field_set", rt::field_set as *const () as usize, &[a[0], a[1], a[2], a[3], a[4], bits, xt], false, true);
+                let a = [
+                    *slot as i64,
+                    f.as_ptr() as i64,
+                    f.len() as i64,
+                    hint as i64,
+                    id,
+                ]
+                .map(|c| self.k(c));
+                self.call(
+                    "field_set",
+                    rt::field_set as *const () as usize,
+                    &[a[0], a[1], a[2], a[3], a[4], bits, xt],
+                    false,
+                    true,
+                );
             }
         }
         Some(())
@@ -992,17 +1157,28 @@ impl Lo<'_, '_> {
         let len = self.b.ins().load(types::I64, flags, self.ctx, at + 16);
         // a read view's key has `READ_VIEW` set: the same view, readable but not writable
         let key = self.b.ins().band_imm(key, !rt::READ_VIEW);
-        let same = self.b.ins().icmp_imm(IntCC::Equal, key, rt::view_key(slot, ty));
+        let same = self
+            .b
+            .ins()
+            .icmp_imm(IntCC::Equal, key, rt::view_key(slot, ty));
         // unsigned: a negative index is out of bounds
         let inside = self.b.ins().icmp(IntCC::UnsignedLessThan, i.v, len);
         let hit = self.b.ins().band(same, inside);
-        let (fast, slow, join) = (self.b.create_block(), self.b.create_block(), self.b.create_block());
+        let (fast, slow, join) = (
+            self.b.create_block(),
+            self.b.create_block(),
+            self.b.create_block(),
+        );
         let r = self.b.append_block_param(join, super::lower::cty(ty));
         self.b.ins().brif(hit, fast, &[], slow, &[]);
         self.b.switch_to_block(fast);
         self.b.seal_block(fast);
         // test-only mutant `viewreadidx` (debug builds): every element read at index 0 (inside the vector)
-        let k = if mutant(self.it, "viewreadidx") { self.b.ins().iconst(types::I64, 0) } else { i.v };
+        let k = if mutant(self.it, "viewreadidx") {
+            self.b.ins().iconst(types::I64, 0)
+        } else {
+            i.v
+        };
         let off = self.b.ins().imul_imm(k, size);
         let addr = self.b.ins().iadd(ptr, off);
         let (x, exact) = match ty {
@@ -1013,9 +1189,15 @@ impl Lo<'_, '_> {
                 let n = self.b.ins().fdemote(types::F32, d);
                 (n, Some(self.exact32(d, n)))
             }
-            ty => (self.b.ins().load(super::lower::cty(ty), flags, addr, 0), None),
+            ty => (
+                self.b.ins().load(super::lower::cty(ty), flags, addr, 0),
+                None,
+            ),
         };
-        let n = self.b.ins().load(types::I64, flags, self.ctx, rt::VIEW_READS);
+        let n = self
+            .b
+            .ins()
+            .load(types::I64, flags, self.ctx, rt::VIEW_READS);
         let n = self.b.ins().iadd_imm(n, 1);
         self.b.ins().store(flags, n, self.ctx, rt::VIEW_READS);
         match exact {
