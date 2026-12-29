@@ -28,8 +28,14 @@ impl<'ast> CodeGenerator<'ast> {
     pub(in crate::codegen::rust) fn infer_type_name(&self, expr: &Expression) -> Option<String> {
         // A method's receiver has the type the declarations give it (an element, a match's binding).
         let at = expr as *const Expression as usize;
-        let declared = self.receiver_types.get(&at).cloned();
-        declared.or_else(|| self.type_name_by_form(expr))
+        let Some(declared) = self.receiver_types.get(&at) else {
+            return self.type_name_by_form(expr);
+        };
+        // The declaration may write the module too (`m: a::Map`), which tells the program's `Map` from std's.
+        let written = self.type_name_by_form(expr);
+        let with_module =
+            written.filter(|w| w.rsplit_once("::").is_some_and(|(_, t)| t == declared));
+        with_module.or_else(|| Some(declared.clone()))
     }
 
     fn type_name_by_form(&self, expr: &Expression) -> Option<String> {
