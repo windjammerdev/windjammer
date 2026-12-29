@@ -121,8 +121,8 @@ fn said(cargo_output: &str, keep: impl Fn(&str) -> bool) -> Vec<String> {
     kept.filter_map(|m| m.rendered).collect()
 }
 
-/// The file of an error's primary place when the compiler wrote it for this program: it has a line map, or it begins as
-/// the module roots the build writes do, or a `.wj` file of the program generates it.
+/// The file of an error's primary place when the compiler wrote it for this program: it is in the generated crate and has
+/// a line map, or begins as the module roots the build writes do, or a `.wj` file of the program generates it.
 fn generated_file(built: &Built<'_>, error: &WindjammerDiagnostic) -> Option<PathBuf> {
     let named = Path::new(
         &error
@@ -149,7 +149,9 @@ fn generated_file(built: &Built<'_>, error: &WindjammerDiagnostic) -> Option<Pat
         let wj = inside.with_extension("wj");
         built.root().join(&wj).is_file() || built.root().join("src").join(&wj).is_file()
     };
-    (map_of(&file).is_file() || root_file() || from_source()).then_some(file)
+    // a library crate names its files relative to its own directory: `src/lib.rs` there is not ours
+    let ours = file.is_file() && (map_of(&file).is_file() || root_file() || from_source());
+    ours.then_some(file)
 }
 
 fn map_of(rust_file: &Path) -> PathBuf {
