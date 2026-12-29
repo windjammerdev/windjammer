@@ -550,39 +550,43 @@ impl<'ast> CodeGenerator<'ast> {
                 })
             };
             if narrow_unsigned(left) && right_is_usize {
-                left_str = format!("{left_str} as usize");
+                left_str = format!("{} as usize", self.cast_source_operand(op, left, &left_str, false, parent_is_cmp));
                 skip_mixed_int_promotion = true;
             } else if narrow_unsigned(right) && left_is_usize {
-                right_str = format!("{right_str} as usize");
+                right_str = format!("{} as usize", self.cast_source_operand(op, right, &right_str, true, parent_is_cmp));
                 skip_mixed_int_promotion = true;
             } else if !skip_mixed_int_promotion && right_is_usize && !left_is_usize {
                 // Skip when loop-scan already chose `i as usize` vs bare `.len()`.
                 if let Some(width) = self.expression_narrow_signed_width_for_len_compare(left) {
-                    right_str = format!("({right_str} as {width})");
+                    right_str = format!("({} as {width})", self.cast_source_operand(op, right, &right_str, true, parent_is_cmp));
                     skip_mixed_int_promotion = true;
                 } else if let Some(width) = self.expression_unsigned_width_for_len_cast(left) {
-                    right_str = format!("({right_str} as {width})");
+                    right_str = format!("({} as {width})", self.cast_source_operand(op, right, &right_str, true, parent_is_cmp));
                     skip_mixed_int_promotion = true;
                 }
             } else if !skip_mixed_int_promotion && left_is_usize && !right_is_usize {
                 if let Some(width) = self.expression_narrow_signed_width_for_len_compare(right) {
-                    left_str = format!("({left_str} as {width})");
+                    left_str = format!("({} as {width})", self.cast_source_operand(op, left, &left_str, false, parent_is_cmp));
                     skip_mixed_int_promotion = true;
                 } else if let Some(width) = self.expression_unsigned_width_for_len_cast(right) {
-                    left_str = format!("({left_str} as {width})");
+                    left_str = format!("({} as {width})", self.cast_source_operand(op, left, &left_str, false, parent_is_cmp));
                     skip_mixed_int_promotion = true;
                 }
             }
         }
 
         if usize_signed_int_cast_will_apply && !skip_mixed_int_promotion {
+            // The cast covers the whole operand: `as` binds tighter than every binary operator, so a compound
+            // operand (`3 * v.len()`) is parenthesized first, decided from the operand's AST.
             if left_is_usize {
+                let source = self.cast_source_operand(op, left, &left_str, false, parent_is_cmp);
                 (left_str, right_str) = super::type_casting::cast_for_usize_binary_op(
-                    &left_str, &right_str, true, false,
+                    &source, &right_str, true, false,
                 );
             } else {
+                let source = self.cast_source_operand(op, right, &right_str, true, parent_is_cmp);
                 (left_str, right_str) = super::type_casting::cast_for_usize_binary_op(
-                    &left_str, &right_str, false, true,
+                    &left_str, &source, false, true,
                 );
             }
         }
@@ -1303,6 +1307,18 @@ impl<'ast> CodeGenerator<'ast> {
             operators::binary_operand_needs_parens(op, child, is_right, parent_is_cmp);
         let text = self.generate_expression(operand);
         if needs_parens { format!("({text})") } else { text }
+    }
+
+    /// `text` (the operand as `generate_binary_operand` emitted it) made safe as the source of an `as` cast. `as`
+    /// binds tighter than every binary operator, so a binary operand that was emitted without its own parentheses
+    /// is wrapped; without this, `x <= 3 * v.len()` cast to `i64` reads `3 * v.len() as i64` and casts only `v.len()`.
+    /// Decided from the operand's AST and the same precedence rule the operand used, never from the emitted text.
+    fn cast_source_operand(&self, op: &BinaryOp, operand: &Expression<'ast>, text: &str, is_right: bool, parent_is_cmp: bool) -> String {
+        if operators::cast_source_needs_parens(op, operand, is_right, parent_is_cmp) {
+            format!("({text})")
+        } else {
+            text.to_string()
+        }
     }
 }
 
