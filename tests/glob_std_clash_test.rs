@@ -341,3 +341,63 @@ fn control_a_prelude_name_a_std_glob_declares_is_not_offered_by_it() {
     let (ok, out) = wj(dir.path(), &["check", "main.wj"]);
     assert!(ok && !out.contains("WJ0215"), "{out}");
 }
+
+/// The std type table also lists `io`'s functions and `time`'s constant `UNIX_EPOCH`: they are values, so a value use two
+/// globs offer them to is refused (must fail at 2aeb709d, which took every name of that table for a type and dropped
+/// them for a value use, so `read_to_string` silently meant `std::fs`'s).
+#[test]
+fn a_function_or_constant_the_std_type_table_lists_is_still_a_value() {
+    let function = "use std::fs::*\nuse std::io::*\n\nfn main() {\n    let s = read_to_string(\"x.txt\")\n    println(\"${s.is_ok()}\")\n}\n";
+    assert_use_refused(
+        function,
+        "main.wj:5",
+        &["std::fs::read_to_string", "std::io::read_to_string"],
+    );
+    let constant = "mod clock {\n    pub const UNIX_EPOCH: int = 0\n}\n\nuse clock::*\nuse std::time::*\n\nfn main() {\n    println(\"${UNIX_EPOCH}\")\n}\n";
+    assert_use_refused(
+        constant,
+        "main.wj:9",
+        &["clock::UNIX_EPOCH", "std::time::UNIX_EPOCH"],
+    );
+}
+
+/// A return type, a `let` annotation and a type argument (`Holder<Value>`) are uses: `models::*` and `std::json::*` both offer `Value`
+/// (must fail with those positions not recorded).
+#[test]
+fn a_return_type_annotation_and_type_argument_two_globs_offer_are_refused() {
+    let models = "mod models {\n    pub struct Value {\n        pub n: int,\n    }\n\n    pub fn make() -> Value {\n        Value { n: 1 }\n    }\n}\n\nuse models::make\nuse models::*\nuse std::json::*\n\n";
+    let ret = format!("{models}fn get() -> Value {{\n    make()\n}}\n\nfn main() {{\n    println(\"${{get().n}}\")\n}}\n");
+    assert_use_refused(&ret, "main.wj:15", &["models::Value", "std::json::Value"]);
+    let annotation = format!("{models}fn main() {{\n    let v: int = make().n\n    let w: Value = make()\n    println(\"${{v + w.n}}\")\n}}\n");
+    assert_use_refused(
+        &annotation,
+        "main.wj:17",
+        &["models::Value", "std::json::Value"],
+    );
+    // a parameterized type, not `Vec<..>` (its own `Type` variant): the argument is the only use
+    let argument = "mod boxes {\n    pub struct Holder<T> {\n        pub item: T,\n    }\n}\n\nmod models {\n    pub struct Value {\n        pub n: int,\n    }\n}\n\nuse boxes::Holder\nuse models::*\nuse std::json::*\n\nfn count(h: Holder<Value>) -> int {\n    1\n}\n\nfn main() {\n    println(\"ok\")\n}\n";
+    assert_use_refused(
+        argument,
+        "main.wj:17",
+        &["models::Value", "std::json::Value"],
+    );
+}
+
+/// A variant written in a `let`, `let`-`else` or `for` pattern is a use: `Color::*` and `Shade::*` both offer `Red`
+/// (must fail with those patterns not recorded).
+#[test]
+fn a_variant_two_globs_offer_is_refused_in_let_and_for_patterns() {
+    let paint = "mod paint {\n    pub enum Color {\n        Red(int),\n        Blue,\n    }\n\n    pub enum Shade {\n        Red(int),\n        Pale,\n    }\n}\n\nuse paint::Color::*\nuse paint::Shade::*\nuse paint::Color\n\n";
+    let let_else = format!("{paint}fn main() {{\n    let c = Color::Blue\n    let Red(n) = c else {{\n        return\n    }}\n    println(\"${{n}}\")\n}}\n");
+    assert_use_refused(
+        &let_else,
+        "main.wj:19",
+        &["paint::Color::Red", "paint::Shade::Red"],
+    );
+    let for_loop = format!("{paint}fn main() {{\n    let cs = vec![(Color::Blue, 1)]\n    for (Red(n), k) in cs {{\n        println(\"${{n + k}}\")\n    }}\n}}\n");
+    assert_use_refused(
+        &for_loop,
+        "main.wj:19",
+        &["paint::Color::Red", "paint::Shade::Red"],
+    );
+}

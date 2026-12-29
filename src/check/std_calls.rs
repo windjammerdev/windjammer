@@ -243,14 +243,22 @@ fn glob_use_clashes(lookups: &Lookups<'_, '_>, parsed: &[&Parsed], out: &mut Vec
     }
 }
 
-/// Every name `std::<module>` declares, with its namespace: functions are values, types types, other items either.
+/// Every name `std::<module>` declares, with its namespace: functions and the type table's functions and constants are
+/// values, its types types, other items either.
 fn std_declared(module: &str) -> Vec<resolve::StdName> {
     let types = std_modules::types(module).unwrap_or_default();
     let mut names: Vec<resolve::StdName> = std_functions::module(module)
         .unwrap_or_default()
         .iter()
         .map(|n| (n.to_string(), Some(Ns::Value)))
-        .chain(types.iter().map(|n| (n.to_string(), Some(Ns::Type))))
+        .chain(types.iter().map(|n| {
+            let ns = if std_modules::declares_value(module, n) {
+                Ns::Value
+            } else {
+                Ns::Type
+            };
+            (n.to_string(), Some(ns))
+        }))
         .chain(
             std_functions::items(module)
                 .unwrap_or_default()
