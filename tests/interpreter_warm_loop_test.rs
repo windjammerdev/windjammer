@@ -123,9 +123,15 @@ mod timed {
         secs(u.ru_utime) + secs(u.ru_stime)
     }
 
+    /// `RUSAGE_CHILDREN` counts every child the test process has waited for, so a run of one test
+    /// would also count the runs of another test that end inside its window. Only one test runs
+    /// its children at a time.
+    static CHILDREN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// Edit the last source file of `dir` that is no test, then run its interpreted suite, as `r4.py::warm_loop` does.
     /// The least CPU time of the runs after the first.
     fn warm_loop(dir: &Path) -> f64 {
+        let _one_at_a_time = CHILDREN.lock().unwrap_or_else(|e| e.into_inner());
         let edited = wj_files(dir)
             .into_iter()
             .rfind(|p| !p.to_string_lossy().ends_with("_test.wj"))
