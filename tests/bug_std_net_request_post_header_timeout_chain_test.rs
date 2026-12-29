@@ -30,8 +30,8 @@ fn assert_native_net_post_chain(generated: &str) {
         "must emit Request::post; got:\n{generated}"
     );
     assert!(
-        generated.contains(".header("),
-        "must emit .header(...); got:\n{generated}"
+        generated.contains(".header(String::from(\"Content-Type\"), String::from(\"application/json\"))"),
+        "std::net's `header` takes owned text, whatever std::http's method of that name takes; got:\n{generated}"
     );
     assert!(
         generated.contains(".timeout("),

@@ -39,9 +39,13 @@ impl<'ast> Analyzer<'ast> {
             ReceiverType::Core(t) => receiver_name(t),
             ReceiverType::Open(way) => receiver_name(&pointed_at(self.open_type(way, registry)?)),
         };
+        let keyed = |name: &String| {
+            let path = self.imported_paths.get(name);
+            !path.is_some_and(|p| registry.std_type_shares_its_key(p))
+        };
         let known = self.call_facts.receivers.iter();
         known
-            .filter_map(|(at, ty)| Some((*at, named(ty.as_ref()?)?)))
+            .filter_map(|(at, ty)| Some((*at, named(ty.as_ref()?).filter(keyed)?)))
             .collect()
     }
 
