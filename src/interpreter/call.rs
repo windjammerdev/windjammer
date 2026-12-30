@@ -322,6 +322,9 @@ impl Interpreter {
                 let site = function as *const Expression<'static> as usize;
                 if let Some(f) = self.call_cache.get(&site).cloned() {
                     let args = self.eval_args(arguments, Some(&f), false)?;
+                    // the moves `call_named` notes on the first call: an owned argument is the callee's to drop
+                    let offset = usize::from(f.params.first().is_some_and(|p| p.name == "self"));
+                    self.prepare_arg_moves(&f, arguments, offset);
                     return self.call_func_g(&f, args, None, &[], expected);
                 }
                 if let Some(intr) = self.intrinsic_for_call(name) {
