@@ -184,3 +184,40 @@ pub fn show() -> i32 {
         "render::draw_label is not extern; the ffi homonym must not vote. Got:\n{generated}"
     );
 }
+
+/// A qualified call with no declaration under its own key (`ffi::draw_label`) is not extern because another
+/// module's `render::draw_label` is: it is a plain call, neither `unsafe` nor with an FFI conversion.
+#[test]
+fn a_qualified_call_matched_under_another_modules_key_follows_the_declared_extern() {
+    let source = r#"
+pub fn show() -> i32 {
+    ffi::draw_label("hello")
+}
+"#;
+    let generated = compile_with(
+        source,
+        &[("render::draw_label", text_fn_sig("draw_label", true, None))],
+    );
+    assert!(
+        !generated.contains("unsafe") && !generated.contains("string_to_ffi"),
+        "another module's extern homonym does not make this call extern. Got:\n{generated}"
+    );
+}
+
+/// The same shape with a non-extern declaration is a plain call: no `unsafe`, no FFI conversion.
+#[test]
+fn a_qualified_call_matched_under_another_modules_key_follows_a_non_extern_declaration() {
+    let source = r#"
+pub fn show() -> i32 {
+    ffi::draw_label("hello")
+}
+"#;
+    let generated = compile_with(
+        source,
+        &[("render::draw_label", text_fn_sig("draw_label", false, None))],
+    );
+    assert!(
+        !generated.contains("unsafe") && !generated.contains("string_to_ffi"),
+        "a non-extern declaration makes a plain call. Got:\n{generated}"
+    );
+}

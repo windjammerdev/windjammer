@@ -512,11 +512,30 @@ fn signature_lookup_for_call<'ast>(
 }
 
 /// Extern detection: the resolved signature is authoritative. Only an unresolved call consults the extern names.
-fn resolve_is_extern_call(
-    gen: &CodeGenerator<'_>,
+fn resolve_is_extern_call<'ast>(
+    gen: &CodeGenerator<'ast>,
     func_name: &str,
+    function: &Expression<'ast>,
     signature: &Option<crate::analyzer::FunctionSignature>,
 ) -> bool {
+    // A module-qualified call (`ffi::draw_label`) is extern exactly when the declaration it names is. That
+    // declaration is the exact qualified key (the resolver's path when it bound the call, else the call's own
+    // `mod::fn` path); a same-named function of another module, a bare key or the bare extern-name set never
+    // votes. Without an exact key the call is unresolved and not extern, unless its module is an ffi module
+    // (`use engine::ffi::input`) or the extern is declared in a child module of the qualifier.
+    if func_name.contains("::")
+        && !crate::codegen::rust::call_signature_resolution::is_type_qualified_associated_call(
+            func_name,
+        )
+    {
+        let key = gen.resolved_callee_path(function).unwrap_or(func_name);
+        if let Some(sig) = gen.get_signature_with_global(key) {
+            return sig.is_extern;
+        }
+        let module_prefix = func_name.split("::").next().unwrap_or("");
+        return gen.child_module_extern_path(func_name).is_some()
+            || (!module_prefix.is_empty() && gen.ffi_module_aliases.contains(module_prefix));
+    }
     if let Some(ref sig) = signature {
         sig.is_extern
     } else if func_name.contains("::") {
@@ -946,7 +965,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         }
     }
 
-    let is_extern_call = resolve_is_extern_call(gen, func_name, &signature);
+    let is_extern_call = resolve_is_extern_call(gen, func_name, function, &signature);
 
     let mut args: Vec<String> = super::argument_generation::collect_regular_function_arguments(
         gen,
