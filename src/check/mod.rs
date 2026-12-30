@@ -24,6 +24,7 @@ mod project;
 mod rust_calls;
 mod rust_surface_health;
 mod for_iterable;
+mod gpu_bytes;
 mod internal_std;
 mod match_variants;
 pub mod run_cache;
@@ -265,6 +266,17 @@ fn std_names(program: &Program, modules: bool, paths: bool) -> Checked {
 /// The `WJ0210` diagnostics (a `for` loop over a value that is not iterable), exactly as `wj check` reports them.
 fn for_iterable(program: &Program) -> Checked {
     program.checked(silent(|| finish(project::for_iterable_only(&program.root, &parse_all(&program.sources)))))
+}
+
+/// The `@derive(GpuBytes)` diagnostics (a field the derive does not allow, a second `to_bytes`), exactly as `wj check`
+/// reports them.
+fn gpu_bytes(program: &Program) -> Checked {
+    program.checked(silent(|| {
+        finish(project::gpu_bytes_only(
+            &program.root,
+            &parse_all(&program.sources),
+        ))
+    }))
 }
 
 /// The `WJ0035` diagnostics (an iterator used as a list), exactly as `wj check` reports them.

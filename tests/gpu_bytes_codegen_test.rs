@@ -13,11 +13,13 @@
 #[path = "common/test_utils.rs"]
 mod test_utils;
 
-// Structs are `pub` on purpose: the host engine calls to_bytes() across modules for GPU upload, and the
-// optimizer (PASSES.md P7 dead_helpers) legitimately drops an unreferenced to_bytes on a *private* struct.
+// The Rust backend's `to_bytes()` for `@derive(GpuBytes)` (docs/design/gpu-bytes-derive.md). A struct without the derive
+// gets none, whatever its fields. Structs are `pub` on purpose: the host engine calls to_bytes() across modules for GPU
+// upload, and the optimizer (PASSES.md P7 dead_helpers) legitimately drops an unreferenced to_bytes on a *private* struct.
 #[test]
 fn test_struct_with_mixed_numeric_fields_generates_to_bytes() {
     let source = r#"
+        @derive(GpuBytes)
         pub struct DenoiseParams {
             alpha: f32,
             sigma_color: f32,
@@ -49,6 +51,7 @@ fn test_struct_with_mixed_numeric_fields_generates_to_bytes() {
 #[test]
 fn test_all_f32_struct_generates_to_bytes() {
     let source = r#"
+        @derive(GpuBytes)
         pub struct LightConfig {
             intensity: f32,
             radius: f32,
@@ -67,6 +70,7 @@ fn test_all_f32_struct_generates_to_bytes() {
 #[test]
 fn test_all_u32_struct_generates_to_bytes() {
     let source = r#"
+        @derive(GpuBytes)
         pub struct ScreenSize {
             width: u32,
             height: u32,
@@ -118,6 +122,7 @@ fn test_struct_with_vec_does_not_generate_to_bytes() {
 #[test]
 fn test_struct_with_bool_generates_to_bytes() {
     let source = r#"
+        @derive(GpuBytes)
         pub struct Flags {
             enabled: bool,
             count: u32,
@@ -141,6 +146,7 @@ fn test_struct_with_bool_generates_to_bytes() {
 #[test]
 fn test_struct_with_i32_generates_to_bytes() {
     let source = r#"
+        @derive(GpuBytes)
         pub struct Offset {
             x: i32,
             y: i32,
@@ -164,6 +170,7 @@ fn test_struct_with_i32_generates_to_bytes() {
 #[test]
 fn test_struct_with_fixed_array_generates_to_bytes() {
     let source = r#"
+        @derive(GpuBytes)
         pub struct Transform {
             matrix: [f32; 16],
             position: f32,
@@ -187,6 +194,7 @@ fn test_struct_with_fixed_array_generates_to_bytes() {
 #[test]
 fn test_to_bytes_returns_vec_u8() {
     let source = r#"
+        @derive(GpuBytes)
         pub struct Params {
             value: f32,
         }
@@ -217,6 +225,7 @@ fn test_empty_struct_does_not_generate_to_bytes() {
 #[test]
 fn test_to_bytes_with_extend_from_slice() {
     let source = r#"
+        @derive(GpuBytes)
         pub struct Pair {
             x: f32,
             y: u32,
@@ -234,6 +243,7 @@ fn test_to_bytes_with_extend_from_slice() {
 #[test]
 fn test_generated_to_bytes_compiles_with_rustc() {
     let source = r#"
+        @derive(GpuBytes)
         struct GpuParams {
             alpha: f32,
             sigma: f32,
@@ -286,6 +296,7 @@ fn test_generated_to_bytes_compiles_with_rustc() {
 #[test]
 fn test_generated_to_bytes_runtime_bit_correctness() {
     let source = r#"
+        @derive(GpuBytes)
         struct MixedTypes {
             float_val: f32,
             uint_val: u32,
@@ -339,6 +350,7 @@ fn test_generated_to_bytes_runtime_bit_correctness() {
 #[test]
 fn test_struct_with_user_impl_still_gets_to_bytes() {
     let source = r#"
+        @derive(GpuBytes)
         pub struct Params {
             value: f32,
             count: u32,

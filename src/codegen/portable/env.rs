@@ -22,6 +22,8 @@ pub struct StructInfo {
     pub type_params: Vec<String>,
     pub fields: Vec<(String, Ty)>,
     pub tuple: bool,
+    /// `@derive(GpuBytes)` (`crate::gpu_bytes`): asks for a `to_bytes` this backend does not lower yet.
+    pub gpu_bytes: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -498,10 +500,30 @@ impl ItemEnv {
             Item::Struct { decl, .. } => {
                 let tp: Vec<String> = decl.type_params.iter().map(|t| t.name.clone()).collect();
                 let (fields, tuple) = match &decl.tuple_fields {
-                    Some(ts) => (ts.iter().enumerate().map(|(i, t)| (i.to_string(), from_ast(t, &tp, &self.aliases))).collect(), true),
-                    None => (decl.fields.iter().map(|f| (f.name.clone(), from_ast(&f.field_type, &tp, &self.aliases))).collect(), false),
+                    Some(ts) => (
+                        ts.iter()
+                            .enumerate()
+                            .map(|(i, t)| (i.to_string(), from_ast(t, &tp, &self.aliases)))
+                            .collect(),
+                        true,
+                    ),
+                    None => (
+                        decl.fields
+                            .iter()
+                            .map(|f| (f.name.clone(), from_ast(&f.field_type, &tp, &self.aliases)))
+                            .collect(),
+                        false,
+                    ),
                 };
-                self.structs.insert(decl.name.clone(), StructInfo { type_params: tp, fields, tuple });
+                self.structs.insert(
+                    decl.name.clone(),
+                    StructInfo {
+                        type_params: tp,
+                        fields,
+                        tuple,
+                        gpu_bytes: crate::gpu_bytes::derives(decl),
+                    },
+                );
             }
             Item::Enum { decl, .. } => {
                 let tp: Vec<String> = decl.type_params.iter().map(|t| t.name.clone()).collect();

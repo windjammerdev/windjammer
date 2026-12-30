@@ -311,7 +311,7 @@ impl<'ast> CodeGenerator<'ast> {
         for item in &program.items {
             if let Item::Struct { decl: s, .. } = item {
                 let has_derive_without_copy = s.decorators.iter().any(|d| {
-                    d.is(DecoratorKind::Derive) && !d.arguments.iter().any(|(_, arg)| {
+                    crate::gpu_bytes::lists_trait_derives(d) && !d.arguments.iter().any(|(_, arg)| {
                         matches!(arg, Expression::Identifier { name, .. } if name == "Copy")
                     })
                 });

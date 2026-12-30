@@ -122,7 +122,11 @@ impl<'ast> CodeGenerator<'ast> {
                             name: trait_name, ..
                         } = expr
                         {
-                            explicit_traits.push(trait_name.clone());
+                            // `GpuBytes` is no Rust trait and is asked for only in `@derive(..)`: `wj check` refuses it
+                            // here (WJ0017, `crate::gpu_bytes::listed_in_auto`), and no engine gives `to_bytes` for it
+                            if !crate::gpu_bytes::is_derive_name(trait_name) {
+                                explicit_traits.push(trait_name.clone());
+                            }
                         }
                     }
                     CodeGenerator::merge_standard_derive_traits(
@@ -144,6 +148,8 @@ impl<'ast> CodeGenerator<'ast> {
                 // Special handling for @derive decorator - generates #[derive(Trait1, Trait2)]
                 let mut traits = Vec::new();
                 decorator.collect_trait_identifiers(&mut traits);
+                // `GpuBytes` is no Rust trait: it asks for the `to_bytes` impl generated below
+                traits.retain(|t| !crate::gpu_bytes::is_derive_name(t));
                 if !traits.is_empty() {
                     let user_requested_copy = DerivableTrait::Copy.listed_in(&traits);
                     let mut inferred = self.infer_derivable_traits(s);
@@ -181,11 +187,12 @@ impl<'ast> CodeGenerator<'ast> {
 
         // WINDJAMMER PHILOSOPHY: Auto-derive common traits for simple structs
         // If a struct has no @auto or @derive decorator, but all fields are primitive/Copy types,
-        // automatically add Clone, Copy, Debug, PartialEq - this is what the user would want 90% of the time
+        // automatically add Clone, Copy, Debug, PartialEq - this is what the user would want 90% of the time.
+        // A `@derive(GpuBytes)` alone lists no trait, so inference still runs.
         let has_derive_decorator = s
             .decorators
             .iter()
-            .any(|d| d.is(DecoratorKind::Auto) || d.is(DecoratorKind::Derive));
+            .any(|d| d.is(DecoratorKind::Auto) || crate::gpu_bytes::lists_trait_derives(d));
         if !has_derive_decorator {
             let inferred_traits = self.infer_derivable_traits(s);
             if !inferred_traits.is_empty() {
@@ -320,98 +327,65 @@ impl<'ast> CodeGenerator<'ast> {
 
         output.push('}');
 
-        // WINDJAMMER PHILOSOPHY: Auto-generate to_bytes() for structs with only
-        // GPU-serializable fields (f32, u32, i32, bool, fixed-size arrays of those).
-        // This eliminates manual byte management for GPU uniform uploads and ensures
-        // correct bit patterns for all types. The compiler does the hard work.
-        // A user-defined `to_bytes` wins: generating ours too would be a duplicate definition (E0592).
-        if !s.fields.is_empty()
-            && s.fields
-                .iter()
-                .all(|f| Self::is_gpu_serializable_type(&f.field_type))
-            && !self.method_exists_on_type_name(&s.name, "to_bytes")
-        {
-            output.push_str(&Self::generate_to_bytes_impl(s));
+        // `@derive(GpuBytes)` (docs/design/gpu-bytes-derive.md): the struct asked for its GPU byte view. A struct
+        // without the derive gets none. `wj check` and `wj build` refuse a field the derive does not allow (WJ0017)
+        // and a user-written `to_bytes` beside it (WJ0021) before code is generated.
+        if crate::gpu_bytes::derives(s) {
+            if let Some(layout) = crate::gpu_bytes::layout(s) {
+                output.push_str(&Self::generate_to_bytes_impl(&s.name, &layout));
+            }
         }
 
         output
     }
 
-    /// Returns true if a type can be serialized to fixed-size GPU-compatible bytes.
-    fn is_gpu_serializable_type(ty: &Type) -> bool {
-        matches!(
-            ty,
-            Type::Float    // f64 -> but typically f32 in context
-            | Type::Bool
-            | Type::Int    // i64
-            | Type::Int32  // i32
-            | Type::Uint // u64
-        ) || matches!(ty, Type::Custom(name) if matches!(name.as_str(), "f32" | "u32" | "i32" | "f64" | "u64" | "i64" | "u8" | "i8" | "u16" | "i16" | "usize" | "isize"))
-            || matches!(ty, Type::Array(inner, _) if Self::is_gpu_serializable_type(inner))
-    }
-
-    /// Generates an impl block with `to_bytes(&self) -> Vec<u8>` for GPU-serializable structs.
-    fn generate_to_bytes_impl(s: &StructDecl) -> String {
+    /// The `to_bytes(&self) -> Vec<u8>` impl of a `@derive(GpuBytes)` struct, in the layout `crate::gpu_bytes` defines.
+    fn generate_to_bytes_impl(name: &str, layout: &[(&str, crate::gpu_bytes::GpuField)]) -> String {
         let mut out = String::new();
-        out.push_str(&format!("\nimpl {} {{\n", s.name));
-        out.push_str("    pub fn to_bytes(&self) -> Vec<u8> {\n");
-
-        // Calculate total byte size for capacity hint
-        let cap = s
-            .fields
-            .iter()
-            .map(|f| Self::byte_size_of_type(&f.field_type))
-            .sum::<usize>();
+        out.push_str(&format!("\nimpl {} {{\n", name));
+        out.push_str(&format!(
+            "    pub fn {}(&self) -> Vec<u8> {{\n",
+            crate::gpu_bytes::METHOD
+        ));
+        let cap: usize = layout.iter().map(|(_, f)| f.size()).sum();
         out.push_str(&format!(
             "        let mut __bytes = Vec::with_capacity({});\n",
             cap
         ));
-
-        for field in &s.fields {
-            Self::emit_field_serialization(
-                &mut out,
-                &format!("self.{}", field.name),
-                &field.field_type,
-            );
+        for (field, ty) in layout {
+            Self::emit_field_serialization(&mut out, &format!("self.{}", field), ty);
         }
-
         out.push_str("        __bytes\n");
         out.push_str("    }\n");
         out.push_str("}\n");
         out
     }
 
-    fn byte_size_of_type(ty: &Type) -> usize {
+    /// `expr` is a field (`self.x`) or, inside an array loop, the element reference `__el`.
+    fn emit_field_serialization(out: &mut String, expr: &str, ty: &crate::gpu_bytes::GpuField) {
+        use crate::gpu_bytes::{GpuField, GpuScalar};
+        let element = expr == "__el";
         match ty {
-            Type::Float => 8, // f64
-            Type::Int => 8,   // i64
-            Type::Uint => 8,  // u64
-            Type::Int32 => 4, // i32
-            Type::Bool => 4,  // GPU bools are u32
-            Type::Custom(name) => match name.as_str() {
-                "f32" | "u32" | "i32" => 4,
-                "f64" | "u64" | "i64" => 8,
-                "u8" | "i8" => 1,
-                "u16" | "i16" => 2,
-                "usize" | "isize" => 8,
-                _ => 4,
-            },
-            Type::Array(inner, n) => Self::byte_size_of_type(inner) * n,
-            _ => 4,
-        }
-    }
-
-    fn emit_field_serialization(out: &mut String, expr: &str, ty: &Type) {
-        match ty {
-            Type::Bool => {
+            GpuField::Scalar(GpuScalar::Bool) => {
                 // GPU bools are 4 bytes (u32): true=1, false=0
+                let cond = if element {
+                    "*__el".to_string()
+                } else {
+                    expr.to_string()
+                };
                 out.push_str(&format!(
                     "        __bytes.extend_from_slice(&(if {} {{ 1u32 }} else {{ 0u32 }}).to_ne_bytes());\n",
-                    expr
+                    cond
                 ));
             }
-            Type::Array(inner, _) => {
-                out.push_str(&format!("        for __el in &{} {{\n", expr));
+            GpuField::Array(inner, _) => {
+                // an element of an outer array is already a reference: iterate it, do not borrow it again
+                let source = if element {
+                    "__el.iter()".to_string()
+                } else {
+                    format!("&{}", expr)
+                };
+                out.push_str(&format!("        for __el in {} {{\n", source));
                 let mut inner_out = String::new();
                 Self::emit_field_serialization(&mut inner_out, "__el", inner);
                 // Indent inner serialization by one extra level
@@ -424,8 +398,8 @@ impl<'ast> CodeGenerator<'ast> {
                 }
                 out.push_str("        }\n");
             }
-            _ => {
-                // f32, u32, i32, f64, u64, i64, etc. - all have to_ne_bytes()
+            GpuField::Scalar(_) => {
+                // f32, u32, i32, f64, u64, i64, etc.: the field's own Rust type has to_ne_bytes()
                 out.push_str(&format!(
                     "        __bytes.extend_from_slice(&{}.to_ne_bytes());\n",
                     expr

@@ -833,7 +833,7 @@ pub fn collect_analyzed_module_metadata(
     for item in &program.items {
         if let Item::Struct { decl, .. } = item {
             let has_derive_without_copy = decl.decorators.iter().any(|d| {
-                d.name == "derive"
+                crate::gpu_bytes::lists_trait_derives(d)
                     && !d.arguments.iter().any(|(_, arg)| {
                         matches!(arg, crate::parser::Expression::Identifier { name, .. } if name == "Copy")
                     })

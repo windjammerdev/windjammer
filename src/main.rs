@@ -79,6 +79,8 @@ pub mod type_inference; // Expression-level float type inference
 pub mod typing;
 pub mod wjsl; // Windjammer Shader Language (RFC syntax)
 
+pub mod gpu_bytes; // `@derive(GpuBytes)`: allowed field types and byte layout, shared by check, interpreter and codegen
+
 mod cli_args;
 mod cli_commands;
 mod cli_output;

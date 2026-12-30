@@ -362,6 +362,14 @@ impl<'e> Lowerer<'e> {
                 let ty = recv.ty.clone();
                 return Ok(PExpr::new(ty, PK::Copy(recv)));
             }
+            if method == crate::gpu_bytes::METHOD
+                && self.env.structs.get(&owner).is_some_and(|s| s.gpu_bytes)
+            {
+                return self.err(format!(
+                    "`{owner}.{method}()` from `@derive({})` is not lowered for this backend yet; the Rust backend and the interpreter give it",
+                    crate::gpu_bytes::DERIVE_NAME
+                ));
+            }
             return self.err(format!("no method `{method}` on `{owner}`"));
         }
         if let Ty::Param(p) = &recv.ty {

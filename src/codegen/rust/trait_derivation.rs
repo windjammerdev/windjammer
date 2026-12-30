@@ -583,7 +583,7 @@ impl CodeGenerator<'_> {
         let has_auto_or_derive = s
             .decorators
             .iter()
-            .any(|d| d.is(DecoratorKind::Auto) || d.is(DecoratorKind::Derive));
+            .any(|d| d.is(DecoratorKind::Auto) || crate::gpu_bytes::lists_trait_derives(d));
 
         let mut saw_partial_eq = false;
         for d in &s.decorators {

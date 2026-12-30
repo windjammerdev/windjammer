@@ -242,6 +242,11 @@ impl Interpreter {
                     let key = self.declared_type_key(module, &decl.name);
                     self.extensions.type_modules.insert(key.clone(), module);
                     for tr in derived_traits(decl) {
+                        // `GpuBytes` counts only in `@derive(..)` (`crate::gpu_bytes::derives`), as the Rust backend reads it
+                        if crate::gpu_bytes::is_derive_name(&tr) && !crate::gpu_bytes::derives(decl)
+                        {
+                            continue;
+                        }
                         self.declared_traits.insert((key.clone(), tr));
                     }
                     self.structs.insert(

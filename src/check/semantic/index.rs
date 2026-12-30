@@ -420,20 +420,43 @@ impl Index {
                     self.types.insert(decl.name.clone());
                     // `@derive(Ord)`: the derived trait's methods are the type's methods, as with an `impl Ord` block
                     for tr in derived_traits(decl) {
-                        self.declared_traits.entry(decl.name.clone()).or_default().insert(tr.clone());
-                        let ms: Vec<String> = if let Some(id) = self.trait_named(&tr) {
-                            self.implemented.entry(decl.name.clone()).or_default().insert(id);
-                            self.traits.get(&id).map(|t| t.methods.clone()).unwrap_or_default()
+                        self.declared_traits
+                            .entry(decl.name.clone())
+                            .or_default()
+                            .insert(tr.clone());
+                        let ms: Vec<String> = if crate::gpu_bytes::is_derive_name(&tr) {
+                            // `@derive(GpuBytes)` gives `to_bytes` (`crate::gpu_bytes`), whatever traits the project
+                            // names. `@auto(GpuBytes)` gives no `to_bytes` in any engine: `wj check` and `wj build`
+                            // refuse it at the struct (WJ0017, `crate::gpu_bytes::listed_in_auto`), the interpreter
+                            // skips it, and the Rust backend leaves it out of `#[derive(..)]`
+                            if !crate::gpu_bytes::derives(decl) {
+                                continue;
+                            }
+                            vec![crate::gpu_bytes::METHOD.to_string()]
+                        } else if let Some(id) = self.trait_named(&tr) {
+                            self.implemented
+                                .entry(decl.name.clone())
+                                .or_default()
+                                .insert(id);
+                            self.traits
+                                .get(&id)
+                                .map(|t| t.methods.clone())
+                                .unwrap_or_default()
                         } else if self.trait_names.contains_key(&tr) {
                             // a name several modules declare: which one is derived is not known here
                             self.opaque_impls.insert(decl.name.clone());
                             continue;
-                        } else if let Some((_, ms)) = STD_TRAIT_METHODS.iter().find(|(n, _)| *n == tr) {
+                        } else if let Some((_, ms)) =
+                            STD_TRAIT_METHODS.iter().find(|(n, _)| *n == tr)
+                        {
                             ms.iter().map(|m| m.to_string()).collect()
                         } else {
                             continue;
                         };
-                        self.methods.entry(decl.name.clone()).or_default().extend(ms);
+                        self.methods
+                            .entry(decl.name.clone())
+                            .or_default()
+                            .extend(ms);
                     }
                     self.structs
                         .entry(decl.name.clone())

@@ -45,7 +45,11 @@ pub(crate) fn collect_global_copy_structs_for_library_with_programs(
         for item in items {
             match item {
                 Item::Struct { decl, .. } => {
-                    let has_derive = decl.decorators.iter().any(|d| d.name == "derive");
+                    // A `@derive(GpuBytes)` alone lists no Rust trait: it does not opt out of Copy
+                    let has_derive = decl
+                        .decorators
+                        .iter()
+                        .any(crate::gpu_bytes::lists_trait_derives);
                     let has_copy = decl.decorators.iter().any(|d| {
                         d.name == "derive"
                             && d.arguments.iter().any(|(_, arg)| {
