@@ -965,3 +965,43 @@ fn a_cargo_dependency_sharing_a_gen_siblings_key_is_an_error_not_a_second_entry(
         "{e}"
     );
 }
+
+#[test]
+fn a_hosted_sibling_the_host_serves_is_linked_to_its_host_crate_under_the_key_the_rust_writes() {
+    let mut out = PkgHalves {
+        crates: vec![
+            host_crate("app", "", &[("sib", "/p/sib")]),
+            host_crate("sib", "", &[]),
+        ],
+        ..Default::default()
+    };
+    link_hosted(&mut out);
+    let dep = host_dep(&out.crates[0].cargo_toml, "sib").expect("`sib` is a dependency");
+    assert_eq!(
+        dep.get("package").and_then(|v| v.as_str()),
+        Some("wj_pkg_sib")
+    );
+    assert_eq!(
+        dep.get("path").and_then(|v| v.as_str()),
+        Some("../wj_pkg_sib")
+    );
+    assert_eq!(out.crates[1].cargo_toml, "");
+    assert!(out.skipped.is_empty(), "{:?}", out.skipped);
+    assert!(out.problems.is_empty(), "{:?}", out.problems);
+}
+
+#[test]
+fn a_hosted_sibling_the_host_does_not_serve_links_nothing_and_is_noted() {
+    let mut out = PkgHalves {
+        crates: vec![host_crate("app", "", &[("sib", "/p/sib")])],
+        ..Default::default()
+    };
+    link_hosted(&mut out);
+    assert_eq!(out.crates[0].cargo_toml, "");
+    assert_eq!(out.skipped.len(), 1, "{:?}", out.skipped);
+    let note = &out.skipped[0];
+    assert!(
+        note.contains("wj_pkg_app") && note.contains("`sib`") && note.contains("does not serve"),
+        "{note}"
+    );
+}
