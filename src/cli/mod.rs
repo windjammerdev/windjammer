@@ -25,6 +25,7 @@ pub mod eval;
 pub mod explain_effects;
 pub mod explain_ownership;
 pub mod fix;
+pub mod fix_to;
 pub mod fmt;
 pub mod host_build;
 pub mod lint;

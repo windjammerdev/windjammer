@@ -46,6 +46,8 @@ include = [
     "docs/agent/claude-skill/SKILL.md",
     "examples/verified/*.wj",
     "templates/**/*",
+    # release migration rules (`wj fix --to`, src/stdlib_surface/migrations.rs embeds them)
+    "migrations/*.wj",
     "crates/windjammer-runtime/Cargo.toml",
     "crates/windjammer-runtime/src/**/*",
     "build_support/**/*",
