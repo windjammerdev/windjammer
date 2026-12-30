@@ -122,6 +122,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         Some(match expr {
             Expression::Literal { value: lit, .. } => self.generate_literal_with_context(lit, expr),
+            Expression::Identifier { name, .. } if self.lazy_static_consts.contains(name) => format!("{name}.clone()"),
             Expression::Identifier { name, .. } => self.qualify_external_path_identifier(name),
             Expression::Unary { op, operand, .. } => {
                 use crate::parser::Literal;

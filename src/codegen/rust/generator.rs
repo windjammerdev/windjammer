@@ -196,6 +196,8 @@ pub struct CodeGenerator<'ast> {
         Option<std::sync::Arc<std::collections::HashSet<String>>>,
     /// Module-level `const` / `static` name → type (for identifier inference in expressions).
     pub(crate) module_const_types: std::collections::HashMap<String, Type>,
+    /// Module constants with a declared list type, emitted as `LazyLock` statics (read via `.clone()`).
+    pub(crate) lazy_static_consts: std::collections::HashSet<String>,
     // Nesting depth of loop bodies — explicit `.clone()` in loops must be preserved.
     pub(crate) loop_body_depth: u32,
     // UNUSED LET BINDINGS: Track let bindings whose variable is never used after declaration.
@@ -547,6 +549,7 @@ impl<'ast> CodeGenerator<'ast> {
             module_string_consts: std::collections::HashSet::new(),
             shared_stdlib_string_consts: None,
             module_const_types: std::collections::HashMap::new(),
+            lazy_static_consts: std::collections::HashSet::new(),
             loop_body_depth: 0,
             unused_let_bindings: std::collections::HashSet::new(),
             inferred_borrowed_params: std::collections::HashSet::new(),
