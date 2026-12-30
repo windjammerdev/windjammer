@@ -1,7 +1,7 @@
 //! Rows of the instruction baseline (`bench/interp/instr_baseline.json`) raised for a known cost carry a note
 //! (`notes.<counter>.<kernel>`: `raised_by`, `lower_when`). A note whose condition has come true fails here, so a
 //! raised row cannot outlive the change that was to lower it.
-//! Run: cargo test --release --test all -- instr_baseline_notes
+//! Run: cargo test --release --test 'all*' -- instr_baseline_notes
 
 use std::path::Path;
 

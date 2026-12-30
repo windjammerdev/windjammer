@@ -34,4 +34,4 @@ Owns: the list of knobs and their defaults. Never decides codegen behavior itsel
 `build_project_with_config`, `ModuleCompiler::with_config`, `CodeGenerator::set_config`.
 
 ## How to test
-`cargo test --release --test all compiler_config` and `determinism`.
+`cargo test --release --test 'all*' compiler_config` and `determinism`.

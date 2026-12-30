@@ -327,7 +327,7 @@ fn std_declarations_and_interpreter_builtins_agree() {
     check_ratchet(
         declared_std(),
         "std_interpreter_missing.txt",
-        "# std/<mod>.wj and std/<mod>/mod.wj top-level fns and consts with no interpreter builtin. Ratchet: only shrinks.\n# Regenerate: WJ_UPDATE_STD_GATE=1 cargo test --test all std_interpreter_agreement\n",
+        "# std/<mod>.wj and std/<mod>/mod.wj top-level fns and consts with no interpreter builtin. Ratchet: only shrinks.\n# Regenerate: WJ_UPDATE_STD_GATE=1 cargo test --test 'all*' std_interpreter_agreement\n",
         "std declares names",
     );
 }
@@ -337,7 +337,7 @@ fn runtime_public_functions_and_interpreter_builtins_agree() {
     check_ratchet(
         declared_runtime(),
         "runtime_interpreter_missing.txt",
-        "# windjammer-runtime public free fns and consts (as `module::name`) with no interpreter builtin. Ratchet: only shrinks.\n# Regenerate: WJ_UPDATE_STD_GATE=1 cargo test --test all std_interpreter_agreement\n",
+        "# windjammer-runtime public free fns and consts (as `module::name`) with no interpreter builtin. Ratchet: only shrinks.\n# Regenerate: WJ_UPDATE_STD_GATE=1 cargo test --test 'all*' std_interpreter_agreement\n",
         "the runtime exports names",
     );
 }

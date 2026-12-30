@@ -27,3 +27,5 @@ git init -q --bare "$S/remote.git"
 cp "$here/gh.sh" "$S/gh"
 cp "$here/cargo.sh" "$S/fake/cargo.sh"
 printf 'a_test::x\na_test::y\nb_test::z\nc_test::w\nd_test::q\ne_test::r\nf_test::s\ng_test::t\n' > "$S/fake/tests.txt"
+# shard.wj reads its shard targets from the manifest of the directory it runs in: one, `all`, which the fake cargo lists from tests.txt
+printf '[package]\nname = "fake"\n\n[[test]]\nname = "all"\npath = "tests/all.rs"\n' > "$S/Cargo.toml"

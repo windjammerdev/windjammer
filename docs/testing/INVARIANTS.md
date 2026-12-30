@@ -3,7 +3,7 @@
 Every class of defect that was once found by inspection has a gate that fails for the whole class. A gate has an
 **independent oracle** (not derived from the code under test), a **corpus** (repo programs plus generated ones),
 **mutation self-tests** (the gate is fed deliberately broken input and must reject it) and, where the product is not
-there yet, a **ratchet** file that may only shrink. All gates below run in `cargo test --release --test all` and in
+there yet, a **ratchet** file that may only shrink. All gates below run in `cargo test --release --test 'all*'` and in
 `scripts/merge_gate.sh` (mandatory before a merge, see AGENTS.md).
 
 ## Promise, differential and capability gates

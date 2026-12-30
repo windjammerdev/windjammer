@@ -25,4 +25,4 @@ Layer `ownership`. Contract: docs/MODULE_MAP.toml; enforced by tests/architectur
 
 ## Tests
 src/auto_clone_tests.rs (included from `src/auto_clone.rs`), plus `tests/auto_clone`.
-Run: `cargo test --release --test all auto_clone`; architecture rules: `cargo test --release --test all architecture`.
+Run: `cargo test --release --test 'all*' auto_clone`; architecture rules: `cargo test --release --test 'all*' architecture`.

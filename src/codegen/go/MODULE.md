@@ -52,4 +52,4 @@ closures that mutate captured `&mut` Vec parameters, struct map keys. These are 
 
 
 ## Test
-`cargo test --release --test all backend_conformance`; needs `go` (skips are loud; `WJ_REQUIRE_TOOLCHAINS=1` fails them).
+`cargo test --release --test 'all*' backend_conformance`; needs `go` (skips are loud; `WJ_REQUIRE_TOOLCHAINS=1` fails them).

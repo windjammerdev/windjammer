@@ -32,4 +32,4 @@ Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 
 ## Tests
 tests/analyzer_*_test.rs (13 files), plus ownership cases in tests/codegen_*; inline unit tests.
-Run: `cargo test --release --test all <filter>`; architecture rules: `cargo test --release --test all architecture`.
+Run: `cargo test --release --test 'all*' <filter>`; architecture rules: `cargo test --release --test 'all*' architecture`.

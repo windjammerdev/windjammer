@@ -108,7 +108,7 @@ interpreter_tests = []
 conformance_tests = []
 integration_tests = []
 # Skip slow fixture integration tests (cargo test subprocesses).
-# Use for fast iteration: cargo test --release --test all --features skip_fixtures
+# Use for fast iteration: cargo test --release --test 'all*' --features skip_fixtures
 skip_fixtures = []
 
 [dependencies]
@@ -236,6 +236,18 @@ path = "tests/taint_flow_test.rs"
 [[test]]
 name = "all"
 path = "tests/all.rs"
+
+[[test]]
+name = "all_1"
+path = "tests/all_1.rs"
+
+[[test]]
+name = "all_2"
+path = "tests/all_2.rs"
+
+[[test]]
+name = "all_3"
+path = "tests/all_3.rs"
 
 # Single-file builds read the same metadata whatever surrounds the file (C12): cargo test --release --test meta_scan_locality
 [[test]]

@@ -54,7 +54,7 @@ Both scans use the same rules (`tests/common/heuristic_scan.rs`): a name literal
 
 To repeat them:
 
-* compiler: `cargo test --release --test all heuristic_surface_test` holds `docs/heuristic-allowlist.toml`, whose rows sum
+* compiler: `cargo test --release --test 'all*' heuristic_surface_test` holds `docs/heuristic-allowlist.toml`, whose rows sum
   to 646. `wj run --interpret scripts/results/interp_results.wj heuristics --parity` counts the same directories with
   the Windjammer port of the scan and prints `parity OK`;
 * interpreter: `wj run --interpret scripts/results/interp_results.wj heuristics` writes `results/interp-heuristics.json`

@@ -30,4 +30,4 @@ Shader syntax parsing/checking and WGSL type printing (that is `wjsl`).
 `WgslBackend` (src/codegen/wgsl/mod.rs), `shader_metadata`.
 
 ## Test
-`cargo test --release --test all wgsl` (golden: `tests/golden/wgsl/backend_*.wgsl`).
+`cargo test --release --test 'all*' wgsl` (golden: `tests/golden/wgsl/backend_*.wgsl`).

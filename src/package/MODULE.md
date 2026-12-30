@@ -31,4 +31,4 @@ Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 
 ## Tests
 Inline unit tests (`rust_surface_gen/tests.rs`: fixture crate); tests/rust_surface_generator.rs (real crates, cache, precedence, staleness, gate); tests/package_flat_lib_wj_test_exports_test.rs covers library exports.
-Run: `cargo test --release --test all <filter>`; architecture rules: `cargo test --release --test all architecture`.
+Run: `cargo test --release --test 'all*' <filter>`; architecture rules: `cargo test --release --test 'all*' architecture`.

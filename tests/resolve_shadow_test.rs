@@ -2,7 +2,7 @@
 //! fixture corpora. Disagreements are *data* (listed, counted), never failures.
 //!
 //! Regenerate the committed report with:
-//! `cargo test --release --test all write_shadow_diffs_doc -- --ignored`
+//! `cargo test --release --test 'all*' write_shadow_diffs_doc -- --ignored`
 #[path = "resolve_support.rs"]
 mod support;
 #[path = "common/rel_key.rs"]

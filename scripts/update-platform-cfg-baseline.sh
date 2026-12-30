@@ -9,7 +9,7 @@ trap 'rm -rf "$tmpd"' EXIT
 cd "$(dirname "$0")/.."
 . "$(pwd)/scripts/lib/test-count.sh"
 log=$(mktemp "$tmpd/platform-cfg-baseline.XXXXXX")
-cargo test --release --test all "platform_cfg_gate_test::update_platform_cfg_baseline" -- --ignored >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
+cargo test --release --test 'all*' "platform_cfg_gate_test::update_platform_cfg_baseline" -- --ignored >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
 cat "$log"
 tc_require "$log" || { rm -f "$log"; exit 1; }
 rm -f "$log"

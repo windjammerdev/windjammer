@@ -1,13 +1,10 @@
-//! Consolidated test binary — auto-generated module list from build.rs.
+//! Test shard 0 of 4: build.rs generates its module list (see `build_support/test_modules.rs`, which picks each
+//! module's shard). No manual registration needed: a new `tests/*.rs` file lands in one of the shards.
 //!
-//! All files matching `tests/*_test.rs` or `tests/*_tests.rs` are
-//! automatically included. No manual registration needed.
+//! The shards replace ~800 separate test binaries, and four of them keep any one compile to a quarter of the suite.
 //!
-//! This eliminates ~800 separate link operations, reducing full test suite
-//! runtime from 14+ minutes to ~2-3 minutes.
-//!
-//! Run all tests:  cargo test --release --test all
-//! Run one module: cargo test --release --test all -- module_name::test_fn
+//! Run every shard:      cargo test --release --no-fail-fast --test 'all*'
+//! Run one test/module:  cargo test --release --test 'all*' -- <filter>
 
 #![allow(clippy::duplicate_mod)]
 

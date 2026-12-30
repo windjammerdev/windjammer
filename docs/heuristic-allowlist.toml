@@ -1,6 +1,6 @@
 # Heuristic-surface ratchet CEILINGS. Read by tests/heuristic_surface_test.rs: measured <= ceiling.
 # Raising a row needs `# ratchet-raise <value>: <reason>` above it. Lower them after a deletion with
-#   cargo test --test all heuristic_surface_test::regenerate_heuristic_baseline -- --ignored
+#   cargo test --test 'all*' heuristic_surface_test::regenerate_heuristic_baseline -- --ignored
 # and update the published totals in docs/spec/convergence-burndown.md.
 # [conventions]: names a literal may spell without counting; each must be documented
 # (in backticks) in the doc it points to.

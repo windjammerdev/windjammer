@@ -1,6 +1,7 @@
 // The drift gate: one command that fails when the interpreter and the compiled output disagree.
 //
 //   wj run scripts/wj/drift_gate.wj [--wj BIN] [--fast] [--fuzz-short] [--allow-stale] [--check-env] [--prune] [--compiled recorded|live|skip]
+//   wj run scripts/wj/drift_gate.wj --passed-count LOG   (the passed count a cargo step reads from LOG)
 //
 // Steps (docs/testing/DRIFT.md):
 //   selftest   the ledger comparer and the corpus tokens, against planted divergences
@@ -61,7 +62,8 @@ fn wrapper() -> string {
     env::var("WJ_CARGO_WRAPPER").unwrap_or("")
 }
 
-// "N passed" from a cargo test summary, or -1
+// the sum of "N passed" over the result lines of a cargo test run (one per test binary: `--test 'all*'` runs every shard
+// target, and the filter matches in one of them), or -1 when there is none
 fn passed_count(text: string) -> int {
     let mut n = -1
     for line in strings.split_lines(text) {
@@ -70,7 +72,7 @@ fn passed_count(text: string) -> int {
             let mut i = 0
             while i + 1 < words.len() {
                 if words[i + 1] == "passed;" {
-                    n = words[i].parse::<int>().unwrap_or(-1)
+                    n = (if n < 0 { 0 } else { n }) + words[i].parse::<int>().unwrap_or(0)
                 }
                 i += 1
             }
@@ -111,7 +113,7 @@ fn tail_lines(text: string, n: int) -> string {
 
 fn cargo_step(name: string, filter: string) -> Step {
     let t0 = now()
-    let cmd = "${wrapper()} cargo test --release --test all -q -- ${filter} 2>&1"
+    let cmd = "${wrapper()} cargo test --release --test 'all*' -q -- ${filter} 2>&1"
     match sh(cmd) {
         Ok(r) => {
             let n = passed_count(r.stdout)
@@ -475,6 +477,11 @@ fn main() {
     let mut compiled = "recorded"
     let mut i = 1
     while i < args.len() {
+        if args[i] == "--passed-count" {
+            // the count a cargo step reads from a captured cargo log (drift_selftest.wj checks it)
+            println("passed: ${passed_count(fs.read_to_string(args[i + 1]) ?? "")}")
+            process.exit(0)
+        }
         if args[i] == "--wj" {
             wj = args[i + 1]
             i += 1

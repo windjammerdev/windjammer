@@ -119,6 +119,9 @@ fn main() {
     checks.push(Check { name: "the gate accepts a path with .. and prints it absolute", out: rel, exit: 0, needle: "wj: /" })
     let rel2 = sh_out("cd ${dir} && ln -sf ${quote(wj)} wjlink && cd - > /dev/null && ${gate} --wj ${dir}/wjlink --check-env 2>&1; echo \"exit=$?\"")
     checks.push(Check { name: "the gate resolves the binary", out: rel2, exit: 0, needle: "wj: " })
+    // a cargo step runs every shard target (`--test 'all*'`): its passed count is the sum over the result lines, not the last
+    let _ = fs.write("${dir}/shards.log", "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 600 filtered out\ntest result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 590 filtered out\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 550 filtered out\n")
+    checks.push(Check { name: "a cargo step counts the tests of every shard target", out: sh_out("${gate} --passed-count ${dir}/shards.log 2>&1; echo \"exit=$?\""), exit: 0, needle: "passed: 7" })
     checks.push(Check { name: "the gate refuses a binary that does not exist", out: sh_out("${gate} --wj target/release/no-such-wj --check-env 2>&1; echo \"exit=$?\""), exit: 1, needle: "not an executable" })
     checks.push(Check { name: "the gate links the ecosystem from WJ_ECOSYSTEM", out: sh_out("mkdir -p ${dir}/eco/packages; WJ_ECOSYSTEM=${dir}/eco DRIFT_ECO_LINK=${dir}/eco-link ${gate} --wj ${quote(wj)} --check-env 2>&1; ls ${dir}/eco-link/packages > /dev/null 2>&1 && echo linked-ok; echo \"exit=$?\""), exit: 0, needle: "linked-ok" })
     checks.push(Check { name: "the gate explains a missing ecosystem", out: sh_out("env -u WJ_ECOSYSTEM DRIFT_ECO_LINK=${dir}/no-link-here/x ${gate} --wj ${quote(wj)} --check-env 2>&1; echo \"exit=$?\""), exit: 1, needle: "not linked" })

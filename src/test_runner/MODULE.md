@@ -50,4 +50,4 @@ Ownership/codegen behavior, which cargo features a project uses.
 `run_tests`, `run_tests_with_options`.
 
 ## Test
-`cargo test --lib test_runner`, `cargo test --release --test all wj_test_`.
+`cargo test --lib test_runner`, `cargo test --release --test 'all*' wj_test_`.

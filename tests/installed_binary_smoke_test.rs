@@ -14,7 +14,7 @@
 //! - `source_tree_has_no_runtime_checkout_reads` statically forbids runtime reads of
 //!   `CARGO_MANIFEST_DIR` / cwd-relative asset dirs in `src/`.
 //! - Compiled `wj test` (needs cargo + a long runtime build) is opt-in:
-//!   `WJ_SMOKE_COMPILED=1 cargo test --test all installed_binary_smoke`.
+//!   `WJ_SMOKE_COMPILED=1 cargo test --test 'all*' installed_binary_smoke`.
 
 #[path = "common/installed_sandbox.rs"]
 mod installed_sandbox;

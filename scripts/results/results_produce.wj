@@ -2,7 +2,7 @@
 //
 //   wj run --interpret scripts/results/results_produce.wj -- <stem> [--from-log FILE] [flags]
 //
-//   suite             [--known FILE] cargo test --release --test all output          -> suite.json            new_failures, known_failures_seen, total
+//   suite             [--known FILE] cargo test --release --test 'all*' output          -> suite.json            new_failures, known_failures_seen, total
 //   explain-counts    the convergence gate-3 counts (stderr)          -> explain-counts.json   d_width_owners
 //   build-meter       synthetic library builds at N=50/100/200         -> build-meter.json      n{50,100,200}_{rss_mb,wall_s}
 //   engine-transpile  `wj build --no-cargo` of the engine library      -> engine-transpile.json peak_rss_mb, wall_s
@@ -526,13 +526,13 @@ fn known_failures(args: Vec<string>) -> Vec<string> {
 }
 
 fn cmd_suite(args: Vec<string>) {
-    let text = input(args, "cargo test --release --test all --no-fail-fast")
+    let text = input(args, "cargo test --release --test 'all*' --no-fail-fast")
     let s = need(parse_suite(text, known_failures(args)), "suite")
     write_results(args, "suite", "suite", ["new_failures=${s.new_failures}", "known_failures_seen=${s.known_seen}", "total=${s.total}"])
 }
 
 fn cmd_explain(args: Vec<string>) {
-    let text = input(args, "WJ_GATE_FILTER=tests/ cargo test --release --test all convergence_gates_test::gate3 -- --nocapture")
+    let text = input(args, "WJ_GATE_FILTER=tests/ cargo test --release --test 'all*' convergence_gates_test::gate3 -- --nocapture")
     let n = need(parse_explain(text, "D-WIDTH-OWNERS"), "explain-counts")
     write_results(args, "explain-counts", "explain-counts", ["d_width_owners=${n}"])
 }

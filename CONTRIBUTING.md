@@ -76,7 +76,7 @@ Use the [Feature Request template](.github/ISSUE_TEMPLATE/feature_request.yml) w
 
 4. **Run tests**
    ```bash
-   cargo test --release --test all
+   cargo test --release --no-fail-fast --test 'all*'
    ```
 
 5. **Install pre-commit hooks**
@@ -87,13 +87,13 @@ Use the [Feature Request template](.github/ISSUE_TEMPLATE/feature_request.yml) w
 
 ## 🧪 Testing
 
-- **Run all tests**: `cargo test --release --test all` (never `--all-features`; it disables many test files)
+- **Run all tests**: `cargo test --release --no-fail-fast --test 'all*'` (never `--all-features`; it disables many test files)
 - **Check no test file is orphaned**: `scripts/wj/check_orphan_tests.wj`
-- **Run specific test**: `cargo test --release --test all -- test_name`
-- **Run with output**: `cargo test --release --test all -- test_name -- --nocapture`
+- **Run specific test**: `cargo test --release --test 'all*' -- test_name`
+- **Run with output**: `cargo test --release --test 'all*' -- test_name -- --nocapture`
 - **Portability gates**: `cargo test --test portability_checkout_layout_gate --test recorded_corpus_location_free_gate`, then `cargo test --test untracked_files_gate` after the suite (no untracked files left behind)
 - **Run benchmarks**: `cargo bench`
-- **Architecture fitness**: `cargo test --release --test all architecture` (see `docs/ARCHITECTURE_CI.md`)
+- **Architecture fitness**: `cargo test --release --test 'all*' architecture` (see `docs/ARCHITECTURE_CI.md`)
 
 Always add tests for new features and bug fixes.
 
@@ -135,7 +135,7 @@ See [docs/CONTRIBUTING-docs.md](docs/CONTRIBUTING-docs.md) section 7 for the det
    - Types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`
 
 3. **Test thoroughly**
-   - Run tests: `cargo test --release --test all` (never `--all-features`)
+   - Run tests: `cargo test --release --no-fail-fast --test 'all*'` (never `--all-features`)
    - Run `scripts/wj/check_orphan_tests.wj` and, if you added modules, `scripts/update-architecture-baselines.sh`
    - Run clippy: `cargo clippy -- -D warnings`
    - Format code: `cargo fmt --all`

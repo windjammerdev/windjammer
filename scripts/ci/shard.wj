@@ -4,14 +4,16 @@
 //       --kind suite|tests|mutants --shard K --of N --os LABEL --out shard.json [--names a,b] [--cargo CMD] [--tested-sha SHA]
 //       [--repeat N] [--nocapture 0|1]
 //
-// suite:   `cargo test --release --test all -- --list` gives the listed set L; a test's module is its first path segment,
+// The consolidated tests run as shard targets: every `[[test]]` in Cargo.toml named `all` or `all_` + digits (one module is in
+// exactly one of them; build_support/test_modules.rs). Each is listed and run as its own `cargo test --release --test TARGET`.
+// suite:   `--list` of every shard target gives the listed set L; a test's module is its first path segment,
 //          bucket = FNV-1a-32(family) mod N, where a family is the modules whose `module::` filter would also select each other's tests
 //          (a_test and bug_a_test: libtest filters are substrings), keyed by its smallest name (the same on every OS, no plan-time build); this shard runs the filters
 //          `module::` of the modules in bucket K and records what it listed, expected and executed. --names may add one
 //          `#NAME` (run scripts/ci/jobs/NAME.steps after the tests: ci.sh submit puts the per-PR steps on Linux shard 0);
 //          any other name is a problem. A step's `step::LABEL` is expected and executed but not counted in the listed set.
 // tests:   --names are modules (or full test names) run as one shard.
-//          --repeat N (tests only, 1..=100, default 1) runs the filtered `all` binary N times: cargo has built it already, so each
+//          --repeat N (tests only, 1..=100, default 1) runs the filtered shard targets N times: cargo has built it already, so each
 //          later iteration only re-executes the up-to-date test binary. Every iteration's full stdout+stderr is kept as
 //          target/shard-logs/iter-NN.log (uploaded as an artifact next to shard.json) and shard.json lists, per iteration, the cargo
 //          exit and the failed test names ("iterations"); a test that failed in ANY iteration is in failed_names.
@@ -467,7 +469,7 @@ fn mutants_tested_in(line: string) -> int {
 
 // the flags this script understands; anything else is a typo and must not be ignored (fail closed)
 fn known_flag(a: string) -> bool {
-    a == "--kind" || a == "--shard" || a == "--of" || a == "--os" || a == "--out" || a == "--names" || a == "--cargo" || a == "--tested-sha" || a == "--repeat" || a == "--nocapture"
+    a == "--kind" || a == "--shard" || a == "--of" || a == "--os" || a == "--out" || a == "--names" || a == "--cargo" || a == "--tested-sha" || a == "--repeat" || a == "--nocapture" || a == "--write-module-counts"
 }
 
 // the first unknown `--flag` in args, else ""
@@ -658,12 +660,142 @@ fn dedupe_listed(names: Vec<string>) -> Listed {
     Listed { names: uniq, dups: dups }
 }
 
-fn capture_list(cargo: string) -> Listed {
-    let cmd = cargo + " test --release --test all -- --list 2>/dev/null"
-    match process.run_with_output("sh", ["-c", cmd]) {
-        Ok(o) => dedupe_listed(parse_list(o.stdout)),
-        Err(_) => Listed { names: Vec::new(), dups: Vec::new() },
+// The consolidated test crate is split into shard targets (`all`, `all_1`, ...; build_support/test_modules.rs puts each
+// module in exactly one): every `[[test]]` in Cargo.toml named `all` or `all_` + digits. They are read from the manifest, not
+// from a glob, so a shard target that cargo cannot list is a problem, never a smaller listed set.
+fn shard_targets() -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let mut in_test = false
+    for raw in strings.split_lines(fs.read_to_string("Cargo.toml") ?? "") {
+        let l = strings.trim(raw)
+        if l.starts_with("[") {
+            in_test = l == "[[test]]"
+        } else if in_test && l.starts_with("name") && strings.contains(l, "=") {
+            let v = strings.trim(strings.replace(strings.trim(l[l.find("=").unwrap_or(0) + 1..l.len()].to_string()), "\"", ""))
+            let mut digits = v.starts_with("all_") && v.len() > 4
+            if digits {
+                for c in strings.chars(v[4..v.len()].to_string()) {
+                    if !c.is_ascii_digit() {
+                        digits = false
+                    }
+                }
+            }
+            if v == "all" || digits {
+                out.push(v)
+            }
+        }
     }
+    out
+}
+
+struct Captured {
+    listed: Listed,
+    // the shard target of each listed name, parallel to listed.names
+    owner: Vec<string>,
+    problems: Vec<string>,
+}
+
+fn capture_list(cargo: string, shards: Vec<string>) -> Captured {
+    let mut all_names: Vec<string> = Vec::new()
+    let mut owner_of: HashMap<string, string> = HashMap::new()
+    let mut problems: Vec<string> = Vec::new()
+    if shards.len() == 0 {
+        problems.push("Cargo.toml declares no `all` shard target ([[test]] name = \"all\")")
+    }
+    for tg in shards {
+        let cmd = cargo + " test --release --test " + tg + " -- --list 2>/dev/null"
+        let names = match process.run_with_output("sh", ["-c", cmd]) {
+            Ok(o) => parse_list(o.stdout),
+            Err(_) => Vec::new(),
+        }
+        if names.len() == 0 {
+            problems.push("shard target " + tg + ": --list found no tests (it did not build, or it holds no module)")
+        }
+        for t in names {
+            if !owner_of.contains_key(t) {
+                owner_of.insert(t, tg)
+            }
+            all_names.push(t)
+        }
+    }
+    let listed = dedupe_listed(all_names)
+    let mut owner: Vec<string> = Vec::new()
+    for t in listed.names {
+        owner.push(owner_of.get(t) ?? "")
+    }
+    Captured { listed: listed, owner: owner, problems: problems }
+}
+
+// The shrink gate: the tests of each module, as the shard targets list them on Linux, against a committed baseline. A module
+// with fewer listed tests than its baseline line, or none, fails the suite run unless the same change edits the baseline: a
+// test that moves to another module needs both lines edited. More tests than the baseline is fine. Rewrite the file with
+// `wj run ... scripts/ci/shard.wj --write-module-counts .config/test-module-counts.txt` (on Linux, from the repository root).
+const MODULE_COUNTS: string = ".config/test-module-counts.txt"
+
+fn module_count_lines(listed: Vec<string>) -> Vec<string> {
+    let mut count: HashMap<string, int> = HashMap::new()
+    let mut mods: Vec<string> = Vec::new()
+    for t in listed {
+        let m = module_of(t)
+        if !count.contains_key(m) {
+            mods.push(m)
+            count.insert(m, 0)
+        }
+        count.insert(m, (count.get(m) ?? 0) + 1)
+    }
+    mods.sort()
+    let mut out: Vec<string> = Vec::new()
+    for m in mods {
+        out.push(m + " " + (count.get(m) ?? 0).to_string())
+    }
+    out
+}
+
+fn shrink_problems(listed: Vec<string>, baseline: string) -> Vec<string> {
+    let mut now: HashMap<string, int> = HashMap::new()
+    for l in module_count_lines(listed) {
+        let w = strings.split_whitespace(l)
+        now.insert(w[0], w[1].parse::<int>().unwrap_or(0))
+    }
+    let mut out: Vec<string> = Vec::new()
+    for raw in strings.split_lines(baseline) {
+        let l = strings.trim(raw)
+        if l.len() == 0 || l.starts_with("#") {
+            continue
+        }
+        let w = strings.split_whitespace(l)
+        let want = if w.len() == 2 { w[1].parse::<int>().unwrap_or(-1) } else { -1 }
+        if want < 0 {
+            out.push(MODULE_COUNTS + ": unreadable line '" + l + "' (want `MODULE COUNT`)")
+        } else if !now.contains_key(w[0]) {
+            out.push("module " + w[0] + " lists no tests, the baseline " + want.to_string() + " (" + MODULE_COUNTS + "): a module that goes away or moves edits its line")
+        } else if (now.get(w[0]) ?? 0) < want {
+            out.push("module " + w[0] + " lists " + (now.get(w[0]) ?? 0).to_string() + " tests, the baseline " + want.to_string() + " (" + MODULE_COUNTS + "): a test that goes away or moves edits the line")
+        }
+    }
+    out
+}
+
+// `--write-module-counts FILE`: list every shard target and write the baseline the shrink gate reads; exit 1 if a target
+// did not list
+fn write_module_counts(cargo: string, path: string) {
+    let captured = capture_list(cargo, shard_targets())
+    if captured.problems.len() > 0 {
+        for x in captured.problems {
+            println("FAIL: ${x}")
+        }
+        process.exit(1)
+    }
+    let mut text = "# Tests per module of the shard targets (`all`, `all_1`, ...) as `cargo test --release --test TARGET -- --list` lists\n"
+        + "# them on Linux. scripts/ci/shard.wj (suite shard 0) fails when a module lists fewer tests than its line says, or none: a\n"
+        + "# change that removes or moves a test edits its line. Regenerate: wj run --interpret --allow process --allow fs.read\n"
+        + "# --allow fs.write --allow env.read scripts/ci/shard.wj --write-module-counts " + MODULE_COUNTS + "\n"
+    for l in module_count_lines(captured.listed.names) {
+        text = text + l + "\n"
+    }
+    fs.write(path, text)
+    println("wrote ${path}: ${captured.listed.names.len()} tests")
+    process.exit(0)
 }
 
 fn head_parent() -> string {
@@ -736,6 +868,10 @@ fn main() {
     if check != "" {
         check_log(check)
     }
+    let counts_out = arg_value(args, "--write-module-counts", "")
+    if counts_out != "" {
+        write_module_counts(arg_value(args, "--cargo", "cargo"), counts_out)
+    }
     let kind = arg_value(args, "--kind", "")
     let k = arg_value(args, "--shard", "-1").parse::<int>().unwrap_or(-1)
     let n = arg_value(args, "--of", "0").parse::<int>().unwrap_or(0)
@@ -789,9 +925,10 @@ fn main() {
         process.exit(0)
     }
 
-    let captured = capture_list(cargo)
-    let listed = captured.names
-    let dup_names = captured.dups
+    let shards = shard_targets()
+    let captured = capture_list(cargo, shards)
+    let listed = captured.listed.names
+    let dup_names = captured.listed.dups
     let mut filters: Vec<string> = Vec::new()
     let mut targets: Vec<string> = Vec::new()
     let mut steps_file = ""
@@ -838,11 +975,47 @@ fn main() {
         }
     }
     if (reps > 1 || nocap == 1) && (targets.len() > 0 || steps_file != "") {
-        println("--repeat and --nocapture run the filtered `all` binary only: drop the @target, %lib and #steps selectors")
+        println("--repeat and --nocapture run the filtered shard targets (`all`, `all_1`, ...) only: drop the @target, %lib and #steps selectors")
         process.exit(2)
     }
     let mut expected = matching(listed, filters)
     let mut problems: Vec<string> = Vec::new()
+    for x in captured.problems {
+        problems.push(x)
+    }
+    // one suite shard (0) checks the whole listed set against the baseline; the counts are Linux ones (cfg'd tests differ)
+    if kind == "suite" && k == 0 && os.starts_with("ubuntu") {
+        match fs.read_to_string(MODULE_COUNTS) {
+            Ok(b) => {
+                for x in shrink_problems(listed, b) {
+                    problems.push(x)
+                }
+            },
+            Err(_) => {},
+        }
+    }
+    // the shard targets that hold an expected test, in Cargo.toml order: each runs as its own cargo test (libtest's --logfile
+    // is one file per binary, and collect() reads one binary's final result line)
+    let mut want: HashSet<string> = HashSet::new()
+    for t in expected {
+        want.insert(t)
+    }
+    let mut run_targets: Vec<string> = Vec::new()
+    let mut li = 0
+    while li < listed.len() {
+        let tg = captured.owner[li]
+        if want.contains(listed[li]) && !run_targets.contains(tg) {
+            run_targets.push(tg)
+        }
+        li += 1
+    }
+    let mut ordered: Vec<string> = Vec::new()
+    for tg in shards {
+        if run_targets.contains(tg) {
+            ordered.push(tg)
+        }
+    }
+    run_targets = ordered
     for t in suite_bad {
         problems.push("a suite shard takes only #steps names, not '" + t + "'")
     }
@@ -877,29 +1050,40 @@ fn main() {
         let _ = process.run_with_output("sh", ["-c", "mkdir -p target/shard-logs"])
         let mut it = 1
         while it <= reps {
-            let code = run_tee(cargo + " test --release --test all -- --test-threads=4 --logfile " + RESULTS_FILE + flag + " \"$@\"", argv)
-            let text = fs.read_to_string(LOG_COPY) ?? ""
+            let mut text = ""
+            let mut code = 0
+            let mut p = Parsed { ok: Vec::new(), failed: Vec::new(), ignored: Vec::new() }
+            let mut it_passed = 0
+            for tg in run_targets {
+                let tcode = run_tee(cargo + " test --release --test " + tg + " -- --test-threads=4 --logfile " + RESULTS_FILE + flag + " \"$@\"", argv)
+                let ttext = fs.read_to_string(LOG_COPY) ?? ""
+                text = text + ttext
+                let lines = strings.split_lines(ttext)
+                // results come from libtest's --logfile merged with stdout (the PR #87 collector), checked against cargo's own counts
+                let col = collect(lines, "shard iteration " + it.to_string() + " target " + tg)
+                let mut tp = col.parsed
+                for x in failures_missing(lines, tp) {
+                    problems.push("COUNT MISMATCH shard " + k.to_string() + "/" + n.to_string() + " iteration " + it.to_string() + " target " + tg + ": failures list names " + x + " but no failure line for it survived")
+                    tp.failed.push(x)
+                }
+                if col.problem != "" {
+                    problems.push(col.problem)
+                }
+                if tcode != 0 && tp.failed.len() == 0 {
+                    problems.push("iteration " + it.to_string() + " target " + tg + ": cargo exited " + tcode.to_string() + " with no failed test parsed (a build or runner failure, or a failure line that could not be read)")
+                }
+                if col.lost > 0 {
+                    println("NOTE: ${col.lost} ok result lines of ${tg} were missing from stdout and recovered from ${RESULTS_FILE}")
+                }
+                if tcode != 0 {
+                    code = tcode
+                }
+                it_passed += col.passed
+                p = union_results(p, tp)
+            }
             let log_path = "target/shard-logs/iter-" + pad2(it) + ".log"
-            // the whole iteration (stdout and stderr, as the shell merged them) stays as its own artifact file
+            // the whole iteration (stdout and stderr, as the shell merged them, every target in turn) stays as its own artifact file
             fs.write(log_path, text)
-            let lines = strings.split_lines(text)
-            // results come from libtest's --logfile merged with stdout (the PR #87 collector), checked against cargo's own counts
-            let col = collect(lines, "shard iteration " + it.to_string())
-            let mut p = col.parsed
-            let it_passed = col.passed
-            for x in failures_missing(lines, p) {
-                problems.push("COUNT MISMATCH shard " + k.to_string() + "/" + n.to_string() + " iteration " + it.to_string() + ": failures list names " + x + " but no failure line for it survived")
-                p.failed.push(x)
-            }
-            if col.problem != "" {
-                problems.push(col.problem)
-            }
-            if code != 0 && p.failed.len() == 0 {
-                problems.push("iteration " + it.to_string() + ": cargo exited " + code.to_string() + " with no failed test parsed (a build or runner failure, or a failure line that could not be read)")
-            }
-            if col.lost > 0 {
-                println("NOTE: ${col.lost} ok result lines were missing from stdout and recovered from ${RESULTS_FILE}")
-            }
             if reps == 1 {
                 passed_total += it_passed
                 parsed = p

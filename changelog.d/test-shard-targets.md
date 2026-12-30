@@ -1,0 +1,2 @@
+### Changed
+- **The test modules are split over four shard targets.** `all`, `all_1`, `all_2` and `all_3` each hold the modules whose name hashes to them (`multi_target_tests` stays in `all`), so the suite compiles as four binaries in parallel; run it with `cargo test --release --no-fail-fast --test 'all*'`. `tests/shard_filter_references_test.rs` fails on a written command whose filter names the wrong shard or no module, and the suite's shard 0 fails when a module lists fewer tests than `.config/test-module-counts.txt` records.

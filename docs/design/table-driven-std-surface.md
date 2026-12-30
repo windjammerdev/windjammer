@@ -312,7 +312,7 @@ amber; green needs the Rust-backend streams of `convergence-burndown.md` as well
 ## 7. Work breakdown (one sonnet agent per stage, in order)
 
 Common to every stage: worktree off the integration head; builds and tests through the build-slot wrapper with
-`CARGO_BUILD_JOBS=2`; run `cargo test --test all heuristic_surface_test std_lowering_table_test`, the G2 hash test, the
+`CARGO_BUILD_JOBS=2`; run `cargo test --test 'all*' heuristic_surface_test std_lowering_table_test`, the G2 hash test, the
 G3 corpus for the stage's rows, `wj run --interpret scripts/wj/target_tiers.wj check`, and `core_surface_rustc_test`;
 lower the allowlist with `regenerate_heuristic_baseline` and update the totals line in `convergence-burndown.md`;
 record each gate's mutation result in the commit message. Never edit a golden to pass; never raise the allowlist.

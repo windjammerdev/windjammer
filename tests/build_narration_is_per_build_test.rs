@@ -14,7 +14,7 @@
 //!
 //! `wj check` and `wj run --interpret` generate the program in-process the way `wj build` does; the build's narration
 //! must not reach the program's output. That used to be done by pointing descriptors 1 and 2 at the null device for
-//! the length of the build, which silenced every thread of the process: in `cargo test --test all`, another test's
+//! the length of the build, which silenced every thread of the process: in `cargo test --test 'all*'`, another test's
 //! `test ... ok` line written during the build was lost, so the run's counts were short.
 //!
 //! - Dynamic: lines another thread writes to stdout while in-process builds run all arrive, and the builds' own

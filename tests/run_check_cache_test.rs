@@ -1,7 +1,7 @@
 //! The check before an interpreted run is cached by content (`src/check/run_cache.rs`): a repeat run of an unchanged
 //! program replays the stored outcome, and any change to an input (a sibling module, a flag, the `WJ_*` environment,
 //! the working directory) checks again, so a cached run never accepts a program the check would refuse.
-//! Run: cargo test --release --test all -- run_check_cache
+//! Run: cargo test --release --test 'all*' -- run_check_cache
 
 use std::path::Path;
 use std::process::{Command, Output};

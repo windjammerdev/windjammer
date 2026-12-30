@@ -7,7 +7,7 @@
 //   - tests/**/*.skip, *.disabled (disabled tests are never allowed)
 //
 // A candidate is "reached" when any of these holds:
-//   1. top-level tests/*.rs (build.rs includes it in the `all` binary)
+//   1. top-level tests/*.rs (build.rs includes it in one of the shard binaries `all`, `all_1`, ...)
 //   2. a `// consumes: <glob>` line in a tests/*.rs file matches it
 //   2b. its repo-relative path is the `path = "..."` of a `[[test]]`, `[[bench]]` or `[[example]]` table in the root
 //      Cargo.toml (exact match; comments, other tables and same-named files elsewhere do not count). Such a file is

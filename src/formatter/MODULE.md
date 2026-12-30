@@ -37,5 +37,5 @@ no env vars. Callers (CLI, LSP) do all file access and config discovery.
 `src/cli/fmt.rs` (`wj fmt`), `crates/windjammer-lsp/src/formatting.rs`.
 
 ## Testing
-`cargo test --release --test all formatter_` (corpus idempotence/AST/comments, golden
+`cargo test --release --test 'all*' formatter_` (corpus idempotence/AST/comments, golden
 fixtures in `tests/fixtures/formatter`, CLI), `cargo test -p windjammer-lsp formatting`.

@@ -10,7 +10,7 @@
 //! `panic` cases (`tests/spec/**/*.wj` without an `xfail` / `manifest` / `profile` / `seed` / `faults` header).
 //!
 //! Re-record only for a cause named in the commit (`golden-rerecord-by-cause`):
-//! `WJ_RECORD_GOLDEN=1 cargo test --release --test all portable_emit_golden_test`. All 259 programs on three
+//! `WJ_RECORD_GOLDEN=1 cargo test --release --test 'all*' portable_emit_golden_test`. All 259 programs on three
 //! targets take a few seconds.
 
 #[path = "common/scratch.rs"]

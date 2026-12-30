@@ -180,7 +180,7 @@ fn wj0051_reports_only_changed_bindings_in_the_verified_examples() {
 }
 
 #[test]
-#[ignore = "full precision scan over every single-file corpus (minutes): cargo test --release --test all local_mutability_precision -- --ignored"]
+#[ignore = "full precision scan over every single-file corpus (minutes): cargo test --release --test 'all*' local_mutability_precision -- --ignored"]
 fn wj0051_reports_only_changed_bindings_in_every_single_file_corpus() {
     let mut files = Vec::new();
     for d in ["tests/drift_corpus", "tests/spec", "examples", "tests/conformance", "tests/windjammer_tests", "bench"] {

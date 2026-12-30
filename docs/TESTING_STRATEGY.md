@@ -11,29 +11,45 @@ cheat sheet.
 
 | Kind | Location | Runner |
 |------|----------|--------|
-| Compiler integration tests (Rust) | `tests/*.rs`, `tests/<dir>/**/*.rs` containing `#[test]` | `cargo test --release --test all` |
+| Compiler integration tests (Rust) | `tests/*.rs`, `tests/<dir>/**/*.rs` containing `#[test]` | `cargo test --release --no-fail-fast --test 'all*'` |
 | Unit tests | `#[cfg(test)]` in `src/**` | `cargo test --release --lib` |
 | Crate tests | `crates/*/tests/*.rs` | `cargo test --release --workspace` |
 | `.wj` corpus (compile checks) | `tests/*.wj`, `tests/conformance/**`, `tests/auto_clone`, `tests/windjammer_tests`, `tests/integration_wj`, `tests/fixtures/*.wj`, `tests/error_system*` | `tests/wj_corpus_test.rs` (part of `all`) |
 | Windjammer-language tests (user projects) | `@test` / `test_*` functions in any `.wj` | `wj test` |
 
-## 2. How the `all` binary is assembled
+## 2. How the shard binaries are assembled
 
-`autotests = false`; `[[test]] name = "all"` points at `tests/all.rs`, which `include!`s
-`$OUT_DIR/all_tests_generated.rs`. `build.rs` writes that file using
-`build_support/test_modules.rs`:
+`autotests = false`; the test modules live in four shard targets, `all`, `all_1`, `all_2` and `all_3`. Each
+`[[test]]` points at `tests/<name>.rs`, which `include!`s `$OUT_DIR/<name>_tests_generated.rs`. `build.rs` writes
+those files using `build_support/test_modules.rs`:
 
-1. each top-level `tests/*.rs` (except `all.rs`) becomes `mod <file_stem>`;
+1. each top-level `tests/*.rs` (except the shard entry points) becomes `mod <file_stem>`;
 2. each `.rs` below a sub-directory that contains `#[test]` becomes `mod <path__joined>`;
 3. `common/`, `fixtures/`, hidden directories and `*.expected.rs` are never modules;
-4. two files that map to one module name abort the build with both paths in the message.
+4. two files that map to one module name abort the build with both paths in the message;
+5. a module's shard is a hash of its name (`shard_of`), so adding a file never moves another module;
+   `multi_target_tests` is pinned to `all`, and a test that re-runs its own binary on other modules' tests is
+   pinned to one shard with them (`PINNED` in `build_support/test_modules.rs`).
 
-One binary means one link step (~800 fewer links). The rule is covered by
-`tests/build_test_module_discovery_test.rs`.
+Four binaries instead of one per file means four link steps (~800 fewer links), and four instead of one lets
+the compile spread over the cores at about a third of the memory each (a debug compile of one shard peaks at
+1.8–2.3 GB, where the single binary took 6.8 GB). `--test 'all*'` names every shard
+(`--no-fail-fast` keeps a failing shard from hiding the others); a filter finds its tests in whichever shard
+holds them. The rule is covered by `tests/build_test_module_discovery_test.rs`.
+`tests/shard_filter_references_test.rs` reads the commands written in the repository: it fails on a filter
+that names one shard but matches only another, on a filter that matches no module, and, in scripts, on a whole-suite
+run that names one shard or leaves out `--no-fail-fast`. It also fails when a test that re-runs its own binary
+(`current_exe()`) names a `module::` filter that another shard holds, since the child would run none of its tests.
+
+The suite's shard 0 (`scripts/ci/shard.wj`) also checks `.config/test-module-counts.txt`, which lists the tests
+of each module: it fails when a module lists fewer tests than its line, or none. A change that removes or moves
+tests edits those lines; after adding tests, rewrite the file on Linux from the repository root with
+`wj run --interpret --allow process --allow fs.read --allow fs.write --allow env.read scripts/ci/shard.wj
+--write-module-counts .config/test-module-counts.txt`.
 
 `build.rs` watches the discovered test files, not the `tests/` directory as a whole: the test suite writes
 output files under `tests/`, and a build-script rerun recompiles the library. A test file added after the last
-build-script run is not in `all` yet; `tests/build_rerun_stability_test.rs` fails with the one-line fix
+build-script run is not in its shard yet; `tests/build_rerun_stability_test.rs` fails with the one-line fix
 (`touch build.rs`).
 
 ## 3. Feature groups
