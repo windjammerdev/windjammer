@@ -725,7 +725,7 @@ pub(super) fn numeric_base_of(t: &Type) -> Option<BaseType> {
     .then_some(b)
 }
 
-fn contains_generic(t: &Type) -> bool {
+pub(super) fn contains_generic(t: &Type) -> bool {
     match t {
         Type::Generic(_) => true,
         Type::Infer => false,

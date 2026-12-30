@@ -146,7 +146,7 @@ struct_derive_debug_eq.wj	349c06404fd521c5
 struct_method_chain_mut.wj	cd82e1d38a503106
 struct_nested.wj	6adc2a0f7a255073
 struct_update_copy.wj	e6ff0f3eaabfab4d
-struct_with_vec_field.wj	11e5878584e875dc
+struct_with_vec_field.wj	c1c18a8d326e8f03
 testing_basic_test.wj	5a284e166eb86f6f
 testing_cases_test.wj	93a1ba08b2f23816
 testing_collections_test.wj	a608afbd58ebf101

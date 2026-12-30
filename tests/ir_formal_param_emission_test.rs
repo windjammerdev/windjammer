@@ -73,6 +73,7 @@ fn wrap(name: string) -> Holder {
         module_path: Vec::new(),
         returned_fields: Default::default(),
         clone_sites: Default::default(),
+        escaping_parts: Default::default(),
     }]);
 
     let output = gen.generate_program(&program, &analyzed);

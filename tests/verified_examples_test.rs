@@ -251,7 +251,7 @@ fn compiled(h: &ExampleHeader, path: &Path) -> Result<Vec<String>, String> {
 /// Ratchet CEILING: the compiled-path gap count may not exceed this. Fewer gaps print `can tighten`
 /// (scripts/ratchet-tighten.sh lowers it); raising it is a deliberate, reviewed edit with a reason.
 /// North star: zero (`// rust: gap` must disappear from the corpus).
-const MAX_RUST_GAPS: usize = 29;
+const MAX_RUST_GAPS: usize = 27;
 
 #[test]
 fn rust_gap_count_stays_within_ceiling() {

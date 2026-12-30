@@ -113,7 +113,16 @@ impl<'ast> CodeGenerator<'ast> {
                         {
                             self.coerce_string_literals_to_owned = true;
                         }
-                        let mut expr_str = { let s = self.generate_expression(expr); let s = self.copy_if_read_again_at(expr, s, super::move_at_last_use::MoveSite::Element); self.arg_block_tail_copy_of_borrowed_binding(expr, s) }; // a value tail moves: CLONE-USE-AFTER-MOVE
+                        let tail = self.generate_expression(expr);
+                        let mut expr_str = {
+                            let s = self.copy_if_read_again_at(
+                                expr,
+                                tail.clone(),
+                                super::move_at_last_use::MoveSite::Element,
+                            );
+                            self.arg_block_tail_copy_of_borrowed_binding(expr, s)
+                        }; // a value tail moves: CLONE-USE-AFTER-MOVE
+                        let copied = expr_str != tail;
                         self.coerce_string_literals_to_owned = old_coerce_lit;
 
                         // TDD FIX: Borrowed iterator vars need deref when returned as Copy types
@@ -124,7 +133,7 @@ impl<'ast> CodeGenerator<'ast> {
                                     .current_function_return_type
                                     .as_ref()
                                     .is_some_and(|t| self.is_type_copy(t));
-                                if return_type_is_copy && !expr_str.starts_with('*') {
+                                if return_type_is_copy && !copied && !expr_str.starts_with('*') {
                                     expr_str = format!("*{}", expr_str);
                                 }
                             }
@@ -248,7 +257,7 @@ impl<'ast> CodeGenerator<'ast> {
                             ) {
                                 self.coerce_string_literals_to_owned = true;
                             }
-                            let mut expr_str = self.generate_expression(expr);
+                            let mut expr_str = self.generate_owned_part(expr);
                             self.coerce_string_literals_to_owned = old_coerce_lit;
 
                             self.coerce_return_ref_to_owned_copy(&mut expr_str, expr);

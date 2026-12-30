@@ -33,6 +33,8 @@ pub(crate) struct CloneFacts {
     pub(crate) element_reads: BTreeMap<usize, String>,
     /// CLONE-USE-AFTER-MOVE for partial moves (`IrFunction::field_copy_sites`).
     pub(crate) field_copy_sites: BTreeMap<usize, String>,
+    /// CLONE-BORROWED-TO-OWNED for parts of a shared value (`IrFunction::escaping_parts`).
+    pub(crate) escaping_parts: BTreeMap<usize, crate::ir::element_views::EscapingPart>,
 }
 
 impl<'ast> CodeGenerator<'ast> {
@@ -49,6 +51,7 @@ impl<'ast> CodeGenerator<'ast> {
             plain_bindings: crate::ir::liveness::plain_bindings(&entry, &func.body),
             returned_fields: ir.map(|f| f.returned_fields.clone()).unwrap_or_default(),
             clone_sites: ir.map(|f| f.clone_sites.clone()).unwrap_or_default(),
+            escaping_parts: ir.map(|f| f.escaping_parts.clone()).unwrap_or_default(),
             element_reads: ir.map(|f| f.element_reads.clone()).unwrap_or_default(),
             field_copy_sites: if always_move { BTreeMap::new() } else { ir.map(|f| f.field_copy_sites.clone()).unwrap_or_default() },
             ..CloneFacts::default()
@@ -121,7 +124,13 @@ impl<'ast> CodeGenerator<'ast> {
     /// passes through unchanged. With the liveness mutation (nothing read again) this never fires.
     /// The one CLONE-USE-AFTER-MOVE decision, for every consuming position. A read later in the same statement
     /// counts as "again" (`reread_in` already leaves out sibling `match`/`if` arms: `Ok(_) => (tx, true), Err(_) => (tx, false)`).
-    pub(in crate::codegen::rust) fn copy_if_read_again_at(&self, expr: &crate::parser::Expression<'_>, emitted: String, site: MoveSite) -> String {
+    pub(in crate::codegen::rust) fn copy_if_read_again_at(
+        &self,
+        expr: &crate::parser::Expression<'_>,
+        emitted: String,
+        site: MoveSite,
+    ) -> String {
+        let emitted = self.copy_escaping_part(expr, emitted);
         // Never copy a value without `Clone`, whichever rule proposed it (a binding, a field such as a
         // channel end): the move stays, and `wj check` reports the later use (WJ0007) instead of rustc
         // rejecting a missing `clone` method.
@@ -200,6 +209,70 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// CLONE-BORROWED-TO-OWNED for a part of a shared value (a loop element, a matched payload, an alias of one, or a
+    /// field of it) at a use the IR marked (`IrFunction::escaping_parts`): emitted as a reference, it is copied where
+    /// its value is owned. The IR decides the use; the backend-local input is whether the binding is a reference in the
+    /// emitted Rust (a payload matched out of an owned value already moves). Copy types and text have their own
+    /// conversions, and a value without `Clone` stays as written.
+    pub(in crate::codegen::rust) fn copy_escaping_part(
+        &self,
+        expr: &crate::parser::Expression<'_>,
+        emitted: String,
+    ) -> String {
+        let Some(part) = self
+            .clone_facts
+            .escaping_parts
+            .get(&crate::ir::numeric_defaults::node_id(expr))
+        else {
+            return emitted;
+        };
+        let Some((binding, path)) = field_path(expr) else {
+            return emitted;
+        };
+        // (`match m.get(k).cloned()`, written to free `m` for the arm, binds a payload the arm owns.)
+        let is_reference = self.borrowed_iterator_vars.contains(binding)
+            || self.binding_is_known_borrow(binding)
+            || (part.by_reference && !self.binding_emits_owned_value(binding));
+        if emitted != path || !is_reference {
+            return emitted;
+        }
+        // A field of the part is a place of its declared type; a text binding may itself be a view (`&str`).
+        let whole = matches!(expr, crate::parser::Expression::Identifier { .. });
+        match part
+            .declared
+            .clone()
+            .or_else(|| self.infer_expression_type(expr))
+        {
+            Some(ty) if whole && super::types::is_windjammer_text_type(pointee(&ty)) => emitted,
+            Some(ty) => self.copy_of_borrowed_value(&ty, emitted),
+            None => emitted,
+        }
+    }
+
+    /// `expr` where its value is owned (a branch, a block's last value, a `break`): a part of a shared value is copied.
+    pub(in crate::codegen::rust) fn generate_owned_part(
+        &mut self,
+        expr: &'ast crate::parser::Expression<'ast>,
+    ) -> String {
+        let emitted = self.generate_expression(expr);
+        self.copy_escaping_part(expr, emitted)
+    }
+
+    /// The block `body` ends with a part that [`Self::copy_escaping_part`] copies.
+    pub(in crate::codegen::rust) fn tail_is_copied_part(
+        &self,
+        body: &crate::parser::Expression<'_>,
+    ) -> bool {
+        let crate::parser::Expression::Block { statements, .. } = body else {
+            return false;
+        };
+        let Some(Statement::Expression { expr, .. }) = statements.last() else {
+            return false;
+        };
+        field_path(expr)
+            .is_some_and(|(_, path)| self.copy_escaping_part(expr, path.clone()) != path)
+    }
+
     /// `expr` is a field path of an owned plain binding that is read again after the statement being
     /// generated (liveness, `read_after`): consuming the field here would leave the binding partly moved,
     /// so the consuming read (`data.hash.unwrap_or(..)`) copies the field instead.
@@ -228,12 +301,18 @@ impl<'ast> CodeGenerator<'ast> {
         if !self.idiom.call_arg_block_value || emitted != *name || !self.binding_is_known_borrow(name) {
             return emitted;
         }
-        let Some(ty) = self.infer_expression_type(expr) else { return emitted };
-        let pointee = match &ty {
-            Type::Reference(inner) | Type::MutableReference(inner) => inner.as_ref().clone(),
-            other => other.clone(),
-        };
-        if self.is_type_copy(&pointee) || !self.type_known_clone(&pointee, 0) || super::types::is_windjammer_text_type(&pointee) {
+        match self.infer_expression_type(expr) {
+            Some(ty) if !super::types::is_windjammer_text_type(pointee(&ty)) => {
+                self.copy_of_borrowed_value(&ty, emitted)
+            }
+            _ => emitted,
+        }
+    }
+
+    /// `emitted.clone()` for a place of type `ty` reached through a reference, unless `ty` is Copy or without `Clone`.
+    fn copy_of_borrowed_value(&self, ty: &Type, emitted: String) -> String {
+        let value = pointee(ty);
+        if self.is_type_copy(value) || !self.type_known_clone(value, 0) {
             return emitted;
         }
         format!("{emitted}.clone()")
@@ -353,6 +432,25 @@ impl<'ast> CodeGenerator<'ast> {
         if let Some(a) = self.auto_clone_analysis.as_mut() {
             a.dying_here = outer;
         }
+    }
+}
+
+/// The type behind one reference.
+fn pointee(ty: &Type) -> &Type {
+    match ty {
+        Type::Reference(inner) | Type::MutableReference(inner) => inner,
+        other => other,
+    }
+}
+
+/// The binding a field path starts from, and the path as text (`m.at.name`); a bare binding is a path too.
+fn field_path<'e>(e: &'e crate::parser::Expression<'_>) -> Option<(&'e str, String)> {
+    match e {
+        crate::parser::Expression::Identifier { name, .. } => Some((name, name.clone())),
+        crate::parser::Expression::FieldAccess { object, field, .. } => {
+            field_path(object).map(|(root, path)| (root, format!("{path}.{field}")))
+        }
+        _ => None,
     }
 }
 

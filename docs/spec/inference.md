@@ -247,6 +247,16 @@ root is borrowed (`IrFunction::clone_sites`) are cloned, and the Rust backend pr
 is an assignment value, the function's value, a `return`, a struct-literal field or an array/tuple element is
 cloned unless its type is known Copy (`IrFunction::element_reads`). Call arguments are left to the callee's formal and
 `let` initializers to the local's ownership (a read-only binding borrows the element).
+**Decided by (parts of a shared value).** `ir::element_views`: a binding that names a part of another value (the
+element a `for` hands out, a payload a `match` binds, `let k = m` for such an `m`) shares that value when the solver lent
+its root, when the root is read again, or when the part was reached through an index or a field of a field. A use of the
+part, or of a field of it, that consumes an owned value (a `return`, an assignment value, the initializer of a
+`let mut` or an annotated `let`, a literal's element, a branch's value, `break v`) is copied unless its type is known Copy
+(`IrFunction::escaping_parts`). The parameter stays lent: one element is copied, not the collection at every caller. What
+a call hands out is read from its declared type (`v.iter()`: `&T`, `v.iter().cloned()`: `T`); call arguments are left to the
+callee's formal. The Rust backend prints the copy only for a binding it emits as a reference.
+**Example.** `fn find(b: Bag, n: int) -> Item { for i in b.items { if i.n == n { return i } } .. }` emits `b: &Bag` and
+`return i.clone()`.
 Other positions (let initializers and struct fields of non-element fields, owned call arguments) are still decided in
 codegen.
 **Status.** Conforms. Over-clones exist where the clone is applied and then borrowed again: `prefix + &self.name.clone()`

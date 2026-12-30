@@ -27,7 +27,7 @@ fn total(&self) -> i64 {
 #[inline]
 fn cheapest(&self) -> String {
         match self.items.iter().min_by_key(|i| i.price) {
-            Some(i) => i.name,
+            Some(i) => i.name.clone(),
             None => String::new(),
         }
 }

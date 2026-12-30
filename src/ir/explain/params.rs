@@ -402,6 +402,21 @@ pub fn clone_reports(
                 dropped: false,
             });
         }
+        let escaping = ir_fn
+            .escaping_parts
+            .values()
+            .filter(|p| p.root == name)
+            .count();
+        if escaping > 0 {
+            reasons.push(Reason {
+                rule: "CLONE-BORROWED-TO-OWNED".into(),
+                detail: format!("{escaping} use(s) of a part of shared `{name}` as an owned value (returned, assigned, stored): copied unless Copy"),
+                line: None,
+                col: None,
+                binding: true,
+                dropped: false,
+            });
+        }
         if ir_fn.field_copy_sites.values().any(|r| *r == name) {
             reasons.push(Reason {
                 rule: "CLONE-USE-AFTER-MOVE".into(),

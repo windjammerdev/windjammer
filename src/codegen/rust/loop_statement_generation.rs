@@ -223,7 +223,7 @@ impl<'ast> CodeGenerator<'ast> {
             output.push_str(&format!(" '{l}"));
         }
         if let Some(v) = value {
-            let v = self.generate_expression(v);
+            let v = self.generate_owned_part(v);
             output.push(' ');
             output.push_str(&v);
         }

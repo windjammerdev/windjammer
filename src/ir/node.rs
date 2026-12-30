@@ -166,6 +166,10 @@ pub struct IrFunction {
     /// CLONE-USE-AFTER-MOVE for partial moves (`clone_facts::field_copy_sites`): field paths copied
     /// because their binding is read again after the statement, by node, with the binding.
     pub field_copy_sites: std::collections::BTreeMap<usize, String>,
+    /// CLONE-BORROWED-TO-OWNED for parts of a shared value (`element_views::escaping_parts`): uses of a loop element,
+    /// a matched payload or an alias of one (or of a field of it) that leave the value they belong to, by node.
+    /// Copied unless Copy.
+    pub escaping_parts: std::collections::BTreeMap<usize, crate::ir::element_views::EscapingPart>,
 }
 
 impl IrFunction {
@@ -432,6 +436,7 @@ impl IrFunction {
                 }),
             ),
             clone_sites: std::collections::BTreeMap::new(),
+            escaping_parts: std::collections::BTreeMap::new(),
             // A function returning `&T` returns the element by reference (`fn get(self, i) -> &Item { self.items[i] }`).
             element_reads: crate::ir::clone_facts::owned_element_reads(&analyzed.decl.body, analyzed.decl.return_type.as_ref().is_none_or(|t| !matches!(t, crate::parser::Type::Reference(_) | crate::parser::Type::MutableReference(_)))),
             field_copy_sites: crate::ir::clone_facts::field_copy_sites(
