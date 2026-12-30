@@ -589,24 +589,40 @@ pub fn parse_level(text: &str) -> Option<u8> { None }
         );
     }
 
+    /// An app whose `wj.toml` names a path dependency `qs` (by a relative path)
+    /// whose generated `lib.rs` takes `get(query: String, key: &str)`.
+    /// Returns the app's `src` directory.
+    fn app_with_shared_key_path_dep(root: &std::path::Path) -> std::path::PathBuf {
+        let dep = root.join("qs_build");
+        std::fs::create_dir_all(&dep).unwrap();
+        std::fs::write(
+            dep.join("lib.rs"),
+            "pub fn get(query: String, key: &str) -> Option<String> { None }\n",
+        )
+        .unwrap();
+        let app = root.join("app");
+        std::fs::create_dir_all(app.join("src")).unwrap();
+        std::fs::write(
+            app.join("wj.toml"),
+            "[package]\nname = \"app\"\n\n[dependencies]\nqs = { path = \"../qs_build\" }\n",
+        )
+        .unwrap();
+        app.join("src")
+    }
+
     #[test]
-    fn notes_api_path_deps_recover_querystring_get_key_shared() {
-        let app = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("repo parent")
-            .join("windjammer-ecosystem/apps/wj-notes-api/src");
-        if !app.exists() {
-            return;
-        }
+    fn path_dep_generated_abi_keeps_a_shared_key_param() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = app_with_shared_key_path_dep(tmp.path());
         let mut registry = SignatureRegistry::new();
         let found = load_path_dep_signatures_into_registry(&app, &mut registry, None).unwrap();
         assert!(
-            found.contains_key("wj_querystring"),
-            "expected wj_querystring path-dep, got {found:?}"
+            found.contains_key("qs"),
+            "expected the qs path-dep, got {found:?}"
         );
         let sig = registry
-            .get_signature("wj_querystring::get")
-            .expect("wj_querystring::get from build/lib.rs");
+            .get_signature("qs::get")
+            .expect("qs::get from the generated lib.rs");
         assert_eq!(
             sig.emitted_rust_ref_params.as_deref(),
             Some(&[false, true][..]),
@@ -661,13 +677,8 @@ pub fn parse_level(text: &str) -> Option<u8> { None }
 
     #[test]
     fn import_alias_path_dep_abi_overwrites_analyzer_owned_stub() {
-        let app = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("repo parent")
-            .join("windjammer-ecosystem/apps/wj-notes-api/src");
-        if !app.exists() {
-            return;
-        }
+        let tmp = tempfile::tempdir().unwrap();
+        let app = app_with_shared_key_path_dep(tmp.path());
         let mut registry = SignatureRegistry::new();
         load_path_dep_signatures_into_registry(&app, &mut registry, None).unwrap();
         let stub = crate::analyzer::FunctionSignature {
@@ -686,7 +697,7 @@ pub fn parse_level(text: &str) -> Option<u8> { None }
         };
         registry.add_function("qs_get".to_string(), stub);
         let mut aliases = HashMap::new();
-        aliases.insert("qs_get".to_string(), "wj_querystring::get".to_string());
+        aliases.insert("qs_get".to_string(), "qs::get".to_string());
         crate::codegen::rust::program_generation::install_import_alias_path_dep_signatures(
             &mut registry,
             &aliases,
