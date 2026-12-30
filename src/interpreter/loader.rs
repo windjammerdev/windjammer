@@ -149,8 +149,13 @@ impl Interpreter {
                 return Ok(Some(i));
             }
         }
-        let src = std::fs::read_to_string(&file)
-            .map_err(|e| RuntimeError::new(ErrorKind::Semantic, format!("cannot read {}: {}", file.display(), e)))?;
+        let (src, stamp) = super::hot::read_source(&file).map_err(|e| {
+            RuntimeError::new(
+                ErrorKind::Semantic,
+                format!("cannot read {}: {}", file.display(), e),
+            )
+        })?;
+        self.note_read(&file, stamp.map(|s| (s, src.clone())));
         let program = parse_source(&src, &file.to_string_lossy()).map_err(|e| {
             RuntimeError::new(ErrorKind::Semantic, format!("parse error in {}: {}", file.display(), e))
         })?;

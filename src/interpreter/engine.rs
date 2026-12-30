@@ -368,6 +368,8 @@ pub struct Interpreter {
     pub(crate) crate_host: Option<std::rc::Rc<super::crate_host::CrateHost>>,
     /// `wj run --hot`: pending file edits applied at function entry (`hot.rs`).
     pub(crate) hot: Option<Box<super::hot::HotState>>,
+    /// Sources the loader read (stamp + text), kept only when hot reload was asked for (`hot::record_loads`).
+    pub(crate) hot_loads: Option<HashMap<PathBuf, super::hot::Read>>,
     /// Programs loaded into this interpreter (files, REPL inputs, hot-reload revisions). Every `&'static` AST node the
     /// definitions above point at lives in one of these (or in the arenas its `Program` owns), so they are kept for the
     /// interpreter's lifetime and freed when it is dropped, instead of being leaked for the life of the process.
@@ -498,6 +500,7 @@ impl Interpreter {
             host: None,
             crate_host: None,
             hot: None,
+            hot_loads: None,
         };
         s.modules.push(Module::new("main", PathBuf::from("main.wj"), None));
         if std::thread::current().name() == Some(super::runner::BIG_STACK_THREAD) {

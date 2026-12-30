@@ -21,9 +21,99 @@ pub struct HotState {
     shapes: HashMap<PathBuf, Vec<String>>,
 }
 
-fn mtime(p: &PathBuf) -> Option<(SystemTime, u64)> {
+/// How long after a file's mtime a matching (mtime, length) stops proving the file unchanged: an edit inside the same
+/// timestamp tick keeps both. Git's "racy clean" rule, with a tick wide enough for coarse filesystems.
+const TICK: Duration = Duration::from_secs(2);
+
+/// What a file looked like when its text was read: stat taken BEFORE the read, hash of the text actually read.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Stamp {
+    mtime: SystemTime,
+    len: u64,
+    hash: u64,
+}
+
+fn hash_of(text: &[u8]) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    h.write(text);
+    h.finish()
+}
+
+impl Stamp {
+    fn of(p: &PathBuf) -> Option<(Stamp, String)> {
+        let m = std::fs::metadata(p).ok()?;
+        let text = std::fs::read_to_string(p).ok()?;
+        Some((
+            Stamp {
+                mtime: m.modified().ok()?,
+                len: m.len(),
+                hash: hash_of(text.as_bytes()),
+            },
+            text,
+        ))
+    }
+
+    /// An equal (mtime, length) may hide an edit made in the same tick as the stamp: until `now` is a tick past the mtime,
+    /// only the content settles it. An mtime in the future (clock skew) stays racy.
+    fn racy(&self, now: SystemTime) -> bool {
+        self.mtime.checked_add(TICK).map_or(true, |end| now < end)
+    }
+}
+
+/// Did the file change since `base`? `meta` is its stat now, `content_hash` reads and hashes it (only called when the stat
+/// cannot settle it). Deterministic: the clock and the file are arguments.
+fn changed_since(
+    base: &Option<Stamp>,
+    meta: Option<(SystemTime, u64)>,
+    now: SystemTime,
+    content_hash: impl FnOnce() -> Option<u64>,
+) -> bool {
+    match (base, meta) {
+        (None, None) => false,
+        (Some(b), Some((t, len))) if b.mtime == t && b.len == len => {
+            b.racy(now) && content_hash().is_some_and(|h| h != b.hash)
+        }
+        _ => true,
+    }
+}
+
+fn meta_of(p: &PathBuf) -> Option<(SystemTime, u64)> {
     let m = std::fs::metadata(p).ok()?;
     Some((m.modified().ok()?, m.len()))
+}
+
+/// What the loader read for one source: its stamp (stat taken before the read) and the text it parsed.
+pub type Read = (Stamp, String);
+
+/// `std::fs::read_to_string` for a program source: the stat comes first, the hash is of the text returned.
+/// The stamp is `None` when the file cannot be stat'ed (the caller then has nothing to baseline against).
+pub(crate) fn read_source(p: &std::path::Path) -> std::io::Result<(String, Option<Stamp>)> {
+    let pre = std::fs::metadata(p)
+        .ok()
+        .and_then(|m| Some((m.modified().ok()?, m.len())));
+    let text = std::fs::read_to_string(p)?;
+    let stamp = pre.map(|(mtime, len)| Stamp {
+        mtime,
+        len,
+        hash: hash_of(text.as_bytes()),
+    });
+    Ok((text, stamp))
+}
+
+impl Interpreter {
+    /// Start (or stop) keeping each source's stamp and text as the loader reads it, so `enable_hot_reload` can baseline
+    /// against what was LOADED, not against what is on disk by the time it runs.
+    pub(crate) fn record_loads(&mut self, on: bool) {
+        self.hot_loads = on.then(HashMap::new);
+    }
+
+    /// Keep what the loader read for `file` (a no-op unless `record_loads(true)`).
+    pub(crate) fn note_read(&mut self, file: &std::path::Path, read: Option<Read>) {
+        if let (Some(m), Some(r)) = (self.hot_loads.as_mut(), read) {
+            m.insert(file.to_path_buf(), r);
+        }
+    }
 }
 
 /// Text that must stay equal for a body swap to be safe: parameters (names, types, ownership) and return type.
@@ -60,6 +150,26 @@ fn shape(items: &[Item<'_>]) -> Vec<String> {
     v
 }
 
+/// Poll the files on a thread and flag the ones whose content changed. The wall clock is read here, and only here, so
+/// the browser playground (wasm32, which has neither a clock nor threads) builds without it: hot reload is a native
+/// feature.
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_watcher(files: Vec<PathBuf>, mut last: Vec<Option<Stamp>>, p: Arc<AtomicBool>, c: Arc<Mutex<Vec<PathBuf>>>) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(20));
+        for (i, f) in files.iter().enumerate() {
+            if changed_since(&last[i], meta_of(f), SystemTime::now(), || Stamp::of(f).map(|(s, _)| s.hash)) {
+                last[i] = Stamp::of(f).map(|(s, _)| s);
+                c.lock().unwrap().push(f.clone());
+                p.store(true, Ordering::Release);
+            }
+        }
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+fn spawn_watcher(_files: Vec<PathBuf>, _last: Vec<Option<Stamp>>, _p: Arc<AtomicBool>, _c: Arc<Mutex<Vec<PathBuf>>>) {}
+
 impl Interpreter {
     /// Start watching the loaded program's files (call after loading, before `call_main`).
     pub fn enable_hot_reload(&mut self) {
@@ -69,31 +179,33 @@ impl Interpreter {
         // The baseline is taken here, not in the watcher thread: the thread may first run long after this returns,
         // and an edit made in between would become its baseline and never be seen. Taken before the sources are
         // read for `shapes`, so an edit during that read is reported too.
-        let mut last: Vec<Option<(SystemTime, u64)>> = files.iter().map(mtime).collect();
+        // (`record_loads`: what the loader read, stamped before it read it.)
+        let loaded = self.hot_loads.take().unwrap_or_default();
+        let last: Vec<Option<Stamp>> = files
+            .iter()
+            .map(|f| {
+                loaded
+                    .get(f)
+                    .map(|(s, _)| *s)
+                    .or_else(|| Stamp::of(f).map(|(s, _)| s))
+            })
+            .collect();
         let shapes = files
             .iter()
             .filter_map(|f| {
-                let src = std::fs::read_to_string(f).ok()?;
+                // The text the loader kept, not the file as it is now: an edit made since the load must still be
+                // reported (as a changed shape) when the watcher sees it.
+                let src = match loaded.get(f) {
+                    Some((_, text)) => text.clone(),
+                    None => std::fs::read_to_string(f).ok()?,
+                };
                 let p = super::loader::parse_source(&src, &f.to_string_lossy()).ok()?;
                 Some((f.clone(), shape(&p.items)))
             })
             .collect();
         let pending = Arc::new(AtomicBool::new(false));
         let changed = Arc::new(Mutex::new(Vec::new()));
-        let (p, c) = (pending.clone(), changed.clone());
-        std::thread::spawn(move || {
-            loop {
-                std::thread::sleep(Duration::from_millis(20));
-                for (i, f) in files.iter().enumerate() {
-                    let now = mtime(f);
-                    if now != last[i] {
-                        last[i] = now;
-                        c.lock().unwrap().push(f.clone());
-                        p.store(true, Ordering::Release);
-                    }
-                }
-            }
-        });
+        spawn_watcher(files, last, pending.clone(), changed.clone());
         self.hot = Some(Box::new(HotState { pending, changed, shapes }));
     }
 
@@ -193,11 +305,12 @@ mod tests {
         (one("compute", 5), one("tally", 4))
     }
 
-    fn loaded(dir: &std::path::Path, engine_resolved: bool) -> (Interpreter, PathBuf) {
+    fn loaded(dir: &std::path::Path, engine_resolved: bool, record: bool) -> (Interpreter, PathBuf) {
         let file = dir.join("main.wj");
         std::fs::write(&file, V1).unwrap();
         let mut it = Interpreter::new_capturing();
         it.set_engine_resolved(engine_resolved);
+        it.record_loads(record);
         it.load_program_at(&file).expect("load");
         let file = it.modules[0].file.clone();
         (it, file)
@@ -218,7 +331,7 @@ mod tests {
     fn a_swapped_body_captures_the_names_of_the_new_text() {
         in_a_big_stack(|| {
             let dir = tempfile::tempdir().unwrap();
-            let (mut it, file) = loaded(dir.path(), true);
+            let (mut it, file) = loaded(dir.path(), true, false);
             assert_eq!(run(&mut it), OLD);
             assert_eq!(run(&mut it), OLD, "a second call of the compiled body");
             for (src, want) in [(V2, NEW), (V3, NEWER), (V1, OLD), (V2, NEW)] {
@@ -236,7 +349,7 @@ mod tests {
     fn the_safe_point_applies_the_edit_between_calls() {
         in_a_big_stack(|| {
             let dir = tempfile::tempdir().unwrap();
-            let (mut it, file) = loaded(dir.path(), true);
+            let (mut it, file) = loaded(dir.path(), true, false);
             it.hot = Some(Box::new(HotState { pending: Arc::new(AtomicBool::new(false)), changed: Arc::new(Mutex::new(Vec::new())), shapes: HashMap::new() }));
             assert_eq!(run(&mut it), OLD);
             std::fs::write(&file, V2).unwrap();
@@ -257,7 +370,7 @@ mod tests {
         in_a_big_stack(|| {
             for round in 0..20 {
                 let dir = tempfile::tempdir().unwrap();
-                let (mut it, file) = loaded(dir.path(), true);
+                let (mut it, file) = loaded(dir.path(), true, false);
                 it.enable_hot_reload();
                 std::fs::write(&file, V2).unwrap();
                 // A bounded poll count (about 60 s of 1 ms sleeps) instead of a clock deadline keeps this file free of clock reads.
@@ -296,5 +409,129 @@ mod tests {
             it.reload_file(&b);
             assert_eq!(all(&mut it), 2_003_051);
         });
+    }
+
+    /// An edit made after the loader read the sources but before `enable_hot_reload` ran is seen: the baseline is the stamp
+    /// taken as the file was read, not the file as it is when hot reload starts. (Without recording the loads the edited file
+    /// becomes the baseline and the edit is never reported: this goes red.) Bounded poll, as above.
+    #[test]
+    fn an_edit_between_load_and_enable_is_seen() {
+        in_a_big_stack(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut it, file) = loaded(dir.path(), true, true);
+            std::fs::write(&file, V2).unwrap();
+            it.enable_hot_reload();
+            let mut polls = 0u32;
+            while !it.hot.as_ref().unwrap().pending.load(Ordering::Acquire) {
+                polls += 1;
+                assert!(
+                    polls < 60_000,
+                    "the edit made between load and enable was never seen"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            it.hot_safe_point();
+            assert_eq!(run(&mut it), NEW);
+        });
+    }
+
+    /// The shapes are those of the program the loader kept, not of the file when hot reload starts: a type added between
+    /// load and enable is a shape change the reload reports (a restart is needed), so the baseline must not contain it.
+    /// (Reading the shapes from disk makes the two equal and this goes red.)
+    #[test]
+    fn the_shape_baseline_is_the_loaded_program_not_the_file_now() {
+        in_a_big_stack(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut it, file) = loaded(dir.path(), true, true);
+            let edited = format!("{V1}\nstruct AddedAfterLoad {{\n    x: int,\n}}\n");
+            std::fs::write(&file, &edited).unwrap();
+            it.enable_hot_reload();
+            let shape_of = |src: &str| {
+                let p = super::super::loader::parse_source(src, "main.wj").unwrap();
+                shape(&p.items)
+            };
+            let base = it.hot.as_ref().unwrap().shapes.get(&file).cloned();
+            assert_eq!(base, Some(shape_of(V1)), "the baseline is the loaded text");
+            assert_ne!(shape_of(V1), shape_of(&edited), "the edit changes the shape");
+        });
+    }
+
+    fn at(secs: u64) -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
+    }
+
+    fn stamp(secs: u64, len: u64, hash: u64) -> Option<Stamp> {
+        Some(Stamp {
+            mtime: at(secs),
+            len,
+            hash,
+        })
+    }
+
+    /// Git's racy-clean rule on explicit clocks: equal (mtime, length) proves nothing until the clock is a tick past the
+    /// mtime, so the content decides; after that the stat alone does, and the file is not read.
+    #[test]
+    fn an_equal_stat_inside_the_tick_defers_to_the_content() {
+        let base = stamp(1000, 40, 7);
+        let same = Some((at(1000), 40));
+        let unread = || -> Option<u64> { panic!("the content must not be read") };
+        assert!(
+            changed_since(&base, same, at(1001), || Some(8)),
+            "same stat, same tick, other content: changed"
+        );
+        assert!(
+            !changed_since(&base, same, at(1001), || Some(7)),
+            "same stat, same tick, same content: unchanged"
+        );
+        assert!(
+            !changed_since(&base, same, at(1002), unread),
+            "a tick past the mtime, the stat is trusted"
+        );
+        assert!(
+            changed_since(&base, same, at(999), || Some(8)),
+            "an mtime in the future stays racy"
+        );
+        assert!(
+            changed_since(&base, Some((at(1001), 40)), at(5000), unread),
+            "another mtime is a change"
+        );
+        assert!(
+            changed_since(&base, Some((at(1000), 41)), at(5000), unread),
+            "another length is a change"
+        );
+        assert!(
+            changed_since(&base, None, at(5000), unread),
+            "a removed file is a change"
+        );
+        assert!(!changed_since(&None, None, at(5000), unread));
+    }
+
+    /// The same on real files with the mtime set by hand (no sleeping): a same-length rewrite that keeps the mtime.
+    #[test]
+    fn a_same_length_edit_in_one_tick_is_a_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.wj");
+        let set = |text: &str| {
+            std::fs::write(&f, text).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&f)
+                .unwrap()
+                .set_modified(at(1000))
+                .unwrap();
+        };
+        set("fn a() -> int { 1 }\n");
+        let (base, _) = Stamp::of(&f).unwrap();
+        set("fn a() -> int { 2 }\n");
+        assert_eq!(
+            meta_of(&f),
+            Some((base.mtime, base.len)),
+            "the stat cannot tell the two apart"
+        );
+        let hash = || Stamp::of(&f).map(|(s, _)| s.hash);
+        assert!(changed_since(&Some(base), meta_of(&f), at(1000), hash));
+        assert!(!changed_since(&Some(base), meta_of(&f), at(1000), || Some(
+            base.hash
+        )));
     }
 }
