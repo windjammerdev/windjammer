@@ -47,6 +47,7 @@ pub mod solver;
 pub mod stdlib_tables;
 pub mod taint;
 pub mod target_encodings;
+pub mod use_after_move;
 
 pub use annotations::{CloneAnnotation, OptimizationHints};
 pub use capability_profiles::{

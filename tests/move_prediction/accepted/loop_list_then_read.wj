@@ -1,0 +1,176 @@
+// A list written in a `for` header takes its elements as any other list does: a variable that is read again is copied, and
+// a literal, a constant or a lent parameter next to a built value becomes a value of its own.
+const FIXED: string = "k"
+
+struct Item {
+    name: string,
+    tags: Vec<string>,
+}
+
+enum Kind {
+    Named(string),
+    Empty,
+}
+
+fn item(name: string) -> Item {
+    Item { name: name + "!", tags: [name] }
+}
+
+fn size(k: Kind) -> int {
+    match k {
+        Kind::Named(s) => s.len() as int,
+        Kind::Empty => 0,
+    }
+}
+
+fn text() -> string {
+    let first = "a" + "b"
+    let second = "c"
+    let mut out = ""
+    for s in [first, second + "d"] {
+        out += s
+    }
+    out + first + second
+}
+
+fn text_beside_a_literal_and_a_constant() -> string {
+    let built = "a" + "b"
+    let mut out = ""
+    for s in [FIXED, built, "lit"] {
+        out += s
+    }
+    out + built + FIXED
+}
+
+fn text_read_in_the_body() -> int {
+    let a = "x" + "1"
+    let mut n = 0
+    for s in [a, "yz"] {
+        n += s.len() as int + a.len() as int
+    }
+    n
+}
+
+fn text_twice() -> int {
+    let a = "x" + "1"
+    let mut n = 0
+    for s in [a, a] {
+        n += s.len() as int
+    }
+    n
+}
+
+fn text_kept_by_the_body() -> int {
+    let a = "x" + "1"
+    let mut kept: Vec<string> = []
+    for s in [a, "z"] {
+        kept.push(s)
+    }
+    kept.len() as int + a.len() as int
+}
+
+fn lists() -> int {
+    let xs = [1, 2]
+    let ys = [3]
+    let mut n = 0
+    for _ in 0..2 {
+        for zs in [xs, ys] {
+            for z in zs {
+                n += z
+            }
+        }
+    }
+    n + xs.len() as int
+}
+
+fn records() -> string {
+    let a = item("p")
+    let mut out = ""
+    for i in [a, item("q")] {
+        out += "${i.name}${i.tags.len()}"
+    }
+    out + a.name
+}
+
+fn variants() -> int {
+    let a = Kind::Named("abc")
+    let mut n = 0
+    for k in [a, Kind::Empty] {
+        n += size(k)
+    }
+    n + size(a)
+}
+
+fn value_of_a_branch() -> string {
+    let a = "x" + "1"
+    let b = "y" + "2"
+    let mut out = ""
+    for s in [if a.len() > 1 { a } else { b }, b] {
+        out += s
+    }
+    out + a + b
+}
+
+fn print_the_value_of_a_branch() {
+    let a = "x" + "1"
+    let b = "y" + "2"
+    for s in [if a.len() > 1 { a } else { b }, b] {
+        println(s)
+    }
+    println("${a}${b}")
+}
+
+fn parameters(a: string, i: Item) -> int {
+    let mut n = 0
+    for s in [a, a + "k"] {
+        n += s.len() as int
+    }
+    for j in [item("q"), i] {
+        n += j.name.len() as int
+    }
+    n + a.len() as int + i.name.len() as int
+}
+
+fn loop_variable() -> string {
+    let words = ["a" + "1", "b" + "2"]
+    let mut out = ""
+    for w in words {
+        for s in [w, "-"] {
+            out += s
+        }
+        out += w
+    }
+    out + words[0]
+}
+
+fn elements_of_a_list() -> string {
+    let words = ["a" + "1", "b" + "2"]
+    let items = [item("s"), item("t")]
+    let mut out = ""
+    for w in [words[1], words[0]] {
+        out += w
+    }
+    for i in [items[1], items[0]] {
+        out += i.name
+    }
+    out + words[0] + items[0].name
+}
+
+fn in_a_closure() -> int {
+    let f = |k: int| {
+        let a = "x" + "y"
+        let mut n = k
+        for s in [a, "cd"] {
+            n += s.len() as int
+        }
+        n + a.len() as int
+    }
+    f(1) + f(2)
+}
+
+fn main() {
+    print_the_value_of_a_branch()
+    println("${text()} ${text_beside_a_literal_and_a_constant()} ${text_read_in_the_body()} ${text_twice()}")
+    println("${text_kept_by_the_body()} ${lists()} ${records()} ${variants()} ${value_of_a_branch()}")
+    println("${parameters("ab", item("r"))} ${loop_variable()} ${elements_of_a_list()} ${in_a_closure()}")
+}

@@ -21,7 +21,10 @@ mod call_result;
 mod opaque_receiver;
 mod structure;
 pub(crate) mod text_formals;
-use numeric::{emit_numeric_class_constraint, is_int_literal_tree, literal_rule, literal_to_base_type};
+use numeric::{
+    emit_numeric_class_constraint, is_int_literal_tree, literal_rule, literal_to_base_type,
+};
+pub(crate) use structure::expand_aliases;
 
 use crate::ir::constraints::{Constraint, ConstraintOrigin, ConstraintSet, ConstraintVar};
 use crate::ir::execution::{CallLocation, CallSite, ExecutionConstraint};
@@ -109,6 +112,8 @@ pub struct FunctionConstraints {
     /// Each read of a local or parameter (by the identifier's source position) and the variable of the binding it
     /// reads (lexical scoping): a width published per use names the right binding when a name is rebound.
     pub ident_uses: Vec<((usize, usize), ConstraintVar)>,
+    /// The declared type of each binding that has one, by its variable (the walk's receiver types).
+    pub static_types: HashMap<ConstraintVar, Type>,
 }
 
 /// Walks the AST body and emits constraints for the unified solver.
@@ -1489,6 +1494,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             element_stores: self.element_stores,
             index_use_keys: self.index_use_keys,
             ident_uses: self.ident_uses,
+            static_types: self.var_static_types,
             execution_constraints: self.execution_constraints,
         }
     }

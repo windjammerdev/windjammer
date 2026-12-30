@@ -1,8 +1,10 @@
-//! Uses after a move predicted from the generated Rust (`check::moves`, WJ0007 before an interpreted run).
+//! Uses after a move, decided from the IR (`ir::use_after_move`, WJ0007 before either engine runs a program), against
+//! the oracle that reads them from the generated Rust (`check::moves`; kept for one release).
 //!
-//! Precision gate: across the repository's single-file corpora, every prediction must be a program rustc
-//! rejects with E0382; the list of files with a prediction is pinned here and each entry was checked
-//! against the compiled build. A new prediction fails until it is confirmed and added (or fixed).
+//! - The IR verdict refuses at least every move the oracle refuses, at the same line and variable.
+//! - Precision gate: across the repository's single-file corpora, every refusal must be a program rustc rejects with
+//!   E0382; the list of refused files is pinned here and each entry was checked against the compiled build. A new one
+//!   fails until it is confirmed and added (or fixed).
 
 #[path = "common/rel_key.rs"]
 mod rel_key;
@@ -11,6 +13,23 @@ use rel_key::rel_key;
 mod scratch;
 use scratch::Scratch;
 use std::path::{Path, PathBuf};
+use windjammer::check::moves::{predicted_moves, refused_moves};
+use windjammer::diagnostics::Diagnostic;
+
+/// The checker's verdict and the oracle's: both must hold for the shapes the oracle can read.
+const VERDICTS: [fn(&Path) -> Vec<Diagnostic>; 2] = [refused_moves, predicted_moves];
+
+/// Line and variable of each refused move.
+fn places(d: &[Diagnostic]) -> Vec<(usize, String)> {
+    d.iter()
+        .map(|d| {
+            (
+                d.primary_span.as_ref().map_or(0, |s| s.line_start),
+                d.message.split('`').nth(1).unwrap_or("").to_string(),
+            )
+        })
+        .collect()
+}
 
 fn wj_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
@@ -36,7 +55,7 @@ fn every_predicted_move_has_a_span_and_loop_moves_name_the_loop() {
     let mut n = 0;
     for f in &files {
         let src = std::fs::read_to_string(f).unwrap();
-        for d in windjammer::check::moves::predicted_moves(f) {
+        for d in refused_moves(f) {
             n += 1;
             let s = d.primary_span.as_ref().unwrap_or_else(|| panic!("{}: no span: {}", f.display(), d.message));
             let line = src.lines().nth(s.line_start - 1).unwrap_or("");
@@ -45,7 +64,13 @@ fn every_predicted_move_has_a_span_and_loop_moves_name_the_loop() {
             // a `let` move (alias or field) points at that `let`, not at a read of the same text elsewhere
             if let Some(l) = d.message.split('`').find(|p| p.starts_with("let ")) {
                 let head = l.split(" =").next().unwrap_or(l);
-                assert!(line.contains(head), "{}: span line {} is not `{head}`: {line}", f.display(), s.line_start);
+                let above = src.lines().take(s.line_start).collect::<Vec<_>>().join(" ");
+                assert!(
+                    above.contains(head),
+                    "{}: span line {} is not in `{head}`: {line}",
+                    f.display(),
+                    s.line_start
+                );
             }
             if d.message.contains("every iteration of the loop") {
                 let l = d.secondary_spans.first().unwrap_or_else(|| panic!("{}: loop move without the loop: {}", f.display(), d.message));
@@ -54,7 +79,7 @@ fn every_predicted_move_has_a_span_and_loop_moves_name_the_loop() {
             }
         }
     }
-    assert!(n >= 7, "only {n} predictions");
+    assert!(n >= 25, "only {n} refusals");
 }
 
 /// Values that cannot be copied (they hold a channel end) are the moves WJ0007 still reports, one per
@@ -71,12 +96,17 @@ fn moves_of_values_that_cannot_be_copied_are_reported_per_kind() {
         ("partial_non_clone.wj", "its field `chan` is gone"),
     ];
     for (f, want) in cases {
-        let d = windjammer::check::moves::predicted_moves(&root.join(f));
-        assert_eq!(d.len(), 1, "{f}: {d:?}");
-        assert_eq!(d[0].code, "WJ0007", "{f}");
-        assert!(d[0].message.contains(want), "{f}: {}", d[0].message);
-        let help = d[0].help.join(" ");
-        assert!(!help.contains(".clone()"), "{f}: a copy is impossible, the help must not offer one: {help}");
+        for verdict in VERDICTS {
+            let d = verdict(&root.join(f));
+            assert_eq!(d.len(), 1, "{f}: {d:?}");
+            assert_eq!(d[0].code, "WJ0007", "{f}");
+            assert!(d[0].message.contains(want), "{f}: {}", d[0].message);
+            let help = d[0].help.join(" ");
+            assert!(
+                !help.contains(".clone()"),
+                "{f}: a copy is impossible, the help must not offer one: {help}"
+            );
+        }
     }
 }
 
@@ -93,8 +123,10 @@ fn moves_the_compiler_turns_into_clones_are_not_reported() {
         "arg_move_in_loop.wj",
         "self_by_value_reuse.wj",
     ] {
-        let d = windjammer::check::moves::predicted_moves(&root.join(f));
-        assert!(d.is_empty(), "{f}: {d:?}");
+        for verdict in VERDICTS {
+            let d = verdict(&root.join(f));
+            assert!(d.is_empty(), "{f}: {d:?}");
+        }
     }
 }
 
@@ -103,14 +135,28 @@ fn moves_the_compiler_turns_into_clones_are_not_reported() {
 #[test]
 fn moved_values_without_clone_are_still_reported() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/move_prediction/rejected");
-    let d = windjammer::check::moves::predicted_moves(&root.join("box_dyn_holder_reuse.wj"));
-    assert_eq!(d.len(), 1, "{d:?}");
-    assert_eq!(d[0].code, "WJ0007");
-    assert!(d[0].message.contains("`h`"), "{}", d[0].message);
+    for verdict in VERDICTS {
+        let d = verdict(&root.join("box_dyn_holder_reuse.wj"));
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].code, "WJ0007");
+        assert!(d[0].message.contains("`h`"), "{}", d[0].message);
+    }
+}
+
+/// See `the_oracle_refuses_moves_that_rustc_accepts`.
+const ORACLE_FALSE_REFUSALS: &str = "tests/move_prediction/accepted/stops_and_shadowed_names.wj";
+
+/// The oracle finds a name in the generated text by its spelling and does not know a call that stops the program: it
+/// refuses three moves here that rustc accepts. Once it does not, the comparison below needs no exception.
+#[test]
+fn the_oracle_refuses_moves_that_rustc_accepts() {
+    let f = Path::new(env!("CARGO_MANIFEST_DIR")).join(ORACLE_FALSE_REFUSALS);
+    assert_eq!(places(&refused_moves(&f)), vec![]);
+    assert_eq!(predicted_moves(&f).len(), 3);
 }
 
 #[test]
-fn predictions_across_the_corpora() {
+fn refusals_across_the_corpora_include_the_oracles() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     for d in ["examples", "tests"] {
@@ -120,22 +166,43 @@ fn predictions_across_the_corpora() {
     // The drift corpus is a copy of whole multi-file projects (their types live in sibling files): one file of it read
     // alone cannot be judged, and the drift corpus has its own compiled baseline.
     files.retain(|f| !f.starts_with(root.join("tests/drift_corpus")));
-    let mut hits = Vec::new();
+    let (mut hits, mut lost, mut oracle) = (Vec::new(), Vec::new(), 0);
     for f in &files {
-        let d = windjammer::check::moves::predicted_moves(f);
+        let d = refused_moves(f);
+        let refused = places(&d);
+        let key = rel_key(f.strip_prefix(root).unwrap_or(f));
         if !d.is_empty() {
-            hits.push(format!("{} {}", rel_key(f.strip_prefix(root).unwrap_or(f)), d.len()));
+            hits.push(format!("{key} {}", d.len()));
+        }
+        for place in places(&predicted_moves(f)) {
+            oracle += 1;
+            // the oracle finds the line by searching the text; where that fails it has none
+            let known = refused
+                .iter()
+                .any(|r| r.1 == place.1 && (place.0 == 0 || r.0 == place.0));
+            if !known && key != ORACLE_FALSE_REFUSALS {
+                lost.push(format!("{key}:{} `{}`", place.0, place.1));
+            }
         }
     }
-    // each confirmed with rustc on the generated code (E0382). Since C6 the compiler copies a moved
-    // value that is read again (`string_literal_move_then_use`, `test_ownership` and the former WJ0007
-    // fixtures now build), so no single-file corpus program is predicted to fail.
+    assert!(
+        oracle >= 7,
+        "the oracle refused only {oracle} moves: it compares nothing"
+    );
+    assert!(
+        lost.is_empty(),
+        "the oracle refuses moves the IR accepts: {lost:#?}"
+    );
+    // Each confirmed with rustc on the generated code (E0382). The compiler copies a moved value that is read again, so
+    // only values that cannot be copied are refused.
     let expected: &[&str] = &[
         "tests/move_prediction/argument_non_clone.wj 1",
+        "tests/move_prediction/elements_non_clone.wj 12",
         "tests/move_prediction/let_alias_non_clone.wj 1",
         "tests/move_prediction/loop_if_arm_non_clone.wj 1",
         "tests/move_prediction/loop_non_clone.wj 1",
         "tests/move_prediction/partial_non_clone.wj 1",
+        "tests/move_prediction/paths_non_clone.wj 10",
         "tests/move_prediction/receiver_non_clone.wj 1",
         "tests/move_prediction/rejected/box_dyn_holder_reuse.wj 1",
     ];
@@ -165,8 +232,11 @@ fn predictions_on_agent_drafts() {
             let f = dir.join("main.wj");
             std::fs::write(&f, src).unwrap();
             n += 1;
-            if !windjammer::check::moves::predicted_moves(&f).is_empty() {
-                hits.push(format!("{} {key}", t.file_name().unwrap().to_string_lossy()));
+            if VERDICTS.iter().any(|verdict| !verdict(&f).is_empty()) {
+                hits.push(format!(
+                    "{} {key}",
+                    t.file_name().unwrap().to_string_lossy()
+                ));
             }
         }
     }

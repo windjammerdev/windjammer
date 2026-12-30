@@ -4,7 +4,7 @@ last_verified: a00be6726467
 ---
 # ADR-0030: The interpreter refuses what the compiled build refuses, from the generated Rust
 
-- **Status:** Proposed (first slice landed: uses after a by-value receiver, WJ0007)
+- **Status:** Proposed (slices a to d landed, WJ0007; since the third slice the IR decides them, not the generated Rust)
 - **Date:** 2026-11-03
 - **Related:** [ADR-0020](0020-interpreter-execution-engine.md) (interpreted-first), [ADR-0005](0005-error-strategy.md) (rustc is the
   type checker of last resort), `docs/drift/findings.md`, `docs/drift/pilot4-findings.md`, `src/ir/explain/` (`wj explain-ownership`)
@@ -108,6 +108,33 @@ does now.
   - `tests/engine_parity/map_get_match.wj` copied a map with `let snapshot = m` and used `m` afterwards. Its compiled
     build already failed on that line; it now copies explicitly.
 - **Recall check:** the auto-cloned shapes (`tests/move_prediction/accepted/`) build, and nothing is reported for them.
+
+## Third slice: the IR decides
+
+Decision 1 read the answer from the generated text because no other place held every ownership decision. The solver now
+publishes the modes of parameters and receivers and the declared types of locals, so the question is asked where the
+decision is made:
+
+- `ir/use_after_move/` walks each function body once in evaluation order (a loop body twice) and keeps the places that may
+  be moved. A use consumes a value when the solver made the parameter or receiver owned, or when it builds or binds a value
+  (`let`, assignment, an element of a list, tuple, struct or variant). It is wrong when some path leads to a read with no
+  new value in between.
+- `liveness::read_after` is not the test for a refusal: it is the cautious answer ("may be read again, so copy it"), ignores
+  a `return` or `break` behind the move and binds by name. Refusing on it would refuse programs that build.
+- What it adds over the text reader: elements, `push` and the like, `Option::unwrap`, moves on one branch, and paths out of
+  nested loops. What it corrects: the text reader took an inner `let i`
+  for the outer one, and did not know that a call can end the program.
+- `check/used_after_move.rs` words the result. The span comes from the parsed expression, not from a text search.
+- The text reader (`check/moves.rs`, `ir/explain/moves.rs`) stays for one release as an oracle: a test asserts over the
+  corpora that the IR refuses every move it refuses (`tests/move_prediction_test.rs`).
+- `wj check` still generates the Rust in-process, for the width prediction (ADR-0033) and for a field moved out of a
+  borrowed item (WJ0016). The generation leaves the check when both have an IR fact.
+
+Not judged: a type or callee declared in another file; a value taken apart by `match` or `if let`; a list literal that is
+the receiver of a call; a parameter the solver lends although the body gives it away.
+
+The compiler did not copy a variable in the list of a `for` header when it was read again, as it does in other lists. That
+was a gap in the code generator, not a rule: it copies there now (CLONE-LOOP), and nothing is refused for it.
 
 ## Kill criteria
 

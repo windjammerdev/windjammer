@@ -637,7 +637,9 @@ fn analysis_phase(p: &Parsed, tables: std::sync::Arc<StdlibTables>, session: &cr
                 );
             }
             crate::debug_env::phase("check-numeric");
-            let mut pipeline = crate::ir::IrPipeline::new().with_stdlib_tables(tables);
+            let mut pipeline = crate::ir::IrPipeline::new()
+                .with_stdlib_tables(tables.clone())
+                .with_read_types();
             let module = pipeline.lower_to_ir(analyzed, registry, None);
             crate::debug_env::phase("check-ir");
             use crate::ir::pipeline::DiagnosticSeverity as S;
@@ -652,20 +654,29 @@ fn analysis_phase(p: &Parsed, tables: std::sync::Arc<StdlibTables>, session: &cr
                         .with_note(format!("in {}", p.file)),
                 );
             }
+            // uses after a move, decided from the IR (ADR-0030); only for a file that is otherwise clean, so a broken
+            // file does not report moves on top of its errors
+            if !out.iter().any(|d| d.is_error()) {
+                out.extend(super::used_after_move::run(
+                    p, analyzed, &module, registry, &tables,
+                ));
+            }
+            crate::debug_env::phase("check-moves");
         }
         Err(e) => out.push(
             Diagnostic::error("WJ0028", e.to_string()).with_note(format!("in {}", p.file)),
         ),
     }
-    // uses after a move rustc would reject, read from the generated Rust (ADR-0030); only for a file
-    // that is otherwise clean, so a broken file does not report moves on top of its errors. (Integer widths are
-    // predicted by the driver from the Rust `wj build` emits: `cli::widths_gate`, ADR-0033.)
+    // The Rust this file generates is still read twice: by the width prediction (`cli::widths_gate`, ADR-0033), which
+    // takes the text kept here, and for a field the generator moves out of a borrowed item (WJ0016).
     if nothing_to_predict(p) {
         super::moves::skip(&p.file, &p.text);
     } else if !out.iter().any(|d| d.is_error()) {
-        out.extend(super::moves::predict(&p.program, &p.text, &p.file, session));
+        out.extend(super::moves::generated_borrow_moves(
+            &p.program, &p.text, &p.file, session,
+        ));
     }
-    crate::debug_env::phase("check-moves");
+    crate::debug_env::phase("check-generated");
     out
 }
 

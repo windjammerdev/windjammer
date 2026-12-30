@@ -1,0 +1,110 @@
+// oracle: check
+// An element of a list, a tuple, a struct, a variant or a collection takes its value. A value that holds a channel end
+// cannot be copied there, so it is gone afterwards (WJ0007). The marked lines are the moves, and rustc refuses each (E0382).
+use std::sync::mpsc
+
+// It holds a channel end, so no copy of it exists.
+struct Inbox {
+    rx: mpsc::Receiver<int>,
+    seen: int,
+}
+
+struct Desk {
+    inbox: Inbox,
+    n: int,
+}
+
+fn fresh(n: int) -> Inbox {
+    let pair = mpsc::channel()
+    Inbox { rx: pair.1, seen: n }
+}
+
+fn drain(inbox: Inbox) -> int {
+    let r = inbox.rx
+    inbox.seen
+}
+
+fn keep(inboxes: Vec<Inbox>) -> Vec<Inbox> {
+    inboxes
+}
+
+fn into_list() -> int {
+    let i = fresh(1)
+    let xs = [i, fresh(2)] // WJ0007
+    xs.len() as int + i.seen
+}
+
+fn into_nested_list() -> int {
+    let i = fresh(1)
+    let xs = [[i], [fresh(2)]] // WJ0007
+    xs.len() as int + i.seen
+}
+
+fn into_tuple() -> int {
+    let i = fresh(1)
+    let t = (i, 3) // WJ0007
+    t.1 + i.seen
+}
+
+fn into_struct() -> int {
+    let i = fresh(1)
+    let d = Desk { inbox: i, n: 2 } // WJ0007
+    d.n + i.seen
+}
+
+fn into_option() -> int {
+    let i = fresh(1)
+    let o = Some(i) // WJ0007
+    if o.is_some() { i.seen } else { 0 }
+}
+
+fn into_vec_by_push() -> int {
+    let i = fresh(1)
+    let mut xs: Vec<Inbox> = Vec::new()
+    xs.push(i) // WJ0007
+    xs.len() as int + i.seen
+}
+
+fn into_variable() -> int {
+    let i = fresh(1)
+    let mut j = fresh(2)
+    j = i // WJ0007
+    j.seen + i.seen
+}
+
+fn field_taken_twice() -> int {
+    let i = fresh(1)
+    let a = i.rx // WJ0007
+    let b = i.rx
+    i.seen
+}
+
+fn list_itself() -> int {
+    let xs = [fresh(1), fresh(2)]
+    let ys = xs // WJ0007
+    xs.len() as int + ys.len() as int
+}
+
+fn list_as_argument() -> int {
+    let xs = [fresh(1), fresh(2)]
+    let ys = keep(xs) // WJ0007
+    xs.len() as int + ys.len() as int
+}
+
+fn tuple_position() -> int {
+    let t = (fresh(1), 2)
+    let a = drain(t.0) // WJ0007
+    a + drain(t.0)
+}
+
+fn value_out_of_an_option() -> int {
+    let o = Some(fresh(1))
+    let i = o.unwrap_or(fresh(2)) // WJ0007
+    if o.is_some() { i.seen } else { 0 }
+}
+
+fn main() {
+    println("${into_list()} ${into_nested_list()} ${into_tuple()} ${into_struct()}")
+    println("${into_option()} ${into_vec_by_push()} ${into_variable()} ${field_taken_twice()}")
+    println("${list_itself()} ${list_as_argument()} ${tuple_position()} ${value_out_of_an_option()}")
+}

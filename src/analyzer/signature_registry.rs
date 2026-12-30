@@ -7,6 +7,7 @@ use crate::parser::Type;
 
 use super::OwnershipMode;
 
+mod callee_marks;
 mod derived;
 mod identity;
 mod runtime_std;
@@ -179,6 +180,8 @@ pub struct SignatureRegistry {
     runtime_non_clone_types: HashSet<String>,
     /// Qualified callees marked `wj-taint: sanitizer` in scanned runtime source.
     taint_sanitizer_callees: HashSet<String>,
+    /// Scanned runtime functions declared `-> !` (`process::exit`): nothing after a call to one runs.
+    never_returning: BTreeSet<String>,
     /// Read-only fallback for cross-file lookups without cloning the full crate registry.
     global_fallback: Option<std::sync::Arc<SignatureRegistry>>,
     derived: derived::DerivedTables,
@@ -251,6 +254,7 @@ impl SignatureRegistry {
             runtime_non_copy_types: HashSet::new(),
             runtime_non_clone_types: HashSet::new(),
             taint_sanitizer_callees: HashSet::new(),
+            never_returning: BTreeSet::new(),
             global_fallback: None,
             derived: Default::default(),
         }
@@ -641,38 +645,6 @@ impl SignatureRegistry {
         self.global_fallback
             .as_ref()
             .is_some_and(|g| g.runtime_type_is_non_clone(type_name))
-    }
-
-    /// Mark a scanned callee as a taint sanitizer (`/// wj-taint: sanitizer`).
-    pub fn register_taint_sanitizer(&mut self, qualified_name: &str) {
-        if qualified_name.is_empty() {
-            return;
-        }
-        self.taint_sanitizer_callees
-            .insert(qualified_name.to_string());
-        if !qualified_name.starts_with("std::") {
-            self.taint_sanitizer_callees
-                .insert(format!("std::{qualified_name}"));
-        }
-    }
-
-    /// True when the callee was scanned as a taint sanitizer.
-    pub fn is_taint_sanitizer(&self, qualified_name: &str) -> bool {
-        if self.taint_sanitizer_callees.contains(qualified_name) {
-            return true;
-        }
-        let simple = qualified_name.rsplit("::").next().unwrap_or(qualified_name);
-        let suffix = format!("::{simple}");
-        if self
-            .taint_sanitizer_callees
-            .iter()
-            .any(|k| k == qualified_name || k.ends_with(&suffix))
-        {
-            return true;
-        }
-        self.global_fallback
-            .as_ref()
-            .is_some_and(|g| g.is_taint_sanitizer(qualified_name))
     }
 
     fn load_stdlib_meta(registry: &mut Self) {
@@ -1858,6 +1830,8 @@ impl SignatureRegistry {
             .extend(other.runtime_non_clone_types.iter().cloned());
         self.taint_sanitizer_callees
             .extend(other.taint_sanitizer_callees.iter().cloned());
+        self.never_returning
+            .extend(other.never_returning.iter().cloned());
     }
 
     /// WJ `std/strings.wj` / stdlib_meta stubs last-write owned `string` over scanned

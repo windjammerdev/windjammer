@@ -1,0 +1,17 @@
+// `shared` goes into the list of the inner loop on every turn of the outer one, so the list takes a copy. The interpreter
+// always printed 4; the compiled program did not build (E0382), because nothing copied an element of a list written in a
+// `for` header.
+struct Item {
+    name: string,
+}
+
+fn main() {
+    let shared = Item { name: "s" }
+    let mut n = 0
+    for _ in 0..2 {
+        for item in [Item { name: "a" }, shared] {
+            n += item.name.len() as int
+        }
+    }
+    println("${n}")
+}

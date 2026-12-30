@@ -290,10 +290,7 @@ impl<'ast> CodeGenerator<'ast> {
         // Suppress auto-clone on the iterable: for-loops iterate by reference
         // when `&` is prepended, so cloning a Vec<Box<dyn Trait>> or Vec<T>
         // is unnecessary and fails when T doesn't implement Clone.
-        let prev_field_access = self.in_field_access_object;
-        self.in_field_access_object = true;
-        let mut iter_expr = self.generate_walked_list(iterable_to_generate);
-        self.in_field_access_object = prev_field_access;
+        let mut iter_expr = self.generate_iterated(iterable_to_generate);
         self.reborrow_mut_param_iterable(iterable, needs_mut, &mut iter_expr);
 
         // `for pass in self.field` on `&mut self` when the body calls `self.update_*()`:

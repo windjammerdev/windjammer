@@ -1,0 +1,51 @@
+// Not reported: the program stops behind the move, or the name read later is another binding. The compiled program builds. The
+// reader of the generated Rust refuses these three (it knows neither), so the comparison with it leaves this file out.
+use std::sync::mpsc
+
+// It holds a channel end, so no copy of it exists.
+struct Inbox {
+    rx: mpsc::Receiver<int>,
+    seen: int,
+}
+
+fn fresh(n: int) -> Inbox {
+    let pair = mpsc::channel()
+    Inbox { rx: pair.1, seen: n }
+}
+
+fn drain(inbox: Inbox) -> int {
+    let r = inbox.rx
+    inbox.seen
+}
+
+fn moved_then_stopped(now: bool) -> int {
+    let i = fresh(1)
+    if now {
+        println("${drain(i)}")
+        std::process::exit(1)
+    }
+    i.seen
+}
+
+fn moved_then_panicked(now: bool) -> int {
+    let i = fresh(1)
+    if now {
+        println("${drain(i)}")
+        panic("closed")
+    }
+    i.seen
+}
+
+fn inner_binding_of_the_name() -> int {
+    let i = fresh(1)
+    let mut n = 0
+    if i.seen > 0 {
+        let i = fresh(7)
+        n = drain(i)
+    }
+    n + i.seen
+}
+
+fn main() {
+    println("${moved_then_stopped(false)} ${moved_then_panicked(false)} ${inner_binding_of_the_name()}")
+}

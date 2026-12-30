@@ -227,14 +227,20 @@ scanning the current block's later statements (which missed uses after the enclo
 At a bare move of a plain binding (an argument the generated code passes by value, an owned `self` receiver,
 `let t = s`), the Rust backend copies the value when liveness says it is read again: later in the same statement
 (`ir::liveness::reread_in`), after the statement, or in the next loop iteration (`read_after`); never for a Copy
-value or a value without `Clone` (`codegen/rust/move_at_last_use.rs::copy_if_read_again`). `wj check`'s WJ0007
-reads the generated code, so it no longer reports these programs.
+value or a value without `Clone` (`codegen/rust/move_at_last_use.rs::copy_if_read_again`).
+**Refused.** A value that cannot be copied (it holds a channel end, a handle, a trait object) and is read again after a
+use took it is WJ0007, decided by `ir::use_after_move` from the solver's owned parameters and receivers, the declared
+types and the paths of the function body; elements of a list, tuple, struct or variant are such uses.
 **Status.** Conforms (C6, 2026-11). D-CLONE-STRLIT is fixed by the same rule.
 
 ### CLONE-LOOP
 **Rule.** A value moved inside a loop body whose binding is declared outside the loop is cloned at the move.
 **Example.** `for k in 0..3 { take(it3) }` emits `take(it3.clone())`.
-**Status.** Conforms.
+**Lists in a `for` header.** They take their elements as any other list does: `for x in [a, b] { .. } println(a)` copies
+`a`, and so does an outer loop (`tests/move_prediction/accepted/loop_list_*.wj`, both engines). A borrowed element (a
+literal, a constant, a lent parameter) next to an owned one is made owned.
+**Status.** Conforms. A list literal that is the receiver of a call (`[a, b].len()`) does not copy yet: rustc rejects a
+later read.
 
 ### CLONE-BORROWED-TO-OWNED
 **Rule.** Where an owned value is required and only a borrow is available (returning a non-Copy field of a borrowed

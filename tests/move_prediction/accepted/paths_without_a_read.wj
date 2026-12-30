@@ -1,0 +1,130 @@
+// Not reported: no path leads from the move to a read of the same value, or the use only looks at it. The compiled program
+// builds and prints what the interpreted one does.
+use std::sync::mpsc
+
+// It holds a channel end, so no copy of it exists.
+struct Inbox {
+    rx: mpsc::Receiver<int>,
+    seen: int,
+}
+
+fn fresh(n: int) -> Inbox {
+    let pair = mpsc::channel()
+    Inbox { rx: pair.1, seen: n }
+}
+
+fn drain(inbox: Inbox) -> int {
+    let r = inbox.rx
+    inbox.seen
+}
+
+fn keep(inboxes: Vec<Inbox>) -> Vec<Inbox> {
+    inboxes
+}
+
+fn peek(inbox: Inbox) -> int {
+    inbox.seen
+}
+
+fn moved_in_an_arm() -> int {
+    let i = fresh(1)
+    if i.seen > 0 { drain(i) } else { i.seen }
+}
+
+fn moved_then_returned(now: bool) -> int {
+    let i = fresh(1)
+    if now {
+        return drain(i)
+    }
+    i.seen
+}
+
+fn moved_then_left_the_loop() -> int {
+    let i = fresh(1)
+    let mut n = 0
+    for k in 0..3 {
+        n += i.seen
+        if k == 1 {
+            n += drain(i)
+            break
+        }
+    }
+    n
+}
+
+fn moved_then_left_the_outer_loop() -> int {
+    let i = fresh(1)
+    let mut n = 0
+    'outer: for a in 0..3 {
+        for b in 0..3 {
+            if a + b == 3 {
+                n += drain(i)
+                break 'outer
+            }
+        }
+    }
+    n
+}
+
+fn new_in_every_turn() -> int {
+    let mut n = 0
+    for k in 0..3 {
+        let i = fresh(k)
+        if k == 1 {
+            n += drain(i)
+            continue
+        }
+        n += i.seen
+    }
+    n
+}
+
+fn new_value_before_the_next_turn() -> int {
+    let mut i = fresh(1)
+    let mut n = 0
+    for k in 0..3 {
+        n += drain(i)
+        i = fresh(k)
+    }
+    n + i.seen
+}
+
+fn new_binding_of_the_name() -> int {
+    let i = fresh(1)
+    let a = drain(i)
+    let i = fresh(5)
+    a + i.seen
+}
+
+fn other_field_read() -> int {
+    let i = fresh(1)
+    let r = i.rx
+    i.seen
+}
+
+fn only_looked_at() -> int {
+    let i = fresh(1)
+    peek(i) + peek(i) + drain(i)
+}
+
+fn list_moved_last() -> int {
+    let xs = [fresh(1), fresh(2)]
+    let n = xs.len() as int
+    n + keep(xs).len() as int
+}
+
+fn swapped() -> int {
+    let mut a = fresh(1)
+    let mut b = fresh(2)
+    let t = a
+    a = b
+    b = t
+    a.seen * 10 + b.seen
+}
+
+fn main() {
+    println("${moved_in_an_arm()} ${moved_then_returned(true)}")
+    println("${moved_then_left_the_loop()} ${moved_then_left_the_outer_loop()}")
+    println("${new_in_every_turn()} ${new_value_before_the_next_turn()} ${new_binding_of_the_name()}")
+    println("${other_field_read()} ${only_looked_at()} ${list_moved_last()} ${swapped()}")
+}

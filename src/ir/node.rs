@@ -140,6 +140,10 @@ pub struct IrFunction {
     /// A name bound twice with different types (`for t in words` then `let t: int`) has no `local_types` entry.
     pub use_local_types: std::collections::BTreeMap<(usize, usize), SafetyType>,
 
+    /// The declared type of each read of a local that has one (by the identifier's source position). Published only
+    /// on request (`IrPipeline::with_read_types`): the move check reads it, no backend does.
+    pub read_types: std::collections::BTreeMap<(usize, usize), Type>,
+
     /// Semantic fact NUM-USIZE (ADR-0028): the width of each `len()`-like index source (by the call's
     /// source position). `usize` needs nothing; another width is converted at the call (NUM-USIZE-TO-INT).
     pub index_source_widths: std::collections::BTreeMap<(usize, usize), crate::ir::safety_type::BaseType>,
@@ -421,6 +425,7 @@ impl IrFunction {
             solver_local_widths: std::collections::BTreeMap::new(),
             use_widths: std::collections::BTreeMap::new(),
             use_local_types: Default::default(),
+            read_types: Default::default(),
             index_source_widths: std::collections::BTreeMap::new(),
             usize_conversions: std::collections::BTreeMap::new(),
             last_uses: crate::ir::liveness::last_uses(&params, &analyzed.decl.body),

@@ -43,6 +43,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+mod used_after_move;
+
 pub use fix::{apply_fixes, FixOutcome};
 
 #[derive(Debug, Clone)]

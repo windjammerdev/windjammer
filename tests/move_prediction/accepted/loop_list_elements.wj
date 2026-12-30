@@ -1,0 +1,38 @@
+// Not reported: a list in a `for` header copies numbers, fields and variables that are read again; a variable may move
+// into it when nothing reads it later. A list bound with `let` does the same.
+struct Point {
+    x: int,
+}
+
+struct Item {
+    name: string,
+}
+
+fn main() {
+    let shared = Item { name: "s" }
+    let p = Point { x: 2 }
+    let k = 5
+    let mut n = 0
+    for _ in 0..2 {
+        for q in [p, Point { x: 1 }] {
+            n += q.x
+        }
+        for i in [k, 1] {
+            n += i
+        }
+        for s in [shared.name, shared.name] {
+            n += s.len() as int
+        }
+        for i in [shared.clone(), Item { name: "abc" }] {
+            n += i.name.len() as int
+        }
+        let items = [Item { name: "a" }, shared]
+        for i in items {
+            n += i.name.len() as int
+        }
+    }
+    for i in [shared] {
+        n += i.name.len() as int
+    }
+    println("${n} ${p.x} ${k}")
+}

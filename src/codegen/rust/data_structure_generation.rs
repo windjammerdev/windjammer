@@ -511,6 +511,13 @@ impl<'ast> CodeGenerator<'ast> {
         }
         let prev_list = std::mem::replace(&mut self.array_literal_as_list, false);
         let expected_elem_ty = self.struct_array_field_element_type();
+        let in_loop_header = self
+            .idiom
+            .loop_list_literals
+            .contains(&(elements.as_ptr() as usize));
+        // `[if c { a } else { b }]`: each element is a value
+        let prev_expression = self.in_expression_context;
+        self.in_expression_context |= in_loop_header;
         let expr_strs: Vec<String> = elements
             .iter()
             .map(|e| {
@@ -534,13 +541,23 @@ impl<'ast> CodeGenerator<'ast> {
                     }
                 }
                 // CLONE-USE-AFTER-MOVE: an array slot consumes its element, as a `vec!` slot does.
-                if matches!(e, Expression::FieldAccess { .. }) {
-                    s = self.copy_if_read_again_at(e, s, super::move_at_last_use::MoveSite::Element);
+                if matches!(e, Expression::FieldAccess { .. }) || in_loop_header {
+                    s = self.copy_if_read_again_at(
+                        e,
+                        s,
+                        super::move_at_last_use::MoveSite::Element,
+                    );
                 }
                 s
             })
             .collect();
+        self.in_expression_context = prev_expression;
         self.array_literal_as_list = prev_list;
+        let expr_strs = if in_loop_header {
+            self.own_every_element(elements, expr_strs)
+        } else {
+            expr_strs
+        };
 
         // WINDJAMMER PHILOSOPHY: Array literal syntax determines Rust output.
         //
