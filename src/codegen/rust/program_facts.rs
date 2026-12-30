@@ -8,6 +8,9 @@ use super::CodeGenerator;
 /// Facts and flags consumed while emitting one program.
 #[derive(Default)]
 pub(crate) struct IdiomScratch {
+    /// The text each index operand was last emitted as (`v[c.next()]` -> `c.next() as usize`), keyed by the
+    /// index expression's address: `mut_borrow_arg_hoist` evaluates it into a temp ahead of hoisted arguments.
+    pub(crate) emitted_index_texts: std::collections::HashMap<usize, String>,
     /// Every struct and enum name the crate declares (all modules): a runtime type of the same name is not that type.
     pub(crate) crate_user_type_names: HashSet<String>,
     /// `(type, trait)` pairs the user implements by hand; the auto-derive must not also derive them (E0119).

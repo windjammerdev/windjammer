@@ -1,0 +1,2 @@
+### Fixed
+- **A call that borrows a value mutably for one argument can use it again in a later argument.** `rand_point(rng, 6, rng.below(4) as f32)`, `rng.skip(rng.below(10))` and `v[i].push(v.len())` were emitted with two live borrows (rustc E0499/E0502); the receiver and arguments are now evaluated first, left to right as the interpreter does: index operands such as `v[c.next()]` run before the later arguments, and a shared argument that a later argument changes is passed as the copy taken in order. Calls on different values are emitted unchanged.

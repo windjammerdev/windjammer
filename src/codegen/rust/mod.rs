@@ -96,6 +96,7 @@ pub mod match_statement_generation;
 pub mod method_receiver_resolution;
 pub mod method_signature;
 mod move_at_last_use;
+mod mut_borrow_arg_hoist;
 mod mut_scalar_args;
 pub mod operator_generation;
 pub mod operators;

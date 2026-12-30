@@ -1958,9 +1958,37 @@ impl<'ast> CodeGenerator<'ast> {
         let needs_format_temp = |arg_str: &str| -> bool {
             arg_str.contains("format!(") || arg_str.contains("write!(&mut __s,")
         };
-        let has_format_arg = processed_args.iter().any(|arg_str| needs_format_temp(arg_str));
-        self.convert_slice_args_to_vec_formals(arguments, resolved_signature.as_ref().or(method_signature.as_ref()), &mut processed_args);
-        self.widen_index_option_for_signed_default(arguments, method, inferred_receiver_ty.as_ref(), &mut obj_str, &mut processed_args); self.lower_option_default_and_cmp(object, method, inferred_receiver_ty.as_ref(), &mut obj_str, &mut processed_args); processed_args = self.unborrow_ref_closure_args(arguments, processed_args);
+        let has_format_arg = processed_args
+            .iter()
+            .any(|arg_str| needs_format_temp(arg_str));
+        self.convert_slice_args_to_vec_formals(
+            arguments,
+            resolved_signature.as_ref().or(method_signature.as_ref()),
+            &mut processed_args,
+        );
+        self.widen_index_option_for_signed_default(
+            arguments,
+            method,
+            inferred_receiver_ty.as_ref(),
+            &mut obj_str,
+            &mut processed_args,
+        );
+        self.lower_option_default_and_cmp(
+            object,
+            method,
+            inferred_receiver_ty.as_ref(),
+            &mut obj_str,
+            &mut processed_args,
+        );
+        processed_args = self.unborrow_ref_closure_args(arguments, processed_args);
+        let mut_borrow_hoists = self.hoist_mut_place_args(
+            (object, &mut obj_str),
+            method,
+            resolved_signature.as_ref().or(method_signature.as_ref()),
+            arguments,
+            &self_borrow_temps,
+            &mut processed_args,
+        );
         let base_expr = if has_format_arg {
             // Extract format!() macros to temp variables
             let mut temp_decls = String::new();
@@ -2025,55 +2053,13 @@ impl<'ast> CodeGenerator<'ast> {
                 crate::codegen::rust::expression_utilities::join_call_arguments(&fixed_args)
             )
         } else {
-            let emit_method = if separator == "::" {
-                let qualified = format!("{obj_str}::{method}");
-                crate::analyzer::SignatureRegistry::resolve_runtime_emit_method_name_chain(
-                    &qualified,
-                    &self.signature_registry,
-                    self.global_signature_registry.as_deref(),
-                )
-                .unwrap_or_else(|| method.to_string())
-            } else {
-                let inferred_rt = receiver_type_name
-                    .clone()
-                    .or_else(|| self.infer_type_name(object))
-                    .or_else(|| {
-                        self.infer_expression_type(object)
-                            .and_then(|t| Self::type_to_name(&t))
-                    })
-                    .or_else(|| {
-                        if let Expression::Identifier { name, .. } = object {
-                            self.local_var_types.get(name).and_then(|t| {
-                                let bare = match t {
-                                    Type::Reference(inner) | Type::MutableReference(inner) => {
-                                        inner.as_ref()
-                                    }
-                                    other => other,
-                                };
-                                Self::type_to_name(bare)
-                            })
-                        } else {
-                            None
-                        }
-                    });
-                if let Some(rt) = inferred_rt.as_deref() {
-                    let type_base = rt.rsplit("::").next().unwrap_or(rt);
-                    crate::codegen::rust::stdlib_method_traits::resolve_runtime_emit_method_name_for_type(
-                        type_base,
-                        method,
-                        &self.signature_registry,
-                        self.global_signature_registry.as_deref(),
-                    )
-                    .unwrap_or_else(|| method.to_string())
-                } else {
-                    crate::analyzer::SignatureRegistry::resolve_runtime_emit_method_name_unambiguous(
-                        method,
-                        &self.signature_registry,
-                        self.global_signature_registry.as_deref(),
-                    )
-                    .unwrap_or_else(|| method.to_string())
-                }
-            };
+            let emit_method = self.mc_runtime_emit_method(
+                object,
+                method,
+                separator,
+                &obj_str,
+                receiver_type_name.as_deref(),
+            );
             format!(
                 "{}{}{}{}({})",
                 obj_str,
@@ -2083,17 +2069,8 @@ impl<'ast> CodeGenerator<'ast> {
                 crate::codegen::rust::expression_utilities::join_call_arguments(&processed_args)
             )
         };
-
-        // E0499 FIX: Wrap in block with temporaries if self-borrow extraction was needed
-        let base_expr = if !self_borrow_temps.is_empty() {
-            let mut temp_decls = String::new();
-            for (name, value) in &self_borrow_temps {
-                temp_decls.push_str(&format!("let {} = {}; ", name, value));
-            }
-            format!("{{ {}{} }}", temp_decls, base_expr)
-        } else {
-            base_expr
-        };
+        // E0499: the self-borrow temps, or the arguments hoisted ahead of a `&mut` borrow (mut_borrow_arg_hoist).
+        let base_expr = Self::wrap_call_temps(&self_borrow_temps, &mut_borrow_hoists, base_expr);
 
         // Iterator adapters yielding `Option<&T>` when the function needs `Option<T>`.
         // Gated by iterator-chain detection + type equivalence (not method-name lists).

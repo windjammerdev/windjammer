@@ -6,6 +6,67 @@ use crate::parser::{Expression, Type};
 use crate::codegen::rust::CodeGenerator;
 
 impl<'ast> CodeGenerator<'ast> {
+    /// The emitted name of a method call: a runtime method that differs from its Windjammer name (`Type::method`
+    /// paths, the receiver type's runtime method, or a name no other type declares), else the method itself.
+    pub(super) fn mc_runtime_emit_method(
+        &self,
+        object: &Expression<'ast>,
+        method: &str,
+        separator: &str,
+        obj_str: &str,
+        receiver_type_name: Option<&str>,
+    ) -> String {
+        if separator == "::" {
+            let qualified = format!("{obj_str}::{method}");
+            crate::analyzer::SignatureRegistry::resolve_runtime_emit_method_name_chain(
+                &qualified,
+                &self.signature_registry,
+                self.global_signature_registry.as_deref(),
+            )
+            .unwrap_or_else(|| method.to_string())
+        } else {
+            let inferred_rt = receiver_type_name
+                .map(str::to_string)
+                .or_else(|| self.infer_type_name(object))
+                .or_else(|| {
+                    self.infer_expression_type(object)
+                        .and_then(|t| Self::type_to_name(&t))
+                })
+                .or_else(|| {
+                    if let Expression::Identifier { name, .. } = object {
+                        self.local_var_types.get(name).and_then(|t| {
+                            let bare = match t {
+                                Type::Reference(inner) | Type::MutableReference(inner) => {
+                                    inner.as_ref()
+                                }
+                                other => other,
+                            };
+                            Self::type_to_name(bare)
+                        })
+                    } else {
+                        None
+                    }
+                });
+            if let Some(rt) = inferred_rt.as_deref() {
+                let type_base = rt.rsplit("::").next().unwrap_or(rt);
+                crate::codegen::rust::stdlib_method_traits::resolve_runtime_emit_method_name_for_type(
+                    type_base,
+                    method,
+                    &self.signature_registry,
+                    self.global_signature_registry.as_deref(),
+                )
+                .unwrap_or_else(|| method.to_string())
+            } else {
+                crate::analyzer::SignatureRegistry::resolve_runtime_emit_method_name_unambiguous(
+                    method,
+                    &self.signature_registry,
+                    self.global_signature_registry.as_deref(),
+                )
+                .unwrap_or_else(|| method.to_string())
+            }
+        }
+    }
+
     /// `http.get(req.url)`: a call through an imported runtime module follows the runtime function's own
     /// signature (`get(url: &str)`), whatever the WJ stub declares. Returns whether the runtime borrows argument
     /// `arg_index`; when it does, `call_site_sig` becomes the runtime signature.
