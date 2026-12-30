@@ -199,6 +199,20 @@ fn compiled_test_reaches_probe_through_the_dev_dependency() {
     assert!(o.status.success() && t.contains("2 passed"), "{t}");
 }
 
+/// The use item is located at its `use` keyword: WJ0224 names the crate in it, not an earlier local of that name.
+#[test]
+fn the_dev_dependency_import_is_reported_in_the_use_item() {
+    let p = Project::new(
+        "fn helper() -> int {\n    let probe_testing = 1\n    probe_testing\n}\n\nuse probe_testing\n\nfn main() {\n    println(\"${helper()}\")\n}\n",
+    );
+    let check = p.wj(&["check", "--error-format", "agent", "src/main.wj"]);
+    assert!(
+        String::from_utf8_lossy(&check.stdout).contains("src/main.wj:6:5: error WJ0224"),
+        "{}",
+        text(&check)
+    );
+}
+
 #[test]
 fn a_run_calling_a_dev_dependency_is_refused_naming_it() {
     let p = Project::new(DEV_MAIN);

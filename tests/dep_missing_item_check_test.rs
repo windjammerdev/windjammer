@@ -94,6 +94,16 @@ fn the_report_names_the_place_and_a_similar_name() {
     assert!(d.to_string().contains("similar name: `present`"), "{d:#}");
 }
 
+/// The use item is located at its `use` keyword: the span is the missing name in it, not an earlier function of that name.
+#[test]
+fn the_span_is_in_the_use_item_not_an_earlier_mention() {
+    let tmp = tempfile::tempdir().unwrap();
+    workspace(tmp.path());
+    app(tmp.path(), LIB_A, "fn Gone() -> int {\n    1\n}\n\nuse lib_a::Gone\n\npub fn f() -> int {\n    Gone()\n}\n");
+    let (ok, text) = check(tmp.path(), &["--error-format", "agent", "."]);
+    assert!(!ok && text.contains("mod.wj:5:12: error WJ0006"), "{text}");
+}
+
 #[test]
 fn imports_the_dependency_satisfies_and_imports_that_are_not_judged_stay_quiet() {
     let rust_crate = "serde = \"1\"\n";

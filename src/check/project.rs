@@ -347,6 +347,13 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
         let sl = Some(l.clone());
         Locator::new(&ix).word(&sl, word)
     };
+    // an import is located at its `use` keyword: the name is ahead of it, in the item, not at an earlier mention
+    let use_span = |loc: &Option<crate::source_map::Location>, word: &str| {
+        let l = loc.as_ref()?;
+        let p = by_file.get(l.file.to_string_lossy().as_ref())?;
+        let ix = SourceIndex::new(p.file.clone(), &p.text);
+        Locator::new(&ix).word_in_item(loc, word)
+    };
     let mut deps = manifest_deps(root);
     // a crate named by a `use` (`use axum::Router`) is declared by that import, whether or not wj.toml lists it
     for p in parsed {
@@ -519,7 +526,7 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
         if rd.kind == DiagnosticKind::BadImport {
             let word = rd.message.rsplit("::").next().unwrap_or("").trim_matches('`').to_string();
             let mut d = Diagnostic::error("WJ0006", rd.message.clone());
-            if let Some(sp) = span_for(&rd.location, &word) {
+            if let Some(sp) = use_span(&rd.location, &word) {
                 d = d.at(sp.with_label("no such module or item"));
             }
             out.push(d.with_help("check the path, or create / declare the module"));
@@ -554,7 +561,7 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
         let deps = super::dep_sources::load(&dir);
         for m in super::dep_imports::missing_items(&r, &deps) {
             let mut d = Diagnostic::error("WJ0006", m.message());
-            if let Some(sp) = span_for(&m.decl.location, &m.missing) {
+            if let Some(sp) = use_span(&m.decl.location, &m.missing) {
                 d = d.at(sp.with_label(format!("not declared in `{}`", m.within)));
             }
             out.push(d.with_help(m.help()));
@@ -674,7 +681,7 @@ fn implicit_reexport_diagnostics(r: &resolve::ResolvedProgram<'_>, paths: &[Vec<
             if let Some(p) = by_file.get(l.file.to_string_lossy().as_ref()) {
                 let ix = SourceIndex::new(p.file.clone(), &p.text);
                 let sl = Some(l.clone());
-                if let Some(sp) = Locator::new(&ix).word(&sl, &last) {
+                if let Some(sp) = Locator::new(&ix).word_in_item(&sl, &last) {
                     d = d.at(sp.with_label("relies on an implicit re-export"));
                 }
             }

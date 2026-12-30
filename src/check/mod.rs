@@ -179,11 +179,16 @@ impl Program {
 /// The whole checker over `program`, as [`check_path`] runs it over a path, without the caches: one parse of each file,
 /// whatever the number of entry points that share the program (the interpreted `wj test` gate).
 pub(crate) fn check_program(program: &Program) -> Result<Checked> {
+    // wasm32 (the playground) has no clock: `Instant::now()` panics there, so elapsed_ms stays 0
+    #[cfg(not(target_arch = "wasm32"))]
     let start = Instant::now();
     let found = run_with(&program.root, &program.sources, false, None).diagnostics;
     let mut checked = program.checked(found);
     checked.report.summary.files_checked = program.sources.len();
-    checked.report.summary.elapsed_ms = start.elapsed().as_millis() as u64;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        checked.report.summary.elapsed_ms = start.elapsed().as_millis() as u64;
+    }
     Ok(checked)
 }
 

@@ -1,6 +1,6 @@
 // residency: the vectors of one hot loop, changed by the host between launches by every kind of writer. `w` is never
 // written (the device keeps it); each change to `x` or `q` must reach the next launch
-fn touch(v: &mut Vec<f32>, at: int) {
+fn touch(v: Vec<f32>, at: int) {
     v[7] = v[7] + at as f32 * 0.5
 }
 
@@ -25,7 +25,7 @@ fn main() {
             x[3] = 2.5
         }
         if r == 11 {
-            touch(&mut x, r)
+            touch(x, r)
         }
         if r == 14 {
             let mut j = 0

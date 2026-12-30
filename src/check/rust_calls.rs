@@ -148,7 +148,7 @@ impl Calls<'_, '_> {
                 continue;
             };
             if self.refuses(&head) {
-                let span = self.loc.word(location, &head);
+                let span = self.loc.word_in_item(location, &head);
                 self.dev_dependency(&head, span, "imported here");
             }
         }

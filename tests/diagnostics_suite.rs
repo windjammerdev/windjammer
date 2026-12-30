@@ -236,6 +236,17 @@ fn import_diagnostics_point_into_the_use_item_not_an_earlier_mention() {
     assert_eq!(reported_at(missing, "WJ0006"), (5, 5));
 }
 
+/// The std and module import checks name the module or item in the `use` item, not an earlier function of that name.
+#[test]
+fn std_and_module_import_errors_point_into_the_use_item() {
+    let internal = "fn caps() -> int {\n    1\n}\n\nuse std::caps\n\nfn main() {\n    println(\"${caps()}\")\n}\n";
+    assert_eq!(reported_at(internal, "WJ0006"), (5, 10));
+    let unknown = "fn nosuch() -> int {\n    1\n}\n\nuse std::nosuch\n\nfn main() {\n    println(\"${nosuch()}\")\n}\n";
+    assert_eq!(reported_at(unknown, "WJ0006"), (5, 10));
+    let item = "mod mesh {\n    pub fn a() -> int {\n        1\n    }\n}\n\nfn nothere() -> int {\n    2\n}\n\nuse mesh::nothere\n\nfn main() {\n    println(\"${nothere()}\")\n}\n";
+    assert_eq!(reported_at(item, "WJ0006"), (11, 11));
+}
+
 // ---------- schema ----------
 
 #[test]
