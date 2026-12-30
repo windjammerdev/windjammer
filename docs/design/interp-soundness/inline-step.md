@@ -108,10 +108,12 @@ for a module function. Counter: `inlinepure` (units with a pure inline); `nofast
    value). A local of that name in scope makes it a call of the local, which is never registered (mutant
    `pureshadow` looks the name up in the module instead). Facts only.
 2. Shape. A declared return type; no type parameters, decorators, `self`, `async` or `extern`; every parameter a
-   plain name; arity matches, no labels; no parameter the body mutates (`param_mutation`); a body of `let`s and a
-   tail expression that machine code lowers; at most `MAX_INLINE` frames deep. A call inside the callee is not
-   registered (its body is compiled outside the recording loop), so nested calls and recursion refuse. A struct
-   result refuses. With `WJ_JIT_DEBUG` each refusal prints `[jit] call at FILE:LINE: not inlined (pure helper): WHY`.
+   plain name; arity matches, no labels; no parameter the body mutates (`param_mutation`); a body of `let`s, `if`s,
+   `return`s and a tail expression that machine code lowers (Early returns, below); at most `MAX_INLINE` frames deep.
+   A call inside the callee is not registered (its body is compiled outside the recording loop); it is resolved as the
+   closure compiler resolves it there: no local of the callee has the name, and the callee's module has the function. A
+   call back into a function being inlined refuses. A struct result is a value where a struct is wanted (`let p = f(x)`,
+   an argument, a receiver, `f(x).y`) and refuses where a number is. With `WJ_JIT_DEBUG` each refusal prints `[jit] call at FILE:LINE: not inlined (pure helper): WHY`.
 3. Binding. A scalar argument is coerced to the parameter type as the walker coerces it; a struct local passed by
    value binds a copy of its fields; a map or struct handle binds the caller's slot (`coerce` passes them through).
    A vector handle binds the caller's slot only for a vector-typed parameter (a string, option, result or set/map type
@@ -135,6 +137,36 @@ for a module function. Counter: `inlinepure` (units with a pure inline); `nofast
 Pinned by the `jit_inline_pure_*.wj` programs in `tests/interpreter_jit_inline_step_test.rs`: walker parity with the
 switches on and off, default and eager hotness; the `inlinepure` counter on exactly the inlined programs (firing gate
 `nofast-inlinepure`); mutants `pureshadow`, `pureguard`, `puremut`, `purestore`.
+
+### Associated functions
+`Type::name(args)` is inlined by the same rules when the name can mean one function: `Type` is a struct the program
+declares, no other type or alias has the name, no type parameter is in scope, and the walker's own resolution
+(`Interpreter::resolve_in`), asked for every module made of the file the call is written in, gives one function of that
+struct's own `impl`. Inside an inlined method or associated function `Self` is the type it belongs to.
+
+### Early returns
+A helper whose body has an `if` or a `return` is a value with several ways to it (`lower_value.rs`). Every way ends in a
+jump to one block, whose parameters are the value's bits (one, or one per field of a struct), coerced to the declared
+return type where they are made. An `if` whose branches are expressions is lowered the same way where a number is wanted.
+1. Order. Conditions, `let`s and results are evaluated where the walker evaluates them: a way that is not taken evaluates
+   nothing (mutant `pureway` swaps the ways).
+2. Exits. The rule above is unchanged: nothing on any way stores, so a failing check resumes at the caller statement
+   (`jit_inline_pure_return_trap.wj` fails past a return that was not taken).
+3. One type. All ways give the same type, except that an untyped literal meets an `f64` or an `i64` as one: the bits are
+   the same, and the compiled program gives the literal that type (`jit_if_value_literal_join.wj` joins each pair in both
+   orders, and its loop compiles in one round). Anything else is not finished.
+4. A helper that cannot be finished once a branch was emitted leaves blocks that cannot be taken back. The unit is then
+   lowered again with that helper left to the closures (`Lo::left_out`), so the loop is never worse off than before; each
+   round leaves out one more, so the rounds end (`jit_inline_pure_left_out.wj`).
+Counter: `purereturn` (units with one); `nofast-purereturn` leaves such a helper to the closures.
+
+### Struct elements
+`v[i]` of a local vector whose elements are structs of scalars, without a destructor, is a struct value wherever one is
+wanted: a `let`, an argument, a receiver. It is the walker's copy of the element: the index is evaluated once and every
+field is read by the code that reads `v[i].f` (row view or helper, each with its bounds check), before anything else
+runs. The copy lives in variables, so a later write to the element does not reach it, nor the reverse; at an exit it is
+rebuilt in its slot like any struct local. Counter: `elemcopy`; `nofast-elemcopy` leaves the statement to the closures;
+mutant `elemzero` copies the first element whatever the index. Pinned by `jit_struct_element*.wj`.
 
 ### Hoisted vector guard
 Inside a loop that cannot change the guarded vector, the guard of rule 3 runs once per run of the loop

@@ -55,20 +55,68 @@ const CASES: &[(&str, &[&str])] = &[
     ("tests/engine_parity/f32_jit_scalar_loops.wj", &["f32units"]),
     ("tests/engine_parity/f32_jit_casts.wj", &["f32units"]),
     ("tests/engine_parity/f32_jit_compare.wj", &["f32units"]),
-    ("tests/engine_parity/f32_jit_fn_units.wj", &["f32units", "fnunit"]),
-    ("tests/engine_parity/jit_f32_open_literals.wj", &["f32units"]),
-    ("tests/engine_parity/f32_jit_containers.wj", &["f32units", "packedstore", "mapjit"]),
-    ("tests/engine_parity/f32_row_views.wj", &["f32units", "rowview", "hoisted", "fnunit"]),
-    ("tests/engine_parity/jit_f32_row_open_literals.wj", &["f32units", "rowview"]),
-    ("tests/engine_parity/f32_nested_rows.wj", &["f32units", "rowview", "nestview", "hoisted"]),
-    ("tests/engine_parity/jit_nested_row_open_literals.wj", &["f32units", "rowview", "nestview"]),
+    (
+        "tests/engine_parity/f32_jit_fn_units.wj",
+        &["f32units", "fnunit"],
+    ),
+    (
+        "tests/engine_parity/jit_f32_open_literals.wj",
+        &["f32units"],
+    ),
+    (
+        "tests/engine_parity/f32_jit_containers.wj",
+        &["f32units", "packedstore", "mapjit"],
+    ),
+    (
+        "tests/engine_parity/f32_row_views.wj",
+        &["f32units", "rowview", "hoisted", "fnunit"],
+    ),
+    (
+        "tests/engine_parity/jit_f32_row_open_literals.wj",
+        &["f32units", "rowview"],
+    ),
+    (
+        "tests/engine_parity/f32_nested_rows.wj",
+        &["f32units", "rowview", "nestview", "hoisted"],
+    ),
+    (
+        "tests/engine_parity/jit_nested_row_open_literals.wj",
+        &["f32units", "rowview", "nestview"],
+    ),
     ("tests/engine_parity/forin_struct.wj", &["forwb", "forref"]),
-    ("tests/engine_parity/forin_struct_alias.wj", &["forwb", "forref"]),
-    ("tests/engine_parity/f32_cell_rounded.wj", &["f32units", "f32cellround", "rowview", "hoisted", "fnunit"]),
-    ("tests/engine_parity/jit_f32_cell_unrounded.wj", &["f32units", "f32cellround"]),
+    (
+        "tests/engine_parity/forin_struct_alias.wj",
+        &["forwb", "forref"],
+    ),
+    (
+        "tests/engine_parity/f32_cell_rounded.wj",
+        &["f32units", "f32cellround", "rowview", "hoisted", "fnunit"],
+    ),
+    (
+        "tests/engine_parity/jit_f32_cell_unrounded.wj",
+        &["f32units", "f32cellround"],
+    ),
     ("tests/engine_parity/jit_ovf_elide_widths.wj", &["ovfelide"]),
-    ("tests/engine_parity/jit_ovf_elide_next.wj", &["nextelide", "ovfelide"]),
-    ("tests/engine_parity/jit_bounds_elide_accept.wj", &["boundselide", "rowview", "hoisted"]),
+    (
+        "tests/engine_parity/jit_ovf_elide_next.wj",
+        &["nextelide", "ovfelide"],
+    ),
+    (
+        "tests/engine_parity/jit_bounds_elide_accept.wj",
+        &["boundselide", "rowview", "hoisted"],
+    ),
+    (
+        "tests/engine_parity/jit_inline_pure_return.wj",
+        &["inlinepure", "purereturn"],
+    ),
+    (
+        "tests/engine_parity/jit_struct_element.wj",
+        &["inline", "inlinepure", "purereturn", "elemcopy"],
+    ),
+    (
+        "tests/engine_parity/jit_struct_element_calls.wj",
+        &["inlinepure", "purereturn", "elemcopy"],
+    ),
 ];
 
 #[derive(Debug)]

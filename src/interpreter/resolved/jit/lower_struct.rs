@@ -15,7 +15,7 @@
 use super::kinds::Shape;
 use super::lower::{Bind, Lo, StructSpill, Val, E, NO_SLOT};
 use crate::interpreter::engine::FuncDef;
-use crate::parser::{Expression, Pattern, Statement, Type};
+use crate::parser::{Expression, Statement, Type};
 use cranelift_codegen::ir::{types, InstBuilder, MemFlags};
 use std::rc::Rc;
 
@@ -31,9 +31,9 @@ pub(crate) struct VStruct {
 /// A struct value being computed (a literal, a field-by-field copy, an inlined call's result).
 #[derive(Clone)]
 pub(super) struct VVal {
-    name: Rc<str>,
-    copy: bool,
-    fields: Vec<(Rc<str>, Val)>,
+    pub(super) name: Rc<str>,
+    pub(super) copy: bool,
+    pub(super) fields: Vec<(Rc<str>, Val)>,
 }
 
 /// What an inlined call yields.
@@ -128,7 +128,12 @@ impl Lo<'_, '_> {
             let id = self.field_var(sid, field)?;
             return Some(Val::of(self.b.use_var(self.vars[id].var), self.vars[id].ty));
         }
-        if !matches!(object, Expression::StructLiteral { .. } | Expression::MethodCall { .. }) {
+        if !matches!(
+            object,
+            Expression::StructLiteral { .. }
+                | Expression::MethodCall { .. }
+                | Expression::Call { .. }
+        ) {
             return None;
         }
         let v = self.vexpr(object)?;
@@ -137,11 +142,43 @@ impl Lo<'_, '_> {
 
     /// Does `e` name or build a struct machine code holds?
     pub(super) fn struct_valued(&self, e: E) -> bool {
+        matches!(e, Expression::StructLiteral { .. }) || self.struct_type(e).is_some()
+    }
+
+    /// The type name of a struct-valued expression.
+    fn struct_type(&self, e: E) -> Option<Rc<str>> {
         match e {
-            Expression::StructLiteral { .. } => true,
-            Expression::Identifier { .. } => self.struct_local(e).is_some(),
-            Expression::MethodCall { object, .. } => self.struct_valued(object),
-            _ => false,
+            Expression::StructLiteral { name, .. } if name == "Self" => {
+                self.callees.last()?.self_ty.clone()
+            }
+            Expression::StructLiteral { name, .. } => Some(name.as_str().into()),
+            Expression::Identifier { .. } => {
+                Some(self.vstructs[self.struct_local(e)?].name.clone())
+            }
+            // a method of a struct gives a struct only when it says so
+            Expression::MethodCall { object, method, .. } => {
+                let recv = self.struct_type(object)?;
+                self.returned_struct(
+                    self.it
+                        .methods
+                        .get(&(recv.to_string(), method.to_string()))?,
+                )
+            }
+            Expression::Index { .. } => Some(self.struct_element(e)?.1.name),
+            Expression::Call { .. } => self.call_struct(e),
+            _ => None,
+        }
+    }
+
+    /// The struct the program declares that `f` returns, if it does.
+    pub(super) fn returned_struct(&self, f: &FuncDef) -> Option<Rc<str>> {
+        match f.ret? {
+            Type::Custom(n) if n == "Self" => f
+                .self_ty
+                .clone()
+                .filter(|t| self.it.structs.contains_key(&**t)),
+            Type::Custom(n) => self.it.structs.get(n.as_str()).map(|d| d.rc_name.clone()),
+            _ => None,
         }
     }
 
@@ -153,6 +190,11 @@ impl Lo<'_, '_> {
                 Some(self.struct_value(sid))
             }
             Expression::StructLiteral { name, fields, .. } => self.struct_literal(name, fields),
+            Expression::Index { .. } => self.element_value(e),
+            Expression::Call { .. } => match self.pure_out(e)? {
+                Out::Struct(v) => Some(v),
+                Out::Scalar(_) => None,
+            },
             Expression::MethodCall { object, method, type_args: None, arguments, .. } => match self.inline_call(object, method, arguments)? {
                 Out::Struct(v) => Some(v),
                 Out::Scalar(_) => None,
@@ -164,7 +206,17 @@ impl Lo<'_, '_> {
     /// `S { f: e, .. }` of a declared struct, as the walker builds it: fields in declaration order,
     /// each coerced to its declared (scalar) type.
     fn struct_literal(&mut self, name: &str, fields: &'static [(String, E)]) -> Option<VVal> {
-        if name.contains("::") || matches!(name, "Self" | "RangeFrom") || self.it.type_aliases.contains_key(name) || !self.it.dup_types.is_empty() {
+        // inside an inlined method or associated function `Self` is its type
+        let of = match name {
+            "Self" => self.callees.last()?.self_ty.clone()?,
+            n => n.into(),
+        };
+        let name = &*of;
+        if name.contains("::")
+            || name == "RangeFrom"
+            || self.it.type_aliases.contains_key(name)
+            || !self.it.dup_types.is_empty()
+        {
             return None;
         }
         let d = self.it.structs.get(name)?;
@@ -209,6 +261,7 @@ impl Lo<'_, '_> {
         }
         let base = self.scope_count();
         self.frames.push(base);
+        self.callees.push(f.clone());
         self.push_scope();
         self.bind_struct("self", recv, NO_SLOT);
         for (n, v) in bound {
@@ -228,6 +281,7 @@ impl Lo<'_, '_> {
             self.pop_scope();
         }
         self.frames.pop();
+        self.callees.pop();
         self.inlines |= r.is_some();
         r
     }
@@ -252,6 +306,9 @@ impl Lo<'_, '_> {
 
     /// The callee's `let`s and tail, its result coerced to the declared return type.
     pub(super) fn inline_body(&mut self, f: &Rc<FuncDef>) -> Option<Out> {
+        if super::lower_value::branches(f.body) {
+            return self.body_with_returns(f);
+        }
         let (last, init) = f.body.split_last()?;
         for s in init {
             // test-only mutant `purestore`: the callee may store (`inline_pure.rs`)
@@ -261,30 +318,64 @@ impl Lo<'_, '_> {
                     continue;
                 }
             }
-            let Statement::Let { pattern: Pattern::Identifier(n) | Pattern::MutBinding(n), type_: None, value, else_block: None, .. } = s else { return None };
-            if self.struct_valued(value) {
-                let v = self.vexpr(value)?;
-                self.bind_struct(n.as_str(), v, NO_SLOT);
-            } else {
-                let v = self.expr(value)?;
-                let id = self.new_var(NO_SLOT, v.ty, true);
-                self.def(id, v.v);
-                self.bind(n.as_str(), Bind::Var(id));
+            self.helper_let(s)?;
+        }
+        let Statement::Expression { expr, .. } = last else {
+            return None;
+        };
+        self.result_of(expr, f)
+    }
+
+    /// `v[i]` of a local vector of plain structs (every field a scalar, no destructor): the vector's slot, the
+    /// element's shape and the index.
+    fn struct_element(&self, e: E) -> Option<(usize, Shape, E)> {
+        let Expression::Index {
+            object: Expression::Identifier { name, .. },
+            index,
+            ..
+        } = e
+        else {
+            return None;
+        };
+        let Bind::Handle(slot, super::kinds::Class::Vec(super::kinds::Elem::Struct(shape))) =
+            self.lookup(name)?
+        else {
+            return None;
+        };
+        (shape.scalars
+            && !self.it.drop_types.contains(&*shape.name)
+            && !self.it.fast_off("elemcopy"))
+        .then(|| (*slot, shape.clone(), *index))
+    }
+
+    /// The value of `v[i]`: the walker's copy of the element, read field by field. The index is evaluated once.
+    fn element_value(&mut self, e: E) -> Option<VVal> {
+        let (slot, shape, index) = self.struct_element(e)?;
+        let names = self.it.structs.get(&*shape.name)?.fields.clone();
+        let i = self.expr(index)?;
+        matches!(i.ty, super::kinds::Ty::Int(_)).then_some(())?;
+        // test-only mutant `elemzero` (debug builds): the copy is always the first element's
+        let i = if super::kinds::mutant(self.it, "elemzero") {
+            Val {
+                v: self.b.ins().iconst(types::I64, 0),
+                ..i
             }
+        } else {
+            i
+        };
+        let var = self.index_var(index);
+        let mut fields = Vec::with_capacity(shape.fields.len());
+        for (n, _) in &shape.fields {
+            let f = names.iter().find(|(d, _)| *d == &**n)?.0;
+            let x = self.element_field(slot, &shape, i, f, var)?;
+            fields.push((n.clone(), x));
         }
-        let Statement::Expression { expr, .. } = last else { return None };
-        let ret = f.ret?;
-        if self.struct_valued(expr) {
-            let v = self.vexpr(expr)?;
-            let declared = match ret {
-                Type::Custom(n) if n == "Self" => f.self_ty.as_deref()?.to_string(),
-                Type::Custom(n) => n.clone(),
-                _ => return None,
-            };
-            return (*v.name == *declared).then_some(Out::Struct(v));
-        }
-        let v = self.expr(expr)?;
-        Some(Out::Scalar(self.coerce(v, ret)?))
+        self.elemcopy = true;
+        Some(VVal {
+            name: shape.name,
+            copy: shape.copy,
+            fields,
+        })
     }
 
     /// `x = e` where `x` is a struct local: the same struct type, field by field.

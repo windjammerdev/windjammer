@@ -72,6 +72,13 @@ const PARITY: &[&str] = &[
     "jit_inline_pure_hoist_trap.wj",
     "jit_inline_pure_hoist_refused.wj",
     "jit_inline_pure_store.wj",
+    "jit_inline_pure_return.wj",
+    "jit_inline_pure_return_trap.wj",
+    "jit_inline_pure_left_out.wj",
+    "jit_if_value_literal_join.wj",
+    "jit_struct_element.wj",
+    "jit_struct_element_bounds.wj",
+    "jit_struct_element_calls.wj",
 ];
 
 /// `WJ_JIT_LOOP_HOT=0`: every loop enters machine code on its first iteration.
@@ -117,6 +124,24 @@ fn run_env(p: &Path, engine: &str, step: bool, hot: Option<&str>, arm: Arm, debu
         .output()
         .unwrap();
     Run { out: String::from_utf8_lossy(&o.stdout).into(), err: String::from_utf8_lossy(&o.stderr).into(), code: o.status.code() }
+}
+
+/// A count of a `WJ_JIT_DEBUG` run's `[fallback]` line (`jitrefused`, `jitexit`...).
+fn fallback(err: &str, name: &str) -> u64 {
+    let line = err
+        .lines()
+        .find_map(|l| l.strip_prefix("[fallback] "))
+        .unwrap_or_else(|| panic!("no [fallback] line:\n{err}"));
+    let mut words = line.split_whitespace();
+    while let Some(w) = words.next() {
+        if w == name {
+            return words
+                .next()
+                .and_then(|n| n.parse().ok())
+                .expect("counter value");
+        }
+    }
+    panic!("no {name} in [fallback] {line}")
 }
 
 /// The `stepinline` count of a `WJ_JIT_DEBUG` run's `[fast]` line.
@@ -752,30 +777,170 @@ const PURE_OFF: [(&str, &str); 1] = [("WJ_JIT_INLINE_PURE", "0")];
 /// and not for a shadowed or refused helper.
 #[test]
 fn the_inlinepure_counter_fires_exactly_where_a_pure_helper_inlines() {
-    for name in ["jit_inline_pure_values.wj", "jit_inline_pure_trap.wj", "jit_inline_pure_coerce.wj"] {
+    for name in [
+        "jit_inline_pure_values.wj",
+        "jit_inline_pure_trap.wj",
+        "jit_inline_pure_coerce.wj",
+        "jit_inline_pure_return.wj",
+        "jit_struct_element_calls.wj",
+    ] {
         for hot in [None, HOT0] {
             let r = run(&prog(name), "resolved", false, hot, Arm::NONE, true);
-            assert!(counter(&r.err, "inlinepure") > 0, "{name} (hot {hot:?}): not inlined:\n{}", r.err);
-            let off = run_env(&prog(name), "resolved", false, hot, Arm::NONE, true, &PURE_OFF);
-            assert_eq!(counter(&off.err, "inlinepure"), 0, "{name}: inlined with the switch off");
+            assert!(
+                counter(&r.err, "inlinepure") > 0,
+                "{name} (hot {hot:?}): not inlined:\n{}",
+                r.err
+            );
+            let off = run_env(
+                &prog(name),
+                "resolved",
+                false,
+                hot,
+                Arm::NONE,
+                true,
+                &PURE_OFF,
+            );
+            assert_eq!(
+                counter(&off.err, "inlinepure"),
+                0,
+                "{name}: inlined with the switch off"
+            );
         }
     }
-    for name in ["jit_inline_pure_shadow.wj", "jit_inline_pure_refused.wj", "jit_inline_pure_store.wj"] {
+    for name in [
+        "jit_inline_pure_shadow.wj",
+        "jit_inline_pure_refused.wj",
+        "jit_inline_pure_store.wj",
+    ] {
         let r = run(&prog(name), "resolved", false, HOT0, Arm::NONE, true);
-        assert_eq!(counter(&r.err, "inlinepure"), 0, "{name}: a helper that must not inline did:\n{}", r.err);
+        assert_eq!(
+            counter(&r.err, "inlinepure"),
+            0,
+            "{name}: a helper that must not inline did:\n{}",
+            r.err
+        );
     }
     // each refusal reason fires on the program built for it
-    let r = run(&prog("jit_inline_pure_refused.wj"), "resolved", false, HOT0, Arm::NONE, true);
+    let r = run(
+        &prog("jit_inline_pure_refused.wj"),
+        "resolved",
+        false,
+        HOT0,
+        Arm::NONE,
+        true,
+    );
     for why in [
         "the callee mutates a parameter",
         "a callee statement or expression outside the subset",
-        "a struct result",
-        "not a registered module-function call",
+        "a struct result where a number is used",
+        "a recursive call",
     ] {
         assert!(r.err.contains(why), "refusal `{why}` did not fire:\n{}", r.err);
     }
     let r = run(&prog("jit_inline_pure_shadow.wj"), "resolved", false, HOT0, Arm::NONE, true);
     assert!(r.err.contains("not a registered module-function call"), "shadow refusal did not fire:\n{}", r.err);
+}
+
+/// Elements of a vector of structs used whole, helpers with an early return or a struct result, associated constructors
+/// and `if` values: each loop of the program is machine code, and nothing in it is left to the closures.
+#[test]
+fn struct_element_and_early_return_loops_run_as_machine_code() {
+    let name = "jit_struct_element_calls.wj";
+    let r = run(&prog(name), "resolved", false, HOT0, Arm::NONE, true);
+    // (the line of the loop, its shape)
+    for (line, shape) in [
+        (33, "elements bound to locals"),
+        (40, "elements passed to a function"),
+        (45, "a helper with an early return"),
+        (50, "a helper that returns a struct"),
+        (56, "an associated constructor"),
+        (61, "an `if` value"),
+    ] {
+        let verdict = format!("{name}:{line}: compiled");
+        assert!(
+            r.err
+                .lines()
+                .any(|l| l.starts_with("[jit] loop") && l.ends_with(&verdict)),
+            "{shape}: the loop at line {line} is not machine code:\n{}",
+            r.err
+        );
+    }
+    assert!(!r.err.contains("not inlined"), "{}", r.err);
+    assert!(
+        counter(&r.err, "elemcopy") > 0 && counter(&r.err, "purereturn") > 0,
+        "{}",
+        r.err
+    );
+}
+
+/// A helper machine code starts and cannot finish is left to the closures, and only that helper: the loop around it is
+/// lowered again, so the statements beside the call stay machine code.
+#[test]
+fn a_helper_that_cannot_be_finished_leaves_the_rest_of_the_unit_compiled() {
+    // hot 1: the loop enters machine code once its statements have run (on its first iteration the calls left out are
+    // not yet known, and that entry is refused)
+    let r = run(
+        &prog("jit_inline_pure_left_out.wj"),
+        "resolved",
+        false,
+        Some("1"),
+        Arm::NONE,
+        true,
+    );
+    assert!(
+        r.err.contains("lowered again without a helper"),
+        "{}",
+        r.err
+    );
+    // the loop of `main` (line 46): the three calls left out run in the closures, `half` (inlined, with its early
+    // return) and the four other statements are machine code
+    let verdict = "jit_inline_pure_left_out.wj:46: compiled";
+    assert!(
+        r.err
+            .lines()
+            .any(|l| l.starts_with("[jit] loop") && l.ends_with(verdict)),
+        "the statements beside the left-out calls are not machine code:\n{}",
+        r.err
+    );
+    assert_eq!(fallback(&r.err, "jitrefused"), 0, "{}", r.err);
+    assert_eq!(
+        counter(&r.err, "inlinepure"),
+        1,
+        "only `half` inlines:\n{}",
+        r.err
+    );
+    assert_eq!(counter(&r.err, "purereturn"), 1, "{}", r.err);
+}
+
+/// Each `if` value of `jit_if_value_literal_join.wj` joins an untyped literal with an `i64` or an `f64`, in both orders
+/// (each arm of `meet` in `jit/lower_value.rs`): all of them lower, so the loop compiles in one round. An `if` value
+/// that does not lower is left to the closures and the unit is lowered again.
+#[test]
+fn every_literal_join_of_an_if_value_lowers() {
+    for hot in [None, HOT0] {
+        let r = run(
+            &prog("jit_if_value_literal_join.wj"),
+            "resolved",
+            false,
+            hot,
+            Arm::NONE,
+            true,
+        );
+        assert_eq!(r.out, "7145008009855 3302160.000000108\n", "{}", r.err);
+        assert!(
+            r.err.lines().any(|l| l.starts_with("[jit] loop")
+                && l.ends_with("jit_if_value_literal_join.wj:17: compiled")),
+            "hot {hot:?}: the loop is not compiled:\n{}",
+            r.err
+        );
+        assert!(
+            !r.err.contains("lowered again without a helper"),
+            "hot {hot:?}: an `if` value was left to the closures:\n{}",
+            r.err
+        );
+        assert_eq!(fallback(&r.err, "jitrefused"), 0, "{}", r.err);
+        assert!(counter(&r.err, "purereturn") > 0, "{}", r.err);
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -795,16 +960,42 @@ fn the_inlinepure_gate_fires() {
 #[cfg(debug_assertions)]
 #[test]
 fn every_pure_inline_mutant_changes_a_program() {
-    let shadow: &[(&str, &str, &str, fn(&str) -> bool)] = &[(
-        "pureshadow",
-        "jit_inline_pure_shadow.wj",
-        "the shadowed call is refused",
-        |e| e.contains("not a registered module-function call"),
-    )];
+    let shadow: &[(&str, &str, &str, fn(&str) -> bool)] = &[
+        (
+            "pureshadow",
+            "jit_inline_pure_shadow.wj",
+            "the shadowed call is refused",
+            |e| e.contains("not a registered module-function call"),
+        ),
+        (
+            // the ways of a helper's `if` swapped
+            "pureway",
+            "jit_inline_pure_return.wj",
+            "a helper with an early return inlines",
+            |e| counter(e, "purereturn") > 0,
+        ),
+        (
+            // the first element copied whatever the index
+            "elemzero",
+            "jit_struct_element.wj",
+            "an element is copied",
+            |e| counter(e, "elemcopy") > 0,
+        ),
+    ];
     each_changes_its_program(shadow, HOT0);
     let verdicts: [(&str, &str, &str, fn(&Run) -> bool); 2] = [
-        ("pureguard", "jit_inline_pure_coerce.wj", "a pure helper inlines", |r| counter(&r.err, "inlinepure") > 0),
-        ("puremut", "jit_inline_pure_refused.wj", "the mutating callee is refused", |r| r.err.contains("the callee mutates a parameter")),
+        (
+            "pureguard",
+            "jit_inline_pure_coerce.wj",
+            "a pure helper inlines",
+            |r| counter(&r.err, "inlinepure") > 0,
+        ),
+        (
+            "puremut",
+            "jit_inline_pure_refused.wj",
+            "the mutating callee is refused",
+            |r| r.err.contains("the callee mutates a parameter"),
+        ),
     ];
     for (m, name, what, reach) in verdicts {
         let p = prog(name);

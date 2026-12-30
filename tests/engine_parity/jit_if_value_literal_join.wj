@@ -1,0 +1,29 @@
+// An `if` value whose one way is an untyped literal and whose other way is an i64 or an f64, in a loop and in a helper
+// the loop inlines: the literal takes the width of the other way (5000000000 needs 64 bits, 0.1 is not an f32).
+fn wide(k: i64, c: bool) -> i64 {
+    if c { 5000000000 } else { k }
+}
+
+fn tenth(x: f64, c: bool) -> f64 {
+    if c { x } else { 0.1 }
+}
+
+fn main() {
+    let mut a: i64 = 0
+    let mut b: f64 = 0.0
+    let mut k: i64 = 7
+    let mut x: f64 = 0.25
+    let mut i = 0
+    while i < 3000 {
+        a += if i % 3 == 0 { 5000000000 } else { k }
+        a += if i % 4 == 0 { k } else { -3 }
+        b += if i % 5 == 0 { 0.1 } else { x }
+        b += if i % 2 == 0 { x } else { 1.5 }
+        a += wide(k, i % 7 == 0)
+        b += tenth(x, i % 6 == 0)
+        k += 1
+        x += 0.5
+        i += 1
+    }
+    println("${a} ${b}")
+}

@@ -808,6 +808,10 @@ pub(crate) struct FastHits {
     pub(crate) stepinline: u64,
     /// Loop units that inline a pure helper call in expression position (`jit/inline_pure.rs`).
     pub(crate) inlinepure: u64,
+    /// Units with a pure helper that returns early, or an `if` used as a value (`jit/lower_value.rs`).
+    pub(crate) purereturn: u64,
+    /// Units that copy a struct element of a vector into variables (`jit/lower_struct.rs`).
+    pub(crate) elemcopy: u64,
     /// Loop units with a counter increment lowered without its overflow check (`jit/ovf_elide.rs`).
     pub(crate) ovfelide: u64,
     /// Loop units with a row bounds check left out (`jit/bounds_elide.rs`).
@@ -876,7 +880,7 @@ macro_rules! fast_hits_counters {
         const _: () = assert!(std::mem::size_of::<FastHits>() == 8 * [$(stringify!($f)),*].len(), "a FastHits counter is missing from fast_hits_counters!");
     };
 }
-fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide jitcalls jitreuse);
+fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure purereturn elemcopy inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide jitcalls jitreuse);
 
 /// What the resolved engine left to the tree walker, counted (`WJ_JIT_DEBUG` prints it with [`Fallbacks`]).
 #[derive(Default, Debug, Clone, Copy)]

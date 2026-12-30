@@ -329,6 +329,17 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                         it.fast.inlinepure += 1;
                         debug(it, site, "inlines a pure helper call (WJ_JIT_INLINE_PURE)");
                     }
+                    if u.plan.pureret {
+                        it.fast.purereturn += 1;
+                        debug(
+                            it,
+                            site,
+                            "inlines a helper with an early return, or an `if` value",
+                        );
+                    }
+                    if u.plan.elemcopy {
+                        it.fast.elemcopy += 1;
+                    }
                     if u.plan.ovfelide {
                         it.fast.ovfelide += 1;
                     }

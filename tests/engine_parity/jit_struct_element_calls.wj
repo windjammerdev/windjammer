@@ -1,0 +1,66 @@
+// The shapes a ray caster's inner loop is made of, one loop each: an element bound to a local, elements passed to a
+// function, a helper with an early return, a helper that returns a struct, an associated constructor, an `if` value.
+struct Point {
+    x: f64,
+    y: f64,
+}
+
+impl Point {
+    fn at(x: f64, y: f64) -> Point { Point { x: x, y: y } }
+}
+
+fn dot(a: Point, b: Point) -> f64 { a.x * b.x + a.y * b.y }
+
+fn past(a: Point, least: f64) -> f64 {
+    if a.x < least {
+        return 0.0
+    }
+    a.x - least + a.y
+}
+
+fn less(a: Point, b: Point) -> Point { Point { x: a.x - b.x, y: a.y - b.y } }
+
+fn main() {
+    let mut v: Vec<Point> = Vec::new()
+    let mut n = 0
+    while n < 3000 {
+        let (x, y) = (n % 17, n % 5)
+        v.push(Point { x: x as f64, y: y as f64 * 0.5 })
+        n += 1
+    }
+    let mut s: f64 = 0.0
+    let mut i = 0
+    while i < 2999 {
+        let p = v[i]
+        let q = v[i + 1]
+        s += p.x * q.y
+        i += 1
+    }
+    i = 0
+    while i < 2999 {
+        s += dot(v[i], v[i + 1])
+        i += 1
+    }
+    i = 0
+    while i < 2999 {
+        s += past(v[i], 8.0)
+        i += 1
+    }
+    i = 0
+    while i < 2999 {
+        let d = less(v[i + 1], v[i])
+        s += d.x + d.y
+        i += 1
+    }
+    i = 0
+    while i < 2999 {
+        s += dot(Point::at(1.0, v[i].x), v[i])
+        i += 1
+    }
+    i = 0
+    while i < 2999 {
+        s += if v[i].x > v[i + 1].x { v[i].y } else { -1.0 }
+        i += 1
+    }
+    println("${s}")
+}
