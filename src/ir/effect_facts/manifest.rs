@@ -5,40 +5,93 @@ use super::model::grant::{known_effect_names, Grant};
 use super::model::kind::EffectKind;
 use std::path::Path;
 
+/// A key of a `[capabilities]` table that is no effect name: the one place these words are spelled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TableKey {
+    /// `effects = [..]`: the program's own effects (`@effect("..")`) that it may perform.
+    Effects,
+    /// `deny = [..]`: built-in effects that stay off, whatever else the table grants.
+    Deny,
+    /// `[capabilities.dependencies.<name>]`: one table per dependency, read by `packages.rs`.
+    Dependencies,
+}
+
+impl TableKey {
+    const ALL: [TableKey; 3] = [TableKey::Effects, TableKey::Deny, TableKey::Dependencies];
+
+    const fn word(self) -> &'static str {
+        match self {
+            TableKey::Effects => "effects",
+            TableKey::Deny => "deny",
+            TableKey::Dependencies => "dependencies",
+        }
+    }
+
+    fn parse(word: &str) -> Option<TableKey> {
+        Self::ALL.into_iter().find(|k| k.word() == word)
+    }
+}
+
+/// What a dotted key of the table declares.
+enum GrantKey {
+    Effect(EffectKind),
+    Table(TableKey),
+}
+
+impl GrantKey {
+    fn parse(key: &str) -> Result<GrantKey, String> {
+        if let Some(k) = TableKey::parse(key) {
+            return Ok(GrantKey::Table(k));
+        }
+        EffectKind::parse_builtin(key)
+            .map(GrantKey::Effect)
+            .ok_or_else(|| {
+                let words = TableKey::ALL.map(TableKey::word).join(", ");
+                format!(
+                    "[capabilities]: unknown key `{key}` (known: {}, {words})",
+                    known_effect_names()
+                )
+            })
+    }
+}
+
 /// Build from the `[capabilities]` table. Unknown keys are an error (a typo must not silently deny).
 pub fn from_table(table: &toml::value::Table, root: &Path) -> Result<Grant, String> {
     let mut g = Grant::sandbox(root);
     let mut flat: Vec<(String, &toml::Value)> = Vec::new();
     flatten("", table, &mut flat);
     for (key, val) in flat {
-        match key.as_str() {
-            "deny" => {
+        match GrantKey::parse(&key)? {
+            GrantKey::Table(TableKey::Deny) => {
                 for n in strings(&key, val)? {
-                    g.deny(EffectKind::parse_builtin(&n).ok_or_else(|| format!("[capabilities] deny: unknown effect `{n}`"))?);
+                    let kind = EffectKind::parse_builtin(&n).ok_or_else(|| {
+                        format!(
+                            "[capabilities] deny: unknown effect `{n}` (known: {})",
+                            known_effect_names()
+                        )
+                    })?;
+                    g.deny(kind);
                 }
             }
-            "effects" => {
+            GrantKey::Table(TableKey::Effects) => {
                 for n in strings(&key, val)? {
                     g.allow_all(EffectKind::User(n));
                 }
             }
-            _ => {
-                let kind = EffectKind::parse_builtin(&key)
-                    .ok_or_else(|| format!("[capabilities]: unknown key `{key}` (known: {}, effects, deny)", known_effect_names()))?;
-                match val {
-                    toml::Value::Boolean(true) => g.allow_all(kind),
-                    toml::Value::Boolean(false) => g.deny(kind),
-                    _ => {
-                        let pats = strings(&key, val)?;
-                        if pats.is_empty() {
-                            g.declare_empty(kind.clone());
-                        }
-                        for p in pats.iter().flat_map(|p| expand_temp(p)) {
-                            g.allow(kind.clone(), &p);
-                        }
+            GrantKey::Table(TableKey::Dependencies) => {} // per-dependency grants: see packages.rs
+            GrantKey::Effect(kind) => match val {
+                toml::Value::Boolean(true) => g.allow_all(kind),
+                toml::Value::Boolean(false) => g.deny(kind),
+                _ => {
+                    let pats = strings(&key, val)?;
+                    if pats.is_empty() {
+                        g.declare_empty(kind.clone());
+                    }
+                    for p in pats.iter().flat_map(|p| expand_temp(p)) {
+                        g.allow(kind.clone(), &p);
                     }
                 }
-            }
+            },
         }
     }
     Ok(g)
@@ -73,10 +126,9 @@ pub fn grant_from_manifest_text(text: &str, root: &Path) -> Result<Option<Grant>
 fn flatten<'a>(prefix: &str, t: &'a toml::value::Table, out: &mut Vec<(String, &'a toml::Value)>) {
     for (k, v) in t {
         let key = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
-        if key == "dependencies" {
-            continue; // per-dependency grants: see packages.rs
-        }
         match v {
+            // a dependency's table is a grant of its own, not keys of this one
+            _ if TableKey::parse(&key) == Some(TableKey::Dependencies) => out.push((key, v)),
             toml::Value::Table(inner) => flatten(&key, inner, out),
             _ => out.push((key, v)),
         }
@@ -178,6 +230,26 @@ mod tests {
     fn unknown_keys_are_errors() {
         let r = grant_from_manifest_text("[capabilities]\nnet.conect = [\"x\"]\n", &root());
         assert!(r.unwrap_err().contains("unknown key `net.conect`"));
+    }
+
+    fn refused(manifest: &str) -> String {
+        grant_from_manifest_text(&format!("[capabilities]\n{manifest}"), &root()).unwrap_err()
+    }
+
+    #[test]
+    fn an_unknown_word_is_refused_with_the_known_ones() {
+        let effects = "fs.read, fs.write, net.connect, net.listen, env.read, env.write, process, time, random, console, ffi";
+        assert_eq!(refused("denny = [\"time\"]"), format!("[capabilities]: unknown key `denny` (known: {effects}, effects, deny, dependencies)"));
+        assert_eq!(
+            refused("deny = [\"tyme\"]"),
+            format!("[capabilities] deny: unknown effect `tyme` (known: {effects})")
+        );
+    }
+
+    #[test]
+    fn a_dependencys_table_grants_the_application_nothing() {
+        let g = g("[capabilities.dependencies.json5]\nfs.read = true");
+        assert!(g.check(&EffectKind::FsRead, Some("./x")).is_err());
     }
 
     #[test]

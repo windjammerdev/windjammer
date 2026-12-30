@@ -221,8 +221,6 @@
 
 "src/ir/effect_facts/durable.rs" = 2
 
-"src/ir/effect_facts/manifest.rs" = 1
-
 "src/ir/effect_facts/policy.rs" = 1
 
 "src/ir/effects.rs" = 2
@@ -285,8 +283,6 @@
 # ratchet-raise 1: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
 "src/codegen/rust/function_generation_prepare/runtime_forwarding.rs" = 1
 
-"src/codegen/rust/item_generation.rs" = 4
-
 "src/codegen/rust/let_statement_generation.rs" = 6
 
 "src/codegen/rust/macro_conversion.rs" = 4
@@ -316,8 +312,6 @@
 "src/ir/constraint_gen/numeric.rs" = 3
 
 "src/ir/effect_facts/durable.rs" = 16
-
-"src/ir/effect_facts/manifest.rs" = 2
 
 "src/ir/effects.rs" = 1
 
