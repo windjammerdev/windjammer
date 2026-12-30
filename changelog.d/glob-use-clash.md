@@ -1,0 +1,2 @@
+### Changed
+- **A name two globs offer is an error where it is used (WJ0215).** A name the program uses that two module-level globs bring in (two program globs, two std globs such as `std::strings::*` and `std::regex::*` with `split`, or one of each) now fails `wj check`, `wj build` and `wj run --interpret` at the use (a call, a value, a type in a signature, annotation or struct literal, a tuple or struct variant in a pattern), instead of lookup picking one silently; a std glob next to another program glob no longer reports an unused name.

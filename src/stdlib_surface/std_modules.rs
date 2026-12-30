@@ -192,6 +192,28 @@ const MODULES: &[(&str, u8)] = &[
     ("yaml", WINDJAMMER),
 ];
 
+/// `io` has no `std/` file, so no function table: the functions its runtime module exports, which take a handle or use the
+/// console. They are a row of `TYPES` (every name `check::std_calls` accepts under `io`) and of `VALUES`.
+const IO_FUNCTIONS: &[&str] = &[
+    "buf_reader",
+    "buf_writer",
+    "eprint",
+    "eprintln",
+    "flush",
+    "is_terminal",
+    "print",
+    "println",
+    "read_all",
+    "read_line",
+    "read_lines",
+    "read_to_string",
+    "stderr",
+    "stdin",
+    "stdout",
+    "write_all",
+    "write_str",
+];
+
 /// The types and constants a std module declares where its item table (`std_functions::STD_ITEMS`) does not cover it: the
 /// module has no runtime file whose exports can all be read (`net`, `time`), or it declares none (`async`). Together with the
 /// function table this is every name `check::std_calls` accepts under such a module, so the decision is a lookup and never
@@ -202,28 +224,7 @@ const TYPES: &[(&str, &[&str])] = &[
     ("async", &[]),
     ("compute", &["Future"]),
     ("dialog", &["DialogResult"]),
-    (
-        "io",
-        &[
-            "buf_reader",
-            "buf_writer",
-            "eprint",
-            "eprintln",
-            "flush",
-            "is_terminal",
-            "print",
-            "println",
-            "read_all",
-            "read_line",
-            "read_lines",
-            "read_to_string",
-            "stderr",
-            "stdin",
-            "stdout",
-            "write_all",
-            "write_str",
-        ],
-    ),
+    ("io", IO_FUNCTIONS),
     ("mcp", &[]),
     (
         "net",
@@ -255,6 +256,17 @@ const TYPES: &[(&str, &[&str])] = &[
 /// The declared types of `std::<module>` (`TYPES`), or `None` when the module is not in the table.
 pub fn types(module: &str) -> Option<&'static [&'static str]> {
     TYPES.iter().find(|(m, _)| *m == module).map(|(_, ts)| *ts)
+}
+
+/// The names of `TYPES` that are values, not types: `io`'s functions and `time`'s constant. A glob of the module offers
+/// them to a value use (a call, a constant), never to a type use.
+const VALUES: &[(&str, &[&str])] = &[("io", IO_FUNCTIONS), ("time", &["UNIX_EPOCH"])];
+
+/// Whether `name`, a row of `TYPES` under `std::<module>`, is a value (a function or a constant) rather than a type.
+pub fn declares_value(module: &str, name: &str) -> bool {
+    VALUES
+        .iter()
+        .any(|(m, vs)| *m == module && vs.contains(&name))
 }
 
 /// Whether `std::<module>` declares the type or constant `name` in `TYPES`.

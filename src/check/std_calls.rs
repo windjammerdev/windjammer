@@ -15,6 +15,11 @@
 //! engine, before anything is generated or run (`build_gates`). What std declares is the function and item tables
 //! and the effect table's rows (each of which the grant checks); a Rust module that carries no authority at all
 //! (`stdlib_surface::std_modules::is_pure`, in the one std module table) stays reachable as it is.
+//!
+//! `WJ0215` for a program definition whose name a module-level std glob also brings into the module (`use std::math::*`
+//! next to `fn sqrt`), and for a used name two module-level globs both offer (`use a::*` and `use b::*` with a `pick`
+//! each), at the use: the resolver's rules (`resolve::StdGlobClash`, `resolve::GlobUseClash`), judged over the program's
+//! own files.
 
 use super::front::Parsed;
 use super::locate::Locator;
@@ -59,20 +64,51 @@ pub fn dependency_refusals(root: &Path, out: &mut Vec<Diagnostic>) {
         }
         let parsed: Vec<(Vec<String>, Parsed)> = texts
             .into_iter()
-            .filter_map(|(text, f)| Some((f.module_path, super::front::parse(&f.file.display().to_string(), &text, &mut Vec::new())?)))
+            .filter_map(|(text, f)| {
+                Some((
+                    f.module_path,
+                    super::front::parse(&f.file.display().to_string(), &text, &mut Vec::new())?,
+                ))
+            })
             .collect();
-        let inputs: Vec<_> = parsed.iter().map(|(module, p)| ParsedFile::new(module.clone(), PathBuf::from(&p.file), &p.program)).collect();
-        walk_inputs(&package, &inputs, &parsed.iter().map(|(_, p)| p).collect::<Vec<_>>(), true, out);
+        let inputs: Vec<_> = parsed
+            .iter()
+            .map(|(module, p)| ParsedFile::new(module.clone(), PathBuf::from(&p.file), &p.program))
+            .collect();
+        walk_inputs(
+            &package,
+            &inputs,
+            &parsed.iter().map(|(_, p)| p).collect::<Vec<_>>(),
+            true,
+            false,
+            out,
+        );
     }
 }
 
 fn walk(root: &Path, parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) {
-    let package = super::effects::manifest_path(root).and_then(|m| m.parent().map(Path::to_path_buf));
-    walk_inputs(package.as_deref().unwrap_or(root), &super::effects::resolver_inputs(root, parsed), parsed, gate, out);
+    let package =
+        super::effects::manifest_path(root).and_then(|m| m.parent().map(Path::to_path_buf));
+    walk_inputs(
+        package.as_deref().unwrap_or(root),
+        &super::effects::resolver_inputs(root, parsed),
+        parsed,
+        gate,
+        true,
+        out,
+    );
 }
 
-/// `package` is the folder of the `wj.toml` the files belong to.
-fn walk_inputs(package: &Path, inputs: &[ParsedFile<'_>], parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) {
+/// `package` is the folder of the `wj.toml` the files belong to. `own` is set for the program's own files, not a
+/// dependency's: only those are judged for `WJ0215` (a dependency is judged when it is built).
+fn walk_inputs(
+    package: &Path,
+    inputs: &[ParsedFile<'_>],
+    parsed: &[&Parsed],
+    gate: bool,
+    own: bool,
+    out: &mut Vec<Diagnostic>,
+) {
     let mut crates = dependency_crate_names(package);
     crates.extend(own_lib_name(package));
     let scopes = resolve::collect_scopes(inputs);
@@ -104,6 +140,137 @@ fn walk_inputs(package: &Path, inputs: &[ParsedFile<'_>], parsed: &[&Parsed], ga
         v.imports(&p.program.items);
         walk_items(&mut v, &p.program.items);
     }
+    if own {
+        glob_clashes(&lookups, parsed, out);
+        glob_use_clashes(&lookups, parsed, out);
+    }
+}
+
+/// `WJ0215`: a program definition that clashes with a name a module-level std glob brings into the same module
+/// (`use std::math::*` next to `fn sqrt`). The rule is the resolver's (`resolve::StdGlobClash`); what std declares is
+/// the function, item and type tables.
+fn glob_clashes(lookups: &Lookups<'_, '_>, parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
+    for c in lookups.std_glob_clashes(std_declared) {
+        let def = lookups.defs.get(c.def);
+        let std_path = c.std_path();
+        let glob = format!("use std::{}::*", c.std_module);
+        let span = def.location.as_ref().and_then(|l| {
+            let p = parsed
+                .iter()
+                .find(|p| Path::new(&p.file) == l.file.as_path())?;
+            let ix = SourceIndex::new(p.file.clone(), &p.text);
+            Locator::new(&ix).word(&def.location, &c.name)
+        });
+        let at = match (&span, &def.location) {
+            (Some(sp), _) => format!("{}:{}", sp.file, sp.line_start),
+            (None, Some(l)) => format!("{}:{}", l.file.display(), l.line),
+            (None, None) => def.path.clone(),
+        };
+        let mut d = Diagnostic::error(
+            "WJ0215",
+            format!(
+                "`{}` at {at} clashes with `{std_path}`, which `{glob}` brings into the same module",
+                c.name
+            ),
+        );
+        if let Some(sp) = span {
+            d = d.at(sp.with_label(format!("also `{std_path}` through `{glob}`")));
+        }
+        if let Some(l) = &c.glob {
+            d = d.with_note(format!(
+                "the glob import is at {}:{}",
+                l.file.display(),
+                l.line
+            ));
+        }
+        out.push(d.with_help(format!(
+            "rename `{}`, or import what the module uses from `std::{}` by name (`use std::{}::{{..}}`) instead of the glob",
+            c.name, c.std_module, c.std_module
+        )));
+    }
+}
+
+/// `WJ0215` at a use: a name the program uses that two or more module-level globs offer (`use a::*` and `use b::*` both
+/// with a `pick`, `use std::strings::*` and `use std::regex::*` both declaring `split`, or one of each). Which one the
+/// use means is written nowhere, so it is an error where the name is written. The rule is the resolver's
+/// (`resolve::GlobUseClash`).
+fn glob_use_clashes(lookups: &Lookups<'_, '_>, parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
+    for c in lookups.glob_use_clashes(std_declared) {
+        let span = c.location.as_ref().and_then(|l| {
+            let p = parsed
+                .iter()
+                .find(|p| Path::new(&p.file) == l.file.as_path())?;
+            let ix = SourceIndex::new(p.file.clone(), &p.text);
+            Locator::new(&ix).word(&c.location, &c.name)
+        });
+        let at = match (&span, &c.location) {
+            (Some(sp), _) => format!("{}:{}", sp.file, sp.line_start),
+            (None, Some(l)) => format!("{}:{}", l.file.display(), l.line),
+            (None, None) => lookups.defs.get(c.module).path.clone(),
+        };
+        let offered = c
+            .offers
+            .iter()
+            .map(|o| format!("`{}`", o.path))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        let mut d = Diagnostic::error(
+            "WJ0215",
+            format!(
+                "`{}` at {at} is ambiguous: module-level globs bring in {offered}",
+                c.name
+            ),
+        );
+        if let Some(sp) = span {
+            d = d.at(sp.with_label(format!("{} globs offer `{}`", c.offers.len(), c.name)));
+        }
+        for o in &c.offers {
+            d = d.with_note(match &o.glob_location {
+                Some(l) => format!(
+                    "`use {}` at {}:{} brings in `{}`",
+                    o.glob,
+                    l.file.display(),
+                    l.line,
+                    o.path
+                ),
+                None => format!("`use {}` brings in `{}`", o.glob, o.path),
+            });
+        }
+        out.push(d.with_help(format!(
+            "import the one this module means by name (`use {}`), or write its path at the use",
+            c.offers[0].path
+        )));
+    }
+}
+
+/// Every name `std::<module>` declares, with its namespace: functions and the type table's functions and constants are
+/// values, its types types, other items either.
+fn std_declared(module: &str) -> Vec<resolve::StdName> {
+    let types = std_modules::types(module).unwrap_or_default();
+    let mut names: Vec<resolve::StdName> = std_functions::module(module)
+        .unwrap_or_default()
+        .iter()
+        .map(|n| (n.to_string(), Some(Ns::Value)))
+        .chain(types.iter().map(|n| {
+            let ns = if std_modules::declares_value(module, n) {
+                Ns::Value
+            } else {
+                Ns::Type
+            };
+            (n.to_string(), Some(ns))
+        }))
+        .chain(
+            std_functions::items(module)
+                .unwrap_or_default()
+                .iter()
+                .filter(|n| !types.contains(n))
+                .map(|n| (n.to_string(), None)),
+        )
+        .collect();
+    // by name, each kind once (stable: functions, then types, then other items)
+    names.sort_by(|a, b| a.0.cmp(&b.0));
+    names.dedup();
+    names
 }
 
 /// Does std declare `path`? What another crate has is not known here.

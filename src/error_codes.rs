@@ -594,6 +594,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             maturity: GuaranteeMaturity::HighConfidence,
         });
         self.register(WjErrorCode {
+            code: "WJ0215".to_string(),
+            title: "Name clashes with what a glob brings in".to_string(),
+            explanation: "Two cases, both refused by `wj check`, `wj build` (every backend) and the interpreter instead of picking one, because which meaning a name has would depend on a lookup rule the file does not show. (1) A module imports a std module with a glob (`use std::math::*`) and also defines a name that std module declares (`fn sqrt`, `struct Value`): reported at the definition. (2) A name the module uses is offered by two or more of its module-level globs: two program globs (`use a::*` and `use b::*`, both with a `pick`), two std globs (`use std::strings::*` and `use std::regex::*`, both declaring `split`) or one of each: reported at the use. A name two globs offer that the module never uses is fine. An explicit named import (`use std::math::sqrt`, `use models::Value`) is not a glob, beats every glob and keeps its own rule; a glob in a function body is not judged.".to_string(),
+            causes: vec!["`use std::math::*` and `fn sqrt(x: float) -> float` in one module".to_string(), "`use a::*` and `use b::*`, both with a `pick`, and a call of `pick()` in the module".to_string()],
+            solutions: vec!["Rename the definition, or import what the module uses by name (`use std::math::{pow, PI}`, `use a::pick`) instead of the glob, or write the path at the use (`a::pick()`).".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
             code: "WJ0221".to_string(),
             title: "Windjammer package linked by Cargo.toml but not declared in wj.toml".to_string(),
             explanation: "A package's `Cargo.toml` links another Windjammer package by `path`, but its `wj.toml` does not list it under `[dependencies]`. `wj.toml` is the one source of a package's Windjammer dependencies: the interpreter loads dependency source from it and the compiled build orders packages by it, so an edge only Cargo knows is a failure at run time (and a silent difference between the two loops). Declare the edge in `wj.toml`; the message names the line to add.".to_string(),

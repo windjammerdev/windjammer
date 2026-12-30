@@ -202,7 +202,7 @@ fn server_serve_string_literal_address_is_owned() {
         ("wj.toml", "[package]\nname = \"srv\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[dependencies]\n"),
         (
             "src/http_server.wj",
-            "use std::http::*\n\npub fn dispatch(req: ServerRequest) -> ServerResponse {\n    ServerResponse::ok(\"hi\")\n}\n\npub fn serve(port: int) -> Result<(), string> {\n    server_serve(\"0.0.0.0\", port, |req| dispatch(req))\n}\n",
+            "use std::http::*\n\npub fn dispatch(req: ServerRequest) -> ServerResponse {\n    ServerResponse::ok(\"hi\")\n}\n\npub fn start(port: int) -> Result<(), string> {\n    server_serve(\"0.0.0.0\", port, |req| dispatch(req))\n}\n",
         ),
         ("src/main.wj", "mod http_server\n\nfn main() {\n    println(\"x\")\n}\n"),
     ]);

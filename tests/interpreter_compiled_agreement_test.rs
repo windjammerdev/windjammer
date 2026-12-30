@@ -255,14 +255,19 @@ fn main() {
 const VALUE_AND_JSON_VALUE_OUT: &str =
     "1 {\"w\":2}\nerr $.f.w: unknown field `w`, expected `z` at line 1 column 15\n";
 
-/// `use std::json::*` brings in a `Value`, and the module declares one: the module's own is what `Value` means.
+/// `use std::json::*` brings in a `Value`, and the module declares one: neither is picked, the program is refused
+/// (WJ0215) before it runs, as `wj check` and `wj build` refuse it.
 #[test]
-fn json_decodes_into_the_modules_own_type_over_a_std_glob() {
+fn a_modules_own_type_over_a_std_glob_is_refused() {
     let src = format!(
         "use std::json\nuse std::json::*\n\nstruct Value {{ z: int }}\n{VALUE_AND_JSON_VALUE}"
     );
     let (code, out, err) = run("own-type-over-glob", &src);
-    assert_eq!((code, out.as_str()), (0, VALUE_AND_JSON_VALUE_OUT), "{err}");
+    assert!(
+        code != 0 && out.is_empty(),
+        "refused before it runs: {out}{err}"
+    );
+    assert!(format!("{out}{err}").contains("WJ0215"), "{out}{err}");
 }
 
 /// The same when the module imports its `Value` by name from another module: a named import wins over a glob.
@@ -282,7 +287,7 @@ fn json_decodes_into_a_type_imported_by_name_over_a_std_glob() {
 }
 
 /// A `use` in a function body adds to the names of its module and takes none away: `Value` still comes from the module's
-/// glob, or from the module's own declaration when it has one.
+/// glob; a module that also declares its own `Value` next to that glob is refused (WJ0215).
 #[test]
 fn json_target_types_keep_their_meaning_after_a_use_in_a_function_body() {
     let main = r#"
@@ -298,18 +303,16 @@ fn main() {
     let head = "use std::json\nuse std::json::*\n";
     let (code, out, err) = run("body-use-module-glob", &format!("{head}{main}"));
     assert_eq!((code, out.as_str()), (0, "any json\n"), "{err}");
+    // the module's own `Value` next to its `use std::json::*` is refused (WJ0215), with or without the body's `use`
     let (code, out, err) = run(
         "body-use-own-type",
         &format!("{head}struct Value {{ z: int }}\n{main}"),
     );
-    assert_eq!(
-        (code, out.as_str()),
-        (
-            0,
-            "err $.w: unknown field `w`, expected `z` at line 1 column 10\n"
-        ),
-        "{err}"
+    assert!(
+        code != 0 && out.is_empty(),
+        "refused before it runs: {out}{err}"
     );
+    assert!(format!("{out}{err}").contains("WJ0215"), "{out}{err}");
 }
 
 /// `use std::json::*` in a function body is the innermost scope: `Value` is `json::Value` there, even in a module that

@@ -1,4 +1,4 @@
-use std::http::*
+use std::http::{server_serve, ServerRequest, ServerResponse}
 use std::strings
 use std::sync::{Arc, Mutex}
 

@@ -3,6 +3,7 @@
 mod collect;
 mod constants;
 mod def;
+mod glob_clash;
 mod lookup;
 mod lookup_alone;
 mod lookup_walk;
@@ -19,6 +20,7 @@ pub use collect::{BodyCode, Collected, ModuleScope};
 pub use constants::NamedConstant;
 pub use uses::{expand_use, same_crate_callee_key, Binding, UseDecl};
 pub use def::{Def, DefId, DefKind, DefTable};
+pub use glob_clash::{GlobOffer, GlobUseClash, StdGlobClash, StdName};
 pub use lookup::{Found, Ns};
 pub use lookup_walk::Lookups;
 pub use meanings::{Meanings, Outside};
@@ -159,6 +161,7 @@ pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[Strin
         ambiguous_methods,
         open_trait_calls,
         extension_calls,
+        names: _,
     } = walk::resolve_bodies(&lookups);
     collected.diagnostics.extend(bad);
     let report = ResolveReport::from_calls(&calls, std::mem::take(&mut collected.diagnostics));

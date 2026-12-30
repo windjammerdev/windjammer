@@ -1,6 +1,6 @@
 # resolve
 
-Identity-based name resolution, run in **shadow mode** for diagnostics; the interpreter loader binds names with it, and codegen asks it two questions today: `same_crate_callee_key` (is this qualified callee a same-crate definition, through `use` aliases, `self::`, `super::`) and `Collected::constant_named` (is this bare name in a pattern a constant in scope).
+Identity-based name resolution, run in **shadow mode** for diagnostics; the interpreter loader binds names with it, and codegen asks it two questions today: `same_crate_callee_key` (is this qualified callee a same-crate definition, through `use` aliases, `self::`, `super::`) and `Lookups::constant_named` (is this bare name in a pattern a constant in scope).
 
 ## Purpose
 Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def(DefId)`, `Local`,
@@ -24,12 +24,14 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
 4. `walk.rs`    - walks bodies, tracks locals (shadowing), emits `CallResolution`s.
 5. `visibility.rs` - Rust's privacy rule (`private_uses`): a private item called, imported (`use`) or re-exported (`pub use`) outside its module and that module's descendants. The one check `wj check`, `wj build` and the interpreter share (WJ0019).
 6. `reexports.rs` - ADR-0040: `implicit_reexports` resolves every `use` and resolved path call a second time with the implicit child re-export rule switched off (`Walk::explicit_only`) and reports each step the two resolutions disagree on (WJ0194, with the `pub use` line that fixes it). Decided by declaration: the declaring module and its parent, never names.
+7. `glob_clash.rs` - `Lookups::std_glob_clashes`: a module's own definition whose name a module-level `use std::<module>::*` also brings in (WJ0215, at the definition). `Lookups::glob_use_clashes`: a name a body uses (`walk::Walked::names`: a call, a value path, a type in its signature, a `let` annotation or a struct literal, a tuple or struct variant in a pattern) that two or more module-level globs offer, program or std, in the use's namespace (WJ0215, at the use); a name no body uses is not judged. The caller says which names a std module declares. An explicit named import beats any glob and is not judged; nor is a glob in a function body.
 `def.rs` / `res.rs` / `uses.rs` / `prelude.rs` are data + normalization.
 
 ## Invariants
 - A free name resolves through scope only; methods live in impls and never compete with free fns.
 - Inherent assoc items beat trait items; two trait impls providing the same name are `Ambiguous`.
 - Extension methods (an inherent impl a package adds to another package's type, `ExtensionCall`): the type's own inherent method wins; only the calling module's own package and the packages it imports (`use pkg::..`) are candidates; two is WJ0223, none (with nothing else answering) WJ0015. `wj check`, `wj build`'s gate and the interpreter's loader all read it.
+- A module's own items never silently hide a std glob (`std_glob_clashes`), and no used name is silently picked among two globs' offers (`glob_use_clashes`): both are WJ0215, reported by `check::std_calls`, so `wj check`, `wj build` and the interpreter stop on it alike. Lookup itself still answers as before (the program's definition over std's, the last std glob over the others); the check is what refuses.
 - Unknown-receiver method calls are filtered by name and arity only (no name heuristics beyond that).
 - `Unresolved(External)` = provided outside the program (std/runtime/other crate); `NotFound` is a bug or user error.
 
