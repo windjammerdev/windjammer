@@ -197,3 +197,70 @@ fn results_write_from_a_repository_root_writes_there() {
         "nothing under scripts/results"
     );
 }
+
+/// A failed lookup or an empty selection must never print a parity certificate.
+#[cfg(unix)]
+#[test]
+fn heuristic_parity_requires_real_sections() {
+    let producer = root().join("scripts/results/interp_results.wj");
+    let empty = Scratch::new("heuristics-empty");
+    for (cwd, dir, diagnostic) in [
+        (root(), "src/not-a-counted-directory", "no file sections"),
+        (
+            empty.path().to_owned(),
+            "src/ir",
+            "cannot read heuristic allowlist",
+        ),
+    ] {
+        let out = script(
+            &producer,
+            &cwd,
+            Some(&root()),
+            &["heuristics", "--parity", "--dir", dir],
+            None,
+        );
+        let log = text(&out);
+        assert!(!out.status.success(), "{log}");
+        assert!(log.contains(diagnostic), "{log}");
+        assert!(!log.contains("parity OK"), "{log}");
+    }
+}
+
+/// A single measured site passes only with its exact count, even with a stale PWD.
+#[cfg(unix)]
+#[test]
+fn heuristic_parity_compares_the_launch_tree() {
+    let scratch = Scratch::new("heuristic-parity");
+    let dir = scratch.path();
+    for sub in ["scripts/ci", "docs/heuristic-allowlist.d", "src/ir", "std"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    let cat = "scripts/ci/frag_cat.sh";
+    std::fs::copy(root().join(cat), dir.join(cat)).unwrap();
+    let input = dir.join("src/ir/example.rs");
+    std::fs::write(&input, "fn legacy_example() {}\n").unwrap();
+    let row = dir.join("docs/heuristic-allowlist.d/example.toml");
+    std::fs::write(&row, "fallback_legacy.\"src/ir/example.rs\" = 1\n").unwrap();
+    let check = || {
+        script(
+            &root().join("scripts/results/interp_results.wj"),
+            dir,
+            Some(&root()),
+            &["heuristics", "--parity", "--dir", "src/ir"],
+            None,
+        )
+    };
+    let ok = check();
+    assert!(
+        ok.status.success() && text(&ok).contains("parity OK: 1 file sections"),
+        "{}",
+        text(&ok)
+    );
+    std::fs::write(&input, "fn example() {}\n").unwrap();
+    let stale = check();
+    assert!(
+        !stale.status.success() && text(&stale).contains("scanned 0, allowlist 1"),
+        "{}",
+        text(&stale)
+    );
+}

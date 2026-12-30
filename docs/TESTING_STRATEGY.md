@@ -63,7 +63,7 @@ crosses); mentioned by path or file name in a runner (`tests/*.rs`, `src/**`, `s
 
 ## 5. Ratchet
 
-`.config/known-test-failures.txt` lists failures accepted for now (one test path per line,
+`.config/known-test-failures.d` lists failures accepted for now (one test path per line,
 each a genuine compiler bug). CI (`cargo nextest run --release --workspace --profile ci`) and
 `scripts/wj/check_test_ratchet.wj` fail on any failure not in the file and report entries that
 now pass. Do not add entries to hide new failures.

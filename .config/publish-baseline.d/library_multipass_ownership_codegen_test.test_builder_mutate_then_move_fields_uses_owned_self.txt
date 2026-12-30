@@ -1,0 +1,1 @@
+library_multipass_ownership_codegen_test::test_builder_mutate_then_move_fields_uses_owned_self

@@ -4,7 +4,7 @@ Where the implementation disagrees with ADR-0001/0002/0015, with the spec (`infe
 Observed 2026-10-11 on the tree at commit `04c23fa8` (+ provenance tooling). Every repro was compiled with
 `wj build --no-cargo`, and the generated Rust was fed to `rustc --edition 2021`; "rustc rejects" means that run failed.
 Repros that rustc rejects are executable in `tests/inference_corpus/*.wj` (run by
-`tests/inference_differential_test.rs`, listed in `.config/known-test-failures.txt`).
+`tests/inference_differential_test.rs`, listed in `.config/known-test-failures.d`).
 
 Severity: **S1** generated Rust does not compile; **S2** valid Rust, but behavior differs from the rule
 (spurious clone, wrong width, over-ownership); **S3** structural (several owners, no user-visible symptom yet).
