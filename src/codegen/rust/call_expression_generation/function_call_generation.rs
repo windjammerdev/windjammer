@@ -166,8 +166,43 @@ fn apply_owned_string_literal_coercion<'ast>(
             }
         }
     }
+    own_literal_text_of_closures(signature, arguments, args);
     // Last, after the terminal shared-borrow sanitize: a borrowed field argument whose root a later argument moves.
     super::argument_generation::copy_fields_borrowed_across_a_move(arguments, signature, args);
+}
+
+/// `apply(|_| "four")` where the declaration is `f: fn(int) -> string`: the closure's literal is the owned text the
+/// declared result type names, not a `&str`.
+fn own_literal_text_of_closures<'ast>(
+    signature: &Option<crate::analyzer::FunctionSignature>,
+    arguments: &[(Option<String>, &'ast Expression<'ast>)],
+    args: &mut [String],
+) {
+    let Some(sig) = signature else { return };
+    for (i, ((_, given), arg)) in arguments.iter().zip(args.iter_mut()).enumerate() {
+        let is_literal_closure = matches!(
+            given,
+            Expression::Closure {
+                body: Expression::Literal {
+                    value: Literal::String(_),
+                    ..
+                },
+                ..
+            }
+        );
+        if !is_literal_closure || !arg.ends_with('"') {
+            continue;
+        }
+        let gives_text = sig
+            .formal_param_type(sig.arg_param_index(i))
+            .is_some_and(|declared| {
+                matches!(declared, Type::FunctionPointer { return_type: Some(r), .. }
+                    if crate::codegen::rust::types::is_windjammer_text_type(r))
+            });
+        if gives_text {
+            arg.push_str(".to_string()");
+        }
+    }
 }
 
 fn own_string_literal_args<'ast>(
