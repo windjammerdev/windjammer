@@ -14,15 +14,10 @@ pub fn encode(v: &Value) -> Result<Json, String> {
         Value::Unit => Json::Null,
         Value::Bool(b) => Json::Bool(*b),
         Value::Str(s) => Json::String((**s).clone()),
-        Value::Int(n, t) => json!({ "i": if matches!(t, IntTy::Lit) { "lit" } else { t.name() }, "v": n.to_string() }),
+        Value::Int(n, t) => json!({ "i": int_name(*t), "v": n.to_string() }),
         Value::Float(f, t) => {
-            let ty = match t {
-                FloatTy::F32 => "f32",
-                FloatTy::F64 => "f64",
-                FloatTy::Lit => "lit",
-            };
             // the bit pattern is the value: text would lose NaN payloads and -0.0 on some paths
-            json!({ "f": ty, "bits": format!("{:016x}", f.to_bits()) })
+            json!({ "f": float_name(*t), "bits": format!("{:016x}", f.to_bits()) })
         }
         Value::Char(c) => json!({ "c": c.to_string() }),
         Value::Vec(items) => json!({ "vec": items.iter().map(encode).collect::<Result<Vec<_>, _>>()? }),
@@ -60,6 +55,25 @@ pub fn encode(v: &Value) -> Result<Json, String> {
     })
 }
 
+/// A type whose width is not decided yet, in the log.
+const UNDECIDED: &str = "lit";
+
+/// The name of an integer type in the log. Unlike `IntTy::name`, it keeps a literal's undecided width apart.
+fn int_name(t: IntTy) -> &'static str {
+    match t {
+        IntTy::Lit => UNDECIDED,
+        _ => t.name(),
+    }
+}
+
+fn float_name(t: FloatTy) -> &'static str {
+    match t {
+        FloatTy::F32 => "f32",
+        FloatTy::F64 => "f64",
+        FloatTy::Lit => UNDECIDED,
+    }
+}
+
 /// A request for the log: like `encode`, but never fails (a value without an encoding is named by its type).
 pub fn encode_lossy(v: &Value) -> Json {
     encode(v).unwrap_or_else(|_| json!({ "unencodable": v.type_name() }))
@@ -77,31 +91,43 @@ pub fn decode(j: &Json) -> Result<Value, String> {
 }
 
 fn list(j: &Json, what: &str) -> Result<Vec<Value>, String> {
-    j.as_array().ok_or_else(|| format!("malformed {what} in the effect log"))?.iter().map(decode).collect()
+    j.as_array()
+        .ok_or_else(|| format!("malformed {what} in the effect log"))?
+        .iter()
+        .map(decode)
+        .collect()
 }
 
 fn named(j: &Json) -> Result<Vec<(Rc<str>, Value)>, String> {
     j.as_array()
         .ok_or("malformed fields in the effect log")?
         .iter()
-        .map(|p| Ok((Rc::from(p[0].as_str().ok_or("malformed field name")?), decode(&p[1])?)))
+        .map(|p| {
+            Ok((
+                Rc::from(p[0].as_str().ok_or("malformed field name")?),
+                decode(&p[1])?,
+            ))
+        })
         .collect()
 }
 
 fn decode_object(m: &Map<String, Json>, bad: &dyn Fn(&str) -> String) -> Result<Value, String> {
-    let int_ty = |n: &str| if n == "lit" { Some(IntTy::Lit) } else { IntTy::from_name(n) };
+    let int_ty =
+        |n: &str| IntTy::from_name(n).or_else(|| Some(IntTy::Lit).filter(|t| int_name(*t) == n));
     if let Some(t) = m.get("i") {
         let ty = int_ty(t.as_str().unwrap_or("")).ok_or_else(|| bad("integer type"))?;
-        let n: i128 = m.get("v").and_then(|v| v.as_str()).and_then(|v| v.parse().ok()).ok_or_else(|| bad("integer"))?;
+        let n: i128 = m
+            .get("v")
+            .and_then(|v| v.as_str())
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(|| bad("integer"))?;
         return Ok(Value::Int(n, ty));
     }
     if let Some(t) = m.get("f") {
-        let ty = match t.as_str() {
-            Some("f32") => FloatTy::F32,
-            Some("f64") => FloatTy::F64,
-            Some("lit") => FloatTy::Lit,
-            _ => return Err(bad("float type")),
-        };
+        let ty = [FloatTy::F32, FloatTy::F64, FloatTy::Lit]
+            .into_iter()
+            .find(|ty| t.as_str() == Some(float_name(*ty)))
+            .ok_or_else(|| bad("float type"))?;
         let bits = m.get("bits").and_then(|b| b.as_str()).and_then(|b| u64::from_str_radix(b, 16).ok()).ok_or_else(|| bad("float"))?;
         return Ok(Value::Float(f64::from_bits(bits), ty));
     }
@@ -191,5 +217,28 @@ mod tests {
     #[test]
     fn handles_have_no_encoding() {
         assert!(encode(&Value::Formatter(Rc::new(std::cell::RefCell::new(String::new())))).is_err());
+    }
+
+    /// Every width comes back as itself, a literal's undecided one too; a name that is no width is refused.
+    #[test]
+    fn a_number_keeps_its_width_and_an_unknown_one_is_refused() {
+        for t in [FloatTy::F32, FloatTy::F64, FloatTy::Lit] {
+            let j = encode(&Value::Float(1.5, t)).unwrap();
+            assert!(matches!(decode(&j), Ok(Value::Float(f, back)) if f == 1.5 && back == t));
+        }
+        for t in [IntTy::U8, IntTy::I64, IntTy::Usize, IntTy::Lit] {
+            let j = encode(&Value::Int(7, t)).unwrap();
+            assert!(matches!(decode(&j), Ok(Value::Int(7, back)) if back == t));
+        }
+        let float = json!({ "f": "f16", "bits": "0" });
+        assert_eq!(
+            decode(&float).unwrap_err(),
+            "malformed float type in the effect log"
+        );
+        let int = json!({ "i": "literal", "v": "7" });
+        assert_eq!(
+            decode(&int).unwrap_err(),
+            "malformed integer type in the effect log"
+        );
     }
 }

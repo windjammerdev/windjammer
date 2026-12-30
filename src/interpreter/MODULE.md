@@ -35,7 +35,7 @@ the interpreter must never print something the compiled program would not print.
   Overflow panics (debug-build semantics); `wrapping_*`/`checked_*`/`as` follow Rust.
 - A parameter/receiver the body mutates is passed as `Value::Ref(place)` (mirrors inferred `&mut`).
 - Never wrong-but-quiet: unknown name/method => `Semantic` error; unimplemented feature => `Unsupported`
-  error naming it. No silent `Nil` fallbacks.
+  error naming it. No silent `Nil` fallbacks. A word of an outside format is read once, into an enum (`builtins/std_formats.rs`).
 - No `cargo`/`rustc` spawn in this module (`tests/interpreter_cli_test.rs`); `cli::host_build` builds the bridge library, the interpreter loads it; `cli::crate_host_build` builds the crate host, the interpreter spawns that binary (never cargo).
 - Names are bound by `crate::resolve`: a `use` means the same thing interpreted and compiled. Every `Unsupported` registry feature has a preflight detector. Function-body `use`: an overlay module per statement (snapshot of the enclosing module, statics via `fallback`). `use std::m::*` fills `Module::std_globs` (bare names resolve to `m::name`, shadowing intrinsics). `Interpreter::dep_crates` are named from any module; `crate::` inside one is its root. A module re-exports its children's public items (`resolve::lookup_child_reexports`).
 

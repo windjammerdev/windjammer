@@ -1,0 +1,2 @@
+### Fixed
+- **Interpreter: `RUST_LOG` means what it means in the compiled program.** `off`, a level per module (`windjammer_runtime=debug`), a text filter (`info/pattern`) and an empty value were ignored or read as another level, and `warning`, which `env_logger` does not know as a level, was taken for `warn`. The interpreter now reads the variable with the crate that the compiled program logs with.

@@ -1,0 +1,187 @@
+//! The words of the outside formats that the std modules read: duration units, HTTP methods, transfer codings and the names
+//! of the configuration formats.
+//!
+//! Each format is an enum whose variants declare its words. A word is looked up once, where the text comes in ([`word`]),
+//! and everything after that decides by the variant. Log levels are read by `env_filter`, the crate that defines them.
+//! This file knows nothing about a program: it reads words, it decides nothing.
+
+use clap::ValueEnum;
+
+/// The variant that declares `text`, written exactly so.
+pub(crate) fn word<T: ValueEnum>(text: &str) -> Option<T> {
+    let ignore_case = false;
+    T::from_str(text, ignore_case).ok()
+}
+
+/// The first word that a variant declares: its name in the format.
+pub(crate) fn spelling<T: ValueEnum>(v: &T) -> String {
+    v.to_possible_value()
+        .map_or_else(String::new, |p| p.get_name().to_string())
+}
+
+/// The unit after a number in `1h30m`, in any case.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(super) enum DurationUnit {
+    #[value(name = "ms")]
+    Millisecond,
+    #[value(name = "s")]
+    Second,
+    #[value(name = "m")]
+    Minute,
+    #[value(name = "h")]
+    Hour,
+    #[value(name = "d")]
+    Day,
+}
+
+impl DurationUnit {
+    pub(super) fn read(text: &str) -> Option<DurationUnit> {
+        word(&text.to_ascii_lowercase())
+    }
+
+    pub(super) fn millis(self) -> i64 {
+        match self {
+            DurationUnit::Millisecond => 1,
+            DurationUnit::Second => 1000,
+            DurationUnit::Minute => 60_000,
+            DurationUnit::Hour => 3_600_000,
+            DurationUnit::Day => 86_400_000,
+        }
+    }
+}
+
+/// `HttpMethod` of `std/http.wj`, in the order of that declaration. Any other method is an extension method, which has no
+/// variant there either. A test holds both lists to each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(super) enum HttpMethod {
+    Get,
+    Post,
+    Put,
+    Delete,
+    Patch,
+    Head,
+    Options,
+}
+
+impl HttpMethod {
+    /// The method `text` names, in any case.
+    pub(super) fn read(text: &str) -> Option<HttpMethod> {
+        HttpMethod::value_variants()
+            .iter()
+            .copied()
+            .find(|m| m.name().eq_ignore_ascii_case(text))
+    }
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            HttpMethod::Get => "GET",
+            HttpMethod::Post => "POST",
+            HttpMethod::Put => "PUT",
+            HttpMethod::Delete => "DELETE",
+            HttpMethod::Patch => "PATCH",
+            HttpMethod::Head => "HEAD",
+            HttpMethod::Options => "OPTIONS",
+        }
+    }
+
+    pub(super) fn index(self) -> u32 {
+        self as u32
+    }
+}
+
+/// A coding of the `Transfer-Encoding` header (RFC 9112, section 7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+#[value(rename_all = "lower")]
+pub(super) enum TransferCoding {
+    Chunked,
+    #[value(alias = "x-compress")]
+    Compress,
+    Deflate,
+    #[value(alias = "x-gzip")]
+    Gzip,
+}
+
+impl TransferCoding {
+    /// The coding applied last, which says how the body ends.
+    pub(super) fn last_of(header: &str) -> Option<TransferCoding> {
+        let last = header.rsplit(',').next()?;
+        word(&last.trim().to_ascii_lowercase())
+    }
+}
+
+/// A text format of `std::config`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+#[value(rename_all = "lower")]
+pub(super) enum ConfigFormat {
+    Toml,
+    #[value(alias = "yml")]
+    Yaml,
+}
+
+impl ConfigFormat {
+    pub(super) fn read(text: &str) -> Result<ConfigFormat, String> {
+        let name = text.trim().to_ascii_lowercase();
+        word(&name).ok_or_else(|| format!("unknown config format: {name}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interpreter::loader::parse_source;
+    use crate::parser::Item;
+
+    #[test]
+    fn http_methods_are_the_variants_of_std_http_in_order() {
+        let program = parse_source(include_str!("../../../std/http.wj"), "std/http.wj").unwrap();
+        let declared: Vec<String> = program
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Enum { decl, .. } if decl.name == "HttpMethod" => {
+                    Some(decl.variants.iter().map(|v| v.name.clone()).collect())
+                }
+                _ => None,
+            })
+            .expect("`HttpMethod` in std/http.wj");
+        let here: Vec<&str> = HttpMethod::value_variants()
+            .iter()
+            .map(|m| m.name())
+            .collect();
+        assert_eq!(here, declared);
+        for (i, m) in HttpMethod::value_variants().iter().enumerate() {
+            assert_eq!(m.index() as usize, i);
+            assert_eq!(HttpMethod::read(&m.name().to_lowercase()), Some(*m));
+        }
+    }
+
+    #[test]
+    fn a_word_that_no_format_declares_is_none() {
+        assert_eq!(DurationUnit::read("min"), None);
+        assert_eq!(DurationUnit::read("MS"), Some(DurationUnit::Millisecond));
+        assert_eq!(HttpMethod::read("PROPFIND"), None);
+        assert_eq!(
+            ConfigFormat::read(" YML"),
+            Ok(ConfigFormat::Yaml),
+            "trimmed, any case"
+        );
+        assert_eq!(
+            ConfigFormat::read(" INI "),
+            Err("unknown config format: ini".to_string())
+        );
+    }
+
+    /// RFC 9112, section 6.3: the body is chunked when `chunked` is the last coding, whatever came before.
+    #[test]
+    fn the_last_transfer_coding_decides() {
+        assert_eq!(
+            TransferCoding::last_of("gzip, Chunked"),
+            Some(TransferCoding::Chunked)
+        );
+        assert_eq!(
+            TransferCoding::last_of("chunked, gzip"),
+            Some(TransferCoding::Gzip)
+        );
+        assert_eq!(TransferCoding::last_of("unchunked"), None);
+    }
+}

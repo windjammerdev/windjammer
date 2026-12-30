@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::interpreter::native::{downcast, Native};
+use log::Level;
 use rand::{Rng as _, SeedableRng};
 use std::any::Any;
 use std::path::Path;
@@ -494,19 +495,14 @@ fn register_uuid_log_strings(r: &mut Registry) {
     });
 
     r.func("log::init", |it, _| {
-        it.log_level = Some(rust_log(it)?.unwrap_or(0));
+        it.log_filter = Some(log_filter(it, None)?);
         Ok(Value::Unit)
     });
     r.func("log::init_with_level", |it, a| {
-        let idx = match arg(&a, 0, "init_with_level")? {
-            Value::Enum(e) => e.idx as i32,
-            _ => 2,
+        let Value::Enum(level) = arg(&a, 0, "init_with_level")? else {
+            return Err(semantic("`log::init_with_level` expects a LogLevel"));
         };
-        let env_level = rust_log(it)?;
-        it.log_level = Some(match env_level {
-            Some(e) => e,
-            None => 4 - idx,
-        });
+        it.log_filter = Some(log_filter(it, Some(&level.variant))?);
         Ok(Value::Unit)
     });
     macro_rules! log_fn {
@@ -524,11 +520,11 @@ fn register_uuid_log_strings(r: &mut Registry) {
         )*};
     }
     log_fn!(
-        "log::trace", "log::trace_with", "log::trace_enabled", 4;
-        "log::debug", "log::debug_with", "log::debug_enabled", 3;
-        "log::info", "log::info_with", "log::info_enabled", 2;
-        "log::warn", "log::warn_with", "log::warn_enabled", 1;
-        "log::error", "log::error_with", "log::error_enabled", 0
+        "log::trace", "log::trace_with", "log::trace_enabled", Level::Trace;
+        "log::debug", "log::debug_with", "log::debug_enabled", Level::Debug;
+        "log::info", "log::info_with", "log::info_enabled", Level::Info;
+        "log::warn", "log::warn_with", "log::warn_enabled", Level::Warn;
+        "log::error", "log::error_with", "log::error_enabled", Level::Error
     );
 
     r.func("strings::trim_start", |_, a| Ok(s(arg_str(&a, 0, "trim_start")?.trim_start())));
@@ -605,30 +601,32 @@ fn uuid7(ms: u64, rnd: &mut [u8; 16]) -> String {
     uuid_text(&b)
 }
 
+/// The target of every line `std::log` writes: the module of the runtime crate that calls the `log` macros.
+const LOG_TARGET: &str = "windjammer_runtime::log_mod";
+
+/// What `env_logger` prints when it starts with `default`: `RUST_LOG` when it is set, else the default, else errors only.
+/// Its own crate reads the text, so `off`, a level per module and `/pattern` mean the same as in the compiled program.
+fn log_filter(it: &mut Interpreter, default: Option<&str>) -> R<env_filter::Filter> {
+    let mut filter = env_filter::Builder::new();
+    if let Some(text) = rust_log(it)?.as_deref().or(default) {
+        filter.parse(text);
+    }
+    Ok(filter.build())
+}
+
 /// `RUST_LOG`, read through the program-visible `env::var` builtin (env_logger honors it).
-fn rust_log(it: &mut Interpreter) -> R<Option<i32>> {
+fn rust_log(it: &mut Interpreter) -> R<Option<String>> {
     let v = it.call_builtin_fn("env::var", vec![Value::str("RUST_LOG")])?;
     Ok(match &v {
         Value::Enum(e) if &*e.ty == "Result" && e.idx == 0 => match &e.payload {
             Payload::Tuple(p) => match p.first() {
-                Some(Value::Str(t)) => level_of(t),
+                Some(Value::Str(t)) => Some((**t).clone()),
                 _ => None,
             },
             _ => None,
         },
         _ => None,
     })
-}
-
-fn level_of(v: &str) -> Option<i32> {
-    match v.to_ascii_lowercase().as_str() {
-        "error" => Some(0),
-        "warn" | "warning" => Some(1),
-        "info" => Some(2),
-        "debug" => Some(3),
-        "trace" => Some(4),
-        _ => None,
-    }
 }
 
 /// Shell-style glob, the algorithm of `windjammer_runtime::path::glob_match`: `*` / `?` stay inside a path
@@ -682,19 +680,31 @@ fn run_command(it: &Interpreter, program: &str, args: &[String]) -> R {
 }
 
 impl Interpreter {
-    pub(crate) fn log_enabled(&self, level: i32) -> bool {
-        matches!(self.log_level, Some(l) if level <= l)
+    fn log_enabled(&self, level: Level) -> bool {
+        let line = log::Metadata::builder()
+            .level(level)
+            .target(LOG_TARGET)
+            .build();
+        self.log_filter.as_ref().is_some_and(|f| f.enabled(&line))
     }
 
-    pub(crate) fn log_emit(&mut self, level: i32, msg: &str, kv: Option<(Rc<String>, Rc<String>)>) {
-        if !self.log_enabled(level) {
+    fn log_emit(&mut self, level: Level, msg: &str, kv: Option<(Rc<String>, Rc<String>)>) {
+        let extra = kv.map(|(k, v)| format!(" {k}={v}")).unwrap_or_default();
+        let prints = |filter: &env_filter::Filter| {
+            filter.matches(
+                &log::Record::builder()
+                    .level(level)
+                    .target(LOG_TARGET)
+                    .args(format_args!("{msg}{extra}"))
+                    .build(),
+            )
+        };
+        if !self.log_filter.as_ref().is_some_and(prints) {
             return;
         }
-        let name = ["ERROR", "WARN", "INFO", "DEBUG", "TRACE"][level as usize];
         let ts = chrono::DateTime::from_timestamp((self.wall_ns() / 1_000_000_000) as i64, 0)
             .map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string())
             .unwrap_or_default();
-        let extra = kv.map(|(k, v)| format!(" {}={}", k, v)).unwrap_or_default();
-        self.write_err(&format!("[{} {:<5} windjammer_runtime::log_mod] {}{}\n", ts, name, msg, extra));
+        self.write_err(&format!("[{ts} {level:<5} {LOG_TARGET}] {msg}{extra}\n"));
     }
 }

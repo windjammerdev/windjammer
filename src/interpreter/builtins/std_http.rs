@@ -5,6 +5,7 @@
 //! `--allow-network` opens plain `http://` connections (no TLS in the interpreter: `https://` is an
 //! error pointing at the mock port or `wj run`). Servers: `std_http_server.rs`, same port.
 
+use super::std_formats::{HttpMethod, TransferCoding};
 use super::*;
 use crate::interpreter::native::{downcast, Native};
 use crate::interpreter::value::Payload;
@@ -174,13 +175,30 @@ pub(super) fn read_response(stream: &mut impl Read, method: &str) -> Result<Resp
     };
     let head = String::from_utf8_lossy(&raw[..split]).to_string();
     let mut lines = head.lines();
-    let status: u16 = lines.next().and_then(|l| l.split_whitespace().nth(1)).and_then(|c| c.parse().ok()).ok_or("malformed status line")?;
-    let headers: Vec<(String, String)> = lines.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
-    let header = |name: &str| headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str());
+    let status: u16 = lines
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|c| c.parse().ok())
+        .ok_or("malformed status line")?;
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .collect();
+    let header = |name: &str| {
+        headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    };
     let mut rest = raw.split_off(split + 4);
-    let body = if method.eq_ignore_ascii_case("HEAD") || status / 100 == 1 || status == 204 || status == 304 {
+    let coding = header("transfer-encoding").map(TransferCoding::last_of);
+    let body = if HttpMethod::read(method) == Some(HttpMethod::Head)
+        || status / 100 == 1
+        || status == 204
+        || status == 304
+    {
         Vec::new()
-    } else if header("transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().contains("chunked")) {
+    } else if coding == Some(Some(TransferCoding::Chunked)) {
         dechunk(stream, rest)?
     } else if let Some(len) = header("content-length").and_then(|v| v.parse::<usize>().ok()) {
         while rest.len() < len {
@@ -430,4 +448,29 @@ pub fn register(r: &mut Registry) {
         let h = downcast::<HeadersObj>(v).ok_or_else(|| semantic("expected Headers"))?;
         Ok(Value::Bool(h.0.iter().any(|(n, _)| n.eq_ignore_ascii_case(&k))))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn body(head: &str, rest: &str, method: &str) -> String {
+        let text = format!("HTTP/1.1 200 OK\r\n{head}\r\n\r\n{rest}");
+        let r = read_response(&mut text.as_bytes(), method).unwrap();
+        String::from_utf8(r.body).unwrap()
+    }
+
+    /// RFC 9112, section 6.3, and hyper in the compiled program: a body is chunked when `chunked` is the last coding.
+    #[test]
+    fn a_body_is_chunked_only_by_the_coding_of_that_name() {
+        let chunks = "3\r\nabc\r\n0\r\n\r\n";
+        for head in [
+            "Transfer-Encoding: chunked",
+            "Transfer-Encoding: gzip, Chunked",
+        ] {
+            assert_eq!(body(head, chunks, "GET"), "abc", "{head}");
+        }
+        assert_eq!(body("Transfer-Encoding: unchunked", "abc", "GET"), "abc");
+        assert_eq!(body("Content-Length: 3", "", "head"), "");
+    }
 }

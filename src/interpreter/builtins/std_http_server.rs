@@ -13,8 +13,10 @@
 //! methods the runtime lacks (`any`, `nest`, `Request::path_param`) are not provided: calling them
 //! is the interpreter's loud "no method" error, as the compiled program fails to build.
 
+use super::std_formats::HttpMethod;
 use super::std_http::HttpMode;
 use super::*;
+use clap::ValueEnum;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 
@@ -43,8 +45,6 @@ impl RawRequest {
         Ok(RawRequest { method, path, query, headers, body: get("body").unwrap_or_default().into_bytes() })
     }
 }
-
-const METHODS: [&str; 7] = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"];
 
 fn s(v: &str) -> Value {
     Value::str(v.to_string())
@@ -81,8 +81,11 @@ fn set_field(v: &Value, name: &str, x: Value) -> Value {
 
 /// `HttpMethod::<m>`; extension methods fall back to GET (as the runtime's `From<Method>`).
 fn method_value(m: &str) -> Value {
-    let idx = METHODS.iter().position(|x| x.eq_ignore_ascii_case(m)).unwrap_or(0);
-    Value::enum_val("HttpMethod", METHODS[idx], idx as u32, Payload::Unit)
+    http_method(HttpMethod::read(m).unwrap_or(HttpMethod::Get))
+}
+
+fn http_method(m: HttpMethod) -> Value {
+    Value::enum_val("HttpMethod", m.name(), m.index(), Payload::Unit)
 }
 
 fn str_map(pairs: &[(String, String)]) -> Value {
@@ -196,22 +199,51 @@ enum Handler {
     Catch { f: Value, get_only: bool, simple: bool },
 }
 
-fn dispatch(it: &mut Interpreter, h: &Handler, req: &RawRequest) -> R<(u16, Vec<(String, String)>, Vec<u8>)> {
+/// Whether a route for `route` answers `method`: axum's GET routes also answer HEAD.
+fn answers(route: Option<HttpMethod>, method: Option<HttpMethod>) -> bool {
+    match method {
+        None => false,
+        Some(HttpMethod::Head) => {
+            matches!(route, Some(HttpMethod::Head | HttpMethod::Get))
+        }
+        Some(_) => route == method,
+    }
+}
+
+fn dispatch(
+    it: &mut Interpreter,
+    h: &Handler,
+    req: &RawRequest,
+) -> R<(u16, Vec<(String, String)>, Vec<u8>)> {
+    let method = HttpMethod::read(&req.method);
     let resp = match h {
-        Handler::Catch { f, get_only, simple } => {
+        Handler::Catch {
+            f,
+            get_only,
+            simple,
+        } => {
             if *get_only {
-                // a GET route on `/` and on `/*path` in the runtime: every path; axum's GET routes also answer HEAD
-                if req.method != "GET" && req.method != "HEAD" {
+                // a GET route on `/` and on `/*path` in the runtime: every path
+                if !answers(Some(HttpMethod::Get), method) {
                     return Ok((405, vec![], vec![]));
                 }
             }
-            let arg = if *simple { server_request_value(req) } else { request_value(req) };
+            let arg = if *simple {
+                server_request_value(req)
+            } else {
+                request_value(req)
+            };
             it.call_value(f, vec![arg])?
         }
         Handler::Router(r) => {
             let table = routes(r);
-            let routed: Vec<_> = table.iter().filter(|(_, p, _)| route_matches(p, &req.path)).collect();
-            let hit = routed.iter().find(|(m, _, _)| *m == req.method || (m == "GET" && req.method == "HEAD"));
+            let routed: Vec<_> = table
+                .iter()
+                .filter(|(_, p, _)| route_matches(p, &req.path))
+                .collect();
+            let hit = routed
+                .iter()
+                .find(|(route, _, _)| answers(HttpMethod::read(route), method));
             match hit {
                 Some((_, _, f)) => it.call_value(f, vec![request_value(req)])?,
                 None if !routed.is_empty() => return Ok((405, vec![], vec![])),
@@ -313,12 +345,16 @@ fn serve(it: &mut Interpreter, addr: &str, h: Handler) -> R {
     }
 }
 
-fn with_route(router: &Value, method: &str, a: &[Value]) -> R {
+fn with_route(router: &Value, method: HttpMethod, a: &[Value]) -> R {
     let mut rs = match field(router, "routes") {
         Some(Value::Vec(v)) => v.to_vec(),
         _ => Vec::new(),
     };
-    rs.push(Value::tuple(vec![s(method), s(&arg_str(a, 0, "route")?), arg(a, 1, "route")?]));
+    rs.push(Value::tuple(vec![
+        s(method.name()),
+        s(&arg_str(a, 0, "route")?),
+        arg(a, 1, "route")?,
+    ]));
     Ok(strukt("Router", vec![("routes", Value::vec(rs))]))
 }
 
@@ -334,13 +370,17 @@ fn simple_addr(host: &str, port: i128) -> String {
 }
 
 pub fn register(r: &mut Registry) {
+    use HttpMethod::{Delete, Get, Patch, Post, Put};
     for t in ["Router", "ServerResponse", "Server", "Request", "ServerRequest", "HttpMethod"] {
         r.type_name(t);
     }
     // `ServerRequest { method, path, query, headers, body }` is the runtime's plain struct: tests build it directly.
-    r.constructible("ServerRequest", &["method", "path", "query", "headers", "body"]);
-    for (i, m) in METHODS.iter().enumerate() {
-        r.add_const(format!("HttpMethod::{m}"), Value::enum_val("HttpMethod", m, i as u32, Payload::Unit));
+    r.constructible(
+        "ServerRequest",
+        &["method", "path", "query", "headers", "body"],
+    );
+    for m in HttpMethod::value_variants() {
+        r.add_const(format!("HttpMethod::{}", m.name()), http_method(*m));
     }
     r.func("http::serve", |it, a| {
         let addr = arg_str(&a, 0, "serve")?;
@@ -348,28 +388,63 @@ pub fn register(r: &mut Registry) {
     });
     r.func("http::serve_fn", |it, a| {
         let addr = arg_str(&a, 0, "serve_fn")?;
-        serve(it, &addr, Handler::Catch { f: arg(&a, 1, "serve_fn")?, get_only: true, simple: false })
+        serve(
+            it,
+            &addr,
+            Handler::Catch {
+                f: arg(&a, 1, "serve_fn")?,
+                get_only: true,
+                simple: false,
+            },
+        )
     });
     r.func("http::server_serve", |it, a| {
-        let addr = simple_addr(&arg_str(&a, 0, "server_serve")?, arg_int(&a, 1, "server_serve")?);
-        serve(it, &addr, Handler::Catch { f: arg(&a, 2, "server_serve")?, get_only: false, simple: true })
+        let addr = simple_addr(
+            &arg_str(&a, 0, "server_serve")?,
+            arg_int(&a, 1, "server_serve")?,
+        );
+        serve(
+            it,
+            &addr,
+            Handler::Catch {
+                f: arg(&a, 2, "server_serve")?,
+                get_only: false,
+                simple: true,
+            },
+        )
     });
     r.func("Server::new", |_, a| {
-        Ok(strukt("Server", vec![("address", s(&arg_str(&a, 0, "new")?)), ("port", Value::Int(arg_int(&a, 1, "new")?, IntTy::I64))]))
+        Ok(strukt(
+            "Server",
+            vec![
+                ("address", s(&arg_str(&a, 0, "new")?)),
+                ("port", Value::Int(arg_int(&a, 1, "new")?, IntTy::I64)),
+            ],
+        ))
     });
     r.native("Server", "serve", |it, v, a| {
         let addr = match (field(v, "address"), field(v, "port")) {
             (Some(h), Some(Value::Int(p, _))) => simple_addr(&str_of(&h), p),
             _ => return Err(semantic("malformed Server value")),
         };
-        serve(it, &addr, Handler::Catch { f: arg(&a, 0, "serve")?, get_only: false, simple: true })
+        serve(
+            it,
+            &addr,
+            Handler::Catch {
+                f: arg(&a, 0, "serve")?,
+                get_only: false,
+                simple: true,
+            },
+        )
     });
-    r.func("Router::new", |_, _| Ok(strukt("Router", vec![("routes", Value::vec(vec![]))])));
-    r.native("Router", "get", |_, v, a| with_route(v, "GET", &a));
-    r.native("Router", "post", |_, v, a| with_route(v, "POST", &a));
-    r.native("Router", "put", |_, v, a| with_route(v, "PUT", &a));
-    r.native("Router", "delete", |_, v, a| with_route(v, "DELETE", &a));
-    r.native("Router", "patch", |_, v, a| with_route(v, "PATCH", &a));
+    r.func("Router::new", |_, _| {
+        Ok(strukt("Router", vec![("routes", Value::vec(vec![]))]))
+    });
+    r.native("Router", "get", |_, v, a| with_route(v, Get, &a));
+    r.native("Router", "post", |_, v, a| with_route(v, Post, &a));
+    r.native("Router", "put", |_, v, a| with_route(v, Put, &a));
+    r.native("Router", "delete", |_, v, a| with_route(v, Delete, &a));
+    r.native("Router", "patch", |_, v, a| with_route(v, Patch, &a));
     r.native("HttpMethod", "as_str", |_, v, _| match v {
         Value::Enum(e) => Ok(s(&e.variant)),
         _ => Err(semantic("expected an HttpMethod")),
@@ -380,7 +455,7 @@ pub fn register(r: &mut Registry) {
     });
     r.func("HttpMethod::from_str", |_, a| {
         let x = arg_str(&a, 0, "from_str")?;
-        Ok(Value::option(METHODS.iter().any(|m| m.eq_ignore_ascii_case(&x)).then(|| method_value(&x))))
+        Ok(Value::option(HttpMethod::read(&x).map(http_method)))
     });
     r.native("Request", "method", |_, v, _| Ok(field(v, "method").unwrap_or(Value::Unit)));
     r.native("Request", "path", |_, v, _| Ok(field(v, "path").unwrap_or(Value::Unit)));
