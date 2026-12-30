@@ -25,6 +25,9 @@ validation errors become `Err` strings, never panics. `tests/conformance.rs` run
 (`on_fake::*`) and against the real adapter (`on_real::*`, plus `real_only::*`). With `WJ_REQUIRE_GPU=1` a missing
 adapter FAILS those tests; without it they print SKIP. Real-adapter results are recorded in the PR that wired the path.
 Handle lifetime (`lifetime.rs`, plus the unit tests in `src/device.rs`) tests real `Device` code and is not fake-specific.
+`Device::render` checks a pass against its pipeline before any backend sees it: the color target count and formats,
+a depth target exactly when the pipeline has one (in its format, created as a render target), and one size for every
+attachment. The fake and wgpu therefore refuse the same passes with the same `Err` (`conformance::*::a_pass_must_match_its_pipeline`).
 
 ## Commands
 1. `cargo test -p wj_gpu --no-default-features --locked` : fake-level tests plus G6 and lifetime. Test binaries: lib (unit),
@@ -69,6 +72,8 @@ Commands 2 and 3 are required because the fake-backend tests never compile the w
 | generation | a slot at the last generation wraps instead of retiring | `device::tests::a_slot_at_the_last_generation_is_retired_not_wrapped` |
 | swap | an unregistered shader maps onto a registered built-in | `fake_g3_validation::a_user_shader_is_never_replaced_by_a_built_in` |
 | substring | entry points match by substring | `fake_g3_validation::entry_points_match_exactly_never_by_substring` |
+| pass-pipeline | `render` no longer checks the pass against its pipeline | `fake_g3_validation::a_pass_that_does_not_match_its_pipeline_is_refused_by_the_device` |
+| pass-size | attachments of different sizes pass the check | `conformance::on_fake::a_pass_must_match_its_pipeline` |
 
 Real-path mutants (`--real`; an adapter is required, lavapipe on the Linux lane). The lifecycle ones are read through debug-only
 counters in `wgpu_backend.rs` (`Device::lifecycle_counters`: instances created, devices created and destroyed, and
@@ -89,8 +94,5 @@ lifecycle entries made without the lock), so they fail on any driver, not only t
 - The fake runs only registered programs (`FakeBackend::with_shader`); render passes only apply clears. It is test-only and is not on the `.wji`.
 - `Device::open(precise_math)` of the design and the carried naga FMA patch (naga 29.0.4 comes from crates.io with no `[patch]`).
   The test-adapter switch (owner 2026-12-07) is in: feature `software-adapter-for-tests`, a compile error outside debug builds.
-- `Device` does not yet validate a pass against its pipeline (color target count and formats, the depth target's
-  render-target flag). On the real backend wgpu's validation reports a mismatch and the error scopes turn it into `Err`;
-  the fake does not check it.
 - An automated test that opens a real hardware adapter (needs a hardware GPU lane; the Linux lane is lavapipe).
 - `wj_gpu.wji` is a draft: the `&Handle` versus by-value question is unreconciled.

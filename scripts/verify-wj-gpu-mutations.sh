@@ -150,6 +150,12 @@ mutants() {
     # Fake: entry points match by substring
     mutant substring $C/src/fake.rs 's/\.find\(\|\(name, _\)\| name == entry\)/.find(|(name, _)| name.contains(entry))/' \
         entry_points_match_exactly_never_by_substring --test fake_g3_validation
+    # Device: a render pass is no longer checked against its pipeline (the permissive backend then accepts it)
+    mutant pass-pipeline $C/src/device.rs 's/self\.check_pass_against_pipeline\(spec\)\?;/let _ = self.check_pass_against_pipeline(spec);/' \
+        a_pass_that_does_not_match_its_pipeline_is_refused_by_the_device --test fake_g3_validation
+    # Device: attachments of different sizes pass the pipeline check
+    mutant pass-size $C/src/device.rs 's/\.find\(\|s\| \*\*s != \(w, h\)\)/.find(|s| **s != (w, h) \&\& false)/' \
+        on_fake::a_pass_must_match_its_pipeline --test conformance
 }
 
 if [ "${1:-}" = "--self-test" ]; then
@@ -165,7 +171,7 @@ if [ "${1:-}" = "--self-test" ]; then
     echo "self-test ok: g2 and g3 killed back to back, files restored"
     exit 0
 fi
-IDS="g2 ids g3 strand g4 g6 g6-backend g6-wji g6-pubmod g11 lifetime range overflow rowmul threads generation swap substring"
+IDS="g2 ids g3 strand g4 g6 g6-backend g6-wji g6-pubmod g11 lifetime range overflow rowmul threads generation swap substring pass-pipeline pass-size"
 REAL_IDS="lifecycle-drop lifecycle-open instance-per-open device-leak info-ids depth-always dispatch-short open-admits-software"
 if [ "${1:-}" = "--list" ]; then echo "$IDS"; echo "$REAL_IDS"; exit 0; fi
 if [ "${1:-}" = "--real" ]; then
