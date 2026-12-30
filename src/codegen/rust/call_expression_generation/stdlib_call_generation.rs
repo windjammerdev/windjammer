@@ -39,7 +39,7 @@ pub(in crate::codegen::rust) fn try_early_stdio_and_test_dispatch<'ast>(
         }
     }
 
-    if func_name == "assert" {
+    if gen.calls_imported_std_assert(&func_name) {
         return Some(gen.emit_assert_macro(arguments));
     }
 
