@@ -46,6 +46,24 @@ fn text(out: &Output) -> String {
     )
 }
 
+/// Whether cargo stopped because this machine can't reach the crate registry. A crate or a version that the registry does
+/// not have is an error of what is built, and so is everything rustc reports.
+fn registry_unreachable(output: &str) -> bool {
+    let offline = output.contains("offline mode (via `--offline`)");
+    output.contains("failed to download from `")
+        || output.contains("unable to update registry `")
+        || (offline && output.contains("no matching package named `"))
+}
+
+/// Ends a comparison with the compiled program where the registry its crates come from is out of reach.
+fn skipped_without_registry(output: &str) -> bool {
+    let skip = registry_unreachable(output);
+    if skip {
+        eprintln!("SKIPPED: the crate registry can't be reached, so nothing can be compiled here");
+    }
+    skip
+}
+
 /// Writes one line at each level, after `log.init_with_level(INFO)` when `WITH_LEVEL` is set and `log.init()` otherwise.
 const LOGS: &str = r#"
 use std::env
@@ -87,14 +105,17 @@ fn logged(mut cmd: Command, rust_log: Option<&str>, with_level: bool) -> Vec<Str
         .collect()
 }
 
-/// Builds `logs.wj`, the copy of the program whose name the binary gets.
-fn compile(dir: &Path) -> std::path::PathBuf {
+/// Builds `logs.wj`, the copy of the program whose name the binary gets. `None` without a crate registry.
+fn compile(dir: &Path) -> Option<std::path::PathBuf> {
     std::fs::copy(dir.join("main.wj"), dir.join("logs.wj")).unwrap();
     let build = Command::new(WJ)
         .args(["build", "logs.wj", "--output", "out"])
         .current_dir(dir)
         .output()
         .unwrap();
+    if !build.status.success() && skipped_without_registry(&text(&build)) {
+        return None;
+    }
     assert!(build.status.success(), "{}", text(&build));
     let target = dir.join("target");
     let cargo = Command::new("cargo")
@@ -104,9 +125,33 @@ fn compile(dir: &Path) -> std::path::PathBuf {
         .output()
         .unwrap();
     assert!(cargo.status.success(), "{}", text(&cargo));
-    target
-        .join("debug")
-        .join(format!("logs{}", std::env::consts::EXE_SUFFIX))
+    let name = format!("logs{}", std::env::consts::EXE_SUFFIX);
+    Some(target.join("debug").join(name))
+}
+
+/// The messages are cargo's own, each recorded from a real run.
+#[test]
+fn only_an_unreachable_registry_skips_a_compiled_comparison() {
+    let offline =
+        "note: offline mode (via `--offline`) can sometimes cause surprising resolution failures";
+    let no_crate =
+        "error: no matching package named `anyhow` found\nlocation searched: crates.io index";
+    let no_version = "error: failed to select a version for the requirement `anyhow = \"^99\"`";
+    let download =
+        "error: failed to download from `https://static.crates.io/crates/anyhow/1.0.105/download`";
+    let index = "Caused by:\n  unable to update registry `crates-io`";
+    for unreachable in [download, index, &format!("{no_crate}\n{offline}")] {
+        assert!(registry_unreachable(unreachable), "{unreachable}");
+    }
+    let rustc = "error[E0308]: mismatched types\nerror: could not compile `logs` (bin \"logs\")";
+    for broken in [
+        no_crate,
+        no_version,
+        &format!("{no_version}\n{offline}"),
+        rustc,
+    ] {
+        assert!(!registry_unreachable(broken), "{broken}");
+    }
 }
 
 #[test]
@@ -126,7 +171,9 @@ fn rust_log_means_what_env_logger_makes_of_it() {
         Some("loud=3"),
     ];
     let dir = project(LOGS);
-    let program = compile(dir.path());
+    let Some(program) = compile(dir.path()) else {
+        return;
+    };
     for with_level in [false, true] {
         for value in values {
             let mut interpreted = Command::new(WJ);
@@ -165,6 +212,9 @@ fn extensions_and_duration_units_are_read_alike_in_both_engines() {
     let (interpreted, ok) = run("--interpret", WORDS, &[]);
     assert!(ok, "{interpreted}");
     let (compiled, ok) = run("--compiled", WORDS, &[]);
+    if !ok && skipped_without_registry(&compiled) {
+        return;
+    }
     assert!(ok, "{compiled}");
     let program_output = |all: &str| -> Vec<String> {
         all.lines()

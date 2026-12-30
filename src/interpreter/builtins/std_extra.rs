@@ -1,8 +1,10 @@
 //! `std::yaml`, `std::compress`, `std::jwt`, password hashing,
 //! `std::async` sleeps and `std::sync` shared ints. Same crates and semantics as `windjammer-runtime`.
 
+use super::std_formats::LogLevel;
 use super::*;
 use crate::interpreter::locks::CellState;
+use clap::ValueEnum;
 
 fn s(v: &str) -> Value {
     Value::str(v.to_string())
@@ -220,10 +222,11 @@ pub fn register(r: &mut Registry) {
         v.extend(it.args.iter().cloned().map(Value::str));
         Ok(Value::vec(v))
     });
-    for (i, l) in ["Trace", "Debug", "Info", "Warn", "Error"].iter().enumerate() {
-        let v = Value::enum_val("LogLevel", l, i as u32, Payload::Unit);
-        r.add_const(format!("LogLevel::{}", l), v.clone());
-        r.add_const(format!("log::LogLevel::{}", l), v);
+    for level in LogLevel::value_variants() {
+        let name = format!("{level:?}");
+        let v = Value::enum_val("LogLevel", &name, *level as u32, Payload::Unit);
+        r.add_const(format!("LogLevel::{name}"), v.clone());
+        r.add_const(format!("log::LogLevel::{name}"), v);
     }
 
     // std::async: sleeps run on the virtual clock

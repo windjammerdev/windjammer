@@ -34,6 +34,8 @@ pub(crate) struct Moves {
     links: HashMap<usize, Slot>,
     /// Caller slots for the arguments of the call about to bind (keyed by the callee).
     pending: Option<(usize, Vec<Option<Slot>>)>,
+    /// The caller slot of the receiver of that call, for a `self` the callee may move.
+    pending_self: Option<(usize, Slot)>,
 }
 
 fn key(s: &Slot) -> usize {
@@ -191,6 +193,12 @@ impl Interpreter {
         if !self.tracking() {
             return;
         }
+        self.moves.pending_self = None;
+        if offset == 1 {
+            if let Some((_, recv)) = arguments.first() {
+                self.prepare_recv_move(f, recv);
+            }
+        }
         let params: Vec<_> = f.params.iter().filter(|p| p.name != "self").collect();
         let mut links = Vec::with_capacity(params.len());
         for (i, (_, a)) in arguments.iter().enumerate().skip(offset) {
@@ -211,8 +219,46 @@ impl Interpreter {
         self.moves.pending = links.iter().any(Option::is_some).then_some((Rc::as_ptr(f) as usize, links));
     }
 
-    /// After `f`'s parameters are defined (the last `n` variables of the new scope): link them.
+    /// Before calling `f` on the receiver `recv` (after `prepare_arg_moves`): a `self` owned by rule moves `recv` now;
+    /// an inferred `self` remembers the caller slot, so a body that moves `self` moves `recv` (`bind_links`).
+    pub(crate) fn prepare_recv_move(&mut self, f: &Rc<super::engine::FuncDef>, recv: E) {
+        if !self.tracking() {
+            return;
+        }
+        self.moves.pending_self = None;
+        let Some(p) = f.params.first().filter(|p| p.name == "self") else {
+            return;
+        };
+        match p.ownership {
+            OwnershipHint::Owned => self.note_move(recv),
+            OwnershipHint::Inferred => {
+                if let Expression::Identifier { name, .. } = recv {
+                    if let Some(s) = self
+                        .lookup_var(name)
+                        .filter(|s| owns_destructor(&s.borrow()))
+                    {
+                        self.moves.pending_self = Some((Rc::as_ptr(f) as usize, s));
+                    }
+                }
+            }
+            OwnershipHint::Ref | OwnershipHint::Mut => {}
+        }
+    }
+
+    /// After `f`'s parameters are defined (the last `n` variables of the new scope): link them. `self`, when `f`
+    /// has it, is the variable just before them.
     pub(crate) fn bind_links(&mut self, f: &Rc<super::engine::FuncDef>, first_param_var: usize) {
+        if let Some((fp, caller)) = self.moves.pending_self.take() {
+            let recv = first_param_var
+                .checked_sub(1)
+                .and_then(|i| self.scope.vars.get(i));
+            if let Some((_, callee)) = recv
+                .filter(|(n, _)| *n == "self")
+                .filter(|_| fp == Rc::as_ptr(f) as usize)
+            {
+                self.moves.links.insert(key(callee), caller);
+            }
+        }
         let Some((fp, links)) = self.moves.pending.take() else { return };
         // destructuring parameters bind several variables: no 1:1 link
         if fp != Rc::as_ptr(f) as usize || f.params.iter().any(|p| !matches!(p.pattern, None | Some(crate::parser::Pattern::Identifier(_)))) {
