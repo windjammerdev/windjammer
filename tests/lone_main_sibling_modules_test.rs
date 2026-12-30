@@ -120,3 +120,47 @@ fn whole_module_import_of_a_sibling_is_not_defined_twice() {
         .unwrap();
     assert!(rc.status.success(), "{}\n{}", text(&rc), std::fs::read_to_string(&main).unwrap());
 }
+
+fn run_compiled(dir: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_wj"))
+        .args(["run", "--compiled", "main.wj"])
+        .current_dir(dir)
+        .env("WJ_CARGO_TARGET_ROOT", dir.join(".cache"))
+        .output()
+        .unwrap()
+}
+
+/// `use crate::grid::SIZE` with `pub const SIZE: i32 = 8` in a sibling file: `SIZE / 2` and the `0..SIZE + 1` range
+/// that reaches an `i32` parameter are `i32`, as in a project build (before, they were `i64` against `i32`).
+#[test]
+fn imported_i32_constant_keeps_its_declared_width_in_a_lone_build() {
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "grid.wj", "pub const SIZE: i32 = 8\n");
+    write(
+        d.path(),
+        "main.wj",
+        "use crate::grid::SIZE\n\nfn twice(n: i32) -> i32 {\n    n * 2\n}\n\nfn main() {\n    let half = SIZE / 2\n    let mut total: i32 = 0\n    for i in 0..SIZE + 1 {\n        total = total + twice(i)\n    }\n    println(\"${half} ${total}\")\n}\n",
+    );
+    let o = run_compiled(d.path());
+    let t = text(&o);
+    assert!(o.status.success(), "{t}");
+    assert!(t.contains("4 72"), "wrong output:\n{t}");
+}
+
+/// A sibling's `pub const LABEL: string = "grid"` returned from a function whose result is a `string` (an owned
+/// `String`) is owned (`LABEL.to_string()`), as in a project build; without the constant's declared type the tail
+/// is the `&'static str` itself and rustc rejects it.
+#[test]
+fn imported_string_constant_is_owned_where_a_string_is_required_in_a_lone_build() {
+    let d = tempfile::tempdir().unwrap();
+    write(d.path(), "grid.wj", "pub const LABEL: string = \"grid\"\n");
+    write(
+        d.path(),
+        "main.wj",
+        "use crate::grid::LABEL\n\nfn label() -> string {\n    LABEL\n}\n\nfn main() {\n    println(\"${label()}\")\n}\n",
+    );
+    let o = run_compiled(d.path());
+    let t = text(&o);
+    assert!(o.status.success(), "{t}");
+    assert!(t.lines().any(|l| l.trim() == "grid"), "wrong output:\n{t}");
+}

@@ -122,8 +122,9 @@ impl<'ast> Analyzer<'ast> {
         registry.imported_free_function(path).map(|(_, sig)| sig)
     }
 
-    /// Declared types of the `const` / `static` items of the other files of a library (by name, only names
-    /// every file declares with one type). The analyzed file's own items are recorded over these.
+    /// Declared types of the `const` / `static` items of the other files of the build, a library or a single
+    /// file built beside its sibling modules (by name, only names every file declares with one type). The
+    /// analyzed file's own items are recorded over these.
     pub fn seed_module_const_types(&mut self, consts: Arc<HashMap<String, Type>>) {
         self.module_const_types = consts;
     }
@@ -133,10 +134,7 @@ impl<'ast> Analyzer<'ast> {
     /// constant as `module::NAME` (`small::LIMIT`) by the file that declares it. A bare name declared with two
     /// different types is left out: a use resolves it by its own file's declaration or by `module::NAME`.
     pub fn library_const_types(programs: &[crate::parser::Program<'_>]) -> HashMap<String, Type> {
-        let table = crate::type_inference::const_table::ConstTable::from_programs(programs);
-        let mut out = table.agreed();
-        out.extend(table.qualified());
-        out
+        crate::type_inference::const_table::ConstTable::from_programs(programs).declared_types()
     }
 
     fn new_with_shared_copy_structs(copy_structs: Arc<HashSet<String>>) -> Self {
