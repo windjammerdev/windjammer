@@ -251,3 +251,120 @@ fn receiver_modes_agree_with_rustc(prelude_and_entries: &str, reading: &str, cha
         changing.iter().enumerate().filter(|(i, _)| !rejected.contains(&(i + prelude_lines + 1))).map(|(_, (n, _))| n.as_str()).collect();
     assert!(accepted.is_empty(), "declared `&mut self` in std/rust_core.wji but rustc accepts an immutable receiver: {accepted:?}\n{stderr}");
 }
+
+/// `@rustc(path = "..", copy = "..")` on a trait: the Rust type exists at that path, is `Copy` exactly when the declaration
+/// says so, is known without a `use` when it says `prelude`, and is lent as the type `lent_as` names.
+#[test]
+fn every_declared_rust_type_is_copy_exactly_when_rustc_says_so() {
+    use windjammer::stdlib_surface::rust_types::{Copying, RustType};
+    let surface = CoreSurface::parse();
+    let types = surface.rust_types();
+    let text =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/std/rust_core.wji")).unwrap();
+    // the type's own parameters: `pub trait HashMap<K, V> {`
+    let arity = |name: &str| {
+        let head = text.lines().find_map(|l| {
+            l.strip_prefix("pub trait ")?
+                .strip_prefix(name)
+                .filter(|r| !r.starts_with(char::is_alphanumeric))
+        });
+        head.unwrap_or_else(|| panic!("trait {name}"))
+            .split_once('<')
+            .map_or(0, |(_, r)| r.split(',').count())
+    };
+    let spelled = |t: &RustType, name: &str, arg: &str| match arity(&t.declared_by) {
+        0 => name.to_string(),
+        n => format!("{name}<{}>", vec![arg; n].join(", ")),
+    };
+    let mut src = String::from(
+        "#![allow(unused, clippy::all)]\nstruct Probe<T>(std::marker::PhantomData<T>);\nimpl<T: Copy> Probe<T> { const COPY: bool = true; }\ntrait Otherwise { const COPY: bool = false; }\nimpl<T> Otherwise for Probe<T> {}\n",
+    );
+    // the runtime's types: these modules depend on `std` only
+    src.push_str(&format!(
+        "#[path = {:?}]\nmod task;\n#[path = {:?}]\nmod sync;\nmod windjammer_runtime {{ pub(crate) use crate::{{sync, task}}; }}\n",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/crates/windjammer-runtime/src/task.rs"),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/crates/windjammer-runtime/src/sync.rs")
+    ));
+    for (i, t) in types.iter().enumerate() {
+        let path = &t.path;
+        let (of_copy, of_moving) = (spelled(t, path, "i64"), spelled(t, path, "String"));
+        let (a, b) = match t.copying {
+            Copying::Always => (true, true),
+            Copying::Never => (false, false),
+            Copying::Arguments => (true, false),
+        };
+        src.push_str(&format!("const _: () = assert!(<Probe<{of_copy}>>::COPY == {a} && <Probe<{of_moving}>>::COPY == {b}, \"{path}\");\n"));
+        if t.in_prelude {
+            let name = path.rsplit("::").next().unwrap();
+            src.push_str(&format!(
+                "fn p{i}(x: {}) -> {of_copy} {{ x }}\n",
+                spelled(t, name, "i64")
+            ));
+        }
+        if let Some(lent) = &t.lent_as {
+            src.push_str(&format!("fn l{i}(x: &{of_copy}) -> &{lent} {{ x }}\n"));
+        }
+    }
+    let dir = tempfile::TempDir::new().unwrap();
+    let file = dir.path().join("types.rs");
+    let accepted = |src: &str| {
+        std::fs::write(&file, src).unwrap();
+        let out = std::process::Command::new("rustc")
+            .args([
+                "--crate-type",
+                "lib",
+                "--edition",
+                "2021",
+                "--emit",
+                "metadata",
+                "--out-dir",
+            ])
+            .arg(dir.path())
+            .arg(&file)
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (ok, log) = accepted(&src);
+    assert!(
+        ok,
+        "std/rust_core.wji disagrees with rustc:\n{log}\n--- generated\n{src}"
+    );
+    // the check can fail: `Vec` declared `Copy`
+    let planted = src.replacen(
+        "<Probe<std::vec::Vec<i64>>>::COPY == false",
+        "<Probe<std::vec::Vec<i64>>>::COPY == true",
+        1,
+    );
+    assert!(
+        planted != src && !accepted(&planted).0,
+        "a wrong `copy` is not noticed"
+    );
+
+    // every type of the surface says which Rust type it is; the rest are primitives, modules and what every value or sequence has
+    let mut without: Vec<String> = surface
+        .declared_traits()
+        .into_iter()
+        .map(|t| t.name)
+        .filter(|n| types.declared_by(n).is_none())
+        .collect();
+    without.sort();
+    assert_eq!(
+        without,
+        [
+            "Any",
+            "Char",
+            "Enumerable",
+            "F32",
+            "F64",
+            "Float",
+            "Integer",
+            "Iterator",
+            "Sync",
+            "Thread"
+        ]
+    );
+}

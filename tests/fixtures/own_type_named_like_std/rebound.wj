@@ -1,0 +1,10 @@
+// `a` is a `P` where `let b = a` copies it; the later `let a` of another type says nothing about it.
+struct P { x: int }
+
+fn main() {
+    let a = P { x: 1 }
+    let b = a
+    println("${a.x} ${b.x}")
+    let a = String::from("t")
+    println("${a}")
+}

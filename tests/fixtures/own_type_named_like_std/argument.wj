@@ -1,0 +1,12 @@
+// The program's own `Rc` is `Copy`: passing `r` on copies it.
+struct Rc { n: int }
+
+fn twice(r: Rc) -> Rc { Rc { n: r.n * 2 } }
+fn keep(r: Rc) -> Rc { r }
+
+fn main() {
+    let r = Rc { n: 2 }
+    let a = keep(r)
+    let b = twice(r)
+    println("${a.n} ${b.n} ${r.n}")
+}

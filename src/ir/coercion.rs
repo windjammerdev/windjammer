@@ -131,21 +131,10 @@ pub fn compute_coercion(actual: &SafetyType, expected: &SafetyType) -> CoercionK
                 // Borrow alone emits `&self.rows` which is not `&str`.
                 if needs_string_owned_coercion(&actual.base, &expected.base) {
                     CoercionKind::ToOwnedString
-                } else if is_string_base(&expected.base)
-                    || is_string_base(&actual.base)
-                    || is_vec_base(&expected.base)
-                    || is_vec_base(&actual.base)
-                {
-                    CoercionKind::Borrow
-                } else if matches!(
-                    (&actual.base, &expected.base),
-                    (BaseType::Custom(_), BaseType::Custom(_))
-                ) {
-                    // Owned Custom → `&T` formal: emit explicit `&` (regression-039 keys_equal,
+                } else {
+                    // Every other owned value into a `&T` formal is an explicit `&` (regression-039 keys_equal,
                     // Copy map/set keys). Rust auto-ref alone leaves bare locals that fail
                     // dogfooding assertions and asymmetric clone lowering.
-                    CoercionKind::Borrow
-                } else {
                     CoercionKind::Borrow
                 }
             }
@@ -480,10 +469,6 @@ pub(crate) fn rust_owned_temp_deref_coerces_into_shared_ref(expected: &SafetyTyp
 
 fn rust_arg_text_is_owned_temp(expr: &str) -> bool {
     expr.ends_with(".clone()") || expr.ends_with(".to_string()") || expr.ends_with(".to_owned()")
-}
-
-pub(crate) fn is_vec_base(base: &BaseType) -> bool {
-    matches!(base, BaseType::Custom(name) if crate::type_classification::type_name_leaf(name) == "Vec")
 }
 
 fn needs_string_owned_coercion(actual: &BaseType, expected: &BaseType) -> bool {

@@ -28,6 +28,16 @@ pub fn shared_lowering() -> &'static crate::stdlib_surface::lowering::LoweringTa
     &crate::analyzer::SignatureRegistry::stdlib().derived().get_or_build(|| Lowering(core.lowering_on_demand())).0
 }
 
+/// The Rust types [`shared_core_surface`] declares, by path (`@rustc(path = ..)`).
+pub fn shared_rust_types() -> &'static crate::stdlib_surface::rust_types::RustTypes {
+    struct Types(crate::stdlib_surface::rust_types::RustTypes);
+    let core = shared_core_surface(); // before the closure: the derived tables are built under a lock
+    &crate::analyzer::SignatureRegistry::stdlib()
+        .derived()
+        .get_or_build(|| Types(core.rust_types()))
+        .0
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct StdlibTables {
     pub effect_declarations: Vec<EffectConstraint>,

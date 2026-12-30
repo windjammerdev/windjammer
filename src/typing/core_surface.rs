@@ -11,6 +11,7 @@
 use crate::parser::ast::core::Item;
 use crate::parser::Type;
 use crate::stdlib_surface::lowering::{LoweringTable, RawDecorator, RawMethod, RawTrait};
+use crate::stdlib_surface::rust_types::RustTypes;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
@@ -227,9 +228,13 @@ impl CoreSurface {
         self.inner.traits.get(type_name)?.entries(type_name).get(method)
     }
 
-    /// Whether the surface declares a type (trait) of this name at all.
+    /// Whether the surface declares the methods of a type (trait) of this name. A trait without any (`Box<T>`) only says
+    /// that the type exists: what can be called on a value of it is not known here.
     pub fn declares_type(&self, type_name: &str) -> bool {
-        self.inner.traits.contains_key(type_name)
+        self.inner
+            .traits
+            .get(type_name)
+            .is_some_and(|c| !c.entries(type_name).is_empty())
     }
 
     /// Whether `type_name` itself declares `method` (not through the sequence or iterator fall-backs of `declared`).
@@ -249,6 +254,17 @@ impl CoreSurface {
         let names: Vec<(String, Vec<RawDecorator>)> = self.inner.traits.iter().map(|(n, c)| (n.clone(), c.trait_decorators(n))).collect();
         let this = self.clone();
         LoweringTable::on_demand(names, Arc::new(move |name| this.raw_trait(name))).unwrap_or_else(|e| panic!("std/rust_core.wji lowering decorators: {e}"))
+    }
+
+    /// The Rust types the surface declares (`@rustc(path = "..", copy = "..")` on a trait). A malformed declaration is a bug in
+    /// the compiler's own source, as in [`Self::lowering_on_demand`].
+    pub fn rust_types(&self) -> RustTypes {
+        let traits = self
+            .inner
+            .traits
+            .iter()
+            .map(|(n, c)| (n.as_str(), c.trait_decorators(n)));
+        RustTypes::from_declarations(traits).unwrap_or_else(|e| panic!("std/rust_core.wji: {e}"))
     }
 
     /// One declared trait with its decorators and methods (the input of [`LoweringTable`]).

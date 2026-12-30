@@ -2,8 +2,9 @@
 //! call argument forms and variable uses. Used to report what the generated program
 //! actually does so it can be compared with the IR decision. It decides nothing.
 
+use super::emitted_types::{impl_type_name, type_parameters, EmittedType, FileTypes};
 use quote::ToTokens;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use syn::visit::Visit;
 
 /// Mode of a parameter as it appears in the emitted signature.
@@ -28,7 +29,7 @@ impl EmittedMode {
 pub struct EmittedParam {
     pub name: String,
     pub mode: EmittedMode,
-    pub ty: String,
+    pub ty: EmittedType,
 }
 
 /// How an argument is written at a call site.
@@ -37,6 +38,7 @@ pub enum ArgForm {
     Borrow,
     BorrowMut,
     Clone,
+    /// Text made of the value (`x.to_string()`).
     ToOwned,
     /// A bare variable (a move for non-Copy types, a copy for Copy types).
     Bare,
@@ -73,6 +75,8 @@ pub struct EmittedCall {
     pub args: Vec<EmittedArg>,
     /// A method call's receiver when it is a bare variable (`n.advance()`, not `n.clone().advance()`).
     pub receiver: Option<EmittedArg>,
+    /// The type of that variable, when a declaration gives it.
+    pub receiver_type: EmittedType,
 }
 
 #[derive(Debug, Clone)]
@@ -81,14 +85,21 @@ pub struct EmittedLet {
     pub width: Option<String>,
     pub mutable: bool,
     pub owned_init: bool,
-    /// The bound value's type when the emitted code spells it: an annotation, a struct literal, `vec![..]`,
-    /// `String::from`/`format!`/`.to_string()`.
-    pub ty: Option<String>,
     /// `let x = y` with `y` a bare variable, or `let x = if c { y } else { z }` (every branch tail that
-    /// is a bare variable): `(y, seq, loop_depth)`, a move of `y` unless it is `Copy`.
-    pub moved_from: Vec<(String, usize, usize)>,
-    /// `let x = y.f` with `y` a bare variable: `(y, f, seq, loop_depth)`, a partial move of `y`.
-    pub field_from: Option<(String, String, usize, usize)>,
+    /// is a bare variable): a move of `y` unless its type is `Copy`.
+    pub moved_from: Vec<Taken>,
+    /// `let x = y.f` with `y` a bare variable: `(y.f, f)`, a partial move of `y`.
+    pub field_from: Option<(Taken, String)>,
+}
+
+/// A variable whose value (or a field of it) a `let` takes.
+#[derive(Debug, Clone)]
+pub struct Taken {
+    pub var: String,
+    /// The type of what is taken, when a declaration gives it.
+    pub ty: EmittedType,
+    pub seq: usize,
+    pub loop_depth: usize,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -120,58 +131,59 @@ pub struct EmittedFn {
 }
 
 /// All functions of an emitted Rust file, keyed by `name` or `Type::name`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct EmittedFile {
     pub fns: HashMap<String, EmittedFn>,
-    /// Types the emitted Rust derives `Copy` for (a move of one is a copy).
-    pub copy_types: std::collections::HashSet<String>,
-    /// Field types of the emitted structs: type -> field -> type.
-    pub struct_fields: HashMap<String, HashMap<String, String>>,
+    /// What the file's type names mean.
+    pub types: FileTypes,
 }
 
 /// Parse emitted Rust. Returns `None` if it is not valid Rust syntax.
 pub fn parse_emitted(src: &str) -> Option<EmittedFile> {
     let file = syn::parse_file(src).ok()?;
-    let mut out = EmittedFile::default();
+    let types = FileTypes::of(&file);
+    let mut fns = HashMap::new();
     for item in &file.items {
         match item {
             syn::Item::Fn(f) => {
                 let name = f.sig.ident.to_string();
-                out.fns.insert(name.clone(), analyze_fn(&name, &f.sig, &f.block));
-            }
-            syn::Item::Struct(st) => {
-                if st.attrs.iter().any(derives_copy) {
-                    out.copy_types.insert(st.ident.to_string());
-                }
-                let fields = st
-                    .fields
-                    .iter()
-                    .filter_map(|f| Some((f.ident.as_ref()?.to_string(), f.ty.to_token_stream().to_string().replace(' ', ""))))
-                    .collect();
-                out.struct_fields.insert(st.ident.to_string(), fields);
-            }
-            syn::Item::Enum(syn::ItemEnum { attrs, ident, .. }) if attrs.iter().any(derives_copy) => {
-                out.copy_types.insert(ident.to_string());
+                fns.insert(
+                    name.clone(),
+                    analyze_fn(&name, &f.sig, &f.block, &types, Owner::default()),
+                );
             }
             syn::Item::Impl(imp) => {
-                let ty = imp.self_ty.to_token_stream().to_string().replace(' ', "");
-                let ty = ty.split('<').next().unwrap_or(&ty).to_string();
+                let ty = impl_type_name(imp);
+                let self_type = match types.resolve(&imp.self_ty, &HashSet::new()) {
+                    // a type of another module: its methods in this file are still found by the name it is written under
+                    EmittedType::Unknown => EmittedType::Declared(ty.clone()),
+                    known => known,
+                };
+                let owner = Owner {
+                    generics: type_parameters(&imp.generics),
+                    self_type,
+                };
                 for it in &imp.items {
                     if let syn::ImplItem::Fn(m) = it {
                         let name = format!("{}::{}", ty, m.sig.ident);
-                        out.fns.insert(name.clone(), analyze_fn(&name, &m.sig, &m.block));
+                        fns.insert(
+                            name.clone(),
+                            analyze_fn(&name, &m.sig, &m.block, &types, owner.clone()),
+                        );
                     }
                 }
             }
             _ => {}
         }
     }
-    Some(out)
+    Some(EmittedFile { fns, types })
 }
 
-/// `#[derive(.., Copy, ..)]`.
-fn derives_copy(a: &syn::Attribute) -> bool {
-    a.path().is_ident("derive") && a.meta.to_token_stream().to_string().split(|c: char| !c.is_alphanumeric()).any(|w| w == "Copy")
+/// What the `impl` around a method declares.
+#[derive(Debug, Clone, Default)]
+struct Owner {
+    generics: HashSet<String>,
+    self_type: EmittedType,
 }
 
 fn mode_of_type(ty: &syn::Type) -> EmittedMode {
@@ -182,7 +194,15 @@ fn mode_of_type(ty: &syn::Type) -> EmittedMode {
     }
 }
 
-fn analyze_fn(name: &str, sig: &syn::Signature, block: &syn::Block) -> EmittedFn {
+fn analyze_fn(
+    name: &str,
+    sig: &syn::Signature,
+    block: &syn::Block,
+    types: &FileTypes,
+    owner: Owner,
+) -> EmittedFn {
+    let mut generics = owner.generics;
+    generics.extend(type_parameters(&sig.generics));
     let mut f = EmittedFn {
         name: name.to_string(),
         ..Default::default()
@@ -198,7 +218,7 @@ fn analyze_fn(name: &str, sig: &syn::Signature, block: &syn::Block) -> EmittedFn
                 f.params.push(EmittedParam {
                     name: "self".into(),
                     mode,
-                    ty: "Self".into(),
+                    ty: owner.self_type.clone(),
                 });
                 f.decl_depth.insert("self".into(), 0);
             }
@@ -208,13 +228,21 @@ fn analyze_fn(name: &str, sig: &syn::Signature, block: &syn::Block) -> EmittedFn
                 f.params.push(EmittedParam {
                     name: pname,
                     mode: mode_of_type(&t.ty),
-                    ty: t.ty.to_token_stream().to_string(),
+                    ty: types.resolve(&t.ty, &generics),
                 });
             }
         }
     }
+    let scope = f
+        .params
+        .iter()
+        .map(|p| (p.name.clone(), p.ty.clone()))
+        .collect();
     let mut v = BodyVisitor {
         f: &mut f,
+        types,
+        generics,
+        scope,
         seq: 0,
         loop_depth: 0,
         path: Vec::new(),
@@ -233,8 +261,24 @@ fn pat_name(p: &syn::Pat) -> Option<String> {
     }
 }
 
+/// The names a pattern binds.
+#[derive(Default)]
+struct PatternNames(Vec<String>);
+
+impl<'ast> Visit<'ast> for PatternNames {
+    fn visit_pat_ident(&mut self, p: &'ast syn::PatIdent) {
+        self.0.push(p.ident.to_string());
+        syn::visit::visit_pat_ident(self, p);
+    }
+}
+
 struct BodyVisitor<'a> {
     f: &'a mut EmittedFn,
+    types: &'a FileTypes,
+    /// The type parameters of the function and its `impl`.
+    generics: HashSet<String>,
+    /// The variables in scope, innermost last, each with its type when a declaration gives it.
+    scope: Vec<(String, EmittedType)>,
     seq: usize,
     loop_depth: usize,
     /// The current branch path (`EmittedFn::paths`) and the next branch node id.
@@ -278,46 +322,57 @@ fn root_ident(e: &syn::Expr) -> Option<String> {
     }
 }
 
-/// The type of a `let` initializer when the emitted code spells it.
-fn type_of_init(e: &syn::Expr) -> Option<String> {
-    match e {
-        syn::Expr::Struct(s) => s.path.segments.last().map(|x| x.ident.to_string()),
-        syn::Expr::Macro(m) if m.mac.path.is_ident("vec") => Some("Vec".into()),
-        syn::Expr::Macro(m) if m.mac.path.is_ident("format") => Some("String".into()),
-        syn::Expr::MethodCall(m) if m.method == "to_string" || m.method == "to_owned" && matches!(&*m.receiver, syn::Expr::Lit(_)) => Some("String".into()),
-        syn::Expr::Call(c) => match &*c.func {
-            syn::Expr::Path(p) if p.path.segments.len() == 2 && p.path.segments[0].ident == "String" => Some("String".into()),
-            syn::Expr::Path(p) if p.path.segments.len() == 2 && ["Vec", "HashMap", "HashSet", "VecDeque", "BTreeMap"].iter().any(|t| p.path.segments[0].ident == t) => {
-                Some(p.path.segments[0].ident.to_string())
-            }
-            _ => None,
-        },
-        syn::Expr::Paren(p) => type_of_init(&p.expr),
-        _ => None,
-    }
-}
-
-fn classify_arg(e: &syn::Expr) -> (ArgForm, Option<String>) {
-    match e {
-        syn::Expr::Reference(r) => {
-            let form = if r.mutability.is_some() { ArgForm::BorrowMut } else { ArgForm::Borrow };
-            (form, root_ident(&r.expr))
-        }
-        syn::Expr::MethodCall(m) if m.method == "clone" && m.args.is_empty() => {
-            (ArgForm::Clone, root_ident(&m.receiver))
-        }
-        syn::Expr::MethodCall(m) if (m.method == "to_string" || m.method == "to_owned") && m.args.is_empty() => {
-            (ArgForm::ToOwned, root_ident(&m.receiver))
-        }
-        syn::Expr::Path(p) if p.path.segments.len() == 1 => {
-            (ArgForm::Bare, Some(p.path.segments[0].ident.to_string()))
-        }
-        syn::Expr::Paren(p) => classify_arg(&p.expr),
-        other => (ArgForm::Other, root_ident(other)),
-    }
-}
-
 impl<'a> BodyVisitor<'a> {
+    fn type_of_var(&self, var: &str) -> EmittedType {
+        self.scope
+            .iter()
+            .rev()
+            .find(|(n, _)| n == var)
+            .map(|(_, t)| t.clone())
+            .unwrap_or_default()
+    }
+
+    fn type_of(&self, e: &syn::Expr) -> EmittedType {
+        self.types
+            .of_expr(e, &self.generics, &|v| self.type_of_var(v))
+    }
+
+    /// Visit something whose bindings end with it.
+    fn scoped(&mut self, visit: impl FnOnce(&mut Self)) {
+        let outer = self.scope.len();
+        visit(self);
+        self.scope.truncate(outer);
+    }
+
+    fn classify_arg(&self, e: &syn::Expr) -> (ArgForm, Option<String>) {
+        match e {
+            syn::Expr::Reference(r) => {
+                let form = if r.mutability.is_some() {
+                    ArgForm::BorrowMut
+                } else {
+                    ArgForm::Borrow
+                };
+                (form, root_ident(&r.expr))
+            }
+            syn::Expr::MethodCall(m) if m.method == "clone" && m.args.is_empty() => {
+                (ArgForm::Clone, root_ident(&m.receiver))
+            }
+            syn::Expr::MethodCall(m)
+                if m.args.is_empty()
+                    && self
+                        .types
+                        .makes_text(&self.type_of(&m.receiver), &m.method.to_string()) =>
+            {
+                (ArgForm::ToOwned, root_ident(&m.receiver))
+            }
+            syn::Expr::Path(p) if p.path.segments.len() == 1 => {
+                (ArgForm::Bare, Some(p.path.segments[0].ident.to_string()))
+            }
+            syn::Expr::Paren(p) => self.classify_arg(&p.expr),
+            other => (ArgForm::Other, root_ident(other)),
+        }
+    }
+
     fn width_of_init(init: &syn::Expr) -> Option<String> {
         match init {
             syn::Expr::Lit(l) => match &l.lit {
@@ -340,7 +395,7 @@ impl<'a> BodyVisitor<'a> {
         is_method: bool,
         args: &syn::punctuated::Punctuated<syn::Expr, syn::Token![,]>,
     ) {
-        self.record_call_on(callee, is_method, args, None);
+        self.record_call_on(callee, is_method, args, None, EmittedType::Unknown);
     }
 
     fn record_call_on(
@@ -349,10 +404,11 @@ impl<'a> BodyVisitor<'a> {
         is_method: bool,
         args: &syn::punctuated::Punctuated<syn::Expr, syn::Token![,]>,
         receiver: Option<EmittedArg>,
+        receiver_type: EmittedType,
     ) {
         let mut eargs = Vec::new();
         for a in args {
-            let (form, root) = classify_arg(a);
+            let (form, root) = self.classify_arg(a);
             self.visit_expr(a);
             eargs.push(EmittedArg {
                 form,
@@ -366,6 +422,7 @@ impl<'a> BodyVisitor<'a> {
             is_method,
             args: eargs,
             receiver,
+            receiver_type,
         });
     }
 }
@@ -390,19 +447,40 @@ impl<'ast, 'a> Visit<'ast> for BodyVisitor<'a> {
                 .as_ref()
                 .is_some_and(|i| !matches!(&*i.expr, syn::Expr::Reference(_)));
             let ty = match &l.pat {
-                syn::Pat::Type(t) => Some(t.ty.to_token_stream().to_string().replace(' ', "")),
-                _ => l.init.as_ref().and_then(|i| type_of_init(&i.expr)),
+                syn::Pat::Type(t) => self.types.resolve(&t.ty, &self.generics),
+                _ => l
+                    .init
+                    .as_ref()
+                    .map(|i| self.type_of(&i.expr))
+                    .unwrap_or_default(),
             };
-            let (seq, depth) = (self.seq, self.loop_depth);
+            let (seq, loop_depth) = (self.seq, self.loop_depth);
             let mut tails = Vec::new();
             if let Some(i) = &l.init {
                 value_tail_vars(&i.expr, &mut tails);
             }
-            let moved_from = tails.into_iter().map(|v| (v, seq, depth)).collect();
+            let moved_from = tails
+                .into_iter()
+                .map(|var| Taken {
+                    ty: self.type_of_var(&var),
+                    var,
+                    seq,
+                    loop_depth,
+                })
+                .collect();
             let field_from = match l.init.as_ref().map(|i| &*i.expr) {
-                Some(syn::Expr::Field(f)) => match (&*f.base, &f.member) {
+                Some(e @ syn::Expr::Field(f)) => match (&*f.base, &f.member) {
                     (syn::Expr::Path(p), syn::Member::Named(m)) if p.path.segments.len() == 1 => {
-                        Some((p.path.segments[0].ident.to_string(), m.to_string(), seq, depth))
+                        let var = p.path.segments[0].ident.to_string();
+                        Some((
+                            Taken {
+                                var,
+                                ty: self.type_of(e),
+                                seq,
+                                loop_depth,
+                            },
+                            m.to_string(),
+                        ))
                     }
                     _ => None,
                 },
@@ -412,16 +490,26 @@ impl<'ast, 'a> Visit<'ast> for BodyVisitor<'a> {
             self.seq += 1;
             self.f.bindings.push((self.seq, name.clone()));
             self.f.binding_depth.insert(self.seq, self.loop_depth);
+            self.scope.push((name.clone(), ty));
             self.f.lets.push(EmittedLet {
                 name,
                 width,
                 mutable,
                 owned_init,
-                ty,
                 moved_from,
                 field_from,
             });
+        } else {
+            // a pattern that takes the value apart: its names hide the outer ones
+            let mut names = PatternNames::default();
+            names.visit_pat(&l.pat);
+            self.scope
+                .extend(names.0.into_iter().map(|n| (n, EmittedType::Unknown)));
         }
+    }
+
+    fn visit_block(&mut self, b: &'ast syn::Block) {
+        self.scoped(|v| syn::visit::visit_block(v, b));
     }
 
     fn visit_expr_call(&mut self, c: &'ast syn::ExprCall) {
@@ -458,7 +546,12 @@ impl<'ast, 'a> Visit<'ast> for BodyVisitor<'a> {
             }),
             _ => None,
         };
-        self.record_call_on(m.method.to_string(), true, &m.args, receiver);
+        let receiver_type = receiver
+            .as_ref()
+            .and_then(|r| r.root.as_deref())
+            .map(|v| self.type_of_var(v))
+            .unwrap_or_default();
+        self.record_call_on(m.method.to_string(), true, &m.args, receiver, receiver_type);
     }
 
     fn visit_expr_assign(&mut self, a: &'ast syn::ExprAssign) {
@@ -477,6 +570,7 @@ impl<'ast, 'a> Visit<'ast> for BodyVisitor<'a> {
         self.seq += 1;
         self.f.bindings.push((self.seq, p.ident.to_string()));
         self.f.binding_depth.insert(self.seq, self.loop_depth);
+        self.scope.push((p.ident.to_string(), EmittedType::Unknown));
         syn::visit::visit_pat_ident(self, p);
     }
 
@@ -493,7 +587,7 @@ impl<'ast, 'a> Visit<'ast> for BodyVisitor<'a> {
     fn visit_expr_closure(&mut self, c: &'ast syn::ExprClosure) {
         // a closure body runs when the closure is called, not once per iteration of the loop around it
         let depth = std::mem::replace(&mut self.loop_depth, 0);
-        syn::visit::visit_expr_closure(self, c);
+        self.scoped(|v| syn::visit::visit_expr_closure(v, c));
         self.loop_depth = depth;
     }
 
@@ -503,11 +597,14 @@ impl<'ast, 'a> Visit<'ast> for BodyVisitor<'a> {
     }
 
     fn visit_expr_if(&mut self, i: &'ast syn::ExprIf) {
+        // the bindings of an `if let` end with its first branch
+        let outer = self.scope.len();
         self.visit_expr(&i.cond);
         let node = self.nodes;
         self.nodes += 1;
         self.path.push((node, 0));
         self.visit_block(&i.then_branch);
+        self.scope.truncate(outer);
         if let Some((_, e)) = &i.else_branch {
             *self.path.last_mut().expect("pushed") = (node, 1);
             self.visit_expr(e);
@@ -521,7 +618,7 @@ impl<'ast, 'a> Visit<'ast> for BodyVisitor<'a> {
         self.nodes += 1;
         for (k, arm) in m.arms.iter().enumerate() {
             self.path.push((node, k));
-            self.visit_arm(arm);
+            self.scoped(|v| v.visit_arm(arm));
             self.path.pop();
         }
     }
@@ -549,15 +646,27 @@ impl<'ast, 'a> Visit<'ast> for BodyVisitor<'a> {
         if let Some(n) = pat_name(&f.pat) {
             self.f.decl_depth.insert(n, self.loop_depth);
         }
-        self.visit_pat(&f.pat);
-        self.visit_block(&f.body);
+        // over an array written out, the variable has the elements' type
+        let element = match &*f.expr {
+            syn::Expr::Array(a) => a.elems.first().map(|e| self.type_of(e)),
+            _ => None,
+        };
+        self.scoped(|v| {
+            v.visit_pat(&f.pat);
+            if let (syn::Pat::Ident(p), Some(t)) = (&*f.pat, element) {
+                v.scope.push((p.ident.to_string(), t));
+            }
+            v.visit_block(&f.body);
+        });
         self.loop_depth -= 1;
     }
 
     fn visit_expr_while(&mut self, w: &'ast syn::ExprWhile) {
         self.loop_depth += 1;
-        self.visit_expr(&w.cond);
-        self.visit_block(&w.body);
+        self.scoped(|v| {
+            v.visit_expr(&w.cond);
+            v.visit_block(&w.body);
+        });
         self.loop_depth -= 1;
     }
 

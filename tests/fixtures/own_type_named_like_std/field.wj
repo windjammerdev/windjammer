@@ -1,0 +1,10 @@
+// A field of the program's own `Box` type is copied out of `c`, which stays whole.
+struct Box { w: int }
+struct Crate { inner: Box, n: int }
+
+fn main() {
+    let c = Crate { inner: Box { w: 2 }, n: 1 }
+    let i = c.inner
+    let d = c
+    println("${i.w} ${c.n} ${d.n}")
+}

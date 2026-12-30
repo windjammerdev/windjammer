@@ -11,6 +11,7 @@ use rel_key::rel_key;
 mod scratch;
 use scratch::Scratch;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 fn wj_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
@@ -95,6 +96,190 @@ fn moves_the_compiler_turns_into_clones_are_not_reported() {
     ] {
         let d = windjammer::check::moves::predicted_moves(&root.join(f));
         assert!(d.is_empty(), "{f}: {d:?}");
+    }
+}
+
+/// A type is judged by its declaration, not by its name: a program's own `Copy` struct called `Box` or `Rc` is copied,
+/// and so is the number `String::len` gives. Each program is accepted, and prints the same compiled and interpreted.
+#[test]
+fn an_own_type_named_like_a_std_type_is_judged_by_its_own_declaration() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/own_type_named_like_std");
+    let cases = [
+        ("argument.wj", "2 4 2\n"),
+        ("field.wj", "2 1 1\n"),
+        ("let_alias.wj", "6 6\n"),
+        ("rebound.wj", "1 1\nt\n"),
+        ("std_call_result.wj", "3 3\n"),
+    ];
+    let mut files = Vec::new();
+    wj_files(&root, &mut files);
+    assert_eq!(
+        files.len(),
+        cases.len(),
+        "every fixture has its output here"
+    );
+    let mut wrong = Vec::new();
+    for (f, _) in cases {
+        let d = windjammer::check::moves::predicted_moves(&root.join(f));
+        wrong.extend(d.iter().map(|d| format!("{f}: {}", d.message)));
+    }
+    assert!(
+        wrong.is_empty(),
+        "good programs refused:\n{}",
+        wrong.join("\n")
+    );
+    for (f, want) in cases {
+        assert_eq!(interpreted(&root.join(f)), want, "{f}, interpreted");
+        assert_eq!(compiled(&root.join(f)), want, "{f}, compiled");
+    }
+}
+
+fn interpreted(file: &Path) -> String {
+    let o = Command::new(env!("CARGO_BIN_EXE_wj"))
+        .args(["run", "--interpret"])
+        .arg(file)
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "{}: {}",
+        file.display(),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+/// The program's own output when built with rustc from the Rust the compiler emits (none of the fixtures uses a crate).
+fn compiled(file: &Path) -> String {
+    let scr = Scratch::new("own-type-named-like-std");
+    let dir = scr.path();
+    let build = Command::new(env!("CARGO_BIN_EXE_wj"))
+        .arg("build")
+        .arg(file)
+        .args(["--no-cargo", "-o"])
+        .arg(dir)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}: {}",
+        file.display(),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let rs = dir.join(file.with_extension("rs").file_name().unwrap());
+    let bin = dir.join(format!("program{}", std::env::consts::EXE_SUFFIX));
+    let rustc = Command::new("rustc")
+        .args([
+            "--edition",
+            "2021",
+            "--crate-name",
+            "program",
+            "-A",
+            "warnings",
+            "-o",
+        ])
+        .arg(&bin)
+        .arg(&rs)
+        .output()
+        .unwrap();
+    assert!(
+        rustc.status.success(),
+        "{}: {}",
+        file.display(),
+        String::from_utf8_lossy(&rustc.stderr)
+    );
+    String::from_utf8_lossy(&Command::new(&bin).output().unwrap().stdout).into_owned()
+}
+
+/// The other side of the same rule: a type that does hold something that cannot be copied is reported whatever it is
+/// called, and so is Rust's own `Box` under any spelling the generated code can use.
+#[test]
+fn a_moved_value_is_reported_by_its_declaration_whatever_its_name() {
+    let use_twice = |decls: &str, ty: &str| {
+        let rust = format!("{decls}\nfn f(a: {ty}) {{\n    let b = a;\n    show(&a, &b);\n}}\n");
+        let file = windjammer::ir::explain::emitted::parse_emitted(&rust).expect("parses");
+        !windjammer::ir::explain::moves::moves(&file).is_empty()
+    };
+    for (decls, ty, moved) in [
+        ("", "Box<dyn Shape>", true),
+        ("", "std::boxed::Box<i64>", true),
+        ("use std::rc::Rc;", "Rc<i64>", true),
+        ("use std::rc::Rc as Shared;", "Shared<i64>", true),
+        ("use std::rc;", "rc::Rc<i64>", true),
+        ("use std::collections::*;", "HashMap<String, i64>", true),
+        (
+            "use std::collections::{self, BTreeSet};",
+            "BTreeSet<i64>",
+            true,
+        ),
+        ("", "Option<String>", true),
+        ("", "Option<i64>", false),
+        ("", "Result<i64, String>", true),
+        ("", "&String", false),
+        ("use std::time::Duration;", "Duration", false),
+        // the program's own types
+        ("struct Box { n: String }", "Box", true),
+        ("#[derive(Clone, Copy)] struct Box { n: i64 }", "Box", false),
+        ("struct Box { n: i64 } impl Copy for Box {}", "Box", false),
+        (
+            "#[derive(Shallow_Copy)] struct Handle { n: String }",
+            "Handle",
+            true,
+        ),
+        // names this file does not explain: possibly `Copy`, so nothing is reported
+        ("use crate::shapes::Box;", "Box", false),
+        ("use crate::shapes::*;", "Box", false),
+        ("type Vec = i64;", "Vec", false),
+        ("", "HashMap<String, i64>", false),
+        ("", "T", false),
+    ] {
+        assert_eq!(use_twice(decls, ty), moved, "`{ty}` with `{decls}`");
+    }
+    let generic = "fn f<String>(a: String) { let b = a; show(&a, &b); }";
+    let file = windjammer::ir::explain::emitted::parse_emitted(generic).expect("parses");
+    assert!(
+        windjammer::ir::explain::moves::moves(&file).is_empty(),
+        "a type parameter may be `Copy`"
+    );
+}
+
+/// A value's type is read from what made it: the declared result of a std function or method, a macro, a field, or a
+/// literal; a method of the program's own is not the std one of that name.
+#[test]
+fn the_type_of_a_value_comes_from_the_declaration_of_what_made_it() {
+    let own = "struct Meter { v: i64, unit: String }\nimpl Meter { fn to_string(&self) -> i64 { self.v } }\nstruct Plain { name: String }\n";
+    let moved = |init: &str| {
+        let rust = format!("{own}\nfn f(m: Meter, p: Plain, s: &str, u: Foreign) {{\n    let a = {init};\n    let b = a;\n    show(&a, &b);\n}}\n");
+        let file = windjammer::ir::explain::emitted::parse_emitted(&rust).expect("parses");
+        windjammer::ir::explain::moves::moves(&file)
+            .iter()
+            .any(|m| m.var == "a")
+    };
+    for text in [
+        "String::new()",
+        "String::from(s)",
+        "format!(\"{}\", s)",
+        "\"x\".to_string()",
+        "s.to_string()",
+        "p.name.to_string()",
+        "p.to_string()",
+        "5.to_string()",
+        "vec![1, 2]",
+        "Vec::new()",
+        "Vec::with_capacity(4)",
+        "Plain { name: String::new() }",
+    ] {
+        assert!(moved(text), "`{text}` is a value that moves");
+    }
+    for number in [
+        "m.to_string()",
+        "String::len(s)",
+        "Vec::len(&v)",
+        "s.len()",
+        "u.to_string()",
+        "5",
+    ] {
+        assert!(!moved(number), "`{number}` is not known to move");
     }
 }
 

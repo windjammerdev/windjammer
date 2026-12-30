@@ -11,7 +11,7 @@
 //!
 //! Each is reported only when `v` is read again before anything reassigns it. A move inside a loop of a
 //! value declared outside it counts as read again (class c, the next iteration). Precision first: a value
-//! whose type the emitted code does not spell, or which might be `Copy`, is not reported.
+//! whose type no declaration gives (`emitted_types`), or which might be `Copy`, is not reported.
 
 use super::calls::find_callee;
 use super::emitted::{ArgForm, EmittedFile, EmittedFn, EmittedMode};
@@ -55,11 +55,9 @@ pub fn moves(file: &EmittedFile) -> Vec<Move> {
             // a method is the receiver type's own (`HashMap::get` is not a user `get`): resolved by the type of a
             // bare receiver the emitted code spells; anything else is not resolved
             let callee = if call.is_method {
-                let recv_ty = call.receiver.as_ref().and_then(|r| r.root.as_deref()).and_then(|v| match v {
-                    "self" => name.split_once("::").map(|(t, _)| t.to_string()),
-                    v => var_type(f, v),
-                });
-                recv_ty.and_then(|t| file.fns.get(&format!("{t}::{}", call.callee)))
+                call.receiver_type
+                    .declared()
+                    .and_then(|t| file.fns.get(&format!("{t}::{}", call.callee)))
             } else {
                 find_callee(file, &call.callee, false)
             };
@@ -68,7 +66,7 @@ pub fn moves(file: &EmittedFile) -> Vec<Move> {
                 if let Some(var) = &recv.root {
                     let by_value = callee.params.first().is_some_and(|p| p.name == "self" && p.mode == EmittedMode::Owned);
                     let ty = callee.name.rsplit_once("::").map(|(t, _)| t).unwrap_or("");
-                    if by_value && owned_local(f, var) && !file.copy_types.contains(ty) {
+                    if by_value && owned_local(f, var) && !file.types.copy_types.contains(ty) {
                         push(var, recv.seq, recv.loop_depth, MoveKind::Receiver { method: callee.name.clone() });
                     }
                 }
@@ -78,26 +76,41 @@ pub fn moves(file: &EmittedFile) -> Vec<Move> {
             let skip_self = call.is_method && callee.params.first().is_some_and(|p| p.name == "self");
             for (a, formal) in call.args.iter().zip(callee.params.iter().skip(usize::from(skip_self))) {
                 let Some(var) = &a.root else { continue };
-                if a.form == ArgForm::Bare && formal.mode == EmittedMode::Owned && owned_local(f, var) && moves_type(file, &formal.ty) {
-                    push(var, a.seq, a.loop_depth, MoveKind::Argument { callee: callee.name.clone() });
+                if a.form == ArgForm::Bare
+                    && formal.mode == EmittedMode::Owned
+                    && owned_local(f, var)
+                    && file.types.moves(&formal.ty)
+                {
+                    push(
+                        var,
+                        a.seq,
+                        a.loop_depth,
+                        MoveKind::Argument {
+                            callee: callee.name.clone(),
+                        },
+                    );
                 }
             }
         }
         for l in &f.lets {
             // b'. `let to = var` of a value whose type is spelled and not Copy
-            for (var, seq, depth) in &l.moved_from {
-                if owned_local(f, var) && var_type(f, var).is_some_and(|t| moves_type(file, &t)) {
-                    push(var, *seq, *depth, MoveKind::Let { to: l.name.clone() });
+            for t in &l.moved_from {
+                if owned_local(f, &t.var) && file.types.moves(&t.ty) {
+                    push(
+                        &t.var,
+                        t.seq,
+                        t.loop_depth,
+                        MoveKind::Let { to: l.name.clone() },
+                    );
                 }
             }
             // d. `let to = var.field` of a field whose type is not Copy, then `var` used whole
-            if let Some((var, field, seq, depth)) = &l.field_from {
-                let fty = var_type(f, var).and_then(|t| file.struct_fields.get(&t)).and_then(|fs| fs.get(field)).cloned();
-                if owned_local(f, var) && fty.is_some_and(|t| moves_type(file, &t)) {
-                    if let Some(in_loop) = whole_read_after(f, var, *seq, *depth) {
+            if let Some((t, field)) = &l.field_from {
+                if owned_local(f, &t.var) && file.types.moves(&t.ty) {
+                    if let Some(in_loop) = whole_read_after(f, &t.var, t.seq, t.loop_depth) {
                         partial.push(Move {
                             function: name.clone(),
-                            var: var.clone(),
+                            var: t.var.clone(),
                             kind: MoveKind::Field { field: field.clone(), to: l.name.clone() },
                             in_loop,
                         });
@@ -114,30 +127,6 @@ pub fn moves(file: &EmittedFile) -> Vec<Move> {
 /// reborrowed).
 fn owned_local(f: &EmittedFn, var: &str) -> bool {
     var != "self" && f.decl_depth.contains_key(var) && f.params.iter().find(|p| p.name == var).is_none_or(|p| p.mode == EmittedMode::Owned)
-}
-
-/// The type of `var` in `f` when the emitted code spells it (a parameter's, a `let`'s), without generics.
-fn var_type(f: &EmittedFn, var: &str) -> Option<String> {
-    let t = match f.params.iter().find(|p| p.name == var) {
-        Some(p) => Some(p.ty.replace(' ', "")),
-        None => f.lets.iter().rev().find(|l| l.name == var).and_then(|l| l.ty.clone()),
-    }?;
-    Some(t.split('<').next().unwrap_or(&t).to_string())
-}
-
-/// A value of the emitted type `ty` moves (is not `Copy`): only types known to move are reported. Generic
-/// parameters, closures and anything not recognized count as possibly `Copy`.
-fn moves_type(file: &EmittedFile, ty: &str) -> bool {
-    let t = ty.replace(' ', "");
-    let head = t.split('<').next().unwrap_or(&t);
-    match head {
-        "String" | "Vec" | "HashMap" | "HashSet" | "BTreeMap" | "BTreeSet" | "VecDeque" | "Box" | "Rc" | "Arc" => true,
-        "Option" => {
-            let inner = t.strip_prefix("Option<").and_then(|r| r.strip_suffix('>')).unwrap_or("");
-            moves_type(file, inner)
-        }
-        _ => file.struct_fields.contains_key(head) && !file.copy_types.contains(head),
-    }
 }
 
 /// `var` is read after the move at `seq` before anything assigns it again: `Some(in_loop)`. A later

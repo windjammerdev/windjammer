@@ -11,6 +11,7 @@ use crate::analyzer::{AnalyzedFunction, OwnershipMode};
 use crate::ir::constraint_gen::FunctionConstraints;
 use crate::ir::constraints::{Constraint, ConstraintOrigin, ConstraintSet, ConstraintVar};
 use crate::ir::node::IrFunction;
+use crate::ir::pipeline::OwnershipStage;
 use crate::ir::safety_type::{BaseType, OwnedType};
 use crate::ir::solver::Solver;
 use crate::parser::OwnershipHint;
@@ -135,7 +136,12 @@ fn kind_label(c: &Constraint) -> Option<(&'static str, ConstraintVar)> {
     }
 }
 
-fn reason_from(o: Option<&ConstraintOrigin>, fallback: &str) -> (String, String, Option<usize>, Option<usize>) {
+/// The rule, detail and position of a constraint. `kind` says what an untagged one constrains: a constraint without an
+/// origin is reported as such, no rule is assumed for it.
+fn reason_from(
+    o: Option<&ConstraintOrigin>,
+    kind: &str,
+) -> (String, String, Option<usize>, Option<usize>) {
     match o {
         Some(o) => (
             o.rule.to_string(),
@@ -143,7 +149,12 @@ fn reason_from(o: Option<&ConstraintOrigin>, fallback: &str) -> (String, String,
             o.at.map(|a| a.0),
             o.at.map(|a| crate::source_map::display_column(a.1)),
         ),
-        None => ("UNTAGGED".into(), fallback.into(), None, None),
+        None => (
+            "UNTAGGED".into(),
+            format!("untagged {kind} constraint"),
+            None,
+            None,
+        ),
     }
 }
 
@@ -182,10 +193,12 @@ pub fn param_reports(
             .ownership_trail
             .get(name)
             .map(|t| {
-                t.iter()
-                    .skip_while(|(stage, _)| *stage != "solver")
-                    .skip(1)
-                    .map(|(stage, _)| *stage)
+                // by the pipeline's order, not by what follows a `solver` entry: the trail has none when the solver
+                // agreed with the seed
+                OwnershipStage::Solver
+                    .later()
+                    .map(OwnershipStage::name)
+                    .filter(|later| t.iter().any(|(stage, _)| stage == later))
                     .collect()
             })
             .unwrap_or_default();
@@ -212,7 +225,7 @@ pub fn param_reports(
                     !matches!(k, Constraint::OwnershipIs(..)) || j == i
                 });
                 let reaches = solver_mode(&only_this, v) == Some(label);
-                let (rule, detail, line, col) = reason_from(o, "untagged ownership constraint");
+                let (rule, detail, line, col) = reason_from(o, "ownership");
                 reasons.push(Reason {
                     rule,
                     detail,
@@ -319,7 +332,7 @@ pub fn local_reports(
         for (c, o) in fc.constraints.iter_with_origin() {
             if let Constraint::TypeIs(v, b) = c {
                 if classes.find(v.0) == class {
-                    let (rule, detail, line, col) = reason_from(o, "untagged type constraint");
+                    let (rule, detail, line, col) = reason_from(o, "type");
                     reasons.push(Reason {
                         rule,
                         detail,
@@ -379,7 +392,7 @@ pub fn clone_reports(
         for (c, o) in fc.constraints.iter_with_origin() {
             if let Constraint::NeedsClone(v) = c {
                 if *v == var {
-                    let (rule, detail, line, col) = reason_from(o, "untagged clone constraint");
+                    let (rule, detail, line, col) = reason_from(o, "clone");
                     reasons.push(Reason {
                         rule,
                         detail,
@@ -457,6 +470,94 @@ pub fn clone_reports(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// The report of `f`'s only parameter, with the trail the pipeline recorded replaced by `trail`.
+    fn report_with_trail(trail: &[(OwnershipStage, OwnedType)]) -> ParamReport {
+        let src = "struct P { x: int }\nfn f(p: P) { p.x = 1 }\n";
+        let program =
+            crate::parser::Parser::new(crate::lexer::Lexer::new(src).tokenize_with_locations())
+                .parse()
+                .unwrap();
+        let (analyzed, registry, _) = crate::analyzer::Analyzer::new()
+            .analyze_program(&program)
+            .unwrap();
+        let mut ir_fn = crate::ir::IrPipeline::new()
+            .lower_to_ir(&analyzed, &registry, None)
+            .functions
+            .remove(0);
+        ir_fn.ownership_trail.insert(
+            "p".into(),
+            trail.iter().map(|(s, o)| (s.name(), o.clone())).collect(),
+        );
+        let fc = crate::ir::constraint_gen::generate_constraints_with_fields(
+            &analyzed[0],
+            Some(&registry),
+            None,
+        );
+        // the generated program takes `p` by value, so the stages differ and the finding is there
+        let emitted =
+            crate::ir::explain::emitted::parse_emitted("struct P { x: i64 } fn f(p: P) {}")
+                .unwrap();
+        param_reports(&analyzed[0], &fc, &ir_fn, emitted.fns.get("f")).remove(0)
+    }
+
+    /// The trail has no `solver` entry when the solver agreed with the analyzer's seed. A later stage that then changed
+    /// the mode is still named as the one that overrode it.
+    #[test]
+    fn a_stage_after_a_solver_that_agreed_with_the_seed_is_reported() {
+        let borrowed = || OwnedType::MutRef(crate::ir::safety_type::Region::fresh(0));
+        let by = |r: &ParamReport| {
+            let f = r
+                .findings
+                .iter()
+                .find(|f| f.id == "D-OWN-STAGES")
+                .expect("the stages differ");
+            f.message
+                .split_once(" (overridden after the solver by ")
+                .map(|(_, by)| by.trim_end_matches(')').to_string())
+        };
+        use OwnershipStage::{AnalyzerSeed, RetainMutated, Solver};
+        let later = Some(RetainMutated.name().to_string());
+        assert_eq!(
+            by(&report_with_trail(&[
+                (AnalyzerSeed, OwnedType::Owned),
+                (RetainMutated, borrowed())
+            ])),
+            later
+        );
+        assert_eq!(
+            by(&report_with_trail(&[
+                (AnalyzerSeed, borrowed()),
+                (Solver, OwnedType::Owned),
+                (RetainMutated, borrowed())
+            ])),
+            later
+        );
+        assert_eq!(
+            by(&report_with_trail(&[
+                (AnalyzerSeed, OwnedType::Owned),
+                (Solver, borrowed())
+            ])),
+            None
+        );
+        assert_eq!(by(&report_with_trail(&[(AnalyzerSeed, borrowed())])), None);
+    }
+
+    /// A constraint nobody tagged with a rule is reported as untagged, with what it constrains.
+    #[test]
+    fn a_constraint_without_an_origin_names_no_rule() {
+        assert_eq!(
+            reason_from(None, "type"),
+            (
+                "UNTAGGED".to_string(),
+                "untagged type constraint".to_string(),
+                None,
+                None
+            )
+        );
+    }
+
     /// The meter compares types, not spellings: a user type inside a `Vec` agrees with its Rust spelling, a
     /// different width does not.
     #[test]

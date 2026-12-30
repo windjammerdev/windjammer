@@ -1,0 +1,10 @@
+// The program's own `Box` holds two numbers, so the compiler makes it `Copy`: `b` may be read after `let c = b`.
+struct Box { w: int, h: int }
+
+fn area(b: Box) -> int { b.w * b.h }
+
+fn main() {
+    let b = Box { w: 2, h: 3 }
+    let c = b
+    println("${area(b)} ${area(c)}")
+}

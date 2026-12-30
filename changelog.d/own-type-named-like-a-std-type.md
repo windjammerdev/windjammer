@@ -1,0 +1,2 @@
+### Fixed
+- **`wj check` no longer refuses a program because its own type is called `Box`, `Rc`, `Arc` or another std name.** A `Copy` struct with such a name was reported as used after a move (WJ0007) although the program builds and runs; so were a number made by a std function (`String::len(s)`) and a value whose name is bound again later to another type. What a type is now comes from the program's own declarations and imports, then from the types `std/rust_core.wji` declares.

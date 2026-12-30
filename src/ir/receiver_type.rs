@@ -61,18 +61,19 @@ pub(crate) fn infer_receiver_type<'ast>(
             .and_then(|fields| fields.get(field.as_str()))
             .cloned()
         }
-        Expression::Index { object: inner, .. } => element_type(&infer_receiver_type(inner, func, struct_field_types)?),
+        Expression::Index { object: inner, .. } => {
+            element_type(&infer_receiver_type(inner, func, struct_field_types)?).cloned()
+        }
         _ => None,
     }
 }
 
 /// Element type of an indexable sequence (`Vec<T>`, `[T; N]`, through references).
-fn element_type(ty: &Type) -> Option<Type> {
+pub(crate) fn element_type(ty: &Type) -> Option<&Type> {
     match ty {
-        Type::Vec(e) | Type::Array(e, _) => Some((**e).clone()),
-        Type::Parameterized(name, args) if strip_generics(name) == "Vec" && args.len() == 1 => Some(args[0].clone()),
+        Type::Array(e, _) => Some(e),
         Type::Reference(inner) | Type::MutableReference(inner) => element_type(inner),
-        _ => None,
+        _ => ty.vec_element_type(),
     }
 }
 
@@ -120,6 +121,32 @@ fn collect_lets<'a, 'ast>(
                 collect_lets(body, name, out)
             }
             _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_element_type_is_read_from_the_type_whatever_spelling_built_it() {
+        let int = || Box::new(Type::Int);
+        let list = Type::Parameterized("Vec".into(), vec![Type::Int]);
+        for t in [
+            Type::Vec(int()),
+            Type::Array(int(), 3),
+            list,
+            Type::Reference(Box::new(Type::Vec(int()))),
+        ] {
+            assert_eq!(element_type(&t), Some(&Type::Int), "{t:?}");
+        }
+        for t in [
+            Type::Option(int()),
+            Type::Parameterized("Vector".into(), vec![Type::Int]),
+            Type::Custom("Vec".into()),
+        ] {
+            assert_eq!(element_type(&t), None, "{t:?}");
         }
     }
 }

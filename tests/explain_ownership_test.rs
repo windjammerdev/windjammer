@@ -85,6 +85,39 @@ fn emitted_rust_fills_columns_and_flags_last_use_clone() {
     assert_eq!(take.emitted.as_deref(), Some("owned"));
 }
 
+/// `to_string` in the report is text made of the value. A method of the program's own with that name is any other call,
+/// and so is one on a value whose type the generated code does not say.
+#[test]
+fn an_argument_is_reported_as_made_into_text_only_by_the_std_method() {
+    let src = "struct Meter { v: int }\nimpl Meter { fn to_string(self) -> int { self.v } }\nfn show(n: int) {}\nfn say(s: string) {}\nfn main() {}\n";
+    let emitted = "struct Meter { v: i64 }\nstruct Name { text: String }\nimpl Meter { fn to_string(&self) -> i64 { self.v } }\nfn show(n: i64) {}\nfn say(s: String) {}\n\
+        fn main() { let m = Meter { v: 1 }; let n = Name { text: String::new() }; let u = other();\n\
+        say(\"a\".to_string()); say(5.to_string()); say(n.text.to_string()); say(n.to_string()); show(m.to_string()); say(u.to_string()); for w in [\"a\", \"b\"] { say(w.to_string()) } }\n";
+    let o = ExplainOptions {
+        emitted_rust: Some(emitted.into()),
+        only_fn: Some("main".into()),
+    };
+    let r = explain_source(src, "t.wj", &o).unwrap();
+    let forms: Vec<&str> = r.functions[0]
+        .calls
+        .iter()
+        .flat_map(|c| &c.args)
+        .map(|a| a.form.as_str())
+        .collect();
+    assert_eq!(
+        forms,
+        [
+            "to_string",
+            "to_string",
+            "to_string",
+            "to_string",
+            "expr",
+            "expr",
+            "to_string"
+        ]
+    );
+}
+
 #[test]
 fn json_has_stable_top_level_shape() {
     let r = explain("struct P { x: int }\nfn bump(p: P) { p.x = 1 }\n");

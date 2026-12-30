@@ -160,6 +160,12 @@ pub trait Vec<T> {
 pub fn parse(text: string) -> Result<Value, string>
 ```
 
+A trait of `std/rust_core.wji` also says which Rust type it declares: `@rustc(path = "std::option::Option", prelude = "yes",
+copy = "arguments")`. `copy` is `always`, `never` or `arguments` (when its type arguments are `Copy`), `prelude` means Rust knows
+the name without a `use`, and `lent_as` is the type a borrow is written as (`str`). It is not a lowering rule: a reader of
+generated Rust looks a type up by its path here, so a program's own `struct Box` is never taken for the pointer
+(`src/stdlib_surface/rust_types.rs`). `tests/core_surface_rustc_test.rs` checks every one against rustc.
+
 Per target (`rust`, `js`, `go`; `ts` inherits `js` unless it has its own decorator), exactly one of:
 
 - `emit = "<template>"`, optionally several with `when = "<guard>"`, first match wins, the last has no guard;

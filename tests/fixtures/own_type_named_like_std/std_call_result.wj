@@ -1,0 +1,7 @@
+// `String::len` gives a number, not a `String`: `n` may be read after `let a = n`.
+fn main() {
+    let s = "abc"
+    let n = String::len(s)
+    let a = n
+    println("${n} ${a}")
+}
