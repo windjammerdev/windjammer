@@ -296,11 +296,27 @@ impl<'a> Collected<'a> {
             return Vec::new();
         };
         let first_ns = if rest.is_empty() { ns } else { Ns::Type };
+        // The head is being looked up already in a scope that declares an item of that name (the root's `mod c` while
+        // the root's own `use c::c` is resolved): the lookup in progress answers with that item, so this path, which
+        // starts at its own binding, names nothing more. It is no outside crate `c`: taking it for one made a
+        // sibling's `use c::c` resolve to `c::c::c::c`. Without such an item (`use log::log`) the head stays outside.
+        let declared_in_progress = |m: DefId, guard: &Guard| {
+            guard.seen.contains(&(m, first.clone(), first_ns))
+                && self.modules[&m]
+                    .items
+                    .get(first)
+                    .is_some_and(|ds| ds.iter().any(|d| accepts(self.defs.get(*d), first_ns)))
+        };
+        let mut cycle = declared_in_progress(module, guard);
         let mut cur = self.lookup_in_module(module, first, first_ns, guard);
         if cur.is_empty() && module != self.root {
+            cycle |= declared_in_progress(self.root, guard);
             cur = self.lookup_in_module(self.root, first, first_ns, guard);
         }
         if cur.is_empty() {
+            if cycle && !rest.is_empty() {
+                return Vec::new();
+            }
             return vec![Found::External(segs.to_vec())];
         }
         // a path written from `crate`/`self`/`super` names the program's own modules: a glob of a module outside the
