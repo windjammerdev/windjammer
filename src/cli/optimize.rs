@@ -138,3 +138,14 @@ pub fn explain(file: &Path, only: Option<&str>, json: bool) -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clones_are_counted() {
+        assert_eq!(clones("a.b.c"), 0);
+        assert_eq!(clones("f(a.clone(), b.clone().clone())"), 3);
+    }
+}
