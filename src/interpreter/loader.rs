@@ -355,3 +355,33 @@ impl Interpreter {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interpreter::value::Value;
+
+    /// One syntax tree registered in two modules that import different functions under one name: a call site belongs to
+    /// the module it runs in, whichever of them warmed the call cache.
+    #[test]
+    fn a_call_site_shared_by_two_modules_keeps_each_modules_import() {
+        let defs = "mod a { pub fn f() -> int { 1 } }\nmod b { pub fn f() -> int { 2 } }\nmod x { use crate::a::f }\nmod y { use crate::b::f }\nfn main() {}\n";
+        let mut it = Interpreter::new_capturing();
+        let defs = it.retain_program(parse_source(defs, "defs.wj").expect("parses"));
+        let body =
+            it.retain_program(parse_source("fn go() -> int { f() }\n", "body.wj").expect("parses"));
+        it.load_program(0, defs).expect("loads");
+        let (x, y) = (it.modules[0].children["x"], it.modules[0].children["y"]);
+        for m in [x, y] {
+            it.register_items(m, &body.items).expect("registers");
+        }
+        let mut go = |m: usize| {
+            let f = it.modules[m].funcs["go"].clone();
+            match it.call_func(&f, vec![], None) {
+                Ok(Value::Int(n, _)) => n,
+                _ => panic!("an integer"),
+            }
+        };
+        assert_eq!([go(x), go(y), go(x), go(y)], [1, 2, 1, 2]);
+    }
+}

@@ -152,6 +152,13 @@ impl Interpreter {
                 _ => {}
             }
         }
+        // call sites and constant paths remember what they resolved to (`eval_call`, `eval_path_value`): a swap replaced
+        // the definitions they point at. Clearing the constants is a precaution: a reload changes no builtin constant
+        self.call_cache.clear();
+        self.import_call_cache.clear();
+        self.const_path_cache.clear();
+        // and a compiled body holds the functions it calls (`resolved/expr.rs`): compiled again on its next call
+        self.compiled.clear();
         if restart {
             eprintln!("[wj hot] {}: signatures or types changed; bodies swapped where shapes match, restart (`wj run --watch`) to apply the rest", file.display());
         }
@@ -295,6 +302,84 @@ mod tests {
             std::fs::write(&b, module("50")).unwrap();
             it.reload_file(&b);
             assert_eq!(all(&mut it), 2_003_051);
+        });
+    }
+
+    /// A frame that is still running when its own file is reloaded keeps its old body; the calls that body has already
+    /// made to functions of the same module must reach the new ones. The tree walker: a compiled caller binds its callee
+    /// when it is compiled, not through `call_cache`.
+    #[test]
+    fn a_running_body_calls_the_reloaded_functions_of_its_module() {
+        in_a_big_stack(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let main = |k: i32| {
+                format!("use std::cmp::Ordering\n\nfn helper(n: int) -> int {{\n    n + {k}\n}}\n\nfn go(n: int) -> int {{\n    if 1.cmp(2) == Ordering::Less {{ helper(n) }} else {{ 0 }}\n}}\n\nfn main() {{\n    println(\"${{go(1)}}\")\n}}\n")
+            };
+            std::fs::write(dir.path().join("main.wj"), main(1)).unwrap();
+            let mut it = Interpreter::new_capturing();
+            it.load_program_at(&dir.path().join("main.wj"))
+                .expect("load");
+            let go = it.modules[0].funcs.get("go").cloned().expect("function");
+            let call = |it: &mut Interpreter| {
+                int(it.call_func(
+                    &go,
+                    vec![Value::Int(10, crate::interpreter::int::IntTy::I64)],
+                    None,
+                ))
+            };
+            assert_eq!((call(&mut it), call(&mut it)), (11, 11));
+            assert!(!it.const_path_cache.is_empty(), "the path was cached");
+            let file = it.modules[0].file.clone();
+            std::fs::write(&file, main(100)).unwrap();
+            it.reload_file(&file);
+            assert!(
+                it.const_path_cache.is_empty(),
+                "a reload keeps no cached constant path"
+            );
+            assert_eq!(call(&mut it), 110);
+        });
+    }
+
+    /// A call site that resolved a function brought in by `use` (or one of the module's own) must see an edit of that
+    /// function's file: the per-site caches are dropped by the reload, not kept pointing at the replaced body. Both engines.
+    #[test]
+    fn a_reload_reaches_call_sites_that_already_resolved() {
+        in_a_big_stack(|| {
+            for resolved in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let step = |k: i32| format!("pub fn step(n: int) -> int {{\n    n + {k}\n}}\n");
+                let main = "use step::step\n\nfn go(n: int) -> int {\n    step(n)\n}\n\nfn qualified(n: int) -> int {\n    step::step(n)\n}\n\nfn main() {\n    println(\"${go(1)}\")\n}\n";
+                std::fs::write(dir.path().join("main.wj"), main).unwrap();
+                std::fs::write(dir.path().join("step.wj"), step(1)).unwrap();
+                let mut it = Interpreter::new_capturing();
+                it.set_engine_resolved(resolved);
+                it.load_program_at(&dir.path().join("main.wj"))
+                    .expect("load");
+                let call = |it: &mut Interpreter, name: &str| {
+                    let f = it.modules[0].funcs.get(name).cloned().expect("function");
+                    int(it.call_func(
+                        &f,
+                        vec![Value::Int(10, crate::interpreter::int::IntTy::I64)],
+                        None,
+                    ))
+                };
+                for _ in 0..3 {
+                    assert_eq!((call(&mut it, "go"), call(&mut it, "qualified")), (11, 11));
+                }
+                let file = it
+                    .modules
+                    .iter()
+                    .map(|m| m.file.clone())
+                    .find(|f| f.ends_with("step.wj"))
+                    .expect("module step");
+                std::fs::write(&file, step(100)).unwrap();
+                it.reload_file(&file);
+                assert_eq!(
+                (call(&mut it, "go"), call(&mut it, "qualified")),
+                (110, 110),
+                "the imported call and the qualified call both run the new body, resolved engine: {resolved}"
+            );
+            }
         });
     }
 }

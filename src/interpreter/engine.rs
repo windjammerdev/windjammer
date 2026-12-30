@@ -178,7 +178,22 @@ pub struct Interpreter {
     pub(crate) globals: HashMap<(usize, String), Slot>,
     pub(crate) scope: Scope,
     /// Call-site cache: call expression address -> the module function it resolved to.
-    pub(crate) call_cache: HashMap<usize, Rc<FuncDef>, std::hash::BuildHasherDefault<super::fasthash::AddrHasher>>,
+    pub(crate) call_cache:
+        HashMap<usize, Rc<FuncDef>, std::hash::BuildHasherDefault<super::fasthash::AddrHasher>>,
+    /// Call-site cache for a plain call of a function from another module (`use crate::f`): address -> (the module the
+    /// call ran in, function). An entry only answers for its own module.
+    pub(crate) import_call_cache: HashMap<
+        usize,
+        (usize, Rc<FuncDef>),
+        std::hash::BuildHasherDefault<super::fasthash::AddrHasher>,
+    >,
+    /// Path expressions that name a builtin constant (`Ordering::Relaxed`): name -> (module, value). Resolving
+    /// such a path walks imports and aliases on every evaluation; the answer only changes when definitions do.
+    pub(crate) const_path_cache: HashMap<
+        Box<str>,
+        (usize, Value),
+        std::hash::BuildHasherDefault<super::fasthash::AddrHasher>,
+    >,
     /// Recycled variable vectors of finished frames.
     pub(crate) vec_pool: Vec<Vec<(&'static str, Slot)>>,
     /// `--engine=resolved`: run compiled functions where possible (see `resolved/`).
@@ -391,6 +406,8 @@ impl Interpreter {
             globals: HashMap::new(),
             scope: Scope::new(0),
             call_cache: HashMap::default(),
+            import_call_cache: HashMap::default(),
+            const_path_cache: HashMap::default(),
             vec_pool: Vec::new(),
             engine_resolved: false,
             compiled: HashMap::default(),
@@ -791,6 +808,10 @@ pub(crate) struct FastHits {
     pub(crate) fnunit: u64,
     /// Loop units compiled with a call statement inlined (`WJ_JIT_INLINE_STEP`, `jit/inline_step.rs`).
     pub(crate) stepinline: u64,
+    /// Call sites compiled to a function that a `use` brought in from another module (`resolved/expr.rs`).
+    pub(crate) importcall: u64,
+    /// Method call sites compiled with a field of a local as the receiver (`resolved/method.rs`).
+    pub(crate) fieldrecv: u64,
     /// Loop units that inline a pure helper call in expression position (`jit/inline_pure.rs`).
     pub(crate) inlinepure: u64,
     /// Loop units with a counter increment lowered without its overflow check (`jit/ovf_elide.rs`).
@@ -861,7 +882,7 @@ macro_rules! fast_hits_counters {
         const _: () = assert!(std::mem::size_of::<FastHits>() == 8 * [$(stringify!($f)),*].len(), "a FastHits counter is missing from fast_hits_counters!");
     };
 }
-fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide jitcalls jitreuse);
+fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect importcall fieldrecv inlinepure inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide jitcalls jitreuse);
 
 /// What the resolved engine left to the tree walker, counted (`WJ_JIT_DEBUG` prints it with [`Fallbacks`]).
 #[derive(Default, Debug, Clone, Copy)]
