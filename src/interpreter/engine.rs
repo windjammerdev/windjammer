@@ -141,22 +141,7 @@ impl Scope {
     }
 }
 
-/// Origin of the monotonic clock. The browser host (wasm32, ADR-0034) has no clock and always runs with deterministic
-/// time, so its epoch is never read.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) type Epoch = std::time::Instant;
-#[cfg(target_arch = "wasm32")]
-#[derive(Clone, Copy)]
-pub(crate) struct Epoch;
-#[cfg(target_arch = "wasm32")]
-impl Epoch {
-    pub(crate) fn now() -> Epoch {
-        Epoch
-    }
-    pub(crate) fn elapsed(&self) -> std::time::Duration {
-        std::time::Duration::ZERO
-    }
-}
+pub(crate) use crate::platform::Epoch;
 
 pub struct Interpreter {
     // SAFETY note for `retained`: it is declared last, so it is dropped after every field that holds `&'static` AST
