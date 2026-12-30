@@ -90,6 +90,10 @@ pub enum Import {
     /// A name that is both a module and a value (`pub use version::version` next to `mod version`):
     /// the module for paths (`version::f`), the item `name` of `module` for a bare use.
     Both(usize, usize, String),
+    /// An enum variant (`use Color::Red`), by its declaration: the enum's key and the variant's index. It is never
+    /// looked up again by name in the importing module, where the import itself may hold that name (`use C::C` next
+    /// to `enum C { C(int) }` binds `C`).
+    Variant(String, usize),
 }
 
 pub struct Module {

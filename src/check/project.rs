@@ -256,16 +256,43 @@ fn extension_call_diagnostics(
 /// `use state_model` where nothing is named `state_model`: no module of the program, no module file beside the
 /// importing file or in the package, no standard-library module, no declared dependency. (A qualified `use
 /// axum::Router` can name a Rust crate the program's `wj.toml` does not list; a bare module import cannot.)
-fn missing_module_imports(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, r: &resolve::ResolvedProgram<'_>, base: &Path, out: &mut Vec<Diagnostic>) {
+fn missing_module_imports(
+    root: &Path,
+    parsed: &[&Parsed],
+    by_file: &HashMap<String, &Parsed>,
+    r: &resolve::ResolvedProgram<'_>,
+    base: &Path,
+    out: &mut Vec<Diagnostic>,
+) {
     let deps = manifest_deps(root);
-    let mut modules: Vec<String> = r.defs().iter().filter(|d| matches!(d.kind, DefKind::Module)).map(|d| d.name.clone()).filter(|n| !n.is_empty()).collect();
+    let mut modules: Vec<String> = r
+        .defs()
+        .iter()
+        .filter(|d| matches!(d.kind, DefKind::Module))
+        .map(|d| d.name.clone())
+        .filter(|n| !n.is_empty())
+        .collect();
     modules.sort();
     modules.dedup();
-    let on_disk = |dir: &Path, name: &str| dir.join(format!("{name}.wj")).is_file() || dir.join(name).join("mod.wj").is_file() || dir.join(name).is_dir();
-    for scope in r.collected.modules.values() {
-        for u in &scope.uses {
-            let [head] = u.segments.as_slice() else { continue };
+    let on_disk = |dir: &Path, name: &str| {
+        dir.join(format!("{name}.wj")).is_file()
+            || dir.join(name).join("mod.wj").is_file()
+            || dir.join(name).is_dir()
+    };
+    for (mdef, scope) in &r.collected.modules {
+        for (index, u) in scope.uses.iter().enumerate() {
+            let [head] = u.segments.as_slice() else {
+                continue;
+            };
             let Some(loc) = &u.location else { continue };
+            // `use Color::*` of an enum declared here is not a missing module: decided by the kind of the declarations
+            // the glob's head names in the type namespace. Any other kind (`use P::*` of a struct, `use helper` of a
+            // fn, a non-glob `use C` of an enum) is still refused.
+            if matches!(u.binding, resolve::Binding::Glob)
+                && glob_of_enum_or_module(r, *mdef, index)
+            {
+                continue;
+            }
             let known = matches!(head.as_str(), "self" | "super" | "crate")
                 || super::semantic::is_std_name(head)
                 || STD_LIKE_HEADS.contains(&head.as_str())
@@ -277,7 +304,10 @@ fn missing_module_imports(root: &Path, parsed: &[&Parsed], by_file: &HashMap<Str
             if known {
                 continue;
             }
-            let mut d = Diagnostic::error("WJ0006", format!("unresolved import `{head}`: no module named `{head}`"));
+            let mut d = Diagnostic::error(
+                "WJ0006",
+                format!("unresolved import `{head}`: no module named `{head}`"),
+            );
             if let Some(p) = by_file.get(loc.file.to_string_lossy().as_ref()) {
                 let ix = SourceIndex::new(p.file.clone(), &p.text);
                 let sl = Some(loc.clone());
@@ -302,6 +332,25 @@ fn missing_module_imports(root: &Path, parsed: &[&Parsed], by_file: &HashMap<Str
     }
     // `std::caps` (internal) under any spelling, here or in a dependency; `use std::<name>` std does not have
     super::internal_std::run(root, parsed, true, out);
+}
+
+/// The glob `use` at `index` of `module` names, in the type namespace, only enums or modules of the program (at
+/// least one): its head is a declaration it can take names from.
+fn glob_of_enum_or_module(
+    r: &resolve::ResolvedProgram<'_>,
+    module: resolve::DefId,
+    index: usize,
+) -> bool {
+    let found = r
+        .collected
+        .resolve_own_use_in(module, index, resolve::Ns::Type);
+    !found.is_empty()
+        && found.iter().all(|f| match f {
+            resolve::Found::Def(d) => {
+                matches!(r.defs().get(*d).kind, DefKind::Enum | DefKind::Module)
+            }
+            resolve::Found::External(_) => false,
+        })
 }
 
 /// Only the unresolved bare module imports of the program at these files (`wj build` and `wj run` stop on them).
