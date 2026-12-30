@@ -144,6 +144,18 @@ pub(crate) fn manifest_dir(start: &Path) -> Option<PathBuf> {
     None
 }
 
+/// `[run] working-directory` of the project of `entry` (the default when it has no manifest or no `[run]`).
+pub(crate) fn run_working_directory(
+    entry: &Path,
+) -> Result<crate::ir::effect_facts::WorkingDirectory, String> {
+    let Some(d) = manifest_dir(entry) else {
+        return Ok(Default::default());
+    };
+    let text = std::fs::read_to_string(d.join("wj.toml"))
+        .map_err(|e| format!("cannot read wj.toml: {e}"))?;
+    crate::ir::effect_facts::run_dir::from_manifest_text(&text)
+}
+
 /// What a run of `entry` may do:
 /// * `--sandbox` / `--allow` / a `[capabilities]` table: exactly that grant, enforced (dependencies get their own
 ///   grants from `[capabilities.dependencies.NAME]` and `.wj-capabilities.lock`);
@@ -173,6 +185,7 @@ pub fn gate_for_run(entry: &Path, sandbox: bool, allow: &[String], allow_network
         deps: BTreeMap::new(),
         default_dep: Grant::sandbox(&root),
         enforce_deps: false,
+        working_directory: Default::default(),
     });
     if let Some(app) = grants.app.as_mut() {
         for a in allow {

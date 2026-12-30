@@ -27,6 +27,11 @@ env.read = ["*"]
 # ci.wj selftest hc1 points GIT_CONFIG_GLOBAL at a hostile config around one gate call (the gates must ignore it)
 env.write = ["GIT_CONFIG_GLOBAL"]
 
+# A relative path in a script (an argument such as `changelog.d`, an `--out` default) means the directory the script was
+# launched from, normally the repository root, not this directory.
+[run]
+working-directory = "launch"
+
 # Packages get their own, narrower grants.
 [capabilities.dependencies.wj_fs_walk]
 fs.read = ["./**", "../../**", "/tmp/**", "$TMP/**"]
