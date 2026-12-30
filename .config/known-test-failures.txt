@@ -34,7 +34,6 @@ analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::inventor
 analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::methodcall_new_in_some_on_index_assignment_stores_item
 analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::passthrough_program_inventory_add_item_owned
 auto_clone::tests::test_multi_use_owned_string_param_with_global_registry_still_needs_clone
-codegen::rust::call_signature_resolution::tests::static_impl_readonly_string_param_is_borrowed_in_registry
 codegen::rust::call_site_borrow::tests::borrowed_string_formal_without_codegen_confirmation_passes_owned
 codegen::rust::string_utilities::tests::static_impl_borrowed_string_formal_literals_still_auto_own
 ir::formal_predicates::tests::method_call_arg_index_accounts_for_self_layout
