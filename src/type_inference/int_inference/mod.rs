@@ -92,7 +92,9 @@ pub struct IntInference {
     external_crate_metadata_paths: HashMap<String, PathBuf>,
     /// Declared types of each dependency crate's constants (crate key -> name -> type).
     external_crate_consts: HashMap<String, HashMap<String, Type>>,
-    expr_id_cache: HashMap<(usize, usize, usize), ExprId>,
+    /// (file, line, col, trailing depth, located at its own token) of an expression's class node -> its id (see
+    /// `int_class_key`).
+    expr_id_cache: HashMap<(usize, usize, usize, usize, bool), ExprId>,
     current_file_id: usize,
     file_name_to_id: HashMap<String, usize>,
     id_to_file_name: HashMap<usize, String>,
@@ -370,7 +372,9 @@ impl IntInference {
     }
 
     /// Access the expr_id_cache for constraint conversion (ExprId → location mapping).
-    pub fn expr_id_cache(&self) -> &HashMap<(usize, usize, usize), crate::type_inference::ExprId> {
+    pub fn expr_id_cache(
+        &self,
+    ) -> &HashMap<(usize, usize, usize, usize, bool), crate::type_inference::ExprId> {
         &self.expr_id_cache
     }
 

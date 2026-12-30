@@ -44,7 +44,7 @@ impl IntInference {
                 self.propagate_typed_operand_to_literal(left, right, left_id, right_id, left_is_literal, right_is_literal, "arithmetic");
             }
             // `<<` and `>>` take an amount of any integer type, and the result has the left operand's
-            // type (`get_expr_id` makes the shift the left operand's class). The amount is never unified
+            // type (`int_class_expr` makes the shift the left operand's class). The amount is never unified
             // with the left operand or the result: an unsuffixed literal amount may follow a typed left
             // operand (harmless), but a typed amount never types a literal left operand (`1 << k`).
             BinaryOp::Shl | BinaryOp::Shr => {
