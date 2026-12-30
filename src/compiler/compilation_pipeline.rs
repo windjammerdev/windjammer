@@ -162,6 +162,12 @@ pub fn build_project_with_config(
 
     let mut deferred_lint_errors: Vec<String> = Vec::new();
     let build = super::lone_script_modules::LoneBuild::new(path, &wj_files, library, config)?;
+    // the crate-wide pre-pass over the constants of every file of the build (as the library build does), so an
+    // imported constant (`use crate::grid::SIZE`) types its uses in the importing module
+    let sibling_programs = super::lone_script_modules::sibling_programs(build.files());
+    let crate_const_types = std::sync::Arc::new(Analyzer::library_const_types(&sibling_programs));
+    let crate_const_table =
+        crate::type_inference::const_table::ConstTable::from_programs(&sibling_programs);
     for file in build.files() {
         let source = std::fs::read_to_string(file)?;
         let (_parser, program) = super::lone_script_modules::parse_lone_script(file, &source, path, &wj_files, library, config)?;
@@ -200,41 +206,7 @@ pub fn build_project_with_config(
             );
         }
 
-        for item in &program.items {
-            match item {
-                Item::Struct { decl, .. } => {
-                    let struct_name = &decl.name;
-
-                    if analyzer.is_copy_struct(struct_name) {
-                        let is_local_copy = decl.fields.is_empty()
-                            || decl.fields.iter().all(|f| {
-                                is_type_copy_for_single_file_build(&f.field_type, &analyzer)
-                            });
-
-                        if !is_local_copy {
-                            analyzer.unregister_copy_struct(struct_name);
-                        }
-                    }
-                }
-                Item::Enum { decl, .. }
-                    if analyzer.is_copy_struct(&decl.name) => {
-                        use crate::parser::ast::EnumVariantData;
-                        let all_copy = decl.variants.iter().all(|v| match &v.data {
-                            EnumVariantData::Unit => true,
-                            EnumVariantData::Tuple(types) => types
-                                .iter()
-                                .all(|t| is_type_copy_for_single_file_build(t, &analyzer)),
-                            EnumVariantData::Struct(fields) => fields
-                                .iter()
-                                .all(|(_, ft)| is_type_copy_for_single_file_build(ft, &analyzer)),
-                        });
-                        if !all_copy {
-                            analyzer.unregister_copy_struct(&decl.name);
-                        }
-                    }
-                _ => {}
-            }
-        }
+        unregister_local_non_copy_types(&mut analyzer, &program);
 
         let (_, first_pass_registry, _) = analyzer
             .analyze_program_with_global_signatures(&program, &global_signatures)
@@ -246,6 +218,7 @@ pub fn build_project_with_config(
         let copy_structs_set: HashSet<String> = copy_structs_list.into_iter().collect();
 
         let mut analyzer_pass2 = Analyzer::new_with_copy_structs(copy_structs_set);
+        analyzer_pass2.seed_module_const_types(crate_const_types.clone());
         analyzer_pass2
             .check_forbidden_rust_patterns(&program)
             .map_err(|e| anyhow::anyhow!("{}", e))?;
@@ -267,6 +240,7 @@ pub fn build_project_with_config(
 
         let mut numeric_inference =
             super::library_codegen_inputs::numeric_inference_with_dependencies(&external_paths);
+        numeric_inference.extend_const_types(&crate_const_table);
         numeric_inference.infer_program(&program);
         super::bail_on_inference_errors(&numeric_inference.errors, "Numeric", Some(file))?;
 
@@ -459,6 +433,45 @@ pub fn resolve_project_shadow(path: &Path) -> Result<crate::resolve::ResolveRepo
         .map(|(m, f, _parser, p)| crate::resolve::ParsedFile::new(m.clone(), f.clone(), p))
         .collect();
     Ok(crate::resolve::resolve_program(&inputs).report)
+}
+
+/// A struct or enum the metadata called Copy whose own fields here are not all Copy is not Copy in this file.
+fn unregister_local_non_copy_types(analyzer: &mut Analyzer, program: &crate::parser::Program<'_>) {
+    for item in &program.items {
+        match item {
+            Item::Struct { decl, .. } => {
+                let struct_name = &decl.name;
+
+                if analyzer.is_copy_struct(struct_name) {
+                    let is_local_copy = decl.fields.is_empty()
+                        || decl
+                            .fields
+                            .iter()
+                            .all(|f| is_type_copy_for_single_file_build(&f.field_type, analyzer));
+
+                    if !is_local_copy {
+                        analyzer.unregister_copy_struct(struct_name);
+                    }
+                }
+            }
+            Item::Enum { decl, .. } if analyzer.is_copy_struct(&decl.name) => {
+                use crate::parser::ast::EnumVariantData;
+                let all_copy = decl.variants.iter().all(|v| match &v.data {
+                    EnumVariantData::Unit => true,
+                    EnumVariantData::Tuple(types) => types
+                        .iter()
+                        .all(|t| is_type_copy_for_single_file_build(t, analyzer)),
+                    EnumVariantData::Struct(fields) => fields
+                        .iter()
+                        .all(|(_, ft)| is_type_copy_for_single_file_build(ft, analyzer)),
+                });
+                if !all_copy {
+                    analyzer.unregister_copy_struct(&decl.name);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]
