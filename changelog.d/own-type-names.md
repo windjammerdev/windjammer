@@ -1,0 +1,2 @@
+### Fixed
+- **A program's own `struct Map`, `struct Box` or `struct Signal` is its own.** A type that shares its name with one of std's, or with a UI package's `Signal`, now compiles and runs like any other, beside std's in another module of the same package; before, the compiler went by the name, and such programs were refused with WJ0099. std's `OrderedMap`, `SlotMap` and `ConcurrentMap` now compile too.

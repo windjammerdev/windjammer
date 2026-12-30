@@ -32,7 +32,7 @@ fn is_collection(ty: &Type) -> bool {
         Type::Vec(_) | Type::Array(..) => true,
         Type::Reference(t) | Type::MutableReference(t) => is_collection(t),
         Type::Parameterized(n, _) => matches!(
-            n.as_str(),
+            crate::type_classification::std_type_name(n),
             "Vec" | "VecDeque" | "HashSet" | "BTreeSet" | "HashMap" | "BTreeMap" | "BinaryHeap"
         ),
         _ => false,
@@ -137,6 +137,9 @@ impl<'ast> CodeGenerator<'ast> {
             Expression::MethodCall { method: m, .. } if !matches!(m.as_str(), "clone" | "to_vec" | "collect")
         );
         if needs_iter_prefix_for(recv_ty, method, obj_str, recv_is_adapter_call) {
+            if recv_ty.is_some_and(|t| self.is_own_type_beside_std(t)) {
+                return;
+            }
             obj_str.push_str(".iter()");
         }
     }

@@ -681,6 +681,11 @@ impl<'ast> Program<'ast> {
         Program { items, owner: super::owner::AstOwner::none() }
     }
 
+    /// The file the items were parsed from; `None` for a program without items that know theirs.
+    pub fn source_file(&self) -> Option<std::path::PathBuf> {
+        self.items.iter().find_map(|i| i.location()).map(|l| l.file)
+    }
+
     /// A program built from items that borrow from the arenas `owner` keeps alive.
     pub fn with_owner(items: Vec<Item<'ast>>, owner: super::owner::AstOwner) -> Self {
         Program { items, owner }

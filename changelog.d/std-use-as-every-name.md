@@ -1,0 +1,2 @@
+### Fixed
+- **`use .. as` works for every standard-library name.** A compiled program can rename any std function, module, type, trait or constant (`use std::math::sqrt as root`, `use std::math as m`, `use std::map::Map as Dict`), in a file, an inline module or a function, beside a name of its own that std has too, and through `pub use` from another module or a dependency; before, most of these were refused (WJ0002, WJ0098, WJ0099) or built other Rust than the plain name.

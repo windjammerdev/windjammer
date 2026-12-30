@@ -420,9 +420,18 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
                     || STD_LIKE_HEADS.contains(&head)
                     || matches!(head, "self" | "super" | "crate")
                     || deps.contains(head)
-                    || !r.collected.lookup(c.module, head, resolve::Ns::Type).is_empty();
-                if lowercase && !known {
-                    let mut d = Diagnostic::error("WJ0002", format!("cannot find module `{head}` in this scope (in `{}`)", c.callee));
+                    || !r
+                        .collected
+                        .lookup(c.module, head, resolve::Ns::Type)
+                        .is_empty();
+                if lowercase && !known && !c.head_bound_here {
+                    let mut d = Diagnostic::error(
+                        "WJ0002",
+                        format!(
+                            "cannot find module `{head}` in this scope (in `{}`)",
+                            c.callee
+                        ),
+                    );
                     if let Some(sp) = span_for(&c.location, head) {
                         d = d.at(sp.with_label("no module with this name"));
                     }
@@ -624,11 +633,15 @@ fn analysis_phase(p: &Parsed, tables: std::sync::Arc<StdlibTables>, session: &cr
     let mut out = Vec::new();
     // the analyzer's and numeric inference's answers for this file, shared with the move prediction and local mutability
     let key = crate::program_analysis::FileKey::new(&p.file, &p.text);
-    let analysis = session.first_pass(&key, &p.program);
+    let analysis = session.first_pass(&key, p.as_built());
     crate::debug_env::phase("check-analyzer");
     match &analysis.result {
-        Ok(crate::program_analysis::Analyzed { functions: analyzed, registry, .. }) => {
-            let num = session.numeric(&key, &p.program);
+        Ok(crate::program_analysis::Analyzed {
+            functions: analyzed,
+            registry,
+            ..
+        }) => {
+            let num = session.numeric(&key, p.as_built());
             crate::debug_env::phase("check-numeric-new");
             for e in &num.errors {
                 out.push(
@@ -663,7 +676,12 @@ fn analysis_phase(p: &Parsed, tables: std::sync::Arc<StdlibTables>, session: &cr
     if nothing_to_predict(p) {
         super::moves::skip(&p.file, &p.text);
     } else if !out.iter().any(|d| d.is_error()) {
-        out.extend(super::moves::predict(&p.program, &p.text, &p.file, session));
+        out.extend(super::moves::predict(
+            p.as_built(),
+            &p.text,
+            &p.file,
+            session,
+        ));
     }
     crate::debug_env::phase("check-moves");
     out

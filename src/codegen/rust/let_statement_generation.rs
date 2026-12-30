@@ -43,6 +43,9 @@ impl<'ast> CodeGenerator<'ast> {
         var_name: Option<&str>,
     ) -> Option<Type> {
         let base = self.infer_expression_type(value)?;
+        if self.is_own_type_beside_std(&base) {
+            return Some(base);
+        }
         let collection_name = match &base {
             Type::Custom(n)
                 if crate::type_classification::is_single_elem_iterable_base(n)
@@ -120,12 +123,13 @@ impl<'ast> CodeGenerator<'ast> {
     /// False when `ty` names a non-std type that this file neither declares nor imports: an annotation
     /// spelling it would not resolve (`let rules: Vec<Rule>` in a test that never imports `Rule`).
     pub(in crate::codegen::rust) fn type_names_are_in_file_scope(&self, ty: &Type) -> bool {
-        if self.idiom.file_scope_is_open {
-            return true;
-        }
         let named_ok = |n: &str| {
+            if self.idiom.traits.type_is_declared_elsewhere(n) {
+                return false;
+            }
             let leaf = crate::type_classification::type_name_leaf(n);
-            n.contains("::")
+            self.idiom.file_scope_is_open
+                || n.contains("::")
                 || self.idiom.file_scope_type_names.contains(leaf)
                 // Library modules import the crate types their annotations name (`format_auto_super_type_imports`).
                 || (self.is_module && self.type_defining_modules.contains_key(leaf))
@@ -190,7 +194,7 @@ impl<'ast> CodeGenerator<'ast> {
             _ => return None,
         };
         let unit = || Type::Tuple(Vec::new());
-        match name {
+        match crate::type_classification::std_type_name(name) {
             "Vec" => Some(Type::Vec(Box::new(unit()))),
             "HashMap" | "BTreeMap" => Some(Type::Parameterized(name.to_string(), vec![unit(), unit()])),
             "HashSet" | "BTreeSet" | "VecDeque" => Some(Type::Parameterized(name.to_string(), vec![unit()])),
@@ -395,18 +399,7 @@ impl<'ast> CodeGenerator<'ast> {
                         } else if let Some(ret_ty) = &self.current_function_return_type {
                             // Peel Result/Option so `-> Result<int, string>` keeps i64
                             // accumulators (P3.317), not coordinate-default Int32.
-                            let hint = self.int_width_hint_from_return_type_resolved(ret_ty);
-                            // P3.370: void `@test` payload sizes (`let n = 100_000`) stay WJ int.
-                            if matches!(hint, Type::Int32)
-                                && matches!(
-                                    Self::peel_option_result_payload(ret_ty),
-                                    Type::Custom(n) if n == "Unit"
-                                )
-                            {
-                                Some(Type::Int)
-                            } else {
-                                Some(hint)
-                            }
+                            Some(self.int_width_hint_from_return_type_resolved(ret_ty))
                         } else {
                             // Void / no return type (incl. `@test`): keep WJ int (i64).
                             // Game i32 coords use i32-returning builders or explicit `i32`.

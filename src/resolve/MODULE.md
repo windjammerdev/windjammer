@@ -11,6 +11,7 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
 - In: `&[ParsedFile]` (module path + parser `Program`). Pure; no IO, no globals.
 - Out: `ResolvedProgram { collected (DefTable + scopes), calls: Vec<CallResolution>, report }`.
 - Data for fact passes (ADR-0021): `fn_refs` (functions named as values), `CallResolution::{str_args, ident_args}`, `Collected::decls` (function def -> declaration), `Collected::trait_decls` (trait def -> declaration) and `ImplInfo::block` (each impl's block, with the trait its scope resolves in `trait_def`: `wj check`'s semantic index reads both).
+- `std_renames`: `Program` -> `Program`, before the rest; `None` when no std name is renamed.
 - `ResolveReport`: counts (resolved / method_candidates / unresolved / ambiguous, by reason) + diagnostics.
 
 ## Pipeline (files)
@@ -22,6 +23,9 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
 4. `walk.rs`    - walks bodies, tracks locals (shadowing), emits `CallResolution`s.
 5. `visibility.rs` - Rust's privacy rule (`private_uses`): a private item called, imported (`use`) or re-exported (`pub use`) outside its module and that module's descendants. The one check `wj check`, `wj build` and the interpreter share (WJ0019).
 6. `reexports.rs` - ADR-0040: `implicit_reexports` resolves every `use` and resolved path call a second time with the implicit child re-export rule switched off (`Guard::explicit_only`) and reports each step the two resolutions disagree on (WJ0194, with the `pub use` line that fixes it). Decided by declaration: the declaring module and its parent, never names.
+7. `trait_names.rs` - which trait a written trait name means where Rust has one of that name too: std's `Display`, or the `trait Display` that the program declares or imports (`TraitNames` per file, `PackageTraitNames` per build). The answer is a `DerivableTrait` or "not one of those"; the analyzer, the Rust backend, the interpreter and `wj check` decide on it and never compare the name.
+8. `type_names.rs` - the same question for a type name: `Map` is std's map in a module that imports it and the program's own `struct Map` in the next (`TypeNames` per file, beside its `TraitNames`). The answer is a `StdType` or "not one of those"; the Rust backend decides on it and never compares the name.
+9. `std_renames/` - `use std::math::sqrt as root` gives a std item another spelling, and this pass takes it back out of a parsed program: `root(x)` becomes `math::sqrt(x)`, `Dict` (`use std::map::Map as Dict`) becomes `Map`, with the plain import added. Every engine, the effect and taint passes and the type checks read programs after it (`by_std_path`; `with_renames_resolved` where the program as written is kept too), so none of them knows about renamed std names. A plain word that the module uses for something else (its own `Map`, its own `mod math`) is left to it: the std item is then spelled by its full path (`std::map::Map`). `StdReexports` + `with_std_names_resolved` do the same for a std item that a module or a dependency passes on with `pub use`.
 `def.rs` / `res.rs` / `uses.rs` / `prelude.rs` are data + normalization.
 
 ## Invariants

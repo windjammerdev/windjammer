@@ -46,6 +46,8 @@ pub struct Index {
     /// Impl block (by address) -> the trait declaration it implements, as the resolver resolves the written name
     /// (bare, qualified or renamed by `use .. as`) through the block's module scope.
     impl_traits: HashMap<usize, DefId>,
+    /// Names of project traits that some module uses for std's trait of that name.
+    also_builtin: HashSet<String>,
     /// Struct/enum name -> the traits it declares: listed in `@derive(..)` / `@auto(..)` or implemented in an
     /// `impl Trait for Type` block (last path segment, as written).
     pub declared_traits: HashMap<String, HashSet<String>>,
@@ -275,10 +277,12 @@ impl Index {
     }
 
     /// The one project trait declaration of this name (the last segment of a bound or trait path). `None` when no
-    /// module or several modules declare it: with no scope to resolve the name in, an ambiguous name is not judged.
+    /// module or several modules declare it, or one uses the name for std's trait: with no scope to resolve the name in,
+    /// an ambiguous name is not judged.
     fn trait_named(&self, name: &str) -> Option<DefId> {
-        match self.trait_names.get(trait_base(name))?.as_slice() {
-            [one] => Some(*one),
+        let name = trait_base(name);
+        match self.trait_names.get(name)?.as_slice() {
+            [one] if !self.also_builtin.contains(name) => Some(*one),
             _ => None,
         }
     }
@@ -330,11 +334,39 @@ impl Index {
                 supertraits,
             };
             self.traits.insert(id, info);
-            self.trait_names.entry(decl.name.clone()).or_default().push(id);
+            self.trait_names
+                .entry(decl.name.clone())
+                .or_default()
+                .push(id);
         }
         for i in &c.impls {
-            if let Some(t) = i.trait_def {
+            let builtin = i
+                .trait_name
+                .as_deref()
+                .is_some_and(|t| c.is_builtin_trait(i.module, t));
+            if let (Some(t), false) = (i.trait_def, builtin) {
                 self.impl_traits.insert(block_addr(i.block), t);
+            }
+        }
+        let implemented = c
+            .impls
+            .iter()
+            .filter_map(|i| Some((i.module, i.trait_name.as_ref()?)));
+        let bounds = c.decls.iter().flat_map(|(&id, decl)| {
+            let listed = decl.type_params.iter().flat_map(|p| &p.bounds);
+            let module = c.defs.get(id).module;
+            listed
+                .chain(decl.where_clause.iter().flat_map(|(_, b)| b))
+                .map(move |b| (module, b))
+        });
+        let supertraits = c.trait_decls.iter().flat_map(|(&id, decl)| {
+            let module = c.defs.get(id).module;
+            decl.supertraits.iter().map(move |s| (module, s))
+        });
+        for (module, written) in implemented.chain(bounds).chain(supertraits) {
+            let name = trait_base(written);
+            if self.trait_names.contains_key(name) && c.is_builtin_trait(module, written) {
+                self.also_builtin.insert(name.to_string());
             }
         }
     }
@@ -379,7 +411,7 @@ impl Index {
             if !blanket {
                 self.declared_traits.entry(ty.clone()).or_default().insert(tr.to_string());
             }
-            if tr == "Display" {
+            if tr == "Display" && self.impl_trait(block).is_none() {
                 self.display.insert(ty.clone());
             }
             if let Some(id) = self.impl_trait(block) {
@@ -480,6 +512,9 @@ impl Index {
 
 /// The project trait `written` (`Port`, `ports::Port`, `Into<String>`) names in `module`'s scope, when it names one.
 fn resolved_trait(c: &Collected<'_>, module: DefId, written: &str) -> Option<DefId> {
+    if c.is_builtin_trait(module, written) {
+        return None;
+    }
     let path = written.split(['<', '(']).next().unwrap_or(written).trim();
     let segs: Vec<String> = path.split("::").map(str::to_string).collect();
     match c.resolve_type_path(module, &segs).as_slice() {

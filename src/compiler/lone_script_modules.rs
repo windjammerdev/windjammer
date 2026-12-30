@@ -251,6 +251,8 @@ pub(super) struct LoneBuild {
     /// Every file with its module path, parsed; empty for a lone file, whose own program says all there is to know. The
     /// parser owns what the program borrows.
     modules: Vec<ParsedModule>,
+    /// What the trait names of its files mean; of a lone file, whose own program says it, nothing.
+    pub(super) trait_names: std::sync::Arc<crate::resolve::PackageTraitNames>,
 }
 
 struct ParsedModule {
@@ -282,20 +284,34 @@ impl LoneBuild {
                 });
             }
         }
-        Ok(LoneBuild { files, modules })
+        let parsed: Vec<_> = modules
+            .iter()
+            .map(|m| crate::resolve::ParsedFile::new(m.path.clone(), m.file.clone(), &m.program))
+            .collect();
+        let of_std = super::library_codegen_inputs::in_std(config);
+        let trait_names = std::sync::Arc::new(crate::resolve::PackageTraitNames::beside_std(
+            &parsed, of_std,
+        ));
+        Ok(LoneBuild {
+            files,
+            modules,
+            trait_names,
+        })
     }
 
     pub(super) fn files(&self) -> &[PathBuf] {
         &self.files
     }
 
-    /// The generator of `file` learns the constants its patterns can name, wherever the build declares them.
-    pub(super) fn set_constants(
+    /// The generator of `file` learns what its trait names mean and the constants its patterns can name, wherever the
+    /// build declares them.
+    pub(super) fn set_package_names(
         &self,
         codegen: &mut crate::codegen::rust::CodeGenerator<'_>,
         file: &Path,
         program: &crate::parser::Program<'_>,
     ) {
+        codegen.set_package_trait_names(self.trait_names.clone());
         let Some(this) = self.modules.iter().find(|m| m.file == file) else {
             return;
         };
@@ -431,22 +447,39 @@ pub(super) fn write_directory_module_files(path: &Path, wj_files: &[PathBuf], ou
 }
 
 /// Parse one script of a lone-script build; a lone `main.wj` (a file given to `wj build`, not a project directory)
-/// also declares the sibling modules its `use crate::` paths name.
-pub(crate) fn parse_lone_script(
+/// also declares the sibling modules its `use crate::` paths name. `build` holds the files of the
+/// build, its entry last.
+pub(super) fn parse_lone_script(
     file: &Path,
     source: &str,
     path: &Path,
-    wj_files: &[PathBuf],
+    build: &LoneBuild,
     library: bool,
     config: &crate::compiler_config::CompilerConfig,
 ) -> anyhow::Result<(crate::parser::Parser, crate::parser::Program<'static>)> {
-    let (parser, mut program) = super::parse_wj_source(file, source)?;
-    if config.entry_use_paths_name_sibling_modules && !library && path.is_file() && wj_files.iter().any(|f| f == file) {
+    let (parser, program) = super::parse_wj_source(file, source)?;
+    let files = build.files();
+    let roots = module_roots(path);
+    let modules: Vec<_> = files
+        .iter()
+        .map(|f| (module_path_in_build(&roots, path, f), f.clone()))
+        .collect();
+    let mut program = super::std_reexports::resolve_script(
+        &modules,
+        path,
+        &module_path_in_build(&roots, path, file),
+        program,
+    );
+    if config.entry_use_paths_name_sibling_modules
+        && !library
+        && path.is_file()
+        && files.last().is_some_and(|entry| entry == file)
+    {
         let roots = module_roots(file);
         // the top-level modules this build generates, whichever file of the build names them
-        let reached: Vec<String> = lone_script_files(path, wj_files, library, config)?
+        let reached: Vec<String> = files
             .iter()
-            .filter(|m| !wj_files.contains(m))
+            .filter(|m| *m != file)
             .filter_map(|m| crate_module_name(&roots, m))
             .filter(|name| roots.iter().find_map(|r| crate::module_system::project::module_file_in(r, name)).is_some_and(|f| !same_file(&f, file)))
             .collect();

@@ -126,8 +126,6 @@
 
 "codegen->wjsl src/codegen/wgsl/types.rs" = 3
 
-"compiler->resolve src/compiler/compilation_pipeline.rs" = 4
-
 "compiler_config->codegen src/compiler_config.rs" = 1
 
 "config->ir src/config.rs" = 4

@@ -106,7 +106,9 @@ impl<'ast> CodeGenerator<'ast> {
         if Self::is_direct_iterator_adapter(method)
             && !Self::receiver_text_is_iterator(obj_str)
             && (Self::is_collection_literal_expr(object)
-                || inferred_receiver_ty.as_ref().is_some_and(Self::type_is_iterable_collection))
+                || inferred_receiver_ty.as_ref().is_some_and(|t| {
+                    Self::type_is_iterable_collection(t) && !self.is_own_type_beside_std(t)
+                }))
         {
             *obj_str = format!("{}.iter()", *obj_str);
         }

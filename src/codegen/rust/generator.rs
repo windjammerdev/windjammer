@@ -59,7 +59,6 @@ pub struct CodeGenerator<'ast> {
     pub(crate) current_output_file: std::path::PathBuf, // Path to the Rust file being generated
     pub(crate) current_wj_file: std::path::PathBuf, // Path to the Windjammer file being compiled
     pub(crate) inferred_bounds: std::collections::HashMap<String, crate::inference::InferredBounds>,
-    pub(crate) needs_trait_imports: std::collections::HashSet<String>, // Tracks which traits need imports
     pub(crate) bound_aliases: std::collections::HashMap<String, Vec<String>>, // bound Name = Trait + Trait
     // PHASE 3 OPTIMIZATION: Track struct mapping optimizations
     pub(crate) struct_mapping_hints:
@@ -372,13 +371,13 @@ pub struct CodeGenerator<'ast> {
     pub(crate) type_defining_modules: std::collections::HashMap<String, Vec<Vec<String>>>,
     /// `(parent_module, symbol)` → child module segment defining that symbol (multipass FFI layout).
     pub(crate) extern_submodule_qualifiers: std::collections::HashMap<(String, String), String>,
-    /// Import alias names (`use std::collections::HashMap as Map` → "Map"): stdlib type mappings never override them.
-    pub(crate) import_aliases: std::collections::HashSet<String>,
     /// Module alias → last segment of the original path (`use crate::ffi::gpu_safe as gpu` → { "gpu": "gpu_safe" }),
     /// to resolve qualified calls through aliases for signature lookup.
     pub(crate) module_alias_map: std::collections::HashMap<String, String>,
     /// Function import alias → fully qualified path (`use dep::fn as alias`).
     pub(crate) import_fn_alias_map: std::collections::HashMap<String, String>,
+    /// What the program's `use std::.. as ..` lines call the std items that the program text names by their full path.
+    pub(crate) std_item_names: crate::codegen::rust::std_item_names::StdItemNames,
     /// Names `use` brings in as constants (`use std::f32::consts::PI`): a receiver of this name is a value, not a type.
     pub(crate) imported_const_names: std::collections::HashSet<String>,
     pub(crate) imported_fn_names: std::collections::HashMap<String, String>, // `use crate::ops::double`: bare name -> the path it names
@@ -490,7 +489,6 @@ impl<'ast> CodeGenerator<'ast> {
             current_output_file: std::path::PathBuf::new(),
             current_wj_file: std::path::PathBuf::new(),
             inferred_bounds: std::collections::HashMap::new(),
-            needs_trait_imports: std::collections::HashSet::new(),
             bound_aliases: std::collections::HashMap::new(),
             struct_mapping_hints: std::collections::HashMap::new(),
             string_capacity_hints: std::collections::HashMap::new(),
@@ -629,9 +627,9 @@ impl<'ast> CodeGenerator<'ast> {
             global_signature_registry: None,
             type_defining_modules: std::collections::HashMap::new(),
             extern_submodule_qualifiers: std::collections::HashMap::new(),
-            import_aliases: std::collections::HashSet::new(),
             module_alias_map: std::collections::HashMap::new(),
             import_fn_alias_map: std::collections::HashMap::new(),
+            std_item_names: Default::default(),
             imported_const_names: Default::default(),
             imported_fn_names: Default::default(),
             runtime_std_module_imports: std::collections::HashSet::new(),

@@ -66,6 +66,37 @@ pub fn parse_files(files: &[SourceFile], share: Option<&super::parse_share::Pars
     Ok(loaded)
 }
 
+/// A name that one module re-exports from std (`pub use std::math::sqrt as root`) is that std item in every module that
+/// imports it. `packages` are the module paths the program and its dependencies start at.
+fn resolve_reexported_std_names(files: &mut [LoadedFile], packages: &[Vec<String>]) {
+    use crate::resolve::{with_std_names_resolved, ModuleFile, StdReexports};
+    let package_of = |module: &[String]| {
+        packages
+            .iter()
+            .find(|p| !p.is_empty() && module.starts_with(p))
+            .map_or(&[][..], |p| p.as_slice())
+    };
+    let resolved: Vec<_> = {
+        let views = files.iter().map(|f| ModuleFile {
+            package: package_of(&f.module_path),
+            module: &f.module_path,
+            program: f.program,
+        });
+        let reexports = StdReexports::of(views.clone());
+        if reexports.is_empty() {
+            return;
+        }
+        views
+            .map(|view| with_std_names_resolved(view, &reexports))
+            .collect()
+    };
+    for (file, resolved) in files.iter_mut().zip(resolved) {
+        if let Some(program) = resolved {
+            file.program = Box::leak(Box::new(program));
+        }
+    }
+}
+
 /// Per file: renames (`Name` -> `Name__in_<module path>`) for private structs whose name is also defined in
 /// another module. A private struct is visible in its own module and that module's descendants.
 fn private_struct_renames(files: &[LoadedFile]) -> Vec<HashMap<String, String>> {
@@ -180,7 +211,11 @@ impl Interpreter {
                 all.push(f);
             }
         }
-        *self.dep_crates = crate_paths.iter().filter_map(|p| p.first().cloned()).collect();
+        resolve_reexported_std_names(&mut all, &crate_paths);
+        *self.dep_crates = crate_paths
+            .iter()
+            .filter_map(|p| p.first().cloned())
+            .collect();
         let entry = &all[0];
         self.modules[0].file = entry.file.clone();
         self.modules[0].name = entry.file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();

@@ -576,14 +576,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
             gen.global_signature_registry.as_deref(),
         )
     } {
-        let normalized = func_name.replace('.', "::");
-        let module = normalized
-            .strip_prefix("std::")
-            .unwrap_or(normalized.as_str())
-            .rsplit_once("::")
-            .map(|(m, _)| m)
-            .unwrap_or("random");
-        func_str = format!("{module}::{rt_method}");
+        func_str = gen.runtime_function_path(func_name, &rt_method);
     }
 
     // Bare `min(a, b)` on floats → Rust float min (no unqualified `min` in scope).
@@ -620,18 +613,9 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
             } else if crate::type_classification::is_map_type_name(type_name) {
                 if let Some(Type::Parameterized(base, args)) = &gen.current_function_return_type {
                     if crate::type_classification::is_map_type_name(base) && args.len() == 2 {
-                        let map_name = if gen.import_aliases.contains("Map")
-                            && crate::type_classification::type_name_leaf(type_name) == "Map"
-                        {
-                            "Map"
-                        } else if crate::type_classification::type_name_leaf(type_name) == "Map" {
-                            "HashMap"
-                        } else {
-                            crate::type_classification::type_name_leaf(type_name)
-                        };
                         func_str = format!(
                             "{}::<{}, {}>::new",
-                            map_name,
+                            gen.type_name_to_rust(type_name),
                             gen.type_to_rust(&args[0]),
                             gen.type_to_rust(&args[1])
                         );

@@ -108,7 +108,11 @@ impl<'ast> CodeGenerator<'ast> {
     /// Type of `x[i]`: the value type for maps (`m[&k]`), else the element type.
     pub(in crate::codegen::rust) fn indexed_type(container: &Type) -> Option<Type> {
         if let Type::Parameterized(n, params) = container {
-            if matches!(n.as_str(), "HashMap" | "BTreeMap") && params.len() == 2 {
+            if matches!(
+                crate::type_classification::std_type_name(n),
+                "HashMap" | "BTreeMap"
+            ) && params.len() == 2
+            {
                 return Some(params[1].clone());
             }
         }

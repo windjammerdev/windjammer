@@ -1,6 +1,16 @@
 //! Type conversion from Windjammer types to Rust types
 
 use crate::parser::Type;
+use crate::stdlib_surface::std_types::StdType;
+
+/// How the generated file spells the names in a type.
+#[derive(Clone, Copy)]
+pub struct TypeSpelling<'f> {
+    /// A name as the file spells it: a path into another module, a type of std under the name it has in Rust.
+    pub name: &'f dyn Fn(&str) -> String,
+    /// The type of std that a name means where the type is written; `None` for the program's own.
+    pub std_type: &'f dyn Fn(&str) -> Option<StdType>,
+}
 
 /// Windjammer text types: owned Rust form is `String`; borrowed parameters use `&str`.
 /// After parser normalization, all string types become `Type::String`. The `Custom` fallback
@@ -13,10 +23,10 @@ pub fn is_windjammer_text_type(t: &Type) -> bool {
 /// In owned container slots (`Vec<string>`, `Option<string>`, `HashMap` values, etc.),
 /// the Windjammer `string` type becomes Rust `String`. The `Custom("str")` fallback
 /// handles legacy metadata from pre-normalization builds.
-fn type_to_rust_mapped_owned_str_slot(type_: &Type, map_custom: &dyn Fn(&str) -> String) -> String {
+fn type_to_rust_mapped_owned_str_slot(type_: &Type, spelling: TypeSpelling<'_>) -> String {
     match type_ {
         Type::Custom(name) if name == "str" => "String".to_string(),
-        _ => type_to_rust_mapped(type_, map_custom),
+        _ => type_to_rust_mapped(type_, spelling),
     }
 }
 
@@ -81,37 +91,34 @@ fn parameterized_base_uses_owned_str_slots(base: &str) -> bool {
     crate::type_classification::is_owned_str_slot_container(base)
 }
 
-/// Convert a Windjammer type to its Rust equivalent
-pub fn type_to_rust(type_: &Type) -> String {
-    type_to_rust_mapped(type_, &|s| s.to_string())
+/// The Rust name of a type of std that has another one there: `Map` is Rust's `std::collections::HashMap`.
+pub(crate) fn wrapped_std_type(name: &str, t: Option<StdType>) -> String {
+    t.and_then(StdType::wraps).unwrap_or(name).to_string()
 }
 
-/// Like [`type_to_rust_mapped`], but skips stdlib type mappings (e.g., Map → HashMap) when the
-/// type name matches a user-defined import alias.
-pub fn type_to_rust_mapped_with_aliases(
-    type_: &Type,
-    map_custom: &dyn Fn(&str) -> String,
-    import_aliases: &std::collections::HashSet<String>,
-) -> String {
-    match type_ {
-        Type::Parameterized(base, args) if import_aliases.contains(base.as_str()) => {
-            let rust_args: Vec<String> = args
-                .iter()
-                .map(|a| type_to_rust_mapped_with_aliases(a, map_custom, import_aliases))
-                .collect();
-            let base_rust = map_custom(base).replace('.', "::");
-            format!("{}<{}>", base_rust, rust_args.join(", "))
-        }
-        Type::Custom(name) if import_aliases.contains(name.as_str()) => {
-            map_custom(name).replace('.', "::")
-        }
-        _ => type_to_rust_mapped(type_, map_custom),
+/// Convert a Windjammer type to its Rust equivalent, where the program declares no type that std has too.
+pub fn type_to_rust(type_: &Type) -> String {
+    with_stds_names(|spelling| type_to_rust_mapped(type_, spelling))
+}
+
+/// Every name that a type of std has means that one.
+fn with_stds_names(write: impl FnOnce(TypeSpelling<'_>) -> String) -> String {
+    let std_type = &|name: &str| StdType::from_name(name);
+    let name = &|name: &str| wrapped_std_type(name, std_type(name));
+    write(TypeSpelling { name, std_type })
+}
+
+/// A trait named by its full std path is spelled like any other std item; other names are printed as they are.
+fn trait_path(name: &str, spelling: TypeSpelling<'_>) -> String {
+    if name.starts_with("std::") {
+        (spelling.name)(name)
+    } else {
+        name.to_string()
     }
 }
 
-/// Like [`type_to_rust`], but applies `map_custom` to non-special `Custom` names and to
-/// `Parameterized` base names (after Signal/Box special cases) before `module.Type` → `module::Type`.
-pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) -> String {
+/// Like [`type_to_rust`], with the names of the type spelled by `spelling` before `module.Type` → `module::Type`.
+pub fn type_to_rust_mapped(type_: &Type, spelling: TypeSpelling<'_>) -> String {
     match type_ {
         Type::Int => "i64".to_string(),
         Type::Int32 => "i32".to_string(),
@@ -120,11 +127,8 @@ pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) ->
         Type::Bool => "bool".to_string(),
         Type::String => "String".to_string(),
         Type::Custom(name) => {
-            // Special case: Signal (without type params) -> windjammer_ui::reactivity::Signal
-            if name == "Signal" {
-                "windjammer_ui::reactivity::Signal".to_string()
             // Special case: "string" as custom type -> String (for type aliases)
-            } else if name == "string" {
+            if name == "string" {
                 "String".to_string()
             // Bare `str` (params, returns): Rust `&str`. Owned slots use
             // [`type_to_rust_mapped_owned_str_slot`]; `Box<str>` is special-cased.
@@ -132,84 +136,69 @@ pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) ->
                 "&str".to_string()
             } else {
                 // Convert Windjammer module.Type syntax to Rust module::Type
-                map_custom(name).replace('.', "::")
+                (spelling.name)(name).replace('.', "::")
             }
         }
         Type::Generic(name) => name.clone(), // Type parameter: T -> T
         Type::Associated(base, assoc_name) => {
             // Parser may classify some module paths as associated types (`ffi::GpuVertex` before
-            // type_parser disambiguation, or edge cases). Apply the same `map_custom` pipeline as
+            // type_parser disambiguation, or edge cases). Spell it as
             // `Custom` so `qualify_parent_child_external_path` can insert `ffi::api::...`.
             let dotted = format!("{}::{}", base, assoc_name).replace("::", ".");
-            map_custom(&dotted).replace('.', "::")
+            (spelling.name)(&dotted).replace('.', "::")
         }
-        Type::TraitObject(trait_name) => format!("dyn {}", trait_name),
+        Type::TraitObject(trait_name) => format!("dyn {}", trait_path(trait_name, spelling)),
         // `dyn Fn(int) -> int` / `impl FnMut(string)`: the parameters follow the function-pointer conventions
-        Type::ClosureTrait { kind, params, return_type, dynamic } => {
-            let as_pointer = Type::FunctionPointer { params: params.clone(), return_type: return_type.clone() };
-            let rendered = type_to_rust_mapped(&as_pointer, map_custom);
+        Type::ClosureTrait {
+            kind,
+            params,
+            return_type,
+            dynamic,
+        } => {
+            let as_pointer = Type::FunctionPointer {
+                params: params.clone(),
+                return_type: return_type.clone(),
+            };
+            let rendered = type_to_rust_mapped(&as_pointer, spelling);
             let signature = rendered.strip_prefix("fn").unwrap_or(&rendered);
-            format!("{} {}{}", if *dynamic { "dyn" } else { "impl" }, kind, signature)
+            format!(
+                "{} {}{}",
+                if *dynamic { "dyn" } else { "impl" },
+                kind,
+                signature
+            )
         }
         Type::ImplTrait(trait_name) => {
             // THE WINDJAMMER WAY: `trait TraitName` in type position.
             // As a bare type (param or return), use static dispatch: `impl Trait`.
             // Context-dependent dynamic dispatch is handled by the surrounding type
             // (Reference, Vec, Box, Option) which check for ImplTrait in their arms.
-            format!("impl {}", trait_name)
+            format!("impl {}", trait_path(trait_name, spelling))
         }
         Type::Parameterized(base, args) => {
             // ADR-0004 `Task<T>` -> the runtime's task handle
             if base == crate::parser::task_prefix::TASK_TYPE && args.len() == 1 {
-                format!("windjammer_runtime::task::Task<{}>", type_to_rust_mapped(&args[0], map_custom))
-            // Special case: Signal<T> -> windjammer_ui::reactivity::Signal<T>
-            } else if base == "Signal" {
-                let rust_args: Vec<String> = args
-                    .iter()
-                    .map(|a| type_to_rust_mapped(a, map_custom))
-                    .collect();
                 format!(
-                    "windjammer_ui::reactivity::Signal<{}>",
-                    rust_args.join(", ")
+                    "windjammer_runtime::task::Task<{}>",
+                    type_to_rust_mapped(&args[0], spelling)
                 )
             // Dynamic dispatch: Box<trait Foo> -> Box<dyn Foo>
-            } else if base == "Box" && args.len() == 1 {
+            } else if (spelling.std_type)(base) == Some(StdType::Box) && args.len() == 1 {
                 if let Type::ImplTrait(trait_name) = &args[0] {
-                    format!("Box<dyn {}>", trait_name)
+                    format!("Box<dyn {}>", trait_path(trait_name, spelling))
                 } else if matches!(&args[0], Type::Custom(name) if name == "str") {
                     "Box<str>".to_string()
                 } else {
-                    format!("Box<{}>", type_to_rust_mapped(&args[0], map_custom))
+                    format!("Box<{}>", type_to_rust_mapped(&args[0], spelling))
                 }
-            // Windjammer stdlib Map<K,V> -> std::collections::HashMap<K,V>
-            } else if base == "Map" && args.len() == 2 {
-                let rust_args: Vec<String> = args
-                    .iter()
-                    .map(|a| type_to_rust_mapped_owned_str_slot(a, map_custom))
-                    .collect();
-                format!("HashMap<{}>", rust_args.join(", "))
-            // OrderedMap<K,V> -> BTreeMap (insertion-ordered sorted map)
-            } else if base == "OrderedMap" && args.len() == 2 {
-                let rust_args: Vec<String> = args
-                    .iter()
-                    .map(|a| type_to_rust_mapped_owned_str_slot(a, map_custom))
-                    .collect();
-                format!("BTreeMap<{}>", rust_args.join(", "))
-            // SlotMap / ConcurrentMap -> HashMap stubs until dedicated backends
-            } else if (base == "SlotMap" || base == "ConcurrentMap") && args.len() == 2 {
-                let rust_args: Vec<String> = args
-                    .iter()
-                    .map(|a| type_to_rust_mapped_owned_str_slot(a, map_custom))
-                    .collect();
-                format!("HashMap<{}>", rust_args.join(", "))
             } else {
                 // Generic type: Vec<T> -> Vec<T>, HashMap<K, V> -> HashMap<K, V>
-                let base_rust = map_custom(base).replace('.', "::");
+                let base_rust = (spelling.name)(base).replace('.', "::");
                 let map_arg = |a: &Type| -> String {
                     if parameterized_base_uses_owned_str_slots(base) {
-                        type_to_rust_mapped_owned_str_slot(a, map_custom)
+                        type_to_rust_mapped_owned_str_slot(a, spelling)
                     } else {
-                        type_to_rust_mapped(a, map_custom)
+                        type_to_rust_mapped(a, spelling)
                     }
                 };
                 format!(
@@ -222,48 +211,45 @@ pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) ->
         Type::Option(inner) => {
             // Dynamic dispatch: Option<trait Foo> -> Option<Box<dyn Foo>>
             if let Type::ImplTrait(trait_name) = &**inner {
-                format!("Option<Box<dyn {}>>", trait_name)
+                format!("Option<Box<dyn {}>>", trait_path(trait_name, spelling))
             } else {
                 format!(
                     "Option<{}>",
-                    type_to_rust_mapped_owned_str_slot(inner, map_custom)
+                    type_to_rust_mapped_owned_str_slot(inner, spelling)
                 )
             }
         }
         Type::Result(ok, err) => {
             // Special case: Result<T, string> -> Result<T, String>
             // In Windjammer, `string` is the type, but Rust uses `String` for owned strings
-            let ok_rust = type_to_rust_mapped_owned_str_slot(ok, map_custom);
-            let err_rust = type_to_rust_mapped_owned_str_slot(err, map_custom);
+            let ok_rust = type_to_rust_mapped_owned_str_slot(ok, spelling);
+            let err_rust = type_to_rust_mapped_owned_str_slot(err, spelling);
             format!("Result<{}, {}>", ok_rust, err_rust)
         }
         Type::Vec(inner) => {
             // Dynamic dispatch: Vec<trait Foo> -> Vec<Box<dyn Foo>> (heterogeneous collection)
             if let Type::ImplTrait(trait_name) = &**inner {
-                format!("Vec<Box<dyn {}>>", trait_name)
+                format!("Vec<Box<dyn {}>>", trait_path(trait_name, spelling))
             } else {
                 format!(
                     "Vec<{}>",
-                    type_to_rust_mapped_owned_str_slot(inner, map_custom)
+                    type_to_rust_mapped_owned_str_slot(inner, spelling)
                 )
             }
         }
         Type::Array(inner, size) => {
-            format!("[{}; {}]", type_to_rust_mapped(inner, map_custom), size)
+            format!("[{}; {}]", type_to_rust_mapped(inner, spelling), size)
         }
         Type::Reference(inner) => {
             // Special case: &[T] (slice) vs &Vec<T>
             if let Type::Vec(elem) = &**inner {
-                format!("&[{}]", type_to_rust_mapped(elem, map_custom))
+                format!("&[{}]", type_to_rust_mapped(elem, spelling))
             // Special case: &[T; N] stays as &[T; N]
             } else if let Type::Array(elem, size) = &**inner {
-                format!("&[{}; {}]", type_to_rust_mapped(elem, map_custom), size)
+                format!("&[{}; {}]", type_to_rust_mapped(elem, spelling), size)
             // Phase 2: inferred &str (Reference(Custom("str")))
             } else if matches!(&**inner, Type::Custom(s) if s == "str") {
                 "&str".to_string()
-            // Explicit Rust FFI: &'static str
-            } else if matches!(&**inner, Type::Custom(s) if s == "static_str") {
-                "&'static str".to_string()
             // Vec<String>::contains and similar need &String, not &str
             } else if matches!(&**inner, Type::String) {
                 "&String".to_string()
@@ -272,40 +258,40 @@ pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) ->
                 "&str".to_string()
             // Special case: &dyn Trait (don't box when already a reference)
             } else if let Type::TraitObject(trait_name) = &**inner {
-                format!("&dyn {}", trait_name)
+                format!("&dyn {}", trait_path(trait_name, spelling))
             // Dynamic dispatch: &trait Foo -> &dyn Foo
             } else if let Type::ImplTrait(trait_name) = &**inner {
-                format!("&dyn {}", trait_name)
+                format!("&dyn {}", trait_path(trait_name, spelling))
             } else {
-                format!("&{}", type_to_rust_mapped(inner, map_custom))
+                format!("&{}", type_to_rust_mapped(inner, spelling))
             }
         }
         Type::MutableReference(inner) => {
             // Special case: &mut dyn Trait (don't box when already a reference)
             if let Type::TraitObject(trait_name) = &**inner {
-                format!("&mut dyn {}", trait_name)
+                format!("&mut dyn {}", trait_path(trait_name, spelling))
             // Dynamic dispatch: &mut trait Foo -> &mut dyn Foo
             } else if let Type::ImplTrait(trait_name) = &**inner {
-                format!("&mut dyn {}", trait_name)
+                format!("&mut dyn {}", trait_path(trait_name, spelling))
             } else {
                 // FIXED: Don't convert &mut Vec<T> to &mut [T] - slices can't push/pop!
                 // Always preserve the exact inner type with &mut prefix
-                format!("&mut {}", type_to_rust_mapped(inner, map_custom))
+                format!("&mut {}", type_to_rust_mapped(inner, spelling))
             }
         }
         Type::RawPointer { mutable, pointee } => {
             // TDD: Raw pointer types for FFI
             // *const T -> *const T, *mut T -> *mut T
             if *mutable {
-                format!("*mut {}", type_to_rust_mapped(pointee, map_custom))
+                format!("*mut {}", type_to_rust_mapped(pointee, spelling))
             } else {
-                format!("*const {}", type_to_rust_mapped(pointee, map_custom))
+                format!("*const {}", type_to_rust_mapped(pointee, spelling))
             }
         }
         Type::Tuple(types) => {
             let rust_types: Vec<String> = types
                 .iter()
-                .map(|t| type_to_rust_mapped(t, map_custom))
+                .map(|t| type_to_rust_mapped(t, spelling))
                 .collect();
             format!("({})", rust_types.join(", "))
         }
@@ -326,11 +312,11 @@ pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) ->
                         Type::Custom(name) if name == "string" => "&str".to_string(),
                         // Already explicit references - keep as-is
                         Type::Reference(_) | Type::MutableReference(_) => {
-                            type_to_rust_mapped(ty, map_custom)
+                            type_to_rust_mapped(ty, spelling)
                         }
                         // Copy types - pass by value
                         Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool => {
-                            type_to_rust_mapped(ty, map_custom)
+                            type_to_rust_mapped(ty, spelling)
                         }
                         Type::Custom(name)
                             if matches!(
@@ -347,10 +333,10 @@ pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) ->
                                     | "isize"
                             ) =>
                         {
-                            type_to_rust_mapped(ty, map_custom)
+                            type_to_rust_mapped(ty, spelling)
                         }
                         // Everything else - keep as-is (explicit types are respected)
-                        _ => type_to_rust_mapped(ty, map_custom),
+                        _ => type_to_rust_mapped(ty, spelling),
                     }
                 })
                 .collect();
@@ -358,7 +344,7 @@ pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) ->
                 format!(
                     "fn({}) -> {}",
                     param_strs.join(", "),
-                    type_to_rust_mapped(ret, map_custom)
+                    type_to_rust_mapped(ret, spelling)
                 )
             } else {
                 format!("fn({})", param_strs.join(", "))
@@ -409,63 +395,69 @@ pub fn type_contains_unbound_generic_param(type_: &Type) -> bool {
     }
 }
 
+/// [`type_to_rust`], adding lifetime 'a to all references.
+pub fn type_to_rust_with_lifetime(type_: &Type) -> String {
+    with_stds_names(|spelling| with_lifetime(type_, spelling))
+}
+
 /// Convert a Windjammer type to Rust, adding lifetime 'a to all references.
 /// Used when the function signature requires explicit lifetime annotations.
-pub fn type_to_rust_with_lifetime(type_: &Type) -> String {
+pub fn with_lifetime(type_: &Type, spelling: TypeSpelling<'_>) -> String {
     match type_ {
         Type::Reference(inner) => {
             // Special case: &Vec<T> → &'a [T]
             if let Type::Vec(elem) = &**inner {
-                format!("&'a [{}]", type_to_rust_with_lifetime(elem))
+                format!("&'a [{}]", with_lifetime(elem, spelling))
             // Special case: &[T; N]
             } else if let Type::Array(elem, size) = &**inner {
-                format!("&'a [{}; {}]", type_to_rust_with_lifetime(elem), size)
+                format!("&'a [{}; {}]", with_lifetime(elem, spelling), size)
             // Special case: &String → &'a str
             } else if is_windjammer_text_type(inner) {
                 "&'a str".to_string()
             // Dynamic dispatch references
             } else if let Type::TraitObject(trait_name) = &**inner {
-                format!("&'a dyn {}", trait_name)
+                format!("&'a dyn {}", trait_path(trait_name, spelling))
             } else if let Type::ImplTrait(trait_name) = &**inner {
-                format!("&'a dyn {}", trait_name)
+                format!("&'a dyn {}", trait_path(trait_name, spelling))
             } else {
-                format!("&'a {}", type_to_rust_with_lifetime(inner))
+                format!("&'a {}", with_lifetime(inner, spelling))
             }
         }
         Type::MutableReference(inner) => {
             if let Type::TraitObject(trait_name) = &**inner {
-                format!("&'a mut dyn {}", trait_name)
+                format!("&'a mut dyn {}", trait_path(trait_name, spelling))
             } else if let Type::ImplTrait(trait_name) = &**inner {
-                format!("&'a mut dyn {}", trait_name)
+                format!("&'a mut dyn {}", trait_path(trait_name, spelling))
             } else {
-                format!("&'a mut {}", type_to_rust_with_lifetime(inner))
+                format!("&'a mut {}", with_lifetime(inner, spelling))
             }
         }
         // TDD: Raw pointers don't have lifetimes (unsafe, FFI)
         Type::RawPointer { mutable, pointee } => {
             if *mutable {
-                format!("*mut {}", type_to_rust(pointee))
+                format!("*mut {}", type_to_rust_mapped(pointee, spelling))
             } else {
-                format!("*const {}", type_to_rust(pointee))
+                format!("*const {}", type_to_rust_mapped(pointee, spelling))
             }
         }
         // For container types, recurse to add lifetime to nested references
-        Type::Option(inner) => format!("Option<{}>", type_to_rust_with_lifetime(inner)),
+        Type::Option(inner) => format!("Option<{}>", with_lifetime(inner, spelling)),
         Type::Result(ok, err) => format!(
             "Result<{}, {}>",
-            type_to_rust_with_lifetime(ok),
-            type_to_rust_with_lifetime(err)
+            with_lifetime(ok, spelling),
+            with_lifetime(err, spelling)
         ),
         Type::Tuple(types) => {
-            let rust_types: Vec<String> = types.iter().map(type_to_rust_with_lifetime).collect();
+            let rust_types: Vec<String> =
+                types.iter().map(|t| with_lifetime(t, spelling)).collect();
             format!("({})", rust_types.join(", "))
         }
         Type::Parameterized(base, args) => {
-            let rust_args: Vec<String> = args.iter().map(type_to_rust_with_lifetime).collect();
-            format!("{}<{}>", base, rust_args.join(", "))
+            let rust_args: Vec<String> = args.iter().map(|t| with_lifetime(t, spelling)).collect();
+            format!("{}<{}>", (spelling.name)(base), rust_args.join(", "))
         }
         // Non-reference types: delegate to standard conversion
-        _ => type_to_rust(type_),
+        _ => type_to_rust_mapped(type_, spelling),
     }
 }
 

@@ -7,6 +7,7 @@
 use crate::parser::*;
 
 use super::CodeGenerator;
+use crate::stdlib_surface::std_types::StdType;
 
 /// (types supporting `PartialEq`, (structs that cannot derive Debug/Clone, every declared type name)) of a crate.
 pub type CrateDeclFacts = (std::collections::HashSet<String>, (std::collections::HashSet<String>, std::collections::HashSet<String>));
@@ -96,25 +97,12 @@ impl CodeGenerator<'_> {
         inferred: Vec<String>,
     ) -> Vec<String> {
         use std::collections::HashSet;
-        const STANDARD_ORDER: &[&str] = &[
-            "Debug",
-            "Clone",
-            "Copy",
-            "PartialEq",
-            "Eq",
-            "PartialOrd",
-            "Ord",
-            "Hash",
-            "Default",
-            "Serialize",
-            "Deserialize",
-        ];
         let mut names: HashSet<String> = explicit.iter().cloned().collect();
         names.extend(inferred);
         let mut out = Vec::new();
-        for &t in STANDARD_ORDER {
-            if names.remove(t) {
-                out.push(t.to_string());
+        for t in DerivableTrait::DERIVE_ORDER {
+            if names.remove(t.name()) {
+                t.push_onto(&mut out);
             }
         }
         let mut extra: Vec<String> = names.into_iter().collect();
@@ -138,13 +126,16 @@ impl CodeGenerator<'_> {
         let mut traits = if has_non_auto_debug_clone_field {
             vec![]
         } else {
-            vec!["Debug".to_string(), "Clone".to_string()]
+            vec![
+                DerivableTrait::Debug.name().to_string(),
+                DerivableTrait::Clone.name().to_string(),
+            ]
         };
 
         let has_drop = self.types_with_drop.contains(&struct_.name);
         let all_copy = all_types.iter().all(|t| self.is_copy_type_with_registry(t));
         if !has_non_auto_debug_clone_field && all_copy && !has_drop {
-            traits.push("Copy".to_string());
+            DerivableTrait::Copy.push_onto(&mut traits);
         }
 
         if self.all_fields_are_partial_eq(&struct_.fields) {
@@ -155,7 +146,7 @@ impl CodeGenerator<'_> {
                 true
             };
             if partial_eq_ok {
-                traits.push("PartialEq".to_string());
+                DerivableTrait::PartialEq.push_onto(&mut traits);
 
                 let eq_ok = if struct_.tuple_fields.is_some() {
                     all_types.iter().all(|t| self.is_eq_type(t))
@@ -163,7 +154,7 @@ impl CodeGenerator<'_> {
                     self.all_fields_are_eq(&struct_.fields)
                 };
                 if eq_ok {
-                    traits.push("Eq".to_string());
+                    DerivableTrait::Eq.push_onto(&mut traits);
 
                     let hash_ok = if struct_.tuple_fields.is_some() {
                         all_types.iter().all(|t| self.is_hashable_type(t))
@@ -171,7 +162,7 @@ impl CodeGenerator<'_> {
                         self.all_fields_are_hashable(&struct_.fields)
                     };
                     if hash_ok {
-                        traits.push("Hash".to_string());
+                        DerivableTrait::Hash.push_onto(&mut traits);
                     }
                 }
             }
@@ -183,7 +174,7 @@ impl CodeGenerator<'_> {
             self.all_fields_have_default(&struct_.fields)
         };
         if default_ok {
-            traits.push("Default".to_string());
+            DerivableTrait::Default.push_onto(&mut traits);
         }
 
         // Auto-derive Serialize/Deserialize when serde is available (project uses std::json
@@ -192,8 +183,8 @@ impl CodeGenerator<'_> {
             && (self.serde_available || self.needs_serde_imports)
             && all_types.iter().all(|t| self.type_is_serde_derivable(t, 0))
         {
-            traits.push("Serialize".to_string());
-            traits.push("Deserialize".to_string());
+            DerivableTrait::Serialize.push_onto(&mut traits);
+            DerivableTrait::Deserialize.push_onto(&mut traits);
         }
 
         self.drop_hand_implemented_traits(&struct_.name, &mut traits);
@@ -259,12 +250,20 @@ impl CodeGenerator<'_> {
     /// A hand-written `impl Trait for T` replaces the auto-derive of `Trait` (a derive plus an impl is E0119).
     /// A hand-written `Clone` also rules out the derived `Copy`.
     pub(super) fn drop_hand_implemented_traits(&self, type_name: &str, traits: &mut Vec<String>) {
-        let has = |t: &str| {
-            self.idiom.user_trait_impls
-                .contains(&(type_name.to_string(), t.to_string()))
+        let by_hand = |t: DerivableTrait| {
+            self.idiom
+                .user_trait_impls
+                .contains(&(type_name.to_string(), t))
         };
-        let clone_by_hand = has("Clone");
-        traits.retain(|t| !has(t) && !(clone_by_hand && t == "Copy"));
+        if by_hand(DerivableTrait::Clone) {
+            DerivableTrait::Copy.remove_from(traits);
+        }
+        for t in DerivableTrait::DERIVE_ORDER
+            .into_iter()
+            .filter(|t| by_hand(*t))
+        {
+            t.remove_from(traits);
+        }
     }
 
     /// Types that prevent auto-deriving `Debug`/`Clone` on a struct (trait objects, `mpsc::Receiver`, …).
@@ -287,11 +286,9 @@ impl CodeGenerator<'_> {
                     // and atomic leaves — they are !Clone bare but fine under Arc (P3.594).
                     args.iter().any(|a| match a {
                         Type::Parameterized(inner_base, inner_args)
-                            if crate::type_classification::is_std_non_auto_debug_clone_type(
-                                inner_base,
-                            ) && matches!(
-                                crate::type_classification::type_name_leaf(inner_base),
-                                "Mutex" | "RwLock"
+                            if matches!(
+                                self.std_type(inner_base),
+                                Some(StdType::Mutex | StdType::RwLock)
                             ) =>
                         {
                             inner_args
@@ -311,7 +308,7 @@ impl CodeGenerator<'_> {
                         _ => self.type_precludes_auto_debug_clone(a),
                     })
                 } else {
-                    crate::type_classification::is_std_non_auto_debug_clone_type(base)
+                    self.is_std_type_without_clone(base)
                         || args.iter().any(|a| self.type_precludes_auto_debug_clone(a))
                 }
             }
@@ -329,13 +326,19 @@ impl CodeGenerator<'_> {
                 false
             }
             Type::Custom(name) => {
-                crate::type_classification::is_std_non_auto_debug_clone_type(name)
+                self.is_std_type_without_clone(name)
                     || self.trait_object_types.contains(name)
                     // a scanned runtime struct without `Clone` (a socket, a connection): deriving over it cannot compile
                     || self.type_is_runtime_non_clone(type_)
             }
             _ => false,
         }
+    }
+
+    /// Is `name` a type of std or of the runtime that has no `Clone`? A program's own `struct Mutex` is none of them.
+    fn is_std_type_without_clone(&self, name: &str) -> bool {
+        crate::type_classification::is_std_non_auto_debug_clone_type(name)
+            && !self.is_own_beside_std(name)
     }
 
     /// Backward-compatible alias for call sites that only care about trait objects.
@@ -369,6 +372,7 @@ impl CodeGenerator<'_> {
             let sz = self.trait_object_types.len();
 
             for program in programs {
+                self.idiom.traits.read_names_of(program);
                 for item in &program.items {
                     if let Item::Struct { decl: s, .. } = item {
                         if self.trait_object_types.contains(&s.name) {
@@ -398,6 +402,17 @@ impl CodeGenerator<'_> {
     /// A struct or enum some module of this crate (or this file) declares: it is that type, not a runtime one of the same name.
     pub(super) fn type_is_declared_in_crate(&self, base: &str) -> bool {
         self.idiom.crate_user_type_names.contains(base) || self.user_declared_struct_names.contains(base)
+    }
+
+    /// The last segment of `name`, by which the tables of declared types know it; the whole of a full std path when the
+    /// crate declares a type with the std type's name.
+    pub(super) fn crate_type_name<'n>(&self, name: &'n str) -> &'n str {
+        let leaf = crate::type_classification::type_name_leaf(name);
+        if self.type_is_declared_in_crate(leaf) {
+            crate::type_classification::program_type_name(name)
+        } else {
+            leaf
+        }
     }
 
     /// (structs of the crate that cannot derive Debug/Clone, every type name the crate declares).
@@ -475,14 +490,8 @@ impl CodeGenerator<'_> {
             self.collect_user_trait_impls(only);
         } else {
             for program in programs {
-                for item in &program.items {
-                    if let Item::Impl { block, .. } = item {
-                        if let Some(tr) = &block.trait_name {
-                            let short = tr.rsplit("::").next().unwrap_or(tr).to_string();
-                            self.idiom.user_trait_impls.insert((block.type_name.clone(), short));
-                        }
-                    }
-                }
+                self.enter_file_traits(program);
+                self.note_builtin_impls(&program.items);
             }
         }
         for program in programs {
@@ -497,6 +506,7 @@ impl CodeGenerator<'_> {
             let sz = self.partial_eq_types.len();
 
             for program in programs {
+                self.idiom.traits.read_names_of(program);
                 for item in &program.items {
                     if let Item::Struct { decl: s, .. } = item {
                         if self.partial_eq_types.contains(&s.name) {
@@ -552,6 +562,7 @@ impl CodeGenerator<'_> {
         // The facts are keyed by bare name. Two modules may each declare a struct of one name; when any of them
         // does not support `PartialEq`, a parent holding "that name" must not assume it does.
         for program in programs {
+            self.idiom.traits.read_names_of(program);
             for item in &program.items {
                 if let Item::Struct { decl: s, .. } = item {
                     if self.partial_eq_types.contains(&s.name)
@@ -575,8 +586,9 @@ impl CodeGenerator<'_> {
     /// (explicit `@derive` / `@auto`, or implicit auto-derive when there is no derive decorator).
     fn struct_emits_partial_eq(&self, s: &StructDecl) -> bool {
         if self
-            .idiom.user_trait_impls
-            .contains(&(s.name.clone(), "PartialEq".to_string()))
+            .idiom
+            .user_trait_impls
+            .contains(&(s.name.clone(), DerivableTrait::PartialEq))
         {
             return true;
         }
@@ -588,10 +600,7 @@ impl CodeGenerator<'_> {
         let mut saw_partial_eq = false;
         for d in &s.decorators {
             if d.is(DecoratorKind::Derive) {
-                if Self::decorator_identifier_traits(d)
-                    .iter()
-                    .any(|t| t == "PartialEq")
-                {
+                if DerivableTrait::PartialEq.listed_in(&Self::decorator_identifier_traits(d)) {
                     saw_partial_eq = true;
                 }
             } else if d.is(DecoratorKind::Auto) {
@@ -600,7 +609,7 @@ impl CodeGenerator<'_> {
                 } else {
                     Self::decorator_identifier_traits(d)
                 };
-                if traits.iter().any(|t| t == "PartialEq") {
+                if DerivableTrait::PartialEq.listed_in(&traits) {
                     saw_partial_eq = true;
                 }
             }
@@ -611,10 +620,7 @@ impl CodeGenerator<'_> {
         }
 
         if !has_auto_or_derive {
-            return self
-                .infer_derivable_traits(s)
-                .iter()
-                .any(|t| t == "PartialEq");
+            return DerivableTrait::PartialEq.listed_in(&self.infer_derivable_traits(s));
         }
 
         false
@@ -675,6 +681,11 @@ impl CodeGenerator<'_> {
     #[allow(clippy::only_used_in_recursion)]
     fn is_partial_eq_type(&self, ty: &Type) -> bool {
         match ty {
+            Type::Vec(_) | Type::Option(_) | Type::Result(..)
+                if self.is_own_type_beside_std(ty) =>
+            {
+                false
+            }
             Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool | Type::String => true,
             Type::Custom(name)
                 if matches!(
@@ -709,17 +720,10 @@ impl CodeGenerator<'_> {
             Type::Result(ok, err) => self.is_partial_eq_type(ok) && self.is_partial_eq_type(err),
             Type::Array(inner, _) => self.is_partial_eq_type(inner),
             Type::Parameterized(base, args) => {
+                use StdType::*;
                 matches!(
-                    base.as_str(),
-                    "Vec"
-                        | "Option"
-                        | "Result"
-                        | "Box"
-                        | "Rc"
-                        | "Arc"
-                        | "HashMap"
-                        | "BTreeMap"
-                        | "Cow"
+                    self.std_type(base),
+                    Some(Vec | Option | Result | Box | Rc | Arc | HashMap | BTreeMap | Cow)
                 ) && args.iter().all(|a| self.is_partial_eq_type(a))
             }
             _ => false,
@@ -729,6 +733,11 @@ impl CodeGenerator<'_> {
     #[allow(clippy::only_used_in_recursion)]
     fn is_eq_type(&self, ty: &Type) -> bool {
         match ty {
+            Type::Vec(_) | Type::Option(_) | Type::Result(..)
+                if self.is_own_type_beside_std(ty) =>
+            {
+                false
+            }
             Type::Int | Type::Int32 | Type::Uint | Type::Bool | Type::String => true,
             Type::Float => false,
             Type::Custom(name) if crate::type_classification::is_float_type(name) => false,
@@ -750,6 +759,11 @@ impl CodeGenerator<'_> {
     #[allow(clippy::only_used_in_recursion)]
     pub(super) fn is_hashable_type(&self, ty: &Type) -> bool {
         match ty {
+            Type::Vec(_) | Type::Option(_) | Type::Result(..)
+                if self.is_own_type_beside_std(ty) =>
+            {
+                false
+            }
             Type::Int | Type::Int32 | Type::Uint | Type::Bool | Type::String => true,
             Type::Float => false,
             Type::Custom(name) if crate::type_classification::is_float_type(name) => false,
@@ -771,6 +785,11 @@ impl CodeGenerator<'_> {
     #[allow(clippy::only_used_in_recursion)]
     pub(super) fn has_default(&self, ty: &Type) -> bool {
         match ty {
+            Type::Vec(_) | Type::Option(_) | Type::Result(..)
+                if self.is_own_type_beside_std(ty) =>
+            {
+                false
+            }
             Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool => true,
             Type::String => true,
             Type::Vec(_) => true,

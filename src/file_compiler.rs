@@ -206,9 +206,11 @@ impl ModuleCompiler {
         let mut lexer = lexer::Lexer::new(&source);
         let tokens = lexer.tokenize_with_locations();
         let mut parser = parser::Parser::new(tokens);
-        let program = parser
-            .parse()
-            .map_err(|e| anyhow::anyhow!("Parse error in {}: {}", module_path, e))?;
+        let program = crate::module_system::std_names::resolved(
+            parser
+                .parse()
+                .map_err(|e| anyhow::anyhow!("Parse error in {}: {}", module_path, e))?,
+        );
 
         // LANGUAGE DESIGN CHECK: Prohibit Rust-specific patterns (.as_str())
         // This must happen immediately after parsing, before any other processing

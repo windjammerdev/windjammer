@@ -181,6 +181,12 @@ fn resolve_converged_local_signature<'a>(
     registry.find_unique_signature_ending_with(name)
 }
 
+/// The folder the module paths of the package at `base_path` start from.
+fn source_base(base_path: &Path) -> PathBuf {
+    let raw = crate::project_paths::entry_root(base_path).to_path_buf();
+    std::fs::canonicalize(&raw).unwrap_or(raw)
+}
+
 /// TDD FIX: Build library with global multi-pass analysis
 /// Solves cross-file transitive mutability inference
 #[allow(clippy::too_many_arguments)]
@@ -272,10 +278,8 @@ pub(crate) fn build_library_multipass(
         return Ok(());
     }
 
-    let src_base: PathBuf = {
-        let raw = crate::project_paths::entry_root(base_path).to_path_buf();
-        std::fs::canonicalize(&raw).unwrap_or(raw)
-    };
+    let src_base = source_base(base_path);
+    super::std_reexports::resolve_library(&sources, &src_base, &mut parsed_programs);
 
     let incremental_setup_start = Instant::now();
     // Dependency metadata roots (needed for both freshness check and analysis)
@@ -362,10 +366,13 @@ pub(crate) fn build_library_multipass(
     // Merge explicit non-Copy structs with non-Copy enums for codegen registry
     let mut global_non_copy_types = global_non_copy_enums.clone();
     global_non_copy_types.extend(explicit_non_copy_structs.iter().cloned());
+    let trait_names =
+        super::library_codegen_inputs::trait_names(&src_base, &sources, &parsed_programs, config);
     let crate_partial_eq_types = super::library_codegen_inputs::crate_partial_eq_types(
         &parsed_programs,
         (&global_copy_structs, &global_explicit_copy_structs, &global_non_copy_types),
         target,
+        &trait_names,
     );
     let mut dep_registry = SignatureRegistry::new();
     {
@@ -497,8 +504,14 @@ pub(crate) fn build_library_multipass(
     let step3_start = Instant::now();
     let mut global_registry = std::sync::Arc::new(global_registry);
     // Trait receivers join over the implementations of every file, also the ones not analyzed again.
-    let pass_analyzer =
-        || Analyzer::for_library_pass(global_copy_structs.clone(), global_struct_fields.clone(), struct_defining_module_paths.clone());
+    let pass_analyzer = || {
+        Analyzer::for_library_pass(
+            global_copy_structs.clone(),
+            global_struct_fields.clone(),
+            struct_defining_module_paths.clone(),
+        )
+        .with_trait_names(&trait_names)
+    };
     let mut trait_facts = pass_analyzer();
     trait_facts.raise_trait_receivers_written_by_files(&parsed_programs, &global_registry);
 
@@ -678,25 +691,12 @@ pub(crate) fn build_library_multipass(
     // SIGKILL with no EXIT). Register traits globally, then infer impl signatures
     // per-file so analyzed_trait_methods still accumulates max-permissive receivers.
     let step4b_pre_start = Instant::now();
-    let global_analyzed_trait_methods = {
-        let mut shared_analyzer = Analyzer::new_with_copy_structs((*global_copy_structs).clone());
-        shared_analyzer.trait_receivers = trait_receivers.clone();
-
-        for program in &parsed_programs {
-            shared_analyzer
-                .register_traits_from_program(program)
-                .unwrap_or_else(|e| crate::neprintln!("Trait registration warning: {}", e));
-        }
-
-        for program in &parsed_programs {
-            if let Err(e) =
-                shared_analyzer.infer_trait_signatures_from_impls(program, global_registry.as_ref())
-            {
-                crate::neprintln!("Cross-file trait inference warning: {}", e);
-            }
-        }
-        shared_analyzer.analyzed_trait_methods.clone()
-    };
+    let global_analyzed_trait_methods = super::library_codegen_inputs::analyzed_trait_methods(
+        (*global_copy_structs).clone(),
+        (&trait_names, &trait_receivers),
+        &parsed_programs,
+        &global_registry,
+    );
     profile_phase(&report, "Step 4B-pre: Trait inference (per-file)", step4b_pre_start);
 
     // Step 4B: Final analysis + code generation (using shared global_float_inference)
@@ -867,6 +867,7 @@ pub(crate) fn build_library_multipass(
             &struct_defining_module_paths,
             &library_consts,
             &trait_receivers,
+            &trait_names,
             enable_lint,
         )
         .map_err(|e| anyhow::anyhow!(e))?;
@@ -1157,7 +1158,8 @@ pub(crate) fn build_library_multipass(
     }
 
     // Wrap shared data in Arcs for parallel access.
-    let package = PackageScope::new(&src_base, &sources, &parsed_programs, type_defining_modules);
+    let package = PackageScope::new(&src_base, &sources, &parsed_programs, type_defining_modules)
+        .with_trait_names(trait_names.clone());
     let extern_submodule_qualifiers_arc = std::sync::Arc::new(extern_submodule_qualifiers);
     let global_explicit_copy_structs_arc = std::sync::Arc::new(global_explicit_copy_structs);
     let codegen_copy_types = copy_types_for_codegen(&global_copy_structs, &parsed_programs, &global_non_copy_types);
@@ -1600,6 +1602,7 @@ fn analyze_file_for_step4b(
     struct_defining_module_paths: &std::sync::Arc<HashMap<String, Vec<Vec<String>>>>,
     library_consts: &std::sync::Arc<HashMap<String, crate::parser::ast::types::Type>>,
     trait_receivers: &std::sync::Arc<crate::analyzer::trait_receivers::TraitReceivers>,
+    trait_names: &std::sync::Arc<crate::resolve::PackageTraitNames>,
     enable_lint: bool,
 ) -> Result<Step4bFileAnalysis, String> {
     let (file, _source) = &sources[i];
@@ -1615,7 +1618,8 @@ fn analyze_file_for_step4b(
         global_copy_structs.clone(),
         global_struct_fields.clone(),
         struct_defining_module_paths.clone(),
-    );
+    )
+    .with_trait_names(trait_names);
     analyzer.ownership_preconverged = true;
     analyzer.seed_module_const_types(library_consts.clone());
     analyzer.trait_receivers = trait_receivers.clone();

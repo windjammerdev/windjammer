@@ -34,7 +34,8 @@ pub fn explain_source(source: &str, file: &str, opts: &ExplainOptions) -> Result
     let mut lexer = crate::lexer::Lexer::new(source);
     let tokens = lexer.tokenize_with_locations();
     let mut parser = crate::parser::Parser::new(tokens);
-    let program = parser.parse().map_err(|e| format!("parse error: {e}"))?;
+    let program =
+        crate::resolve::by_std_path(parser.parse().map_err(|e| format!("parse error: {e}"))?);
 
     let mut analyzer = Analyzer::new();
     let (analyzed, registry, _) = analyzer

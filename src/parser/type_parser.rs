@@ -291,7 +291,7 @@ impl Parser {
                 false
             };
             let inner = if static_str {
-                Box::new(Type::Custom("static_str".to_string()))
+                Box::new(Type::Custom("'static str".to_string()))
             } else {
                 Box::new(self.parse_type()?)
             };

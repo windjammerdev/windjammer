@@ -853,14 +853,16 @@ impl<'ast> Analyzer<'ast> {
 
         // Look up the trait definition
         // Try both the full trait name and just the last segment (e.g., "std::ops::Add" -> "Add")
-        let trait_key = if let Some(pos) = trait_name.rfind("::") {
-            &trait_name[pos + 2..]
+        let builtin = self.builtin_trait(trait_name);
+        let trait_key = self.trait_key(trait_name);
+        // a trait of Rust's std has one name here, its path: never that of a trait the program declares
+        let trait_name = if builtin.is_some() {
+            trait_key
         } else {
             trait_name
         };
 
-        let is_std_operator_trait =
-            crate::type_classification::is_consuming_operator_trait(trait_key);
+        let is_std_operator_trait = builtin.is_some_and(|t| t.is_consuming_operator());
 
         // For standard operator traits, use `self` (owned) instead of `&self`
         if is_std_operator_trait {
