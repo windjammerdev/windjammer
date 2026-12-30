@@ -55,8 +55,8 @@ All files are written by the PC verification flow. Key names are the contract.
 | `interp-heuristics.json` | `sites` | the heuristic-surface scan (`tests/heuristic_surface_test.rs` patterns) run over `src/interpreter` |
 | `interp-dogfood.json` | `ecosystem_failing`, `game_failing`, `tool_failing` | the ecosystem, flagship game and dogfood tool (editor) test suites, each run with `wj test --interpret` |
 | `interp-switch-qual.json` | `parity_ecosystem`, `parity_game`, `parity_tool` (kernels where the walker and the engine with both switches on disagree), `timing_regressions` | the switch-qualification run over the ecosystem, game and tool kernels |
-| `interp-vs-rust.json` | the keys of the section "interp-vs-rust.json keys" below: per-class totals `compute_interp_s`, `compute_rust_s`, `io_interp_s`, `io_rust_s`; top level `producer`, `valid` and `mode` (`measurement`; the scorecard refuses `valid` false and any other mode, e.g. `smoke`), `machine`, `commit`, and `machines`, the two whole measurements it was judged from | `wj run --interpret scripts/wj/interp_vs_rust.wj -- --verdict interp-vs-rust-macos.json interp-vs-rust-linux.json --out interp-vs-rust.json` (paths under `results/`); the scorecard rows `ib_compute_vs_rust` (GREEN at 0.50) and `ib_io_vs_rust` (GREEN at 0.80) read it |
-| `interp-vs-rust-macos.json`, `interp-vs-rust-linux.json`, `interp-vs-rust-windows.json` | one machine's measurement: `values` (the per-class totals above, `interp_total_s`, `rust_total_s`, `library_pct_of_rust`, `compute_pct_of_rust`, `compute_slower_than_node`, `workloads_measured`), `classes`, and per workload every iteration's time and checksum. An invalid run is written to `interp-vs-rust-<os>.invalid.json`, never here | `wj run --interpret scripts/wj/interp_vs_rust.wj` on that machine (library/IO class and pure-compute class, each row interpreted, as a release-built Rust twin and under Node) |
+| `interp-vs-rust.json` | the keys of the section "interp-vs-rust.json keys" below: per class the geometric mean of percents `compute_pct_of_rust`, `library_pct_of_rust` (what the scorecard reads), the same against compiled Windjammer, and the summed seconds; top level `producer`, `valid` and `mode` (`measurement`; the scorecard refuses `valid` false and any other mode, e.g. `smoke`), `machine`, `commit`, and `machines`, the two whole measurements it was judged from (the scorecard refuses a file without exactly two) | `wj run --interpret scripts/wj/interp_vs_rust.wj -- --verdict interp-vs-rust-macos.json interp-vs-rust-linux.json --out interp-vs-rust.json` (paths under `results/`); the scorecard rows `ib_compute_vs_rust` (GREEN at 0.50) and `ib_io_vs_rust` (GREEN at 0.80) read it |
+| `interp-vs-rust-macos.json`, `interp-vs-rust-linux.json`, `interp-vs-rust-windows.json` | one machine's measurement: `values` (the per-class figures above, `interp_total_s`, `rust_total_s`, `compute_slower_than_node`, `workloads_measured`), `classes`, and per workload every iteration's time and checksum. An invalid run is written to `interp-vs-rust-<os>.invalid.json`, never here | `wj run --interpret scripts/wj/interp_vs_rust.wj` on that machine (library/IO class and pure-compute class, each row interpreted, compiled by `wj build`, as a release-built Rust twin and under Node) |
 
 ## interp-vs-rust.json keys
 
@@ -64,27 +64,38 @@ Two classes. `compute` is the pure compute kernels; `io` is the library and I/O-
 Which kernel is in which class is one declared table, `workloads()` in `scripts/wj/interp_vs_rust.wj`; the file lists the
 result in `kernels`. Every figure is steady seconds per iteration. A program runs its kernel 10 times in one process and
 times each iteration itself; the first 3 are warm-up, the median of the other 7 is the process's figure, and the median of 3
-processes the row's. Compile time is recorded apart. The programs are `bench/interp/steady/<row>.wj` with a Rust and a Node twin
+processes the row's. A class's figure is the geometric mean of its rows' percents. Compile time is recorded apart and added to
+nothing. The programs are `bench/interp/steady/<row>.wj` with a Rust and a Node twin
 under `twins/`, and the header of the harness lists what makes a run invalid.
 
-One machine measures, two give a verdict: `--verdict` takes a macOS file and a Linux or Windows file of the same commit, judges
-each on its own, and only then writes `interp-vs-rust.json`. Its per-class figures are those of the machine with the lower
+Each row is compared with two compiled programs. The hand-written Rust twin is the bar. The same Windjammer program compiled by
+`wj build` is a second column that no verdict reads: it shows what interpreting costs against compiling, how far our own generated
+code is from the twin, and, since its checksums have to match, that both engines compute the same.
+
+One machine measures, two give a verdict: `--verdict` takes a macOS file and a Linux or Windows file of the same commit, both from
+machines listed in `BENCH_MACHINES` (in the harness; `--machine-id` prints the line to add) and both measured on AC power, judges
+each on its own, and only then writes `interp-vs-rust.json`. No other mode writes that name. Its per-class figures are those of the machine with the lower
 share, never an average.
 
 | Key | Where | Meaning |
 |---|---|---|
-| `compute_interp_s`, `compute_rust_s` | `values` | summed steady seconds of the compute kernels, interpreted and compiled Rust (release build) |
+| `compute_pct_of_rust`, `library_pct_of_rust` | `values` | the class's geometric mean of the rows' percents of the Rust twin: what the harness judges and the scorecard reads |
+| `compute_pct_of_compiled_wj`, `library_pct_of_compiled_wj` | `values` | the same against the program compiled by `wj build` |
+| `compute_interp_s`, `compute_rust_s` | `values` | summed steady seconds of the compute kernels, interpreted and compiled Rust (release build); for people, the slowest rows decide them |
 | `io_interp_s`, `io_rust_s` | `values` | the same for the library and I/O workloads |
-| `workloads.<row>.interp`, `.rust`, `.node` | one machine's file | `steady_s`; per process `process_steady_s`, `spread_pct` and `settled_at` (the first iteration within 15% of the steady figure); `wall_s`; `outside_iterations_s`; and `processes`, the raw `iter_ns` and `checksums` with the `seed` |
-| `workloads.<row>.compile` | one machine's file | `interp_front_end_s` (what an interpreted process spends outside its iterations: start, parse, check, resolve) and `cargo_release_s` (building the Rust twin) |
+| `workloads.<row>.interp`, `.rust`, `.compiled_wj`, `.node` | one machine's file | `steady_s`; per process `process_steady_s`, `spread_pct` and `settled_at` (the first iteration within 15% of the steady figure); `wall_s`; `outside_iterations_s`; and `processes`, the raw `iter_ns` and `checksums` with the `seed` |
+| `workloads.<row>.interp_pct_of_rust`, `.interp_pct_of_compiled_wj`, `.compiled_wj_pct_of_rust`, `.interp_pct_of_node` | one machine's file | one program's speed as a percent of another's |
+| `workloads.<row>.compile` | one machine's file | `interp_front_end_s` (what an interpreted process spends outside its iterations: start, parse, check, resolve), `cargo_release_s` (building the Rust twin), and `wj_build_s` and `wj_cargo_release_s` (the two steps of building the Windjammer program) |
 | `protocol` | one machine's file | `iterations`, `warmup` and `processes` of the run |
 | `kernels.compute`, `kernels.io` | one machine's file | the kernel names in each class |
-| `machine`, `os`, `arch`, `date` | top level | host name, operating system, processor architecture and UTC date of the run |
+| `machine`, `machine_id` | top level | the machine's label in `BENCH_MACHINES`, or `unlisted-` and the start of its id, never its host name; and the id, a one-way hash of the operating system's own |
+| `os`, `arch`, `date` | top level | operating system, processor architecture and UTC date of the run |
+| `power_start`, `power_end` | top level | `ac` or `battery`; anything but `ac` at either end makes the run invalid |
 | `quiet` | top level | true when the 1-minute load average was at most 1.5 at the start and the end; a loaded start also makes the run invalid |
 | `commit` | top level | the full sha of the head measured |
 
-The scorecard rows are `ib_compute_vs_rust` = `compute_rust_s` / `compute_interp_s` (GREEN at 0.50 or more) and
-`ib_io_vs_rust` = `io_rust_s` / `io_interp_s` (GREEN at 0.80 or more). Only the harness writes the per-class keys.
+The scorecard rows are `ib_compute_vs_rust` = `compute_pct_of_rust` / 100 (GREEN at 0.50 or more) and
+`ib_io_vs_rust` = `library_pct_of_rust` / 100 (GREEN at 0.80 or more). Only the harness writes the per-class keys.
 `interp_results.wj vs-rust` records two totals only, so a file from it leaves both rows MISSING.
 
 ## Produce with
