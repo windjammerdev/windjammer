@@ -27,6 +27,9 @@ Emit a ready-to-run Go module from the portable IR: `main.go`, `wj_core.go` (run
 ## Invariants
 No imports in `main.go` (everything goes through `wj*` helpers); every declared local gets `_ = x`
 (Go rejects unused variables); loops that need it get labels; non-terminating non-unit functions end in `panic`.
+Names (`emit/names.rs`): a name of the program is kept unless Go reserves it, the runtime declares it (a test
+holds the list against the runtime's source) or it lies in the backend's `wj..` namespace; an escape never
+turns two names into one. The entry point is `PModule::entry`, the root `fn main`, emitted as `wj_main`.
 
 
 ## Owns

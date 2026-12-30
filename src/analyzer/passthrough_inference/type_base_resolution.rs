@@ -1,6 +1,6 @@
 //! Struct and type-base resolution helpers for passthrough inference.
 
-use crate::analyzer::{Analyzer, SignatureRegistry};
+use crate::analyzer::Analyzer;
 use crate::parser::*;
 use std::collections::HashMap;
 
@@ -67,7 +67,7 @@ impl<'ast> Analyzer<'ast> {
         Self::type_to_struct_base(ty)
     }
 
-    /// Registry lookup key matching [`SignatureRegistry`] (`Type::method`), not ambiguous `method` alone.
+    /// Registry lookup key matching `SignatureRegistry` (`Type::method`), not ambiguous `method` alone.
     pub(crate) fn qualified_method_registry_key(
         &self,
         object: &Expression,
