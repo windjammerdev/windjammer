@@ -5,7 +5,9 @@
 
 use super::effects::{stdlib_effect_declarations, EffectConstraint};
 use super::taint::{stdlib_sinks, stdlib_taint_sources, TaintConstraint};
-pub use crate::typing::core_surface::{surface_type_name, CoreSurface, ITERATOR};
+pub use crate::typing::core_surface::{
+    is_element_container, is_map_container, surface_type_name, CoreSurface, ITERATOR,
+};
 
 /// `std/rust_core.wji` parsed once per process (kept with the stdlib registry, like the other derived tables): the
 /// numeric solver's session copy, the portable backends and the Rust backend read the same parse.

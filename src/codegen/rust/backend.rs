@@ -9,13 +9,23 @@ use crate::parser::Program;
 use crate::CompilationTarget;
 use anyhow::Result;
 
+/// The package every generated program may use without declaring it: the runtime this compiler ships with.
+const RUNTIME_PACKAGE: &str = "windjammer-runtime";
+
+/// Where a generated manifest gets a crate from.
+enum CrateSource {
+    /// A checkout the driver named.
+    Path(std::path::PathBuf),
+    /// The registry release of this version.
+    Release(&'static str),
+}
+
 /// Rust code generation backend
 pub struct RustBackend {
-    /// Where the `windjammer-runtime` crate lives, given by the driver (never guessed from a sibling
-    /// checkout or a directory name). `None`: the registry release matching this compiler.
-    runtime_path: Option<std::path::PathBuf>,
-    /// Path dependencies by crate name (`-` form), given by the driver. Absent: the registry.
-    crate_paths: std::collections::BTreeMap<String, std::path::PathBuf>,
+    /// The crates whose source is known, by package name (`-` form). The runtime is declared by [`RustBackend::new`]: the
+    /// release matching this compiler, until the driver names a path (never guessed from a sibling checkout or a directory
+    /// name). Any other crate is here when the driver gave its path. Absent: the registry, any version.
+    crates: std::collections::BTreeMap<String, CrateSource>,
 }
 
 fn toml_path(p: &std::path::Path) -> String {
@@ -24,19 +34,21 @@ fn toml_path(p: &std::path::Path) -> String {
 
 impl RustBackend {
     pub fn new() -> Self {
-        Self { runtime_path: None, crate_paths: Default::default() }
+        let runtime = CrateSource::Release(env!("CARGO_PKG_VERSION"));
+        Self {
+            crates: std::collections::BTreeMap::from([(RUNTIME_PACKAGE.to_string(), runtime)]),
+        }
     }
 
     /// Point generated manifests at a `windjammer-runtime` checkout or the compiler's embedded copy.
-    pub fn with_runtime_path(mut self, path: std::path::PathBuf) -> Self {
-        self.runtime_path = Some(path);
-        self
+    pub fn with_runtime_path(self, path: std::path::PathBuf) -> Self {
+        self.with_crate_path(RUNTIME_PACKAGE, path)
     }
 
     /// Point generated manifests at a local checkout of the crate `name` (`-` or `_` spelling).
-    #[cfg(test)]
     pub fn with_crate_path(mut self, name: &str, path: std::path::PathBuf) -> Self {
-        self.crate_paths.insert(name.replace('_', "-"), path);
+        self.crates
+            .insert(name.replace('_', "-"), CrateSource::Path(path));
         self
     }
 
@@ -89,20 +101,15 @@ edition = "2021"
 
         // Add detected dependencies with path references
         for dep in deps {
-            let dep_line = match dep.as_str() {
-                // Sibling-checkout layouts are never assumed: locations come from the driver.
-                "windjammer_runtime" => match &self.runtime_path {
-                    Some(p) => format!("windjammer-runtime = {{ path = \"{}\" }}\n", toml_path(p)),
-                    None => format!("windjammer-runtime = \"{}\"\n", env!("CARGO_PKG_VERSION")),
-                },
-                _ => {
-                    let name = dep.replace('_', "-");
-                    match self.crate_paths.get(&name) {
-                        Some(p) => format!("{} = {{ path = \"{}\" }}\n", name, toml_path(p)),
-                        // Unknown external crate, add as crates.io dependency
-                        None => format!("{} = \"*\"\n", name),
-                    }
+            // Sibling-checkout layouts are never assumed: locations come from the driver.
+            let name = dep.replace('_', "-");
+            let dep_line = match self.crates.get(&name) {
+                Some(CrateSource::Path(p)) => {
+                    format!("{} = {{ path = \"{}\" }}\n", name, toml_path(p))
                 }
+                Some(CrateSource::Release(version)) => format!("{} = \"{}\"\n", name, version),
+                // Unknown external crate, add as crates.io dependency
+                None => format!("{} = \"*\"\n", name),
             };
             cargo_toml.push_str(&dep_line);
         }
@@ -430,7 +437,19 @@ fn test() {}
         let cargo_toml = RustBackend::new().generate_cargo_toml_with_code(
             "use acme_core::math::Vec3;\nuse windjammer_runtime::test::assert_eq;\n",
         );
-        assert!(!cargo_toml.contains("../"), "no relative sibling paths:\n{cargo_toml}");
-        assert!(!cargo_toml.contains("path = "), "no path unless the driver gave one:\n{cargo_toml}");
+        assert!(
+            !cargo_toml.contains("../"),
+            "no relative sibling paths:\n{cargo_toml}"
+        );
+        assert!(
+            !cargo_toml.contains("path = "),
+            "no path unless the driver gave one:\n{cargo_toml}"
+        );
+        let runtime = format!("windjammer-runtime = \"{}\"", env!("CARGO_PKG_VERSION"));
+        assert!(
+            cargo_toml.contains(&runtime),
+            "the runtime of this compiler, not any release:\n{cargo_toml}"
+        );
+        assert!(cargo_toml.contains("acme-core = \"*\""), "{cargo_toml}");
     }
 }

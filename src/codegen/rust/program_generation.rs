@@ -396,14 +396,10 @@ impl<'ast> CodeGenerator<'ast> {
                 let mut field_types = std::collections::HashMap::new();
                 for field in &s.fields {
                     // Preserve Box layouts already applied via multipass global fields.
-                    let ty = self
-                        .struct_field_types
-                        .get(&s.name)
-                        .and_then(|m| m.get(&field.name))
-                        .filter(|t| crate::codegen::rust::recursive_struct_layout::type_is_box(t))
-                        .cloned()
-                        .unwrap_or_else(|| field.field_type.clone());
-                    field_types.insert(field.name.clone(), ty);
+                    field_types.insert(
+                        field.name.clone(),
+                        self.field_type_in_layout(&s.name, field),
+                    );
                 }
                 self.struct_field_types.insert(s.name.clone(), field_types);
             }

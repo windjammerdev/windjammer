@@ -60,6 +60,11 @@ pub(crate) struct IdiomScratch {
     /// Imports of other packages' extension traits every function body of this file opens with, instead of the file
     /// itself: a file with child modules would leak them there (the children's generated `use super::*`).
     pub(crate) function_scope_imports: String,
+    /// The type parameters of each generic struct and enum this file declares, in order (`struct Pair<K, V>`).
+    pub(crate) generic_type_params: std::collections::HashMap<String, Vec<String>>,
+    /// The type parameters each method of the current `impl` emitted so far copies out of a borrowed value.
+    pub(crate) impl_methods_cloning_params:
+        std::collections::HashMap<String, std::collections::BTreeSet<String>>,
     /// Free functions this file declares at top level: a bare call names one of them before a same-named
     /// function of any other module (lexical scope beats imports and other files).
     pub(crate) file_scope_fn_names: HashSet<String>,
@@ -84,6 +89,17 @@ pub(crate) struct IdiomScratch {
     pub(crate) body_constants: Vec<(String, Option<String>)>,
 }
 
+impl IdiomScratch {
+    fn note_type_params(&mut self, name: &str, params: &[TypeParam]) {
+        if !params.is_empty() {
+            self.generic_type_params.insert(
+                name.to_string(),
+                params.iter().map(|p| p.name.clone()).collect(),
+            );
+        }
+    }
+}
+
 impl<'ast> CodeGenerator<'ast> {
     /// Hand-written trait impls (`impl PartialEq for T`) suppress the matching auto-derive.
     pub(super) fn collect_user_trait_impls(&mut self, program: &Program<'_>) {
@@ -106,6 +122,7 @@ impl<'ast> CodeGenerator<'ast> {
     fn collect_file_scope(&mut self, program: &Program<'_>) {
         let idiom = &mut self.idiom;
         idiom.file_scope_type_names.clear();
+        idiom.generic_type_params.clear();
         idiom.foreign_imported_types.clear();
         idiom.dependency_imported_types.clear();
         idiom.extension_impl_counts.clear();
@@ -129,9 +146,11 @@ impl<'ast> CodeGenerator<'ast> {
         for item in &program.items {
             match item {
                 Item::Struct { decl, .. } => {
+                    idiom.note_type_params(&decl.name, &decl.type_params);
                     idiom.file_scope_type_names.insert(decl.name.clone());
                 }
                 Item::Enum { decl, .. } => {
+                    idiom.note_type_params(&decl.name, &decl.type_params);
                     idiom.file_scope_type_names.insert(decl.name.clone());
                 }
                 Item::Trait { decl, .. } => {

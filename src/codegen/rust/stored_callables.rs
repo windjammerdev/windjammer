@@ -65,8 +65,15 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// `Box::new(value)` for a value stored into a field declared `fn(A) -> R` (a value already typed `Box<..>` stays).
-    pub(in crate::codegen::rust) fn box_stored_callable(&self, field_type: &Type, value: &Expression<'ast>, value_str: String) -> String {
-        let already_boxed = self.infer_expression_type(value).is_some_and(|t| crate::codegen::rust::recursive_struct_layout::type_is_box(&t));
+    pub(in crate::codegen::rust) fn box_stored_callable(
+        &self,
+        field_type: &Type,
+        value: &Expression<'ast>,
+        value_str: String,
+    ) -> String {
+        let already_boxed = self
+            .infer_expression_type(value)
+            .is_some_and(|t| self.type_is_std_box(&t));
         if matches!(field_type, Type::FunctionPointer { .. }) && !already_boxed {
             format!("Box::new({value_str})")
         } else {
@@ -102,11 +109,25 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// `self.handlers.push(f)`: an argument stored into a field that holds callables is boxed.
-    pub(in crate::codegen::rust) fn box_callable_stored_through_field(&self, receiver: &Expression<'ast>, arg: &Expression<'ast>, arg_str: String) -> String {
-        let Expression::FieldAccess { object, field, .. } = receiver else { return arg_str };
-        let stores_callables = self.declared_field_type(object, field).is_some_and(|t| stored_element_is_callable(&t));
-        let is_value = matches!(arg, Expression::Identifier { .. } | Expression::Closure { .. });
-        let already_boxed = self.infer_expression_type(arg).is_some_and(|t| crate::codegen::rust::recursive_struct_layout::type_is_box(&t));
+    pub(in crate::codegen::rust) fn box_callable_stored_through_field(
+        &self,
+        receiver: &Expression<'ast>,
+        arg: &Expression<'ast>,
+        arg_str: String,
+    ) -> String {
+        let Expression::FieldAccess { object, field, .. } = receiver else {
+            return arg_str;
+        };
+        let stores_callables = self
+            .declared_field_type(object, field)
+            .is_some_and(|t| stored_element_is_callable(&t));
+        let is_value = matches!(
+            arg,
+            Expression::Identifier { .. } | Expression::Closure { .. }
+        );
+        let already_boxed = self
+            .infer_expression_type(arg)
+            .is_some_and(|t| self.type_is_std_box(&t));
         if stores_callables && is_value && !already_boxed {
             format!("Box::new({arg_str})")
         } else {

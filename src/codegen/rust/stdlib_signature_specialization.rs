@@ -5,6 +5,7 @@
 //! `.to_string()` for string literals (and leave `&str` formals bare).
 
 use crate::analyzer::FunctionSignature;
+use crate::codegen::rust::types::parse_wj_type_name;
 use crate::parser::Type;
 
 /// Substitute stdlib type parameters (`T`, `K`, `V`, `E`) in `sig` using `receiver_ty`.
@@ -63,8 +64,9 @@ fn collection_generic_subst(receiver_ty: &Type) -> Option<Vec<(String, Type)>> {
         Type::Result(ok, err) => Some(vec![("T".into(), ok.as_ref().clone()), ("E".into(), err.as_ref().clone())]),
         Type::Custom(name) => {
             // `Vec<String>` may appear as a single Custom name from type_to_name.
-            parse_angled_type_args(name)
-                .and_then(|(base, args)| collection_generic_subst(&Type::Parameterized(base, args)))
+            type_written_with_arguments(name)
+                .as_ref()
+                .and_then(collection_generic_subst)
         }
         _ => None,
     }
@@ -77,74 +79,20 @@ fn peel_ref(ty: &Type) -> &Type {
     }
 }
 
-fn parse_angled_type_args(name: &str) -> Option<(String, Vec<Type>)> {
-    let open = name.find('<')?;
-    let close = name.rfind('>')?;
-    if close <= open {
-        return None;
-    }
-    let base = name[..open].to_string();
-    let inner = &name[open + 1..close];
-    let args = split_top_level_commas(inner)
-        .into_iter()
-        .map(|s| parse_simple_type(s.trim()))
-        .collect::<Vec<_>>();
-    if args.is_empty() {
-        return None;
-    }
-    Some((base, args))
+/// The type a name spells together with its arguments (`Vec<string>`), read by the parser of written types; `None` for a
+/// name without arguments.
+fn type_written_with_arguments(name: &str) -> Option<Type> {
+    Some(parse_wj_type_name(name))
+        .filter(|t| matches!(t, Type::Parameterized(_, args) if !args.is_empty()))
 }
 
-fn split_top_level_commas(s: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut depth = 0usize;
-    let mut start = 0usize;
-    for (i, ch) in s.char_indices() {
-        match ch {
-            '<' | '(' | '[' => depth += 1,
-            '>' | ')' | ']' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                parts.push(&s[start..i]);
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    if start < s.len() {
-        parts.push(&s[start..]);
-    }
-    parts
-}
-
-fn parse_simple_type(s: &str) -> Type {
-    if let Some((base, args)) = parse_angled_type_args(s) {
-        return Type::Parameterized(base, args);
-    }
-    match s {
-        "string" | "String" => Type::String,
-        "str" => Type::Custom("str".into()),
-        "int" | "i64" => Type::Int,
-        "i32" => Type::Custom("i32".into()),
-        "uint" | "u64" | "usize" => Type::Uint,
-        "bool" => Type::Bool,
-        "f32" => Type::Custom("f32".into()),
-        "f64" | "float" => Type::Float,
-        other => Type::Custom(other.to_string()),
-    }
-}
-
-fn substitute_type(ty: &Type, subst: &[(String, Type)]) -> Type {
+pub(super) fn substitute_type(ty: &Type, subst: &[(String, Type)]) -> Type {
     match ty {
         Type::Custom(name) => {
             if let Some((_, replacement)) = subst.iter().find(|(k, _)| k == name) {
                 replacement.clone()
-            } else if let Some((base, args)) = parse_angled_type_args(name) {
-                Type::Parameterized(
-                    base,
-                    args.into_iter()
-                        .map(|a| substitute_type(&a, subst))
-                        .collect(),
-                )
+            } else if let Some(written) = type_written_with_arguments(name) {
+                substitute_type(&written, subst)
             } else {
                 ty.clone()
             }
@@ -179,11 +127,10 @@ pub fn receiver_type_from_name(
         }
     }
     if let Some(name) = receiver_type_name {
-        if let Some((base, args)) = parse_angled_type_args(name) {
-            return Some(Type::Parameterized(base, args));
-        }
         // Bare name only — insufficient for substitution.
-        return Some(Type::Custom(name.to_string()));
+        return Some(
+            type_written_with_arguments(name).unwrap_or_else(|| Type::Custom(name.to_string())),
+        );
     }
     None
 }

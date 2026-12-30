@@ -3,6 +3,7 @@
 //! Helper functions for classifying and analyzing Windjammer types.
 //! These are pure functions with no state dependencies.
 
+use crate::ir::formal_predicates::type_is_owned_string;
 use crate::parser::{Expression, Literal, Type};
 
 /// Check if a type is an integer type (Int, Int32, Uint, or custom integer types).
@@ -181,17 +182,20 @@ pub fn peel_reference_layer(t: &Type) -> &Type {
 /// `ty` is a vector of strings (`Vec<string>`, `&Vec<String>`). A type kept as text (`Custom("Vec<string>")`) is read
 /// by its element, never by searching the text: `Vec<Vec<string>>` is not a vector of strings.
 pub fn type_is_string_element_vec(ty: &Type) -> bool {
-    let is_string = |t: &Type| matches!(t, Type::String) || matches!(t, Type::Custom(n) if n == "string" || n == "String");
+    use crate::codegen::rust::types::{is_windjammer_text_type, parse_wj_type_name};
     match ty {
         // A list literal local (`let kinds = ["a", "b"]`) is typed as an array of its elements; both lower to a `Vec`.
-        Type::Vec(inner) | Type::Array(inner, _) => is_string(inner),
-        Type::Parameterized(name, args) if name == "Vec" => args.len() == 1 && is_string(&args[0]),
+        Type::Array(inner, _) => type_is_owned_string(inner),
         Type::Reference(inner) | Type::MutableReference(inner) => type_is_string_element_vec(inner),
-        Type::Custom(text) => text
-            .strip_prefix("Vec<")
-            .and_then(|r| r.strip_suffix('>'))
-            .is_some_and(|elem| matches!(elem.trim().trim_start_matches('&').trim(), "string" | "String" | "str")),
-        _ => false,
+        Type::Custom(text) => parse_wj_type_name(text)
+            .vec_element_type()
+            .is_some_and(|elem| match elem {
+                Type::Custom(name) => {
+                    is_windjammer_text_type(&parse_wj_type_name(name.trim_start_matches('&')))
+                }
+                other => is_windjammer_text_type(other),
+            }),
+        _ => ty.vec_element_type().is_some_and(type_is_owned_string),
     }
 }
 

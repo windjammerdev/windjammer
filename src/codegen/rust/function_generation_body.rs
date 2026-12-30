@@ -35,14 +35,9 @@ impl<'ast> CodeGenerator<'ast> {
 
         // Add where clause if present (impl-level + per-method inferred bounds).
         let mut where_clause = func.where_clause.clone();
-        if self.current_impl_generic_type_params.len() == 1 {
-            let inferred = codegen_helpers::infer_clone_where_bounds_for_function(
-                func,
-                &self.current_impl_generic_type_params,
-            );
-            if !inferred.is_empty() {
-                where_clause = codegen_helpers::merge_where_clauses(where_clause, inferred);
-            }
+        let inferred = self.infer_clone_where_bounds(func);
+        if !inferred.is_empty() {
+            where_clause = codegen_helpers::merge_where_clauses(where_clause, inferred);
         }
         // A parameter typed with a type parameter of the `impl` (`fn same(&self, y: T) { y == x }`) needs the bound the
         // body uses, as a function's own type parameter does; the impl's own declared bounds are not repeated.

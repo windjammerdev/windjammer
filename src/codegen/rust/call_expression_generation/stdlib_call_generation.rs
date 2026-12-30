@@ -11,6 +11,9 @@ pub(in crate::codegen::rust) fn try_early_stdio_and_test_dispatch<'ast>(
     arguments: &[(Option<String>, &'ast Expression<'ast>)],
 ) -> Option<String> {
     let func_name = ast_utilities::extract_function_name(function);
+    if gen.names_local_value(&func_name) {
+        return None; // `let todo = |x| ..; todo(3)` calls the closure
+    }
 
     // INTR-009: a user function named like an intrinsic (`fn println(..)`) shadows it, as in the interpreter.
     let user_shadows_intrinsic = !func_name.contains("::") && gen.signature_registry.is_user_fn_shadowing_stdlib(&func_name);

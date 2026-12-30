@@ -68,6 +68,7 @@ mod function_self_helpers;
 mod function_wrapping_generation;
 pub mod generator;
 pub mod generator_type_formatting;
+mod generic_clone_bounds;
 pub mod helpers;
 pub mod identifier_and_literal_generation;
 pub mod if_statement_generation;

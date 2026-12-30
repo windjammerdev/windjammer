@@ -312,8 +312,8 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             ) || string_analysis::contains_string_literal(left)
                 || string_analysis::contains_string_literal(right)
-                || string_analysis::expression_produces_string(left)
-                || string_analysis::expression_produces_string(right);
+                || self.produces_text(left)
+                || self.produces_text(right);
 
             if has_string_operand {
                 return self.generate_string_concat(left, right);

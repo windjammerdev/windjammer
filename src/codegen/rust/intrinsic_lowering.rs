@@ -27,6 +27,36 @@ pub(super) fn std_fn_names_imported_by(path: &[String], out: &mut std::collectio
     }
 }
 
+/// The template and arguments of a `format` node: what the parser makes of `"${x}"` and of the `format!(..)` spelling.
+/// The registry says which built-in the node is; `None` for every other expression.
+pub(super) fn format_node_args<'a, 'ast>(
+    expr: &'a Expression<'ast>,
+) -> Option<&'a [&'ast Expression<'ast>]> {
+    match expr {
+        Expression::MacroInvocation { name, args, .. }
+            if Intrinsic::from_macro_name(name) == Some(Intrinsic::Format) =>
+        {
+            Some(args)
+        }
+        _ => None,
+    }
+}
+
+/// The name of the print intrinsic a call names (`println`), `None` for any other call.
+pub(super) fn print_intrinsic_name(func_name: &str) -> Option<&'static str> {
+    Intrinsic::from_call_name(func_name)
+        .filter(|i| i.is_print())
+        .map(|i| i.call_name())
+}
+
+/// A name every program has without an import that is a macro of Rust's std (`unimplemented`): the prelude and std's own
+/// table say both, whether or not the intrinsics registry has an entry for it.
+fn is_prelude_rust_macro(name: &str) -> bool {
+    use crate::stdlib_surface::std_modules::{kind, lookup};
+    crate::resolve::is_prelude_value(name)
+        && lookup(name).is_some_and(|k| k & kind::RUST_MACRO != 0)
+}
+
 /// Whether `expr` is a call (or macro invocation) of a registry intrinsic that declares `()` or never returns
 /// (`println`, `assert_eq`, `panic`): the registry, not the call's name, says so.
 pub(super) fn expression_is_unit_or_diverging_intrinsic(expr: &Expression) -> bool {
@@ -68,6 +98,92 @@ fn escape_format_braces(rust_literal: &str) -> String {
 }
 
 impl<'ast> CodeGenerator<'ast> {
+    /// A call of a built-in that is a Rust macro and has no lowering of its own above (`assert(..)`, `format(..)`, `todo()`).
+    pub(in crate::codegen::rust) fn try_generate_test_macro(
+        &mut self,
+        func_name: &str,
+        arguments: &[(Option<String>, &Expression<'ast>)],
+    ) -> Option<String> {
+        // The caller resolved the name: nothing in the program has it. The prints are `try_generate_print_macro`'s.
+        let intrinsic = Intrinsic::from_macro_name(func_name).filter(|i| !i.is_print());
+        if intrinsic.is_none() && !is_prelude_rust_macro(func_name) {
+            return None;
+        }
+
+        // Rust 2021: panic!(format!("...", args)) is invalid because
+        // panic! requires a string literal as first arg.
+        // Unwrap: panic(format!("...", a, b)) → panic!("...", a, b)
+        if let (Some(Intrinsic::Panic), [(_, only)]) = (intrinsic, arguments) {
+            if let Some(inner_args) = format_node_args(only) {
+                let mut inner: Vec<String> = Vec::with_capacity(inner_args.len());
+                if let [template, rest @ ..] = inner_args {
+                    inner.push(self.format_macro_template_arg(template));
+                    inner.extend(rest.iter().map(|a| self.generate_expression(a)));
+                }
+                return Some(format!("panic!({})", inner.join(", ")));
+            }
+        }
+
+        // Rust `assert!` requires a string literal format template; variable messages need `"{}", msg`.
+        if intrinsic == Some(Intrinsic::Assert) {
+            return Some(self.emit_assert_macro(arguments));
+        }
+
+        let compares = matches!(intrinsic, Some(Intrinsic::AssertEq | Intrinsic::AssertNe));
+        let args: Vec<String> = if intrinsic == Some(Intrinsic::Format) && !arguments.is_empty() {
+            let mut out = Vec::with_capacity(arguments.len());
+            out.push(self.format_macro_template_arg(arguments[0].1));
+            for (_label, arg) in arguments.iter().skip(1) {
+                out.push(self.generate_expression(arg));
+            }
+            out
+        } else {
+            let deref_operand = compares
+                .then(|| self.borrowed_assert_operand(arguments))
+                .flatten();
+            arguments
+                .iter()
+                .enumerate()
+                .map(|(i, (_label, arg))| {
+                    let generated = self.generate_expression(arg);
+                    if deref_operand == Some(i) {
+                        return format!("*{generated}");
+                    }
+                    // Deref borrowed Copy params in assert_eq!/assert_ne!
+                    // to avoid E0277 (&i32 != i32 for PartialEq)
+                    if compares {
+                        if let Expression::Identifier { name, .. } = arg {
+                            if self.inferred_borrowed_params.contains(name.as_str()) {
+                                let param_type = self
+                                    .current_function_params
+                                    .iter()
+                                    .find(|p| p.name == *name)
+                                    .map(|p| &p.type_);
+                                let is_copy_ref = param_type.is_some_and(|t| {
+                                    matches!(t, crate::parser::Type::Reference(inner)
+                                        if self.is_type_copy(inner))
+                                });
+                                if is_copy_ref {
+                                    return format!("*{}", generated);
+                                }
+                            }
+                        }
+                        // `assert_eq!` borrows both operands itself, so an element place is passed as
+                        // the place: a borrow added to `make()[0]` would compare `&Vec` with `Vec`.
+                        if matches!(arg, Expression::Index { .. })
+                            && generated.starts_with('&')
+                            && !generated.starts_with("&mut ")
+                        {
+                            return generated[1..].to_string();
+                        }
+                    }
+                    generated
+                })
+                .collect()
+        };
+        Some(format!("{}!({})", func_name, args.join(", ")))
+    }
+
     /// Lowering for registry intrinsics. `None` falls through to the generic path.
     pub(in crate::codegen::rust) fn try_generate_intrinsic_call(
         &mut self,
@@ -109,7 +225,7 @@ impl<'ast> CodeGenerator<'ast> {
                 Some(format!("{}!({a}, {b}, {msg})", intr.call_name()))
             }
             Intrinsic::Assert
-                if arguments.len() >= 2 && Self::is_format_node(arguments[1].1) =>
+                if arguments.len() >= 2 && format_node_args(arguments[1].1).is_some() =>
             {
                 let cond = self.generate_expression(arguments[0].1);
                 let msg = self.intrinsic_message_parts(arguments[1].1);
@@ -120,8 +236,24 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
-    fn is_format_node(expr: &Expression<'ast>) -> bool {
-        matches!(expr, Expression::MacroInvocation { name, .. } if name == "format")
+    /// Whether `expr` makes new text, calls of the built-in `format` included.
+    pub(super) fn produces_text(&self, expr: &Expression) -> bool {
+        super::string_analysis::expression_produces_string(expr) || self.calls_builtin_format(expr)
+    }
+
+    /// Whether `expr` calls the built-in `format`, which gives text. A function of the program with that name, or a
+    /// closure held in a local or a parameter, is the one called, and its declaration says what it returns.
+    pub(in crate::codegen::rust) fn calls_builtin_format(&self, expr: &Expression) -> bool {
+        let Expression::Call {
+            function: Expression::Identifier { name, .. },
+            ..
+        } = expr
+        else {
+            return false;
+        };
+        Intrinsic::from_macro_name(name) == Some(Intrinsic::Format)
+            && !self.names_local_value(name)
+            && self.get_signature_with_global(name).is_none()
     }
 
     /// `println("a { b")` (a literal with braces and no arguments) must print the braces
@@ -150,14 +282,12 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// `template, args..` pieces for a Rust formatting macro from a message expression.
     fn intrinsic_message_parts(&mut self, msg: &Expression<'ast>) -> String {
+        if let Some([template, args @ ..]) = format_node_args(msg) {
+            let mut parts = vec![self.format_macro_template_arg(template)];
+            parts.extend(args.iter().map(|a| self.generate_expression(a)));
+            return parts.join(", ");
+        }
         match msg {
-            Expression::MacroInvocation { name, args, .. } if name == "format" && !args.is_empty() => {
-                let mut parts = vec![self.format_macro_template_arg(args[0])];
-                for a in args.iter().skip(1) {
-                    parts.push(self.generate_expression(a));
-                }
-                parts.join(", ")
-            }
             Expression::Literal {
                 value: value @ Literal::String(_),
                 ..

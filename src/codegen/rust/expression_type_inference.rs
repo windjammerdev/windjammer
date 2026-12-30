@@ -631,8 +631,8 @@ impl<'ast> CodeGenerator<'ast> {
             }
             Expression::TryOp { expr, .. } => self.try_payload_type(expr),
             Expression::Cast { type_, .. } => Some(type_.clone()),
-            // Call expressions: Type::method(args) → look up return type from signature registry
-            // This is critical for Copy-type inference: let u = MathHelper::fade(x) → u is f32
+            Expression::Call { .. } if self.calls_builtin_format(expr) => Some(Type::String),
+            // `Type::method(args)`: the return type in the signature registry (`let u = MathHelper::fade(x)` is f32)
             Expression::Call {
                 function,
                 arguments,

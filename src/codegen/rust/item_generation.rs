@@ -67,14 +67,10 @@ impl<'ast> CodeGenerator<'ast> {
         // Preserve / re-apply Box on recursive SCCs so emit stays finite-size.
         let mut field_types = std::collections::HashMap::new();
         for field in &s.fields {
-            let ty = self
-                .struct_field_types
-                .get(&s.name)
-                .and_then(|m| m.get(&field.name))
-                .filter(|t| crate::codegen::rust::recursive_struct_layout::type_is_box(t))
-                .cloned()
-                .unwrap_or_else(|| field.field_type.clone());
-            field_types.insert(field.name.clone(), ty);
+            field_types.insert(
+                field.name.clone(),
+                self.field_type_in_layout(&s.name, field),
+            );
         }
         self.struct_field_types.insert(s.name.clone(), field_types);
         self.note_declared_struct(&s.name, !s.type_params.is_empty());
@@ -1224,7 +1220,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         self.indent_level -= 1;
         output.push('}');
-        self.add_clone_bound_for_self_clones(&mut output, impl_block, header_start);
+        self.add_clone_bounds_to_impl_header(&mut output, impl_block, header_start);
         self.lower_dependency_impl(impl_block, &mut output, header_start, &where_text, &method_texts);
         output
     }
@@ -1522,7 +1518,9 @@ impl<'ast> CodeGenerator<'ast> {
     /// clause): what a method's inferred bounds are checked against. Overwritten at the next `impl`; read only while
     /// `current_impl_generic_type_params` is not empty, which is cleared when the block ends.
     fn note_impl_type_params(&mut self, impl_block: &ImplBlock<'_>) {
-        self.current_impl_generic_type_params = codegen_helpers::impl_block_type_param_names(impl_block);
+        self.idiom.impl_methods_cloning_params.clear();
+        self.current_impl_generic_type_params =
+            codegen_helpers::impl_block_type_param_names(impl_block);
         self.current_impl_declared_bounds = impl_block
             .type_params
             .iter()
@@ -1568,10 +1566,28 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// `self.clone()` (written, or inserted where `self` is reused) clones `Self<T>`, whose derived `Clone` needs
-    /// `T: Clone`: an impl whose parameters do not state it gets it, so the Rust output type-checks.
-    fn add_clone_bound_for_self_clones(&self, output: &mut String, impl_block: &ImplBlock<'ast>, header_start: usize) {
-        if !impl_block.type_params.is_empty() && output.contains("self.clone()") {
-            let missing = |p: &crate::parser::TypeParam| !p.bounds.iter().any(|b| crate::type_classification::is_clone_bound(b));
+    /// `T: Clone`: an impl whose parameters do not state it gets it, so the Rust output type-checks. A trait's impl also
+    /// states the bounds its methods need (`impl_methods_cloning_params`), which they cannot state themselves.
+    fn add_clone_bounds_to_impl_header(
+        &self,
+        output: &mut String,
+        impl_block: &ImplBlock<'ast>,
+        header_start: usize,
+    ) {
+        let clones_self = output.contains("self.clone()");
+        let of_methods = if impl_block.trait_name.is_some() {
+            self.clone_bounds_of_trait_impl()
+        } else {
+            Default::default()
+        };
+        if !impl_block.type_params.is_empty() && (clones_self || !of_methods.is_empty()) {
+            let missing = |p: &crate::parser::TypeParam| {
+                (clones_self || of_methods.contains(&p.name))
+                    && !p
+                        .bounds
+                        .iter()
+                        .any(|b| crate::type_classification::is_clone_bound(b))
+            };
             if impl_block.type_params.iter().any(missing) {
                 let mut with_clone = impl_block.type_params.clone();
                 for p in with_clone.iter_mut().filter(|p| missing(p)) {

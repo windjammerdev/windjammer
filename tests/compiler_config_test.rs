@@ -28,9 +28,9 @@ fn default_is_production_all_cutover_on() {
 }
 
 #[test]
-fn ir_cutover_default_equals_production_and_legacy_is_explicit() {
+fn ir_cutover_default_equals_production() {
     assert!(IrCutoverConfig::default().all_enabled());
-    assert!(IrCutoverConfig::legacy_all_off().all_disabled());
+    assert_eq!(IrCutoverConfig::default(), IrCutoverConfig::production());
 }
 
 #[test]
@@ -70,11 +70,14 @@ fn from_lookup_reads_every_documented_toggle() {
 #[test]
 fn builders_override_fields() {
     let config = CompilerConfig::default()
-        .with_ir_cutover(IrCutoverConfig::legacy_all_off())
+        .with_ir_cutover(IrCutoverConfig {
+            call_sites: false,
+            ..IrCutoverConfig::production()
+        })
         .with_stdlib_path("/std")
         .with_runtime_path("/rt")
         .with_emit_aosoa_hints(true);
-    assert!(config.ir_cutover.all_disabled());
+    assert!(!config.ir_cutover.call_sites && config.ir_cutover.ownership);
     assert_eq!(config.stdlib_path, Some(PathBuf::from("/std")));
     assert_eq!(config.runtime_path, Some(PathBuf::from("/rt")));
     assert!(config.emit_aosoa_hints);

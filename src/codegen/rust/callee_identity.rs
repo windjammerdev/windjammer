@@ -4,12 +4,29 @@
 use crate::codegen::rust::CodeGenerator;
 
 impl<'ast> CodeGenerator<'ast> {
+    /// Whether `name` is a parameter or a local binding here: a call `name(..)` then calls the function it holds, never a
+    /// built-in or a declared function of that name.
+    pub(crate) fn names_local_value(&self, name: &str) -> bool {
+        !name.contains("::")
+            && (self.current_function_params.iter().any(|p| p.name == name)
+                || self.local_variable_scopes.iter().any(|s| s.contains(name)))
+    }
+
     /// A bare call `f(..)` names a free function, never a same-named method (C3 identity), and a parameter or
     /// local of that name (`accept: fn(int) -> bool`) shadows every function: no registry signature then.
-    pub(crate) fn resolve_bare_free_call_signature(&self, name: &str, n: usize) -> Option<crate::codegen::rust::call_signature_resolution::ResolvedSignature> {
-        let shadowed = !name.contains("::") && (self.current_function_params.iter().any(|p| p.name == name) || self.local_variable_scopes.iter().any(|s| s.contains(name)));
-        let own = if shadowed { None } else { self.own_file_definition(name) };
-        self.resolve_call_signature_of(name, None, n, own.as_ref()).filter(|r| !shadowed && (name.contains("::") || !r.sig.has_self_receiver))
+    pub(crate) fn resolve_bare_free_call_signature(
+        &self,
+        name: &str,
+        n: usize,
+    ) -> Option<crate::codegen::rust::call_signature_resolution::ResolvedSignature> {
+        let shadowed = self.names_local_value(name);
+        let own = if shadowed {
+            None
+        } else {
+            self.own_file_definition(name)
+        };
+        self.resolve_call_signature_of(name, None, n, own.as_ref())
+            .filter(|r| !shadowed && (name.contains("::") || !r.sig.has_self_receiver))
     }
 
     /// `name(..)` names a function this file declares at top level: not a parameter or local, not a sibling
@@ -17,8 +34,7 @@ impl<'ast> CodeGenerator<'ast> {
     pub(crate) fn bare_callee_is_declared_free_fn(&self, name: &str) -> bool {
         !name.contains("::")
             && self.idiom.file_scope_fn_names.contains(name)
-            && !self.current_function_params.iter().any(|p| p.name == name)
-            && !self.local_variable_scopes.iter().any(|s| s.contains(name))
+            && !self.names_local_value(name)
             && !self.bare_call_is_sibling_method(name)
     }
 

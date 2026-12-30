@@ -1451,10 +1451,23 @@ impl<'ast> CodeGenerator<'ast> {
 
 impl<'ast> CodeGenerator<'ast> {
     /// Recursive layout fields emit as `Box<T>`: wrap the literal value (a value already typed `Box<..>` stays).
-    fn box_recursive_layout_field(&self, struct_name: &str, field_name: &str, expr: &Expression<'ast>, expr_str: String) -> String {
-        let Some(field_ty) = self.lookup_struct_field_types(struct_name).and_then(|ft| ft.get(field_name).cloned()) else { return expr_str };
-        let already_boxed = self.infer_expression_type(expr).is_some_and(|t| crate::codegen::rust::recursive_struct_layout::type_is_box(&t));
-        if crate::codegen::rust::recursive_struct_layout::type_is_box(&field_ty) && !expr_str.starts_with("Box::new(") && !already_boxed {
+    fn box_recursive_layout_field(
+        &self,
+        struct_name: &str,
+        field_name: &str,
+        expr: &Expression<'ast>,
+        expr_str: String,
+    ) -> String {
+        let Some(field_ty) = self
+            .lookup_struct_field_types(struct_name)
+            .and_then(|ft| ft.get(field_name).cloned())
+        else {
+            return expr_str;
+        };
+        let already_boxed = self
+            .infer_expression_type(expr)
+            .is_some_and(|t| self.type_is_std_box(&t));
+        if self.type_is_std_box(&field_ty) && !expr_str.starts_with("Box::new(") && !already_boxed {
             format!("Box::new({})", expr_str)
         } else {
             expr_str

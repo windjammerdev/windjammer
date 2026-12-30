@@ -10,7 +10,9 @@
 
 use super::CodeGenerator;
 use crate::analyzer::FunctionSignature;
+use crate::ir::stdlib_tables::{is_map_container, surface_type_name, ITERATOR};
 use crate::parser::*;
+use crate::stdlib_surface::lowering::{ContextKind, CoreType};
 
 /// Whether a type is a valid `.collect()` turbofish target (Vec, HashSet, etc.).
 /// Non-collection return types like `String` or `Option<String>` must not drive collect inference.
@@ -64,6 +66,13 @@ fn iterator_collect_should_use_inferred_vec(iter_item: &Type, target_elem: &Type
         && !types_equivalent_for_collect(iter_item, target_elem)
 }
 
+/// Whether std declares `method` on an iterator as the one that gathers its items into the type the context expects
+/// (`collect`: `@result_from_context(kind = "collection")` in `std/rust_core.wji`).
+fn gathers_items_into_expected_type(method: &str) -> bool {
+    let row = crate::ir::stdlib_tables::shared_lowering().row(CoreType::Iter, method);
+    row.is_some_and(|r| r.from_context == Some(ContextKind::Collection))
+}
+
 impl CodeGenerator<'_> {
     /// End of a `for` over string slices: the shadowed borrowed-param names come back, the slice bindings go.
     pub(in crate::codegen::rust) fn restore_str_slice_loop(&mut self, shadowed: Vec<String>, slice_vars: &[String]) {
@@ -73,11 +82,22 @@ impl CodeGenerator<'_> {
         }
     }
 
-    /// `let s: String = chars.collect()`: `String` is a collect target, but only for the RHS call itself.
-    pub(in crate::codegen::rust) fn string_collect_rhs(target: &Type, value: &Expression) -> bool {
-        matches!(value, Expression::MethodCall { method, .. } if method == "collect")
-            && (matches!(target, Type::String)
-                || matches!(target, Type::Custom(n) if n == "String" || n == "string"))
+    /// `let s: String = chars.collect()`: `String` is a collect target, but only for the RHS call itself, and only when
+    /// that call is the iterator's: a type of the program may declare a method of the same name.
+    pub(in crate::codegen::rust) fn string_collect_rhs(
+        &self,
+        target: &Type,
+        value: &Expression,
+    ) -> bool {
+        let Expression::MethodCall { object, method, .. } = value else {
+            return false;
+        };
+        *target == Type::String && gathers_items_into_expected_type(method) && {
+            let receiver = self
+                .mc_infer_method_receiver_type_name(object)
+                .or_else(|| self.infer_type_name(object));
+            !self.receiver_defines_method(receiver.as_deref(), method)
+        }
     }
 
     /// `for tok in text.split(..)` yields `&str` values: the loop variable is used as a string and never dereferenced
@@ -399,7 +419,7 @@ impl CodeGenerator<'_> {
     ) -> Option<Type> {
         match expr {
             Expression::MethodCall { object, method, .. } => {
-                if method == "into_iter" {
+                if self.hands_out_own_items(method) {
                     let recv_ty = self.infer_expression_type(object)?;
                     return match recv_ty {
                         Type::Reference(inner) | Type::MutableReference(inner) => {
@@ -421,15 +441,11 @@ impl CodeGenerator<'_> {
                 }
 
                 // `map.keys()` / `map.values()` yield borrowed `&K` / `&V` items.
-                if matches!(method.as_str(), "keys" | "values") {
-                    if let Some(recv_ty) = self.infer_expression_type(object) {
-                        if let Type::Parameterized(base, args) = peel_type_reference(&recv_ty) {
-                            if matches!(base.as_str(), "HashMap" | "BTreeMap") && args.len() == 2 {
-                                let item = if method == "keys" { &args[0] } else { &args[1] };
-                                return Some(Type::Reference(Box::new(item.clone())));
-                            }
-                        }
-                    }
+                if let Some(item) = self
+                    .infer_expression_type(object)
+                    .and_then(|t| self.map_view_item(&t, method))
+                {
+                    return Some(item);
                 }
 
                 // `v.filter(..)` on a collection is `v.iter().filter(..)`: its items are `&T`.
@@ -494,6 +510,45 @@ impl CodeGenerator<'_> {
         }
     }
 
+    /// Whether std declares `method` on a list as the one that hands out its items by value
+    /// (`into_iter(self) -> Iterator<T>`): on every collection it yields what a loop over it does.
+    fn hands_out_own_items(&self, method: &str) -> bool {
+        let surface = self.core_surface();
+        let Some(list) = surface_type_name(&Type::Vec(Box::new(Type::Infer))) else {
+            return false;
+        };
+        if !surface.has(list, method) {
+            return false;
+        }
+        let Some((generics, _, _, Some(Type::Parameterized(result, items)))) =
+            surface.declared(list, method)
+        else {
+            return false;
+        };
+        result == ITERATOR
+            && matches!((items.as_slice(), generics.as_slice()), ([Type::Generic(item) | Type::Custom(item)], [own]) if item == own)
+    }
+
+    /// The item of a map's view, from the declaration of the maps (`HashMap<K, V>::keys(self) -> Iterator<&K>`), which
+    /// both kinds of map share.
+    fn map_view_item(&self, receiver: &Type, method: &str) -> Option<Type> {
+        let Type::Parameterized(base, args) = peel_type_reference(receiver) else {
+            return None;
+        };
+        if !is_map_container(base) || args.len() != 2 || self.is_unit_declared_type(base) {
+            return None;
+        }
+        let map = Type::Parameterized("HashMap".to_string(), args.clone());
+        match self
+            .core_surface()
+            .method_signature(&map, method, &[])?
+            .ret?
+        {
+            Type::Parameterized(result, items) if result == ITERATOR => items.into_iter().next(),
+            _ => None,
+        }
+    }
+
     fn lookup_method_function_signature_for_iterator_item(
         &self,
         object: &Expression,
@@ -528,10 +583,16 @@ impl CodeGenerator<'_> {
         receiver_type_name: Option<&str>,
         targets: &[Type],
     ) -> String {
-        if method != "collect" || targets.len() != 1 || self.receiver_defines_method(receiver_type_name, "collect") {
-            return String::new();
+        match targets {
+            [target]
+                if gathers_items_into_expected_type(method)
+                    && !self.receiver_defines_method(receiver_type_name, method) =>
+            {
+                self.compute_collect_lowering(collect_receiver, Some(target))
+                    .0
+            }
+            _ => String::new(),
         }
-        self.compute_collect_lowering(collect_receiver, Some(&targets[0])).0
     }
 
     /// Type-directed `.collect()` lowering: adapter suffix (`.copied()`, etc.) and turbofish.
