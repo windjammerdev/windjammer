@@ -1,1 +1,0 @@
-analyzer::self_field_mutation::local_push_does_not_mutate_self_tests::ctor_arg_self_field_then_write_other_field_owns_self

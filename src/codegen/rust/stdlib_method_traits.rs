@@ -31,7 +31,7 @@ pub use return_shape::*;
 pub use runtime_borrow::*;
 pub use signature_lookup::*;
 pub use std_imports::*;
-pub use type_predicates::*;
+pub(crate) use type_predicates::*;
 
 #[cfg(test)]
 mod arg_borrowing_tests;

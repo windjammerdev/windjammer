@@ -1,3 +1,4 @@
+use super::escapes::Quote;
 use super::{Lexer, StringPart, Token};
 
 impl Lexer {
@@ -62,38 +63,12 @@ impl Lexer {
         false
     }
 
-    /// At `escaped` (the character after a backslash): `u{` + 1 to 6 hex digits + `}` names a Unicode scalar value.
-    /// Consumes the escape and returns the character when well formed; otherwise consumes nothing.
-    fn read_numeric_escape(&mut self, escaped: char) -> Option<char> {
-        if escaped != 'u' || self.peek(1) != Some('{') {
-            return None;
-        }
-        let mut offset = 2;
-        let mut value: u32 = 0;
-        let mut seen = 0;
-        while seen < 6 {
-            match self.peek(offset).and_then(|c| c.to_digit(16)) {
-                Some(d) => value = value * 16 + d,
-                None => break,
-            }
-            offset += 1;
-            seen += 1;
-        }
-        if seen == 0 || self.peek(offset) != Some('}') {
-            return None;
-        }
-        let c = char::from_u32(value)?;
-        for _ in 0..=offset {
-            self.advance();
-        }
-        Some(c)
-    }
-
     pub(in crate::lexer) fn read_string(&mut self) -> Token {
         self.advance(); // Skip opening quote
         let mut parts = Vec::new();
         let mut current_literal = String::new();
         let mut has_interpolation = false;
+        let mut bad_escapes = Vec::new();
 
         let mut terminated = false;
         while let Some(ch) = self.current_char {
@@ -102,27 +77,9 @@ impl Lexer {
                 terminated = true;
                 break;
             } else if ch == '\\' {
-                self.advance();
-                if let Some(escaped) = self.current_char {
-                    // `\u{H..}` names a character by code point; anything malformed keeps the old meaning
-                    // (the escaped character itself)
-                    if let Some(c) = self.read_numeric_escape(escaped) {
-                        current_literal.push(c);
-                        continue;
-                    }
-                    let unescaped = match escaped {
-                        'n' => '\n',
-                        't' => '\t',
-                        'r' => '\r',
-                        '0' => '\0',
-                        '\\' => '\\',
-                        '"' => '"',
-                        '`' => '`',
-                        '$' => '$',
-                        _ => escaped,
-                    };
-                    current_literal.push(unescaped);
-                    self.advance();
+                match self.read_escape(Quote::String) {
+                    Ok(c) => current_literal.push(c),
+                    Err(e) => bad_escapes.push(e),
                 }
             } else if ch == '$' && self.peek(1) == Some('$') {
                 // Escaped dollar: $$ → literal $
@@ -197,6 +154,10 @@ impl Lexer {
 
         if !terminated {
             return Token::Invalid("unterminated string literal".to_string());
+        }
+        if !bad_escapes.is_empty() {
+            let more = bad_escapes.len() - 1;
+            return self.refuse_escape(bad_escapes.swap_remove(0), more);
         }
 
         // Add final literal part if any
@@ -277,28 +238,22 @@ impl Lexer {
         }
 
         let ch = if let Some(c) = self.current_char {
-            if c == '\\' {
-                // Handle escape sequences
+            if c == '\\' && matches!(self.peek(1), None | Some('\n')) {
                 self.advance();
-                if let Some(escaped) = self.current_char {
-                    if let Some(c) = self.read_numeric_escape(escaped) {
-                        c
-                    } else {
-                        let unescaped = match escaped {
-                            'n' => '\n',
-                            't' => '\t',
-                            'r' => '\r',
-                            '\\' => '\\',
-                            '\'' => '\'',
-                            '"' => '"',
-                            '0' => '\0',
-                            _ => escaped,
-                        };
-                        self.advance();
-                        unescaped
+                return Token::Invalid("unterminated char literal `'\\`".to_string());
+            } else if c == '\\' {
+                match self.read_escape(Quote::Char) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        // The rest of the literal belongs to the bad escape (`'\x41'`), on this line only.
+                        while self.current_char.is_some_and(|c| c.is_ascii_alphanumeric()) {
+                            self.advance();
+                        }
+                        if self.current_char == Some('\'') {
+                            self.advance();
+                        }
+                        return self.refuse_escape(e, 0);
                     }
-                } else {
-                    '\0'
                 }
             } else {
                 let character = c;

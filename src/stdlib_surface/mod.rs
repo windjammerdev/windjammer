@@ -3,6 +3,7 @@
 //! A table here is the single place a std method is declared for analysis and lowering; backends ask it
 //! instead of matching method names themselves.
 
+pub mod core_method;
 pub mod enumerable;
 pub mod int_receivers;
 pub mod known_methods;

@@ -1037,8 +1037,16 @@ fn allowlist(root: string) -> (Vec<string>, Vec<(string, string, int)>) {
     let mut conv: Vec<string> = Vec::new()
     let mut per: Vec<(string, string, int)> = Vec::new()
     let text = match sh_in(root, "sh scripts/ci/frag_cat.sh docs/heuristic-allowlist.d") {
-        Ok(o) => o.stdout,
-        Err(_) => "",
+        Ok(o) => {
+            if o.status != 0 {
+                die("cannot read heuristic allowlist")
+            }
+            o.stdout
+        },
+        Err(e) => {
+            die("cannot read heuristic allowlist: ${e}")
+            ""
+        },
     }
     for l in strings.split_lines(text) {
         let t = strings.trim(l)
@@ -1055,13 +1063,19 @@ fn allowlist(root: string) -> (Vec<string>, Vec<(string, string, int)>) {
             }
         }
     }
+    if per.len() == 0 {
+        die("empty heuristic allowlist")
+    }
     (conv, per)
 }
 
 fn rs_files(root: string, dir: string) -> Vec<string> {
     let mut v: Vec<string> = Vec::new()
-    match sh_in(root, "find " + quote(dir) + " -name '*.rs' | sort") {
+    match sh_in(root, "files=$(find " + quote(dir) + " -name '*.rs') && echo \"$files\" | sort") {
         Ok(o) => {
+            if o.status != 0 {
+                die("cannot scan ${dir}")
+            }
             for l in strings.split_lines(o.stdout) {
                 let t = strings.trim(l)
                 if t != "" && !is_test_file(t) {
@@ -1069,7 +1083,7 @@ fn rs_files(root: string, dir: string) -> Vec<string> {
                 }
             }
         },
-        Err(_) => {},
+        Err(e) => die("cannot scan ${dir}: ${e}"),
     }
     v
 }
@@ -1104,7 +1118,8 @@ fn cmd_heuristics(args: Vec<string>) {
         let mut bad = 0
         let mut seen = 0
         for d in dirs {
-            for (f, c) in scan_dir(".", d, words, false) {
+            let scanned = scan_dir(".", d, words, false)
+            for (f, c) in scanned {
                 for (sec, n) in [("name_matches", c.name_matches), ("match_arm_names", c.match_arm_names), ("fallback_legacy", c.fallback_legacy)] {
                     if n == 0 {
                         continue
@@ -1125,10 +1140,13 @@ fn cmd_heuristics(args: Vec<string>) {
             for (s, k, v) in per {
                 if strings.starts_with(k, d + "/") && !is_test_file(k) {
                     let mut got = 0
-                    for (f, c) in scan_dir(".", k, words, false) {
-                        got = got + if s == "name_matches" { c.name_matches } else if s == "match_arm_names" { c.match_arm_names } else { c.fallback_legacy }
+                    for (f, c) in scanned {
+                        if f == k {
+                            got = if s == "name_matches" { c.name_matches } else if s == "match_arm_names" { c.match_arm_names } else { c.fallback_legacy }
+                        }
                     }
-                    if got != v {
+                    // Positive counts were compared above. Also catch stale rows that dropped to zero.
+                    if got == 0 && v != 0 {
                         println("MISMATCH ${k} ${s}: scanned ${got}, allowlist ${v}")
                         bad = bad + 1
                     }
@@ -1137,6 +1155,9 @@ fn cmd_heuristics(args: Vec<string>) {
         }
         if bad > 0 {
             die("heuristics parity: ${bad} mismatch(es) over ${seen} counted file sections")
+        }
+        if seen == 0 {
+            die("heuristics parity: no file sections counted")
         }
         println("parity OK: ${seen} file sections agree with docs/heuristic-allowlist.d")
         return

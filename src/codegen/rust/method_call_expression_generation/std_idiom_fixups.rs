@@ -72,8 +72,12 @@ impl<'ast> CodeGenerator<'ast> {
                     })
                     || Self::receiver_is_text_iterator_next(self, object);
                 if recv_is_str_ref {
-                    // the default is the bare literal, not an owned copy of it
-                    if let (Some(open), Some(close)) = (args[0].find('"'), args[0].rfind('"')) {
+                    // the default is the bare literal, not an owned copy of it (`""` prints as `String::new()`)
+                    if args[0] == "String::new()" {
+                        args[0] = "\"\"".to_string();
+                    } else if let (Some(open), Some(close)) =
+                        (args[0].find('"'), args[0].rfind('"'))
+                    {
                         args[0] = args[0][open..=close].to_string();
                     }
                 }

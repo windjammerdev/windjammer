@@ -260,9 +260,6 @@ impl Interpreter {
                 }
             } else {
                 // an item inside `cur`
-                if !last {
-                    // e.g. `use Enum::Variant` or type path; keep as item import of the type
-                }
                 if last {
                     let local = alias.map(|s| s.to_string()).unwrap_or(seg.clone());
                     if i == start && cur == module && local == seg {
@@ -272,12 +269,27 @@ impl Interpreter {
                     } else {
                         self.modules[module].imports.insert(local, Import::Item(cur, seg));
                     }
-                }
-                if !last {
-                    // `use Color::Red`: import the variant name as an item path
+                } else {
+                    // `use Color::Red`: the variant by its declaration, the enum `Color` names in `cur` before this
+                    // import binds anything (a path re-read later could reach the import itself: `use C::C`); an
+                    // item path only when no registered enum answers (a top-level `use` above its `enum`)
                     let full = segs[i..].join("::");
-                    let local = alias.map(|s| s.to_string()).unwrap_or(segs.last().unwrap().clone());
-                    self.modules[module].imports.insert(local, Import::Item(cur, full));
+                    let local = alias
+                        .map(|s| s.to_string())
+                        .unwrap_or(segs.last().unwrap().clone());
+                    let key = self.type_key(cur, &seg).to_string();
+                    let variant = match &segs[i + 1..] {
+                        [v] => self
+                            .enums
+                            .get(&key)
+                            .and_then(|en| en.variants.iter().position(|d| d.name == v.as_str())),
+                        _ => None,
+                    };
+                    let imp = match variant {
+                        Some(idx) => Import::Variant(key, idx),
+                        None => Import::Item(cur, full),
+                    };
+                    self.modules[module].imports.insert(local, imp);
                 }
                 break;
             }
