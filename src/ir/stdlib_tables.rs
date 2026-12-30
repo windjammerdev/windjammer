@@ -21,6 +21,21 @@ pub fn std_value_slot(type_name: &str) -> Option<crate::parser::Type> {
     crate::analyzer::SignatureRegistry::stdlib().derived().get_or_build(|| Types(crate::typing::std_types::StdTypes::parse())).0.value_slot(type_name)
 }
 
+/// The types the std modules declare and what their methods do with their receivers (`crate::typing::std_receivers`). A
+/// module is parsed the first time one of its types is asked for, once per process.
+pub fn std_receivers() -> &'static crate::typing::std_receivers::StdReceivers {
+    use crate::typing::std_receivers::StdReceivers;
+    struct Receivers(StdReceivers);
+    &crate::analyzer::SignatureRegistry::stdlib()
+        .derived()
+        .get_or_build(|| {
+            Receivers(StdReceivers::over(
+                crate::stdlib_scanner::embedded_sources::embedded_std_wj(),
+            ))
+        })
+        .0
+}
+
 /// The lowering table of [`shared_core_surface`] (the `@js` / `@go` rules the portable emitters interpret).
 pub fn shared_lowering() -> &'static crate::stdlib_surface::lowering::LoweringTable {
     struct Lowering(crate::stdlib_surface::lowering::LoweringTable);

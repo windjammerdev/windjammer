@@ -58,7 +58,7 @@ pub struct Found {
 }
 
 pub struct Walker<'f> {
-    pub(super) facts: &'f Facts,
+    pub(super) facts: &'f Facts<'f>,
     scopes: Vec<Vec<usize>>,
     pub(super) bindings: Vec<Binding>,
     reported: Vec<bool>,
@@ -66,6 +66,8 @@ pub struct Walker<'f> {
     macro_locs: Vec<SourceLocation>,
     closure_depth: usize,
     pub(super) self_type: Option<Type>,
+    /// The module of the walked function: what its names mean.
+    module: Option<crate::resolve::DefId>,
     /// Names declared `mut` in `for` patterns, by the `for` statement's (line, column) (the parser's side table).
     loop_mut: std::collections::HashSet<(usize, usize, String)>,
     /// `self` is a watched binding (a value of the impl type that must not change): see [`Kind::Receiver`].
@@ -93,6 +95,14 @@ impl Env for Walker<'_> {
             return self.self_type.clone().map(Some);
         }
         self.lookup(name).map(|i| self.bindings[i].ty.clone())
+    }
+
+    fn std_name(&self, written: &str) -> Option<&'static str> {
+        self.facts.std.named(self.module, written)
+    }
+
+    fn see(&self, t: &Type) -> Type {
+        self.facts.std.see(self.module, t)
     }
 }
 
@@ -152,7 +162,7 @@ pub(super) fn place_root<'a>(e: &'a Expression<'a>) -> Option<(&'a str, &'a Sour
 }
 
 impl<'f> Walker<'f> {
-    pub fn new(facts: &'f Facts) -> Self {
+    pub fn new(facts: &'f Facts<'f>) -> Self {
         Walker {
             facts,
             scopes: Vec::new(),
@@ -162,6 +172,7 @@ impl<'f> Walker<'f> {
             macro_locs: Vec::new(),
             closure_depth: 0,
             self_type: None,
+            module: None,
             loop_mut: Default::default(),
             watch_receiver: false,
             bounds: Default::default(),
@@ -205,6 +216,7 @@ impl<'f> Walker<'f> {
     }
 
     pub fn function(&mut self, decl: &FunctionDecl<'_>) {
+        self.module = self.facts.std.module_of_function(decl);
         self.self_type = decl.parent_type.as_ref().map(|p| Type::Custom(crate::type_classification::type_name_leaf(p).to_string()));
         self.bounds = decl.type_params.iter().map(|t| (t.name.clone(), t.bounds.clone())).collect();
         self.scopes.push(Vec::new());
@@ -221,7 +233,13 @@ impl<'f> Walker<'f> {
                 None => {
                     let judged = self.watch_parameters && !is_reference(&p.type_);
                     let kind = if judged { Kind::Parameter } else { Kind::Other };
-                    self.bind(Binding { name: p.name.clone(), kind, declared_mut: p.is_mutable, ty: Some(p.type_.clone()), stmt_end: None })
+                    self.bind(Binding {
+                        name: p.name.clone(),
+                        kind,
+                        declared_mut: p.is_mutable,
+                        ty: Some(self.see(&p.type_)),
+                        stmt_end: None,
+                    })
                 }
             }
         }
@@ -232,6 +250,7 @@ impl<'f> Walker<'f> {
     /// Walk the body of a trait's default method: nothing is judged but values and closures (`fn_value.rs`).
     pub(super) fn body(&mut self, parameters: &[crate::parser::ast::core::Parameter<'_>], body: &[&Statement<'_>]) {
         self.self_type = None;
+        self.module = None;
         self.scopes.push(Vec::new());
         parameters.iter().for_each(|p| self.bind_other(&p.name));
         self.block(body, Some(Leaves::Returned));
@@ -332,7 +351,10 @@ impl<'f> Walker<'f> {
                 if let Some(b) = else_block {
                     self.block(b, None);
                 }
-                let ty = type_.clone().or_else(|| types::type_of(self.facts, self, value));
+                let ty = type_
+                    .as_ref()
+                    .map(|t| self.see(t))
+                    .or_else(|| types::type_of(self.facts, self, value));
                 self.bind_pattern(pattern, ty, Kind::Let, *mutable, location);
             }
             Statement::Const { name, value, .. } | Statement::Static { name, value, .. } => {
@@ -541,7 +563,7 @@ impl<'f> Walker<'f> {
             Expression::Call { function, arguments, .. } => {
                 if let Expression::Identifier { name, .. } = &**function {
                     if self.lookup(name).is_none() {
-                        let (owner, f) = types::path_call(self.facts, name);
+                        let (owner, f) = types::path_call(self.facts, self, name);
                         self.function_takes(owner, f, arguments);
                         let callee = match owner {
                             Some(o) => self.facts.method(o, f).filter(|c| !c.has_self),
@@ -652,6 +674,7 @@ impl<'f> Walker<'f> {
         // `Type::f(..)` written as a call on the type name
         if let Expression::Identifier { name, .. } = object {
             if self.lookup(name).is_none() && name != "self" {
+                let name = self.std_name(name).unwrap_or(name);
                 self.function_takes(Some(name), method, arguments);
                 if let Some(c) = self.facts.method(name, method).filter(|c| !c.has_self) {
                     let lends = c.lends_param.clone();
