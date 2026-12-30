@@ -422,6 +422,13 @@ impl CoreSurface {
         Some((e.type_generics.clone(), e.method_generics.clone(), e.params.clone(), e.ret.clone()))
     }
 
+    /// The type a surface name builds, as its `new` declares it: `String::new() -> String`, the text type. `None` for a name
+    /// without a constructor, and for a container, whose type arguments the name does not say.
+    pub fn constructed_type(&self, type_name: &str) -> Option<Type> {
+        let (generics, _, _, ret) = self.declared_static(type_name, "new")?;
+        ret.filter(|_| generics.is_empty())
+    }
+
     /// Whether `receiver.method(..)` changes its receiver: `Some(true)` for a method declared `&mut self`,
     /// `Some(false)` for any other declared method, `None` when the surface does not declare it for this receiver.
     /// ADR-0002: a local binding changed this way must be declared `let mut`.
@@ -571,7 +578,7 @@ fn head(receiver: &Type) -> Option<(&'static str, Vec<Type>)> {
         Type::Option(t) => Some(("Option", vec![(**t).clone()])),
         Type::Result(t, e) => Some(("Result", vec![(**t).clone(), (**e).clone()])),
         Type::String => Some(("String", Vec::new())),
-        Type::Custom(n) if matches!(n.as_str(), "String" | "string" | "str") => Some(("String", Vec::new())),
+        Type::Custom(n) if n == "str" => Some(("String", Vec::new())),
         Type::Float => Some(("Float", vec![receiver.clone()])),
         Type::Custom(n) if matches!(n.as_str(), "f64" | "f32" | "float") => Some(("Float", vec![receiver.clone()])),
         Type::Int | Type::Int32 | Type::Uint => Some(("Integer", vec![receiver.clone()])),

@@ -212,7 +212,9 @@ impl<'a, 'ast> Cx<'a, 'ast> {
                     for f in &block.functions {
                         if let Some(r) = &f.return_type {
                             let r = match r {
-                                Type::Custom(s) if s == "Self" => Type::Custom(block.type_name.clone()),
+                                Type::Custom(s) if s == "Self" => {
+                                    Type::of_impl_target(&block.type_name)
+                                }
                                 other => other.clone(),
                             };
                             self.methods.insert((block.type_name.clone(), f.name.clone()), r);
@@ -242,7 +244,8 @@ impl<'a, 'ast> Cx<'a, 'ast> {
             self.env.push((p.name.clone(), Some(p.type_.clone())));
         }
         if let Some(t) = self_ty {
-            self.env.push(("self".into(), Some(Type::Custom(t.to_string()))));
+            self.env
+                .push(("self".into(), Some(Type::of_impl_target(t))));
         }
         self.block(&f.body);
     }

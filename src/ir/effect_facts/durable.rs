@@ -68,7 +68,8 @@ pub fn compiled_blocker(t: &Type) -> Option<String> {
     match t {
         Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool | Type::String => None,
         Type::Custom(n) => match n.as_str() {
-            "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64" | "bool" | "char" | "String" | "str" | "string" => None,
+            "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64"
+            | "u128" | "usize" | "f32" | "f64" | "bool" | "char" | "str" => None,
             other => Some(other.to_string()),
         },
         Type::Vec(i) | Type::Option(i) | Type::Reference(i) | Type::MutableReference(i) | Type::Array(i, _) => compiled_blocker(i),

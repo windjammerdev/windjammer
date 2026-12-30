@@ -523,7 +523,7 @@ mod tests {
                 Type::Custom("Self".into()),
                 Type::Reference(Box::new(Type::Custom("str".into()))),
             ],
-            vec![Type::Custom("Self".into()), Type::Custom("string".into())],
+            vec![Type::Custom("Self".into()), Type::String],
             vec![OwnershipMode::Borrowed, OwnershipMode::Borrowed],
             true,
         );

@@ -568,10 +568,7 @@ impl<'ast> CodeGenerator<'ast> {
         if string_analysis::expression_produces_string(expr) {
             return true;
         }
-        self.infer_expression_type(expr).as_ref().is_some_and(|t| {
-            matches!(t, Type::String)
-                || matches!(t, Type::Custom(n) if n == "String" || n == "string")
-        })
+        matches!(self.infer_expression_type(expr), Some(Type::String))
     }
 
     /// Last value-producing expression in an if/else branch suggests owned `String` (e.g. `.clone()` on `String`).
@@ -802,8 +799,7 @@ impl<'ast> CodeGenerator<'ast> {
             return;
         }
 
-        let is_string = matches!(elem_type, Some(Type::String))
-            || matches!(elem_type, Some(Type::Custom(ref n)) if n == "string");
+        let is_string = matches!(elem_type, Some(Type::String));
         if !is_string && (value_str.ends_with(".clone()") || value_str.ends_with(".to_string()")) {
             return;
         }
@@ -1150,11 +1146,7 @@ impl<'ast> CodeGenerator<'ast> {
                 crate::type_classification::is_default_for_any_elements(base)
                     || args.iter().all(|a| self.type_supports_mem_take(a))
             }
-            Type::Custom(name)
-                if crate::type_classification::is_copy_primitive(name) || name == "String" =>
-            {
-                true
-            }
+            Type::Custom(name) if crate::type_classification::is_copy_primitive(name) => true,
             Type::Custom(name) => {
                 let Some(fields) = self.lookup_struct_field_types(name) else {
                     return false;

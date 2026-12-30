@@ -813,13 +813,7 @@ impl<'ast> CodeGenerator<'ast> {
                             // ownership was forced Borrowed from the runtime baseline
                             // (P3.654–657). Do not treat that as "already owned / skip &".
                             let layered_wj_string_skip = !is_collection_key
-                                && sig.param_types.get(sig_param_idx).is_some_and(|t| {
-                                    matches!(t, Type::String)
-                                        || matches!(
-                                            t,
-                                            Type::Custom(n) if n == "string" || n == "String"
-                                        )
-                                })
+                                && sig.param_types.get(sig_param_idx).is_some_and(|t| matches!(t, Type::String))
                                 && !crate::codegen::rust::stdlib_method_traits::runtime_std_param_needs_auto_borrow_resolved(
                                     &self.signature_registry,
                                     &runtime_callee,

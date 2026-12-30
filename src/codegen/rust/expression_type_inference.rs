@@ -35,16 +35,15 @@ impl<'ast> CodeGenerator<'ast> {
         if !type_name.starts_with(|c: char| c.is_ascii_uppercase()) {
             return None;
         }
+        // What the owner of the path names: a type of the program under its own name, else the type std's constructor of
+        // that name is declared to return (`String::new()` builds the text type).
+        let nominal = (!self.type_is_declared_in_crate(type_name))
+            .then(|| self.core_surface().constructed_type(type_name))
+            .flatten()
+            .unwrap_or_else(|| Type::Custom(type_name.to_string()));
         let resolve_self = |ty: &Type| -> Type {
             match ty {
-                Type::Custom(n) if n == "Self" || n == type_name => {
-                    if type_name == "String" {
-                        Type::String
-                    } else {
-                        Type::Custom(type_name.to_string())
-                    }
-                }
-                Type::Custom(n) if n == "String" => Type::String,
+                Type::Custom(n) if n == "Self" || n == type_name => nominal.clone(),
                 other => other.clone(),
             }
         };
@@ -54,11 +53,7 @@ impl<'ast> CodeGenerator<'ast> {
                 return Some(resolve_self(ret));
             }
             if !sig.has_self_receiver {
-                return Some(if type_name == "String" {
-                    Type::String
-                } else {
-                    Type::Custom(type_name.to_string())
-                });
+                return Some(nominal);
             }
         }
         if let Some(ms) = self.lookup_method_signature(type_name, method) {
@@ -68,11 +63,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
         // Cold pass / missing meta: prefer typing the local as the nominal type so later
         // method coercion can resolve Borrowed string formals.
-        Some(if type_name == "String" {
-            Type::String
-        } else {
-            Type::Custom(type_name.to_string())
-        })
+        Some(nominal)
     }
 
     /// `f32::sin` / `f64::ln` etc. return the same float type as the receiver.

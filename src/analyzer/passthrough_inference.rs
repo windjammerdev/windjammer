@@ -106,7 +106,7 @@ impl<'ast> Analyzer<'ast> {
     ) -> Option<Type> {
         match expr {
             Expression::Identifier { name, .. } if name == "self" => {
-                Some(Type::Custom(impl_type_base.to_string()))
+                Some(Type::of_impl_target(impl_type_base))
             }
             Expression::FieldAccess { object, field, .. } => {
                 let inner_ty =

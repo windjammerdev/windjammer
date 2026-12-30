@@ -137,7 +137,7 @@ impl<'ast> CodeGenerator<'ast> {
                 || crate::codegen::rust::stdlib_method_traits::runtime_std_module_for_type(leaf).is_some()
                 || matches!(
                     leaf,
-                    "String" | "Box" | "Rc" | "Arc" | "Weak" | "Mutex" | "RwLock" | "RefCell" | "Cell" | "Option"
+                    "Box" | "Rc" | "Arc" | "Weak" | "Mutex" | "RwLock" | "RefCell" | "Cell" | "Option"
                         | "Result" | "Vec" | "Self" | "Duration" | "Instant"
                 )
         };
@@ -632,8 +632,7 @@ impl<'ast> CodeGenerator<'ast> {
                 output.push_str(&self.type_to_rust(t));
                 output.push_str(" = ");
 
-                let is_string_type = matches!(t, Type::String)
-                    || matches!(t, Type::Custom(name) if name == "String" || name == "string");
+                let is_string_type = matches!(t, Type::String);
 
                 let old_coerce_lit = self.coerce_string_literals_to_owned;
                 if is_string_type {
@@ -1122,8 +1121,7 @@ impl<'ast> CodeGenerator<'ast> {
                 self.apply_vec_index_let_rhs_fixup(var_name, value, Some(t), &mut value_str);
                 self.collect_declared_list_from_adapter(value, t, &mut value_str);
                 self.convert_usize_into_declared_int(&mut value_str, value, t);
-                let is_string_type = matches!(t, Type::String)
-                    || matches!(t, Type::Custom(name) if name == "String" || name == "string");
+                let is_string_type = matches!(t, Type::String);
 
                 // Convert string literals OR identifiers to String when target is String
                 if is_string_type && value_str != "String::new()" {
@@ -1207,10 +1205,6 @@ impl<'ast> CodeGenerator<'ast> {
                     if self.current_function_params.iter().any(|p| {
                         p.name == *name
                             && (p.type_ == Type::String
-                                || matches!(
-                                    &p.type_,
-                                    Type::Custom(n) if n == "string" || n == "String"
-                                )
                                 || matches!(
                                     &p.type_,
                                     Type::Reference(inner)

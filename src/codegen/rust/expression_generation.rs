@@ -443,9 +443,9 @@ impl<'ast> CodeGenerator<'ast> {
                                             matches!(t, Type::Reference(inner) if matches!(&**inner, Type::Custom(name) if name == "str"))
                                         });
                                         if !param_is_str_ref_explicit {
-                                            let param_is_string = sig.param_types.get(sig_param_idx).is_some_and(|t| {
-                                                matches!(t, Type::String) || matches!(t, Type::Custom(ref name) if name == "string")
-                                            });
+                                            let param_is_string =
+                                                sig.param_types.get(sig_param_idx)
+                                                    == Some(&Type::String);
                                             if param_is_string {
                                                 arg_str = format!("&{}.to_string()", arg_str);
                                             }
@@ -585,10 +585,7 @@ impl<'ast> CodeGenerator<'ast> {
                 }) || matches!(
                     sig.param_ownership.get(sig_param_idx),
                     Some(OwnershipMode::Owned)
-                ) || sig.param_types.get(sig_param_idx).is_some_and(|t| {
-                    matches!(t, Type::String)
-                        || matches!(t, Type::Custom(n) if n == "string" || n == "String")
-                })
+                ) || matches!(sig.param_types.get(sig_param_idx), Some(Type::String))
             })
         {
             return arg_str;

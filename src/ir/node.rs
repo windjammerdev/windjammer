@@ -218,7 +218,6 @@ pub fn parser_type_to_base_type(ty: &Type) -> BaseType {
             "char" => BaseType::Char,
             "isize" => BaseType::Isize,
             "usize" => BaseType::Usize,
-            "String" | "string" => BaseType::String,
             "()" => BaseType::Unit,
             _ => BaseType::Custom(name.clone()),
         },
@@ -388,7 +387,9 @@ impl IrFunction {
         // An implicit receiver (a method that uses `self` without declaring it) is a parameter of the IR too, so the
         // solver decides its mode from the body as for a declared one.
         if let Some(mode) = implicit_self_mode(analyzed) {
-            let mut receiver = SafetyType::owned(parser_type_to_base_type(&Type::Custom(analyzed.decl.parent_type.clone().unwrap_or_default())));
+            let mut receiver = SafetyType::owned(parser_type_to_base_type(&Type::of_impl_target(
+                analyzed.decl.parent_type.as_deref().unwrap_or_default(),
+            )));
             receiver.ownership = ownership_mode_to_owned_type(mode, &mut region_counter);
             param_types.insert("self".to_string(), receiver);
         }

@@ -562,10 +562,7 @@ impl<'ast> CodeGenerator<'ast> {
                 // (console.set_search_query) must `.to_string()` — MutBorrowed is tracked in
                 // `inferred_mut_borrowed_params`, not only `inferred_borrowed_params`.
                 let target_type = self.infer_expression_type(target);
-                let owned_string_field = target_type.as_ref().is_some_and(|t| {
-                    matches!(t, Type::String)
-                        || matches!(t, Type::Custom(n) if n == "string" || n == "String")
-                });
+                let owned_string_field = matches!(target_type, Some(Type::String));
                 let demoted_text_formal = self.inferred_borrowed_params.contains(name)
                     || self.inferred_mut_borrowed_params.contains(name)
                     || self.str_ref_optimized_params.contains(name)
@@ -767,10 +764,7 @@ impl<'ast> CodeGenerator<'ast> {
                     && !value_str.starts_with('*')
                 {
                     let target_type = self.infer_expression_type(target);
-                    let owned_string_field = target_type.as_ref().is_some_and(|t| {
-                        matches!(t, Type::String)
-                            || matches!(t, Type::Custom(n) if n == "string" || n == "String")
-                    });
+                    let owned_string_field = matches!(target_type, Some(Type::String));
                     let target_is_copy =
                         target_type.as_ref().is_some_and(|t| self.is_type_copy(t));
                     // Dual-oracle: identifier emit already skips Copy; do not re-clone

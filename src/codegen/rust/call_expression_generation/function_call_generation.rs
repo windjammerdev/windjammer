@@ -1106,10 +1106,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
     let returns_string = signature
         .as_ref()
         .and_then(|s| s.return_type.as_ref())
-        .is_some_and(|t| {
-            matches!(t, Type::String)
-                || matches!(t, Type::Custom(n) if n == "string" || n == "String")
-        });
+        .is_some_and(|t| matches!(t, Type::String));
 
     // WINDJAMMER PHILOSOPHY: Auto-wrap extern function calls in unsafe blocks
     // THE WINDJAMMER WAY: Users shouldn't have to write `unsafe` manually

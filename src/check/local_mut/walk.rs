@@ -205,8 +205,15 @@ impl<'f> Walker<'f> {
     }
 
     pub fn function(&mut self, decl: &FunctionDecl<'_>) {
-        self.self_type = decl.parent_type.as_ref().map(|p| Type::Custom(crate::type_classification::type_name_leaf(p).to_string()));
-        self.bounds = decl.type_params.iter().map(|t| (t.name.clone(), t.bounds.clone())).collect();
+        self.self_type = decl
+            .parent_type
+            .as_ref()
+            .map(|p| Type::of_impl_target(crate::type_classification::type_name_leaf(p)));
+        self.bounds = decl
+            .type_params
+            .iter()
+            .map(|t| (t.name.clone(), t.bounds.clone()))
+            .collect();
         self.scopes.push(Vec::new());
         if self.watch_receiver && decl.parameters.iter().any(|p| p.name == "self") {
             let ty = self.self_type.clone();

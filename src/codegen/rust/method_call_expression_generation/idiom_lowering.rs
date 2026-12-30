@@ -306,7 +306,7 @@ impl<'ast> CodeGenerator<'ast> {
         let Some(Type::Option(inner)) = recv_ty.or(derived.as_ref()) else { return };
         let Type::Reference(pointee) = inner.as_ref() else { return };
         let is_text = matches!(pointee.as_ref(), Type::String)
-            || matches!(pointee.as_ref(), Type::Custom(n) if n == "String" || n == "str" || n == "string");
+            || matches!(pointee.as_ref(), Type::Custom(n) if n == "str");
         if is_text {
             let lit = args[0].strip_prefix("String::from(").and_then(|r| r.strip_suffix(')'));
             if let Some(lit) = lit.filter(|l| l.starts_with('"')) {

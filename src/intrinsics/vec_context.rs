@@ -415,7 +415,7 @@ impl<'i> Walker<'i> {
         for p in &f.parameters {
             if p.name == "self" {
                 if let Some(t) = self_ty {
-                    env.insert("self".to_string(), Type::Custom(t.to_string()));
+                    env.insert("self".to_string(), Type::of_impl_target(t));
                 }
             } else {
                 env.insert(p.name.clone(), p.type_.clone());

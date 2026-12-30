@@ -26,7 +26,7 @@ pub fn parse_wj_type_name(s: &str) -> Type {
         return Type::Parameterized(base, args);
     }
     match s.trim() {
-        "string" | "String" => Type::String,
+        "string" => Type::String,
         "str" => Type::Custom("str".into()),
         "int" | "i64" => Type::Int,
         "i32" => Type::Custom("i32".into()),

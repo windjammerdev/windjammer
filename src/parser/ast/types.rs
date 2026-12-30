@@ -57,6 +57,17 @@ pub enum Type {
     },
 }
 
+impl Type {
+    /// The type the target of an `impl` block names (`ImplBlock::type_name`, `FunctionDecl::parent_type`), which is the type
+    /// of `self` in its methods. `string` is a keyword, so `impl Shape for string` is always for the text type.
+    pub fn of_impl_target(name: &str) -> Type {
+        match name {
+            "string" => Type::String,
+            _ => Type::Custom(name.to_string()),
+        }
+    }
+}
+
 // Type parameter with optional trait bounds
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TypeParam {

@@ -117,7 +117,7 @@ impl FloatInference {
                 if name == "self" {
                     self.current_impl_type
                         .as_ref()
-                        .map(|s| Type::Custom(s.clone()))
+                        .map(|s| Type::of_impl_target(s))
                 } else {
                     self.var_types
                         .get(name)

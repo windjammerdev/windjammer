@@ -11,6 +11,7 @@ mod derived;
 mod identity;
 mod runtime_std;
 mod snapshot;
+mod text_type;
 pub use snapshot::{install_layer_store, shared_entry, LayerStore};
 
 /// True when `a` and `b` differ only by shared/mut ref wrapping of the same inner type
@@ -515,9 +516,6 @@ impl SignatureRegistry {
                 let a = peel(a);
                 let b = peel(b);
                 a == b
-                    || (matches!(a, Type::String) && matches!(b, Type::String))
-                    || (matches!(a, Type::Custom(n) if n.as_str() == "string" || n == "String")
-                        && matches!(b, Type::Custom(m) if m.as_str() == "string" || m == "String"))
             }
             _ => false,
         }
@@ -718,6 +716,10 @@ impl SignatureRegistry {
     }
 
     pub fn add_function(&mut self, name: String, sig: FunctionSignature) {
+        debug_assert!(
+            !sig.names_the_text_type(),
+            "`{name}` spells `string` as a named type: {sig:?}"
+        );
         if let Some(existing) = self.signatures.get(&name) {
             // `http::post` (module path) vs `Router::post` (Type::method): free functions
             // win under lowercase module keys. Self methods keep `Type::method` only.
@@ -1395,7 +1397,6 @@ impl SignatureRegistry {
         let incoming_weaker = incoming.param_types.iter().any(|t| {
             crate::ir::formal_predicates::param_is_rust_string_ref(t)
                 || matches!(t, Type::String)
-                || matches!(t, Type::Custom(n) if n == "string" || n == "String")
         }) || incoming
             .param_ownership
             .iter()
@@ -1672,7 +1673,6 @@ impl SignatureRegistry {
 
     fn is_declaration_stub_text_type(ty: &Type) -> bool {
         matches!(ty, Type::String)
-            || matches!(ty, Type::Custom(name) if name == "string" || name == "String")
     }
 
     fn declaration_stub_param_type(param: &crate::parser::Parameter<'_>) -> Type {
@@ -1903,8 +1903,7 @@ impl SignatureRegistry {
                 .any(|(rt, loc)| {
                     crate::ir::formal_predicates::param_is_rust_str_ref(rt)
                         && (crate::ir::formal_predicates::param_is_rust_string_ref(loc)
-                            || matches!(loc, Type::String)
-                            || matches!(loc, Type::Custom(n) if n == "string" || n == "String"))
+                            || matches!(loc, Type::String))
                 });
             let runtime_emit_ref_beats_owned_or_string_ref =
                 fb.emitted_rust_ref_params.as_ref().is_some_and(|flags| {
@@ -1919,10 +1918,6 @@ impl SignatureRegistry {
                             || loc_ty.is_some_and(|t| {
                                 crate::ir::formal_predicates::param_is_rust_string_ref(t)
                                     || matches!(t, Type::String)
-                                    || matches!(
-                                        t,
-                                        Type::Custom(n) if n == "string" || n == "String"
-                                    )
                             })
                     })
                 });

@@ -314,7 +314,7 @@ impl<'ast> Analyzer<'ast> {
     /// the call resolves by its receiver's type, never by the bare method name (a user `CallStack::push` homonym).
     fn self_field_receiver_base(&self, object: &Expression) -> Option<String> {
         let ctx = self.self_impl_context.as_ref()?;
-        let self_ty = Type::Custom(ctx.impl_type_base.clone());
+        let self_ty = Type::of_impl_target(&ctx.impl_type_base);
         let ty = self.resolve_field_chain_type_for_param("self", object, Some(&self_ty))?;
         crate::analyzer::mutation_detection::type_base_for_registry_lookup(&ty)
     }

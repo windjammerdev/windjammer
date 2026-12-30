@@ -65,7 +65,7 @@ fn strip_generics(name: &str) -> &str {
 
 fn self_to(t: &Type, owner: &str) -> Type {
     match t {
-        Type::Custom(n) if n == "Self" => Type::Custom(owner.to_string()),
+        Type::Custom(n) if n == "Self" => Type::of_impl_target(owner),
         Type::Reference(x) => Type::Reference(Box::new(self_to(x, owner))),
         Type::MutableReference(x) => Type::MutableReference(Box::new(self_to(x, owner))),
         Type::Option(x) => Type::Option(Box::new(self_to(x, owner))),

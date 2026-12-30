@@ -111,9 +111,9 @@ pub fn match_arms_need_owned_string_coercion<'ast>(
         .any(|arm| !match_arm_body_is_string_literal(arm.body) && arm_suggests_owned(arm.body))
 }
 
-/// True when `ty` is Windjammer/Rust owned string (`string` / `String`).
+/// True when `ty` is the owned text type (`string`, Rust `String`).
 pub fn type_is_owned_string(ty: &Type) -> bool {
-    matches!(ty, Type::String) || matches!(ty, Type::Custom(n) if n == "String" || n == "string")
+    matches!(ty, Type::String)
 }
 
 /// True when a type slot ultimately needs an owned `String` payload.
@@ -1802,10 +1802,10 @@ mod tests {
         let sig = FunctionSignature {
             name: "push_str".into(),
             param_types: vec![
-                Type::Custom("String".into()),                         // self (index 0)
+                Type::String,                                          // self (index 0)
                 Type::Reference(Box::new(Type::Custom("str".into()))), // &str param (index 1)
             ],
-            formal_param_types: vec![Type::Custom("String".into()), Type::String],
+            formal_param_types: vec![Type::String, Type::String],
             param_ownership: vec![OwnershipMode::MutBorrowed, OwnershipMode::Borrowed],
             return_type: None,
             return_ownership: OwnershipMode::Owned,

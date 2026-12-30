@@ -15,9 +15,9 @@ pub fn is_windjammer_text_type(t: &Type) -> bool {
         || matches!(t, Type::Reference(inner) if is_windjammer_text_type(inner))
 }
 
-/// True when `ty` is Windjammer/Rust owned string (`string` / `String`).
+/// True when `ty` is the owned text type (`string`, Rust `String`).
 pub fn type_is_owned_string(ty: &Type) -> bool {
-    matches!(ty, Type::String) || matches!(ty, Type::Custom(n) if n == "String" || n == "string")
+    matches!(ty, Type::String)
 }
 
 /// Parameter type is Rust shared `&str`.

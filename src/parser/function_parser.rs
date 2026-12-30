@@ -198,6 +198,7 @@ impl Parser {
                     };
 
                     self.expect(Token::Colon)?;
+                    let declared_owned = self.at_owned_text_of_extern();
                     let type_ = self.parse_type()?;
                     // ADR-0018: `name: Type = default` (parser/named_args.rs)
                     let mut decorators = decorators.clone();
@@ -210,6 +211,7 @@ impl Parser {
                     let ownership = match &type_ {
                         Type::Reference(_) => OwnershipHint::Ref,
                         Type::MutableReference(_) => OwnershipHint::Mut,
+                        Type::String if declared_owned => OwnershipHint::Owned,
                         _ => OwnershipHint::Inferred, // Let analyzer infer ownership based on usage
                     };
 

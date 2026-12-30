@@ -15,6 +15,24 @@ fn type_path_lhs_is_module_prefix(lhs: &str) -> bool {
         || lhs.chars().next().is_some_and(|c| c.is_ascii_lowercase())
 }
 
+/// Rust's name for the text type `string`.
+fn is_rust_text_name(name: &str) -> bool {
+    name == "String"
+}
+
+impl Type {
+    /// True when this type, or a part of it, is the text type under a name (`Custom("string")`, `Custom("String")`). The
+    /// parser, the scan of the runtime and the metadata reader build `Type::String`, so no later stage asks for a name.
+    pub fn names_the_text_type(&self) -> bool {
+        let written = format!("{self:?}");
+        written
+            .split("Custom(\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .any(|name| is_rust_text_name(name) || Type::of_impl_target(name) == Type::String)
+    }
+}
+
 impl Parser {
     /// Parse generic type parameters: <T, U: Display, V: Clone + Send>
     /// One trait bound: a path with optional type arguments (`Display`, `std::fmt::Debug`,
@@ -239,6 +257,28 @@ impl Parser {
             return Ok(ty);
         }
         self.parse_option_suffix(ty)
+    }
+    /// `extern fn draw(text: String)`: an extern signature is written in Rust's types, and Rust's `String` declares that
+    /// the text is handed over. `string` is Windjammer's, and leaves the ownership to the compiler.
+    pub(crate) fn at_owned_text_of_extern(&self) -> bool {
+        self.in_extern_fn
+            && matches!(self.current_token(), Token::Ident(name) if is_rust_text_name(name))
+    }
+
+    /// W0010: `string` is the one spelling of the text type. An extern signature may keep Rust's.
+    fn warn_of_rust_text_name(&mut self, type_name: &str) {
+        if self.in_extern_fn {
+            return;
+        }
+        let (line, col) = self.current_src_position().unwrap_or((1, 1));
+        self.emit_error_diagnostic(
+            format!(
+                "W0010: use `string` instead of `{type_name}` -- Windjammer has one string type"
+            ),
+            Some(self.filename.clone()),
+            Some(line),
+            Some(col),
+        );
     }
 
     fn parse_type_core(&mut self) -> Result<Type, String> {
@@ -583,18 +623,10 @@ impl Parser {
                         | "()"
                 );
 
-                // Normalize Rust string types to canonical Type::String
-                if (type_name == "str" || type_name == "String") && !self.in_extern_fn {
-                    let (line, col) = self.current_src_position().unwrap_or((1, 1));
-                    self.emit_error_diagnostic(
-                        format!(
-                            "W0010: use `string` instead of `{}` -- Windjammer has one string type",
-                            type_name
-                        ),
-                        Some(self.filename.clone()),
-                        Some(line),
-                        Some(col),
-                    );
+                // Rust's names for text build the one text type. An extern signature is written in Rust's types, where
+                // `str` stays Rust's.
+                if is_rust_text_name(&type_name) || (type_name == "str" && !self.in_extern_fn) {
+                    self.warn_of_rust_text_name(&type_name);
                     Type::String
                 } else if !is_primitive_type && self.current_token() == &Token::Lt {
                     self.advance();
