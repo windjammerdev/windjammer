@@ -56,6 +56,9 @@ pub(crate) mod written_params;
 
 pub use signature_registry::{install_layer_store, shared_entry, FunctionSignature, LayerStore, SignatureRegistry};
 
+mod callee_links;
+pub use callee_links::LOCAL_CALLEE;
+
 pub use cache_locality::{
     cache_locality_json_report, AccessPatternKind, AoSoACandidate, CacheLocalityAnalysis,
 };
@@ -411,6 +414,8 @@ pub struct Analyzer<'ast> {
     /// When true, global ownership already converged (library Step 3) — skip
     /// per-file multi-pass ownership loop in analyze_program_with_global_arc.
     pub ownership_preconverged: bool,
+    /// What the analyzed file's declarations say of its calls (`callee_links.rs`).
+    call_facts: Arc<crate::resolve::CallFacts>,
     /// True while analyzing one of std's own declaration sources (`std/db.wj`): its formals are contracts
     /// with the runtime they lower to, so an unread `Vec` formal there stays owned (OWN-VEC-UNUSED).
     /// Set by the module compiler from the file's provenance (it lies under the std directory), never by name.
@@ -454,6 +459,7 @@ impl<'ast> Analyzer<'ast> {
             struct_defining_module_paths: Arc::new(HashMap::new()),
             convergence_only: false,
             ownership_preconverged: false,
+            call_facts: Arc::default(),
             std_stub_source: false,
             top_level_functions: None,
             recursion_depths: RecursionDepths::default(),

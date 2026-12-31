@@ -1,18 +1,19 @@
 //! Collects calls that forward a parameter to another function.
 
+use crate::analyzer::callee_links::CalleeForm;
 use crate::analyzer::Analyzer;
 use crate::ir::local_scope::LocalCallees;
 use crate::parser::*;
 
 impl<'ast> Analyzer<'ast> {
     /// Helper: Collect all function calls where param is passed as an argument
-    /// Returns (function_name, argument_position, is_self_field_call)
+    /// Returns (function_name, argument_position, is_self_field_call, form)
     pub(crate) fn collect_passthrough_calls(
         &self,
         param_name: &str,
         body: &[&'ast Statement<'ast>],
         func: &FunctionDecl<'ast>,
-        results: &mut Vec<(String, usize, bool, bool)>,
+        results: &mut Vec<(String, usize, bool, CalleeForm)>,
     ) {
         // Calls of `func`'s local bindings are not forwards to a registered function (see `LocalCallees`).
         let locals = LocalCallees::of_function(func);
@@ -28,7 +29,7 @@ impl<'ast> Analyzer<'ast> {
         stmt: &Statement,
         func: &FunctionDecl<'ast>,
         locals: &LocalCallees,
-        results: &mut Vec<(String, usize, bool, bool)>,
+        results: &mut Vec<(String, usize, bool, CalleeForm)>,
     ) {
         match stmt {
             Statement::Expression {

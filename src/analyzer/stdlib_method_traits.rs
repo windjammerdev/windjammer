@@ -203,36 +203,55 @@ fn lookup_suffix<'a>(
     method: &str,
     registry: &'a SignatureRegistry,
 ) -> Option<&'a FunctionSignature> {
-    registry.find_unique_signature_ending_with(method)
+    registry.only_method_named(method)
 }
 
-/// Look up a free function or `Type::method` without hardcoding type names.
-///
-/// Order: qualified receiver → exact key → unique `::{name}` suffix.
+/// The signature `recv.method(..)` calls: the receiver's type declares it. A type that declares no such method can
+/// only call a trait's; an unknown type names the one method declared under that name. Never a free function that
+/// happens to share the name.
 pub(crate) fn lookup_callable_signature<'a>(
-    name: &str,
+    method: &str,
     receiver_type: Option<&str>,
     registry: &'a SignatureRegistry,
 ) -> Option<&'a FunctionSignature> {
-    let simple = name.rsplit("::").next().unwrap_or(name);
-    if let Some(sig) = lookup_sig(simple, receiver_type, registry) {
-        return Some(sig);
+    // a call collected as a path (`strings::len`, `Grid::set`) is keyed by that path
+    if method.contains("::") {
+        return lookup_function_signature(method, receiver_type, registry);
     }
-    if let Some(sig) = registry.get_signature(name) {
-        if !sig.param_ownership.is_empty() {
-            return Some(sig);
-        }
+    match receiver_type {
+        Some(_) => lookup_sig(method, receiver_type, registry)
+            .or_else(|| registry.only_trait_method_named(method)),
+        None => lookup_suffix(method, registry),
     }
-    if name != simple {
-        if !registry.has_collision(simple) {
-            if let Some(sig) = registry.get_signature(simple) {
-                if !sig.param_ownership.is_empty() {
-                    return Some(sig);
-                }
+}
+
+/// The signature the call `f(..)` / `a::f(..)` names. `enclosing_type` is the type of the impl the call stands in:
+/// what `Self::` means, and where a bare sibling call finds its method when no free function has the name.
+fn lookup_function_signature<'a>(
+    name: &str,
+    enclosing_type: Option<&str>,
+    registry: &'a SignatureRegistry,
+) -> Option<&'a FunctionSignature> {
+    let Some((owner, leaf)) = name.rsplit_once("::") else {
+        return registry
+            .function_of_bare_call(name, enclosing_type)
+            .filter(|s| !s.param_ownership.is_empty());
+    };
+    if owner == "Self" {
+        return lookup_sig(leaf, enclosing_type, registry);
+    }
+    let declared = registry
+        .get_signature(name)
+        .filter(|s| !s.param_ownership.is_empty());
+    declared
+        .or_else(|| {
+            if registry.has_collision(leaf) {
+                None
+            } else {
+                registry.function_of_bare_call(leaf, None)
             }
-        }
-    }
-    lookup_suffix(simple, registry)
+        })
+        .filter(|s| !s.param_ownership.is_empty())
 }
 
 /// Bare callee uniquely provided by imported `use std::{module}` runtime modules.
@@ -272,7 +291,8 @@ pub(crate) fn unique_imported_runtime_callee_key(
 /// Whether call-site argument `arg_idx` is `&mut`.
 ///
 /// `args_include_receiver` is true for `Call` (UFCS / free functions: every
-/// source argument is in the list). Method calls omit `self`, so pass false.
+/// source argument is in the list; `receiver_type` is then the enclosing impl's type).
+/// Method calls omit `self`, so pass false.
 pub(crate) fn callable_arg_expects_mut_borrow(
     name: &str,
     receiver_type: Option<&str>,
@@ -280,9 +300,11 @@ pub(crate) fn callable_arg_expects_mut_borrow(
     args_include_receiver: bool,
     registry: &SignatureRegistry,
 ) -> bool {
-    let Some(sig) = lookup_callable_signature(name, receiver_type, registry) else {
-        return false;
+    let sig = match args_include_receiver {
+        true => lookup_function_signature(name, receiver_type, registry),
+        false => lookup_callable_signature(name, receiver_type, registry),
     };
+    let Some(sig) = sig else { return false };
     let mode = if args_include_receiver {
         sig.param_ownership.get(arg_idx)
     } else {

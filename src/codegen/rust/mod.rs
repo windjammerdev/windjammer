@@ -44,6 +44,7 @@ pub mod demoted_text_params;
 pub mod display_from_to_string;
 pub mod durable_lowering;
 mod element_borrow_conflict;
+mod emitted_mut_slots;
 pub mod enum_variant_table;
 mod enumerable_lowering;
 pub mod expression_generation;

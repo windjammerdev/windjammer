@@ -224,16 +224,25 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 } else {
                     // A method call names a method, or a free function declaring the receiver as its first formal
                     // (`fn flatten<T>(xs: Vec<Vec<T>>)`): never `fn len(c: List)` for an `int` receiver.
-                    self.resolve_callee_signature(method, arguments.len()).filter(|s| {
-                        s.has_self_receiver
-                            || receiver_type.as_deref().is_none_or(|ty| {
-                                s.param_types.len() == arguments.len() + 1
+                    let Some(ty) = receiver_type.as_deref() else {
+                        // `self` of no known type stands in a trait's default method: the method is a trait's
+                        let named = match object {
+                            Expression::Identifier { name, .. } if name == "self" => {
+                                self.registry?.only_trait_method_named(method)
+                            }
+                            _ => self.registry?.only_method_named(method),
+                        };
+                        return named.filter(|s| s.param_ownership.len() == arguments.len() + 1);
+                    };
+                    self.resolve_callee_signature(method, arguments.len())
+                        .filter(|s| {
+                            s.has_self_receiver
+                                || (s.param_types.len() == arguments.len() + 1
                                     && crate::type_classification::first_formal_accepts_receiver(
                                         &s.param_types[0],
                                         &crate::parser::Type::Custom(ty.to_string()),
-                                    )
-                            })
-                    })
+                                    ))
+                        })
                 }
             })
             .cloned();
@@ -278,16 +287,45 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             self.emit_call_site_constraints(sig, &arg_vars, arguments);
         } else if !surface {
             // A literal receiver keeps its default: rustc cannot infer a literal's width for a method call (E0689).
-            let receiver = (!self.numeric_unmodelled.literal_receivers.contains(&obj_var)).then_some(obj_var);
-            self.numeric_unmodelled.opaque.extend(arg_vars.iter().copied().chain(receiver).chain([result]));
+            let receiver =
+                (!self.numeric_unmodelled.literal_receivers.contains(&obj_var)).then_some(obj_var);
+            self.numeric_unmodelled
+                .opaque
+                .extend(arg_vars.iter().copied().chain(receiver));
         }
         // NUM-USIZE (ADR-0028): a length or count whose user signature returns `usize` is an index source
         // (core-type lengths are typed by the surface above). An unresolved receiver may be a user type
-        // with its own `len`: its width is unknown.
-        let declared_ret = sig.as_ref().filter(|_| !surface).and_then(|s| s.return_type.as_ref()).map(parser_type_to_base_type);
-        let index_source = !surface && arguments.is_empty() && is_index_source_method(method) && declared_ret == Some(BaseType::Usize);
-        self.emit_call_result_type_constraints(result, sig.as_ref().filter(|_| !surface && !index_source), Some(method.as_str()), Some(obj_var));
-        if arguments.is_empty() && is_index_source_method(method) && !surface && !index_source && receiver_type.is_none() {
+        // with its own `len`: then the builtin types' `len` only sets a preference, never a callee.
+        let builtin_ret = || {
+            self.registry
+                .filter(|_| receiver_type.is_none())?
+                .builtin_types_return(method, arguments.len())
+        };
+        let declared_ret = match &sig {
+            Some(s) => s.return_type.as_ref(),
+            None => builtin_ret(),
+        }
+        .filter(|_| !surface)
+        .map(parser_type_to_base_type);
+        let index_source = !surface
+            && arguments.is_empty()
+            && is_index_source_method(method)
+            && declared_ret == Some(BaseType::Usize);
+        self.numeric_unmodelled
+            .opaque
+            .extend((sig.is_none() && !surface && !index_source).then_some(result));
+        self.emit_call_result_type_constraints(
+            result,
+            sig.as_ref().filter(|_| !surface && !index_source),
+            Some(method.as_str()),
+            Some(obj_var),
+        );
+        if arguments.is_empty()
+            && is_index_source_method(method)
+            && !surface
+            && !index_source
+            && receiver_type.is_none()
+        {
             self.numeric_unmodelled.unknown_lengths.push(result);
         }
         if index_source {

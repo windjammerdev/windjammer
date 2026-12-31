@@ -28,6 +28,23 @@ impl<'ast> CodeGenerator<'ast> {
         })
     }
 
+    /// [`Self::qualified_method_key`] with the receiver's inferred type: `Type::method` for a local value, never the bare
+    /// name, which a free function may have.
+    pub(in crate::codegen::rust) fn declared_method_key(
+        &self,
+        object: &Expression<'ast>,
+        method: &str,
+    ) -> String {
+        let receiver = self
+            .infer_type_name(object)
+            .filter(|_| self.is_local_receiver(object));
+        self.qualified_method_key(receiver.as_deref(), object, method)
+    }
+
+    fn is_local_receiver(&self, object: &Expression<'ast>) -> bool {
+        matches!(object, Expression::Identifier { name, .. } if self.identifier_is_local_binding(name))
+    }
+
     /// C3: the receiver's resolved type defines `method` in its own impl (`Pool::contains`, `Table::find`), so the
     /// call is that method, never the std one of the same name (`str::contains` Pattern), whatever the binding is.
     pub(in crate::codegen::rust) fn type_defines_own_method(&self, receiver_type_name: Option<&str>, method: &str) -> bool {
