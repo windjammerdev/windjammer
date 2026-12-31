@@ -26,7 +26,7 @@ fn declared(source: &str) -> Vec<(String, ValueType)> {
 
 fn items(items_: &[Item<'_>], d: &Declarations, out: &mut Vec<(String, ValueType)>) {
     let mut function = |name: String| {
-        if let Some(s) = d.function(&name) {
+        for s in d.signatures(&name) {
             let all = s.params.iter().chain([&s.result]);
             out.extend(all.map(|t| (name.clone(), t.clone())));
         }

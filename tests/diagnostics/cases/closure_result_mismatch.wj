@@ -1,0 +1,8 @@
+// expect: WJ0003
+fn apply(f: fn(int) -> int, n: int) -> int {
+    f(n)
+}
+
+fn main() {
+    println("${apply(|n| "item ${n}", 3)}")
+}

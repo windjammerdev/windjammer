@@ -1,5 +1,6 @@
 //! The typer: gives every expression of a function body its static type (one front end, typed IR part 1: core types and
-//! user declarations). Shadow only: nothing refuses or compiles from it yet, and what it cannot type it says so
+//! user declarations). Nothing compiles from it yet, and the one thing refused from it is a closure that gives another type
+//! than its place declares ([`WrongResult`]). What it cannot type it says so
 //! ([`ValueType::Opaque`]), so the ratchet in `tests/ir_opaque_exprs_test.rs` can count what is left.
 //!
 //! This is the one recursive part: a statement holds expressions, and an expression can hold a block or a call with
@@ -9,14 +10,14 @@
 //! what only a later use decides. For a read of a binding, a field or an element, [`Use`] says what the read does to it.
 
 use super::core_surface::CoreSurface;
-use super::declarations::Declarations;
+use super::declarations::{Bounds, Declarations, Home};
 use super::names::Names;
 use super::operand_types::{arithmetic, join, literal, operator_method, Found};
 use super::pattern_types::{closure_parameter, names_of};
 use super::scope::Scopes;
 use super::signature::{Call, Signature};
 use super::typed_body::{
-    conversion_key, form, node_id, ParamUses, Solved, TypedBody, TypedExpr, Use,
+    conversion_key, form, node_id, ParamUses, Solved, TypedBody, TypedExpr, Use, WrongResult,
 };
 use super::value_type::{opaque, Core, ValueType, Why, Wrapper};
 use crate::intrinsics::Intrinsic;
@@ -24,9 +25,9 @@ use crate::parser::ast::core::{
     Expression, FunctionDecl, MatchArm, Pattern, SelectArm, SelectKind, Statement,
 };
 use crate::parser::ast::operators::{BinaryOp, CompoundOp, UnaryOp};
-use crate::parser::ast::types::TypeParam;
 use crate::parser::optional_chain::OPT_CHAIN;
 use crate::parser::Type;
+use std::collections::BTreeMap;
 
 type Arguments<'e, 'ast> = [(Option<String>, &'e Expression<'ast>)];
 
@@ -47,20 +48,28 @@ struct Typer<'a> {
     /// What `break value` gives, per enclosing loop.
     loops: Vec<ValueType>,
     out: TypedBody,
+    /// The values each closure gives (its last expression and every `return`), by the closure's node.
+    gives: BTreeMap<usize, Vec<Given>>,
+    /// The `return`s of the closure whose body is being typed.
+    returns: Vec<Given>,
+    wrong: BTreeMap<usize, Vec<WrongResult>>,
 }
 
-/// Type every expression of `f` (declared in an `impl` with type parameters `outer`).
+/// A value a closure gives: its node, its type, and whether only the number default gave it that type.
+type Given = (usize, Found);
+
+/// Type every expression of `f`, declared at `home`. Also the closures that give another type than their place declares.
 pub fn type_function(
     declarations: &Declarations,
     core: &CoreSurface,
     uses: &ParamUses,
     solved: &Solved,
     f: &FunctionDecl<'_>,
-    outer: &[TypeParam],
-) -> TypedBody {
-    let (generics, owner) = declarations.context(f, outer);
+    home: &Home<'_, '_>,
+) -> (TypedBody, Vec<WrongResult>) {
+    let seen = declarations.context(f, home);
     let mut t = Typer::new(declarations, core, uses, solved);
-    (t.names.generics, t.names.owner) = (generics, owner);
+    (t.names.generics, t.names.bounds, t.names.owner) = (seen.generics, seen.bounds, seen.owner);
     t.result = f
         .return_type
         .as_ref()
@@ -73,7 +82,7 @@ pub fn type_function(
             break;
         }
     }
-    t.out
+    (t.out, t.wrong.into_values().flatten().collect())
 }
 
 /// Type the value of a constant declared as `ty`.
@@ -103,6 +112,7 @@ impl<'a> Typer<'a> {
                 declarations,
                 core,
                 generics: Vec::new(),
+                bounds: Bounds::new(),
                 owner: None,
             },
             uses,
@@ -111,13 +121,15 @@ impl<'a> Typer<'a> {
             result: ValueType::Unit,
             loops: Vec::new(),
             out: TypedBody::new(),
+            gives: BTreeMap::new(),
+            returns: Vec::new(),
+            wrong: BTreeMap::new(),
         }
     }
 
     fn function(&mut self, f: &FunctionDecl<'_>) {
         self.scopes.restart();
         let kept = &self.solved.kept_by_caller;
-        // In a trait's default method `self` is whatever type implements the trait.
         let receiver = self.names.owner.clone().unwrap_or(opaque(Why::Trait));
         self.scopes.define("self", receiver, !kept.contains("self"));
         for p in f.parameters.iter().filter(|p| p.name != "self") {
@@ -130,6 +142,9 @@ impl<'a> Typer<'a> {
         }
         let result = self.result.clone();
         self.block(&f.body, Some(&result));
+        if let Some(Statement::Expression { expr, .. }) = f.body.last() {
+            self.judge(last_value(expr), Some(&result));
+        }
     }
 
     /// Bind the names of `pattern` to a value, or (when not `own`) to parts of a value that stays where it is.
@@ -212,7 +227,9 @@ impl<'a> Typer<'a> {
             Statement::Return { value, .. } => {
                 let result = self.result.clone();
                 if let Some(v) = value {
-                    self.keep(v, Some(&result));
+                    let found = self.keep(v, Some(&result));
+                    self.returns.push((node_id(v), found));
+                    self.judge(v, Some(&result));
                 }
                 return ValueType::Never.into();
             }
@@ -302,9 +319,11 @@ impl<'a> Typer<'a> {
         };
         let node = node_id(value);
         let want = declared
+            .clone()
             .or(solved.clone())
             .or_else(|| self.scopes.refined(node).cloned());
         let Found { ty: found, default } = self.keep(value, want.as_ref());
+        self.judge(value, declared.as_ref());
         let ty = match (&want, solved) {
             // An index value stored in a local of another width (`let n: int = v.len()`).
             (_, Some(w)) if found.is_number() => w,
@@ -482,7 +501,7 @@ impl<'a> Typer<'a> {
                     match &v.ty {
                         ValueType::User(..) => {
                             let method = if *op == UnaryOp::Not { "not" } else { "neg" };
-                            self.names.declarations.operator(&v.ty, method).into()
+                            self.names.declarations.operator(&[v], method).into()
                         }
                         _ => v,
                     }
@@ -528,7 +547,7 @@ impl<'a> Typer<'a> {
             }
             Expression::Closure {
                 parameters, body, ..
-            } => self.closure(parameters, body, want).into(),
+            } => self.closure(e, parameters, body, want).into(),
             Expression::Cast { expr, type_, .. } => {
                 self.look(expr, None);
                 self.names.read_type(type_).into()
@@ -620,7 +639,7 @@ impl<'a> Typer<'a> {
                 let (a, b) = self.same(left, right, want.filter(|w| w.is_number()));
                 match (&a.ty, operator_method(op)) {
                     (ValueType::User(..), Some(method)) => {
-                        self.names.declarations.operator(&a.ty, method).into()
+                        self.names.declarations.operator(&[a, b], method).into()
                     }
                     _ => arithmetic(a, b),
                 }
@@ -697,10 +716,12 @@ impl<'a> Typer<'a> {
                 args[1].clone()
             }
             _ => {
-                let i = self.look(index, Some(&ValueType::INDEX)).ty;
-                match (&on, i) {
+                let i = self.look(index, Some(&ValueType::INDEX));
+                match (&on, &i.ty) {
                     (ValueType::Text | ValueType::List(_), ValueType::Range(_)) => on,
-                    (ValueType::User(..), _) => self.names.declarations.operator(&on, "index"),
+                    (ValueType::User(..), _) => {
+                        self.names.declarations.operator(&[on.into(), i], "index")
+                    }
                     _ => on.element(),
                 }
             }
@@ -748,7 +769,7 @@ impl<'a> Typer<'a> {
         match e {
             Expression::Identifier { name, .. } => {
                 let value = self.scopes.has(name)
-                    || self.names.declarations.values.contains_key(name)
+                    || self.names.declarations.constant(name).is_some()
                     || !self.names.is_path(name);
                 (!value).then(|| self.names.declared_name(name))
             }
@@ -787,8 +808,10 @@ impl<'a> Typer<'a> {
         call.result(None)
     }
 
+    /// `e` is the closure `|parameters| body`.
     fn closure(
         &mut self,
+        e: &Expression<'_>,
         parameters: &[String],
         body: &Expression<'_>,
         want: Option<&ValueType>,
@@ -813,15 +836,37 @@ impl<'a> Typer<'a> {
             &mut self.result,
             result.clone().unwrap_or(opaque(Why::Closure)),
         );
-        let value = self
-            .keep(body, result.as_ref().filter(|r| r.opaque().is_none()))
-            .ty;
+        let returned = std::mem::take(&mut self.returns);
+        let value = self.keep(body, result.as_ref().filter(|r| r.opaque().is_none()));
+        let mut gives = std::mem::replace(&mut self.returns, returned);
         self.result = outer;
         self.scopes.leave();
+        gives.push((node_id(last_value(body)), value.clone()));
+        self.gives.insert(node_id(e), gives);
         ValueType::Function {
             params,
-            result: Box::new(value),
+            result: Box::new(value.ty),
         }
+    }
+
+    /// `e` stands where the program declares the type `declared`: when `e` is a closure and the result declared for it is
+    /// a type no caller chooses, every value the closure gives must have that type.
+    fn judge(&mut self, e: &Expression<'_>, declared: Option<&ValueType>) {
+        let Expression::Closure { .. } = e else {
+            return;
+        };
+        let Some(ValueType::Function { result, .. }) = declared else {
+            return;
+        };
+        let wrong = self.gives.get(&node_id(e)).into_iter().flatten();
+        let wrong = wrong.filter(|(_, f)| f.clashes(result));
+        let wrong = wrong.map(|(value, f)| WrongResult {
+            value: *value,
+            declared: (**result).clone(),
+            found: f.ty.clone(),
+        });
+        // A later pass knows more: it replaces what this one says.
+        self.wrong.insert(node_id(e), wrong.collect());
     }
 
     fn select(&mut self, arms: &[SelectArm<'_>], want: Option<&ValueType>) -> Found {
@@ -850,6 +895,7 @@ impl<'a> Typer<'a> {
     fn argument(&mut self, call: &mut Call, i: usize, e: &Expression<'_>, usage: Option<Use>) {
         let want = call.wants(i);
         let found = self.expression(e, Some(&want), usage).ty;
+        self.judge(e, call.declares(i));
         call.learn(i, &found);
     }
 
@@ -932,11 +978,32 @@ impl<'a> Typer<'a> {
                 }
             };
         };
-        if self.look(function, None).ty.opaque().is_some() {
-            // The call says what is not known; its callee is a path.
+        let ty = self.look(function, None).ty;
+        if !matches!(ty, ValueType::Function { .. }) || ty.opaque().is_some() {
+            // The call says what it gives, or what is not known; its callee is a path.
             self.name(function);
         }
         self.named_call(&path, &[], arguments, want)
+    }
+
+    /// The signature a call of `path` means: of several declarations of one name, the one that takes the values it is
+    /// called with, a method's receiver first.
+    fn declared_for(
+        &mut self,
+        path: &str,
+        receiver: Option<&ValueType>,
+        arguments: &Arguments<'_, '_>,
+    ) -> Option<&'a Signature> {
+        let d = self.names.declarations;
+        if d.signatures(path).len() < 2 {
+            return d.function(path);
+        }
+        let receiver = receiver.cloned().map(Found::from);
+        let given: Vec<Found> = receiver
+            .into_iter()
+            .chain(arguments.iter().map(|(_, e)| self.keep(e, None)))
+            .collect();
+        d.function_taking(path, &given)
     }
 
     /// A call of what `path` names: a function, a variant, a built-in, or an associated function of a type.
@@ -952,7 +1019,7 @@ impl<'a> Typer<'a> {
         }
         let path = self.names.called(path);
         let (d, core) = (self.names.declarations, self.names.core);
-        if let Some(sig) = d.function(&path).cloned() {
+        if let Some(sig) = self.declared_for(&path, None, arguments).cloned() {
             let leaf = path.rsplit("::").next().unwrap_or(&path);
             let uses = self.uses.get(&path).or_else(|| self.uses.get(leaf));
             let uses = uses.map_or(&[][..], Vec::as_slice);
@@ -965,6 +1032,17 @@ impl<'a> Typer<'a> {
         if let Some(i) = Intrinsic::from_call_name(&path) {
             let args: Vec<&Expression<'_>> = arguments.iter().map(|(_, e)| *e).collect();
             return self.built_in(i, &args, want);
+        }
+        // `T::make()`: a trait that `T` must implement declares it.
+        let of_trait = path.rsplit_once("::").and_then(|(ty, name)| {
+            let ty = self.names.read_type(&Type::Custom(ty.to_string()));
+            Some((self.names.through_trait(&ty, name)?, ty))
+        });
+        if let Some(((sig, known), ty)) = of_trait {
+            let mut call = Call::new(sig.receiver_first(), self.type_arguments(turbofish));
+            call.know(known);
+            call.know(self.names.implementing(&ty));
+            return self.apply(&mut call, arguments, &[], want).into();
         }
         // `Vec::new()`: the wanted type fixes the element.
         let of_core = path.rsplit_once("::").and_then(|(ty, name)| {
@@ -1035,6 +1113,12 @@ impl<'a> Typer<'a> {
                 return t;
             }
         }
+        if let Some((sig, known)) = self.names.through_trait(&on.ty, method) {
+            let mut call = Call::new(sig, self.type_arguments(turbofish));
+            call.know(known);
+            call.know(self.names.implementing(&on.ty));
+            return self.apply(&mut call, arguments, &[], want).into();
+        }
         if let Some(sig) = core.method(&on.ty, method) {
             let mut call = Call::new(sig, self.type_arguments(turbofish));
             let uses = core.uses(&on.ty, method, arguments.len());
@@ -1087,7 +1171,8 @@ impl<'a> Typer<'a> {
         } = *written;
         let key = format!("{name}::{method}");
         let d = self.names.declarations;
-        if let Some(sig) = d.function(&key).filter(|s| s.receiver.is_some()) {
+        let declared = self.declared_for(&key, Some(on), arguments);
+        if let Some(sig) = declared.filter(|s| s.receiver.is_some()) {
             let uses = self.uses.get(&key).map_or(&[][..], Vec::as_slice);
             if let Some(u @ (Use::Changed | Use::Moved)) = uses.first() {
                 self.expression(object, None, Some(*u));
@@ -1218,5 +1303,16 @@ impl<'a> Typer<'a> {
             _ if i.diverges() => ValueType::Never.into(),
             _ => ValueType::Unit.into(),
         }
+    }
+}
+
+/// The expression that gives the value of `e`: the last one of a block.
+fn last_value<'e, 'ast>(e: &'e Expression<'ast>) -> &'e Expression<'ast> {
+    match e {
+        Expression::Block { statements, .. } => match statements.last() {
+            Some(Statement::Expression { expr, .. }) => last_value(expr),
+            _ => e,
+        },
+        _ => e,
     }
 }

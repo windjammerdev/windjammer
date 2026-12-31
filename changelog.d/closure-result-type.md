@@ -1,0 +1,2 @@
+### Added
+- **A closure that returns the wrong type is refused before the program runs.** For `fn apply(f: fn(int) -> int, n: int)`, `apply(|n| "item ${n}", 3)` passed `wj check`; an interpreted run then stopped at the call, and a compiled build stopped in rustc without a place in the program. `wj check`, `wj run`, `wj test` and `wj build` now report WJ0003 at the value the closure returns. Only a result type that a declaration spells is checked.

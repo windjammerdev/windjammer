@@ -4,6 +4,7 @@
 mod ambient;
 pub mod build_gates;
 mod cache;
+mod closure_results;
 mod dep_imports;
 mod dep_sources;
 pub mod durable_sites;
@@ -239,6 +240,14 @@ fn std_names(program: &Program, modules: bool, paths: bool) -> Checked {
 fn for_iterable(program: &Program) -> Checked {
     program.checked(silent(|| {
         finish(project::for_iterable_only(&program.root, program.parsed()))
+    }))
+}
+
+/// The `WJ0003` diagnostics of closures that give another type than their place declares, exactly as `wj check` reports
+/// them.
+fn closure_results(program: &Program) -> Checked {
+    program.checked(silent(|| {
+        finish(project::closure_results_only(program.parsed()))
     }))
 }
 

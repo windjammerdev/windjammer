@@ -437,10 +437,10 @@ fn a_methods_own_parameter_does_not_fix_the_receivers() {
              let total = xs.fold(\"\", |a, x| a);\n\
          }\n",
     );
-    assert_ne!(
+    assert_eq!(
         at(&m, 2, "list")[0].ty,
-        ValueType::List(Box::new(ValueType::Text)),
-        "the element of `xs` is not the type of the initial value"
+        ValueType::List(Box::new(ValueType::Opaque(Why::Unfixed))),
+        "the element of `xs` is not the type of the initial value, and nothing else says what it is"
     );
 }
 
@@ -454,12 +454,10 @@ fn a_methods_whole_receiver_parameter_does_not_fix_the_element() {
              xs.cmp(&ys);\n\
          }\n",
     );
-    let nested =
-        |t: &ValueType| matches!(t, ValueType::List(e) if matches!(**e, ValueType::List(_)));
-    assert!(
-        !nested(&at(&m, 2, "list")[0].ty),
-        "`xs` is a list of numbers, not a list of lists: {:?}",
-        at(&m, 2, "list")[0].ty
+    assert_eq!(
+        at(&m, 2, "list")[0].ty,
+        ValueType::List(Box::new(ValueType::Opaque(Why::Unfixed))),
+        "`xs` is not a list of lists; what `cmp` says of the whole list is not carried to its element"
     );
 }
 
@@ -472,13 +470,166 @@ fn a_maps_entry_does_not_fix_its_key() {
              let hits = counts.filter(|e: (int, string)| true);\n\
          }\n",
     );
-    let entry_as_key = |t: &ValueType| matches!(t, ValueType::Core(Core::Map, p) if matches!(p.first(), Some(ValueType::Tuple(_))));
-    let bad: Vec<_> = m
-        .bodies
+    let unfixed = ValueType::Opaque(Why::Unfixed);
+    let map = ValueType::Core(Core::Map, vec![unfixed.clone(), unfixed]);
+    let all: Vec<_> = m.bodies.iter().flat_map(|(_, b)| b.values()).collect();
+    let maps: Vec<_> = all
         .iter()
-        .flat_map(|(_, b)| b.values())
-        .filter(|e| entry_as_key(&e.ty))
+        .filter(|e| matches!(e.ty, ValueType::Core(Core::Map, _)))
         .map(|e| e.ty.clone())
         .collect();
-    assert!(bad.is_empty(), "a map keyed by its own entries: {bad:?}");
+    assert!(
+        !maps.is_empty() && maps.iter().all(|t| *t == map),
+        "a map whose key and value nothing fixed: {maps:?}"
+    );
+}
+
+// Traits.
+
+/// A value known only by the trait its type implements has the methods the trait declares: through a bound, a `where`
+/// clause, a trait that the bound requires, and `self` in a default method. The trait's own type parameter is what the
+/// bound says.
+#[test]
+fn a_trait_gives_its_methods_their_types() {
+    let m = typed(
+        "trait Named { fn name(self) -> string }\n\
+         trait Animal: Named {\n\
+             fn legs(self) -> i32\n\
+             fn show(self) -> string {\n\
+                 let n = self.legs();\n\
+                 let t = self.name();\n\
+                 return t;\n\
+             }\n\
+         }\n\
+         trait Source<T> { fn next_of(self, step: u8) -> Option<T> }\n\
+         fn both<A: Animal, S>(a: A, s: S) where S: Source<f32> {\n\
+             let n = a.legs();\n\
+             let t = a.name();\n\
+             let v = s.next_of(1);\n\
+         }\n\
+         fn main() {}\n",
+    );
+    let of = |line: usize| at(&m, line, "method call")[0].ty.clone();
+    assert_eq!(of(5), I32, "a method of the trait itself");
+    assert_eq!(of(6), ValueType::Text, "a method of a trait it requires");
+    assert_eq!(of(12), I32);
+    assert_eq!(of(13), ValueType::Text);
+    assert_eq!(
+        of(14),
+        ValueType::Optional(Box::new(ValueType::Float { bits: 32 })),
+        "`Source<f32>` says what `T` is"
+    );
+    assert_eq!(
+        at(&m, 14, "literal")[0].ty,
+        U8,
+        "the argument takes the declared width"
+    );
+    assert!(m.opaque().is_empty(), "{:?}", m.opaque());
+}
+
+/// A type parameter and `Self` are the type the caller or the implementation chose: results and associated functions
+/// that name them have that type, and a method's own type parameter stays apart from the trait's.
+#[test]
+fn a_traits_self_is_the_type_that_implements_it() {
+    let m = typed(
+        "trait Shape {\n\
+             fn unit() -> Self\n\
+             fn grown(self, by: int) -> Self\n\
+             fn pick<U>(self, other: U) -> U\n\
+             fn twice(self) -> Self { let g = self.grown(2); return g; }\n\
+         }\n\
+         fn work<T: Shape>(t: T) {\n\
+             let u = T::unit();\n\
+             let g = u.grown(1);\n\
+             let p = g.pick(\"a\");\n\
+         }\n\
+         fn main() {}\n",
+    );
+    let param = |n: &str| ValueType::Param(n.into());
+    assert_eq!(at(&m, 5, "method call")[0].ty, param("Self"));
+    assert!(at(&m, 8, "call")
+        .iter()
+        .chain(&at(&m, 8, "method call"))
+        .any(|e| e.ty == param("T")));
+    assert_eq!(at(&m, 9, "method call")[0].ty, param("T"));
+    assert_eq!(at(&m, 10, "method call")[0].ty, ValueType::Text);
+}
+
+/// What no trait of the program declares stays untyped with its reason, and so does what two of them declare.
+#[test]
+fn a_method_no_single_trait_declares_is_opaque() {
+    let m = typed(
+        "trait A { fn size(self) -> int }\n\
+         trait B { fn size(self) -> string }\n\
+         fn both<T: A + B, U: Display>(t: T, u: U) {\n\
+             let n = t.size();\n\
+             let w = u.width();\n\
+         }\n\
+         fn main() {}\n",
+    );
+    for line in [4, 5] {
+        assert_eq!(
+            at(&m, line, "method call")[0].ty,
+            ValueType::Opaque(Why::Trait)
+        );
+    }
+}
+
+/// One name declared twice is what both declarations say: `X::from` gives an `X` whatever it takes, and a function two
+/// modules declare with different results has none here.
+#[test]
+fn a_name_declared_twice_is_what_both_say() {
+    let m = typed(
+        "struct Id { n: f32 }\n\
+         impl From<f32> for Id { fn from(n: f32) -> Id { Id { n: n } } }\n\
+         impl From<string> for Id { fn from(s: string) -> Id { Id { n: 0 } } }\n\
+         mod a { pub fn size() -> int { 1 } }\n\
+         mod b { pub fn size() -> string { \"b\" } }\n\
+         fn main() {\n\
+             let i = Id::from(3);\n\
+             let s = a::size();\n\
+         }\n",
+    );
+    let any = |line: usize| {
+        let calls = [at(&m, line, "call"), at(&m, line, "method call")].concat();
+        calls[0].ty.clone()
+    };
+    assert_eq!(any(7), ValueType::User("Id".into(), vec![]));
+    assert_eq!(
+        at(&m, 7, "literal")[0].ty,
+        ValueType::Float { bits: 32 },
+        "an untyped `3` fits the declaration that takes a number"
+    );
+    assert_eq!(any(8), ValueType::Opaque(Why::Undeclared));
+}
+
+/// An operator that two traits of one name declare (`Mul<f32>` scales, `Mul<Vec2>` is the dot product) gives the result of
+/// the declaration that takes the other operand, and so does a method called by its name.
+#[test]
+fn an_operator_declared_twice_is_the_one_that_takes_the_operand() {
+    let m = typed(
+        "struct Vec2 { x: f32, y: f32 }\n\
+         impl Mul<f32> for Vec2 { fn mul(self, k: f32) -> Vec2 { Vec2 { x: self.x * k, y: self.y * k } } }\n\
+         impl Mul<Vec2> for Vec2 { fn mul(self, o: Vec2) -> f32 { self.x * o.x + self.y * o.y } }\n\
+         fn main() {\n\
+             let v = Vec2 { x: 1.0, y: 2.0 };\n\
+             let dot = v * v;\n\
+             let far = v * 2.0;\n\
+             let two = v * 2;\n\
+             let len = v.mul(v);\n\
+         }\n",
+    );
+    let (vec2, f32) = (
+        ValueType::User("Vec2".into(), vec![]),
+        ValueType::Float { bits: 32 },
+    );
+    let of = |line: usize, form: &str| at(&m, line, form)[0].ty.clone();
+    assert_eq!(of(6, "binary"), f32);
+    assert_eq!(of(7, "binary"), vec2);
+    assert_eq!(
+        of(8, "binary"),
+        vec2,
+        "an untyped `2` is a number, so it scales"
+    );
+    assert_eq!(of(9, "method call"), f32);
 }

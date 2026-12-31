@@ -2,7 +2,9 @@
 //! path (a module or a type in front of `::` or `.`), which has no value.
 
 use super::core_surface::CoreSurface;
-use super::declarations::Declarations;
+use super::declarations::{Bounds, Declarations, IMPLEMENTING};
+use super::signature::Signature;
+use super::type_parameters::Bindings;
 use super::value_type::{opaque, ValueType, Why};
 use crate::intrinsics::Intrinsic;
 use crate::parser::Type;
@@ -15,6 +17,7 @@ pub(super) struct Names<'a> {
     pub(super) declarations: &'a Declarations,
     pub(super) core: &'a CoreSurface,
     pub(super) generics: Vec<String>,
+    pub(super) bounds: Bounds,
     pub(super) owner: Option<ValueType>,
 }
 
@@ -52,6 +55,25 @@ impl Names<'_> {
         }
     }
 
+    /// What a value or a type known only as the type parameter `on` has as `method`: the declaration of a trait it must
+    /// implement, with that trait's type parameters.
+    pub(super) fn through_trait(
+        &self,
+        on: &ValueType,
+        method: &str,
+    ) -> Option<(Signature, Bindings)> {
+        let ValueType::Param(name) = on else {
+            return None;
+        };
+        self.declarations
+            .trait_method(self.bounds.get(name)?, method)
+    }
+
+    /// `Self` of a trait's declaration, for the type `ty` that implements it.
+    pub(super) fn implementing(&self, ty: &ValueType) -> Bindings {
+        Bindings::from([(IMPLEMENTING.to_string(), ty.clone())])
+    }
+
     /// The value of a name.
     pub(super) fn value(&self, name: &str, want: Option<&ValueType>) -> ValueType {
         let name = &self.declarations.unaliased(name);
@@ -62,7 +84,7 @@ impl Names<'_> {
                 .cloned()
                 .unwrap_or(ValueType::Optional(Box::new(opaque(Why::Unfixed))));
         }
-        if let Some(t) = self.declarations.values.get(name) {
+        if let Some(t) = self.declarations.constant(name) {
             return t.clone();
         }
         if let Some((e, f)) = self.declarations.variant(name) {

@@ -78,6 +78,15 @@ pub struct TypedExpr {
     pub usage: Option<Use>,
 }
 
+/// A closure gives a value of another type than its place declares (`|n| "x"` for a `fn(int) -> int`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrongResult {
+    /// The node of the value.
+    pub value: usize,
+    pub declared: ValueType,
+    pub found: ValueType,
+}
+
 /// The typed expressions of a function body, by node identity.
 pub type TypedBody = BTreeMap<usize, TypedExpr>;
 
