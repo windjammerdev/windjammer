@@ -431,7 +431,7 @@ struct CameraData {
 }
 
 trait RenderPort {
-    fn set_camera(camera: CameraData)
+    fn set_camera(self, camera: CameraData)
 }
 
 struct VoxelRenderer {

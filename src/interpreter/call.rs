@@ -1327,8 +1327,26 @@ impl Interpreter {
         self.traits.contains_key(&key).then_some(key)
     }
 
+    /// A trait's method declared without `self` is an associated function (ADR-0051): calling it on a value is the
+    /// error rustc reports (E0599) and the compiled build would hit. Decided by the trait's declaration, so an
+    /// implementation that omits a `self` its trait declares still takes the trait's receiver.
+    pub(crate) fn receiverless_trait_call(&self, f: &FuncDef) -> Option<Ctl> {
+        let tr = f.trait_method.as_deref()?;
+        let (_, methods) = self.trait_methods.get(tr)?;
+        let declared = methods.iter().find(|m| m.name == f.name)?;
+        (!declared.parameters.iter().any(|p| p.name == "self")).then(|| {
+            semantic(format!(
+                "WJ0225: `{}` is an associated function of its trait (it declares no `self`), so it is not a method of a value: call it as `Type::{}(..)` or `T::{}(..)`, or write `self` on the trait's method",
+                f.qual, f.name, f.name
+            ))
+        })
+    }
+
     pub(crate) fn call_user_method(&mut self, f: &Rc<FuncDef>, recv: Value, place: Option<Place>, args: Vec<Value>) -> R {
         let has_self = f.params.first().map(|p| p.name == "self").unwrap_or(false);
+        if let Some(e) = self.receiverless_trait_call(f) {
+            return Err(e);
+        }
         if !has_self {
             // `fn render() -> T` written without `self` but called on an instance: the body may
             // still mention `self` (implicit receiver), so bind it. A body that writes `self.x` changes

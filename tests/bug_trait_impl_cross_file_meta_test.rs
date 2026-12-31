@@ -41,10 +41,10 @@ fn test_cross_file_trait_impl_uses_meta_ownership() {
     // File A: trait definition with methods that mutate self (via impl body)
     let trait_source = r#"
 pub trait RenderPort {
-    fn initialize()
-    fn set_camera(data: CameraData)
-    fn render_frame()
-    fn shutdown()
+    fn initialize(self)
+    fn set_camera(self, data: CameraData)
+    fn render_frame(self)
+    fn shutdown(self)
 }
 
 pub struct CameraData {

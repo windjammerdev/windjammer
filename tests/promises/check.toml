@@ -391,6 +391,21 @@ args = ["check", "{w}/m.wj"]
 output_has = ["0 error(s)"]
 
 [[case]]
+name = "check rejects a trait implementation that uses self when the trait declares no self (WJ0225)"
+polarity = "negative"
+files = { "m.wj" = "pub trait Maker {\n    fn label() -> string\n}\n\nstruct Widget {}\n\nimpl Maker for Widget {\n    fn label(self) -> string {\n        \"made\"\n    }\n}\n\nfn main() {\n    println(\"${Widget::label()}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0225\"", "label", "write `self`"]
+
+[[case]]
+name = "check accepts a trait method without self implemented without self (WJ0225)"
+polarity = "positive"
+files = { "m.wj" = "pub trait Maker {\n    fn label() -> string\n}\n\nstruct Widget {}\n\nimpl Maker for Widget {\n    fn label() -> string {\n        \"made\"\n    }\n}\n\nfn main() {\n    println(\"${Widget::label()}\")\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]
+
+[[case]]
 name = "check rejects a for loop over a value whose declared type is not iterable (WJ0210)"
 polarity = "negative"
 files = { "m.wj" = "fn count(n: int) {\n    for i in n {\n        println(\"${i}\")\n    }\n}\n\nfn main() {\n    count(3)\n}\n" }

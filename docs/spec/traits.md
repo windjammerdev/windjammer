@@ -6,7 +6,7 @@ Part of the [Windjammer language specification](README.md). Rule IDs are checked
 
 ## Traits and impls
 
-**SPEC-TRT-001** `trait T { fn m(self) -> R }` declares required methods; `impl T for S { .. }` provides them. A trait method may have a default body, used when the impl omits it.
+**SPEC-TRT-001** `trait T { fn m(self) -> R }` declares required methods; `impl T for S { .. }` provides them. A trait method may have a default body, used when the impl omits it. A trait method that writes `self` (`self`, `&self` or `&mut self`) is an instance method, called as `value.m()`; one that writes no `self` is an associated function (SPEC-TRT-006), as in Rust ([ADR-0051](../adr/0051-trait-methods-require-self.md)).
 
 <!-- example: tests/spec/traits/SPEC-TRT-001.wj -->
 ```windjammer
@@ -123,7 +123,7 @@ true P { x: 1, s: "a" }
 
 ## Trait static dispatch of associated functions
 
-**SPEC-TRT-006** `T::new()` where `T` is a type parameter calls the associated function of the concrete type chosen at the use site.
+**SPEC-TRT-006** A trait method with no `self` is an associated function, whatever it returns: it is called as `Type::m(..)`, `Self::m(..)` or, where `T` is a type parameter, `T::m(..)`, which calls the associated function of the concrete type chosen at the use site. It is never called on a value, and an implementation (or default body) of it cannot use `self`; write `self` on the trait's method to make it an instance method (WJ0225).
 
 <!-- example: tests/spec/traits/SPEC-TRT-006.wj -->
 ```windjammer

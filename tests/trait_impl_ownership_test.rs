@@ -31,8 +31,8 @@ fn test_trait_impl_infers_mut_self_from_trait() {
     // Impl should match trait's &mut self
     let source = r#"
 pub trait Renderer {
-    fn initialize()
-    fn render()
+    fn initialize(self)
+    fn render(self)
 }
 
 pub struct MyRenderer {
@@ -120,8 +120,8 @@ fn test_trait_impl_matches_trait_across_files() {
     // Single file with trait + two impls - infer_trait_signatures_from_impls should upgrade
     let source = r#"
 pub trait Port {
-    fn init()
-    fn get_value() -> i32
+    fn init(self)
+    fn get_value(self) -> i32
 }
 
 pub struct Mock {

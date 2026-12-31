@@ -34,7 +34,7 @@ fn implicit_self_writing_a_map_field_in_a_nested_module_is_mut() {
 #[test]
 fn a_declared_mut_receiver_of_a_trait_impl_survives_a_homonym_trait() {
     let mut test = MultiFileTest::new();
-    test.add_file("legacy/port.wj", "pub trait Pointer {\n    fn delta() -> f32\n}\n");
+    test.add_file("legacy/port.wj", "pub trait Pointer {\n    fn delta(&self) -> f32\n}\n");
     test.add_file(
         "ports/port.wj",
         "pub trait Pointer {\n    fn delta(&mut self, dx: f32)\n}\n\npub struct Fake {\n    pub acc: f32,\n}\n\nimpl Pointer for Fake {\n    fn delta(&mut self, dx: f32) {\n        self.acc = self.acc + dx\n    }\n}\n",

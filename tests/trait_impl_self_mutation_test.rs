@@ -22,7 +22,7 @@ mod test_utils;
 fn test_trait_method_impl_mutates_self() {
     let code = r#"
         trait GameLoop {
-            fn update(delta: f32) {
+            fn update(self, delta: f32) {
                 // Default: do nothing
             }
         }
@@ -52,7 +52,7 @@ fn test_trait_method_impl_mutates_self() {
 fn test_trait_method_impl_reads_self() {
     let code = r#"
         trait GameLoop {
-            fn render() {
+            fn render(self) {
                 // Default: do nothing
             }
         }
@@ -82,7 +82,7 @@ fn test_trait_method_impl_reads_self() {
 fn test_trait_method_impl_consumes_self() {
     let code = r#"
         trait GameLoop {
-            fn cleanup() {
+            fn cleanup(self) {
                 // Default: do nothing
             }
         }
@@ -116,7 +116,7 @@ fn test_trait_method_default_impl_mutates() {
         }
         
         trait Incrementable {
-            fn increment() {
+            fn increment(self) {
                 // Default: no-op
             }
         }

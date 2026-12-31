@@ -103,11 +103,11 @@ fn test_cross_file_trait_impl_with_default() {
     // Trait in one file with default implementation
     let trait_file = r#"
     pub trait GameLoop {
-        fn init() {
+        fn init(self) {
             // Default: do nothing
         }
         
-        fn update(delta: f32) {
+        fn update(self, delta: f32) {
             // Default: do nothing  
         }
     }
@@ -194,7 +194,7 @@ fn test_cross_file_trait_impl_with_mutation() {
     // Trait with default implementation that mutates (idiomatic: no `mut self` in source)
     let trait_file = r#"
     pub trait Counter {
-        fn increment() {
+        fn increment(self) {
             self.count = self.count + 1
         }
     }

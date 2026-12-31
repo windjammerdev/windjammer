@@ -22,7 +22,7 @@ mod test_utils;
 fn test_trait_method_no_body_single() {
     let code = r#"
     pub trait Drawable {
-        fn draw();
+        fn draw(self);
     }
     "#;
 
@@ -41,9 +41,9 @@ fn test_trait_method_no_body_multiple() {
     // Trait-only, no impl: abstract methods default to &self (safe object-safe default).
     let code = r#"
     pub trait GameLoop {
-        fn init();
-        fn update(delta: f32);
-        fn render();
+        fn init(self);
+        fn update(self, delta: f32);
+        fn render(self);
     }
     "#;
 
@@ -71,9 +71,9 @@ fn test_trait_method_no_body_multiple() {
 fn test_trait_method_mixed_bodies() {
     let code = r#"
     pub trait Updatable {
-        fn update();
+        fn update(self);
         
-        fn tick() {
+        fn tick(self) {
             self.update()
         }
     }
@@ -100,8 +100,8 @@ fn test_trait_impl_with_no_body_trait() {
     // Impl body mutates self — infer_trait_signatures_from_impls upgrades trait contract.
     let code = r#"
     pub trait Drawable {
-        fn draw();
-        fn update(delta: f32);
+        fn draw(self);
+        fn update(self, delta: f32);
     }
     
     pub struct Sprite {
@@ -146,8 +146,8 @@ fn test_trait_impl_with_no_body_trait() {
 fn test_trait_method_with_return_type() {
     let code = r#"
     pub trait Calculator {
-        fn add(a: int, b: int) -> int;
-        fn multiply(a: int, b: int) -> int;
+        fn add(self, a: int, b: int) -> int;
+        fn multiply(self, a: int, b: int) -> int;
     }
     "#;
 

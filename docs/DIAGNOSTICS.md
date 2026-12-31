@@ -57,6 +57,7 @@ invokes cargo or rustc and never writes generated code. Exit status is 1 when an
 | WJ0214 | a method call `x.m()` that two traits in scope both answer, with no inherent method of the name (E0034): call `Trait::m(x)` |
 | WJ0223 | a method call `x.m()` that two imported packages both add to another package's type (an inherent `impl` on a dependency's type), which declares no `m` itself: import only one of them in that module |
 | WJ0224 | a program or library file imports or calls a crate wj.toml lists only under `[dev-dependencies]`: only test sources (`tests/*.wj`, `*_test.wj`) may name it |
+| WJ0225 | a trait method declared without `self` is an associated function, and an implementation or default body that uses `self` or a field needs a receiver the trait does not declare: write `self` on the trait's method (ADR-0051) |
 | WJ0195 | a WJSL shader calls a function that is no WGSL builtin, constructor, struct or `fn` in the shader |
 | WJ0196 | a WJSL shader holds a character the lexer cannot tokenize, such as a `#` line (use `//`) |
 | WJ0020 | `string + int`, arithmetic on strings, or declared `int` mixed with declared `float` |

@@ -647,53 +647,10 @@ impl<'ast> CodeGenerator<'ast> {
             output.push_str(&format!("fn {}{}", method.name, generics));
             output.push('(');
 
-            // TDD FIX: Trait Method Ownership Inference
-            // THE WINDJAMMER WAY: If trait method has no explicit self parameter,
-            // infer it automatically based on the method type:
-            // - Associated functions returning Self → No self (constructor)
-            // - All other methods → inferred from impl bodies or default &mut self
-            let has_self_param = method.parameters.iter().any(|p| p.name == "self");
-
-            // Structural detection: a method that returns Self or the trait's type and has no self
-            // parameter is an associated function (constructor), not an instance method.
-            let returns_self = matches!(
-                &method.return_type,
-                Some(Type::Custom(name)) if name == "Self"
-            );
-            let returns_trait_type = matches!(
-                &method.return_type,
-                Some(Type::Custom(name)) if name == &trait_decl.name
-            );
-            let is_associated_fn = !has_self_param && (returns_self || returns_trait_type);
-
+            // ADR-0051: the receiver comes from the declaration alone. A trait method that writes `self` is an
+            // instance method (its parameter is emitted below with the analyzer's ownership); one that does not is
+            // an associated function and gets no receiver.
             let mut params: Vec<String> = Vec::new();
-
-            // Add self parameter if missing and not an associated function
-            if !has_self_param && !is_associated_fn {
-                let returns_bare_self = returns_self;
-                // Check if we have analyzed ownership for this method
-                let self_ownership = if let Some(analyzed) = analyzed_method {
-                    analyzed.inferred_ownership.get("self").copied()
-                } else if let Some(trait_methods) =
-                    self.analyzed_trait_methods.get(&trait_decl.name)
-                {
-                    trait_methods
-                        .get(&method.name)
-                        .and_then(|m| m.inferred_ownership.get("self").copied())
-                } else {
-                    None
-                };
-
-                // Associated function: `fn create() -> Self` has no receiver — do not emit &mut self.
-                if !(self_ownership.is_none() && returns_bare_self) {
-                    let self_param = match self_ownership {
-                        Some(OwnershipMode::Borrowed) => "&self",
-                        Some(OwnershipMode::MutBorrowed) | None => "&mut self",
-                        Some(OwnershipMode::Owned) => "self",
-                    };
-                    params.push(self_param.to_string());
-                }
-            }
 
             // Generate parameters
             // NOTE: Trait method signatures cannot have 'mut' keyword in Rust
@@ -965,7 +922,11 @@ impl<'ast> CodeGenerator<'ast> {
             } else {
                 false
             };
-            if has_explicit_self || has_inferred_self || accesses_fields {
+            let declared_static = impl_block
+                .trait_name
+                .as_deref()
+                .is_some_and(|t| self.trait_declares_without_self(t, &func.name));
+            if !declared_static && (has_explicit_self || has_inferred_self || accesses_fields) {
                 instance_methods.insert(func.name.clone());
             }
             if super::self_analysis::function_returns_self_field_with_name(func, &func.name) {

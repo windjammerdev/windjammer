@@ -23,7 +23,7 @@ mod test_utils;
 fn test_trait_impl_inherits_borrowed_self_from_trait() {
     let code = r#"
 pub trait Reader {
-    fn read() -> string
+    fn read(self) -> string
 }
 
 pub struct FileReader {
@@ -52,7 +52,7 @@ impl Reader for FileReader {
 fn test_trait_impl_inherits_mut_self_from_trait() {
     let code = r#"
 pub trait Counter {
-    fn increment()
+    fn increment(self)
 }
 
 pub struct SimpleCounter {
@@ -116,7 +116,7 @@ impl Factory for Thing {
 fn test_trait_impl_empty_body_still_gets_trait_receiver() {
     let code = r#"
 pub trait Port {
-    fn shutdown()
+    fn shutdown(self)
 }
 
 pub struct Renderer {

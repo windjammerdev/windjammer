@@ -45,7 +45,7 @@ fn assert_rustc_lib_ok(rust: &str) {
 fn test_multi_impl_one_mutates_one_noop_trait_uses_mut_self() {
     let source = r#"
 pub trait Counter {
-    fn tick()
+    fn tick(self)
 }
 
 pub struct RealCounter {
@@ -98,7 +98,7 @@ impl Counter for NoOpCounter {
 fn test_multi_impl_both_read_only_trait_uses_ref_self() {
     let source = r#"
 pub trait Reader {
-    fn get_value() -> u32
+    fn get_value(self) -> u32
 }
 
 pub struct Source1 {
@@ -138,7 +138,7 @@ fn test_multi_impl_indirect_mut_via_inherent_method_on_same_type() {
     // `self.init_gpu()` did not see the inherent `init_gpu` body → trait stayed `&self`.
     let source = r#"
 pub trait RenderPort {
-    fn initialize()
+    fn initialize(self)
 }
 
 pub struct MockRenderer {}
@@ -183,7 +183,7 @@ impl RenderPort for VoxelGPURenderer {
 fn test_multi_impl_both_mutate_trait_uses_mut_self() {
     let source = r#"
 pub trait Updater {
-    fn update()
+    fn update(self)
 }
 
 pub struct Thing1 {

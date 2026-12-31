@@ -37,9 +37,9 @@ fn test_trait_impl_uses_registry_self_ownership() {
     // in the signature registry, but the impl is compiled separately.
     let wj_source = r#"
 trait Renderer {
-    fn initialize()
-    fn render()
-    fn shutdown()
+    fn initialize(self)
+    fn render(self)
+    fn shutdown(self)
 }
 
 struct GameData {

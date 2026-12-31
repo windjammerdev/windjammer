@@ -45,8 +45,8 @@ fn library_multipass_infers_cross_file_trait_mut_self_without_merging_all_asts()
         "ports.wj",
         r#"
 pub trait RenderPort {
-    fn initialize()
-    fn bump()
+    fn initialize(self)
+    fn bump(self)
 }
 "#,
     );

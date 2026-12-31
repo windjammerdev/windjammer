@@ -15,6 +15,7 @@ pub mod fn_value;
 pub mod loop_copy;
 pub mod param_moved;
 pub mod receiver;
+pub mod assoc_receiver;
 mod types;
 mod walk;
 
@@ -63,6 +64,7 @@ pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::progr
     }
     fn_value::run(parsed, &facts, &mut out);
     receiver::run(parsed, &facts, root, &mut out);
+    assoc_receiver::run(parsed, &facts, &mut out);
     out
 }
 

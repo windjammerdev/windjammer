@@ -36,11 +36,11 @@ fn parse_and_generate(code: &str) -> String {
 fn test_trait_impl_ref_self_matching() {
     let source = r#"
 trait GameLoop {
-    fn init() {
+    fn init(self) {
         println("Default init");
     }
     
-    fn update() {
+    fn update(self) {
         println("Default update");
     }
 }
