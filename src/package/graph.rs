@@ -61,11 +61,7 @@ pub fn git_cache_dir(project_root: &Path) -> PathBuf {
 }
 
 pub(crate) fn git(args: &[&str], dir: Option<&Path>) -> Result<String, String> {
-    let mut c = Command::new("git");
-    if let Some(d) = dir {
-        c.current_dir(d);
-    }
-    let o = c.args(args).output().map_err(|e| format!("cannot run git: {e}"))?;
+    let o = crate::git::command(args, dir).output().map_err(|e| format!("cannot run git: {e}"))?;
     if !o.status.success() {
         return Err(format!("git {} failed: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim()));
     }
@@ -76,7 +72,7 @@ pub(crate) fn git(args: &[&str], dir: Option<&Path>) -> Result<String, String> {
 fn git_stdin(args: &[&str], input: &str) -> Result<String, String> {
     use std::io::Write;
     use std::process::Stdio;
-    let mut c = Command::new("git").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("cannot run git: {e}"))?;
+    let mut c = crate::git::command(args, None).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("cannot run git: {e}"))?;
     let mut si = c.stdin.take().ok_or("no stdin")?;
     let data = input.to_string();
     let w = std::thread::spawn(move || si.write_all(data.as_bytes()));
@@ -162,10 +158,15 @@ fn is_full_sha(s: &str) -> bool {
     (s.len() == 40 || s.len() == 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// Suffix of the exported tree's directory. Change it whenever an export's bytes change, so that a tree exported by
+/// an older version is never reused (no suffix: exports that could carry CRLF line ends or converted content).
+const EXPORT_FORMAT: &str = "-e2";
+
 /// Pin the export so the exported tree is byte-identical to the locked tree on every machine: no `$Format$`
-/// expansion and no ignored paths, whatever the repository's own `.gitattributes` says.
+/// expansion, no ignored paths and no content conversion (line ends, `$Id$`, filter drivers, encodings), whatever
+/// the repository's own `.gitattributes` says. git refuses `-working-tree-encoding`; `!` resets it.
 fn write_export_attributes(bare: &Path) -> Result<(), String> {
-    let want = "* -export-subst -export-ignore\n";
+    let want = "* -export-subst -export-ignore -text -ident -filter !working-tree-encoding\n";
     let f = bare.join("info").join("attributes");
     if std::fs::read_to_string(&f).is_ok_and(|c| c == want) {
         return Ok(());
@@ -181,7 +182,7 @@ fn write_export_attributes(bare: &Path) -> Result<(), String> {
 ///
 /// The Mac sandbox refuses writes to any directory named `.git` below the project, and to git's template hook
 /// samples. So the cache holds a bare repo (`<key>.git`, cloned with an empty template: no hooks) and the source
-/// tree is exported with `git archive` into `.wj-cache/git-src/<key>-<shortrev>/`, which contains no `.git` at all.
+/// tree is exported with `git archive` into `.wj-cache/git-src/<key>-<shortrev><EXPORT_FORMAT>/`, which contains no `.git` at all.
 fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>, allow_local: bool) -> Result<(PathBuf, String, PathBuf), String> {
     refuse_option_like("url", url)?;
     if let Some(b) = branch {
@@ -227,7 +228,9 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>, all
     }
     write_export_attributes(&bare)?;
     // The key is a 64-bit hash: never share or poison another dependency's bare repository.
-    let origin = git(&["--git-dir", &bare_s, "config", "--get", "remote.origin.url"], None).unwrap_or_default();
+    // A git failure is not a collision: it is reported as the failure it is (an unreadable cache, a missing url).
+    let origin = git(&["--git-dir", &bare_s, "config", "--get", "remote.origin.url"], None)
+        .map_err(|e| format!("cannot read the origin of the cached repository {}: {e}; remove it from .wj-cache/git to re-clone", bare.display()))?;
     let same_local = || match (std::fs::canonicalize(&origin), std::fs::canonicalize(url)) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
@@ -246,7 +249,8 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>, all
     // or tag named like the rev cannot win. Exactly one commit must match.
     let commit_by_id = |r: &str| -> Result<String, String> {
         let r = r.to_ascii_lowercase();
-        let listed = gd(&["rev-parse", &format!("--disambiguate={r}")]).unwrap_or_default();
+        // A git failure is not "not found": it is reported as the failure it is.
+        let listed = gd(&["rev-parse", &format!("--disambiguate={r}")]).map_err(|e| format!("cannot look up revision `{r}` in {url}: {e}"))?;
         let mut kinds = Vec::new();
         if !listed.is_empty() {
             let out = git_stdin(&["--git-dir", &bare_s, "cat-file", "--batch-check=%(objectname) %(objecttype)"], &format!("{listed}\n"))?;
@@ -286,7 +290,7 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>, all
         }
     }
     let src_root = root.join(".wj-cache").join("git-src");
-    let dest = src_root.join(format!("{key}-{}", &full[..12]));
+    let dest = src_root.join(format!("{key}-{}{EXPORT_FORMAT}", &full[..12]));
     if dest.is_dir() {
         // a cached export is not trusted: someone may have planted a link in it since it was checked
         refuse_escaping_symlinks(&dest)?;
@@ -370,12 +374,12 @@ fn refuse_escaping_symlinks(tree: &Path) -> Result<(), String> {
 /// A warning when the project sits in a git work tree that does not ignore `.wj-cache` (the bare repo would be
 /// committed). Never an error: any git failure just means no warning.
 pub fn cache_ignore_warning(root: &Path) -> Option<String> {
-    let inside = Command::new("git").arg("-C").arg(root).args(["rev-parse", "--is-inside-work-tree"]).output().ok()?;
+    let inside = crate::git::command([std::ffi::OsStr::new("-C"), root.as_os_str(), "rev-parse".as_ref(), "--is-inside-work-tree".as_ref()], None).output().ok()?;
     if !inside.status.success() {
         return None;
     }
     let cache = root.join(".wj-cache");
-    let ig = Command::new("git").arg("-C").arg(root).args(["check-ignore", "-q"]).arg(&cache).output().ok()?;
+    let ig = crate::git::command([std::ffi::OsStr::new("-C"), root.as_os_str(), "check-ignore".as_ref(), "-q".as_ref(), cache.as_os_str()], None).output().ok()?;
     if ig.status.code() == Some(1) {
         Some(format!("warning: {} is not ignored by git; add `.wj-cache/` to .gitignore so cached dependency repositories are never committed", cache.display()))
     } else {
@@ -387,9 +391,7 @@ pub fn cache_ignore_warning(root: &Path) -> Option<String> {
 /// `core.autocrlf` (true in Git for Windows) and `core.eol`; both are fixed here so the export has the locked bytes.
 fn export_tree(bare: &str, rev: &str, out: &Path) -> Result<(), String> {
     use std::process::Stdio;
-    let mut a = Command::new("git")
-        .args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"])
-        .args(["--git-dir", bare, "archive", "--format=tar", "--end-of-options", rev])
+    let mut a = crate::git::command(["-c", "core.autocrlf=false", "-c", "core.eol=lf", "--git-dir", bare, "archive", "--format=tar", "--end-of-options", rev], None)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -620,9 +622,32 @@ pub fn build_order(root: &Path) -> Result<Vec<BuildStep>, String> {
     package_graph(root, false).map(|g| g.steps)
 }
 
+/// The error for a dependency cycle, the one `package_graph` and `wj.lock` give: the packages on the
+/// cycle as they were declared (`chain`, from the package depended on again), then `closing`, the key
+/// under which it is depended on again, then the canonical directory `dir` of that package. Each
+/// package is named as it was declared there, so a package declared under two keys shows both.
+pub(crate) fn cycle_message<'a>(
+    chain: impl IntoIterator<Item = &'a str>,
+    closing: &'a str,
+    dir: &Path,
+) -> String {
+    let chain: Vec<String> = chain
+        .into_iter()
+        .chain([closing])
+        .map(|name| format!("`{name}`"))
+        .collect();
+    format!(
+        "dependency cycle through `{closing}`: {} ({})",
+        chain.join(" -> "),
+        dir.display()
+    )
+}
+
 /// The graph of [`build_order`] with the project's own declarations. `with_dev`: the project's `[dev-dependencies]`
 /// join its `[dependencies]` (what its tests see; a dependency's own dev-dependencies are never part of a build).
 /// Each manifest's paths resolve against its own directory, and git checkouts share the project's cache and lock.
+/// A cycle is the error of [`cycle_message`], whose chain names each package by the key it was declared under (the
+/// project by its `[package]` name), then the canonical directory of the package depended on again.
 pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String> {
     fn key(dir: &Path) -> PathBuf {
         std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
@@ -632,7 +657,8 @@ pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String
         lock: BTreeMap<String, LockEntry>,
         dirty: bool,
         seen: Vec<PathBuf>,
-        stack: Vec<PathBuf>,
+        /// The packages being visited, root first: canonical directory and the name declared for it.
+        stack: Vec<(PathBuf, String)>,
         out: Vec<BuildStep>,
     }
     fn visit(w: &mut Walk<'_>, mut direct: Vec<DepNode>) -> Result<Vec<PathBuf>, String> {
@@ -641,15 +667,17 @@ pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String
         for node in direct.into_iter().filter(|n| n.kind == DepKind::Windjammer) {
             let Some(dep_root) = node.root.clone() else { continue };
             let k = key(&dep_root);
-            if w.stack.contains(&k) {
-                return Err(format!("dependency cycle through `{}` ({})", node.name, dep_root.display()));
+            if let Some(at) = w.stack.iter().position(|(d, _)| *d == k) {
+                // the chain of declared names from the package depended on again back to it
+                let names = w.stack[at..].iter().map(|(_, name)| name.as_str());
+                return Err(cycle_message(names, &node.name, &k));
             }
             roots.push(k.clone());
             if w.seen.contains(&k) {
                 continue;
             }
             w.seen.push(k.clone());
-            w.stack.push(k.clone());
+            w.stack.push((k.clone(), node.name.clone()));
             let declares = resolve_in(w.cache_root, &dep_root, &mut w.lock, Policy::Follow, &mut w.dirty);
             let depends_on = declares.clone().and_then(|d| visit(w, d));
             w.stack.pop();
@@ -657,7 +685,20 @@ pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String
         }
         Ok(roots)
     }
-    let mut w = Walk { cache_root: root, lock: lock::read(root), dirty: false, seen: Vec::new(), stack: vec![key(root)], out: Vec::new() };
+    let root_name = crate::module_system::project::package_name(root).unwrap_or_else(|| {
+        key(root).file_name().map_or_else(
+            || root.display().to_string(),
+            |n| n.to_string_lossy().to_string(),
+        )
+    });
+    let mut w = Walk {
+        cache_root: root,
+        lock: lock::read(root),
+        dirty: false,
+        seen: Vec::new(),
+        stack: vec![(key(root), root_name)],
+        out: Vec::new(),
+    };
     let mut declares = resolve_in(root, root, &mut w.lock, Policy::Follow, &mut w.dirty)?;
     if with_dev {
         for dev in resolve_table_in(root, root, &mut w.lock, Policy::Follow, &mut w.dirty, "dev-dependencies")? {
@@ -826,7 +867,7 @@ mod tests {
 
     #[test]
     fn git_dependency_is_cloned_once_and_pinned_in_the_lockfile() {
-        if Command::new("git").arg("--version").output().is_err() {
+        if crate::git::command(["--version"], None).output().is_err() {
             return;
         }
         let d = tempfile::tempdir().unwrap();

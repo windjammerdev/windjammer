@@ -2,7 +2,7 @@
 //! declared in `crate::stdlib_surface::enumerable`. Registered on `Kind::Iter`, so lists, sets, maps and
 //! ranges reach them too. Semantics mirror `crates/windjammer-runtime/src/enumerable.rs`.
 
-use super::seq::{add_ints, call, truthy};
+use super::seq::{add_ints, call, sum_floats, truthy};
 use super::*;
 use std::collections::BTreeMap;
 
@@ -14,8 +14,9 @@ fn count(n: i128) -> Value {
     Value::typed(n, IntTy::I64)
 }
 
+/// A `Map` result is a `HashMap`, as in the runtime: key order by default, permuted by `--hash-seed`.
 fn map_of(m: BTreeMap<Key, Value>) -> Value {
-    Value::btree_map(m)
+    Value::hash_map(m)
 }
 
 /// Calls the key closure on every item, in order.
@@ -115,8 +116,14 @@ pub fn register(r: &mut Registry) {
     }
     r.pure(Kind::Iter, "sum_by", |it, v, a| {
         let f = arg(&a, 0, "sum_by")?;
+        let keys: Vec<Value> = keyed(it, v, &f)?.into_iter().map(|(k, _)| k).collect();
+        // floats: `map` then `sum()`, the correctly rounded exact sum
+        if let Some(Value::Float(_, t)) = keys.first() {
+            let t = *t;
+            return sum_floats(keys, t);
+        }
         let mut acc: Option<Value> = None;
-        for (k, _) in keyed(it, v, &f)? {
+        for k in keys {
             acc = Some(match acc {
                 None => k,
                 Some(s) => add_ints(&s, &k)?,

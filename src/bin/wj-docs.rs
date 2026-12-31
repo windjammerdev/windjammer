@@ -1,8 +1,11 @@
 //! `wj-docs`: generate and verify documentation (see docs/CONTRIBUTING-docs.md).
 //!
 //!   wj-docs gen [--check]      rewrite (or verify) generated files and `wj:gen` regions
+//!   wj-docs gen-grammar [--check]  rewrite (or verify) the committed TextMate grammar (editors/textmate/, vscode-extension/syntaxes/)
 //!   wj-docs gen --out [DIR]    write the published artifacts (metrics.json, deps.md, deps.dot) to DIR (default target/docs-gen); they are never committed
-//!   wj-docs check [NAME..]     run all checks (or: gen regions fences links claims freshness proposal ebnf spec-grammar)
+//!   wj-docs check [NAME..]     run all checks (or: gen regions fences links claims freshness proposal ebnf spec-grammar i18n)
+//!   wj-docs i18n-glossary      print the untranslated-terms glossary (generated from the lexer keywords and the std function table)
+//!   wj-docs i18n-hash FILE     print the source_hash a translation of the English FILE records
 //!   wj-docs book-extract DIR  write the book's runnable samples (scripts/book/book_samples.wj runs them)
 //!   wj-docs book-regen [--wj PATH]  rewrite every `rust,generated` fence from real `wj build --no-cargo` output, and the Run links
 //!   wj-docs book-uncovered     promises (docs/promises.toml) no book page mentions yet
@@ -18,7 +21,7 @@ mod docs_truth;
 #[path = "wj_cli_args.rs"]
 mod wj_cli_args;
 
-use docs_truth::{book, book_regen, bounds, claims, config, ebnf, failures, fences, freshness, genfiles, links, proposal, regions, spec_grammar, Ctx, Finding};
+use docs_truth::{book, book_regen, bounds, claims, config, ebnf, failures, fences, freshness, genfiles, i18n, links, proposal, regions, spec_grammar, Ctx, Finding};
 
 fn main() {
     std::panic::set_hook(Box::new(|_| {})); // the parser/lexer panic on junk snippets; checks catch it
@@ -33,6 +36,7 @@ fn main() {
     }
     let code = match args.first().map(|s| s.as_str()) {
         Some("gen") => gen(&ctx, args.iter().any(|a| a == "--check"), out_dir(&args)),
+        Some("gen-grammar") => gen_grammar(&ctx, args.iter().any(|a| a == "--check")),
         Some("check") => check(&ctx, &args[1..]),
         Some("update-baseline") => update_baseline(&ctx),
         Some("book-extract") if args.len() == 2 => match book::extract(&ctx, std::path::Path::new(&args[1])) {
@@ -46,7 +50,7 @@ fn main() {
             }
         },
         Some("book-regen") => {
-            let wj = args.iter().position(|a| a == "--wj").and_then(|i| args.get(i + 1)).map(PathBuf::from).or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("wj"))));
+            let wj = args.iter().position(|a| a == "--wj").and_then(|i| args.get(i + 1)).map(PathBuf::from).or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(format!("wj{}", std::env::consts::EXE_SUFFIX)))));
             match wj.filter(|p| p.exists()) {
                 None => {
                     eprintln!("book-regen needs the compiler: pass --wj PATH (or put wj next to wj-docs)");
@@ -75,9 +79,17 @@ fn main() {
                 1
             }
         },
+        Some("i18n-glossary") => {
+            print!("{}", i18n::render_glossary());
+            0
+        }
+        Some("i18n-hash") if args.len() == 2 => {
+            println!("{}", i18n::source_hash(&ctx.read(&args[1])));
+            0
+        }
         Some("build") => build(&ctx),
         _ => {
-            eprintln!("usage: wj-docs build | gen [--check] [--out [DIR]] | check [gen|regions|fences|links|claims|bounds|freshness|proposal|ebnf|spec-grammar|book].. | book-extract DIR | book-regen [--wj PATH] | book-uncovered | update-baseline | stamp FILE [STATUS]");
+            eprintln!("usage: wj-docs build | gen [--check] [--out [DIR]] | gen-grammar [--check] | check [gen|regions|fences|links|claims|bounds|freshness|proposal|ebnf|spec-grammar|book|i18n].. | i18n-glossary | i18n-hash FILE | book-extract DIR | book-regen [--wj PATH] | book-uncovered | update-baseline | stamp FILE [STATUS]");
             2
         }
     };
@@ -162,6 +174,23 @@ fn gen(ctx: &Ctx, check_only: bool, out: Option<PathBuf>) -> i32 {
     0
 }
 
+/// `gen-grammar`: write the TextMate grammar from the lexer tables; `--check` fails when a committed copy differs.
+fn gen_grammar(ctx: &Ctx, check_only: bool) -> i32 {
+    if check_only {
+        return report(&genfiles::check_committed_with(ctx, &genfiles::render_file));
+    }
+    match genfiles::write_committed(ctx, "textmate") {
+        Ok(changed) => {
+            changed.iter().for_each(|c| println!("updated {c}"));
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
 fn check(ctx: &Ctx, which: &[String]) -> i32 {
     if let Err(e) = genfiles::build_in_place(ctx) {
         eprintln!("{e}");
@@ -185,6 +214,7 @@ fn check(ctx: &Ctx, which: &[String]) -> i32 {
             "ebnf" => fs.extend(ebnf::check_all(ctx, &cfg)),
             "spec-grammar" => fs.extend(spec_grammar::check_all(ctx, &cfg)),
             "book" => fs.extend(book::check_all(ctx, &cfg)),
+            "i18n" => fs.extend(i18n::check_all(ctx, &cfg)),
             other => {
                 eprintln!("unknown check {other}");
                 return 2;

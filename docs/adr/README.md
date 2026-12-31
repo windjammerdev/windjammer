@@ -26,7 +26,7 @@ owner edits its status and adds the date and any amendments; until then its reco
 | [0014](0014-surface-syntax-rust-isms.md) | Windjammer-native surface syntax (retire leaked Rust-isms) | Accepted |
 | [0015](0015-language-consistency-proposals.md) | Language consistency proposals (numerics, casts, paths, returns) | Accepted |
 | [0016](0016-ownership-pins.md) | Pins: the surface for overriding inference | Proposed |
-| [0017](0017-semantic-ir-for-all-backends.md) | One semantic layer, consumed by every backend | Proposed |
+| [0017](0017-semantic-ir-for-all-backends.md) | One semantic layer, consumed by every backend | Accepted |
 | [0018](0018-expressiveness-phase-2.md) | Expressiveness Phase 2 | Accepted |
 | [0019](0019-process-model.md) | Lightweight processes, mailboxes and supervision (Elixir-inspired) | Proposed |
 | [0020](0020-interpreter-execution-engine.md) | Interpreter execution engine (tree walker vs resolved/bytecode tier) | Accepted |
@@ -56,6 +56,7 @@ owner edits its status and adds the date and any amendments; until then its reco
 | [0044](0044-sequences-return-lists-with-fusion.md) | Sequence methods return lists; `.lazy()` opts in; fusion ships with them | Accepted |
 | [0049](0049-for-loop-writes-and-copies.md) | `for` loops: `in mut v` writes the elements, a changed copy is an error | Accepted |
 | [0050](0050-contract-semantics.md) | Contract semantics: names, spec integers, loop decorators and the contracts level | Proposed |
+| [0052](0052-automatic-offload-in-compiled-builds.md) | Automatic offload in compiled builds, bit-exact or not at all | Accepted |
 <!-- wj:end -->
 
 ## Template

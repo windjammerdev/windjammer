@@ -1,5 +1,6 @@
 # Acceptance cases for `wj version`, `wj doctor`, `wj install-dev`, `wj cache warm` (tests/promise_registry_test.rs).
-# `{bin_dir}` is the directory of the installed wj under test, `{root}` the compiler checkout.
+# `{bin_dir}` is the directory of the installed wj under test, `{wj}` that binary (wj.exe on Windows), `{root}` the
+# compiler checkout.
 # Healthy-machine environment used below: the installed wj alone on PATH, a clock before its commit date (so it can
 # never be "stale"), and an existing shared cache root.
 
@@ -55,6 +56,7 @@ stdout_has = ["\"ok\": false", "\"kind\": \"missing\"", "\"fix\""]
 
 [[case]]
 name = "doctor --expect-head accepts a wj built from the checkout HEAD"
+os = "unix" # PATH is Unix data: `:` separator and /usr/bin for git. Porting needs a git-dir placeholder.
 polarity = "positive"
 cwd = "{root}"
 env = { PATH = "{bin_dir}:/usr/bin:/bin" }
@@ -63,6 +65,7 @@ stdout_has = ["is built from HEAD"]
 
 [[case]]
 name = "doctor --expect-head refuses outside a compiler checkout"
+os = "unix" # same PATH as above
 polarity = "negative"
 env = { PATH = "{bin_dir}:/usr/bin:/bin" }
 args = ["doctor", "--expect-head"]
@@ -99,7 +102,7 @@ stderr_has = ["error:"]
 [[case]]
 name = "install-dev --from installs another build"
 polarity = "positive"
-args = ["install-dev", "--from", "{bin_dir}/wj", "--to", "{w}/dest/wj"]
+args = ["install-dev", "--from", "{wj}", "--to", "{w}/dest/wj"]
 creates = ["dest/wj"]
 
 [[case]]

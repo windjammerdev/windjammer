@@ -93,7 +93,12 @@ fn prune_statement<'ast>(name: &str, stmt: &'ast Statement<'ast>) -> Option<&'as
             let new_body = if binds(pattern, name) { Some(Vec::new()) } else { prune_block(name, body) };
             new_body.map(|b| alloc(Statement::For { pattern: pattern.clone(), iterable, body: b, label: label.clone(), location: location.clone() }))
         }
-        Statement::Match { value, arms, location } => {
+        Statement::Match {
+            value,
+            arms,
+            location,
+            origin,
+        } => {
             let mut changed = false;
             let new_arms: Vec<MatchArm<'ast>> = arms
                 .iter()
@@ -114,14 +119,31 @@ fn prune_statement<'ast>(name: &str, stmt: &'ast Statement<'ast>) -> Option<&'as
                                 Expression::Block { is_unsafe, location, .. } => (*is_unsafe, location.clone()),
                                 other => (false, other.location()),
                             };
-                            let block: &'ast Expression<'ast> = Box::leak(Box::new(Expression::Block { statements, is_unsafe, location: loc }));
-                            MatchArm { pattern: arm.pattern.clone(), guard: arm.guard, body: block }
+                            let block: &'ast Expression<'ast> =
+                                Box::leak(Box::new(Expression::Block {
+                                    statements,
+                                    is_unsafe,
+                                    location: loc,
+                                }));
+                            MatchArm {
+                                pattern: arm.pattern.clone(),
+                                guard: arm.guard,
+                                body: block,
+                                end_location: arm.end_location.clone(),
+                            }
                         }
                         None => arm.clone(),
                     }
                 })
                 .collect();
-            changed.then(|| alloc(Statement::Match { value, arms: new_arms, location: location.clone() }))
+            changed.then(|| {
+                alloc(Statement::Match {
+                    value,
+                    arms: new_arms,
+                    location: location.clone(),
+                    origin: *origin,
+                })
+            })
         }
         _ => None,
     }

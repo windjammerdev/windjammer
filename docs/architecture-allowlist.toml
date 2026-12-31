@@ -126,8 +126,6 @@
 
 "codegen->wjsl src/codegen/wgsl/types.rs" = 3
 
-"compiler->resolve src/compiler/compilation_pipeline.rs" = 4
-
 "compiler_config->codegen src/compiler_config.rs" = 1
 
 "config->ir src/config.rs" = 4
@@ -161,8 +159,6 @@
 "ir->compiler src/ir/lower.rs" = 1
 
 "lexer->type_classification src/lexer/number_lexing.rs" = 1
-
-"linter->intrinsics src/linter/surface_syntax.rs" = 1
 
 "metadata->compiler src/metadata/mod.rs" = 3
 
@@ -240,7 +236,22 @@
 
 "src/codegen/rust/call_expression_generation/stdlib_call_generation.rs" = 1
 
-"src/codegen/rust/call_signature_resolution.rs" = 20
+"src/codegen/rust/call_signature_resolution.rs" = 5
+
+# ratchet-raise 8: moved unchanged from call_signature_resolution.rs by the module split; the section total is the same
+"src/codegen/rust/call_signature_resolution/codegen_tests.rs" = 8
+
+# ratchet-raise 1: moved unchanged from call_signature_resolution.rs by the module split; the section total is the same
+"src/codegen/rust/call_signature_resolution/method_for_receiver.rs" = 1
+
+# ratchet-raise 1: moved unchanged from call_signature_resolution.rs by the module split; the section total is the same
+"src/codegen/rust/call_signature_resolution/registry_keys.rs" = 1
+
+# ratchet-raise 4: moved unchanged from call_signature_resolution.rs by the module split; the section total is the same
+"src/codegen/rust/call_signature_resolution/tests.rs" = 4
+
+# ratchet-raise 1: moved unchanged from call_signature_resolution.rs by the module split; the section total is the same
+"src/codegen/rust/call_signature_resolution/trait_owned_string.rs" = 1
 
 "src/codegen/rust/call_site_borrow.rs" = 5
 
@@ -361,7 +372,23 @@
 
 "src/codegen/rust/statement_mut_binding_scan.rs" = 1
 
-"src/codegen/rust/stdlib_method_traits.rs" = 21
+# ratchet-raise 1: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/arg_borrowing_tests.rs" = 1
+
+# ratchet-raise 5: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/map_key_queries.rs" = 5
+
+# ratchet-raise 9: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/map_key_tests.rs" = 9
+
+# ratchet-raise 3: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/runtime_borrow.rs" = 3
+
+# ratchet-raise 2: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/runtime_borrow_tests.rs" = 2
+
+# ratchet-raise 1: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/std_imports.rs" = 1
 
 "src/codegen/rust/string_analysis.rs" = 2
 
@@ -412,15 +439,7 @@
 
 [long_files]
 
-"src/analyzer/passthrough_inference.rs" = 2242
-
 "src/analyzer/signature_registry.rs" = 2442
-
-"src/analyzer/string_optimization.rs" = 2201
-
-"src/auto_clone.rs" = 2201
-
-"src/codegen/rust/call_signature_resolution.rs" = 3275
 
 "src/codegen/rust/int_promotion_type_inference.rs" = 2135
 
@@ -431,11 +450,7 @@
 
 "src/codegen/rust/statement_generation.rs" = 2409
 
-"src/codegen/rust/stdlib_method_traits.rs" = 2423
-
 "src/codegen/rust/string_utilities.rs" = 2029
-
-"src/stdlib_scanner.rs" = 2081
 
 [long_functions]
 
@@ -449,7 +464,8 @@
 
 "src/analyzer/string_optimization.rs::expr_uses_param_in_string_ref_context" = 373
 
-"src/auto_clone.rs::collect_usages_from_expression" = 390
+# ratchet-raise 390: moved unchanged from src/auto_clone.rs by the module split; the section total is the same
+"src/auto_clone/expression_usages.rs::collect_usages_from_expression" = 390
 
 "src/build_utils/module_generation.rs::generate_mod_file_recursive" = 500
 
@@ -471,7 +487,8 @@
 
 "src/codegen/rust/call_expression_generation/trait_call_generation.rs::generate_call_on_field_access" = 642
 
-"src/codegen/rust/call_signature_resolution.rs::effective_param_ownership" = 311
+# ratchet-raise 312: moved from call_signature_resolution.rs (311) by the module split; rustfmt puts one opening brace on its own line, nothing else changed
+"src/codegen/rust/call_signature_resolution/param_ownership.rs::effective_param_ownership" = 312
 
 "src/codegen/rust/data_structure_generation.rs::generate_struct_literal" = 355
 
@@ -637,7 +654,10 @@
 
 "src/codegen/rust/call_expression_generation/function_call_generation.rs" = 1
 
-"src/codegen/rust/call_signature_resolution.rs" = 6
+"src/codegen/rust/call_signature_resolution.rs" = 4
+
+# ratchet-raise 2: moved unchanged from call_signature_resolution.rs by the module split; the section total is the same
+"src/codegen/rust/call_signature_resolution/registry_keys.rs" = 2
 
 "src/codegen/rust/call_site_borrow.rs" = 2
 
@@ -689,7 +709,11 @@
 
 "src/codegen/rust/statement_mut_binding_scan.rs" = 1
 
-"src/codegen/rust/stdlib_method_traits.rs" = 3
+# ratchet-raise 2: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/return_shape.rs" = 2
+
+# ratchet-raise 1: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/signature_lookup.rs" = 1
 
 "src/codegen/rust/variable_analysis/collection_element_inference.rs" = 1
 
@@ -721,6 +745,9 @@
 "src/error_codes.rs" = 1
 
 "src/ir/constraint_gen.rs" = 1
+
+# ratchet-raise 1: the rule files embedded in wj are parsed once into immutable data, like the error code registry
+"src/migrations/mod.rs" = 1
 
 [thread_local]
 

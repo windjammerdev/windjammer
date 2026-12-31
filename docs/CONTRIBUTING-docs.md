@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 04c23fa8fcb0
+last_verified: 1d4ff2ffaec0
 ---
 # Keeping documentation true
 
@@ -28,7 +28,7 @@ Adding a generator: write `fn(&Ctx) -> String`, register it in `genfiles::PUBLIS
 hand-written page under `docs/reference/` other than its `README.md` fails the `gen` check.
 
 The agent index is built too: `agent_index/{errors,effects_taint,stdlib,spec,changelog,lint_policy,docs_index,index_meta}.json` come from
-`wj agent-index -o agent_index`, which `publish.yml` and the release job run before packaging (`Cargo.toml` `include` ships them;
+`wj agent-index -o agent_index`, which `publish.yml` runs before packaging (`Cargo.toml` `include` ships them;
 `builtins.txt` is hand-written and committed). Tests and the MCP server render them in memory. `wj docs` does not read `docs_index.json`:
 the binary embeds the index's sources (`docs/agent/*.md`, `examples/verified/*.wj`, `builtins.txt` and std) and builds
 the same index in memory, so every build answers the same in every directory.
@@ -42,6 +42,9 @@ Every ```` ```windjammer ```` / ```` ```wj ```` fence in Markdown and rustdoc mu
 Annotations: `wj,ignore` | `wj,check` (analyzer) | `wj,run` | `wj,should_fail` | `wj,should_fail=WJ0007` (error carries the code) |
 `wj,should_fail=W0002` (that lint fires). A `// expect: line` comment runs the fence in the interpreter and compares stdout.
 ```` ```sh,verify ```` fences run in a temp dir with `wj` on PATH: `$ cmd` lines are commands, other lines must appear in the output, in order.
+Each `$ cmd` runs on its own (`cd dir && cmd` to run elsewhere). In the output the fence's temp dir reads as `<fence>`, with `/`
+separators under it on every OS (`/tmp/.tmpAb12/notes.txt` and `C:\…\Temp\.tmpAb12\notes.txt` both read `<fence>/notes.txt`);
+other paths and backslashes are compared as printed. Git Bash's path rewriting of arguments is off, so a fence passes the text it shows.
 
 Documents listed under `[verify] required` in `docs/docs-truth.toml` (the README quickstart) must run every shell fence that
 invokes `wj` as `sh,verify` (or mark it `ignore`). A `$ cmd <<'EOF'` here-document creates the input files of a fence.
@@ -101,6 +104,15 @@ The Windjammer Book is an mdBook (`docs/book/book.toml`, pages under `docs/book/
   it builds everything first and refuses to write anything if a program does not build.
 * `wj-docs book-extract DIR` writes the samples; `wj run --interpret scripts/book/book_samples.wj -- DIR $(which wj) SCRATCH [--compiled]` runs them.
 * CI builds and deploys the site (`.github/workflows/book.yml`); locally, `mdbook build docs/book` writes `target/book`.
+
+## 8. Translations (`tools/docs_truth/i18n.rs`)
+The translation of English `X.md` is `docs/i18n/<lang>/X.md` (BCP 47 tag, for example `ja` or `zh-Hans`); the translation of the root `README.md` is `README.<lang>.md`. Front matter: `source:` (the English path), `source_hash:` (`wj-docs i18n-hash FILE` prints it) and `status: draft|reviewed`. `wj-docs check i18n` (part of `check` and so of `scripts/docs_gen.sh --verify`) fails when:
+* a code fence differs from the English fence at the same position (info string and body are byte-identical, comments included);
+* the English source changed since `source_hash` was recorded (re-translate, then update the hash);
+* a keyword or std name the English puts in an inline code span is missing from the translation (the glossary is generated from `src/lexer/keywords.rs` and `src/stdlib_surface/std_functions_table.rs`; `wj-docs i18n-glossary` prints it);
+* the English source is a generated page (registered in `genfiles`, carrying the generated header, under `docs/reference/`, or marked `i18n: english-only` in its front matter): generated pages are English-only and a translation of one is refused;
+* the translation has no English source, or malformed front matter.
+Each rule has a must-fail fixture in `tests/fixtures/i18n/`, run by `tests/docs_truth_test.rs`.
 
 ## Ratchets and exclusions
 `docs/docs-truth.toml`: `[[exclude]]` entries need a reason; `[baseline.fences|links|claims]` hold per-file counts of

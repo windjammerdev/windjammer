@@ -16,10 +16,15 @@
 //! - Compiled `wj test` (needs cargo + a long runtime build) is opt-in:
 //!   `WJ_SMOKE_COMPILED=1 cargo test --test all installed_binary_smoke`.
 
+#[path = "common/capped.rs"]
+mod capped;
 #[path = "common/installed_sandbox.rs"]
 mod installed_sandbox;
 
-use installed_sandbox::{real_wj, write, Sandbox};
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use installed_sandbox::{plain_dir, real_wj, write, Sandbox};
+use rel_key::rel_key;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -33,6 +38,26 @@ struct Outcome {
     code: Option<i32>,
     output: String,
     files: Vec<(String, u64)>,
+    /// For `wj eject`: whether the generated Rust (outside `vendor/`) names `windjammer_runtime`; `None` for other commands.
+    uses_runtime: Option<bool>,
+}
+
+/// True when any `.rs` file under `dir` (skipping `vendor/`) refers to the runtime crate, i.e. the generated program uses runtime items.
+fn generated_code_uses_runtime(dir: &Path) -> bool {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return false;
+    };
+    rd.flatten().any(|e| {
+        let p = e.path();
+        if p.is_dir() {
+            p.file_name()
+                .is_some_and(|n| n != "vendor" && n != "target")
+                && generated_code_uses_runtime(&p)
+        } else {
+            p.extension().is_some_and(|x| x == "rs")
+                && fs::read_to_string(&p).is_ok_and(|t| t.contains("windjammer_runtime"))
+        }
+    })
 }
 
 /// `wj check: 0 error(s), 0 warning(s) in 1 file(s) (57 ms)` -> drop the wall-clock suffix.
@@ -46,6 +71,19 @@ fn strip_elapsed(line: &str) -> String {
         }
     }
     line.to_string()
+}
+
+/// The ways a command prints `p`: as is, and as Rust's `{:?}` quotes it (`"C:\\Users\\.."` on Windows, where each
+/// `\` doubles). Escaped first: it is the longer, and the plain spelling must not eat into it.
+fn spellings(p: &Path) -> Vec<String> {
+    let plain = p.to_string_lossy().to_string();
+    let quoted = format!("{p:?}");
+    let escaped = quoted.trim_matches('"').to_string();
+    if escaped == plain {
+        vec![plain]
+    } else {
+        vec![escaped, plain]
+    }
 }
 
 fn normalize(s: &str, subs: &[(String, &str)]) -> String {
@@ -107,7 +145,7 @@ fn tree_normalized(dir: &Path, subs: &[(String, &str)]) -> Vec<(String, u64)> {
         let Ok(rd) = fs::read_dir(d) else { return };
         for e in rd.flatten() {
             let p = e.path();
-            let rel = p.strip_prefix(base).unwrap().to_string_lossy().to_string();
+            let rel = rel_key(p.strip_prefix(base).unwrap());
             // `.wj-cache` entries are keyed by the absolute project path (the check cache's file name and
             // fingerprint), so they legitimately differ between two work directories; the behavior under test
             // is what the command prints and which source files it leaves behind.
@@ -149,7 +187,7 @@ struct Case {
 
 fn run_case(sb: &Sandbox, case: &Case, cwd_label: &str, cwd: &Path) -> Outcome {
     let scratch = TempDir::new().unwrap();
-    let w = scratch.path().canonicalize().unwrap();
+    let w = plain_dir(scratch.path());
     (case.setup)(&w, sb);
     let args: Vec<String> = case
         .args
@@ -172,19 +210,28 @@ fn run_case(sb: &Sandbox, case: &Case, cwd_label: &str, cwd: &Path) -> Outcome {
         }
     }
     let out = child.wait_with_output().unwrap();
-    let subs = vec![
-        (w.to_string_lossy().to_string(), "<W>"),
-        (cwd.to_string_lossy().to_string(), "<CWD>"),
-        (sb.home.to_string_lossy().to_string(), "<HOME>"),
-        (cwd_label.to_string(), "<LABEL>"),
-    ];
+    let mut subs = Vec::new();
+    for (p, to) in [(w.as_path(), "<W>"), (cwd, "<CWD>"), (sb.home.as_path(), "<HOME>")] {
+        subs.extend(spellings(p).into_iter().map(|s| (s, to)));
+    }
+    subs.push((cwd_label.to_string(), "<LABEL>"));
     let mut text = String::from_utf8_lossy(&out.stdout).to_string();
     text.push_str("\n--stderr--\n");
     text.push_str(&String::from_utf8_lossy(&out.stderr));
+    let uses_runtime = if args.first().map(String::as_str) == Some("eject") {
+        let out_dir = args
+            .iter()
+            .position(|a| a == "-o")
+            .and_then(|i| args.get(i + 1));
+        Some(out_dir.is_some_and(|d| generated_code_uses_runtime(Path::new(d))))
+    } else {
+        None
+    };
     Outcome {
         code: out.status.code(),
         output: normalize(&text, &subs),
         files: tree_normalized(&w, &subs),
+        uses_runtime,
     }
 }
 
@@ -207,6 +254,23 @@ fn check_case(sb: &Sandbox, case: &Case) -> Vec<String> {
             ));
         }
     }
+    // An ejected project vendors `windjammer-runtime` exactly when its generated program uses runtime items.
+    if let Some(uses) = base.uses_runtime {
+        let vendored = base.output.contains("vendored windjammer-runtime");
+        if vendored != uses {
+            problems.push(format!(
+                "{}: generated code {} windjammer_runtime items but eject {} the runtime\n{}",
+                case.name,
+                if uses { "uses" } else { "does not use" },
+                if vendored {
+                    "vendored"
+                } else {
+                    "did not vendor"
+                },
+                base.output
+            ));
+        }
+    }
     for (label, cwd) in &sb.cwds[1..] {
         let got = run_case(sb, case, label, cwd);
         if got != base {
@@ -221,15 +285,12 @@ fn check_case(sb: &Sandbox, case: &Case) -> Vec<String> {
     problems
 }
 
-/// Fixture creation uses the real binary directly (not the binary/mutant under test).
-fn new_project(w: &Path, _sb: &Sandbox, template: &str) {
-    let st = Command::new(real_wj())
-        .current_dir(w)
-        .env_clear()
-        .env("HOME", w)
-        .args(["new", "proj", "--template", template])
-        .output()
-        .unwrap();
+/// Fixture creation uses the real binary directly (not the binary/mutant under test). Its HOME is the sandbox's, not
+/// `w`: `wj` keeps caches under HOME (the staleness verdict holds the second it was made), and `w` is the compared tree.
+fn new_project(w: &Path, sb: &Sandbox, template: &str) {
+    let mut new = Command::new(real_wj());
+    new.current_dir(w).env_clear().env("HOME", &sb.home).args(["new", "proj", "--template", template]);
+    let st = capped::capped(&mut new).output().unwrap();
     assert!(
         st.status.success(),
         "wj new {template}: {}",
@@ -321,7 +382,8 @@ fn cases() -> Vec<Case> {
             ],
             stdin: None,
             expect_code: 0,
-            expect_in_output: Some("vendored windjammer-runtime"),
+            // whether the runtime is vendored is derived in `check_case` from the generated code
+            expect_in_output: None,
         });
         v.push(Case {
             name: Box::leak(format!("fix --check {name}").into_boxed_str()),
@@ -420,7 +482,7 @@ fn new_is_cwd_independent_for_every_template() {
         let mut trees = Vec::new();
         for (label, cwd) in &sb.cwds {
             let scratch = TempDir::new().unwrap();
-            let w = scratch.path().canonicalize().unwrap();
+            let w = plain_dir(scratch.path());
             // `wj new` creates `./<name>`; the cwd under test must not matter, so run it
             // from the scratch dir, then also from each cwd into a unique name.
             let out = sb
@@ -478,7 +540,7 @@ fn new_templates_survive_full_toolchain_free_pipeline() {
     let sb = Sandbox::new(&real_wj());
     for t in TEMPLATES {
         let scratch = TempDir::new().unwrap();
-        let w = scratch.path().canonicalize().unwrap();
+        let w = plain_dir(scratch.path());
         let run = |args: &[&str]| {
             let o = sb.command(&w.join("p")).args(args).output().unwrap();
             (
@@ -533,7 +595,7 @@ fn wj_test_inside_compiler_checkout_does_not_use_src_as_library() {
     // printed "Using pre-built library at <checkout>/src" and cargo failed.
     let sb = Sandbox::new(&real_wj());
     let scratch = TempDir::new().unwrap();
-    let w = scratch.path().canonicalize().unwrap();
+    let w = plain_dir(scratch.path());
     new_project(&w, &sb, "lib");
     let checkout = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let o = sb
@@ -575,7 +637,7 @@ fn compiled_wj_test_is_cwd_independent() {
     let mut results = Vec::new();
     for (label, cwd) in &sb.cwds {
         let scratch = TempDir::new().unwrap();
-        let w = scratch.path().canonicalize().unwrap();
+        let w = plain_dir(scratch.path());
         new_project(&w, &sb, "lib");
         let o = sb
             .command(cwd)
@@ -601,19 +663,62 @@ fn compiled_wj_test_is_cwd_independent() {
 }
 
 #[test]
+fn sandbox_paths_take_slash_joined_names() {
+    // t-77cc01: the cases spell files as `{w}/proj/src/main.wj`. On Windows a verbatim `\\?\C:\..` directory reads that
+    // `/` literally, so every such case failed with "Path does not exist". Each directory the sandbox and the cases
+    // hand out must name the file a `/`-joined spelling names, and carry no verbatim prefix.
+    let sb = Sandbox::new(&real_wj());
+    let scratch = TempDir::new().unwrap();
+    let w = plain_dir(scratch.path());
+    let mut dirs: Vec<(String, PathBuf)> =
+        vec![("scratch".into(), w), ("home".into(), sb.home.clone())];
+    dirs.extend(
+        sb.cwds
+            .iter()
+            .filter(|(l, _)| *l != "compiler-checkout")
+            .map(|(l, p)| (l.to_string(), p.clone())),
+    );
+    for (label, d) in dirs {
+        assert!(
+            !d.to_string_lossy().starts_with(r"\\?\"),
+            "{label}: verbatim path {}",
+            d.display()
+        );
+        write(&d.join("sub").join("probe.wj"), "fn main() {}\n");
+        let spelled = format!("{}/sub/probe.wj", d.display());
+        assert!(
+            Path::new(&spelled).is_file(),
+            "{label}: {spelled} does not name the file written under it"
+        );
+    }
+    let bin = sb.bin.to_string_lossy().to_string();
+    assert!(!bin.starts_with(r"\\?\"), "bin: verbatim path {bin}");
+}
+
+#[test]
 fn mutant_cwd_sensitive_binary_is_detected() {
     // Self-test of the gate: a wrapper that reintroduces the historical cwd sensitivity
     // (treat ./src/lib.rs as a pre-built library) must make the comparator fail.
     let scratch = TempDir::new().unwrap();
-    let mutant = scratch.path().join("wj-mutant");
-    fs::write(
-        &mutant,
+    // Windows runs no `#!/bin/sh` script ("not a valid Win32 application", t-77cc01): there the mutant is a batch
+    // file, and the sandbox keeps its `.cmd` so Windows will start it.
+    #[cfg(windows)]
+    let (mutant, text) = (
+        scratch.path().join("wj-mutant.cmd"),
+        format!(
+            "@echo off\r\nif exist src\\lib.rs (\r\n  echo Using pre-built library at %CD%\\src 1>&2\r\n  exit /b 101\r\n)\r\n\"{}\" %*\r\nexit /b %ERRORLEVEL%\r\n",
+            real_wj().display()
+        ),
+    );
+    #[cfg(not(windows))]
+    let (mutant, text) = (
+        scratch.path().join("wj-mutant"),
         format!(
             "#!/bin/sh\nif [ -f src/lib.rs ]; then echo \"Using pre-built library at $PWD/src\" >&2; exit 101; fi\nexec {} \"$@\"\n",
             real_wj().display()
         ),
-    )
-    .unwrap();
+    );
+    fs::write(&mutant, text).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

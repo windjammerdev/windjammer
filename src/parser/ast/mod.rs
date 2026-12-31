@@ -32,6 +32,6 @@ pub use types::*;
 // Expression ↔ Statement ↔ Pattern
 pub use core::{
     Decorator, EnumDecl, EnumPatternBinding, EnumVariant, EnumVariantData, Expression,
-    FunctionDecl, ImplBlock, Item, MatchArm, Parameter, Pattern, Program, SelectArm, SelectKind, Statement, StructDecl,
-    StructField, TraitDecl, TraitMethod, SLICE_SUGAR_METHOD,
+    FunctionDecl, ImplBlock, Item, MatchArm, MatchOrigin, Parameter, Pattern, Program, SelectArm,
+    SelectKind, Statement, StructDecl, StructField, TraitDecl, TraitMethod, SLICE_SUGAR_METHOD,
 };

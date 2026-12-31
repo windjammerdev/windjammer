@@ -1,4 +1,4 @@
-//! GPU offload, rung A0 (`[consumer]/design/interp-gpu-offload.md` §2, §3.3, §4.1, §8): which counted loops qualify
+//! GPU offload, rung A0 (`internal-docs/design/interp-gpu-offload.md` §2, §3.3, §4.1, §8): which counted loops qualify
 //! for a GPU kernel, at f32 and at f64. Nothing here launches anything; A1 lowers the kernel IR recorded here.
 //!
 //! A loop is analyzed once per classification of its locals, right after the CPU unit was compiled for that
@@ -912,7 +912,8 @@ impl An<'_> {
                 return Ok(V::F(self.op(Op::F(f, x, None))));
             }
         }
-        let Some(c) = self.reg.call(e) else { return no(Rule::E5, "not a call of a module function the closure compiler resolved (a builtin, an intrinsic or a local)") };
+        // calls are also registered for the pure-helper inline (on by default); offload takes them with the step switch only
+        let Some(c) = self.reg.call(e).filter(|_| self.it.jit_inline_step) else { return no(Rule::E5, "not a call of a module function the closure compiler resolved (a builtin, an intrinsic or a local)") };
         let f = c.site.f.clone();
         self.inline(&f, arguments)
     }

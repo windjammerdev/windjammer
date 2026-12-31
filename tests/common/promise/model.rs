@@ -61,13 +61,14 @@ pub struct Case {
     /// Expected exit code. Default: 0 for positive; any non-zero for negative.
     #[serde(default)]
     pub exit: Option<i32>,
+    /// Texts stdout must contain; each is a plain string or a `{ path = "..." }` path needle (see [`Needle`]).
     #[serde(default)]
-    pub stdout_has: Vec<String>,
+    pub stdout_has: Vec<Needle>,
     #[serde(default)]
-    pub stderr_has: Vec<String>,
+    pub stderr_has: Vec<Needle>,
     /// stdout or stderr.
     #[serde(default)]
-    pub output_has: Vec<String>,
+    pub output_has: Vec<Needle>,
     #[serde(default)]
     pub output_lacks: Vec<String>,
     /// Paths (relative to `{w}`) that must exist afterwards / must not exist.
@@ -85,22 +86,38 @@ pub struct Case {
     /// build of the runtime, minutes: runs only with WJ_PROMISES_CARGO=1).
     #[serde(default)]
     pub needs: Option<String>,
-    /// Extra environment for the run (values take the same `{w}`, `{bin_dir}` and `{root}` placeholders as args).
+    /// Extra environment for the run (values take the same `{w}`, `{bin_dir}`, `{wj}` and `{root}` placeholders as args).
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     /// Known-broken promise: the case documents the promised behavior and is expected to FAIL
     /// (the bug). It does not count as coverage; when it starts passing the gate asks to drop `xfail`.
     #[serde(default)]
     pub xfail: Option<String>,
+    /// `unix` or `windows`: the case is built from that platform's files or tools (`/etc/hosts`, `/usr/bin/grep`,
+    /// `/bin/sh`) and runs only there. It still counts as coverage, since the promise is the same on every platform;
+    /// only the probe is platform-bound. `promise_registry_test` requires `os = "unix"` on any case that names a Unix
+    /// system path, so new Unix-only data cannot fail the Windows run (t-c58c93). Never use it to hide a platform bug:
+    /// that is an `xfail`.
+    #[serde(default)]
+    pub os: Option<String>,
 }
 
 impl Case {
+    /// Whether this case runs on the platform the tests were built for.
+    pub fn runs_on_this_os(&self) -> bool {
+        match self.os.as_deref() {
+            None => true,
+            Some("unix") => cfg!(unix),
+            Some("windows") => cfg!(windows),
+            Some(other) => panic!("case {:?}: unknown os {other:?} (want \"unix\" or \"windows\")", self.name),
+        }
+    }
     pub fn is_negative(&self) -> bool {
         self.polarity == "negative"
     }
     /// Every text the case expects to see, used to derive which error codes it proves.
     pub fn expected_texts(&self) -> impl Iterator<Item = &String> {
-        self.stdout_has.iter().chain(&self.stderr_has).chain(&self.output_has)
+        self.stdout_has.iter().chain(&self.stderr_has).chain(&self.output_has).map(Needle::text)
     }
 }
 
@@ -225,4 +242,41 @@ pub fn covered_codes(case: &Case, codes: &BTreeSet<String>) -> BTreeSet<String> 
         }
     }
     out
+}
+
+/// One expected text in `stdout_has` / `stderr_has` / `output_has`.
+///
+/// A plain string matches byte for byte. `{ path = "a/b" }` names a filesystem path fragment written with `/`: the
+/// output and the needle are compared with every `\` read as `/`, so the same case holds where the platform prints
+/// `a\b` (Windows) and `a/b` (Unix). The whole fragment must still appear in order, so it keeps its meaning (`.wj/bin`
+/// is not satisfied by `.wj` and `bin` appearing apart).
+#[derive(Deserialize, Debug, Clone)]
+#[serde(untagged)]
+pub enum Needle {
+    Text(String),
+    Path(PathNeedle),
+}
+
+/// `{ path = "..." }`; any other key is an error rather than a silently ignored typo.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct PathNeedle {
+    pub path: String,
+}
+
+impl Needle {
+    /// The needle as written (placeholders not yet substituted).
+    pub fn text(&self) -> &String {
+        match self {
+            Needle::Text(s) | Needle::Path(PathNeedle { path: s }) => s,
+        }
+    }
+
+    /// Whether `hay` contains this needle, after the caller substituted placeholders into it (`expanded`).
+    pub fn found_in(&self, hay: &str, expanded: &str) -> bool {
+        match self {
+            Needle::Text(_) => hay.contains(expanded),
+            Needle::Path(_) => hay.replace('\\', "/").contains(&expanded.replace('\\', "/")),
+        }
+    }
 }

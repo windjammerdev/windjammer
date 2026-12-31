@@ -1,0 +1,9 @@
+use std::test
+
+fn main() {
+    let x = 1.0004
+    assert_approx_f64(x, 1.0, 0.001)
+    // assert_approx_f64(&x) in a comment stays
+    let label = "assert_approx_f64("
+    println("${label} passed")
+}

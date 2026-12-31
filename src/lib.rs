@@ -16,6 +16,7 @@ use clap::ValueEnum;
 
 pub mod agent_index;
 pub mod analyzer;
+pub mod git; // the one place a git child process is built (verbatim Windows paths)
 pub mod platform; // The one module that branches on the OS (docs/design/platform-boundary.md)
 pub mod auto_clone;
 pub mod auto_fix;
@@ -48,6 +49,7 @@ pub mod quiet_panics; // panic-probing callers: silence this thread's panic mess
 pub mod program_analysis; // one analysis of a program shared by the consumers of a `wj check` run
 pub mod mem_report; // `wj build --mem-report`: RSS per pipeline phase
 pub mod metadata;
+pub mod migrations; // release migration rules (`migrations/to-X.Y.Z.wj`) and the engine that applies them
 pub mod module_system;
 pub mod optimizer;
 pub mod package;

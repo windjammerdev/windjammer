@@ -1,12 +1,15 @@
 //! Deterministic cooperative scheduler for threads and tasks.
 //!
 //! Every spawned thread gets its own OS thread (a private native stack, so the tree walker can
-//! recurse), but only one runs at a time: a baton (`Mutex<usize>` + `Condvar`) names the running
+//! recurse), but only one runs at a time: a baton (`Baton`) names the running
 //! task and the interpreter state that belongs to a task (scope, frames, depth...) is swapped on
 //! every switch. Tasks run until they block (join, recv on an empty channel, a held lock, sleep...),
 //! so a run is a pure function of the program and the schedule seed:
 //!
-//! * seed 0: FIFO order, a task is never preempted; `main` keeps running after `spawn`.
+//! * seed 0: FIFO order; `main` keeps running after `spawn`. A task is preempted only when it passes [`POLLS_PER_TURN`]
+//!   synchronization points in a row without a switch, as a loop that polls a lock or an atomic does: then the next
+//!   runnable task goes first, or, when the others all wait for time, [`POLL_TURN_NS`] of it passes. Without that such
+//!   a loop would never end, because the task it waits for would never run.
 //! * seed N != 0: at synchronization points (lock, atomic op, send, recv, spawn, join) a seeded
 //!   xorshift decides whether to switch to another runnable task, exploring other interleavings.
 //!
@@ -35,11 +38,19 @@ use super::error::{ErrorKind, RuntimeError, R};
 use super::value::*;
 use crate::parser::Type;
 use crate::source_map::Location;
+use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
+use std::thread::Thread;
 
 const TASK_STACK: usize = 256 << 20;
 const TASK_STACK_HEADROOM: usize = 32 << 20;
+/// How many synchronization points in a row a task passes before the others get a turn. High enough that a
+/// program that merely locks a lot keeps the plain FIFO order.
+const POLLS_PER_TURN: u32 = 10_000;
+/// The virtual time those [`POLLS_PER_TURN`] synchronization points stand for when every other task waits for time:
+/// about what they take to interpret.
+const POLL_TURN_NS: u64 = 10_000_000;
 
 pub(crate) struct Ctx {
     scope: Scope,
@@ -110,20 +121,49 @@ pub(crate) struct Task {
 /// The tasks started inside one `scope { }` (shared by the tasks that inherit the scope).
 pub(crate) type TaskList = Rc<std::cell::RefCell<Vec<usize>>>;
 
+/// Whose turn it is, and the threads parked until it is theirs. A switch wakes the one thread that runs next: waking
+/// all of them to look made every switch cost as much as there are tasks.
 struct Baton {
-    current: Mutex<usize>,
-    cv: Condvar,
+    turn: Mutex<Turn>,
+}
+
+#[derive(Default)]
+struct Turn {
+    current: usize,
+    waiting: HashMap<usize, Thread>,
+    /// How often a waiting task looked whose turn it is.
+    #[cfg(test)]
+    looks: usize,
 }
 
 impl Baton {
     fn set(&self, t: usize) {
-        *self.current.lock().unwrap() = t;
-        self.cv.notify_all();
+        let next = {
+            let mut turn = self.turn.lock().unwrap();
+            turn.current = t;
+            turn.waiting.remove(&t)
+        };
+        // a task not parked yet sees its turn before it parks (`wait_for`)
+        if let Some(thread) = next {
+            thread.unpark();
+        }
     }
     fn wait_for(&self, me: usize) {
-        let mut g = self.current.lock().unwrap();
-        while *g != me {
-            g = self.cv.wait(g).unwrap();
+        loop {
+            {
+                let mut turn = self.turn.lock().unwrap();
+                #[cfg(test)]
+                {
+                    turn.looks += 1;
+                }
+                if turn.current == me {
+                    turn.waiting.remove(&me);
+                    return;
+                }
+                turn.waiting.insert(me, std::thread::current());
+            }
+            // returns at once when `set` ran in between, and may return for no reason: the turn decides
+            std::thread::park();
         }
     }
 }
@@ -148,6 +188,8 @@ pub(crate) struct Sched {
     pub slept_ns: u64,
     /// Tasks are nested calls on one thread instead of OS threads (the default where there are no threads).
     pub one_thread: bool,
+    /// Synchronization points passed since the last switch (see [`POLLS_PER_TURN`]).
+    polls: u32,
 }
 
 impl Sched {
@@ -158,12 +200,15 @@ impl Sched {
             seed: 0,
             rng: 0,
             clock: 0,
-            baton: Arc::new(Baton { current: Mutex::new(0), cv: Condvar::new() }),
+            baton: Arc::new(Baton {
+                turn: Mutex::default(),
+            }),
             fatal: None,
             deterministic: false,
             real_sleep: false,
             slept_ns: 0,
             one_thread: cfg!(target_arch = "wasm32"),
+            polls: 0,
         }
     }
 
@@ -311,6 +356,7 @@ impl Interpreter {
         if target == me {
             return Ok(());
         }
+        self.sched.polls = 0;
         let mine = self.take_ctx();
         self.sched.tasks[me].ctx = Some(mine);
         let theirs = self.sched.tasks[target].ctx.take().unwrap_or_else(Ctx::fresh);
@@ -353,10 +399,14 @@ impl Interpreter {
         }
     }
 
-    /// A synchronization point: with a non-zero schedule seed the scheduler may run another task first.
+    /// A synchronization point: with a non-zero schedule seed the scheduler may run another task first; with seed 0 it
+    /// does so only for a task that keeps polling ([`POLLS_PER_TURN`]).
     pub(crate) fn preempt(&mut self) -> R<()> {
-        if self.sched.seed == 0 || self.sched.tasks.len() < 2 {
+        if self.sched.tasks.len() < 2 {
             return Ok(());
+        }
+        if self.sched.seed == 0 {
+            return self.end_polling_turn();
         }
         if self.sched.one_thread {
             // exploring other interleavings means suspending the running task at any synchronization point
@@ -372,11 +422,36 @@ impl Interpreter {
         }
         let cands = self.sched.runnable(me);
         if cands.is_empty() {
-            return Ok(());
+            return self.end_polling_turn();
         }
         let t = cands[self.sched.next_rand() as usize % cands.len()];
         self.sched.tasks[me].wait = Wait::Ready;
         self.switch_to(t)
+    }
+
+    /// Count one synchronization point, and after [`POLLS_PER_TURN`] of them give the other tasks a turn. Not in
+    /// one-thread mode, where a task started here could not be suspended again.
+    fn end_polling_turn(&mut self) -> R<()> {
+        if self.sched.one_thread {
+            return Ok(());
+        }
+        self.sched.polls += 1;
+        if self.sched.polls < POLLS_PER_TURN {
+            return Ok(());
+        }
+        self.sched.polls = 0;
+        let me = self.sched.current;
+        if let Some(&t) = self.sched.runnable(me).first() {
+            self.sched.tasks[me].wait = Wait::Ready;
+            return self.switch_to(t);
+        }
+        let waits_for_time =
+            |(i, t): (usize, &Task)| i != me && !t.done && Sched::deadline(&t.wait).is_some();
+        if self.sched.tasks.iter().enumerate().any(waits_for_time) {
+            let until = self.sched.clock.saturating_add(POLL_TURN_NS);
+            return self.block_on(Wait::Sleep(until));
+        }
+        Ok(())
     }
 
     /// `thread::yield_now()`: let every other runnable task go first (FIFO), then continue.
@@ -554,5 +629,48 @@ impl Interpreter {
             Some(r) => r,
             None => Err("thread result already taken".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A switch wakes only the task that runs next. When it woke every parked task, `TASKS` tasks that take turns
+    /// looked about `TASKS * TASKS` times per round.
+    #[test]
+    fn a_switch_wakes_only_the_next_task() {
+        const TASKS: usize = 40;
+        const ROUNDS: usize = 5;
+        let baton = Arc::new(Baton {
+            turn: Mutex::default(),
+        });
+        let threads: Vec<_> = (1..=TASKS)
+            .map(|me| {
+                let baton = baton.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..ROUNDS {
+                        baton.wait_for(me);
+                        baton.set((me + 1) % (TASKS + 1));
+                    }
+                })
+            })
+            .collect();
+        for _ in 0..ROUNDS {
+            baton.set(1);
+            baton.wait_for(0);
+        }
+        for t in threads {
+            t.join().unwrap();
+        }
+        let turn = baton.turn.lock().unwrap();
+        // two looks per turn (one before parking, one after waking), and a few wakes for no reason
+        assert!(
+            turn.looks <= 3 * ROUNDS * (TASKS + 1),
+            "{} looks for {} turns",
+            turn.looks,
+            ROUNDS * (TASKS + 1)
+        );
+        assert!(turn.waiting.is_empty());
     }
 }

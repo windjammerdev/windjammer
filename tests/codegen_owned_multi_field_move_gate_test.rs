@@ -67,7 +67,7 @@ pub struct Buf {
     pub contrib: Vec<f64>,
 }
 
-fn return_f64(v: Vec<f64>) {}
+fn return_f64(v: Vec<f64>) -> Vec<f64> { v }
 
 pub fn release(buf: Buf) {
     return_f64(buf.scores)

@@ -78,7 +78,7 @@ impl Parser {
         };
 
         // Check if this is "impl Trait for Type" or just "impl Type"
-        let (trait_name, trait_type_args, type_name): (_, _, String) =
+        let (trait_name, trait_type_args, type_name, target_type_args): (_, _, String, Vec<Type>) =
             if self.current_token() == &Token::For {
                 self.advance(); // consume "for"
 
@@ -119,6 +119,7 @@ impl Parser {
                 };
 
                 let mut type_name = base_type_name;
+                let mut target_args = Vec::new();
 
                 // Handle parameterized type name after 'for': impl<T> Trait for Box<T>
                 if self.current_token() == &Token::Lt {
@@ -129,6 +130,7 @@ impl Parser {
                         // Parse full type to handle both generic params and concrete types
                         let type_arg = self.parse_type()?;
                         type_name.push_str(&crate::parser::type_format::format_wj_type(&type_arg));
+                        target_args.push(type_arg);
 
                         if self.current_token() == &Token::Comma {
                             type_name.push_str(", ");
@@ -145,9 +147,9 @@ impl Parser {
                     }
                 }
 
-                (Some(first_name), first_type_args, type_name)
+                (Some(first_name), first_type_args, type_name, target_args)
             } else {
-                (None, None, first_name_with_args)
+                (None, None, first_name_with_args, first_type_args.clone().unwrap_or_default())
             };
 
         // Parse where clause (optional): where T: Clone, U: Debug
@@ -232,6 +234,7 @@ impl Parser {
 
         Ok(ImplBlock {
             type_name,
+            target_type_args,
             type_params,
             where_clause,
             trait_name,
@@ -351,6 +354,8 @@ impl Parser {
                 Token::Thread => Some("thread".to_string()),
                 Token::Async => Some("async".to_string()),
                 Token::Self_ => Some("self".to_string()), // "self" IS a reserved keyword
+                // an item can have the name of a type: `use std::random::float`
+                word if path_str.ends_with("::") => word.type_word().map(str::to_string),
                 _ => None,
             };
 
@@ -398,8 +403,12 @@ impl Parser {
             path_str.push_str("::{");
 
             loop {
-                if let Token::Ident(name) = self.current_token() {
-                    path_str.push_str(name);
+                let name = match self.current_token() {
+                    Token::Ident(name) => Some(name.clone()),
+                    word => word.type_word().map(str::to_string),
+                };
+                if let Some(name) = name {
+                    path_str.push_str(&name);
                     self.advance();
 
                     // Check for comma (more items) or closing brace

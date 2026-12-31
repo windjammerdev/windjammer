@@ -227,6 +227,9 @@ impl<'ast> CodeGenerator<'ast> {
                 let mut s = self.generate_expression(e);
                 self.assignment_int_target_type = prev_int_target;
                 self.in_owned_value_context = prev_owned;
+                if !expects_ref {
+                    self.own_text_view(e, &mut s);
+                }
                 // Belt-and-suspenders: numeric inference may still stamp `_i32` on bare
                 // zeros in nested `(bool, int)` arms; rewrite when WJ int is expected.
                 if is_bare_int_lit {
@@ -594,7 +597,9 @@ impl<'ast> CodeGenerator<'ast> {
         let separator = match object {
             Expression::Identifier { name, .. }
                 if name.contains("::")
-                    || (!name.is_empty() && name.chars().next().unwrap().is_uppercase())
+                    || (!self.identifier_names_constant(name)
+                        && !name.is_empty()
+                        && name.chars().next().unwrap().is_uppercase())
                     || self.identifier_is_static_call_root(name) =>
             {
                 "::" // Module path: std::fs, mime::CONST, Type::assoc
@@ -770,7 +775,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         // Module `pub const FOO: string` via static path (`mime::APPLICATION_JSON`).
         if (self.in_owned_value_context || self.in_match_arm_needing_string)
-            && self.module_string_consts.contains(field)
+            && separator == "::" && self.module_string_consts.contains(field)
             && !base_expr.ends_with(".to_string()")
         {
             return format!("{}.to_string()", base_expr);
@@ -1462,11 +1467,11 @@ impl<'ast> CodeGenerator<'ast> {
     /// An index (or slice bound) is a position, never the element's value: the value targets of the
     /// enclosing expression (`data.push(av[k])` expects an `f64` element) must not type the
     /// position's operands (`av[(i * cols + j) as usize]` keeps `i`, `cols`, `j` as `i64`).
-    fn take_value_targets_for_index_position(&mut self) -> (Option<Type>, Option<Type>) {
+    pub(in crate::codegen::rust) fn take_value_targets_for_index_position(&mut self) -> (Option<Type>, Option<Type>) {
         (self.assignment_float_target_type.take(), self.call_arg_expected_type.take())
     }
 
-    fn restore_value_targets(&mut self, saved: (Option<Type>, Option<Type>)) {
+    pub(in crate::codegen::rust) fn restore_value_targets(&mut self, saved: (Option<Type>, Option<Type>)) {
         self.assignment_float_target_type = saved.0;
         self.call_arg_expected_type = saved.1;
     }

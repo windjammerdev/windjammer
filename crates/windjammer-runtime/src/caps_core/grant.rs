@@ -3,6 +3,7 @@
 //! A grant maps each effect to a scope: `Any`, or a list of resource patterns (paths, hosts, names).
 //! `time`, `random` and `console` are granted unless denied (decision D5). `deny` always wins.
 
+use super::super::platform_core::open_device;
 use super::kind::EffectKind;
 use super::scope_match as m;
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,6 +53,29 @@ fn path_of_open_file(f: &std::fs::File) -> Option<PathBuf> {
     }
 }
 
+/// The environment variable through which `wj run` hands a compiled program the running toolchain's path, for
+/// `std::subprocess::spawn("wj", ..)`. It belongs to the launcher, not the program: the runtime captures it before any
+/// program code can touch the environment and removes it, and no grant lets a program write it, so `env.write` cannot
+/// re-point a `process=wj` grant at another binary.
+pub const TOOLCHAIN_ENV: &str = "WJ_TOOLCHAIN_EXE";
+
+/// True for an environment variable the toolchain reserves ([`TOOLCHAIN_ENV`]); names are case-insensitive on Windows.
+pub fn reserved_env(name: &str) -> bool {
+    super::super::platform_core::env_names_equal(name, TOOLCHAIN_ENV)
+}
+
+/// The denial for a write of a reserved variable: no grant allows it, so the fix names none.
+pub fn reserved_env_denial(name: &str) -> Denial {
+    Denial {
+        effect: EffectKind::EnvWrite,
+        resource: Some(name.to_string()),
+        outside_scope: false,
+        grant: format!("{name} is reserved for the wj toolchain"),
+        fix: "none: no grant allows a program to write a variable the toolchain reserves"
+            .to_string(),
+    }
+}
+
 /// Why a check failed (shown in the `capability denied` message and the WJ0040/WJ0041 diagnostics).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Denial {
@@ -96,6 +120,15 @@ impl Denial {
     }
 }
 
+/// The temporary directory (`env::temp_dir`), one body for compiled and interpreted programs: the grant's private scratch
+/// directory when it carries one, else the system temp directory (the virtual `/tmp` on wasm32, where `std::env::temp_dir` panics).
+pub fn temp_dir(grant: Option<&Grant>) -> PathBuf {
+    if let Some(dir) = grant.and_then(|g| g.scratch()) {
+        return dir.to_path_buf();
+    }
+    super::platform_temp::system_temp_dir()
+}
+
 #[derive(Debug)]
 pub struct Grant {
     allow: BTreeMap<EffectKind, Scope>,
@@ -106,6 +139,9 @@ pub struct Grant {
     prefix_cache: std::sync::Mutex<std::collections::HashMap<String, PathBuf>>,
     /// Resources whose `fs.read` was allowed, valid while no operation that can change what a path means has run (see `ReadCache`).
     read_cache: std::sync::Mutex<ReadCache>,
+    /// Private per-run scratch directory (tests and the REPL, ADR-0021): part of the grant, granted for reading and writing,
+    /// and what [`temp_dir`] answers while it is set.
+    scratch: Option<PathBuf>,
 }
 
 /// Decisions for `fs.read` of a resource, so a loop that reads the same path does not resolve its symlinks on every call.
@@ -124,6 +160,44 @@ struct ReadCache {
     /// When the cached decisions were last known to be fresh; older than `CACHE_TTL` they are dropped, which bounds how long a
     /// change made behind the program's back (another process swapping a link) can go unnoticed.
     stamp: Option<std::time::Instant>,
+    /// Tests only: where the time-to-live reads the time from, when not the system clock (`Grant::use_manual_clock`).
+    #[cfg(test)]
+    clock: Option<std::sync::Arc<ManualClock>>,
+}
+
+impl ReadCache {
+    /// The time a decision is made at. The system clock, always, outside a test build.
+    fn now(&self) -> std::time::Instant {
+        #[cfg(test)]
+        if let Some(clock) = &self.clock {
+            return clock.now();
+        }
+        std::time::Instant::now()
+    }
+}
+
+/// A clock that only moves when told to (see `Grant::use_manual_clock`). It exists only under `cfg(test)`, so no library build
+/// has it with any feature: a program that could reach it could stop the clock and be served a stale decision for as long as it
+/// runs.
+#[cfg(test)]
+#[derive(Debug)]
+pub struct ManualClock {
+    base: std::time::Instant,
+    offset_nanos: std::sync::atomic::AtomicU64,
+}
+
+#[cfg(test)]
+impl ManualClock {
+    pub fn now(&self) -> std::time::Instant {
+        self.base
+            + std::time::Duration::from_nanos(
+                self.offset_nanos.load(std::sync::atomic::Ordering::Relaxed),
+            )
+    }
+    pub fn advance(&self, by: std::time::Duration) {
+        self.offset_nanos
+            .fetch_add(by.as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 const CACHE_TTL: std::time::Duration = std::time::Duration::from_micros(100);
@@ -154,14 +228,28 @@ pub fn reset_decision_cache() {
 
 impl Clone for Grant {
     fn clone(&self) -> Grant {
-        Grant { allow: self.allow.clone(), deny: self.deny.clone(), root: self.root.clone(), prefix_cache: Default::default(), read_cache: Default::default() }
+        Grant {
+            allow: self.allow.clone(),
+            deny: self.deny.clone(),
+            root: self.root.clone(),
+            prefix_cache: Default::default(),
+            read_cache: Default::default(),
+            scratch: self.scratch.clone(),
+        }
     }
 }
 
 impl Grant {
     /// Nothing but the default-granted determinism effects.
     pub fn sandbox(root: &Path) -> Grant {
-        Grant { allow: BTreeMap::new(), deny: BTreeSet::new(), root: m::lexical_abs(".", root_base(root).as_path()), prefix_cache: Default::default(), read_cache: Default::default() }
+        Grant {
+            allow: BTreeMap::new(),
+            deny: BTreeSet::new(),
+            root: m::lexical_abs(".", root_base(root).as_path()),
+            prefix_cache: Default::default(),
+            read_cache: Default::default(),
+            scratch: None,
+        }
     }
 
     /// Everything allowed (a trusted run).
@@ -179,6 +267,19 @@ impl Grant {
         g.allow(EffectKind::FsRead, "./**");
         g.allow(EffectKind::FsWrite, "./**");
         g
+    }
+
+    /// Give the grant a private scratch directory: `<dir>/**` is granted for reading and writing, and [`temp_dir`] returns `dir`.
+    pub fn set_scratch(&mut self, dir: &Path) {
+        let pattern = format!("{}/**", dir.display());
+        self.allow(EffectKind::FsRead, &pattern);
+        self.allow(EffectKind::FsWrite, &pattern);
+        self.scratch = Some(dir.to_path_buf());
+    }
+
+    /// The private scratch directory of this grant, if it has one.
+    pub fn scratch(&self) -> Option<&Path> {
+        self.scratch.as_deref()
     }
 
     pub fn root(&self) -> &Path {
@@ -239,8 +340,19 @@ impl Grant {
     /// A capability value's grant (`std::cap`): only `kind`, restricted to `patterns`, each of which this grant already
     /// covers. `patterns` empty = the whole of this grant's scope for `kind` (`cap::net()`); anything this grant does
     /// not cover is refused, so narrowing can never widen.
-    pub fn derive_scope(&self, kind: &EffectKind, patterns: Option<&[String]>) -> Result<Grant, Denial> {
-        let mut out = Grant { allow: BTreeMap::new(), deny: BTreeSet::new(), root: self.root.clone(), prefix_cache: Default::default(), read_cache: Default::default() };
+    pub fn derive_scope(
+        &self,
+        kind: &EffectKind,
+        patterns: Option<&[String]>,
+    ) -> Result<Grant, Denial> {
+        let mut out = Grant {
+            allow: BTreeMap::new(),
+            deny: BTreeSet::new(),
+            root: self.root.clone(),
+            prefix_cache: Default::default(),
+            read_cache: Default::default(),
+            scratch: self.scratch.clone(),
+        };
         let Some(scope) = self.allow.get(kind) else {
             return match self.check(kind, None) {
                 Err(d) => Err(d),
@@ -361,11 +473,18 @@ impl Grant {
             }
             if !c.disabled {
                 let now = GENERATION.load(Relaxed);
-                let fresh = c.stamp.is_some_and(|t| t.elapsed() < CACHE_TTL);
+                let at = c.now();
+                let fresh = c
+                    .stamp
+                    .is_some_and(|t| at.saturating_duration_since(t) < CACHE_TTL);
                 if c.generation != now || !fresh {
                     c.allowed.clear();
                     c.generation = now;
-                    c.stamp = if cfg!(target_arch = "wasm32") { None } else { Some(std::time::Instant::now()) };
+                    c.stamp = if cfg!(target_arch = "wasm32") {
+                        None
+                    } else {
+                        Some(at)
+                    };
                 }
                 if c.allowed.contains(res) {
                     return Ok(());
@@ -399,12 +518,16 @@ impl Grant {
     ///
     /// When `res` cannot be opened the name decides (an existing file outside the grant and a missing one both give the denial,
     /// so the answer is no oracle for existence); allowed, the error is the caller's I/O error.
-    pub fn open_read(&self, res: &str) -> Result<std::fs::File, OpenError> {
+    pub fn open_read(&self, name: impl AsRef<Path>) -> Result<std::fs::File, OpenError> {
+        // every open below uses `name` as the OS gave it; `res` is only the text the policy decides on
+        let name = name.as_ref();
+        let res_text = name.to_string_lossy();
+        let res: &str = &res_text;
         if device_effect(&EffectKind::FsRead, res).is_some() {
             self.check(&EffectKind::FsRead, Some(res)).map_err(OpenError::Denied)?;
-            return std::fs::File::open(res).map_err(OpenError::Io);
+            return open_by_name(name).map_err(OpenError::Io);
         }
-        let file = match std::fs::File::open(res) {
+        let file = match std::fs::File::open(name) {
             Ok(f) => f,
             Err(e) => {
                 self.check(&EffectKind::FsRead, Some(res)).map_err(OpenError::Denied)?;
@@ -584,6 +707,22 @@ impl Grant {
         Err(OpenError::Io(std::io::Error::from_raw_os_error(libc::ELOOP)))
     }
 
+    /// Test seam: from here on this grant's decision cache reads its time-to-live from the returned clock, which only moves when
+    /// the caller advances it, instead of the system clock (the only difference; nothing else in the cache changes). It lets a
+    /// test put a check at an exact age of a cached decision. Under `cfg(test)` only: `tests/effects_decision_ttl_test.rs`
+    /// compiles this directory itself, because the library a test links is not a test build.
+    #[cfg(test)]
+    pub fn use_manual_clock(&self) -> std::sync::Arc<ManualClock> {
+        let clock = std::sync::Arc::new(ManualClock {
+            base: std::time::Instant::now(),
+            offset_nanos: std::sync::atomic::AtomicU64::new(0),
+        });
+        let mut c = self.read_cache.lock().unwrap_or_else(|e| e.into_inner());
+        c.clock = Some(clock.clone());
+        c.stamp = None;
+        clock
+    }
+
     fn forget_decisions(&mut self) {
         if let Ok(c) = self.read_cache.get_mut() {
             c.allowed.clear();
@@ -599,6 +738,12 @@ impl Grant {
                 Some(None) => return Ok(()),
                 Some(Some(effect)) => return self.check(&effect, None),
                 None => {}
+            }
+        }
+        // the toolchain's own variable: no grant, `env.write=*` included, reaches it
+        if let (EffectKind::EnvWrite, Some(res)) = (kind, resource) {
+            if reserved_env(res) {
+                return Err(reserved_env_denial(res));
             }
         }
         if self.deny.contains(kind) {
@@ -741,13 +886,39 @@ fn root_base(root: &Path) -> PathBuf {
     }
 }
 
+/// Open `name` for reading by name, devices included. The device names are portable (`device_effect`): where the system has no
+/// file for one, `platform_core::open_device` supplies it.
+pub fn open_by_name(name: &Path) -> std::io::Result<std::fs::File> {
+    open_device(name).unwrap_or_else(|| std::fs::File::open(name))
+}
+
+/// The program's standard input spelled as a file: `fs::read_to_string("/dev/stdin")` is the documented way to read it.
+/// The one place that decides it. The grant checks it as the console ([`device_effect`]), `wj verify` lets a program
+/// read it on both runs, and the fs reads of both backends read `std::io::stdin` for it on every OS, so it does not
+/// depend on a device file (Windows has none; t-1e0d2f).
+pub fn is_stdin(res: &str) -> bool {
+    res == "/dev/stdin"
+}
+
+/// All of standard input as bytes, for an fs read of [`is_stdin`].
+pub fn read_stdin() -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut b = Vec::new();
+    std::io::stdin().lock().read_to_end(&mut b).map(|_| b)
+}
+
+/// All of standard input as text (UTF-8, the error of `read_to_string` otherwise), for an fs read of [`is_stdin`].
+pub fn read_stdin_string() -> std::io::Result<String> {
+    std::io::read_to_string(std::io::stdin().lock())
+}
+
 /// `/dev/stdin` (read) and `/dev/stdout`, `/dev/stderr` (write) are the console; `/dev/urandom`, `/dev/random` (read) are
 /// randomness; `/dev/null` is nothing. `Some(None)` = always allowed, `Some(Some(e))` = checked as effect `e`.
 fn device_effect(kind: &EffectKind, res: &str) -> Option<Option<EffectKind>> {
     let reading = *kind == EffectKind::FsRead;
     match res {
         "/dev/null" => Some(None),
-        "/dev/stdin" if reading => Some(Some(EffectKind::Console)),
+        r if reading && is_stdin(r) => Some(Some(EffectKind::Console)),
         "/dev/stdout" | "/dev/stderr" if !reading => Some(Some(EffectKind::Console)),
         "/dev/urandom" | "/dev/random" if reading => Some(Some(EffectKind::Random)),
         _ => None,
@@ -758,9 +929,9 @@ fn device_effect(kind: &EffectKind, res: &str) -> Option<Option<EffectKind>> {
 /// `*.wj` for a program source, `wj.toml` for a manifest, `.wj-capabilities.lock` for a lock file. The grant says
 /// what it reaches out loud.
 fn names_protected_suffix(pat: &str, p: &Path) -> bool {
-    // names compare case-insensitively: case-insensitive file systems resolve `WJ.TOML` to the manifest
+    // ASCII folding only on the grant's side: a glob reaches a protected file by spelling its suffix, never by a look-alike
     let last = pat.rsplit('/').next().unwrap_or(pat).to_ascii_lowercase();
-    let name = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let name = protected_name(p);
     let suffix = if name.ends_with(".wj-capabilities.lock") {
         ".wj-capabilities.lock"
     } else if name == "wj.toml" {
@@ -771,12 +942,129 @@ fn names_protected_suffix(pat: &str, p: &Path) -> bool {
     last.ends_with(suffix) && !last.contains("**")
 }
 
+/// The characters that stand for a letter of a protected name: `protected_fold.txt`, the table the Go and JavaScript
+/// runtimes carry too.
+fn protected_fold() -> &'static [(char, char)] {
+    static TABLE: std::sync::OnceLock<Vec<(char, char)>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        include_str!("protected_fold.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| {
+                let (code, letter) = l.split_once(' ').expect("protected_fold.txt: `HEX letter`");
+                let code =
+                    u32::from_str_radix(code, 16).expect("protected_fold.txt: a hex code point");
+                (
+                    char::from_u32(code).expect("protected_fold.txt: a code point"),
+                    letter.parse().expect("protected_fold.txt: one letter"),
+                )
+            })
+            .collect()
+    })
+}
+
+/// The file name of `p` as the protected names are compared: every case-equivalent spelling is one name, on every OS
+/// (t-e0d28f, t-8aec52). A case-insensitive file system may resolve `WJ.TOML` to the manifest, and APFS folds Unicode
+/// too: the Kelvin sign U+212A is a `k`, the long s U+017F an `s`. Scope matching (`fold_case`) folds ASCII only, because
+/// there a wider fold would allow more; here it can only deny more.
+fn protected_name(p: &Path) -> String {
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    let table = protected_fold();
+    name.chars()
+        .map(|c| {
+            table
+                .iter()
+                .find(|(from, _)| *from == c)
+                .map_or(c, |(_, letter)| *letter)
+        })
+        .collect()
+}
+
 /// Files that define what a program may do or is: never reachable through a glob grant.
 fn is_protected(p: &Path) -> bool {
-    let name = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let name = protected_name(p);
     name == "wj.toml" || name.ends_with(".wj-capabilities.lock") || name.ends_with(".wj")
 }
 
 pub fn known_effect_names() -> String {
     EffectKind::BUILTIN.iter().map(|k| k.name()).collect::<Vec<_>>().join(", ")
+}
+
+#[cfg(test)]
+mod temp_dir_tests {
+    use super::*;
+
+    #[test]
+    fn without_a_scratch_dir_temp_dir_is_the_system_one() {
+        assert_eq!(temp_dir(None), std::env::temp_dir());
+        let g = Grant::local_profile(Path::new("."));
+        assert_eq!(temp_dir(Some(&g)), std::env::temp_dir());
+    }
+
+    #[test]
+    fn a_grant_with_a_scratch_dir_answers_it_and_grants_it() {
+        let scratch = std::env::temp_dir().join("wj-scratch-grant-unit");
+        let mut g = Grant::local_profile(Path::new("."));
+        g.set_scratch(&scratch);
+        assert_eq!(temp_dir(Some(&g)), scratch);
+        let inside = scratch.join("a.txt");
+        assert!(g
+            .check(&EffectKind::FsWrite, Some(&inside.to_string_lossy()))
+            .is_ok());
+        // a copy of the grant keeps the scratch dir
+        assert_eq!(temp_dir(Some(&g.clone())), scratch);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `env.write=*` reaches every name but the toolchain's own: a program cannot re-point `process=wj` through it.
+    #[test]
+    fn no_grant_reaches_the_toolchain_variable() {
+        let mut g = Grant::sandbox(Path::new("/proj"));
+        g.allow(EffectKind::EnvWrite, "*");
+        g.allow(EffectKind::EnvRead, "*");
+        assert!(g.check(&EffectKind::EnvWrite, Some("HOME")).is_ok());
+        assert_eq!(
+            g.check(&EffectKind::EnvWrite, Some(TOOLCHAIN_ENV)),
+            Err(reserved_env_denial(TOOLCHAIN_ENV))
+        );
+        assert!(g.check(&EffectKind::EnvRead, Some(TOOLCHAIN_ENV)).is_ok());
+    }
+
+    /// A row the parser drops or misreads would let a spelling through: every row folds, and other characters stay.
+    #[test]
+    fn every_row_of_the_fold_table_is_applied() {
+        let rows = include_str!("protected_fold.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .count();
+        assert_eq!(protected_fold().len(), rows);
+        for (from, letter) in protected_fold() {
+            assert_eq!(
+                protected_name(Path::new(&from.to_string())),
+                letter.to_string(),
+                "{from:?}"
+            );
+        }
+        assert_eq!(
+            protected_name(Path::new("G\u{e9}\u{df}-1.wj")),
+            "G\u{e9}\u{df}-1.wj"
+        );
+    }
+
+    /// A glob reaches a lock file only by spelling its suffix in ASCII; an exact grant names any file.
+    #[test]
+    fn a_look_alike_lock_file_needs_a_grant_that_names_it() {
+        let lock = Path::new("/proj/x.wj-capabilities.loc\u{212a}");
+        assert!(is_protected(lock));
+        assert!(!names_protected_suffix("./*.loc\u{212a}", lock));
+        assert!(!names_protected_suffix("./**", lock));
+        assert!(names_protected_suffix("./*.WJ-CAPABILITIES.LOCK", lock));
+    }
 }

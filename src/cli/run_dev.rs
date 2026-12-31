@@ -87,7 +87,9 @@ fn execute_path(opts: &RunOptions) -> i32 {
         Mode::Compiled { release } => run_compiled(&target, &opts.args, &opts.target, release, opts.output),
         _ if non_rust => run_compiled(&target, &opts.args, &opts.target, false, opts.output),
         Mode::Interpret | Mode::Auto => {
-            // The interpreter must not be more permissive than the compiler: same front end as `wj check`.
+            // The interpreter must not be more permissive than the compiler: same front end as `wj check`, over the
+            // same crate surfaces `wj build` generates first (a crate call's declared result is judged, WJ0003).
+            refresh_surfaces(&target);
             if let Err(e) = crate::cli::check::require_clean(&target.entry, !opts.no_lint, opts.output.format) {
                 crate::neprintln!("Error: {e}");
                 return 1;
@@ -106,7 +108,11 @@ fn execute_path(opts: &RunOptions) -> i32 {
                     return 2;
                 }
             };
-            let crates = match crate_host(&target, host.as_ref().map_or(&[], |(_, sigs)| sigs)) {
+            let crates = match crate_host(
+                &target,
+                host.as_ref().map_or(&[], |(_, sigs)| sigs),
+                opts.output,
+            ) {
                 Ok(c) => c,
                 Err(m) if auto => {
                     crate::neprintln!("wj: running compiled (cargo): {}; use `wj run --compiled` to skip this check", m);
@@ -165,11 +171,30 @@ fn host_bridge(t: &RunTarget) -> Result<Option<(PathBuf, Vec<crate::interpreter:
     Ok(Some((lib, sigs)))
 }
 
+/// Generate the signature surfaces of Rust crate dependencies that have none, as `wj build` does before its check.
+fn refresh_surfaces(t: &RunTarget) {
+    let Some(root) = t.project_root.as_deref() else {
+        return;
+    };
+    // the test view, as `cache::ensure` and the check after it read the crates
+    if crate::package::rust_surface::load(root, crate::package::Entry::Test).is_empty() {
+        return;
+    }
+    for note in crate::package::rust_surface_gen::cache::ensure(
+        root,
+        None,
+        crate::toolchain::install::cargo_home().as_deref(),
+    ) {
+        crate::neprintln!("note: {note}");
+    }
+}
+
 /// Build (or reuse) the crate host when the program names a Rust crate dependency that has a signature
 /// surface (ADR-0031). `bridged`: the `extern fn`s the host bridge of this run provides. `Err` is a failed host build.
 fn crate_host(
     t: &RunTarget,
     bridged: &[crate::interpreter::host_bridge::ExternSig],
+    out: super::run::Output,
 ) -> Result<Option<crate::interpreter::crate_host::CrateHost>, String> {
     let Some(root) = t.project_root.clone() else {
         return Ok(None);
@@ -181,8 +206,10 @@ fn crate_host(
         .collect();
     let p = super::crate_host_build::ensure(
         &root,
+        crate::package::Entry::Run,
         &texts,
         &|name| bridged.iter().any(|s| s.name == name),
+        out,
         &mut |m| crate::neprintln!("{}", m),
     )?;
     Ok(p.map(super::crate_host_build::Prepared::into_host))
@@ -194,13 +221,16 @@ pub fn fallback_notice(e: &crate::interpreter::RuntimeError) -> String {
     format!("wj: running compiled (cargo): {}{}; use `wj run --compiled` to skip this check", e.message, at)
 }
 
-/// What to hand the compiler for a run target: the source root when the entry is its crate root
-/// (`main.wj`), the file itself for a loose script.
+/// What to hand the compiler for a run target: the source root when the entry is the crate root (`main.wj`) of a
+/// package, the file itself otherwise. Without a wj.toml nothing declares a package: the script is its own crate, made
+/// of the file and the modules it declares (`mod name`, `use crate::name`), the modules the interpreter loads for it
+/// (`interpreter::project::script_sources`). Built as a directory, every `.wj` beside it would go to a library the
+/// binary cannot name (`crate::name` in `main.rs` is rewritten to the library only for a package that names it).
 pub(crate) fn build_input(t: &RunTarget) -> Result<PathBuf, String> {
     let is_main = t.entry.file_name().is_some_and(|n| n == "main.wj");
     let parent = t.entry.parent().map(Path::to_path_buf).unwrap_or_default();
     let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    if is_main && canon(&parent) == canon(&t.source_root) {
+    if is_main && t.project_root.is_some() && canon(&parent) == canon(&t.source_root) {
         return Ok(t.source_root.clone());
     }
     if t.project_root.is_some() && canon(&parent) != canon(&t.source_root) {

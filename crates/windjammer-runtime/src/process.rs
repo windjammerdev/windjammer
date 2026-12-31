@@ -24,6 +24,37 @@ pub fn run_with_args(program: &str, args: &[String]) -> Result<String, String> {
     run(program, args)
 }
 
+/// A relative program that contains a path separator (`./tool`, `sub/tool`) is resolved against the child's working
+/// directory, not the caller's, so the `process` grant (which matched its text) would not name the file that runs.
+/// `run_in_dir` refuses it: pass an absolute path or a bare name that is looked up on PATH.
+pub(crate) fn refuse_relative_program(program: &str) -> Result<(), String> {
+    if crate::platform_core::has_path_separator(program)
+        && !std::path::Path::new(program).is_absolute()
+    {
+        return Err(format!("run_in_dir: the relative program `{program}` would resolve inside the child's directory; pass an absolute path or a bare program name"));
+    }
+    Ok(())
+}
+
+/// Run a program with arguments in the directory `dir` and return its standard output (the same call as `run`,
+/// with the child's working directory set). The directory is checked as an `fs.read` use, like any other path.
+pub fn run_in_dir(dir: &str, program: &str, args: &[String]) -> Result<String, String> {
+    crate::caps::process(program);
+    crate::caps::fs_read(dir);
+    refuse_relative_program(program)?;
+    let output = Command::new(program)
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .map_err(|e| e.to_string())?;
+
+    if output.status.success() {
+        String::from_utf8(output.stdout).map_err(|e| e.to_string())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).to_string())
+    }
+}
+
 /// Run a command and return full output
 pub fn run_with_output(program: &str, args: &[String]) -> Result<ProcessOutput, String> {
     crate::caps::process(program);
@@ -98,6 +129,44 @@ mod tests {
             assert_eq!(run_inherit("sh", &["-c".to_string(), "exit 3".to_string()]), Ok(3));
             assert!(run_inherit("definitely-not-a-program-xyz", &[]).is_err());
         }
+    }
+
+    #[test]
+    fn test_run_in_dir_starts_the_child_in_that_directory() {
+        #[cfg(unix)]
+        {
+            let dir = std::env::temp_dir().join(format!("wj_run_in_dir_{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let want = std::fs::canonicalize(&dir).unwrap();
+            let out = run_in_dir(&dir.to_string_lossy(), "pwd", &[]).unwrap();
+            assert_eq!(std::fs::canonicalize(out.trim()).unwrap(), want);
+            assert!(run_in_dir("/definitely/not/a/dir", "pwd", &[]).is_err());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        #[cfg(windows)]
+        {
+            let dir = std::env::temp_dir().join(format!("wj_run_in_dir_{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let want = std::fs::canonicalize(&dir).unwrap();
+            let out = run_in_dir(&dir.to_string_lossy(), "cmd", &["/c".to_string(), "cd".to_string()]).unwrap();
+            assert_eq!(std::fs::canonicalize(out.trim()).unwrap(), want);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn test_run_in_dir_refuses_a_relative_program_with_a_separator() {
+        assert!(refuse_relative_program("./tool").is_err());
+        assert!(refuse_relative_program("sub/tool").is_err());
+        assert!(refuse_relative_program("tool").is_ok());
+        #[cfg(unix)]
+        assert!(refuse_relative_program("/bin/ls").is_ok());
+        #[cfg(windows)]
+        {
+            assert!(refuse_relative_program(".\\tool").is_err());
+            assert!(refuse_relative_program("C:\\Windows\\System32\\cmd.exe").is_ok());
+        }
+        assert!(run_in_dir(".", "./tool", &[]).is_err());
     }
 
     #[test]

@@ -8,7 +8,7 @@
 #[path = "std_functions_table.rs"]
 mod table;
 
-pub use table::{STD_FUNCTIONS, STD_ITEMS};
+pub use table::{STD_FUNCTIONS, STD_ITEMS, STD_WRAPPED_TYPES};
 
 /// The functions of std module `module`, or `None` when the table does not cover the module (then nothing is
 /// known to be missing from it).
@@ -16,9 +16,20 @@ pub fn module(module: &str) -> Option<&'static [&'static str]> {
     STD_FUNCTIONS.iter().find(|(m, _)| *m == module).map(|(_, fs)| *fs)
 }
 
+/// Every std module either table covers.
+pub fn modules() -> impl Iterator<Item = &'static str> {
+    STD_FUNCTIONS.iter().map(|(m, _)| *m).chain(STD_ITEMS.iter().map(|(m, _)| *m))
+}
+
 /// `Some(false)` only when `module` is covered and has no function `name`.
 pub fn exists(module_name: &str, name: &str) -> Option<bool> {
     module(module_name).map(|fs| fs.contains(&name))
+}
+
+/// Whether `path` is the full path of a function std declares (`std::math::sqrt`).
+pub fn declares_path(path: &str) -> bool {
+    let item = path.strip_prefix("std::").and_then(|p| p.rsplit_once("::"));
+    item.is_some_and(|(module, name)| exists(module, name) == Some(true))
 }
 
 /// The non-function items of std module `module`, or `None` when the item table does not cover the module (then no
@@ -33,6 +44,15 @@ pub fn item_exists(module_name: &str, name: &str) -> Option<bool> {
     let items = items(module_name)?;
     let fns = module(module_name).unwrap_or_default();
     Some(items.contains(&name) || fns.contains(&name))
+}
+
+/// The Rust type that the std type `path` is a wrapper of (`std::map::Map` of `std::collections::HashMap`), for the std
+/// modules that have no Rust module.
+pub fn wrapped_type(path: &str) -> Option<&'static str> {
+    STD_WRAPPED_TYPES
+        .iter()
+        .find(|(wrapper, _)| *wrapper == path)
+        .map(|(_, rust)| *rust)
 }
 
 /// The wrapper type a std function returns, for the functions whose result is a `Result` or an `Option`.

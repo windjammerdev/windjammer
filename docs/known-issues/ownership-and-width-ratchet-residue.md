@@ -1,6 +1,6 @@
 # Ownership / width ratchet residue (correctness stream, 2026-10)
 
-Status of the open `.config/known-test-failures.txt` entries after the correctness stream. Run each test in
+Status of the open `.config/known-test-failures.d` entries after the correctness stream. Run each test in
 its own process (nextest model); under in-process `cargo test` the process-global registries make results
 order dependent (see "Test isolation" below).
 

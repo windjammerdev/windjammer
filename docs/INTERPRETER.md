@@ -29,7 +29,7 @@ the compiled path with one line on stderr (`wj: running compiled (cargo): ...`).
 | `wj replay LOG PROGRAM` / `wj replay --simulate [--seed N] PROGRAM` `[--script FILE] [--json]` | Time-travel debugger (ADR-0035): re-runs a recorded or simulated run in the tree walker and answers a script of commands (`break LINE`, `continue`, `step [N]`, `back [N]`, `print NAME`, `locals`, `where`); stops at a failure before the stack unwinds; `back` re-executes the deterministic run from its start to the earlier step. `--json` prints one event per line for agents. |
 | `wj run --simulate [--seed N] [--faults RATE]` / `wj test --interpret --simulate [--seed N \| --seeds A..B] [--faults RATE]` | Deterministic simulation (ADR-0021 E3): virtual clock from Unix time 1700000000, random numbers, scheduler and hash order from the seed, in-memory files (a `fixtures/` directory next to the project is preloaded), no network or programs, and with `--faults` seeded I/O failures (a failed write keeps a prefix). `--seeds` tries every seed and names the first that fails with the command that reproduces it. The capability gate still applies. |
 | `wj run --interpret --journal DIR [--crash-after N[:mid]]` | `durable fn` (ADR-0021 E4): every effectful call in its body is a journaled step; with `--journal` a crashed run resumes where it stopped, `--crash-after N` exits (status 137) after the N-th step (`N:mid`: after performing it, before journaling it). Without `--journal` the journal is in memory. Compiled builds refuse a `durable fn`. |
-| `wj run --interpret --sandbox --bind NAME=ENDPOINT --limits SPEC --result-json FILE` / `wj mcp bind SERVER --tools FILE` | Code mode (ADR-0021 E5): `mcp::call` reaches MCP servers bound as `mock:FILE` or `stdio:COMMAND` (the child keeps the credentials); each tool is the effect `mcp.SERVER.TOOL`; `--limits fuel=N,wall=SECS,output=BYTES,calls=N,mem=MB` stops a run with exit status 124 (limits force the tree walker); `wj mcp bind` writes typed bindings. Compiled builds refuse `std::mcp`. |
+| `wj run --interpret --sandbox --bind NAME=ENDPOINT --limits SPEC --result-json FILE` / `wj mcp bind SERVER --tools FILE` | Code mode (ADR-0021 E5): `mcp::call` reaches MCP servers bound as `mock:FILE` or `stdio:COMMAND` (the child keeps the credentials); each tool is the effect `mcp.SERVER.TOOL`; `--limits fuel=N,wall=SECS,output=BYTES,calls=N,mem=MB` stops a run with exit status 124 (limits force the tree walker); `--result-json FILE` writes `exit`, `effects_used`, `fuel_used`, `peak_mem_mb` (peak resident memory of the process; null when the host cannot say), `effect_calls` and `output_bytes`, also when a limit stopped the run; `wj mcp bind` writes typed bindings. Compiled builds refuse `std::mcp`. |
 | `wj repl` | Persistent session: `let`, `fn`, `struct`, `enum`, `impl`, `use` survive between inputs; the value of an expression is printed. An input continues on the next line until it is complete (an open bracket or string, or an unfinished expression such as `1 +`; a blank line ends one that never completes). `:history` lists the session's inputs, `!N` and `!!` evaluate one again. When the compiled build would reject an input (the `wj check` width, reference and `String`/`&str` predictions, ADR-0033) the REPL warns once and runs it anyway; predictions never refuse an input. `:reset`, `:help`, `exit`. `wj eval` splits its code at `;` and newlines outside strings and brackets, so a `;` inside a string stays. `wj run --verify` writes the interpreted output as the program prints it. |
 
 Exit status: 0 ok; 101 panic (Rust's code; message `panicked at file:line:col`, backtrace of Windjammer frames);
@@ -59,6 +59,8 @@ path.
 - Capture happens only when an error leaves a frame; the happy path has no extra work.
 
 ## Projects
+
+Working directory. An interpreted run of a project (a `wj.toml` is found above the entry) starts with the manifest directory as its working directory, wherever `wj` was started and whether or not capabilities are enforced: `fs::current_dir()` reports it, and relative paths in file, `path::` and `db::connect` calls are opened there. The capability gate decides a relative path against that same directory. A project whose `wj.toml` sets `[run] working-directory = "launch"` keeps the directory `wj` was started from instead (the operating system's, never `PWD`); the gate then decides relative paths there, and `wj check` leaves relative path literals to that run-time decision (see the book's `wj.toml` reference). A lone file without a manifest keeps the process's directory, except that `wj test --interpret` gives a lone file its own directory when the process runs outside it. Compiled builds still use the process working directory; aligning them is separate design work.
 
 **One module system.** The interpreter loads a program with the compiler's own file walker and module paths
 (`module_system::sources`, the same walker behind the compiled build) and binds every `use` with the compiler's resolver
@@ -193,7 +195,9 @@ re-derives the two facts it needs, locally and testably:
 2. *Inferred `&mut`.* Windjammer infers `&mut self`/`&mut param` from the body. `analysis.rs` scans the body (assignments,
    mutating method calls, `&mut`, calls into other mutating functions) and passes a `Value::Ref(place)` for exactly those
    parameters. Values are copy-on-write `Rc` trees, so `let b = a` is a cheap, independent copy, `.clone()` is free, and
-   mutation through a place copies only when shared.
+   mutation through a place copies only when shared. A method that writes `self`, whole (`self = value`) or a field, gets
+   the caller's place, unless it gives `self` away (`receiver.rs`: returns it, or stores it in a value or collection):
+   then the compiled receiver is an owned `self` and so is the interpreter's.
 
 **Errors map to source spans.** Statements and calls record the parser's source location; a panic prints
 `file:line:col`, the message in Rust's wording (`index out of bounds: the len is 3 but the index is 9`,
@@ -216,7 +220,7 @@ Other unimplemented built-ins (for example std modules such as `http`, `json`, `
 `interpreter/intrinsics.rs` evaluates `print/println/eprint/eprintln` (and `stdout.*`/`stderr.*` sugar, lowered by the parser),
 `panic/todo/unreachable`, `assert/assert_eq/assert_ne`, `debug(x)`, `format` and the list literal, for both the plain call and the
 deprecated `name!(..)` macro spelling (same code path; `dbg!` is `debug`, `unimplemented!`/`debug_assert*!` map onto it). A user
-function, import or local variable with an intrinsic's name shadows it. Behavior mirrors compiled Rust: stdout and stderr stay
+function, import or local variable with an intrinsic's name shadows it (a function the program declares: with the warning W0022). Behavior mirrors compiled Rust: stdout and stderr stay
 separate; panics exit 101 with Rust's text (`assertion failed: <cond>`, ``assertion `left == right` failed: <msg>\n  left: ..\n right: ..``,
 `not yet implemented: <msg>`, `internal error: entered unreachable code: <msg>`); `debug(x)` writes `[file:line:col] <expr> = <{:#?} value>`
 to stderr and returns `x`; a single message argument is printed verbatim (`println("{x}")` prints braces), several arguments are the
@@ -261,7 +265,8 @@ Findings from running the same programs through the compiled path (compiler bugs
   end, `Condvar`, `Barrier`, atomics, and the ADR-0004 surface (`spawn f(x)`/`spawn { }`, `async f(x)`, `scope { }`,
   `Task.wait()`/`.await`, `std::sync::channel()` with `send`/`recv` methods). One OS thread per task, but a baton runs
   exactly one at a time: a run is a pure function of the program and `--sched-seed`. `sleep`/timeouts use a virtual clock
-  (no real waiting); a state where every task is blocked and none waits on time is reported as a deadlock. Properly
+  (no real waiting). A task that polls a lock or an atomic gives the others a turn after 10,000 synchronization points in a
+  row, so the loop ends; a state where every task is blocked and none waits on time is reported as a deadlock. Properly
   synchronized programs print the same output under every seed (tested over 10 seeds); a check-then-act race across two lock
   acquisitions shows both outcomes across seeds (tested).
 - **Ownership and memory** (`heap.rs`, `moves.rs`, `locks.rs`, `builtins/shared.rs`): `impl Drop` at scope exit, on reassignment,

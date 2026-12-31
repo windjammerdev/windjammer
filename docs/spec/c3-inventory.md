@@ -53,7 +53,7 @@ Per file (top of the list; C/Q/D/E as above, T+other last). Every file in the li
 | `src/codegen/rust/signature_promotion.rs` and `signature_promotion/` | 26 | 7 | 9 | 0 | 9 | 1 |
 | `src/codegen/rust/function_generation_prepare/` | 26 | 9 | 15 | 2 | 0 | 0 |
 | `src/codegen/rust/generator.rs` and `generator/` | 23 | 9 | 6 | 8 | 0 | 0 |
-| `src/codegen/rust/call_signature_resolution.rs` | 23 | 1 | 6 | 2 | 13 | 1 |
+| `src/codegen/rust/call_signature_resolution.rs` and `call_signature_resolution/` | 23 | 1 | 6 | 2 | 13 | 1 |
 | `src/codegen/rust/stdlib_method_traits.rs` | 21 | 3 | 8 | 0 | 8 | 2 |
 | `src/compiler/multipass_bare_pass_demotion.rs` and `multipass_bare_pass_demotion/` | 17 | 0 | 15 | 0 | 2 | 0 |
 | `src/codegen/rust/call_expression_generation/function_call_generation.rs` | 14 | 2 | 5 | 7 | 0 | 0 |
@@ -207,7 +207,7 @@ Method, per pass: disable it, then compare four things:
 | `restore_owned_returned_formals` | nothing changed (same 14 failures, all already failing on the merged head; unit tests pass) | deleted. `bare_pass_hint_should_skip` and OWN-RETURNED already keep returned params owned. It also wrote back under the bare name |
 | `restore_owned_string_formals_stored_in_payload` | nothing changed | deleted |
 | `restore_owned_formals_for_producer_only_call_sites` (and its producer-only scan) | nothing changed | deleted (-345 lines together with the previous row) |
-| `restore_owned_field_forward_formals` | projects unchanged (incl. `field_forward_owned`, `field_forward_into_owned_struct`, `let_mut_rebind_consume`); the known failure `dogfood_engine_get_delegation_passes_borrowed_key` passes; only its 2 unit tests fail, and both start from a hand-made MutBorrowed formal | deleted with those 2 tests; the test leaves `.config/known-test-failures.txt` |
+| `restore_owned_field_forward_formals` | projects unchanged (incl. `field_forward_owned`, `field_forward_into_owned_struct`, `let_mut_rebind_consume`); the known failure `dogfood_engine_get_delegation_passes_borrowed_key` passes; only its 2 unit tests fail, and both start from a hand-made MutBorrowed formal | deleted with those 2 tests; the test leaves `.config/known-test-failures.d` |
 | `restore_pub_owned_non_copy_api_formals`, `restore_owned_formals_forwarded_to_owned_callees` | disabled together with the field-forward restore: `bug_p3781_cross_module_aging_borrows_wrong_vec_test` fails, and the known failure `dogfood_engine_get_delegation_passes_borrowed_key` passes | keep for now. The solver must express the p3781 behavior (move the `Vec`s, borrow the demoted strs) before these can go |
 
 `bare_pass_vec_reader` stays listed. The defining module emits `pub fn total(xs: Vec<int>)` owned (D-OWN-PUB), while
