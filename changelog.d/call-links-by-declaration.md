@@ -1,0 +1,2 @@
+### Fixed
+- **A call is linked to what it names, not to anything that shares its name.** A method call beside a free function of the same name (`items.remove(i)` beside `fn remove`), a closure named like a function (`let join = |a, b| ..`) and two types that declare one method name no longer change each other: no false WJ0051 or WJ0003, no compiled build that fails, and no change to an argument lost in an interpreted run. A program's own `fn min` on floats now runs in compiled builds instead of Rust's.

@@ -511,7 +511,7 @@ fn need<T>(r: Result<T, string>, stem: string) -> T {
 
 fn known_failures(args: Vec<string>) -> Vec<string> {
     let mut out: Vec<string> = Vec::new()
-    match sh("cat " + quote(flag(args, "--known", ".config/known-test-failures.txt"))) {
+    match sh("sh scripts/ci/frag_cat.sh " + quote(flag(args, "--known", ".config/known-test-failures.d"))) {
         Ok(o) => {
             for line in strings.split_lines(o.stdout) {
                 let t = strings.trim(line)

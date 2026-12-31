@@ -10,12 +10,15 @@
 use super::engine::Interpreter;
 use super::error::{semantic, unsupported, R};
 use super::int::IntTy;
+use super::preflight::UnservedKind;
 use super::value::{FloatTy, Value};
-use crate::parser::{Item, Program, Type};
+use crate::parser::{FunctionDecl, Item, Parameter, Program, Type};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// One value across the bridge. `tag`: 0 unit, 1 int, 2 float, 3 bool, 4 string (ptr/len, UTF-8).
+/// One value across the bridge. `tag`: 0 unit, 1 int, 2 float, 3 bool, 4 string (ptr/len, UTF-8). An out-parameter
+/// (`&mut x`) goes in with the scalar's current value and its tag; the shim lends Rust a pointer to a local copy and
+/// stores the result back into the same `WjVal`, which the host then writes to the variable (ADR-0023 Amendment 1).
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct WjVal {
@@ -40,15 +43,21 @@ pub enum Abi {
     Float(&'static str),
     Bool,
     Str,
+    /// `&mut int`, `*mut i32`, ...: a scalar the callee may write through its pointer.
+    OutInt(&'static str),
+    OutFloat(&'static str),
+    OutBool,
 }
 
 impl Abi {
-    fn rust(self) -> &'static str {
+    fn rust(self) -> String {
         match self {
-            Abi::Unit => "()",
-            Abi::Int(t) | Abi::Float(t) => t,
-            Abi::Bool => "bool",
-            Abi::Str => "FfiString",
+            Abi::Unit => "()".into(),
+            Abi::Int(t) | Abi::Float(t) => t.into(),
+            Abi::Bool => "bool".into(),
+            Abi::Str => "FfiString".into(),
+            Abi::OutInt(t) | Abi::OutFloat(t) => format!("*mut {}", t),
+            Abi::OutBool => "*mut bool".into(),
         }
     }
 }
@@ -68,6 +77,15 @@ pub fn abi_of(t: Option<&Type>) -> Result<Abi, String> {
         Type::Reference(inner) => {
             return match abi_of(Some(inner)) {
                 Ok(Abi::Str) => Ok(Abi::Str),
+                _ => Err(shown()),
+            }
+        }
+        // a `&T` is read-only, so only `&mut` and `*mut` carry a write back
+        Type::MutableReference(inner) | Type::RawPointer { mutable: true, pointee: inner } => {
+            return match abi_of(Some(inner)) {
+                Ok(Abi::Int(t)) => Ok(Abi::OutInt(t)),
+                Ok(Abi::Float(t)) => Ok(Abi::OutFloat(t)),
+                Ok(Abi::Bool) => Ok(Abi::OutBool),
                 _ => Err(shown()),
             }
         }
@@ -92,6 +110,14 @@ pub fn abi_of(t: Option<&Type>) -> Result<Abi, String> {
     })
 }
 
+/// The ABI of a return type: as `abi_of`, but a pointer cannot be returned yet (a returned pointer is a handle, a later step).
+pub fn ret_abi_of(t: Option<&Type>) -> Result<Abi, String> {
+    match abi_of(t)? {
+        Abi::OutInt(_) | Abi::OutFloat(_) | Abi::OutBool => Err(t.map(crate::type_display::format_wj_type).unwrap_or_default()),
+        a => Ok(a),
+    }
+}
+
 /// An `extern fn` as the bridge sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExternSig {
@@ -103,12 +129,34 @@ pub struct ExternSig {
 impl ExternSig {
     /// The signature of a declared `extern fn`; `None` when a type cannot cross the bridge (nothing can serve it by signature).
     pub(crate) fn of_def(f: &super::engine::FuncDef) -> Option<ExternSig> {
-        let params = f.params.iter().map(|p| abi_of(Some(&p.type_)).ok().map(|a| (p.name.clone(), a))).collect::<Option<Vec<_>>>()?;
-        Some(ExternSig { name: f.name.clone(), params, ret: abi_of(f.ret).ok()? })
+        Self::of_parts(&f.name, f.params, f.ret)
+    }
+
+    /// The same for a parsed declaration (before the program is loaded).
+    pub(crate) fn of_decl(d: &FunctionDecl<'_>) -> Option<ExternSig> {
+        Self::of_parts(&d.name, &d.parameters, d.return_type.as_ref())
+    }
+
+    fn of_parts(name: &str, params: &[Parameter<'_>], ret: Option<&Type>) -> Option<ExternSig> {
+        let params = params
+            .iter()
+            .map(|p| abi_of(Some(&p.type_)).ok().map(|a| (p.name.clone(), a)))
+            .collect::<Option<Vec<_>>>()?;
+        Some(ExternSig {
+            name: name.to_string(),
+            params,
+            ret: ret_abi_of(ret).ok()?,
+        })
+    }
+
+    /// Does the C library serve this extern fn: the symbol exists and the signature is one the interpreter can call.
+    /// Without an interpreter (the crate host's load check), so the libraries are opened for this one lookup.
+    pub(crate) fn in_c_library(&self) -> bool {
+        super::c_library::CLibrary::default().callable(self)
     }
 }
 
-const SUPPORTED: &str = "supported: integers, floats, bool, string";
+const SUPPORTED: &str = "supported: integers, floats, bool, string, and `&mut`/`*mut` of a scalar";
 
 /// Every `extern fn` in the programs, or an error naming the first item whose type cannot cross the bridge.
 pub fn extern_signatures(programs: &[&Program<'_>]) -> Result<Vec<ExternSig>, String> {
@@ -123,7 +171,7 @@ pub fn extern_signatures(programs: &[&Program<'_>]) -> Result<Vec<ExternSig>, St
                         })?;
                         params.push((p.name.clone(), a));
                     }
-                    let ret = abi_of(decl.return_type.as_ref()).map_err(|t| {
+                    let ret = ret_abi_of(decl.return_type.as_ref()).map_err(|t| {
                         format!("extern fn `{}`: return type `{}` cannot cross the host bridge ({})", decl.name, t, SUPPORTED)
                     })?;
                     if !out.iter().any(|s| s.name == decl.name) {
@@ -177,20 +225,43 @@ pub fn shim_source(sigs: &[ExternSig]) -> String {
                 Abi::Bool => format!("a[{}].i != 0", i),
                 Abi::Str => format!("wj_str(&a[{}])", i),
                 Abi::Unit => "()".into(),
+                Abi::OutInt(_) | Abi::OutFloat(_) | Abi::OutBool => format!("&mut o{}", i),
             })
             .collect();
+        // an out-parameter: a local the callee writes through, stored back into the argument afterwards
+        let mut pre = String::new();
+        let mut post = String::new();
+        for (i, (_, a)) in sig.params.iter().enumerate() {
+            match a {
+                Abi::OutInt(t) => {
+                    pre.push_str(&format!("    let mut o{i}: {t} = a[{i}].i as {t};\n"));
+                    post.push_str(&format!("    a[{i}].i = o{i} as i64;\n"));
+                }
+                Abi::OutFloat(t) => {
+                    pre.push_str(&format!("    let mut o{i}: {t} = a[{i}].f as {t};\n"));
+                    post.push_str(&format!("    a[{i}].f = o{i} as f64;\n"));
+                }
+                Abi::OutBool => {
+                    pre.push_str(&format!("    let mut o{i}: bool = a[{i}].i != 0;\n"));
+                    post.push_str(&format!("    a[{i}].i = o{i} as i64;\n"));
+                }
+                _ => {}
+            }
+        }
         let (tag, fields) = match sig.ret {
-            Abi::Unit => (0, "i: 0, f: 0.0, ptr: std::ptr::null(), len: 0"),
+            Abi::Unit | Abi::OutInt(_) | Abi::OutFloat(_) | Abi::OutBool => (0, "i: 0, f: 0.0, ptr: std::ptr::null(), len: 0"),
             Abi::Int(_) => (1, "i: r as i64, f: 0.0, ptr: std::ptr::null(), len: 0"),
             Abi::Float(_) => (2, "i: 0, f: r as f64, ptr: std::ptr::null(), len: 0"),
             Abi::Bool => (3, "i: r as i64, f: 0.0, ptr: std::ptr::null(), len: 0"),
             Abi::Str => (4, "i: 0, f: 0.0, ptr: r.ptr, len: r.len"),
         };
         s.push_str(&format!(
-            "#[no_mangle]\n#[allow(unused_variables, clippy::unit_arg)]\npub unsafe extern \"C\" fn __wj_shim_{name}(args: *const WjVal, n: usize, out: *mut WjVal) -> i32 {{\n    if n != {n} {{ return 1; }}\n    let a = std::slice::from_raw_parts(args, n);\n    let r = {name}({args});\n    *out = WjVal {{ tag: {tag}, {fields} }};\n    0\n}}\n",
+            "#[no_mangle]\n#[allow(unused_variables, clippy::unit_arg)]\npub unsafe extern \"C\" fn __wj_shim_{name}(args: *mut WjVal, n: usize, out: *mut WjVal) -> i32 {{\n    if n != {n} {{ return 1; }}\n    let a = std::slice::from_raw_parts_mut(args as *mut WjVal, n);\n{pre}    let r = {name}({args});\n{post}    *out = WjVal {{ tag: {tag}, {fields} }};\n    0\n}}\n",
             name = sig.name,
             n = sig.params.len(),
             args = args.join(", "),
+            pre = pre,
+            post = post,
             tag = tag,
             fields = fields,
         ));
@@ -198,7 +269,7 @@ pub fn shim_source(sigs: &[ExternSig]) -> String {
     s
 }
 
-type Shim = unsafe extern "C" fn(*const WjVal, usize, *mut WjVal) -> i32;
+type Shim = unsafe extern "C" fn(*mut WjVal, usize, *mut WjVal) -> i32;
 type Free = unsafe extern "C" fn(*mut u8, usize);
 
 /// A loaded bridge library and the signatures it provides.
@@ -241,26 +312,34 @@ impl HostLib {
 }
 
 impl Interpreter {
-    /// True when a loaded host library provides `extern fn name`.
     /// Can anything run this `extern fn`: the host bridge, the crate host, or the C library (a scalar signature whose symbol
     /// exists). The one predicate behind both the load warning and the call's trap.
     pub(crate) fn extern_served(&self, name: &str, sig: Option<&ExternSig>) -> bool {
-        self.has_host_fn(name) || self.crate_host.as_ref().is_some_and(|h| h.extern_path(name).is_some()) || sig.is_some_and(super::c_library::callable)
+        self.has_host_fn(name)
+            || self
+                .crate_host
+                .as_ref()
+                .is_some_and(|h| h.extern_path(name).is_some())
+            || sig.is_some_and(|s| self.c_library.callable(s))
     }
 
-    /// The static warning for each `extern fn` the load preflight found unserved, one line each (empty when all are served).
-    /// The run goes on (predictions warn, never refuse) and the call traps with the same `ffi.extern_fn` diagnostic if it
-    /// executes. Every loader prints it (`run_entry`, the debugger session, code mode); a machine-readable run
+    /// The static warning for each `extern fn` and each Rust crate call the load preflight found unserved, one line each (empty
+    /// when all are served). The run goes on (predictions warn, never refuse) and the call traps with the same `ffi.extern_fn`
+    /// or `deps.rust_crate` diagnostic if it executes. Every loader prints it (`run_entry`, the debugger session, code mode); a machine-readable run
     /// (`--error-format json`) keeps stderr to the trap's own report.
-    pub(crate) fn unbridged_extern_warnings(&self) -> String {
+    pub(crate) fn unserved_call_warnings(&self) -> String {
         let mut out = String::new();
-        for (name, e) in &self.unbridged_externs {
-            let at = e.span.as_ref().map(|s| format!("\n  --> {}", s)).unwrap_or_default();
-            out.push_str(&format!("warning[ffi.extern_fn]: `extern fn {name}` is not served by a host bridge, crate host or C library; the call fails if it runs{at}\n"));
+        for u in &self.unserved_calls {
+            let (name, at) = (&u.name, u.error.span.as_ref().map(|s| format!("\n  --> {}", s)).unwrap_or_default());
+            out.push_str(&match u.what {
+                UnservedKind::Extern => format!("warning[ffi.extern_fn]: `extern fn {name}` is not served by a host bridge, crate host or C library; the call fails if it runs{at}\n"),
+                UnservedKind::CrateCall => format!("warning[deps.rust_crate]: `{name}` of a Rust crate dependency is not served by the crate host; the call fails if it runs{at}\n"),
+            });
         }
         out
     }
 
+    /// True when a loaded host library provides `extern fn name`.
     pub(crate) fn has_host_fn(&self, name: &str) -> bool {
         self.host.as_ref().is_some_and(|h| h.has(name))
     }
@@ -284,19 +363,35 @@ impl Interpreter {
         }
         let mut keep: Vec<Rc<String>> = Vec::new();
         let mut vals = Vec::with_capacity(args.len());
-        for (a, (pname, abi)) in args.into_iter().zip(&sig.params) {
+        // the variable behind each out-parameter, written once the call returns
+        let mut outs: Vec<(usize, super::value::Place)> = Vec::new();
+        for (idx, (a, (pname, abi))) in args.into_iter().zip(&sig.params).enumerate() {
+            if matches!(abi, Abi::OutInt(_) | Abi::OutFloat(_) | Abi::OutBool) {
+                let Value::Ref(place) = &a else {
+                    return Err(semantic(format!("extern fn `{}`: argument `{}` must be a `&mut` place (write `&mut x`)", name, pname)));
+                };
+                let place = (**place).clone();
+                if let Some((other, _)) = outs.iter().find(|(_, o)| aliases(o, &place)) {
+                    return Err(semantic(format!(
+                        "extern fn `{}`: arguments `{}` and `{}` borrow the same variable mutably; pass distinct variables (ADR-0023 Amendment 1)",
+                        name, sig.params[*other].0, pname
+                    )));
+                }
+                outs.push((idx, place));
+            }
             let a = super::place::deref_value(a)?;
+            check_out_type(name, pname, abi, &a)?;
             let mut v = WjVal::zero();
             match (abi, &a) {
-                (Abi::Int(_), Value::Int(n, _)) => {
+                (Abi::Int(_) | Abi::OutInt(_), Value::Int(n, _)) => {
                     v.tag = 1;
                     v.i = *n as i64;
                 }
-                (Abi::Float(_), Value::Float(x, _)) => {
+                (Abi::Float(_) | Abi::OutFloat(_), Value::Float(x, _)) => {
                     v.tag = 2;
                     v.f = *x;
                 }
-                (Abi::Bool, Value::Bool(b)) => {
+                (Abi::Bool | Abi::OutBool, Value::Bool(b)) => {
                     v.tag = 3;
                     v.i = *b as i64;
                 }
@@ -312,13 +407,25 @@ impl Interpreter {
         }
         let mut out = WjVal::zero();
         // SAFETY: the shim reads `vals.len()` values (strings borrowed from `keep`, alive here) and writes `out`.
-        let rc = unsafe { shim(vals.as_ptr(), vals.len(), &mut out) };
+        let rc = unsafe { shim(vals.as_mut_ptr(), vals.len(), &mut out) };
         drop(keep);
         if rc != 0 {
             return Err(semantic(format!("host bridge rejected the call to `{}`", name)));
         }
+        for (idx, place) in outs {
+            let (v, kept) = (&vals[idx], &sig.params[idx].1);
+            let new = match kept {
+                Abi::OutInt(t) => {
+                    let ty = int_ty(t);
+                    Value::Int(ty.wrap(v.i as i128), ty)
+                }
+                Abi::OutFloat(t) => Value::Float(v.f, if *t == "f32" { FloatTy::F32 } else { FloatTy::F64 }),
+                _ => Value::Bool(v.i != 0),
+            };
+            place.write(new)?;
+        }
         Ok(match sig.ret {
-            Abi::Unit => Value::Unit,
+            Abi::Unit | Abi::OutInt(_) | Abi::OutFloat(_) | Abi::OutBool => Value::Unit,
             Abi::Int(t) => Value::Int(out.i as i128, int_ty(t)),
             Abi::Float(t) => Value::Float(out.f, if t == "f32" { FloatTy::F32 } else { FloatTy::F64 }),
             Abi::Bool => Value::Bool(out.i != 0),
@@ -330,6 +437,29 @@ impl Interpreter {
             }
         })
     }
+}
+
+/// An out-parameter writes back into the caller's variable, so that variable must already have the declared type.
+fn check_out_type(name: &str, pname: &str, abi: &Abi, a: &Value) -> R<()> {
+    match (abi, a) {
+        (Abi::OutInt(t), Value::Int(_, ty)) if *ty != IntTy::Lit && *ty != int_ty(t) => Err(semantic(format!(
+            "extern fn `{}`: argument `{}` is a {} variable but the parameter is `&mut {}`; declare the variable as {}",
+            name, pname, ty.name(), t, t
+        ))),
+        (Abi::OutFloat(t), Value::Float(_, fty)) if *fty != FloatTy::Lit && *fty != if *t == "f32" { FloatTy::F32 } else { FloatTy::F64 } => Err(semantic(format!(
+            "extern fn `{}`: argument `{}` is a float variable of another width than the parameter `&mut {}`; declare the variable as {}",
+            name, pname, t, t
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Two `&mut` places overlap when they share a variable and one path is a prefix of the other.
+fn aliases(a: &super::value::Place, b: &super::value::Place) -> bool {
+    if !Rc::ptr_eq(&a.slot, &b.slot) {
+        return false;
+    }
+    a.path.iter().zip(&b.path).all(|(x, y)| format!("{:?}", x) == format!("{:?}", y))
 }
 
 fn int_ty(t: &str) -> IntTy {
@@ -350,6 +480,7 @@ fn int_ty(t: &str) -> IntTy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parser::Type;
 
     #[test]
     fn shims_mirror_the_compiled_extern_signatures() {
@@ -361,6 +492,61 @@ mod tests {
         assert!(s.contains("fn add(a: i64, b: i64) -> i64;"), "{s}");
         assert!(s.contains("fn greet(n: FfiString) -> FfiString;"), "{s}");
         assert!(s.contains("pub unsafe extern \"C\" fn __wj_shim_greet"));
+    }
+
+    #[test]
+    fn a_mut_scalar_is_an_out_parameter_the_shim_writes_back() {
+        let sigs = vec![ExternSig { name: "bump".into(), params: vec![("n".into(), Abi::OutInt("i32")), ("by".into(), Abi::Int("i32"))], ret: Abi::Unit }];
+        let s = shim_source(&sigs);
+        assert!(s.contains("fn bump(n: *mut i32, by: i32);"), "{s}");
+        assert!(s.contains("let mut o0: i32 = a[0].i as i32;"), "{s}");
+        assert!(s.contains("bump(&mut o0, a[1].i as i32)"), "{s}");
+        assert!(s.contains("a[0].i = o0 as i64;"), "{s}");
+    }
+
+    #[test]
+    fn mut_and_raw_mut_scalars_map_to_out_abis_and_shared_refs_do_not() {
+        let i = Box::new(Type::Int32);
+        assert_eq!(abi_of(Some(&Type::MutableReference(i.clone()))), Ok(Abi::OutInt("i32")));
+        assert_eq!(abi_of(Some(&Type::RawPointer { mutable: true, pointee: i.clone() })), Ok(Abi::OutInt("i32")));
+        assert!(abi_of(Some(&Type::Reference(i))).is_err());
+    }
+
+    #[test]
+    fn a_pointer_return_type_is_refused() {
+        let t = Type::MutableReference(Box::new(Type::Int32));
+        assert!(ret_abi_of(Some(&t)).is_err());
+        assert!(ret_abi_of(Some(&Type::RawPointer { mutable: true, pointee: Box::new(Type::Int32) })).is_err());
+        assert_eq!(ret_abi_of(Some(&Type::Int32)), Ok(Abi::Int("i32")));
+    }
+
+    #[test]
+    fn a_pointer_return_type_names_the_function() {
+        let src = "extern fn give(n: int) -> &mut i32\nfn main() {}\n";
+        let p = super::super::loader::parse_source(src, "t.wj").unwrap();
+        let e = extern_signatures(&[&p]).unwrap_err();
+        assert!(e.contains("extern fn `give`: return type"), "{e}");
+    }
+
+    #[test]
+    fn an_int_variable_is_refused_for_a_narrower_out_parameter() {
+        let e = check_out_type("bump", "n", &Abi::OutInt("i32"), &Value::Int(5, IntTy::I64)).unwrap_err();
+        assert!(format!("{e:?}").contains("declare the variable as i32"), "{e:?}");
+        assert!(check_out_type("bump", "n", &Abi::OutInt("i32"), &Value::Int(5, IntTy::I32)).is_ok());
+        assert!(check_out_type("bump", "n", &Abi::OutInt("i32"), &Value::Int(5, IntTy::Lit)).is_ok());
+        assert!(check_out_type("halve", "x", &Abi::OutFloat("f32"), &Value::Float(1.0, FloatTy::F64)).is_err());
+    }
+
+    #[test]
+    fn two_borrows_of_one_variable_alias_and_distinct_variables_do_not() {
+        use super::super::value::{Place, Proj};
+        use std::cell::RefCell;
+        let slot = Rc::new(RefCell::new(Value::Unit));
+        let at = |slot: &Rc<RefCell<Value>>, path: Vec<Proj>| Place { slot: slot.clone(), path, guard: None };
+        assert!(aliases(&at(&slot, vec![]), &at(&slot, vec![])));
+        assert!(aliases(&at(&slot, vec![]), &at(&slot, vec![Proj::Field("a".into())])));
+        assert!(!aliases(&at(&slot, vec![Proj::Field("a".into())]), &at(&slot, vec![Proj::Field("b".into())])));
+        assert!(!aliases(&at(&slot, vec![]), &at(&Rc::new(RefCell::new(Value::Unit)), vec![])));
     }
 
     #[test]

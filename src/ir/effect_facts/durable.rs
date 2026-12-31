@@ -53,7 +53,10 @@ pub struct DurableFacts {
 pub fn step_callee(e: &Expression<'_>) -> String {
     match e {
         Expression::Call { function, .. } => match &**function {
-            Expression::Identifier { name, .. } => name.clone(),
+            // a journal knows a std function by one name, `fs::write`, however the program imports it
+            Expression::Identifier { name, .. } => {
+                name.strip_prefix("std::").unwrap_or(name).to_string()
+            }
             _ => "<expr>".to_string(),
         },
         Expression::MethodCall { method, .. } => method.clone(),

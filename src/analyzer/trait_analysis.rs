@@ -79,20 +79,46 @@ impl<'ast> Analyzer<'ast> {
         };
         let mut raised = Vec::new();
         for item in &program.items {
-            let Item::Impl { block, .. } = item else { continue };
-            let Some(trait_name) = block.trait_name.as_deref() else { continue };
-            let key = trait_name.rsplit("::").next().unwrap_or(trait_name);
-            let Some(methods) = self.analyzed_trait_methods.get(trait_name).or_else(|| self.analyzed_trait_methods.get(key)) else { continue };
+            let Item::Impl { block, .. } = item else {
+                continue;
+            };
+            let Some(trait_name) = block.trait_name.as_deref() else {
+                continue;
+            };
+            let key = self.trait_key(trait_name);
+            let trait_name = if self.builtin_trait(trait_name).is_some() {
+                key
+            } else {
+                trait_name
+            };
+            let Some(methods) = self.trait_methods(trait_name) else {
+                continue;
+            };
             for func in &block.functions {
-                let Some(trait_fn) = methods.get(&func.name) else { continue };
+                let Some(trait_fn) = methods.get(&func.name) else {
+                    continue;
+                };
                 let trait_params = trait_fn.decl.parameters.iter().filter(|p| p.name != "self");
-                for (trait_param, impl_param) in trait_params.zip(func.parameters.iter().filter(|p| p.name != "self")) {
+                for (trait_param, impl_param) in
+                    trait_params.zip(func.parameters.iter().filter(|p| p.name != "self"))
+                {
                     if by_value(trait_param)
                         && by_value(impl_param)
-                        && trait_fn.inferred_ownership.get(&trait_param.name) != Some(&OwnershipMode::MutBorrowed)
-                        && self.is_mutated_in_place(&impl_param.name, &func.body, registry, Some(&impl_param.type_))
+                        && trait_fn.inferred_ownership.get(&trait_param.name)
+                            != Some(&OwnershipMode::MutBorrowed)
+                        && self.is_mutated_in_place(
+                            &impl_param.name,
+                            &func.body,
+                            registry,
+                            Some(&impl_param.type_),
+                        )
                     {
-                        raised.push((trait_name.to_string(), key.to_string(), func.name.clone(), trait_param.name.clone()));
+                        raised.push((
+                            trait_name.to_string(),
+                            key.to_string(),
+                            func.name.clone(),
+                            trait_param.name.clone(),
+                        ));
                     }
                 }
             }
@@ -153,6 +179,7 @@ impl<'ast> Analyzer<'ast> {
     ) -> Result<(), String> {
         use std::collections::HashMap;
 
+        self.enter_file(program);
         self.raise_trait_receivers_written_by_impls(program, registry);
 
         // Step 1: Collect all trait implementations WITH their impl blocks
@@ -166,8 +193,11 @@ impl<'ast> Analyzer<'ast> {
             } = item
             {
                 if let Some(trait_name) = &impl_block.trait_name {
+                    let trait_name = self
+                        .builtin_trait(trait_name)
+                        .map_or(trait_name.as_str(), |t| t.rust_path());
                     trait_impls
-                        .entry(trait_name.clone())
+                        .entry(trait_name.to_string())
                         .or_default()
                         .push(impl_block.clone());
                 }
@@ -176,16 +206,8 @@ impl<'ast> Analyzer<'ast> {
 
         // Step 2: For each trait, analyze ALL implementations and determine most permissive signature
         for (trait_name, impl_blocks) in trait_impls {
-            let trait_methods_opt = self
-                .analyzed_trait_methods
-                .get(&trait_name)
-                .cloned()
-                .or_else(|| {
-                    trait_name
-                        .rfind("::")
-                        .map(|i| trait_name[i + 2..].to_string())
-                        .and_then(|short| self.analyzed_trait_methods.get(&short).cloned())
-                });
+            let trait_methods_opt = self.trait_methods(&trait_name).cloned();
+            let builtin = self.builtin_trait(&trait_name);
 
             if let Some(trait_methods) = trait_methods_opt {
                 let mut updated_methods = HashMap::new();
@@ -204,10 +226,7 @@ impl<'ast> Analyzer<'ast> {
                         continue;
                     }
 
-                    let trait_lookup_key = trait_name
-                        .rfind("::")
-                        .map(|i| &trait_name[i + 2..])
-                        .unwrap_or(trait_name.as_str());
+                    let trait_lookup_key = self.trait_key(&trait_name);
 
                     let trait_method_returns_self = self
                         .trait_definitions
@@ -297,7 +316,7 @@ impl<'ast> Analyzer<'ast> {
                 // so `analyzed_trait_methods.get("GameLoop")` and `.get("crate::GameLoop")` stay in sync.
                 self.analyzed_trait_methods
                     .insert(trait_name.clone(), updated_methods.clone());
-                if let Some(pos) = trait_name.rfind("::") {
+                if let Some(pos) = trait_name.rfind("::").filter(|_| builtin.is_none()) {
                     let short = trait_name[pos + 2..].to_string();
                     if short != trait_name {
                         self.analyzed_trait_methods.insert(short, updated_methods);

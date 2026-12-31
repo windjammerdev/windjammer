@@ -54,10 +54,17 @@ pub struct RuntimeError {
     pub message: String,
     pub span: Option<Span>,
     pub backtrace: Vec<Frame>,
-    /// Bindings of the innermost user frame at the failure (`failure_locals.rs`); empty with `--no-locals`.
-    pub locals: Vec<Local>,
+    /// Bindings of the innermost user frame at the failure (`failure_locals.rs`); none with `--no-locals`. Boxed: only
+    /// a failure that reached a user frame has them, and every `Result<_, RuntimeError>` carries the field.
+    failure_locals: Option<Box<FailureLocals>>,
+}
+
+/// The bindings an error captured from its failing frame.
+#[derive(Debug, Clone)]
+struct FailureLocals {
+    shown: Vec<Local>,
     /// Bindings that did not fit under the cap.
-    pub locals_omitted: usize,
+    omitted: usize,
 }
 
 impl RuntimeError {
@@ -80,9 +87,27 @@ impl RuntimeError {
             message: message.into(),
             span: None,
             backtrace: Vec::new(),
-            locals: Vec::new(),
-            locals_omitted: 0,
+            failure_locals: None,
         }
+    }
+
+    /// Bindings of the innermost user frame at the failure; empty when none were captured.
+    pub fn locals(&self) -> &[Local] {
+        self.failure_locals.as_deref().map_or(&[], |l| &l.shown)
+    }
+
+    /// Bindings that did not fit under the cap.
+    pub fn locals_omitted(&self) -> usize {
+        self.failure_locals.as_deref().map_or(0, |l| l.omitted)
+    }
+
+    /// Records the failing frame's bindings (`omitted` more did not fit under the cap).
+    pub fn set_locals(&mut self, shown: Vec<Local>, omitted: usize) {
+        self.failure_locals = if shown.is_empty() && omitted == 0 {
+            None
+        } else {
+            Some(Box::new(FailureLocals { shown, omitted }))
+        };
     }
 
     /// Rust-style rendering: `panicked at file:line:col:` + message + backtrace.
@@ -136,13 +161,13 @@ impl RuntimeError {
                     None => out.push_str(&format!("\n  {i}: `{name}`")),
                 }
             }
-            if !self.locals.is_empty() {
+            if !self.locals().is_empty() {
                 out.push_str(&format!("\nlocals in `{}`:", self.backtrace[0].function));
-                for l in &self.locals {
+                for l in self.locals() {
                     out.push_str(&format!("\n  {} = {}", l.name, l.value));
                 }
-                if self.locals_omitted > 0 {
-                    out.push_str(&format!("\n  .. and {} more", self.locals_omitted));
+                if self.locals_omitted() > 0 {
+                    out.push_str(&format!("\n  .. and {} more", self.locals_omitted()));
                 }
             }
         }

@@ -231,6 +231,47 @@ pub fn name_matches(pat: &str, name: &str) -> bool {
     }
 }
 
+/// What one call of SQLite's authorizer (`sqlite3_set_authorizer`) asks of the capability gate.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SqlFileUse<'a> {
+    /// The statement opens no file the program names.
+    Free,
+    /// The statement opens this database file (relative names are relative to the process's directory).
+    Write(&'a str),
+    /// The statement names a file in a form the gate cannot decide before SQLite opens it.
+    Refused,
+}
+
+/// A statement that opens another database file asks the gate for that file, as `db::connect` does for its own:
+/// `ATTACH` names it, and so does `VACUUM INTO`, which attaches its target. SQLite passes the name only when it is a
+/// literal; one it learns as the statement runs (a bound parameter, an expression) and a `file:` URI (SQLite decodes
+/// it again) are refused. `''` (a temporary database) and `:memory:` open no file the program names. Setting the
+/// `temp_store_directory` or `data_store_directory` pragma, which moves where SQLite writes, is refused.
+/// `action`, `arg1` and `arg2` are the callback's action code and first two arguments.
+pub(crate) fn sqlite_statement_use<'a>(
+    action: i32,
+    arg1: Option<&'a str>,
+    arg2: Option<&'a str>,
+) -> SqlFileUse<'a> {
+    // SQLITE_PRAGMA and SQLITE_ATTACH (sqlite3.h); caps_core uses only std
+    const PRAGMA: i32 = 19;
+    const ATTACH: i32 = 24;
+    match (action, arg1) {
+        (ATTACH, None) => SqlFileUse::Refused,
+        (ATTACH, Some("" | ":memory:")) => SqlFileUse::Free,
+        (ATTACH, Some(name)) if name.starts_with("file:") => SqlFileUse::Refused,
+        (ATTACH, Some(name)) => SqlFileUse::Write(name),
+        (PRAGMA, Some(p))
+            if arg2.is_some()
+                && (p.eq_ignore_ascii_case("temp_store_directory")
+                    || p.eq_ignore_ascii_case("data_store_directory")) =>
+        {
+            SqlFileUse::Refused
+        }
+        _ => SqlFileUse::Free,
+    }
+}
+
 /// Is `program` a path rather than a bare name that is looked up on PATH? `\` and `:` count on every OS: on Windows
 /// `git\..\..\cmd.exe` and `C:cmd.exe` are paths, and a grant must decide the same way wherever it is checked. Elsewhere
 /// this can only deny more (a glob such as `git*` no longer covers a file name with a backslash or a colon in it).
@@ -465,6 +506,35 @@ mod tests {
         for name in ["git", "git.exe", "git status", ""] {
             assert!(!is_program_path(name), "{name}");
         }
+    }
+
+    #[test]
+    fn sqlite_statements_that_open_a_file_ask_for_it() {
+        use SqlFileUse::*;
+        assert_eq!(
+            sqlite_statement_use(24, Some("../x.db"), None),
+            Write("../x.db")
+        );
+        assert_eq!(sqlite_statement_use(24, None, None), Refused);
+        assert_eq!(
+            sqlite_statement_use(24, Some("file:../x.db"), None),
+            Refused
+        );
+        assert_eq!(sqlite_statement_use(24, Some(""), None), Free);
+        assert_eq!(sqlite_statement_use(24, Some(":memory:"), None), Free);
+        assert_eq!(
+            sqlite_statement_use(19, Some("TEMP_STORE_DIRECTORY"), Some("/tmp")),
+            Refused
+        );
+        assert_eq!(
+            sqlite_statement_use(19, Some("temp_store_directory"), None),
+            Free
+        );
+        assert_eq!(
+            sqlite_statement_use(19, Some("journal_mode"), Some("wal")),
+            Free
+        );
+        assert_eq!(sqlite_statement_use(18, Some("t"), None), Free);
     }
 }
 

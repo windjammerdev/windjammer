@@ -1,5 +1,5 @@
 # std_onebody_gate baseline: every std function that still has a runtime body AND an interpreter native with logic.
-# `key | size` (interpreter + runtime body significant tokens; class7 rows count methods / names). Only goes down; target 0. Regenerate: WJ_ECOSYSTEM=DIR wj run --interpret scripts/wj/std_onebody_gate.wj --write
+# `key | size` (interpreter + runtime body significant tokens; class7 rows count methods / names). Only goes down; target 0. Regenerate: wj run --interpret scripts/wj/std_onebody_gate.wj --write
 CliMatches.get | 122
 CliMatches.get_many | 119
 CliMatches.is_present | 114
@@ -81,8 +81,6 @@ crypto::hash_password_argon2id | 149
 crypto::password_hash_is_argon2id | 44
 crypto::verify_hmac_sha256 | 202
 crypto::verify_password | 216
-csv::parse | 120
-csv::write | 100
 encoding::base64_decode | 84
 encoding::base64_decode_string | 131
 encoding::base64_encode | 51
@@ -93,23 +91,21 @@ encoding::hex_decode | 111
 encoding::hex_decode_string | 125
 encoding::hex_encode | 56
 encoding::hex_encode_string | 43
-encoding::utf8_decode | 84 | t-f1c58a
-env::temp_dir | 48 | t-e58f17
 http::request | 116
 http::serve | 149
 http::serve_fn | 134
 http::server_serve | 370
 json::array | 35
-json::as_bool | 54 | t-e24c1b
-json::as_f64 | 54 | t-e24c1b
-json::as_i64 | 64 | t-e24c1b
-json::as_str | 59 | t-e24c1b
+json::as_bool | 50
+json::as_f64 | 50
+json::as_i64 | 60
+json::as_str | 55
 json::boolean | 48
-json::get | 87 | t-e24c1b
-json::get_index | 84 | t-e24c1b
-json::is_empty | 89 | t-e24c1b
-json::keys | 90 | t-e24c1b
-json::len | 110
+json::get | 69
+json::get_index | 66
+json::is_empty | 87
+json::keys | 82
+json::len | 108
 json::null | 29
 json::number_i64 | 45
 json::object | 40

@@ -236,6 +236,7 @@ pub fn answer(it: &mut Interpreter, path: &str, args: Vec<Value>) -> Result<Valu
         "env::current_dir" => Value::ok(Value::str(w.fs.cwd().to_string())),
         "env::temp_dir" => Value::str(w.tmp.clone()),
         "process::pid" => Value::Int(4242, IntTy::I64),
+        "io::is_terminal" => Value::Bool(false),
         "env::var" => match w.env.get(&a0) {
             Some(v) => Value::ok(Value::str(v.clone())),
             None => err_str("environment variable not found"),
@@ -257,6 +258,8 @@ pub fn answer(it: &mut Interpreter, path: &str, args: Vec<Value>) -> Result<Valu
         // programs do not exist: every sink the table marks as a process use answers with ENOENT
         _ if sinks::lookup(&op).is_some_and(|uses| uses.iter().any(|u| u.effect == crate::ir::effect_facts::kind::EffectKind::Process)) => err_str(ENOENT),
         "io::read_line" | "io::read_to_string" => Value::ok(Value::str("")),
+        "io::read_all" => Value::ok(Value::vec(vec![])),
+        "io::read_lines" => Value::vec(vec![]),
         "log::init" | "log::init_with_level" => Value::Unit,
         "crypto::hash_password" | "crypto::hash_password_with_cost" => {
             let mut salt = [0u8; 16];

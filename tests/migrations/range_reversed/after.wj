@@ -1,0 +1,29 @@
+struct Deck {
+    top: int,
+}
+
+impl Deck {
+    fn reversed(self) -> int {
+        0 - self.top
+    }
+}
+
+fn countdown(n: int) -> Vec<int> {
+    let mut out = []
+    for i in (0..n).rev() {
+        out.push(i)
+    }
+    for i in (1..=n).rev() {
+        out.push(i)
+    }
+    out
+}
+
+fn main() {
+    for x in countdown(3) {
+        println("${x}")
+    }
+    // another receiver keeps its own `reversed`
+    let back = Deck { top: 2 }.reversed()
+    println("${back}")
+}

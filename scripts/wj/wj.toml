@@ -25,8 +25,14 @@ fs.write = ["./**", "../../**", "/tmp/**", "$TMP/**", "../../tests/check_negativ
 # `cargo_audit_gate.wj` runs `cargo-audit audit` itself, not `cargo audit`: a `.cargo/config.toml` [alias] cannot shadow it
 process = ["bash", "cargo", "cargo-audit", "sh", "git"]
 env.read = ["*"]
+# every script starts in the directory it was launched from (`PWD`), because the interpreter anchors relative paths at this manifest directory instead
 # ci.wj selftest hc1 points GIT_CONFIG_GLOBAL at a hostile config around one gate call (the gates must ignore it)
-env.write = ["GIT_CONFIG_GLOBAL"]
+env.write = ["GIT_CONFIG_GLOBAL", "cwd"]
+
+# A relative path in a script (an argument such as `changelog.d`, an `--out` default) means the directory the script was
+# launched from, normally the repository root, not this directory.
+[run]
+working-directory = "launch"
 
 # Packages get their own, narrower grants.
 [capabilities.dependencies.wj_fs_walk]

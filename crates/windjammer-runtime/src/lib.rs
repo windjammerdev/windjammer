@@ -60,6 +60,8 @@ pub mod compress;
 #[cfg(feature = "yaml")]
 pub mod config;
 #[cfg(feature = "csv")]
+mod csv_core;
+#[cfg(feature = "csv")]
 pub mod csv_mod;
 #[cfg(feature = "db")]
 pub mod db;
@@ -72,6 +74,10 @@ pub mod enumerable;
 pub mod env;
 pub mod ffi;
 pub mod fixtures;
+pub mod float_sum;
+/// The name the enumerable runtime uses for `float_sum` (generated crates inline it as `mod wj_float_sum`).
+#[doc(hidden)]
+pub use float_sum as wj_float_sum;
 pub mod io;
 #[cfg(feature = "log")]
 pub mod log_mod;
@@ -90,6 +96,7 @@ pub mod random;
 pub mod regex_mod;
 pub mod setup_teardown;
 pub mod strings;
+mod strings_core;
 #[cfg(feature = "base")]
 pub mod subprocess;
 pub mod sync;

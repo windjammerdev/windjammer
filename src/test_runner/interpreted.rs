@@ -16,13 +16,13 @@ use std::path::Path;
 /// when its name or display path contains the filter). Each test's project is the nearest `wj.toml` at or above its
 /// file (`layout_detect::manifest_root_of`, as the compiled harness marks it); a file under no manifest uses
 /// `fallback_dir`, the layout root of the path given to `wj test`.
-pub(crate) fn specs_for(discovery: &Discovery, filter: Option<&str>, fallback_dir: &Path) -> Vec<TestSpec> {
+pub(super) fn specs_for(discovery: &Discovery, filter: Option<&str>, fallback_dir: &Path) -> Vec<TestSpec> {
     let mut projects: std::collections::HashMap<std::path::PathBuf, std::path::PathBuf> = std::collections::HashMap::new();
     let mut sites: std::collections::HashMap<std::path::PathBuf, Vec<(std::path::PathBuf, usize, usize)>> = std::collections::HashMap::new();
     select_files(&discovery.files, filter)
         .into_iter()
         .flat_map(|f| f.tests.iter())
-        .filter(|t| filter.is_none_or(|p| t.name.contains(p) || t.display_name().contains(p)))
+        .filter(|t| super::test_matches(t, filter))
         .map(|t| TestSpec {
             file: t.file.clone(),
             name: t.name.clone(),
@@ -50,9 +50,13 @@ pub use super::test_api::discover_specs;
 /// for the project's Rust crate calls (ADR-0031), built by the caller (`cli::crate_host_build::host_for_path`). `switches`: the interpreter switches of `wj run`
 /// (`--jit-debug`, `--for-mut-lower`, `--jit-inline-step`), applied to every test's interpreter.
 /// `timeout`: `--timeout`, a test still running after it stops the run, naming the test and its file.
+/// `limits`: `--limits`, the resource limits each test runs under; a test that exceeds one ends the run with status 124.
+/// `reaching`: `--reaching NAME`, run (or list) only the tests that reach a definition named `NAME`.
+/// `whole_check`: the whole `wj check` over one program of the run, injected by the caller (`cli::check::require_clean_program`).
 pub fn run_interpreted(
     path: Option<&Path>,
     filter: Option<&str>,
+    reaching: Option<&str>,
     list: bool,
     allow_empty: bool,
     json: bool,
@@ -60,27 +64,36 @@ pub fn run_interpreted(
     crates: Option<crate::interpreter::crate_host::CrateHost>,
     switches: crate::interpreter::runner::JitSwitches,
     timeout: Option<std::time::Duration>,
+    limits: Option<crate::interpreter::limits::LimitSpec>,
+    whole_check: &dyn Fn(&crate::check::Program) -> Result<()>,
 ) -> Result<()> {
     let test_dir = path.unwrap_or_else(|| Path::new("."));
     if !test_dir.exists() {
         anyhow::bail!("Test path does not exist: {:?}", test_dir);
     }
-    let discovery = test_discovery::discover(test_dir)?;
+    let mut discovery = test_discovery::discover(test_dir)?;
     // a file that does not parse is skipped and reported; the other files' tests still run, and the run still ends
     // non-zero (`finish`), so a skipped file can never turn the result silently green
     let skipped = discovery.error_summary_opt();
     if let Some(s) = &skipped {
         eprint!("warning: skipped, {s}");
     }
+    let discovered = discovery.test_count();
+    if let Some(name) = reaching {
+        super::keep_reaching(&mut discovery, name)?;
+    }
     if list {
         super::print_listing(&discovery, json);
         return finish(&skipped, 0);
     }
-    if discovery.test_count() == 0 {
+    if discovered == 0 {
         if skipped.is_some() {
             return finish(&skipped, 0);
         }
         return super::report_no_tests(test_dir, allow_empty, json);
+    }
+    if let (Some(name), 0) = (reaching, discovery.test_count()) {
+        return super::report_none_reaching(name, discovered, allow_empty).and_then(|()| finish(&skipped, 0));
     }
     // a test's project is its own nearest manifest; the path given to `wj test` decides only for files under none
     // (`layout_detect::find_project_root`, like the compiled run)
@@ -98,8 +111,11 @@ pub fn run_interpreted(
         );
     }
     // what stops the compiled tests before code is generated stops the interpreted ones before any runs
-    crate::check::build_gates::stop_tests(specs.iter().map(|s| s.file.as_path()))?;
-    let (mut results, timed_out) = crate::interpreter::runner::run_specs_watched(specs, sim, crates, switches, timeout, json);
+    // `whole_check` is the caller's whole `wj check` over each program (the CLI layer owns it; the runner stays below it)
+    crate::check::build_gates::check_tests(specs.iter().map(|s| s.file.as_path()), whole_check)?;
+    let (mut results, timed_out) = crate::interpreter::runner::run_specs_watched(specs, sim, crates, switches, timeout, json, limits);
+    // a test that ran past `--limits` failed (the others ran too): the run exits as `wj run --limits` does, at the end
+    let limit_hit = results.iter().any(|r| r.limit.is_some());
     // the stopped test is reported as the timeout, not as an ordinary failure
     if let Some(t) = &timed_out {
         if results.last().is_some_and(|r| r.name == t.name && r.file == t.file && !r.passed) {
@@ -110,7 +126,7 @@ pub fn run_interpreted(
         let failed = results.iter().filter(|r| !r.passed).count();
         let tests: Vec<_> = results
             .iter()
-            .map(|r| serde_json::json!({ "file": r.file.display().to_string(), "name": r.name, "passed": r.passed, "message": r.message }))
+            .map(|r| serde_json::json!({ "file": r.file.display().to_string(), "name": r.name, "passed": r.passed, "message": r.message, "limit": r.limit }))
             .collect();
         let mut doc = serde_json::json!({
             "mode": "interpreted",
@@ -131,6 +147,10 @@ pub fn run_interpreted(
             report_skipped(&skipped);
             std::process::exit(crate::interpreter::test_watchdog::TIMEOUT_EXIT);
         }
+        if limit_hit {
+            report_skipped(&skipped);
+            std::process::exit(crate::interpreter::test_watchdog::TIMEOUT_EXIT);
+        }
         return finish(&skipped, if failed > 0 { 1 } else { 0 });
     }
     if let Some(t) = &timed_out {
@@ -139,6 +159,10 @@ pub fn run_interpreted(
     let code = crate::interpreter::runner::report_tests_timed_out(&results, timed_out.is_some());
     if let Some(t) = &timed_out {
         eprintln!("{}", t.error);
+        report_skipped(&skipped);
+        std::process::exit(crate::interpreter::test_watchdog::TIMEOUT_EXIT);
+    }
+    if limit_hit {
         report_skipped(&skipped);
         std::process::exit(crate::interpreter::test_watchdog::TIMEOUT_EXIT);
     }

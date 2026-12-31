@@ -1,0 +1,21 @@
+// More vectors of vectors in one loop than machine code keeps views for: the ones past the last view use the helpers,
+// which read and write them without a table of their own.
+fn main() {
+    let g0: Vec<Vec<f64>> = [[1.0, 2.0], [3.0, 4.0]]
+    let g1: Vec<Vec<f64>> = [[1.5, 2.5], [3.5, 4.5]]
+    let g2: Vec<Vec<f64>> = [[0.25, 0.5], [0.75, 1.0]]
+    let g3: Vec<Vec<f64>> = [[2.0, 4.0], [6.0, 8.0]]
+    let g4: Vec<Vec<f64>> = [[10.0, 20.0], [30.0, 40.0]]
+    let g5: Vec<Vec<f64>> = [[0.5, 1.5], [2.5, 3.5]]
+    let mut g6: Vec<Vec<f64>> = [[7.0, 8.0], [9.0, 10.0]]
+    let mut g7: Vec<Vec<f64>> = [[11.0, 12.0], [13.0, 14.0]]
+    let mut s = 0.0
+    let mut i = 0
+    while i < 2 {
+        s += g0[i][0] + g1[i][1] + g2[i][0] + g3[i][1] + g4[i][0] + g5[i][1] + g6[i][0] + g7[i][1]
+        g6[i][1] = s
+        g7[i][0] = g6[i][1] + 1.0
+        i += 1
+    }
+    println("${s} ${g6[0][1]} ${g6[1][1]} ${g7[0][0]} ${g7[1][0]}")
+}

@@ -27,15 +27,17 @@ impl<'ast> Analyzer<'ast> {
                 if self.copy_structs.contains(name) {
                     return true;
                 }
-                if name
-                    .split("::")
-                    .last()
-                    .is_some_and(|base| self.copy_structs.contains(base))
+                if self
+                    .copy_structs
+                    .contains(crate::type_classification::program_type_name(name))
                 {
                     return true;
                 }
-                crate::type_classification::is_copy_primitive(name)
-                    || crate::type_classification::is_known_copy_aggregate(name)
+                // A struct the program declares is what its declaration says; the name is a hint only for one it doesn't.
+                match self.lookup_struct_fields_for_type(name) {
+                    Some(fields) if !fields.is_empty() => fields.values().all(|t| self.is_copy_type(t)),
+                    _ => crate::type_classification::is_copy_primitive(name) || crate::type_classification::is_known_copy_aggregate(name),
+                }
             }
             _ => false,
         }

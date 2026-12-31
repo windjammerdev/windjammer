@@ -57,7 +57,7 @@ impl<'ast> CodeGenerator<'ast> {
                     || self.inferred_mut_borrowed_params.contains(name)
                     || self.identifier_already_mut_ref(name)
             } else {
-                false
+                self.is_map_entry(target)
             };
 
             if needs_deref {
@@ -185,13 +185,7 @@ impl<'ast> CodeGenerator<'ast> {
                             && !already_target_cast
                             && !Self::compound_rhs_is_untyped_int_literal(value, &value_str)
                         {
-                            if matches!(value, Expression::Binary { .. })
-                                || matches!(value, Expression::Call { .. })
-                            {
-                                value_str = format!("({value_str}) as {cast}");
-                            } else {
-                                value_str = format!("{value_str} as {cast}");
-                            }
+                            value_str = self.cast_to_counter(value, &value_str, cast, target);
                         }
                     }
                 }
@@ -234,9 +228,7 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
 
-            output.push_str(&value_str);
-            output.push_str(";\n");
-            return output;
+            return self.finish_compound_write(output, target, value, &value_str);
         }
 
         if let Expression::Binary {
@@ -305,7 +297,7 @@ impl<'ast> CodeGenerator<'ast> {
                             || self.inferred_mut_borrowed_params.contains(name)
                             || self.identifier_already_mut_ref(name)
                     } else {
-                        false
+                        self.is_map_entry(target)
                     };
 
                     if needs_deref {
@@ -430,13 +422,7 @@ impl<'ast> CodeGenerator<'ast> {
                             && !(cast == "i32" && rhs_explicit_i64)
                             && !Self::compound_rhs_is_untyped_int_literal(right, &right_str)
                         {
-                            if matches!(right, Expression::Binary { .. })
-                                || matches!(right, Expression::Call { .. })
-                            {
-                                right_str = format!("({right_str}) as {cast}");
-                            } else {
-                                right_str = format!("{right_str} as {cast}");
-                            }
+                            right_str = self.cast_to_counter(right, &right_str, cast, target);
                         }
                         if rhs_explicit_i64 {
                             if let Expression::Identifier { name, .. } = target {
@@ -467,6 +453,7 @@ impl<'ast> CodeGenerator<'ast> {
         if needs_deref {
             output.push('*');
         }
+        let start = output.len();
         output.push_str(&target_str);
         output.push_str(" = ");
 
@@ -629,12 +616,9 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         self.cast_usize_to_assignment_target(&mut value_str, value, target);
-        output.push_str(&value_str);
-
+        let statement = self.finish_store(output, start, target, value, &value_str);
         self.in_expression_context = old_expr_ctx;
-
-        output.push_str(";\n");
-        output
+        statement
     }
 
     /// P3.646: borrowed-iter Copy (`HashMap::values()` → `&usize`) into owned int

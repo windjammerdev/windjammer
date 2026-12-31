@@ -14,3 +14,8 @@ pub mod grant;
 pub mod kind;
 pub mod program;
 pub mod scope_match;
+
+// The system temp directory differs by target: whole items in the platform module, included here so that both crates
+// compiling this directory (runtime and compiler) reach the one source (docs/design/platform-boundary.md).
+#[path = "../platform_core/temp_dir.rs"]
+mod platform_temp;

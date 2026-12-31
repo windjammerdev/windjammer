@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: [ main, 'feature/**' ]
+    branches: [ main, 'next/**', 'feature/**' ]
   pull_request:
     branches: [ main, 'next/**' ]
 
@@ -60,6 +60,8 @@ jobs:
         run: cargo fmt --all -- --check
       
       - name: Run clippy
+        # PRs into next/** skip this step; the trunk push (next/**) and PRs into main still run it.
+        if: github.event_name != 'pull_request' || github.base_ref == 'main'
         run: |
           cargo clippy --all-targets --all-features -- \
             -D clippy::correctness \
@@ -74,6 +76,7 @@ jobs:
     # would move every count at once and be mistaken for a regression. The baselines were measured on nightly-2026-09-01
     # (rustc 1.100.0-nightly); the first run on the pin may need scripts/ci/clippy-ratchet.sh --rebase (see the PR that pinned it).
     name: Clippy ratchet (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -100,6 +103,7 @@ jobs:
 
   orphan-tests:
     name: Orphan Test Files
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -144,6 +148,7 @@ jobs:
 
   docs-truth:
     name: Docs Truth (generated docs, examples, links)
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -171,6 +176,7 @@ jobs:
 
   examples-gate:
     name: Examples (every example runs or checks, or does not exist)
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -187,6 +193,7 @@ jobs:
 
   version-check:
     name: Version Alignment
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -245,6 +252,7 @@ jobs:
   
   crate-size-check:
     name: Crate Size Validation
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -323,6 +331,7 @@ jobs:
 
   test:
     name: Test on ${{ matrix.os }} with Rust ${{ matrix.rust }}
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -456,28 +465,28 @@ jobs:
             sort > /tmp/actual-failures.txt
           
           # Compare against known failures (ignore # comments / blank lines)
-          KNOWN=".config/known-test-failures.txt"
-          if [ ! -f "$KNOWN" ]; then
+          KNOWN=".config/known-test-failures.d"
+          if [ ! -d "$KNOWN" ]; then
             echo "❌ No known-failures file found and tests failed"
             exit 1
           fi
-          grep -vE '^\s*(#|$)' "$KNOWN" | sort > /tmp/known-failures.txt || true
+          sh scripts/ci/frag_cat.sh "$KNOWN" | grep -vE '^\s*(#|$)' | sort > /tmp/known-failures.txt || true
           
           # Find NEW failures (in actual but not in known)
           NEW_FAILURES=$(comm -23 /tmp/actual-failures.txt /tmp/known-failures.txt)
           
           if [ -n "$NEW_FAILURES" ]; then
-            echo "❌ NEW test failures detected (not in known-test-failures.txt):"
+            echo "❌ NEW test failures detected (not in known-test-failures.d):"
             echo "$NEW_FAILURES"
             echo ""
-            echo "If these are expected, add them to .config/known-test-failures.txt"
+            echo "If these are expected, add them to .config/known-test-failures.d"
             exit 1
           fi
           
           # Find FIXED tests (in known but not in actual — celebrate!)
           FIXED=$(comm -23 /tmp/known-failures.txt /tmp/actual-failures.txt)
           if [ -n "$FIXED" ]; then
-            echo "🎉 Tests that are now PASSING (remove from known-test-failures.txt):"
+            echo "🎉 Tests that are now PASSING (remove from known-test-failures.d):"
             echo "$FIXED"
           fi
           
@@ -502,6 +511,7 @@ jobs:
 
   coverage:
     name: Code Coverage
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -528,6 +538,7 @@ jobs:
 
   multi-target-tests:
     name: Multi-Target Compilation Tests
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -605,6 +616,7 @@ jobs:
 
   docker-build:
     name: Test Docker Build
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -625,46 +637,29 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Validate CHANGELOG entry exists for current version
+      - name: Check out the ecosystem packages (changelog_collect.wj imports them)
+        uses: actions/checkout@v6
+        with:
+          repository: windjammerdev/windjammer-ecosystem
+          path: windjammer-ecosystem
+
+      - name: Install the pinned prerelease wj (tag and sha256, fails closed)
         run: |
-          WORKSPACE_VERSION=$(grep '^version = "' Cargo.toml | head -1 | sed 's/version = "\(.*\)"/\1/')
+          set -euo pipefail
+          TAG=v0.50.0-rc.5
+          SHA256=ce28427382c1bf18e20bb125503d1721e47cbde1cecc059745409f096885d133
+          mkdir -p "$RUNNER_TEMP/wj-bin"
+          curl -fsSL -o "$RUNNER_TEMP/wj.tar.gz" "https://github.com/windjammerdev/windjammer/releases/download/$TAG/wj-linux-x86_64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/wj.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/wj.tar.gz" -C "$RUNNER_TEMP/wj-bin"
+          echo "WJ=$RUNNER_TEMP/wj-bin/wj" >> "$GITHUB_ENV"
 
-          if [ -z "$WORKSPACE_VERSION" ]; then
-            echo "❌ Could not find version in Cargo.toml"
-            exit 1
-          fi
-
-          echo "📦 Workspace version: $WORKSPACE_VERSION"
-
-          if [ ! -f CHANGELOG.md ]; then
-            echo "❌ CHANGELOG.md not found"
-            exit 1
-          fi
-
-          if ! grep -q "## \[$WORKSPACE_VERSION\]" CHANGELOG.md; then
-            echo "❌ No CHANGELOG.md entry for version $WORKSPACE_VERSION"
-            echo ""
-            echo "Add an entry like this to the top of CHANGELOG.md:"
-            echo ""
-            echo "  ## [$WORKSPACE_VERSION] - $(date +%Y-%m-%d)"
-            echo "  ### Changed"
-            echo "  - Description of changes"
-            echo ""
-            exit 1
-          fi
-
-          if grep -q "## \[$WORKSPACE_VERSION\] - In Progress" CHANGELOG.md; then
-            echo "⚠️  CHANGELOG.md entry for $WORKSPACE_VERSION is marked 'In Progress'"
-            echo "Update it with the release date before publishing:"
-            echo "  ## [$WORKSPACE_VERSION] - $(date +%Y-%m-%d)"
-            echo ""
-            echo "This is allowed for PRs but will block publish."
-          fi
-
-          echo "✅ CHANGELOG.md has entry for version $WORKSPACE_VERSION"
+      - name: Validate CHANGELOG entry exists for current version
+        run: scripts/ci/check_changelog.sh
 
   publish-dryrun:
     name: Publish Dry-Run (Pre-merge Validation)
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
