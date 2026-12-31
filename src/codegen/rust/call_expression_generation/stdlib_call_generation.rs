@@ -40,7 +40,9 @@ pub(in crate::codegen::rust) fn try_early_stdio_and_test_dispatch<'ast>(
     }
 
     // the runtime's function wants a message; std declares it with the condition alone
-    if func_name == "assert" || gen.std_item_names.calls(&func_name, "std::test::assert") {
+    if gen.calls_imported_std_assert(&func_name)
+        || gen.std_item_names.calls(&func_name, "std::test::assert")
+    {
         return Some(gen.emit_assert_macro(arguments));
     }
 

@@ -19,6 +19,7 @@ In: a function, `Declarations`, the solver's widths and ownership facts (`Solved
 ## Invariants
 - The surface is data (`std/rust_core.wji`, Windjammer syntax), parsed once with the Windjammer parser.
 - Every entry agrees with rustc (`tests/core_surface_rustc_test.rs`).
+- `write_target.rs`: a type hands a writing call on to what it holds only when its trait declares `deref_mut(&mut self) -> &mut T`.
 - `usize` in a parameter is an index slot and in a result an index source (ADR-0028); `usize` stays a first-class type.
 
 - `ValueType` and `Use` record meaning, never an output language's spelling: text is one type, a borrow is not a type, a number has its exact width, and a type only Rust has is `Opaque(BackendType)`. `Use` is ADR-0017's facts: `Moved` is `consumed`, `Changed` is `mutated` / `lent_mut`, `Copied` is `needs_copy`, `Shared` is a use that is none of these.
