@@ -509,7 +509,10 @@ impl<'ast> CodeGenerator<'ast> {
                     }) {
                         self.local_var_types.insert(var.clone(), Type::Int32);
                     }
-                    self.codegen_i32_binding_names.insert(var.clone());
+                    // only a counter typed i32 is an i32 binding (an i64 counter the solver fixed is not)
+                    if matches!(self.local_var_types.get(var.as_str()), Some(Type::Int32)) {
+                        self.codegen_i32_binding_names.insert(var.clone());
+                    }
                 }
             }
         }
@@ -657,6 +660,16 @@ impl<'ast> CodeGenerator<'ast> {
                 _ => false,
             }
         };
+        // The counter has its bounds' width (the solver unifies them). A width the solver fixed wins over the
+        // literal-size guess, which stays only for a counter the solver does not type (a `usize` counter binds
+        // elsewhere).
+        let solver_width = self
+            .solver_operand_width(start)
+            .or_else(|| self.solver_operand_width(end))
+            .filter(|w| !matches!(w, crate::ir::safety_type::BaseType::Usize));
+        if let Some(ty) = solver_width.as_ref().and_then(crate::codegen::rust::solver_widths::int_width_as_type) {
+            return Some(ty);
+        }
         if small_int_literal(start) && small_int_literal(end) {
             return Some(Type::Int32);
         }
