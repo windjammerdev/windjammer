@@ -13,6 +13,10 @@
 //! See [`tests/README.md`](./README.md) for when to use these helpers vs single-string unit tests.
 #![allow(dead_code)] // not every test uses every helper; keeps the API stable
 
+#[path = "plain_paths.rs"]
+mod plain_paths;
+use plain_paths::path_to_toml_string;
+
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -21,6 +25,9 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+#[path = "toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
 use tempfile::TempDir;
 use windjammer::{build_project_ext, CompilationTarget};
 
@@ -273,12 +280,6 @@ fn write_flat_lib_rs(build_dir: &Path) -> io::Result<()> {
     fs::write(build_dir.join("lib.rs"), body)
 }
 
-fn path_to_toml_string(path: &Path) -> String {
-    let s = path.display().to_string();
-    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
-    s.replace('\\', "/")
-}
-
 fn write_verify_cargo_toml(build_dir: &Path, runtime_features: &[String]) -> io::Result<()> {
     let runtime = windjammer_runtime_path_for_integration_tests();
     let runtime_display = path_to_toml_string(&runtime.canonicalize().unwrap_or(runtime));
@@ -296,7 +297,7 @@ edition = "2021"
 [workspace]
 
 [dependencies]
-windjammer-runtime = {{ path = "{}", default-features = false{} }}
+windjammer-runtime = {{ path = {}, default-features = false{} }}
 smallvec = "1.13"
 serde = {{ version = "1.0", features = ["derive"] }}
 
@@ -304,7 +305,7 @@ serde = {{ version = "1.0", features = ["derive"] }}
 path = "lib.rs"
 name = "wj_multi_file_integration_verify"
 "#,
-        runtime_display, features_toml
+        toml_path(Path::new(&runtime_display)), features_toml
     );
     fs::write(build_dir.join("Cargo.toml"), cargo)
 }

@@ -35,11 +35,19 @@ pub use catalog::{SOURCES, STD_SANITIZERS};
 fn may_flow(parsed: &[&Parsed]) -> bool {
     let sinks = catalog::sink_names();
     // sinks first: the cheaper, and most programs that read input never write a path or start a process
-    if !parsed.iter().any(|p| items_match(&p.program.items, &sinks, false)) {
+    if !parsed
+        .iter()
+        .any(|p| items_match(&p.as_built().items, &sinks, false))
+    {
         return false;
     }
-    let sources: Vec<&str> = catalog::SOURCES.iter().filter_map(|s| s.path.rsplit("::").next()).collect();
-    parsed.iter().any(|p| items_match(&p.program.items, &sources, true))
+    let sources: Vec<&str> = catalog::SOURCES
+        .iter()
+        .filter_map(|s| s.path.rsplit("::").next())
+        .collect();
+    parsed
+        .iter()
+        .any(|p| items_match(&p.as_built().items, &sources, true))
 }
 
 /// Does any function of `items` call (or, for sources, import or take a request parameter) one of `names`?
@@ -103,7 +111,7 @@ pub fn run(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, 
     if !flows {
         return;
     }
-    let inputs = super::effects::resolver_inputs(root, parsed);
+    let inputs = super::effects::built_inputs(root, parsed);
     let resolved = resolve::resolve_program(&inputs);
     let prog = flow::Program::new(&resolved);
     let defs = resolved.defs();

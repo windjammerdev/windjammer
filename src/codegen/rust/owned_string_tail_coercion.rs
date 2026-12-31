@@ -61,14 +61,18 @@ impl<'ast> CodeGenerator<'ast> {
                     *expr_str = super::string_utilities::coerce_expr_to_owned_string(expr_str);
                     return;
                 }
-                if let crate::parser::Expression::FieldAccess { field, .. } = expr {
-                    if self.module_string_consts.contains(field) {
+                if let crate::parser::Expression::FieldAccess { object, field, .. } = expr {
+                    if self.field_access_names_string_const(object, field) {
                         *expr_str = super::string_utilities::coerce_expr_to_owned_string(expr_str);
                         return;
                     }
                 }
                 if let crate::parser::Expression::Identifier { name, .. } = expr {
-                    if self.module_string_consts.contains(name) {
+                    if super::string_utilities::is_string_const_identifier(
+                        name,
+                        None,
+                        Some(&self.module_string_consts),
+                    ) {
                         *expr_str = super::string_utilities::coerce_expr_to_owned_string(expr_str);
                         return;
                     }
@@ -98,6 +102,26 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         self.maybe_clone_borrowed_self_field(expr_str, expr);
+    }
+
+    /// `generated` for `expr` in a place that owns its text (a payload, a field, an arm, a slot, an owned formal): a view
+    /// of a text (`o.text.trim()`, `text[a..b]`) is copied. A `.clone()` of the view is still a view.
+    pub(crate) fn own_text_view(&self, expr: &crate::parser::Expression, generated: &mut String) {
+        if !self.is_text_slice_expr(expr) {
+            return;
+        }
+        let view = generated.strip_suffix(".clone()").unwrap_or(generated);
+        if !super::string_utilities::already_owned_string_expr(view) {
+            *generated = super::string_utilities::coerce_expr_to_owned_string(view);
+        }
+    }
+
+    /// The same for the value of a match arm: arms that are all views stay `&str` unless the match must be owned; beside
+    /// an owned arm, a view is copied.
+    pub(crate) fn own_text_view_arm(&self, arms: &[crate::parser::MatchArm], body: &crate::parser::Expression, generated: &mut String) {
+        if self.in_match_arm_needing_string || arms.iter().any(|a| !self.is_text_slice_expr(a.body)) {
+            self.own_text_view(body, generated);
+        }
     }
 
     /// If `expr` is `self.field` and `self` is borrowed, append `.clone()` for non-Copy fields.

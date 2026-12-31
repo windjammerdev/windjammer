@@ -125,7 +125,7 @@ The installed `wj` was stale (commit 591818c0a), which explains the promise_regi
 
 ## Pre-existing (47)
 
-Listed, owner-tagged and grouped, in `.config/known-test-failures.txt` (fail at base `4108e5df5` and at `ca7993c0a`). Six entries in the old known list pass in the full run and were removed (typed_closure_string_predicate_must_cargo_check, compiler_findings_widths_test::float_expression_to_float_parameter, round2_findings_test x2, svo_bfs_layout_test, windjammer_fixtures_integration::regression_vec_tuple_string_push). The 20 library unit-test entries come from the old list unchanged; the `all` run does not cover them, so they are unverified here.
+Listed, owner-tagged and grouped, in `.config/known-test-failures.d` (fail at base `4108e5df5` and at `ca7993c0a`). Six entries in the old known list pass in the full run and were removed (typed_closure_string_predicate_must_cargo_check, compiler_findings_widths_test::float_expression_to_float_parameter, round2_findings_test x2, svo_bfs_layout_test, windjammer_fixtures_integration::regression_vec_tuple_string_push). The 20 library unit-test entries come from the old list unchanged; the `all` run does not cover them, so they are unverified here.
 
 - `auto_borrow_vec_new_arg_test::test_auto_borrow_vec_new_at_call_site`
 - `backend_conformance_test::corpus_conforms_on_every_backend`

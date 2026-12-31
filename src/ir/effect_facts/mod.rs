@@ -11,6 +11,7 @@
 //! * [`install`]    what a compiled program needs: proven vs runtime-guarded, and the `caps::install` statement
 //! * [`lock`]       `.wj-capabilities.lock`: what dependencies are known to do; escalations
 //! * [`policy`]     `[policy]` rules (`forbid`, `only_via`) over the facts
+//! * [`run_dir`]    `[run] working-directory`: the directory relative paths mean (manifest or launch directory)
 //! * [`violations`] effects against a grant and against `@uses`/`@pure` declarations (WJ0040-0044)
 //!
 //! Effects never decide ownership or codegen; backends and the interpreter read these facts.
@@ -19,6 +20,7 @@
 #[path = "../../../crates/windjammer-runtime/src/caps_core/mod.rs"]
 pub mod model;
 pub use self::model::{grant, kind, scope_match};
+use crate::platform::platform_core; // `model` reaches it as `super::super::platform_core`, as in the runtime crate
 
 pub mod analysis;
 pub mod crates;
@@ -29,6 +31,7 @@ pub mod manifest;
 pub mod packages;
 pub mod policy;
 pub mod report;
+pub mod run_dir;
 pub mod sinks;
 pub mod violations;
 
@@ -39,3 +42,4 @@ pub use manifest::grant_from_manifest_text;
 pub use kind::EffectKind;
 pub use lock::CapLock;
 pub use packages::PackageGrants;
+pub use run_dir::WorkingDirectory;

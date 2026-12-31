@@ -356,9 +356,11 @@ impl Judge<'_, '_> {
         if let Some(sp) = self.loc.word(loc, module) {
             d = d.at(sp.with_label("internal std module"));
         }
-        self.out.push(d.with_help(format!(
-            "`std::{module}` is the runtime's own capability machinery; programs and packages cannot use it. To hand a library scoped access, pass it a capability value from `std::cap`"
-        )));
+        let public = module.strip_suffix("_core").filter(|m| std_modules::exists(m) && !std_modules::is_internal(m));
+        self.out.push(d.with_help(match public {
+            Some(m) => format!("`std::{module}` is the runtime's own code behind `std::{m}`; programs and packages use `std::{m}`"),
+            None => format!("`std::{module}` is the runtime's own capability machinery; programs and packages cannot use it. To hand a library scoped access, pass it a capability value from `std::cap`"),
+        }));
     }
 
     fn unknown(&mut self, module: &str, loc: &Option<Location>) {
@@ -446,7 +448,11 @@ mod tests {
         let mut found: BTreeSet<String> = BTreeSet::new();
         for (rel, _) in crate::embedded_assets::files(crate::embedded_assets::Asset::StdWj).iter() {
             let first = rel.split('/').next().unwrap_or(rel);
-            if let Some(stem) = first.strip_suffix(".wj").or_else(|| first.strip_suffix(".wji")).or(rel.contains('/').then_some(first)) {
+            if let Some(stem) = first
+                .strip_suffix(".wj")
+                .or_else(|| first.strip_suffix(".wji"))
+                .or(rel.contains('/').then_some(first))
+            {
                 found.insert(stem.to_string());
             }
         }

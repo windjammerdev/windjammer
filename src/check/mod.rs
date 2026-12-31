@@ -28,13 +28,16 @@ mod internal_std;
 mod match_variants;
 pub mod run_cache;
 pub mod shared_cache;
-mod std_calls;
+pub(crate) mod std_calls;
 pub mod taint;
 mod loop_mutation;
 mod tasks;
-mod semantic;
+pub(crate) mod semantic;
+pub(crate) use semantic::visit;
 pub mod watch;
 pub mod widths;
+
+mod own_names;
 
 use crate::diagnostics::{Diagnostic, Report};
 use anyhow::Result;
@@ -43,6 +46,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub use fix::{apply_fixes, FixOutcome};
+pub use own_names::CODE as REPLACED_BUILT_IN;
 
 #[derive(Debug, Clone)]
 pub struct CheckOptions {
@@ -175,6 +179,19 @@ impl Program {
     }
 }
 
+/// The whole checker over `program`, as [`check_path`] runs it over a path, without the caches: one parse of each file,
+/// whatever the number of entry points that share the program (the interpreted `wj test` gate).
+pub(crate) fn check_program(program: &Program) -> Result<Checked> {
+    // the platform clock port: the browser playground (wasm32) reaches this through the interpreted run's gate,
+    // and has no clock (tests/wasm_clock_gate_test.rs)
+    let start = crate::platform::Epoch::now();
+    let found = run_with(&program.root, &program.sources, false, None).diagnostics;
+    let mut checked = program.checked(found);
+    checked.report.summary.files_checked = program.sources.len();
+    checked.report.summary.elapsed_ms = start.elapsed().as_millis() as u64;
+    Ok(checked)
+}
+
 /// The parsed files of `sources`; files that do not parse are left out.
 fn parse_all(sources: &[(String, String)]) -> Vec<front::Parsed> {
     let mut sink = Vec::new();
@@ -190,7 +207,10 @@ fn silent<T>(f: impl FnOnce() -> T) -> T {
 /// what a build stops on before generating code. Cheap when the project has no surface (no file is parsed).
 fn rust_crate_calls(program: &Program) -> Result<Checked> {
     let crates = effects::manifest_path(&program.root)
-        .and_then(|m| m.parent().map(crate::package::rust_surface::load))
+        .and_then(|m| {
+            m.parent()
+                .map(|d| crate::package::rust_surface::load(d, crate::package::Entry::Test))
+        })
         .unwrap_or_default();
     let mut out = Vec::new();
     if !crates.surfaces.is_empty() {
@@ -259,7 +279,8 @@ fn iterator_as_list(program: &Program) -> Checked {
 
 /// The resolver-backed diagnostics a build stops on before generating code, exactly as `wj check` reports them:
 /// `WJ0013` (a call with the wrong number of arguments), `WJ0019` (a private item called, imported or
-/// re-exported outside its module) and `WJ0194` (a name the program reaches through an implicit module re-export).
+/// re-exported outside its module) and `WJ0194` (a name the program reaches through an implicit module re-export). The
+/// `W0022` warnings (a declaration that replaces a built-in name) are printed with them.
 fn resolver_errors(program: &Program) -> Checked {
     let parsed = parse_all(&program.sources);
     let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
@@ -270,7 +291,7 @@ fn resolver_errors(program: &Program) -> Checked {
     found.retain(|d| {
         matches!(
             d.code.as_str(),
-            "WJ0013" | "WJ0019" | "WJ0194" | "WJ0223" | "WJ0015"
+            "WJ0013" | "WJ0019" | "WJ0194" | "WJ0223" | "WJ0015" | own_names::CODE
         )
     });
     program.checked(finish(found))
@@ -395,13 +416,53 @@ fn run_with(root: &Path, sources: &[(String, String)], use_cache: bool, cwd: Opt
 
 /// Deterministic order, duplicates removed.
 fn finish(mut out: Vec<Diagnostic>) -> Vec<Diagnostic> {
-    let key = |d: &Diagnostic| {
-        d.primary_span
-            .as_ref()
-            .map(|s| (s.file.clone(), s.byte_start, s.byte_end))
-            .unwrap_or_default()
-    };
-    out.sort_by(|a, b| key(a).cmp(&key(b)).then_with(|| a.code.cmp(&b.code)));
-    out.dedup_by(|a, b| a.code == b.code && key(a) == key(b));
+    // `None` (no span) orders before every span, even an empty-file one at 0..0, so the order is total
+    let key = |d: &Diagnostic| d.primary_span.as_ref().map(|s| (s.file.clone(), s.byte_start, s.byte_end));
+    // The message is part of the sort key, so equal diagnostics are adjacent and `dedup_by` sees them all; with a span,
+    // one code at one place is one finding whatever its wording, without one the message tells diagnostics apart.
+    out.sort_by(|a, b| key(a).cmp(&key(b)).then_with(|| a.code.cmp(&b.code)).then_with(|| a.message.cmp(&b.message)));
+    out.dedup_by(|a, b| a.code == b.code && key(a) == key(b) && (a.primary_span.is_some() || a.message == b.message));
     out
+}
+
+#[cfg(test)]
+mod finish_tests {
+    use super::*;
+    use crate::diagnostics::Span;
+
+    fn span(file: &str, start: usize) -> Span {
+        Span { file: file.to_string(), byte_start: start, byte_end: start + 1, line_start: 1, col_start: 1 + start, line_end: 1, col_end: 2 + start, label: None }
+    }
+
+    #[test]
+    fn the_same_code_at_the_same_span_is_one_finding_whatever_the_wording() {
+        let out = finish(vec![
+            Diagnostic::error("WJ0006", "first wording").at(span("a.wj", 0)),
+            Diagnostic::error("WJ0006", "second wording").at(span("a.wj", 0)),
+        ]);
+        assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn spanless_diagnostics_of_one_code_with_different_messages_are_kept() {
+        let out = finish(vec![Diagnostic::error("WJ0006", "no module `a`"), Diagnostic::error("WJ0006", "no module `b`")]);
+        assert_eq!(out.len(), 2);
+    }
+
+    #[test]
+    fn an_empty_file_span_at_zero_does_not_merge_with_spanless_diagnostics() {
+        let out = finish(vec![Diagnostic::error("WJ0006", "no module `a`"), Diagnostic::error("WJ0006", "no module `b`").at(span("", 0))]);
+        assert_eq!(out.len(), 2);
+    }
+
+    #[test]
+    fn exact_duplicates_that_are_not_adjacent_are_merged() {
+        let out = finish(vec![
+            Diagnostic::error("WJ0006", "no module `a`"),
+            Diagnostic::error("WJ0006", "no module `b`"),
+            Diagnostic::error("WJ0006", "no module `a`"),
+            Diagnostic::error("WJ0006", "no module `b`"),
+        ]);
+        assert_eq!(out.len(), 2);
+    }
 }

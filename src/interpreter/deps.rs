@@ -7,6 +7,7 @@ use super::error::{ErrorKind, RuntimeError, Span};
 use super::project::{parse_files, LoadedFile};
 use crate::module_system::sources::{program_sources, SourceFile};
 use crate::package::graph::{self, DepKind, DepNode};
+use crate::package::{entry, Entry};
 use crate::resolve::{Reason, Res, ResolvedProgram};
 use std::path::{Path, PathBuf};
 
@@ -25,6 +26,9 @@ pub struct Dependencies {
 #[derive(Default)]
 pub struct Packages {
     list: Vec<Package>,
+    /// Crates the project declares only under `[dev-dependencies]`, when the entry does not see them: a call into
+    /// one is refused as a dev-dependency (ADR-0031, "Test-only surfaces"), not as an undeclared module.
+    dev_only: Vec<String>,
 }
 
 struct Package {
@@ -46,21 +50,29 @@ fn canonical(dir: &Path) -> PathBuf {
     std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
 }
 
-/// `with_dev`: the entry is a test, which also sees the project's `[dev-dependencies]` (not a dependency's).
+/// `view`: a test entry also sees the project's `[dev-dependencies]` (not a dependency's); a run never does.
 /// `program`: the program's own files; a dependency without a library entry contributes the modules they reach.
 pub fn dependency_sources(
     entry: &Path,
-    with_dev: bool,
+    view: Entry,
     program: &[LoadedFile],
     share: Option<&super::parse_share::ParseShare>,
 ) -> Result<Dependencies, RuntimeError> {
     let Some(root) = crate::module_system::project::find_manifest_dir(entry) else {
         return Ok(Dependencies::default());
     };
-    let g = graph::package_graph(&root, with_dev).map_err(semantic)?;
-    let packages = Packages::of(&root, &g);
+    let g = graph::package_graph(&root, view.sees_dev_dependencies()).map_err(semantic)?;
+    let mut packages = Packages::of(&root, &g);
+    if !view.sees_dev_dependencies() {
+        packages.dev_only = entry::dev_only_names(&root);
+    }
     let mut rust: Vec<String> = Vec::new();
-    for n in g.declares.iter().chain(g.steps.iter().flat_map(|s| &s.declares)).filter(|n| n.kind == DepKind::Rust) {
+    for n in g
+        .declares
+        .iter()
+        .chain(g.steps.iter().flat_map(|s| &s.declares))
+        .filter(|n| n.kind == DepKind::Rust)
+    {
         if !rust.contains(&n.crate_name()) {
             rust.push(n.crate_name());
         }
@@ -75,8 +87,8 @@ pub fn dependency_sources(
             if let Some((_, other)) = mounted.iter().find(|(n, _)| n == name) {
                 return Err(RuntimeError::new(ErrorKind::Unsupported, format!(
                     "dependency `{name}` names two packages, {} and {}: the interpreter mounts one package per crate name; give one of them another name in its dependent's wj.toml",
-                    other.display(),
-                    step.dir.display()
+                    shown(other),
+                    shown(&step.dir)
                 )));
             }
             mounted.push((name.clone(), step.dir.clone()));
@@ -130,7 +142,10 @@ impl Packages {
                 }
             }
         }
-        Packages { list }
+        Packages {
+            list,
+            dev_only: Vec::new(),
+        }
     }
 
     /// The package whose files sit under the crate module `head` (the project when no dependency is mounted as it).
@@ -194,18 +209,36 @@ impl Packages {
             if missing_dir.is_none() && self.provides(pkg, head, project_crates, std_module) {
                 continue;
             }
+            let span = call.location.as_ref().map(|l| Span {
+                file: l.file.to_string_lossy().to_string(),
+                line: l.line,
+                column: l.column,
+            });
+            if pkg == 0 && missing_dir.is_none() && self.dev_only.iter().any(|d| d == head) {
+                let mut e = semantic(format!(
+                    "`{}` calls `{full}`: {}",
+                    p.name,
+                    entry::dev_dependency_message(head, &p.manifest)
+                ));
+                e.span = span;
+                return Err(Box::new(e));
+            }
             let why = match missing_dir {
                 Some(n) => format!(
                     "{} declares `{}` with path `{}`, which resolves to {} (relative to that wj.toml) and does not exist",
-                    p.manifest.display(),
+                    shown(&p.manifest),
                     n.name,
                     n.source.trim_start_matches("path+"),
-                    n.root.as_ref().map(|r| r.display().to_string()).unwrap_or_default()
+                    n.root.as_deref().map(shown).unwrap_or_default()
                 ),
-                None => format!("{} does not declare it: add it under [dependencies]", p.manifest.display()),
+                None => format!("{} does not declare it: add it under [dependencies]", shown(&p.manifest)),
             };
-            let mut e = semantic(format!("module `{head}` not resolved: `{}` calls `{full}` (dependency chain: {}); {why}", p.name, self.chain(pkg)));
-            e.span = call.location.as_ref().map(|l| Span { file: l.file.to_string_lossy().to_string(), line: l.line, column: l.column });
+            let mut e = semantic(format!(
+                "module `{head}` not resolved: `{}` calls `{full}` (dependency chain: {}); {why} [WJ0006]",
+                p.name,
+                self.chain(pkg)
+            ));
+            e.span = span;
             return Err(Box::new(e));
         }
         Ok(())
@@ -277,9 +310,21 @@ fn reached_in_libless(
     Ok(libless.iter().zip(files).map(|((n, _), fs)| (n.clone(), fs)).collect())
 }
 
+/// A path as messages show it: `/`-separated on every OS, so one message reads the same on Linux, macOS and Windows.
+fn shown(p: &Path) -> String {
+    p.display().to_string().replace('\\', "/")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Package paths in messages are `/`-separated on every OS, so tests and users see one message everywhere.
+    #[test]
+    fn shown_paths_use_slashes_on_every_os() {
+        assert_eq!(super::shown(Path::new(r"C:\work\dep_a\wj.toml")), "C:/work/dep_a/wj.toml");
+        assert_eq!(super::shown(Path::new("/work/dep_a/wj.toml")), "/work/dep_a/wj.toml");
+    }
 
     fn write(root: &Path, rel: &str, text: &str) {
         let p = root.join(rel);
@@ -298,7 +343,7 @@ mod tests {
         write(r, "a/build/Cargo.toml", "[package]\nname = \"a\"\n");
         write(r, "b/wj.toml", "[package]\nname = \"b\"\n\n[lib]\n");
         write(r, "b/src/lib.wj", "pub fn g() -> int { 1 }\n");
-        let deps = dependency_sources(&r.join("app/src/main.wj"), false, &[], None).unwrap();
+        let deps = dependency_sources(&r.join("app/src/main.wj"), Entry::Run, &[], None).unwrap();
         let mut names: Vec<&str> = deps.windjammer.iter().map(|(n, _)| n.as_str()).collect();
         names.sort();
         assert_eq!(names, ["wj_a", "wj_b"]);

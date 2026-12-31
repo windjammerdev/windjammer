@@ -1,0 +1,2 @@
+### Fixed
+- **`wj test --interpret` and `wj run --interpret` serve the Rust code of indirect dependencies.** A package's `extern fn` bodies (`ffi/`) and `crate::` Rust modules were found only when the project's own `wj.toml` named the package, so a program that needed it through another package stopped with "no host bridge provides it". The interpreter now looks through the whole dependency graph, the one `wj build` uses. Two packages of one name no longer break the generated host: a warning names both.
