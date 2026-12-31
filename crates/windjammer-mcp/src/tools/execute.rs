@@ -25,7 +25,7 @@ pub struct ExecuteRequest {
     /// Names of configured MCP servers to bind.
     #[serde(default)]
     pub servers: Vec<String>,
-    /// Lower resource limits, `fuel=N,wall=SECS,output=BYTES,calls=N,mem=MB`; they cannot exceed the operator's.
+    /// Lower resource limits, `fuel=N,wall=SECS,output=BYTES,calls=N,mem=MIB`; they cannot exceed the operator's.
     #[serde(default)]
     pub limits: Option<String>,
 }

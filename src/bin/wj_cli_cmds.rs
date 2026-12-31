@@ -469,6 +469,7 @@ fn cmd_test(command: Commands) -> Result<()> {
         seeds,
         faults,
         timeout,
+        limits,
         watch,
         doc,
         compiled,
@@ -489,7 +490,17 @@ fn cmd_test(command: Commands) -> Result<()> {
     }
     let allow_empty = allow_empty || doc_count > 0;
     if interpret {
-        run_interpreted_tests(path, (filter, reaching), list, allow_empty, json, (simulate, seeds, seed, faults), timeout.map(std::time::Duration::from_secs), switches)?;
+        run_interpreted_tests(
+            path,
+            (filter, reaching),
+            list,
+            allow_empty,
+            json,
+            (simulate, seeds, seed, faults),
+            timeout.map(std::time::Duration::from_secs),
+            switches,
+            limits,
+        )?;
         exit_if_doctests_failed(doc_failed);
         return Ok(());
     }
@@ -782,7 +793,21 @@ fn parse_seed_range(text: &str) -> anyhow::Result<std::ops::RangeInclusive<u64>>
 
 /// `wj test --simulate` options: the seeds to try and the fault rate.
 /// `wj test --interpret`: the simulation setup, the crate host, then the interpreted run.
-fn run_interpreted_tests(path: Option<std::path::PathBuf>, (filter, reaching): (Option<String>, Option<String>), list: bool, allow_empty: bool, json: bool, sim_args: (bool, Option<String>, Option<u64>, f64), timeout: Option<std::time::Duration>, switches: windjammer::interpreter::runner::JitSwitches) -> Result<()> {
+fn run_interpreted_tests(
+    path: Option<std::path::PathBuf>,
+    (filter, reaching): (Option<String>, Option<String>),
+    list: bool,
+    allow_empty: bool,
+    json: bool,
+    sim_args: (bool, Option<String>, Option<u64>, f64),
+    timeout: Option<std::time::Duration>,
+    switches: windjammer::interpreter::runner::JitSwitches,
+    limits: Option<String>,
+) -> Result<()> {
+    let limits = limits
+        .map(|t| windjammer::interpreter::limits::LimitSpec::parse(&t))
+        .transpose()
+        .map_err(|e| anyhow::anyhow!(e))?;
     let (simulate, seeds, seed, faults) = sim_args;
     let sim = sim_run(simulate, seeds, seed, faults)?;
     // ADR-0031: the crate host for the project's surfaced Rust crates (built once, cached)
@@ -812,6 +837,7 @@ fn run_interpreted_tests(path: Option<std::path::PathBuf>, (filter, reaching): (
         crates,
         switches,
         timeout,
+        limits,
         &|program| {
             windjammer::cli::check::require_clean_program(
                 program,

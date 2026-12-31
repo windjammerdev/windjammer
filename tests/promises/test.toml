@@ -227,6 +227,22 @@ stdout_has = ["1 passed; 0 failed"]
 output_lacks = ["TIMEOUT"]
 
 [[case]]
+name = "test --limits fails a test that exceeds a limit and still runs the others"
+polarity = "negative"
+files = { "t/spin_test.wj" = "@test\nfn test_spins() {\n    let mut n = 0\n    loop {\n        n = n + 1\n    }\n}\n\n@test\nfn test_after() {\n    assert_eq(1 + 1, 2)\n}\n" }
+args = ["test", "--interpret", "--timeout", "60", "--limits", "fuel=100000", "{w}/t"]
+exit = 124
+output_has = ["test_spins ... FAILED", "test_after ... ok", "limit exceeded: fuel"]
+
+[[case]]
+name = "test --limits passes tests within the limits"
+polarity = "positive"
+files = { "t/x_test.wj" = "@test\nfn test_ok() {\n    assert_eq(2 * 2, 4)\n}\n" }
+args = ["test", "--interpret", "--limits", "wall=30,fuel=10000000", "{w}/t"]
+stdout_has = ["1 passed; 0 failed"]
+output_lacks = ["limit exceeded"]
+
+[[case]]
 name = "test --jit-inline-pure --jit-debug: the pure helper inlines in the test's interpreter, stdout as without"
 polarity = "positive"
 files = { "t/m_test.wj" = "fn get(v: Vec<float>, i: int) -> float {\n    v[i as usize]\n}\n\n@test\nfn test_pure() {\n    let mut v: Vec<float> = []\n    let mut k = 0\n    while k < 100 {\n        v.push(k as float)\n        k += 1\n    }\n    let mut s = 0.0\n    let mut c = 0\n    while c < 1000 {\n        s += get(v, c % 100)\n        c += 1\n    }\n    assert_eq(s, 49500.0)\n}\n" }

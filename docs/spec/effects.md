@@ -749,7 +749,7 @@ read back: abcd
 
 **SPEC-EFF-050** `mcp::call(server, tool, json)` performs the user effect `mcp.<server>.<tool>`, named by its two string literals; if either is computed the effect is `mcp.*`, which no grant that lists tools contains. A tool is granted like any effect: `effects = ["mcp.github.list_issues"]` in `[capabilities]`, or `--allow effects=mcp.github.list_issues`. The credentials belong to the host that serves the tool (`--bind NAME=ENDPOINT`); the program never sees them. (untestable: needs a bound server; acceptance test `tests/code_mode_test.rs`)
 
-**SPEC-EFF-051** `--limits fuel=N,wall=SECS,output=BYTES,calls=N,mem=MB` bounds a run. Exceeding a limit stops it with exit status 124 and a message naming the limit; like a capability denial it cannot be caught by the program, in any thread. (untestable: needs a runaway program; acceptance test `tests/code_mode_test.rs`)
+**SPEC-EFF-051** `--limits fuel=N,wall=SECS,output=BYTES,calls=N,mem=MIB` bounds a run. Exceeding a limit stops it with exit status 124 and a message naming the limit; like a capability denial it cannot be caught by the program, in any thread. (untestable: needs a runaway program; acceptance test `tests/code_mode_test.rs`)
 
 **SPEC-EFF-052** The `execute` tool of `windjammer-mcp` takes its authority from the operator (`WJ_MCP_EXECUTE_ALLOW`, `WJ_MCP_EXECUTE_SERVERS`, `WJ_MCP_EXECUTE_LIMITS`), not from the request: a request can pick from the operator's grants and servers and lower the limits, and anything else is refused. (untestable: needs the server; acceptance test `tests/code_mode_test.rs`)
 
