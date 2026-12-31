@@ -344,11 +344,7 @@ pub fn create_cargo_toml_with_deps(
         let normalized_name = crate_name.replace('_', "-");
         if let Some(crate_dir) = config.crate_paths.get(&normalized_name) {
             if crate_dir.exists() {
-                external_deps.push(format!(
-                    "{} = {{ path = \"{}\" }}",
-                    normalized_name,
-                    crate::cargo_toml::sanitize_path_for_toml(crate_dir)
-                ));
+                external_deps.push(crate::cargo_toml::dependency_management::path_dependency_line(&normalized_name, crate_dir));
                 continue; // Skip the crates.io fallback
             }
         }
@@ -597,30 +593,13 @@ crate-type = ["cdylib"]
 path = "{}"
 
 [dependencies]
-wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
-serde-wasm-bindgen = "0.6"
-web-sys = {{ version = "0.3", features = [
-    "Document",
-    "Element",
-    "HtmlElement",
-    "Node",
-    "Text",
-    "Window",
-    "Event",
-    "MouseEvent",
-    "KeyboardEvent",
-] }}
-js-sys = "0.3"
-serde = {{ version = "1.0", features = ["derive"] }}
-serde_json = "1.0"
-console_error_panic_hook = "0.1"
-{}
+{}{}
 [profile.release]
 opt-level = "z"  # Optimize for size
 lto = true
 "#,
         lib_file,
+        crate::codegen::manifest_deps::wasm_bindgen_dependencies(),
         if uses_platform_apis {
             format!(
                 "windjammer-runtime = {{ path = \"{}\", features = [\"wasm\"] }}",
@@ -647,7 +626,7 @@ pub fn check_with_cargo(output_dir: &Path, show_raw_errors: bool) -> Result<()> 
     // Shared cache: reuse compiled deps across projects; avoid polluting output_dir/target.
     let _ = crate::cargo_cache::reclaim();
     let target_dir = crate::cargo_cache::shared_target_dir();
-    let _tree = crate::cargo_cache::active::hold_path(&target_dir);
+    let _tree = crate::cargo_cache::active::hold_path(&target_dir).map(|tree| tree.leasing(&crate::cargo_cache::cache_root()));
     let output = Command::new("cargo")
         .arg("build")
         .arg("--message-format=json")
@@ -737,5 +716,22 @@ pub fn check_with_cargo(output_dir: &Path, show_raw_errors: bool) -> Result<()> 
         ))
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wasm_cargo_toml_decodes_json_floats_correctly_rounded() {
+        for modules in [vec![], vec!["fs".to_string()]] {
+            let t = tempfile::tempdir().unwrap();
+            std::fs::write(t.path().join("lib.rs"), "pub fn f() {}\n").unwrap();
+            let imported: HashSet<String> = modules.into_iter().collect();
+            create_wasm_cargo_toml(t.path(), &imported, &crate::compiler_config::CompilerConfig::default()).unwrap();
+            let manifest = std::fs::read_to_string(t.path().join("Cargo.toml")).unwrap();
+            crate::codegen::manifest_deps::assert_serde_json_float_roundtrip(&manifest);
+        }
     }
 }

@@ -101,9 +101,21 @@ impl Lo<'_, '_> {
                     self.binary(*op, l, r)?
                 }
             },
-            Expression::Unary { op, operand, .. } if !matches!(operand, Expression::Range { .. }) => self.unary(*op, operand)?,
-            Expression::Cast { expr, type_, .. } => {
+            Expression::Unary { op, operand, .. }
+                if !matches!(operand, Expression::Range { .. }) =>
+            {
+                self.unary(*op, operand)?
+            }
+            Expression::Cast {
+                expr,
+                type_,
+                wrapping,
+                ..
+            } => {
                 let v = self.expr(expr)?;
+                if *wrapping && !matches!(v.ty, Ty::Int(_)) {
+                    return None;
+                }
                 self.cast(v, type_)?
             }
             Expression::FieldAccess { object, field, .. } if self.struct_valued(object) => self.struct_field(object, field)?,
@@ -118,7 +130,7 @@ impl Lo<'_, '_> {
                 }
             }
             Expression::MethodCall { object, method, type_args: None, arguments, .. } if arguments.is_empty() => self.method(object, method)?,
-            // a pure helper call, inlined (`inline_pure.rs`; `WJ_JIT_INLINE_STEP` only)
+            // a pure helper call, inlined (`inline_pure.rs`; unless `WJ_JIT_INLINE_PURE=0`)
             Expression::Call { .. } => self.pure_call(e)?,
             // `let c = match m.get(&k) { .. }`: a block whose only statement is the `match`
             Expression::Block { statements, .. } => match statements.as_slice() {

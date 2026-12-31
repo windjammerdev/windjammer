@@ -59,6 +59,24 @@ fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// One table per severity: a `WJxxxx` code is an error; a warning is a `Wxxxx` code of the lints table.
+#[test]
+fn a_warning_lives_in_the_warnings_table_not_the_error_table() {
+    use windjammer::diagnostics::model::Severity;
+    let misplaced: Vec<&str> = codes::all()
+        .filter(|c| c.code.starts_with("WJ") && matches!(c.severity, Severity::Warning))
+        .map(|c| c.code)
+        .collect();
+    assert!(
+        misplaced.is_empty(),
+        "warnings with a WJ code (give them a W code in codes_lints.rs): {misplaced:?}"
+    );
+    assert!(matches!(
+        codes::lookup("W0021").map(|c| c.severity),
+        Some(Severity::Warning)
+    ));
+}
+
 /// A code literal anywhere in `src/` (outside the registry itself and tests) must be registered.
 #[test]
 fn no_unregistered_code_literals_in_source() {
@@ -77,7 +95,7 @@ fn no_unregistered_code_literals_in_source() {
             let wj = q.len() == 6 && q.starts_with("WJ") && b[2..].iter().all(u8::is_ascii_digit);
             let w = q.len() == 5 && q.starts_with('W') && b[1..].iter().all(u8::is_ascii_digit);
             if (wj || w) && codes::lookup(q).is_none() {
-                missing.insert(format!("{q} ({})", f.strip_prefix(manifest()).unwrap().display()));
+                missing.insert(format!("{q} ({})", rel_key(f.strip_prefix(manifest()).unwrap())));
             }
         }
     }
@@ -190,6 +208,32 @@ fn golden_messages() {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The `(line, column)` where the first `code` diagnostic of `text` starts.
+fn reported_at(text: &str, code: &str) -> (usize, usize) {
+    let diags = check_one("u.wj", text);
+    let d = diags
+        .iter()
+        .find(|d| d.code == code)
+        .unwrap_or_else(|| panic!("no {code} in {diags:#?}"));
+    let sp = d
+        .primary_span
+        .as_ref()
+        .unwrap_or_else(|| panic!("{code} has no span: {d:#?}"));
+    (sp.line_start, sp.col_start)
+}
+
+/// A `use` item is located at its `use` keyword. Its diagnostics name the path written in it, not an earlier mention of
+/// the same name (the definition a private import reaches, a function named like the missing module).
+#[test]
+fn import_diagnostics_point_into_the_use_item_not_an_earlier_mention() {
+    let private = "mod mesh {\n    fn generate() -> int {\n        1\n    }\n}\n\nmod render {\n    use super::mesh::generate;\n}\n\nfn main() {\n}\n";
+    assert_eq!(reported_at(private, "WJ0019"), (8, 22));
+    let reexport = "mod mesh {\n    fn generate() -> int {\n        1\n    }\n}\n\nmod render {\n    pub use super::mesh::generate;\n}\n\nfn main() {\n}\n";
+    assert_eq!(reported_at(reexport, "WJ0019"), (8, 26));
+    let missing = "fn state_model() -> int {\n    1\n}\n\nuse state_model\n\nfn main() {\n    println(\"${state_model()}\")\n}\n";
+    assert_eq!(reported_at(missing, "WJ0006"), (5, 5));
 }
 
 // ---------- schema ----------

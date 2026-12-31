@@ -109,6 +109,7 @@ impl<'ast> CodeGenerator<'ast> {
                 self.global_signature_registry.as_deref(),
                 &self.signature_registry,
                 &self.import_fn_alias_map,
+                self.std_callee(callee_name).declared,
             )?;
         // Same-file demotion (`encode_line(todo: Todo)` → `todo: &Todo`) lives on
         // preregistered emitted formals, not the AST/registry signature. Write it
