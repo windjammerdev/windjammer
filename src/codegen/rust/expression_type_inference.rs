@@ -299,6 +299,12 @@ impl<'ast> CodeGenerator<'ast> {
                                     }
                                 }
                             }
+                            // The receiver's declared struct is known (declared here or imported) but has no
+                            // such field entry: answer unknown. Never guess by the bare field name, which can
+                            // belong to an unrelated struct of another width.
+                            if !type_name.is_empty() && self.is_unit_declared_type(type_name) {
+                                return None;
+                            }
                         } else if let Some(t) = self.module_const_types.get(field.as_str()) {
                             // `module::CONST` / `station_builder::MAT_TRIM` —
                             // object is a module path prefix (not a typed local). Library-wide
@@ -337,15 +343,13 @@ impl<'ast> CodeGenerator<'ast> {
                         };
                         if !type_name.is_empty() {
                             // Also try stripping generic params: "Config<T>" → "Config"
-                            let base_name = type_name.split('<').next().unwrap_or(type_name);
-                            if let Some(fields) = self
-                                .struct_field_types
-                                .get(type_name)
-                                .or_else(|| self.struct_field_types.get(base_name))
+                            if let Some(field_type) =
+                                self.field_type_on_named_struct(&obj_type, field)
                             {
-                                if let Some(field_type) = fields.get(field.as_str()) {
-                                    return Some(field_type.clone());
-                                }
+                                return Some(field_type);
+                            }
+                            if self.is_unit_declared_type(type_name) {
+                                return None;
                             }
                         }
                     }
