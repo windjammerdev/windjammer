@@ -33,6 +33,16 @@ pub(crate) fn unserved_extern(name: &str, span: Option<Span>) -> RuntimeError {
     e
 }
 
+/// What a crate's declared `.wji` surface says of a name.
+pub enum Surface {
+    /// The surface declares it (a function or an opaque type).
+    Declared,
+    /// The crate has a surface and it does not declare the name.
+    Absent,
+    /// The crate has no surface to read.
+    NoSurface,
+}
+
 /// A call the load found no one to run. An interpreted run goes on, warns with these up front, and traps at the call if it
 /// executes; the default `wj run` takes the compiled path instead, before any effect.
 pub(crate) struct Unserved {
@@ -84,6 +94,7 @@ fn note_unserved(
 /// First registry-unsupported feature used by the program, if any.
 /// `crate_fn`: does the crate host serve this `crate::function` path (ADR-0031).
 /// `std_fn`: does the interpreter implement this `std::module::function` path.
+/// `surface`: what the declared `.wji` surface of a crate says of a name (`crate`, `name`).
 /// `deferred`: an `extern fn` or a Rust crate function nothing serves is recorded there (once per name, at its first call site)
 /// instead of refusing the program: one panel that draws with a crate must not stop every test of its package. It feeds only the
 /// up-front warning (`Interpreter::unserved_call_warnings`): the trap is decided at the call itself (`call.rs`), from the load's own record, by the same
@@ -95,6 +106,7 @@ pub(crate) fn check(
     crate_fn: &dyn Fn(&str) -> bool,
     bridged: &dyn Fn(&str) -> bool,
     std_fn: &dyn Fn(&str) -> bool,
+    surface: &dyn Fn(&str, &str) -> Surface,
     deferred: &mut Vec<Unserved>,
 ) -> Result<(), RuntimeError> {
     for call in &resolved.calls {
@@ -128,6 +140,20 @@ pub(crate) fn check(
                     if crate_fn(&called) {
                         continue;
                     }
+                    // a name no `use` or item declares, reached only through a glob: what the crate's declared surface
+                    // says decides. Declared (but not carriable here): the crate report below. Absent from a surface:
+                    // unresolved. No surface to read: the glob may not export it, which is all that is known.
+                    if let Some((name, glob)) = only_through_glob(resolved, call, path) {
+                        let what = match surface(head, &name) {
+                            Surface::Declared => None,
+                            Surface::Absent if call.callee.contains("::") => Some(format!("failed to resolve: use of undeclared type `{name}` (E0433): no `use` or item declares it and the surface of `{head}` has no such type; import it explicitly")),
+                            Surface::Absent => Some(format!("cannot find function `{name}` in this scope (E0425): no `use` or item declares it and the surface of `{head}` has no such function; import it explicitly")),
+                            Surface::NoSurface => Some(format!("`{name}` is declared by no `use` or item here, and `use {glob}::*` may not export it (`{head}` has no declared surface to check); import it explicitly")),
+                        };
+                        if let Some(what) = what {
+                            return Err(at("resolve.unresolved_name", what));
+                        }
+                    }
                     note(deferred, &called, UnservedKind::CrateCall, unserved_crate_call(&called, Some(span())));
                     continue;
                 }
@@ -159,6 +185,19 @@ pub(crate) fn check(
         }
     }
     Ok(())
+}
+
+/// The first name of `call`'s callee and the glob import it came through, when no `use` or item of the call's module
+/// declares that name and `path` (the external path it resolved to) is that glob's module with the name added.
+fn only_through_glob(resolved: &ResolvedProgram<'static>, call: &crate::resolve::CallResolution, path: &str) -> Option<(String, String)> {
+    use crate::resolve::Binding;
+    let name = call.callee.split("::").next()?;
+    let scope = resolved.collected.modules.get(&call.module)?;
+    if scope.items.contains_key(name) || scope.uses.iter().any(|u| u.binding == Binding::Named(name.to_string())) {
+        return None;
+    }
+    let module = path.strip_suffix(name)?.strip_suffix("::")?;
+    scope.uses.iter().find(|u| u.binding == Binding::Glob && u.segments.join("::") == module).map(|u| (name.to_string(), u.segments.join("::")))
 }
 
 fn note(deferred: &mut Vec<Unserved>, name: &str, what: UnservedKind, error: RuntimeError) {
