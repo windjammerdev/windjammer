@@ -10,7 +10,8 @@ pub fn check_lexeme(tok: &Token, lexeme: &str, at_eof: bool) -> Result<(), Strin
         return if lexeme == fixed { Ok(()) } else { Err(format!("expected {fixed:?}")) };
     }
     match tok {
-        Ident(name) => eq(lexeme, name),
+        // `r#x` before a name that is no keyword is `x`
+        Ident(name) => eq(lexeme.strip_prefix("r#").filter(|plain| plain == name).unwrap_or(lexeme), name),
         BoolLiteral(b) => eq(lexeme, if *b { "true" } else { "false" }),
         Lifetime(n) => eq(lexeme, &format!("'{n}")),
         Decorator(n) => eq(lexeme, &format!("@{n}")),
@@ -81,7 +82,7 @@ pub fn check_lexeme(tok: &Token, lexeme: &str, at_eof: bool) -> Result<(), Strin
                 None if at_eof => body,
                 None => return Err("string not terminated by \"".into()),
             };
-            eq(&decode_plain_string(body), s)
+            eq(&decode_plain_string(body)?, s)
         }
         InterpolatedString(parts) => {
             let body = lexeme.strip_prefix('"').ok_or("string must start with \"")?;
@@ -104,7 +105,7 @@ pub fn check_lexeme(tok: &Token, lexeme: &str, at_eof: bool) -> Result<(), Strin
             let body = lexeme.strip_prefix('\'').ok_or("char must start with '")?;
             let body = body.strip_suffix('\'').unwrap_or(body);
             let decoded = match body.strip_prefix('\\') {
-                Some(esc) => decode_escape(&mut esc.chars().peekable()).ok_or("empty escape")?,
+                Some(esc) => decode_escape(&mut esc.chars().peekable(), "")?,
                 None => body.chars().next().ok_or("empty char literal")?,
             };
             if decoded == *c {
@@ -137,41 +138,47 @@ fn eq(got: &str, want: &str) -> Result<(), String> {
     }
 }
 
-/// The character named by the escape after a backslash: `n t r 0`, `\u{H..}` (1 to 6 hex digits naming a Unicode
-/// scalar value; anything malformed means the escaped character itself, as for any other escaped character).
-fn decode_escape(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<char> {
-    let e = it.next()?;
-    Some(match e {
+/// The character named by the escape after a backslash (SPEC-LEX-008, 010, 011, 016): `n t r 0`, a backslash or a quote,
+/// `\u{H..}` (1 to 6 hex digits naming a Unicode scalar value), and those of `also`, which stand for themselves. A
+/// literal with any other escape must be an `Invalid` token, so a token that carries text for one is a violation.
+fn decode_escape(
+    it: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    also: &str,
+) -> Result<char, String> {
+    let e = it.next().ok_or("empty escape")?;
+    Ok(match e {
         'n' => '\n',
         't' => '\t',
         'r' => '\r',
         '0' => '\0',
-        'u' if it.peek() == Some(&'{') => {
-            let mut look = it.clone();
-            look.next();
-            let digits: String = look.clone().take_while(|c| c.is_ascii_hexdigit()).collect();
-            let after = look.clone().nth(digits.chars().count());
-            match (u32::from_str_radix(&digits, 16), after) {
-                (Ok(v), Some('}')) if (1..=6).contains(&digits.len()) && char::from_u32(v).is_some() => {
-                    for _ in 0..digits.len() + 2 {
-                        it.next();
-                    }
-                    char::from_u32(v)?
+        '\\' | '"' | '\'' => e,
+        'u' if it.next_if_eq(&'{').is_some() => {
+            let digits: String =
+                std::iter::from_fn(|| it.next_if(char::is_ascii_hexdigit)).collect();
+            let named = u32::from_str_radix(&digits, 16)
+                .ok()
+                .and_then(char::from_u32);
+            match named {
+                Some(c) if digits.len() <= 6 && it.next() == Some('}') => c,
+                _ => {
+                    return Err(format!(
+                        "`\\u{{{digits}` names no character, and the token has text for it"
+                    ))
                 }
-                _ => 'u',
             }
         }
-        other => other,
+        _ if also.contains(e) => e,
+        _ => return Err(format!("unknown escape `\\{e}` was read as text")),
     })
 }
 
 /// Independent decoding of the documented escapes of a non-raw, non-interpolated string body.
-fn decode_plain_string(body: &str) -> String {
+fn decode_plain_string(body: &str) -> Result<String, String> {
     let mut out = String::new();
     let mut it = body.chars().peekable();
     while let Some(c) = it.next() {
         match c {
-            '\\' => out.extend(decode_escape(&mut it)),
+            '\\' => out.push(decode_escape(&mut it, "${")?),
             '$' if it.peek() == Some(&'$') => {
                 it.next();
                 out.push('$');
@@ -188,7 +195,7 @@ fn decode_plain_string(body: &str) -> String {
             c => out.push(c),
         }
     }
-    out
+    Ok(out)
 }
 
 /// (value, suffix text) of an integer lexeme in any radix, `_` separators allowed.

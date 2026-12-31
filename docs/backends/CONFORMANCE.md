@@ -2,19 +2,47 @@
 
 `tests/backend_conformance_test.rs` (harness code in `tests/common/conformance/*.rs`, corpus in
 `tests/conformance_programs/`) checks that the Rust, Go and JavaScript backends compute the **right** answer, not merely
-the **same** answer. Agreement between backends is never accepted as evidence: three backends can share one wrong
-semantics, and a program can print a constant.
+the **same** answer.
 
-## Oracles (all independent of every Windjammer backend)
+## The interpreter is the reference, the oracles check the interpreter
+
+Every program is run once by the interpreter (`wj run --interpret`), and every backend has to print what that run printed
+and end as it ended ([ADR-0007](../adr/0007-target-tiers-conformance.md), "interpreter as the conformance reference"). So
+one program with one expectation covers every output language, a future one included.
+
+Agreement alone is still no evidence: an interpreter and three backends can share one wrong semantics, and a program can
+print a constant. So the interpreter's run has to match the program's independent oracle first
+(`tests/common/conformance/reference.rs`):
+
+| the program has | the interpreter | the backends are compared with |
+|---|---|---|
+| an oracle | matches it | the interpreter's run |
+| an oracle | differs, refuses or times out | the oracle; `interpreter_matches_every_independent_oracle` fails and there is no list of exceptions |
+| `// reference: interpreter` | ends as declared (`// exit: N`, else 0) and prints something | the interpreter's run |
+| `// reference: interpreter` | anything else | nothing: the program fails on every backend |
+| neither, or both | | nothing: `corpus_is_well_formed` fails |
+
+A program without an oracle can still be wrong in the interpreter and in every backend at once. Two other suites narrow
+that: both interpreter engines have to agree on every corpus program (`tests/interpreter_engine_parity_test.rs`), and a
+program whose output depends on hash order is refused (`tests/interpreter_hash_order_test.rs`). Write an oracle where one
+can be written.
+
+`scripts/wj/target_tiers.wj` follows the same rules for `tests/conformance` and the spec's run cases: the expectation typed
+in the program's header is the check on the interpreter, and the interpreter's run is what the other backends have to match,
+the output before a panic included.
+
+## Oracles (all independent of the interpreter and of every backend)
 
 | oracle | where | used for |
 |--------|-------|----------|
 | known-answer vectors | `// expect:` lines in a program | published vectors (CRC-32, FNV-1a, SHA-256, PCG32, Park-Miller MINSTD, RFC 4648 base64, UTF-8 encodings, harmonic numbers, factorials, Collatz record, textbook determinants) and hand-derived semantic tables (integer casts, division signs, float formatting) |
 | reference model | `<name>.ref.py` + committed `<name>.vectors/<seed>.out` | seeded programs; the committed vector is *derived* by `scripts/wj/regen_conformance_vectors.wj` and the test `reference_vectors_are_derived_from_models` re-runs the model whenever `python3` exists and fails on drift |
 | generator evaluator | `tests/common/conformance/gen_ast.rs` | generated programs: a second, independent implementation of the intended semantics (wrapping i64, truncating division, Copy-struct value semantics) |
-| the interpreter | `src/interpreter` via `wj run --interpret` | a fourth, **explicitly weaker** voice. Reported by `interpreter_oracle_report`, never authoritative |
 
-A divergence report names which voice disagrees with which (`oracle != go`), and gives the first diverging trace line.
+Generated programs follow the same rule: the interpreter has to match the evaluator, then the backends the interpreter.
+
+A divergence report names which voice disagrees with which (`interpreter != go`, or `oracle != go` where the interpreter is
+not the reference), and gives the first diverging trace line.
 
 ## Anti-faking
 
@@ -23,6 +51,10 @@ A divergence report names which voice disagrees with which (`oracle != go`), and
   intermediate value of 10^4-10^5 steps), so a literal `println` cannot pass.
 * `cheating_program_is_rejected`: `selftest/cheat_constant_for_seed_1.wj` prints the correct constant for seed 1 and must
   FAIL on seed 2.
+* `a_backend_change_is_caught_with_the_interpreter_as_the_only_reference`: a program without an oracle passes on every
+  backend, and one wrong number planted in each backend's generated code is reported.
+* `an_interpreter_fault_fails_the_interpreter_and_no_backend`: with a planted wrong line in the interpreter's output, the
+  interpreter fails its own check and every backend is still compared with the right output.
 * `injected_backend_bugs_are_all_caught`: mutation self-test. Known defects are injected into the *generated* artifacts
   (text edits only; no compiler flags) and every one must be caught. Seeded list (kill rate must be 100%):
 
@@ -51,6 +83,11 @@ for `debug`), `// stderr-empty`. A `SUPPORT.toml` reason that says "explicit `un
 also runs on the TypeScript flavor (`corpus_conforms_on_typescript`; skipped loudly when Node < 22.6).
 `WJ_CONFORMANCE_ONLY=<substring>` restricts the corpus matrix to matching programs and
 `WJ_CONFORMANCE_BACKENDS=go,js,ts` to the listed backends (`ts` included) (development knobs).
+
+## Grants
+
+The interpreter refuses an effect nobody granted, the compiled backends have no such gate. A program that reads or writes a
+file or starts a process declares what the interpreter may do: `// allow: fs.write=/tmp/**`, one line per grant.
 
 ## Trace-level comparison
 
@@ -111,6 +148,7 @@ statements, wrap in blocks, split into temporaries, extract through a helper) an
 ## Adding a case
 
 1. Create `tests/conformance_programs/<NN>_<name>.wj`. Known-answer: add `// expect:` lines (and `// exit: N` for panics).
+   When neither an oracle nor a model can be written, say `// reference: interpreter` instead.
    Seeded: use `__SEED__`, write `NN_name.ref.py` (reads the seed from `argv[1]`, prints the expected stdout) and run
    `wj run scripts/wj/regen_conformance_vectors.wj`.
 2. If a backend cannot run it, add a `[[unsupported]]` entry to `SUPPORT.toml` with the missing capability as the reason.

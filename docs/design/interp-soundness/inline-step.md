@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: fb043d743a24
+last_verified: 7eaba01b88ea
 ---
 # Soundness: inlining a step-loop call into the loop's unit (`WJ_JIT_INLINE_STEP`, stage 1)
 
@@ -99,11 +99,12 @@ native calls, and the five mutants.
 
 ## Pure helpers (S1)
 A call of a module function in expression position (`s += get(v, i)`) is lowered into the loop's unit as its value
-(`src/interpreter/resolved/jit/inline_pure.rs`, the `Expression::Call` arm of `expr_in` in `lower_expr.rs`; the same
-switch). It is the rule `lower_struct.rs::inline_call` already applies to a pure struct method (p3.md), for a module
-function. Counter: `inlinepure` (units with a pure inline); `nofast-inlinepure` leaves the call to the closures.
-1. Which call. The callee is the site the closure compiler registered for this call expression (`Reg::call`; with the
-   switch on, a small-integer result is registered too: the statement consumers of the registry require no return
+(`src/interpreter/resolved/jit/inline_pure.rs`, the `Expression::Call` arm of `expr_in` in `lower_expr.rs`). It is on
+by default, separate from the step switch; only `WJ_JIT_INLINE_PURE=0` turns it off (the hidden `--jit-inline-pure`
+can only turn it on). It is the rule `lower_struct.rs::inline_call` already applies to a pure struct method (p3.md),
+for a module function. Counter: `inlinepure` (units with a pure inline); `nofast-inlinepure` leaves the call to the closures.
+1. Which call. The callee is the site the closure compiler registered for this call expression (`Reg::call`; with this
+   switch or the step switch on, a small-integer result is registered too: the statement consumers of the registry require no return
    value). A local of that name in scope makes it a call of the local, which is never registered (mutant
    `pureshadow` looks the name up in the module instead). Facts only.
 2. Shape. A declared return type; no type parameters, decorators, `self`, `async` or `extern`; every parameter a
@@ -114,26 +115,64 @@ function. Counter: `inlinepure` (units with a pure inline); `nofast-inlinepure` 
 3. Binding. A scalar argument is coerced to the parameter type as the walker coerces it; a struct local passed by
    value binds a copy of its fields; a map or struct handle binds the caller's slot (`coerce` passes them through).
    A vector handle binds the caller's slot only for a vector-typed parameter (a string, option, result or set/map type
-   converts it), and every call checks that its first element needs no coercion (`rt::vec_bind_ok`): the walker
+   converts it). A parameter whose numbers are all 64-bit binds with no check ("Untyped literals" below). For a
+   narrower one every call checks that the vector's first element needs no coercion (`rt::vec_bind_ok`): the walker
    rebuilds or retags a vector exactly when it does (`coerce.rs::needs_coerce`, `VecBody::retagged`). When it does,
    the unit leaves at the caller statement and the closure engine makes the call, which retags the caller's vector in
    place. The recording iteration already makes that call once, so the check trips only on a vector built after the
    unit compiled (`jit_inline_pure_coerce.wj` builds a fresh one each outer round: `vecretag` counts every round).
-   A float read of an untyped literal gives the converted value, so today the check is defense in depth: mutant
-   `pureguard` drops it and changes only the `WJ_JIT_DEBUG` counters (`jitexit`, `vecretag`).
+   In that program the literals already hold values of the narrower type, so its output does not need the check:
+   mutant `pureguard` drops it and changes only the `WJ_JIT_DEBUG` counters (`jitexit`, `vecretag`).
 4. Exits. Nothing in the callee stores, so at an exit inside it the program state is the caller statement's start:
    the exit resumes at the caller statement, whose real call reproduces any error with its location and backtrace
    (`jit_inline_pure_trap.wj`). The depth check the call stands for is the unit-entry stack check of `inline_call`.
 5. The mutated-parameter refusal is defense in depth: a body of `let`s and a tail cannot store, so no lowered body
-   mutates a parameter; mutant `puremut` only changes the `WJ_JIT_DEBUG` refusal reason.
+   mutates a parameter; mutant `puremut` only changes the `WJ_JIT_DEBUG` refusal reason. Mutant `purestore` removes
+   both layers (the refusal and the body rule): `jit_inline_pure_store.wj` then runs a store twice, because a later
+   guard of the same statement leaves the unit and the statement runs again.
+6. GPU offload reads the same registry but takes a call only with the step switch on, so this default changes no
+   offload decision.
 
 Pinned by the `jit_inline_pure_*.wj` programs in `tests/interpreter_jit_inline_step_test.rs`: walker parity with the
-switch on and off, default and eager hotness; the `inlinepure` counter on exactly the inlined programs (firing gate
-`nofast-inlinepure`); mutants `pureshadow`, `pureguard`, `puremut`.
+switches on and off, default and eager hotness; the `inlinepure` counter on exactly the inlined programs (firing gate
+`nofast-inlinepure`); mutants `pureshadow`, `pureguard`, `puremut`, `purestore`, `widekind`.
+
+### Untyped literals
+`let mut i = 0`, `v.push(i)` leaves elements whose width tag says "untyped literal" in a vector declared `Vec<int>`.
+Bound to a `Vec<int>` parameter, the walker retags them at the call. A guard that treats that as a reason to leave
+machine code trips once for every such vector, and after `MAX_UNPLANNED` of them the unit is given up, although no
+value ever changes. So a vector of 64-bit numbers or their literals, bound to a parameter of the same number kind, binds with no guard
+(`inline_pure.rs`, `Arg::Wide`, `Lo::wide`). Counter: `widebind` (units that read untyped literals this way);
+`nofast-widebind` guards them like any other vector; mutant `widekind` drops the kind comparison of item 1.
+1. Which bindings. The declared parameter type, aliases resolved and references followed, is a vector or array of
+   `int`, `i64` or `f64`, and the vector's class (what its first element held when the unit was compiled, checked at
+   unit entry) is a number of the same kind: an integer (an untyped literal or `int`) for `int` or `i64`, a float (an
+   untyped literal or `f64`) for `f64`. Every other pairing keeps the guard: integers bound to `Vec<f64>`, floats bound
+   to `Vec<int>`, an empty vector (no element says what it holds), a nested vector or a vector of tuples (the class
+   describes only the outer element), a narrower or unsigned number, `bool`, a string, a type parameter. The decision
+   reads the declared type and the class only, never a name or a value.
+2. Why no value changes. An untyped integer literal is stored in 64 bits as an `int` and an untyped float literal as
+   an `f64`: for a parameter of the same kind the retag rewrites the tag beside the same bits (vecretag.md, items 2
+   and 6). Machine code reads the bits under the class the unit was compiled for, which is the literal class, whose
+   arithmetic, comparisons and overflow limits are those of the 64-bit type (`kinds.rs::Ty`;
+   `jit_inline_pure_literals_trap.wj` overflows inside the helper and fails as the walker does). Across kinds the
+   walker changes the value: `[1, 2, 3, 4]` bound to `Vec<f64>` becomes `[1.0, 2.0, 3.0, 4.0]`, and `v[i] / v[i + 1]`
+   divides floats where the integers would divide to 0. So that binding keeps the guard and leaves for the walker's
+   conversion (`jit_inline_pure_literals_kind.wj`, also with a `Vec<f64>` filled by `push` from integers, and nested
+   vectors). A conversion to a narrower type (`Vec<i32>`, `Vec<u8>`, `Vec<f32>`) is not in the list above either.
+3. What the caller can observe. The caller's vector keeps its literal tags where the walker's call would have written
+   the 64-bit ones. The tag of a literal decides only which type it takes when it meets a typed value, and the
+   program's checked types already say that type is `int` or `f64`: `jit_inline_pure_literals.wj` pushes to and reads
+   the vector after the calls.
+4. A vector that is not made of literals had nothing to check for these parameters: a typed first element never needs
+   a coercion to a type with the same width, and one of another width cannot reach the call (it is a type error).
+
+Pinned by `jit_inline_pure_literals{,_trap,_kind}.wj`, `a_helper_reading_untyped_literals_stays_in_machine_code` (no exit and
+no unit given up over a hundred fresh vectors) and `the_widebind_gate_fires`.
 
 ### Hoisted vector guard
 Inside a loop that cannot change the guarded vector, the guard of rule 3 runs once per run of the loop
-(`jit/hoist.rs::vec_guard`, `vbind_enter`; the same switch). Counter: `vbindhoist` (units with such a guard);
+(`jit/hoist.rs::vec_guard`, `vbind_enter`; the S1 switch). Counter: `vbindhoist` (units with such a guard);
 `nofast-vbindhoist` keeps every guard per call.
 1. What the guard computes. `rt::vec_bind_ok` reads the caller's slot (`with_slot`, following a `Value::Ref`) and
    answers from (a) the value the slot holds, (b) the body's element tag, (c) whether the body is empty and (d) for an
@@ -164,8 +203,8 @@ Inside a loop that cannot change the guarded vector, the guard of rule 3 runs on
    it (`jit_inline_pure_hoist_refused.wj`), or calls any helper outside `SAFE_CALLS`; the slot is defined in L
    (defense in depth: a vector handle is never a native def). Mutant `vbindany` hoists regardless of the facts: in
    the refused program's last loop an empty vector (no conversion needed) gets an untyped literal pushed mid-run, and
-   the guard after the push no longer leaves for the walker's retag. A float read of an untyped literal gives the
-   converted value, so like `pureguard` it changes the `WJ_JIT_DEBUG` counters (`jitexit`, `vecretag`) only.
+   the guard after the push no longer leaves for the walker's retag. The program reads only that vector's length and
+   a value both types hold, so like `pureguard` it changes the `WJ_JIT_DEBUG` counters (`jitexit`, `vecretag`) only.
 
 Pinned by `jit_inline_pure_hoist{,_trap,_refused}.wj` (walker parity as above) and
 `the_vbindhoist_counter_fires_exactly_where_the_loop_keeps_the_vector`, `the_vbindhoist_gate_and_mutant_fire`.

@@ -1,0 +1,71 @@
+// Method calls on a field of a local, in loops: a list, a map and a string that grow in place, a program's own methods
+// that change the receiver or an argument, a field of a field, a parameter, `self`, a lock and an atomic counter.
+use std::collections::HashMap
+use std::sync::Arc
+use std::sync::Mutex
+use std::sync::atomic::AtomicI64
+use std::sync::atomic::Ordering
+
+struct Inner { items: Vec<int>, low: int }
+
+impl Inner {
+    fn note(self, n: int) {
+        self.items.push(n)
+        if n < self.low { self.low = n }
+    }
+
+    fn take_from(self, other: Vec<int>) {
+        self.items.push(other.len() as int)
+        other.push(self.low)
+    }
+
+    fn size(self) -> int { self.items.len() as int }
+}
+
+struct Outer { inner: Inner, names: HashMap<string, int>, text: string, pair: (Vec<int>, int) }
+
+impl Outer {
+    fn step(self, n: int) {
+        self.inner.note(n)
+        self.names.insert("k${n % 5}", n)
+        if n % 500 == 0 { self.text.push_str("x${n}") }
+        self.pair.0.push(n)
+    }
+}
+
+struct Shared { cell: Arc<Mutex<int>>, hits: Arc<AtomicI64> }
+
+fn bump(s: Shared, by: int) {
+    match s.cell.lock() {
+        Ok(mut g) => {
+            *g = *g + by
+        }
+        Err(_) => {}
+    }
+    s.hits.fetch_add(1, Ordering::Relaxed)
+}
+
+fn held(s: Shared) -> int {
+    match s.cell.lock() {
+        Ok(g) => *g,
+        Err(_) => 0,
+    }
+}
+
+fn main() {
+    let mut o = Outer { inner: Inner { items: Vec::new(), low: 9 }, names: HashMap::new(), text: "", pair: (Vec::new(), 0) }
+    let shared = Shared { cell: Arc::new(Mutex::new(0)), hits: Arc::new(AtomicI64::new(0)) }
+    let mut extra: Vec<int> = [1]
+    let mut i = 0
+    while i < 2500 {
+        o.step(2000 - i)
+        o.inner.items.push(i)
+        if i % 250 == 0 { o.inner.take_from(extra) }
+        bump(shared, i)
+        i += 1
+    }
+    println("${o.inner.size()} ${o.inner.low} ${o.inner.items.len()} ${o.names.len()} ${o.names["k3"]}")
+    println("${o.text} ${o.pair.0.len()} ${extra.len()} ${extra[1]}")
+    println("${shared.hits.load(Ordering::Relaxed)}")
+    println("${held(shared)}")
+}

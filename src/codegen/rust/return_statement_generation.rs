@@ -178,11 +178,10 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     fn demoted_vec_formal_needs_owned_return_clone(&self, name: &str) -> bool {
-        let returns_owned_vec = match &self.current_function_return_type {
-            Some(Type::Vec(_)) => true,
-            Some(Type::Parameterized(n, _)) if n == "Vec" => true,
-            _ => false,
-        };
+        let returns_owned_vec = self
+            .current_function_return_type
+            .as_ref()
+            .is_some_and(Type::is_vec_type);
         if !returns_owned_vec {
             return false;
         }
@@ -191,10 +190,8 @@ impl<'ast> CodeGenerator<'ast> {
         {
             return false;
         }
-        self.current_function_params.iter().any(|p| {
-            p.name == name
-                && (matches!(p.type_, Type::Vec(_))
-                    || matches!(&p.type_, Type::Parameterized(n, _) if n == "Vec"))
-        })
+        self.current_function_params
+            .iter()
+            .any(|p| p.name == name && p.type_.is_vec_type())
     }
 }

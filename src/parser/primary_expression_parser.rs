@@ -5,14 +5,14 @@ use crate::parser::ast::*;
 use crate::parser_impl::Parser;
 
 impl Parser {
-    /// The path segment spelled by the token at `index`: an identifier, or `thread` / `async`, which are keywords
-    /// and also standard-library module names (`std::thread::spawn`).
+    /// The path segment spelled by the token at `index`: an identifier, or a keyword that is also the name of a
+    /// standard-library module or item (`std::thread::spawn`, `random::float`).
     fn path_segment_name_at(&self, index: usize) -> Option<String> {
         match &self.tokens.get(index)?.token {
             Token::Ident(name) => Some(name.clone()),
             Token::Thread => Some("thread".to_string()),
             Token::Async => Some("async".to_string()),
-            _ => None,
+            word => word.type_word().map(str::to_string),
         }
     }
 

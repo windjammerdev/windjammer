@@ -3,6 +3,7 @@
 #![allow(clippy::only_used_in_recursion)]
 
 pub mod analyzer;
+pub mod git; // the one place a git child process is built (verbatim Windows paths)
 pub mod platform; // The one module that branches on the OS (docs/design/platform-boundary.md)
 pub mod auto_clone; // Automatic clone insertion for ergonomics
 pub mod auto_fix; // Automatic error fixing
@@ -56,6 +57,7 @@ pub mod quiet_panics; // panic-probing callers: silence this thread's panic mess
 pub mod program_analysis; // one analysis of a program shared by the consumers of a `wj check` run
 pub mod mem_report; // `wj build --mem-report`: RSS per pipeline phase
 pub mod metadata; // Cross-module type inference metadata
+pub mod migrations; // release migration rules and the engine that applies them
 pub mod optimizer;
 pub mod parser; // Parser module (refactored structure)
 pub mod parser_impl; // Parser implementation (being migrated to parser/)

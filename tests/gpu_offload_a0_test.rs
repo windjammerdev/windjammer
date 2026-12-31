@@ -27,6 +27,22 @@ use std::process::Command;
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
+/// This binary's device line. Rung A0 opens no GPU, so the line says `none` and names the descriptor the verdicts use
+/// (`device` below picks it per program), so that a log of this module never reads as a run on a device.
+const DEVICE_LINE: &str = "GPU-ADAPTER: none (offload rung A0 opens no device; verdicts use the DeviceCaps descriptor, \
+     f64=true for eligible/*_f64.wj via WJ_GPU_DEVICE=f64, f64=false otherwise)";
+
+/// Prints `DEVICE_LINE` once per test binary, from whichever test of this module reaches the corpus first. It goes to
+/// stderr directly, past libtest's output capture, so it is in the log without `--nocapture`, and after a newline, so
+/// it starts a line in a log that merges stdout and stderr.
+fn announce_device() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        use std::io::Write;
+        let _ = write!(std::io::stderr(), "\n{DEVICE_LINE}\n");
+    });
+}
+
 #[derive(Debug)]
 struct Run {
     out: String,
@@ -35,6 +51,7 @@ struct Run {
 }
 
 fn dir(kind: &str) -> PathBuf {
+    announce_device();
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/gpu_offload").join(kind)
 }
 
@@ -187,4 +204,17 @@ fn the_dump_changes_nothing_else() {
         assert_eq!(String::from_utf8_lossy(&o.stdout), with.out, "{}", p.display());
         assert!(!String::from_utf8_lossy(&o.stderr).contains("[gpu]"), "{}", p.display());
     }
+}
+
+/// The log says once per binary, at the start of a line, that no device was opened, with libtest capturing output: a
+/// child run of two tests of this module (one runs `wj`, one only reads the corpus) prints `DEVICE_LINE` exactly once.
+#[test]
+fn the_log_says_once_that_no_device_was_opened() {
+    let module = module_path!().split_once("::").map_or(module_path!(), |(_, m)| m);
+    let tests = ["a_user_sqrt_is_user_code", "the_corpus_covers_both_widths_and_every_static_rule"].map(|t| format!("{module}::{t}"));
+    let o = Command::new(std::env::current_exe().unwrap()).args(["--exact", "--test-threads=2"]).args(&tests).stdin(std::process::Stdio::null()).output().unwrap();
+    let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success() && out.contains("test result: ok. 2 passed"), "child run of {tests:?} failed\n{out}\n{err}");
+    let lines = err.lines().filter(|l| l.starts_with("GPU-ADAPTER:")).collect::<Vec<_>>();
+    assert_eq!(lines, [DEVICE_LINE], "want the device line once at the start of a line\nstderr:\n{err}");
 }

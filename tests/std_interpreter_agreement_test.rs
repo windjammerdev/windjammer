@@ -101,12 +101,13 @@ const NOT_PROGRAM_STD: &[&str] =
 /// interpreter builtin can mirror them. The interpreter implements the same semantics natively (src/interpreter/durable_rt.rs,
 /// gated by tests/effect_durable_test.rs and the compiled-journal differential). `task::*` are the lowering targets of the
 /// ADR-0004 syntax (`spawn`, `async`, `select`, the scheduler's local queue): the interpreter runs the syntax itself
-/// (src/interpreter/sched.rs, tests/conformance/concurrency/), and no program names these functions.
-const COMPILED_ONLY: &[&str] = &["caps::open_write", "caps::entry_op", "caps::rename", "caps::copy", "caps::dir_all", "durable::run", "durable::step", "durable::step_read", "durable::to_json", "task::local", "task::run_pending_local", "task::select", "task::spawn"];
+/// (src/interpreter/sched.rs, tests/conformance/concurrency/), and no program names these functions. `io::buf_reader` and
+/// `io::buf_writer` take a `std::fs::File`, which is not an interpreter value (files go through `fs::*`/`caps`).
+const COMPILED_ONLY: &[&str] = &["caps::open_write", "caps::entry_op", "caps::rename", "caps::copy", "caps::dir_all", "durable::run", "durable::step", "durable::step_read", "durable::to_json", "task::local", "task::run_pending_local", "task::select", "task::spawn", "io::buf_reader", "io::buf_writer"];
 
 /// Runtime top-level modules that are implementation cores or platform glue, not a surface programs import: their
 /// public face is the sibling module (`caps`, `durable`, `net`/`http`, `fs`, ...), which re-exports or wraps them.
-const INTERNAL_RUNTIME_MODULES: &[&str] = &["platform", "profiling", "caps_core", "durable_core", "net_core"];
+const INTERNAL_RUNTIME_MODULES: &[&str] = &["platform", "profiling", "caps_core", "durable_core", "net_core", "csv_core", "strings_core"];
 
 /// Lowercase names a `pub use` of an external crate brings in that are modules, not functions (`std::sync::atomic`).
 /// Rust naming decides the rest of an external leaf (its declaration is outside this tree): `snake_case` is a
@@ -158,7 +159,27 @@ fn flatten_use(tree: &syn::UseTree, prefix: &mut Vec<String>, out: &mut Vec<(Vec
     }
 }
 
+/// The string of a `#[path = "..."]` attribute, if the item has one.
+fn path_attr(attrs: &[syn::Attribute]) -> Option<String> {
+    attrs
+        .iter()
+        .find(|a| a.path().is_ident("path"))
+        .map(|a| match &a.meta {
+            syn::Meta::NameValue(syn::MetaNameValue {
+                value:
+                    syn::Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(s),
+                        ..
+                    }),
+                ..
+            }) => s.value(),
+            _ => panic!("malformed #[path] attribute"),
+        })
+}
+
 /// Parse `file` (and, recursively, its `mod x;` children) into `mods`, keyed by module path from the crate root.
+/// A child is found as rustc finds it: `#[path = "p"]` is `p` relative to the declaring file's directory (and the
+/// loaded file's own children resolve from its directory), else `<child_dir>/x.rs` or `<child_dir>/x/mod.rs`.
 fn load_rt_module(mods: &mut BTreeMap<Vec<String>, RtModule>, path: Vec<String>, file: &Path, child_dir: &Path) {
     let src = fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
     let ast = syn::parse_file(&src).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
@@ -179,14 +200,28 @@ fn load_rt_module(mods: &mut BTreeMap<Vec<String>, RtModule>, path: Vec<String>,
                 let name = md.ident.to_string();
                 let mut child_path = path.clone();
                 child_path.push(name.clone());
-                m.children.insert(name.clone(), (is_pub(&md.vis), child_path.clone()));
-                pending_children.push((name, child_path));
+                m.children
+                    .insert(name.clone(), (is_pub(&md.vis), child_path.clone()));
+                pending_children.push((name, child_path, path_attr(&md.attrs)));
             }
             _ => {}
         }
     }
     mods.insert(path, m);
-    for (name, child_path) in pending_children {
+    for (name, child_path, attr) in pending_children {
+        if let Some(rel) = attr {
+            let target = file.parent().unwrap().join(&rel);
+            if !target.is_file() {
+                panic!(
+                    "module `{name}` declared in {} has #[path = {rel:?}], but {} does not exist",
+                    file.display(),
+                    target.display()
+                );
+            }
+            let dir = target.parent().unwrap().to_path_buf();
+            load_rt_module(mods, child_path, &target, &dir);
+            continue;
+        }
         let flat = child_dir.join(format!("{name}.rs"));
         let nested = child_dir.join(&name).join("mod.rs");
         if flat.is_file() {
@@ -399,9 +434,10 @@ fn run_call(module: &str, call: &str) -> (String, String, i32) {
 /// Names that collide with a type keyword, so `module::name()` does not parse (the dot form is still checked).
 const NOT_WRITABLE_AS_PATH: &[&str] = &["json::string"];
 
-/// Calling an allowlisted (unimplemented) std function in any spelling stops with exit status 2 and says
-/// "not implemented by the interpreter"; the statement after the call never runs, so the call cannot have
-/// evaluated to a silent `None`/unit (the stale-binary bug this gate exists for).
+/// Calling an allowlisted (unimplemented) std function in any spelling stops before the next statement runs, so the call
+/// cannot have evaluated to a silent `None`/unit (the stale-binary bug this gate exists for). A function std declares but
+/// the interpreter lacks stops at run time with exit status 2 ("not implemented by the interpreter"); a name std's surface
+/// does not declare (`io::read_all`) is refused earlier, by `wj check`, as WJ0006 (exit 1) naming the function.
 #[test]
 fn calling_an_unimplemented_std_function_stops_with_exit_2() {
     // The allowlists must equal what is really missing (declared by std or the runtime, absent from the registry), so
@@ -412,9 +448,10 @@ fn calling_an_unimplemented_std_function_stops_with_exit_2() {
     assert_eq!(allowlisted(), missing, "the allowlists differ from the names std/the runtime declare and the interpreter lacks");
     let names: Vec<String> = allowlisted().into_iter().collect();
     let failures = std::sync::Mutex::new(Vec::new());
+    let run_time_stops = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|s| {
         for chunk in names.chunks(names.len().div_ceil(4).max(1)) {
-            let failures = &failures;
+            let (failures, run_time_stops) = (&failures, &run_time_stops);
             s.spawn(move || {
                 for n in chunk {
                     let (m, f) = n.split_once("::").unwrap();
@@ -427,7 +464,14 @@ fn calling_an_unimplemented_std_function_stops_with_exit_2() {
                         // ... and WJ0002 ("cannot find function in std::module", exit 1) is the same stop for a name std/*.wj does not declare
                         // (`async::sleep` is a runtime-only async fn; std/async.wj offers `sleep_ms`): the call never reaches the interpreter.
                         let stopped_by_check = code == 1 && err.contains("[WJ0002]") && err.contains("cannot find function");
-                        let ok = ((code == 2 && (err.contains("not implemented by the interpreter") || err.contains("[WJ0036]"))) || stopped_by_check) && !out.contains("after");
+                        // ... and a name the std surface does not declare at all (`io::read_all`) is WJ0006 at check time (exit 1),
+                        // naming the function: the certain error is caught before anything runs
+                        let stopped_by_surface = code == 1 && err.contains("[WJ0006]") && err.contains(&format!("declares no `{f}`"));
+                        let stopped_at_run = code == 2 && (err.contains("not implemented by the interpreter") || err.contains("[WJ0036]"));
+                        if stopped_at_run {
+                            run_time_stops.lock().unwrap().push(n.clone());
+                        }
+                        let ok = (stopped_at_run || stopped_by_check || stopped_by_surface) && !out.contains("after");
                         if !ok {
                             failures.lock().unwrap().push(format!("{n} ({form}): exit {code}, stdout {out:?}, stderr {:?}", err.lines().next().unwrap_or("")));
                         }
@@ -437,7 +481,10 @@ fn calling_an_unimplemented_std_function_stops_with_exit_2() {
         }
     });
     let failures = failures.into_inner().unwrap();
-    assert!(failures.is_empty(), "{} unimplemented std calls did not stop with exit 2:\n{}", failures.len(), failures.join("\n"));
+    assert!(failures.is_empty(), "{} unimplemented std calls did not stop before the next statement:\n{}", failures.len(), failures.join("\n"));
+    // a function std declares but the interpreter does not implement can only be found when it is called: those still stop at run time
+    let run_time = run_time_stops.into_inner().unwrap();
+    assert!(!run_time.is_empty(), "no allowlisted std call stops at run time (exit 2) any more: the run-time stop is unproven");
 }
 
 /// The oracle for the gate above: an implemented function in the same spelling does run to completion.
@@ -446,5 +493,51 @@ fn an_implemented_std_function_still_runs_in_both_spellings() {
     for call in ["math::sqrt(4.0)", "math.sqrt(4.0)"] {
         let (out, err, code) = run_call("math", call);
         assert_eq!((out.as_str(), code), ("before\nafter\n", 0), "{call}: {err}");
+    }
+}
+
+/// The module walker follows `#[path = ".."] mod x;` as rustc does (relative to the declaring file's directory), and a
+/// declared module whose file is missing is still an error, with or without `#[path]`.
+#[test]
+fn the_module_walker_follows_path_attributes_and_rejects_missing_modules() {
+    let t = tempfile::tempdir().unwrap();
+    let src = t.path().join("src");
+    let w = |rel: &str, body: &str| {
+        let p = src.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, body).unwrap();
+    };
+    w("lib.rs", "pub mod core;\n");
+    w(
+        "core/mod.rs",
+        "#[path = \"../platform/x.rs\"]\npub mod plat;\npub fn here() {}\n",
+    );
+    w("platform/x.rs", "pub fn there() {}\npub mod inner;\n");
+    w("platform/inner.rs", "pub fn deep() {}\n");
+    let mut mods = BTreeMap::new();
+    load_rt_module(&mut mods, Vec::new(), &src.join("lib.rs"), &src);
+    let mut names = BTreeSet::new();
+    emit_rt_names(&mods, &["core".to_string()], "core", &mut names);
+    let want: BTreeSet<String> = ["core::here", "core::plat::there", "core::plat::inner::deep"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(names, want);
+
+    for (bad, expect) in [
+        (
+            "#[path = \"../platform/gone.rs\"]\npub mod plat;\n",
+            "does not exist",
+        ),
+        ("pub mod gone;\n", "has neither"),
+    ] {
+        w("core/mod.rs", bad);
+        let err = std::panic::catch_unwind(|| {
+            let mut mods = BTreeMap::new();
+            load_rt_module(&mut mods, Vec::new(), &src.join("lib.rs"), &src);
+        })
+        .expect_err(bad);
+        let msg = err.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(msg.contains(expect), "{bad}: {msg}");
     }
 }

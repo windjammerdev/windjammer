@@ -9,8 +9,10 @@
 use anyhow::Result;
 use std::path::Path;
 
+mod def_hash;
 mod layout_detect;
 mod options;
+mod reach;
 mod test_api;
 mod test_discovery;
 pub mod test_execution;
@@ -67,9 +69,13 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
         println!("{} Discovering tests...", "→".bright_blue().bold());
     }
 
-    let discovery = test_discovery::discover(test_dir)?;
+    let mut discovery = test_discovery::discover(test_dir)?;
     if !discovery.errors.is_empty() {
         anyhow::bail!("{}", discovery.error_summary());
+    }
+    let discovered = discovery.test_count();
+    if let Some(name) = opts.reaching.as_deref() {
+        keep_reaching(&mut discovery, name)?;
     }
 
     if opts.list {
@@ -77,8 +83,11 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
         return Ok(());
     }
 
-    if discovery.test_count() == 0 {
+    if discovered == 0 {
         return report_no_tests(test_dir, opts.allow_empty, opts.json);
+    }
+    if let (Some(name), 0) = (opts.reaching.as_deref(), discovery.test_count()) {
+        return report_none_reaching(name, discovered, opts.allow_empty);
     }
 
     let selected = select_files(&discovery.files, opts.filter.as_deref());
@@ -173,15 +182,22 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
     cmd.args(test_thread_args(&opts));
     // the job cap reaches every child through `WJ_PARENT_JOBS`, exported once at startup (`toolchain::jobs::init`)
 
-    if let Some(filter_str) = opts.filter.as_deref() {
-        cmd.arg("--").arg(filter_str);
-    }
-
+    // libtest's arguments: with `--reaching`, the exact path of each selected test (its file may hold others);
+    // otherwise the filter, which libtest matches as a substring
+    let exact: Option<Vec<String>> = opts.reaching.as_ref().map(|_| {
+        let tests = selected.iter().flat_map(|f| f.tests.iter().map(move |t| (f, t)));
+        let tests = tests.filter(|(_, t)| test_matches(t, opts.filter.as_deref()));
+        tests.map(|(f, t)| test_harness::cargo_test_path(&f.module_name, t)).collect()
+    });
+    let mut libtest: Vec<String> = match &exact {
+        Some(names) => names.iter().cloned().chain(["--exact".to_string()]).collect(),
+        None => opts.filter.iter().cloned().collect(),
+    };
     if opts.nocapture {
-        if opts.filter.is_none() {
-            cmd.arg("--");
-        }
-        cmd.arg("--nocapture");
+        libtest.push("--nocapture".into());
+    }
+    if !libtest.is_empty() {
+        cmd.arg("--").args(&libtest);
     }
 
     let output = cmd.output();
@@ -264,6 +280,9 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
 
     if !output.status.success() {
         anyhow::bail!("Tests failed");
+    }
+    if let Some(names) = &exact {
+        test_reporting::check_selected_ran(names, &test_results).map_err(|e| anyhow::anyhow!(e))?;
     }
 
     // Clean up (unless tests need to inspect the temp tree)
@@ -397,6 +416,37 @@ fn print_listing(discovery: &test_discovery::Discovery, json: bool) {
         discovery.test_count(),
         discovery.files.len()
     );
+}
+
+/// `--reaching NAME`: keep the tests whose reach ([`reach::ReachIndex`]) holds a definition named `NAME` (its name, its
+/// path, or a `::`-suffix of its path), and the files that still have a test.
+fn keep_reaching(discovery: &mut test_discovery::Discovery, name: &str) -> Result<()> {
+    let tests: Vec<&test_extraction::TestFunction> = discovery.files.iter().flat_map(|f| &f.tests).collect();
+    let index = reach::ReachIndex::build(&tests).map_err(|e| anyhow::anyhow!("--reaching {name}: {e}"))?;
+    let keep: Vec<Vec<bool>> =
+        discovery.files.iter().map(|f| f.tests.iter().map(|t| index.reaches(t, name)).collect()).collect();
+    for (file, keep) in discovery.files.iter_mut().zip(keep) {
+        let mut keep = keep.into_iter();
+        file.tests.retain(|_| keep.next().unwrap_or(true));
+    }
+    discovery.files.retain(|f| !f.tests.is_empty());
+    Ok(())
+}
+
+/// The test is selected by `filter` (a substring of its name or display path); `None` selects every test.
+fn test_matches(t: &test_extraction::TestFunction, filter: Option<&str>) -> bool {
+    filter.is_none_or(|p| t.name.contains(p) || t.display_name().contains(p))
+}
+
+/// `--reaching NAME` kept none of the `discovered` tests: an error unless `--allow-empty` was given.
+fn report_none_reaching(name: &str, discovered: usize, allow_empty: bool) -> Result<()> {
+    if allow_empty {
+        println!("No tests reach {name:?} (--allow-empty).");
+        return Ok(());
+    }
+    anyhow::bail!(
+        "none of the {discovered} discovered test(s) reaches {name:?}; use `wj test --list` to see them, or --allow-empty"
+    )
 }
 
 /// Nothing to run: an error (non-zero exit) unless `--allow-empty` was given.

@@ -36,13 +36,16 @@ impl Limits {
 }
 
 /// What the adapter offers beyond `Limits`, reported through the adapter API so callers can gate on it.
-/// `shader_f16` is REQUIRED by axiom v0.1: a caller that needs it uses `Device::require_shader_f16`.
+/// `shader_f16` is REQUIRED by downstream compute projects: a caller that needs it uses `Device::require_shader_f16`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AdapterCaps {
     /// Half-precision floats in shaders (`enable f16;`).
     pub shader_f16: bool,
     /// Native 64-bit floats in shaders.
     pub shader_f64: bool,
+    /// 64-bit integers in shaders (`u64`/`i64`). The exact f64 lowering needs it: WGSL can only bitcast an f64
+    /// to and from a 64-bit integer, never a `vec2<u32>`.
+    pub shader_int64: bool,
     /// GPU timestamp queries.
     pub timestamp_query: bool,
     pub max_storage_buffer_binding_size: u64,
@@ -57,6 +60,7 @@ impl AdapterCaps {
     pub const BASELINE: AdapterCaps = AdapterCaps {
         shader_f16: false,
         shader_f64: false,
+        shader_int64: false,
         timestamp_query: false,
         max_storage_buffer_binding_size: 128 * 1024 * 1024,
         max_compute_invocations_per_workgroup: 256,
@@ -95,6 +99,11 @@ pub struct AdapterInfo {
     /// driver and driver_info joined
     pub driver: String,
     pub kind: DeviceKind,
+    /// Vendor id as the driver reports it (Vulkan `vendorID`, D3D12 `VendorId`): a PCI vendor id, or a Khronos-registered
+    /// one such as Mesa's 0x10005; 0 when the backend has none.
+    pub vendor: u32,
+    /// Device id as the driver reports it (Vulkan `deviceID`, D3D12 `DeviceId`); 0 when the backend has none.
+    pub device: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
