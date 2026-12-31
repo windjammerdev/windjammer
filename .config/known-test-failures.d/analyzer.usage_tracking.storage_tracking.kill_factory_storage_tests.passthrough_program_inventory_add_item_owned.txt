@@ -1,2 +1,0 @@
-# owner: ownership
-analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::passthrough_program_inventory_add_item_owned
