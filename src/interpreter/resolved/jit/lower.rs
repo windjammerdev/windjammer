@@ -255,6 +255,8 @@ pub(crate) struct Plan {
     pub(crate) retinl: bool,
     /// The unit inlines a pure helper call in expression position (`inline_pure.rs`, the `inlinepure` counter).
     pub(crate) pureinl: bool,
+    /// One of them reads a vector of untyped literals as the 64-bit type it takes (the `widebind` counter).
+    pub(crate) widebind: bool,
     /// A loop counter's increment has no overflow check (`ovf_elide.rs`, the `ovfelide` counter).
     pub(crate) ovfelide: bool,
     /// A row bounds check was left out (`bounds_elide.rs`, the `boundselide` counter).
@@ -386,6 +388,8 @@ pub(super) struct Lo<'a, 'i> {
     pub(super) retinl: bool,
     /// A pure helper call was inlined (`Plan::pureinl`).
     pub(super) pureinl: bool,
+    /// One takes a vector of untyped literals as it is (`Plan::widebind`).
+    pub(super) widebind: bool,
     /// The increments of the loops being lowered whose overflow check cannot fire (`ovf_elide.rs`): (statement, variable).
     pub(super) ovf: Vec<(usize, usize)>,
     /// One was lowered without its check (`Plan::ovfelide`).
@@ -566,6 +570,7 @@ fn lower_pass(
         stepinl: false,
         retinl: false,
         pureinl: false,
+        widebind: false,
         ovf: Vec::new(),
         ovfelide: false,
         ovf_len: Vec::new(),
@@ -652,10 +657,40 @@ fn lower_pass(
     lo.b.seal_all_blocks();
     lo.b.finalize();
     let shadow = std::mem::take(&mut lo.shadow);
-    let debug = lo.it.jit_debug.then_some(if mode == Mode::Analyze { "pass A" } else { "pass B" });
+    let debug = lo.it.jit_debug.then_some(if mode == Mode::Analyze {
+        "pass A"
+    } else {
+        "pass B"
+    });
     let base = lo.shadow_base;
-    let nbuf = if base > 0 { 2 * base + 1 } else { lo.vars.len() };
-    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, ovfelide: lo.ovfelide, boundselide: lo.bnd.elided, nextelide: lo.nextelide, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf, shadow: base, exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
+    let nbuf = if base > 0 {
+        2 * base + 1
+    } else {
+        lo.vars.len()
+    };
+    let plan = Plan {
+        live,
+        live_structs,
+        inlines: lo.inlines,
+        stepinl: lo.stepinl,
+        retinl: lo.retinl,
+        pureinl: lo.pureinl,
+        widebind: lo.widebind,
+        ovfelide: lo.ovfelide,
+        boundselide: lo.bnd.elided,
+        nextelide: lo.nextelide,
+        vbindhoist: lo.vbindhoist,
+        argexpr: lo.argexpr,
+        mutparam: lo.mutparam,
+        f32ops: lo.f32ops,
+        f32cell: lo.f32cell,
+        counter,
+        nbuf,
+        shadow: base,
+        exits: lo.exits,
+        stmts: lo.stmts,
+        row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect(),
+    };
     let (info, broken) = (lo.info, lo.broken);
     // mutant `dropkeptb`: pass B's prune drops the assignments' stores it keeps
     let drop_assign = mode == Mode::Version && lo.it.mutant("dropkeptb");
