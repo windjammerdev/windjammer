@@ -71,7 +71,14 @@ fn every_declared_item_imports_without_wj0006() {
             src.push_str(&format!("use std::{m}::{name}\n"));
         }
     }
-    src.push_str("use std::fs::{Metadata, read_to_string}\nuse std::fs::*\nuse std::not_a_std_module::Anything\n\nfn main() {\n    println(\"ok\")\n}\n");
+    src.push_str("use std::fs::{Metadata, read_to_string}\nuse std::fs::*\n\nfn main() {\n    println(\"ok\")\n}\n");
     let (_, out) = check(dir.path(), &src);
-    assert!(!out.contains("WJ0006"), "a declared item was refused:\n{out}");
+    assert!(
+        !out.contains("WJ0011"),
+        "an import of a declared item was not read:\n{out}"
+    );
+    assert!(
+        !out.contains("WJ0006"),
+        "a declared item was refused:\n{out}"
+    );
 }

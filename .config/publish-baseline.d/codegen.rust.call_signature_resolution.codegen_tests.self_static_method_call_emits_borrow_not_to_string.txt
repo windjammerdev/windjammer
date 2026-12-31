@@ -1,0 +1,1 @@
+codegen::rust::call_signature_resolution::codegen_tests::self_static_method_call_emits_borrow_not_to_string

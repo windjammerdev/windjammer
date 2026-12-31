@@ -135,6 +135,17 @@ impl Interpreter {
     }
 
     /// `expr as ty`
+    /// `x.wrapping_as::<T>()`: the low bits of an integer that fit `T`.
+    pub(crate) fn wrapping_cast(&self, v: Value, ty: &Type) -> R {
+        match super::place::deref_value(v)? {
+            v @ Value::Int(..) => self.cast(v, ty),
+            other => Err(semantic(format!(
+                "`wrapping_as` converts an integer, found {}",
+                other.type_name()
+            ))),
+        }
+    }
+
     pub(crate) fn cast(&self, v: Value, ty: &Type) -> R {
         let v = super::place::deref_value(v)?;
         let ty = self.resolve_alias(ty);
@@ -254,7 +265,7 @@ mod tests {
                 packed.push_value(x.clone());
                 packed.push_value(x.clone());
             }
-            let values = VecBody::Values(first.iter().cloned().collect());
+            let values = VecBody::from(first.iter().cloned().collect::<Vec<_>>());
             for b in [packed, values] {
                 let want = b.first_is(needs_coerce);
                 assert_eq!(b.first_needs_coerce(), want, "{first:?}");

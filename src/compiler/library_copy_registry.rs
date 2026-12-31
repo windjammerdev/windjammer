@@ -677,6 +677,7 @@ pub(crate) fn collect_stdlib_api_types_for_modules(
 
     fn walk_items(
         items: &[Item<'_>],
+        std_path: &str,
         rust_mod: Option<&str>,
         struct_fields: &mut HashMap<String, HashMap<String, crate::parser::Type>>,
         enum_variants: &mut HashMap<String, Vec<crate::parser::Type>>,
@@ -694,6 +695,8 @@ pub(crate) fn collect_stdlib_api_types_for_modules(
                     for field in &decl.fields {
                         fields.insert(field.name.clone(), field.field_type.clone());
                     }
+                    // also by std path: a program that declares this name itself calls the std struct by its path
+                    struct_fields.insert(format!("{std_path}::{}", decl.name), fields.clone());
                     struct_fields.insert(decl.name.clone(), fields);
                     if let Some(rm) = rust_mod {
                         type_rust_paths.insert(decl.name.clone(), format!("{rm}::{}", decl.name));
@@ -718,6 +721,7 @@ pub(crate) fn collect_stdlib_api_types_for_modules(
                 Item::Mod { items: inner, .. } => {
                     walk_items(
                         inner,
+                        std_path,
                         rust_mod,
                         struct_fields,
                         enum_variants,
@@ -753,6 +757,7 @@ pub(crate) fn collect_stdlib_api_types_for_modules(
         let rust_mod = stdlib_module_rust_path(module);
         walk_items(
             &program.items,
+            &format!("std::{module}"),
             rust_mod.as_deref(),
             &mut struct_fields,
             &mut enum_variants,

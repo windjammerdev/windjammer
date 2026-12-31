@@ -551,11 +551,23 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let name = name.strip_prefix("crate::").unwrap_or(name); // `crate::ffi::f(..)` is the function `ffi::f`
         let local = !name.contains("::") && (self.param_vars.contains_key(name) || self.scopes.iter().any(|s| s.contains_key(name)));
         let registry = self.registry.filter(|_| !local)?;
+        if let Some(imported) = self.imported_function(name) {
+            return Some(imported);
+        }
         let scoped = registry.scoped_key(&self.analyzed.module_path, name);
+        let imported = || self.analyzed.imported_paths.get(name).and_then(|p| registry.imported_free_function(p)).map(|(_, s)| s);
+        // A name the file imports by `use` names that declaration: the bare key holds whichever same-named
+        // function of another module was merged last (C3 lexical scope). The file's own declaration of the name
+        // is restored on the bare key before lowering, and a file cannot both declare and import one name.
+        if scoped.is_none() && !name.contains("::") {
+            if let Some(sig) = imported() {
+                return Some(sig);
+            }
+        }
         // The bare key may hold a method: the call then names the free function the file imports by `use`.
         self.resolve_callee_signature(scoped.as_deref().unwrap_or(name), arg_count)
             .filter(|s| !s.has_self_receiver)
-            .or_else(|| self.analyzed.imported_paths.get(name).and_then(|p| registry.imported_free_function(p)).map(|(_, s)| s))
+            .or_else(imported)
     }
 
     fn resolve_callee_signature(
@@ -1066,9 +1078,16 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 if let Some(callee_name) = Self::extract_callee_name(function) {
                     self.call_targets.push(callee_name.clone());
                     self.emit_variant_payload_types(&callee_name, &arg_vars, arguments);
-                    let structural = self.prelude_constructor_parts(&callee_name, result, &arg_vars)
-                        || self.emit_surface_static_call(&callee_name, arguments, &arg_vars, result)
-                        || self.intrinsic_call(&callee_name, &arg_vars);
+                    let structural =
+                        self.prelude_constructor_parts(&callee_name, result, &arg_vars)
+                            || self.emit_surface_static_call(
+                                &callee_name,
+                                arguments,
+                                &arg_vars,
+                                result,
+                            )
+                            || (!self.calls_own_function(&callee_name)
+                                && self.intrinsic_call(&callee_name, &arg_vars));
 
                     if structural {
                     } else if let Some(sig) = self
@@ -1138,8 +1157,17 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
 
             Expression::Closure { parameters, body, .. } => self.walk_closure(expr, parameters, body),
 
-            Expression::Cast { expr, type_, .. } => {
-                self.walk_expression(expr);
+            Expression::Cast {
+                expr,
+                type_,
+                wrapping,
+                ..
+            } => {
+                let operand = self.walk_expression(expr);
+                if *wrapping {
+                    self.cs
+                        .add_because(Constraint::IsInteger(operand), tagged("NUM-CLASS"));
+                }
                 let result = self.cs.fresh_var();
                 let base = parser_type_to_base_type(type_);
                 if base != BaseType::Inferred {
@@ -1885,8 +1913,8 @@ pub fn post_journal_entry(deps: AppDeps, tenant_slug: string, draft: string) -> 
             .unwrap();
         assert_eq!(
             post.inferred_ownership.get("deps"),
-            Some(&crate::analyzer::OwnershipMode::Owned),
-            "readonly Writer::append on AppDeps port must keep owned facade, not borrow"
+            Some(&crate::analyzer::OwnershipMode::Borrowed),
+            "Writer::append only reads, so the struct that holds the writer is lent (OWN-READONLY)"
         );
         let fc = generate_constraints_with_fields(
             post,

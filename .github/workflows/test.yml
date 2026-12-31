@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: [ main, 'feature/**' ]
+    branches: [ main, 'next/**', 'feature/**' ]
   pull_request:
     branches: [ main, 'next/**' ]
 
@@ -23,6 +23,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          # Pull requests need history to compute the merge-base for the format check.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -30,7 +33,7 @@ jobs:
           components: rustfmt, clippy
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Cache cargo dependencies
         uses: actions/cache@v6
@@ -42,10 +45,23 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-registry-
       
+      - name: Check formatting (pull request, only hunks the PR adds)
+        if: github.event_name == 'pull_request'
+        env:
+          FMT_BASE_REF: origin/${{ github.base_ref }}
+        run: bash scripts/ci/fmt-pr-hunks.sh "$FMT_BASE_REF" HEAD
+
+      - name: Format gate self-test
+        if: github.event_name == 'pull_request'
+        run: bash scripts/ci/selftest/fmt-pr-hunks-selftest.sh
+
       - name: Check formatting
+        if: github.event_name != 'pull_request'
         run: cargo fmt --all -- --check
       
       - name: Run clippy
+        # PRs into next/** skip this step; the trunk push (next/**) and PRs into main still run it.
+        if: github.event_name != 'pull_request' || github.base_ref == 'main'
         run: |
           cargo clippy --all-targets --all-features -- \
             -D clippy::correctness \
@@ -60,6 +76,7 @@ jobs:
     # would move every count at once and be mistaken for a regression. The baselines were measured on nightly-2026-09-01
     # (rustc 1.100.0-nightly); the first run on the pin may need scripts/ci/clippy-ratchet.sh --rebase (see the PR that pinned it).
     name: Clippy ratchet (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -79,13 +96,14 @@ jobs:
           components: clippy
 
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Clippy ratchet (counts may only go down)
         run: scripts/ci/clippy-ratchet.sh
 
   orphan-tests:
     name: Orphan Test Files
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -101,7 +119,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Build wj
         run: cargo build --release --bin wj
@@ -116,13 +134,14 @@ jobs:
         run: ./target/release/wj run scripts/wj/economics.wj --static --check bench/economics/results/static.json
 
       - name: Every economics measuring path on this runner measures a known command (time, rusage helper, wall, callgrind)
-        run: ./target/release/wj run scripts/wj/economics.wj --selftest
+        run: ./target/release/wj run scripts/wj/economics.wj --selftest --wj $PWD/target/release/wj
 
       - name: The advantages docs/economics claims hold in the committed measured run
         run: ./target/release/wj run scripts/wj/economics_report.wj bench/economics/results/mac-20261116.json --gate
 
   docs-truth:
     name: Docs Truth (generated docs, examples, links)
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -134,7 +153,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Build wj and wj-docs
         run: cargo build --release --bin wj --bin wj-docs
@@ -150,6 +169,7 @@ jobs:
 
   examples-gate:
     name: Examples (every example runs or checks, or does not exist)
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -159,13 +179,14 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Run examples/EXAMPLES.toml (interpreter runs with expect, in-process checks)
         run: cargo test --release --features cli --test examples_gate
 
   version-check:
     name: Version Alignment
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -224,6 +245,7 @@ jobs:
   
   crate-size-check:
     name: Crate Size Validation
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -302,6 +324,7 @@ jobs:
 
   test:
     name: Test on ${{ matrix.os }} with Rust ${{ matrix.rust }}
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -317,6 +340,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+
+      - name: Fetch the trunk for the ratchet base guard
+        uses: ./.github/actions/fetch-ratchet-base
       
       - name: Install Rust toolchain
         # The stable leg is the pin (rust-toolchain.toml); beta and nightly are early-warning legs. RUSTUP_TOOLCHAIN beats
@@ -336,7 +362,7 @@ jobs:
         run: rustc -vV
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Cache cargo dependencies
         uses: actions/cache@v6
@@ -361,7 +387,8 @@ jobs:
       - name: Install Node.js (for JS backend tests)
         uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          # node --experimental-strip-types (the TypeScript backend oracle) needs 22.6 or later
+          node-version: '22'
       
       - name: Optimize Windows runner
         if: runner.os == 'Windows'
@@ -413,28 +440,28 @@ jobs:
             sort > /tmp/actual-failures.txt
           
           # Compare against known failures (ignore # comments / blank lines)
-          KNOWN=".config/known-test-failures.txt"
-          if [ ! -f "$KNOWN" ]; then
+          KNOWN=".config/known-test-failures.d"
+          if [ ! -d "$KNOWN" ]; then
             echo "❌ No known-failures file found and tests failed"
             exit 1
           fi
-          grep -vE '^\s*(#|$)' "$KNOWN" | sort > /tmp/known-failures.txt || true
+          sh scripts/ci/frag_cat.sh "$KNOWN" | grep -vE '^\s*(#|$)' | sort > /tmp/known-failures.txt || true
           
           # Find NEW failures (in actual but not in known)
           NEW_FAILURES=$(comm -23 /tmp/actual-failures.txt /tmp/known-failures.txt)
           
           if [ -n "$NEW_FAILURES" ]; then
-            echo "❌ NEW test failures detected (not in known-test-failures.txt):"
+            echo "❌ NEW test failures detected (not in known-test-failures.d):"
             echo "$NEW_FAILURES"
             echo ""
-            echo "If these are expected, add them to .config/known-test-failures.txt"
+            echo "If these are expected, add them to .config/known-test-failures.d"
             exit 1
           fi
           
           # Find FIXED tests (in known but not in actual — celebrate!)
           FIXED=$(comm -23 /tmp/known-failures.txt /tmp/actual-failures.txt)
           if [ -n "$FIXED" ]; then
-            echo "🎉 Tests that are now PASSING (remove from known-test-failures.txt):"
+            echo "🎉 Tests that are now PASSING (remove from known-test-failures.d):"
             echo "$FIXED"
           fi
           
@@ -459,6 +486,7 @@ jobs:
 
   coverage:
     name: Code Coverage
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -468,7 +496,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Install tarpaulin
         run: cargo install cargo-tarpaulin
@@ -485,6 +513,7 @@ jobs:
 
   multi-target-tests:
     name: Multi-Target Compilation Tests
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -494,12 +523,13 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Install Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          # node --experimental-strip-types (the TypeScript backend oracle) needs 22.6 or later
+          node-version: '22'
       
       - name: Cache cargo dependencies
         uses: actions/cache@v6
@@ -524,8 +554,8 @@ jobs:
         run: |
           echo "fn main() { println!(\"Hello, JavaScript!\") }" > test.wj
           ./target/release/wj build --target=javascript test.wj --output /tmp/test_js
-          test -f /tmp/test_js/output.js || exit 1
-          node /tmp/test_js/output.js
+          test -f /tmp/test_js/main.mjs || exit 1
+          node /tmp/test_js/main.mjs
       
       - name: Test WebAssembly target
         run: |
@@ -561,6 +591,7 @@ jobs:
 
   docker-build:
     name: Test Docker Build
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -581,46 +612,29 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Validate CHANGELOG entry exists for current version
+      - name: Check out the ecosystem packages (changelog_collect.wj imports them)
+        uses: actions/checkout@v6
+        with:
+          repository: windjammerdev/windjammer-ecosystem
+          path: windjammer-ecosystem
+
+      - name: Install the pinned prerelease wj (tag and sha256, fails closed)
         run: |
-          WORKSPACE_VERSION=$(grep '^version = "' Cargo.toml | head -1 | sed 's/version = "\(.*\)"/\1/')
+          set -euo pipefail
+          TAG=v0.50.0-rc.5
+          SHA256=ce28427382c1bf18e20bb125503d1721e47cbde1cecc059745409f096885d133
+          mkdir -p "$RUNNER_TEMP/wj-bin"
+          curl -fsSL -o "$RUNNER_TEMP/wj.tar.gz" "https://github.com/windjammerdev/windjammer/releases/download/$TAG/wj-linux-x86_64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/wj.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/wj.tar.gz" -C "$RUNNER_TEMP/wj-bin"
+          echo "WJ=$RUNNER_TEMP/wj-bin/wj" >> "$GITHUB_ENV"
 
-          if [ -z "$WORKSPACE_VERSION" ]; then
-            echo "❌ Could not find version in Cargo.toml"
-            exit 1
-          fi
-
-          echo "📦 Workspace version: $WORKSPACE_VERSION"
-
-          if [ ! -f CHANGELOG.md ]; then
-            echo "❌ CHANGELOG.md not found"
-            exit 1
-          fi
-
-          if ! grep -q "## \[$WORKSPACE_VERSION\]" CHANGELOG.md; then
-            echo "❌ No CHANGELOG.md entry for version $WORKSPACE_VERSION"
-            echo ""
-            echo "Add an entry like this to the top of CHANGELOG.md:"
-            echo ""
-            echo "  ## [$WORKSPACE_VERSION] - $(date +%Y-%m-%d)"
-            echo "  ### Changed"
-            echo "  - Description of changes"
-            echo ""
-            exit 1
-          fi
-
-          if grep -q "## \[$WORKSPACE_VERSION\] - In Progress" CHANGELOG.md; then
-            echo "⚠️  CHANGELOG.md entry for $WORKSPACE_VERSION is marked 'In Progress'"
-            echo "Update it with the release date before publishing:"
-            echo "  ## [$WORKSPACE_VERSION] - $(date +%Y-%m-%d)"
-            echo ""
-            echo "This is allowed for PRs but will block publish."
-          fi
-
-          echo "✅ CHANGELOG.md has entry for version $WORKSPACE_VERSION"
+      - name: Validate CHANGELOG entry exists for current version
+        run: scripts/ci/check_changelog.sh
 
   publish-dryrun:
     name: Publish Dry-Run (Pre-merge Validation)
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -630,7 +644,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Cache cargo dependencies
         uses: actions/cache@v6

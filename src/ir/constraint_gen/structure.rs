@@ -7,6 +7,7 @@ use super::*;
 use crate::ir::constraints::Part;
 use crate::parser::ast::core::{EnumPatternBinding, MatchArm};
 use crate::parser::ast::literals::MacroDelimiter;
+use crate::parser::use_imports::path_given_to;
 
 impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     fn part(&mut self, container: ConstraintVar, part: Part, var: ConstraintVar, rule: &'static str) {
@@ -700,8 +701,10 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         type_args: &[Type],
     ) {
         let Some(receiver) = self.surface_shape(object) else { return };
-        let Some(sig) = self.core_surface.and_then(|s| s.method_signature(&receiver, method, type_args)) else { return };
-        for (param, (_, arg)) in sig.params.iter().zip(arguments) {
+        let Some(surface) = self.core_surface else { return };
+        let declared = surface.method_signature(&receiver, method, type_args).map(|sig| sig.params);
+        let Some(params) = declared.or_else(|| surface.keyed_method_params(&receiver, method)) else { return };
+        for (param, (_, arg)) in params.iter().zip(arguments) {
             let (Type::FunctionPointer { params, .. }, Expression::Closure { .. }) = (param, arg) else { continue };
             let id = crate::ir::numeric_defaults::node_id(arg);
             for (i, t) in params.iter().enumerate() {
@@ -797,6 +800,44 @@ fn substitute_params(t: &Type, params: &[String], args: &[Type]) -> Type {
 }
 
 impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
+    /// Does the bare `callee` name a function of the program (or of a dependency) by what the calling function's body, module
+    /// and file declare and import? Such a function is typed by its own signature, whatever built-in shares its name.
+    pub(super) fn calls_own_function(&self, callee: &str) -> bool {
+        let analyzed = self.analyzed;
+        let declared_here = |r: &SignatureRegistry| {
+            r.scoped_key(&analyzed.module_path, callee).is_some()
+                || (analyzed.module_path.is_empty() && analyzed.file_scope.declares(callee))
+        };
+        self.imported_function(callee).is_some() || self.registry.is_some_and(declared_here)
+    }
+
+    /// The function an import gives the bare `callee`, under its own name, a new one, or by `*`: an import in the calling
+    /// function's body, or one of the file where neither the module nor the file declares the name.
+    pub(super) fn imported_function(&self, callee: &str) -> Option<&FunctionSignature> {
+        let registry = self.registry.filter(|_| !callee.contains("::"))?;
+        let declared = |path: String| {
+            let segments: Vec<String> = path.split("::").map(str::to_string).collect();
+            let (_, function) = registry.imported_free_function(&path)?;
+            (!crate::resolve::names_std(&segments)).then_some(function)
+        };
+        let mut by_body = self.analyzed.decl.body.iter().filter_map(|s| match s {
+            Statement::Use { path, alias, .. } => path_given_to(callee, path, alias),
+            _ => None,
+        });
+        if let Some(function) = by_body.find_map(declared) {
+            return Some(function);
+        }
+        let file = &self.analyzed.file_scope;
+        if !self.analyzed.module_path.is_empty() || file.declares(callee) {
+            return None;
+        }
+        let named = self.analyzed.imported_paths.get(callee).cloned();
+        named
+            .into_iter()
+            .chain(file.glob_paths(callee))
+            .find_map(declared)
+    }
+
     /// A built-in function (`println`, `debug`, `panic`, `assert`, ...; the registry is `intrinsics`) displays or checks its
     /// arguments and never stores them at a width, so the call is modeled (not opaque). `assert_eq` / `assert_ne` compare
     /// two values of one type, like `a == b`: the two are one class (a side the walk cannot type, such as a user type's

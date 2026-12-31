@@ -54,10 +54,17 @@ pub struct RuntimeError {
     pub message: String,
     pub span: Option<Span>,
     pub backtrace: Vec<Frame>,
-    /// Bindings of the innermost user frame at the failure (`failure_locals.rs`); empty with `--no-locals`.
-    pub locals: Vec<Local>,
+    /// Bindings of the innermost user frame at the failure (`failure_locals.rs`); none with `--no-locals`. Boxed: only
+    /// a failure that reached a user frame has them, and every `Result<_, RuntimeError>` carries the field.
+    failure_locals: Option<Box<FailureLocals>>,
+}
+
+/// The bindings an error captured from its failing frame.
+#[derive(Debug, Clone)]
+struct FailureLocals {
+    shown: Vec<Local>,
     /// Bindings that did not fit under the cap.
-    pub locals_omitted: usize,
+    omitted: usize,
 }
 
 impl RuntimeError {
@@ -80,9 +87,27 @@ impl RuntimeError {
             message: message.into(),
             span: None,
             backtrace: Vec::new(),
-            locals: Vec::new(),
-            locals_omitted: 0,
+            failure_locals: None,
         }
+    }
+
+    /// Bindings of the innermost user frame at the failure; empty when none were captured.
+    pub fn locals(&self) -> &[Local] {
+        self.failure_locals.as_deref().map_or(&[], |l| &l.shown)
+    }
+
+    /// Bindings that did not fit under the cap.
+    pub fn locals_omitted(&self) -> usize {
+        self.failure_locals.as_deref().map_or(0, |l| l.omitted)
+    }
+
+    /// Records the failing frame's bindings (`omitted` more did not fit under the cap).
+    pub fn set_locals(&mut self, shown: Vec<Local>, omitted: usize) {
+        self.failure_locals = if shown.is_empty() && omitted == 0 {
+            None
+        } else {
+            Some(Box::new(FailureLocals { shown, omitted }))
+        };
     }
 
     /// Rust-style rendering: `panicked at file:line:col:` + message + backtrace.
@@ -136,13 +161,13 @@ impl RuntimeError {
                     None => out.push_str(&format!("\n  {i}: `{name}`")),
                 }
             }
-            if !self.locals.is_empty() {
+            if !self.locals().is_empty() {
                 out.push_str(&format!("\nlocals in `{}`:", self.backtrace[0].function));
-                for l in &self.locals {
+                for l in self.locals() {
                     out.push_str(&format!("\n  {} = {}", l.name, l.value));
                 }
-                if self.locals_omitted > 0 {
-                    out.push_str(&format!("\n  .. and {} more", self.locals_omitted));
+                if self.locals_omitted() > 0 {
+                    out.push_str(&format!("\n  .. and {} more", self.locals_omitted()));
                 }
             }
         }
@@ -152,10 +177,21 @@ impl RuntimeError {
 
 /// `file` relative to the current directory when it lies below it (shorter for people and agents alike).
 pub(crate) fn short_path(file: &str) -> String {
-    let cwd = std::env::current_dir().ok().map(|d| d.to_string_lossy().to_string() + "/");
-    match cwd.as_deref().and_then(|c| file.strip_prefix(c)) {
-        Some(rel) => rel.to_string(),
-        None => file.to_string(),
+    match std::env::current_dir() {
+        Ok(cwd) => shortened(file, &cwd),
+        Err(_) => file.to_string(),
+    }
+}
+
+/// `file` relative to `cwd` when it lies below it, compared as paths (the separator differs between systems). In a root
+/// directory (`/`, `C:\`) every absolute path lies below it, so paths stay whole there.
+fn shortened(file: &str, cwd: &std::path::Path) -> String {
+    if cwd.parent().is_none() {
+        return file.to_string();
+    }
+    match std::path::Path::new(file).strip_prefix(cwd) {
+        Ok(rel) if !rel.as_os_str().is_empty() => rel.to_string_lossy().to_string(),
+        _ => file.to_string(),
     }
 }
 
@@ -211,4 +247,49 @@ pub fn unsupported(msg: impl Into<String>) -> Ctl {
 }
 pub fn semantic(msg: impl Into<String>) -> Ctl {
     RuntimeError::new(ErrorKind::Semantic, msg).into()
+}
+
+#[cfg(test)]
+mod short_path_tests {
+    use super::shortened;
+    use std::path::{Path, PathBuf};
+
+    fn cwd() -> PathBuf {
+        std::env::current_dir().unwrap()
+    }
+
+    #[test]
+    fn a_file_below_the_directory_is_shown_relative() {
+        let rel = Path::new("src").join("p.wj");
+        assert_eq!(
+            shortened(cwd().join(&rel).to_str().unwrap(), &cwd()),
+            rel.to_str().unwrap()
+        );
+    }
+
+    #[test]
+    fn in_a_root_directory_paths_stay_whole() {
+        let cwd = cwd();
+        let root = cwd.ancestors().last().unwrap();
+        let file = root.join("etc").join("p.wj");
+        assert_eq!(
+            shortened(file.to_str().unwrap(), root),
+            file.to_str().unwrap()
+        );
+    }
+
+    #[test]
+    fn a_sibling_sharing_the_name_prefix_and_the_directory_itself_stay_whole() {
+        let dir = cwd().join("ab");
+        let sibling = cwd().join("abc").join("p.wj");
+        assert_eq!(
+            shortened(sibling.to_str().unwrap(), &dir),
+            sibling.to_str().unwrap()
+        );
+        assert_eq!(
+            shortened(dir.to_str().unwrap(), &dir),
+            dir.to_str().unwrap()
+        );
+        assert_eq!(shortened("p.wj", &dir), "p.wj");
+    }
 }

@@ -66,8 +66,14 @@ pub fn run(mut spec: SessionSpec) -> Result<Vec<Json>, String> {
 }
 
 fn run_here(spec: &SessionSpec) -> Result<Vec<Json>, String> {
-    let root = spec.entry.parent().map(Path::to_path_buf).unwrap_or_default();
-    let root = std::fs::canonicalize(&root).unwrap_or(root);
+    let root = spec
+        .entry
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    // source locations are plain (`C:\dir\main.wj`); a verbatim root (`\\?\C:\dir`) matches none, so every file showed in full
+    let root = crate::platform::plain_path(std::fs::canonicalize(&root).unwrap_or(root));
     let mut d = Box::new(Debugger::new(spec.script.clone(), root));
     if let Some(k) = spec.at_effect {
         d.start_at_effect(k);
@@ -79,7 +85,7 @@ fn run_here(spec: &SessionSpec) -> Result<Vec<Json>, String> {
             d.events.push(json!({ "event": "exited", "code": exit_code_for(&e), "steps": 0, "message": e.render() }));
             return Ok(d.events);
         }
-        eprint!("{}", it.unbridged_extern_warnings());
+        eprint!("{}", it.unserved_call_warnings());
         it.attach_debugger(d);
         let r = it.call_main();
         d = it.detach_debugger().expect("the debugger stays attached");
