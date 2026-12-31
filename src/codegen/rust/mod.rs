@@ -27,6 +27,7 @@ mod call_arg_owned_outer_formal;
 pub mod call_expression_generation;
 pub mod call_signature_resolution;
 pub mod call_site_borrow;
+mod called_tests;
 mod callee_identity;
 pub mod closure_escape;
 pub mod closure_generation;

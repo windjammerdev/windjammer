@@ -59,6 +59,7 @@ pub struct CodeGenerator<'ast> {
     pub(crate) is_module: bool, // true if generating code for a reusable module (not main file)
     pub(crate) current_output_file: std::path::PathBuf, // Path to the Rust file being generated
     pub(crate) current_wj_file: std::path::PathBuf, // Path to the Windjammer file being compiled
+    pub(crate) called_tests: std::collections::HashSet<String>, // test functions the program itself calls
     pub(crate) inferred_bounds: std::collections::HashMap<String, crate::inference::InferredBounds>,
     pub(crate) bound_aliases: std::collections::HashMap<String, Vec<String>>, // bound Name = Trait + Trait
     // PHASE 3 OPTIMIZATION: Track struct mapping optimizations
@@ -503,6 +504,7 @@ impl<'ast> CodeGenerator<'ast> {
             is_module: false,
             current_output_file: std::path::PathBuf::new(),
             current_wj_file: std::path::PathBuf::new(),
+            called_tests: Default::default(),
             inferred_bounds: std::collections::HashMap::new(),
             bound_aliases: std::collections::HashMap::new(),
             struct_mapping_hints: std::collections::HashMap::new(),
