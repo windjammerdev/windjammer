@@ -46,6 +46,7 @@ mod trait_key_set;
 pub(crate) mod trait_receivers;
 pub mod simd_loops;
 pub mod stdlib_method_traits;
+pub mod stdlib_string_consts;
 mod string_optimization;
 mod trait_analysis;
 mod type_checking;
