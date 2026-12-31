@@ -284,6 +284,32 @@ pub const OWNED_STR_SLOT_CONTAINER_NAMES: &[&str] = &[
     "ConcurrentMap",
 ];
 
+/// The name std itself uses for a type written by its full path (`std::collections::HashMap` is `HashMap`). Any other
+/// name comes back as it is: a path into the program names one of its own types, whatever its last segment.
+pub fn std_type_name(name: &str) -> &str {
+    if name.starts_with("std::") {
+        type_name_leaf(name)
+    } else {
+        name
+    }
+}
+
+/// The name by which tables of the program's own types know `name`: the last segment, except of a full std path, which
+/// names none of them (`std::map::Map` is not the program's `Map`).
+pub fn program_type_name(name: &str) -> &str {
+    if name.starts_with("std::") {
+        name
+    } else {
+        type_name_leaf(name)
+    }
+}
+
+/// Is `path` written like a type (`Foo`, `Foo::Bar`), or the full path of a type of std? A path into a module of the
+/// program starts with the module's name and is not one.
+pub fn is_type_path(path: &str) -> bool {
+    std_type_name(path).starts_with(|c: char| c.is_ascii_uppercase())
+}
+
 /// Leaf type name from a possibly qualified or generic type string.
 pub fn type_name_leaf(name: &str) -> &str {
     let base = name.split('<').next().unwrap_or(name);

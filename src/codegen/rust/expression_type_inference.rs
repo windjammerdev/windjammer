@@ -32,12 +32,13 @@ impl<'ast> CodeGenerator<'ast> {
     /// `TypeName::assoc` return type from the signature registry (Call or MethodCall form).
     /// No method-name heuristics — drives let-binding typing for Borrowed-string coercion.
     fn infer_associated_fn_return_type(&self, type_name: &str, method: &str) -> Option<Type> {
-        if !type_name.starts_with(|c: char| c.is_ascii_uppercase()) {
+        if !crate::type_classification::is_type_path(type_name) {
             return None;
         }
+        let own_name = crate::type_classification::std_type_name(type_name);
         let resolve_self = |ty: &Type| -> Type {
             match ty {
-                Type::Custom(n) if n == "Self" || n == type_name => {
+                Type::Custom(n) if n == "Self" || n == own_name => {
                     if type_name == "String" {
                         Type::String
                     } else {
@@ -425,11 +426,7 @@ impl<'ast> CodeGenerator<'ast> {
                         return Some(ret);
                     }
                     // Associated functions: `TypeName::assoc()` (may parse as MethodCall).
-                    if module_or_type
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_uppercase())
-                    {
+                    if crate::type_classification::is_type_path(module_or_type) {
                         if let Some(ret) =
                             self.infer_associated_fn_return_type(module_or_type, method)
                         {
@@ -702,11 +699,7 @@ impl<'ast> CodeGenerator<'ast> {
                         }
                     }
                     if let Some((type_name, method)) = name.rsplit_once("::") {
-                        if type_name
-                            .chars()
-                            .next()
-                            .is_some_and(|c| c.is_ascii_uppercase())
-                        {
+                        if crate::type_classification::is_type_path(type_name) {
                             if let Some(ret) =
                                 self.infer_associated_fn_return_type(type_name, method)
                             {

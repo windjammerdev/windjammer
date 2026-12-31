@@ -36,8 +36,20 @@ pub const CODE: &str = "WJ0051";
 /// Also the `WJ0003` diagnostics for a block that gives nothing and ends with a value (`unused_value.rs`).
 /// Also the `WJ0203` diagnostics (`receiver.rs`): the same facts and the same walk, with `self` as the watched binding.
 /// `root`: where the program's `wj.toml` is looked for.
-pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::program_analysis::ProgramAnalysis, root: Option<&std::path::Path>) -> Vec<Diagnostic> {
-    let files: Vec<facts::SourceFile<'_>> = parsed.iter().map(|p| facts::SourceFile { name: p.file.as_str(), text: p.text.as_str(), program: &p.program }).collect();
+pub fn run(
+    parsed: &[&Parsed],
+    tables: Arc<StdlibTables>,
+    session: &crate::program_analysis::ProgramAnalysis,
+    root: Option<&std::path::Path>,
+) -> Vec<Diagnostic> {
+    let files: Vec<facts::SourceFile<'_>> = parsed
+        .iter()
+        .map(|p| facts::SourceFile {
+            name: p.file.as_str(),
+            text: p.text.as_str(),
+            program: p.as_built(),
+        })
+        .collect();
     let mut facts = facts::Facts::build(&files, tables, session);
     let mut out = Vec::new();
     // ADR-0026: what the Rust crates' signature surfaces declare their functions return

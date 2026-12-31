@@ -28,8 +28,9 @@ fn parse(file: &Path) -> Option<&'static Program<'static>> {
     let src = std::fs::read_to_string(file).ok()?;
     let mut lexer = crate::lexer::Lexer::new(&src);
     let tokens = lexer.tokenize_with_locations();
-    let mut parser = crate::parser::Parser::new_with_source(tokens, file.display().to_string(), src.clone());
-    let program = parser.parse().ok()?;
+    let mut parser =
+        crate::parser::Parser::new_with_source(tokens, file.display().to_string(), src.clone());
+    let program = crate::resolve::by_std_path(parser.parse().ok()?);
     Some(Box::leak(Box::new(program)))
 }
 

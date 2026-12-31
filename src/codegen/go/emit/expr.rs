@@ -257,6 +257,12 @@ impl<'m> Go<'m> {
             return Ok(format!("{}_{}{targs}({a})", ident(owner), ident(name)));
         }
         let a: Vec<String> = args.iter().map(|e| self.expr(e)).collect::<PResult<_>>()?;
-        self.builtin_static(owner, name, &a, args, ty)
+        self.builtin_static(
+            crate::type_classification::std_type_name(owner),
+            name,
+            &a,
+            args,
+            ty,
+        )
     }
 }
