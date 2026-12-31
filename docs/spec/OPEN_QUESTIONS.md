@@ -3,7 +3,8 @@
 Each entry is a place where the implementation contradicts an accepted ADR or the old grammar, or where the behavior is ambiguous. The spec does **not** silently pick a semantics: the rule text says what is recommended, and the executable example for it is marked `// xfail: Q-NNN` (it must fail today and the run fails if it starts passing, so this list cannot rot). Repro for every question is the named example under `tests/spec/` (or `docs/spec/repros/`). "Rec." is the recommendation.
 
 ## Q-001 Escape sequences and the old grammar
-Old `docs/windjammer.ebnf` lists `\xNN`; the lexer maps any unknown `\c` to `c` (so `"\x41"` is `x41`). Rule SPEC-LEX-010 records the implementation. `\u{...}` and string `\0` exist now (SPEC-LEX-016). Rec.: reject unknown escapes with an error; hex escapes only if byte strings arrive. Repro: `tests/spec/lexical/SPEC-LEX-010.wj`.
+**Resolved:** an escape the language does not have is a compile error (SPEC-LEX-010), and `\xNN` is one of them, because there are no byte strings. History:
+Old `docs/windjammer.ebnf` listed `\xNN`; the lexer mapped any unknown `\c` to `c` (so `"\x41"` was `x41`). Rule SPEC-LEX-010 recorded the implementation. `\u{...}` and string `\0` exist now (SPEC-LEX-016). Rec.: reject unknown escapes with an error; hex escapes only if byte strings arrive. Repro: `tests/spec/lexical/SPEC-LEX-010.wj`.
 
 ## Q-002 Block comments
 **Resolved (wt/parser-gaps2):** nested `/* */` implemented in the lexer and formatter (SPEC-LEX-015 passes).
@@ -98,7 +99,7 @@ Examples run in-process via the interpreter. The Rust/Go/JS backends are not run
 The generator emits `// TODO: defer not yet implemented` (once per deferred statement, repeated) and runs nothing. Parsed, interpreted, and documented by SPEC-STMT-007, but silently dropped by the Rust target. Rec.: implement with a drop guard, or make the Rust backend reject `defer` with an explicit error until then (silent drop is the worst option). Evidence: SPEC-STMT-007 FAIL on Rust; JS BUILD.
 
 ## Q-030 User functions that share an intrinsic's name are ignored on Rust
-`fn println(s: string)` is shadowed by the intrinsic on the Rust target although docs/design/surface-syntax.md says a user function shadows it on every backend. Evidence: SPEC-INTR-009 FAIL on Rust (passes interpreter, JS).
+Resolved: the program's own declaration of any always-available name is the one that runs, on every backend and in the interpreter, and W0022 reports it at the declaration (SPEC-INTR-009). Evidence: `tests/always_available_names_test.rs` walks the whole list.
 
 ## Q-031 Rust backend: function in a nested `pub mod` is not found
 `mod geo { pub mod inner { pub fn one() } }` called as `geo::inner::one()` fails with E0425 (`cannot find function one in module geo::inner`). Evidence: SPEC-MOD-001 BUILD on Rust.

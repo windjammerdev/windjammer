@@ -234,11 +234,47 @@ pub fn open_sqlite(path: &str) -> Result<Connection, String> {
         .block_on(async {
             SqlitePoolOptions::new()
                 .max_connections(1)
+                .after_connect(|conn, _| {
+                    Box::pin(async move {
+                        let mut handle = conn.lock_handle().await?;
+                        // SAFETY: a live connection handle; the callback keeps no state (null user data).
+                        unsafe {
+                            libsqlite3_sys::sqlite3_set_authorizer(
+                                handle.as_raw_handle().as_ptr(),
+                                Some(authorize),
+                                std::ptr::null_mut(),
+                            );
+                        }
+                        Ok(())
+                    })
+                })
                 .connect(&url)
                 .await
         })
         .map_err(|e| e.to_string())?;
     Ok(Connection::new(DbBackend::Sqlite(Arc::new(pool))))
+}
+
+/// SQLite's authorizer on every `std::db` SQLite connection: a statement that opens another database file asks the
+/// capability gate for it (`caps::db_statement`).
+unsafe extern "C" fn authorize(
+    _: *mut std::ffi::c_void,
+    action: std::ffi::c_int,
+    arg1: *const std::ffi::c_char,
+    arg2: *const std::ffi::c_char,
+    _: *const std::ffi::c_char,
+    _: *const std::ffi::c_char,
+) -> std::ffi::c_int {
+    // SAFETY: SQLite passes NUL-terminated strings or null, valid for the duration of the call.
+    let text = |p: *const std::ffi::c_char| {
+        (!p.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy())
+    };
+    let (arg1, arg2) = (text(arg1), text(arg2));
+    if crate::caps::db_statement(action, arg1.as_deref(), arg2.as_deref()) {
+        libsqlite3_sys::SQLITE_OK
+    } else {
+        libsqlite3_sys::SQLITE_DENY
+    }
 }
 
 impl Connection {

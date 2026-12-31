@@ -57,6 +57,12 @@ different text and so a different key and a fresh parse. A verifying share (`Par
 every hit and compares the canonical dump of the two (`source_map::elided_debug`); the gate requires zero differences.
 The share lives for one test run (created in `run_specs_with`, passed down as a field, never a static).
 
+The resolved program and its refusal. `ParseShare::resolved` shares the resolver's result between the tests that load
+the same files, and `Resolved::refusal` the answer of the two checks that read nothing but that result: the first use of
+a private item (E0603) and the first use of a name its module does not re-export (WJ0194). Both functions take the
+resolved program and return a list; neither reads the interpreter, the test or a file, so the answer is a function of the
+shared value and is computed once (`OnceLock`). A refused program is refused in every test with the same message.
+
 Residual assumption: a file's text is read once per test (the read is not shared); the key hashes what was read, so a
 file edited while a run is in progress yields a fresh parse for the tests that read the new text.
 

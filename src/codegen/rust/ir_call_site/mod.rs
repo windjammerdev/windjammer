@@ -14,6 +14,7 @@ mod ir_signature_expectations;
 mod mut_borrow_reconcile;
 mod numeric_formal_casts;
 mod ownership_contract;
+mod range_slice_args;
 mod recursive_and_multipass_demotion;
 mod registry_and_runtime_std_args;
 mod reuse_clone;

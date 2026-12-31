@@ -1,0 +1,2 @@
+### Fixed
+- **A constant folded beside a `usize` stays a `usize`.** `visited < 200 * 2 * tr.height()`, with every operand a `usize`, compiled to `((visited as i64)) < (400_usize * (tr.height() as i64))` and rustc refused it. A literal-only operand such as `200 * 2` now takes its peer's width, as a single literal does: no casts here, a `u32` peer keeps `u32`, and beside an `int` the `usize` side is still cast to `i64`.

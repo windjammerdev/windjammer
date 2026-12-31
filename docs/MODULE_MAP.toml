@@ -15,7 +15,7 @@ known_violations = []
 layer = "ownership"
 owner_stage = "ownership and mutability inference (stage 4)"
 module_md = "src/analyzer/MODULE.md"
-allowed_imports = ["auto_clone", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "embedded_assets", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "inference", "lexer", "module_system", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "stdlib_surface", "platform"]
+allowed_imports = ["migrations", "auto_clone", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "embedded_assets", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "inference", "lexer", "module_system", "parser", "parser_impl", "project_paths", "resolve", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "stdlib_surface", "platform"]
 known_violations = ["codegen", "ir", "metadata"]
 
 [modules.auto_clone_tests]
@@ -28,7 +28,7 @@ known_violations = ["test_utils"]
 [modules.auto_clone]
 layer = "ownership"
 owner_stage = "clone-insertion analysis"
-module_md = ""
+module_md = "src/auto_clone/MODULE.md"
 allowed_imports = ["analyzer", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "inference", "lexer", "module_system", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "stdlib_surface", "platform"]
 known_violations = ["codegen"]
 
@@ -85,7 +85,7 @@ known_violations = []
 layer = "driver"
 owner_stage = "command-line subcommands"
 module_md = "src/cli/MODULE.md"
-allowed_imports = ["agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "check", "codegen", "compiler", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "diagnostics", "doctest", "ejector", "embedded_assets", "error", "error_catalog", "error_codes", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "formatter", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "intrinsics", "ir", "lexer", "linter", "mem_report", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "reduce", "resolve", "rust_integration_tests", "source_map", "stdlib_scanner", "stdlib_surface", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_runner", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "toolchain", "platform", "narration", "git"]
+allowed_imports = ["migrations", "agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "check", "codegen", "compiler", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "diagnostics", "doctest", "ejector", "embedded_assets", "error", "error_catalog", "error_codes", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "formatter", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "intrinsics", "ir", "lexer", "linter", "mem_report", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "reduce", "resolve", "rust_integration_tests", "source_map", "stdlib_scanner", "stdlib_surface", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_runner", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "toolchain", "platform", "narration", "git"]
 known_violations = []
 
 [modules.cli_args]
@@ -141,8 +141,8 @@ known_violations = []
 layer = "driver"
 owner_stage = "compilation orchestration (driver)"
 module_md = "src/compiler/MODULE.md"
-allowed_imports = ["agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "check", "codegen", "compiler_config", "compiler_database", "component_analyzer", "config", "debug_env", "quiet_panics", "mem_report", "decorator_registry", "embedded_assets", "error", "error_catalog", "error_codes", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "ir", "lexer", "linter", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "rust_integration_tests", "source_map", "stdlib_scanner", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "stdlib_surface", "doctest", "platform", "narration"]
-known_violations = ["resolve"]
+allowed_imports = ["agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "check", "codegen", "compiler_config", "compiler_database", "component_analyzer", "config", "debug_env", "quiet_panics", "mem_report", "decorator_registry", "embedded_assets", "error", "error_catalog", "error_codes", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "ir", "lexer", "linter", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "resolve", "rust_integration_tests", "source_map", "stdlib_scanner", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "stdlib_surface", "doctest", "platform", "narration"]
+known_violations = []
 
 [modules.compiler_database]
 layer = "driver"
@@ -302,7 +302,7 @@ known_violations = ["type_classification"]
 layer = "tooling"
 owner_stage = "standalone front-end checker (wj check)"
 module_md = "src/check/MODULE.md"
-allowed_imports = ["program_analysis", "analyzer", "auto_clone", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "diagnostics", "embedded_assets", "error", "error_codes", "error_mapper", "errors", "ffi", "fuzzy_matcher", "inference", "intrinsics", "ir", "lexer", "linter", "metadata", "module_system", "package", "optimizer", "parser", "parser_impl", "project_paths", "resolve", "source_map", "stdlib_scanner", "stdlib_surface", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "typing", "wjsl", "platform", "git"]
+allowed_imports = ["migrations", "program_analysis", "analyzer", "auto_clone", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "diagnostics", "embedded_assets", "error", "error_codes", "error_mapper", "errors", "ffi", "fuzzy_matcher", "inference", "intrinsics", "ir", "lexer", "linter", "metadata", "module_system", "package", "optimizer", "parser", "parser_impl", "project_paths", "resolve", "source_map", "stdlib_scanner", "stdlib_surface", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "typing", "wjsl", "platform", "git"]
 known_violations = []
 
 [modules.reduce]
@@ -323,8 +323,8 @@ known_violations = []
 layer = "tooling"
 owner_stage = "lint rules"
 module_md = "src/linter/MODULE.md"
-allowed_imports = ["analyzer", "auto_clone", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "inference", "ir", "lexer", "module_system", "optimizer", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "stdlib_surface", "platform"]
-known_violations = ["intrinsics"]
+allowed_imports = ["analyzer", "auto_clone", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "inference", "intrinsics", "ir", "lexer", "module_system", "optimizer", "parser", "parser_impl", "project_paths", "resolve", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "stdlib_surface", "platform"]
+known_violations = []
 
 [modules.main]
 layer = "driver"
@@ -424,6 +424,13 @@ module_md = ""
 allowed_imports = ["stdlib_surface", "platform"]
 known_violations = []
 
+[modules.migrations]
+layer = "resolve"
+owner_stage = "release migration rules and the rewrite engine (wj fix)"
+module_md = "src/migrations/MODULE.md"
+allowed_imports = ["lexer", "parser", "parser_impl", "resolve", "source_map", "platform"]
+known_violations = []
+
 [modules.stdlib_surface]
 layer = "support"
 owner_stage = "declarative std surface tables (ADR-0018)"
@@ -463,7 +470,7 @@ known_violations = []
 layer = "driver"
 owner_stage = "wj test execution"
 module_md = "src/test_runner/MODULE.md"
-allowed_imports = ["agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_catalog", "error_codes", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "ir", "lexer", "linter", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "rust_integration_tests", "source_map", "stdlib_scanner", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "check", "diagnostics", "stdlib_surface", "doctest", "platform"]
+allowed_imports = ["agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_catalog", "error_codes", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "ir", "lexer", "linter", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "rust_integration_tests", "source_map", "stdlib_scanner", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "check", "diagnostics", "stdlib_surface", "doctest", "platform", "resolve"]
 known_violations = []
 
 [modules.test_utils]
@@ -491,14 +498,14 @@ known_violations = []
 layer = "types"
 owner_stage = "legacy numeric/type inference (stage 3)"
 module_md = "src/type_inference/MODULE.md"
-allowed_imports = ["compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "intrinsics", "lexer", "module_system", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_registry", "stdlib_surface", "platform"]
+allowed_imports = ["compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "intrinsics", "lexer", "module_system", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_registry", "typing", "stdlib_surface", "platform"]
 known_violations = ["analyzer", "codegen", "metadata"]
 
 [modules.typing]
 layer = "types"
-owner_stage = "the type owner (option C; stage C1: typed Rust core surface)"
+owner_stage = "the type owner (option C; stage C1: typed Rust core surface; typed IR part 1: a static type on every expression, shadow)"
 module_md = "src/typing/MODULE.md"
-allowed_imports = ["lexer", "parser", "parser_impl", "stdlib_surface", "type_classification", "platform"]
+allowed_imports = ["intrinsics", "lexer", "parser", "parser_impl", "stdlib_surface", "type_classification", "platform"]
 known_violations = []
 
 [modules.type_registry]
@@ -527,11 +534,14 @@ module_md = "crates/windjammer-playground/MODULE.md"
 [crates.windjammer-runtime]
 module_md = "crates/windjammer-runtime/MODULE.md"
 
+[crates.wj-float]
+module_md = "crates/wj-float/MODULE.md"
+
 [modules.resolve]
 layer = "resolve"
 owner_stage = "identity-based name resolution (DefId, shadow mode)"
 module_md = "src/resolve/MODULE.md"
-allowed_imports = ["compiler_config", "debug_env", "quiet_panics", "lexer", "parser", "parser_impl", "source_map", "stdlib_surface", "platform"]
+allowed_imports = ["compiler_config", "debug_env", "quiet_panics", "intrinsics", "lexer", "parser", "parser_impl", "source_map", "stdlib_surface", "platform"]
 known_violations = []
 
 [modules.formatter]
@@ -610,6 +620,18 @@ known_violations = []
 "src/interpreter/runner/test_api.rs" = "the share-aware test loops `run_specs_shared`/`run_specs_shared_with` (tests/interpreter_parseshare_test.rs, interpreter_widthshare_test.rs); `wj test --interpret` calls the one loop they wrap with its own switches"
 "src/interpreter/builtins/test_api.rs" = "registry queries for the parity gates: `method_names` (tests/interpreter_method_parity_test.rs) and `methods_of` (tests/std_lowering_table_test.rs)"
 "src/test_runner/test_api.rs" = "`discover_specs`, the discovery of `wj test --interpret` as specs, for the interpreter share tests (the command itself builds its specs with `specs_for`)"
+"src/ir/typed.rs" = "the typed IR, part 1 (one front end): shadow only until the checks and backends read it; measured by tests/ir_opaque_exprs_test.rs"
+"src/typing/core_signatures.rs" = "the typed IR, part 1 (one front end): shadow only until the checks and backends read it; measured by tests/ir_opaque_exprs_test.rs"
+"src/typing/declarations.rs" = "the typed IR, part 1 (one front end): shadow only until the checks and backends read it; measured by tests/ir_opaque_exprs_test.rs"
+"src/typing/expr_types.rs" = "the typed IR, part 1 (one front end): shadow only until the checks and backends read it; measured by tests/ir_opaque_exprs_test.rs"
+"src/typing/names.rs" = "the typed IR, part 1 (one front end): shadow only until the checks and backends read it; measured by tests/ir_opaque_exprs_test.rs"
+"src/typing/operand_types.rs" = "the typed IR, part 1 (one front end): shadow only until the checks and backends read it; measured by tests/ir_opaque_exprs_test.rs"
+"src/typing/pattern_types.rs" = "the typed IR, part 1 (one front end): shadow only until the checks and backends read it; measured by tests/ir_opaque_exprs_test.rs"
+"src/typing/scope.rs" = "the typed IR, part 1 (one front end): shadow only until the checks and backends read it; measured by tests/ir_opaque_exprs_test.rs"
+"src/typing/signature.rs" = "the typed IR, part 1 (one front end): shadow only until the checks and backends read it; measured by tests/ir_opaque_exprs_test.rs"
+"src/typing/type_parameters.rs" = "the typed IR, part 1 (one front end): shadow only until the checks and backends read it; measured by tests/ir_opaque_exprs_test.rs"
+"src/typing/typed_body.rs" = "the typed IR, part 1 (one front end): shadow only until the checks and backends read it; measured by tests/ir_opaque_exprs_test.rs"
+"src/typing/value_type.rs" = "the typed IR, part 1 (one front end): shadow only until the checks and backends read it; measured by tests/ir_opaque_exprs_test.rs"
 "src/typing/test_api.rs" = "`CoreSurface::parse_sources`: the std-surface gates parse the .wji files on disk so a planted mistake is seen without rebuilding the compiler"
 "src/wjsl/test_api.rs" = "`transpile_wjsl`: the shader tests transpile WJSL source text; no `wj` command exposes the shader transpiler"
 "src/codegen/rust/ir_cutover_test_api.rs" = "`IrCutoverConfig::all_enabled`: the config tests (tests/compiler_config_test.rs, ir_cutover_codegen_test.rs) assert the default is the full cutover"

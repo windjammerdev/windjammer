@@ -5,7 +5,7 @@ fn mix(xs: Vec<int>, s: int) {
     let q = s * 5 + 1
     let mut r = 0
     while r < 2 {
-        xs.push(r)
+        xs.push(r + s)
         xs[0] = xs[0] + xs[xs.len() - 1]
         r += 1
     }
@@ -13,7 +13,7 @@ fn mix(xs: Vec<int>, s: int) {
 }
 
 fn main() {
-    let mut xs: Vec<int> = [0, 0]
+    let mut xs = [0, 0]
     let mut s = 0
     while s < 30 {
         mix(xs, s)

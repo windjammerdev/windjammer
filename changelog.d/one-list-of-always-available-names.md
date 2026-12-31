@@ -1,0 +1,2 @@
+### Changed
+- **A program that declares an always-available name gets its own declaration in every engine.** The names usable without an import (`println`, `assert`, `drop`, `Some`, `Option`, `Vec`, `HashMap` and the like) are one list now, read by `wj check`, the interpreter and the compiler. An own `HashMap` or `HashSet` no longer clashes with the import the generated Rust adds, a module that does not import an own `println` keeps the built-in one, and an own function that returns a value may end a function (it was W0011). `dbg(x)` works in the interpreter too.

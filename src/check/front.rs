@@ -11,6 +11,15 @@ pub struct Parsed {
     /// Keeps the arenas that `program` points into alive.
     pub parser: Parser,
     pub program: Program<'static>,
+    /// `program` with its renamed std imports resolved, when it has any (`as_built`).
+    resolved: Option<Program<'static>>,
+}
+
+impl Parsed {
+    /// The program the compiled build analyzes and generates from (`resolve::by_std_path`).
+    pub fn as_built(&self) -> &Program<'static> {
+        self.resolved.as_ref().unwrap_or(&self.program)
+    }
 }
 
 fn panic_text(p: &Box<dyn std::any::Any + Send>) -> String {
@@ -64,6 +73,9 @@ fn replace_word(text: &str, word: &str, with: &str) -> String {
     out
 }
 
+/// What `Parser::parse` puts before the text of a `Token::Invalid`.
+const LEXICAL_ERROR: &str = "Lexical error: ";
+
 /// Parse a file; syntax problems become diagnostics and `None` is returned.
 pub fn parse(file: &str, text: &str, out: &mut Vec<Diagnostic>) -> Option<Parsed> {
     let ix = SourceIndex::new(file, text);
@@ -91,24 +103,32 @@ pub fn parse(file: &str, text: &str, out: &mut Vec<Diagnostic>) -> Option<Parsed
             file: file.to_string(),
             text: text.to_string(),
             parser,
+            resolved: crate::resolve::with_renames_resolved(&program),
             program,
         }),
         Ok(Err(msg)) => {
             // WJ0191 (removed `thread { }` / `<-`) with their fixes; any other syntax error is still reported below
             let removed = super::tasks::removed_forms(&parser, &ix, out);
             let code = format!("{}:", crate::parser::task_prefix::REMOVED_FORM_CODE);
-            let rest: Vec<&str> = msg.lines().filter(|l| !l.starts_with(&code)).collect();
-            if removed && rest.is_empty() {
+            let rest = msg.lines().filter(|l| !l.starts_with(&code));
+            // every lexical error is a diagnostic of its own, at its own place
+            let (lexical, rest): (Vec<&str>, Vec<&str>) =
+                rest.partition(|l| l.starts_with(LEXICAL_ERROR));
+            for line in &lexical {
+                let (text, at) = split_position(&line[LEXICAL_ERROR.len()..]);
+                let (l, c) = at.or_else(|| parser.error_position()).unwrap_or((1, 1));
+                out.push(
+                    Diagnostic::error("WJ0012", text)
+                        .at(error_span(&ix, l, c).with_label("not valid here")),
+                );
+            }
+            if rest.is_empty() && (removed || !lexical.is_empty()) {
                 return None;
             }
-            let msg = rest.join("\n");
-            let (msg, at) = split_position(&msg);
+            let (msg, at) = split_position(&rest.join("\n"));
             let (l, c) = at.or_else(|| parser.error_position()).unwrap_or((1, 1));
-            let (code, text, label) = match msg.strip_prefix("Lexical error: ") {
-                Some(rest) => ("WJ0012", rest.to_string(), "not valid here"),
-                None => ("WJ0011", tidy_parse_message(&msg), "unexpected here"),
-            };
-            out.push(Diagnostic::error(code, text).at(error_span(&ix, l, c).with_label(label)));
+            let span = error_span(&ix, l, c).with_label("unexpected here");
+            out.push(Diagnostic::error("WJ0011", tidy_parse_message(&msg)).at(span));
             None
         }
         Err(p) => {
@@ -224,7 +244,17 @@ fn forbidden(msg: &str, ix: &SourceIndex) -> Diagnostic {
 /// Span of the token the parser stopped at; at end of file, the last character of the last token
 /// (trailing whitespace and comments are not code).
 fn error_span(ix: &SourceIndex, l: usize, c: usize) -> crate::diagnostics::Span {
-    let sp = ix.word_span_from(ix.skip_ws(ix.offset(l, c)));
+    let start = ix.skip_ws(ix.offset(l, c));
+    // of a bad escape in a literal, the backslash and the character after it
+    let mut chars = ix.text().get(start..).unwrap_or("").chars();
+    if chars.next() == Some('\\') {
+        let escaped = chars
+            .next()
+            .filter(|c| *c != '\n')
+            .map_or(0, char::len_utf8);
+        return ix.span(start, start + 1 + escaped);
+    }
+    let sp = ix.word_span_from(start);
     if sp.byte_end > sp.byte_start {
         return sp;
     }

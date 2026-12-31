@@ -521,3 +521,34 @@ files = { "xc_core/wj.toml" = "[package]\nname = \"xc_core\"\nversion = \"0.1.0\
 cwd = "app"
 args = ["check", "src/main.wj"]
 output_has = ["0 error(s)"]
+
+[[case]]
+name = "check rejects a call into a dev-dependency from a program file (WJ0224)"
+polarity = "negative"
+files = { "wj.toml" = "[package]\nname = \"devapp\"\nversion = \"0.1.0\"\n\n[dependencies]\nprobe = \"1\"\n\n[dev-dependencies]\nprobe_testing = \"1\"\n", "rust/probe.wji" = "pub struct Device {}\n\nimpl Device {\n    pub fn label(&self) -> string\n}\n\npub fn open(label: string) -> Device\n", "rust/probe_testing.wji" = "use probe::{Device}\n\npub fn open_fake(label: string) -> Device\n", "src/main.wj" = "use probe_testing\n\nfn main() {\n    println(probe_testing::open_fake(\"main\").label())\n}\n", "tests/fake_test.wj" = "use probe_testing\n\n@test\nfn test_fake() {\n    assert_eq(probe_testing::open_fake(\"unit\").label(), \"fake:unit\")\n}\n" }
+args = ["check", "--json", "src/main.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0224\"", "probe_testing", "dev-dependency"]
+
+[[case]]
+name = "check accepts a call into a dev-dependency from a test source"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"devapp\"\nversion = \"0.1.0\"\n\n[dependencies]\nprobe = \"1\"\n\n[dev-dependencies]\nprobe_testing = \"1\"\n", "rust/probe.wji" = "pub struct Device {}\n\nimpl Device {\n    pub fn label(&self) -> string\n}\n\npub fn open(label: string) -> Device\n", "rust/probe_testing.wji" = "use probe::{Device}\n\npub fn open_fake(label: string) -> Device\n", "src/main.wj" = "use probe_testing\n\nfn main() {\n    println(probe_testing::open_fake(\"main\").label())\n}\n", "tests/fake_test.wj" = "use probe_testing\n\n@test\nfn test_fake() {\n    assert_eq(probe_testing::open_fake(\"unit\").label(), \"fake:unit\")\n}\n" }
+args = ["check", "tests/fake_test.wj"]
+output_has = ["0 error(s)"]
+
+[[case]]
+name = "check warns once, at the declaration, that an own function replaces a built-in name (W0022)"
+polarity = "negative"
+files = { "m.wj" = "fn assert(a: int) -> int {\n    a + 1\n}\n\nfn main() {\n    println(\"${assert(1)} ${assert(2)}\")\n}\n" }
+args = ["check", "--error-format", "agent", "{w}/m.wj"]
+exit = 0
+output_has = ["m.wj:1:4: warning W0022", "0 error(s), 1 warning(s)"]
+
+[[case]]
+name = "check does not report W0022 for a method, a variant or a parameter named like a built-in"
+polarity = "positive"
+files = { "m.wj" = "struct P { n: int }\n\nimpl P {\n    fn print(self) -> int {\n        self.n\n    }\n}\n\nfn call(format: fn(int) -> int) -> int {\n    format(1)\n}\n\nfn next(n: int) -> int {\n    n + 1\n}\n\nfn main() {\n    let p = P { n: 1 }\n    println(\"${p.print()} ${call(next)}\")\n}\n" }
+args = ["check", "--error-format", "agent", "{w}/m.wj"]
+output_has = ["0 error(s), 0 warning(s)"]
+output_lacks = ["W0022"]

@@ -1,8 +1,9 @@
 //! Multi-oracle backend conformance (Rust / Go / JS). See docs/backends/CONFORMANCE.md.
 //!
-//! Agreement between backends is never sufficient evidence: every expectation comes from an
-//! oracle independent of every Windjammer backend (known-answer vectors, Python reference
-//! models whose output is committed and re-derived, a generator's own evaluator).
+//! Every backend is compared with one reference, the interpreter's output. Agreement is still not
+//! evidence by itself: the interpreter first has to match an oracle that is independent of the whole
+//! compiler (known-answer vectors, Python reference models whose output is committed and re-derived,
+//! a generator's own evaluator), and where it does not the oracle stays the expectation.
 
 #![allow(clippy::duplicate_mod)]
 
@@ -16,7 +17,8 @@ use conformance::backends::{compile_and_run_with, Backend, Outcome, ALL_BACKENDS
 use conformance::compare::{first_divergence, Trace};
 use conformance::genrun::{make_cases, shrink_report, Verdict as GenVerdict};
 use conformance::program::{self, Program};
-use conformance::runner::{eval_program, run_all, Ctx, Verdict};
+use conformance::reference::{without_check_report, Basis, References};
+use conformance::runner::{eval_program, eval_program_with, run_all, Ctx, Verdict};
 use conformance::support::Support;
 use conformance::toolchain::{Tool, ToolProbe};
 use conformance::{coverage, gen_ast, meta, mutation, oracle};
@@ -30,6 +32,9 @@ fn root() -> PathBuf {
 fn wj() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_wj"))
 }
+
+/// The corpus program whose only expectation is what the interpreter prints.
+const INTERPRETER_ONLY: &str = "188_interpreter_reference";
 
 /// Per-test scratch directory, removed when the test ends (`WJ_KEEP_TMP=1` keeps it).
 fn work_dir(name: &str) -> Scratch {
@@ -56,8 +61,9 @@ fn corpus_is_well_formed() {
             assert!(n >= 5, "{}: seeded programs need >= 5 seeds, has {n}", p.name);
             assert!(p.has_ref, "{}: seeded programs need an independent reference model ({}.ref.py)", p.name, p.name);
         }
+        // an independent oracle, or the words `// reference: interpreter`
         for &seed in &p.seeds {
-            oracle::expected(p, seed).unwrap_or_else(|e| panic!("{e}"));
+            oracle::independent(p, seed).unwrap_or_else(|e| panic!("{e}"));
         }
     }
 }
@@ -99,9 +105,16 @@ fn corpus_conforms_on_every_backend() {
     let programs = program::discover(&root());
     let support = Support::load(&root().join("SUPPORT.toml"));
     let scratch = work_dir("corpus");
-    let ctx = Arc::new(Ctx { wj: wj(), programs, support, probe, work_root: scratch.to_path_buf() });
-    let report = run_all(ctx);
-    println!("{}", report.summary());
+    let refs = References::new(&wj(), &scratch);
+    let ctx = Arc::new(Ctx {
+        refs,
+        programs,
+        support,
+        probe,
+        work_root: scratch.to_path_buf(),
+    });
+    let report = run_all(ctx.clone());
+    println!("{}{}", report.summary(), ctx.refs.summary());
     let failures = report.failures();
     assert!(failures.is_empty(), "{}\n{} conformance failure(s):\n{}", report.summary(), failures.len(), failures.join("\n"));
 }
@@ -123,11 +136,12 @@ fn corpus_conforms_on_typescript() {
     }
     let support = Support::load(&root().join("SUPPORT.toml"));
     let work = work_dir("ts");
+    let refs = References::new(&wj(), &work);
     let mut failures = Vec::new();
     let mut ran = 0;
     for p in program::discover(&root()).iter() {
         ran += 1;
-        if let Verdict::Fail(msg) = eval_program(&wj(), p, Backend::Ts, &support, &work) {
+        if let Verdict::Fail(msg) = eval_program(&refs, p, Backend::Ts, &support, &work) {
             failures.push(format!("{} [ts]: {msg}", p.name));
         }
     }
@@ -144,12 +158,13 @@ fn derived_enum_ordering_follows_declaration_order_on_every_backend() {
     let p = programs.iter().find(|p| p.name == "183_enum_derive_ordering").expect("corpus program 183");
     let support = Support::load(&root().join("SUPPORT.toml"));
     let work = work_dir("enum-ordering");
+    let refs = References::new(&wj(), &work);
     let mut failures = Vec::new();
     for (tool, b) in [(Tool::Node, Backend::Js), (Tool::Node, Backend::Ts), (Tool::Go, Backend::Go), (Tool::Rustc, Backend::Rust)] {
         if !probe.has(tool) {
             continue;
         }
-        if let Verdict::Fail(msg) = eval_program(&wj(), p, b, &support, &work) {
+        if let Verdict::Fail(msg) = eval_program(&refs, p, b, &support, &work) {
             failures.push(format!("{} [{}]: {msg}", p.name, b.name()));
         }
     }
@@ -170,9 +185,18 @@ fn cheating_program_is_rejected() {
     let cheat = program::load(&root().join("selftest/cheat_constant_for_seed_1.wj"));
     assert!(cheat.seeds.len() >= 5);
     let work = work_dir("cheat");
-    let v = eval_program(&wj(), &cheat, Backend::Js, &Support::default(), &work);
+    let v = eval_program(
+        &References::new(&wj(), &work),
+        &cheat,
+        Backend::Js,
+        &Support::default(),
+        &work,
+    );
     match v {
-        Verdict::Fail(msg) => assert!(msg.contains("seed 2"), "cheater must pass seed 1 and fail seed 2, got: {msg}"),
+        Verdict::Fail(msg) => assert!(
+            msg.contains("seed 2"),
+            "cheater must pass seed 1 and fail seed 2, got: {msg}"
+        ),
         other => panic!("a program printing a hard-coded constant must FAIL, got {other:?}"),
     }
 }
@@ -181,6 +205,8 @@ fn cheating_program_is_rejected() {
 fn injected_backend_bugs_are_all_caught() {
     let probe = probe_all();
     let programs = program::discover(&root());
+    let work = work_dir("mut-reference");
+    let refs = References::new(&wj(), &work);
     let mut survivors = Vec::new();
     let mut report = String::new();
     for m in mutation::mutants() {
@@ -188,10 +214,17 @@ fn injected_backend_bugs_are_all_caught() {
             continue;
         }
         let killed = m.programs.iter().any(|name| {
-            let p: &Program = programs.iter().find(|p| p.name == *name).unwrap_or_else(|| panic!("mutant {} targets unknown program {name}", m.name));
-            mutant_exposed_by(&m, p)
+            let p: &Program = programs
+                .iter()
+                .find(|p| p.name == *name)
+                .unwrap_or_else(|| panic!("mutant {} targets unknown program {name}", m.name));
+            mutant_exposed_by(&refs, &m, p)
         });
-        report.push_str(&format!("{:<32} {}\n", m.name, if killed { "KILLED" } else { "SURVIVED" }));
+        report.push_str(&format!(
+            "{:<32} {}\n",
+            m.name,
+            if killed { "KILLED" } else { "SURVIVED" }
+        ));
         if !killed {
             survivors.push(m.name);
         }
@@ -200,17 +233,138 @@ fn injected_backend_bugs_are_all_caught() {
     assert!(survivors.is_empty(), "harness failed to catch injected bugs: {survivors:?}\n{report}");
 }
 
-fn mutant_exposed_by(m: &mutation::Mutant, p: &Program) -> bool {
+fn mutant_exposed_by(refs: &References, m: &mutation::Mutant, p: &Program) -> bool {
     let seed = p.seeds[0];
     let work = work_dir(&format!("mut-{}-{}", m.name, p.name));
-    let expected = oracle::expected(p, seed).expect("oracle");
+    let expected = refs.get(p, seed).expect("reference");
     let apply = |dir: &Path| mutation::apply(dir, &m.edits);
-    match compile_and_run_with(&wj(), m.backend, &work, &p.source_for(seed), Some(&apply)) {
+    match compile_and_run_with(
+        refs.wj(),
+        m.backend,
+        &work,
+        &p.source_for(seed),
+        Some(&apply),
+    ) {
         Outcome::BuildFailed(e) => {
-            assert!(!e.starts_with("mutation did not apply"), "mutant {} is a no-op on {}: {e}", m.name, p.name);
+            assert!(
+                !e.starts_with("mutation did not apply"),
+                "mutant {} is a no-op on {}: {e}",
+                m.name,
+                p.name
+            );
             true
         }
-        Outcome::Ran(t, _) => first_divergence(&expected, &t).is_some(),
+        Outcome::Ran(t, _) => first_divergence(&expected.trace, &t).is_some(),
+    }
+}
+
+/// A program with no typed-in output and no reference model is checked all the same: the interpreter's output is what
+/// the backends have to print. One wrong result is planted in each backend's generated code, and each is reported.
+#[test]
+fn a_backend_change_is_caught_with_the_interpreter_as_the_only_reference() {
+    let probe = probe_all();
+    let programs = program::discover(&root());
+    let p = programs
+        .iter()
+        .find(|p| p.name == INTERPRETER_ONLY)
+        .expect("the corpus program with no oracle");
+    let work = work_dir("interpreter-only");
+    let refs = References::new(&wj(), &work);
+    let reference = refs.get(p, p.seeds[0]).expect("reference");
+    assert_eq!(reference.basis, Basis::InterpreterAlone);
+    let planted = [
+        (
+            Backend::Rust,
+            mutation::Edit::Replace {
+                file: "prog.rs",
+                from: "total / 60_i64",
+                to: "total / 61_i64",
+            },
+        ),
+        (
+            Backend::Go,
+            mutation::Edit::Replace {
+                file: "main.go",
+                from: "wjDiv(total, int64(60))",
+                to: "wjDiv(total, int64(61))",
+            },
+        ),
+        (
+            Backend::Js,
+            mutation::Edit::Replace {
+                file: "main.mjs",
+                from: "$divBig(total, 60n)",
+                to: "$divBig(total, 61n)",
+            },
+        ),
+        (
+            Backend::Ts,
+            mutation::Edit::Replace {
+                file: "main.ts",
+                from: "$divBig(total, 60n)",
+                to: "$divBig(total, 61n)",
+            },
+        ),
+    ];
+    for (backend, edit) in planted {
+        if !probe.has(backend.tool()) {
+            continue;
+        }
+        let v = eval_program(&refs, p, backend, &Support::default(), &work);
+        assert_eq!(
+            v,
+            Verdict::Pass,
+            "{}: the untouched program must match the interpreter",
+            backend.name()
+        );
+        let plant = |dir: &Path| mutation::apply(dir, std::slice::from_ref(&edit));
+        let v = eval_program_with(&refs, p, backend, &Support::default(), &work, Some(&plant));
+        let voices = format!("interpreter != {} (line 1:", backend.name());
+        assert!(
+            matches!(&v, Verdict::Fail(why) if why.contains(&voices)),
+            "{}: a planted wrong result was not reported: {v:?}",
+            backend.name()
+        );
+    }
+}
+
+/// A `wj` whose interpreter prints one wrong line and whose backends are untouched.
+#[cfg(unix)]
+fn wj_with_a_wrong_interpreter(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join("wj-wrong-interpreter");
+    let script = format!("#!/bin/sh\nif [ \"$1\" = run ]; then '{0}' \"$@\" | sed '1s/^/9/'; else exec '{0}' \"$@\"; fi\n", wj().display());
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// The other half of the contract: a wrong interpreter fails its own check and changes no backend's expectation.
+#[cfg(unix)]
+#[test]
+fn an_interpreter_fault_fails_the_interpreter_and_no_backend() {
+    let probe = probe_all();
+    let programs = program::discover(&root());
+    let p = programs
+        .iter()
+        .find(|p| p.name == "01_arith_i32")
+        .expect("corpus program 01");
+    let work = work_dir("wrong-interpreter");
+    let refs = References::new(&wj_with_a_wrong_interpreter(&work), &work);
+    let failures = interpreter_failures(&refs, std::slice::from_ref(p));
+    assert!(
+        failures.len() == 1 && failures[0].contains("line 1"),
+        "{failures:?}"
+    );
+    let right = oracle::independent(p, p.seeds[0]).unwrap().unwrap();
+    assert!(first_divergence(&right, &refs.get(p, p.seeds[0]).unwrap().trace).is_none());
+    for backend in ALL_BACKENDS.into_iter().filter(|b| probe.has(b.tool())) {
+        assert_eq!(
+            eval_program(&refs, p, backend, &Support::default(), &work),
+            Verdict::Pass,
+            "{}",
+            backend.name()
+        );
     }
 }
 
@@ -222,6 +376,25 @@ fn gen_budget() -> (usize, usize) {
     if cfg!(feature = "conformance_soak") { (5000, 50) } else { (200, 20) }
 }
 
+/// The interpreter's output for a generated program, once it equals what the generator's own evaluator computed.
+fn interpret_generated(
+    work: &Path,
+    src: &str,
+    evaluated: &[String],
+) -> Result<Vec<String>, String> {
+    std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
+    match conformance::backends::run_interpreter(&wj(), work, src) {
+        Outcome::BuildFailed(e) => Err(e),
+        Outcome::Ran(t, exec) => {
+            let t = without_check_report(t);
+            match first_divergence(&Trace::from_expect(evaluated.to_vec(), 0), &t) {
+                None => Ok(t.lines),
+                Some(d) => Err(format!("evaluator != interpreter: {d}\n{}", exec.stderr)),
+            }
+        }
+    }
+}
+
 fn run_generated(names: &gen_ast::Names, transform: &dyn Fn(&mut Vec<(usize, gen_ast::Case)>), label: &str, total: usize) {
     let probe = probe_all();
     let (_, per_bundle) = gen_budget();
@@ -229,9 +402,20 @@ fn run_generated(names: &gen_ast::Names, transform: &dyn Fn(&mut Vec<(usize, gen
     let mut failures = Vec::new();
     for (bi, start) in (0..total).step_by(per_bundle).enumerate() {
         let original = make_cases(1000 + start as u64, per_bundle.min(total - start));
-        let expected = gen_ast::eval_program(&original);
+        let evaluated = gen_ast::eval_program(&original);
         let mut cases = original.clone();
         transform(&mut cases);
+        let expected = match interpret_generated(
+            &work.join(format!("b{bi}-interpreter")),
+            &gen_ast::print_program(&cases, names),
+            &evaluated,
+        ) {
+            Ok(lines) => lines,
+            Err(e) => {
+                failures.push(format!("[interpreter] bundle {bi}: {e}"));
+                evaluated
+            }
+        };
         for b in ALL_BACKENDS.iter().copied().filter(|b| probe.has(b.tool())) {
             let w = work.join(format!("b{bi}-{}", b.name()));
             std::fs::create_dir_all(&w).unwrap();
@@ -297,28 +481,44 @@ fn metamorphic_extract_function_preserves_trace() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The interpreter as an explicitly weaker 4th oracle (reported, never authoritative)
+// The interpreter is the reference, so it answers to the independent oracles itself
 // ---------------------------------------------------------------------------------------------
 
-#[test]
-fn interpreter_oracle_report() {
-    let programs = program::discover(&root());
-    let work = work_dir("interp");
-    let (mut agree, mut differ) = (0, Vec::new());
-    for p in programs.iter().filter(|p| !p.seeded) {
-        let Ok(expected) = oracle::expected(p, p.seeds[0]) else { continue };
-        let w = work.join(&p.name);
-        std::fs::create_dir_all(&w).unwrap();
-        if let Outcome::Ran(t, _) = conformance::backends::run_interpreter(&wj(), &w, &p.source_for(p.seeds[0])) {
-            let lines: Vec<String> = t.lines.iter().filter(|l| !l.starts_with("Interpreting")).cloned().collect();
-            let t = Trace { lines, ..t };
-            match first_divergence(&expected, &t) {
-                None => agree += 1,
-                Some(d) => differ.push(format!("{}: {d}", p.name)),
+/// Every (program, seed) whose independent oracle the interpreter does not match, or that has no usable reference.
+fn interpreter_failures(refs: &References, programs: &[Program]) -> Vec<String> {
+    let mut bad = Vec::new();
+    for p in programs {
+        for &seed in &p.seeds {
+            match refs.get(p, seed) {
+                Ok(r) => {
+                    if let Basis::Oracle(why) = r.basis {
+                        bad.push(format!(
+                            "{} seed {seed}: oracle != interpreter: {why}",
+                            p.name
+                        ));
+                    }
+                }
+                Err(e) => bad.push(format!("{} seed {seed}: {e}", p.name)),
             }
         }
     }
-    println!("interpreter (weak oracle) agrees with the independent oracle on {agree} programs; differs on {}:\n  {}", differ.len(), differ.join("\n  "));
+    bad
+}
+
+/// There is no list of exceptions: what the interpreter prints is what every backend has to print.
+#[test]
+fn interpreter_matches_every_independent_oracle() {
+    let programs = program::discover(&root());
+    let work = work_dir("interp");
+    let refs = References::new(&wj(), &work);
+    let bad = interpreter_failures(&refs, &programs);
+    println!("{}", refs.summary());
+    assert!(
+        bad.is_empty(),
+        "{} program run(s) where the interpreter is wrong:\n  {}",
+        bad.len(),
+        bad.join("\n  ")
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

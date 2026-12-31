@@ -6,8 +6,9 @@ use super::Program;
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
 
-/// Run every check over `program`; `emit` gets each rendered diagnostic. The first check with an error stops it.
-pub fn stop(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
+/// Run every check over `program`; `emit` gets each rendered diagnostic (`lints`: the warnings
+/// `--no-lint` hides too). The first check with an error stops it.
+pub fn stop(program: &Program, lints: bool, emit: &mut dyn FnMut(String)) -> Result<()> {
     // ADR-0026: a call that does not match a Rust crate's signature surface
     gate(&super::rust_crate_calls(program)?, false, emit, |n, _| {
         format!("{n} error(s) in calls into Rust crates")
@@ -23,13 +24,18 @@ pub fn stop(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
         |n, _| format!("{n} path(s) or import(s) name something std does not declare"),
     )?;
     // WJ0013 / WJ0019 / WJ0194, a call into a module that is not imported (WJ0002), an import that could start at two
-    // modules (WJ0225), and the extension rule's WJ0223 / WJ0015, from the resolver
-    gate(&super::resolver_errors(program), false, emit, |n, _| {
+    // modules (WJ0225), and the extension rule's WJ0223 / WJ0015, from the resolver; its warnings (W0022) are shown
+    gate(&super::resolver_errors(program), lints, emit, |n, _| {
         format!("{n} call(s) or item use(s) the resolver rejects (wrong argument count, private item, unknown or unclear module, ambiguous or unimported extension method)")
     })?;
     // ADR-0002 and ADR-0049: what the program changes
     let found = super::mutability(program);
-    let only_missing_mut = found.report.diagnostics.iter().filter(|d| d.is_error()).all(|d| d.code == super::local_mut::CODE);
+    let only_missing_mut = found
+        .report
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .all(|d| d.code == super::local_mut::CODE);
     gate(&found, true, emit, |n, rest| {
         if only_missing_mut {
             format!("{n} local binding(s) changed without `mut`: {rest} (`wj fix` adds the `mut`)")
@@ -105,13 +111,29 @@ pub fn test_programs(files: &[PathBuf]) -> Result<Vec<Program>> {
     Ok(out)
 }
 
+/// The interpreted `wj test` gate over the programs of `files` ([`test_programs`], the ones the runner loads): the same
+/// build gates as [`stop_tests`], then the whole checker once per program.
+pub(crate) fn check_tests<'f>(
+    files: impl Iterator<Item = &'f Path>,
+    mut whole: impl FnMut(&Program) -> Result<()>,
+) -> Result<()> {
+    let mut files: Vec<PathBuf> = files.map(Path::to_path_buf).collect();
+    files.sort();
+    files.dedup();
+    for program in test_programs(&files)? {
+        stop(&program, true, &mut |text| crate::neprintln!("{text}"))?;
+        whole(&program)?;
+    }
+    Ok(())
+}
+
 /// Stop `wj test` on what stops a build of the selected test files.
 pub fn stop_tests<'f>(files: impl Iterator<Item = &'f Path>) -> Result<()> {
     let mut files: Vec<PathBuf> = files.map(Path::to_path_buf).collect();
     files.sort();
     files.dedup();
     for program in test_programs(&files)? {
-        stop(&program, &mut |text| crate::neprintln!("{text}"))?;
+        stop(&program, true, &mut |text| crate::neprintln!("{text}"))?;
     }
     Ok(())
 }

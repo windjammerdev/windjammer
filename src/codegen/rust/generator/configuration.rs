@@ -96,6 +96,14 @@ impl<'ast> CodeGenerator<'ast> {
         self.stdlib_type_rust_paths.extend(paths);
     }
 
+    /// Share the stdlib `const string` names a caller already scanned, so `generate_program` does not scan again.
+    pub fn set_stdlib_string_consts(
+        &mut self,
+        names: Option<std::sync::Arc<std::collections::HashSet<String>>>,
+    ) {
+        self.shared_stdlib_string_consts = names;
+    }
+
     /// Set analyzed trait methods (used for trait signature inference from impls)
     pub fn set_analyzed_trait_methods(
         &mut self,
@@ -212,6 +220,16 @@ impl<'ast> CodeGenerator<'ast> {
         map: std::collections::HashMap<String, Vec<Vec<String>>>,
     ) {
         self.type_defining_modules = map;
+    }
+
+    /// Multipass: what a glob of each module binds, by declaration (`collect_module_type_exports`).
+    pub fn set_module_type_exports(
+        &mut self,
+        exports: std::sync::Arc<
+            std::collections::HashMap<String, std::collections::HashMap<String, String>>,
+        >,
+    ) {
+        self.module_type_exports = exports;
     }
 
     /// Multipass: parent-module `use` + `parent::symbol` call sites when `symbol` is defined in

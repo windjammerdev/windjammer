@@ -73,6 +73,24 @@ pub struct CallResolution {
     pub str_args: Vec<Option<String>>,
     /// Per argument: its name when it is a plain identifier (a parameter or local passed along).
     pub ident_args: Vec<Option<String>>,
+    /// `f(..)` calls a parameter or a local binding `f`, not a function (one that a `use` in the body names included).
+    pub calls_value: bool,
+    /// The receiver of a method call when it is a value (not a name that may be a module), and its type where the
+    /// declarations fix it.
+    pub receiver: Option<(ExprKey, Option<ReceiverTy>)>,
+    /// The callee's first segment is a name an import of the body binds (`use std::math as m`, then `m::sqrt(..)`).
+    pub head_bound_here: bool,
+}
+
+/// The declared type of a method call's receiver.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReceiverTy {
+    /// A struct or enum of the program.
+    Def(DefId),
+    /// A type declared outside the program that a `use` names, by its declared name.
+    Import(String),
+    /// What the function outside the program at this path returns.
+    ResultOf(String),
 }
 
 /// `x.m()` on a local of a known type that no inherent method answers while two traits in scope provide `m` (E0034).

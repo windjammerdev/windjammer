@@ -12,7 +12,7 @@
 
 //! Multipass TDD for downstream-app bugs:
 //! - Bug A: `string` formals demoted to `&str` must auto-borrow owned String / format temps at call sites.
-//! - Bug B: forwarding to owned Custom callee must emit owned formal, not `&mut`.
+//! - Bug B: a struct of ports that is only read must be lent through every function that hands it on, not `&mut`.
 
 #[path = "common/integration_test_helpers.rs"]
 mod integration_test_helpers;
@@ -218,10 +218,10 @@ pub fn defaults(payload_as_of: Option<string>) -> string {
     }
 }
 
-// --- Bug B: multipass owned AppDeps forwarding ---
+// --- Bug B: multipass AppDeps forwarding ---
 
 #[test]
-fn multipass_create_forwards_owned_deps_to_mutating_callee() {
+fn multipass_create_lends_deps_to_a_callee_that_only_reads_them() {
     let mut test = MultiFileTest::new();
     test.add_file(
         "journal.wj",
@@ -231,7 +231,7 @@ pub struct Writer {
 }
 
 impl Writer {
-    // ports: &self methods on fields of AppDeps — callee stays owned AppDeps.
+    // `append` only reads, so a function that calls it on a field of AppDeps lends AppDeps (OWN-READONLY).
     fn append(self, line: string) -> string {
         self.tag + ":" + line
     }
@@ -263,28 +263,17 @@ pub fn create_journal_entry(deps: AppDeps, tenant_slug: string, draft: string) -
     let routes = map.get("routes.rs").expect("routes.rs");
 
     assert!(
-        journal.contains("fn post_journal_entry(deps: AppDeps")
-            || journal.contains("fn post_journal_entry(mut deps: AppDeps"),
-        "post_journal_entry must emit owned AppDeps. Got:\n{journal}"
+        journal.contains("fn post_journal_entry(deps: &AppDeps,"),
+        "post_journal_entry only reads deps, so it is lent. Got:\n{journal}"
     );
     assert!(
-        !journal.contains("fn post_journal_entry(deps: &mut AppDeps")
-            && !journal.contains("fn post_journal_entry(deps: &AppDeps"),
-        "post must not demote to &/&mut AppDeps. Got:\n{journal}"
+        routes.contains("fn create_journal_entry(deps: &AppDeps,"),
+        "create_journal_entry only hands deps to a reader, so it is lent. Got:\n{routes}"
     );
     assert!(
-        routes.contains("fn create_journal_entry(deps: AppDeps")
-            || routes.contains("fn create_journal_entry(mut deps: AppDeps"),
-        "create_journal_entry must emit owned AppDeps. Got:\n{routes}"
+        routes.contains("post_journal_entry(deps, "),
+        "the loan is handed on as it is, with no copy. Got:\n{routes}"
     );
-    assert!(
-        !routes.contains("fn create_journal_entry(deps: &mut AppDeps")
-            && !routes.contains("fn create_journal_entry(deps: &AppDeps"),
-        "create must not demote to &/&mut AppDeps. Got:\n{routes}"
-    );
-    assert!(
-        !routes.contains("post_journal_entry(&deps")
-            && !routes.contains("post_journal_entry(&mut deps"),
-        "forwarding call must pass owned deps. Got:\n{routes}"
-    );
+    test.cargo_check()
+        .unwrap_or_else(|e| panic!("the generated Rust must build: {e}\n{journal}\n{routes}"));
 }

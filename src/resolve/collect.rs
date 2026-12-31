@@ -8,6 +8,7 @@ use crate::parser::ast::core::{
     Decorator, EnumDecl, Expression, FunctionDecl, ImplBlock, Item, Parameter, Statement, StructDecl,
     TraitDecl,
 };
+use crate::parser::Type;
 use crate::source_map::Location;
 use std::collections::HashMap;
 
@@ -71,6 +72,8 @@ pub struct Collected<'a> {
     pub trait_decls: HashMap<DefId, &'a TraitDecl<'a>>,
     /// Struct def -> its declaration (field types: the type of `x.f`, see `walk.rs`).
     pub struct_decls: HashMap<DefId, &'a StructDecl<'a>>,
+    /// Const def -> its declared type (what a constant in a pattern can match, see `constants.rs`).
+    pub const_types: HashMap<DefId, &'a Type>,
     pub diagnostics: Vec<Diagnostic>,
     /// Roots of dependency crates mounted under the program root: `crate::` inside one means that root.
     pub crate_roots: std::collections::HashSet<DefId>,
@@ -81,12 +84,6 @@ pub struct Collected<'a> {
     /// root again, because the script's directory is its module and the files beside it are `super::`'s siblings (a test
     /// file `src/c/foo_test.wj` with `use super::foo::Foo`). The interpreter's own binder is lenient the same way.
     pub script_root: bool,
-    /// While set, lookups skip the implicit child re-export rule (ADR-0040); `reexports.rs` flips it to find reliance.
-    pub(crate) explicit_only: std::cell::Cell<bool>,
-    /// While set, a lookup does not take a name from a glob of a module outside the program (`use std::test::*`): the
-    /// module position of a path written from `crate`/`self`/`super` names the program's own modules, which an outside
-    /// glob can never bring in.
-    pub(crate) skip_outside_globs: std::cell::Cell<bool>,
 }
 
 pub fn collect<'a>(files: &[ParsedFile<'a>]) -> Collected<'a> {
@@ -105,12 +102,11 @@ pub fn collect<'a>(files: &[ParsedFile<'a>]) -> Collected<'a> {
         trait_method_decorators: HashMap::new(),
         trait_decls: HashMap::new(),
         struct_decls: HashMap::new(),
+        const_types: HashMap::new(),
         diagnostics: Vec::new(),
         crate_roots: std::collections::HashSet::new(),
         own_name: None,
         script_root: false,
-        explicit_only: std::cell::Cell::new(false),
-        skip_outside_globs: std::cell::Cell::new(false),
     };
     for f in files {
         let m = c.module_for_path(&f.module_path);
@@ -240,12 +236,14 @@ impl<'a> Collected<'a> {
             Item::Impl { block, location } => self.collect_impl(module, &mp, block, location),
             Item::Const {
                 name,
+                type_,
                 value,
                 location,
                 is_pub,
                 ..
             } => {
                 let id = self.alloc_in(module, DefKind::Const, name, &mp, location);
+                self.const_types.insert(id, type_);
                 self.defs_set_pub(id, *is_pub);
                 self.add_name(module, name, id);
                 self.push_expr_body(module, id, value);

@@ -56,15 +56,18 @@ invokes cargo or rustc and never writes generated code. Exit status is 1 when an
 | WJ0211 | a parameter is changed and its value also leaves the body: `wj fix` adds a local copy (`let mut s = s`) |
 | WJ0214 | a method call `x.m()` that two traits in scope both answer, with no inherent method of the name (E0034): call `Trait::m(x)` |
 | WJ0223 | a method call `x.m()` that two imported packages both add to another package's type (an inherent `impl` on a dependency's type), which declares no `m` itself: import only one of them in that module |
+| WJ0224 | a program or library file imports or calls a crate wj.toml lists only under `[dev-dependencies]`: only test sources (`tests/*.wj`, `*_test.wj`) may name it |
 | WJ0225 | an import whose first word names two modules: `use one::get` in `a/user.wj` beside `a/one.wj`, in a program that also has `one.wj`: start it with `crate::a::one` or `crate::one` |
 | WJ0195 | a WJSL shader calls a function that is no WGSL builtin, constructor, struct or `fn` in the shader |
 | WJ0196 | a WJSL shader holds a character the lexer cannot tokenize, such as a `#` line (use `//`) |
 | WJ0020 | `string + int`, arithmetic on strings, or declared `int` mixed with declared `float` |
+| WJ0003 (unused value) | an `if` without `else` or a loop body that ends with a value, a call's included (`seen.insert(x)`, `match n { .. }`): write `let _ = ..` or `return ..` (SPEC-STMT-014); `wj fix` writes `let _ =` where it is the only reading |
 | WJ0003 (return) | literal of the wrong type returned from a function |
 | WJ0021 | duplicate top-level definition |
 | WJ0023 | forbidden Rust pattern (`.as_str()`, redundant `@derive`) |
 | WJ0024-0028 | effect, taint, execution-mode, numeric-inference and analysis errors |
 | W0001-W0008, W0010, W0011 | Rust-leakage lints and ADR-0014 deprecations |
+| W0022 | A declaration of the program replaces an always-available name (SPEC-INTR-009) |
 
 Moves, borrow conflicts, lifetimes and anything that needs expression types beyond the cases
 above still need rustc. Those errors are translated back to

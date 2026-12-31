@@ -322,22 +322,6 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
-    fn peel_dispatch_element_type(ty: &Type) -> &Type {
-        match ty {
-            Type::Parameterized(name, args) if Self::type_base_is_box(name) && args.len() == 1 => {
-                Self::peel_dispatch_element_type(&args[0])
-            }
-            Type::Reference(inner) | Type::MutableReference(inner) => {
-                Self::peel_dispatch_element_type(inner.as_ref())
-            }
-            _ => ty,
-        }
-    }
-
-    fn type_base_is_box(name: &str) -> bool {
-        name == "Box" || name.ends_with("::Box")
-    }
-
     fn trait_method_self_ownership_for_loop(
         &self,
         trait_name: &str,
@@ -364,26 +348,35 @@ impl<'ast> CodeGenerator<'ast> {
         None
     }
 
+    /// Whether `value.method(..)` on a value of type `elem` writes the value: the method `elem` declares decides, and
+    /// only when it declares none, the method of what `elem` hands out (a reference, a std owner such as `Box`). The
+    /// analyzer's `type_needs_mut_receiver_for_method` asks the same.
     pub(crate) fn method_requires_mut_receiver_for_element_type(
         &self,
         elem: &Type,
         method: &str,
     ) -> bool {
-        let peeled = Self::peel_dispatch_element_type(elem);
-        match peeled {
-            Type::TraitObject(trait_name) => self
+        use crate::analyzer::stdlib_method_traits as std_methods;
+        if let Type::TraitObject(trait_name) = elem {
+            return self
                 .trait_method_self_ownership_for_loop(trait_name, method)
-                .is_some_and(|o| o == crate::analyzer::OwnershipMode::MutBorrowed),
-            Type::Custom(type_name) | Type::Parameterized(type_name, _) => {
-                let base = type_name.split('<').next().unwrap_or(type_name.as_str());
-                crate::analyzer::stdlib_method_traits::method_call_mutates_receiver(
-                    method,
-                    Some(base),
-                    &self.signature_registry,
-                )
-            }
-            _ => false,
+                .is_some_and(|o| o == crate::analyzer::OwnershipMode::MutBorrowed);
         }
+        if let Type::Custom(name) | Type::Parameterized(name, _) = elem {
+            let base = Some(name.split('<').next().unwrap_or(name));
+            let registry = &self.signature_registry;
+            if std_methods::method_call_mutates_receiver(method, base, registry) {
+                return true;
+            }
+            if std_methods::lookup_method_signature(method, base, registry)
+                .is_some_and(|s| s.has_self_receiver)
+            {
+                return false;
+            }
+        }
+        self.core_surface()
+            .write_target(elem)
+            .is_some_and(|t| self.method_requires_mut_receiver_for_element_type(t, method))
     }
 
     fn stmt_contains_mut_dispatch_on_var(
@@ -621,5 +614,61 @@ impl<'ast> CodeGenerator<'ast> {
             }),
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analyzer::{FunctionSignature, OwnershipMode, SignatureRegistry};
+
+    fn method(name: &str, own: OwnershipMode) -> FunctionSignature {
+        FunctionSignature {
+            name: name.into(),
+            param_ownership: vec![own],
+            has_self_receiver: true,
+            ..Default::default()
+        }
+    }
+
+    fn of_lamp(owner: &str) -> Type {
+        Type::Parameterized(owner.into(), vec![Type::Custom("Lamp".into())])
+    }
+
+    /// `Lamp::tick` writes. A std box of a lamp hands the call on to it, however the box's type is written.
+    #[test]
+    fn a_std_box_hands_the_call_to_what_it_holds() {
+        let mut g = CodeGenerator::new(SignatureRegistry::new(), crate::CompilationTarget::Rust);
+        g.signature_registry.add_function(
+            "Lamp::tick".into(),
+            method("Lamp::tick", OwnershipMode::MutBorrowed),
+        );
+        for owner in ["Box", "std::boxed::Box"] {
+            assert!(
+                g.method_requires_mut_receiver_for_element_type(&of_lamp(owner), "tick"),
+                "{owner}"
+            );
+        }
+        let lent = Type::MutableReference(Box::new(of_lamp("Box")));
+        assert!(g.method_requires_mut_receiver_for_element_type(&lent, "tick"));
+        assert!(
+            !g.method_requires_mut_receiver_for_element_type(&of_lamp("Crate"), "tick"),
+            "nothing says that a `Crate` hands out its lamp"
+        );
+    }
+
+    /// The program's own `Box` answers with its own method: a `tick` that reads does not make the loop a writing one,
+    /// though the lamp inside has a `tick` that writes.
+    #[test]
+    fn a_program_type_named_box_answers_for_itself() {
+        let mut g = CodeGenerator::new(SignatureRegistry::new(), crate::CompilationTarget::Rust);
+        for (name, own) in [
+            ("Lamp::tick", OwnershipMode::MutBorrowed),
+            ("Box::tick", OwnershipMode::Borrowed),
+        ] {
+            g.signature_registry
+                .add_function(name.into(), method(name, own));
+        }
+        assert!(!g.method_requires_mut_receiver_for_element_type(&of_lamp("Box"), "tick"));
     }
 }
