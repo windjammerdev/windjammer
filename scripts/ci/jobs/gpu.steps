@@ -28,7 +28,7 @@ linux:wj-gpu-mutant-substring|sh scripts/verify-wj-gpu-mutations.sh substring
 linux:wj-gpu-mutant-pass-pipeline|sh scripts/verify-wj-gpu-mutations.sh pass-pipeline
 linux:wj-gpu-mutant-pass-size|sh scripts/verify-wj-gpu-mutations.sh pass-size
 linux:lavapipe|dpkg -s mesa-vulkan-drivers >/dev/null 2>&1 || { sudo -n apt-get update -qq && sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mesa-vulkan-drivers; }
-linux:wj-gpu-real-lavapipe|WJ_REQUIRE_GPU=1 cargo test -p wj_gpu --locked --features software-adapter-for-tests --test conformance --test real_lifecycle
+linux:wj-gpu-real-lavapipe|WJ_REQUIRE_GPU=1 cargo test -p wj_gpu --locked --features software-adapter-for-tests --test conformance --test real_lifecycle --test gpu_census
 linux:wj-gpu-mutant-lifecycle-drop|sh scripts/verify-wj-gpu-mutations.sh lifecycle-drop
 linux:wj-gpu-mutant-lifecycle-open|sh scripts/verify-wj-gpu-mutations.sh lifecycle-open
 linux:wj-gpu-mutant-instance-per-open|sh scripts/verify-wj-gpu-mutations.sh instance-per-open
@@ -37,3 +37,4 @@ linux:wj-gpu-mutant-info-ids|sh scripts/verify-wj-gpu-mutations.sh info-ids
 linux:wj-gpu-mutant-depth-always|sh scripts/verify-wj-gpu-mutations.sh depth-always
 linux:wj-gpu-mutant-dispatch-short|sh scripts/verify-wj-gpu-mutations.sh dispatch-short
 linux:wj-gpu-mutant-open-admits-software|sh scripts/verify-wj-gpu-mutations.sh open-admits-software
+linux:wj-gpu-mutant-census-hardcoded|sh scripts/verify-wj-gpu-mutations.sh census-hardcoded
