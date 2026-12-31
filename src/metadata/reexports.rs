@@ -53,6 +53,7 @@ fn load(external: &HashMap<String, PathBuf>, dep: &str) -> Option<CrateMetadata>
 pub fn carry_reexports(meta: &mut CrateMetadata, programs: &[crate::parser::Program], external: &HashMap<String, PathBuf>) {
     let mut loaded: HashMap<String, Option<CrateMetadata>> = HashMap::new();
     let mut serde: Vec<String> = meta.serde_types.clone().unwrap_or_default();
+    let mut declared: Vec<String> = meta.declared_types.clone().unwrap_or_default();
     for program in programs {
         for (dep, carried) in public_dependency_uses(program, external) {
             let Some(from) = loaded.entry(dep.clone()).or_insert_with(|| load(external, &dep)).as_ref() else { continue };
@@ -80,10 +81,32 @@ pub fn carry_reexports(meta: &mut CrateMetadata, programs: &[crate::parser::Prog
             for (key, ty) in from.consts.iter().filter(|(k, _)| is_item(k)) {
                 meta.consts.entry(key.clone()).or_insert_with(|| ty.clone());
             }
-            for (theirs, ours) in [(&from.copy_structs, &mut meta.copy_structs), (&from.string_consts, &mut meta.string_consts)] {
-                ours.extend(theirs.iter().filter(|k| is_item(k) && !ours.contains(k)).cloned().collect::<Vec<_>>());
+            for (theirs, ours) in [
+                (&from.copy_structs, &mut meta.copy_structs),
+                (&from.string_consts, &mut meta.string_consts),
+            ] {
+                ours.extend(
+                    theirs
+                        .iter()
+                        .filter(|k| is_item(k) && !ours.contains(k))
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                );
             }
-            serde.extend(from.serde_types.iter().flatten().filter(|k| is_item(k)).cloned());
+            serde.extend(
+                from.serde_types
+                    .iter()
+                    .flatten()
+                    .filter(|k| is_item(k))
+                    .cloned(),
+            );
+            declared.extend(
+                from.declared_types
+                    .iter()
+                    .flatten()
+                    .filter(|k| is_item(k))
+                    .cloned(),
+            );
         }
     }
     meta.copy_structs.sort();
@@ -94,5 +117,10 @@ pub fn carry_reexports(meta: &mut CrateMetadata, programs: &[crate::parser::Prog
         serde.sort();
         serde.dedup();
         meta.serde_types = Some(serde);
+    }
+    if !declared.is_empty() {
+        declared.sort();
+        declared.dedup();
+        meta.declared_types = Some(declared);
     }
 }

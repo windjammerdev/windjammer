@@ -109,6 +109,25 @@ process = ["git"]
 Per-dependency grants go in `[capabilities.dependencies.NAME]`, and `[policy]` forbids a module from performing certain
 effects at all.
 
+## `[run]`
+
+Where an interpreted run resolves relative paths.
+
+```toml
+[run]
+working-directory = "launch"   # or "manifest", the default
+```
+
+- `"manifest"` (the default): the run starts in the directory holding `wj.toml`, wherever `wj` was started.
+  `fs::current_dir()` reports it, relative file paths open there, and capability grants judge them there.
+- `"launch"`: the run keeps the directory `wj` was started from, as the operating system reports it (`PWD` is not
+  read). Use it for tools that take paths from their command line, such as repository scripts run from the root.
+  `wj check` cannot know that directory, so it leaves relative path literals to the run-time check, and
+  `wj explain-effects` reports them as `runtime guard`. An effect with no grant at all is still an error at check time.
+
+Any other value, or another key in `[run]`, is an error that names the allowed values. Grant patterns in
+`[capabilities]` are always relative to the directory holding `wj.toml`, in both modes.
+
 ## `[check]`
 
 Which `.wj` files `wj check`, `wj lint`, `wj fmt` and `wj test` read under a project directory. By default they leave out generated output (`gen/`, `build/`, `target/`, `.wj-cache/`, `node_modules/`, `.git/`, and `out/` when it holds a `Cargo.toml` or `package.json`) and everything git ignores, so stale transpiled copies never change a result. `wj check` prints `skipped N ignored/generated files (see --no-ignore)` when it left files out, and `--no-ignore` reads everything.

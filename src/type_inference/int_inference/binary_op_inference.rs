@@ -21,9 +21,7 @@ impl IntInference {
             | BinaryOp::Mod
             | BinaryOp::BitAnd
             | BinaryOp::BitOr
-            | BinaryOp::BitXor
-            | BinaryOp::Shl
-            | BinaryOp::Shr => {
+            | BinaryOp::BitXor => {
                 if matches!(op, BinaryOp::Add | BinaryOp::Sub) {
                     let left_returns_usize = self.method_call_returns_usize(left);
                     let right_returns_usize = self.method_call_returns_usize(right);
@@ -44,6 +42,16 @@ impl IntInference {
                 }
 
                 self.propagate_typed_operand_to_literal(left, right, left_id, right_id, left_is_literal, right_is_literal, "arithmetic");
+            }
+            // `<<` and `>>` take an amount of any integer type, and the result has the left operand's
+            // type (`int_class_expr` makes the shift the left operand's class). The amount is never unified
+            // with the left operand or the result: an unsuffixed literal amount may follow a typed left
+            // operand (harmless), but a typed amount never types a literal left operand (`1 << k`).
+            BinaryOp::Shl | BinaryOp::Shr => {
+                self.propagate_typed_operand_to_literal_one_way(right, left);
+                self.collect_expression_constraints(left, return_type);
+                self.collect_expression_constraints(right, None);
+                return;
             }
             BinaryOp::Eq
             | BinaryOp::Ne
@@ -107,28 +115,42 @@ impl IntInference {
         // A "literal-only" operand (`7`, `(1 + 7)`, `8 * 5`) has no type of its own: every literal in
         // it takes the typed peer's type (one class: `((1 + 7) - pu) + 7` with `pu: u32` is all u32).
         for (lit_side, typed_side) in [(right, left), (left, right)] {
-            let mut leaves = Vec::new();
-            if !Self::literal_only_leaves(lit_side, &mut leaves) || leaves.is_empty() {
-                continue;
-            }
-            if Self::literal_only_leaves(typed_side, &mut Vec::new()) {
-                continue;
-            }
-            if let Some(int_type) = self.resolve_expression_int_type(typed_side) {
-                // Codegen folds `1 + 7` to one literal that keeps the Binary's location: type the root too.
-                let root_id = self.get_expr_id(lit_side);
-                self.constraints.push(IntConstraint::MustBe(root_id, int_type, "literal-only operand follows typed peer".to_string()));
-                for leaf in leaves {
-                    let id = self.get_expr_id(leaf);
-                    self.constraints.push(IntConstraint::MustBe(
-                        id,
-                        int_type,
-                        "literal must match typed operand".to_string(),
-                    ));
-                }
-            }
+            self.propagate_typed_operand_to_literal_one_way(lit_side, typed_side);
         }
         let _ = (left_id, right_id, left_is_literal, right_is_literal);
+    }
+
+    /// When `lit_side` is literal-only and `typed_side` has a knowable integer type, every literal in
+    /// `lit_side` takes that type. Nothing flows from `lit_side` to `typed_side`.
+    fn propagate_typed_operand_to_literal_one_way<'ast>(
+        &mut self,
+        lit_side: &'ast Expression<'ast>,
+        typed_side: &'ast Expression<'ast>,
+    ) {
+        let mut leaves = Vec::new();
+        if !Self::literal_only_leaves(lit_side, &mut leaves) || leaves.is_empty() {
+            return;
+        }
+        if Self::literal_only_leaves(typed_side, &mut Vec::new()) {
+            return;
+        }
+        if let Some(int_type) = self.resolve_expression_int_type(typed_side) {
+            // Codegen folds `1 + 7` to one literal that keeps the Binary's location: type the root too.
+            let root_id = self.get_expr_id(lit_side);
+            self.constraints.push(IntConstraint::MustBe(
+                root_id,
+                int_type,
+                "literal-only operand follows typed peer".to_string(),
+            ));
+            for leaf in leaves {
+                let id = self.get_expr_id(leaf);
+                self.constraints.push(IntConstraint::MustBe(
+                    id,
+                    int_type,
+                    "literal must match typed operand".to_string(),
+                ));
+            }
+        }
     }
 
     /// True when `expr` is built only from unsuffixed integer literals and arithmetic; collects the literals.

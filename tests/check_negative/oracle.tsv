@@ -190,6 +190,7 @@ tests/diagnostics/cases/trait_shared_receiver_ok.wj	1940785dd2f30944	ok	ok
 tests/diagnostics/cases/undefined_function.wj	1546e76d874e620e	ok	fail
 tests/diagnostics/cases/undefined_variable.wj	2ce501a4fd3f1281	ok	fail
 tests/diagnostics/cases/undefined_variable_plain.wj	ac44a03ec3f70dfe	ok	fail
+tests/diagnostics/cases/unknown_enum_struct_variant.wj	059698e11e89612f	ok	fail
 tests/diagnostics/cases/unknown_enum_variant.wj	1a3c269a34a197b4	ok	fail
 tests/diagnostics/cases/unknown_field_access.wj	717377175b33f77a	ok	fail
 tests/diagnostics/cases/unknown_field_in_literal.wj	ab286810992c9999	ok	fail

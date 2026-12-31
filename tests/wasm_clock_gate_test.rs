@@ -27,7 +27,7 @@
 //! "wasm32")` gates nothing, and a file reached by both a gated and an ungated declaration stays counted.
 //! Modules are resolved from declarations, never from file or directory names.
 //!
-//! A new read belongs behind a clock port (`interpreter::engine::Epoch`, the simulated world's clock), behind
+//! A new read belongs behind a clock port (`platform::Epoch`, the simulated world's clock), behind
 //! that cfg, or in a module only the native CLI reaches; only then may the count in the list be raised. The
 //! end-to-end check is `scripts/book/playground_check.wj` (the `Playground parity` step of book.yml).
 
@@ -695,4 +695,40 @@ fn a_negated_cfg_test_and_a_gated_method_are_not_counted() {
     assert!(counted_files("traitmethod", &[("lib.rs", src)]).is_empty());
     let src = "struct S;\nimpl S {\n    #[cfg(not(target_arch = \"wasm32\"))]\n    fn f(&self) { let t = Instant::now(); }\n}\n";
     assert!(counted_files("methodonly", &[("lib.rs", src)]).is_empty());
+}
+
+/// `check_program` reads the clock through the shared port (`platform::Epoch`), never `Instant::now()` and never
+/// through the interpreter (MODULE_MAP.toml forbids check -> interpreter).
+#[test]
+fn check_program_reads_the_clock_through_the_platform_port() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/check");
+    let mut files = Vec::new();
+    rust_files(&dir, &mut files);
+    for f in &files {
+        let text = fs::read_to_string(f).unwrap();
+        let code: Vec<&str> = text
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect();
+        let code = code.join("\n");
+        assert!(
+            !code.contains("interpreter::"),
+            "{} reaches the interpreter; use crate::platform",
+            f.display()
+        );
+    }
+    let text = fs::read_to_string(dir.join("mod.rs")).unwrap();
+    let start = text
+        .find("fn check_program(")
+        .expect("check_program exists");
+    let body = &text[start..];
+    let body = &body[..body.find("\n}\n").expect("check_program ends")];
+    assert!(
+        body.contains("crate::platform::Epoch::now()"),
+        "check_program must start its clock with platform::Epoch::now()"
+    );
+    assert!(
+        !body.contains("Instant::now"),
+        "check_program must not read Instant::now (panics on wasm32)"
+    );
 }

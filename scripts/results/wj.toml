@@ -7,10 +7,14 @@ edition = "2025"
 # they run with any `wj` that has the interpreter, from the repository root:
 #   wj run --interpret scripts/results/results_write.wj -- <stem> k=v ...
 # Scripts here start `sh` (which starts wj, git, find, ls, cat, uname, /usr/bin/time) and read and write inside the repository
-# and the scratch directories.
+# and the scratch directories. Relative paths (`--out results`, the default) mean the launch directory: see [run] below.
 [capabilities]
 fs.read = ["./**", "../../**", "$TMP/**"]
 # sources are named by suffix (`*.wj`): a bare `**` never reaches them (build-meter writes its synthetic programs)
 fs.write = ["../../results", "../../results/**", "../../target/**", "$TMP/**", "$TMP/**/*.wj"]
 process = ["sh", "git", "env"]
 env.read = ["*"]
+
+# A relative path means the directory the producer was launched from (the repository root, so `results` is `../../results`).
+[run]
+working-directory = "launch"

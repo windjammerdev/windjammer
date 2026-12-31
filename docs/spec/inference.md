@@ -113,6 +113,19 @@ text, is owned. The solver decides it, so a caller generated before the callee's
 an owned `String`.
 **Status.** Conforms.
 
+### OWN-VEC-UNUSED
+**Rule.** A `Vec` parameter that the body never reads, or only discards (`let _ = data`), is borrowed (`&Vec<T>`) by
+default, and a caller that keeps using its vector passes `&v` and does not clone. It is owned only when its
+declaration says so: the function is declared in a std stub source (`std/db.wj`, `params: Vec<string>`, which is a
+contract with the runtime type it lowers to) or is `extern`. The declaration's provenance decides, never a name.
+Windjammer has no `owned` marker yet (ADR-0003 is Proposed), so user code has no way to ask for an owned unused `Vec`.
+**Differs from the text rules.** OWN-PUB-TEXT-UNUSED and OWN-TEXT-API-UNUSED make an unread `string` parameter owned
+because of where the function sits (`pub`, returns text); this rule goes the other way for `Vec`: unread means
+borrowed, and owned needs a declaration.
+**Example.** `pub fn tally(items: Vec<i64>) -> i64 { 0 }` emits `items: &Vec<i64>`; `tally(nums)` twice emits
+`tally(&nums)` twice, with no `nums.clone()`.
+**Status.** Conforms. The owner chose: unused Vec parameters borrow by default; owned is declared.
+
 ### OWN-MUT-PARAM-COPY
 **Rule.** A parameter declared `mut` (`fn f(mut s: S)`) is owned: the callee changes its own copy and the caller's
 value is unchanged (SPEC-OWN-008). The caller moves its value at its last use and passes a copy otherwise.
@@ -204,11 +217,15 @@ the better contract (no clone at the call site), so the parameter case should fo
 **Example.** `let b2 = consume(b)` with `b` unused afterwards emits `consume(b)`.
 **Decided by.** The liveness fact `ir::liveness::last_moves` (per read, by node identity; parameters and plain
 `let` bindings only; a read is not last inside a loop the binding outlives, inside a closure, or while a binding
-initialized from it may still hold a borrow). The Rust backend hands the bindings that die in each statement to every reuse-clone
+initialized from it may still hold a borrow; the condition of an `if` is a `bool`, so a binding initialized by the
+`if` borrows nothing the condition alone read). The Rust backend hands the bindings that die in each statement to every reuse-clone
 query (`codegen/rust/move_at_last_use.rs`), so no statement-index heuristic can re-add a clone there.
 **Status.** Conforms for bare owned bindings (`tests/inference_corpus/move_at_last_use.wj`: `wrap(b, ..)`
 after `push_bag(&mut b, ..)`, `self.touch(k)` after `self.order.push(k.clone())`). Mutation check: a
 liveness that marks every read last is rejected by rustc (`mutation_always_move_liveness_is_rejected`).
+An arm that moves a value its `if` condition read (`let s = if !v.is_empty() { pack(v) } else { .. }`) moves at the
+last use and copies in every case that still needs the value (`tests/liveness_corpus/if_condition_read_then_arm_move.wj`,
+with its own mutation check `mutation_always_move_liveness_is_rejected_on_the_if_condition_corpus`).
 Open: a clone of an element or field (`svo[0].clone()`) is a place clone, not a last-use decision
 (CLONE-BORROWED-TO-OWNED); `explain` still reports it as D-CLONE-LASTUSE.
 
