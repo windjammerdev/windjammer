@@ -17,8 +17,8 @@ mod test_api;
 // Raw sockets (ADR-0032): one source shared with `windjammer-runtime` (crates/windjammer-runtime/src/net_core/mod.rs).
 #[path = "../../crates/windjammer-runtime/src/net_core/mod.rs"]
 pub(crate) mod net_core;
-// `std::csv`: one source shared with `windjammer-runtime` (crates/windjammer-runtime/src/csv_core/mod.rs).
-#[path = "../../crates/windjammer-runtime/src/csv_core/mod.rs"]
+// `std::csv`: one source shared with `windjammer-runtime` (crates/windjammer-runtime/src/csv_core.rs).
+#[path = "../../crates/windjammer-runtime/src/csv_core.rs"]
 pub(crate) mod csv_core;
 // `std::strings`: one source shared with `windjammer-runtime` (crates/windjammer-runtime/src/strings_core.rs).
 #[path = "../../crates/windjammer-runtime/src/strings_core.rs"]
@@ -34,6 +34,14 @@ pub(crate) mod json_core;
 // The text of a `std::log` line with context, shared the same way (crates/windjammer-runtime/src/log_core.rs).
 #[path = "../../crates/windjammer-runtime/src/log_core.rs"]
 pub(crate) mod log_core;
+// The `std::random` functions that build a value from a generator, shared the same way
+// (crates/windjammer-runtime/src/random_core.rs).
+#[path = "../../crates/windjammer-runtime/src/random_core.rs"]
+pub(crate) mod random_core;
+// The checked `clamp` of `std::math`, which owns the panic message, shared the same way
+// (crates/windjammer-runtime/src/math_core.rs).
+#[path = "../../crates/windjammer-runtime/src/math_core.rs"]
+pub(crate) mod math_core;
 pub mod debugger;
 pub mod durable_rt;
 pub mod limits;

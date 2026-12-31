@@ -81,6 +81,7 @@ mod log_core;
 pub mod log_mod;
 pub mod marker;
 pub mod math;
+mod math_core;
 pub mod mock;
 pub mod mock_function;
 pub mod mock_interface;
@@ -91,6 +92,8 @@ pub mod process;
 pub mod property;
 #[cfg(feature = "base")]
 pub mod random;
+#[cfg(feature = "base")]
+mod random_core;
 #[cfg(feature = "regex")]
 mod regex_core;
 #[cfg(feature = "regex")]
