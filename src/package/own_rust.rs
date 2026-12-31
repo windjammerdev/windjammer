@@ -46,6 +46,8 @@ pub(crate) struct RustMod {
     /// Its `#[cfg(..)]` attributes as written, `#[cfg(feature = "web")]`: the compiled build gates
     /// the module by them, so a mount of it must be gated the same way.
     pub cfg: Vec<String>,
+    /// Is it `pub mod`? Only then may another crate name it.
+    pub public: bool,
 }
 
 fn parse_rs(file: &Path) -> Option<syn::File> {
@@ -105,6 +107,7 @@ pub(crate) fn rust_mods(lib: &Path) -> Vec<RustMod> {
                 name,
                 file: f,
                 cfg: cfg_lines(&m.attrs),
+                public: matches!(m.vis, syn::Visibility::Public(_)),
             });
         }
     }
@@ -129,6 +132,8 @@ pub(crate) struct RootUse {
     pub path: Vec<String>,
     pub glob: bool,
     pub cfg: Vec<String>,
+    /// Is it `pub use`? Only then may another crate use the name.
+    pub public: bool,
 }
 
 /// The `use` items of the library root (not test-only ones), one per bound name.
@@ -148,6 +153,7 @@ pub(crate) fn root_uses(lib: &Path) -> Vec<RootUse> {
                     path,
                     glob: false,
                     cfg: cfg.to_vec(),
+                    public: false,
                 });
             }
             syn::UseTree::Rename(r) if r.ident != "self" => {
@@ -158,6 +164,7 @@ pub(crate) fn root_uses(lib: &Path) -> Vec<RootUse> {
                     path,
                     glob: false,
                     cfg: cfg.to_vec(),
+                    public: false,
                 });
             }
             syn::UseTree::Glob(_) => out.push(RootUse {
@@ -165,6 +172,7 @@ pub(crate) fn root_uses(lib: &Path) -> Vec<RootUse> {
                 path: prefix.clone(),
                 glob: true,
                 cfg: cfg.to_vec(),
+                public: false,
             }),
             syn::UseTree::Group(g) => g.items.iter().for_each(|i| flatten(i, prefix, cfg, out)),
             _ => {}
@@ -182,6 +190,7 @@ pub(crate) fn root_uses(lib: &Path) -> Vec<RootUse> {
         let mut found = Vec::new();
         flatten(&u.tree, &mut Vec::new(), &cfg_lines(&u.attrs), &mut found);
         for mut r in found {
+            r.public = matches!(u.vis, syn::Visibility::Public(_));
             if matches!(r.path.first().map(String::as_str), Some("crate" | "self")) {
                 r.path.remove(0);
             }
@@ -675,6 +684,51 @@ pub(crate) fn wj_use_module(path: &[String]) -> Vec<String> {
     }
 }
 
+/// The Cargo library root of the package at `dir` (`[lib] path`, else `src/lib.rs`), if it has a
+/// `Cargo.toml`.
+fn cargo_lib(dir: &Path) -> Option<PathBuf> {
+    let cargo: toml::Value = std::fs::read_to_string(dir.join("Cargo.toml"))
+        .ok()?
+        .parse()
+        .ok()?;
+    Some(
+        dir.join(
+            cargo
+                .get("lib")
+                .and_then(|l| l.get("path"))
+                .and_then(|p| p.as_str())
+                .unwrap_or("src/lib.rs"),
+        ),
+    )
+}
+
+/// Does the package at `dir` have a Windjammer module `module` at its source root? It wins over a
+/// Rust module of that name.
+fn is_wj_module(dir: &Path, module: &str) -> bool {
+    let src_root = if dir.join("src").is_dir() {
+        dir.join("src")
+    } else {
+        dir.to_path_buf()
+    };
+    src_root.join(format!("{module}.wj")).is_file()
+        || src_root.join(module).join("mod.wj").is_file()
+}
+
+/// Is `crate::<module>` of the package at `dir` hand-written Rust: a file module its Cargo library
+/// root declares, or its `ffi` directory?
+pub(crate) fn is_rust_module(dir: &Path, module: &str) -> bool {
+    let declared = || {
+        cargo_lib(dir).is_some_and(|lib| rust_modules(&lib).iter().any(|(name, _)| name == module))
+    };
+    let ffi_dir = || {
+        module == "ffi"
+            && [dir.join("ffi"), dir.join("src").join("ffi")]
+                .iter()
+                .any(|d| d.join("mod.rs").is_file())
+    };
+    !is_wj_module(dir, module) && (declared() || ffi_dir())
+}
+
 /// The Rust half of one package, if it has one the program reaches.
 /// The surfaces of the Rust modules (`crate::<module>`) of the package at `dir`, by module name:
 /// what the compiled build needs to type the `.wj` call sites. Modules that cannot be generated are
@@ -682,35 +736,19 @@ pub(crate) fn wj_use_module(path: &[String]) -> Vec<String> {
 pub(crate) fn own_rust_surfaces(
     dir: &Path,
 ) -> Vec<(String, crate::package::rust_surface::Surface)> {
-    let Ok(cargo) = std::fs::read_to_string(dir.join("Cargo.toml"))
-        .map_err(|_| ())
-        .and_then(|t| t.parse::<toml::Value>().map_err(|_| ()))
-    else {
+    let Some(lib) = cargo_lib(dir) else {
         return Vec::new();
-    };
-    let lib_rel = cargo
-        .get("lib")
-        .and_then(|l| l.get("path"))
-        .and_then(|p| p.as_str())
-        .unwrap_or("src/lib.rs")
-        .to_string();
-    let src_root = if dir.join("src").is_dir() {
-        dir.join("src")
-    } else {
-        dir.to_path_buf()
     };
     let texts: Vec<String> = wj_files(dir)
         .iter()
         .filter_map(|f| std::fs::read_to_string(f).ok())
         .collect();
     let mut out = Vec::new();
-    for (module, file) in rust_modules(&dir.join(lib_rel)) {
-        let wj_module = src_root.join(format!("{module}.wj")).is_file()
-            || src_root.join(&module).join("mod.wj").is_file();
+    for (module, file) in rust_modules(&lib) {
         let Some(parent) = file.parent() else {
             continue;
         };
-        if module == "ffi" || wj_module || !names_module(&texts, &module) {
+        if module == "ffi" || is_wj_module(dir, &module) || !names_module(&texts, &module) {
             continue;
         }
         let source = crate::package::rust_surface_gen::CrateSource {

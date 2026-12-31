@@ -35,6 +35,9 @@ impl<'ast> CodeGenerator<'ast> {
                 return Some(fields);
             }
         }
+        if self.crate_type_name(struct_name).starts_with("std::") {
+            return None;
+        }
         if let Some(short) = struct_name.rsplit("::").next() {
             let short_base = short.split('<').next().unwrap_or(short);
             if short != struct_name {
@@ -122,6 +125,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         Some(match expr {
             Expression::Literal { value: lit, .. } => self.generate_literal_with_context(lit, expr),
+            Expression::Identifier { name, .. } if self.lazy_static_consts.contains(name) => format!("{name}.clone()"),
             Expression::Identifier { name, .. } => self.qualify_external_path_identifier(name),
             Expression::Unary { op, operand, .. } => {
                 use crate::parser::Literal;
@@ -808,6 +812,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         let result = self
             .folded_float_literal_with_solver_width(expr, folded_expr.as_ref())
+            .or_else(|| self.folded_int_literal_with_source_width(expr, folded_expr.as_ref()))
             .unwrap_or_else(|| {
                 let text = self.generate_expression_impl(expr_to_generate);
                 // a folded constant stands for the source expression: its printed width is the expression's
@@ -841,6 +846,26 @@ impl<'ast> CodeGenerator<'ast> {
         }
         let (text, width) = self.solver_float_literal(leaf, *f)?;
         self.note_printed_literal(original, Some(width));
+        Some(text)
+    }
+
+    /// An integer literal produced by folding (`2 * 3`, `-7`) is a fresh node: the integer inference gave its width to
+    /// the source expression it stands for, so read the width there.
+    fn folded_int_literal_with_source_width(
+        &self,
+        original: &Expression<'ast>,
+        folded: Option<&Expression<'ast>>,
+    ) -> Option<String> {
+        let folded = folded?;
+        let Expression::Literal {
+            value: lit @ Literal::Int(_),
+            ..
+        } = folded
+        else {
+            return None;
+        };
+        let (text, width) = self.literal_text_and_width_from(lit, folded, original);
+        self.note_printed_literal(original, width);
         Some(text)
     }
 
@@ -923,7 +948,12 @@ impl<'ast> CodeGenerator<'ast> {
                     self.generate_macro_invocation(*is_repeat, name, args, delimiter)
                 }
             }
-            Expression::Cast { expr, type_, .. } => self.generate_cast(expr, type_),
+            Expression::Cast {
+                expr,
+                type_,
+                wrapping,
+                ..
+            } => self.generate_cast(expr, type_, *wrapping),
             Expression::Block {
                 statements: stmts,
                 is_unsafe,
@@ -956,6 +986,17 @@ impl<'ast> CodeGenerator<'ast> {
         &'s self,
         lit: &'s Literal,
         expr: &Expression<'ast>,
+    ) -> (String, Option<&'s str>) {
+        self.literal_text_and_width_from(lit, expr, expr)
+    }
+
+    /// As `literal_text_and_width`, with the integer inference's width read from `int_source`: the literal itself,
+    /// or the source expression a folded literal stands for.
+    fn literal_text_and_width_from<'s>(
+        &'s self,
+        lit: &'s Literal,
+        expr: &Expression<'ast>,
+        int_source: &Expression<'ast>,
     ) -> (String, Option<&'s str>) {
         // Expression-level type inference for numeric literals via UnifiedNumericInference.
         match lit {
@@ -1026,7 +1067,7 @@ impl<'ast> CodeGenerator<'ast> {
                 }
                 // Priority 1: UnifiedNumericInference (after explicit peer/assign targets).
                 let inferred = if let Some(ni) = &self.numeric_inference {
-                    ni.get_int_type(expr)
+                    ni.get_int_type(int_source)
                 } else {
                     IntType::Unknown
                 };

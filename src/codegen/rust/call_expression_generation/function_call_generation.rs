@@ -166,8 +166,43 @@ fn apply_owned_string_literal_coercion<'ast>(
             }
         }
     }
+    own_literal_text_of_closures(signature, arguments, args);
     // Last, after the terminal shared-borrow sanitize: a borrowed field argument whose root a later argument moves.
     super::argument_generation::copy_fields_borrowed_across_a_move(arguments, signature, args);
+}
+
+/// `apply(|_| "four")` where the declaration is `f: fn(int) -> string`: the closure's literal is the owned text the
+/// declared result type names, not a `&str`.
+fn own_literal_text_of_closures<'ast>(
+    signature: &Option<crate::analyzer::FunctionSignature>,
+    arguments: &[(Option<String>, &'ast Expression<'ast>)],
+    args: &mut [String],
+) {
+    let Some(sig) = signature else { return };
+    for (i, ((_, given), arg)) in arguments.iter().zip(args.iter_mut()).enumerate() {
+        let is_literal_closure = matches!(
+            given,
+            Expression::Closure {
+                body: Expression::Literal {
+                    value: Literal::String(_),
+                    ..
+                },
+                ..
+            }
+        );
+        if !is_literal_closure || !arg.ends_with('"') {
+            continue;
+        }
+        let gives_text = sig
+            .formal_param_type(sig.arg_param_index(i))
+            .is_some_and(|declared| {
+                matches!(declared, Type::FunctionPointer { return_type: Some(r), .. }
+                    if crate::codegen::rust::types::is_windjammer_text_type(r))
+            });
+        if gives_text {
+            arg.push_str(".to_string()");
+        }
+    }
 }
 
 fn own_string_literal_args<'ast>(
@@ -254,6 +289,13 @@ fn own_string_literal_args<'ast>(
                 );
             }
             continue;
+        }
+        // `keep(o.text.trim())` where `keep` takes ownership of its text; a std function's text formal is a borrow
+        let owns_text = signature.as_ref().is_some_and(|sig| {
+            sig.formal_param_type(sig.arg_param_index(i)).is_some_and(crate::codegen::rust::types::is_windjammer_text_type)
+        });
+        if owns_text && crate::analyzer::SignatureRegistry::stdlib().get_signature(func_name).is_none() {
+            gen.own_text_view(arg_expr, arg_str);
         }
         if !matches!(
             arg_expr,
@@ -477,11 +519,30 @@ fn signature_lookup_for_call<'ast>(
 }
 
 /// Extern detection: the resolved signature is authoritative. Only an unresolved call consults the extern names.
-fn resolve_is_extern_call(
-    gen: &CodeGenerator<'_>,
+fn resolve_is_extern_call<'ast>(
+    gen: &CodeGenerator<'ast>,
     func_name: &str,
+    function: &Expression<'ast>,
     signature: &Option<crate::analyzer::FunctionSignature>,
 ) -> bool {
+    // A module-qualified call (`ffi::draw_label`) is extern exactly when the declaration it names is. That
+    // declaration is the exact qualified key (the resolver's path when it bound the call, else the call's own
+    // `mod::fn` path); a same-named function of another module, a bare key or the bare extern-name set never
+    // votes. Without an exact key the call is unresolved and not extern, unless its module is an ffi module
+    // (`use engine::ffi::input`) or the extern is declared in a child module of the qualifier.
+    if func_name.contains("::")
+        && !crate::codegen::rust::call_signature_resolution::is_type_qualified_associated_call(
+            func_name,
+        )
+    {
+        let key = gen.resolved_callee_path(function).unwrap_or(func_name);
+        if let Some(sig) = gen.get_signature_with_global(key) {
+            return sig.is_extern;
+        }
+        let module_prefix = func_name.split("::").next().unwrap_or("");
+        return gen.child_module_extern_path(func_name).is_some()
+            || (!module_prefix.is_empty() && gen.ffi_module_aliases.contains(module_prefix));
+    }
     if let Some(ref sig) = signature {
         sig.is_extern
     } else if func_name.contains("::") {
@@ -541,14 +602,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
             gen.global_signature_registry.as_deref(),
         )
     } {
-        let normalized = func_name.replace('.', "::");
-        let module = normalized
-            .strip_prefix("std::")
-            .unwrap_or(normalized.as_str())
-            .rsplit_once("::")
-            .map(|(m, _)| m)
-            .unwrap_or("random");
-        func_str = format!("{module}::{rt_method}");
+        func_str = gen.runtime_function_path(func_name, &rt_method);
     }
 
     // Bare `min(a, b)` on floats → Rust float min, unless the program declares or imports a `min`.
@@ -849,7 +903,6 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
     let mut signature = closure_signature.clone().or(pointer_signature);
 
     // Unified signature resolution: local registry first, then converged library-wide registry.
-    let mut resolved_via_fallback = false;
     let (sig_lookup_name, sig_receiver_type) = signature_lookup_for_call(gen, func_name, function);
     if signature.is_none() {
         if let Some(ref tn) = sig_receiver_type {
@@ -870,43 +923,6 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
                 )
             });
             if accept {
-                resolved_via_fallback = matches!(
-                    r.resolution_method,
-                    crate::codegen::rust::call_signature_resolution::ResolutionMethod::ArgCountValidated
-                );
-                // Module-qualified lowercase calls (draw::draw_text): if
-                // the resolution's qualified_key comes from a different
-                // module (e.g., rendering_api::draw_text matched via
-                // unqualified fallback), treat as fallback to prevent
-                // trusting wrong ownership metadata.
-                if !resolved_via_fallback && func_name.contains("::") {
-                    let qualifier = func_name.split("::").next().unwrap_or("");
-                    if qualifier
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_ascii_lowercase())
-                    {
-                        let key_qualifier = r.qualified_key.split("::").next().unwrap_or("");
-                        if key_qualifier != qualifier
-                            && !r.qualified_key.contains(&format!("{}::", qualifier))
-                        {
-                            resolved_via_fallback = true;
-                        }
-                        // ExactQualified resolution that only exists in a
-                        // fallback chain (not in the codegen registry's own
-                        // signatures map) means the key was synthesized
-                        // during registry merges — don't trust ownership.
-                        if !resolved_via_fallback
-                            && matches!(
-                                r.resolution_method,
-                                crate::codegen::rust::call_signature_resolution::ResolutionMethod::ExactQualified
-                            )
-                            && !gen.signature_registry.has_signature_locally(&r.qualified_key)
-                        {
-                            resolved_via_fallback = true;
-                        }
-                    }
-                }
                 signature = Some(r.sig);
                 if let Some(ref mut sig) = signature {
                     // Prefer defining-module codegen refresh from the converged global registry.
@@ -949,10 +965,15 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         }
     }
 
-    let is_extern_call = resolve_is_extern_call(gen, func_name, &signature);
+    let is_extern_call = resolve_is_extern_call(gen, func_name, function, &signature);
 
     let mut args: Vec<String> = super::argument_generation::collect_regular_function_arguments(
-        gen, func_name, func_str.as_str(), arguments, &signature, resolved_via_fallback, is_extern_call,
+        gen,
+        func_name,
+        func_str.as_str(),
+        arguments,
+        &signature,
+        is_extern_call,
     );
     gen.convert_slice_args_to_vec_formals(arguments, signature.as_ref(), &mut args);
 
@@ -1010,8 +1031,6 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         }
     }
 
-    // Legacy heuristic auto-borrow deleted (Phase 5): IR call-site coercion owns this.
-
     apply_callee_mut_borrow_to_call_args(gen, func_name, &signature, arguments, &mut args);
     // Terminal sanitize: never leave `&mut place.clone()` temps.
     // `&x.clone()` is never a valid shared-ref encoding (Connection has no Clone).
@@ -1045,6 +1064,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         &mut args,
         is_extern_call,
     );
+    crate::codegen::rust::expression_utilities::lend_the_copy_asked_for(arguments, &mut args);
 
     let needs_format_temp = |arg_str: &str| -> bool {
         arg_str.contains("format!(")

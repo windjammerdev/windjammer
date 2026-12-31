@@ -4,11 +4,13 @@
 //! (`compiled_facts::content_key`: name, text, renames). It is passed down by the test runner, never a static.
 
 use super::compiled_facts::{content_key, note_parsed};
+use super::error::RuntimeError;
 use crate::parser::Program;
 use crate::resolve::ResolvedProgram;
+use crate::source_map::Location;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Default)]
 pub struct ParseShare {
@@ -18,7 +20,7 @@ pub struct ParseShare {
     mismatches: AtomicU64,
     /// The resolver's result per program: the files (by the address of their shared parse), the dependency names and
     /// the entry's kind. The bound names do not depend on the test that loads them, so one resolve serves the run.
-    resolved: Mutex<HashMap<ResolveKey, Arc<ResolvedProgram<'static>>>>,
+    resolved: Mutex<HashMap<ResolveKey, Arc<Resolved>>>,
     resolve_hits: AtomicU64,
     resolve_misses: AtomicU64,
     /// Parse afresh on every hit and count a stored parse whose dump differs (the staleness gate).
@@ -62,7 +64,7 @@ impl ParseShare {
         &self,
         key: ResolveKey,
         resolve: impl FnOnce() -> ResolvedProgram<'static>,
-    ) -> Arc<ResolvedProgram<'static>> {
+    ) -> Arc<Resolved> {
         let found = self
             .resolved
             .lock()
@@ -74,7 +76,7 @@ impl ParseShare {
             return r;
         }
         self.resolve_misses.fetch_add(1, Relaxed);
-        let r = Arc::new(resolve());
+        let r = Arc::new(Resolved::new(resolve()));
         self.resolved
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -104,6 +106,54 @@ impl ParseShare {
     }
 }
 
+/// A resolved program with the answer to the checks that read nothing else, so the tests that share the program share
+/// the answer too (each check resolves every path of the program again).
+pub struct Resolved {
+    program: ResolvedProgram<'static>,
+    refusal: OnceLock<Option<(String, Option<Location>)>>,
+}
+
+impl Resolved {
+    pub fn new(program: ResolvedProgram<'static>) -> Self {
+        Self {
+            program,
+            refusal: OnceLock::new(),
+        }
+    }
+
+    /// Why the program must not load, if it must not: its first use of a private item (the privacy check `wj check` and
+    /// `wj build` run: imports, re-exports and calls), else its first use of a name a module does not re-export
+    /// (ADR-0040: only an explicit `pub use` does; the check `wj check` runs, WJ0194).
+    pub fn refusal(&self) -> Option<RuntimeError> {
+        let r = &self.program;
+        let found = self.refusal.get_or_init(|| {
+            if let Some(bad) = crate::resolve::private_uses(r).first() {
+                return Some((format!("{} (E0603)", bad.message(r)), bad.location.clone()));
+            }
+            crate::resolve::implicit_reexports(r).first().map(|bad| {
+                (
+                    format!(
+                        "{}: add `{}` to the module (WJ0194)",
+                        bad.message(r),
+                        bad.line(r)
+                    ),
+                    bad.location.clone(),
+                )
+            })
+        });
+        found
+            .as_ref()
+            .map(|(message, at)| super::project::semantic_at(message.clone(), at.as_ref()))
+    }
+}
+
+impl std::ops::Deref for Resolved {
+    type Target = ResolvedProgram<'static>;
+    fn deref(&self) -> &Self::Target {
+        &self.program
+    }
+}
+
 /// Everything the resolver's result depends on: each file's module path, file and shared parse (by address: the parses
 /// are shared, so the address names the content), the dependency names, the program's own name and its root kind.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -118,6 +168,6 @@ pub struct ResolveKey {
 // mode lives in the `Guard` of the call, not in the program).
 const _: fn() = || {
     fn shared<T: Send + Sync>() {}
-    shared::<ResolvedProgram<'static>>();
+    shared::<Resolved>();
     shared::<ParseShare>();
 };

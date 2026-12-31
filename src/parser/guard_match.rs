@@ -55,6 +55,7 @@ impl Parser {
                 pattern: Pattern::Wildcard,
                 guard,
                 body,
+                end_location: self.current_location(),
             });
             if self.current_token() == &Token::Comma {
                 self.advance();
@@ -80,6 +81,7 @@ impl Parser {
             value,
             arms,
             location,
+            origin: MatchOrigin::Match,
         }))
     }
 }

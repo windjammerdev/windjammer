@@ -78,6 +78,8 @@ pub struct CallResolution {
     /// The receiver of a method call when it is a value (not a name that may be a module), and its type where the
     /// declarations fix it.
     pub receiver: Option<(ExprKey, Option<ReceiverTy>)>,
+    /// The callee's first segment is a name an import of the body binds (`use std::math as m`, then `m::sqrt(..)`).
+    pub head_bound_here: bool,
 }
 
 /// The declared type of a method call's receiver.

@@ -76,11 +76,15 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     super::taint::run(root, parsed, &by_file, out);
     crate::debug_env::phase("check-taint");
     let programs: Vec<_> = parsed.iter().map(|p| &p.program).collect();
-    let idx = Index::build(&programs, &resolved.collected);
+    let idx = Index::build(&programs, &resolved);
     crate::debug_env::phase("check-calls-index");
     // ADR-0026: calls into Rust crates checked against `rust/<crate>.wji`
-    let manifest_dir = super::effects::manifest_path(root).and_then(|m| m.parent().map(std::path::Path::to_path_buf));
-    let crates = manifest_dir.as_deref().map(crate::package::rust_surface::load).unwrap_or_default();
+    let manifest_dir = super::effects::manifest_path(root)
+        .and_then(|m| m.parent().map(std::path::Path::to_path_buf));
+    let crates = manifest_dir
+        .as_deref()
+        .map(|d| crate::package::rust_surface::load(d, crate::package::Entry::Test))
+        .unwrap_or_default();
     crate::debug_env::phase("check-calls-crates");
     super::rust_calls::run(&crates, &idx, parsed, out);
     crate::debug_env::phase("check-calls-rust");
@@ -257,16 +261,43 @@ fn extension_call_diagnostics(
 /// `use state_model` where nothing is named `state_model`: no module of the program, no module file beside the
 /// importing file or in the package, no standard-library module, no declared dependency. (A qualified `use
 /// axum::Router` can name a Rust crate the program's `wj.toml` does not list; a bare module import cannot.)
-fn missing_module_imports(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, r: &resolve::ResolvedProgram<'_>, base: &Path, out: &mut Vec<Diagnostic>) {
+fn missing_module_imports(
+    root: &Path,
+    parsed: &[&Parsed],
+    by_file: &HashMap<String, &Parsed>,
+    r: &resolve::ResolvedProgram<'_>,
+    base: &Path,
+    out: &mut Vec<Diagnostic>,
+) {
     let deps = manifest_deps(root);
-    let mut modules: Vec<String> = r.defs().iter().filter(|d| matches!(d.kind, DefKind::Module)).map(|d| d.name.clone()).filter(|n| !n.is_empty()).collect();
+    let mut modules: Vec<String> = r
+        .defs()
+        .iter()
+        .filter(|d| matches!(d.kind, DefKind::Module))
+        .map(|d| d.name.clone())
+        .filter(|n| !n.is_empty())
+        .collect();
     modules.sort();
     modules.dedup();
-    let on_disk = |dir: &Path, name: &str| dir.join(format!("{name}.wj")).is_file() || dir.join(name).join("mod.wj").is_file() || dir.join(name).is_dir();
-    for scope in r.collected.modules.values() {
-        for u in &scope.uses {
-            let [head] = u.segments.as_slice() else { continue };
+    let on_disk = |dir: &Path, name: &str| {
+        dir.join(format!("{name}.wj")).is_file()
+            || dir.join(name).join("mod.wj").is_file()
+            || dir.join(name).is_dir()
+    };
+    for (mdef, scope) in &r.collected.modules {
+        for (index, u) in scope.uses.iter().enumerate() {
+            let [head] = u.segments.as_slice() else {
+                continue;
+            };
             let Some(loc) = &u.location else { continue };
+            // `use Color::*` of an enum declared here is not a missing module: decided by the kind of the declarations
+            // the glob's head names in the type namespace. Any other kind (`use P::*` of a struct, `use helper` of a
+            // fn, a non-glob `use C` of an enum) is still refused.
+            if matches!(u.binding, resolve::Binding::Glob)
+                && glob_of_enum_or_module(r, *mdef, index)
+            {
+                continue;
+            }
             let known = matches!(head.as_str(), "self" | "super" | "crate")
                 || super::semantic::is_std_name(head)
                 || STD_LIKE_HEADS.contains(&head.as_str())
@@ -278,11 +309,15 @@ fn missing_module_imports(root: &Path, parsed: &[&Parsed], by_file: &HashMap<Str
             if known {
                 continue;
             }
-            let mut d = Diagnostic::error("WJ0006", format!("unresolved import `{head}`: no module named `{head}`"));
+            let mut d = Diagnostic::error(
+                "WJ0006",
+                format!("unresolved import `{head}`: no module named `{head}`"),
+            );
             if let Some(p) = by_file.get(loc.file.to_string_lossy().as_ref()) {
                 let ix = SourceIndex::new(p.file.clone(), &p.text);
                 let sl = Some(loc.clone());
-                if let Some(sp) = Locator::new(&ix).word(&sl, head) {
+                // the item is located at its `use` keyword: the name is ahead of it
+                if let Some(sp) = Locator::new(&ix).word_in_item(&sl, head) {
                     d = d.at(sp.with_label("no such module"));
                 }
             }
@@ -302,6 +337,25 @@ fn missing_module_imports(root: &Path, parsed: &[&Parsed], by_file: &HashMap<Str
     }
     // `std::caps` (internal) under any spelling, here or in a dependency; `use std::<name>` std does not have
     super::internal_std::run(root, parsed, true, out);
+}
+
+/// The glob `use` at `index` of `module` names, in the type namespace, only enums or modules of the program (at
+/// least one): its head is a declaration it can take names from.
+fn glob_of_enum_or_module(
+    r: &resolve::ResolvedProgram<'_>,
+    module: resolve::DefId,
+    index: usize,
+) -> bool {
+    let found = r
+        .collected
+        .resolve_own_use_in(module, index, resolve::Ns::Type);
+    !found.is_empty()
+        && found.iter().all(|f| match f {
+            resolve::Found::Def(d) => {
+                matches!(r.defs().get(*d).kind, DefKind::Enum | DefKind::Module)
+            }
+            resolve::Found::External(_) => false,
+        })
 }
 
 /// Only the unresolved bare module imports of the program at these files (`wj build` and `wj run` stop on them).
@@ -349,6 +403,7 @@ pub(super) fn for_iterable_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic> 
 pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &HashMap<String, &Parsed>, out: &mut Vec<Diagnostic>) -> resolve::ResolvedProgram<'a> {
     let (r, base, paths) = resolve_files(root, parsed);
     missing_module_imports(root, parsed, by_file, &r, &base, out);
+    super::own_names::run(&r, by_file, out);
     let span_for = |loc: &Option<crate::source_map::Location>, word: &str| {
         let l = loc.as_ref()?;
         let p = by_file.get(l.file.to_string_lossy().as_ref())?;
@@ -380,9 +435,18 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
                     || STD_LIKE_HEADS.contains(&head)
                     || matches!(head, "self" | "super" | "crate")
                     || deps.contains(head)
-                    || !r.collected.lookup(c.module, head, resolve::Ns::Type).is_empty();
-                if lowercase && !known {
-                    let mut d = Diagnostic::error("WJ0002", format!("cannot find module `{head}` in this scope (in `{}`)", c.callee));
+                    || !r
+                        .collected
+                        .lookup(c.module, head, resolve::Ns::Type)
+                        .is_empty();
+                if lowercase && !known && !c.head_bound_here {
+                    let mut d = Diagnostic::error(
+                        "WJ0002",
+                        format!(
+                            "cannot find module `{head}` in this scope (in `{}`)",
+                            c.callee
+                        ),
+                    );
                     if let Some(sp) = span_for(&c.location, head) {
                         d = d.at(sp.with_label("no module with this name"));
                     }
@@ -393,25 +457,36 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
             Res::Unresolved(Reason::External(path))
                 if c.kind == resolve::CallKind::Free
                     && path.starts_with("std::test")
-                    && crate::stdlib_surface::removed_names::replacement(&c.callee).is_some() =>
+                    && crate::migrations::removed_names::replacement(&c.callee).is_some() =>
             {
-                let new = crate::stdlib_surface::removed_names::replacement(&c.callee).unwrap_or_default();
-                let mut d = Diagnostic::error("WJ0002", format!("cannot find function `{}` in `std::test`", c.callee));
+                let new =
+                    crate::migrations::removed_names::replacement(&c.callee).unwrap_or_default();
+                let mut d = Diagnostic::error(
+                    "WJ0002",
+                    format!("cannot find function `{}` in `std::test`", c.callee),
+                );
                 if let Some(sp) = span_for(&c.location, &c.callee) {
-                    d = d.at(sp.clone().with_label("removed from std::test")).with_fix(Fix {
-                        description: format!("rename to `{new}`"),
-                        applicability: Applicability::MachineApplicable,
-                        edits: vec![Edit { span: crate::diagnostics::Span { label: None, ..sp }, replacement: new.to_string() }],
-                    });
+                    d = d
+                        .at(sp.clone().with_label("removed from std::test"))
+                        .with_fix(Fix {
+                            description: format!("rename to `{new}`"),
+                            applicability: Applicability::MachineApplicable,
+                            edits: vec![Edit {
+                                span: crate::diagnostics::Span { label: None, ..sp },
+                                replacement: new.to_string(),
+                            }],
+                        });
                 }
-                out.push(d.with_help(format!("`{}` was removed from `std::test`: use `{new}`", c.callee)));
+                out.push(d.with_help(format!(
+                    "`{}` was removed from `std::test`: use `{new}`",
+                    c.callee
+                )));
             }
-            // Language intrinsics (`debug`, `todo`, ...) are provided by the compiler, not the program.
-            Res::Unresolved(Reason::NotFound(_))
-                if c.kind == resolve::CallKind::Free
-                    && crate::intrinsics::Intrinsic::from_call_name(&c.callee).is_none() =>
-            {
-                let mut d = Diagnostic::error("WJ0002", format!("cannot find function `{}` in this scope", c.callee));
+            Res::Unresolved(Reason::NotFound(_)) if c.kind == resolve::CallKind::Free => {
+                let mut d = Diagnostic::error(
+                    "WJ0002",
+                    format!("cannot find function `{}` in this scope", c.callee),
+                );
                 if let Some(sp) = span_for(&c.location, &c.callee) {
                     d = d.at(sp.with_label("not found in this scope"));
                 }
@@ -428,7 +503,7 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
                     .filter(|(dist, _)| *dist <= (c.callee.len() / 3).clamp(1, 3))
                     .min_by_key(|(dist, n)| (*dist, (*n).clone()));
                 // a removed `std::test` spelling: the canonical name is known exactly (shared with `wj fix`)
-                let removed = crate::stdlib_surface::removed_names::replacement(&c.callee);
+                let removed = crate::migrations::removed_names::replacement(&c.callee);
                 d = match (removed, best) {
                     (Some(new), _) => {
                         let mut d = d.with_help(format!("`{}` was removed from `std::test`: use `{new}`", c.callee));
@@ -485,7 +560,19 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
         let def = r.defs().get(pu.def);
         let last = pu.written.rsplit("::").next().unwrap_or(&pu.written).to_string();
         let mut d = Diagnostic::error("WJ0019", pu.message(&r));
-        let sp = span_for(pu.location, &last).or_else(|| {
+        // an import or re-export is located at its `use` keyword: the name is ahead of it, in the item
+        let in_use = |loc: &Option<crate::source_map::Location>, word: &str| {
+            let l = loc.as_ref()?;
+            let p = by_file.get(l.file.to_string_lossy().as_ref())?;
+            let ix = SourceIndex::new(p.file.clone(), &p.text);
+            Locator::new(&ix).word_in_item(loc, word)
+        };
+        let at_item = if pu.kind == resolve::PrivateUseKind::Call {
+            span_for(pu.location, &last)
+        } else {
+            in_use(pu.location, &last)
+        };
+        let sp = at_item.or_else(|| {
             let p = by_file.values().find(|p| p.text.contains(&last))?;
             let ix = SourceIndex::new(p.file.clone(), &p.text);
             Locator::new(&ix).first_use(&last)
@@ -515,7 +602,7 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
     for rd in &r.report.diagnostics {
         if rd.kind == DiagnosticKind::BadImport {
             let word = rd.message.rsplit("::").next().unwrap_or("").trim_matches('`').to_string();
-            let mut d = Diagnostic::error("WJ0006", rd.message.clone());
+            let mut d = Diagnostic::error(resolve::UNRESOLVED_IMPORT_CODE, rd.message.clone());
             if let Some(sp) = span_for(&rd.location, &word) {
                 d = d.at(sp.with_label("no such module or item"));
             }
@@ -524,12 +611,19 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
     }
     // WJ0006: `use crate::name` with no wj.toml above the file to mark the crate root (the interpreter refuses the same
     // path when it loads the program: `interpreter::project::script_sources`)
-    if root.is_file() {
+    {
         // the files this check parsed are walked as parsed, not parsed again (the stage ledger: tests/stage_counters_test.rs)
         let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
         let items: HashMap<std::path::PathBuf, &'a [crate::parser::Item<'static>]> =
             parsed.iter().copied().map(|p: &'a Parsed| (canon(Path::new(&p.file)), &p.program.items[..])).collect();
-        for m in crate::module_system::script_modules::missing_crate_modules_given(root, |f| items.get(f).copied()) {
+        let missing = if root.is_file() {
+            crate::module_system::script_modules::missing_crate_modules_given(root, |f| items.get(f).copied())
+        } else if root.is_dir() {
+            crate::module_system::script_modules::missing_crate_modules_in_dir_given(root, |f| items.get(f).copied())
+        } else {
+            Vec::new()
+        };
+        for m in missing {
             let mut d = Diagnostic::error("WJ0006", m.message());
             let at = Some(crate::source_map::Location { file: m.file.clone(), line: m.location.line, column: m.location.column });
             let sp = span_for(&at, &m.name).or_else(|| {
@@ -564,7 +658,7 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
 pub(super) fn semantic_index(root: &Path, parsed: &[&Parsed]) -> Index {
     let (r, _, _) = resolve_files(root, parsed);
     let programs: Vec<_> = parsed.iter().map(|p| &p.program).collect();
-    Index::build(&programs, &r.collected)
+    Index::build(&programs, &r)
 }
 
 /// Input: this file and the stdlib only (see `file_cache.rs`); keep it that way or key the memo on the new input.
@@ -572,11 +666,15 @@ fn analysis_phase(p: &Parsed, tables: std::sync::Arc<StdlibTables>, session: &cr
     let mut out = Vec::new();
     // the analyzer's and numeric inference's answers for this file, shared with the move prediction and local mutability
     let key = crate::program_analysis::FileKey::new(&p.file, &p.text);
-    let analysis = session.first_pass(&key, &p.program);
+    let analysis = session.first_pass(&key, p.as_built());
     crate::debug_env::phase("check-analyzer");
     match &analysis.result {
-        Ok(crate::program_analysis::Analyzed { functions: analyzed, registry, .. }) => {
-            let num = session.numeric(&key, &p.program);
+        Ok(crate::program_analysis::Analyzed {
+            functions: analyzed,
+            registry,
+            ..
+        }) => {
+            let num = session.numeric(&key, p.as_built());
             crate::debug_env::phase("check-numeric-new");
             for e in &num.errors {
                 out.push(
@@ -611,7 +709,12 @@ fn analysis_phase(p: &Parsed, tables: std::sync::Arc<StdlibTables>, session: &cr
     if nothing_to_predict(p) {
         super::moves::skip(&p.file, &p.text);
     } else if !out.iter().any(|d| d.is_error()) {
-        out.extend(super::moves::predict(&p.program, &p.text, &p.file, session));
+        out.extend(super::moves::predict(
+            p.as_built(),
+            &p.text,
+            &p.file,
+            session,
+        ));
     }
     crate::debug_env::phase("check-moves");
     out

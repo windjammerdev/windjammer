@@ -2,6 +2,7 @@
 
 use super::{owned_type_to_ownership_mode, CodeGenerator};
 use crate::analyzer::*;
+use crate::ir::pipeline::OwnershipStage;
 use crate::parser::*;
 
 impl<'ast> CodeGenerator<'ast> {
@@ -71,7 +72,8 @@ impl<'ast> CodeGenerator<'ast> {
             && self.current_ir_function.as_ref().is_some_and(|f| {
                 f.ownership_trail.get(name).is_some_and(|t| {
                     t.iter().any(|(stage, o)| {
-                        *stage == "solver" && matches!(o, crate::ir::safety_type::OwnedType::Owned)
+                        *stage == OwnershipStage::Solver.name()
+                            && matches!(o, crate::ir::safety_type::OwnedType::Owned)
                     })
                 })
             })

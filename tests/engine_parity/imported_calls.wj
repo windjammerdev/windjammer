@@ -1,0 +1,61 @@
+// Calls of functions a `use` brought in from other modules, in loops: a result, no result, a parameter the callee
+// changes, a chain of re-exports, a function value, a generic one and a local that shadows the import.
+mod shapes {
+    pub struct Tally { total: int, seen: int }
+
+    pub fn fresh() -> Tally { Tally { total: 0, seen: 0 } }
+
+    pub fn add(t: Tally, n: int) {
+        t.total += n
+        t.seen += 1
+    }
+
+    pub fn grow(v: Vec<int>, n: int) { v.push(n * step()) }
+
+    fn step() -> int { 3 }
+
+    pub fn scale(x: int) -> int { x * step() }
+
+    pub fn first<T>(a: T, b: T) -> T { a }
+
+    pub fn narrow(x: u8) -> u8 { x + 1 }
+}
+
+mod hub {
+    pub use crate::shapes::scale
+    pub use crate::shapes::Tally
+}
+
+use hub::scale
+use shapes::add
+use shapes::first
+use shapes::fresh
+use shapes::grow
+use shapes::narrow
+
+fn step() -> int { 100 }
+
+fn apply(f: fn(int) -> int, n: int) -> int { f(n) }
+
+fn main() {
+    let mut t = fresh()
+    let mut v: Vec<int> = Vec::new()
+    let mut s = 0
+    let mut i = 0
+    while i < 3000 {
+        add(t, i)
+        if i % 100 == 0 { grow(v, i) }
+        s += scale(i) + step()
+        s += first(i, 7)
+        i += 1
+    }
+    println("${t.total} ${t.seen} ${v.len()} ${v[29]} ${s}")
+    println("${apply(scale, 5)} ${narrow(250)}")
+    let scale = |x: int| x - 1
+    let mut k = 0
+    while k < 10 {
+        s = scale(s)
+        k += 1
+    }
+    println("${s}")
+}

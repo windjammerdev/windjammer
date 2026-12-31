@@ -75,7 +75,8 @@ impl Intrinsic {
             "assert_ne" => Intrinsic::AssertNe,
             "todo" => Intrinsic::Todo,
             "unreachable" => Intrinsic::Unreachable,
-            "debug" => Intrinsic::Debug,
+            // `dbg(x)` is the call the macro `dbg!(x)` is lowered to
+            "debug" | "dbg" => Intrinsic::Debug,
             _ => return None,
         })
     }
@@ -90,8 +91,11 @@ impl Intrinsic {
         Some(match name {
             "format" => Intrinsic::Format,
             "vec" => Intrinsic::Vec,
-            "dbg" => Intrinsic::Debug,
-            other => return Self::from_call_name(other).filter(|i| *i != Intrinsic::Debug),
+            // Rust has `dbg!` and no `debug!`
+            other => {
+                return Self::from_call_name(other)
+                    .filter(|i| *i != Intrinsic::Debug || other != i.call_name())
+            }
         })
     }
 
@@ -138,6 +142,16 @@ impl Intrinsic {
     /// Appends a newline after the text.
     pub fn appends_newline(self) -> bool {
         matches!(self, Intrinsic::Println | Intrinsic::Eprintln)
+    }
+
+    /// Makes new text out of a template and its arguments: `"${x}"` is a `format` node.
+    pub fn makes_text(self) -> bool {
+        matches!(self, Intrinsic::Format)
+    }
+
+    /// Makes a growable list of its arguments.
+    pub fn makes_list(self) -> bool {
+        matches!(self, Intrinsic::Vec)
     }
 
     /// Diverges (never returns normally).
@@ -207,6 +221,22 @@ mod tests {
         assert_eq!(Intrinsic::from_macro_name("debug"), None);
         assert_eq!(Intrinsic::from_macro_name("vec"), Some(Intrinsic::Vec));
         assert_eq!(Intrinsic::from_macro_name("nope"), None);
+    }
+
+    /// One built-in makes text and one makes a list, and neither of them prints, ends the program or gives `()`.
+    #[test]
+    fn a_built_in_that_makes_a_value_does_nothing_else() {
+        let only = |makes: fn(Intrinsic) -> bool| {
+            Intrinsic::ALL
+                .into_iter()
+                .filter(|i| makes(*i))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(only(Intrinsic::makes_text), [Intrinsic::Format]);
+        assert_eq!(only(Intrinsic::makes_list), [Intrinsic::Vec]);
+        for i in [Intrinsic::Format, Intrinsic::Vec] {
+            assert!(!i.is_print() && !i.diverges() && !i.returns_unit(), "{i:?}");
+        }
     }
 
     #[test]

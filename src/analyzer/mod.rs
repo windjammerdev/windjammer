@@ -123,6 +123,10 @@ pub struct AnalyzedFunction<'ast> {
     pub type_aliases: TypeAliases,
     /// The file's `use` imports: bare name -> the path it names (`parser::use_imports`, C3 identity).
     pub imported_paths: Arc<HashMap<String, String>>,
+    /// The paths the file imports everything from (`parser::use_imports::glob_imported_paths`).
+    pub glob_paths: Arc<Vec<String>>,
+    /// The functions the file declares and the modules it imports by `*`.
+    pub file_scope: Arc<crate::parser::use_imports::FileScope>,
     /// The traits each bound-typed parameter (`impl T`, `D: T`, `dyn T`) is known by, supertraits included.
     pub param_traits: std::collections::BTreeMap<String, Vec<String>>,
 }
@@ -370,6 +374,10 @@ pub struct Analyzer<'ast> {
     /// What the implementations seen so far do to the receivers of trait methods (the join over ALL impls: a later
     /// program whose impls only read does not take it back). Shared by the files of a library.
     pub(crate) trait_receivers: Arc<trait_receivers::TraitReceivers>,
+    /// What the trait names of each file of the build mean, those of the file being analyzed, and the inline module of it.
+    package_trait_names: Arc<crate::resolve::PackageTraitNames>,
+    trait_names: Arc<crate::resolve::TraitNames>,
+    trait_names_module: Vec<String>,
     /// Bounds of the type parameters in scope of the impl block, and of the function, being analyzed.
     impl_type_bounds: trait_receivers::TypeBounds,
     type_bounds: trait_receivers::TypeBounds,
@@ -392,6 +400,10 @@ pub struct Analyzer<'ast> {
     type_aliases: TypeAliases,
     /// The analyzed file's `use` imports (bare name -> path).
     imported_paths: Arc<HashMap<String, String>>,
+    /// The paths the analyzed file imports everything from.
+    glob_paths: Arc<Vec<String>>,
+    /// The analyzed file's functions and `*` imports.
+    file_scope: Arc<crate::parser::use_imports::FileScope>,
     /// Unqualified struct name → module paths where it is defined (for qualified field lookup).
     /// Arc-wrapped to avoid O(n) cloning when shared across 649+ files.
     struct_defining_module_paths: Arc<HashMap<String, Vec<Vec<String>>>>,
@@ -404,6 +416,10 @@ pub struct Analyzer<'ast> {
     pub ownership_preconverged: bool,
     /// What the analyzed file's declarations say of its calls (`callee_links.rs`).
     call_facts: Arc<crate::resolve::CallFacts>,
+    /// True while analyzing one of std's own declaration sources (`std/db.wj`): its formals are contracts
+    /// with the runtime they lower to, so an unread `Vec` formal there stays owned (OWN-VEC-UNUSED).
+    /// Set by the module compiler from the file's provenance (it lies under the std directory), never by name.
+    pub std_stub_source: bool,
     /// Top-level module functions in the current file (for mutual-recursion string contracts).
     top_level_functions: Option<HashMap<String, crate::parser::ast::FunctionDecl<'ast>>>,
     /// Recursion guards for the self-mutation walkers (owned by this analyzer pass).
@@ -425,6 +441,9 @@ impl<'ast> Analyzer<'ast> {
             trait_definitions: HashMap::new(),
             analyzed_trait_methods: HashMap::new(),
             trait_receivers: Arc::default(),
+            package_trait_names: Arc::default(),
+            trait_names: Arc::default(),
+            trait_names_module: Vec::new(),
             impl_type_bounds: HashMap::new(),
             type_bounds: HashMap::new(),
             mutated_variables: HashSet::new(),
@@ -435,10 +454,13 @@ impl<'ast> Analyzer<'ast> {
             module_const_types: Arc::new(HashMap::new()),
             type_aliases: Arc::new(HashMap::new()),
             imported_paths: Arc::new(HashMap::new()),
+            glob_paths: Arc::default(),
+            file_scope: Arc::default(),
             struct_defining_module_paths: Arc::new(HashMap::new()),
             convergence_only: false,
             ownership_preconverged: false,
             call_facts: Arc::default(),
+            std_stub_source: false,
             top_level_functions: None,
             recursion_depths: RecursionDepths::default(),
         }
