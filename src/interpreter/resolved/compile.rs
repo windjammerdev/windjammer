@@ -458,8 +458,11 @@ impl Cx<'_> {
     /// for the tail hint set at entry, which every intervening setter clobbers. A compiled call to a
     /// non-generic function never reads it.
     fn needs_hint(&self, e: E) -> bool {
-        // `x.into()` reads the declared type (which `From` impl) at its call site
-        matches!(e, Expression::Block { .. }) || matches!(e, Expression::MethodCall { method, type_args: None, .. } if method == "into") || (self.tail_hint && hinted(e))
+        // `x.into()` reads the declared type (which `From` impl) at its call site, and `xs.iter().sum()` its width
+        // (an empty f32 sum is -0.0 at f32)
+        matches!(e, Expression::Block { .. })
+            || matches!(e, Expression::MethodCall { method, type_args: None, .. } if matches!(method.as_str(), "into" | "sum"))
+            || (self.tail_hint && hinted(e))
     }
 }
 
@@ -728,8 +731,10 @@ fn stmt_island(cx: &mut Cx, s: S) -> Option<Code> {
             // a name the walker matches as a value (a unit variant or `None`) inside a compound pattern binds nothing:
             // no slot, so the name still reaches the local or the variant it named before the `let`
             // (docs/design/interp-soundness/declared-type-guards.md); a lone identifier pattern is bound directly
-            if !matches!(pattern, Pattern::Identifier(_) | Pattern::MutBinding(_)) && !cx.it.mutant("letvalpat") {
-                names.retain(|n| !super::matching::value_pattern(cx.it, pattern, n));
+            if !matches!(pattern, Pattern::Identifier(_) | Pattern::MutBinding(_))
+                && !cx.it.mutant("letvalpat")
+            {
+                names.retain(|n| !super::matching::value_pattern(cx.it, cx.module, pattern, n));
             }
         }
         Statement::Const { name, .. } | Statement::Static { name, .. } => names.push(name.as_str()),

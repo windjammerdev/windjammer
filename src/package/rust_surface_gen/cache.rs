@@ -59,8 +59,13 @@ pub fn write_if_changed(path: &Path, text: &str) -> Result<(), String> {
 /// Fresh means generated for the version that would be used, by this generator and pure list. Returns one
 /// line per crate generated or not generatable (nothing when everything was already fresh). Never downloads:
 /// a crate whose source is not local is reported with the command that fetches it.
-pub fn ensure(manifest_dir: &Path, out_dir: Option<&Path>, cargo_home: Option<&Path>) -> Vec<String> {
-    let crates = crate::package::rust_surface::load(manifest_dir);
+pub fn ensure(
+    manifest_dir: &Path,
+    out_dir: Option<&Path>,
+    cargo_home: Option<&Path>,
+) -> Vec<String> {
+    // dev-dependencies too: `wj test` calls them, and a generated surface is only a file in the cache
+    let crates = crate::package::rust_surface::load(manifest_dir, crate::package::Entry::Test);
     let mut notes = Vec::new();
     for name in &crates.names {
         if crate::package::rust_surface::surface_path(manifest_dir, name).is_file() {
