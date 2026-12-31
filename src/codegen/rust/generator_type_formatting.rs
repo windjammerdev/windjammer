@@ -9,10 +9,10 @@ impl<'ast> CodeGenerator<'ast> {
         // skip stdlib type mappings for those alias names so the alias is preserved in output.
         let aliases = &self.import_aliases;
         let map = &self.extern_submodule_qualifiers;
-        if map.is_empty() && aliases.is_empty() {
-            return crate::codegen::rust::types::type_to_rust(type_);
-        }
         let qualify = move |s: &str| {
+            if let Some(name) = self.std_item_name(s) {
+                return name;
+            }
             let dotted = s.replace('.', "::");
             if !map.is_empty() {
                 crate::codegen::rust::codegen_helpers::qualify_parent_child_external_path(
@@ -49,7 +49,7 @@ impl<'ast> CodeGenerator<'ast> {
         if let Type::Custom(name) = ty {
             let base = name.rsplit("::").next().unwrap_or(name.as_str());
             if self.non_copy_types_registry.contains(name.as_str())
-                || self.non_copy_types_registry.contains(base)
+                || self.non_copy_types_registry.contains(self.crate_type_name(name))
                 || self.signature_registry.runtime_type_is_non_copy(name)
                 // Stdlib baseline: `pub use serde_json::Value` is non-Copy even when a
                 // layered registry / empty WJ stub has not merged that fact (P3.669).
@@ -77,7 +77,7 @@ impl<'ast> CodeGenerator<'ast> {
                     } else {
                         name.as_str()
                     };
-                let base = enum_name.rsplit("::").next().unwrap_or(enum_name);
+                let base = self.crate_type_name(enum_name);
                 if self.copy_types_registry.contains(name.as_str())
                     || self.copy_types_registry.contains(enum_name)
                     || self.copy_types_registry.contains(base)
@@ -96,12 +96,9 @@ impl<'ast> CodeGenerator<'ast> {
                     .or_else(|| self.lookup_struct_field_types(enum_name))
                     .or_else(|| self.lookup_struct_field_types(base))
                 {
-                    if !fields.is_empty()
-                        && fields
-                            .values()
-                            .all(|ft| self.is_copy_type_with_registry(ft))
-                    {
-                        return true;
+                    // Its declaration decides: the names below are for types no file declares.
+                    if !fields.is_empty() {
+                        return fields.values().all(|ft| self.is_copy_type_with_registry(ft));
                     }
                 }
                 crate::codegen::rust::type_analysis::is_known_copy_type(name.as_str())
@@ -154,7 +151,7 @@ impl<'ast> CodeGenerator<'ast> {
     /// arguments are types and must be mapped like any other type (`Into<String>`).
     pub(crate) fn bound_to_rust(&self, bound: &str) -> String {
         if !bound.contains('<') {
-            return bound.to_string();
+            return self.trait_to_rust(bound);
         }
         if let Some(open) = bound.find('<') {
             // Associated-type bindings (`Add<Output = T>`) are not types: map each side separately.
@@ -167,7 +164,11 @@ impl<'ast> CodeGenerator<'ast> {
                             None => self.bound_to_rust(a),
                         })
                         .collect();
-                    return format!("{}<{}>", &bound[..open], args.join(", "));
+                    return format!(
+                        "{}<{}>",
+                        self.trait_to_rust(&bound[..open]),
+                        args.join(", ")
+                    );
                 }
             }
         }
@@ -176,6 +177,20 @@ impl<'ast> CodeGenerator<'ast> {
             Ok(ty) => self.type_to_rust(&ty),
             Err(_) => bound.to_string(),
         }
+    }
+
+    /// A `where` clause with its std traits spelled for the generated file.
+    pub(crate) fn where_clause_to_rust(&self, clause: &[(String, Vec<String>)]) -> String {
+        let spelled: Vec<_> = clause
+            .iter()
+            .map(|(param, bounds)| {
+                (
+                    param.clone(),
+                    bounds.iter().map(|b| self.trait_to_rust(b)).collect(),
+                )
+            })
+            .collect();
+        crate::codegen::rust::codegen_helpers::format_where_clause(&spelled)
     }
 
     fn split_top_level_commas(s: &str) -> Vec<String> {
@@ -212,7 +227,7 @@ impl<'ast> CodeGenerator<'ast> {
                         .flat_map(|bound| {
                             // Check if this bound is an alias
                             if let Some(traits) = self.bound_aliases.get(bound) {
-                                traits.clone()
+                                traits.iter().map(|t| self.spell_std_item(t)).collect()
                             } else {
                                 vec![self.bound_to_rust(bound)]
                             }

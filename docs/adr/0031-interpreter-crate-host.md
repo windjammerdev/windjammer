@@ -84,8 +84,9 @@ here so the B tier can be justified by data rather than guessed.
 ### How a call runs
 `strsim::levenshtein(a, b)` in the interpreter, in order:
 1. **Preflight** (`interpreter/preflight.rs`): a call into a crate the host serves is accepted; a crate function
-   the surface does not declare, or whose types cannot cross, keeps the `deps.rust_crate` report (so `wj run`
-   still falls back to compiled and `--interpret` exits 2 naming the function).
+   the surface does not declare, or whose types cannot cross, is recorded as `deps.rust_crate`: `wj run`
+   falls back to compiled before any effect; `--interpret` and `wj test --interpret` warn, go on, and stop with exit 2
+   at the call if it executes, as for an `extern fn` nothing serves.
 2. **Capability gate** (`crate_host/mod.rs`): `@pure` needs nothing, `@uses(..)` is checked effect by effect, anything
    else is `ffi(<crate>)`, checked against `[capabilities] ffi = ["<crate>"]` / `--allow ffi=<crate>`. This runs
    before any byte is sent; a denial is exit 126 (`--caps enforce`), exactly as for a std sink.
@@ -225,6 +226,30 @@ impl Error {
   slots when the loop ended at its head, so an `Rc` value (a handle; any shared value) lived until the function
   returned instead of dying with the loop. `resolved/jit/osr.rs` now releases them (`close_body`), and the counter
   test checks it through a crate-side live-object count (`ctr::live()` is 1 interpreted and compiled).
+
+## Test-only surfaces (implemented)
+
+A crate under `[dev-dependencies]` with a surface (`rust/<crate>.wji`) is served to tests exactly as a
+`[dependencies]` crate is, and does not exist for anything else.
+
+- **One rule.** `package::Entry` (`Run`, `Test`) decides whether `[dev-dependencies]` exist; nothing else does.
+  `rust_surface::load(dir, entry)` leaves a dev-only crate out of a run view and lists it in `RustCrates::dev`,
+  so a refusal can name it. Inside one project the rule is per file: a test source (`tests/*.wj`, `*_test.wj`)
+  is a test entry, every other file a run entry.
+- **Refusal.** From a program or library file, a `use` of or a call into a dev-only crate is `WJ0224` in
+  `wj check`, `wj build` and `wj run`; the interpreter's loader refuses a run entry's call with the same text.
+- **Two hosts.** `wj run` and `wj repl` build a run host: its surfaces, `Cargo.toml` and generated shim never name
+  a dev-only crate. `wj test --interpret` builds a test host, which also links the dev-dependencies (a crate
+  under both tables keeps its `[dependencies]` line) and builds with the `wj-test-host` Cargo profile (`inherits =
+  "release"`, `debug-assertions = true`), so a crate's `#[cfg(debug_assertions)]` code runs under interpreted tests
+  as it does under compiled `wj test` (`cargo test`, the dev profile). The entry and the profile are part of the
+  host key, so the two hosts never share a binary. A compiled release `wj build` is unaffected.
+- **Types across surfaces.** A surface may name an opaque type of another surfaced crate of the same set with a
+  named import at its top: `use probe::{Device}` (or `use probe::Device`, `as` honored; no globs, modules or
+  re-exports). The import must name a type that crate's surface declares, and a `[dependencies]` surface may not
+  import from a dev-only crate. The host has one handle table for the whole set, so a `probe::Device` that
+  `probe_testing::open_fake` returns is the value `probe::Device::label` takes; serving a surface serves the
+  surfaces it imports from as well.
 
 ## Prebuilt shared host cache (design note)
 Goal: the first `wj run` of a popular crate set downloads a host instead of running cargo.

@@ -1,5 +1,6 @@
 //! `std::…` import paths → Rust `use` output (including runtime remapping).
 
+use crate::codegen::rust::std_item_names::imported_rust_path;
 use crate::codegen::rust::CodeGenerator;
 
 impl CodeGenerator<'_> {
@@ -30,13 +31,20 @@ impl CodeGenerator<'_> {
 
         // Windjammer stdlib `Map` → Rust HashMap (standalone crates have no windjammer_runtime::map).
         if module_base == "map" || module_base.starts_with("map::") {
-            if module_name.ends_with("::Map") || module_name == "map::Map" {
-                return Some("use std::collections::HashMap as Map;\n".to_string());
+            let Some(ty) = module_name.strip_prefix("map::") else {
+                return Some(String::new());
+            };
+            if module_name != module_base {
+                return Some("use std::collections::*;\n".to_string());
             }
-            return Some(format!(
-                "use std::collections::{};\n",
-                module_name.replace("map::", "collections::")
-            ));
+            let rust = imported_rust_path(&normalized);
+            let name = alias.unwrap_or(ty);
+            let renamed = if rust.ends_with(&format!("::{name}")) {
+                String::new()
+            } else {
+                format!(" as {name}")
+            };
+            return Some(format!("use {rust}{renamed};\n"));
         }
 
         let kind = crate::codegen::rust::stdlib_method_traits::classify_wj_std_import(module_base);
@@ -51,13 +59,23 @@ impl CodeGenerator<'_> {
                 Some(format!("use std::{};\n", module_name))
             }
             crate::codegen::rust::stdlib_method_traits::WjStdImportKind::Runtime { rust_stem } => {
-                Some(self.skip_user_shadowed_runtime_type_uses(
-                    &crate::codegen::rust::stdlib_method_traits::format_runtime_std_use(
-                        module_name,
-                        &rust_stem,
-                        alias,
-                    ),
-                ))
+                let plain = crate::codegen::rust::stdlib_method_traits::format_runtime_std_use(
+                    module_name,
+                    &rust_stem,
+                    None,
+                );
+                let uses = match alias {
+                    None => plain,
+                    Some(name) => {
+                        let rust = imported_rust_path(&normalized);
+                        let mut uses = format!("use {rust} as {name};\n");
+                        if self.std_item_names.alias_brings_types(module_name, name) {
+                            uses.extend(plain.lines().skip(1).map(|types| format!("{types}\n")));
+                        }
+                        uses
+                    }
+                };
+                Some(self.skip_user_shadowed_runtime_type_uses(&uses))
             }
         }
     }

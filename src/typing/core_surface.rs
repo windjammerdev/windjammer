@@ -265,6 +265,7 @@ impl CoreSurface {
                 changes_receiver: e.changes_receiver,
                 is_static: e.is_static,
                 returns_usize: matches!(&e.ret, Some(Type::Custom(n)) if n == "usize"),
+                yields_places: matches!(&e.ret, Some(Type::Parameterized(_, args)) if matches!(args.as_slice(), [Type::MutableReference(_)])),
                 decorators: decorators.by_method.get(m).cloned().unwrap_or_default(),
             })
             .collect();
@@ -429,6 +430,12 @@ impl CoreSurface {
         let e = self.get(name, method)
             .or_else(|| is_element_container(name).then(|| self.enumerable().get(method)).flatten())?;
         (!e.is_static).then_some(e.changes_receiver)
+    }
+
+    /// Whether the row `method` of trait `type_name` is declared `&mut self`.
+    pub fn is_declared_mut_self(&self, type_name: &str, method: &str) -> bool {
+        self.get(type_name, method)
+            .is_some_and(|e| e.changes_receiver)
     }
 
     /// Whether `receiver.method(..)` is an iterator method called directly on a sequence: it iterates the sequence
@@ -626,7 +633,8 @@ impl CoreSurface {
     }
 }
 
-fn substitute(t: &Type, names: &[String], args: &[Type]) -> Type {
+/// `t` with each type parameter in `names` replaced by the type at its position in `args`.
+pub(crate) fn substitute(t: &Type, names: &[String], args: &[Type]) -> Type {
     let lookup = |n: &str| names.iter().position(|g| g == n).and_then(|i| args.get(i).cloned());
     let sub = |x: &Type| Box::new(substitute(x, names, args));
     match t {

@@ -14,6 +14,7 @@
 
 use super::names::{ident, prop};
 use super::Js;
+use crate::codegen::portable::env::core_type;
 use crate::codegen::portable::ir::*;
 use crate::codegen::portable::ty::Ty;
 
@@ -130,16 +131,34 @@ impl<'m> Js<'m> {
         matches!(&*target.kind, PK::Local(n) if self.obj_aliases.contains(n))
     }
 
-    /// `for x in v.iter_mut()` / `m.values_mut()` over cell-typed elements: `x` is a cell on the
-    /// element slot. Returns false when the ordinary loop applies (object elements are shared).
+    /// `for x in v.iter_mut()` over cell-typed elements: `x` is a cell on the element slot. The call is one of a std method
+    /// declared to yield `&mut` elements (`Row::yields_places`). Returns false when the ordinary loop applies (object elements
+    /// are shared).
     pub fn for_in_mut(&mut self, pat: &PPat, iter: &PExpr, body: &[PStmt]) -> PResult<bool> {
-        let PK::Method { recv, name, .. } = &*iter.kind else { return Ok(false) };
-        let PPat::Bind { name: var, .. } = pat else { return Ok(false) };
-        let elem = match (&recv.ty, name.as_str()) {
-            (Ty::Vec(e), "iter_mut") => (**e).clone(),
-            (Ty::Map(_, v), "values_mut") => (**v).clone(),
-            _ => return Ok(false),
+        let PK::Method {
+            recv,
+            name,
+            res: Resolution::Builtin,
+            ..
+        } = &*iter.kind
+        else {
+            return Ok(false);
         };
+        let PPat::Bind { name: var, .. } = pat else {
+            return Ok(false);
+        };
+        if !self
+            .m
+            .lowering
+            .lookup(core_type(&recv.ty), name)
+            .is_some_and(|(_, row)| row.yields_places)
+        {
+            return Ok(false);
+        }
+        let Ty::Vec(elem) = &recv.ty else {
+            return Ok(false);
+        };
+        let elem = (**elem).clone();
         if !self.cell_ty(&elem) {
             return Ok(false);
         }
@@ -147,15 +166,11 @@ impl<'m> Js<'m> {
         let r = self.expr(recv)?;
         let prefix = self.loop_label_prefix("for");
         self.line(&format!("const {src} = {r};"));
-        let (head, cell) = if matches!(recv.ty, Ty::Vec(_)) {
-            (format!("for (let {k} = 0; {k} < {src}.length; {k}++)"), format!("$cellOf({src}, {k})"))
-        } else {
-            let x = self.fresh("x");
-            (format!("for (const {k} of $sortedKeys({src}))"), format!("{{ get v() {{ return {src}.get({k}); }}, set v({x}) {{ {src}.set({k}, {x}); }} }}"))
-        };
-        self.line(&format!("{prefix}{head} {{"));
+        self.line(&format!(
+            "{prefix}for (let {k} = 0; {k} < {src}.length; {k}++) {{"
+        ));
         self.ind += 1;
-        self.line(&format!("const {} = {cell};", ident(var)));
+        self.line(&format!("const {} = $cellOf({src}, {k});", ident(var)));
         self.cells.insert(var.clone());
         self.stmts(body)?;
         self.ind -= 1;

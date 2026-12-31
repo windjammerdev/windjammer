@@ -5,9 +5,9 @@ permissions:
 
 on:
   push:
-    branches: [ main, develop, feature/* ]
+    branches: [ main, develop, 'next/**', feature/* ]
   pull_request:
-    branches: [ main, develop, "next/**" ]
+    branches: [ main, develop ]
 
 concurrency:
   group: examples-${{ github.ref }}
