@@ -111,6 +111,9 @@ pub struct Module {
     pub fallback: Option<usize>,
     /// Standard-library modules glob-imported here (`use std::log::*`), as `std::log`.
     pub std_globs: Vec<String>,
+    /// Other external modules glob-imported here (`use strsim::*`), as `strsim`: a bare call the load recorded as an
+    /// unserved crate call through one of them traps as that call.
+    pub crate_globs: Vec<String>,
 }
 
 pub struct Scope {
@@ -738,6 +741,7 @@ impl Module {
             const_values: HashSet::new(),
             fallback: None,
             std_globs: Vec::new(),
+            crate_globs: Vec::new(),
         }
     }
 }

@@ -454,6 +454,10 @@ impl Interpreter {
                                 }
                             }
                         }
+                        // the glob as written: the module preflight records a bare call through it under (`only_through_glob`)
+                        if found.iter().any(|f| matches!(f, Found::External(p) if !p.first().is_some_and(|s| s == "std" || s == "core" || s == "alloc"))) {
+                            self.modules[m].crate_globs.push(u.segments.join("::"));
+                        }
                         for d in defs.iter().filter(|d| matches!(d.kind, DefKind::Module | DefKind::Enum)) {
                             self.bind_glob(c, ids, d, m, *mdef);
                         }

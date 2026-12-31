@@ -620,6 +620,9 @@ impl Interpreter {
                 if let Some(p) = self.std_import_member(name, true) {
                     return self.call_builtin_fn(&p, args);
                 }
+                if let Some(p) = self.unserved_glob_crate_call(module, name) {
+                    return Err(super::preflight::unserved_crate_call(&p, None).into());
+                }
                 Err(semantic(format!("cannot find function `{}` in this scope", name)))
             }
         }
@@ -721,6 +724,19 @@ impl Interpreter {
     /// still runs: only a path the resolver classified as a crate call can trap.
     pub(crate) fn crate_call_unserved(&self, path: &str) -> bool {
         self.unserved_calls.iter().any(|u| u.what == super::preflight::UnservedKind::CrateCall && u.name == path) && !self.is_crate_fn(path)
+    }
+
+    /// The recorded crate call a bare `name` written in `module` stands for, when it is reached through a crate glob
+    /// (`use strsim::*` then `tally(m)`): the load records it under its crate path (`strsim::tally`), not the written name.
+    fn unserved_glob_crate_call(&self, module: usize, name: &str) -> Option<String> {
+        let mut at = Some(module);
+        while let Some(m) = at {
+            if let Some(p) = self.modules[m].crate_globs.iter().map(|g| format!("{g}::{name}")).find(|p| self.crate_call_unserved(p)) {
+                return Some(p);
+            }
+            at = self.modules[m].fallback;
+        }
+        None
     }
 
     /// The builtin itself, after the capability gate and the effect port.
