@@ -54,6 +54,8 @@ impl Interpreter {
                 segs.extend_from_slice(rest);
                 self.resolve_in(m, &segs)
             }
+            // a variant has no members: `V::x` through a variant import names nothing
+            Import::Variant(en, idx) => Ok(rest.is_empty().then_some(Resolved::Variant(en, idx))),
         }
     }
 
@@ -164,7 +166,13 @@ impl Interpreter {
         }
         if !is_key && !self.dup_types.is_empty() {
             if let TypeKey::Key(k) = self.type_key(module, &first) {
-                first = k.to_string();
+                // Decided by declaration: only a key that names a declared type replaces the written name. A renamed
+                // import of a function (`use m::f as g`) keys as the function's own name (`f`), which is no type and
+                // must not shadow the binding `g` the module scope holds.
+                let declared = [self.structs.contains_key(&*k), self.enums.contains_key(&*k), self.traits.contains_key(&*k)];
+                if declared.contains(&true) {
+                    first = k.to_string();
+                }
             }
         }
         if rest.is_empty() {
@@ -232,8 +240,15 @@ impl Interpreter {
 
     /// Evaluate a path used as a value (`Color::Red`, `i32::MAX`, a function name, a const).
     pub(crate) fn eval_path_value(&mut self, name: &str) -> R {
-        let segs: Vec<&str> = name.split("::").collect();
         let module = self.scope.module;
+        if let Some((m, v)) = self.const_path_cache.get(name) {
+            if *m == module {
+                return Ok(v.clone());
+            }
+        }
+        let segs: Vec<&str> = name.split("::").collect();
+        // `Self::X` depends on the impl being run, not only on the module: never cached
+        let cacheable = segs.len() > 1 && segs[0] != "Self";
         match self.resolve_in(module, &segs)? {
             Some(Resolved::Func(f)) => Ok(Value::Func(Rc::new(Callable::Named {
                 module: f.module,
@@ -250,12 +265,20 @@ impl Interpreter {
             Some(Resolved::TupleStruct(n)) => Ok(Value::Func(Rc::new(Callable::Path(Rc::from(n.as_str()))))),
             Some(Resolved::Builtin(p)) => {
                 if let Some(v) = self.builtins.constant(&p) {
+                    if cacheable {
+                        self.const_path_cache
+                            .insert(name.into(), (module, v.clone()));
+                    }
                     return Ok(v);
                 }
                 Ok(Value::Func(Rc::new(Callable::Path(Rc::from(p.as_str())))))
             }
             None => {
                 if let Some(v) = self.builtins.constant(name) {
+                    if cacheable {
+                        self.const_path_cache
+                            .insert(name.into(), (module, v.clone()));
+                    }
                     return Ok(v);
                 }
                 if self.builtins.has_function(name) || self.is_crate_fn(name) {
@@ -320,13 +343,33 @@ impl Interpreter {
                 let site = function as *const Expression<'static> as usize;
                 if let Some(f) = self.call_cache.get(&site).cloned() {
                     let args = self.eval_args(arguments, Some(&f), false)?;
+                    // the moves `call_named` notes on the first call: an owned argument is the callee's to drop
+                    let offset = usize::from(f.params.first().is_some_and(|p| p.name == "self"));
+                    self.prepare_arg_moves(&f, arguments, offset);
+                    return self.call_func_g(&f, args, None, &[], expected);
+                }
+                let module = self.scope.module;
+                if let Some(f) = self
+                    .import_call_cache
+                    .get(&site)
+                    .filter(|(m, _)| *m == module)
+                    .map(|(_, f)| f.clone())
+                {
+                    let args = self.eval_args(arguments, Some(&f), false)?;
+                    let offset = usize::from(f.params.first().is_some_and(|p| p.name == "self"));
+                    self.prepare_arg_moves(&f, arguments, offset);
                     return self.call_func_g(&f, args, None, &[], expected);
                 }
                 if let Some(intr) = self.intrinsic_for_call(name) {
                     return self.eval_intrinsic_call(intr, function, arguments);
                 }
-                if let Some(f) = self.modules[self.scope.module].funcs.get(name.as_str()).cloned() {
+                if let Some(f) = self.modules[module].funcs.get(name.as_str()).cloned() {
                     self.call_cache.insert(site, f);
+                } else if !name.contains("::") && !matches!(name.as_str(), "drop") {
+                    // a function brought in by `use`: the same resolution `call_named` does, kept per call site
+                    if let Some(Resolved::Func(f)) = self.resolve_in(module, &[name.as_str()])? {
+                        self.import_call_cache.insert(site, (module, f));
+                    }
                 }
                 return self.call_named(name, arguments, &[], expected);
             }
@@ -545,6 +588,11 @@ impl Interpreter {
                         // `@derive(Default)` (or a field-wise default) for a user type
                         return self.default_for(&Type::Custom(ty.to_string()));
                     }
+                    // `T::f` of a declared type or trait may be an item only the compiled program has (a derive, a blanket impl)
+                    let declared = trait_key.is_some() || self.structs.contains_key(ty) || self.enums.contains_key(ty);
+                    if let Some(e) = (!declared).then(|| self.unresolved_own_path(name)).flatten() {
+                        return Err(e);
+                    }
                     return Err(unsupported(format!(
                         "cannot resolve `{}`: unknown type or unimplemented std item",
                         name
@@ -589,6 +637,7 @@ impl Interpreter {
         };
         Some(self.eval_args(rest, Some(&f), true).and_then(|args| {
             self.prepare_arg_moves(&f, rest, 0);
+            self.prepare_recv_move(&f, object);
             self.call_user_method(&f, recv, Some(place), args)
         }))
     }
@@ -660,7 +709,9 @@ impl Interpreter {
         let f = found.or_else(|| self.builtins.function(path));
         match f {
             Some(f) => f(self, args),
-            None => Err(unsupported(format!("`{}` is not implemented by the interpreter", path))),
+            None => Err(self
+                .unresolved_own_import(path)
+                .unwrap_or_else(|| unsupported(format!("`{}` is not implemented by the interpreter", path)))),
         }
     }
 
@@ -893,8 +944,15 @@ impl Interpreter {
     }
 
     /// The tree walker's call (also the resolved engine's fallback when a compiled call deopts).
-    pub(crate) fn call_func_walk(&mut self, f: &Rc<FuncDef>, args: Vec<Value>, self_val: Option<Value>, targs: &[Type], expected: Option<Type>) -> R {
-        self.fallback.walkercall += self.engine_resolved as u64;
+    pub(crate) fn call_func_walk(
+        &mut self,
+        f: &Rc<FuncDef>,
+        args: Vec<Value>,
+        self_val: Option<Value>,
+        targs: &[Type],
+        expected: Option<Type>,
+    ) -> R {
+        self.walked.calls += self.engine_resolved as u64;
         if f.decorators.iter().any(|d| d.name == "durable") {
             return self.call_durable(f, args, self_val, targs, expected); // journaled steps (ADR-0021 E4), tree-walked
         }
@@ -1115,12 +1173,14 @@ impl Interpreter {
         let args = self.eval_args(arguments, user.as_ref(), true)?;
         self.mark(loc);
         self.type_hint = type_args.and_then(|t| t.first().cloned());
-        if method == "into" && self.type_hint.is_none() {
-            // `let e: AppErr = x.into()`: the declared type picks the `From` impl
+        if matches!(method, "into" | "sum") && self.type_hint.is_none() {
+            // `let e: AppErr = x.into()`: the declared type picks the `From` impl; `let s: f32 = xs.iter().sum()`:
+            // the declared type is the sum's width, which an empty sum (-0.0) has no element to tell
             self.type_hint = self.take_expected(whole);
         }
         if let Some(f) = user {
             self.prepare_arg_moves(&f, arguments, 0);
+            self.prepare_recv_move(&f, object);
             return self.call_user_method(&f, recv, place, args);
         }
         let r = self.call_builtin_method(recv, place, method, args)?;

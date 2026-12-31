@@ -1,9 +1,11 @@
 //! Free functions, associated functions of builtin types, constants, and native `std` modules
 //! (`std::fs`, `std::env`, `std::process`, `std::io`, `std::time`, `std::mem`, `std::cmp`).
 
+use super::core_value::{core_arg, core_value};
 use super::*;
 use crate::interpreter::error::Ctl;
 use crate::interpreter::error::{ErrorKind, RuntimeError};
+use crate::interpreter::strings_core;
 use std::collections::BTreeMap;
 
 fn call(it: &mut Interpreter, f: &Value, args: Vec<Value>) -> R {
@@ -221,8 +223,7 @@ pub fn register(r: &mut Registry) {
     // a sandboxed test/REPL session has a private scratch directory (ADR-0021); everyone else gets the system one
     r.func("env::temp_dir", |it, _| {
         Ok(Value::str(
-            it.scratch_dir()
-                .unwrap_or_else(crate::interpreter::caps::system_temp_dir)
+            crate::ir::effect_facts::grant::temp_dir(it.cap_grant())
                 .to_string_lossy()
                 .to_string(),
         ))
@@ -304,6 +305,7 @@ pub fn register(r: &mut Registry) {
             Err(e) => io_err(e),
         })
     });
+    register_io_free_fns(r);
     r.pure(Kind::Struct, "read_line", |it, v, a| {
         if !matches!(v, Value::Struct(s) if &*s.name == "Stdin") {
             return Err(semantic("`read_line` is only available on stdin"));
@@ -377,14 +379,22 @@ fn register_std_modules(r: &mut Registry) {
     r.func("strings::to_lower", |_, a| Ok(Value::str(arg_str(&a, 0, "to_lower")?.to_lowercase())));
     r.func("strings::trim", |_, a| Ok(Value::str(arg_str(&a, 0, "trim")?.trim())));
     r.func("strings::len", |_, a| Ok(Value::usize(arg_str(&a, 0, "len")?.len())));
-    r.func("strings::char_count", |_, a| Ok(Value::usize(arg_str(&a, 0, "char_count")?.chars().count())));
+    r.func("strings::char_count", |_, a| Ok(core_value(strings_core::char_count(&arg_str(&a, 0, "char_count")?))));
     r.func("strings::contains", |_, a| Ok(Value::Bool(arg_str(&a, 0, "contains")?.contains(&**arg_str(&a, 1, "contains")?))));
     r.func("strings::starts_with", |_, a| Ok(Value::Bool(arg_str(&a, 0, "starts_with")?.starts_with(&**arg_str(&a, 1, "starts_with")?))));
     r.func("strings::ends_with", |_, a| Ok(Value::Bool(arg_str(&a, 0, "ends_with")?.ends_with(&**arg_str(&a, 1, "ends_with")?))));
     r.func("strings::replace", |_, a| {
         Ok(Value::str(arg_str(&a, 0, "replace")?.replace(&**arg_str(&a, 1, "replace")?, &arg_str(&a, 2, "replace")?)))
     });
-    r.func("strings::repeat", |_, a| Ok(Value::str(arg_str(&a, 0, "repeat")?.repeat(arg_usize(&a, 1, "repeat")?))));
+    r.func("strings::repeat", |it, a| Ok(core_value(strings_core::repeat(&arg_str(&a, 0, "repeat")?, core_arg::<usize>(it, &a, 1, "repeat")?))));
+    r.func("strings::replacen", |it, a| {
+        Ok(core_value(strings_core::replacen(
+            &arg_str(&a, 0, "replacen")?,
+            &arg_str(&a, 1, "replacen")?,
+            &arg_str(&a, 2, "replacen")?,
+            core_arg::<usize>(it, &a, 3, "replacen")?,
+        )))
+    });
     r.func("strings::split", |_, a| {
         let s = arg_str(&a, 0, "split")?;
         let sep = arg_str(&a, 1, "split")?;
@@ -569,4 +579,139 @@ pub fn assoc_numeric(it: &mut Interpreter, path: &str, args: &[Value]) -> Option
         ("Option", "default") => Some(Ok(Value::none())),
         _ => None,
     }
+}
+
+/// Which standard stream a handle value names (`io::stdout()`, `io::stderr()`, `io::stdin()`, `io::stdin().lock()`).
+fn std_stream(v: &Value) -> Option<&'static str> {
+    match v {
+        Value::Struct(s) => match &*s.name {
+            "Stdout" => Some("Stdout"),
+            "Stderr" => Some("Stderr"),
+            "Stdin" => Some("Stdin"),
+            "StdinLock" => Some("StdinLock"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The free functions of `windjammer_runtime::io` that print, write to a stream handle or read a whole stream.
+/// Handles are the standard streams only: files are not interpreter values, so `buf_reader` and `buf_writer`
+/// (which take a `File`) stay compiled-only.
+fn register_io_free_fns(r: &mut Registry) {
+    r.func("io::print", |it, a| {
+        it.write_out(&arg_str(&a, 0, "io::print")?);
+        Ok(Value::Unit)
+    });
+    r.func("io::println", |it, a| {
+        let s = arg_str(&a, 0, "io::println")?;
+        it.write_out(&s);
+        it.write_out("\n");
+        Ok(Value::Unit)
+    });
+    r.func("io::eprint", |it, a| {
+        it.write_err(&arg_str(&a, 0, "io::eprint")?);
+        Ok(Value::Unit)
+    });
+    r.func("io::eprintln", |it, a| {
+        let s = arg_str(&a, 0, "io::eprintln")?;
+        it.write_err(&s);
+        it.write_err("\n");
+        Ok(Value::Unit)
+    });
+    r.func("io::stdout", |_, _| Ok(strukt("Stdout", vec![])));
+    r.func("io::stderr", |_, _| Ok(strukt("Stderr", vec![])));
+    // OBSERVED: the port records it and replay answers from the log. Captured output is never a terminal.
+    r.func("io::is_terminal", |it, _| {
+        use std::io::IsTerminal;
+        Ok(Value::Bool(
+            !it.capture_output && std::io::stdout().is_terminal(),
+        ))
+    });
+    fn put(it: &mut Interpreter, w: &Value, b: &[u8], what: &str) -> R<Value> {
+        match std_stream(w) {
+            Some("Stdout") => it.write_out_bytes(b),
+            Some("Stderr") => it.write_err_bytes(b),
+            _ => {
+                return Err(semantic(format!(
+                    "`{what}` writes to io::stdout() or io::stderr() in the interpreter"
+                )))
+            }
+        }
+        Ok(Value::ok(Value::Unit))
+    }
+    r.func("io::write_str", |it, a| {
+        let s = arg_str(&a, 1, "io::write_str")?;
+        put(
+            it,
+            &arg(&a, 0, "io::write_str")?,
+            s.as_bytes(),
+            "io::write_str",
+        )
+    });
+    r.func("io::write_all", |it, a| {
+        let items = it.to_items(arg(&a, 1, "io::write_all")?)?;
+        let bytes: Vec<u8> = items
+            .iter()
+            .map(|v| {
+                let n = arg_int(std::slice::from_ref(v), 0, "io::write_all")?;
+                u8::try_from(n).map_err(|_| {
+                    semantic(format!("`io::write_all` takes bytes (0..=255), found {n}"))
+                })
+            })
+            .collect::<R<_>>()?;
+        put(it, &arg(&a, 0, "io::write_all")?, &bytes, "io::write_all")
+    });
+    r.func("io::flush", |it, a| {
+        match std_stream(&arg(&a, 0, "io::flush")?) {
+            Some("Stdout") => it.flush(),
+            Some(_) => {}
+            None => {
+                return Err(semantic(
+                    "`io::flush` flushes io::stdout() or io::stderr() in the interpreter",
+                ))
+            }
+        }
+        Ok(Value::ok(Value::Unit))
+    });
+    r.pure(Kind::Struct, "lock", |_, v, _| {
+        if std_stream(v) != Some("Stdin") {
+            return Err(semantic("`lock` is only available on stdin"));
+        }
+        Ok(strukt("StdinLock", vec![]))
+    });
+    r.func("io::read_all", |_, a| {
+        use std::io::Read;
+        if !matches!(
+            std_stream(&arg(&a, 0, "io::read_all")?),
+            Some("Stdin" | "StdinLock")
+        ) {
+            return Err(semantic(
+                "`io::read_all` reads io::stdin() in the interpreter",
+            ));
+        }
+        let mut buf = Vec::new();
+        Ok(match std::io::stdin().read_to_end(&mut buf) {
+            Ok(_) => Value::ok(Value::vec(
+                buf.into_iter().map(|b| Value::int(b as i128)).collect(),
+            )),
+            Err(e) => io_err(e),
+        })
+    });
+    r.func("io::read_lines", |_, a| {
+        use std::io::BufRead;
+        // the runtime takes a `BufRead`: `Stdin` itself is not one, its lock is
+        if std_stream(&arg(&a, 0, "io::read_lines")?) != Some("StdinLock") {
+            return Err(semantic(
+                "`io::read_lines` needs a buffered reader: pass `io::stdin().lock()`",
+            ));
+        }
+        let lines = std::io::stdin()
+            .lock()
+            .lines()
+            .map_while(Result::ok)
+            .map(Value::str)
+            .collect();
+        Ok(Value::vec(lines))
+    });
 }

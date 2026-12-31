@@ -4,7 +4,8 @@
 //! looked up next to the importing file, then in the project root (and its `src/`).
 
 use super::engine::*;
-use super::error::{ErrorKind, RuntimeError};
+use super::error::{semantic, Ctl, ErrorKind, RuntimeError};
+use crate::module_system::project;
 use crate::parser::Program;
 use std::path::{Path, PathBuf};
 
@@ -43,7 +44,6 @@ pub fn parse_source_renaming(
 
 /// The files of the program whose entry is `entry` (entry first), with their module paths.
 pub fn program_files(entry: &Path, share: Option<&super::parse_share::ParseShare>) -> Result<Vec<super::project::LoadedFile>, RuntimeError> {
-    use crate::module_system::project;
     let project_root = project::find_manifest_dir(entry);
     if !project::is_crate_root_entry(entry) {
         return super::project::script_sources(entry, share);
@@ -72,7 +72,7 @@ pub fn test_program_files(file: &Path, share: Option<&super::parse_share::ParseS
 
 /// The library name the package of `entry` is imported by (`module_system::project::own_lib_name`).
 fn own_crate_of(entry: &Path) -> Option<String> {
-    crate::module_system::project::find_manifest_dir(entry).and_then(|root| crate::module_system::project::own_lib_name(&root))
+    project::find_manifest_dir(entry).and_then(|root| project::own_lib_name(&root))
 }
 
 impl Interpreter {
@@ -99,6 +99,102 @@ impl Interpreter {
         self.own_crate = own_crate_of(&entry);
         self.load_sources_in(files, deps.windjammer, deps.rust, &deps.packages)?;
         Ok(module_path)
+    }
+
+    /// The module the first name of a path stands for in `module`, when it is one of the caller's own package: a `mod` or
+    /// a `use`, seen through the overlay of a function-body `use`. A dependency's or a std module is `None`.
+    fn own_child(&self, module: usize, name: &str) -> Option<usize> {
+        let mut at = Some(module);
+        while let Some(m) = at {
+            let imported = || match self.modules[m].imports.get(name) {
+                Some(Import::Module(i) | Import::Both(i, ..)) => Some(*i),
+                _ => None,
+            };
+            if let Some(found) = self.modules[m].children.get(name).copied().or_else(imported) {
+                return (self.crate_root_module(found) == self.crate_root_module(module)).then_some(found);
+            }
+            at = self.modules[m].fallback;
+        }
+        None
+    }
+
+    /// `module` as a path from its package's root: `crate`, `crate::math::vec3`.
+    fn own_module_path(&self, module: usize) -> String {
+        let base = |mut m: usize| {
+            while let Some(f) = self.modules[m].fallback {
+                m = f;
+            }
+            m
+        };
+        let (root, mut at, mut names) = (self.crate_root_module(module), base(module), Vec::new());
+        while at != root {
+            names.push(self.modules[at].name.as_str());
+            let Some(parent) = self.modules[at].parent else { break };
+            at = base(parent);
+        }
+        names.push("crate");
+        names.reverse();
+        names.join("::")
+    }
+
+    /// The error for a call by a path into the caller's own package that nothing declares, in any spelling: `crate::a::f`,
+    /// `app::a::f` in package `app`, `a::f` after `use crate::a`, `self::f`, `super::f`. It is a name that does not exist,
+    /// with the code of the compiled build, not a feature the interpreter lacks: WJ0002 for a function a module of the
+    /// package doesn't have, WJ0006 for a module or type nobody declares. A file with no `wj.toml` above it is a loose
+    /// script, whose `crate::` names no package, and is told so. `None`: the path is not one of these, or it names
+    /// hand-written Rust of the package, which exists.
+    pub(crate) fn unresolved_own_path(&self, path: &str) -> Option<Ctl> {
+        let module = self.scope.module;
+        let root = self.crate_root_module(module);
+        let own_name = self.crate_name_of(module);
+        let (head, item) = path.split_once("::")?;
+        let mut rest: Vec<&str> = item.split("::").collect();
+        // a module called like its package is that module: `math::f` in package `math`
+        let named = self.own_child(module, head);
+        let from_root = head == "crate" || (named.is_none() && own_name.as_deref() == Some(head));
+        let mut at = match head {
+            _ if from_root => root,
+            "self" => module,
+            "super" => self.modules[module].parent.unwrap_or(root),
+            _ => named?,
+        };
+        let package = project::find_manifest_dir(&self.modules[root].file);
+        if from_root && package.is_none() {
+            return Some(semantic(format!(
+                "`crate::{item}` cannot be resolved (WJ0006): this file is not in a package (no wj.toml in or above its directory), so `crate::` names only this script and the files beside it; add a wj.toml at the package root"
+            )));
+        }
+        while rest.len() > 1 {
+            let next = match rest[0] {
+                "self" => Some(at),
+                "super" => self.modules[at].parent,
+                name => self.own_child(at, name),
+            };
+            let Some(next) = next else { break };
+            at = next;
+            rest.remove(0);
+        }
+        let owner = self.own_module_path(at);
+        if let [function] = rest[..] {
+            return Some(semantic(format!("cannot find function `{function}` in `{owner}` (WJ0002)")));
+        }
+        if at == root && package.as_ref().is_some_and(|p| crate::package::own_rust::is_rust_module(p, rest[0])) {
+            return None;
+        }
+        let holder = match (package, own_name) {
+            (Some(_), Some(n)) => format!("package `{n}`"),
+            (Some(_), None) => "this package".to_string(),
+            (None, _) => "this script".to_string(),
+        };
+        Some(semantic(format!("`{owner}::{}` cannot be resolved (WJ0006): {holder} has no item by that path", rest.join("::"))))
+    }
+
+    /// `unresolved_own_path` for an imported path. The import of the caller's own package arrives by its name (`app::a::f`),
+    /// which is the package even where a module has that name too.
+    pub(crate) fn unresolved_own_import(&self, path: &str) -> Option<Ctl> {
+        let own_name = self.crate_name_of(self.scope.module);
+        let item = own_name.and_then(|own| path.strip_prefix(&own)?.strip_prefix("::"));
+        item.map_or_else(|| self.unresolved_own_path(path), |item| self.unresolved_own_path(&format!("crate::{item}")))
     }
 
     fn module_search_dirs(&self, from: usize) -> Vec<PathBuf> {
@@ -261,9 +357,6 @@ impl Interpreter {
                 }
             } else {
                 // an item inside `cur`
-                if !last {
-                    // e.g. `use Enum::Variant` or type path; keep as item import of the type
-                }
                 if last {
                     let local = alias.map(|s| s.to_string()).unwrap_or(seg.clone());
                     if i == start && cur == module && local == seg {
@@ -273,12 +366,27 @@ impl Interpreter {
                     } else {
                         self.modules[module].imports.insert(local, Import::Item(cur, seg));
                     }
-                }
-                if !last {
-                    // `use Color::Red`: import the variant name as an item path
+                } else {
+                    // `use Color::Red`: the variant by its declaration, the enum `Color` names in `cur` before this
+                    // import binds anything (a path re-read later could reach the import itself: `use C::C`); an
+                    // item path only when no registered enum answers (a top-level `use` above its `enum`)
                     let full = segs[i..].join("::");
-                    let local = alias.map(|s| s.to_string()).unwrap_or(segs.last().unwrap().clone());
-                    self.modules[module].imports.insert(local, Import::Item(cur, full));
+                    let local = alias
+                        .map(|s| s.to_string())
+                        .unwrap_or(segs.last().unwrap().clone());
+                    let key = self.type_key(cur, &seg).to_string();
+                    let variant = match &segs[i + 1..] {
+                        [v] => self
+                            .enums
+                            .get(&key)
+                            .and_then(|en| en.variants.iter().position(|d| d.name == v.as_str())),
+                        _ => None,
+                    };
+                    let imp = match variant {
+                        Some(idx) => Import::Variant(key, idx),
+                        None => Import::Item(cur, full),
+                    };
+                    self.modules[module].imports.insert(local, imp);
                 }
                 break;
             }
@@ -342,5 +450,35 @@ impl Interpreter {
         };
         self.scope.module = m;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interpreter::value::Value;
+
+    /// One syntax tree registered in two modules that import different functions under one name: a call site belongs to
+    /// the module it runs in, whichever of them warmed the call cache.
+    #[test]
+    fn a_call_site_shared_by_two_modules_keeps_each_modules_import() {
+        let defs = "mod a { pub fn f() -> int { 1 } }\nmod b { pub fn f() -> int { 2 } }\nmod x { use crate::a::f }\nmod y { use crate::b::f }\nfn main() {}\n";
+        let mut it = Interpreter::new_capturing();
+        let defs = it.retain_program(parse_source(defs, "defs.wj").expect("parses"));
+        let body =
+            it.retain_program(parse_source("fn go() -> int { f() }\n", "body.wj").expect("parses"));
+        it.load_program(0, defs).expect("loads");
+        let (x, y) = (it.modules[0].children["x"], it.modules[0].children["y"]);
+        for m in [x, y] {
+            it.register_items(m, &body.items).expect("registers");
+        }
+        let mut go = |m: usize| {
+            let f = it.modules[m].funcs["go"].clone();
+            match it.call_func(&f, vec![], None) {
+                Ok(Value::Int(n, _)) => n,
+                _ => panic!("an integer"),
+            }
+        };
+        assert_eq!([go(x), go(y), go(x), go(y)], [1, 2, 1, 2]);
     }
 }

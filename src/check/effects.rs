@@ -176,7 +176,10 @@ pub fn run(
     let inputs = built_inputs(root, parsed);
     let a = analyze_project(root, inputs, false);
     for (code, m) in &a.manifest_errors {
-        out.push(Diagnostic::error(code, m.clone()).with_help("fix wj.toml [capabilities] / [policy] / .wj-capabilities.lock"));
+        out.push(
+            Diagnostic::error(code, m.clone())
+                .with_help("fix wj.toml [capabilities] / [policy] / [run] / .wj-capabilities.lock"),
+        );
     }
     let (r, facts) = (&a.resolved, &a.facts);
     let span_for = |loc: &Option<Location>, word: &str| -> Option<Span> {
