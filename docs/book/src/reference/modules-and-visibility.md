@@ -94,3 +94,8 @@ URL; its public items appear under its name. See [wj.toml](wj-toml.md) for the m
 
 `use std::collections::HashMap`, `use std::fs`, `use std::json` and the rest are listed on the [standard library](std.md)
 page, generated from the sources.
+
+A std name you import and a name of your own cannot share a scope. `use std::math::sqrt` beside your own `sqrt`, declared
+in the module or imported from another one, is the error WJ0216 in every engine. Rename one of the two, for example with
+`use std::math::sqrt as root`. A std name you do not import is free for your own use, and a `let` or a parameter shadows
+an imported name.

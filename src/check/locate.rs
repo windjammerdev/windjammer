@@ -202,6 +202,22 @@ impl<'a> Locator<'a> {
             .or_else(|| self.word(loc, word))
     }
 
+    /// Span of `name` in its own declaration (`<kw> <name>`, at any depth). An item is located where it ends, so this is
+    /// the last such declaration before `loc`: never a use of the name in the item's body, and never an import above it.
+    pub fn declared_name(&self, loc: &SourceLocation, kw: &str, name: &str) -> Option<Span> {
+        let text = self.ix.text();
+        let before = text.get(..self.offset(loc)?.min(text.len()))?;
+        let declares = |at: usize| {
+            let head = text[..written_start(text.as_bytes(), at)].trim_end();
+            let head = head.strip_suffix(" mut").map_or(head, str::trim_end);
+            self.word_here(at, name)
+                && head.ends_with(kw)
+                && whole_word_at(text, head.len() - kw.len(), kw)
+        };
+        let (at, _) = before.rmatch_indices(name).find(|(at, _)| declares(*at))?;
+        Some(self.name_span(at, name))
+    }
+
     /// Span of the name in the `nth` top-level (column 0) declaration `<kw> <name>`, optionally
     /// preceded by `pub` / `async`.
     pub fn top_level_decl(&self, kw: &str, name: &str, nth: usize) -> Option<Span> {

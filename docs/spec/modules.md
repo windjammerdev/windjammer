@@ -27,7 +27,7 @@ Output:
 
 ## use declarations
 
-**SPEC-MOD-002** `use a::b::c` brings `c` into scope under its own name; `use a::b::{c, d}` imports several; `use a::b::c as e` renames.
+**SPEC-MOD-002** `use a::b::c` brings `c` into scope under its own name; `use a::b::{c, d}` imports several; `use a::b::c as e` renames. A std name imported by name (`use std::math::sqrt`) and a name of the program's own, declared in the module or imported from another one, are not in scope under one name: that is the compile error WJ0216, also when the import is in a function body. Rename one of the two (`use std::math::sqrt as root`). A std name that is not imported does not clash, a `let` or a parameter shadows an imported name, and a std module and a function may share a name.
 
 <!-- example: tests/spec/modules/SPEC-MOD-002.wj -->
 ```windjammer

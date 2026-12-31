@@ -37,6 +37,8 @@ pub(crate) use semantic::visit;
 pub mod watch;
 pub mod widths;
 
+mod import_clash;
+
 use crate::diagnostics::{Diagnostic, Report};
 use anyhow::Result;
 use std::collections::HashMap;
