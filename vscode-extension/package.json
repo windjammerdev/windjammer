@@ -47,7 +47,7 @@
     "grammars": [
       {
         "language": "windjammer",
-        "scopeName": "source.windjammer",
+        "scopeName": "source.wj",
         "path": "./syntaxes/windjammer.tmLanguage.json"
       }
     ],

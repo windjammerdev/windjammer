@@ -1,0 +1,31 @@
+// Two modules import different functions under one name: each module's calls run its own. (Interpreter only: the
+// compiled build does not write a `use` inside an inline module yet.)
+mod twice {
+    pub fn f(n: int) -> int { n * 2 }
+}
+
+mod plus {
+    pub fn f(n: int) -> int { n + 9 }
+}
+
+mod left {
+    use crate::twice::f
+
+    pub fn go(n: int) -> int { f(n) }
+}
+
+mod right {
+    use crate::plus::f
+
+    pub fn go(n: int) -> int { f(n) }
+}
+
+fn main() {
+    let mut s = 0
+    let mut i = 0
+    while i < 3000 {
+        s += left::go(i) - right::go(i)
+        i += 1
+    }
+    println("${s} ${left::go(4)} ${right::go(4)}")
+}
