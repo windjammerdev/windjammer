@@ -67,6 +67,56 @@ impl<'ast> CodeGenerator<'ast> {
         registries.filter(|r| r.key_holds_method(name)).find_map(|r| r.imported_free_function(path)).map(|(key, _)| key)
     }
 
+    /// The free function a call names through this file's `use` declarations, as its registry key and signature: the
+    /// one decision that type inference, the module-boundary check and call-site coercion all read (C3 identity by
+    /// declaration, never a search by bare name).
+    /// - `f(..)` after `use dep::m::f` (or `use dep::m::g as f`), unless a binding named `f` shadows the import;
+    /// - `m::f(..)` after `use dep::m` (or `use dep::m as n`, then `n::f(..)`), when the dependency declares no type
+    ///   named `m`: `Index::new(..)` after `use dep::m::Index` names an associated function, never a free `dep::new`.
+    ///
+    /// `None` for anything else, including a path that goes more than one segment past the import.
+    pub(crate) fn imported_callee(
+        &self,
+        name: &str,
+    ) -> Option<(String, &crate::analyzer::FunctionSignature)> {
+        let path = match name.split_once("::") {
+            None if self.binding_shadows_item(name) => return None,
+            None => self.imported_fn_names.get(name)?.clone(),
+            Some((head, rest)) => {
+                let module = self.imported_fn_names.get(head)?;
+                if rest.contains("::") || !self.import_names_dependency_module(module) {
+                    return None;
+                }
+                format!("{module}::{rest}")
+            }
+        };
+        std::iter::once(&self.signature_registry)
+            .chain(self.global_signature_registry.as_deref())
+            .find_map(|r| r.imported_free_function(&path))
+    }
+
+    /// The registry key of [`Self::imported_callee`].
+    pub(crate) fn imported_callee_key(&self, name: &str) -> Option<String> {
+        self.imported_callee(name).map(|(key, _)| key)
+    }
+
+    /// True when the `use` path `dep::m` names a module of a dependency crate: the dependency's published type list
+    /// exists and declares no type `m`. Without that list the path is not resolved (fail closed).
+    fn import_names_dependency_module(&self, path: &str) -> bool {
+        let (Some((krate, _)), Some((_, leaf))) = (path.split_once("::"), path.rsplit_once("::"))
+        else {
+            return false;
+        };
+        if !self.idiom.dependency_crates.contains(krate) {
+            return false;
+        }
+        let answers: Vec<bool> = std::iter::once(&self.signature_registry)
+            .chain(self.global_signature_registry.as_deref())
+            .filter_map(|r| r.dependency_declares_type(krate, leaf))
+            .collect();
+        !answers.is_empty() && !answers.contains(&true)
+    }
+
     /// The resolver's definition path for this callee expression (`a::take`, `Counter::new`).
     pub(crate) fn resolved_callee_path(&self, callee: &Expression<'_>) -> Option<&str> {
         self.call_targets.get(&(callee as *const Expression<'_> as usize)).map(String::as_str)
@@ -89,10 +139,16 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         if callee_name.contains("::") {
-            let same_crate = self.same_crate_callee_key(callee_name).filter(|k| !callee_name.starts_with("crate::") && k.contains("::"));
-            if let Some(key) = same_crate {
+            let same_crate = self
+                .same_crate_callee_key(callee_name)
+                .filter(|k| !callee_name.starts_with("crate::") && k.contains("::"));
+            if let Some(key) = same_crate.or_else(|| self.imported_callee_key(callee_name)) {
                 return std::borrow::Cow::Owned(key);
             }
+            return std::borrow::Cow::Borrowed(callee_name);
+        }
+        if self.binding_shadows_item(callee_name) {
+            // A parameter, local, match binding or closure parameter is the callee: no module or import names it.
             return std::borrow::Cow::Borrowed(callee_name);
         }
         // Lexical scope (C3): inside `mod m`, bare `f` is `m::f` when `m` defines it.
@@ -115,7 +171,8 @@ impl<'ast> CodeGenerator<'ast> {
     /// Shared-borrow slot at a plain call `f(..)` whose signature codegen resolved (`resolved`). The name-keyed
     /// lookups ([`Self::preregistered_free_call_arg_expects_borrow`], [`Self::callee_arg_expects_shared_borrow_at_call`])
     /// read the wrong formals in two cases, where the resolved signature decides instead:
-    /// - `f` is a parameter or local (`accept: fn(int) -> bool`): it shadows every function named `f`;
+    /// - `f` is a binding (`accept: fn(int) -> bool`, a local, a match binding or a closure parameter): it shadows
+    ///   every function named `f` ([`Self::binding_shadows_item`]);
     /// - the bare registry key `f` holds a method of the same name (a trait's `list_items(self, ..)`) while
     ///   the call resolved to a free function.
     pub(in crate::codegen::rust) fn free_call_arg_expects_shared_borrow(
@@ -124,11 +181,7 @@ impl<'ast> CodeGenerator<'ast> {
         resolved: Option<&crate::analyzer::FunctionSignature>,
         arg_index: usize,
     ) -> bool {
-        let bare = !callee.contains("::");
-        let shadowed = bare
-            && (self.current_function_params.iter().any(|p| p.name == callee)
-                || self.local_variable_scopes.iter().any(|s| s.contains(callee)));
-        if shadowed {
+        if self.binding_shadows_item(callee) {
             return resolved.is_some_and(|sig| self.ir_sig_arg_expects_shared_borrow(sig, arg_index));
         }
         match resolved.filter(|_| self.imported_free_function_key(callee, resolved).is_some()) {

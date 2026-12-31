@@ -224,11 +224,16 @@ impl<'ast> CodeGenerator<'ast> {
                 ),
             )
         {
-            let has_exact_module_sig = registry.get_signature(callee_name).is_some()
-                || self
-                    .global_signature_registry
-                    .as_ref()
-                    .is_some_and(|g| g.get_signature(callee_name).is_some());
+            // `m::f(..)` after `use dep::m` names the dependency's `dep::f`: the key the shared callee resolver
+            // (`signature_lookup_callee_name`) gives, which every later lookup of this call reads too.
+            let lookup_key = self.signature_lookup_callee_name(callee_name);
+            let has_exact_module_sig = [callee_name, lookup_key.as_ref()].into_iter().any(|key| {
+                registry.get_signature(key).is_some()
+                    || self
+                        .global_signature_registry
+                        .as_ref()
+                        .is_some_and(|g| g.get_signature(key).is_some())
+            });
             let has_inline_simple_sig = self.inline_module_qualified_call(callee_name)
                 && (registry.get_signature(method_simple).is_some()
                     || self

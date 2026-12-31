@@ -218,6 +218,12 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// The signature of the free function a call names through this file's `use` declaration
+    /// ([`Self::imported_callee`], the one import resolver).
+    pub(crate) fn imported_callee_signature(&self, name: &str) -> Option<&FunctionSignature> {
+        self.imported_callee(name).map(|(_, sig)| sig)
+    }
+
     pub(crate) fn find_method_on_receiver_with_global(
         &self,
         type_name: &str,
