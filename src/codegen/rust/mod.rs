@@ -92,6 +92,7 @@ pub mod literals;
 pub mod loop_statement_generation;
 pub mod macro_and_string_generation;
 pub mod macro_conversion;
+mod map_index_writes;
 mod match_arm_tuple_slots;
 mod match_binding_type_inference;
 pub mod match_scrutinee_borrow;
