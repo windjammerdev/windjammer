@@ -239,6 +239,23 @@ pub fn manifest_dependency_names(root: &Path) -> std::collections::HashSet<Strin
     out
 }
 
+// ---- manifest text: the one form a path and a string take in every TOML line the compiler writes ----
+
+/// Sanitize a path for use in TOML string values:
+/// - Strip Windows extended-length prefix (\\?\)
+/// - Convert backslashes to forward slashes (valid in Cargo.toml on all platforms)
+pub(crate) fn sanitize_path_for_toml(path: &Path) -> String {
+    let s = path.display().to_string();
+    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    s.replace('\\', "/")
+}
+
+/// A string as TOML text (quoted and escaped): the one writer for every string value that lands in a generated or
+/// suggested manifest line.
+pub(crate) fn toml_str(s: &str) -> String {
+    toml::Value::String(s.to_string()).to_string()
+}
+
 // ---- generated manifests: provenance shared by the manifest writers, eject and the dependency checks ----
 
 /// The first line of every manifest the compiler writes (`wj eject` strips it): the one spelling that the writers,

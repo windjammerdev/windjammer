@@ -14,6 +14,12 @@
 //   wj run scripts/wj/target_tiers.wj table       regenerate docs/TARGET_TIERS.md from the recorded results
 //   wj run scripts/wj/target_tiers.wj --selftest  the judge and the table generator against planted inputs
 //
+// What a program has to print is what the interpreter prints: it runs each program once and every other backend is compared
+// with that run (exit status and output, the output before a panic too). The interpreter answers to the expectation typed in
+// the program's header (the `EXPECTED OUTPUT` block, the spec's `// expect:` lines); where it does not match, the header stays
+// the expectation, so a mistake of the interpreter is its own failing row and no one else's. A conformance program without an
+// `EXPECTED OUTPUT` block says `// reference: interpreter`.
+//
 // Result per program: `pass`, `fail` (built, wrong output or status), `build` (wj or the toolchain rejected it),
 // `not-run` (no toolchain here). Tier 1 = every program passes on a backend; Tier 2 = experimental, the failing list is exact.
 use std::env
@@ -36,6 +42,26 @@ struct Program {
     expect: Vec<string>,
     expect_error: string,
     expect_exit: int,
+    // the header holds an expectation written without the interpreter
+    written: bool,
+    // `// reference: interpreter`: the interpreter's output is the only expectation ("" without the line)
+    reference: string,
+    // `// allow: EFFECT=RESOURCE`: grants for the interpreter, which refuses an effect nobody granted (compiled programs have no gate)
+    allow: Vec<string>,
+}
+
+// one finished run
+struct Ran {
+    status: int,
+    stdout: string,
+    stderr: string,
+}
+
+// what a backend is compared with, and why it is not the interpreter's run when it is not
+struct Reference {
+    status: int,
+    stdout: string,
+    not_interpreter: string,
 }
 
 struct Row {
@@ -131,10 +157,12 @@ fn collect(dir: string, out: Vec<string>) -> Vec<string> {
         Ok(entries) => {
             let mut names: Vec<string> = Vec::new()
             for e in entries {
-                names.push(e.path())
+                names.push(e.name())
             }
             names.sort()
-            for p in names {
+            for n in names {
+                // joined here: `e.path()` is relative or absolute depending on how the script was started
+                let p = "${dir}/${n}"
                 if fs.is_dir(p) {
                     acc = collect(p, acc)
                 } else if strings.ends_with(p, ".wj") {
@@ -150,25 +178,36 @@ fn collect(dir: string, out: Vec<string>) -> Vec<string> {
 // tests/conformance: the `// EXPECTED OUTPUT:` comment block (to the first blank comment line); the program ends with PASSED
 fn conformance_program(root: string, file: string) -> Program {
     let rel = strings.replace(file, "${root}/", "")
-    let mut expect: Vec<string> = Vec::new()
+    let mut p = Program { suite: "conformance", name: strings.replace(rel, ".wj", ""), file: file, mode: "run", expect: Vec::new(), expect_error: "", expect_exit: 0, written: false, reference: "", allow: Vec::new() }
     let mut inside = false
     for line in strings.split_lines(fs.read_to_string(file).unwrap_or("")) {
+        if !strings.starts_with(line, "//") {
+            break
+        }
+        if inside && strings.starts_with(line, "// ") {
+            p.expect.push(line[3..].to_string())
+            continue
+        }
+        inside = strings.starts_with(line, "// EXPECTED OUTPUT:")
         if inside {
-            if !strings.starts_with(line, "// ") {
-                break
-            }
-            expect.push(line[3..].to_string())
-        } else if strings.starts_with(line, "// EXPECTED OUTPUT:") {
-            inside = true
+            p.written = true
+        }
+        match header_value(line, "allow") {
+            Some(v) => { p.allow.push(strings.trim(v)) },
+            None => {},
+        }
+        match header_value(line, "reference") {
+            Some(v) => { p.reference = strings.trim(v) },
+            None => {},
         }
     }
-    Program { suite: "conformance", name: strings.replace(rel, ".wj", ""), file: file, mode: "run", expect: expect, expect_error: "", expect_exit: 0 }
+    p
 }
 
 // tests/spec: the `// expect:` / `// mode:` header; only `run` and `panic` cases have an output to compare
 fn spec_program(root: string, file: string) -> Option<Program> {
     let rel = strings.replace(file, "${root}/", "")
-    let mut p = Program { suite: "spec", name: strings.replace(rel, ".wj", ""), file: file, mode: "run", expect: Vec::new(), expect_error: "", expect_exit: -1 }
+    let mut p = Program { suite: "spec", name: strings.replace(rel, ".wj", ""), file: file, mode: "run", expect: Vec::new(), expect_error: "", expect_exit: -1, written: true, reference: "", allow: Vec::new() }
     let mut comparable = true
     for line in strings.split_lines(fs.read_to_string(file).unwrap_or("")) {
         if !strings.starts_with(line, "//") {
@@ -220,16 +259,71 @@ fn corpus() -> Vec<Program> {
     out
 }
 
-// the judgement of one finished run against the program's expectation: "pass" or "fail"
-fn judge(p: Program, status: int, stdout: string, stderr: string) -> string {
-    let mut ok = status == p.expect_exit
-    if ok && p.mode == "run" {
-        ok = strings.trim_end(stdout) == strings.trim_end(strings.join(p.expect, "\n"))
+// an output as it is compared: trailing whitespace does not count
+fn same_output(a: string, b: string) -> bool {
+    strings.trim_end(a) == strings.trim_end(b)
+}
+
+// a run against the expectation in the program's header: "" when it holds, else what differs
+fn against_header(p: Program, r: Ran) -> string {
+    if r.status != p.expect_exit {
+        return "exit ${r.status} (wanted ${p.expect_exit}): ${first_line(r.stderr)}"
     }
-    if ok && p.mode == "panic" && p.expect_error != "" {
-        ok = strings.contains(stderr, p.expect_error) || strings.contains(stdout, p.expect_error)
+    if p.expect_error != "" && !strings.contains(r.stderr, p.expect_error) && !strings.contains(r.stdout, p.expect_error) {
+        return "the panic message does not contain the expected text"
     }
-    if ok { "pass" } else { "fail" }
+    let wanted = strings.join(p.expect, "\n")
+    if !same_output(r.stdout, wanted) {
+        return mismatch(wanted, r.stdout)
+    }
+    ""
+}
+
+// "" when the header says where the expectation comes from: a written one, or the interpreter alone, and never both
+fn header_problem(p: Program) -> string {
+    if p.reference != "" && p.reference != "interpreter" {
+        return "says `// reference: ${p.reference}`; the only reference a program can name is `interpreter`"
+    }
+    if p.written && p.reference != "" {
+        return "has a written expectation and says `// reference: interpreter`; delete that line"
+    }
+    if !p.written && p.reference == "" {
+        return "has no `// EXPECTED OUTPUT:` block; add one, or `// reference: interpreter` when only the interpreter says what it prints"
+    }
+    ""
+}
+
+// The expectation for the backends, from the interpreter's run. Err: there is none.
+fn reference_of(p: Program, r: Ran) -> Result<Reference, string> {
+    let problem = header_problem(p)
+    if problem != "" {
+        return Err(problem)
+    }
+    if p.written {
+        let why = against_header(p, r)
+        if why != "" {
+            return Ok(Reference { status: p.expect_exit, stdout: strings.join(p.expect, "\n"), not_interpreter: why })
+        }
+    } else if r.status != p.expect_exit {
+        return Err("the interpreter is the only reference and ended with exit ${r.status}: ${first_line(r.stderr)}")
+    } else if strings.trim(r.stdout) == "" {
+        return Err("the interpreter is the only reference and prints nothing, so there is nothing to compare")
+    }
+    Ok(Reference { status: r.status, stdout: r.stdout, not_interpreter: "" })
+}
+
+// a backend's run against the reference: "" when it holds, else what differs
+fn against_reference(p: Program, want: Reference, r: Ran) -> string {
+    if r.status != want.status {
+        return "exit ${r.status} (wanted ${want.status}): ${first_line(r.stderr)}"
+    }
+    if p.expect_error != "" && !strings.contains(r.stderr, p.expect_error) && !strings.contains(r.stdout, p.expect_error) {
+        return "the panic message does not contain the expected text"
+    }
+    if !same_output(r.stdout, want.stdout) {
+        return mismatch(want.stdout, r.stdout)
+    }
+    ""
 }
 
 // the first line of a log that says what went wrong (an `error` line when there is one)
@@ -250,20 +344,18 @@ fn first_line(text: string) -> string {
     first
 }
 
-// where the output first differs from the expectation
-fn mismatch(p: Program, stdout: string) -> string {
+// where an output first differs from the wanted one
+fn mismatch(wanted: string, stdout: string) -> string {
     let got = strings.split_lines(strings.trim_end(stdout))
+    let want = strings.split_lines(strings.trim_end(wanted))
     let mut i = 0
-    while i < p.expect.len() && i < got.len() {
-        if strings.trim_end(got[i]) != strings.trim_end(p.expect[i]) {
-            return "output line ${i + 1}: got `${got[i]}`, wanted `${p.expect[i]}`"
+    while i < want.len() && i < got.len() {
+        if got[i] != want[i] {
+            return "output line ${i + 1}: got `${got[i]}`, wanted `${want[i]}`"
         }
         i += 1
     }
-    if got.len() != p.expect.len() {
-        return "output has ${got.len()} line(s), wanted ${p.expect.len()}"
-    }
-    "output differs"
+    "output has ${got.len()} line(s), wanted ${want.len()}"
 }
 
 fn limited_for(secs: int, cmd: string) -> string {
@@ -275,8 +367,8 @@ fn limited(cmd: string) -> string {
     limited_for(120, cmd)
 }
 
-// build and run one program on one backend; the status token
-fn run_one(wj: string, backend: string, p: Program, scratch: string) -> string {
+// build and run one program on one backend; Err: what the build said
+fn run_one(wj: string, backend: string, p: Program, scratch: string) -> Result<Ran, string> {
     let n = strings.replace(strings.replace(p.name, "/", "_"), ".", "_")
     let dir = "${scratch}/${backend}/${n}"
     let _ = sh("mkdir -p ${quote(dir)}")
@@ -308,29 +400,51 @@ fn run_one(wj: string, backend: string, p: Program, scratch: string) -> string {
         exec = "if [ -f ${quote(dir)}/needs_cargo ]; then CARGO_TARGET_WASM32_WASIP1_RUNNER=wasmtime cargo run --quiet --target wasm32-wasip1 --manifest-path ${quote(out)}/Cargo.toml; else wasmtime run ${quote(dir)}/prog.wasm; fi"
     } else {
         build = "true"
-        exec = "${w} run --interpret --no-lint ${quote(src)}"
+        let mut grants = ""
+        for g in p.allow {
+            grants = grants + " --allow " + quote(g)
+        }
+        exec = "${w} run --interpret --no-lint${grants} ${quote(src)}"
     }
     match sh(limited_for(900, "( " + build + " ) > " + quote(dir) + "/build.log 2>&1")) {
         Ok(r) => {
             if r.status != 0 {
                 let log = fs.read_to_string("${dir}/build.log").unwrap_or("")
-                return "build|${first_line(log)}"
+                return Err(first_line(log))
             }
         },
-        Err(_) => { return "build" },
+        Err(_) => { return Err("the build command did not start") },
     }
     match sh(limited(exec + " < /dev/null")) {
-        Ok(r) => {
-            let verdict = judge(p, r.status, r.stdout, r.stderr)
-            if verdict != "pass" {
-                if r.status == p.expect_exit && p.mode == "run" {
-                    return "${verdict}|${mismatch(p, r.stdout)}"
-                }
-                return "${verdict}|exit ${r.status} (wanted ${p.expect_exit}): ${first_line(r.stderr)}"
+        Ok(r) => Ok(Ran { status: r.status, stdout: r.stdout, stderr: r.stderr }),
+        Err(_) => Err("the program did not start"),
+    }
+}
+
+// The interpreter's run of a program as the reference for the others, or why there is none.
+fn interpret(wj: string, p: Program, scratch: string) -> Result<Reference, string> {
+    match run_one(wj, "interpreter", p, scratch) {
+        Ok(r) => reference_of(p, r),
+        Err(e) => Err(e),
+    }
+}
+
+// (status, detail) of one program on one backend, given its reference
+fn result_of(wj: string, backend: string, p: Program, reference: Result<Reference, string>, scratch: string) -> (string, string) {
+    match reference {
+        Err(e) => ("fail", e),
+        Ok(want) => {
+            if backend == "interpreter" {
+                return (if want.not_interpreter == "" { "pass" } else { "fail" }, want.not_interpreter)
             }
-            verdict
+            match run_one(wj, backend, p, scratch) {
+                Err(e) => ("build", e),
+                Ok(r) => {
+                    let why = against_reference(p, want, r)
+                    (if why == "" { "pass" } else { "fail" }, why)
+                },
+            }
         },
-        Err(_) => { "build" },
     }
 }
 
@@ -464,6 +578,7 @@ fn render(rows: Vec<Row>, ledger: Vec<Entry>, measured: Vec<string>) -> string {
     let mut s = "# Target tiers\n\n"
     s = s + "<!-- generated by scripts/wj/target_tiers.wj from tests/conformance/backend_results.tsv and backend_ledger.tsv; do not edit -->\n\n"
     s = s + "What each backend can run today, measured by the conformance programs (`tests/conformance`) and the spec's run cases (`tests/spec`) ([ADR-0007](adr/0007-target-tiers-conformance.md)).\n"
+    s = s + "A program passes on a backend when it ends and prints as it does interpreted. The interpreter's own row is measured against the expectation written in the program's header; where it differs from that, the header is the expectation for every backend.\n"
     s = s + "**Tier 1**: every program passes, no exception. **Tier 2**: experimental; the programs that fail are listed below, exactly, with the reason. "
     s = s + "`not run`: the toolchain is not installed on the machine that measured; the commands to fill it in are at the end.\n\n"
     s = s + "| Backend | Tier | conformance | spec run cases | failing | not run |\n|---|---|---|---|---|---|\n"
@@ -521,6 +636,12 @@ fn check() -> bool {
     let ratchet = read_ratchet()
     let progs = corpus()
     let mut problems: Vec<string> = Vec::new()
+    for p in progs {
+        let problem = header_problem(p)
+        if problem != "" {
+            problems.push("${p.file} ${problem}")
+        }
+    }
     for b in backends() {
         for p in progs {
             if status_of(rows, b, p.suite, p.name) == "absent" {
@@ -604,6 +725,10 @@ fn write_rows(rows: Vec<Row>, measured: Vec<string>) {
     let _ = fs.write(RESULTS, s)
 }
 
+fn is_selected(p: Program, suite: string, only: string) -> bool {
+    (suite == "" || suite == p.suite) && (only == "" || strings.contains(p.name, only))
+}
+
 fn run_mode(args: Vec<string>) -> bool {
     if args.len() < 3 {
         println("usage: target_tiers.wj run <wj-binary> [--backend NAME]... [--suite conformance|spec] [--only SUBSTR]")
@@ -651,8 +776,26 @@ fn run_mode(args: Vec<string>) -> bool {
         }
         measured.push(m)
         if !keep {
-            measured.pop()
+            let _ = measured.pop()
         }
+    }
+    // every selected program is interpreted once, first: that run is what the other backends are compared with
+    let mut references: Vec<Result<Reference, string>> = Vec::new()
+    for p in progs {
+        if !is_selected(p, suite, only) {
+            references.push(Err("not selected"))
+            continue
+        }
+        let r = interpret(wj, p, scratch)
+        match r {
+            Ok(want) => {
+                if want.not_interpreter != "" {
+                    println("tiers: ${p.suite}/${p.name}: the interpreter does not match the program's header (${want.not_interpreter}); the header stays the expectation")
+                }
+            },
+            Err(e) => println("tiers: ${p.suite}/${p.name}: no reference: ${e}"),
+        }
+        references.push(r)
     }
     let mut rows: Vec<Row> = Vec::new()
     let mut details: Vec<string> = Vec::new()
@@ -665,16 +808,16 @@ fn run_mode(args: Vec<string>) -> bool {
         if ran {
             measured.push("# measured ${b} with ${ident} on ${host}")
         }
-        for p in progs {
+        for i in 0..progs.len() {
+            let p = progs[i]
             let mut status = status_of(old, b, p.suite, p.name)
             if status == "absent" {
                 status = "not-run"
             }
-            let selected = (suite == "" || suite == p.suite) && (only == "" || strings.contains(p.name, only))
-            if ran && selected {
-                let got = strings.split(run_one(wj, b, p, scratch), "|")
-                status = got[0]
-                let detail = if got.len() > 1 { strings.replace(strings.join(got[1..].to_vec(), " "), "\t", " ") } else { "" }
+            if ran && is_selected(p, suite, only) {
+                let (got, why) = result_of(wj, b, p, references[i], scratch)
+                status = got
+                let detail = strings.replace(why, "\t", " ")
                 println("tiers: ${b} ${p.suite}/${p.name}: ${status}")
                 if detail != "" {
                     details.push("${b}\t${p.suite}\t${p.name}\t${detail}")
@@ -701,25 +844,67 @@ fn run_mode(args: Vec<string>) -> bool {
     unledgered == 0
 }
 
+fn ran(status: int, stdout: string, stderr: string) -> Ran {
+    Ran { status: status, stdout: stdout, stderr: stderr }
+}
+
+// the output the backends would be compared with, `none` without a reference
+fn reference_text(p: Program, interpreter: Ran) -> string {
+    match reference_of(p, interpreter) {
+        Ok(want) => want.stdout,
+        Err(_) => "none",
+    }
+}
+
+// what the judge says about a backend's run beside this interpreter run
+fn backend_text(p: Program, interpreter: Ran, backend: Ran) -> string {
+    match reference_of(p, interpreter) {
+        Ok(want) => against_reference(p, want, backend),
+        Err(e) => e,
+    }
+}
+
 fn selftest() -> bool {
-    let p = Program { suite: "conformance", name: "x", file: "x", mode: "run", expect: ["a", "PASSED"], expect_error: "", expect_exit: 0 }
-    let q = Program { suite: "spec", name: "y", file: "y", mode: "panic", expect: Vec::new(), expect_error: "overflow", expect_exit: 101 }
+    let p = Program { suite: "conformance", name: "x", file: "x", mode: "run", expect: ["a", "PASSED"], expect_error: "", expect_exit: 0, written: true, reference: "", allow: Vec::new() }
+    let q = Program { suite: "spec", name: "y", file: "y", mode: "panic", expect: ["seen"], expect_error: "overflow", expect_exit: 101, written: true, reference: "", allow: Vec::new() }
+    let alone = Program { suite: "conformance", name: "z", file: "z", mode: "run", expect: Vec::new(), expect_error: "", expect_exit: 0, written: false, reference: "interpreter", allow: Vec::new() }
+    let mut forgotten = alone
+    forgotten.reference = ""
+    let mut both = p
+    both.reference = "interpreter"
+    let mut other = alone
+    other.reference = "go"
+    let good = ran(0, "a\nPASSED\n", "")
+    let stopped = ran(101, "seen\n", "attempt to add with overflow")
     let mut ok = true
+    // (what is checked, whether it held)
     let judged = [
-        judge(p, 0, "a\nPASSED\n", "") == "pass",
-        judge(p, 0, "a\n", "") == "fail",
-        judge(p, 1, "a\nPASSED\n", "") == "fail",
-        judge(q, 101, "", "attempt to add with overflow") == "pass",
-        judge(q, 101, "", "other") == "fail",
-        judge(q, 0, "", "overflow") == "fail",
+        ("the header accepts its own output", against_header(p, good) == ""),
+        ("the header refuses a missing line", against_header(p, ran(0, "a\n", "")) != ""),
+        ("the header refuses another exit status", against_header(p, ran(1, "a\nPASSED\n", "")) != ""),
+        ("a panic keeps its message", against_header(q, stopped) == "" && against_header(q, ran(101, "seen\n", "other")) != ""),
+        ("a panic has to stop the program", against_header(q, ran(0, "seen\n", "overflow")) != ""),
+        ("the output before a panic counts", against_header(q, ran(101, "other\n", "overflow")) != ""),
+        ("a matching interpreter is the reference", reference_text(p, good) == "a\nPASSED\n"),
+        ("a wrong interpreter leaves the header in place", reference_text(p, ran(0, "b\nPASSED\n", "")) == "a\nPASSED"),
+        ("a refusing interpreter leaves the header in place", reference_text(p, ran(2, "", "unsupported")) == "a\nPASSED"),
+        ("a program can have the interpreter alone", reference_text(alone, ran(0, "7\n", "")) == "7\n"),
+        ("a crash is no reference", reference_text(alone, ran(101, "7\n", "")) == "none"),
+        ("silence is no reference", reference_text(alone, ran(0, "", "")) == "none"),
+        ("a forgotten expectation is reported", reference_text(forgotten, good) == "none" && header_problem(forgotten) != ""),
+        ("two references are reported", reference_text(both, good) == "none"),
+        ("an unknown reference is reported", reference_text(other, good) == "none"),
+        ("a backend that prints the same passes", backend_text(alone, ran(0, "7\n", ""), ran(0, "7\n", "")) == ""),
+        ("a backend that prints another line fails", strings.contains(backend_text(alone, ran(0, "7\n", ""), ran(0, "8\n", "")), "got `8`, wanted `7`")),
+        ("a backend that ends differently fails", backend_text(alone, ran(0, "7\n", ""), ran(1, "7\n", "")) != ""),
+        ("a backend is compared before a panic too", backend_text(q, stopped, ran(101, "", "overflow")) != ""),
+        ("a wrong interpreter fails no right backend", backend_text(p, ran(0, "b\nPASSED\n", ""), good) == ""),
     ]
-    let mut i = 0
-    while i < judged.len() {
-        if !judged[i] {
-            println("tiers selftest: judge check ${i} failed")
+    for (what, held) in judged {
+        if !held {
+            println("tiers selftest: ${what}: does not hold")
             ok = false
         }
-        i += 1
     }
     // the table: a failing row without a ledger entry is shown with the marker, a clean backend is Tier 1, an unmeasured one says so
     let rows = [

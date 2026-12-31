@@ -32,12 +32,13 @@ impl<'ast> CodeGenerator<'ast> {
     /// `TypeName::assoc` return type from the signature registry (Call or MethodCall form).
     /// No method-name heuristics — drives let-binding typing for Borrowed-string coercion.
     fn infer_associated_fn_return_type(&self, type_name: &str, method: &str) -> Option<Type> {
-        if !type_name.starts_with(|c: char| c.is_ascii_uppercase()) {
+        if !crate::type_classification::is_type_path(type_name) {
             return None;
         }
+        let own_name = crate::type_classification::std_type_name(type_name);
         let resolve_self = |ty: &Type| -> Type {
             match ty {
-                Type::Custom(n) if n == "Self" || n == type_name => {
+                Type::Custom(n) if n == "Self" || n == own_name => {
                     if type_name == "String" {
                         Type::String
                     } else {
@@ -392,7 +393,7 @@ impl<'ast> CodeGenerator<'ast> {
                 type_args,
                 ..
             } => {
-                if let Some(t) = self.enumerable_call_type(expr) {
+                if let Some(t) = self.enumerable_call_type(expr).or_else(|| self.declared_turbofish_return(object, method, type_args.as_deref())) {
                     return Some(t); // ADR-0018 enumerable surface (stdlib_surface)
                 }
                 // Explicit turbofish return target: `collect::<Vec<char>>()`, …
@@ -425,11 +426,7 @@ impl<'ast> CodeGenerator<'ast> {
                         return Some(ret);
                     }
                     // Associated functions: `TypeName::assoc()` (may parse as MethodCall).
-                    if module_or_type
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_uppercase())
-                    {
+                    if crate::type_classification::is_type_path(module_or_type) {
                         if let Some(ret) =
                             self.infer_associated_fn_return_type(module_or_type, method)
                         {
@@ -702,11 +699,7 @@ impl<'ast> CodeGenerator<'ast> {
                         }
                     }
                     if let Some((type_name, method)) = name.rsplit_once("::") {
-                        if type_name
-                            .chars()
-                            .next()
-                            .is_some_and(|c| c.is_ascii_uppercase())
-                        {
+                        if crate::type_classification::is_type_path(type_name) {
                             if let Some(ret) =
                                 self.infer_associated_fn_return_type(type_name, method)
                             {
@@ -744,26 +737,23 @@ impl<'ast> CodeGenerator<'ast> {
                 let elem = self.list_item_type(elements.first()?)?;
                 Some(Type::Array(Box::new(elem), elements.len()))
             }
-            // TDD FIX: Macro invocations return known types
-            // format!() always returns String
-            // vec![] returns Vec<T> (but we don't infer T here)
-            Expression::MacroInvocation {
-                name,
-                args,
-                ..
-            } => {
-                match name.as_str() {
-                    "format" => Some(Type::String),
-                    "panic" => None, // Never returns (diverges)
-                    "println" | "print" | "eprintln" | "eprint" => None, // Returns ()
-                    "vec" => {
-                        // `let v = vec![1.0, 2.0]` must register `Vec<Float>` so `v[i]` knows the
-                        // element is Copy and we do not emit `&v[i]` (E0308) or `*&v[i]` (E0614).
-                        let elem_ty = args.first().and_then(|e| self.infer_expression_type(e).or_else(|| self.struct_literal_type(e)));
-                        elem_ty.map(|t| Type::Vec(Box::new(t)))
-                    }
-                    _ => None,
+            // A macro node has the type the built-in it stands for makes: text or a list. The others give no value
+            // (a print, an assertion, `panic`), and a macro of Rust's own says nothing about its type here.
+            Expression::MacroInvocation { name, args, .. } => {
+                let intrinsic = super::intrinsic_lowering::macro_node_intrinsic(name)?;
+                if intrinsic.makes_text() {
+                    return Some(Type::String);
                 }
+                if !intrinsic.makes_list() {
+                    return None;
+                }
+                // `let v = vec![1.0, 2.0]` must register `Vec<Float>` so `v[i]` knows the
+                // element is Copy and we do not emit `&v[i]` (E0308) or `*&v[i]` (E0614).
+                let first = args.first()?;
+                let elem_ty = self
+                    .infer_expression_type(first)
+                    .or_else(|| self.struct_literal_type(first))?;
+                Some(Type::Vec(Box::new(elem_ty)))
             }
             _ => None,
         }
@@ -869,6 +859,18 @@ impl<'ast> CodeGenerator<'ast> {
             1 => Some((**err).clone()),
             _ => None,
         }
+    }
+
+    /// `text.parse::<int>()` is a `Result<int, string>`: the result the declaration gives, with the method's own type
+    /// parameter (`parse<F>(self) -> Result<F, String>`) taken from the turbofish.
+    fn declared_turbofish_return(&self, receiver: &Expression<'ast>, method: &str, type_args: Option<&[Type]>) -> Option<Type> {
+        let [annotated] = type_args? else { return None };
+        let receiver = self.infer_expression_type(receiver)?;
+        let name = crate::ir::stdlib_tables::surface_type_name(Self::peel_references(&receiver))?;
+        let (_, generics, _, ret) = self.core_surface().declared(name, method)?;
+        let [param] = generics.as_slice() else { return None };
+        let bound = std::collections::HashMap::from([(param.clone(), annotated.clone())]);
+        Some(Self::apply_generic_subst(&ret?, &bound))
     }
 
     /// Receivers to try for method return lookup: the type itself, then Deref payloads.
@@ -1101,7 +1103,7 @@ impl<'ast> CodeGenerator<'ast> {
             return !self.expression_type_is_unit(&ty);
         }
         // Built-ins declare their result in the intrinsic registry (`println`, `assert_eq`: `()`).
-        if super::intrinsic_lowering::expression_is_unit_or_diverging_intrinsic(expr) {
+        if self.calls_unit_built_in(expr) {
             return false;
         }
         if self.declared_unit_call(expr) {
@@ -1205,9 +1207,27 @@ impl<'ast> CodeGenerator<'ast> {
 }
 
 impl<'ast> CodeGenerator<'ast> {
-    /// `text[a..b]` on a `string` (the desugared slice form): Rust slices it to a borrowed `&str`.
+    /// A method of a text that the core surface declares to return a view of it (`o.text.trim()`: `&str`).
+    fn is_declared_text_view(&self, e: &Expression) -> bool {
+        let Expression::MethodCall { object, method, .. } = e else { return false };
+        let text = Type::String;
+        let views = |m: &str| {
+            self.core_surface().method_signature(&text, m, &[]).and_then(|s| s.ret).is_some_and(|r| matches!(r, Type::Reference(t) if crate::codegen::rust::types::is_windjammer_text_type(&t)))
+        };
+        views(method)
+            && (self.is_declared_text_view(object)
+                || self.infer_expression_type(object).is_some_and(|t| {
+                    crate::codegen::rust::types::is_windjammer_text_type(crate::codegen::rust::collection_detection::peel_type_reference(&t))
+                }))
+    }
+
+    /// `text[a..b]` on a `string` (the desugared slice form) or a declared view of it (`text.trim()`): a borrowed
+    /// `&str` in Rust.
     pub(in crate::codegen::rust) fn is_text_slice_expr(&self, e: &Expression) -> bool {
         let Expression::MethodCall { object, .. } = e else { return false };
+        if self.is_declared_text_view(e) {
+            return true;
+        }
         // a form whose declared result is an owned `string` (`s.substring(a, b)`) is lowered to an owned value already
         let declared_owned = self.infer_expression_type(e).is_some_and(|t| !matches!(t, Type::Reference(_)) && crate::codegen::rust::types::is_windjammer_text_type(&t));
         !declared_owned

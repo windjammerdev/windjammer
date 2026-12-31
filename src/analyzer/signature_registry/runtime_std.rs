@@ -1,6 +1,6 @@
 //! Scanned WJ runtime std module names: registration and the ordered listing of this layer and its fallback chain.
 
-use super::SignatureRegistry;
+use super::{FunctionSignature, SignatureRegistry, STDLIB_BASELINE};
 
 /// The runtime files whose Windjammer module name differs from the file stem: `std::csv` is `csv_mod.rs`, `std::async` is
 /// `async_runtime.rs`. Declared here, one row per file; the test below fails when a runtime file ending `_mod` or `_runtime`
@@ -14,6 +14,16 @@ pub(super) fn declared_wj_name(stem: &str) -> Option<&'static str> {
 }
 
 impl SignatureRegistry {
+    /// The Rust function the runtime crate declares under `path` (`strings::join`), as scanned from its source: the
+    /// lowest layer of the std baseline. The answer does not depend on which layers a registry was built from, and a
+    /// program's own function is never in it.
+    pub fn runtime_declaration(path: &str) -> Option<&'static FunctionSignature> {
+        Self::stdlib()
+            .layers()
+            .last()
+            .and_then(|scanned| scanned.signatures.get(path))
+    }
+
     /// Record a scanned WJ `std::module` name (`csv_mod` also registers `csv`).
     /// Identity only — does not map import paths to `windjammer_runtime::{stem}`.
     pub fn register_runtime_std_module(&mut self, rust_stem: &str) {
@@ -24,6 +34,23 @@ impl SignatureRegistry {
         if let Some(short) = declared_wj_name(rust_stem) {
             self.runtime_std_modules.insert(short.to_string());
         }
+    }
+
+    /// The signature of the std item `key` names: `std::math::sqrt` is std's `math::sqrt`, whatever modules the program has.
+    pub(super) fn std_signature(key: &str) -> Option<&'static FunctionSignature> {
+        let std = STDLIB_BASELINE.get()?;
+        // a method is filed under its type alone: `std::collections::HashMap::insert` is `HashMap::insert`
+        let method_key = || {
+            let (path, method) = key.rsplit_once("::")?;
+            let (_, ty) = path.rsplit_once("::")?;
+            std.signature_declared_at(&format!("{ty}::{method}"))
+        };
+        std.signature_declared_at(key).or_else(method_key)
+    }
+
+    /// The Windjammer module name of the runtime file `stem`, where the two differ.
+    pub(crate) fn wj_module_name(&self, stem: &str) -> Option<&'static str> {
+        declared_wj_name(stem)
     }
 
     /// Every scanned WJ runtime std module name and every WJ name with a runtime file stem, across all layers, sorted and

@@ -95,6 +95,62 @@ impl BuiltinContainer {
 }
 
 impl Type {
+    /// This type with every name in it (a type, a trait, the path before an associated type) replaced by `rename`'s.
+    pub fn map_names(&self, rename: &mut dyn FnMut(&str) -> String) -> Type {
+        let all = |types: &[Type], rename: &mut dyn FnMut(&str) -> String| {
+            types
+                .iter()
+                .map(|t| t.map_names(rename))
+                .collect::<Vec<_>>()
+        };
+        match self {
+            Type::Int
+            | Type::Int32
+            | Type::Uint
+            | Type::Float
+            | Type::Bool
+            | Type::String
+            | Type::Infer
+            | Type::Generic(_) => self.clone(),
+            Type::Option(t) => Type::Option(Box::new(t.map_names(rename))),
+            Type::Result(t, e) => {
+                Type::Result(Box::new(t.map_names(rename)), Box::new(e.map_names(rename)))
+            }
+            Type::Vec(t) => Type::Vec(Box::new(t.map_names(rename))),
+            Type::Array(t, n) => Type::Array(Box::new(t.map_names(rename)), *n),
+            Type::Reference(t) => Type::Reference(Box::new(t.map_names(rename))),
+            Type::MutableReference(t) => Type::MutableReference(Box::new(t.map_names(rename))),
+            Type::RawPointer { mutable, pointee } => Type::RawPointer {
+                mutable: *mutable,
+                pointee: Box::new(pointee.map_names(rename)),
+            },
+            Type::Custom(name) => Type::Custom(rename(name)),
+            Type::Parameterized(name, args) => Type::Parameterized(rename(name), all(args, rename)),
+            Type::Associated(base, name) => Type::Associated(rename(base), name.clone()),
+            Type::TraitObject(name) => Type::TraitObject(rename(name)),
+            Type::ImplTrait(name) => Type::ImplTrait(rename(name)),
+            Type::Tuple(ts) => Type::Tuple(all(ts, rename)),
+            Type::FunctionPointer {
+                params,
+                return_type,
+            } => Type::FunctionPointer {
+                params: all(params, rename),
+                return_type: return_type.as_ref().map(|t| Box::new(t.map_names(rename))),
+            },
+            Type::ClosureTrait {
+                kind,
+                params,
+                return_type,
+                dynamic,
+            } => Type::ClosureTrait {
+                kind: kind.clone(),
+                params: all(params, rename),
+                return_type: return_type.as_ref().map(|t| Box::new(t.map_names(rename))),
+                dynamic: *dynamic,
+            },
+        }
+    }
+
     /// Family of a `Vec` / map type, whether spelled as the dedicated variant or `Parameterized`.
     pub fn builtin_container(&self) -> Option<BuiltinContainer> {
         match self {

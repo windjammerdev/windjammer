@@ -110,7 +110,7 @@ impl<'ast> CodeGenerator<'ast> {
         // must emit a Rust ref once the callee's formal converged to borrow.
         // MutBorrowed callees (`do_clear(grid: &mut VoxelGrid)`) must stay `&mut T`
         // — shared `&T` breaks mutation passthrough (method_collision_mutation).
-        // Copy scalars stay owned — Rust auto-borrows into Vec::contains (auto_ref_deref_copy).
+        // Copy scalars stay owned — Rust auto-borrows into Vec::contains.
         if param.name != "self"
             && self.func_is_pure_forwarding_delegate(func)
             && !crate::type_classification::is_copy_pass_by_value_formal(&param.type_)
@@ -150,6 +150,10 @@ impl<'ast> CodeGenerator<'ast> {
                             .get(sig_formal_slot(func, sig, param_idx))),
                         Some(OwnershipMode::MutBorrowed)
                     ));
+            // A Copy value is passed by value; the borrow the callee takes is made at the inner call (OWN-COPY-SEED).
+            if !mut_borrow_formal && self.is_type_copy(&param.type_) {
+                return Continue(());
+            }
             let type_str = if mut_borrow_formal {
                 format!("&mut {}", self.type_to_rust(&param.type_))
             } else {
@@ -320,7 +324,12 @@ impl<'ast> CodeGenerator<'ast> {
         site: FormalSite<'_, 'ast>,
         payload_stored: bool,
     ) -> PayloadFacts {
-        let FormalSite { param, func, .. } = site;
+        let FormalSite {
+            param,
+            func,
+            analyzed,
+            ..
+        } = site;
         let moves_via_struct_init =
             self.param_moves_via_struct_literal_init(func.body.as_slice(), &param.name);
         // Store-only `Vec<u8>` formals (`from_bytes(bytes)` → `WalSegment { bytes }`)
@@ -344,9 +353,12 @@ impl<'ast> CodeGenerator<'ast> {
                 &param.name,
                 func,
             );
-        // P3.609: discard-only stubs (`let _ = data`) keep Owned `Vec`
-        // (engine `add(..., vec![…])` must not become `&vec![…]`).
-        let vec_discard_only_keeps_owned = self.param_is_vec_discard_only_stub(func, param);
+        // OWN-VEC-UNUSED: a discard-only `Vec` formal is owned only when the analyzer decided
+        // so from the declaration (std stub source or extern); user code borrows by default.
+        let vec_discard_only_keeps_owned = matches!(
+            analyzed.inferred_ownership.get(&param.name),
+            Some(crate::analyzer::OwnershipMode::Owned)
+        ) && self.param_is_vec_discard_only_stub(func, param);
         PayloadFacts {
             moves_via_struct_init,
             vec_store_borrow_ok,

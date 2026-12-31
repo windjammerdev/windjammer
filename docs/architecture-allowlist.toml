@@ -126,8 +126,6 @@
 
 "codegen->wjsl src/codegen/wgsl/types.rs" = 3
 
-"compiler->resolve src/compiler/compilation_pipeline.rs" = 4
-
 "compiler_config->codegen src/compiler_config.rs" = 1
 
 "config->ir src/config.rs" = 4
@@ -161,8 +159,6 @@
 "ir->compiler src/ir/lower.rs" = 1
 
 "lexer->type_classification src/lexer/number_lexing.rs" = 1
-
-"linter->intrinsics src/linter/surface_syntax.rs" = 1
 
 "metadata->compiler src/metadata/mod.rs" = 3
 
@@ -376,7 +372,23 @@
 
 "src/codegen/rust/statement_mut_binding_scan.rs" = 1
 
-"src/codegen/rust/stdlib_method_traits.rs" = 21
+# ratchet-raise 1: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/arg_borrowing_tests.rs" = 1
+
+# ratchet-raise 5: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/map_key_queries.rs" = 5
+
+# ratchet-raise 9: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/map_key_tests.rs" = 9
+
+# ratchet-raise 3: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/runtime_borrow.rs" = 3
+
+# ratchet-raise 2: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/runtime_borrow_tests.rs" = 2
+
+# ratchet-raise 1: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/std_imports.rs" = 1
 
 "src/codegen/rust/string_analysis.rs" = 2
 
@@ -427,13 +439,7 @@
 
 [long_files]
 
-"src/analyzer/passthrough_inference.rs" = 2242
-
 "src/analyzer/signature_registry.rs" = 2442
-
-"src/analyzer/string_optimization.rs" = 2201
-
-"src/auto_clone.rs" = 2201
 
 "src/codegen/rust/int_promotion_type_inference.rs" = 2135
 
@@ -444,11 +450,7 @@
 
 "src/codegen/rust/statement_generation.rs" = 2409
 
-"src/codegen/rust/stdlib_method_traits.rs" = 2423
-
 "src/codegen/rust/string_utilities.rs" = 2029
-
-"src/stdlib_scanner.rs" = 2081
 
 [long_functions]
 
@@ -462,7 +464,8 @@
 
 "src/analyzer/string_optimization.rs::expr_uses_param_in_string_ref_context" = 373
 
-"src/auto_clone.rs::collect_usages_from_expression" = 390
+# ratchet-raise 390: moved unchanged from src/auto_clone.rs by the module split; the section total is the same
+"src/auto_clone/expression_usages.rs::collect_usages_from_expression" = 390
 
 "src/build_utils/module_generation.rs::generate_mod_file_recursive" = 500
 
@@ -706,7 +709,11 @@
 
 "src/codegen/rust/statement_mut_binding_scan.rs" = 1
 
-"src/codegen/rust/stdlib_method_traits.rs" = 3
+# ratchet-raise 2: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/return_shape.rs" = 2
+
+# ratchet-raise 1: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+"src/codegen/rust/stdlib_method_traits/signature_lookup.rs" = 1
 
 "src/codegen/rust/variable_analysis/collection_element_inference.rs" = 1
 
@@ -738,6 +745,9 @@
 "src/error_codes.rs" = 1
 
 "src/ir/constraint_gen.rs" = 1
+
+# ratchet-raise 1: the rule files embedded in wj are parsed once into immutable data, like the error code registry
+"src/migrations/mod.rs" = 1
 
 [thread_local]
 

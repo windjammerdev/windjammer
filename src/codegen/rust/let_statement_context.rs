@@ -42,6 +42,20 @@ impl<'ast> CodeGenerator<'ast> {
         };
         let outer_kept = std::mem::replace(&mut self.idiom.kept_receiver, kept);
         let mut out = self.generate_let_statement(pattern, mutable, type_, value, location);
+        let pieces = self.lazy_text_pieces(value);
+        if let Pattern::Identifier(n) | Pattern::MutBinding(n) = pattern {
+            if pieces.is_some() {
+                self.idiom.text_piece_locals.insert(n.clone());
+            } else {
+                self.idiom.text_piece_locals.remove(n);
+            }
+        }
+        // the pattern is a temporary of this statement: the pieces are taken while it lives
+        if pieces == Some(true) && out.contains("&format!(") {
+            if let Some(statement) = out.trim_end().strip_suffix(';') {
+                out = format!("{statement}.collect::<Vec<_>>().into_iter();\n");
+            }
+        }
         if let Some((_, name, Some(receiver))) = std::mem::replace(&mut self.idiom.kept_receiver, outer_kept) {
             out = format!("{}let {name} = {receiver};\n{out}", self.indent());
         }

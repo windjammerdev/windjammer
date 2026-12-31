@@ -3,6 +3,7 @@
 //! A root's entry is its own file, written whole to a temporary name and renamed into place, so registering needs no
 //! lock and two processes registering at once cannot damage each other's entry.
 
+use super::super::active::Held;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -164,7 +165,7 @@ pub fn entries(home: &Path) -> Vec<RootEntry> {
 /// process ends, even when killed).
 #[must_use = "the GC owns the index only while this value lives"]
 pub struct GcLock {
-    _file: File,
+    _file: Held,
 }
 
 /// Take the GC's turn, or `None` when another process has it (or the lock file cannot be opened). A std advisory
@@ -178,7 +179,7 @@ pub fn try_lock(home: &Path) -> Option<GcLock> {
         .open(home.join("gc.lock"))
         .ok()?;
     file.try_lock().ok()?;
-    Some(GcLock { _file: file })
+    Some(GcLock { _file: Held(file) })
 }
 
 fn stamp_file(home: &Path) -> PathBuf {
