@@ -1031,8 +1031,6 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         }
     }
 
-    // Legacy heuristic auto-borrow deleted (Phase 5): IR call-site coercion owns this.
-
     apply_callee_mut_borrow_to_call_args(gen, func_name, &signature, arguments, &mut args);
     // Terminal sanitize: never leave `&mut place.clone()` temps.
     // `&x.clone()` is never a valid shared-ref encoding (Connection has no Clone).
@@ -1066,6 +1064,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         &mut args,
         is_extern_call,
     );
+    crate::codegen::rust::expression_utilities::lend_the_copy_asked_for(arguments, &mut args);
 
     let needs_format_temp = |arg_str: &str| -> bool {
         arg_str.contains("format!(")
