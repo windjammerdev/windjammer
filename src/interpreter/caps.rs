@@ -56,8 +56,6 @@ pub struct CapGate {
     local_profile: bool,
     /// `wj test`: there are no `--allow` / `WJ_CAPS` knobs there, so messages offer only the `wj.toml` fix.
     for_tests: bool,
-    /// Private per-run scratch directory (tests and the REPL): granted for reading and writing, returned by `env::temp_dir()`.
-    scratch: Option<PathBuf>,
 }
 
 impl CapGate {
@@ -78,10 +76,7 @@ impl CapGate {
     /// has a `[capabilities]` table, and `env::temp_dir()` returns it. Tests and the REPL use this instead of the
     /// shared system temp directory.
     pub fn with_scratch(mut self, dir: &Path) -> CapGate {
-        let pattern = format!("{}/**", dir.display());
-        self.grant.allow(EffectKind::FsRead, &pattern);
-        self.grant.allow(EffectKind::FsWrite, &pattern);
-        self.scratch = Some(dir.to_path_buf());
+        self.grant.set_scratch(dir);
         self
     }
 
@@ -102,7 +97,6 @@ impl CapGate {
             bypass: Rc::new(Cell::new(0)),
             local_profile: false,
             for_tests: false,
-            scratch: None,
         }
     }
 
@@ -144,6 +138,18 @@ pub(crate) fn manifest_dir(start: &Path) -> Option<PathBuf> {
     None
 }
 
+/// `[run] working-directory` of the project of `entry` (the default when it has no manifest or no `[run]`).
+pub(crate) fn run_working_directory(
+    entry: &Path,
+) -> Result<crate::ir::effect_facts::WorkingDirectory, String> {
+    let Some(d) = manifest_dir(entry) else {
+        return Ok(Default::default());
+    };
+    let text = std::fs::read_to_string(d.join("wj.toml"))
+        .map_err(|e| format!("cannot read wj.toml: {e}"))?;
+    crate::ir::effect_facts::run_dir::from_manifest_text(&text)
+}
+
 /// What a run of `entry` may do:
 /// * `--sandbox` / `--allow` / a `[capabilities]` table: exactly that grant, enforced (dependencies get their own
 ///   grants from `[capabilities.dependencies.NAME]` and `.wj-capabilities.lock`);
@@ -173,6 +179,7 @@ pub fn gate_for_run(entry: &Path, sandbox: bool, allow: &[String], allow_network
         deps: BTreeMap::new(),
         default_dep: Grant::sandbox(&root),
         enforce_deps: false,
+        working_directory: Default::default(),
     });
     if let Some(app) = grants.app.as_mut() {
         for a in allow {
@@ -267,9 +274,9 @@ impl Interpreter {
         self.caps = gate;
     }
 
-    /// The private scratch directory of this run, if it has one (`env::temp_dir()`).
-    pub(crate) fn scratch_dir(&self) -> Option<PathBuf> {
-        self.caps.as_ref().and_then(|g| g.scratch.clone())
+    /// The grant in force for this run, if any (`env::temp_dir()` asks it for the scratch directory).
+    pub(crate) fn cap_grant(&self) -> Option<&Grant> {
+        self.caps.as_ref().map(|g| &g.grant)
     }
 
     /// Effect kinds exercised so far (empty without a gate).

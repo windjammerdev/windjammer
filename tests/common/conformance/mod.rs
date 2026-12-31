@@ -14,6 +14,7 @@ pub mod mutation;
 pub mod oracle;
 pub mod parallel;
 pub mod program;
+pub mod reference;
 pub mod rng;
 pub mod runner;
 pub mod shrink;

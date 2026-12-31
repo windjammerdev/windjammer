@@ -26,6 +26,25 @@ pub(super) fn lone_script_files(path: &Path, wj_files: &[PathBuf], library: bool
     Ok(modules)
 }
 
+/// The parsed programs of the files of a lone-script build with more than one file (the entry and the modules it
+/// declares), for the crate-wide pre-pass over their `const` / `static` types: each file is generated alone, so a
+/// constant imported from a sibling module (`use crate::grid::SIZE`) is known only through this pass. Empty for a
+/// build of one file.
+pub(super) fn sibling_programs(files: &[PathBuf]) -> Vec<crate::parser::Program<'static>> {
+    if files.len() < 2 {
+        return Vec::new();
+    }
+    files
+        .iter()
+        .filter_map(|f| {
+            let source = std::fs::read_to_string(f).ok()?;
+            super::parse_wj_source(f, &source)
+                .ok()
+                .map(|(_, program)| program)
+        })
+        .collect()
+}
+
 /// `modules` reordered so a module comes after the modules it imports with `use crate::..` (a stable depth-first
 /// order: the declared order otherwise). Each file is generated from the metadata of the files already generated, so
 /// a caller generated before its callee's module sees the callee's default signatures (`push2(g.clone(), ..)`,
