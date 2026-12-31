@@ -202,7 +202,9 @@ fn builtin_entries(text: &str, out: &mut Vec<DocEntry>) {
         if line.starts_with('#') || line.trim().is_empty() {
             continue;
         }
-        let parts: Vec<&str> = line.splitn(4, '|').map(|p| p.trim()).collect();
+        // Columns are separated by " | " (space, pipe, space). A bare `|` inside a signature, as in the closure type
+        // `|x| key`, has no surrounding spaces and stays part of its column.
+        let parts: Vec<&str> = line.splitn(4, " | ").map(|p| p.trim()).collect();
         if parts.len() < 4 {
             continue;
         }
@@ -383,6 +385,39 @@ mod tests {
             );
         }
         assert!(lookup.contains("IndexSources::embedded()"));
+    }
+
+    #[test]
+    fn builtin_signature_keeps_closure_pipes() {
+        let mut out = Vec::new();
+        builtin_entries(
+            "Vec | sort_by_key | v.sort_by_key(|x| key) | stable sort by key\n",
+            &mut out,
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].module, "Vec");
+        assert_eq!(out[0].name, "sort_by_key");
+        assert_eq!(out[0].signature, "v.sort_by_key(|x| key)");
+        assert_eq!(out[0].summary, "stable sort by key");
+    }
+
+    #[test]
+    fn every_embedded_builtin_row_round_trips() {
+        let mut out = Vec::new();
+        builtin_entries(embedded::BUILTINS, &mut out);
+        let rows = embedded::BUILTINS
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty());
+        let mut n = 0;
+        for (row, e) in rows.zip(&out) {
+            let joined = format!(
+                "{} | {} | {} | {}",
+                e.module, e.name, e.signature, e.summary
+            );
+            assert_eq!(row.trim(), joined, "row is not rebuilt from its columns");
+            n += 1;
+        }
+        assert_eq!(n, out.len());
     }
 
     #[test]

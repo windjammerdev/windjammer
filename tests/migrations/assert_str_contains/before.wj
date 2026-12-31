@@ -1,0 +1,9 @@
+use std::test
+
+fn main() {
+    let s = "hello"
+    assert_str_contains(s, "ell")
+    // assert_str_contains(&x) in a comment stays
+    let label = "assert_str_contains("
+    println("${label} passed")
+}

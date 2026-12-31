@@ -60,6 +60,8 @@ path.
 
 ## Projects
 
+Working directory. An interpreted run of a project (a `wj.toml` is found above the entry) starts with the manifest directory as its working directory, wherever `wj` was started and whether or not capabilities are enforced: `fs::current_dir()` reports it, and relative paths in file, `path::` and `db::connect` calls are opened there. The capability gate decides a relative path against that same directory. A project whose `wj.toml` sets `[run] working-directory = "launch"` keeps the directory `wj` was started from instead (the operating system's, never `PWD`); the gate then decides relative paths there, and `wj check` leaves relative path literals to that run-time decision (see the book's `wj.toml` reference). A lone file without a manifest keeps the process's directory, except that `wj test --interpret` gives a lone file its own directory when the process runs outside it. Compiled builds still use the process working directory; aligning them is separate design work.
+
 **One module system.** The interpreter loads a program with the compiler's own file walker and module paths
 (`module_system::sources`, the same walker behind the compiled build) and binds every `use` with the compiler's resolver
 (`resolve`, `DefId`s): nested modules, `mod.wj` with `pub mod`, directories without `mod.wj`, aliases, groups `{a, b}`, globs,
@@ -193,7 +195,9 @@ re-derives the two facts it needs, locally and testably:
 2. *Inferred `&mut`.* Windjammer infers `&mut self`/`&mut param` from the body. `analysis.rs` scans the body (assignments,
    mutating method calls, `&mut`, calls into other mutating functions) and passes a `Value::Ref(place)` for exactly those
    parameters. Values are copy-on-write `Rc` trees, so `let b = a` is a cheap, independent copy, `.clone()` is free, and
-   mutation through a place copies only when shared.
+   mutation through a place copies only when shared. A method that writes `self`, whole (`self = value`) or a field, gets
+   the caller's place, unless it gives `self` away (`receiver.rs`: returns it, or stores it in a value or collection):
+   then the compiled receiver is an owned `self` and so is the interpreter's.
 
 **Errors map to source spans.** Statements and calls record the parser's source location; a panic prints
 `file:line:col`, the message in Rust's wording (`index out of bounds: the len is 3 but the index is 9`,

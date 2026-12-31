@@ -164,6 +164,7 @@ impl RustBackend {
         signatures: SignatureRegistry,
         analyzed_trait_methods: std::collections::HashMap<String, std::collections::HashMap<String, crate::analyzer::AnalyzedFunction<'a>>>,
         numeric_inference: crate::ir::numeric_bridge::UnifiedNumericInference,
+        stdlib_string_consts: Option<std::sync::Arc<std::collections::HashSet<String>>>,
     ) -> String {
         let inference_ok = numeric_inference.errors.is_empty();
         if !inference_ok {
@@ -174,6 +175,7 @@ impl RustBackend {
 
         let mut generator = crate::codegen::CodeGenerator::new(signatures, compilation_target);
         generator.set_analyzed_trait_methods(analyzed_trait_methods);
+        generator.set_stdlib_string_consts(stdlib_string_consts);
         if inference_ok {
             generator.set_numeric_inference(numeric_inference);
         }
@@ -191,8 +193,17 @@ impl RustBackend {
         signatures: SignatureRegistry,
         analyzed_trait_methods: std::collections::HashMap<String, std::collections::HashMap<String, crate::analyzer::AnalyzedFunction<'a>>>,
         numeric_inference: crate::ir::numeric_bridge::UnifiedNumericInference,
+        stdlib_string_consts: Option<std::sync::Arc<std::collections::HashSet<String>>>,
     ) -> String {
-        Self::emit(program, CompilationTarget::Rust, analyzed, signatures, analyzed_trait_methods, numeric_inference)
+        Self::emit(
+            program,
+            CompilationTarget::Rust,
+            analyzed,
+            signatures,
+            analyzed_trait_methods,
+            numeric_inference,
+            stdlib_string_consts,
+        )
     }
 }
 
@@ -238,7 +249,15 @@ impl CodegenBackend for RustBackend {
 
         let mut numeric_inference = crate::ir::numeric_bridge::UnifiedNumericInference::new();
         numeric_inference.infer_program(program);
-        let code = Self::emit(program, compilation_target, &analyzed, signatures, analyzed_trait_methods, numeric_inference);
+        let code = Self::emit(
+            program,
+            compilation_target,
+            &analyzed,
+            signatures,
+            analyzed_trait_methods,
+            numeric_inference,
+            None,
+        );
 
         let mut output = CodegenOutput::new(code.clone(), "rs".to_string());
 
