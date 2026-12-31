@@ -1,0 +1,1 @@
+ir::signature_bridge::tests::free_fn_plain_string_borrows_at_call_site

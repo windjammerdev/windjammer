@@ -1,4 +1,8 @@
 // Seeded: the file name and content depend on the seed, so a hard-coded answer cannot pass.
+// allow: fs.read=/tmp/**
+// allow: fs.read=/private/tmp/**
+// allow: fs.write=/tmp/**
+// allow: fs.write=/private/tmp/**
 use std::fs
 
 fn main() {

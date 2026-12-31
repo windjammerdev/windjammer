@@ -87,7 +87,9 @@ fn execute_path(opts: &RunOptions) -> i32 {
         Mode::Compiled { release } => run_compiled(&target, &opts.args, &opts.target, release, opts.output),
         _ if non_rust => run_compiled(&target, &opts.args, &opts.target, false, opts.output),
         Mode::Interpret | Mode::Auto => {
-            // The interpreter must not be more permissive than the compiler: same front end as `wj check`.
+            // The interpreter must not be more permissive than the compiler: same front end as `wj check`, over the
+            // same crate surfaces `wj build` generates first (a crate call's declared result is judged, WJ0003).
+            refresh_surfaces(&target);
             if let Err(e) = crate::cli::check::require_clean(&target.entry, !opts.no_lint, opts.output.format) {
                 crate::neprintln!("Error: {e}");
                 return 1;
@@ -167,6 +169,24 @@ fn host_bridge(t: &RunTarget) -> Result<Option<(PathBuf, Vec<crate::interpreter:
     }
     let lib = super::host_build::ensure(&root, &rust, &sigs, &mut |m| crate::neprintln!("{}", m))?;
     Ok(Some((lib, sigs)))
+}
+
+/// Generate the signature surfaces of Rust crate dependencies that have none, as `wj build` does before its check.
+fn refresh_surfaces(t: &RunTarget) {
+    let Some(root) = t.project_root.as_deref() else {
+        return;
+    };
+    // the test view, as `cache::ensure` and the check after it read the crates
+    if crate::package::rust_surface::load(root, crate::package::Entry::Test).is_empty() {
+        return;
+    }
+    for note in crate::package::rust_surface_gen::cache::ensure(
+        root,
+        None,
+        crate::toolchain::install::cargo_home().as_deref(),
+    ) {
+        crate::neprintln!("note: {note}");
+    }
 }
 
 /// Build (or reuse) the crate host when the program names a Rust crate dependency that has a signature

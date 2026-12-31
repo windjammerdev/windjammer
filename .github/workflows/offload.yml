@@ -155,7 +155,7 @@ jobs:
         run: |
           set -u
           rc=0
-          scripts/ci/aggregate.sh .ci/matrix.json shards "$(git rev-parse HEAD^)" .config/known-test-failures.txt > result.json || rc=$?
+          scripts/ci/aggregate.sh .ci/matrix.json shards "$(git rev-parse HEAD^)" .config/known-test-failures.d > result.json || rc=$?
           cat result.json
           echo "aggregate exit class: $rc"
           test -s result.json
@@ -169,7 +169,7 @@ jobs:
           if-no-files-found: warn
 
   known-failures:
-    # the final verdict: the run is green only when no failure outside .config/known-test-failures.txt remains
+    # the final verdict: the run is green only when no failure outside .config/known-test-failures.d remains
     needs: aggregate
     if: always()
     runs-on: ubuntu-latest

@@ -566,10 +566,12 @@ impl Parser {
                 pattern,
                 guard,
                 body: then_body,
+                end_location: None,
             }];
 
             // Add wildcard arm for else block (or empty block if no else)
             // This ensures exhaustive pattern matching in Rust
+            let else_written = else_block.is_some();
             let else_body = if let Some(else_stmts) = else_block {
                 self.alloc_expr(Expression::Block {
                     statements: else_stmts,
@@ -588,12 +590,14 @@ impl Parser {
                 pattern: Pattern::Wildcard,
                 guard: None,
                 body: else_body,
+                end_location: None,
             });
 
             Ok(self.alloc_stmt(Statement::Match {
                 value,
                 arms,
                 location: self.current_location(),
+                origin: MatchOrigin::IfLet { else_written },
             }))
         } else {
             // Regular if statement. The condition is a scrutinee-style expression: a name followed
@@ -662,6 +666,7 @@ impl Parser {
                 pattern,
                 guard,
                 body,
+                end_location: self.current_location(),
             });
 
             // TDD: Match arms must be comma-separated
@@ -691,6 +696,7 @@ impl Parser {
             value,
             arms,
             location: self.current_location(),
+            origin: MatchOrigin::Match,
         }))
     }
 
@@ -764,14 +770,17 @@ impl Parser {
                         pattern,
                         guard: None,
                         body: body_block,
+                        end_location: None,
                     },
                     MatchArm {
                         pattern: Pattern::Wildcard,
                         guard: None,
                         body: break_block,
+                        end_location: None,
                     },
                 ],
                 location: self.current_location(),
+                origin: MatchOrigin::WhileLet,
             });
 
             Ok(self.alloc_stmt(Statement::Loop {

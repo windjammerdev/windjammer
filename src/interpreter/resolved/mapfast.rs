@@ -11,9 +11,11 @@ use super::expr::expr;
 use super::Code;
 use crate::interpreter::engine::Interpreter;
 use crate::interpreter::error::R;
+use crate::interpreter::intrinsics::Intrinsic;
 use crate::interpreter::place::strip_refs;
 use crate::interpreter::value::{Key, Value};
 use crate::parser::{Expression, Statement, UnaryOp};
+use crate::stdlib_surface::core_method::{is_method, MapMethod};
 use std::rc::Rc;
 
 /// `m.get(k)` on a map local, looked up in place.
@@ -44,7 +46,12 @@ pub(super) fn map_get(cx: &mut Cx, value: E) -> Option<MapGet> {
         Expression::Unary { op: UnaryOp::Ref, operand, .. } => *operand,
         a => *a,
     };
-    if method != "get" || !matches!(key, Expression::Identifier { .. } | Expression::Literal { .. }) {
+    if !is_method(method, MapMethod::Get)
+        || !matches!(
+            key,
+            Expression::Identifier { .. } | Expression::Literal { .. }
+        )
+    {
         return None;
     }
     Some(MapGet { map: expr(cx, o)?.code(), key: expr(cx, key)?.code() })
@@ -55,7 +62,15 @@ pub(super) fn map_get(cx: &mut Cx, value: E) -> Option<MapGet> {
 pub(super) fn simple(e: E) -> bool {
     match e {
         Expression::Identifier { .. } | Expression::Literal { .. } => true,
-        Expression::MacroInvocation { name, args, is_repeat: false, .. } if name == "format" => args.iter().all(|a| simple(a)),
+        Expression::MacroInvocation {
+            name,
+            args,
+            is_repeat: false,
+            ..
+        } => {
+            Intrinsic::from_macro_name(name) == Some(Intrinsic::Format)
+                && args.iter().all(|a| simple(a))
+        }
         Expression::Unary { operand, .. } => simple(operand),
         Expression::Binary { left, right, .. } => simple(left) && simple(right),
         Expression::FieldAccess { object, .. } => simple(object),
@@ -86,11 +101,28 @@ fn local_map(v: &mut Value, f: impl FnOnce(&mut Rc<crate::interpreter::kmap::KMa
 
 /// A statement `m.insert(k, x)` (its value unused) on a local holding a map.
 pub(super) fn insert_stmt(cx: &mut Cx, s: S) -> Option<Code> {
-    let Statement::Expression { expr: call, .. } = s else { return None };
-    let Expression::MethodCall { object: Expression::Identifier { name, .. }, method, type_args: None, arguments, location } = call else { return None };
+    let Statement::Expression { expr: call, .. } = s else {
+        return None;
+    };
+    let Expression::MethodCall {
+        object: Expression::Identifier { name, .. },
+        method,
+        type_args: None,
+        arguments,
+        location,
+    } = call
+    else {
+        return None;
+    };
     let loc = location.as_ref();
-    let [(None, k), (None, x)] = arguments.as_slice() else { return None };
-    if method != "insert" || !cx.it.drop_types.is_empty() || !simple(k) || !simple(x) {
+    let [(None, k), (None, x)] = arguments.as_slice() else {
+        return None;
+    };
+    if !is_method(method, MapMethod::Insert)
+        || !cx.it.drop_types.is_empty()
+        || !simple(k)
+        || !simple(x)
+    {
         return None;
     }
     let slot = cx.local(name).filter(|s| cx.slot_ty(*s).is_none())?;

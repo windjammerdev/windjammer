@@ -85,24 +85,17 @@ impl<'ast> CodeGenerator<'ast> {
         // associated functions returning Self). So the impl must also have self to match.
         let needs_self_from_trait = self.in_trait_impl
             && !has_explicit_self
-            && self
-                .current_trait_impl_name
-                .as_ref()
-                .is_some_and(|trait_name| {
-                    let methods = self.analyzed_trait_methods.get(trait_name).or_else(|| {
-                        trait_name
-                            .rfind("::")
-                            .map(|i| &trait_name[i + 2..])
-                            .and_then(|key| self.analyzed_trait_methods.get(key))
-                    });
-                    let found = methods.is_some_and(|m| m.contains_key(&func.name));
-                    if !found && !has_inferred_self && !is_constructor {
-                        // Cross-file trait impl: trait definition not available in single-file compilation.
-                        // Default to requiring self since trait impl methods almost always need it.
-                        return true;
-                    }
-                    found
-                });
+            && self.current_trait_impl_name.as_ref().is_some_and(|_| {
+                let found = self
+                    .implemented_trait_methods()
+                    .is_some_and(|m| m.contains_key(&func.name));
+                if !found && !has_inferred_self && !is_constructor {
+                    // Cross-file trait impl: trait definition not available in single-file compilation.
+                    // Default to requiring self since trait impl methods almost always need it.
+                    return true;
+                }
+                found
+            });
 
         if (has_inferred_self || needs_self_from_trait) && !has_explicit_self && !is_constructor {
             // A trait method with no recorded receiver keeps the trait convention (`&mut self`).

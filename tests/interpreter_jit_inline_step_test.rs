@@ -72,6 +72,9 @@ const PARITY: &[&str] = &[
     "jit_inline_pure_hoist_trap.wj",
     "jit_inline_pure_hoist_refused.wj",
     "jit_inline_pure_store.wj",
+    "jit_inline_pure_literals.wj",
+    "jit_inline_pure_literals_trap.wj",
+    "jit_inline_pure_literals_kind.wj",
 ];
 
 /// `WJ_JIT_LOOP_HOT=0`: every loop enters machine code on its first iteration.
@@ -136,6 +139,19 @@ fn counter(err: &str, name: &str) -> u64 {
         }
     }
     panic!("no {name} counter in `{line}`")
+}
+
+/// Count `name` of a `WJ_JIT_DEBUG` run's `[fallback]` line.
+fn fallback(err: &str, name: &str) -> u64 {
+    let line = err
+        .lines()
+        .find_map(|l| l.strip_prefix("[fallback] "))
+        .unwrap_or_else(|| panic!("no [fallback] line:\n{err}"));
+    let mut words = line.split_whitespace();
+    words
+        .find(|w| *w == name)
+        .and_then(|_| words.next()?.parse().ok())
+        .unwrap_or_else(|| panic!("no {name} count in `{line}`"))
 }
 
 /// `[jit] ... compiled` verdicts of a `WJ_JIT_DEBUG` run (one per unit compiled).
@@ -853,19 +869,28 @@ fn the_inlinepure_gate_fires() {
 }
 
 /// Each obligation of the pure inline with a program its mutant changes (loops enter machine code at once).
-/// `pureshadow` changes the output. `pureguard` and `puremut` are defense in depth: a float read of a vector of untyped
-/// literals gives the same value as the converted read, and no lowered body can mutate a parameter, so they change
+/// `pureshadow` and `widekind` change the output. `pureguard` and `puremut` are defense in depth: the widths the retag would write are
+/// the ones the literals already read as here, and no lowered body can mutate a parameter, so they change
 /// the debug verdict only (`pureguard`: the unit no longer leaves for the walker's in-place retag, `jitexit` and
 /// `vecretag` drop; `puremut`: the refusal line).
 #[cfg(debug_assertions)]
 #[test]
 fn every_pure_inline_mutant_changes_a_program() {
-    let shadow: &[(&str, &str, &str, fn(&str) -> bool)] = &[(
-        "pureshadow",
-        "jit_inline_pure_shadow.wj",
-        "the shadowed call is refused",
-        |e| e.contains("not a registered module-function call"),
-    )];
+    let shadow: &[(&str, &str, &str, fn(&str) -> bool)] = &[
+        (
+            "pureshadow",
+            "jit_inline_pure_shadow.wj",
+            "the shadowed call is refused",
+            |e| e.contains("not a registered module-function call"),
+        ),
+        // integer literals bound to `Vec<f64>` with no guard: the helper divides the integers
+        (
+            "widekind",
+            "jit_inline_pure_literals_kind.wj",
+            "a pure helper inlines",
+            |e| counter(e, "inlinepure") > 0,
+        ),
+    ];
     each_changes_its_program(shadow, HOT0);
     let verdicts: [(&str, &str, &str, fn(&Run) -> bool); 2] = [
         ("pureguard", "jit_inline_pure_coerce.wj", "a pure helper inlines", |r| counter(&r.err, "inlinepure") > 0),
@@ -879,6 +904,70 @@ fn every_pure_inline_mutant_changes_a_program() {
     }
     let r = run(&prog("jit_inline_pure_coerce.wj"), "resolved", false, HOT0, Arm::NONE, true);
     assert!(counter(&r.err, "vecretag") > 1, "the guard did not leave for a fresh literal vector:\n{}", r.err);
+}
+
+/// Vectors of untyped literals passed to helpers that take `Vec<int>` or `Vec<f64>`: the loops run as machine code to
+/// their end (no exit for the walker's retag, no unit given up), a hundred fresh vectors later too.
+#[test]
+fn a_helper_reading_untyped_literals_stays_in_machine_code() {
+    let r = run(
+        &prog("jit_inline_pure_literals.wj"),
+        "resolved",
+        false,
+        HOT0,
+        Arm::NONE,
+        true,
+    );
+    assert_eq!(
+        (fallback(&r.err, "jitexit"), fallback(&r.err, "jitdead")),
+        (0, 0),
+        "the loops left machine code:\n{}",
+        r.err
+    );
+    assert!(
+        counter(&r.err, "widebind") > 0,
+        "the helpers do not read the literals as they are:\n{}",
+        r.err
+    );
+    // the walker's retag, by the closures' own call before the unit takes over (hot 0: none is left to do)
+    assert!(
+        counter(&r.err, "vecretag") <= 2,
+        "vectors were still retagged:\n{}",
+        r.err
+    );
+    // the narrower parameter keeps its guard
+    let r = run(
+        &prog("jit_inline_pure_coerce.wj"),
+        "resolved",
+        false,
+        HOT0,
+        Arm::NONE,
+        true,
+    );
+    assert_eq!(
+        counter(&r.err, "widebind"),
+        0,
+        "a `Vec<i32>` parameter took literals as they are:\n{}",
+        r.err
+    );
+}
+
+/// `nofast-widebind` guards these like any other vector: a fresh one per round leaves each time, until the unit is
+/// given up.
+#[cfg(debug_assertions)]
+#[test]
+fn the_widebind_gate_fires() {
+    let p = prog("jit_inline_pure_literals.wj");
+    let wide = |r: &Run| counter(&r.err, "widebind") > 0 && fallback(&r.err, "jitexit") == 0;
+    let m = mutant::killed(
+        "jit_inline_pure_literals.wj",
+        "nofast-widebind",
+        &|a| run(&p, "resolved", false, HOT0, a, true),
+        ("literals bound as they are", &wide),
+        &|_, m| counter(&m.err, "widebind") == 0 && counter(&m.err, "vecretag") > 60,
+    )
+    .unwrap_or_else(|e| panic!("nofast-widebind: {e}"));
+    assert_eq!(m.out, run(&p, "walker", false, None, Arm::NONE, false).out);
 }
 
 /// A callee that stores is refused, and the output is the walker's. Mutant `purestore` inlines it: the exit that

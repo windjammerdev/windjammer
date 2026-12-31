@@ -1,0 +1,21 @@
+// A failure inside a function brought in by `use`: the walker's message, location and backtrace, after the same work.
+mod part {
+    pub fn share(total: int, n: int) -> int { total / (n - 7) }
+}
+
+use part::share
+
+fn work(from: int) -> int {
+    let mut s = 0
+    let mut i = from
+    while i > 0 {
+        s += share(i * 3, i)
+        i -= 1
+    }
+    s
+}
+
+fn main() {
+    println("start")
+    println("${work(60)}")
+}

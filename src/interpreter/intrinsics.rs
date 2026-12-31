@@ -27,7 +27,7 @@ impl Interpreter {
 
     /// Is `name` bound in `module`: its own function, an import, a glob-imported std function,
     /// or (for a function-body `use` overlay) any of those in the module it was written in?
-    fn module_binds_name(&self, module: usize, name: &str) -> bool {
+    pub(super) fn module_binds_name(&self, module: usize, name: &str) -> bool {
         let m = &self.modules[module];
         m.funcs.contains_key(name)
             || m.imports.contains_key(name)

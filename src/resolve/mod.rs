@@ -9,17 +9,28 @@ mod paths;
 mod prelude;
 mod reexports;
 mod res;
+mod trait_names;
 mod uses;
 mod visibility;
 mod walk;
+
+mod std_renames;
+pub use std_renames::{
+    by_std_path, renamed_std_import, with_renames_resolved, with_std_names_resolved, ModuleFile,
+    StdReexports,
+};
+pub use trait_names::{imported_builtin_traits, PackageTraitNames, TraitNames};
 
 pub use collect::{BodyCode, Collected, ModuleScope};
 pub use constants::NamedConstant;
 pub use uses::{expand_use, same_crate_callee_key, Binding, UseDecl};
 pub use def::{Def, DefId, DefKind, DefTable};
-pub use lookup::{Found, Ns};
+pub use lookup::{names_std, Found, Ns};
 pub use meanings::{Meanings, Outside};
-pub use prelude::is_prelude_type;
+pub use prelude::{
+    always_available, is_always_available, is_prelude_type, is_type_checked_without_import,
+    prelude_result, rust_path, PreludeResult,
+};
 pub use reexports::{implicit_reexports, relative_path, ImplicitReexport};
 pub use visibility::{noun, private_uses, pub_declaration, PrivateUse, PrivateUseKind};
 pub use res::{
@@ -168,25 +179,29 @@ pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[Strin
     }
 }
 
+/// The compiler's code for an import that names nothing the program declares (`BadImport`; `wj check` prints it
+/// as `error[WJ0006]`, the interpreter's load error carries it in parentheses).
+pub const UNRESOLVED_IMPORT_CODE: &str = "WJ0006";
+
+/// The text of the `BadImport` diagnostic: one wording for `wj check`/`wj build` and the interpreter's load.
+pub fn unresolved_import_message(segments: &[String]) -> String {
+    format!("unresolved import `{}`", segments.join("::"))
+}
+
 /// Emit a `BadImport` diagnostic for imports that start inside the program but dead-end.
 fn check_imports(c: &mut Collected<'_>) {
     let mut diags = Vec::new();
     for (module, scope) in &c.modules {
-        for u in &scope.uses {
-            if !import_is_bad(c, *module, u) {
+        for (index, u) in scope.uses.iter().enumerate() {
+            if !c.resolve_own_use(*module, index).is_empty() {
                 continue;
             }
             diags.push(Diagnostic {
                 kind: DiagnosticKind::BadImport,
-                message: format!("unresolved import `{}`", u.segments.join("::")),
+                message: unresolved_import_message(&u.segments),
                 location: u.location.clone(),
             });
         }
     }
     c.diagnostics.extend(diags);
-}
-
-fn import_is_bad(c: &Collected<'_>, module: DefId, u: &uses::UseDecl) -> bool {
-    c.resolve_type_path(module, &u.segments).is_empty()
-        && c.lookup_path_value(module, &u.segments).is_empty()
 }
