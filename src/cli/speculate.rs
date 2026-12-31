@@ -19,8 +19,13 @@ pub fn skip_reason(input: &Path, cache_root: &Path) -> Option<String> {
     if crate::cli::verdict::load_from(&cache_root.join("verdicts"), &crate::cli::verdict::program_key(input)?).is_some() {
         return Some("the verdict for this content is already recorded".into());
     }
-    if let Some(dir) = crate::check::effects::manifest_path(input).and_then(|m| m.parent().map(Path::to_path_buf)) {
-        if !crate::package::rust_surface::load(&dir).names.is_empty() {
+    if let Some(dir) =
+        crate::check::effects::manifest_path(input).and_then(|m| m.parent().map(Path::to_path_buf))
+    {
+        if !crate::package::rust_surface::load(&dir, crate::package::Entry::Test)
+            .names
+            .is_empty()
+        {
             return Some("the project has Rust crate dependencies".into());
         }
     }
@@ -101,5 +106,20 @@ mod tests {
         if let Some(l) = load_average() {
             assert!(l >= 0.0);
         }
+    }
+
+    /// The figure is the system's own, not a constant: it lies between two readings of `/proc/loadavg` around it.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn load_average_is_the_figure_the_system_reports() {
+        let system = || -> f64 {
+            let text = std::fs::read_to_string("/proc/loadavg").unwrap();
+            text.split(' ').next().unwrap().parse().unwrap()
+        };
+        let (before, l, after) = (system(), load_average().unwrap(), system());
+        assert!(
+            before.min(after) - 0.011 <= l && l <= before.max(after) + 0.011,
+            "{before} {l} {after}"
+        );
     }
 }

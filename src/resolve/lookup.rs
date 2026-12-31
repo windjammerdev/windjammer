@@ -4,6 +4,7 @@
 
 use super::collect::{base_type_name, Collected};
 use super::def::{Def, DefId, DefKind};
+use super::prelude::{is_prelude_type, is_prelude_value};
 use super::uses::Binding;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -30,6 +31,10 @@ pub(crate) struct Guard {
     /// module position of a path written from `crate`/`self`/`super` names the program's own modules, which an outside
     /// glob can never bring in. Also a mode of the lookup, so it travels in the guard (not in `Collected`).
     skip_outside_globs: bool,
+    /// The `use` declarations whose own path is being resolved, by module and position in its scope. A `use` never
+    /// takes the head of its path from the name it binds itself: `use log::log` names the outside `log::log`, never
+    /// `log::log::log`, and `use C::C` next to `enum C { C(int) }` names the variant through the enum.
+    resolving: Vec<(DefId, usize)>,
 }
 
 impl Guard {
@@ -39,6 +44,7 @@ impl Guard {
             seen: Vec::new(),
             explicit_only: true,
             skip_outside_globs: false,
+            resolving: Vec::new(),
         }
     }
 }
@@ -74,6 +80,26 @@ impl<'a> Collected<'a> {
     /// Resolve a (possibly qualified) type path as written in `module`.
     pub fn resolve_type_path(&self, module: DefId, segs: &[String]) -> Vec<Found> {
         self.resolve_use_path(module, segs, Ns::Type, &mut Guard::default())
+    }
+
+    /// What the `index`th `use` of `module` names: its path in the type namespace, then in the value namespace,
+    /// resolved without the binding that `use` makes itself (`use log::log` is the outside `log::log`).
+    pub fn resolve_own_use(&self, module: DefId, index: usize) -> Vec<Found> {
+        let mut out = self.resolve_own_use_in(module, index, Ns::Type);
+        out.extend(self.resolve_own_use_in(module, index, Ns::Value));
+        out
+    }
+
+    /// [`Self::resolve_own_use`] in one namespace: the head of a glob (`use C::*`) names a type-namespace container.
+    pub fn resolve_own_use_in(&self, module: DefId, index: usize, ns: Ns) -> Vec<Found> {
+        let Some(u) = self.modules.get(&module).and_then(|s| s.uses.get(index)) else {
+            return Vec::new();
+        };
+        let mut guard = Guard {
+            resolving: vec![(module, index)],
+            ..Guard::default()
+        };
+        self.resolve_use_path(module, &u.segments, ns, &mut guard)
     }
 
     pub fn parent_of(&self, module: DefId) -> Option<DefId> {
@@ -162,10 +188,15 @@ impl<'a> Collected<'a> {
             .filter(|d| accepts(self.defs.get(**d), ns))
             .map(|d| Found::Def(*d))
             .collect();
-        for u in &scope.uses {
-            if u.binding == Binding::Named(name.to_string()) {
-                out.extend(self.resolve_use_path(module, &u.segments, ns, guard));
+        for (index, u) in scope.uses.iter().enumerate() {
+            if u.binding != Binding::Named(name.to_string())
+                || guard.resolving.contains(&(module, index))
+            {
+                continue;
             }
+            guard.resolving.push((module, index));
+            out.extend(self.resolve_use_path(module, &u.segments, ns, guard));
+            guard.resolving.pop();
         }
         out
     }
@@ -216,12 +247,21 @@ impl<'a> Collected<'a> {
                     Found::Def(d) => out.extend(self.member(d, name, ns, guard, 0)),
                     // an external crate does not export the extern prelude's crate roots: `use std::*` binds `fs`, never
                     // `std` itself (else the glob's own head would resolve through it, to `std::std`)
+                    // nor its own head: `use windjammer_runtime::test::*` binds no `windjammer_runtime`, so the glob's
+                    // path never resolves through itself (to `windjammer_runtime::test::windjammer_runtime`)
+                    Found::External(p) if p.first().is_some_and(|h| h == name) => {}
                     Found::External(p) if !EXTERN_ROOTS.contains(&name) => external_glob = Some(p),
                     Found::External(_) => {}
                 }
             }
         }
-        if out.is_empty() && !guard.skip_outside_globs {
+        // The language prelude is declared (`prelude.rs`) and an unseen crate's exports are not: a glob of one never
+        // takes a prelude name (`Vec` after `use windjammer_runtime::test::*` is the prelude's `Vec`).
+        let prelude = match ns {
+            Ns::Type => is_prelude_type(name),
+            Ns::Value => is_prelude_value(name),
+        };
+        if out.is_empty() && !guard.skip_outside_globs && !prelude {
             if let Some(mut p) = external_glob {
                 p.push(name.to_string());
                 out.push(Found::External(p));
@@ -256,11 +296,27 @@ impl<'a> Collected<'a> {
             return Vec::new();
         };
         let first_ns = if rest.is_empty() { ns } else { Ns::Type };
+        // The head is being looked up already in a scope that declares an item of that name (the root's `mod c` while
+        // the root's own `use c::c` is resolved): the lookup in progress answers with that item, so this path, which
+        // starts at its own binding, names nothing more. It is no outside crate `c`: taking it for one made a
+        // sibling's `use c::c` resolve to `c::c::c::c`. Without such an item (`use log::log`) the head stays outside.
+        let declared_in_progress = |m: DefId, guard: &Guard| {
+            guard.seen.contains(&(m, first.clone(), first_ns))
+                && self.modules[&m]
+                    .items
+                    .get(first)
+                    .is_some_and(|ds| ds.iter().any(|d| accepts(self.defs.get(*d), first_ns)))
+        };
+        let mut cycle = declared_in_progress(module, guard);
         let mut cur = self.lookup_in_module(module, first, first_ns, guard);
         if cur.is_empty() && module != self.root {
+            cycle |= declared_in_progress(self.root, guard);
             cur = self.lookup_in_module(self.root, first, first_ns, guard);
         }
         if cur.is_empty() {
+            if cycle && !rest.is_empty() {
+                return Vec::new();
+            }
             return vec![Found::External(segs.to_vec())];
         }
         // a path written from `crate`/`self`/`super` names the program's own modules: a glob of a module outside the

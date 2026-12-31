@@ -80,7 +80,8 @@ impl Interpreter {
     /// Names are bound by the compiler's resolver either way (`project.rs`).
     pub fn load_program_at(&mut self, entry: &Path) -> Result<(), RuntimeError> {
         let files = program_files(entry, None)?;
-        let deps = super::deps::dependency_sources(entry, false, &files, None)?;
+        let deps =
+            super::deps::dependency_sources(entry, crate::package::Entry::Run, &files, None)?;
         self.own_crate = own_crate_of(entry);
         self.load_sources_in(files, deps.windjammer, deps.rust, &deps.packages)
     }
@@ -88,7 +89,12 @@ impl Interpreter {
     /// Load the program a test file runs in (see [`test_program_files`]); returns the file's module path.
     pub fn load_test_program(&mut self, file: &Path) -> Result<Vec<String>, RuntimeError> {
         let (files, module_path, entry) = test_program_files(file, self.parse_share.as_deref())?;
-        let deps = super::deps::dependency_sources(&entry, true, &files, self.parse_share.as_deref())?;
+        let deps = super::deps::dependency_sources(
+            &entry,
+            crate::package::Entry::Test,
+            &files,
+            self.parse_share.as_deref(),
+        )?;
         self.own_crate = own_crate_of(&entry);
         self.load_sources_in(files, deps.windjammer, deps.rust, &deps.packages)?;
         Ok(module_path)
@@ -350,9 +356,6 @@ impl Interpreter {
                 }
             } else {
                 // an item inside `cur`
-                if !last {
-                    // e.g. `use Enum::Variant` or type path; keep as item import of the type
-                }
                 if last {
                     let local = alias.map(|s| s.to_string()).unwrap_or(seg.clone());
                     if i == start && cur == module && local == seg {
@@ -362,12 +365,27 @@ impl Interpreter {
                     } else {
                         self.modules[module].imports.insert(local, Import::Item(cur, seg));
                     }
-                }
-                if !last {
-                    // `use Color::Red`: import the variant name as an item path
+                } else {
+                    // `use Color::Red`: the variant by its declaration, the enum `Color` names in `cur` before this
+                    // import binds anything (a path re-read later could reach the import itself: `use C::C`); an
+                    // item path only when no registered enum answers (a top-level `use` above its `enum`)
                     let full = segs[i..].join("::");
-                    let local = alias.map(|s| s.to_string()).unwrap_or(segs.last().unwrap().clone());
-                    self.modules[module].imports.insert(local, Import::Item(cur, full));
+                    let local = alias
+                        .map(|s| s.to_string())
+                        .unwrap_or(segs.last().unwrap().clone());
+                    let key = self.type_key(cur, &seg).to_string();
+                    let variant = match &segs[i + 1..] {
+                        [v] => self
+                            .enums
+                            .get(&key)
+                            .and_then(|en| en.variants.iter().position(|d| d.name == v.as_str())),
+                        _ => None,
+                    };
+                    let imp = match variant {
+                        Some(idx) => Import::Variant(key, idx),
+                        None => Import::Item(cur, full),
+                    };
+                    self.modules[module].imports.insert(local, imp);
                 }
                 break;
             }
@@ -431,5 +449,35 @@ impl Interpreter {
         };
         self.scope.module = m;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interpreter::value::Value;
+
+    /// One syntax tree registered in two modules that import different functions under one name: a call site belongs to
+    /// the module it runs in, whichever of them warmed the call cache.
+    #[test]
+    fn a_call_site_shared_by_two_modules_keeps_each_modules_import() {
+        let defs = "mod a { pub fn f() -> int { 1 } }\nmod b { pub fn f() -> int { 2 } }\nmod x { use crate::a::f }\nmod y { use crate::b::f }\nfn main() {}\n";
+        let mut it = Interpreter::new_capturing();
+        let defs = it.retain_program(parse_source(defs, "defs.wj").expect("parses"));
+        let body =
+            it.retain_program(parse_source("fn go() -> int { f() }\n", "body.wj").expect("parses"));
+        it.load_program(0, defs).expect("loads");
+        let (x, y) = (it.modules[0].children["x"], it.modules[0].children["y"]);
+        for m in [x, y] {
+            it.register_items(m, &body.items).expect("registers");
+        }
+        let mut go = |m: usize| {
+            let f = it.modules[m].funcs["go"].clone();
+            match it.call_func(&f, vec![], None) {
+                Ok(Value::Int(n, _)) => n,
+                _ => panic!("an integer"),
+            }
+        };
+        assert_eq!([go(x), go(y), go(x), go(y)], [1, 2, 1, 2]);
     }
 }

@@ -1,0 +1,17 @@
+use std::test
+
+fn find(xs: Vec<int>, v: int) -> Option<int> {
+    for x in xs {
+        if x == v {
+            return Some(x)
+        }
+    }
+    None
+}
+
+fn main() {
+    assert_none(find([1, 2, 3], 9))
+    // assert_is_none(&x) in a comment stays
+    let label = "assert_is_none("
+    println("${label} passed")
+}
