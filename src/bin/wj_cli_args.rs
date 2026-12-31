@@ -517,7 +517,7 @@ pub enum Commands {
         #[arg(value_name = "PATH")]
         path: PathBuf,
 
-        /// Bug oracle: `rustc-error E0308[:regex]`, `panic` (alias `crash`), `miscompile`, or `cmd '<shell>'` (exit 0 = bug present)
+        /// Bug oracle: `rustc-error E0308[:regex]`, `panic` (alias `crash`), `miscompile`, `engines-disagree` (interpreter and compiled build disagree), or `cmd '<shell>'` (exit 0 = bug present)
         #[arg(long, value_name = "SPEC")]
         oracle: String,
 
@@ -573,19 +573,35 @@ pub enum Commands {
         paths: Vec<PathBuf>,
     },
 
-    /// Migrate deprecated surface syntax (`println!`, `vec![]`, `format!`, ...) to Windjammer forms and add the `mut` of changed locals (WJ0051)
+    /// Migrate deprecated surface syntax (`println!`, `vec![]`, `format!`, ...) to Windjammer forms and add the `mut` of changed locals (WJ0051); `--to VERSION` migrates code to a release
     Fix {
-        /// File or directory to rewrite in place
-        #[arg(value_name = "PATH")]
-        path: PathBuf,
+        /// File or directory to rewrite in place (with --to: default the current directory)
+        #[arg(value_name = "PATH", required_unless_present = "to")]
+        path: Option<PathBuf>,
 
         /// Do not write; exit non-zero if any file would change
-        #[arg(long)]
+        #[arg(long, conflicts_with = "to")]
         check: bool,
 
         /// Also migrate ```windjammer / ```wj code fences in .md files
-        #[arg(long)]
+        #[arg(long, conflicts_with = "to")]
         docs: bool,
+
+        /// Migrate to release VERSION: apply the rule files `migrations/to-X.Y.Z.wj` of every release after --from, up to VERSION (a dry run unless --apply)
+        #[arg(long, value_name = "VERSION")]
+        to: Option<String>,
+
+        /// The release the code is on (default: the release of the project's toolchain pin)
+        #[arg(long, value_name = "VERSION", requires = "to")]
+        from: Option<String>,
+
+        /// With --to: write the migrated files (default: only report what would change)
+        #[arg(long, requires = "to")]
+        apply: bool,
+
+        /// With --to --apply: write even when the git work tree has uncommitted changes or there is none
+        #[arg(long, requires = "to")]
+        allow_dirty: bool,
     },
 
     /// Run Rust leakage linter on .wj files (W0001-W0004)

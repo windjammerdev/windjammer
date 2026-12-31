@@ -80,7 +80,7 @@ Prerequisite: `src/resolve` shadow report shows 100% calls in the corpus resolve
 4. Cross-file: the registry is built once, before codegen, from the converged analysis (ratchet residue section 4); call
    sites read only it. Delete the per-file refresh (`emitted_rust_ref_params` write-back) and `global_signature_registry` snapshot.
 Explain/ratchet: cross-file corpus (`tests/fixtures/library_multipass`, the `cross_crate_dogfooding_*` entries in
-`.config/known-test-failures.txt`) must turn green here; remove them from the ratchet file.
+`.config/known-test-failures.d`) must turn green here; remove them from the ratchet file.
 Do not run in parallel with C4/C5 on `ir_call_site.rs`, `signature_registry.rs` (plan section 8).
 
 ## C4. One numeric solver (WP 8)
