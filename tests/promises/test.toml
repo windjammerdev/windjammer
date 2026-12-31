@@ -267,6 +267,38 @@ exit = 1
 output_has = ["none of the 1 discovered test(s) reaches \"nowhere\""]
 
 [[case]]
+name = "test --affected outside a git work tree runs every test and says why"
+polarity = "positive"
+files = { "t/x_test.wj" = "fn helper() -> int {\n    1\n}\n\n@test\nfn test_one() {\n    assert_eq(helper(), 1)\n}\n\n@test\nfn test_two() {\n    assert_eq(2, 2)\n}\n" }
+env = { GIT_CEILING_DIRECTORIES = "{w}" }
+args = ["test", "--interpret", "--affected", "{w}/t"]
+stdout_has = ["--affected: running every test (2): not inside a git work tree", "2 passed; 0 failed"]
+
+[[case]]
+name = "test --affected --base lists every test when the change set cannot be computed"
+polarity = "positive"
+files = { "t/x_test.wj" = "fn helper() -> int {\n    1\n}\n\n@test\nfn test_one() {\n    assert_eq(helper(), 1)\n}\n\n@test\nfn test_two() {\n    assert_eq(2, 2)\n}\n" }
+env = { GIT_CEILING_DIRECTORIES = "{w}" }
+args = ["test", "--list", "--affected", "--base", "HEAD~1", "{w}/t"]
+stdout_has = ["running every test", "test_one", "test_two", "2 test(s) in 1 file(s)"]
+
+[[case]]
+name = "test --affected does not combine with --reaching"
+polarity = "negative"
+files = { "t/x_test.wj" = "fn helper() -> int {\n    1\n}\n\n@test\nfn test_one() {\n    assert_eq(helper(), 1)\n}\n\n@test\nfn test_two() {\n    assert_eq(2, 2)\n}\n" }
+args = ["test", "--interpret", "--affected", "--reaching", "helper", "{w}/t"]
+exit = 2
+output_has = ["cannot be used with"]
+
+[[case]]
+name = "test --base needs --affected"
+polarity = "negative"
+files = { "t/x_test.wj" = "fn helper() -> int {\n    1\n}\n\n@test\nfn test_one() {\n    assert_eq(helper(), 1)\n}\n\n@test\nfn test_two() {\n    assert_eq(2, 2)\n}\n" }
+args = ["test", "--interpret", "--base", "HEAD", "{w}/t"]
+exit = 2
+output_has = ["--affected"]
+
+[[case]]
 name = "test --reaching selects exact tests in a compiled run"
 polarity = "positive"
 needs = "cargo"

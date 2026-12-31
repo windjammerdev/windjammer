@@ -25,6 +25,8 @@ tests/interpret_test_runs_checker_test.rs).
 - `reach.rs` — the reach index: per test, the definitions of its program it reaches transitively, built on `resolve`
   and `check`'s AST visitor; `--reaching NAME` keeps the tests whose reach holds `NAME`.
 - `def_hash.rs` — a content hash of each definition over its AST without spans, comments or layout.
+- `affected.rs` — `--affected [--base REV]`: maps git's change set since `REV` to changed definitions (by
+  `def_hash`, both sides parsed) and keeps the tests whose file changed or whose reach holds one.
 - `layout_detect.rs`, `options.rs`, `test_reporting.rs`, `util.rs`.
 
 ## Invariants
@@ -33,18 +35,23 @@ tests/interpret_test_runs_checker_test.rs).
 - Finding zero tests (or a filter matching none) is an error unless `--allow-empty`.
 - `--reaching` errs toward running a test: a test whose reach is unknown is kept, and a type reaches the methods of
   its trait impls.
+- `--affected` fails closed: when the change set cannot be mapped to definitions (no work tree, a shallow clone, an
+  unknown revision, a non-source or deleted file, a change outside any definition, a removed definition, a changed
+  constant or static), every test runs and the run prints why. A call the resolver leaves unresolved (not std or
+  external) makes the caller's reach unknown, so its tests run. Doctests have no reach: every doctest runs whenever
+  anything changed or the change set cannot be computed. Keeping no test is a pass.
 - The harness `lib.rs` declares exactly the modules that were compiled.
 - Module names are unique: stem if unique, else root-relative path joined by `__`.
 
 ## Owns
-Test discovery/extraction, harness crate generation, filter and reach selection, test reporting.
+Test discovery/extraction, harness crate generation, filter, reach and change selection, test reporting.
 
 ## Never decides
 Ownership/codegen behavior, which cargo features a project uses.
 
 ## Allowed imports
 `lexer`, `parser`, `compiler` (build entry points), `cargo_cache`, `config`, `test_module_gate`, `resolve` and
-`check::semantic`'s visitor (the reach index).
+`check::semantic`'s visitor (the reach index), `git` (the change set for `--affected`).
 
 ## Entry points
 `run_tests`, `run_tests_with_options`.

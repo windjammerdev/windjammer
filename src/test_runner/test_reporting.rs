@@ -16,9 +16,10 @@ pub(crate) struct TestResults {
     pub(crate) individual_results: HashMap<String, String>, // test_name -> status
 }
 
-/// With `--reaching`, libtest runs each selected test by its exact path ([`super::test_harness::cargo_test_path`]). A
-/// path that names no test matches nothing and libtest still exits 0, so the run checks that libtest reported (passed,
-/// failed or ignored) as many tests as were selected, and names the selected paths it did not report.
+/// With `--reaching` or `--affected`, libtest runs each selected test by its exact path
+/// ([`super::test_harness::cargo_test_path`]). A path that names no test matches nothing and libtest still exits 0, so
+/// the run checks that libtest reported (passed, failed or ignored) as many tests as were selected, and names the
+/// selected paths it did not report.
 pub(crate) fn check_selected_ran(selected: &[String], results: &TestResults) -> Result<(), String> {
     let ran = results.passed + results.failed + results.ignored;
     if ran == selected.len() {
@@ -30,7 +31,7 @@ pub(crate) fn check_selected_ran(selected: &[String], results: &TestResults) -> 
         .map(String::as_str)
         .collect();
     Err(format!(
-        "--reaching selected {} test(s) but libtest ran {ran}; not run: {}",
+        "the selection holds {} test(s) but libtest ran {ran}; not run: {}",
         selected.len(),
         if missing.is_empty() {
             "(none named in the output)".to_string()

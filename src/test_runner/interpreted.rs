@@ -43,12 +43,12 @@ pub use super::test_api::discover_specs;
 /// for the project's Rust crate calls (ADR-0031), built by the caller (`cli::crate_host_build::host_for_path`). `switches`: the interpreter switches of `wj run`
 /// (`--jit-debug`, `--for-mut-lower`, `--jit-inline-step`), applied to every test's interpreter.
 /// `timeout`: `--timeout`, a test still running after it stops the run, naming the test and its file.
-/// `reaching`: `--reaching NAME`, run (or list) only the tests that reach a definition named `NAME`.
+/// `selection`: which discovered tests run (or are listed): all, `--reaching NAME` or `--affected [--base REV]`.
 /// `whole_check`: the whole `wj check` over one program of the run, injected by the caller (`cli::check::require_clean_program`).
 pub fn run_interpreted(
     path: Option<&Path>,
     filter: Option<&str>,
-    reaching: Option<&str>,
+    selection: &super::Selection,
     list: bool,
     allow_empty: bool,
     json: bool,
@@ -70,9 +70,7 @@ pub fn run_interpreted(
         eprint!("warning: skipped, {s}");
     }
     let discovered = discovery.test_count();
-    if let Some(name) = reaching {
-        super::keep_reaching(&mut discovery, name)?;
-    }
+    super::keep_selected(&mut discovery, selection, test_dir, json)?;
     if list {
         super::print_listing(&discovery, json);
         return finish(&skipped, 0);
@@ -83,8 +81,9 @@ pub fn run_interpreted(
         }
         return super::report_no_tests(test_dir, allow_empty, json);
     }
-    if let (Some(name), 0) = (reaching, discovery.test_count()) {
-        return super::report_none_reaching(name, discovered, allow_empty).and_then(|()| finish(&skipped, 0));
+    if *selection != super::Selection::All && discovery.test_count() == 0 {
+        return super::report_none_selected(selection, discovered, allow_empty)
+            .and_then(|()| finish(&skipped, 0));
     }
     let specs = specs_for(&discovery, filter);
     if specs.is_empty() {

@@ -661,6 +661,14 @@ id = "wj test --reaching"
 statement = "Run (or with --list, list) only the tests that reach the definition NAME through what they call or use"
 
 [[promise]]
+id = "wj test --affected"
+statement = "Run (or with --list, list) only the tests a change since --base can affect; every test, with the reason, when the change cannot be mapped to definitions; every doctest whenever anything changed"
+
+[[promise]]
+id = "wj test --base"
+statement = "With --affected: the revision the change set starts from (default: HEAD)"
+
+[[promise]]
 id = "wj test --module-file"
 statement = "Generate scoped `mod.rs` layout after transpile (same as `wj build --module-file`)"
 pending = "compiled-mode `wj test` flag: needs a cargo build (add a needs = cargo case)"

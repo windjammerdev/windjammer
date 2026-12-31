@@ -14,7 +14,8 @@ use crate::check::semantic::{walk_block, walk_expr, walk_function, walk_item, Vi
 use crate::module_system::sources::{SourceFile, TestProgram};
 use crate::parser::{Expression, Item, Program, Statement};
 use crate::resolve::{
-    expand_use, Binding, Collected, DefId, DefKind, Found, Ns, ParsedFile, Res, ResolvedProgram,
+    expand_use, Binding, Collected, DefId, DefKind, Found, Ns, ParsedFile, Reason, Res,
+    ResolvedProgram, EXTERN_ROOTS,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -104,6 +105,8 @@ pub(crate) struct ReachIndex {
     /// The defs of each loaded program, and the name its package is imported by.
     programs: Vec<(Vec<Reached>, Option<String>)>,
     tests: HashMap<(PathBuf, String), (usize, Vec<u32>)>,
+    /// Every file of every loaded program, canonical.
+    sources: HashSet<PathBuf>,
 }
 
 impl ReachIndex {
@@ -117,6 +120,9 @@ impl ReachIndex {
                 .iter()
                 .map(|s| parse(&s.file).map(|p| (s.clone(), p)))
                 .collect::<Result<Vec<_>, _>>()?;
+            index
+                .sources
+                .extend(group.sources.iter().map(|s| canon(&s.file)));
             let owned: Vec<(&TestFunction, Vec<String>)> =
                 group.tests.iter().map(|(t, m)| (*t, m.clone())).collect();
             let (defs, reach) = reach_in(&programs, group.script, group.own.as_deref(), &owned);
@@ -134,6 +140,17 @@ impl ReachIndex {
         let (at, ids) = self.tests.get(&key(test))?;
         let (defs, _) = &self.programs[*at];
         Some(ids.iter().map(move |i| &defs[*i as usize]))
+    }
+
+    /// `file` (canonical) is a file of a program a test runs in.
+    pub(crate) fn is_source(&self, file: &Path) -> bool {
+        self.sources.contains(file)
+    }
+
+    /// Some definition of a loaded program has this [`super::def_hash`].
+    pub(crate) fn knows(&self, hash: &str) -> bool {
+        let mut defs = self.programs.iter().flat_map(|(defs, _)| defs);
+        defs.any(|d| d.hash.as_deref() == Some(hash))
     }
 
     /// `test` reaches a definition named `name` (see [`Reached::is_named`]); a path may start with `crate::` or the
@@ -261,7 +278,7 @@ fn parse(file: &Path) -> Result<Program<'static>, String> {
     parse_text(file, &text)
 }
 
-fn parse_text(file: &Path, text: &str) -> Result<Program<'static>, String> {
+pub(super) fn parse_text(file: &Path, text: &str) -> Result<Program<'static>, String> {
     let tokens = crate::lexer::Lexer::new(text).tokenize_with_locations();
     let name = file.to_string_lossy().to_string();
     crate::parser::Parser::new_with_source(tokens, name, text.to_string())
@@ -395,13 +412,33 @@ fn edges(
             g.entry(from).or_default().insert(to);
         }
     };
+    // defs whose reach cannot be told; a test whose closure holds one counts as reaching everything
+    let mut unknown: HashSet<DefId> = HashSet::new();
+    // defs that call a name the resolver did not find, with the name's first segment; unknown unless a body-local
+    // glob `use` (which the resolver does not bind) supplies that name and `Uses` below pinned the path through it
+    let mut not_found: Vec<(DefId, String)> = Vec::new();
     // what the resolver decided
     for call in &r.calls {
         let Some(from) = call.enclosing else { continue };
         match &call.res {
             Res::Def(d) => add(from, *d),
             Res::Ambiguous(ds) | Res::MethodCandidates(ds) => ds.iter().for_each(|d| add(from, *d)),
-            Res::Local(_) | Res::Prim(_) | Res::Unresolved(_) => {}
+            Res::Local(_) | Res::Prim(_) => {}
+            // outside the program (std, the runtime, another crate), or a method name no program type declares with
+            // that arity: no program def runs
+            Res::Unresolved(Reason::External(_) | Reason::NoMethodCandidate(_)) => {}
+            // a computed callee is a function value or closure, and the def it came from is reached where it was
+            // named (`fn_refs` below) or built
+            Res::Unresolved(Reason::Dynamic) => {}
+            Res::Unresolved(Reason::NotFound(name)) => {
+                let head = name.split("::").next().unwrap_or(name);
+                not_found.push((from, head.to_string()))
+            }
+            // an associated item the type does not declare, or `T::f` on a generic parameter: what runs is decided
+            // later, and may be a program def, so the reach is unknown
+            Res::Unresolved(Reason::NoAssocItem(_) | Reason::GenericDispatch(_)) => {
+                unknown.insert(from);
+            }
         }
     }
     for f in &r.fn_refs {
@@ -446,7 +483,7 @@ fn edges(
         }
     }
     // names written in signatures, bodies and attributes
-    let mut unknown: HashSet<DefId> = HashSet::new();
+    let mut pinned: HashMap<DefId, HashSet<String>> = HashMap::new();
     let mut uses = |owner: DefId, module: DefId, walk: &mut dyn FnMut(&mut Uses<'_, '_>)| {
         let mut v = Uses {
             c,
@@ -454,10 +491,17 @@ fn edges(
             found: HashSet::new(),
             imported: HashMap::new(),
             unknown: false,
+            globs: Vec::new(),
+            paths: Vec::new(),
+            pinned: HashSet::new(),
         };
         walk(&mut v);
+        v.through_globs();
         if v.unknown {
             unknown.insert(owner);
+        }
+        if !v.pinned.is_empty() {
+            pinned.entry(owner).or_default().extend(v.pinned);
         }
         for d in v.found {
             add(owner, d);
@@ -485,6 +529,13 @@ fn edges(
             });
         }
     }
+    let through_glob = |d: &DefId, head: &String| pinned.get(d).is_some_and(|p| p.contains(head));
+    unknown.extend(
+        not_found
+            .into_iter()
+            .filter(|(d, head)| !through_glob(d, head))
+            .map(|(d, _)| d),
+    );
     (g, unknown)
 }
 
@@ -532,8 +583,15 @@ struct Uses<'c, 'a> {
     found: HashSet<DefId>,
     /// What a `use` inside the body binds: the local name and the path it stands for.
     imported: HashMap<String, Vec<String>>,
-    /// A glob `use` inside the body names a module that does not resolve: what it imports is unknown.
+    /// A glob `use` inside the body names a module that does not resolve, or a path that may come through a glob
+    /// does not resolve to a declaration: what the body reaches is unknown.
     unknown: bool,
+    /// The program modules (or enums) a glob `use` inside the body names.
+    globs: Vec<DefId>,
+    /// Every path the body writes, as written, and whether it is in value position.
+    paths: Vec<(String, bool)>,
+    /// The first segments of paths a body glob supplies and [`Uses::through_globs`] resolved to declarations.
+    pinned: HashSet<String>,
 }
 
 impl Uses<'_, '_> {
@@ -580,6 +638,7 @@ impl Uses<'_, '_> {
                             Found::Def(m) => {
                                 self.found.insert(m);
                                 self.glob_items(m);
+                                self.globs.push(m);
                             }
                             // std's items are not the program's; any other module outside the program is not
                             // known
@@ -617,8 +676,98 @@ impl Uses<'_, '_> {
         }
     }
 
+    /// The resolver does not bind a body-local glob, so every path the body writes is resolved again here, by
+    /// declaration, through each module a body glob names (`Thing::make` is `make` of the glob module's `Thing`,
+    /// `inner::f` is `f` of its child module `inner`). It fails closed: a path whose first segment a glob supplies but
+    /// that does not resolve to a declaration from there, and a lowercase first segment that names nothing in scope
+    /// (the resolver takes it for another crate, while a glob may supply it at run time), leave the reach unknown.
+    fn through_globs(&mut self) {
+        if self.globs.is_empty() {
+            return;
+        }
+        let c = self.c;
+        let globs = self.globs.clone();
+        for (path, value) in std::mem::take(&mut self.paths) {
+            let segs: Vec<String> = path.split("::").map(str::to_string).collect();
+            let head = segs[0].as_str();
+            if self.imported.contains_key(head)
+                || matches!(head, "self" | "crate" | "super" | "Self")
+            {
+                continue;
+            }
+            // only a declaration of the program counts: a module's own glob of another crate is not re-exported by it
+            let supplies = |g: &DefId| {
+                let found = self.glob_member(*g, head);
+                found.iter().any(|f| matches!(f, Found::Def(_)))
+            };
+            let from: Vec<DefId> = globs.iter().copied().filter(supplies).collect();
+            if from.is_empty() {
+                let crate_like = head.starts_with(|ch: char| ch.is_lowercase());
+                let bound = !c.lookup(self.module, head, Ns::Type).is_empty()
+                    || c.resolve_type_path(self.module, &segs[..1])
+                        .iter()
+                        .any(|f| matches!(f, Found::Def(_)));
+                if segs.len() > 1 && crate_like && !bound && !EXTERN_ROOTS.contains(&head) {
+                    self.unknown = true;
+                }
+                continue;
+            }
+            let mut all = true;
+            for g in from {
+                all &= self.pin(g, &segs, value);
+            }
+            if all {
+                self.pinned.insert(head.to_string());
+            } else {
+                self.unknown = true;
+            }
+        }
+    }
+
+    /// What the glob target `g` holds under `name`: a module's scope, or the members (variants, associated items) of
+    /// anything else a glob names.
+    fn glob_member(&self, g: DefId, name: &str) -> Vec<Found> {
+        let c = self.c;
+        if c.modules.contains_key(&g) {
+            let mut found = c.lookup(g, name, Ns::Type);
+            found.extend(c.lookup(g, name, Ns::Value));
+            return found;
+        }
+        let members = c.members.get(&g).into_iter().flatten();
+        members
+            .filter(|d| c.defs.get(**d).name == name)
+            .map(|d| Found::Def(*d))
+            .collect()
+    }
+
+    /// Resolve `segs` from the glob target `g` and keep what it names; `false` when it names no declaration (a longer
+    /// path through a target that is not a module included).
+    fn pin(&mut self, g: DefId, segs: &[String], value: bool) -> bool {
+        let c = self.c;
+        let mut found: Vec<Found> = Vec::new();
+        if let [one] = segs {
+            found = self.glob_member(g, one);
+        } else if c.modules.contains_key(&g) {
+            if value {
+                let strs: Vec<&str> = segs.iter().map(String::as_str).collect();
+                match c.resolve_path_in(g, &strs) {
+                    Res::Def(d) => found.push(Found::Def(d)),
+                    Res::Ambiguous(ds) | Res::MethodCandidates(ds) => {
+                        found.extend(ds.into_iter().map(Found::Def))
+                    }
+                    _ => {}
+                }
+            }
+            found.extend(c.resolve_type_path(g, segs));
+        }
+        let pinned = found.iter().any(|f| matches!(f, Found::Def(_)));
+        self.keep(found);
+        pinned
+    }
+
     /// A name in value position: a function, constant, unit struct or variant, or `Type::member`.
     fn value(&mut self, name: &str) {
+        self.paths.push((name.to_string(), true));
         let segs = self.through_imports(name);
         if let [one] = segs.as_slice() {
             self.keep(self.c.lookup(self.module, one, Ns::Value));
@@ -634,6 +783,7 @@ impl Uses<'_, '_> {
     }
 
     fn type_name(&mut self, path: &str) {
+        self.paths.push((path.to_string(), false));
         let segs = self.through_imports(path);
         self.keep(self.c.resolve_type_path(self.module, &segs));
     }
@@ -762,6 +912,108 @@ mod tests {
         assert_eq!(index.reach(&local).map(|r| r.count()), Some(0));
         assert!(index.reaches(&local, "anything"));
         assert!(!index.reaches(&plain, "anything"));
+    }
+
+    #[test]
+    fn an_unresolved_call_leaves_the_reach_unknown() {
+        // a name the resolver cannot find, an associated item the type does not declare, and a call through a generic
+        // parameter may each run a program def at run time: the reach is unknown, so the test counts as reaching
+        // anything. A std call, a method no program type declares, and a plain call stay known.
+        let src = "trait Make {\n    fn make() -> int\n}\n\
+                   struct Unit { v: int }\n\
+                   impl Make for Unit {\n    fn make() -> int { 1 }\n}\n\
+                   fn build<T: Make>(x: T) -> int { T::make() }\n\
+                   fn known() -> int { 2 }\n\
+                   @test\nfn test_missing() { assert_eq(mystery(1), 1) }\n\
+                   @test\nfn test_no_assoc() { assert_eq(Unit::nothing(), 1) }\n\
+                   @test\nfn test_generic() { assert_eq(build(Unit { v: 1 }), 1) }\n\
+                   @test\nfn test_known() {\n    let v = \"ab\"\n    assert_eq(v.len(), 2)\n    assert_eq(known(), 2)\n}\n";
+        let names = [
+            "test_missing",
+            "test_no_assoc",
+            "test_generic",
+            "test_known",
+        ];
+        let tests: Vec<TestFunction> = names
+            .iter()
+            .map(|n| fixture_test(n, TestScope::TopLevel))
+            .collect();
+        let index = index_of(src, &tests);
+        for t in &tests[..3] {
+            assert_eq!(index.reach(t).map(|r| r.count()), Some(0), "{}", t.name);
+            assert!(index.reaches(t, "anything"), "{}", t.name);
+        }
+        let known = &tests[3];
+        assert!(index.reaches(known, "known"));
+        assert!(!index.reaches(known, "anything"));
+    }
+
+    /// A type with inherent methods and a child module, for tests that reach them only through a glob `use`.
+    const KINDS: &str = "mod kinds {\n    pub struct Thing { v: int }\n    impl Thing {\n        pub fn make() -> int { 1 }\n        pub fn spare() -> int { 3 }\n    }\n    pub mod inner {\n        pub fn f() -> int { 7 }\n        pub fn g() -> int { 8 }\n    }\n}\n";
+
+    #[test]
+    fn a_path_through_a_body_local_glob_is_reached_by_declaration_or_left_unknown() {
+        // the resolver does not bind a body-local glob: `Thing::make` and `inner::f` resolve through the module the glob
+        // names, while a path a glob supplies but that names no declaration (`Thing::nothing`), and a lowercase head
+        // nothing in scope binds (`elsewhere::h`, which a glob may supply at run time), leave the reach unknown; so do a
+        // lowercase head a glob supplies whose path pins no declaration (`inner::nothing`, the pin-failure branch) and an
+        // uppercase head no glob supplies (`Missing::h`)
+        let glob = |name: &str, call: &str| {
+            format!("@test\nfn {name}() {{\n    use kinds::*\n    assert_eq({call}, 1)\n}}\n")
+        };
+        let src = [
+            KINDS.to_string(),
+            glob("test_glob_assoc", "Thing::make()"),
+            glob("test_glob_path", "inner::f()"),
+            glob("test_glob_missing", "Thing::nothing()"),
+            glob("test_glob_crate", "elsewhere::h()"),
+            glob("test_glob_inner_missing", "inner::nothing()"),
+            glob("test_glob_missing_head", "Missing::h()"),
+        ]
+        .concat();
+        let names = [
+            "test_glob_assoc",
+            "test_glob_path",
+            "test_glob_missing",
+            "test_glob_crate",
+            "test_glob_inner_missing",
+            "test_glob_missing_head",
+        ];
+        let tests: Vec<TestFunction> = names
+            .iter()
+            .map(|n| fixture_test(n, TestScope::TopLevel))
+            .collect();
+        let index = index_of(&src, &tests);
+        let (assoc, path) = (&tests[0], &tests[1]);
+        // probe A: the inherent method of a type the glob brings in, and not its other method
+        assert!(index.reaches(assoc, "Thing::make"), "{index:?}");
+        assert!(!index.reaches(assoc, "Thing::spare"), "{index:?}");
+        assert!(!index.reaches(assoc, "inner::f"), "{index:?}");
+        // probe B: a function of a child module the glob brings in
+        assert!(index.reaches(path, "inner::f"), "{index:?}");
+        assert!(!index.reaches(path, "inner::g"), "{index:?}");
+        assert!(!index.reaches(path, "Thing::make"), "{index:?}");
+        for t in &tests[2..] {
+            assert_eq!(index.reach(t).map(|r| r.count()), Some(0), "{}", t.name);
+            assert!(index.reaches(t, "anything"), "{}", t.name);
+        }
+    }
+
+    #[test]
+    fn a_path_through_a_module_level_glob_is_reached_by_declaration() {
+        // the resolver follows a module-level glob itself: neither path falls through to another crate
+        let src = format!(
+            "{KINDS}use kinds::*\n\
+             @test\nfn test_assoc() {{ assert_eq(Thing::make(), 1) }}\n\
+             @test\nfn test_path() {{ assert_eq(inner::f(), 7) }}\n"
+        );
+        let assoc = fixture_test("test_assoc", TestScope::TopLevel);
+        let path = fixture_test("test_path", TestScope::TopLevel);
+        let index = index_of(&src, &[assoc.clone(), path.clone()]);
+        assert!(index.reaches(&assoc, "Thing::make"), "{index:?}");
+        assert!(!index.reaches(&assoc, "inner::f"), "{index:?}");
+        assert!(index.reaches(&path, "inner::f"), "{index:?}");
+        assert!(!index.reaches(&path, "Thing::make"), "{index:?}");
     }
 
     #[test]
@@ -928,6 +1180,19 @@ mod tests {
         let index = index_of(src, &[sum.clone(), plain.clone()]);
         assert!(index.reaches(&sum, "V::add"), "{index:?}");
         assert!(!index.reaches(&plain, "V::add"), "{index:?}");
+    }
+
+    #[test]
+    fn the_index_knows_the_hash_of_each_definition_as_the_parser_gives_it() {
+        // `--affected` hashes the definitions of a changed file from its own parse: the index must hold the same hash
+        let src = "fn helper() -> int { 1 }\n@test\nfn test_it() { assert_eq(helper(), 1) }\n";
+        let index = index_of(src, &[fixture_test("test_it", TestScope::TopLevel)]);
+        let program = parse_text(Path::new("elsewhere.wj"), src).expect("parses");
+        let Item::Function { decl, .. } = &program.items[0] else {
+            panic!("helper is a function")
+        };
+        assert!(index.knows(&super::super::def_hash::fn_hash(decl)));
+        assert!(!index.knows("not-a-hash"));
     }
 
     #[test]

@@ -52,7 +52,7 @@ impl Guard {
 const MAX_ALIAS_DEPTH: u8 = 8;
 
 /// The crate roots of the extern prelude: in scope everywhere, and members of no external module.
-pub(super) const EXTERN_ROOTS: &[&str] = &["std", "core", "alloc"];
+pub(crate) const EXTERN_ROOTS: &[&str] = &["std", "core", "alloc"];
 
 pub(super) fn accepts(def: &Def, ns: Ns) -> bool {
     match ns {

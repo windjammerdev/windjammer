@@ -146,8 +146,31 @@ test result: ok. 2 passed; 0 failed
 ```
 
 The selection errs toward running a test: a test reaches every method of a type it uses through a trait, such as an
-operator or `Display`, since those run without a call that names them. When no test reaches `NAME`, `wj test` fails
-and says so; `--allow-empty` makes that a success.
+operator or `Display`, since those run without a call that names them. A test whose reach is unknown (it calls
+something the selection cannot resolve; see `--affected` below) counts as reaching every `NAME`, so it is always
+selected. When no test reaches `NAME`, `wj test` fails and says so; `--allow-empty` makes that a success. While a test
+of unknown reach exists, that failure cannot happen.
+
+## Running the tests a change can affect
+
+`--affected` runs only the tests your change can reach. It asks git what changed since `--base` (default `HEAD`; the
+work tree is compared, untracked files included), finds the definitions whose content changed, and keeps each test
+whose file changed or that reaches one of them. A comment or a re-indented line changes no definition. Each kept test
+is listed with the reason, so `wj test --list --affected --base main` shows what a branch puts at risk.
+
+The selection never guesses. When the change cannot be mapped to definitions, every test runs and `wj test` prints
+why: outside a git work tree, in a shallow clone, with an unknown revision, after a change to a manifest or a deleted
+file, a change outside any definition (such as an import), a removed definition or a changed constant. A test that
+calls something the selection cannot resolve (an unknown name, a call through a generic parameter, or a path that a
+glob `use` inside its body may supply but that names no definition) always runs.
+When nothing a test reaches changed, no test function runs and the run passes.
+
+Examples in documentation comments have no reach to select them by, so `--affected` runs every one of them whenever
+anything changed since `--base`, and whenever it runs every test. Only a work tree with no change skips them.
+
+The change set is what git sees in the repository. It does not see ignored files, inputs outside the repository (a
+path dependency or a data file elsewhere), or an upgrade of `wj` and its standard library. After one of those, run
+`wj test` without `--affected`.
 
 ## Examples in documentation comments
 

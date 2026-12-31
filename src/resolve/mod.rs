@@ -28,6 +28,9 @@ pub use res::{
     ResolveReport,
 };
 
+/// The extern prelude's crate roots (`std`, `core`, `alloc`), for a pass that classifies a path's first segment.
+pub(crate) use lookup::EXTERN_ROOTS;
+
 use crate::parser::ast::core::Program;
 use std::path::{Path, PathBuf};
 
