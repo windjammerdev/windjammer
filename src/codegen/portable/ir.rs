@@ -5,6 +5,7 @@
 //! emitter only maps to target syntax.
 
 use super::ty::{IntKind, Ty};
+use crate::stdlib_surface::lowering::Target;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParamMode {
@@ -23,8 +24,42 @@ pub struct PModule {
     pub traits: Vec<PTrait>,
     pub fns: Vec<PFn>,
     pub consts: Vec<PConst>,
+    /// The function of `fns` the program starts at (its root `fn main`); `None` for a library.
+    pub entry: Option<usize>,
     /// The std lowering table the emitters interpret (`std/rust_core.wji`: `@js` / `@go` rules).
     pub lowering: &'static crate::stdlib_surface::lowering::LoweringTable,
+}
+
+impl PModule {
+    /// The function the program starts at.
+    pub fn entry_fn(&self) -> Option<&PFn> {
+        self.entry.and_then(|i| self.fns.get(i))
+    }
+
+    /// The method that prints a value of the program's type `owner` (ADR-0015): its own declaration of std's display method, with
+    /// that method's shape, a receiver it does not change, no arguments and a string. Another `to_string` (an associated
+    /// function, one with arguments) is an ordinary function.
+    pub fn display_method(&self, owner: &str, target: Target) -> Option<&PFn> {
+        let row = self.lowering.display_row(target)?;
+        let of_struct = self
+            .structs
+            .iter()
+            .find(|s| s.name == owner)
+            .map(|s| &s.methods);
+        let own = of_struct.or_else(|| {
+            self.enums
+                .iter()
+                .find(|e| e.name == owner)
+                .map(|e| &e.methods)
+        })?;
+        own.iter().find(|f| {
+            f.name == row.name
+                && f.recv.is_some_and(|mode| mode != ParamMode::MutRef)
+                && f.params.is_empty()
+                && f.type_params.is_empty()
+                && f.ret == Ty::Str
+        })
+    }
 }
 
 #[derive(Debug, Clone)]

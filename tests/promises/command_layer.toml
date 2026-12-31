@@ -1,0 +1,756 @@
+# Acceptance cases for behavior of the command layer (`src/cli`, `src/linter`) that a mutation run found no test for
+# (tests/promise_registry_test.rs runs them, scripts/mutants.sh measures them). Where a case checks a count as well as the
+# findings, the count is the point: it also fails when a finding too many is reported.
+
+# --- wj lint: the text scanners skip comments, strings and chars, and only those -------------------------------------
+
+[[case]]
+name = "lint finds .as_str() and escaped dollars in code only, whatever text surrounds them"
+polarity = "positive"
+args = ["lint", "text.wj"]
+stdout_has = [
+    "text.wj:2:79", "text.wj:10:20", "text.wj:11:19", "text.wj:12:20",
+    "text.wj:4:32", "text.wj:8:56", "text.wj:13:17",
+    "0 error(s), 7 warning(s) found",
+]
+
+[case.files]
+"text.wj" = '''
+// s.as_str() and "$${a}" in a line comment
+/* s.as_str() * "$${a}" / one more s.as_str() */ fn half(s: string) -> int { s.as_str().len() }
+fn price(s: string, c: bool) -> int {
+    let quoted = "\" .as_str() $${s}"
+    let lone = "$5 }"
+    let open = "{"
+    let call = "${pick(".as_str()", "$${x}")}"
+    let nested = "${if c { "a" } else { ".as_str()" }} $${s}"
+    let marks = ['"', '\'', '\\', '\n','"']
+    let chars = 'x'.as_str().len()
+    let last = '"'.as_str().len()
+    let d = 100 / s.as_str().len()
+    let e = "$$ $${s} $$${s}"
+    d
+}
+fn pick(a: string, b: string) -> string { a + b }
+// the file ends inside a comment: s.as_str()'''
+
+[[case]]
+name = "lint reports a function that ends without its value in every shape and scope"
+polarity = "negative"
+args = ["lint", "values.wj"]
+exit = 1
+stdout_has = [
+    "`pair` declares a return type but ends without a value: the last statement is a `let`",
+    "`point` declares a return type but ends without a value: the last statement is a `let`",
+    "`assigned` declares a return type but ends without a value: the last statement is an assignment",
+    "`looped` declares a return type but ends without a value: the last statement is a loop",
+    "`whiled` declares a return type but ends without a value: the last statement is a loop",
+    "`matched` declares a return type but ends without a value: the last statement is a `let`",
+    "`get` declares a return type but ends without a value: the last statement is a `let`",
+    "`deep` declares a return type but ends without a value: the last statement is a `let`",
+    "8 error(s), 0 warning(s) found",
+]
+
+[case.files]
+"values.wj" = '''
+struct Point { x: int }
+fn pair() -> (int, int) {
+    let a = 1
+}
+fn point() -> Point {
+    let a = 1
+}
+fn unit() -> () {
+    let a = 1
+}
+fn assigned() -> int {
+    let mut a = 1
+    a = 2
+}
+fn looped() -> int {
+    for i in 0..3 {
+        println("${i}")
+    }
+}
+fn whiled(n: int) -> int {
+    while n > 100 {
+        println("big")
+    }
+}
+fn matched(n: int) -> int {
+    match n {
+        1 => {
+            let b = 2
+        }
+        _ => 3,
+    }
+}
+impl Point {
+    fn get(self) -> int {
+        let a = 1
+    }
+}
+mod inner {
+    fn deep() -> int {
+        let a = 1
+    }
+}
+'''
+
+[[case]]
+name = "lint reports mixed integer widths for every width and in every statement and expression"
+polarity = "positive"
+args = ["lint", "widths.wj"]
+stdout_has = [
+    "`u64` and `int` without an explicit conversion [W0013]\n  --> widths.wj:3:", "`i8` and `int`", "`i16` and `int`",
+    "`i128` and `int`", "`isize` and `int`", "`u8` and `int`", "`u16` and `int`", "`u32` and `int`",
+    "`u64` and `int` without an explicit conversion [W0013]\n  --> widths.wj:11:", "`u128` and `int`", "`usize` and `int`",
+    "widths.wj:2:", "widths.wj:16:14", "widths.wj:19:10", "widths.wj:21:19", "widths.wj:23:19", "widths.wj:25:13", "widths.wj:26:19",
+    "widths.wj:29:19", "widths.wj:32:19", "widths.wj:36:21", "widths.wj:41:17", "widths.wj:42:12", "widths.wj:43:19",
+    "widths.wj:44:23", "widths.wj:45:20", "widths.wj:47:11", "widths.wj:54:", "widths.wj:57:",
+    "0 error(s), 30 warning(s) found",
+]
+
+[case.files]
+"widths.wj" = '''
+struct S { v: int }
+fn w1(a: i32, b: int) -> bool { a < b }
+fn w2(a: uint, b: int) -> bool { a < b }
+fn w3(a: i8, b: int) -> bool { a < b }
+fn w4(a: i16, b: int) -> bool { a < b }
+fn w5(a: i128, b: int) -> bool { a < b }
+fn w6(a: isize, b: int) -> bool { a < b }
+fn w7(a: u8, b: int) -> bool { a < b }
+fn w8(a: u16, b: int) -> bool { a < b }
+fn w9(a: u32, b: int) -> bool { a < b }
+fn w10(a: u64, b: int) -> bool { a < b }
+fn w11(a: u128, b: int) -> bool { a < b }
+fn w12(a: usize, b: int) -> bool { a < b }
+fn w13(a: usize, b: usize) -> bool { a < b }
+fn returned(a: i32, b: int) -> bool {
+    return a < b
+}
+fn branches(a: i32, b: int) {
+    if a < b {
+        println("less")
+        let c = a < b
+    } else {
+        let d = a < b
+    }
+    while a < b {
+        let e = a < b
+    }
+    for i in 0..3 {
+        let f = a < b
+    }
+    loop {
+        let g = a < b
+        break
+    }
+    match b {
+        1 => take(a < b),
+        _ => take(true),
+    }
+}
+fn nested(a: i32, b: int, s: S, xs: Vec<bool>) {
+    let c = !(a < b)
+    take(a < b)
+    xs.contains(a < b)
+    let d = xs[pick(a < b)]
+    let e = make(a < b).v
+    let f = {
+        a < b
+    }
+}
+fn take(x: bool) {}
+fn pick(x: bool) -> usize { 0 }
+fn make(x: bool) -> S { S { v: 1 } }
+impl S {
+    fn cmp(self, a: i32, b: int) -> bool { a < b }
+}
+mod inner {
+    fn deep(a: i32, b: int) -> bool { a < b }
+}
+'''
+
+[[case]]
+name = "lint knows int32 as the width it names"
+polarity = "positive"
+files = { "w.wj" = "fn f(a: int32, b: int) -> bool { a > b }\nfn g(a: int32, b: i32) -> bool { a > b }\n" }
+args = ["lint", "w.wj"]
+stdout_has = ["`i32` and `int` without an explicit conversion [W0013]\n  --> w.wj:1:36", "0 error(s), 1 warning(s) found"]
+
+[[case]]
+name = "lint reports tail returns, undeclared receivers and macro spellings inside impl and mod"
+polarity = "positive"
+args = ["lint", "scopes.wj"]
+stdout_has = [
+    "trailing `return` is redundant [W0009]\n  --> scopes.wj:4:9", "trailing `return` is redundant [W0009]\n  --> scopes.wj:9:9",
+    "`Shape::area` has no body and does not declare its receiver", "[W0008]\n  --> scopes.wj:16:5", "[W0007]\n  --> scopes.wj:17:13",
+]
+
+[case.files]
+"scopes.wj" = '''
+struct Tree { label: string }
+impl Tree {
+    fn name(self) -> int {
+        return 7
+    }
+}
+mod inner {
+    fn deep() -> int {
+        return 8
+    }
+    trait Shape {
+        fn area(self) -> int
+    }
+}
+fn old(n: int) {
+    println!("{}", n)
+    let v = vec![1, 2]
+}
+'''
+
+[[case]]
+name = "lint keeps the clone warning for a last use after a closed loop and for a field"
+polarity = "positive"
+args = ["lint", "clones.wj"]
+stdout_has = ["clones.wj:3:13", "clones.wj:10:13", "0 error(s), 2 warning(s) found"]
+
+[case.files]
+"clones.wj" = '''
+struct Item { label: string }
+fn field(s: Item, label: string) -> int {
+    let n = s.label.clone()
+    take(n) + take(label)
+}
+fn after_loop(a: string) -> int {
+    for i in 0..3 {
+        println("${i}")
+    }
+    let b = a.clone()
+    if b.len() > 2 {
+        take(b)
+    } else {
+        3
+    }
+}
+fn other(a: string) -> int {
+    take(a)
+}
+fn take(s: string) -> int {
+    s.len()
+}
+'''
+
+[[case]]
+name = "lint reports a leak in every kind of statement and scope, and the declared receiver of an implementation never"
+polarity = "negative"
+args = ["lint", "leaks.wj"]
+exit = 1
+stdout_has = [
+    "leaks.wj:9:13\n  = note: the compiler will add `&mut` based on usage", "leaks.wj:9:24", "leaks.wj:10:13\n  = note: Windjammer infers ownership automatically", "leaks.wj:13:43",
+    "leaks.wj:16:17", "leaks.wj:17:9", "leaks.wj:19:19", "leaks.wj:20:8", "leaks.wj:21:13", "leaks.wj:23:13", "leaks.wj:25:15", "leaks.wj:26:13",
+    "leaks.wj:29:13", "leaks.wj:32:14", "leaks.wj:33:13", "leaks.wj:35:11", "leaks.wj:36:14", "leaks.wj:41:16",
+    "19 error(s), 0 warning(s) found",
+]
+
+[case.files]
+"leaks.wj" = '''
+trait Named {
+    fn name(self) -> string { "" }
+}
+struct Item { text: string, next: Option<int> }
+impl Named for Item {
+    fn name(&self) -> string { self.text }
+}
+impl Item {
+    fn grow(&mut self, by: &int) { self.next = Some(by) }
+    fn size(&self) -> int { self.text.len() }
+}
+mod inner {
+    pub fn first(v: Option<int>) -> int { v.unwrap() }
+}
+fn all(v: Option<int>, items: Vec<int>) -> int {
+    let mut n = v.unwrap()
+    n = v.expect("n")
+    defer println("${n}")
+    defer drop_it(v.unwrap())
+    if v.unwrap() > 1 {
+        n = v.unwrap()
+    } else {
+        n = v.unwrap()
+    }
+    while n < v.unwrap() {
+        n = v.unwrap()
+    }
+    loop {
+        n = v.unwrap()
+        break
+    }
+    for i in items.iter() {
+        n = v.unwrap() + i
+    }
+    match v.unwrap() {
+        1 => v.unwrap(),
+        _ => 2,
+    }
+    let k = items.len()
+    if k > 3 {
+        return v.unwrap()
+    }
+    n
+}
+fn drop_it(n: int) { println("${n}") }
+'''
+
+[[case]]
+name = "build refuses the lints that are errors and places the others at the receiver"
+polarity = "negative"
+files = { "b.wj" = "trait Shape {\n    fn area(self) -> int\n}\nfn main() {\n    let v: Option<int> = Some(1)\n    println(\"${v.unwrap()}\")\n}\n" }
+args = ["build", "--no-cargo", "b.wj", "-o", "out"]
+exit = 1
+stderr_has = ["error: explicit .unwrap() call [W0002]\n  --> b.wj:6:18", "[W0016]\n  --> b.wj:2:13", "Rust leakage errors in b.wj"]
+
+[[case]]
+name = "build prints the same lints as warnings when a run asked for it"
+polarity = "positive"
+files = { "b.wj" = "trait Shape {\n    fn area(self) -> int\n}\nfn main() {\n    let v: Option<int> = Some(1)\n    println(\"${v.unwrap()}\")\n}\n" }
+env = { WJ_RUN_LINTS_WARN = "1" }
+args = ["build", "--no-cargo", "b.wj", "-o", "out"]
+stderr_has = ["warning: explicit .unwrap() call [W0002]", "note: these lints do not stop `wj run`"]
+
+[[case]]
+name = "build prints no note about a run when every lint is a warning anyway"
+polarity = "positive"
+files = { "b.wj" = "trait Shape {\n    fn area(self) -> int\n}\nfn main() {\n    println(\"ok\")\n}\n" }
+env = { WJ_RUN_LINTS_WARN = "1" }
+args = ["build", "--no-cargo", "b.wj", "-o", "out"]
+stderr_has = ["[W0016]"]
+output_lacks = ["note: these lints do not stop"]
+
+[[case]]
+name = "lint counts parser findings with the others"
+polarity = "negative"
+files = { "s.wj" = "fn a(x: String) -> int {\n    x.len()\n}\nfn b(x: string) -> string {\n    return x\n}\n" }
+args = ["lint", "s.wj"]
+exit = 1
+stdout_has = ["error: W0010: ", "[s.wj:1:15]", "1 error(s), 1 warning(s) found"]
+
+[[case]]
+name = "fix removes a tail return together with all the space after it"
+polarity = "positive"
+files = { "r.wj" = "fn f(x: int) -> int {\n    return   x * 2\n}\nfn main() {\n    println(\"${f(2)}\")\n}\n" }
+args = ["fix", "r.wj"]
+file_has = { "r.wj" = "{\n    x * 2\n}" }
+
+# --- wj add ----------------------------------------------------------------------------------------------------------
+
+[[case]]
+name = "add writes the dependency to wj.toml and Cargo.toml"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n", "dep/wj.toml" = "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n" }
+args = ["add", "dep", "--path", "dep"]
+stdout_has = ["Added dep to wj.toml"]
+file_has = { "wj.toml" = "path = \"dep\"", "Cargo.toml" = "dep" }
+
+[[case]]
+name = "add outside a project says that wj.toml is missing"
+polarity = "negative"
+args = ["add", "dep"]
+exit = 1
+stderr_has = ["wj.toml not found in current directory"]
+absent = ["wj.toml", "Cargo.toml"]
+
+[[case]]
+name = "add refuses a path that does not exist and leaves wj.toml alone"
+polarity = "negative"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n" }
+args = ["add", "dep", "--path", "nowhere"]
+exit = 1
+stderr_has = ["--path nowhere: path not found"]
+absent = ["Cargo.toml"]
+
+# --- wj new ----------------------------------------------------------------------------------------------------------
+
+[[case]]
+name = "new refuses a name with a space and suggests a valid one"
+polarity = "negative"
+args = ["new", "my app"]
+exit = 1
+stderr_has = ["Invalid project name 'my app'", "(try `wj new my-app`)"]
+absent = ["my app", "my-app"]
+
+[[case]]
+name = "new keeps an underscore in the name it suggests"
+polarity = "negative"
+args = ["new", "My_App.v2"]
+exit = 1
+stderr_has = ["(try `wj new my_app-v2`)"]
+
+[[case]]
+name = "new refuses a name that starts with a digit"
+polarity = "negative"
+args = ["new", "9lives"]
+exit = 1
+stderr_has = ["Invalid project name '9lives'", "starting with a letter"]
+output_lacks = ["(try"]
+absent = ["9lives"]
+
+[[case]]
+name = "new refuses a path"
+polarity = "negative"
+args = ["new", "a/b"]
+exit = 1
+stderr_has = ["Project name cannot contain path separators"]
+absent = ["a"]
+
+[[case]]
+name = "new refuses a path with backslashes"
+polarity = "negative"
+args = ["new", "a\\b"]
+exit = 1
+stderr_has = ["Project name cannot contain path separators"]
+
+[[case]]
+name = "new accepts dashes and underscores and says how to run a cli project"
+polarity = "positive"
+args = ["new", "my-app_2"]
+stdout_has = ["cd my-app_2\n  wj run src/main.wj"]
+creates = ["my-app_2/wj.toml"]
+
+[[case]]
+name = "new says how to test a lib project"
+polarity = "positive"
+args = ["new", "shapes", "--template", "lib"]
+stdout_has = ["cd shapes\n  wj test"]
+
+[[case]]
+name = "new says how to build and serve a wasm project"
+polarity = "positive"
+args = ["new", "page", "--template", "wasm"]
+stdout_has = ["cd page\n  wj build --target wasm\n  cd www && python3 -m http.server 8000"]
+
+# --- wj fmt ----------------------------------------------------------------------------------------------------------
+
+[[case]]
+name = "fmt --check - accepts formatted input"
+polarity = "positive"
+stdin = "fn main() {\n    let x = 1\n}\n"
+args = ["fmt", "--check", "-"]
+
+[[case]]
+name = "fmt --check - refuses unformatted input"
+polarity = "negative"
+stdin = "fn   main( ) {\n  let x=1\n}\n"
+args = ["fmt", "--check", "-"]
+exit = 1
+stderr_has = ["stdin is not formatted"]
+
+[[case]]
+name = "fmt counts the files it could not format and leaves them alone"
+polarity = "negative"
+files = { "one.wj" = "fn main( {\n", "two.wj" = "fn other( {\n", "ok.wj" = "fn main() {\n}\n" }
+args = ["fmt", "one.wj", "two.wj", "ok.wj"]
+exit = 1
+stderr_has = ["cannot format one.wj: it does not parse", "2 file(s) could not be formatted"]
+file_has = { "one.wj" = "fn main( {\n" }
+
+# --- wj eval, wj run - -----------------------------------------------------------------------------------------------
+
+[[case]]
+name = "eval prints a comparison"
+polarity = "positive"
+args = ["eval", "3 != 4"]
+stdout_has = ["true"]
+
+[[case]]
+name = "eval prints a text that holds an equals sign"
+polarity = "positive"
+args = ["eval", "\"a=b\""]
+stdout_has = ["a=b"]
+
+[[case]]
+name = "eval prints a call whose closure has a binding"
+polarity = "positive"
+args = ["eval", "[1, 2, 3].iter().map(|x| { let y = x * 2; y }).sum()"]
+stdout_has = ["12"]
+
+[[case]]
+name = "eval in a project leaves no scratch directory behind"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "src/main.wj" = "fn main() {\n}\n" }
+args = ["eval", "println(fs.read_dir(\".wj-cache/eval\").unwrap().len())"]
+stdout_has = ["1"]
+
+[[case]]
+name = "run - runs the program on standard input"
+polarity = "positive"
+stdin = "fn main() {\n    println(\"from stdin\")\n}\n"
+args = ["run", "-"]
+stdout_has = ["from stdin"]
+
+# --- wj explain-ownership --------------------------------------------------------------------------------------------
+
+[[case]]
+name = "explain-ownership compares its answer with the emitted Rust"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let s = \"a\"\n    let t = s.clone()\n    println(\"${t} ${s}\")\n}\n" }
+args = ["explain-ownership", "m.wj"]
+stdout_has = ["local s: solver=String emitted=String"]
+
+[[case]]
+name = "explain-ownership says when there is no emitted Rust to compare with"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let a = 1\n    a = 2\n}\n" }
+args = ["explain-ownership", "m.wj", "--json"]
+json = true
+stdout_has = ["\"has_emitted\": false"]
+
+# --- wj cache, wj clean ----------------------------------------------------------------------------------------------
+
+[[case]]
+name = "cache path prints the shared tree"
+polarity = "positive"
+env = { WJ_CARGO_TARGET_ROOT = "{w}/cache" }
+args = ["cache", "path"]
+stdout_has = ["{w}/cache/cargo-target/shared"]
+
+[[case]]
+name = "cache path --verify prints the verify tree"
+polarity = "positive"
+env = { WJ_CARGO_TARGET_ROOT = "{w}/cache" }
+args = ["cache", "path", "--verify"]
+stdout_has = ["{w}/cache/cargo-target/verify"]
+
+[[case]]
+name = "cache setup writes the shell helpers"
+polarity = "positive"
+env = { WJ_CARGO_TARGET_ROOT = "{w}/cache" }
+args = ["cache", "setup"]
+stdout_has = ["source {w}/cache/env.sh"]
+creates = ["cache/env.sh", "cache/env.ps1"]
+
+[[case]]
+name = "cache prune keeps the verify tree when the disk has room"
+polarity = "positive"
+files = { "cache/cargo-target/verify/debug/part" = "x" }
+env = { WJ_CARGO_TARGET_ROOT = "{w}/cache", WJ_DISK_FREE_MIN_GIB = "0" }
+args = ["cache", "prune"]
+stdout_has = ["Nothing to prune"]
+creates = ["cache/cargo-target/verify/debug/part"]
+
+[[case]]
+name = "cache prune --aggressive --force removes the verify tree and lists it"
+polarity = "positive"
+files = { "cache/cargo-target/verify/debug/part" = "x" }
+env = { WJ_CARGO_TARGET_ROOT = "{w}/cache", WJ_DISK_FREE_MIN_GIB = "0" }
+args = ["cache", "prune", "--aggressive", "--force"]
+stdout_has = ["Freed approximately", "removed {w}/cache/cargo-target/verify"]
+absent = ["cache/cargo-target/verify/debug/part"]
+
+[[case]]
+# each cache tree also holds the 88-byte marker file the command itself writes there
+name = "clean --all removes the project's target trees and adds up what it freed"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"p\"\n", "src/main.wj" = "fn main() {}\n", "target/release/a" = "0123456789", "target/release/deep/b" = "0123456789", "tool/target/release/c" = "01234", "web/target/debug/c2" = "01", "docs/release/notes" = "kept", "one/two/three/target/release/d" = "0123", "one/two/three/four/target/release/e" = "kept", ".hidden/target/release/f" = "kept", "node_modules/target/release/g" = "kept", "tool/target2/notes" = "kept", "root/cargo-target/shared/h" = "012" }
+env = { WJ_CARGO_TARGET_ROOT = "{w}/root" }
+args = ["clean", "--all"]
+stdout_has = ["target (20 bytes)", "target (5 bytes)", "target (4 bytes)", "target (2 bytes)", "shared (91 bytes)", "verify (88 bytes)", "Freed approximately 210 bytes"]
+creates = ["src/main.wj", "one/two/three/four/target/release/e", ".hidden/target/release/f", "node_modules/target/release/g", "tool/target2/notes", "docs/release/notes"]
+absent = ["target", "tool/target", "web/target", "one/two/three/target", "root/cargo-target/shared"]
+
+[[case]]
+name = "clean without --all leaves the target trees and says there was nothing to clean"
+polarity = "positive"
+files = { "target/release/a" = "0123456789", "root/cargo-target/shared/h" = "012" }
+env = { WJ_CARGO_TARGET_ROOT = "{w}/root", WJ_DISK_FREE_MIN_GIB = "0" }
+args = ["clean"]
+stdout_has = ["Nothing to clean"]
+output_lacks = ["Freed"]
+creates = ["target/release/a", "root/cargo-target/shared/h"]
+
+[[case]]
+name = "clean --generated says how much each directory holds"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"p\"\n", "gen/sub/a.rs" = "{root}", "build/b.rs" = "b" }
+args = ["clean", "--generated", "--yes"]
+stdout_has = ["removed gen/ (0 KiB)", "removed build/ (0 KiB)", "removed 2 generated directories"]
+absent = ["gen", "build"]
+creates = ["wj.toml"]
+
+# --- wj economics ----------------------------------------------------------------------------------------------------
+
+[[case]]
+name = "economics counts tokens and prints the ratio to a twin"
+polarity = "positive"
+files = { "a.wj" = "fn main() {\r\n\tlet a_1 = \"x \\\" y\"\n}", "a.rs" = "fn main() {\n    let s = String::new();\n    let t = &s;\n    take(&&t);\n}\n" }
+args = ["economics", "a.wj", "--twin", "a.rs"]
+stdout_has = ["lines          3   twin      5   ratio 0.60", "tokens        10   twin     29   ratio 0.34", "ceremony       0   twin      1   ratio 0.00"]
+
+[[case]]
+name = "economics has no ratio to a twin without ceremony"
+polarity = "positive"
+files = { "a.wj" = "fn main() {\n    let s = \"a\".to_string()\n}\n", "a.rs" = "fn main() {\n}\n" }
+args = ["economics", "a.wj", "--twin", "a.rs"]
+stdout_has = ["ceremony       1   twin      0   ratio -"]
+
+# --- wj self-install -------------------------------------------------------------------------------------------------
+
+[[case]]
+name = "self-install counts the plugins it installs next to wj"
+polarity = "positive"
+files = { "plugins/wj-lint" = "lint", "plugins/wj-game" = "game", "plugins/wj-other" = "other", "home/keep" = "" }
+env = { WJ_PLUGIN_PATH = "{w}/plugins", HOME = "{w}/home" }
+os = "unix"
+args = ["self-install"]
+stdout_has = ["installed wj-game", "installed wj-lint", "Installed 3 binary(ies)", ".wj/bin is not in your PATH", "export PATH="]
+file_has = { "home/.wj/bin/wj-lint" = "lint", "home/.wj/bin/wj-game" = "game" }
+absent = ["home/.wj/bin/wj-other"]
+
+[[case]]
+name = "self-install --dry-run counts the plugins and knows a PATH that is already right"
+polarity = "positive"
+files = { "plugins/wj-lint" = "lint", "plugins/wj-game" = "game", "home/keep" = "" }
+env = { WJ_PLUGIN_PATH = "{w}/plugins", HOME = "{w}/home", PATH = "/nowhere:{w}/home/.wj/bin" }
+os = "unix"
+args = ["self-install", "--dry-run"]
+stdout_has = ["would install wj-game", "Installed 3 binary(ies)", "is already in PATH"]
+output_lacks = ["export PATH="]
+absent = ["home/.wj"]
+
+# --- wj run --stdin-text, agent mode ---------------------------------------------------------------------------------
+
+[[case]]
+name = "run --stdin-text accepts the largest scalar in six digits"
+polarity = "positive"
+files = { "m.wj" = "use std::io\nfn main() {\n    let l = io::read_line().unwrap_or(\"none\")\n    println(\"got ${l}\")\n}\n" }
+args = ["run", "--interpret", "--stdin-text", "\\u{10FFFF}", "m.wj"]
+stdout_has = ["got \U0010FFFF"]
+
+[[case]]
+name = "run --stdin-text refuses seven digits"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["run", "--interpret", "--stdin-text", "\\u{0000041}", "m.wj"]
+exit = 2
+stderr_has = ["error: --stdin-text: `\\u{...}` holds one to six hex digits (at byte 0 of the text)"]
+
+[[case]]
+name = "run --stdin-text refuses empty braces"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["run", "--interpret", "--stdin-text", "\\u{}", "m.wj"]
+exit = 2
+stderr_has = ["holds one to six hex digits"]
+
+[[case]]
+name = "run --stdin-text refuses a sign in place of a digit"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["run", "--interpret", "--stdin-text", "\\u{+41}", "m.wj"]
+exit = 2
+stderr_has = ["holds one to six hex digits"]
+
+[[case]]
+name = "run --stdin-text names the input with the bad escape when there are several"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["run", "--interpret", "--stdin-text", "ok", "--stdin-text", "a\\q", "m.wj"]
+exit = 2
+stderr_has = ["error: --stdin-text (input 2): unknown escape `\\q`", "(at byte 1 of the text)"]
+
+[[case]]
+name = "agent mode cuts one byte past the line limit and leaves the limit whole"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"a\".repeat(400))\n    println(\"b\".repeat(402))\n    println(\"é\".repeat(201))\n}\n" }
+env = { WJ_AGENT = "1" }
+args = ["run", "--interpret", "m.wj"]
+stdout_has = ["aaaa\nbbbb", "bbbb [wj: line cut, 2 more byte(s)]\n", "éé [wj: line cut, 2 more byte(s)]\n", "exit status: 0"]
+
+[[case]]
+name = "agent mode says how many lines and bytes it left out"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    for i in 1..=12 {\n        println(\"line ${i}\")\n    }\n}\n" }
+env = { WJ_AGENT = "1", WJ_MAX_OUTPUT = "6" }
+args = ["run", "--interpret", "m.wj"]
+stdout_has = ["line 3\n[wj: 6 line(s), 42 byte(s) of output omitted (WJ_MAX_OUTPUT=6)]\nline 10\nline 11\nline 12\n"]
+output_lacks = ["line 4", "line 9"]
+
+# --- wj mcp bind -----------------------------------------------------------------------------------------------------
+
+[[case]]
+name = "mcp bind names, types and decodes every kind of field"
+polarity = "positive"
+args = ["mcp", "bind", "my-server", "--tools", "tools.json"]
+stdout_has = [
+    "pub struct XmlhttpFetchArgs {\n    pub extra: Option<string>,\n    pub limit: Option<int>,\n    pub mode: Option<bool>,\n    pub ratio: float,\n    pub tags: Option<Vec<string>>,\n    pub url: string,\n}",
+    "limit: mcp::get_int(j, \"limit\")", "mode: mcp::get_bool(j, \"mode\")", "ratio: mcp::get_float(j, \"ratio\") ?? 0.0", "let some_4 = Some(mcp::get_strings(j, \"tags\"))",
+    "pub struct XmlhttpFetchResult {\n    pub counts: Vec<int>,\n    pub names: Vec<string>,\n    pub pages: Vec<XmlhttpFetchResultPagesItem>,\n    pub score: float,\n}",
+    "counts: mcp::get_ints(j, \"counts\")", "names: mcp::get_strings(j, \"names\")", "for r in mcp::get_items(j, \"pages\") {",
+    "pub fn xmlhttp_fetch(args: XmlhttpFetchArgs) -> Result<XmlhttpFetchResult, string> {",
+    "pub fn get2nd_item() -> Result<string, string> {\n    mcp::call(\"my-server\", \"get2ndItem\", \"{}\")",
+]
+output_lacks = ["some_0", "some_1"]
+
+[case.files]
+"tools.json" = '''
+[
+  {"name": "XMLHttp  fetch!", "description": "Fetch a page.",
+   "inputSchema": {"type": "object", "required": ["url", "ratio"], "properties": {
+     "url": {"type": "string"}, "ratio": {"type": "number"}, "limit": {"type": ["null", "integer"]},
+     "mode": {"anyOf": [{"type": "null"}, {"type": "boolean"}]}, "tags": {"type": "array", "items": {"type": "string"}},
+     "extra": {"oneOf": [{"type": "string"}, {"type": "integer"}]}}},
+   "outputSchema": {"type": "object", "required": ["names", "score"], "properties": {
+     "names": {"type": "array", "items": {"type": "string"}}, "counts": {"type": "array", "items": {"type": "integer"}},
+     "pages": {"type": "array", "items": {"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]}},
+     "score": {"type": "number"}}}},
+  {"name": "get2ndItem", "inputSchema": {"type": "object"}}
+]
+'''
+
+[[case]]
+name = "mcp bind refuses an empty server name"
+polarity = "negative"
+files = { "tools.json" = "[]" }
+args = ["mcp", "bind", "", "--tools", "tools.json"]
+exit = 1
+stderr_has = ["is not a usable server name"]
+
+# --- wj rust-surface, wj replay --------------------------------------------------------------------------------------
+
+[[case]]
+name = "rust-surface --fn refuses a function the crate does not have"
+polarity = "negative"
+args = ["rust-surface", "tiny", "--fn", "twice", "--fn", "thrice"]
+exit = 1
+stderr_has = ["`tiny` 0.1.0 has no public free function `thrice`"]
+output_lacks = ["pub fn twice"]
+
+[case.files]
+"wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\ntiny = { path = \"tiny\" }\n"
+"main.wj" = "fn main() {\n}\n"
+"tiny/Cargo.toml" = "[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
+"tiny/src/lib.rs" = "pub fn twice(n: i64) -> i64 { n * 2 }\npub fn show<T: std::fmt::Debug>(t: T) -> String { format!(\"{t:?}\") }\n"
+
+[[case]]
+name = "rust-surface --fn says why the function it was asked for is left out"
+polarity = "negative"
+args = ["rust-surface", "tiny", "--fn", "twice", "--fn", "show"]
+exit = 1
+stderr_has = ["`tiny::show` cannot be generated (generic over"]
+output_lacks = ["pub fn twice"]
+
+[case.files]
+"wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\ntiny = { path = \"tiny\" }\n"
+"main.wj" = "fn main() {\n}\n"
+"tiny/Cargo.toml" = "[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
+"tiny/src/lib.rs" = "pub fn twice(n: i64) -> i64 { n * 2 }\npub fn show<T: std::fmt::Debug>(t: T) -> String { format!(\"{t:?}\") }\n"
+
+[[case]]
+name = "replay --script - reads the commands from standard input"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let x = 7\n    println(\"${x}\")\n}\n" }
+args = ["replay", "--simulate", "--script", "-", "m.wj"]
+stdin = "continue\n"
+stdout_has = ["[exited] status 0"]

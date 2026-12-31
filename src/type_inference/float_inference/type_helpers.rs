@@ -521,6 +521,8 @@ impl FloatInference {
             file_id: self.current_file_id,
             line,
             col,
+            depth: 0,
+            at_own_token: false,
         };
 
         // Cache it for future lookups

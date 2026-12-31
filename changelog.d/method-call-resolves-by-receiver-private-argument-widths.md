@@ -1,0 +1,2 @@
+### Fixed
+- **A private function's call keeps its own argument widths when a sibling module declares a function of the same name.** Two sibling modules that each declared a private `pack` with different integer formals could have one module's literal arguments typed by the other's formals (`pack(16777217_u32, 0_u64, 0_u64)` for a `(u32, u32, u8)` declaration), depending on module order. Numeric inference now resolves a bare call to the declaration in the caller's own file.

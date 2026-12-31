@@ -15,6 +15,12 @@ pub struct Program {
     pub has_ref: bool,
     pub seeded: bool,
     pub stderr: StderrExpect,
+    /// `// allow: EFFECT=RESOURCE`: grants for the interpreter, which refuses an effect nobody granted. The compiled
+    /// backends have no such gate, so a program that touches a file or starts a process has to say so.
+    pub allow: Vec<String>,
+    /// `// reference: interpreter`: no independent oracle covers this program; the interpreter's output is its only
+    /// expectation. A program says so in words, so a forgotten `// expect:` block is an error and not a weaker check.
+    pub interpreter_only: bool,
 }
 
 /// Independent expectations about the stderr stream (ADR-0014 intrinsics write to it):
@@ -84,6 +90,31 @@ pub fn parse_header(template: &str) -> (Vec<u64>, Vec<String>, i32) {
     (seeds, expect, exit)
 }
 
+pub fn parse_allow_header(template: &str) -> Vec<String> {
+    template
+        .lines()
+        .filter_map(|l| l.strip_prefix("// allow:"))
+        .map(|v| v.trim().to_string())
+        .collect()
+}
+
+/// Whether the header says `// reference: interpreter`; any other value is a mistake, never ignored.
+pub fn parse_reference_header(template: &str) -> Result<bool, String> {
+    let mut found = false;
+    for value in template
+        .lines()
+        .filter_map(|l| l.strip_prefix("// reference:"))
+    {
+        if value.trim() != "interpreter" {
+            return Err(format!(
+                "`// reference:{value}`: the only reference a program can name is `interpreter`"
+            ));
+        }
+        found = true;
+    }
+    Ok(found)
+}
+
 pub fn load(path: &Path) -> Program {
     let template = std::fs::read_to_string(path).expect("read program");
     let (mut seeds, known_expect, expect_exit) = parse_header(&template);
@@ -94,7 +125,22 @@ pub fn load(path: &Path) -> Program {
     let name = path.file_stem().unwrap().to_string_lossy().to_string();
     let has_ref = path.with_extension("ref.py").exists();
     let stderr = parse_stderr_header(&template);
-    Program { name, path: path.to_path_buf(), template, seeds, known_expect, expect_exit, has_ref, seeded, stderr }
+    let allow = parse_allow_header(&template);
+    let interpreter_only =
+        parse_reference_header(&template).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    Program {
+        name,
+        path: path.to_path_buf(),
+        template,
+        seeds,
+        known_expect,
+        expect_exit,
+        has_ref,
+        seeded,
+        stderr,
+        allow,
+        interpreter_only,
+    }
 }
 
 impl Program {
@@ -128,6 +174,22 @@ mod tests {
         assert_eq!(s, vec![3, 4]);
         assert_eq!(e, vec!["a b", "c"]);
         assert_eq!(x, 101);
+    }
+
+    #[test]
+    fn grants_and_the_reference_are_read_from_the_header() {
+        assert_eq!(
+            parse_allow_header("// allow: fs.read=/tmp/**\n// allow: process=echo\nfn main(){}"),
+            vec!["fs.read=/tmp/**", "process=echo"]
+        );
+        assert_eq!(parse_reference_header("fn main(){}"), Ok(false));
+        assert_eq!(
+            parse_reference_header("// reference: interpreter\nfn main(){}"),
+            Ok(true)
+        );
+        assert!(parse_reference_header("// reference: go\nfn main(){}")
+            .unwrap_err()
+            .contains("interpreter"));
     }
 
     #[test]

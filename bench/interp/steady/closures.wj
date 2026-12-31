@@ -1,0 +1,44 @@
+// Iterator chains with closures: `rounds` passes of map / filter / map / sum over 10,000 integers, each pass scaled by the
+// checksum so far.
+use std::env
+use std::time::Instant
+
+const P: int = 1000000007
+
+fn fold(h: int, v: int) -> int {
+    (h * 31 + v % P + P) % P
+}
+
+fn kernel(rounds: int, seed: int) -> int {
+    let mut v: Vec<int> = Vec::new()
+    let mut k = 0
+    while k < 10000 {
+        v.push(k)
+        k += 1
+    }
+    let mut h = seed
+    let mut r = 0
+    while r < rounds {
+        let scale = h % 1000 + 1
+        let s: int = v.map(|x| x * scale).filter(|x| x % 3 == 0).map(|x| x / 3).sum()
+        h = fold(h, s)
+        r += 1
+    }
+    h
+}
+
+fn main() {
+    let args = env::args()
+    let iters = args[1].parse::<int>() ?? 0
+    let size = args[2].parse::<int>() ?? 0
+    let mut seed = args[3].parse::<int>() ?? 0
+    let mut k = 1
+    while k <= iters {
+        let t0 = Instant::now()
+        seed = kernel(size, seed)
+        let ns = t0.elapsed().as_nanos()
+        eprintln("ITER_NS ${k} ${ns} ${seed}")
+        k += 1
+    }
+    println("${seed}")
+}

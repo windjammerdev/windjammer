@@ -1,7 +1,7 @@
 //! Deterministic cooperative scheduler for threads and tasks.
 //!
 //! Every spawned thread gets its own OS thread (a private native stack, so the tree walker can
-//! recurse), but only one runs at a time: a baton (`Mutex<usize>` + `Condvar`) names the running
+//! recurse), but only one runs at a time: a baton (`Baton`) names the running
 //! task and the interpreter state that belongs to a task (scope, frames, depth...) is swapped on
 //! every switch. Tasks run until they block (join, recv on an empty channel, a held lock, sleep...),
 //! so a run is a pure function of the program and the schedule seed:
@@ -38,8 +38,10 @@ use super::error::{ErrorKind, RuntimeError, R};
 use super::value::*;
 use crate::parser::Type;
 use crate::source_map::Location;
+use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
+use std::thread::Thread;
 
 const TASK_STACK: usize = 256 << 20;
 const TASK_STACK_HEADROOM: usize = 32 << 20;
@@ -119,20 +121,49 @@ pub(crate) struct Task {
 /// The tasks started inside one `scope { }` (shared by the tasks that inherit the scope).
 pub(crate) type TaskList = Rc<std::cell::RefCell<Vec<usize>>>;
 
+/// Whose turn it is, and the threads parked until it is theirs. A switch wakes the one thread that runs next: waking
+/// all of them to look made every switch cost as much as there are tasks.
 struct Baton {
-    current: Mutex<usize>,
-    cv: Condvar,
+    turn: Mutex<Turn>,
+}
+
+#[derive(Default)]
+struct Turn {
+    current: usize,
+    waiting: HashMap<usize, Thread>,
+    /// How often a waiting task looked whose turn it is.
+    #[cfg(test)]
+    looks: usize,
 }
 
 impl Baton {
     fn set(&self, t: usize) {
-        *self.current.lock().unwrap() = t;
-        self.cv.notify_all();
+        let next = {
+            let mut turn = self.turn.lock().unwrap();
+            turn.current = t;
+            turn.waiting.remove(&t)
+        };
+        // a task not parked yet sees its turn before it parks (`wait_for`)
+        if let Some(thread) = next {
+            thread.unpark();
+        }
     }
     fn wait_for(&self, me: usize) {
-        let mut g = self.current.lock().unwrap();
-        while *g != me {
-            g = self.cv.wait(g).unwrap();
+        loop {
+            {
+                let mut turn = self.turn.lock().unwrap();
+                #[cfg(test)]
+                {
+                    turn.looks += 1;
+                }
+                if turn.current == me {
+                    turn.waiting.remove(&me);
+                    return;
+                }
+                turn.waiting.insert(me, std::thread::current());
+            }
+            // returns at once when `set` ran in between, and may return for no reason: the turn decides
+            std::thread::park();
         }
     }
 }
@@ -169,7 +200,9 @@ impl Sched {
             seed: 0,
             rng: 0,
             clock: 0,
-            baton: Arc::new(Baton { current: Mutex::new(0), cv: Condvar::new() }),
+            baton: Arc::new(Baton {
+                turn: Mutex::default(),
+            }),
             fatal: None,
             deterministic: false,
             real_sleep: false,
@@ -596,5 +629,48 @@ impl Interpreter {
             Some(r) => r,
             None => Err("thread result already taken".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A switch wakes only the task that runs next. When it woke every parked task, `TASKS` tasks that take turns
+    /// looked about `TASKS * TASKS` times per round.
+    #[test]
+    fn a_switch_wakes_only_the_next_task() {
+        const TASKS: usize = 40;
+        const ROUNDS: usize = 5;
+        let baton = Arc::new(Baton {
+            turn: Mutex::default(),
+        });
+        let threads: Vec<_> = (1..=TASKS)
+            .map(|me| {
+                let baton = baton.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..ROUNDS {
+                        baton.wait_for(me);
+                        baton.set((me + 1) % (TASKS + 1));
+                    }
+                })
+            })
+            .collect();
+        for _ in 0..ROUNDS {
+            baton.set(1);
+            baton.wait_for(0);
+        }
+        for t in threads {
+            t.join().unwrap();
+        }
+        let turn = baton.turn.lock().unwrap();
+        // two looks per turn (one before parking, one after waking), and a few wakes for no reason
+        assert!(
+            turn.looks <= 3 * ROUNDS * (TASKS + 1),
+            "{} looks for {} turns",
+            turn.looks,
+            ROUNDS * (TASKS + 1)
+        );
+        assert!(turn.waiting.is_empty());
     }
 }
