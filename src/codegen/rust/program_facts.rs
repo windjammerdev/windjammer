@@ -1,9 +1,20 @@
 //! Program-level facts gathered before item emission.
 
 use crate::parser::*;
+use crate::resolve::UnitValueFacts;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use super::CodeGenerator;
+
+/// The declarations that decide whether `Name.method(..)` is a call on a unit struct's value.
+#[derive(Default)]
+pub(crate) struct UnitValueScopes {
+    /// The file being emitted.
+    pub(crate) file: UnitValueFacts,
+    /// Every file of the crate (empty when a file is compiled alone).
+    pub(crate) crate_wide: Arc<UnitValueFacts>,
+}
 
 /// Facts and flags consumed while emitting one program.
 #[derive(Default)]
@@ -12,6 +23,8 @@ pub(crate) struct IdiomScratch {
     pub kept_receiver: Option<(usize, String, Option<String>)>,
     /// Every struct and enum name the crate declares (all modules): a runtime type of the same name is not that type.
     pub(crate) crate_user_type_names: HashSet<String>,
+    /// Which bare type names are values (`struct Logger;`), for `Logger.log(..)`.
+    pub(crate) unit_values: UnitValueScopes,
     /// `(type, trait)` pairs the user implements by hand; the auto-derive must not also derive them (E0119).
     pub(crate) user_trait_impls: HashSet<(String, DerivableTrait)>,
     /// What the trait names of this file mean, and the `use` lines they take (`builtin_traits.rs`).
