@@ -82,8 +82,6 @@ crypto::hash_password_argon2id | 149
 crypto::password_hash_is_argon2id | 44
 crypto::verify_hmac_sha256 | 202
 crypto::verify_password | 216
-csv::parse | 120
-csv::write | 100
 encoding::base64_decode | 84
 encoding::base64_decode_string | 131
 encoding::base64_encode | 51
