@@ -1,6 +1,8 @@
 //! Multi-file library build with global multi-pass analysis.
 
 use super::library_codegen_inputs::Placing;
+use super::library_type_scopes::LibraryTypeScopes;
+use super::bin_main;
 use super::restored_module_signatures::{RestoredModuleSignatures, SkippedModule};
 use crate::analyzer::{Analyzer, SignatureRegistry};
 use crate::codegen::rust::generator::package_scope::PackageScope;
@@ -513,7 +515,7 @@ pub(crate) fn build_library_multipass(
 
     // Step 3: Global multi-pass iteration until convergence
     // Wrap read-only data in Arc for O(1) sharing across all files (avoids O(n) deep clones).
-    let global_struct_fields = std::sync::Arc::new(global_struct_fields);
+    let (type_scopes, global_struct_fields) = LibraryTypeScopes::resolve(&src_base, &sources, &parsed_programs, global_struct_fields, &mut global_registry);
     let struct_defining_module_paths = std::sync::Arc::new(struct_defining_module_paths);
     let global_copy_structs = std::sync::Arc::new(global_copy_structs);
 
@@ -1049,11 +1051,12 @@ pub(crate) fn build_library_multipass(
     let formal_scope = super::value_formal_fixed_point::FormalScope::new(&parsed_programs, &global_copy_structs);
     let mut ir_functions_by_index: Vec<Option<Vec<crate::ir::node::IrFunction>>> =
         vec![None; sources.len()];
+    let crates = crate::module_system::project::dependency_crates_of(&src_base);
     {
         use crate::ir::pipeline::{DiagnosticSeverity, IrPipeline};
         let mut pipeline = IrPipeline::new();
         let mut library_fields =
-            library_field_types(&global_struct_fields, &parsed_programs, |i| {
+            type_scopes.library_fields(&global_struct_fields, &parsed_programs, |i| {
                 std_stubs.is_stub(&sources[i].0)
             });
         // Rounds until callers and callees agree on value-formal modes (value_formal_fixed_point).
@@ -1063,7 +1066,7 @@ pub(crate) fn build_library_multipass(
                 let Some(analysis) = analysis_opt.as_ref().filter(|a| !a.analyzed_functions.is_empty()) else { continue };
                 // Per-file import aliases (`qs_get` → `wj_querystring::get`) overwrite analyzer Owned stubs before IR expected types are set.
                 let mut ir_reg = SignatureRegistry::layered(std::sync::Arc::clone(&final_global_registry));
-                crate::codegen::rust::program_generation::install_program_import_alias_signatures(&mut ir_reg, &parsed_programs[i]);
+                crate::codegen::rust::program_generation::install_program_import_alias_signatures(&mut ir_reg, &parsed_programs[i], &crates);
                 // C3: a bare call of a function this file declares names that declaration. The global bare key
                 // holds whichever same-named private function of a sibling module was merged last, and its
                 // formals would fix this file's argument literal widths (`0_u64` in a `u32` slot).
@@ -1072,7 +1075,7 @@ pub(crate) fn build_library_multipass(
                     &analysis.registry,
                     &own_definition_keys(&parsed_programs[i]),
                 );
-                let module = with_file_field_types(&mut library_fields, &parsed_programs[i], |fields| {
+                let module = type_scopes.with_file_fields(&mut library_fields, i, &parsed_programs[i], |fields| {
                     pipeline.lower_to_ir(&analysis.analyzed_functions, &ir_reg, Some(fields))
                 });
                 // Release the read-through before writing the global registry, so the write is in place
@@ -1297,10 +1300,7 @@ pub(crate) fn build_library_multipass(
                 &mut full_registry,
                 None,
             );
-            crate::codegen::rust::program_generation::install_program_import_alias_signatures(
-                &mut full_registry,
-                program,
-            );
+            crate::codegen::rust::program_generation::install_program_import_alias_signatures(&mut full_registry, program, &crates);
             {
                 let mut tmp_analyzer = Analyzer::for_library_pass(
                     global_copy_structs.clone(),
@@ -1333,7 +1333,7 @@ pub(crate) fn build_library_multipass(
             codegen.set_crate_decl_facts(crate_partial_eq_types.clone());
             codegen.set_explicit_copy_types_registry((*global_explicit_copy_structs_arc).clone());
             codegen.set_non_copy_types_registry((*global_non_copy_types_arc).clone());
-            codegen.set_global_struct_field_types((*global_struct_fields).clone());
+            codegen.set_global_struct_field_types(type_scopes.file_fields(*i, &global_struct_fields));
             codegen.set_library_const_types(&library_types.consts);
             codegen.set_global_enum_variant_types((*global_enum_variant_types).clone());
             super::library_codegen_inputs::apply_stdlib_api_types(&mut codegen, &needed_stdlib_modules, config);
@@ -1362,14 +1362,12 @@ pub(crate) fn build_library_multipass(
                 Some(dep_epoch_snapshot),
             )?;
 
-            // Bin + lib package: `crate::` in main must resolve via the lib crate name.
+            // Bin + lib package: the lib's modules are in scope in main.
             // Skip when there is no configured package name (temp/integration trees keep
             // `use crate::` for single-crate cargo-check harnesses).
             if is_crate_root_main {
-                let lib_name = bin_entry_lib_name(&src_base, base_path, config);
-                if let Some(lib_name) = lib_name {
-                    let lib_name = lib_name.replace('-', "_");
-                    rewrite_bin_crate_imports_to_lib(&analysis.output_file, &lib_name)?;
+                if let Some(lib) = bin_main::PackageLib::of_entry(&src_base, base_path, config, &sources, &parsed_programs) {
+                    lib.import_into(&analysis.output_file, program)?;
                 }
             }
 
@@ -1767,44 +1765,6 @@ fn numeric_partials_in_flight() -> usize {
     (rayon::current_num_threads() * 2).clamp(1, 32)
 }
 
-/// The binary is its own crate: `crate::x` paths (in `use` and in expressions) name the package lib, and the
-/// lib's public modules are in scope as they are for the crate root in Windjammer (`util::f()` without `use`).
-fn bin_main_against_lib(content: &str, lib_name: &str) -> String {
-    let body = content.replace("crate::", &format!("{}::", lib_name));
-    let glob = format!("#[allow(unused_imports)]\nuse {}::*;\n", lib_name);
-    if body.contains(&glob) {
-        return body;
-    }
-    let split = body
-        .lines()
-        .take_while(|l| l.trim_start().starts_with("#!") || l.trim().is_empty())
-        .map(|l| l.len() + 1)
-        .sum::<usize>()
-        .min(body.len());
-    format!("{}{}{}", &body[..split], glob, &body[split..])
-}
-
-/// The crate name a bin entry imports its library by. A file build (`wj build runner.wj`) has the entry's directory as
-/// its whole package: the generated Cargo.toml names the lib by `infer_project_name_from(<entry dir>)`, and the bin must
-/// import that same name even when no manifest configures one.
-fn bin_entry_lib_name(src_base: &Path, base_path: &Path, config: &crate::compiler_config::CompilerConfig) -> Option<String> {
-    crate::cargo_toml::infer_configured_package_name(src_base)
-        .or_else(|| config.entry_use_paths_name_sibling_modules.then(|| crate::cargo_toml::infer_project_name_from(base_path)))
-}
-
-/// Rewrite `use crate::…` in a binary `main.rs` so it resolves against the package lib.
-fn rewrite_bin_crate_imports_to_lib(main_rs: &Path, lib_name: &str) -> Result<()> {
-    if !main_rs.exists() {
-        return Ok(());
-    }
-    let content = std::fs::read_to_string(main_rs)?;
-    let updated = bin_main_against_lib(&content, lib_name);
-    if updated != content {
-        std::fs::write(main_rs, updated)?;
-    }
-    Ok(())
-}
-
 /// Registry keys of the functions `program` itself defines: free functions by name, methods as `Type::method`.
 fn own_definition_keys(program: &crate::parser::Program<'_>) -> std::collections::HashSet<String> {
     use crate::parser::ast::core::Item;
@@ -1839,82 +1799,6 @@ fn keep_own_definitions(
             local.signatures.insert(name.clone(), own.clone());
         }
     }
-}
-
-type FieldTypes = HashMap<String, HashMap<String, crate::parser::ast::types::Type>>;
-
-/// Field and variant-payload types of every file of the library (an enum declared in another module types
-/// `Shape::Sphere(0.5)`), over the merged struct fields; the first declaration of a name is kept.
-///
-/// A `std/<module>.wj` stub's placeholder struct under a core surface name (`struct HashMap<K, V> { inner: .. }`)
-/// is not a program declaration: the name is std's surface type, as in a single-file build
-/// (`FileCompiler::register_struct_field_types`). Left in the table, it read as a program homonym, so
-/// `HashMap::new()` lost its core-surface typing and the map's values were opaque to width inference. The stub
-/// file itself still sees its own declarations (`with_file_field_types`).
-fn library_field_types(
-    global: &FieldTypes,
-    programs: &[crate::parser::Program<'static>],
-    is_std_stub: impl Fn(usize) -> bool,
-) -> FieldTypes {
-    let mut out = global.clone();
-    let mut program_declared: HashSet<String> = HashSet::new();
-    let mut std_placeholders: Vec<(String, HashMap<String, crate::parser::ast::types::Type>)> =
-        Vec::new();
-    for (i, p) in programs.iter().enumerate() {
-        let std_stub = is_std_stub(i);
-        for (k, v) in crate::type_inference::struct_field_registry::local_struct_field_table(p) {
-            if std_stub && is_core_surface_name(&k) {
-                std_placeholders.push((k, v));
-                continue;
-            }
-            if !std_stub {
-                program_declared.insert(k.clone());
-            }
-            out.entry(k).or_insert(v);
-        }
-    }
-    for (name, fields) in std_placeholders {
-        if !program_declared.contains(&name) && out.get(&name) == Some(&fields) {
-            out.remove(&name);
-        }
-    }
-    out
-}
-
-/// Whether a bare type name is a core surface type (`HashMap`, `Duration`, `Vec`).
-fn is_core_surface_name(name: &str) -> bool {
-    crate::ir::stdlib_tables::surface_type_name(&crate::parser::ast::types::Type::Parameterized(
-        name.to_string(),
-        Vec::new(),
-    ))
-    .is_some()
-}
-
-/// The field types one file's IR is lowered with: the library's, with the file's own declarations winning over a
-/// homonym elsewhere.
-///
-/// The file's declarations are laid over the library table for the duration of `f` and then undone, instead of
-/// copying the library table for every file (and every fixed-point round).
-fn with_file_field_types<R>(
-    library: &mut FieldTypes,
-    program: &crate::parser::Program<'static>,
-    f: impl FnOnce(&FieldTypes) -> R,
-) -> R {
-    let local = crate::type_inference::struct_field_registry::local_struct_field_table(program);
-    let displaced: Vec<(String, Option<HashMap<String, crate::parser::ast::types::Type>>)> =
-        local.into_iter().map(|(k, v)| (k.clone(), library.insert(k, v))).collect();
-    let out = f(library);
-    for (k, previous) in displaced {
-        match previous {
-            Some(v) => {
-                library.insert(k, v);
-            }
-            None => {
-                library.remove(&k);
-            }
-        }
-    }
-    out
 }
 
 /// Undo what the IR ownership sync re-promoted: owned formals of public non-Copy APIs and of forwarders to owned
@@ -2036,18 +1920,4 @@ fn restore_converged_file_signatures(file: &Path, cache_root: &Path) -> Option<S
         &mut HashMap::new(),
     );
     merged.then_some(registry)
-}
-
-#[cfg(test)]
-mod bin_main_tests {
-    use super::bin_main_against_lib;
-
-    #[test]
-    fn bin_main_names_the_lib_for_crate_paths_and_sees_its_modules() {
-        let main = "#![allow(x)]\nuse crate::greet;\nfn main() {\n    crate::util::f();\n    util::g();\n}\n";
-        let out = bin_main_against_lib(main, "app");
-        assert!(out.starts_with("#![allow(x)]\n#[allow(unused_imports)]\nuse app::*;\n"), "{out}");
-        assert!(out.contains("use app::greet;") && out.contains("app::util::f();"), "{out}");
-        assert_eq!(bin_main_against_lib(&out, "app"), out, "idempotent");
-    }
 }

@@ -50,7 +50,7 @@ pub(super) fn crate_partial_eq_types(
     // and the struct that holds it agree whichever file is generated first
     g.collect_trait_object_types_all(&all);
     g.collect_partial_eq_types_all(&all);
-    (g.partial_eq_types_snapshot(), g.crate_derive_facts_snapshot())
+    g.crate_decl_facts(&all)
 }
 
 /// Where each file's code is written and where its bare imports start: the output root, the source root, and the starts

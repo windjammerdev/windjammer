@@ -584,6 +584,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             maturity: GuaranteeMaturity::HighConfidence,
         });
         self.register(WjErrorCode {
+            code: "WJ0213".to_string(),
+            title: "Type's function called with a dot".to_string(),
+            explanation: "A type name is followed by `.` and a call, as in `Vec.new()` or `String.from_utf8(b)`. A type is not a value: its functions (`new`, `from_utf8`, `with_capacity`) are reached with `::`. A dot works only on a value.".to_string(),
+            causes: vec!["`let v = Vec.new()`: `Vec` is a type, so there is nothing for the dot to read from.".to_string()],
+            solutions: vec!["Write the path form: `Vec::new()`, `String::from_utf8(b)`".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
             code: "WJ0214".to_string(),
             title: "Method call two traits in scope both answer".to_string(),
             explanation: "Two traits in scope each provide the method, the receiver's type has no inherent method of that name, and the call is written `x.m()`: Rust's rule is that the call does not pick one (E0034), and neither do we. Call the trait you mean, `Trait::m(x)`; the interpreter refuses the same call at run time. When only one of the traits is in scope the call is fine.".to_string(),
