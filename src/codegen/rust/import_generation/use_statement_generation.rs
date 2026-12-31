@@ -87,7 +87,7 @@ impl CodeGenerator<'_> {
         // Handle stdlib imports FIRST (before glob handling)
         // This ensures std::ui::*, std::fs::*, etc. are properly skipped
         if let Some(out) = self.generate_std_use(&full_path, alias, is_pub) {
-            return out;
+            return std_use_lines(out, path, alias, is_pub);
         }
 
         // Skip bare "std" imports
@@ -416,6 +416,19 @@ impl CodeGenerator<'_> {
         } else {
             "super"
         }
+    }
+}
+
+/// The `use` lines `uses` of a std import, as the file prints them. `uses` comes from `generate_std_use`, which already
+/// prints a `pub use` (another module names it) as `pub use`.
+fn std_use_lines(uses: String, path: &[String], alias: Option<&str>, is_pub: bool) -> String {
+    let unprinted = !is_pub
+        && crate::resolve::renamed_std_import(path, alias)
+            .is_some_and(|(_, std)| !crate::codegen::rust::std_item_names::prints_use(&std));
+    if unprinted {
+        String::new()
+    } else {
+        uses
     }
 }
 

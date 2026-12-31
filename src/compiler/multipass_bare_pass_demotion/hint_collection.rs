@@ -361,7 +361,7 @@ pub(super) fn is_copy_formal_name(
 ) -> bool {
     let base = name.split("::").last().unwrap_or(name);
     copy_types.contains(name)
-        || copy_types.contains(base)
+        || copy_types.contains(crate::type_classification::program_type_name(name))
         || crate::type_classification::is_copy_primitive(base)
         || crate::type_classification::is_known_copy_aggregate(base)
 }

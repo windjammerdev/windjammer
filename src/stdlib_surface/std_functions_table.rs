@@ -72,3 +72,12 @@ pub static STD_ITEMS: &[(&str, &[&str])] = &[
     ("uuid", &[]),
     ("yaml", &[]),
 ];
+
+/// The types that a std module without a Rust module declares as a wrapper of one Rust type, and that type.
+pub static STD_WRAPPED_TYPES: &[(&str, &str)] = &[
+    ("std::map::ConcurrentMap", "std::collections::HashMap"),
+    ("std::map::Map", "std::collections::HashMap"),
+    ("std::map::OrderedMap", "std::collections::BTreeMap"),
+    ("std::map::OrderedSet", "std::collections::BTreeSet"),
+    ("std::map::SlotMap", "std::collections::HashMap"),
+];

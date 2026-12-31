@@ -145,6 +145,18 @@ pub enum Token {
     Invalid(String),
 }
 
+impl Token {
+    /// The word a type keyword is written as: an item can have it as its name (`std::random::float`).
+    pub fn type_word(&self) -> Option<&'static str> {
+        match self {
+            Token::Float => Some("float"),
+            Token::Bool => Some("bool"),
+            Token::String => Some("string"),
+            _ => None,
+        }
+    }
+}
+
 impl fmt::Display for Token {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {

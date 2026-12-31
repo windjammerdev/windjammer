@@ -13,6 +13,12 @@ mod uses;
 mod visibility;
 mod walk;
 
+mod std_renames;
+pub use std_renames::{
+    by_std_path, renamed_std_import, with_renames_resolved, with_std_names_resolved, ModuleFile,
+    StdReexports,
+};
+
 pub use collect::{BodyCode, Collected, ModuleScope};
 pub use constants::NamedConstant;
 pub use uses::{expand_use, same_crate_callee_key, Binding, UseDecl};
