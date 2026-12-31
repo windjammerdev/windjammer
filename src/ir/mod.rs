@@ -30,6 +30,7 @@ pub mod execution;
 pub mod explain;
 pub mod formal_predicates;
 pub mod liveness;
+pub mod local_scope;
 pub mod local_types;
 pub mod lower;
 pub mod node;
@@ -46,6 +47,7 @@ pub mod solver;
 pub mod stdlib_tables;
 pub mod taint;
 pub mod target_encodings;
+pub mod typed;
 
 pub use annotations::{CloneAnnotation, OptimizationHints};
 pub use capability_profiles::{

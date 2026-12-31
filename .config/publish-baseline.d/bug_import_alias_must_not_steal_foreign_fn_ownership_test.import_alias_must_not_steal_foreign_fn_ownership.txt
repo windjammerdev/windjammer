@@ -1,0 +1,1 @@
+bug_import_alias_must_not_steal_foreign_fn_ownership_test::import_alias_must_not_steal_foreign_fn_ownership

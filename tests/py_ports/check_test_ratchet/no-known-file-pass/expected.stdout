@@ -1,4 +1,4 @@
-⚠️  No known-failures file at .config/known-test-failures.txt — running tests normally
+⚠️  No known-failures file at .config/known-test-failures.d — running tests normally
 fake cargo args: test --release --test all
 running 3 tests
 test a::one ... ok

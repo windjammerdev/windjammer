@@ -37,7 +37,7 @@ The filter `architecture` matches every test in `tests/architecture.rs` and the 
 
 - Check: `cargo test --release --test all architecture`
 - After shrinking a number: `scripts/ratchet-tighten.sh` lowers every ceiling to the measurement (it never raises one). `scripts/update-architecture-baselines.sh` does the architecture file alone.
-- Heuristic surface: `cargo test --release --test all heuristic_surface_test` (baseline `docs/heuristic-allowlist.toml`).
+- Heuristic surface: `cargo test --release --test all heuristic_surface_test` (baseline `docs/heuristic-allowlist.d`).
 - Baselines: `docs/architecture-allowlist.toml`; contracts: `docs/MODULE_MAP.toml`; graph: `deps.md`, `deps.dot`, built on demand by `scripts/docs_gen.sh --out` into `target/docs-gen/` (not committed).
 
 ## Ratchets are inequalities

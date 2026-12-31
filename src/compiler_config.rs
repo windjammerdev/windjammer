@@ -77,8 +77,6 @@ pub struct CompilerConfig {
     pub ir_cutover: IrCutoverConfig,
     /// Use the shared IR coercion engine inside `compute_arg_coercion` (experimental).
     pub ir_coercion_engine: bool,
-    /// Build libraries with the legacy multipass path instead of Salsa.
-    pub legacy_multipass: bool,
     /// Emit AoSoA cache-locality hint comments at the end of generated Rust.
     pub emit_aosoa_hints: bool,
     /// Write a cache-locality JSON report to this path during codegen.
@@ -162,7 +160,6 @@ impl CompilerConfig {
                 locals: !on("WJ_IR_CUTOVER_DISABLE_LOCALS"),
             },
             ir_coercion_engine: on("WJ_IR_COERCION_ENGINE"),
-            legacy_multipass: truthy("WJ_LEGACY_MULTIPASS"),
             emit_aosoa_hints: on("WJ_EMIT_AOSOA_HINTS"),
             cache_locality_json: path("WJ_CACHE_LOCALITY_JSON"),
             shadow_validate_strict: false,

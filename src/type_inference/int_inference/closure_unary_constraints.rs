@@ -7,34 +7,17 @@ impl IntInference {
         return_type: Option<&Type>,
     ) {
         match expr {
-            Expression::Unary { op, operand, .. } => {
-                self.collect_unary_constraints(expr, format!("{op:?}"), operand, return_type)
+            // `&v`, `&mut v`, `*r`, `-x`, `!x` have the width of their operand (references are transparent
+            // to integer width), so a call `f(&v)` with `f(v: &Vec<i64>)` reaches `v`: `int_class_expr`
+            // puts the unary in its operand's class, so the two share one id.
+            Expression::Unary { operand, .. } => {
+                self.collect_expression_constraints(operand, return_type)
             }
-            Expression::Closure { parameters, body, .. } => self.collect_closure_constraints(parameters, body, &[]),
+            Expression::Closure {
+                parameters, body, ..
+            } => self.collect_closure_constraints(parameters, body, &[]),
             _ => {}
         }
-    }
-
-    pub(crate) fn collect_unary_constraints<'ast>(
-        &mut self,
-        expr: &Expression<'ast>,
-        op: String,
-        operand: &Expression<'ast>,
-        return_type: Option<&Type>,
-    ) {
-                // `&v`, `&mut v`, `*r`, `-x`, `!x` have the width of their operand (references are
-                // transparent to integer width), so a call `f(&v)` with `f(v: &Vec<i64>)` reaches `v`.
-                self.collect_expression_constraints(operand, return_type);
-                let operand_id = self.get_expr_id(operand);
-                let expr_id = self.get_expr_id(expr);
-                if expr_id != operand_id {
-                    self.constraints.push(IntConstraint::MustMatch(
-                        expr_id,
-                        operand_id,
-                        format!("unary {op} keeps its operand's integer width"),
-                    ));
-                }
-
     }
 
     /// The callee of a call: an immediately-invoked closure sees its arguments, anything else is ordinary code.

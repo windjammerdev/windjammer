@@ -220,7 +220,7 @@ impl<'ast> CodeGenerator<'ast> {
         // Handle @property_test
         if let Some(prop_decorator) = property_test_decorator {
             let iterations = if let Some((_, expr)) = prop_decorator.arguments.first() {
-                self.generate_expression_immut(expr)
+                self.generate_initializer(expr)
             } else {
                 "100".to_string()
             };
@@ -276,9 +276,9 @@ impl<'ast> CodeGenerator<'ast> {
 
             for (key, expr) in &test_dec.arguments {
                 if key == "setup" {
-                    setup_fn = Some(self.generate_expression_immut(expr));
+                    setup_fn = Some(self.generate_initializer(expr));
                 } else if key == "teardown" {
-                    teardown_fn = Some(self.generate_expression_immut(expr));
+                    teardown_fn = Some(self.generate_initializer(expr));
                 }
             }
 
@@ -335,7 +335,7 @@ impl<'ast> CodeGenerator<'ast> {
         let needs_timeout = timeout_decorator.is_some();
         if needs_timeout {
             let timeout_ms = if let Some((_, expr)) = timeout_decorator.unwrap().arguments.first() {
-                self.generate_expression_immut(expr)
+                self.generate_initializer(expr)
             } else {
                 "1000".to_string()
             };
@@ -371,17 +371,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Add @requires checks (preconditions)
-        for req_decorator in requires_decorators {
-            if let Some((_, expr)) = req_decorator.arguments.first() {
-                let condition = self.generate_contract_condition(expr);
-                output.push_str(&self.indent());
-                output.push_str(&format!(
-                    "windjammer_runtime::test::requires({}, \"{}\");\n",
-                    condition,
-                    contract_description(&condition)
-                ));
-            }
-        }
+        output.push_str(&self.generate_contract_checks(&requires_decorators, "requires"));
 
         // If we have @ensures, wrap body in a block and capture result
         let needs_ensures = !ensures_decorators.is_empty();
@@ -495,16 +485,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Add @invariant checks (after function body)
-        for inv_decorator in &invariant_decorators {
-            if let Some((_, expr)) = inv_decorator.arguments.first() {
-                let condition = self.generate_expression_immut(expr);
-                output.push_str(&self.indent());
-                output.push_str(&format!(
-                    "windjammer_runtime::test::invariant({}, \"{}\");\n",
-                    condition, condition
-                ));
-            }
-        }
+        output.push_str(&self.generate_contract_checks(&invariant_decorators, "invariant"));
 
         // Close @ensures block and add checks
         if needs_ensures {
@@ -566,10 +547,27 @@ impl<'ast> CodeGenerator<'ast> {
         output
     }
 
+    /// One `windjammer_runtime::test::<check>(cond, "cond")` line per `@requires` / `@invariant` decorator.
+    fn generate_contract_checks(&mut self, decorators: &[&Decorator<'ast>], check: &str) -> String {
+        let mut output = String::new();
+        for decorator in decorators {
+            if let Some((_, expr)) = decorator.arguments.first() {
+                let condition = self.generate_contract_condition(expr);
+                output.push_str(&self.indent());
+                output.push_str(&format!(
+                    "windjammer_runtime::test::{check}({}, \"{}\");\n",
+                    condition,
+                    contract_description(&condition)
+                ));
+            }
+        }
+        output
+    }
+
     /// First argument to `@profile("…")` as a Rust `&'static str` expression.
     fn profile_decorator_static_name_expr(&mut self, dec: &Decorator<'ast>) -> String {
         if let Some((_, expr)) = dec.arguments.first() {
-            self.generate_expression_immut(expr)
+            self.generate_initializer(expr)
         } else {
             "\"unnamed\"".to_string()
         }

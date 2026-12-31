@@ -54,9 +54,7 @@ impl<'ast> CodeGenerator<'ast> {
                 let args: Vec<String> = decorator
                     .arguments
                     .iter()
-                    .map(|(key, expr)| {
-                        format!("{} = {}", key, self.generate_expression_immut(expr))
-                    })
+                    .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
                     .collect();
                 output.push_str(&args.join(", "));
                 output.push_str(")]\n");
@@ -95,12 +93,20 @@ impl<'ast> CodeGenerator<'ast> {
         // Add type parameters with bounds: fn foo<T: Display, U: Debug>(...)
         // Merge inferred bounds with explicit bounds
         let type_params = if let Some(inferred) = self.inferred_bounds.get(&func.name) {
-            let merged = inferred.merge_with_explicit(&func.type_params);
+            let written = |name: &str| {
+                func.type_params
+                    .iter()
+                    .filter(|p| p.name == name)
+                    .flat_map(|p| &p.bounds)
+                    .collect()
+            };
+            let merged = self
+                .inferred_bounds_to_rust(inferred, written)
+                .merge_with_explicit(&func.type_params);
             // Track which traits need imports
             for param in &merged {
                 for trait_name in &param.bounds {
-                    self.needs_trait_imports
-                        .insert(trait_name.split('<').next().unwrap_or(trait_name).to_string());
+                    self.note_trait_use(trait_name);
                 }
             }
             merged
@@ -108,8 +114,7 @@ impl<'ast> CodeGenerator<'ast> {
             // Still track explicit bounds
             for param in &func.type_params {
                 for trait_name in &param.bounds {
-                    self.needs_trait_imports
-                        .insert(trait_name.split('<').next().unwrap_or(trait_name).to_string());
+                    self.note_trait_use(trait_name);
                 }
             }
             func.type_params.clone()

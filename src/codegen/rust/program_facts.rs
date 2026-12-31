@@ -8,10 +8,14 @@ use super::CodeGenerator;
 /// Facts and flags consumed while emitting one program.
 #[derive(Default)]
 pub(crate) struct IdiomScratch {
+    /// The receiver a `let` binds ahead of itself (`receiver_kept_alive`), by node address, and its Rust once generated.
+    pub kept_receiver: Option<(usize, String, Option<String>)>,
     /// Every struct and enum name the crate declares (all modules): a runtime type of the same name is not that type.
     pub(crate) crate_user_type_names: HashSet<String>,
     /// `(type, trait)` pairs the user implements by hand; the auto-derive must not also derive them (E0119).
-    pub(crate) user_trait_impls: HashSet<(String, String)>,
+    pub(crate) user_trait_impls: HashSet<(String, DerivableTrait)>,
+    /// What the trait names of this file mean, and the `use` lines they take (`builtin_traits.rs`).
+    pub(crate) traits: super::builtin_traits::TraitScope,
     /// Let-bound closures of the current function that are only called / passed to free functions.
     pub(crate) non_escaping_closure_names: HashSet<String>,
     /// Set by `let` generation for the closure it is about to emit (by-reference captures).
@@ -21,6 +25,8 @@ pub(crate) struct IdiomScratch {
     pub(crate) binding_value_depth: u32,
     /// Locals bound to `lines()` / `split(..)` / `split_whitespace()` (their `next()` yields `&str`).
     pub(crate) text_iterator_locals: HashSet<String>,
+    /// Locals bound to the pieces of a split text or lazy adapters over them: iterators, whatever list the pieces make.
+    pub(crate) text_piece_locals: HashSet<String>,
     /// Locals bound to `text.split(..).next()` and the like: `Option<&str>` values.
     pub(crate) text_option_locals: HashSet<String>,
     /// A call argument is being generated: a block value in it is built into a fresh value (moved into a by-value
@@ -33,6 +39,11 @@ pub(crate) struct IdiomScratch {
     pub(crate) adapter_closure_param_depth: std::collections::HashMap<String, usize>,
     /// Names a type annotation in this file can refer to: items declared here and `use` imports.
     pub(crate) file_scope_type_names: HashSet<String>,
+    /// The targets of the `type` aliases this file declares (`type Tally = Held<int>`), by name.
+    pub(crate) file_type_aliases: std::collections::HashMap<String, Type>,
+    /// Which named types hold a WJ `int`, as far as asked (`int_held_by_type`).
+    pub(crate) types_holding_int:
+        std::cell::RefCell<std::collections::HashMap<String, Option<bool>>>,
     /// True when the file has a glob import or nested `mod` (name scope is not tracked precisely).
     pub(crate) file_scope_is_open: bool,
     /// Type names imported from another crate (`use dep::Type`); whether they implement `Serialize` is unknown.
@@ -63,6 +74,13 @@ pub(crate) struct IdiomScratch {
     /// Free functions this file declares at top level: a bare call names one of them before a same-named
     /// function of any other module (lexical scope beats imports and other files).
     pub(crate) file_scope_fn_names: HashSet<String>,
+    /// The function of this file the program starts at ([`entry_function`]), by its name among the file's own functions.
+    ///
+    /// [`entry_function`]: crate::module_system::script_modules::entry_function
+    pub(crate) entry_function: Option<String>,
+    /// Per emitted free function, which of its Rust formals are `String` (an owned text parameter that did not become
+    /// `&str` or `impl Into<String>`); recorded with `preregistered_free_function_emitted_params`.
+    pub(crate) free_fn_string_formals: std::collections::HashMap<String, Vec<bool>>,
     /// Functions of the standard library this file imports by name or through a glob
     /// (`use std::log::*` brings `debug`): they shadow a language intrinsic of the same name (ADR-0014).
     pub(crate) imported_std_fn_names: HashSet<String>,
@@ -77,22 +95,29 @@ pub(crate) struct IdiomScratch {
     pub(crate) expected_tuple_slots: Option<Vec<Type>>,
     /// Tuple slot types for every tuple literal element of the list literal being generated.
     pub(crate) list_elem_tuple_slots: Option<Vec<Type>>,
+    /// The constants in scope of this file that share their name with an enum variant (`pattern_constants.rs`): `None`
+    /// until the package driver, or the file on its own, records them.
+    pub(crate) pattern_constants: Option<super::pattern_constants::FileConstants>,
+    /// The `const` statements in scope of the statement being generated: name, and the enum it is a value of.
+    pub(crate) body_constants: Vec<(String, Option<String>)>,
+    /// The always-available names the program has taken over, per module of this file (`own_names.rs`); recorded with
+    /// `pattern_constants`.
+    pub(crate) own_names: Option<super::own_names::FileOwnNames>,
+    /// The Rust paths of the built-ins this file means although another file of the package has taken their names over.
+    pub(crate) built_ins_to_import: Vec<String>,
+    /// The names taken over by the `use` statements of the function body being generated.
+    pub(crate) body_own_names: super::own_names::BodyOwnNames,
 }
 
 impl<'ast> CodeGenerator<'ast> {
     /// Hand-written trait impls (`impl PartialEq for T`) suppress the matching auto-derive.
     pub(super) fn collect_user_trait_impls(&mut self, program: &Program<'_>) {
         self.ensure_call_targets(program);
+        self.ensure_pattern_constants(program);
         self.collect_file_scope(program);
         self.idiom.user_trait_impls.clear();
-        for item in &program.items {
-            if let Item::Impl { block, .. } = item {
-                if let Some(tr) = &block.trait_name {
-                    let short = tr.rsplit("::").next().unwrap_or(tr).to_string();
-                    self.idiom.user_trait_impls.insert((block.type_name.clone(), short));
-                }
-            }
-        }
+        self.enter_file_traits(program);
+        self.note_builtin_impls(&program.items);
     }
 
     /// Names this file declares or imports (what an emitted type annotation may spell), and the type names
@@ -113,7 +138,11 @@ impl<'ast> CodeGenerator<'ast> {
                 .unwrap_or_default()
         };
         idiom.file_scope_fn_names.clear();
+        idiom.entry_function = crate::module_system::script_modules::entry_function(&program.items)
+            .map(|main| main.name.clone());
         idiom.file_scope_is_open = false;
+        idiom.file_type_aliases.clear();
+        idiom.types_holding_int.borrow_mut().clear();
         idiom.imported_std_fn_names.clear();
         for item in &program.items {
             if let Item::Use { path, alias: None, .. } = item {
@@ -131,7 +160,11 @@ impl<'ast> CodeGenerator<'ast> {
                 Item::Trait { decl, .. } => {
                     idiom.file_scope_type_names.insert(decl.name.clone());
                 }
-                Item::TypeAlias { name, .. } | Item::BoundAlias { name, .. } => {
+                Item::TypeAlias { name, target, .. } => {
+                    idiom.file_scope_type_names.insert(name.clone());
+                    idiom.file_type_aliases.insert(name.clone(), target.clone());
+                }
+                Item::BoundAlias { name, .. } => {
                     idiom.file_scope_type_names.insert(name.clone());
                 }
                 Item::Use { path, alias, .. } => {
