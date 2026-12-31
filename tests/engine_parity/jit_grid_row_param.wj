@@ -1,0 +1,37 @@
+// The interpreter also runs a call the compiled build refuses: a row passed for writing beside the grid that holds it, which is
+// written too.
+// Its reads of the grid see the stores and the pushes made through the row.
+fn mix(row: &mut Vec<int>, m: &mut Vec<Vec<int>>) -> int {
+    let mut s = 0
+    let mut i = 0
+    while i < 60 {
+        s += m[0][i % 4]
+        row[i % 4] = row[i % 4] + i
+        m[1][i % 4] = s % 100
+        s += m[0][i % 4]
+        row.push(i)
+        i += 1
+    }
+    s
+}
+
+fn store(row: &mut Vec<int>, m: &mut Vec<Vec<int>>) -> int {
+    let mut s = 0
+    let mut i = 0
+    while i < 60 {
+        s += m[0][i % 4]
+        row[i % 4] = row[i % 4] + i
+        m[1][i % 4] = s % 100
+        s += m[0][i % 4]
+        i += 1
+    }
+    s
+}
+
+fn main() {
+    let mut m: Vec<Vec<int>> = [[1, 2, 3, 4], [5, 6, 7, 8]]
+    let keep = m[0].clone()
+    println("${store(&mut m[1], &mut m)} ${m:?} ${keep:?}")
+    println("${store(&mut m[0], &mut m)} ${m:?} ${keep:?}")
+    println("${mix(&mut m[0], &mut m)} ${m:?} ${keep:?}")
+}

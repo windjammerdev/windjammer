@@ -12,30 +12,120 @@ use super::hard_owned_forwarding::{
 };
 use super::owned_callee_forwarding::param_used_only_as_match_scrutinee;
 use super::param_usage::{param_moved_into_let_binding, param_stored_in_struct_literal};
-use super::HardOwnedCache;
+use super::BarePassContext;
 use crate::analyzer::{FunctionSignature, OwnershipMode, SignatureRegistry};
+use crate::ir::local_scope::LocalCallees;
 use crate::parser::{Expression, Item, Program, Statement, Type};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+/// The names a caller's plain call `f(..)` can mean (C3 lexical scope): its module's own top-level functions,
+/// the names it imports by `use`, and the bindings of the function the call is in.
+pub(super) struct CallerScope {
+    module_path: Vec<String>,
+    own_functions: HashSet<String>,
+    imports: HashMap<String, String>,
+    locals: LocalCallees,
+}
+
+impl CallerScope {
+    fn of_program(program: &Program, module_path: &[String]) -> Self {
+        let own_functions = program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Function { decl, .. } => Some(decl.name.clone()),
+                _ => None,
+            })
+            .collect();
+        CallerScope {
+            module_path: module_path.to_vec(),
+            own_functions,
+            imports: crate::parser::use_imports::imported_paths(&program.items),
+            locals: LocalCallees::default(),
+        }
+    }
+
+    fn in_function(&mut self, decl: &crate::parser::FunctionDecl) {
+        self.locals = LocalCallees::of_function(decl);
+    }
+
+    /// The registry key of the free function the plain call `name(..)` calls, when the caller's scope names one:
+    /// its module's own declaration or the declaration it imports. `None` when neither is registered (a glob
+    /// import, the prelude, a name the registry does not hold): every homonym key stays a candidate then.
+    /// Every lookup is keyed by the declaring module's path, never by the bare name alone.
+    fn declared_callee_key(&self, registry: &SignatureRegistry, name: &str) -> Option<String> {
+        if self.own_functions.contains(name) {
+            let scoped = if self.module_path.is_empty() {
+                name.to_string()
+            } else {
+                format!("{}::{name}", self.module_path.join("::"))
+            };
+            return registry.imported_free_function(&scoped).map(|(key, _)| key);
+        }
+        let path = self.imports.get(name)?;
+        registry.imported_free_function(path).map(|(key, _)| key)
+    }
+
+    /// Whether the plain call `call` (`name(..)`) can call the function under `key`. A local binding of the name
+    /// (a closure, a parameter, a match-arm binding: the IR's scope rule, see [`LocalCallees`]) is what the call
+    /// calls, so no registered function is. Otherwise, when the scope names a declaration, only its keys qualify,
+    /// and the bare key only when it holds that same declaration (the bare key is last-writer-wins across modules).
+    fn admits(
+        &self,
+        registry: &SignatureRegistry,
+        call: &Expression,
+        name: &str,
+        key: &str,
+    ) -> bool {
+        if name.contains("::") {
+            return true;
+        }
+        if self.locals.calls_local(call) {
+            return false;
+        }
+        let Some(declared) = self.declared_callee_key(registry, name) else {
+            return true;
+        };
+        let unprefixed = |k: &str| k.strip_prefix("crate::").unwrap_or(k).to_string();
+        if unprefixed(key) == unprefixed(&declared) {
+            return true;
+        }
+        if key != name {
+            return false;
+        }
+        match (
+            registry.signature_declared_at(key),
+            registry.signature_declared_at(&declared),
+        ) {
+            (Some(bare), Some(own)) => bare.declares_same_function(own),
+            _ => false,
+        }
+    }
+}
 
 pub(super) fn collect_bare_pass_hints(
     program: &Program,
+    module_path: &[String],
     programs: &[&Program],
     registry: &SignatureRegistry,
     copy_types: &std::collections::HashSet<String>,
     hints: &mut Vec<(String, usize, OwnershipMode)>,
 ) {
+    let mut scope = CallerScope::of_program(program, module_path);
     for item in &program.items {
         let Item::Function { decl, .. } = item else {
             continue;
         };
-        walk_statements_for_calls(&decl.body, programs, registry, copy_types, hints);
+        scope.in_function(decl);
+        walk_statements_for_calls(&decl.body, programs, registry, copy_types, &scope, hints);
     }
     for item in &program.items {
         let Item::Impl { block, .. } = item else {
             continue;
         };
         for method in &block.functions {
-            walk_statements_for_calls(&method.body, programs, registry, copy_types, hints);
+            scope.in_function(method);
+            walk_statements_for_calls(&method.body, programs, registry, copy_types, &scope, hints);
         }
     }
 }
@@ -45,6 +135,7 @@ fn walk_statements_for_calls<'ast>(
     programs: &[&Program],
     registry: &SignatureRegistry,
     copy_types: &std::collections::HashSet<String>,
+    scope: &CallerScope,
     hints: &mut Vec<(String, usize, OwnershipMode)>,
 ) {
     for stmt in stmts {
@@ -52,13 +143,13 @@ fn walk_statements_for_calls<'ast>(
             Statement::Expression { expr, .. }
             | Statement::Return {
                 value: Some(expr), ..
-            } => visit_expr_for_calls(expr, programs, registry, copy_types, hints),
+            } => visit_expr_for_calls(expr, programs, registry, copy_types, scope, hints),
             Statement::Let {
                 value, else_block, ..
             } => {
-                visit_expr_for_calls(value, programs, registry, copy_types, hints);
+                visit_expr_for_calls(value, programs, registry, copy_types, scope, hints);
                 if let Some(b) = else_block {
-                    walk_statements_for_calls(b, programs, registry, copy_types, hints);
+                    walk_statements_for_calls(b, programs, registry, copy_types, scope, hints);
                 }
             }
             Statement::If {
@@ -67,31 +158,31 @@ fn walk_statements_for_calls<'ast>(
                 condition,
                 ..
             } => {
-                visit_expr_for_calls(condition, programs, registry, copy_types, hints);
-                walk_statements_for_calls(then_block, programs, registry, copy_types, hints);
+                visit_expr_for_calls(condition, programs, registry, copy_types, scope, hints);
+                walk_statements_for_calls(then_block, programs, registry, copy_types, scope, hints);
                 if let Some(b) = else_block {
-                    walk_statements_for_calls(b, programs, registry, copy_types, hints);
+                    walk_statements_for_calls(b, programs, registry, copy_types, scope, hints);
                 }
             }
             Statement::While {
                 body, condition, ..
             } => {
-                visit_expr_for_calls(condition, programs, registry, copy_types, hints);
-                walk_statements_for_calls(body, programs, registry, copy_types, hints);
+                visit_expr_for_calls(condition, programs, registry, copy_types, scope, hints);
+                walk_statements_for_calls(body, programs, registry, copy_types, scope, hints);
             }
             Statement::For { body, iterable, .. } => {
-                visit_expr_for_calls(iterable, programs, registry, copy_types, hints);
-                walk_statements_for_calls(body, programs, registry, copy_types, hints);
+                visit_expr_for_calls(iterable, programs, registry, copy_types, scope, hints);
+                walk_statements_for_calls(body, programs, registry, copy_types, scope, hints);
             }
             // `store = put_version(store, …)` assignment call sites must participate
             // in bare-pass hints (otherwise consume-rebinding callees are missed).
             Statement::Assignment { value, .. } => {
-                visit_expr_for_calls(value, programs, registry, copy_types, hints);
+                visit_expr_for_calls(value, programs, registry, copy_types, scope, hints);
             }
             Statement::Match { value, arms, .. } => {
-                visit_expr_for_calls(value, programs, registry, copy_types, hints);
+                visit_expr_for_calls(value, programs, registry, copy_types, scope, hints);
                 for arm in arms {
-                    visit_expr_for_calls(arm.body, programs, registry, copy_types, hints);
+                    visit_expr_for_calls(arm.body, programs, registry, copy_types, scope, hints);
                 }
             }
             _ => {}
@@ -104,6 +195,7 @@ fn visit_expr_for_calls(
     programs: &[&Program],
     registry: &SignatureRegistry,
     copy_types: &std::collections::HashSet<String>,
+    scope: &CallerScope,
     hints: &mut Vec<(String, usize, OwnershipMode)>,
 ) {
     match expr {
@@ -112,26 +204,28 @@ fn visit_expr_for_calls(
             arguments,
             ..
         } => {
-            record_bare_pass_call_hints(function, arguments, registry, copy_types, hints);
-            visit_expr_for_calls(function, programs, registry, copy_types, hints);
+            record_bare_pass_call_hints(
+                expr, function, arguments, registry, copy_types, scope, hints,
+            );
+            visit_expr_for_calls(function, programs, registry, copy_types, scope, hints);
             for (_, arg) in arguments {
-                visit_expr_for_calls(arg, programs, registry, copy_types, hints);
+                visit_expr_for_calls(arg, programs, registry, copy_types, scope, hints);
             }
         }
         Expression::MethodCall {
             object, arguments, ..
         } => {
-            visit_expr_for_calls(object, programs, registry, copy_types, hints);
+            visit_expr_for_calls(object, programs, registry, copy_types, scope, hints);
             for (_, arg) in arguments {
-                visit_expr_for_calls(arg, programs, registry, copy_types, hints);
+                visit_expr_for_calls(arg, programs, registry, copy_types, scope, hints);
             }
         }
         Expression::Block { statements, .. } => {
-            walk_statements_for_calls(statements, programs, registry, copy_types, hints);
+            walk_statements_for_calls(statements, programs, registry, copy_types, scope, hints);
         }
         Expression::Binary { left, right, .. } => {
-            visit_expr_for_calls(left, programs, registry, copy_types, hints);
-            visit_expr_for_calls(right, programs, registry, copy_types, hints);
+            visit_expr_for_calls(left, programs, registry, copy_types, scope, hints);
+            visit_expr_for_calls(right, programs, registry, copy_types, scope, hints);
         }
         Expression::Unary { operand, .. }
         | Expression::FieldAccess {
@@ -143,11 +237,11 @@ fn visit_expr_for_calls(
         | Expression::TryOp { expr: operand, .. }
         | Expression::Await { expr: operand, .. }
         | Expression::Cast { expr: operand, .. } => {
-            visit_expr_for_calls(operand, programs, registry, copy_types, hints);
+            visit_expr_for_calls(operand, programs, registry, copy_types, scope, hints);
         }
         Expression::Array { elements, .. } | Expression::Tuple { elements, .. } => {
             for elem in elements {
-                visit_expr_for_calls(elem, programs, registry, copy_types, hints);
+                visit_expr_for_calls(elem, programs, registry, copy_types, scope, hints);
             }
         }
         _ => {}
@@ -155,10 +249,12 @@ fn visit_expr_for_calls(
 }
 
 fn record_bare_pass_call_hints<'ast>(
+    call: &Expression,
     function: &'ast Expression<'ast>,
     arguments: &[(Option<String>, &'ast Expression<'ast>)],
     registry: &SignatureRegistry,
     _copy_types: &std::collections::HashSet<String>,
+    scope: &CallerScope,
     hints: &mut Vec<(String, usize, OwnershipMode)>,
 ) {
     let Some(callee_name) = callee_name_from_expr(function) else {
@@ -168,6 +264,11 @@ fn record_bare_pass_call_hints<'ast>(
         let Some(sig) = registry.get_signature(&key) else {
             continue;
         };
+        if !plain_call_may_name(registry, &callee_name, &key, sig)
+            || !scope.admits(registry, call, &callee_name, &key)
+        {
+            continue;
+        }
         for (i, (_, arg)) in arguments.iter().enumerate() {
             if !is_bare_binding_pass(arg) {
                 continue;
@@ -192,6 +293,37 @@ fn record_bare_pass_call_hints<'ast>(
             hints.push((key.clone(), pidx, mode));
         }
     }
+}
+
+/// Whether the plain call `callee_name(..)` can call the function registered under `key`, by its declaration.
+///
+/// `callee_lookup_keys` matches every key ending in `::callee_name`, which includes the methods of every type
+/// (`Holder::fail` for a call `fail(what, n)`). A plain call never calls a method: its arguments do not line up
+/// with a method's formals (argument `i` would be applied to formal `i + 1`), so a hint recorded there rewrote
+/// another function's parameter mode. A bare name also never calls a type's associated function or a trait's
+/// static function, which are called as `Type::f(..)`.
+fn plain_call_may_name(
+    registry: &SignatureRegistry,
+    callee_name: &str,
+    key: &str,
+    sig: &FunctionSignature,
+) -> bool {
+    if sig.has_self_receiver {
+        return false;
+    }
+    if callee_name.contains("::") {
+        return true;
+    }
+    let type_member = match key.rsplit_once("::") {
+        Some((owner, leaf)) => {
+            let owner_leaf = owner.rsplit("::").next().unwrap_or(owner);
+            format!("{owner_leaf}::{leaf}")
+        }
+        None => return true,
+    };
+    !registry.is_inherent_method_key(&type_member)
+        && !registry.is_trait_impl_method_key(key)
+        && !registry.is_trait_method_key(key)
 }
 
 pub(super) fn callee_name_from_expr(function: &Expression) -> Option<String> {
@@ -229,7 +361,7 @@ pub(super) fn is_copy_formal_name(
 ) -> bool {
     let base = name.split("::").last().unwrap_or(name);
     copy_types.contains(name)
-        || copy_types.contains(base)
+        || copy_types.contains(crate::type_classification::program_type_name(name))
         || crate::type_classification::is_copy_primitive(base)
         || crate::type_classification::is_known_copy_aggregate(base)
 }
@@ -315,7 +447,7 @@ pub(super) fn bare_pass_hint_should_skip(
     param_idx: usize,
     mode: OwnershipMode,
     copy_types: &HashSet<String>,
-    cache: &HardOwnedCache,
+    cache: &BarePassContext,
 ) -> bool {
     let Some(sig) = registry.get_signature(callee_key) else {
         return false;
@@ -362,9 +494,11 @@ pub(super) fn bare_pass_hint_should_skip(
         return true;
     }
     let Some((param_name, body)) =
-        find_function_body_for_registry_key(programs, callee_key, param_idx)
+        find_function_body_for_registry_key(programs, callee_key, param_idx, cache)
     else {
-        return false;
+        // Two sibling modules declare the name and the key names neither: no body is the callee's, so the
+        // formal keeps its declared ownership rather than taking hints checked against neither.
+        return super::free_fn_key_is_ambiguous(programs, callee_key, cache);
     };
 
     match mode {

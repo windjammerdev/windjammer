@@ -263,7 +263,7 @@ fn from_name(n: &str, generics: &[String], al: &Aliases) -> Ty {
 
 fn from_parameterized(n: &str, args: &[Type], generics: &[String], al: &Aliases) -> Ty {
     let stripped = al.strip_modules(n);
-    let n = stripped.as_deref().unwrap_or(n);
+    let n = crate::type_classification::std_type_name(stripped.as_deref().unwrap_or(n));
     let a: Vec<Ty> = args.iter().map(|t| from_ast(t, generics, al)).collect();
     let arg = |i: usize| Box::new(a.get(i).cloned().unwrap_or(Ty::Unknown));
     match n {

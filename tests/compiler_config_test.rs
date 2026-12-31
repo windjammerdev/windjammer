@@ -19,7 +19,6 @@ fn default_is_production_all_cutover_on() {
     let config = CompilerConfig::default();
     assert!(config.ir_cutover.all_enabled());
     assert!(!config.ir_coercion_engine);
-    assert!(!config.legacy_multipass);
     assert!(!config.emit_aosoa_hints);
     assert!(config.stdlib_path.is_none());
     assert!(config.runtime_path.is_none());
@@ -45,7 +44,6 @@ fn from_lookup_reads_every_documented_toggle() {
         ("WJ_IR_CUTOVER_DISABLE_OWNERSHIP", "1"),
         ("WJ_IR_CUTOVER_DISABLE_LOCALS", "1"),
         ("WJ_IR_COERCION_ENGINE", "1"),
-        ("WJ_LEGACY_MULTIPASS", "true"),
         ("WJ_EMIT_AOSOA_HINTS", "1"),
         ("WINDJAMMER_STDLIB", "/s"),
         ("WINDJAMMER_RUNTIME_PATH", "/r"),
@@ -57,7 +55,6 @@ fn from_lookup_reads_every_documented_toggle() {
     assert!(!config.ir_cutover.locals);
     assert!(config.ir_cutover.clones && config.ir_cutover.call_sites);
     assert!(config.ir_coercion_engine);
-    assert!(config.legacy_multipass);
     assert!(config.emit_aosoa_hints);
     assert_eq!(config.stdlib_path, Some(PathBuf::from("/s")));
     assert_eq!(config.runtime_path, Some(PathBuf::from("/r")));

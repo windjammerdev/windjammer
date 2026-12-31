@@ -52,8 +52,8 @@ const JSON_OUT: string = "docs/generated/release_scorecard.json"
 const FIXTURES: string = "tests/fixtures/release_scorecard"
 // exact RED fixture values of the bench rows (the red scaling-node.json is a real run, compare-node.json has every kernel lost)
 const F32_RED: f64 = 4.0
-const NODE_RED: f64 = 23.0
-const NODE_RED_PAIRS: f64 = 22.0
+const NODE_RED: f64 = 24.0
+const NODE_RED_PAIRS: f64 = 23.0
 // Committed measurement files (bench data, conformance results) older than this many days by their last commit show STALE.
 const COMMITTED_MAX_AGE: f64 = 14.0
 // Section number of the interpreter beta rows.
@@ -126,14 +126,15 @@ fn m(id: string, crit: int, title: string, unit: string, dir: string, green: f64
 fn specs() -> Vec<Metric> {
     let mut s: Vec<Metric> = Vec::new()
     // 1 correctness
-    s.push(m("known_test_failures", 1, "Known failing tests (ledger lines)", "tests", "max", 0.0, 40.0, "file .config/known-test-failures.txt"))
+    s.push(m("known_test_failures", 1, "Known failing tests (ledger lines)", "tests", "max", 0.0, 40.0, "file .config/known-test-failures.d"))
     s.push(m("drift_ledger", 1, "Interpreter/compiled drift ledger lines", "lines", "max", 0.0, 20.0, "file tests/drift_corpus/known_divergences.txt"))
     s.push(m("rustc_rejects", 1, "Golden programs rustc rejects", "programs", "max", 0.0, 25.0, "file tests/golden/rustc_rejects.txt"))
     s.push(m("friction_events_open", 1, "Open agent-friction events", "events", "max", 0.0, 5.0, "file docs/generated/measured.json"))
     s.push(m("friction_over_ratchet", 1, "Agent-cost measures worse than their ratchet", "measures", "max", 0.0, 0.0, "file bench/agent-dx/friction/ratchet.json"))
     s.push(m("width_owners", 1, "D-WIDTH-OWNERS findings (recorded baseline)", "findings", "max", 0.0, 20.0, "file tests/golden/explain_counts.txt"))
     s.push(m("width_owners_over_ratchet", 1, "D-WIDTH-OWNERS live count above its ratchet", "findings", "max", 0.0, 0.0, "results explain-counts.json"))
-    s.push(m("heuristic_surface", 1, "Heuristic surface (name matches, arm names, fallback/legacy)", "sites", "max", 0.0, 0.0, "file docs/heuristic-allowlist.toml"))
+    s.push(m("ir_opaque_exprs", 1, "Conformance-corpus expressions without a static type in the typed IR (recorded baseline)", "expressions", "max", 0.0, 50.0, "file tests/golden/ir_opaque_exprs.txt"))
+    s.push(m("heuristic_surface", 1, "Heuristic surface (name matches, arm names, fallback/legacy)", "sites", "max", 0.0, 0.0, "file docs/heuristic-allowlist.d"))
     s.push(m("heuristic_published_gap", 1, "Heuristic total published in the burn-down differs from the allow-list", "sites", "max", 0.0, 0.0, "file docs/spec/convergence-burndown.md"))
     s.push(m("ownership_conflicts", 1, "Ownership design-conflict tests ledgered (open)", "tests", "max", 0.0, 10.0, "file docs/spec/convergence-burndown.md"))
     // 2 interpreter
@@ -222,7 +223,38 @@ fn fmt(v: f64) -> string {
     "${r}"
 }
 
+// Every fragment file under a folder, joined in byte order of the paths (README.md is not a fragment).
+fn fragment_paths(dir: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for e in fs.read_dir(dir).unwrap_or(Vec::new()) {
+        let p = e.path()
+        if fs.is_dir(p) {
+            for q in fragment_paths(p) {
+                out.push(q)
+            }
+        } else if !strings.ends_with(p, "/README.md") {
+            out.push(p)
+        }
+    }
+    out
+}
+
+// Evidence exists as a file, or as a folder of fragments (a folder with only its README is a real zero: nothing is listed).
+fn evidence_present(path: string) -> bool {
+    fs.is_file(path) || fs.is_dir(path)
+}
+
+// A file, or a folder of one-entry fragments read as one text.
 fn read(path: string) -> Option<string> {
+    if fs.is_dir(path) {
+        let mut paths = fragment_paths(path)
+        paths.sort()
+        let mut text = ""
+        for p in paths {
+            text = text + (fs.read_to_string(p).ok() ?? "") + "\n"
+        }
+        return Some(text)
+    }
     if fs.is_file(path) {
         return fs.read_to_string(path).ok()
     }
@@ -567,6 +599,20 @@ fn file_count(ms: Vec<Metric>, c: Ctx, id: string, path: string) -> Vec<Metric> 
     }
 }
 
+// The count a gate recorded as a line `key | N` of `path`.
+fn golden_count(ms: Vec<Metric>, c: Ctx, id: string, path: string, key: string) -> Vec<Metric> {
+    let text = match read(c.root + "/" + path) {
+        Some(t) => t,
+        None => return unavailable(ms, id, "missing", "${path} absent"),
+    }
+    for line in strings.split_lines(text) {
+        if strings.starts_with(line, key + " |") {
+            return set(ms, id, trailing_number(line), path)
+        }
+    }
+    unavailable(ms, id, "missing", "no ${key} line")
+}
+
 fn json_file(c: Ctx, path: string) -> Option<Json> {
     match read(c.root + "/" + path) {
         Some(t) => parse(t).ok(),
@@ -602,12 +648,9 @@ fn trailing_number(line: string) -> f64 {
 
 fn heuristic_total(text: string) -> f64 {
     let mut total = 0.0
-    let mut counted = false
     for line in strings.split_lines(text) {
         let t = strings.trim(line)
-        if strings.starts_with(t, "[") {
-            counted = t == "[name_matches]" || t == "[match_arm_names]" || t == "[fallback_legacy]"
-        } else if counted && strings.starts_with(t, "\"") && strings.contains(t, " = ") {
+        if strings.starts_with(t, "name_matches.\"") || strings.starts_with(t, "match_arm_names.\"") || strings.starts_with(t, "fallback_legacy.\"") {
             total = total + trailing_number(t)
         }
     }
@@ -634,7 +677,7 @@ fn section_after(text: string, header: string) -> string {
 
 fn collect_files(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let mut r = ms
-    r = file_count(r, c, "known_test_failures", ".config/known-test-failures.txt")
+    r = file_count(r, c, "known_test_failures", ".config/known-test-failures.d")
     r = file_count(r, c, "drift_ledger", "tests/drift_corpus/known_divergences.txt")
     r = file_count(r, c, "rustc_rejects", "tests/golden/rustc_rejects.txt")
     r = file_count(r, c, "hygiene_allowlist", "docs/public-hygiene-allowlist.txt")
@@ -665,31 +708,18 @@ fn collect_files(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
         _ => r = unavailable(r, "friction_over_ratchet", "missing", "ratchet.json or measured.json absent"),
     }
 
-    match read(c.root + "/tests/golden/explain_counts.txt") {
-        Some(t) => {
-            let mut found = false
-            for line in strings.split_lines(t) {
-                if strings.starts_with(line, "D-WIDTH-OWNERS") {
-                    r = set(r, "width_owners", trailing_number(line), "tests/golden/explain_counts.txt")
-                    found = true
-                }
-            }
-            if !found {
-                r = unavailable(r, "width_owners", "missing", "no D-WIDTH-OWNERS line")
-            }
-        }
-        None => r = unavailable(r, "width_owners", "missing", "tests/golden/explain_counts.txt absent"),
-    }
+    r = golden_count(r, c, "width_owners", "tests/golden/explain_counts.txt", "D-WIDTH-OWNERS")
+    r = golden_count(r, c, "ir_opaque_exprs", "tests/golden/ir_opaque_exprs.txt", "ir_opaque_exprs")
 
-    let heur = match read(c.root + "/docs/heuristic-allowlist.toml") {
+    let heur = match read(c.root + "/docs/heuristic-allowlist.d") {
         Some(t) => heuristic_total(t),
         None => -1.0,
     }
     if heur < 0.0 {
-        r = unavailable(r, "heuristic_surface", "missing", "docs/heuristic-allowlist.toml absent")
-        r = unavailable(r, "heuristic_published_gap", "missing", "docs/heuristic-allowlist.toml absent")
+        r = unavailable(r, "heuristic_surface", "missing", "docs/heuristic-allowlist.d absent")
+        r = unavailable(r, "heuristic_published_gap", "missing", "docs/heuristic-allowlist.d absent")
     } else {
-        r = set(r, "heuristic_surface", heur, "docs/heuristic-allowlist.toml")
+        r = set(r, "heuristic_surface", heur, "docs/heuristic-allowlist.d")
     }
 
     match read(c.root + "/docs/spec/convergence-burndown.md") {
@@ -864,7 +894,7 @@ const F32_KERNELS: Vec<string> = ["nbodyf32", "ecsf32"]
 // Every kernel the Node bench records: compare-node.json carries NODE_COMPARE_KERNELS at 1x (start-up is its own row),
 // scaling-node.json carries NODE_SCALING_KERNELS at 1x/10x/100x. A kernel added to the bench is added here, so a
 // dropped kernel can never make the bar easier.
-const NODE_COMPARE_KERNELS: Vec<string> = ["agent_loop", "closures", "fib30", "hashmap", "loop5m", "nbody", "sieve", "strings", "structs", "vecpass"]
+const NODE_COMPARE_KERNELS: Vec<string> = ["agent_loop", "closures", "fib30", "hashmap", "loop5m", "matmul", "nbody", "sieve", "strings", "structs", "vecpass"]
 const NODE_SCALING_KERNELS: Vec<string> = ["closures", "fib30", "hashmap", "loop5m", "nbody", "sieve", "strings", "structs", "vecpass", "nbodyf32", "ecsf32"]
 
 // f32 kernel x size pairs (nbodyf32/ecsf32 x 1x/10x/100x) whose resolved steady time is above python3's.
@@ -991,7 +1021,7 @@ fn collect_git(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let mut names = "compiler"
     for s in c.siblings {
         missing = missing + governance_missing(s)
-        names = names + ", " + fs.file_name(s).unwrap_or("repo")
+        names = names + ", " + sibling_label(c.root, s)
     }
     r = set(r, "governance_missing", missing, "checked: ${names}")
     r
@@ -1339,18 +1369,55 @@ fn vs_rust_provenance(doc: Json) -> string {
     ""
 }
 
-// Interpreted speed as a share of compiled Rust, one row per class (results/README.md, interp-vs-rust.json): the class
-// totals are summed seconds over the class's kernels, after the harness's warm-up runs. The thresholds are the specs' own.
+// A verdict takes two machines: the file holds exactly two measurements, each valid and quiet, of differently named machines.
+// The harness judges the pair (--verdict); a file of one machine, however good, has not been judged and reads MISSING.
+fn vs_rust_machines(doc: Json) -> string {
+    let two = match get(doc, "machines") {
+        Some(j) => items(j),
+        None => return "lacks the key machines (one machine gives no verdict; --verdict joins two)",
+    }
+    if two.len() != 2 {
+        return "has ${two.len()} machine(s) in machines, a verdict needs exactly 2"
+    }
+    let mut names: Vec<string> = Vec::new()
+    for m in two {
+        let why = vs_rust_provenance(m)
+        if why != "" {
+            return "has a machine whose measurement ${why}"
+        }
+        match get(m, "machine") {
+            Some(j) => names.push(as_str(j).unwrap_or("")),
+            None => {},
+        }
+    }
+    if names[0] == names[1] { "has one machine twice in machines" } else { "" }
+}
+
+// One speed row: the class's geometric mean of percents, the figure the harness judges, as a share. A percent that is absent or
+// not above zero is no measurement.
+fn vs_rust_share(ms: Vec<Metric>, id: string, f: RFile, key: string) -> Vec<Metric> {
+    if f.state != "ok" {
+        return unavailable(ms, id, f.state, f.note)
+    }
+    match rv(f, key) {
+        Some(pct) => if pct > 0.0 { set(ms, id, pct / 100.0, "geometric mean ${key}; ${f.note}") } else { unavailable(ms, id, "missing", "${key} is not above zero") },
+        None => unavailable(ms, id, "missing", "results key ${key} absent"),
+    }
+}
+
+// Interpreted speed as a share of compiled Rust, one row per class (results/README.md, interp-vs-rust.json): the geometric mean
+// over the class's kernels, after the harness's warm-up iterations. The thresholds are the specs' own.
 fn beta_vs_rust(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let mut f = load_rfile(c, "interp-vs-rust.json", true)
     if f.state == "ok" {
-        let why = vs_rust_provenance(f.doc)
+        let whole = vs_rust_provenance(f.doc)
+        let why = if whole != "" { whole } else { vs_rust_machines(f.doc) }
         if why != "" {
             f = RFile { state: "missing", note: "results/interp-vs-rust.json ${why}", epoch: f.epoch, commit: f.commit, values: f.values, doc: f.doc }
         }
     }
-    let r = ratio(ms, "ib_compute_vs_rust", f, "compute_rust_s", "compute_interp_s")
-    ratio(r, "ib_io_vs_rust", f, "io_rust_s", "io_interp_s")
+    let r = vs_rust_share(ms, "ib_compute_vs_rust", f, "compute_pct_of_rust")
+    vs_rust_share(r, "ib_io_vs_rust", f, "library_pct_of_rust")
 }
 
 // Switch qualification (walker parity on the ecosystem, game and tool kernels, and no timing regression with the
@@ -1671,6 +1738,12 @@ fn check_selftest(green_dir: string, t: int, fails_in: Vec<string>) -> Vec<strin
         }
     }
     fails = expect(gone.len() == 2 && named == 2, "--check with the evidence file gone: ${gone.len()} problems (${named} naming known_divergences.txt), want 2 naming it", fails)
+    // evidence kept as a folder of fragments counts as present
+    write_outputs(dir, ms, c, "selftest")
+    let _ = sh("rm -rf " + quote(ledger) + " && mkdir -p " + quote(ledger) + " && printf 'case_a\\ncase_b\\n' > " + quote(ledger + "/one.txt"))
+    let as_dir = check_problems(dir, c.results, c.max_age, t)
+    fails = expect(as_dir.len() == 0, "--check with the evidence kept as a folder of fragments: ${as_dir.len()} problems, want 0", fails)
+    let _ = sh("rm -rf " + quote(ledger))
     // a stale page: outputs generated more than COMMITTED_MAX_AGE days before the check fail it, within it pass
     write_outputs(dir, ms, c, "selftest")
     let _ = fs.write(ledger, "case_a\ncase_b\n")
@@ -1713,7 +1786,7 @@ fn also_bad(k: ProducerCase, more: Vec<string>) -> ProducerCase {
 
 fn producer_cases() -> Vec<ProducerCase> {
     let p = FIXTURES + "/producers"
-    let known = "--known " + p + "/suite.known.txt "
+    let known = "--known " + p + "/suite.known.d "
     let mut v: Vec<ProducerCase> = Vec::new()
     v.push(also_bad(pc("suite.json", "results_produce", "suite", known + "--from-log " + p + "/suite.good.log", known + "--from-log " + p + "/suite.bad.log", ["new_failures=1", "known_failures_seen=1", "total=5"]), [known + "--from-log " + p + "/suite.cut.log"]))
     v.push(also_bad(pc("explain-counts.json", "results_produce", "explain-counts", "--from-log " + p + "/explain-counts.good.log", "--from-log " + p + "/explain-counts.bad.log", ["d_width_owners=19"]), ["--from-log " + p + "/explain-counts.nofilter.log"]))
@@ -1989,7 +2062,7 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
         fails = expect(status(green[find(green, id) as usize]) == "GREEN", "${id}: value over the bar is not GREEN", fails)
     }
     let cr = rr[find(rr, "ib_compute_vs_rust") as usize]
-    fails = expect(cr.value > 0.2499 && cr.value < 0.2501, "ib_compute_vs_rust RED fixture value ${fmt(cr.value)}, want 0.25 (10 s Rust over 40 s interpreted)", fails)
+    fails = expect(cr.value > 0.2499 && cr.value < 0.2501, "ib_compute_vs_rust RED fixture value ${fmt(cr.value)}, want 0.25 (a geometric mean of 25%)", fails)
     let ir = rr[find(rr, "ib_io_vs_rust") as usize]
     fails = expect(ir.value > 0.4999 && ir.value < 0.5001, "ib_io_vs_rust RED fixture value ${fmt(ir.value)}, want 0.5", fails)
     // must-fail fixture: a run that is not a valid measurement (invalid, smoke, partial) never reads GREEN or AMBER, even with
@@ -2001,9 +2074,14 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
         Ok(o) => strings.trim(o.stdout),
         Err(_) => "",
     }
-    let good_vals = "\"values\": {\"compute_interp_s\": 18, \"compute_rust_s\": 10, \"io_interp_s\": 11, \"io_rust_s\": 10}"
+    // the summed seconds say 10%: only a row that reads the geometric means is GREEN
+    let good_vals = "\"values\": {\"compute_pct_of_rust\": 55, \"library_pct_of_rust\": 90, \"compute_interp_s\": 100, \"compute_rust_s\": 10, \"io_interp_s\": 100, \"io_rust_s\": 10}"
     let head_text = "{\"schema\": 1, \"producer\": \"${VS_RUST_HARNESS}\", \"generated_epoch\": ${t}, \"commit\": \"${inv_head}\", " + good_vals
-    let ok_tail = ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"fixture-host\", \"load_avg_start\": 0.4, \"load_avg_end\": 0.6}"
+    let one_ok = "\"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"load_avg_start\": 0.4, \"load_avg_end\": 0.6"
+    let first = "{\"machine\": \"fixture-a\", ${one_ok}}"
+    let second = "{\"machine\": \"fixture-b\", ${one_ok}}"
+    let whole = ", \"machine\": \"fixture-a + fixture-b\", ${one_ok}"
+    let ok_tail = "${whole}, \"machines\": [${first}, ${second}]}"
     for (label, tail, want) in [
         ("all four keys", ok_tail, "GREEN"),
         ("valid:false", ", \"valid\": false, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\"}", "MISSING"),
@@ -2016,7 +2094,15 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
         ("no machine", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true}", "MISSING"),
         ("loaded start", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\", \"load_avg_start\": 1.5001, \"load_avg_end\": 0.4}", "MISSING"),
         ("loaded end", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\", \"load_avg_start\": 0.4, \"load_avg_end\": 3.0}", "MISSING"),
-        ("loads exactly 1.5", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\", \"load_avg_start\": 1.5, \"load_avg_end\": 1.5}", "GREEN"),
+        ("loads exactly 1.5", strings.replace(strings.replace(ok_tail, "0.4", "1.5"), "0.6", "1.5"), "GREEN"),
+        ("no machines", "${whole}}", "MISSING"),
+        ("one-machine", "${whole}, \"machines\": [${first}]}", "MISSING"),
+        ("three-machine", "${whole}, \"machines\": [${first}, ${second}, ${second}]}", "MISSING"),
+        ("one-machine-twice", "${whole}, \"machines\": [${first}, ${first}]}", "MISSING"),
+        ("nameless second machine", "${whole}, \"machines\": [${first}, {${one_ok}}]}", "MISSING"),
+        ("invalid second machine", "${whole}, \"machines\": [${first}, ${strings.replace(second, "\"valid\": true", "\"valid\": false")}]}", "MISSING"),
+        ("loaded second machine", "${whole}, \"machines\": [${first}, ${strings.replace(second, "0.6", "1.6")}]}", "MISSING"),
+        ("machines not a list", "${whole}, \"machines\": 2}", "MISSING"),
         ("no load_avg_start", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\", \"load_avg_end\": 0.5}", "MISSING"),
         ("no load_avg_end", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\", \"load_avg_start\": 0.5}", "MISSING"),
         ("empty machine", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"\"}", "MISSING"),
@@ -2040,16 +2126,16 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
     }
     fails = expect(strings.contains(harness_src, "const LOAD_QUIET: f64 = ${fmt(VS_RUST_LOAD_QUIET)}\n"), "VS_RUST_LOAD_QUIET (${fmt(VS_RUST_LOAD_QUIET)}) differs from LOAD_QUIET in scripts/wj/interp_vs_rust.wj", fails)
     // the bar itself: exactly 0.50 (compute) and 0.80 (io) are GREEN, just below each is not (`>=`, not `>`)
-    for (label, ci, ii, cw, iw) in [("exactly on both bars", "20", "12.5", "GREEN", "GREEN"), ("just below both bars", "20.0001", "12.50001", "AMBER", "AMBER"), ("compute below, io on", "20.0001", "12.5", "AMBER", "GREEN"), ("compute on, io below", "20", "12.50001", "GREEN", "AMBER")] {
+    for (label, ci, ii, cw, iw) in [("exactly on both bars", "50", "80", "GREEN", "GREEN"), ("just below both bars", "49.9999", "79.9999", "AMBER", "AMBER"), ("compute below, io on", "49.9999", "80", "AMBER", "GREEN"), ("compute on, io below", "50", "79.9999", "GREEN", "AMBER")] {
         let _ = sh("rm -rf " + quote(inv_dir) + " && cp -R " + quote(green_dir) + " " + quote(inv_dir))
-        let _ = fs.write(rpath, "{\"schema\": 1, \"producer\": \"${VS_RUST_HARNESS}\", \"generated_epoch\": ${t}, \"commit\": \"${inv_head}\", \"values\": {\"compute_interp_s\": ${ci}, \"compute_rust_s\": 10, \"io_interp_s\": ${ii}, \"io_rust_s\": 10}" + ok_tail)
+        let _ = fs.write(rpath, "{\"schema\": 1, \"producer\": \"${VS_RUST_HARNESS}\", \"generated_epoch\": ${t}, \"commit\": \"${inv_head}\", \"values\": {\"compute_pct_of_rust\": ${ci}, \"library_pct_of_rust\": ${ii}}" + ok_tail)
         let bv = collect(fixture_ctx(inv_dir, t, ""))
         let gc = status(bv[find(bv, "ib_compute_vs_rust") as usize])
         let gi = status(bv[find(bv, "ib_io_vs_rust") as usize])
         fails = expect(gc == cw && gi == iw, "bar fixture ${label}: compute ${gc} (want ${cw}), io ${gi} (want ${iw})", fails)
     }
     // a file with only one class's keys (or the old two-total keys) leaves the other row MISSING, never GREEN
-    for (label, vals) in [("no compute keys", "\"io_interp_s\": 11, \"io_rust_s\": 10"), ("old totals only", "\"interp_total_s\": 9, \"rust_total_s\": 10"), ("zero interpreter time", "\"compute_interp_s\": 0, \"compute_rust_s\": 10, \"io_interp_s\": 0, \"io_rust_s\": 10")] {
+    for (label, vals) in [("no compute keys", "\"library_pct_of_rust\": 90"), ("old totals only", "\"interp_total_s\": 9, \"rust_total_s\": 10"), ("summed seconds only", "\"compute_interp_s\": 10, \"compute_rust_s\": 10, \"io_interp_s\": 10, \"io_rust_s\": 10"), ("zero percents", "\"compute_pct_of_rust\": 0, \"library_pct_of_rust\": 0")] {
         let _ = sh("rm -rf " + quote(inv_dir) + " && cp -R " + quote(green_dir) + " " + quote(inv_dir))
         let _ = fs.write(rpath, "{\"schema\": 1, \"producer\": \"${VS_RUST_HARNESS}\", \"generated_epoch\": ${t}, \"commit\": \"${inv_head}\", \"values\": {" + vals + "}" + ok_tail)
         let pv = collect(fixture_ctx(inv_dir, t, ""))
@@ -2194,7 +2280,7 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
     fails = expect(sx.state == "ok" && sx.value == 1.0, "ib_node_rows_lost with only a start-up loss gave ${fmt(sx.value)} (${sx.note})", fails)
     // heuristics at 0 (roadmap M3): one allow-listed site is already RED
     let _ = sh("rm -rf " + quote(one_dir) + " && cp -R " + quote(green_dir) + " " + quote(one_dir))
-    let _ = fs.write(one_dir + "/docs/heuristic-allowlist.toml", "[name_matches]\n\"src/a.rs\" = 1\n")
+    let _ = fs.write(one_dir + "/docs/heuristic-allowlist.d/name_matches/src/a.rs.toml", "name_matches.\"src/a.rs\" = 1\n")
     let hs = collect(fixture_ctx(one_dir, t, ""))
     let hx = hs[find(hs, "heuristic_surface") as usize]
     fails = expect(status(hx) == "RED", "heuristic_surface with one allow-listed site gave ${status(hx)} (${hx.note})", fails)
@@ -2326,7 +2412,7 @@ fn check_outputs(root: string, evidence: string, results: string, max_age: f64, 
         if x.state == "ok" && strings.starts_with(w.source, "file ") {
             let path = strings.trim(strings.split(w.source, "file ")[1])
             if !strings.contains(path, " ") {
-                problems = expect(fs.is_file(evidence + "/" + path), "${w.id}: its evidence file ${path} is gone from the checkout", problems)
+                problems = expect(evidence_present(evidence + "/" + path), "${w.id}: its evidence file ${path} is gone from the checkout", problems)
             }
         }
         i = i + 1
@@ -2411,6 +2497,17 @@ fn discover_siblings(root: string) -> Vec<string> {
         out.push(ui)
     }
     out
+}
+
+// The role of a sibling checkout ("ecosystem" or "ui") for notes that land in the committed page: the folder name is
+// machine-specific (a WJ_ECOSYSTEM or WJ_UI checkout can be named anything) and must not be published.
+fn sibling_label(root: string, s: string) -> string {
+    let eco_env = env.get_or("WJ_ECOSYSTEM", "")
+    let eco = if eco_env != "" { eco_env } else { root + "/windjammer-ecosystem" }
+    if s == eco {
+        return "ecosystem"
+    }
+    "ui"
 }
 
 // A file test through the shell: unlike fs.is_file it also works outside the project directory (a WJ_DOCS or WJ_TASKS

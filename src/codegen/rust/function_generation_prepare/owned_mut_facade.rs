@@ -57,10 +57,10 @@ impl<'ast> CodeGenerator<'ast> {
         // Unit-returning mutators (`modify_nested` / `outer.inner.set`) still need `&mut`
         // so the caller's value is updated.
         let copy_nested_mut_keeps_owned = self.param_name_is_copy_aggregate(param_name)
-            && func.return_type.as_ref().is_some_and(|t| {
-                !matches!(t, Type::Custom(n) if n == "()" || n == "unit")
-                    && !matches!(t, Type::Tuple(elems) if elems.is_empty())
-            });
+            && func
+                .return_type
+                .as_ref()
+                .is_some_and(|t| !matches!(t, Type::Tuple(elems) if elems.is_empty()));
         let mut saw_field_method = false;
         for stmt in body {
             match self.statement_owned_mut_facade_usage(

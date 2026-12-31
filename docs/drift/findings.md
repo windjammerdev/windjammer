@@ -25,14 +25,13 @@ unannotated literal in positions where the surrounding type is not yet known, an
 | `literal_option_through_closure` | `let maybe = Some(7)`, `let get = \|\| maybe`, `show(get())` with `show(x: Option<int>)` |
 | `closure_returns_literal_option` | closure `\|flag\| if flag { Some(1) } else { None }` passed to an `Option<int>` parameter |
 | `enum_variant_literal_payload` | `let t = Tag::B(4)` where `B(int)`. **Fixed** by the usize-class merge (tuple-variant payloads have their declared types): the case now agrees in all three modes and stays as a regression case |
-| `let_literal_captured_by_closure` | `let five = 5` used in `\|x: int\| x + five` |
+| `let_literal_captured_by_closure` | `let five = 5` used in `\|x: int\| x + five`. **Fixed**: a number with no written type takes the type of the value it meets, a closure parameter's too; the case agrees in all three modes and stays as a regression case |
 
 Suggested fix direction: literals take the type of the expected/unified type, defaulting to the language's `int`
 (`i64`) rather than Rust's `i32`, at every site that today leaves the literal unconstrained.
 
 Until then `wj check` reports the shapes whose widths are certain from the Rust the build emits (WJ0003, ADR-0033),
-and an interpreted run warns about them before the program's output: `let_literal_captured_by_closure`,
-`shadow_match_binding_literal`, `shadowed_option_literal_arms`,
+and an interpreted run warns about them before the program's output: `shadow_match_binding_literal`, `shadowed_option_literal_arms`,
 `tests/conformance_programs/62_vec_alias_semantics.wj` and three value-position programs of `tests/engine_parity`.
 Their ledger lines stay: the interpreter still runs them, and the backend defect is still there. Families B (a reference
 expected for a lookup) and C (`String` against `&str`) are predicted the same way since ADR-0033's third slice
@@ -311,3 +310,71 @@ was written through `get_mut`. Compiled: WJ0016 `cannot move i.name out of a bor
 `i.name.clone()`). Without the `mut` binding and the `get_mut` the generated Rust clones and both sides agree, so the
 compiled side's ownership inference also depends on the binding's mutability here. Interpreted: runs. Case
 `repros/map_field_move_out_of_borrow.wj`.
+
+## P. The first rustc error of every known divergence
+
+Until now 25 of the 29 ledger lines said "WJ0003 width family, not reduced". `scripts/wj/drift_first.wj` builds each case and
+records where rustc stops: a number's width is the cause of 4 of the 29. Ten lines changed their owner stream. No case
+differs in output: each is a build that fails.
+
+| Case | First error | Cause | Owner |
+|---|---|---|---|
+| `repros/let_literal_captured_by_closure.wj` | E0308 | an `int` literal captured by a closure is typed `i32` | `numeric-width` |
+| `repros/map_get_loop_str.wj` | E0277 | a borrowed loop item is borrowed again as a map key | `codegen-refs` |
+| `repros/param_used_only_in_break_value.wj` | E0425 | a parameter used only in a break value is renamed unused | `codegen-types` |
+| `examples/verified/algo_stack_calculator.wj` | E0658 | text already borrowed is converted as if it were owned | `codegen-types` |
+| `examples/verified/algo_word_frequency.wj` | E0277 | a borrowed map key is collected as an owned one | `codegen-refs` |
+| `examples/verified/hashset_basics.wj` | E0308 | a set operand is passed by value where it is borrowed | `codegen-refs` |
+| `examples/verified/iter_collect_hashmap.wj` | E0277 | `len()` keeps its `usize` width inside a collected pair | `numeric-width` |
+| `examples/verified/iter_flat_map_chain.wj` | E0271 | one half of a `chain` yields borrowed numbers, the other values | `codegen-refs` |
+| `examples/verified/iter_min_max_by.wj` | E0061 | `min`/`max` of a list is called on the list, not on its iterator | `codegen-types` |
+| `examples/verified/iter_partition_unzip.wj` | E0277 | text literals are collected by `unzip` as owned text | `codegen-types` |
+| `examples/verified/prog_event_handlers.wj` | E0308 | an owned element is passed to a function value that borrows text | `codegen-refs` |
+| `examples/verified/prog_lru_cache.wj` | E0308 | a key is passed by value where it is borrowed | `codegen-refs` |
+| `examples/verified/result_collect_all_or_nothing.wj` | E0308 | a `collect` into a `Result` is written as one into a list | `codegen-types` |
+| `examples/verified/struct_with_vec_field.wj` | E0507 | a field is moved out of a borrowed match binding | `codegen-ownership` |
+| `conformance_programs/110_std_math.wj` | E0425 | `math::pow`, `clamp_f64` and `hypot` are missing in the runtime | `runtime-surface` |
+| `conformance_programs/111_std_strings.wj` | E0425 | `strings::repeat` and `char_count` are missing in the runtime | `runtime-surface` |
+| `conformance_programs/74_vec_algorithms.wj` | E0308 | a list of numbers is written as text because its chunks go to a function called `join` | `codegen-types` |
+| `conformance_programs/98_bignum_factorial.wj` | E0308 | owned text is added to owned text | `codegen-refs` |
+| `engine_parity/closure_params.wj` | E0308 | a literal in a closure body is typed `i32` | `numeric-width` |
+| `engine_parity/closures_compiled.wj` | E0277 | a closure compares its borrowed parameter with a value | `codegen-refs` |
+| `engine_parity/condvar_guard_match.wj` | E0308 | the result of `Condvar::wait` is bound as the value it guards | `runtime-surface` |
+| `engine_parity/deopt_param.wj` | E0308 | text is passed to a parameter declared `int`: the program is wrong, and the check accepts it | `interp-check` |
+| `engine_parity/jit_loop_inline.wj` | E0308 | a function value in a list is typed as one closure | `codegen-types` |
+| `engine_parity/jit_loop_places.wj` | E0506 | a counter stays borrowed by a closure while the loop changes it | `codegen-ownership` |
+| `engine_parity/match_arms.wj` | E0614 | a match binding that is a value is dereferenced | `codegen-refs` |
+| `engine_parity/match_value.wj` | E0308 | one match arm yields a borrowed element, the others values | `codegen-refs` |
+| `engine_parity/method_place_args.wj` | E0594 | a closure that changes a captured variable is typed as one that only reads | `codegen-ownership` |
+| `engine_parity/str_fast.wj` | E0425 | `Formatter` is written without its path | `codegen-types` |
+| `repros/call_closure_field_parenthesized.wj` | E0308 | the parentheses are kept now; the closure's literal is typed `i32` | `numeric-width` |
+| `repros/gap_loop_item_returned_from_field.wj` | E0308 | an item of a borrowed list is returned as an owned one | `codegen-refs` |
+| `repros/gap_moved_into_list_in_loop.wj` | E0382 | a value moved into a list literal is used on the next turn of an outer loop | `interp-check` |
+| `repros/gap_split_len.wj` | E0599 | `split` returns an iterator in the compiled runtime and a list in the interpreter | `runtime-surface` |
+| `repros/gap_substring_concat.wj` | E0308 | a removed method still runs interpreted, and its owned result is added to owned text | `interp-check` |
+| `net/gap_stream_without_mut.wj` | E0596 | a method a std module declares as changing its receiver is called on a binding without `mut` | `interp-check` |
+
+By cause, over the 34 lines:
+
+| Cause | Lines | Decided today by |
+|---|---|---|
+| A reference where a value is wanted, or the reverse (`codegen-refs`) | 11 | the generator, at the use |
+| A type the generator infers: text, `collect`, function values, names (`codegen-types`) | 8 | the generator |
+| A number's width (`numeric-width`) | 4 | the generator, from the literal |
+| What a closure or a match binding owns (`codegen-ownership`) | 3 | the solver and the generator |
+| A std item one side lacks or types differently (`runtime-surface`) | 4 | two tables of std |
+| A wrong program that the check accepts (`interp-check`) | 4 | nobody before rustc |
+
+Five programs joined the corpus, minimal forms of gaps found outside it (`gap_*`). The ledger ceiling is the number of lines,
+34: the 29 known before and these five. Two of them say more than their first error:
+
+- `gap_split_len`: `wj check` reports `split(..).len()` (WJ0035) where the receiver is a parameter or a local, and misses it
+  where it is a field or a loop variable. It reads declared types only. The refused form, on a local, is held by
+  `tests/drift_gap_programs_test.rs`.
+- `gap_stream_without_mut`: WJ0051 knows which methods change their receiver from the program's own files and
+  `std/rust_core.wji`. The `&mut self` methods of the std modules (`std/net/mod.wj`) are not read.
+
+A sixth gap is two files, so it is a package and has no ledger line: `repro_packages/jit_sibling_helper`. A hot loop calls a
+function of a sibling file that calls its own private helpers. Machine code stopped with `can't resolve symbol
+wj_floor_div_..` until a function entered the machine-code module only together with everything it calls; now every mode
+prints `400`, and `tests/drift_gap_programs_test.rs` holds that.

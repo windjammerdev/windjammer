@@ -1,6 +1,6 @@
 ---
 status: accepted
-last_verified: 3590f15f02b0
+last_verified: 720dd3446d89
 ---
 # ADR-0017: One semantic layer, consumed by every backend
 
@@ -123,6 +123,13 @@ conformance corpus).
   backend consumes it; the IR solver's integer default is `int` (i64).
 * Not yet: `param_mode`/`receiver_mode` from the solver (the portable layer still reads the analyzer registry until
   convergence-plan C5), `mutated`, `escapes`, `lent_mut`, `consumed`, `needs_copy` per site (C6).
+
+## Implementation acceptance
+The contract is accepted; the implementation is accepted when the interpreter, like every backend, reads the facts
+and decides nothing itself. The criteria and the ranked list of facts the interpreter still derives on its own are
+in [semantic facts in the interpreter](../design/semantic-facts-interpreter-gaps.md).
+[ADR-0051](0051-call-site-ownership-ffi-and-alias-widths.md) decides how a call site realizes `param_mode`,
+`consumed` and `last_use`, the extern boundary, and `type` aliases for `width`.
 
 ## Consequences
 * `src/codegen/portable/env.rs` stops reading parameter modes from the analyzer registry and reads the facts.

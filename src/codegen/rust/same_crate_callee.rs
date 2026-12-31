@@ -3,6 +3,7 @@
 //! name-based fallbacks it replaces, kept until every pipeline installs the table.
 
 use super::CodeGenerator;
+use crate::analyzer::LOCAL_CALLEE;
 use crate::parser::{Expression, Program};
 
 impl<'ast> CodeGenerator<'ast> {
@@ -46,7 +47,53 @@ impl<'ast> CodeGenerator<'ast> {
         self.call_targets.clear();
         let file = self.current_wj_file.clone();
         let input = [crate::resolve::ParsedFile::new(Vec::new(), file, program)];
-        self.call_targets = crate::resolve::resolve_program(&input).callee_def_paths();
+        let resolved = crate::resolve::resolve_program(&input);
+        self.local_callees = resolved.call_facts().local_callees;
+        self.call_targets = resolved.callee_def_paths();
+    }
+
+    /// `f(..)` calls a parameter or a local value (`let join = |a, b| ..`), which no declared function's signature,
+    /// intrinsic or macro of that name describes.
+    pub(crate) fn calls_local_value(&self, callee: &Expression<'_>) -> bool {
+        self.local_callees
+            .contains(&(callee as *const Expression<'_> as usize))
+    }
+
+    /// The name of the parameter or local value `callee` calls.
+    pub(crate) fn local_value_name<'e>(&self, callee: &'e Expression<'_>) -> Option<&'e str> {
+        match callee {
+            Expression::Identifier { name, .. } if self.calls_local_value(callee) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// The bare call `name(..)` names a function the program declares or imports, not a builtin of that name.
+    pub(crate) fn calls_program_fn(&self, callee: &Expression<'_>, name: &str) -> bool {
+        self.resolved_callee_path(callee).is_some() || self.imported_fn_names.contains_key(name)
+    }
+
+    /// The name a callee is looked up by in the signature registries: its spelling, or [`LOCAL_CALLEE`] (which
+    /// no registry holds) for a call of a local value.
+    pub(crate) fn callee_link_name(&self, callee: &Expression<'_>) -> String {
+        match self.calls_local_value(callee) {
+            true => LOCAL_CALLEE.to_string(),
+            false => super::ast_utilities::extract_function_name(callee),
+        }
+    }
+
+    /// [`Self::callee_link_name`] of the callee `name` in `name(..)`.
+    pub(crate) fn link_name<'n>(&self, callee: &Expression<'_>, name: &'n str) -> &'n str {
+        if self.calls_local_value(callee) {
+            LOCAL_CALLEE
+        } else {
+            name
+        }
+    }
+
+    /// What the file's `use` items bring in: names with the paths they stand for, and the paths imported whole.
+    pub(crate) fn record_imports(&mut self, program: &Program<'_>) {
+        self.imported_fn_names = crate::parser::use_imports::imported_paths(&program.items);
+        self.glob_paths = crate::parser::use_imports::glob_imported_paths(&program.items);
     }
 
     /// A bare call `name(..)` inside an impl that names a method of the impl (lowered to `self.name(..)` /
@@ -126,10 +173,18 @@ impl<'ast> CodeGenerator<'ast> {
     ) -> bool {
         let bare = !callee.contains("::");
         let shadowed = bare
-            && (self.current_function_params.iter().any(|p| p.name == callee)
-                || self.local_variable_scopes.iter().any(|s| s.contains(callee)));
+            && (callee == LOCAL_CALLEE
+                || self
+                    .current_function_params
+                    .iter()
+                    .any(|p| p.name == callee)
+                || self
+                    .local_variable_scopes
+                    .iter()
+                    .any(|s| s.contains(callee)));
         if shadowed {
-            return resolved.is_some_and(|sig| self.ir_sig_arg_expects_shared_borrow(sig, arg_index));
+            return resolved
+                .is_some_and(|sig| self.ir_sig_arg_expects_shared_borrow(sig, arg_index));
         }
         match resolved.filter(|_| self.imported_free_function_key(callee, resolved).is_some()) {
             Some(sig) => {

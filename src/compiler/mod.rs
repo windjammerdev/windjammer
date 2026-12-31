@@ -21,10 +21,16 @@ pub(crate) mod rust_surface_metadata;
 pub mod library_multipass;
 pub mod multipass_bare_pass_demotion;
 mod salsa_library_build;
+mod settling;
+#[cfg(test)]
+mod incremental_build_tests;
 mod std_stubs;
+
+mod std_reexports;
 
 pub use cache_management::write_if_changed;
 pub(crate) use compilation_pipeline::load_path_dep_signatures_into_registry;
+pub(crate) use dependency_resolution::find_library_metadata_root;
 pub use compilation_pipeline::{
     build_project, build_project_ext, build_project_with_config, resolve_project_shadow,
 };
@@ -123,9 +129,9 @@ pub(crate) fn parse_wj_source(
 }
 
 /// Emit parser warnings/errors to stderr. Returns `Err` if any diagnostic is an error.
-pub(crate) fn emit_parser_warnings(parser: &crate::parser::Parser) -> Result<()> {
+pub(crate) fn emit_parser_warnings(warnings: &[crate::parser::ParseWarning]) -> Result<()> {
     let mut has_errors = false;
-    for w in parser.warnings() {
+    for w in warnings {
         // a coded syntax diagnostic with a fix (`mut self`): the same one `wj check` reports, in the same layout
         if let Some(text) = w.file.as_deref().and_then(|f| crate::error_mapper::render_syntax_warning(f, &w.message, w.line.unwrap_or(1), w.column.unwrap_or(1))) {
             crate::neprint!("{text}");
@@ -176,6 +182,7 @@ pub(crate) fn write_generated_rust_and_meta<'ast>(
     attach_ir_module_if_missing(codegen, program, analyzed_functions);
     let auto_arena = codegen.config.auto_arena;
     let rust_code = crate::optimizer::run_with_auto_arena(auto_arena, &codegen.generate_program(program, analyzed_functions));
+    codegen.refuse_unsettled_numbers(source_file)?;
     let mut registry = std::mem::take(&mut codegen.signature_registry);
     codegen.apply_self_receiver_upgrades(&mut registry);
     codegen.signature_registry = registry;
@@ -222,6 +229,12 @@ pub(crate) fn write_crate_metadata_json(
     serde_types.sort();
     serde_types.dedup();
     metadata.serde_types = Some(serde_types);
+    // Its own declared types, plus the dependency types it re-exports.
+    let mut declared = crate::metadata::type_derives::declared_type_names_in_dir(output);
+    declared.extend(metadata.declared_types.take().unwrap_or_default());
+    declared.sort();
+    declared.dedup();
+    metadata.declared_types = Some(declared);
     metadata.extension_traits = crate::metadata::extension_traits::extension_traits_in_dir(output);
     let metadata_json = serde_json::to_string_pretty(&metadata)?;
     cache_management::write_if_changed(&metadata_path, &metadata_json)?;

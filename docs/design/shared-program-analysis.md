@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: 27293c810
+last_verified: 74bf0395c2c7
 ---
 # One program analysis, shared by every pass of a run
 
@@ -492,9 +492,9 @@ added to `docs/design/build-speed.md`'s style of record in this document.
 - Do not let `check` import `compiler`; inject the externals as values.
 - Do not answer cost with recognizers (name lists, text sniffing) that skip analysis: `nothing_to_predict` and
   `width_sensitive` are the existing conservative ones, and they stay conservative.
-- Do not build this on the salsa `CompilerDatabase`. It is constructed and dropped unused in
-  `compiler::salsa_library_build::build_library_salsa` today, and the products here borrow AST arenas; a plain
-  keyed table is simpler and enough. Revisit salsa only for step 7's owned signature facts, if the hand-rolled
+- Do not build this on the salsa `CompilerDatabase`. It holds only per-file tokenize and parse (the library
+  build's parses go through it), and the products here borrow AST arenas; a plain keyed table is simpler and
+  enough. Revisit salsa only for step 7's owned signature facts, if the hand-rolled
   table grows dependency tracking.
 
 ### 7.3 A separate decision: one generator profile

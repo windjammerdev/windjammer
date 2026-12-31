@@ -9,6 +9,7 @@
 use super::kinds::{code, Class, Elem, Ty};
 use super::lower::{cty, Bind, Lo, Val, E, NO_SLOT, S};
 use super::rt;
+use crate::interpreter::engine::Interpreter;
 use crate::interpreter::int::IntTy;
 use crate::parser::{EnumPatternBinding as P, Expression, MatchArm, Pattern, Statement, UnaryOp};
 use cranelift_codegen::ir::{types, InstBuilder, MemFlags};
@@ -23,14 +24,21 @@ enum Arm {
     Any,
 }
 
-fn arm_kind(arm: &'static MatchArm<'static>) -> Option<Arm> {
+fn arm_kind(it: &Interpreter, arm: &'static MatchArm<'static>) -> Option<Arm> {
     if arm.guard.is_some() {
         return None;
     }
     Some(match &arm.pattern {
         Pattern::Wildcard => Arm::Any,
-        Pattern::EnumVariant(n, P::Single(x)) if n == "Some" || n == "Option::Some" => Arm::Some(Some(x.as_str())),
-        Pattern::EnumVariant(n, P::Wildcard) if n == "Some" || n == "Option::Some" => Arm::Some(None),
+        // `Some(NAME)` with a const `NAME` anywhere is a value test, not a binding: leave it to the engine
+        Pattern::EnumVariant(n, P::Single(x))
+            if (n == "Some" || n == "Option::Some") && !it.any_const_named(x) =>
+        {
+            Arm::Some(Some(x.as_str()))
+        }
+        Pattern::EnumVariant(n, P::Wildcard) if n == "Some" || n == "Option::Some" => {
+            Arm::Some(None)
+        }
         Pattern::EnumVariant(n, P::None) if n == "None" || n == "Option::None" => Arm::None,
         Pattern::Identifier(n) if n == "None" => Arm::None,
         _ => return None,
@@ -60,7 +68,10 @@ impl Lo<'_, '_> {
     /// arms are expressions; `Some(Some(v))` is its value); otherwise a statement (`Some(None)`).
     pub(super) fn map_match(&mut self, value: E, arms: &'static [MatchArm<'static>], want_value: bool) -> Option<Option<Val>> {
         let (slot, elem, key) = self.map_lookup(value)?;
-        let kinds: Vec<Arm> = arms.iter().map(arm_kind).collect::<Option<_>>()?;
+        let kinds: Vec<Arm> = arms
+            .iter()
+            .map(|a| arm_kind(&*self.it, a))
+            .collect::<Option<_>>()?;
         // the arm taken when the key is present, and when it is absent (the first arm that matches, as the walker)
         let some_at = kinds.iter().position(|k| matches!(k, Arm::Some(_) | Arm::Any))?;
         let none_at = kinds.iter().position(|k| matches!(k, Arm::None | Arm::Any))?;
@@ -211,9 +222,9 @@ impl Lo<'_, '_> {
         let Bind::Handle(slot, Class::Map(_)) = self.lookup(name)?.clone() else { return None };
         let [(None, key), (None, x)] = arguments.as_slice() else { return Some(None) };
         Some((|| {
-            let k = self.expr(key)?;
+            let k = self.stored_arg(key)?;
             let Ty::Int(_) = k.ty else { return None };
-            let x = self.expr(x)?;
+            let x = self.stored_arg(x)?;
             let bits = self.to_bits(x.v, x.ty);
             let (s, kt, xt) = (self.k(slot as i64), self.k(code(k.ty)), self.k(code(x.ty)));
             self.call("map_insert", rt::map_insert as *const () as usize, &[s, k.v, kt, bits, xt], false, true);

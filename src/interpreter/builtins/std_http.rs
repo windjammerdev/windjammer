@@ -70,7 +70,7 @@ impl HttpMode {
     }
 }
 
-struct ResponseObj {
+pub(super) struct ResponseObj {
     status: u16,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
@@ -391,14 +391,14 @@ pub fn register(r: &mut Registry) {
                 )))
             }
         };
-        let mut m = std::collections::BTreeMap::new();
+        let mut m = crate::interpreter::kmap::KMap::hash_map(Default::default());
         for (k, v) in url::form_urlencoded::parse(q.as_deref().map_or(&[][..], |t| t.as_bytes())) {
             m.insert(
                 crate::interpreter::value::Key(Value::str(k.to_string())),
                 Value::str(v.to_string()),
             );
         }
-        Ok(Value::hash_map(m))
+        Ok(Value::Map(std::rc::Rc::new(m)))
     });
     verb!("http::get", "GET", false);
     verb!("http::post", "POST", true);

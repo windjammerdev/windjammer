@@ -7,6 +7,7 @@ fs::canonicalize | filesystem syscall: the interpreter calls the OS under its fs
 fs::copy | filesystem syscall: the interpreter calls the OS under its fs capability check
 fs::create_dir_all | filesystem syscall: the interpreter calls the OS under its fs capability check
 fs::create_dir | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::current_dir | process environment syscall behind the env capability
 fs::exists | filesystem syscall: the interpreter calls the OS under its fs capability check
 fs::is_dir | filesystem syscall: the interpreter calls the OS under its fs capability check
 fs::is_file | filesystem syscall: the interpreter calls the OS under its fs capability check
@@ -40,6 +41,7 @@ env::vars | process environment syscall behind the env capability
 process::exit | process control syscall behind the process capability
 process::pid | process control syscall behind the process capability
 process::run_with_args | process control syscall behind the process capability
+process::run_in_dir | process control syscall behind the process and fs.read capabilities
 process::run | process control syscall behind the process capability
 subprocess::spawn | process control syscall behind the process capability
 subprocess::wait | process control syscall behind the process capability
@@ -79,6 +81,7 @@ crypto::sha512 | cryptographic primitive (digest, MAC, constant-time compare): o
 crypto::hmac_sha256 | cryptographic primitive (digest, MAC, constant-time compare): one call into the crypto library
 crypto::hmac_sha256_bytes | cryptographic primitive (digest, MAC, constant-time compare): one call into the crypto library
 crypto::constant_time_eq | cryptographic primitive (digest, MAC, constant-time compare): one call into the crypto library
+encoding::utf8_decode | UTF-8 validation primitive: one call to the host library's String::from_utf8 (the runtime makes the same call; the error text is the library's)
 math::abs_i64 | numeric primitive on one machine value
 math::max_f64 | numeric primitive on one machine value
 math::max_i64 | numeric primitive on one machine value

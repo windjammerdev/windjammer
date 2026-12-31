@@ -1,6 +1,6 @@
 ---
 status: accepted
-last_verified: 3406ef05bb35
+last_verified: 42c4c32fcb9b
 ---
 # ADR-0014: Windjammer-native surface syntax (retire leaked Rust-isms)
 
@@ -53,6 +53,14 @@ and all dogfood repos are migrated by `wj fix`; formatter normalizes to the new 
 ## Shadowing (2026-10-19)
 An intrinsic is a name the language provides when nothing else binds it. A user definition, a local, or a function a `use`
 brings into scope (`use std::log::debug`, `use std::log::{debug, info}`, `use std::log::*`) shadows the intrinsic of the
-same name, in the Rust lowering (`IdiomScratch::imported_std_fn_names`) and in the interpreter (`module_binds_name`). Gates:
+same name, in the Rust lowering (`IdiomScratch::imported_std_fn_names`) and in the interpreter (`module_binds_name`).
+
+A name the program declares itself wins over the always-available one (`resolve::always_available`: the intrinsics, `drop`,
+the assertions, `Some`, `Option`, `Vec`, `HashMap` and the like) wherever the declaration is in scope, and is reported once,
+at the declaration, as W0022. Each module is asked for itself (`Collected::replaces_always_available`): a `println` declared
+in one module changes nothing in another that does not import it. The `use std::collections::HashMap;` that the generated
+Rust gets on its own is left out of a file where `HashMap` is the program's. Gate: `tests/always_available_names_test.rs`.
+
+Gates for the names a `use` brings in:
 `tests/ecosystem_findings2_test.rs::glob_imported_log_debug_is_the_module_function_not_the_intrinsic`,
 `tests/ecosystem_findings2_interp_test.rs::imported_std_function_shadows_the_intrinsic_of_the_same_name`.
