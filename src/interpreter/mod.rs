@@ -65,6 +65,7 @@ mod pattern;
 mod place;
 pub mod preflight;
 pub mod project;
+mod receiver;
 mod register;
 mod resolved;
 pub mod repl;
@@ -73,6 +74,7 @@ pub mod runner;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod test_watchdog;
 mod sched;
+mod read_watch;
 mod virtual_cwd;
 mod scope;
 mod slicing;

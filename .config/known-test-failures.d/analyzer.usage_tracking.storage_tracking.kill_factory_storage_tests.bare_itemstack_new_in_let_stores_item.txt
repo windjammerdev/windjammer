@@ -1,2 +1,0 @@
-# owner: ownership
-analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::bare_itemstack_new_in_let_stores_item

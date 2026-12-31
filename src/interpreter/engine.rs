@@ -267,6 +267,8 @@ pub struct Interpreter {
     pub property_cases: Option<usize>,
     /// The working directory the program set with `fs::set_current_dir` (the process keeps its own; see `virtual_cwd.rs`).
     pub(crate) virtual_cwd: Option<std::path::PathBuf>,
+    /// Files a test asked about and tried to read (`read_watch.rs`); `None` outside tests.
+    pub(crate) read_watch: Option<Box<super::read_watch::ReadWatch>>,
     /// `std::log` threshold (0 = error .. 4 = trace); `None` until `log::init`.
     pub(crate) log_level: Option<i32>,
     /// How `std::http` client calls are answered (default: refuse).
@@ -362,6 +364,8 @@ pub struct Interpreter {
     /// call traps when it executes, so a run (or a test) that never reaches it is unaffected. One entry per extern, in
     /// first-call-site order, valued by the `ffi.extern_fn` refusal with the first call site's span.
     pub(crate) unbridged_externs: Vec<(String, RuntimeError)>,
+    /// The process's C libraries for scalar `extern fn`s, opened at the first lookup, with the symbols found so far.
+    pub(crate) c_library: super::c_library::CLibrary,
     /// Bridge library for `extern fn` (ADR-0020), when the project provides Rust code.
     pub(crate) host: Option<std::rc::Rc<super::host_bridge::HostLib>>,
     /// Rust crate dependencies called through the crate host (ADR-0031).
@@ -445,6 +449,7 @@ impl Interpreter {
             rng: None,
             property_cases: None,
             virtual_cwd: None,
+            read_watch: None,
             log_level: None,
             http: Default::default(),
             caps: None,
@@ -497,6 +502,7 @@ impl Interpreter {
             project_loading: false,
             deferred_impls: Vec::new(),
             unbridged_externs: Vec::new(),
+            c_library: Default::default(),
             host: None,
             crate_host: None,
             hot: None,

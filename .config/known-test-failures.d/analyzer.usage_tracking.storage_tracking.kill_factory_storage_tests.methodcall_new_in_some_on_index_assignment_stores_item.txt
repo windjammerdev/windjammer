@@ -1,2 +1,0 @@
-# owner: ownership
-analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::methodcall_new_in_some_on_index_assignment_stores_item

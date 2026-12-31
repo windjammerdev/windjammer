@@ -596,22 +596,18 @@ impl<'ast> Analyzer<'ast> {
         {
             return Ok(OwnershipMode::Owned);
         }
-        // Completely unused Vec formals keep source Owned. Stub / FFI contracts
-        // (`std/db.wj` `params: Vec<string>` → runtime `Vec<String>`) must not demote
-        // to Borrowed solely because the body is `Err("not implemented")` — that made
-        // call sites emit `&vec![...]` (E0308). Broader unused non-text stays Borrowed
-        // so readonly field/format uses still demote (`object: &SceneObject`).
-        //
-        // P3.609: discard-only stubs (`let _ = data`) are the same contract — demoting
-        // to `&Vec<u8>` forced `add(..., &vec![…])` at call sites (engine component_storage).
-        if crate::type_classification::type_is_vec_container(param_type) {
-            if !body
+        // OWN-VEC-UNUSED: a `Vec` formal the body never reads (or only discards, `let _ = data`) borrows by
+        // default. It keeps an owned contract only when its declaration says so: it is declared in a std stub
+        // source (`std/db.wj` `params: Vec<string>` → runtime `Vec<String>`) or on an `extern` function. Windjammer
+        // has no `owned` marker (ADR-0003 is Proposed), so no user-code declaration can ask for it yet.
+        if crate::type_classification::type_is_vec_container(param_type)
+            && (func.is_extern || self.std_stub_source)
+            && (!body
                 .iter()
                 .any(|stmt| self.statement_uses_identifier(param_name, stmt))
-                || self.param_only_used_in_discarding_lets(param_name, body)
-            {
-                return Ok(OwnershipMode::Owned);
-            }
+                || self.param_only_used_in_discarding_lets(param_name, body))
+        {
+            return Ok(OwnershipMode::Owned);
         }
         Ok(OwnershipMode::Borrowed)
     }

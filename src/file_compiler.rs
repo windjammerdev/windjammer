@@ -307,6 +307,8 @@ impl ModuleCompiler {
         // THE WINDJAMMER WAY: Store this program for cross-file trait inference
         self.all_programs.push(program.clone());
 
+        // Provenance of the file, not a name: std's own sources hold owned contracts (OWN-VEC-UNUSED).
+        self.analyzer.std_stub_source = crate::check::std_calls::is_std_source(&source);
         let (analyzed, signatures, analyzed_trait_methods) = self
             .analyzer
             .analyze_program_with_global_signatures(&program, &self.global_signatures)
