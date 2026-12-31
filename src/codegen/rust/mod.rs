@@ -135,6 +135,7 @@ pub mod string_utilities;
 pub mod struct_field_coercion;
 mod text_alias_let;
 mod text_comparison_operands;
+mod text_sum;
 pub mod trait_derivation;
 pub mod trait_owned_string_write_back;
 pub mod type_analysis;

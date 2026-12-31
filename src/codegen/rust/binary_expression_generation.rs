@@ -10,7 +10,7 @@
 
 use crate::parser::{BinaryOp, Expression, Literal, Pattern, Statement, Type, UnaryOp};
 
-use super::{operators, string_analysis, CodeGenerator};
+use super::{operators, CodeGenerator};
 
 impl<'ast> CodeGenerator<'ast> {
     fn type_is_signed_int(ty: &Type) -> bool {
@@ -297,27 +297,8 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Special handling for string concatenation
-        if matches!(op, BinaryOp::Add) {
-            let has_string_operand = matches!(
-                left,
-                Expression::Literal {
-                    value: Literal::String(_),
-                    ..
-                }
-            ) || matches!(
-                right,
-                Expression::Literal {
-                    value: Literal::String(_),
-                    ..
-                }
-            ) || string_analysis::contains_string_literal(left)
-                || string_analysis::contains_string_literal(right)
-                || string_analysis::expression_produces_string(left)
-                || string_analysis::expression_produces_string(right);
-
-            if has_string_operand {
-                return self.generate_string_concat(left, right);
-            }
+        if matches!(op, BinaryOp::Add) && self.is_text_sum(left, right) {
+            return self.generate_string_concat(left, right);
         }
 
         // Check for usize/i32 comparison or arithmetic - cast if needed
@@ -968,49 +949,6 @@ impl<'ast> CodeGenerator<'ast> {
             right_str = format!("({})", right_str);
         }
 
-        // TDD FIX: String + String/&str concatenation needs borrowing
-        // In Rust, String + String doesn't work - needs String + &str
-        // If LEFT side is String and op is Add, RIGHT must be borrowed (unless string literal)
-        // Also: if RIGHT produces String (e.g., parts[j].clone()), add & for coercion
-        if matches!(op, BinaryOp::Add) {
-            let expr_is_windjammer_string =
-                |expr: &Expression| -> bool {
-                    if self
-                        .infer_expression_type(expr)
-                        .as_ref()
-                        .is_some_and(crate::codegen::rust::types::is_windjammer_text_type)
-                    {
-                        return true;
-                    }
-                    if let Expression::Identifier { name, .. } = expr {
-                        if self.local_var_types.get(name).is_some_and(|t| {
-                            crate::codegen::rust::types::is_windjammer_text_type(t)
-                        }) {
-                            return true;
-                        }
-                    }
-                    false
-                };
-            let left_is_string = expr_is_windjammer_string(left);
-            let right_is_string = expr_is_windjammer_string(right);
-
-            // Add & when either side is String (covers result + parts[j].clone())
-            if left_is_string || right_is_string {
-                // Don't add & for string literals (they're already &str)
-                let is_string_literal = matches!(
-                    right,
-                    Expression::Literal {
-                        value: Literal::String(_),
-                        ..
-                    }
-                );
-                if !is_string_literal && !right_str.starts_with('&') {
-                    right_str = format!("&{}", right_str);
-                }
-            }
-            left_str = self.copy_text_left_read_again_on_right(left, right, left_str);
-        }
-
         // TDD FIX: Smart XOR deref logic for comparisons
         // Only applies to COMPARISON operators (==, !=, <, >, <=, >=).
         // Arithmetic operators (Add, Sub, Mul, Div) don't need this because
@@ -1378,40 +1316,6 @@ impl<'ast> CodeGenerator<'ast> {
 }
 
 impl<'ast> CodeGenerator<'ast> {
-    /// `s + s`, `self.name + self.name`, `v[0] + v[0]`: Rust's `+` on text takes its left operand by value, so a
-    /// right operand that reads the same place borrows a value the left has already moved (E0382). The left is
-    /// copied the way a method receiver is written (`s.clone() + &s`); the right stays a borrow of the place. The
-    /// decision reads the operands' places and the left's solved type, never a name or the emitted text.
-    fn copy_text_left_read_again_on_right(
-        &mut self,
-        left: &Expression<'ast>,
-        right: &Expression<'ast>,
-        left_str: String,
-    ) -> String {
-        if !same_place(left, right)
-            || !self.owned_text_value(left)
-            || self.place_root_is_borrowed_binding(left)
-        {
-            return left_str;
-        }
-        let prev = std::mem::replace(&mut self.in_field_access_object, true);
-        let place = self.generate_expression(left);
-        self.in_field_access_object = prev;
-        format!("{place}.clone()")
-    }
-
-    /// The place is a bare binding the function holds by reference (an inferred-borrowed parameter or an iterator
-    /// binding): `+` cannot take it by value, so the same-place copy above does not apply to it.
-    fn place_root_is_borrowed_binding(&self, place: &Expression<'ast>) -> bool {
-        match place {
-            Expression::Identifier { name, .. } => {
-                self.inferred_borrowed_params.contains(name.as_str())
-                    || self.borrowed_iterator_vars.contains(name)
-            }
-            _ => false,
-        }
-    }
-
     /// An operand whose declared or inferred type is owned text (`String`, not a reference to one).
     fn owned_text_value(&self, e: &Expression<'ast>) -> bool {
         self.infer_expression_type(e)
@@ -1474,47 +1378,6 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         generated.to_string()
-    }
-}
-
-/// Two operands name the same place: the same binding, the same field of the same place, or the same element
-/// (a literal or the same binding as index) of the same place. Compares the operands with each other only.
-fn same_place(a: &Expression<'_>, b: &Expression<'_>) -> bool {
-    match (a, b) {
-        (Expression::Identifier { name: x, .. }, Expression::Identifier { name: y, .. }) => x == y,
-        (
-            Expression::FieldAccess {
-                object: oa,
-                field: fa,
-                ..
-            },
-            Expression::FieldAccess {
-                object: ob,
-                field: fb,
-                ..
-            },
-        ) => fa == fb && same_place(oa, ob),
-        (
-            Expression::Index {
-                object: oa,
-                index: ia,
-                ..
-            },
-            Expression::Index {
-                object: ob,
-                index: ib,
-                ..
-            },
-        ) => {
-            let same_index = match (&**ia, &**ib) {
-                (Expression::Literal { value: x, .. }, Expression::Literal { value: y, .. }) => {
-                    x == y
-                }
-                (x, y) => same_place(x, y),
-            };
-            same_index && same_place(oa, ob)
-        }
-        _ => false,
     }
 }
 

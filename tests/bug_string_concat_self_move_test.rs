@@ -185,10 +185,8 @@ fn self_concat_copies_the_left_operand() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("main.wj"), CASES[0].1).unwrap();
     let rs = emitted(dir.path());
-    assert!(
-        rs.contains("s = s.clone() + &s;"),
-        "expected `s = s.clone() + &s;`:\n{rs}"
-    );
+    // `s.clone() + &s` or a `format!` of both: either way `s` is not moved and then borrowed
+    assert_eq!(moves_then_borrows_same_place(&rs), None, "the left operand is moved, then borrowed:\n{rs}");
 }
 
 #[test]

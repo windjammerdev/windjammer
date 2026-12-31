@@ -204,22 +204,23 @@ pub fn coerce_expr_to_owned_string(expr_str: &str) -> String {
 /// True when `arg` is `expr.to_string()` / `expr.string()` where `expr` is **not** already
 /// text — a genuine type conversion that must be preserved at the call site.
 ///
+/// Also true when the conversion ends the argument's text: `&expr.to_string()` (through the borrow) and
+/// `a + expr.to_string()` (the rightmost operand of a sum).
+///
 /// `"lit".to_string()` on a string literal is redundant when the callee takes `&str` and
 /// must be stripped. Due to `||` vs `&&` precedence, this must be one predicate — do not
 /// inline as `method == "to_string" || method == "string" && !literal`.
 pub fn is_genuine_non_literal_to_string_conversion(arg: &Expression) -> bool {
-    matches!(
-        arg,
-        Expression::MethodCall { object, method, .. }
-            if crate::type_classification::is_language_level_owned_string_convert(method)
-                && !matches!(
-                    &**object,
-                    Expression::Literal {
-                        value: Literal::String(_),
-                        ..
-                    }
-                )
-    )
+    match arg {
+        // the conversion that ends the text of `&n.to_string()` and `"n " + n.to_string()`
+        Expression::Unary { op: crate::parser::UnaryOp::Ref, operand, .. } => is_genuine_non_literal_to_string_conversion(operand),
+        Expression::Binary { op: crate::parser::BinaryOp::Add, right, .. } => is_genuine_non_literal_to_string_conversion(right),
+        Expression::MethodCall { object, method, .. } => {
+            crate::type_classification::is_language_level_owned_string_convert(method)
+                && !matches!(object, Expression::Literal { value: Literal::String(_), .. })
+        }
+        _ => false,
+    }
 }
 
 /// Parameter type is explicitly `&str` (not `&String`).
