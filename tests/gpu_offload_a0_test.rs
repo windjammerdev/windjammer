@@ -207,9 +207,11 @@ fn the_dump_changes_nothing_else() {
 }
 
 /// The log says once per binary, at the start of a line, that no device was opened, with libtest capturing output: a
-/// child run of two tests of this module (one runs `wj`, one only reads the corpus) prints `DEVICE_LINE` exactly once.
+/// child run of two tests of this module (one runs `wj`, one only reads the corpus) prints `DEVICE_LINE` exactly once,
+/// after a newline. This test announces too, so a run of it alone still has the line in its own log.
 #[test]
 fn the_log_says_once_that_no_device_was_opened() {
+    announce_device();
     let module = module_path!().split_once("::").map_or(module_path!(), |(_, m)| m);
     let tests = ["a_user_sqrt_is_user_code", "the_corpus_covers_both_widths_and_every_static_rule"].map(|t| format!("{module}::{t}"));
     let o = Command::new(std::env::current_exe().unwrap()).args(["--exact", "--test-threads=2"]).args(&tests).stdin(std::process::Stdio::null()).output().unwrap();
@@ -217,4 +219,6 @@ fn the_log_says_once_that_no_device_was_opened() {
     assert!(o.status.success() && out.contains("test result: ok. 2 passed"), "child run of {tests:?} failed\n{out}\n{err}");
     let lines = err.lines().filter(|l| l.starts_with("GPU-ADAPTER:")).collect::<Vec<_>>();
     assert_eq!(lines, [DEVICE_LINE], "want the device line once at the start of a line\nstderr:\n{err}");
+    // the newline before it is what starts the line in a log that merges stdout and stderr
+    assert!(err.contains(&format!("\n{DEVICE_LINE}\n")), "the device line is not written after a newline\nstderr:\n{err}");
 }
