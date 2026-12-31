@@ -2,6 +2,7 @@
 //! Every function a std module provides in some engine: top-level `fn`s of `std/<m>.wj` and `std/<m>/**/*.wj`,
 //! `pub fn`s of `crates/windjammer-runtime/src/<m>.rs` (or `<m>_mod.rs`), and interpreter builtins `"<m>::f"`.
 
+#[rustfmt::skip] // one row a module
 pub static STD_FUNCTIONS: &[(&str, &[&str])] = &[
     ("async", &["block_on", "sleep_ms", "sleep_ms_blocking", "spawn"]),
     ("cap", &["clock", "env", "fs", "net", "process", "rng"]),
@@ -9,7 +10,7 @@ pub static STD_FUNCTIONS: &[(&str, &[&str])] = &[
     ("collections", &["all", "any", "chain", "contains", "count_by", "enumerate", "filter", "find", "first", "flat_map", "flatten", "fold", "group_by", "index_of", "last", "map", "max", "max_by", "min", "min_by", "new_deque", "new_map", "new_set", "none", "nth", "partition", "product", "range", "range_inclusive", "reduce", "repeat", "reverse", "reversed", "skip", "skip_while", "sort", "sort_by", "sum", "take", "take_while", "unique", "zip"]),
     ("compress", &["gunzip", "gzip_decode", "gzip_encode"]),
     ("compute", &["background", "join", "map_reduce", "num_workers", "parallel"]),
-    ("config", &["get", "get_backend", "get_or", "has_backend", "merge", "overlay_matching", "parse_flat", "resolve", "resolve_text", "to_json"]),
+    ("config", &["merge", "overlay_matching", "parse_flat", "resolve", "resolve_text", "to_json"]),
     ("crypto", &["argon2id_raw", "base64_decode", "base64_decode_bytes", "base64_encode", "base64_encode_bytes", "constant_time_eq", "hash_password", "hash_password_argon2id", "hash_password_with_cost", "hmac_sha256", "hmac_sha256_bytes", "password_hash_is_argon2id", "sha1_bytes", "sha256", "sha256_bytes", "sha256_hex", "sha256_string", "sha512", "sha512_bytes", "verify_hmac_sha256", "verify_password"]),
     ("csv", &["parse", "parse_bytes", "parse_with_headers", "reader_with_delimiter", "write", "write_with_headers", "writer_with_delimiter"]),
     ("db", &["connect", "open", "open_postgres", "open_sqlite"]),
@@ -42,12 +43,13 @@ pub static STD_FUNCTIONS: &[(&str, &[&str])] = &[
 
 /// Every other item a std module declares (types, traits, constants, modules, `pub use` re-exports), for the
 /// modules whose runtime file exists and exports no name that cannot be read from its text.
+#[rustfmt::skip] // one row a module
 pub static STD_ITEMS: &[(&str, &[&str])] = &[
     ("cap", &["Clock", "Env", "Fs", "Net", "Process", "Rng"]),
     ("cli", &["AppBuilder", "ArgBuilder", "CliApp", "CliMatches"]),
     ("collections", &["BTreeMap", "BTreeSet", "HashMap", "HashSet", "VecDeque"]),
     ("compress", &[]),
-    ("config", &["BackendConfig"]),
+    ("config", &[]),
     ("crypto", &[]),
     ("csv", &[]),
     ("db", &["Connection", "DatabaseType", "Row"]),

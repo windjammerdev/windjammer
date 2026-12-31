@@ -523,10 +523,7 @@ impl<'ast> CodeGenerator<'ast> {
                     let Some(sig) = self
                         .resolve_free_call_signature(function, Some(call_arg_count))
                         .and_then(|local| {
-                            let callee_name =
-                                crate::codegen::rust::ast_utilities::extract_function_name(
-                                    function,
-                                );
+                            let callee_name = self.callee_link_name(function);
                             self.refresh_call_site_signature_for_arg(Some(local), &callee_name, i)
                         })
                     else {
@@ -611,10 +608,7 @@ impl<'ast> CodeGenerator<'ast> {
                     let Some(sig) = self
                         .resolve_free_call_signature(function, Some(call_arg_count))
                         .and_then(|local| {
-                            let callee_name =
-                                crate::codegen::rust::ast_utilities::extract_function_name(
-                                    function,
-                                );
+                            let callee_name = self.callee_link_name(function);
                             self.refresh_call_site_signature_for_arg(Some(local), &callee_name, i)
                         })
                     else {

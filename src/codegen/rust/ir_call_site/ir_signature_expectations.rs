@@ -246,12 +246,8 @@ impl<'ast> CodeGenerator<'ast> {
                 && self.is_type_copy(formal)
                 && !crate::type_classification::is_copy_pass_by_value_formal(formal)
         }) {
-            let simple = sig.name.rsplit("::").next().unwrap_or(sig.name.as_str());
-            let defining_module_emits_mut = self
-                .function_emitted_mut_arg_indices
-                .get(&sig.name)
-                .or_else(|| self.function_emitted_mut_arg_indices.get(simple))
-                .is_some_and(|indices| indices.contains(&arg_index));
+            let defining_module_emits_mut =
+                self.callee_emits_mut_slot(&sig.name, Some(sig), arg_index);
             if !defining_module_emits_mut
                 && !matches!(
                     crate::codegen::rust::call_signature_resolution::effective_param_ownership(
@@ -270,12 +266,8 @@ impl<'ast> CodeGenerator<'ast> {
                 && !self.is_type_copy(formal)
                 && !matches!(formal, Type::Reference(_) | Type::MutableReference(_))
         }) {
-            let simple = sig.name.rsplit("::").next().unwrap_or(sig.name.as_str());
-            let defining_module_emits_mut = self
-                .function_emitted_mut_arg_indices
-                .get(&sig.name)
-                .or_else(|| self.function_emitted_mut_arg_indices.get(simple))
-                .is_some_and(|indices| indices.contains(&arg_index));
+            let defining_module_emits_mut =
+                self.callee_emits_mut_slot(&sig.name, Some(sig), arg_index);
             if !defining_module_emits_mut
                 && matches!(sig.param_types.get(pidx), Some(Type::MutableReference(_)))
             {
@@ -303,6 +295,10 @@ impl<'ast> CodeGenerator<'ast> {
         local_sig: Option<&crate::analyzer::FunctionSignature>,
     ) -> bool {
         let simple = callee_name.rsplit("::").next().unwrap_or(callee_name);
+        // The call resolved to a method (or to a free function): an entry of the other kind is another declaration.
+        let same_kind = |sig: &&crate::analyzer::FunctionSignature| {
+            local_sig.is_none_or(|l| l.has_self_receiver == sig.has_self_receiver)
+        };
         let string_owned = |sig: &crate::analyzer::FunctionSignature| {
             crate::ir::formal_predicates::formal_is_plain_windjammer_string_for_call_arg(
                 sig, arg_index,
@@ -311,11 +307,19 @@ impl<'ast> CodeGenerator<'ast> {
         if local_sig.is_some_and(string_owned)
             || registry
                 .get_signature(callee_name)
+                .filter(same_kind)
                 .is_some_and(string_owned)
-            || registry.get_signature(simple).is_some_and(string_owned)
+            || registry
+                .get_signature(simple)
+                .filter(same_kind)
+                .is_some_and(string_owned)
             || self.global_signature_registry.as_ref().is_some_and(|g| {
-                g.get_signature(callee_name).is_some_and(string_owned)
-                    || g.get_signature(simple).is_some_and(string_owned)
+                g.get_signature(callee_name)
+                    .filter(same_kind)
+                    .is_some_and(string_owned)
+                    || g.get_signature(simple)
+                        .filter(same_kind)
+                        .is_some_and(string_owned)
             })
         {
             return false;
@@ -340,24 +344,37 @@ impl<'ast> CodeGenerator<'ast> {
                 )
         };
         if local_sig.is_some_and(owned_from)
-            || registry.get_signature(callee_name).is_some_and(owned_from)
-            || registry.get_signature(simple).is_some_and(owned_from)
+            || registry
+                .get_signature(callee_name)
+                .filter(same_kind)
+                .is_some_and(owned_from)
+            || registry
+                .get_signature(simple)
+                .filter(same_kind)
+                .is_some_and(owned_from)
             || self.global_signature_registry.as_ref().is_some_and(|g| {
-                g.get_signature(callee_name).is_some_and(owned_from)
-                    || g.get_signature(simple).is_some_and(owned_from)
+                g.get_signature(callee_name)
+                    .filter(same_kind)
+                    .is_some_and(owned_from)
+                    || g.get_signature(simple)
+                        .filter(same_kind)
+                        .is_some_and(owned_from)
             })
         {
             return false;
         }
-        if self
-            .function_emitted_mut_arg_indices
-            .get(callee_name)
-            .or_else(|| {
-                local_sig
-                    .filter(|s| s.name.contains("::"))
-                    .and_then(|s| self.function_emitted_mut_arg_indices.get(&s.name))
-            })
-            .is_some_and(|indices| indices.contains(&arg_index))
+        let method = local_sig.filter(|s| s.has_self_receiver);
+        if method.is_some() && self.callee_emits_mut_slot(callee_name, method, arg_index)
+            || method.is_none()
+                && self
+                    .function_emitted_mut_arg_indices
+                    .get(callee_name)
+                    .or_else(|| {
+                        local_sig
+                            .filter(|s| s.name.contains("::"))
+                            .and_then(|s| self.function_emitted_mut_arg_indices.get(&s.name))
+                    })
+                    .is_some_and(|indices| indices.contains(&arg_index))
         {
             // Stale multipass slots can linger; prefer emitted owned contract.
             let owned_emitted = local_sig
@@ -366,12 +383,15 @@ impl<'ast> CodeGenerator<'ast> {
                     crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(sig, pidx)
                 })
                 .or_else(|| {
-                    registry.get_signature(callee_name).map(|sig| {
-                        let pidx = sig.arg_param_index(arg_index);
-                        crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
-                            sig, pidx,
-                        )
-                    })
+                    registry
+                        .get_signature(callee_name)
+                        .filter(same_kind)
+                        .map(|sig| {
+                            let pidx = sig.arg_param_index(arg_index);
+                            crate::codegen::rust::signature_promotion::emitted_owned_arg_contract(
+                                sig, pidx,
+                            )
+                        })
                 })
                 .unwrap_or(false);
             if !owned_emitted {
@@ -383,7 +403,7 @@ impl<'ast> CodeGenerator<'ast> {
                 return true;
             }
         }
-        if let Some(sig) = registry.get_signature(callee_name) {
+        if let Some(sig) = registry.get_signature(callee_name).filter(same_kind) {
             if self.ir_sig_arg_expects_mut_borrow(sig, arg_index) {
                 return true;
             }
@@ -395,7 +415,7 @@ impl<'ast> CodeGenerator<'ast> {
                 &[callee_name, simple]
             };
             for key in keys {
-                if let Some(sig) = global.get_signature(key) {
+                if let Some(sig) = global.get_signature(key).filter(same_kind) {
                     if self.ir_sig_arg_expects_mut_borrow(sig, arg_index) {
                         return true;
                     }

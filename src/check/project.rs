@@ -103,7 +103,12 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     for p in parsed {
         semantic::check_file(
             &idx,
-            &FileInput { file: &p.file, text: &p.text, items: &p.program.items },
+            &FileInput {
+                file: &p.file,
+                text: &p.text,
+                items: &p.program.items,
+                calls: &crate::resolve::call_facts(&p.program),
+            },
             out,
         );
     }
@@ -370,7 +375,16 @@ pub(super) fn iterator_as_list_only(root: &Path, all: &[Parsed]) -> Vec<Diagnost
     let idx = semantic_index(root, &parsed);
     let mut out = Vec::new();
     for p in &parsed {
-        semantic::check_file(&idx, &FileInput { file: &p.file, text: &p.text, items: &p.program.items }, &mut out);
+        semantic::check_file(
+            &idx,
+            &FileInput {
+                file: &p.file,
+                text: &p.text,
+                items: &p.program.items,
+                calls: &crate::resolve::call_facts(&p.program),
+            },
+            &mut out,
+        );
     }
     out.retain(|d| d.code == "WJ0035");
     out

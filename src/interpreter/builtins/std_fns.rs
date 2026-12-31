@@ -223,6 +223,15 @@ pub fn register(r: &mut Registry) {
     r.func("env::get_or", |_, a| {
         Ok(Value::str(host_var(&arg_str(&a, 0, "get_or")?).unwrap_or_else(|_| arg_str(&a, 1, "get_or").map(|s| (*s).clone()).unwrap_or_default())))
     });
+    // every variable: the snapshot the runner passed in; the `env.read(*)` sink row gates the call
+    r.func("env::vars", |it, _| {
+        let vars = it.env_snapshot.clone();
+        Ok(Value::vec(
+            vars.into_iter()
+                .map(|(k, v)| Value::tuple(vec![Value::str(k), Value::str(v)]))
+                .collect(),
+        ))
+    });
     r.func("env::set", |_, a| {
         let name = arg_str(&a, 0, "set")?;
         refuse_reserved_env(&name)?;

@@ -605,8 +605,8 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         func_str = gen.runtime_function_path(func_name, &rt_method);
     }
 
-    // Bare `min(a, b)` on floats → Rust float min (no unqualified `min` in scope).
-    if func_name == "min" && arguments.len() == 2 {
+    // Bare `min(a, b)` on floats → Rust float min, unless the program declares or imports a `min`.
+    if func_name == "min" && arguments.len() == 2 && !gen.calls_program_fn(function, func_name) {
         use crate::type_inference::FloatType;
         let lc = gen.float_class_for_binary_operand(arguments[0].1);
         let rc = gen.float_class_for_binary_operand(arguments[1].1);
@@ -895,12 +895,12 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         return format!("{}({})", func_str, args.join(", "));
     }
 
-    // Function pointer signature extraction: when calling a function pointer
-    // parameter (e.g., has_item(arg1, arg2)), build the signature from the
-    // parameter's type instead of registry lookup.
+    // A call of a function pointer parameter (`has_item(a, b)`) reads the parameter's type, not the registry.
     // A let-bound closure with annotated parameters names its formals, and shadows any function of its name.
-    let closure_signature = gen.local_closure_sigs.get(func_name).cloned();
-    let mut signature = closure_signature.clone().or_else(|| function_pointer_param_signature(gen, func_name));
+    let local_name = gen.local_value_name(function).unwrap_or(func_name);
+    let closure_signature = gen.local_closure_sigs.get(local_name).cloned();
+    let pointer_signature = function_pointer_param_signature(gen, local_name);
+    let mut signature = closure_signature.clone().or(pointer_signature);
 
     // Unified signature resolution: local registry first, then converged library-wide registry.
     let (sig_lookup_name, sig_receiver_type) = signature_lookup_for_call(gen, func_name, function);

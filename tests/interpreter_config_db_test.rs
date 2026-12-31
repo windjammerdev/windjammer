@@ -104,11 +104,48 @@ fn config_matches_the_runtime() {
     assert_eq!(out, CONFIG_RUNTIME_OUTPUT);
 }
 
+/// `std::config` declares only what a program can run: a function no engine implements is refused before the run, by the
+/// check, the build and the interpreter alike.
 #[test]
-fn legacy_config_hooks_are_loud() {
-    let (_, err, code) = run("use std::config\nfn main() {\n    println(config::get_or(\"k\", \"d\"))\n}\n");
-    assert_ne!(code, 0);
-    assert!(err.contains("config::get_or") && err.contains("no implementation in any backend"), "{err}");
+fn a_config_function_no_engine_implements_is_refused_before_it_runs() {
+    for call in [
+        "config::get(\"k\")",
+        "config::get_or(\"k\", \"d\")",
+        "config::get_backend()",
+        "config::has_backend()",
+    ] {
+        let dir = TempDir::new().unwrap();
+        fs::write(
+            dir.path().join("prog.wj"),
+            format!(
+                "use std::config\nfn main() {{\n    println(\"start\")\n    let v = {call}\n}}\n"
+            ),
+        )
+        .unwrap();
+        for args in [
+            &["check", "prog.wj"][..],
+            &["build", "prog.wj", "--no-cargo", "-o", "out"],
+            &["run", "--interpret", "prog.wj"],
+        ] {
+            let o = Command::new(WJ)
+                .args(args)
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            let said = format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            );
+            assert!(!o.status.success(), "wj {args:?} accepts {call}: {said}");
+            assert!(
+                said.contains("error[WJ0002]: cannot find function")
+                    && said.contains("std::config"),
+                "wj {args:?}, {call}: {said}"
+            );
+            assert!(!said.contains("start\n"), "wj {args:?} ran {call}: {said}");
+        }
+    }
 }
 
 const DB: &str = r##"use std::db
