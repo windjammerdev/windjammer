@@ -47,11 +47,6 @@ impl<'ast> CodeGenerator<'ast> {
                 .get_signature(callee_name)
                 .cloned()
                 .or_else(|| registry.lookup_method(callee_name).cloned())
-                .or_else(|| {
-                    local_sig
-                        .cloned()
-                        .filter(|local| local.emitted_rust_ref_params.is_none())
-                })
                 .or_else(|| local_sig.cloned())
                 .or_else(|| {
                     receiver_type_name.and_then(|rt| {
@@ -63,6 +58,11 @@ impl<'ast> CodeGenerator<'ast> {
                     })
                 });
             if let Some(ref sig) = early_sig {
+                if let Some(list) = self.range_slice_into_list_formal(
+                    sig, callee_name, arg_index, arg_expr, arg_str, receiver_type_name,
+                ) {
+                    return Some(list);
+                }
                 let pidx = sig.arg_param_index(arg_index);
                 let wants_borrow = sig.param_types.get(pidx).is_some_and(|t| {
                     matches!(t, Type::Reference(_) | Type::MutableReference(_))
@@ -2936,7 +2936,7 @@ impl<'ast> CodeGenerator<'ast> {
                         .and_then(|f| f.get(param_idx))
                         .copied()
                         != Some(false));
-        if callee_accepts_str_ref {
+        if callee_accepts_str_ref && !sig.is_extern {
             crate::codegen::rust::string_utilities::normalize_owned_string_producer_for_str_ref_param(
                 arg_expr,
                 &mut coerced,
@@ -3108,7 +3108,7 @@ impl<'ast> CodeGenerator<'ast> {
         let expects_str_ref = !self.preregistered_free_call_arg_emits_owned(callee_name, arg_index)
             && (callee_wants_shared_ref_formal
                 || self.cross_crate_dep_arg_confirms_shared(callee_name, arg_index));
-        if expects_str_ref {
+        if expects_str_ref && !sig.is_extern {
             crate::codegen::rust::string_utilities::normalize_owned_string_producer_for_str_ref_param(
                 arg_expr,
                 &mut coerced,
@@ -3758,7 +3758,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        crate::codegen::rust::string_utilities::rewrite_demoted_text_param_str_clones_in_rust_expr(
+        crate::codegen::rust::demoted_text_params::rewrite_demoted_text_param_str_clones_in_rust_expr(
             &mut coerced,
             &self.emitted_rust_ref_formals,
             &self.str_ref_optimized_params,

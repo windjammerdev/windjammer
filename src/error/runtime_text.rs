@@ -139,7 +139,7 @@ mod tests {
     fn type_paths() {
         let c = classify("mismatched types: expected `String`, found `Vec`").unwrap();
         assert_eq!((c.code, c.message.as_str()), ("WJ0003", "mismatched types: expected `String`, found `Vec`"));
-        let c = classify(&crate::stdlib_surface::removed_names::removed_decode_message("from_utf8_lossy")).unwrap();
+        let c = classify(&crate::migrations::removed_names::removed_decode_message("from_utf8_lossy")).unwrap();
         assert_eq!(c.code, "WJ0002");
         assert!(c.help.contains("encoding::utf8_decode"));
     }

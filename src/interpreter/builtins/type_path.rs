@@ -8,7 +8,7 @@
 use super::*;
 use crate::interpreter::place::{deref_value, strip_refs};
 use crate::parser::Expression;
-use crate::stdlib_surface::removed_names;
+use crate::migrations::removed_names;
 
 /// The trait methods `Box<T>`, `Rc<T>` and `Arc<T>` implement by forwarding to `T` (`Clone`, `ToString` through
 /// `Display`, `PartialEq`, `Ord`, `AsRef`). Every other name on a pointer's path is a function of the pointer itself

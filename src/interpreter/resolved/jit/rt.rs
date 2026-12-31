@@ -1123,13 +1123,6 @@ unsafe fn with_cell_mut(c: *mut Ctx, slot: i64, f: impl FnOnce(&mut Value) -> Op
     }
 }
 
-/// A loop head found the stop flag set (`Lo::poll_stop`): the unit leaves with the stop error, raised like a
-/// closure-run statement's.
-pub(crate) unsafe extern "C" fn stop_trap(c: *mut Ctx) -> i64 {
-    unsafe { (*c).raised = Some(Interpreter::stop_ctl()) };
-    0
-}
-
 /// The oracle of an elided bounds check found the index out of range (debug builds, `bounds_elide.rs`): the unit
 /// leaves with this error, so a wrong proof shows in the differential tests.
 pub(crate) unsafe extern "C" fn bounds_trap(c: *mut Ctx) -> i64 {
