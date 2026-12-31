@@ -323,8 +323,8 @@ known_violations = []
 layer = "tooling"
 owner_stage = "lint rules"
 module_md = "src/linter/MODULE.md"
-allowed_imports = ["analyzer", "auto_clone", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "inference", "ir", "lexer", "module_system", "optimizer", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "stdlib_surface", "platform"]
-known_violations = ["intrinsics"]
+allowed_imports = ["analyzer", "auto_clone", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "inference", "intrinsics", "ir", "lexer", "module_system", "optimizer", "parser", "parser_impl", "project_paths", "resolve", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "stdlib_surface", "platform"]
+known_violations = []
 
 [modules.main]
 layer = "driver"
@@ -541,7 +541,7 @@ module_md = "crates/wj-float/MODULE.md"
 layer = "resolve"
 owner_stage = "identity-based name resolution (DefId, shadow mode)"
 module_md = "src/resolve/MODULE.md"
-allowed_imports = ["compiler_config", "debug_env", "quiet_panics", "lexer", "parser", "parser_impl", "source_map", "stdlib_surface", "platform"]
+allowed_imports = ["compiler_config", "debug_env", "quiet_panics", "intrinsics", "lexer", "parser", "parser_impl", "source_map", "stdlib_surface", "platform"]
 known_violations = []
 
 [modules.formatter]

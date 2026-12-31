@@ -1103,7 +1103,7 @@ impl<'ast> CodeGenerator<'ast> {
             return !self.expression_type_is_unit(&ty);
         }
         // Built-ins declare their result in the intrinsic registry (`println`, `assert_eq`: `()`).
-        if super::intrinsic_lowering::expression_is_unit_or_diverging_intrinsic(expr) {
+        if self.calls_unit_built_in(expr) {
             return false;
         }
         if self.declared_unit_call(expr) {

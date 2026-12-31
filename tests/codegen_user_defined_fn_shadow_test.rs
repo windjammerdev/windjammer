@@ -298,3 +298,26 @@ fn length(s: string) -> int { s.len() as int }
     }
     assert!(!code.contains("thread_local! {{"), "{code}");
 }
+
+/// The generated Rust imports std's `HashMap` and `HashSet` for a program that names them, and not for one that declares
+/// them (SPEC-INTR-009; the engines are compared in `always_available_names_test.rs`).
+#[test]
+fn an_own_type_named_like_a_std_collection_gets_no_std_import() {
+    for name in ["HashMap", "HashSet"] {
+        let import = format!("use std::collections::{name};");
+        let body = "fn main() {\n    let made = make()\n    println(\"${made.n}\")\n}\n";
+        let own = format!(
+            "struct {name} {{ n: int }}\nfn make() -> {name} {{ {name} {{ n: 1 }} }}\n{body}"
+        );
+        let code = test_utils::compile_single(&own);
+        assert!(!code.contains(&import), "{code}");
+        let std = match name {
+            "HashMap" => {
+                "fn count(m: HashMap<string, int>) -> int { m.len() as int }\nfn main() {}\n"
+            }
+            _ => "fn count(s: HashSet<int>) -> int { s.len() as int }\nfn main() {}\n",
+        };
+        let code = test_utils::compile_single(std);
+        assert!(code.contains(&import), "{code}");
+    }
+}

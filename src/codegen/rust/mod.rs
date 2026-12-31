@@ -160,3 +160,5 @@ pub mod method_call_expression_generation;
 pub mod runtime_signatures;
 pub mod rust_stdlib_annotations;
 pub mod stdlib_method_traits;
+
+mod own_names;

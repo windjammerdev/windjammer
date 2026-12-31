@@ -483,7 +483,11 @@ impl Interpreter {
             self.prepare_arg_moves(&f, arguments, 0);
             return self.call_func_g(&f, args, None, targs, expected);
         }
-        if matches!(name, "drop" | "mem::drop" | "std::mem::drop") && arguments.len() == 1 && self.lookup_var(name).is_none() {
+        if matches!(name, "drop" | "mem::drop" | "std::mem::drop")
+            && arguments.len() == 1
+            && self.lookup_var(name).is_none()
+            && !self.module_binds_name(module, name)
+        {
             return self.explicit_drop(arguments[0].1);
         }
         let mut name = name.to_string();

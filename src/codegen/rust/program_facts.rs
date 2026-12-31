@@ -91,6 +91,13 @@ pub(crate) struct IdiomScratch {
     pub(crate) pattern_constants: Option<super::pattern_constants::FileConstants>,
     /// The `const` statements in scope of the statement being generated: name, and the enum it is a value of.
     pub(crate) body_constants: Vec<(String, Option<String>)>,
+    /// The always-available names the program has taken over, per module of this file (`own_names.rs`); recorded with
+    /// `pattern_constants`.
+    pub(crate) own_names: Option<super::own_names::FileOwnNames>,
+    /// The Rust paths of the built-ins this file means although another file of the package has taken their names over.
+    pub(crate) built_ins_to_import: Vec<String>,
+    /// The names taken over by the `use` statements of the function body being generated.
+    pub(crate) body_own_names: super::own_names::BodyOwnNames,
 }
 
 impl<'ast> CodeGenerator<'ast> {

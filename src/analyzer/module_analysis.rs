@@ -131,6 +131,8 @@ impl<'ast> Analyzer<'ast> {
 
         self.imported_paths = std::sync::Arc::new(crate::parser::use_imports::imported_paths(&program.items));
         self.glob_paths = std::sync::Arc::new(crate::parser::use_imports::glob_imported_paths(&program.items));
+        self.file_scope =
+            std::sync::Arc::new(crate::parser::use_imports::FileScope::of(&program.items));
         // PHASE 0: Collect all enum, struct, and trait definitions
         // This must happen before any function analysis
         for item in &program.items {

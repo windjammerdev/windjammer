@@ -122,6 +122,8 @@ pub struct AnalyzedFunction<'ast> {
     pub imported_paths: Arc<HashMap<String, String>>,
     /// The paths the file imports everything from (`parser::use_imports::glob_imported_paths`).
     pub glob_paths: Arc<Vec<String>>,
+    /// The functions the file declares and the modules it imports by `*`.
+    pub file_scope: Arc<crate::parser::use_imports::FileScope>,
     /// The traits each bound-typed parameter (`impl T`, `D: T`, `dyn T`) is known by, supertraits included.
     pub param_traits: std::collections::BTreeMap<String, Vec<String>>,
 }
@@ -393,6 +395,8 @@ pub struct Analyzer<'ast> {
     imported_paths: Arc<HashMap<String, String>>,
     /// The paths the analyzed file imports everything from.
     glob_paths: Arc<Vec<String>>,
+    /// The analyzed file's functions and `*` imports.
+    file_scope: Arc<crate::parser::use_imports::FileScope>,
     /// Unqualified struct name → module paths where it is defined (for qualified field lookup).
     /// Arc-wrapped to avoid O(n) cloning when shared across 649+ files.
     struct_defining_module_paths: Arc<HashMap<String, Vec<Vec<String>>>>,
@@ -439,6 +443,7 @@ impl<'ast> Analyzer<'ast> {
             type_aliases: Arc::new(HashMap::new()),
             imported_paths: Arc::new(HashMap::new()),
             glob_paths: Arc::default(),
+            file_scope: Arc::default(),
             struct_defining_module_paths: Arc::new(HashMap::new()),
             convergence_only: false,
             ownership_preconverged: false,
