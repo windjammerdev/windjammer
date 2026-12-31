@@ -1,0 +1,73 @@
+// Three modules declare a struct `P` and two declare a `Pos`: a writing loop is an index loop by the fields of the
+// struct its module means (resolved/formut.rs). `drift` and `shift` update floats and run as index loops. In `drain`
+// the fields are integers although the program's `P` declares floats of the same names, so it keeps the write-back
+// loop: its failing turn's first store is not kept, and the failure report lists the vector as the walker has it.
+struct P {
+    x: f64,
+    y: f64,
+    n: f64,
+}
+
+struct Pos {
+    x: int,
+}
+
+mod track {
+    pub struct Pos {
+        pub x: f64,
+    }
+    pub struct P {
+        pub pos: Pos,
+        pub speed: f64,
+    }
+    pub type Row = P
+    pub fn mk(x: f64, speed: f64) -> P {
+        P { pos: Pos { x: x }, speed: speed }
+    }
+    pub fn drift(mut ps: Vec<P>) -> f64 {
+        for p in mut ps {
+            p.pos.x += p.speed
+        }
+        ps[0].pos.x + ps[1].pos.x
+    }
+    // an alias does not say which `P` it means: the write-back loop
+    pub fn drift_rows(mut ps: Vec<Row>) -> f64 {
+        for p in mut ps {
+            p.pos.x += p.speed
+        }
+        ps[0].pos.x + ps[1].pos.x
+    }
+}
+
+mod stock {
+    pub struct P {
+        pub n: int,
+        pub x: u8,
+        pub y: u8,
+    }
+    pub fn mk(x: u8, y: u8) -> P {
+        P { n: 1, x: x, y: y }
+    }
+    pub fn drain(mut ps: Vec<P>) -> int {
+        for p in mut ps {
+            p.n += p.n
+            p.x -= p.y
+        }
+        ps[0].n + ps[1].n
+    }
+}
+
+fn shift(mut ps: Vec<P>) -> f64 {
+    for p in mut ps {
+        p.x += p.y
+    }
+    ps[0].x
+}
+
+fn main() {
+    println("${shift([P { x: 1.0, y: 0.5, n: 0.0 }])} ${Pos { x: 3 }.x}")
+    println("${track::drift([track::mk(1.0, 0.5), track::mk(2.0, 0.25)])}")
+    println("${track::drift_rows([track::mk(1.0, 0.5), track::mk(2.0, 0.25)])}")
+    println("${stock::drain([stock::mk(3, 1), stock::mk(4, 2)])}")
+    println("${stock::drain([stock::mk(3, 1), stock::mk(1, 2)])}")
+}

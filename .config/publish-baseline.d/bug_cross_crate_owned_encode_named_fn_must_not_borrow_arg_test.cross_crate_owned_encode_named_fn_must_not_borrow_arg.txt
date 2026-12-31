@@ -1,0 +1,1 @@
+bug_cross_crate_owned_encode_named_fn_must_not_borrow_arg_test::cross_crate_owned_encode_named_fn_must_not_borrow_arg

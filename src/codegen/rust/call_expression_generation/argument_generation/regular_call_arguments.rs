@@ -12,7 +12,6 @@ pub(in crate::codegen::rust) fn collect_regular_function_arguments<'ast>(
     _func_str: &str,
     arguments: &[(Option<String>, &'ast Expression<'ast>)],
     signature: &Option<crate::analyzer::FunctionSignature>,
-    _signature_from_simple_fallback: bool,
     is_extern_call: bool,
 ) -> Vec<String> {
     let func_name: &str = &gen.imported_free_function_key(func_name, signature.as_ref()).unwrap_or_else(|| func_name.to_string()); // C3: the imported fn, not a homonym method

@@ -1,0 +1,55 @@
+// Migration rules to Windjammer 0.50.0, applied by `wj fix --to 0.50.0` (and, for the std renames, by `wj fix` and
+// `wj check --fix`, which read the same rules). Data only: the compiler parses this file and reads `RULES`.
+//
+// Rule kinds:
+//   Rename { id, from, to, drop_ref_arg? }  a call of the std function or `Type::method` path `from` becomes `to`
+//                                           (`drop_ref_arg`: a leading `&` on the first argument is dropped);
+//                                           a `to` in another module adds its `use` line
+//   Module { id, from, to }                 a std module path `from` becomes `to`
+//   Method { id, receiver, from, to }       a method `from` on a receiver of shape `receiver` (`range`) becomes `to`
+//   Note { id, at, shape?, message }        no mechanical rewrite: every `at` is reported with `message`
+//                                           (`shape`: `call`, the default, `block` for `at { }`, or `token`)
+//
+// Every rule has a golden pair in tests/migrations/<id>/ (before.wj, after.wj).
+
+pub const RULES: Vec<Rule> = [
+    // std::test is the one assertion module (ADR-0039)
+    Module { id: "std_testing_module", from: "std::testing", to: "std::test" },
+    Rename { id: "assert_is_ok", from: "std::test::assert_is_ok", to: "std::test::assert_ok", drop_ref_arg: true },
+    Rename { id: "assert_is_err", from: "std::test::assert_is_err", to: "std::test::assert_err", drop_ref_arg: true },
+    Rename { id: "assert_result_ok", from: "std::test::assert_result_ok", to: "std::test::assert_ok", drop_ref_arg: true },
+    Rename { id: "assert_result_err", from: "std::test::assert_result_err", to: "std::test::assert_err", drop_ref_arg: true },
+    Rename { id: "assert_is_some", from: "std::test::assert_is_some", to: "std::test::assert_some", drop_ref_arg: true },
+    Rename { id: "assert_is_none", from: "std::test::assert_is_none", to: "std::test::assert_none", drop_ref_arg: true },
+    Rename { id: "assert_gte", from: "std::test::assert_gte", to: "std::test::assert_ge" },
+    Rename { id: "assert_lte", from: "std::test::assert_lte", to: "std::test::assert_le" },
+    Rename { id: "assert_approx", from: "std::test::assert_approx", to: "std::test::assert_approx_eq" },
+    Rename { id: "assert_approx_f32", from: "std::test::assert_approx_f32", to: "std::test::assert_approx_eq" },
+    Rename { id: "assert_approx_f64", from: "std::test::assert_approx_f64", to: "std::test::assert_approx_eq" },
+    Rename { id: "assert_msg", from: "std::test::assert_msg", to: "std::test::assert" },
+    Rename { id: "assert_with_message", from: "std::test::assert_with_message", to: "std::test::assert" },
+    Rename { id: "assert_str_contains", from: "std::test::assert_str_contains", to: "std::test::assert_contains" },
+    Rename { id: "assert_deep_eq", from: "std::test::assert_deep_eq", to: "std::test::assert_eq" },
+    // a range is iterated in reverse with `rev` (WJ0015)
+    Method { id: "range_reversed", receiver: "range", from: "reversed", to: "rev" },
+    // the one bytes-to-string decode (ADR-0039)
+    Rename { id: "string_from_utf8", from: "String::from_utf8", to: "std::encoding::utf8_decode" },
+    Note {
+        id: "string_from_utf8_lossy",
+        at: "String::from_utf8_lossy",
+        message: "removed: use `encoding::utf8_decode(bytes)`, which is an `Err` naming the first bad byte; no std decode replaces bytes, so choose how to handle invalid UTF-8",
+    },
+    // structured concurrency (ADR-0004): `wj fix` without `--to` rewrites these forms (WJ0191)
+    Note {
+        id: "thread_block",
+        at: "thread",
+        shape: "block",
+        message: "removed: `thread { }` is `spawn { }`, waited on inside a `scope { }`; run `wj fix` to rewrite it (WJ0191)",
+    },
+    Note {
+        id: "channel_arrow",
+        at: "<-",
+        shape: "token",
+        message: "removed: `ch <- v` is `ch.send(v)` and `<-ch` is `ch.recv()`; run `wj fix` to rewrite it (WJ0191)",
+    },
+]
