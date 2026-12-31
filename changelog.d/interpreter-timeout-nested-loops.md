@@ -1,0 +1,2 @@
+### Fixed
+- **`wj test --interpret --timeout` stops every hot loop cleanly.** A loop inside another loop, or in a function of integers, that only counted never saw the stop, so the run ended 3 seconds late by exiting the process, with no summary line and no clean-up of host processes. With the internal switch `WJ_JIT_INLINE_STEP` a stop inside an inlined call was reported as an internal error instead of a timeout.

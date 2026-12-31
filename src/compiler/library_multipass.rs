@@ -4,10 +4,10 @@ use super::library_type_scopes::LibraryTypeScopes;
 use super::bin_main;
 use super::restored_module_signatures::{RestoredModuleSignatures, SkippedModule};
 use crate::analyzer::{Analyzer, SignatureRegistry};
+use crate::codegen::rust::generator::package_scope::PackageScope;
 use crate::codegen::rust::CodeGenerator;
 use crate::metadata::{metadata_function_sig_from_analyzer, CrateMetadata};
 use crate::parser::ast::core::Item;
-use crate::parser::Parser;
 // Legacy float/int inference replaced by UnifiedNumericInference
 use crate::CompilationTarget;
 use anyhow::Result;
@@ -55,7 +55,6 @@ fn refresh_mod_declarations_for_handwritten_rs(
 /// Remove shader files from parsed sources (uses upfront parse — no re-tokenize).
 fn filter_shader_files(
     sources: &mut Vec<(PathBuf, String)>,
-    parsers: &mut Vec<Parser>,
     parsed_programs: &mut Vec<crate::parser::Program<'static>>,
 ) -> (HashMap<PathBuf, HashSet<String>>, usize) {
     let mut filtered_modules_by_dir: HashMap<PathBuf, HashSet<String>> = HashMap::new();
@@ -144,7 +143,6 @@ fn filter_shader_files(
         for i in (0..sources.len()).rev() {
             if drop_mask[i] {
                 sources.remove(i);
-                parsers.remove(i);
                 parsed_programs.remove(i);
             }
         }
@@ -182,10 +180,48 @@ fn resolve_converged_local_signature<'a>(
     registry.find_unique_signature_ending_with(name)
 }
 
+/// The folder the module paths of the package at `base_path` start from.
+fn source_base(base_path: &Path) -> PathBuf {
+    let raw = crate::project_paths::entry_root(base_path).to_path_buf();
+    std::fs::canonicalize(&raw).unwrap_or(raw)
+}
+
 /// TDD FIX: Build library with global multi-pass analysis
+/// Every source's program, from `db`: a file whose text is the same as in the database's previous build reuses
+/// that parse; the cross-file passes always run on every file. Parser diagnostics go to `deferred_lint_errors`.
+fn parse_upfront(
+    db: &mut crate::compiler_database::CompilerDatabase,
+    sources: &[(PathBuf, String)],
+    deferred_lint_errors: &mut Vec<String>,
+) -> Result<Vec<crate::parser::Program<'static>>> {
+    let parse_runs_before = db.parse_runs();
+    let mut parsed_programs = Vec::with_capacity(sources.len());
+    for (file, source) in sources {
+        let outcome = db.parse(file, source);
+        let program = outcome
+            .result
+            .map_err(|e| anyhow::anyhow!("Parse error in {}: {}", file.display(), e))?;
+        if let Err(e) = super::emit_parser_warnings(&outcome.warnings) {
+            deferred_lint_errors.push(format!("{}", e));
+        }
+        parsed_programs.push(program);
+    }
+    if profiling_enabled() {
+        let reparsed = db.parse_runs() - parse_runs_before;
+        crate::neprintln!(
+            "[wj-profile] Parse upfront: {} of {} files parsed, {} reused",
+            reparsed,
+            sources.len(),
+            sources.len() - reparsed
+        );
+    }
+    Ok(parsed_programs)
+}
+
 /// Solves cross-file transitive mutability inference
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_library_multipass(
+    db: &mut crate::compiler_database::CompilerDatabase,
     wj_files: &[PathBuf],
     base_path: &Path,
     output: &Path,
@@ -241,23 +277,13 @@ pub(crate) fn build_library_multipass(
     let parse_start = Instant::now();
     // PERFORMANCE: Parse all files once upfront and reuse ASTs across all pipeline
     // phases. Shader filtering uses parsed ASTs (no duplicate tokenization).
-    let mut parsers: Vec<Parser> = Vec::with_capacity(sources.len());
-    let mut parsed_programs: Vec<crate::parser::Program<'static>> =
-        Vec::with_capacity(sources.len());
     let mut deferred_lint_errors: Vec<String> = Vec::new();
-    for (file, source) in &sources {
-        let (parser, program) = super::parse_wj_source(file, source)?;
-        if let Err(e) = super::emit_parser_warnings(&parser) {
-            deferred_lint_errors.push(format!("{}", e));
-        }
-        parsed_programs.push(program);
-        parsers.push(parser);
-    }
+    let mut parsed_programs = parse_upfront(db, &sources, &mut deferred_lint_errors)?;
     profile_phase(&report, "Parse upfront", parse_start);
 
     let shader_filter_start = Instant::now();
     let (filtered_modules_by_dir, shader_count) =
-        filter_shader_files(&mut sources, &mut parsers, &mut parsed_programs);
+        filter_shader_files(&mut sources, &mut parsed_programs);
     if shader_count > 0 {
         crate::neprintln!(
             "  Skipped {} shader file(s) from Rust pipeline (use WJSL target for GPU shaders)",
@@ -273,10 +299,8 @@ pub(crate) fn build_library_multipass(
         return Ok(());
     }
 
-    let src_base: PathBuf = {
-        let raw = crate::project_paths::entry_root(base_path).to_path_buf();
-        std::fs::canonicalize(&raw).unwrap_or(raw)
-    };
+    let src_base = source_base(base_path);
+    super::std_reexports::resolve_library(&sources, &src_base, &mut parsed_programs);
 
     let incremental_setup_start = Instant::now();
     // Dependency metadata roots (needed for both freshness check and analysis)
@@ -363,22 +387,24 @@ pub(crate) fn build_library_multipass(
     // Merge explicit non-Copy structs with non-Copy enums for codegen registry
     let mut global_non_copy_types = global_non_copy_enums.clone();
     global_non_copy_types.extend(explicit_non_copy_structs.iter().cloned());
+    let trait_names =
+        super::library_codegen_inputs::package_trait_names(&src_base, &sources, &parsed_programs);
     let crate_partial_eq_types = super::library_codegen_inputs::crate_partial_eq_types(
         &parsed_programs,
         (&global_copy_structs, &global_explicit_copy_structs, &global_non_copy_types),
         target,
+        &trait_names,
     );
     let mut dep_registry = SignatureRegistry::new();
+    // The files analyzed again are decided by this build; only the others are known from their sidecars.
+    let unwritten = crate::metadata::build_sidecars::Unwritten::of(reanalysis_set.iter().map(|&i| sources[i].0.as_path()), &cache_root);
     {
         let mut dep_copy_structs = Vec::new();
         let mut dep_struct_fields: HashMap<String, Vec<Vec<String>>> = HashMap::new();
         for root in &dep_roots {
             crate::metadata::merge_wj_meta_signatures_from_dir_inner_pub(
-                root,
-                &cache_root,
-                &mut dep_registry,
-                &mut dep_copy_structs,
-                &mut dep_struct_fields,
+                root, &cache_root, &unwritten,
+                &mut dep_registry, &mut dep_copy_structs, &mut dep_struct_fields,
             );
         }
         // Qualified `dep_crate::fn` call sites need crate-prefix aliases.
@@ -418,7 +444,7 @@ pub(crate) fn build_library_multipass(
     // Merge same-crate `.wj.meta` AFTER dependency filtering. Do not drop again —
     // a second `drop_dependency_signatures_for_local_types` would delete bare
     // `Type::method` keys from defining-module metas (cross-file &str).
-    crate::metadata::merge_wj_meta_signatures_for_crate_build(&src_base, &cache_root, &mut global_registry);
+    crate::metadata::merge_wj_meta_signatures_for_crate_build(&src_base, &cache_root, &unwritten, &mut global_registry);
     let mut global_float_signatures: HashMap<
         String,
         (
@@ -498,8 +524,14 @@ pub(crate) fn build_library_multipass(
     let step3_start = Instant::now();
     let mut global_registry = std::sync::Arc::new(global_registry);
     // Trait receivers join over the implementations of every file, also the ones not analyzed again.
-    let pass_analyzer =
-        || Analyzer::for_library_pass(global_copy_structs.clone(), global_struct_fields.clone(), struct_defining_module_paths.clone());
+    let pass_analyzer = || {
+        Analyzer::for_library_pass(
+            global_copy_structs.clone(),
+            global_struct_fields.clone(),
+            struct_defining_module_paths.clone(),
+        )
+        .with_trait_names(&trait_names)
+    };
     let mut trait_facts = pass_analyzer();
     trait_facts.raise_trait_receivers_written_by_files(&parsed_programs, &global_registry);
 
@@ -526,20 +558,28 @@ pub(crate) fn build_library_multipass(
             let batch: Vec<usize> = (batch_start..batch_end).collect();
             let batch_results: Vec<(usize, SignatureRegistry)> = batch
                 .into_par_iter()
-                .map(crate::narration::carried(|i: usize| -> Result<(usize, SignatureRegistry), String> {
-                    if !reanalysis_set.contains(&i) {
-                        return Ok((i, SignatureRegistry::empty()));
-                    }
-                    let (file, _source) = &sources[i];
-                    let program = &parsed_programs[i];
-                    let mut analyzer = pass_analyzer();
-                    analyzer.convergence_only = true;
-                    analyzer.trait_receivers = trait_receivers.clone();
-                    analyzer
-                        .analyze_program_with_global_arc(program, &global_arc)
-                        .map(|(_, file_registry, _)| (i, file_registry))
-                        .map_err(|e| format!("Analysis error in pass {pass_number} for {}: {e}", file.display()))
-                }))
+                .map(crate::narration::carried(
+                    |i: usize| -> Result<(usize, SignatureRegistry), String> {
+                        if !reanalysis_set.contains(&i) {
+                            return Ok((i, SignatureRegistry::empty()));
+                        }
+                        let (file, _source) = &sources[i];
+                        let program = &parsed_programs[i];
+                        let mut analyzer = pass_analyzer();
+                        analyzer.convergence_only = true;
+                        analyzer.std_stub_source = std_stubs.is_stub(file);
+                        analyzer.trait_receivers = trait_receivers.clone();
+                        analyzer
+                            .analyze_program_with_global_arc(program, &global_arc)
+                            .map(|(_, file_registry, _)| (i, file_registry))
+                            .map_err(|e| {
+                                format!(
+                                    "Analysis error in pass {pass_number} for {}: {e}",
+                                    file.display()
+                                )
+                            })
+                    },
+                ))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| anyhow::anyhow!(e))?;
             for (i, reg) in batch_results {
@@ -679,25 +719,12 @@ pub(crate) fn build_library_multipass(
     // SIGKILL with no EXIT). Register traits globally, then infer impl signatures
     // per-file so analyzed_trait_methods still accumulates max-permissive receivers.
     let step4b_pre_start = Instant::now();
-    let global_analyzed_trait_methods = {
-        let mut shared_analyzer = Analyzer::new_with_copy_structs((*global_copy_structs).clone());
-        shared_analyzer.trait_receivers = trait_receivers.clone();
-
-        for program in &parsed_programs {
-            shared_analyzer
-                .register_traits_from_program(program)
-                .unwrap_or_else(|e| crate::neprintln!("Trait registration warning: {}", e));
-        }
-
-        for program in &parsed_programs {
-            if let Err(e) =
-                shared_analyzer.infer_trait_signatures_from_impls(program, global_registry.as_ref())
-            {
-                crate::neprintln!("Cross-file trait inference warning: {}", e);
-            }
-        }
-        shared_analyzer.analyzed_trait_methods.clone()
-    };
+    let global_analyzed_trait_methods = super::library_codegen_inputs::analyzed_trait_methods(
+        (*global_copy_structs).clone(),
+        (&trait_names, &trait_receivers),
+        &parsed_programs,
+        &global_registry,
+    );
     profile_phase(&report, "Step 4B-pre: Trait inference (per-file)", step4b_pre_start);
 
     // Step 4B: Final analysis + code generation (using shared global_float_inference)
@@ -771,7 +798,7 @@ pub(crate) fn build_library_multipass(
     let step4b_analyze_start = Instant::now();
     let mut step_done = 0usize;
     let mut step4b_analyzed_count = 0usize;
-    let library_consts = std::sync::Arc::new(Analyzer::library_const_types(&parsed_programs));
+    let library_types = crate::analyzer::LibraryTypes::from_programs(&parsed_programs);
     let mut step4b_skipped_count = 0usize;
     {
         let user_in_reanalysis = user_file_indices
@@ -866,9 +893,11 @@ pub(crate) fn build_library_multipass(
             &global_copy_structs,
             &global_struct_fields,
             &struct_defining_module_paths,
-            &library_consts,
+            &library_types,
             &trait_receivers,
+            &trait_names,
             enable_lint,
+            &std_stubs,
         )
         .map_err(|e| anyhow::anyhow!(e))?;
         if user_file_count > 16 {
@@ -973,22 +1002,33 @@ pub(crate) fn build_library_multipass(
             wrap_converged_borrow_param_types(sig);
         }
     }
+    // `module_paths[i]` is the module path of `parsed_programs[i]`: the bare-pass passes resolve a key by it.
+    let module_paths: Vec<Vec<String>> = sources
+        .iter()
+        .map(|(file, _)| {
+            crate::analyzer::type_collector::wj_file_to_module_path(&src_base, file)
+                .unwrap_or_default()
+        })
+        .collect();
     {
         use crate::codegen::rust::signature_promotion::wrap_converged_borrow_param_types;
         let program_refs: Vec<&crate::parser::Program> = parsed_programs.iter().collect();
         let reg = global_mut(&report, &mut final_global_registry);
-        crate::compiler::multipass_bare_pass_demotion::promote_callees_from_bare_pass_callers(
+        crate::compiler::multipass_bare_pass_demotion::promote_callees_from_bare_pass_callers_in_modules(
             reg,
             &program_refs,
+            &module_paths,
             &global_copy_structs,
         );
         crate::compiler::multipass_bare_pass_demotion::restore_pub_owned_non_copy_api_formals(
             reg,
             &program_refs,
+            &module_paths,
         );
         crate::compiler::multipass_bare_pass_demotion::restore_owned_formals_forwarded_to_owned_callees(
             reg,
             &program_refs,
+            &module_paths,
         );
         for sig in reg.signatures.values_mut() {
             wrap_converged_borrow_param_types(sig);
@@ -1014,7 +1054,10 @@ pub(crate) fn build_library_multipass(
     {
         use crate::ir::pipeline::{DiagnosticSeverity, IrPipeline};
         let mut pipeline = IrPipeline::new();
-        let mut library_fields = type_scopes.library_fields(&global_struct_fields, &parsed_programs);
+        let mut library_fields =
+            type_scopes.library_fields(&global_struct_fields, &parsed_programs, |i| {
+                std_stubs.is_stub(&sources[i].0)
+            });
         // Rounds until callers and callees agree on value-formal modes (value_formal_fixed_point).
         for round in 1..=super::value_formal_fixed_point::MAX_ROUNDS {
             let mut ir_errors = Vec::new();
@@ -1023,6 +1066,14 @@ pub(crate) fn build_library_multipass(
                 // Per-file import aliases (`qs_get` → `wj_querystring::get`) overwrite analyzer Owned stubs before IR expected types are set.
                 let mut ir_reg = SignatureRegistry::layered(std::sync::Arc::clone(&final_global_registry));
                 crate::codegen::rust::program_generation::install_program_import_alias_signatures(&mut ir_reg, &parsed_programs[i], &crates);
+                // C3: a bare call of a function this file declares names that declaration. The global bare key
+                // holds whichever same-named private function of a sibling module was merged last, and its
+                // formals would fix this file's argument literal widths (`0_u64` in a `u32` slot).
+                keep_own_definitions(
+                    &mut ir_reg,
+                    &analysis.registry,
+                    &own_definition_keys(&parsed_programs[i]),
+                );
                 let module = type_scopes.with_file_fields(&mut library_fields, i, &parsed_programs[i], |fields| {
                     pipeline.lower_to_ir(&analysis.analyzed_functions, &ir_reg, Some(fields))
                 });
@@ -1046,19 +1097,8 @@ pub(crate) fn build_library_multipass(
     // IR sync can re-promote field-forward helpers to MutBorrowed from analyzer
     // body classification — restore owned formals again for call-site codegen.
     {
-        let program_refs: Vec<&crate::parser::Program> = parsed_programs.iter().collect();
         let reg = global_mut(&report, &mut final_global_registry);
-        crate::compiler::multipass_bare_pass_demotion::restore_pub_owned_non_copy_api_formals(
-            reg,
-            &program_refs,
-        );
-        crate::compiler::multipass_bare_pass_demotion::restore_owned_formals_forwarded_to_owned_callees(
-            reg,
-            &program_refs,
-        );
-        // 4B-a / `.wj.meta` alias inserts re-apply `strings.wj` owned stubs
-        // (`len` → `strings::len`). Runtime AsRef/&str must win before codegen.
-        reg.restore_runtime_borrowed_strings_signatures();
+        restore_registry_after_ir_sync(reg, &parsed_programs, &module_paths);
         // The restores above predict formals; the spelled value formals are the IR's: it has the last word.
         publish_value_formals(&formal_scope, reg, &sources, &ir_functions_by_index, &step4b_analyses);
         restored_signatures.assert_into(reg);
@@ -1148,7 +1188,14 @@ pub(crate) fn build_library_multipass(
     }
 
     // Wrap shared data in Arcs for parallel access.
-    let type_defining_modules_arc = std::sync::Arc::new(type_defining_modules);
+    // What each module's glob binds, by declaration (`pub use` re-exports followed): the codegen file scope.
+    let module_type_exports_arc = std::sync::Arc::new(super::module_reexports::collect_module_type_exports(
+        &sources,
+        &parsed_programs,
+        &src_base,
+    ));
+    let package = PackageScope::new(&src_base, &sources, &parsed_programs, type_defining_modules)
+        .with_trait_names(trait_names.clone());
     let extern_submodule_qualifiers_arc = std::sync::Arc::new(extern_submodule_qualifiers);
     let global_explicit_copy_structs_arc = std::sync::Arc::new(global_explicit_copy_structs);
     let codegen_copy_types = copy_types_for_codegen(&global_copy_structs, &parsed_programs, &global_non_copy_types);
@@ -1285,16 +1332,17 @@ pub(crate) fn build_library_multipass(
             codegen.set_explicit_copy_types_registry((*global_explicit_copy_structs_arc).clone());
             codegen.set_non_copy_types_registry((*global_non_copy_types_arc).clone());
             codegen.set_global_struct_field_types(type_scopes.file_fields(*i, &global_struct_fields));
-            codegen.set_library_const_types(&library_consts);
+            codegen.set_library_const_types(&library_types.consts);
             codegen.set_global_enum_variant_types((*global_enum_variant_types).clone());
             super::library_codegen_inputs::apply_stdlib_api_types(&mut codegen, &needed_stdlib_modules, config);
             codegen.set_output_position(&analysis.output_file, output, src_base.as_path());
             codegen.set_source_file(file);
             codegen.set_library_source_root(src_base.clone());
-            codegen.set_package_scope(&type_defining_modules_arc, &sources, &parsed_programs);
+            codegen.set_module_type_exports(std::sync::Arc::clone(&module_type_exports_arc));
             codegen.set_extern_submodule_qualifiers((*extern_submodule_qualifiers_arc).clone());
             codegen.set_analyzed_trait_methods(merged_trait_methods);
             codegen.set_shared_numeric_inference(std::sync::Arc::clone(&global_numeric_inference));
+            codegen.enter_package(&package, program);
             codegen.set_serde_available(project_has_serde);
             if let Some(ir_functions) = ir_functions_by_index_arc[*i].clone() {
                 codegen.set_ir_functions(ir_functions);
@@ -1584,9 +1632,11 @@ fn analyze_file_for_step4b(
         HashMap<String, HashMap<String, crate::parser::ast::types::Type>>,
     >,
     struct_defining_module_paths: &std::sync::Arc<HashMap<String, Vec<Vec<String>>>>,
-    library_consts: &std::sync::Arc<HashMap<String, crate::parser::ast::types::Type>>,
+    library_types: &crate::analyzer::LibraryTypes,
     trait_receivers: &std::sync::Arc<crate::analyzer::trait_receivers::TraitReceivers>,
+    trait_names: &std::sync::Arc<crate::resolve::PackageTraitNames>,
     enable_lint: bool,
+    std_stubs: &super::std_stubs::StdStubs,
 ) -> Result<Step4bFileAnalysis, String> {
     let (file, _source) = &sources[i];
     let program: &crate::parser::Program<'static> =
@@ -1601,9 +1651,11 @@ fn analyze_file_for_step4b(
         global_copy_structs.clone(),
         global_struct_fields.clone(),
         struct_defining_module_paths.clone(),
-    );
+    )
+    .with_trait_names(trait_names);
     analyzer.ownership_preconverged = true;
-    analyzer.seed_module_const_types(library_consts.clone());
+    analyzer.std_stub_source = std_stubs.is_stub(file);
+    analyzer.seed_library_types(library_types);
     analyzer.trait_receivers = trait_receivers.clone();
 
     analyzer
@@ -1658,16 +1710,8 @@ fn run_parallel_numeric_inference(
 ) -> crate::ir::numeric_bridge::UnifiedNumericInference {
     use crate::ir::numeric_bridge::UnifiedNumericInference;
 
-    let mut global = UnifiedNumericInference::new();
-    if !external_paths.is_empty() {
-        global.set_external_crate_metadata_paths(external_paths);
-        for (key, dir) in external_paths.iter() {
-            for name in crate::metadata::load_string_const_names(dir) {
-                global.register_string_const(&name);
-            }
-            global.add_external_crate_consts(key, crate::metadata::load_const_types_from_metadata(dir));
-        }
-    }
+    let mut global =
+        super::library_codegen_inputs::numeric_inference_with_dependencies(external_paths);
     global.set_global_function_signatures(global_float_signatures);
     global.set_global_struct_field_types(global_struct_fields);
     global.set_struct_defining_module_paths(struct_defining_module_paths.clone());
@@ -1754,6 +1798,30 @@ fn keep_own_definitions(
             local.signatures.insert(name.clone(), own.clone());
         }
     }
+}
+
+/// Undo what the IR ownership sync re-promoted: owned formals of public non-Copy APIs and of forwarders to owned
+/// callees, and the runtime-borrowed string signatures (`len` -> `strings::len`, re-applied by `.wj.meta` alias
+/// inserts), so call-site codegen sees the owned/borrowed split the runtime needs.
+fn restore_registry_after_ir_sync(
+    reg: &mut SignatureRegistry,
+    programs: &[crate::parser::Program<'static>],
+    module_paths: &[Vec<String>],
+) {
+    let program_refs: Vec<&crate::parser::Program> = programs.iter().collect();
+    crate::compiler::multipass_bare_pass_demotion::restore_pub_owned_non_copy_api_formals(
+        reg,
+        &program_refs,
+        module_paths,
+    );
+    crate::compiler::multipass_bare_pass_demotion::restore_owned_formals_forwarded_to_owned_callees(
+        reg,
+        &program_refs,
+        module_paths,
+    );
+    // 4B-a / `.wj.meta` alias inserts re-apply `strings.wj` owned stubs
+    // (`len` → `strings::len`). Runtime AsRef/&str must win before codegen.
+    reg.restore_runtime_borrowed_strings_signatures();
 }
 
 /// Publish every file's solved value-formal modes (convergence O4); true when one changed.

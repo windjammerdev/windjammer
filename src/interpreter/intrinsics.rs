@@ -27,7 +27,7 @@ impl Interpreter {
 
     /// Is `name` bound in `module`: its own function, an import, a glob-imported std function,
     /// or (for a function-body `use` overlay) any of those in the module it was written in?
-    fn module_binds_name(&self, module: usize, name: &str) -> bool {
+    pub(super) fn module_binds_name(&self, module: usize, name: &str) -> bool {
         let m = &self.modules[module];
         m.funcs.contains_key(name)
             || m.imports.contains_key(name)
@@ -60,11 +60,15 @@ impl Interpreter {
                     let x = self.eval(args[0])?;
                     let n = match self.eval(args[1])? {
                         Value::Int(n, _) if n >= 0 => n as usize,
-                        _ => return Err(semantic("vec![x; n] needs a non-negative integer length")),
+                        _ => {
+                            return Err(semantic("vec![x; n] needs a non-negative integer length"))
+                        }
                     };
-                    return Ok(Value::vec(vec![x; n]));
+                    return Ok(Value::Vec(std::rc::Rc::new(
+                        super::vecbody::VecBody::repeated(x, n),
+                    )));
                 }
-                Ok(Value::vec(self.eval_all_exprs(args)?))
+                Ok(Value::list(self.eval_all_exprs(args)?))
             }
             Intrinsic::Panic | Intrinsic::Todo | Intrinsic::Unreachable => {
                 let user = self.message_text(args, 0)?;

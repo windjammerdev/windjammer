@@ -14,14 +14,17 @@
 //! engine). A `for` loop's counter and end are hidden variables: an exit inside its body hands them
 //! to the closure engine, which runs the remaining iterations.
 
-use super::rt;
 use super::kinds::{int_ok, unsigned_repr, Class, Shape, Ty};
-use crate::interpreter::int::IntTy;
+use super::rt;
 use crate::interpreter::engine::Interpreter;
+use crate::interpreter::int::IntTy;
 use crate::interpreter::resolved::osr::{loc, Reg};
+use crate::interpreter::value::FloatTy;
 use crate::parser::{Expression, Pattern, Statement};
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{types, AbiParam, Block, Function, InstBuilder, MemFlags, SigRef, Type as CTy, Value as V};
+use cranelift_codegen::ir::{
+    types, AbiParam, Block, Function, InstBuilder, MemFlags, SigRef, Type as CTy, Value as V,
+};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use std::collections::HashMap;
 
@@ -65,6 +68,8 @@ pub(crate) struct Exit {
     pub(crate) structs: Vec<StructSpill>,
     /// Left an inlined call after it changed the program's state (`inline_step.rs`): the run fails loudly.
     pub(crate) poison: bool,
+    /// Left by a stop poll that found the stop flag set (`poll_stop`): the run ends with the stop error.
+    pub(crate) stop: bool,
     /// An exit inside an inlined step call: what resuming inside the callee needs
     /// (docs/design/interp-soundness/inline-exit.md, the resume ticket). Recorded, not yet consumed (debug builds and
     /// `WJ_JIT_SHADOW_CHECK` check it: `shadow::check`).
@@ -202,6 +207,45 @@ impl LoopInfo {
 
 pub(crate) type Info = HashMap<usize, LoopInfo>;
 
+/// Widths for variables that start as an untyped literal and are then given a typed value (`let mut s = 0` and
+/// `s += v[i]`): the type an earlier attempt at the unit saw them take, keyed by the address of the `let` or, for a
+/// local the unit is entered with, by its slot. The next attempt binds the literal at that width from the start, so
+/// the variable has one type at every loop head (docs/design/interp-soundness/grid-views.md, "Literal starts").
+#[derive(Default, Clone)]
+pub(crate) struct Widths {
+    lets: HashMap<usize, Ty>,
+    slots: HashMap<usize, Ty>,
+}
+
+/// Attempts at a unit that learn a new width from the one before.
+const MAX_WIDTH_ROUNDS: usize = 8;
+
+impl Widths {
+    fn len(&self) -> usize {
+        self.lets.len() + self.slots.len()
+    }
+
+    /// `ty`, unless the variable was already given another width (it then has no single one).
+    fn learn(&mut self, from: Origin, ty: Ty) {
+        match from {
+            Origin::Let(at) => self.lets.entry(at).or_insert(ty),
+            Origin::Slot(slot) => self.slots.entry(slot).or_insert(ty),
+            Origin::Other => return,
+        };
+    }
+}
+
+/// Where a variable's first value comes from (`Widths`).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Origin {
+    /// The `let` statement at this address.
+    Let(usize),
+    /// The local in this slot, read when the unit is entered.
+    Slot(usize),
+    /// A parameter, a field, a loop counter: never widened.
+    Other,
+}
+
 /// Which lowering pass this is.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Mode {
@@ -238,7 +282,20 @@ pub(super) struct HIdx {
 // index_set is deliberately absent and adding it is an EQUIVALENT mutant (docs/design/interp-soundness/hoist.md 7): whole-element stores
 // are closure-run statements (run_stmt, the disqualified case), and the stores that do call it (narrow-scalar and packed
 // slow paths) only clear row keys (tables stay allocated) of vecs that are never row vecs, so a hoisted loop stays valid.
-pub(super) const SAFE_CALLS: [&str; 11] = ["index_get", "index_field_get", "index_nested_get", "field_get", "len", "map_get", "int_op", "fmod", "round", "row_build", "vec_bind_ok"];
+pub(super) const SAFE_CALLS: [&str; 12] = [
+    "index_get",
+    "grid_get",
+    "index_field_get",
+    "index_nested_get",
+    "field_get",
+    "len",
+    "map_get",
+    "int_op",
+    "fmod",
+    "round",
+    "row_build",
+    "vec_bind_ok",
+];
 
 pub(crate) struct Plan {
     /// Scalars read from their slots at entry: (spill buffer index, slot, type).
@@ -253,6 +310,8 @@ pub(crate) struct Plan {
     pub(crate) retinl: bool,
     /// The unit inlines a pure helper call in expression position (`inline_pure.rs`, the `inlinepure` counter).
     pub(crate) pureinl: bool,
+    /// One of them reads a vector of untyped literals as the 64-bit type it takes (the `widebind` counter).
+    pub(crate) widebind: bool,
     /// A loop counter's increment has no overflow check (`ovf_elide.rs`, the `ovfelide` counter).
     pub(crate) ovfelide: bool,
     /// A row bounds check was left out (`bounds_elide.rs`, the `boundselide` counter).
@@ -279,6 +338,12 @@ pub(crate) struct Plan {
     pub(crate) shadow: usize,
     /// The shapes row views are built for (`rows.rs`; machine code passes their addresses).
     pub(crate) row_shapes: Vec<Box<super::rows::RowPlan>>,
+    /// The vectors of vectors reached through grid views (`grid.rs`; machine code passes their addresses, which stay the
+    /// same while the list grows).
+    #[allow(clippy::vec_box)]
+    pub(crate) grids: Vec<Box<super::grid::GridPlan>>,
+    /// A literal was bound at the width it is later given (the `litwidth` counter).
+    pub(crate) widened: bool,
 }
 
 #[derive(Clone)]
@@ -295,6 +360,7 @@ pub(super) struct Var {
     pub(super) ty: Ty,
     /// Bound by a `let` of the loop (not a local the loop was entered with).
     fresh: bool,
+    pub(super) origin: Origin,
 }
 
 /// A lowered value; `k` is its value when it is an integer constant. `r32`: a float known to be unchanged by the
@@ -384,6 +450,8 @@ pub(super) struct Lo<'a, 'i> {
     pub(super) retinl: bool,
     /// A pure helper call was inlined (`Plan::pureinl`).
     pub(super) pureinl: bool,
+    /// One takes a vector of untyped literals as it is (`Plan::widebind`).
+    pub(super) widebind: bool,
     /// The increments of the loops being lowered whose overflow check cannot fire (`ovf_elide.rs`): (statement, variable).
     pub(super) ovf: Vec<(usize, usize)>,
     /// One was lowered without its check (`Plan::ovfelide`).
@@ -409,6 +477,11 @@ pub(super) struct Lo<'a, 'i> {
     /// Debug builds or `WJ_JIT_SHADOW_CHECK`: `Plan::shadow`, set before the exit bodies are emitted.
     pub(super) shadow_base: usize,
     pub(super) inl_failed: bool,
+    /// The widths learned so far, and those this attempt learned (`note_widths`).
+    pub(super) widths: Widths,
+    /// Vectors of vectors reached through a grid view (`grid.rs`, `Plan::grids`).
+    #[allow(clippy::vec_box)]
+    pub(super) grids: Vec<Box<super::grid::GridPlan>>,
     /// This lowering may inline step calls (the switch is on and this is not the retry without them).
     pub(super) step_ok: bool,
 }
@@ -459,17 +532,49 @@ pub(crate) fn lower(
     refs: &[(&'static str, usize, Class)],
     ptr: CTy,
 ) -> Result<Plan, String> {
-    let sig = func.signature.clone();
-    match lower_versioned(func, fctx, it, root, reg, refs, ptr, it.jit_inline_step) {
+    match lower_widths(func, fctx, it, root, reg, refs, ptr, it.jit_inline_step) {
         // a step call that could not be inlined refused the unit: lower it again without inlining (`inline_step.rs`)
         Err(_) if it.jit_inline_step => {
-            *func = Function::new();
-            func.signature = sig;
-            *fctx = FunctionBuilderContext::new();
-            lower_versioned(func, fctx, it, root, reg, refs, ptr, false)
+            restart(func, fctx);
+            lower_widths(func, fctx, it, root, reg, refs, ptr, false)
         }
         r => r,
     }
+}
+
+/// An empty function with `func`'s signature, for another attempt at the unit.
+fn restart(func: &mut Function, fctx: &mut FunctionBuilderContext) {
+    let sig = func.signature.clone();
+    *func = Function::new();
+    func.signature = sig;
+    *fctx = FunctionBuilderContext::new();
+}
+
+/// Lower the unit, again after every attempt that failed because a literal took a width it did not start with.
+#[allow(clippy::too_many_arguments)]
+fn lower_widths(
+    func: &mut Function,
+    fctx: &mut FunctionBuilderContext,
+    it: &mut Interpreter,
+    root: Root,
+    reg: &Reg,
+    refs: &[(&'static str, usize, Class)],
+    ptr: CTy,
+    step_ok: bool,
+) -> Result<Plan, String> {
+    let mut widths = Widths::default();
+    for _ in 0..MAX_WIDTH_ROUNDS {
+        let known = widths.len();
+        match lower_versioned(func, fctx, it, root, reg, refs, ptr, step_ok, &mut widths) {
+            Err(_) if widths.len() > known => restart(func, fctx),
+            Ok(mut plan) => {
+                plan.widened = known > 0;
+                return Ok(plan);
+            }
+            r => return r,
+        }
+    }
+    Err("a local's width keeps changing".into())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -482,12 +587,29 @@ fn lower_versioned(
     refs: &[(&'static str, usize, Class)],
     ptr: CTy,
     step_ok: bool,
+    widths: &mut Widths,
 ) -> Result<Plan, String> {
     // `hoisted`/`hoistfail` count the fast/slow copies of the versioned loops; the switch is `hoist` (all three names are accepted, so the firing gate can name the counter)
     let versioning = !(it.fast_off("hoist") || it.fast_off("hoisted") || it.fast_off("hoistfail"));
     let sig = func.signature.clone();
-    let mode = if versioning { Mode::Analyze } else { Mode::Plain };
-    let (plan, info, _) = lower_pass(func, fctx, it, root, reg, refs, ptr, mode, Info::new(), step_ok)?;
+    let mode = if versioning {
+        Mode::Analyze
+    } else {
+        Mode::Plain
+    };
+    let (plan, info, _) = lower_pass(
+        func,
+        fctx,
+        it,
+        root,
+        reg,
+        refs,
+        ptr,
+        mode,
+        Info::new(),
+        step_ok,
+        widths,
+    )?;
     // a loop with hoistable vector guards (`hoist.rs::vbind_enter`; switch `nofast-vbindhoist`) also needs pass B
     let any = super::kinds::mutant(it, "vbindany");
     let vbind = !it.fast_off("vbindhoist");
@@ -496,7 +618,19 @@ fn lower_versioned(
     }
     let mut f2 = Function::new();
     f2.signature = sig;
-    match lower_pass(&mut f2, fctx, it, root, reg, refs, ptr, Mode::Version, info, step_ok) {
+    match lower_pass(
+        &mut f2,
+        fctx,
+        it,
+        root,
+        reg,
+        refs,
+        ptr,
+        Mode::Version,
+        info,
+        step_ok,
+        widths,
+    ) {
         Ok((plan2, _, false)) => {
             *func = f2;
             Ok(plan2)
@@ -517,6 +651,7 @@ fn lower_pass(
     mode: Mode,
     info: Info,
     step_ok: bool,
+    widths: &mut Widths,
 ) -> Result<(Plan, Info, bool), String> {
     let it_fast_off = it.fast_off("pushinl");
     let mut b = FunctionBuilder::new(func, fctx);
@@ -564,6 +699,7 @@ fn lower_pass(
         stepinl: false,
         retinl: false,
         pureinl: false,
+        widebind: false,
         ovf: Vec::new(),
         ovfelide: false,
         ovf_len: Vec::new(),
@@ -577,6 +713,8 @@ fn lower_pass(
         shadow: Vec::new(),
         shadow_base: 0,
         inl_failed: false,
+        widths: widths.clone(),
+        grids: Vec::new(),
         step_ok,
         pushfunnel: !it_fast_off && match root {
             Root::Loop(s) => super::pushscan::site(s),
@@ -598,6 +736,8 @@ fn lower_pass(
                 let id = lo.new_var(*slot, *t, false);
                 let x = lo.b.ins().load(types::I64, MemFlags::trusted(), buf, (id * 8) as i32);
                 let x = lo.from_bits(x, *t);
+                lo.vars[id].origin = Origin::Slot(*slot);
+                let x = lo.widened_live(id, x, *t);
                 lo.def(id, x);
                 live.push((id, *slot, *t));
                 Bind::Var(id)
@@ -625,6 +765,7 @@ fn lower_pass(
         _ => return Err("not a loop".into()),
     };
     if !ok {
+        *widths = lo.widths;
         return Err(lo.why.unwrap_or_default());
     }
     // test-only switch `nofast-f32units` (debug builds): a unit with an f32 value is refused, as before the f32 stage
@@ -650,10 +791,42 @@ fn lower_pass(
     lo.b.seal_all_blocks();
     lo.b.finalize();
     let shadow = std::mem::take(&mut lo.shadow);
-    let debug = lo.it.jit_debug.then_some(if mode == Mode::Analyze { "pass A" } else { "pass B" });
+    let debug = lo.it.jit_debug.then_some(if mode == Mode::Analyze {
+        "pass A"
+    } else {
+        "pass B"
+    });
     let base = lo.shadow_base;
-    let nbuf = if base > 0 { 2 * base + 1 } else { lo.vars.len() };
-    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, ovfelide: lo.ovfelide, boundselide: lo.bnd.elided, nextelide: lo.nextelide, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf, shadow: base, exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
+    let nbuf = if base > 0 {
+        2 * base + 1
+    } else {
+        lo.vars.len()
+    };
+    let plan = Plan {
+        live,
+        live_structs,
+        inlines: lo.inlines,
+        stepinl: lo.stepinl,
+        retinl: lo.retinl,
+        pureinl: lo.pureinl,
+        widebind: lo.widebind,
+        ovfelide: lo.ovfelide,
+        boundselide: lo.bnd.elided,
+        nextelide: lo.nextelide,
+        vbindhoist: lo.vbindhoist,
+        argexpr: lo.argexpr,
+        mutparam: lo.mutparam,
+        f32ops: lo.f32ops,
+        f32cell: lo.f32cell,
+        counter,
+        nbuf,
+        shadow: base,
+        widened: false,
+        grids: lo.grids,
+        exits: lo.exits,
+        stmts: lo.stmts,
+        row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect(),
+    };
     let (info, broken) = (lo.info, lo.broken);
     // mutant `dropkeptb`: pass B's prune drops the assignments' stores it keeps
     let drop_assign = mode == Mode::Version && lo.it.mutant("dropkeptb");
@@ -691,9 +864,19 @@ impl Lo<'_, '_> {
 
     pub(super) fn new_var(&mut self, slot: usize, ty: Ty, fresh: bool) -> usize {
         // a callee's slots are its frame's: kept apart from the loop's own for the hoisting analysis
-        let slot = if self.inl.is_some() && slot != NO_SLOT { slot + super::inline_step::SLOTS } else { slot };
+        let slot = if self.inl.is_some() && slot != NO_SLOT {
+            slot + super::inline_step::SLOTS
+        } else {
+            slot
+        };
         let var = self.b.declare_var(cty(ty));
-        self.vars.push(Var { var, slot, ty, fresh });
+        self.vars.push(Var {
+            var,
+            slot,
+            ty,
+            fresh,
+            origin: Origin::Other,
+        });
         self.vars.len() - 1
     }
 
@@ -725,9 +908,60 @@ impl Lo<'_, '_> {
     fn same_tys(&mut self, head: &[Ty]) -> bool {
         let same = self.vars.iter().zip(head).all(|(v, t)| v.ty == *t);
         if !same {
+            let now = self.tys();
+            self.note_widths(head, &now);
             self.refused(|| "a local's width changes from one iteration to the next".into());
         }
         same
+    }
+
+    /// Two paths meet with different types for a variable: where one of them still has an untyped literal, the next
+    /// attempt binds it at the other's width.
+    fn note_widths(&mut self, a: &[Ty], b: &[Ty]) {
+        // test-only switch `nofast-litwidth` (debug builds): the loop is refused, as before
+        if self.it.fast_off("litwidth") {
+            return;
+        }
+        for (i, (a, b)) in a.iter().zip(b).enumerate() {
+            let ty = match (*a, *b) {
+                (Ty::Int(IntTy::Lit), Ty::Int(t)) | (Ty::Int(t), Ty::Int(IntTy::Lit))
+                    if t != IntTy::Lit =>
+                {
+                    Ty::Int(t)
+                }
+                (Ty::Flt(FloatTy::Lit), Ty::Flt(t)) | (Ty::Flt(t), Ty::Flt(FloatTy::Lit))
+                    if t != FloatTy::Lit =>
+                {
+                    Ty::Flt(t)
+                }
+                _ => continue,
+            };
+            self.widths.learn(self.vars[i].origin, ty);
+        }
+    }
+
+    /// The entry value `x` of live-in `id`, an untyped literal the unit gives another width: only the changes that
+    /// need no check, since nothing can leave the unit before its first statement (an `i64`-sized width holds every
+    /// literal; a float is `retag`ged).
+    fn widened_live(&mut self, id: usize, x: V, t: Ty) -> V {
+        let Some(to) = (match self.vars[id].origin {
+            Origin::Slot(slot) => self.widths.slots.get(&slot).copied(),
+            _ => None,
+        }) else {
+            return x;
+        };
+        let ok = match (t, to) {
+            (Ty::Int(IntTy::Lit), Ty::Int(to)) => super::kinds::full_i64(to),
+            (Ty::Flt(FloatTy::Lit), Ty::Flt(_)) => true,
+            _ => false,
+        };
+        match ok.then(|| self.retag(to, Val::of(x, t))).flatten() {
+            Some(v) => {
+                self.vars[id].ty = v.ty;
+                v.v
+            }
+            None => x,
+        }
     }
 
     pub(super) fn from_bits(&mut self, x: V, t: Ty) -> V {
@@ -849,7 +1083,16 @@ impl Lo<'_, '_> {
             None => self.path.clone(),
         };
         let callee = self.callee_exit(&spills);
-        self.exits.push(Exit { path, spills, planned, after: false, structs, poison: false, callee });
+        self.exits.push(Exit {
+            path,
+            spills,
+            planned,
+            after: false,
+            structs,
+            poison: false,
+            stop: false,
+            callee,
+        });
         let id = self.exits.len() - 1;
         if let Some(i) = &self.inl {
             if !self.it.mutant("inldirty") {
@@ -910,7 +1153,16 @@ impl Lo<'_, '_> {
         // after the statement: an exit that resumes at the next one
         let mut path = self.path.clone();
         path.last_mut()?.idx += 1;
-        self.exits.push(Exit { path, spills: Vec::new(), planned: true, after: true, structs: Vec::new(), poison: false, callee: None });
+        self.exits.push(Exit {
+            path,
+            spills: Vec::new(),
+            planned: true,
+            after: true,
+            structs: Vec::new(),
+            poison: false,
+            stop: false,
+            callee: None,
+        });
         let id = self.exits.len() - 1;
         let (ex, cont) = (self.b.create_block(), self.b.create_block());
         self.b.ins().brif(status, ex, &[], cont, &[]);
@@ -969,20 +1221,21 @@ impl Lo<'_, '_> {
         self.b.seal_block(cont);
     }
 
-    /// The stop poll of a loop head: when the interpreter's stop flag is set (`--timeout`), leave machine code with
-    /// the stop error. One load of the flag's address and one of the byte per iteration. The helper is called
-    /// directly, not through `Lo::call`: the trap is no helper call of the fast copy (`note_call`).
+    /// The stop poll of a loop head: when the interpreter's stop flag is set (`--timeout`), leave machine code through an
+    /// exit marked `Exit::stop`, for which `osr.rs` raises the stop error. The way out calls nothing: a call here, though
+    /// it never runs in a loop that is not stopped, makes the loop spill what it holds in registers across it (a float
+    /// accumulator went through memory on every iteration).
     pub(super) fn poll_stop(&mut self) {
-        let at = self.b.ins().load(types::I64, MemFlags::trusted(), self.ctx, rt::STOP);
-        let set = self.b.ins().load(types::I8, MemFlags::trusted(), at, 0);
-        let (trap, cont) = (self.b.create_block(), self.b.create_block());
-        self.b.ins().brif(set, trap, &[], cont, &[]);
-        self.b.switch_to_block(trap);
-        self.b.seal_block(trap);
-        let sig = self.helper("stop_trap", 0, false);
-        let callee = self.b.ins().iconst(self.ptr, rt::stop_trap as *const () as usize as i64);
-        self.b.ins().call_indirect(sig, callee, &[self.ctx]);
-        self.exit_now(false);
+        let plain = super::kinds::mutant(self.it, "stopreuse");
+        let set = super::stop_is_set(&mut self.b, self.ctx, rt::STOP, plain);
+        let id = self.new_exit(false);
+        self.exits[id].stop = true;
+        // nothing resumes after a stop, so one inside an inlined call that already changed state needs no resume (`poison_if`)
+        self.exit_dirty.remove(&id);
+        let (out, cont) = (self.b.create_block(), self.b.create_block());
+        self.b.set_cold_block(out);
+        self.b.ins().brif(set, out, &[], cont, &[]);
+        self.pending.push((out, id));
         self.b.switch_to_block(cont);
         self.b.seal_block(cont);
     }
@@ -1288,7 +1541,7 @@ impl Lo<'_, '_> {
                     self.let_struct(n.as_str(), value, slot)?;
                     return Some(false);
                 }
-                if type_.is_some() && self.it.jit_inline_step && matches!(value, Expression::Call { .. }) {
+                if type_.is_some() && self.it.jit_inline_pure && matches!(value, Expression::Call { .. }) {
                     return None; // refused below anyway: do not inline a pure helper call first (`inline_pure.rs`)
                 }
                 self.ovf_lencall = None;
@@ -1301,8 +1554,15 @@ impl Lo<'_, '_> {
                     v = self.coerce(v, t)?;
                 }
                 let v = self.stored32(v);
+                // an untyped literal the loop later gives a type starts with it (`Widths`)
+                let at = s as *const Statement as usize;
+                let v = match (self.widths.lets.get(&at).copied(), v.ty) {
+                    (Some(to), Ty::Int(IntTy::Lit) | Ty::Flt(FloatTy::Lit)) => self.retag(to, v)?,
+                    _ => v,
+                };
                 let bl = self.bnd_let(s, len_call);
                 let id = self.new_var(slot, v.ty, true);
+                self.vars[id].origin = Origin::Let(at);
                 self.def(id, v.v);
                 self.scopes.last_mut()?.push((n.as_str(), Bind::Var(id)));
                 self.ovf_len_let(id, s, len_call);
@@ -1354,7 +1614,11 @@ impl Lo<'_, '_> {
         match (t_end, e_end) {
             (true, true) => return Some(true),
             (false, true) => self.set_tys(&tys_t),
-            (false, false) if tys_t[..tys0.len()] != self.tys()[..tys0.len()] => return None,
+            (false, false) if tys_t[..tys0.len()] != self.tys()[..tys0.len()] => {
+                let tys_e = self.tys();
+                self.note_widths(&tys_t[..tys0.len()], &tys_e[..tys0.len()]);
+                return None;
+            }
             _ => {}
         }
         self.b.switch_to_block(join);

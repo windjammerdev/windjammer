@@ -2,7 +2,7 @@
 //! name `Pair` has the fields of `one::Pair` (`TypeScopes`). A program where every type name has one meaning gets the
 //! table as it is.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -38,16 +38,42 @@ impl LibraryTypeScopes {
 
     /// Field and variant-payload types of every file of the library (an enum declared in another module types
     /// `Shape::Sphere(0.5)`), over the merged struct fields; the first declaration of a name is kept.
-    pub(super) fn library_fields(&self, global: &FieldTypes, programs: &[Program<'static>]) -> FieldTypes {
+    ///
+    /// A `std/<module>.wj` stub's placeholder struct under a core surface name (`struct HashMap<K, V> { inner: .. }`)
+    /// is not a program declaration: the name is std's surface type, as in a single-file build
+    /// (`FileCompiler::register_struct_field_types`). Left in the table, it read as a program homonym, so
+    /// `HashMap::new()` lost its core-surface typing and the map's values were opaque to width inference. The stub
+    /// file itself still sees its own declarations (`with_file_fields`).
+    pub(super) fn library_fields(
+        &self,
+        global: &FieldTypes,
+        programs: &[Program<'static>],
+        is_std_stub: impl Fn(usize) -> bool,
+    ) -> FieldTypes {
         let mut out = global.clone();
-        for (module, p) in self.modules.iter().zip(programs) {
+        let mut program_declared: HashSet<String> = HashSet::new();
+        let mut std_placeholders: Vec<(String, HashMap<String, Type>)> = Vec::new();
+        for (i, (module, p)) in self.modules.iter().zip(programs).enumerate() {
+            let std_stub = is_std_stub(i);
             for (k, v) in crate::type_inference::struct_field_registry::local_struct_field_table(p) {
+                if std_stub && is_core_surface_name(&k) {
+                    std_placeholders.push((k, v));
+                    continue;
+                }
+                if !std_stub {
+                    program_declared.insert(k.clone());
+                }
                 let v: HashMap<String, Type> = v.into_iter().map(|(field, ty)| (field, self.scopes.as_written_in(module, ty))).collect();
                 // where two modules declare a name, each declaration also has its own path
                 if !self.scopes.is_empty() && !module.is_empty() {
                     out.entry(format!("{module}::{k}")).or_insert_with(|| v.clone());
                 }
                 out.entry(k).or_insert(v);
+            }
+        }
+        for (name, fields) in std_placeholders {
+            if !program_declared.contains(&name) && out.get(&name) == Some(&fields) {
+                out.remove(&name);
             }
         }
         out
@@ -99,4 +125,9 @@ pub(super) fn one_file_fields<'ast>(codegen: &mut CodeGenerator<'ast>, program: 
         codegen.signature_registry.set_type_scopes(scopes);
     }
     fields
+}
+
+/// Whether a bare type name is a core surface type (`HashMap`, `Duration`, `Vec`).
+fn is_core_surface_name(name: &str) -> bool {
+    crate::ir::stdlib_tables::surface_type_name(&Type::Parameterized(name.to_string(), Vec::new())).is_some()
 }

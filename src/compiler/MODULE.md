@@ -18,6 +18,7 @@ In: source paths, target, flags. Out: generated Rust/Go/JS files, `.wj.meta` met
 - `bin_main.rs`: what a package's generated `main.rs` (its own crate) takes from the package's lib: the glob over the lib,
   where `crate::` paths find its names, the modules a main declares when it also imports all of one of them, and the
   names of such a glob that another module of the lib has too.
+- `settling.rs`: a single-file build visits its files in rounds, until no file's peers say anything new; the first build then emits what a repeated one does.
 - `lone_script_modules.rs`: the file a single-file build is given (a lone script, or a project's `main.wj`) is the
   crate root of that build; it also generates the modules it declares (`mod dep` -> `dep.wj` / `dep/mod.wj`), as a
   project build does, `mod.rs` files with the `pub use self::child::*` re-exports. The entry's `use crate::name::...` paths

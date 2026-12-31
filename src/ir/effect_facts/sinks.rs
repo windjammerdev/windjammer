@@ -71,7 +71,12 @@ static SINKS: &[(&str, &[SinkUse])] = &[
     ("fs::rename", &[u(FsWrite, P0), u(FsWrite, Res::Arg(1))]),
     // changing the working directory changes what every relative path means
     ("fs::set_current_dir", &[u(EnvWrite, Res::Fixed("cwd"))]),
-    ("db::connect", &[u(FsWrite, P0)]),
+    // a connection may open other database files (`ATTACH`, `VACUUM INTO`), each asked of the grant when SQLite prepares
+    // the statement, which makes a compiled program install its grant
+    (
+        "db::connect",
+        &[u(FsWrite, P0), u(FsWrite, Res::ScopeOptional)],
+    ),
     // environment
     ("env::var", &[u(EnvRead, P0)]),
     ("env::get", &[u(EnvRead, P0)]),
@@ -149,6 +154,15 @@ static SINKS: &[(&str, &[SinkUse])] = &[
     ("io::stdin", &[u(Console, Res::None)]),
     ("io::read_line", &[u(Console, Res::None)]),
     ("io::read_to_string", &[u(Console, Res::None)]),
+    ("io::print", &[u(Console, Res::None)]),
+    ("io::println", &[u(Console, Res::None)]),
+    ("io::eprint", &[u(Console, Res::None)]),
+    ("io::eprintln", &[u(Console, Res::None)]),
+    ("io::write_str", &[u(Console, Res::None)]),
+    ("io::write_all", &[u(Console, Res::None)]),
+    ("io::flush", &[u(Console, Res::None)]),
+    ("io::read_all", &[u(Console, Res::None)]),
+    ("io::read_lines", &[u(Console, Res::None)]),
     ("print", &[u(Console, Res::None)]),
     ("println", &[u(Console, Res::None)]),
     ("eprint", &[u(Console, Res::None)]),
@@ -183,6 +197,7 @@ pub const ADDR_VERIFIED_CONNECTS: &[&str] = &["TcpStream::connect", "TcpStream::
 /// work, handle operations on an already-authorized handle, deterministic generators).
 /// `interpreter_sinks_are_classified` (tests) requires every interpreter builtin of an authority module
 /// to be either in `SINKS` or here, so a new builtin cannot silently bypass the gate.
+#[rustfmt::skip] // one row a module
 pub static NOT_SINKS: &[&str] = &[
     "mcp::quote", "mcp::get_string", "mcp::get_int", "mcp::get_float", "mcp::get_bool", "mcp::get_raw", "mcp::get_items", "mcp::get_strings", "mcp::get_ints",
     "fs::join", "fs::extension", "fs::file_name", "fs::file_stem", "fs::parent", "fs::is_absolute", "fs::is_relative",
@@ -191,8 +206,9 @@ pub static NOT_SINKS: &[&str] = &[
     "path::from_str", "path::has_extension", "path::is_absolute", "path::is_relative", "path::join_path", "path::new",
     "path::parent", "path::strip_prefix", "path::to_string", "path::to_string_lossy",
     "fs::current_dir", "env::args", "env::current_dir", "env::current_exe", "env::temp_dir", "path::join", "path::file_name", "path::glob_match",
+    "io::stdout", "io::stderr", "io::is_terminal",
     "process::exit", "process::pid", "random::seeded",
-    // refusals: they stop the run before any effect (`builtins/std_legacy.rs`)
+    // refusals: they stop the run before any effect (`builtins/std_refused.rs`)
     "random::random", "net::get", "net::get_async", "net::post", "net::post_async", "net::download", "net::upload",
     "process::execute", "process::spawn", "fs::read_file", "fs::write_file", "fs::list_directory", "fs::create_directory",
     "fs::delete_file", "fs::file_exists", "uuid::v7_from_timestamp", "thread::spawn", "thread::scope",
@@ -200,7 +216,7 @@ pub static NOT_SINKS: &[&str] = &[
     "time::parse_rfc3339", "time::to_rfc3339", "time::parse_duration_ms", "time::format_duration_ms", "time::duration_days",
     "time::duration_hours", "time::duration_minutes", "time::duration_seconds", "subprocess::close",
     "subprocess::frames_in_agent_command", "subprocess::invalid_handle", "subprocess::is_valid", "subprocess::kill",
-    "subprocess::read_agent_obs_n", "subprocess::read_line", "subprocess::read_line_until_prefix", "subprocess::wait",
+    "subprocess::read_agent_obs_n", "subprocess::read_line", "subprocess::read_line_until_prefix", "subprocess::try_wait", "subprocess::wait", "subprocess::wait_timeout",
     "subprocess::write_line", "cli::app", "cli::args", "log::debug_enabled", "log::error_enabled", "log::info_enabled", "log::trace_enabled", "log::warn_enabled", 
 ];
 
@@ -288,6 +304,12 @@ pub fn is_not_sink(path: &str) -> bool {
             None => return false,
         }
     }
+}
+
+/// Every row of the sink table (path, uses).
+#[cfg(test)]
+pub(crate) fn rows() -> impl Iterator<Item = (&'static str, &'static [SinkUse])> {
+    SINKS.iter().map(|(n, u)| (*n, *u))
 }
 
 /// Every path in the sink table (the audits compare it with the runtimes).

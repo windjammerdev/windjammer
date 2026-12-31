@@ -9,8 +9,8 @@
 #   sh scripts/verify-wj-gpu-mutations.sh --list    the mutant ids (fake-level, then real-path)
 # Real-path mutants plant a bug in the device lifecycle of the wgpu backend. They build with the debug-only
 # software-adapter-for-tests feature (a machine without a GPU uses lavapipe) and run with WJ_REQUIRE_GPU=1, so a
-# missing adapter is a red baseline, never a green skip. `open-admits-software` is killed only where the only adapter
-# is a software one (the Linux lavapipe lane); on a machine with a GPU it survives by design.
+# missing adapter is a red baseline, never a green skip. `open-admits-software` and `info-ids` are killed only where the
+# only adapter is a software one (the Linux lavapipe lane); on a machine with a GPU they survive by design.
 #   sh scripts/verify-wj-gpu-mutations.sh --self-test   run g2 then g3 back to back; both must be reported "killed" (this
 #                                                   catches a misread kill and a stale-binary restore) and every file restored
 # Run from anywhere; it works in the repository root that holds it. Through the build slot on shared machines.
@@ -24,7 +24,7 @@ bad=0
 # older than the mutant binary cargo already built, so cargo would not rebuild and the next run would test the
 # previous mutant. Touching makes the restored file strictly newer than every build product.
 restore() { mv "$1.mutbak" "$1" && touch "$1"; }
-trap 'rm -f "$LOG"; for f in $C/src/*.rs $C/wj_gpu.wji; do [ -e "$f.mutbak" ] && restore "$f"; done' EXIT INT TERM
+trap 'rm -f "$LOG"; for f in $C/src/*.rs $C/wj_gpu.wji $C/tests/census/mod.rs; do [ -e "$f.mutbak" ] && restore "$f"; done' EXIT INT TERM
 
 # REAL=1 while a real-path mutant runs (set by real_mutant).
 REAL=0
@@ -81,21 +81,39 @@ real_mutants() {
     # Drop never destroys the queue and the device (ManuallyDrop leaks them)
     real_mutant device-leak $C/src/wgpu_backend.rs 's/\n\s*ManuallyDrop::drop\(&mut self\.queue\);\n\s*ManuallyDrop::drop\(&mut self\.device\);//' \
         eight_devices_dropped_at_once_are_all_destroyed --test real_lifecycle
+    # G2 ids on a real stack: the wgpu backend drops the vendor id (killed where the adapter is lavapipe)
+    real_mutant info-ids $C/src/wgpu_backend.rs 's/vendor: i\.vendor,/vendor: 0,/' \
+        a_real_lavapipe_reports_mesas_ids_and_is_refused_by_its_type --test conformance a_real_lavapipe_reports_mesas_ids_and_is_refused_by_its_type
+    # G4 on a real stack: the depth test always passes, so the far triangle drawn second overwrites the near one
+    real_mutant depth-always $C/src/wgpu_backend.rs 's/depth_compare: Some\(wgpu::CompareFunction::Less\)/depth_compare: Some(wgpu::CompareFunction::Always)/' \
+        real_only::draw_indexed_37x23_ids_and_depth_at_named_texels --test conformance draw_indexed_37x23_ids_and_depth_at_named_texels
+    # G3 on a real stack: every dispatch runs one workgroup short of what was asked (the last 16 strand points stay unstepped)
+    real_mutant dispatch-short $C/src/wgpu_backend.rs 's/cp\.dispatch_workgroups\(d\[0\], d\[1\], d\[2\]\)/cp.dispatch_workgroups(d[0].saturating_sub(1), d[1], d[2])/' \
+        on_real::compute_golden_434k_strand_points --test conformance compute_golden_434k_strand_points
     # G2 on a real stack: Device::open takes the test switch (lane-only: needs a software-only machine)
     real_mutant open-admits-software $C/src/device.rs 's/Device::new\(Box::new\(crate::wgpu_backend::WgpuBackend::open\(\)\?\)\)/Ok(Device::with_backend(Box::new(crate::wgpu_backend::WgpuBackend::open_allowing_software()?)))/' \
         open_refuses_what_only_the_test_switch_admits --test conformance
+    # OF0 census: the census prints a hard-coded feature set instead of adapter.features()
+    real_mutant census-hardcoded $C/tests/census/mod.rs 's/(fn reported_features\(adapter: &wgpu::Adapter\) -> wgpu::Features \{\n)    adapter\.features\(\)\n/$1    let _ = adapter;\n    wgpu::Features::SHADER_F16 | wgpu::Features::TIMESTAMP_QUERY\n/' \
+        printed_features_equal_adapter_features --test gpu_census
 }
 
 mutants() {
     # G2: the adapter policy accepts everything
     mutant g2 $C/src/adapter.rs 's/(pub fn check_adapter\(info: &AdapterInfo\) -> Result<\(\), String> \{)/$1\n    if true { return Ok(()); }/' \
         software_drivers_are_refused_by_name --test fake_g2_adapter_policy
+    # G2 ids layer: the software id table is never consulted
+    mutant ids $C/src/adapter.rs 's/SOFTWARE_IDS\.iter\(\)/SOFTWARE_IDS.iter().take(0)/' \
+        software_is_refused_by_vendor_and_device_ids_alone --test fake_g2_adapter_policy software_is_refused_by_vendor_and_device_ids_alone
     # G3: an unknown spelling picks the first entry instead of an Err
     mutant g3 $C/src/formats.rs 's/Err\(format!\("unknown \{\} `\{\}`; accepted: \{\}", what, s, accepted\.join\(", "\)\)\)/Ok(table[0].1)/' \
         unknown_texture_format_lists_accepted --test fake_g3_validation
     # G4: readback returns the padded bytes
     mutant g4 $C/src/readback.rs 's/(pub fn strip_row_padding\([^{]*\{)/$1\n    if true { return Ok(img.data.clone()); }/' \
         width_65_rgba8_round_trips_tight --test fake_g4_readback_padding
+    # G3 struct golden: the fake's strand step computes lane w as z - x instead of x - z
+    mutant strand $C/src/fake.rs 's/\[y \+ z, x \* 2\.0, -w, x - z\]/[y + z, x * 2.0, -w, z - x]/' \
+        on_fake::compute_golden_434k_strand_points --test conformance compute_golden_434k_strand_points
     # G6: the design doc's own mutation, a pub fn exposing a wgpu type from device.rs (compiles under both feature sets)
     mutant g6 $C/src/device.rs 's/\z/\n#[cfg(feature = "wgpu-backend")]\nimpl Device { pub fn raw(&self) -> &wgpu::Device { unimplemented!() } }\n/' \
         no_gpu_library_name_in_the_public_api_or_the_wji --test g6_boundary
@@ -135,6 +153,12 @@ mutants() {
     # Fake: entry points match by substring
     mutant substring $C/src/fake.rs 's/\.find\(\|\(name, _\)\| name == entry\)/.find(|(name, _)| name.contains(entry))/' \
         entry_points_match_exactly_never_by_substring --test fake_g3_validation
+    # Device: a render pass is no longer checked against its pipeline (the permissive backend then accepts it)
+    mutant pass-pipeline $C/src/device.rs 's/self\.check_pass_against_pipeline\(spec\)\?;/let _ = self.check_pass_against_pipeline(spec);/' \
+        a_pass_that_does_not_match_its_pipeline_is_refused_by_the_device --test fake_g3_validation
+    # Device: attachments of different sizes pass the pipeline check
+    mutant pass-size $C/src/device.rs 's/\.find\(\|s\| \*\*s != \(w, h\)\)/.find(|s| **s != (w, h) \&\& false)/' \
+        on_fake::a_pass_must_match_its_pipeline --test conformance
 }
 
 if [ "${1:-}" = "--self-test" ]; then
@@ -150,8 +174,8 @@ if [ "${1:-}" = "--self-test" ]; then
     echo "self-test ok: g2 and g3 killed back to back, files restored"
     exit 0
 fi
-IDS="g2 g3 g4 g6 g6-backend g6-wji g6-pubmod g11 lifetime range overflow rowmul threads generation swap substring"
-REAL_IDS="lifecycle-drop lifecycle-open instance-per-open device-leak open-admits-software"
+IDS="g2 ids g3 strand g4 g6 g6-backend g6-wji g6-pubmod g11 lifetime range overflow rowmul threads generation swap substring pass-pipeline pass-size"
+REAL_IDS="lifecycle-drop lifecycle-open instance-per-open device-leak info-ids depth-always dispatch-short open-admits-software census-hardcoded"
 if [ "${1:-}" = "--list" ]; then echo "$IDS"; echo "$REAL_IDS"; exit 0; fi
 if [ "${1:-}" = "--real" ]; then
     WANT="$REAL_IDS"

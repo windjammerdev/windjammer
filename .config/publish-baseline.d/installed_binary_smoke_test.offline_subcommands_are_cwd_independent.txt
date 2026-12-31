@@ -1,0 +1,1 @@
+installed_binary_smoke_test::offline_subcommands_are_cwd_independent

@@ -2,7 +2,10 @@
 
 use crate::parser::*;
 
+use crate::codegen::rust::collection_detection::peel_type_reference;
+use crate::codegen::rust::types::is_windjammer_text_type;
 use crate::codegen::rust::CodeGenerator;
+use crate::type_classification::{iterator_item, ITERATOR_TYPE_NAME};
 
 impl<'ast> CodeGenerator<'ast> {
     /// Adjust receiver/argument text for `cmp(&x)`, `get(..).unwrap_or(0)`, `unwrap_or(&0)`,
@@ -72,8 +75,12 @@ impl<'ast> CodeGenerator<'ast> {
                     })
                     || Self::receiver_is_text_iterator_next(self, object);
                 if recv_is_str_ref {
-                    // the default is the bare literal, not an owned copy of it
-                    if let (Some(open), Some(close)) = (args[0].find('"'), args[0].rfind('"')) {
+                    // the default is the bare literal, not an owned copy of it (`""` prints as `String::new()`)
+                    if args[0] == "String::new()" {
+                        args[0] = "\"\"".to_string();
+                    } else if let (Some(open), Some(close)) =
+                        (args[0].find('"'), args[0].rfind('"'))
+                    {
                         args[0] = args[0][open..=close].to_string();
                     }
                 }
@@ -101,6 +108,7 @@ impl<'ast> CodeGenerator<'ast> {
         // (`.iter()` is never written in Windjammer). Only names a Vec/slice/map/set does not define.
         if Self::is_direct_iterator_adapter(method)
             && !Self::receiver_text_is_iterator(obj_str)
+            && !self.is_text_piece_local(object)
             && (Self::is_collection_literal_expr(object)
                 || inferred_receiver_ty.as_ref().is_some_and(Self::type_is_iterable_collection))
         {
@@ -130,6 +138,7 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
         }
+        crate::codegen::rust::expression_utilities::lend_the_copy_asked_for(arguments, &mut args);
         args
     }
 
@@ -204,8 +213,10 @@ impl<'ast> CodeGenerator<'ast> {
         known_slice.then(|| obj_str.to_string())
     }
 
-    /// `Vec<string>.contains(x)` with a text argument (`&str` formal, literal, `String`): `Vec<String>::contains`
-    /// only accepts `&String`, so compare elements by value: `v.iter().any(|m| *m == *x)`.
+    /// `Vec<string>.contains(x)`: `Vec<String>::contains` only accepts `&String`, and the argument may be any text
+    /// (`&str` formal, literal, `String`), so compare the elements with it as `str`:
+    /// `v.iter().zip(std::iter::repeat::<&str>(&x)).any(|(e, needle)| *e == *needle)`. The argument is evaluated once and
+    /// outside the closure, so the closure's own names can't capture a name of the program.
     fn mc_lower_string_vec_contains(
         &self,
         object: &Expression<'ast>,
@@ -223,6 +234,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
         let arg_expr = arguments[0].1;
         let arg_is_text = matches!(arg_expr, Expression::Literal { value: crate::parser::Literal::String(_), .. })
+            || self.is_text_slice_expr(arg_expr)
             || self.infer_expression_type(arg_expr).is_some_and(|t| {
                 crate::codegen::rust::types::is_windjammer_text_type(
                     crate::codegen::rust::collection_detection::peel_type_reference(&t),
@@ -235,14 +247,20 @@ impl<'ast> CodeGenerator<'ast> {
         while let Some(rest) = x.strip_prefix('&') {
             x = rest.trim_start();
         }
-        let x = x.strip_suffix(".to_string()").unwrap_or(x);
-        // A list literal (or a local holding one) is an array of `&str`: its elements are slices, so both sides
-        // are compared as `str`. A `Vec<String>` holds `String` elements: `*m` is the `String`.
-        let slice_elements = matches!(object, Expression::Array { .. }) || matches!(recv_ty, Type::Array(..));
-        if slice_elements {
-            return Some(format!("{obj_str}.iter().any(|m| **m == *{x})"));
+        // The owned copy of a text that has a place or is a literal is dropped. After any other expression the
+        // `.to_string()` may make the text (`n.to_string()` of a number, the last operand of a sum), so it stays.
+        if matches!(
+            arg_expr,
+            Expression::Literal { .. } | Expression::Identifier { .. } | Expression::FieldAccess { .. } | Expression::Index { .. }
+        ) {
+            x = x.strip_suffix(".to_string()").unwrap_or(x);
         }
-        Some(format!("{obj_str}.iter().any(|m| *m == *{x})"))
+        // A list literal (or a local holding one) is an array of `&str`: its elements are slices. A `Vec<String>`
+        // holds `String` elements: `*e` is the `String`.
+        let slice_elements = matches!(object, Expression::Array { .. }) || matches!(recv_ty, Type::Array(..));
+        let element = if slice_elements { "**e" } else { "*e" };
+        let amp = if matches!(arg_expr, Expression::Literal { .. }) { "" } else { "&" };
+        Some(format!("{obj_str}.iter().zip(std::iter::repeat::<&str>({amp}{x})).any(|(e, needle)| {element} == *needle)"))
     }
 
     /// The owned copy of a borrowed view passed to an owned slot (`toks.push(s[i..j])` into `Vec<string>`), when the
@@ -309,6 +327,47 @@ impl<'ast> CodeGenerator<'ast> {
                 | "chain" | "take_while" | "skip_while" | "for_each" | "step_by" | "rev"
                 | "cloned" | "copied" | "flatten" | "inspect" | "scan" | "reduce"
         )
+    }
+
+    /// What `receiver.method(..)` takes when it is declared to give an iterator (`text.lines()`, `it.map(f)`).
+    fn declared_iterator_params(&self, receiver: &Type, method: &str) -> Option<Vec<Type>> {
+        let sig = self.core_surface().method_signature(receiver, method, &[])?;
+        sig.ret.as_ref().and_then(iterator_item).is_some().then_some(sig.params)
+    }
+
+    /// The pieces of a text (`text.lines()`, `text.split(sep)`), or lazy adapters over them: `Some(true)` when a pattern
+    /// splits it, whose text the pieces borrow; `None` when `value` is anything else.
+    pub(in crate::codegen::rust) fn lazy_text_pieces(&self, value: &Expression<'ast>) -> Option<bool> {
+        let Expression::MethodCall { object, method, .. } = value else { return None };
+        self.text_split(object, method).or_else(|| {
+            let by_pattern = self.lazy_text_pieces(object)?;
+            self.declared_iterator_params(&Type::Parameterized(ITERATOR_TYPE_NAME.to_string(), vec![Type::Infer]), method).map(|_| by_pattern)
+        })
+    }
+
+    /// Is `e` a local bound to such pieces (`let words = text.split(" ")`)?
+    pub(super) fn is_text_piece_local(&self, e: &Expression<'ast>) -> bool {
+        matches!(e, Expression::Identifier { name, .. } if self.idiom.text_piece_locals.contains(name))
+    }
+
+    /// `Some(..)` when `object` is a text and `method` gives its pieces: `true` when it takes the pattern to split by.
+    fn text_split(&self, object: &Expression<'ast>, method: &str) -> Option<bool> {
+        let ty = self.infer_expression_type(object)?;
+        let text = peel_type_reference(&ty);
+        if !is_windjammer_text_type(text) {
+            return None;
+        }
+        Some(!self.declared_iterator_params(text, method)?.is_empty())
+    }
+
+    /// A pattern built on the spot (`text.split("<${tag}>")`) stays an argument, where it lives as long as the statement: the
+    /// pieces borrow it, and would outlive a local of a block around the call. Whether the call is such a split.
+    pub(super) fn keep_split_pattern_in_place(&self, object: &Expression<'ast>, method: &str, args: &mut [String]) -> bool {
+        let split = self.text_split(object, method) == Some(true);
+        if split {
+            args.iter_mut().filter(|a| a.starts_with("format!(")).for_each(|a| a.insert(0, '&'));
+        }
+        split
     }
 
     /// `it.next()` where `it` was bound to a `lines()` / `split(..)` / `split_whitespace()` iterator.

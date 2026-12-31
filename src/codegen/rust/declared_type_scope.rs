@@ -29,9 +29,9 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// Names this file binds to a declaration in another module of the crate (`use crate::a::Map`, `use a::{Map}`,
-    /// `use crate::a::*`), with the declaration's qualified key. Resolved against the declarations the compiler
-    /// registered (`struct_field_types`), so a `use` of a std or dependency type, or of something that is not a type,
-    /// binds nothing.
+    /// `use crate::a::*`, which also binds the module's `pub use` re-exports), with the declaration's qualified key.
+    /// Resolved against the declarations the compiler registered (`struct_field_types`, `module_type_exports`), so a
+    /// `use` of a std or dependency type, or of something that is not a type, binds nothing.
     fn collect_imported_crate_types(&mut self, program: &Program<'_>) {
         let current: Vec<String> = self
             .current_caller_module_path()
@@ -54,12 +54,14 @@ impl<'ast> CodeGenerator<'ast> {
                     &path[0], &current, sft, defining, &mut found,
                 );
             } else if path.last().is_some_and(|l| l == "*") {
+                // The glob binds what the module declares and what its `pub use` lines re-export, by
+                // declaration (a fieldless enum and a re-export through a private module included).
                 registry::expand_glob_import(
                     path,
                     &current,
                     sft,
                     defining,
-                    &HashMap::new(),
+                    &self.module_type_exports,
                     &mut found,
                 );
             } else if path.len() >= 2 {
@@ -128,6 +130,7 @@ impl<'ast> CodeGenerator<'ast> {
             [name] => {
                 self.user_declared_struct_names.contains(*name)
                     || self.idiom.imported_crate_types.contains_key(*name)
+                    || self.module_owns_type(name)
             }
             [head, ..]
                 if STD_ROOTS.contains(head) || self.idiom.dependency_crates.contains(*head) =>

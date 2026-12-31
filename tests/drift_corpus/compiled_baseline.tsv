@@ -1494,7 +1494,7 @@ tests/engine_parity/vp_param_reassign.wj	exit0:32:605673002
 tests/engine_parity/vp_ref_rebind.wj	exit0:97:101093170	
 tests/engine_parity/vp_result_values.wj	exit0:105:696378321	
 tests/engine_parity/vp_shadowing.wj	exit0:63:249324170	
-tests/engine_parity/closure_params.wj	exit1:0:17	
+tests/engine_parity/closure_params.wj	exit0:30:361666506	
 tests/engine_parity/closures_compiled.wj	exit1:0:17	
 tests/engine_parity/condvar_guard_match.wj	exit1:0:17	
 tests/engine_parity/deep_recursion_typed.wj	exit0:13:376978441	
@@ -1680,7 +1680,6 @@ examples/verified/trait_default_and_override.wj	exit0:31:705084401
 examples/verified/trait_display_to_string.wj	exit0:28:82137834	
 examples/verified/trait_dyn_dispatch.wj	exit0:8:977308952	
 examples/verified/trait_generic_bound.wj	exit0:6:644337029	
-examples/verified/vec_2d_grid.wj	exit1:0:17	
 examples/verified/vec_basics.wj	exit0:35:768132467	
 examples/verified/vec_contains_position.wj	exit0:24:533731964	
 examples/verified/vec_insert_remove.wj	exit0:46:445740820	
@@ -1748,8 +1747,6 @@ tests/drift_corpus/repros/bare_unit_pattern_nested.wj#mainerr	none
 tests/drift_corpus/repros/bare_unit_pattern_nested.wj	exit0:4:17370612	
 tests/drift_corpus/repros/closure_returns_literal_option.wj#mainerr	none	
 tests/drift_corpus/repros/closure_returns_literal_option.wj	exit0:2:17866	
-tests/drift_corpus/repros/closure_string_param_literal.wj#mainerr	none	
-tests/drift_corpus/repros/closure_string_param_literal.wj	exit1:0:17	
 tests/drift_corpus/repros/collect_annotated_let_split.wj#mainerr	none	
 tests/drift_corpus/repros/collect_annotated_let_split.wj	exit0:2:17928	
 tests/drift_corpus/repros/collect_turbofish.wj#mainerr	none	
@@ -1762,8 +1759,6 @@ tests/drift_corpus/repros/enum_variant_literal_payload.wj#mainerr	none
 tests/drift_corpus/repros/enum_variant_literal_payload.wj	exit0:3:571495	
 tests/drift_corpus/repros/env_current_dir_shape.wj#mainerr	none	
 tests/drift_corpus/repros/env_current_dir_shape.wj	exit0:3:616445	
-tests/drift_corpus/repros/explicit_ref_literal_arg.wj#mainerr	none	
-tests/drift_corpus/repros/explicit_ref_literal_arg.wj	exit1:0:17	
 tests/drift_corpus/repros/i64_min_literal.wj#mainerr	none	
 tests/drift_corpus/repros/i64_min_literal.wj	exit0:21:797500658	
 tests/drift_corpus/repros/int_compared_with_len_and_indexed.wj#mainerr	none	
@@ -1771,7 +1766,7 @@ tests/drift_corpus/repros/int_compared_with_len_and_indexed.wj	exit0:17:24301970
 tests/drift_corpus/repros/len_minus_literal_returned_as_int.wj#mainerr	none	
 tests/drift_corpus/repros/len_minus_literal_returned_as_int.wj	exit0:2:17866	
 tests/drift_corpus/repros/let_literal_captured_by_closure.wj#mainerr	none	
-tests/drift_corpus/repros/let_literal_captured_by_closure.wj	exit1:0:17	
+tests/drift_corpus/repros/let_literal_captured_by_closure.wj	exit0:2:18021	
 tests/drift_corpus/repros/let_mut_zero_then_parse.wj#mainerr	none	
 tests/drift_corpus/repros/let_mut_zero_then_parse.wj	exit0:2:17990	
 tests/drift_corpus/repros/literal_in_match_operand.wj#mainerr	none	
@@ -1945,3 +1940,23 @@ tests/drift_corpus/repros/must_refuse_match_arm_option_next_to_unit.wj	exit1:0:1
 tests/drift_corpus/repros/must_refuse_map_field_move_out_of_borrow.wj#mainerr	none	
 tests/drift_corpus/repros/must_refuse_map_field_move_out_of_borrow.wj#refused	rejected	
 tests/drift_corpus/repros/must_refuse_map_field_move_out_of_borrow.wj	exit1:0:17	
+tests/drift_corpus/net/gap_stream_without_mut.wj#mainerr	none	
+tests/drift_corpus/net/gap_stream_without_mut.wj	exit1:0:17	
+tests/drift_corpus/repros/gap_loop_item_returned_from_field.wj#mainerr	none	
+tests/drift_corpus/repros/gap_loop_item_returned_from_field.wj	exit1:0:17	
+tests/drift_corpus/repros/gap_moved_into_list_in_loop.wj#mainerr	none	
+tests/drift_corpus/repros/gap_moved_into_list_in_loop.wj	exit1:0:17	
+tests/drift_corpus/repros/gap_split_len.wj#mainerr	none	
+tests/drift_corpus/repros/gap_split_len.wj	exit1:0:17	
+tests/drift_corpus/repros/gap_substring_concat.wj#mainerr	none	
+tests/drift_corpus/repros/gap_substring_concat.wj	exit1:0:17	
+tests/drift_corpus/moves/mut_param_is_own_copy.wj#mainerr	none	
+tests/drift_corpus/moves/mut_param_is_own_copy.wj	exit0:13:667652345	
+tests/drift_corpus/moves/trait_param_mutated_by_impl.wj#mainerr	none	
+tests/drift_corpus/moves/trait_param_mutated_by_impl.wj	exit0:24:410470953	
+tests/drift_corpus/repros/closure_string_param_literal.wj#mainerr	none	
+tests/drift_corpus/repros/closure_string_param_literal.wj	exit0:18:106706863	
+tests/drift_corpus/repros/explicit_ref_literal_arg.wj#mainerr	none	
+tests/drift_corpus/repros/explicit_ref_literal_arg.wj	exit0:7:39658159	
+examples/verified/vec_2d_grid.wj#mainerr	none	
+examples/verified/vec_2d_grid.wj	exit0:28:674119268	

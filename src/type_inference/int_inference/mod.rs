@@ -3,7 +3,7 @@
 /// Tracks constraints for integer literals and unifies them across expressions.
 /// Mirrors FloatInference architecture. Defaults to i32 for unknown contexts (Rust convention).
 use crate::parser::ast::core::{Expression, Item, Statement};
-use crate::parser::ast::operators::BinaryOp;
+use crate::parser::ast::operators::{BinaryOp, CompoundOp};
 use crate::parser::ast::types::Type;
 use crate::parser::Program;
 use crate::type_inference::int_implicit_casts::{is_safe_implicit_cast, promote_types};
@@ -54,14 +54,23 @@ pub enum IntConstraint {
     MustMatch(ExprId, ExprId, String),
 }
 
+/// Whether a statement's value is what its function returns, decided from the body's structure alone:
+/// only the last statement of the function body is `Tail`, and an `if`/`match` in tail position passes
+/// `Tail` to the last statement of each branch. A `{ ... }` block that is a `match` arm or an
+/// expression statement passes its own position on to its last statement. Every other statement (a
+/// discarded expression in the middle of a body, a loop body, a block used as a value) is
+/// `Discarded`, so the function's return type never constrains it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReturnPosition {
+    Tail,
+    Discarded,
+}
+
 /// Integer type inference state
 #[derive(Clone)]
 pub struct IntInference {
     pub inferred_types: HashMap<ExprId, IntType>,
     constraints: Vec<IntConstraint>,
-    /// Nesting depth of block expressions whose value is used (`x += if c { a } else { b }`): the tails of
-    /// those blocks are values of the enclosing expression, not the function's implicit return.
-    value_block_depth: usize,
     pub errors: Vec<String>,
     function_signatures: crate::type_inference::sig_table::SigTable,
     var_assignments: HashMap<String, ExprId>,
@@ -83,7 +92,9 @@ pub struct IntInference {
     external_crate_metadata_paths: HashMap<String, PathBuf>,
     /// Declared types of each dependency crate's constants (crate key -> name -> type).
     external_crate_consts: HashMap<String, HashMap<String, Type>>,
-    expr_id_cache: HashMap<(usize, usize, usize), ExprId>,
+    /// (file, line, col, trailing depth, located at its own token) of an expression's class node -> its id (see
+    /// `int_class_key`).
+    expr_id_cache: HashMap<(usize, usize, usize, usize, bool), ExprId>,
     current_file_id: usize,
     file_name_to_id: HashMap<String, usize>,
     id_to_file_name: HashMap<usize, String>,
@@ -92,6 +103,8 @@ pub struct IntInference {
     const_types: crate::type_inference::const_table::ConstTable,
     /// File being collected (const lookups resolve to this file's own declarations first).
     current_file_name: String,
+    /// The declared std methods (`std/rust_core.wji`).
+    core_surface: crate::typing::core_surface::CoreSurface,
 }
 
 impl Default for IntInference {
@@ -102,10 +115,14 @@ impl Default for IntInference {
 
 impl IntInference {
     pub fn new() -> Self {
+        Self::with_core_surface(crate::typing::core_surface::CoreSurface::parse())
+    }
+
+    /// [`Self::new`] over the session's parse of the std method declarations.
+    pub fn with_core_surface(core_surface: crate::typing::core_surface::CoreSurface) -> Self {
         let mut inference = IntInference {
             inferred_types: HashMap::new(),
             constraints: Vec::new(),
-            value_block_depth: 0,
             errors: Vec::new(),
             function_signatures: crate::type_inference::sig_table::SigTable::default(),
             var_assignments: HashMap::new(),
@@ -127,6 +144,7 @@ impl IntInference {
             current_impl_type: None,
             const_types: Default::default(),
             current_file_name: String::new(),
+            core_surface,
         };
 
         // TDD FIX: Register stdlib method signatures (Vec, HashMap, etc.)
@@ -217,6 +235,16 @@ impl IntInference {
         self.external_crate_consts.insert(crate_key.to_string(), consts);
     }
 
+    pub fn external_crate_const(&self, crate_key: &str, name: &str) -> Option<&Type> {
+        self.external_crate_consts.get(crate_key)?.get(name)
+    }
+
+    pub fn names_external_crate_const(&self, name: &str) -> bool {
+        self.external_crate_consts
+            .values()
+            .any(|consts| consts.contains_key(name))
+    }
+
     /// Load function signatures from external `metadata.json` when the program imports
     /// that crate (`use prebuilt_i32_lib::double`). Signature-driven — no name heuristics.
     fn load_imported_external_function_signatures<'ast>(&mut self, program: &Program<'ast>) {
@@ -299,6 +327,12 @@ impl IntInference {
         }
     }
 
+    /// Register the constants of the other files of the crate (read from their parsed programs), so a name a file
+    /// imports from a sibling module has its declared type.
+    pub fn extend_const_types(&mut self, table: &crate::type_inference::const_table::ConstTable) {
+        self.const_types.extend(table.clone());
+    }
+
     /// Merge parallel per-file inference state before a single solve pass.
     pub fn merge_parallel_state(&mut self, other: Self) {
         self.constraints.extend(other.constraints);
@@ -344,7 +378,9 @@ impl IntInference {
     }
 
     /// Access the expr_id_cache for constraint conversion (ExprId → location mapping).
-    pub fn expr_id_cache(&self) -> &HashMap<(usize, usize, usize), crate::type_inference::ExprId> {
+    pub fn expr_id_cache(
+        &self,
+    ) -> &HashMap<(usize, usize, usize, usize, bool), crate::type_inference::ExprId> {
         &self.expr_id_cache
     }
 
@@ -632,9 +668,11 @@ impl IntInference {
                         self.constrain_expr_to_int_type(expr, return_type);
                     }
                 }
-                for stmt in &decl.body {
-                    self.collect_statement_constraints(stmt, decl.return_type.as_ref());
-                }
+                self.collect_body_constraints(
+                    &decl.body,
+                    decl.return_type.as_ref(),
+                    ReturnPosition::Tail,
+                );
                 // After body constraints, drop return MustBe conflicts for len-while counters
                 // by not having stamped return type in the pre-pass.
                 // TDD FIX: Restore saved var_types (clear function-local variables)
@@ -671,9 +709,11 @@ impl IntInference {
                             self.constrain_expr_to_int_type(expr, return_type);
                         }
                     }
-                    for stmt in &func.body {
-                        self.collect_statement_constraints(stmt, func.return_type.as_ref());
-                    }
+                    self.collect_body_constraints(
+                        &func.body,
+                        func.return_type.as_ref(),
+                        ReturnPosition::Tail,
+                    );
                     // TDD FIX: Restore saved var_types (clear function-local variables)
                     self.var_types = saved_var_types.clone();
                 }
@@ -779,7 +819,6 @@ impl IntInference {
                     crate::analyzer::SignatureRegistry::stdlib(),
                 ) || Self::expr_contains_len_call(object)
             }
-            Expression::MethodCall { object, .. } => Self::expr_contains_len_call(object),
             Expression::FieldAccess { object, .. } => Self::expr_contains_len_call(object),
             Expression::Call { function, .. } => Self::expr_contains_len_call(function),
             _ => false,
@@ -852,9 +891,8 @@ impl IntInference {
             (Some(n), Some(id)) => Some((n.clone(), self.var_assignments.insert(n.clone(), id))),
             _ => None,
         };
-        for s in body {
-            self.collect_statement_constraints(s, return_type);
-        }
+        // A loop body's value is discarded on every iteration: it is never the function's return.
+        self.collect_body_constraints(body, return_type, ReturnPosition::Discarded);
         if let Some((n, prev)) = saved {
             match prev {
                 Some(p) => {
@@ -871,7 +909,11 @@ impl IntInference {
         &mut self,
         stmt: &Statement<'ast>,
         return_type: Option<&Type>,
+        position: ReturnPosition,
     ) {
+        // Only a statement in tail position is the function's implicit return. A discarded
+        // expression statement (`self.items.pop()` in the middle of a body) has its own type.
+        let implicit_return = return_type.filter(|_| position == ReturnPosition::Tail);
         match stmt {
             Statement::Let {
                 pattern,
@@ -929,8 +971,8 @@ impl IntInference {
                 // Only implicit returns (Expression statements) should be.
             }
             Statement::Expression { expr, .. } => {
-                self.collect_expression_constraints(expr, return_type);
-                if let Some(ret_ty) = return_type.filter(|_| self.value_block_depth == 0) {
+                self.collect_positioned_expression_constraints(expr, return_type, position);
+                if let Some(ret_ty) = implicit_return {
                     if let Some(int_ty) = self.extract_int_type(ret_ty) {
                         let expr_id = self.get_expr_id(expr);
                         self.constraints.push(IntConstraint::MustBe(
@@ -971,13 +1013,10 @@ impl IntInference {
                 ..
             } => {
                 self.collect_expression_constraints(condition, return_type);
-                for s in then_block {
-                    self.collect_statement_constraints(s, return_type);
-                }
+                // Each branch's last statement is the function's return only when this `if` is.
+                self.collect_body_constraints(then_block, return_type, position);
                 if let Some(else_stmts) = else_block {
-                    for s in else_stmts {
-                        self.collect_statement_constraints(s, return_type);
-                    }
+                    self.collect_body_constraints(else_stmts, return_type, position);
                     let then_tails = self.branch_tail_expression_ids(then_block);
                     let else_tails = self.branch_tail_expression_ids(else_stmts);
                     for &t_id in &then_tails {
@@ -995,9 +1034,7 @@ impl IntInference {
                 condition, body, ..
             } => {
                 self.collect_expression_constraints(condition, return_type);
-                for s in body {
-                    self.collect_statement_constraints(s, return_type);
-                }
+                self.collect_body_constraints(body, return_type, ReturnPosition::Discarded);
             }
             Statement::For {
                 pattern,
@@ -1011,6 +1048,14 @@ impl IntInference {
                 compound_op,
                 ..
             } => {
+                // `x <<= k` / `x >>= k`: the amount takes any integer type and never unifies with the
+                // target. Only an unsuffixed literal amount follows the target's type (harmless).
+                if matches!(compound_op, Some(CompoundOp::Shl | CompoundOp::Shr)) {
+                    self.collect_expression_constraints(target, return_type);
+                    self.collect_expression_constraints(value, None);
+                    self.propagate_typed_operand_to_literal_one_way(*value, *target);
+                    return;
+                }
                 self.collect_expression_constraints(target, return_type);
                 self.collect_expression_constraints(value, return_type);
                 let target_id = self.get_expr_id(target);
@@ -1131,8 +1176,10 @@ impl IntInference {
             Statement::Match { value, arms, .. } => {
                 self.collect_expression_constraints(value, return_type);
                 for arm in arms {
-                    self.collect_expression_constraints(arm.body, return_type);
-                    if let Some(ret_ty) = return_type {
+                    // A `{ ... }` arm body inherits this `match`'s position, through any nesting.
+                    self.collect_positioned_expression_constraints(arm.body, return_type, position);
+                    // An arm's value is the function's return only when this `match` is in tail position.
+                    if let Some(ret_ty) = implicit_return {
                         if let Some(int_ty) = self.extract_int_type(ret_ty) {
                             let expr_id = self.get_expr_id(arm.body);
                             self.constraints.push(IntConstraint::MustBe(

@@ -1,0 +1,41 @@
+/* Sample for the Windjammer TextMate grammar: numeric forms, doc comments,
+   decorators, raw strings and string interpolation. Offered under the repository's licenses. */
+
+const FNV_OFFSET: u64 = 0xcbf29ce484222325
+const FNV_PRIME: u64 = 0x100_0000_01b3u64
+const MASK: u8 = 0b1111_0000
+const MODE: int = 0o755
+
+/// Hash of a byte list (FNV-1a).
+fn fnv1a(data: Vec<u8>) -> u64 {
+    let mut h = FNV_OFFSET
+    for b in data {
+        h = (h ^ (b as u64)) * FNV_PRIME
+    }
+    h
+}
+
+@derive(Clone, Debug)
+struct Report {
+    name: string,
+    hash: u64,
+    ratio: float,
+}
+
+impl Report {
+    fn new(name: string, data: Vec<u8>) -> Report {
+        let hash = fnv1a(data)
+        Report { name: name, hash: hash, ratio: 1.5e-3 }
+    }
+
+    fn describe(self) -> string {
+        "${self.name}: ${self.hash} (ratio ${self.ratio}, cost $$5)"
+    }
+}
+
+fn main() {
+    let path = r#"C:\data\"quoted"\file.bin"#
+    let r = Report::new("sample", [1u8, 2, 3, 0xFF])
+    println(r.describe())
+    println("${path} masked=${MASK & 0x3C} mode=${MODE}")
+}
