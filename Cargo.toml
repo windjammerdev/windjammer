@@ -842,6 +842,11 @@ path = "tests/bug_std_io_names_compiled_parity_test.rs"
 name = "std_sync_names"
 path = "tests/interpreter_std_sync_names_test.rs"
 
+# Every checking command installs the shared stores through one entry point; a changed build key is a cold run: cargo test --release --test shared_caches
+[[test]]
+name = "shared_caches"
+path = "tests/shared_caches_test.rs"
+
 # the builtin-constant path cache keeps module scoping (cargo test --test interpreter_const_path_cache)
 [[test]]
 name = "interpreter_const_path_cache"
