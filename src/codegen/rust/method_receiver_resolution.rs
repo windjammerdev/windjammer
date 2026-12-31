@@ -16,7 +16,9 @@ impl<'ast> CodeGenerator<'ast> {
         if let Expression::Identifier { name, .. } = object {
             if self.identifier_is_local_binding(name) {
                 return match receiver_type_name {
-                    Some(tn) if tn.chars().next().is_some_and(|c| c.is_ascii_uppercase()) => format!("{tn}::{method}"),
+                    Some(tn) if crate::type_classification::is_type_path(tn) => {
+                        format!("{tn}::{method}")
+                    }
                     _ => method.to_string(),
                 };
             }

@@ -1,0 +1,16 @@
+use std::test
+
+fn parse(s: string) -> Result<int, string> {
+    if s == "1" {
+        Ok(1)
+    } else {
+        Err("not one")
+    }
+}
+
+fn main() {
+    assert_err(parse("x"))
+    // assert_is_err(&x) in a comment stays
+    let label = "assert_is_err("
+    println("${label} passed")
+}

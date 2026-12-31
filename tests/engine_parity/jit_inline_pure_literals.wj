@@ -1,0 +1,38 @@
+// Vectors of untyped literals passed to pure helpers that take the 64-bit type the literals stand for. The walker gives
+// each one its type at the call; the values are the same, so machine code reads them as they are and never leaves for it,
+// however many such vectors a program builds. Every round makes fresh ones.
+fn at(v: Vec<int>, i: int) -> int {
+    v[i] * 2 + 1
+}
+
+fn blend(a: Vec<f64>, b: Vec<int>, i: int) -> f64 {
+    let w = a[i] * 0.5
+    w + b[i] as f64
+}
+
+fn main() {
+    let mut s = 0
+    let mut f = 0.0
+    let mut r = 0
+    while r < 100 {
+        let mut v: Vec<int> = Vec::new()
+        let mut x: Vec<f64> = Vec::new()
+        let mut i = 0
+        while i < 200 {
+            v.push(i)
+            x.push(0.25)
+            i += 1
+        }
+        let mut j = 0
+        while j < 200 {
+            s += at(v, j)
+            f += blend(x, v, j)
+            j += 1
+        }
+        // the caller's vector is read as before, and still takes both kinds of element
+        v.push(r - 50)
+        s += v[200] - v[3]
+        r += 1
+    }
+    println("${s} ${f}")
+}

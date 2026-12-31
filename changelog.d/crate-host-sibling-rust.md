@@ -1,0 +1,2 @@
+### Fixed
+- **A package's Rust half may use another package's Rust half under `wj test --interpret` and `wj run`.** `use b::ffi::b_answer;` in `a/ffi/mod.rs`, with `b = { path = "../b" }` in `a/Cargo.toml`, stopped the run before any test ("cannot find module or crate `b`", E0433), unless the `.wj` files of `b` themselves call into that Rust. The interpreter now links the hand-written Rust of every declared package, under the name Cargo gives it. A name that `b` keeps private or generates from `.wj` is still an error, and a warning says why.

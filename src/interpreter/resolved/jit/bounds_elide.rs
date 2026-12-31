@@ -162,8 +162,8 @@ impl Lo<'_, '_> {
         let m = |n: &str| mutant(self.it, n);
         let fixed = (!*mutable && matches!(pattern, Pattern::Identifier(_))) || m("bndmut");
         let vec = match value {
-            Expression::MethodCall { object, method, arguments, type_args: None, .. }
-                if method == "len" && arguments.is_empty() && len_call.is_some_and(|o| std::ptr::eq(o, *object)) =>
+            Expression::MethodCall { object, .. }
+                if len_call.is_some_and(|o| std::ptr::eq(o, *object)) =>
             {
                 match object {
                     Expression::Identifier { name, .. } => match self.lookup(name) {

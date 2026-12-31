@@ -1,12 +1,45 @@
 impl IntInference {
     /// A block used as a value (`x += if c { a } else { b }`): its tail is a value of the enclosing
-    /// expression, so it is not the function's implicit return (see `value_block_depth`).
+    /// expression, so it is not the function's implicit return.
     fn collect_value_block_constraints<'ast>(&mut self, statements: &[&'ast Statement<'ast>], return_type: Option<&Type>) {
-        self.value_block_depth += 1;
-        for stmt in statements {
-            self.collect_statement_constraints(stmt, return_type);
+        self.collect_body_constraints(statements, return_type, ReturnPosition::Discarded);
+    }
+
+    /// A statement list whose own position is `position`: when it is `Tail`, only its last statement is
+    /// the function's implicit return; every earlier statement is discarded.
+    fn collect_body_constraints<'ast>(
+        &mut self,
+        statements: &[&'ast Statement<'ast>],
+        return_type: Option<&Type>,
+        position: ReturnPosition,
+    ) {
+        let last = statements.len().saturating_sub(1);
+        for (i, stmt) in statements.iter().enumerate() {
+            let stmt_position = if i == last {
+                position
+            } else {
+                ReturnPosition::Discarded
+            };
+            self.collect_statement_constraints(stmt, return_type, stmt_position);
         }
-        self.value_block_depth -= 1;
+    }
+
+    /// An expression whose own position is `position` (a `match` arm, an expression statement). A
+    /// `{ ... }` block there passes that position on to its last statement, so a tail `match` arm
+    /// `true => { match d { .. } }` still constrains the inner arms; every other expression, and a
+    /// block used as an operand, is collected as a value with no implicit return.
+    fn collect_positioned_expression_constraints<'ast>(
+        &mut self,
+        expr: &Expression<'ast>,
+        return_type: Option<&Type>,
+        position: ReturnPosition,
+    ) {
+        match expr {
+            Expression::Block { statements, .. } => {
+                self.collect_body_constraints(statements, return_type, position)
+            }
+            _ => self.collect_expression_constraints(expr, return_type),
+        }
     }
 
     /// Unannotated `let xs = vec![10, 20]` / `[10, 20]` later passed to `Vec<u64>`
@@ -389,6 +422,11 @@ impl IntInference {
                             })
                             .collect()
                     });
+                // The value first, with the field's type, then the declared width: `k: n` (`n: int`, `k: u32`) conflicts as at a `let`.
+                for (i, (_, expr)) in fields.iter().enumerate() {
+                    let field_type = field_data.get(i).and_then(|(_, _, _, ft)| ft.as_ref());
+                    self.collect_expression_constraints(expr, field_type.or(return_type));
+                }
                 for (field_expr, int_ty, reason, _) in &field_data {
                     if *int_ty != IntType::Unknown {
                         let expr_id = self.get_expr_id(field_expr);
@@ -398,11 +436,6 @@ impl IntInference {
                             reason.clone(),
                         ));
                     }
-                }
-                // TDD FIX: Pass field type when recursing so nested generics (Option<Vec<int>>) propagate
-                for (i, (_field_name, expr)) in fields.iter().enumerate() {
-                    let expected_type = field_data.get(i).and_then(|(_, _, _, ft)| ft.as_ref());
-                    self.collect_expression_constraints(expr, expected_type.or(return_type));
                 }
             }
             Expression::Binary {

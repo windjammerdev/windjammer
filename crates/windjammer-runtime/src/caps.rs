@@ -6,13 +6,16 @@
 //!
 //! Matching is `caps_core`, the same source the interpreter and `wj check` use.
 
-use crate::caps_core::grant::{Denial, Grant};
+use crate::caps_core::grant::{reserved_env, reserved_env_denial, Denial, Grant, TOOLCHAIN_ENV};
 use crate::caps_core::kind::EffectKind;
 use std::cell::Cell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 static GRANT: OnceLock<Grant> = OnceLock::new();
+
+/// The running toolchain's path, captured from [`TOOLCHAIN_ENV`] by [`seal_environment`].
+static TOOLCHAIN: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 thread_local! {
     /// Nonzero while a capability value (`cap::Net`, ...) performs an operation it already validated.
@@ -93,9 +96,15 @@ pub(crate) fn bypass<T>(f: impl FnOnce() -> T) -> T {
 /// an open, an open file cannot). Read from the returned handle. Without an installed grant this is `File::open`.
 pub fn open_read(p: impl AsRef<Path>) -> std::io::Result<std::fs::File> {
     let name = p.as_ref();
-    let grant = if BYPASS.with(|b| b.get()) > 0 { None } else { GRANT.get() };
-    let Some(g) = grant else { return std::fs::File::open(name) };
-    match g.open_read(&name.to_string_lossy()) {
+    let grant = if BYPASS.with(|b| b.get()) > 0 {
+        None
+    } else {
+        GRANT.get()
+    };
+    let Some(g) = grant else {
+        return crate::caps_core::grant::open_by_name(name);
+    };
+    match g.open_read(name) {
         Ok(f) => Ok(f),
         Err(crate::caps_core::grant::OpenError::Io(e)) => Err(e),
         Err(crate::caps_core::grant::OpenError::Denied(d)) => fault(d),
@@ -201,19 +210,63 @@ pub fn net_connect(url: &str) {
 pub fn net_listen(addr: &str) {
     check(&EffectKind::NetListen, Some(addr));
 }
+/// Capture the toolchain path `wj run` hands over ([`TOOLCHAIN_ENV`]) and remove the variable from the process
+/// environment; the first call does it, later calls return the captured value.
+///
+/// A compiled program has no hook that runs before `main` in every build (the grant install is emitted only when a
+/// check is left for run time), so the capture runs at the boundary instead: every runtime entry point through which
+/// program code reads or writes the environment or starts a child ([`env_read`], [`env_write`], [`env_read_all`],
+/// [`process`]) calls this first. Program code therefore never sees the variable, cannot change the captured value,
+/// and its children do not inherit it.
+pub(crate) fn seal_environment() -> Option<&'static Path> {
+    TOOLCHAIN
+        .get_or_init(|| {
+            let exe = std::env::var_os(TOOLCHAIN_ENV)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from);
+            std::env::remove_var(TOOLCHAIN_ENV);
+            exe
+        })
+        .as_deref()
+}
+
 pub fn env_read(name: &str) {
+    seal_environment();
     check(&EffectKind::EnvRead, Some(name));
 }
+/// A reserved variable ([`reserved_env`]) is refused with or without an installed grant.
 pub fn env_write(name: &str) {
+    seal_environment();
+    if reserved_env(name) {
+        fault(reserved_env_denial(name));
+    }
     check(&EffectKind::EnvWrite, Some(name));
 }
 pub fn process(program: &str) {
+    seal_environment();
     check(&EffectKind::Process, Some(program));
 }
 /// Enumerating the environment needs `env.read` for every name.
 pub fn env_read_all() {
+    seal_environment();
     check(&EffectKind::EnvRead, Some("*"));
 }
+/// One call of SQLite's authorizer, which `db.rs` installs on every SQLite connection: a statement that opens another
+/// database file (`ATTACH`, `VACUUM INTO`) asks for it as [`db_open`] does (`sqlite_statement_use`). A denial stops the
+/// process like every check; `false` refuses the statement (SQLite reports it as not authorized).
+#[cfg_attr(not(feature = "db"), allow(dead_code))]
+pub(crate) fn db_statement(action: i32, arg1: Option<&str>, arg2: Option<&str>) -> bool {
+    use crate::caps_core::scope_match::{sqlite_statement_use, SqlFileUse};
+    match sqlite_statement_use(action, arg1, arg2) {
+        SqlFileUse::Free => true,
+        SqlFileUse::Write(file) => {
+            fs_write(file);
+            true
+        }
+        SqlFileUse::Refused => false,
+    }
+}
+
 /// A database connection string: a `postgres://` URL is a network connection, anything else a file.
 pub fn db_open(url: &str) {
     if url.starts_with("postgres://") || url.starts_with("postgresql://") {

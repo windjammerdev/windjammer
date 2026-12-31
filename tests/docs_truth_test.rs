@@ -15,7 +15,8 @@ mod watched;
 mod wj_cli_args;
 
 use clap::CommandFactory;
-use docs_truth::{bounds, claims, config, ebnf, failures, fences, freshness, genfiles, links, proposal, regions, Ctx, Finding};
+use docs_truth::{bounds, claims, config, ebnf, failures, fences, freshness, gen_grammar, genfiles, links, proposal, regions, Ctx, Finding};
+use windjammer::lexer::keywords::{KeywordClass, KeywordInfo, KEYWORDS};
 use std::path::{Path, PathBuf};
 
 fn real() -> Ctx {
@@ -432,9 +433,15 @@ fn committed_pages_link_built_pages_through_the_site() {
 /// must be built, current, ignored and untracked; a hand-written page next to them fails, the README does not.
 #[test]
 fn pipeline_pages_are_published_built_current_and_untracked() {
-    assert!(
-        genfiles::COMMITTED.is_empty(),
-        "no generated file is committed"
+    let mut committed: Vec<&str> = genfiles::COMMITTED.iter().map(|(p, _)| *p).collect();
+    committed.sort_unstable();
+    assert_eq!(
+        committed,
+        [
+            "editors/textmate/windjammer.tmLanguage.json",
+            "vscode-extension/syntaxes/windjammer.tmLanguage.json",
+        ],
+        "the only committed generated files are the two TextMate grammar copies"
     );
     for p in [
         "docs/reference/cli.md",
@@ -1021,4 +1028,185 @@ fn counted_test_files_fall_back_to_a_filesystem_walk_outside_git() {
     std::fs::write(dir.path().join("tests/p.wj"), "").unwrap();
     std::fs::write(dir.path().join("tests/q_test.rs"), "").unwrap();
     assert_eq!(test_counts(dir.path()), (1, 1));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The TextMate grammar (editors/textmate/, vscode-extension/syntaxes/) is generated from the lexer tables
+// ---------------------------------------------------------------------------------------------
+
+/// Every `match` regex in the grammar, with the `\b` assertions blanked so that a word is a whole token.
+fn grammar_match_tokens(grammar: &str) -> std::collections::BTreeSet<String> {
+    fn walk(v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::Object(m) => {
+                for (k, x) in m {
+                    match (k.as_str(), x) {
+                        ("match", serde_json::Value::String(s)) => out.push(s.replace("\\b", " ")),
+                        _ => walk(x, out),
+                    }
+                }
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let mut regexes = Vec::new();
+    walk(&serde_json::from_str::<serde_json::Value>(grammar).expect("the grammar is JSON"), &mut regexes);
+    regexes
+        .iter()
+        .flat_map(|r| r.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map(str::to_string).collect::<Vec<_>>())
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+#[test]
+fn textmate_grammar_files_are_the_generator_output_and_name_every_lexer_keyword() {
+    let ctx = real();
+    let want = gen_grammar::textmate();
+    for path in gen_grammar::OUTPUTS {
+        let have = ctx.read(path);
+        assert_eq!(have, want, "{path} differs from the generator: run `wj-docs gen-grammar` (scripts/docs_gen.sh)");
+        let tokens = grammar_match_tokens(&have);
+        for kw in KEYWORDS {
+            assert!(tokens.contains(kw.word), "{path}: lexer keyword `{}` appears in no pattern", kw.word);
+        }
+        let v: serde_json::Value = serde_json::from_str(&have).unwrap();
+        assert_eq!(v["scopeName"], "source.wj");
+        assert_eq!(v["fileTypes"][0], "wj");
+    }
+}
+
+#[test]
+fn textmate_grammar_names_every_lexer_operator() {
+    let json_text = gen_grammar::textmate();
+    for op in gen_grammar::operator_lexemes() {
+        // an operator is in the regex escaped the way the generator escapes it
+        let escaped: String = op.chars().flat_map(|c| if "\\.+*?()|[]{}^$".contains(c) { vec!['\\', c] } else { vec![c] }).collect();
+        let json = escaped.replace('\\', "\\\\");
+        assert!(json_text.contains(&json), "lexer operator `{op}` appears in no pattern");
+    }
+}
+
+#[test]
+fn textmate_drift_check_goes_red_when_a_keyword_is_added_and_the_grammar_is_not_regenerated() {
+    let s = Scratch::new();
+    let ctx = s.ctx();
+    assert_eq!(failures(&genfiles::check_committed_with(&ctx, &genfiles::render_file)), 0, "baseline");
+    let mut table = KEYWORDS.to_vec();
+    table.push(KeywordInfo { word: "frobnicate", class: KeywordClass::Keyword, summary: "planted" });
+    let ops = gen_grammar::operator_lexemes();
+    let planted = |c: &Ctx, name: &str| match name {
+        "textmate" => Ok(gen_grammar::render(&table, &ops)),
+        other => genfiles::render_file(c, other),
+    };
+    // red: the table has a new keyword, the committed files do not
+    let fs = genfiles::check_committed_with(&ctx, &planted);
+    assert!(has(&fs, "gen", "stale"), "{}", show(&fs));
+    assert_eq!(fs.iter().filter(|f| f.msg.contains("stale")).count(), gen_grammar::OUTPUTS.len(), "{}", show(&fs));
+    // green again once regenerated
+    for p in gen_grammar::OUTPUTS {
+        s.write(p, &gen_grammar::render(&table, &ops));
+    }
+    assert_eq!(failures(&genfiles::check_committed_with(&ctx, &planted)), 0);
+}
+
+#[test]
+fn textmate_drift_check_goes_red_on_a_hand_edit_and_a_check_does_not_heal_it() {
+    let s = Scratch::new();
+    let ctx = s.ctx();
+    for p in gen_grammar::OUTPUTS {
+        let text = s.read(p);
+        s.write(p, &text.replace("\"keyword.control.wj\"", "\"keyword.control.hand-edited.wj\""));
+        assert!(has(&genfiles::check(&ctx), "gen", "stale or hand-edited"), "{p}");
+        // `wj-docs build` runs before every check: it must leave committed files alone, or no drift is ever seen
+        genfiles::build_in_place(&ctx).unwrap();
+        assert!(has(&genfiles::check(&ctx), "gen", "stale or hand-edited"), "{p}: a build healed the drift");
+        genfiles::write_all(&ctx).unwrap();
+        assert_eq!(failures(&genfiles::check(&ctx)), 0, "{p}: `gen` regenerates it");
+    }
+    // red: a deleted file
+    std::fs::remove_file(ctx.root.join(gen_grammar::OUTPUTS[0])).unwrap();
+    assert!(has(&genfiles::check(&ctx), "gen", "missing"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// i18n truth gate (tools/docs_truth/i18n.rs): the real tree, then one fixture per rule that must go red
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn translations_are_true_to_their_english_source() {
+    let ctx = real();
+    let fs = docs_truth::i18n::check_all(&ctx, &config::load(&ctx));
+    assert_eq!(failures(&fs), 0, "\n{}", show(&fs));
+}
+
+/// Copy `tests/fixtures/i18n/<name>` into a scratch repository (`X.md.fixture` becomes `X.md`, so no other gate scans the
+/// deliberately broken pages) and run the i18n check on it.
+fn i18n_fixture(name: &str) -> Vec<Finding> {
+    fn copy(from: &Path, to: &Path) {
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            let p = e.path();
+            let n = e.file_name().to_string_lossy().to_string();
+            if p.is_dir() {
+                std::fs::create_dir_all(to.join(&n)).unwrap();
+                copy(&p, &to.join(&n));
+            } else {
+                let dest = n.strip_suffix(".fixture").unwrap_or(&n).to_string();
+                std::fs::copy(&p, to.join(dest)).unwrap();
+            }
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/i18n").join(name), dir.path());
+    let ctx = Ctx { root: dir.path().to_path_buf(), cli: wj_cli_args::Cli::command() };
+    docs_truth::i18n::check_all(&ctx, &config::Config::default())
+}
+
+#[test]
+fn i18n_fixture_pass_is_clean() {
+    let fs = i18n_fixture("pass");
+    assert_eq!(failures(&fs), 0, "{}", show(&fs));
+}
+
+#[test]
+fn i18n_fixture_changed_fence_is_red() {
+    let fs = i18n_fixture("changed_fence");
+    assert!(has(&fs, "i18n", "code fence #1 differs"), "{}", show(&fs));
+    assert_eq!(failures(&fs), 1, "{}", show(&fs));
+}
+
+#[test]
+fn i18n_fixture_stale_hash_is_red() {
+    let fs = i18n_fixture("stale_hash");
+    assert!(has(&fs, "i18n", "stale"), "{}", show(&fs));
+    assert_eq!(failures(&fs), 1, "{}", show(&fs));
+}
+
+#[test]
+fn i18n_fixture_translated_keyword_is_red() {
+    let fs = i18n_fixture("translated_keyword");
+    assert!(has(&fs, "i18n", "glossary term `fn`"), "{}", show(&fs));
+    assert_eq!(failures(&fs), 1, "{}", show(&fs));
+}
+
+#[test]
+fn i18n_fixture_translated_generated_doc_is_red() {
+    let fs = i18n_fixture("translated_generated");
+    assert!(has(&fs, "i18n", "English-only"), "{}", show(&fs));
+    assert_eq!(failures(&fs), 1, "{}", show(&fs));
+}
+
+#[test]
+fn i18n_orphan_translation_is_red() {
+    let s = Scratch::new();
+    s.write("docs/i18n/fr/docs/gone.md", "---\nsource: docs/gone.md\nsource_hash: x\nstatus: draft\n---\n# Perdu\n");
+    assert!(has(&docs_truth::i18n::check_all(&s.ctx(), &config::Config::default()), "i18n", "orphan"));
+}
+
+#[test]
+fn i18n_glossary_is_generated_from_the_compiler_tables() {
+    let out = docs_truth::i18n::render_glossary();
+    for term in ["fn", "let", "strings::trim", "fs::read_to_string"] {
+        assert!(out.lines().any(|l| l == term), "glossary lacks {term}");
+    }
 }

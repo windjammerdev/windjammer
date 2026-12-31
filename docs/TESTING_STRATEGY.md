@@ -63,7 +63,7 @@ crosses); mentioned by path or file name in a runner (`tests/*.rs`, `src/**`, `s
 
 ## 5. Ratchet
 
-`.config/known-test-failures.txt` lists failures accepted for now (one test path per line,
+`.config/known-test-failures.d` lists failures accepted for now (one test path per line,
 each a genuine compiler bug). CI (`cargo nextest run --release --workspace --profile ci`) and
 `scripts/wj/check_test_ratchet.wj` fail on any failure not in the file and report entries that
 now pass. Do not add entries to hide new failures.
@@ -88,4 +88,4 @@ doctests, multi-target tests.
 
 On a shared machine, nested or parallel `wj` runs can take every core. `wj test --jobs N` (short `-j N`) runs at most N tests at once; `N=1` is sequential. `WJ_TEST_JOBS=N` does the same, and the flag wins over the variable. With neither, behavior is unchanged (all cores).
 
-A capped `wj` also gives the compiler's rayon pool its share of the cores (`cores / N`, at least 1) and marks every process it spawns with `WJ_PARENT_JOBS=N`; a `wj` that finds that marker sizes its own pool the same way. An explicit `RAYON_NUM_THREADS` always wins, and a top-level `wj build` keeps every core. `wj doctor --json` reports the pool size as `rayon_threads`.
+A capped `wj` also gives the compiler's rayon pool its share of the cores (`cores / N`, at least 1) and marks every process it spawns with `WJ_PARENT_JOBS=N`; a `wj` that finds that marker sizes its own pool the same way. An explicit `RAYON_NUM_THREADS` always wins, and a top-level `wj build` keeps every core. The same share is exported as `CARGO_BUILD_JOBS` (unless one is already set), so cargo children are capped too. `wj doctor --json` reports the pool size as `rayon_threads`.

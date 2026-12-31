@@ -1,0 +1,1 @@
+library_multipass_ownership_codegen_test::test_nested_self_field_snapshot_clones_before_owned_call

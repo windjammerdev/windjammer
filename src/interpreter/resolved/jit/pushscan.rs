@@ -3,6 +3,7 @@
 //! call flushes the pending length), but a loop with other calls would flush and re-arm on every iteration.
 
 use crate::parser::{Expression, Pattern, Statement};
+use crate::stdlib_surface::core_method::{is_method, VecMethod};
 
 type S = &'static Statement<'static>;
 type E = &'static Expression<'static>;
@@ -23,7 +24,7 @@ pub(super) fn is_push(s: S) -> bool {
     let Statement::Expression { expr: Expression::MethodCall { object: Expression::Identifier { .. }, method, type_args: None, arguments, .. }, .. } = s else {
         return false;
     };
-    method == "push" && matches!(arguments.as_slice(), [(None, a)] if scalar(a))
+    is_method(method, VecMethod::Push) && matches!(arguments.as_slice(), [(None, a)] if scalar(a))
 }
 
 fn stmt_ok(s: S) -> bool {
