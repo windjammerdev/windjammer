@@ -38,6 +38,7 @@ impl<'ast> CodeGenerator<'ast> {
         if arg_str.ends_with(".clone()")
             || arg_str.ends_with(".to_string()")
             || arg_str.contains("std::mem::take(")
+            || self.param_named_cannot_be_cloned(name)
         {
             return arg_str.to_string();
         }

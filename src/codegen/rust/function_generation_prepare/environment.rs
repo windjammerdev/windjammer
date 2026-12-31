@@ -55,6 +55,7 @@ impl<'ast> CodeGenerator<'ast> {
         self.current_field_moved_params = analyzed.field_moved_parameters.clone();
         self.current_function_name = Some(func.name.to_string());
         self.current_function_type_bounds = crate::codegen::rust::function_generation_signature::type_bounds(func);
+        self.current_function_type_params = func.type_params.iter().map(|tp| tp.name.clone()).collect();
 
         // Clear local variable types for new function scope
         self.local_var_types.clear();

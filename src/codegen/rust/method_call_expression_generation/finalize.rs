@@ -684,7 +684,10 @@ impl<'ast> CodeGenerator<'ast> {
                                             a.needs_clone(name, self.current_statement_idx)
                                                 .is_some()
                                         });
-                                    if needs_clone && !arg_str.ends_with(".clone()") {
+                                    if needs_clone
+                                        && !arg_str.ends_with(".clone()")
+                                        && !self.param_named_cannot_be_cloned(name)
+                                    {
                                         let base = crate::codegen::rust::expression_utilities::borrow_base_expr(&arg_str);
                                         return format!("{base}.clone()");
                                     }
@@ -1312,6 +1315,7 @@ impl<'ast> CodeGenerator<'ast> {
                                 // (LightId / ComponentId).
                                 if !is_collection_key
                                     && (auto_clone || demoted_owned_outer)
+                                    && !self.param_named_cannot_be_cloned(name)
                                     && !arg_str.ends_with(".clone()")
                                     && !callee_formal_is_copy
                                     && !self.binding_is_copy_type(name)
