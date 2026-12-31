@@ -137,10 +137,11 @@ impl<'ast> CodeGenerator<'ast> {
         recv_ty: Option<&Type>,
         obj_str: &mut String,
     ) {
-        let recv_is_adapter_call = matches!(
-            object,
-            Expression::MethodCall { method: m, .. } if !matches!(m.as_str(), "clone" | "to_vec" | "collect")
-        );
+        let recv_is_adapter_call = self.is_text_piece_local(object)
+            || matches!(
+                object,
+                Expression::MethodCall { method: m, .. } if !matches!(m.as_str(), "clone" | "to_vec" | "collect")
+            );
         if needs_iter_prefix_for(recv_ty, method, obj_str, recv_is_adapter_call) {
             obj_str.push_str(".iter()");
         }
@@ -279,12 +280,11 @@ impl<'ast> CodeGenerator<'ast> {
             args[0] = format!("&{}", args[0]);
         }
         // `r ?? default` desugars to `unwrap_or_else(|| default)`; a `Result` passes the error to the closure.
-        if args.len() == 1
-            && args[0].starts_with("|| ")
-            && matches!(recv_ty, Some(Type::Result(..)))
-            && self.declares_payload_default(recv_ty, method, true)
-        {
-            args[0].replace_range(..2, "|_|");
+        if args.len() == 1 && matches!(recv_ty, Some(Type::Result(..))) && self.declares_payload_default(recv_ty, method, true) {
+            let at = if args[0].starts_with("move ") { "move ".len() } else { 0 };
+            if args[0][at..].starts_with("|| ") {
+                args[0].replace_range(at..at + 2, "|_|");
+            }
         }
         // `x ?? d` desugars to `unwrap_or_else(|| d)` (or `unwrap_or(d)`): both read the receiver by the one
         // decision below, so `??` emits what `unwrap_or` emits in the same position.

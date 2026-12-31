@@ -194,3 +194,54 @@ fn module_path_from_file_layout() {
     assert_eq!(m(root, Path::new("/p/src/a/b.wj")), vec!["a", "b"]);
     assert_eq!(m(root, Path::new("/p/src/a/mod.wj")), vec!["a"]);
 }
+
+/// `use seq::seq` in the root and in a sibling: the sibling's `seq()` is the module's function. Resolving the
+/// sibling's import reached the root's `use seq::seq` while `seq` was being looked up and took that cycle for an
+/// outside crate, so the call became `seq::seq::seq::seq`.
+#[test]
+fn same_name_fn_imported_by_root_and_sibling() {
+    let rp = resolve_files(&[
+        ("", "mod render\nmod seq\nuse seq::seq\nuse render::run\nfn main() { let a = run(); let b = seq() }"),
+        ("render", "use seq::seq\npub fn run() -> int { seq() }"),
+        ("seq", "pub fn seq() -> int { 41 }"),
+    ]);
+    assert_def(&rp, "render::run", "seq", "seq::seq");
+    assert_def(&rp, "main", "seq", "seq::seq");
+}
+
+#[test]
+fn same_name_fn_imported_by_sibling_only() {
+    let rp = resolve_files(&[
+        (
+            "",
+            "mod render\nmod seq\nuse render::run\nfn main() { run() }",
+        ),
+        ("render", "use seq::seq\npub fn run() -> int { seq() }"),
+        ("seq", "pub fn seq() -> int { 41 }"),
+    ]);
+    assert_def(&rp, "render::run", "seq", "seq::seq");
+}
+
+/// Control: the function and its module have different names.
+#[test]
+fn differently_named_fn_imported_by_root_and_sibling() {
+    let rp = resolve_files(&[
+        ("", "mod render\nmod seq\nuse seq::build\nuse render::run\nfn main() { let a = run(); let b = build() }"),
+        ("render", "use seq::build\npub fn run() -> int { build() }"),
+        ("seq", "pub fn build() -> int { 41 }"),
+    ]);
+    assert_def(&rp, "render::run", "build", "seq::build");
+    assert_def(&rp, "main", "build", "seq::build");
+}
+
+/// An outside crate's same-name item (`use log::log`) and a one-segment crate import (`use serde_json`) stay outside.
+#[test]
+fn same_name_outside_crate_imports_stay_external() {
+    let rp = resolve_files(&[
+        ("", "mod render\nuse log::log\nuse serde_json\nfn main() { log(1); let s = serde_json::to_string(1) }"),
+        ("render", "use log::log\npub fn run() { log(2) }"),
+    ]);
+    assert!(is_external(res(&rp, "main", "log")));
+    assert!(is_external(res(&rp, "main", "serde_json::to_string")));
+    assert!(is_external(res(&rp, "render::run", "log")));
+}

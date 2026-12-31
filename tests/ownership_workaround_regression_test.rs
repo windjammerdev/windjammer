@@ -127,14 +127,14 @@ pub fn run() -> bool {
 
     let map = test.compile().expect("compile");
     let rs = map.get("authz/resolver.rs").expect("authz/resolver.rs");
-    for line in rs.lines() {
-        if line.contains("has_tuple(") {
-            assert!(
-                !line.contains(".clone()"),
-                "owned store threaded through (Self, bool) method must not clone at call site.\nLine: {line}\nFull:\n{rs}"
-            );
-        }
-    }
+    // `has_tuple` puts `subject` and `object` into a tuple, so it owns them: the first call copies what the second call
+    // still needs, and the last use moves. The store is threaded through the result and never copied.
+    assert!(
+        rs.contains("store.has_tuple(subject.clone(), relation, object.clone())")
+            && rs.contains("s.has_tuple(subject, relation, object)"),
+        "the store must be moved through both calls, and the last use of each argument must move.\nFull:\n{rs}"
+    );
+    test.assert_compiles_without_error();
 }
 
 // ── regression (exact layout): harness drain_network extract-assign ─────────────

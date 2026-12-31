@@ -189,3 +189,67 @@ files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "src/mai
 args = ["fix", "--check", "{w}/src"]
 exit = 1
 file_has = { "src/adapters/mod.wj" = "pub mod http" }
+
+[[case]]
+name = "fix --to reports a release's rewrites and notes without writing"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    for i in (0..3).reversed() {\n        println(\"${i}\")\n    }\n}\n" }
+args = ["fix", "--to", "0.50.0", "--from", "0.49.0", "{w}/m.wj"]
+output_has = ["would migrate", "range_reversed x1", "dry run: nothing was written"]
+file_has = { "m.wj" = "(0..3).reversed()" }
+
+[[case]]
+name = "fix --to --apply --allow-dirty writes the migrated file"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    for i in (0..3).reversed() {\n        println(\"${i}\")\n    }\n}\n" }
+args = ["fix", "--to", "0.50.0", "--from", "0.49.0", "--apply", "--allow-dirty", "{w}/m.wj"]
+output_has = ["migrated", "1 rewrite(s)"]
+file_has = { "m.wj" = "(0..3).rev()" }
+
+[[case]]
+name = "fix --to takes --from from the project's toolchain pin"
+polarity = "positive"
+files = { "wj.toml" = "[toolchain]\nwj = \"0.49\"\n", "m.wj" = "fn main() {\n    for i in (0..3).reversed() {\n        println(\"${i}\")\n    }\n}\n" }
+args = ["fix", "--to", "0.50.0", "{w}/m.wj"]
+output_has = ["from 0.49.0", "range_reversed x1"]
+
+[[case]]
+name = "fix --to with no pin and no --from refuses to guess"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["fix", "--to", "0.50.0", "{w}/m.wj"]
+exit = 1
+output_has = ["no toolchain pin", "pass --from"]
+
+[[case]]
+name = "fix --to refuses a --from newer than --to"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["fix", "--to", "0.49.0", "--from", "0.50.0", "{w}/m.wj"]
+exit = 1
+output_has = ["migrations only go forward"]
+
+[[case]]
+name = "fix --to --apply refuses a directory outside git without --allow-dirty"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    for i in (0..3).reversed() {\n        println(\"${i}\")\n    }\n}\n" }
+args = ["fix", "--to", "0.50.0", "--from", "0.49.0", "--apply", "{w}/m.wj"]
+exit = 1
+output_has = ["not in a git work tree", "--allow-dirty"]
+file_has = { "m.wj" = "(0..3).reversed()" }
+
+[[case]]
+name = "fix --apply without --to is a usage error"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["fix", "--apply", "{w}/m.wj"]
+exit = 2
+output_has = ["--to"]
+
+[[case]]
+name = "fix --allow-dirty without --to is a usage error"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["fix", "--allow-dirty", "{w}/m.wj"]
+exit = 2
+output_has = ["--to"]

@@ -17,6 +17,7 @@ mod forwarder_coercion;
 mod global_signature_lookup;
 mod if_condition_coercion;
 mod method_signature_lookup;
+pub(crate) mod package_scope;
 mod param_ownership;
 mod path_qualification;
 mod reference_bindings;
@@ -53,6 +54,7 @@ pub struct CodeGenerator<'ast> {
     pub(crate) needs_hashmap_import: bool, // Auto-detect HashMap usage
     pub(crate) needs_hashset_import: bool, // Auto-detect HashSet usage
     pub(crate) uses_enumerable: bool, // ADR-0018: a surface call needs the inlined `mod wj_enumerable`
+    pub(crate) uses_float_sum: bool, // `sum()` lowered to `wj_sum`: needs the inlined `mod wj_float_sum`
     pub(crate) target: CompilationTarget,
     pub(crate) is_module: bool, // true if generating code for a reusable module (not main file)
     pub(crate) current_output_file: std::path::PathBuf, // Path to the Rust file being generated
@@ -190,8 +192,13 @@ pub struct CodeGenerator<'ast> {
     pub(crate) explicit_wj_int_annotated_locals: std::collections::HashSet<String>,
     /// Module-level `const NAME: string = "…"` identifiers (lower to `&'static str` in Rust).
     pub(crate) module_string_consts: std::collections::HashSet<String>,
+    /// Stdlib `const string` names a caller scanned once and shares (`wj check` session); `None`: `generate_program` scans.
+    pub(crate) shared_stdlib_string_consts:
+        Option<std::sync::Arc<std::collections::HashSet<String>>>,
     /// Module-level `const` / `static` name → type (for identifier inference in expressions).
     pub(crate) module_const_types: std::collections::HashMap<String, Type>,
+    /// Module constants with a declared list type, emitted as `LazyLock` statics (read via `.clone()`).
+    pub(crate) lazy_static_consts: std::collections::HashSet<String>,
     // Nesting depth of loop bodies — explicit `.clone()` in loops must be preserved.
     pub(crate) loop_body_depth: u32,
     // UNUSED LET BINDINGS: Track let bindings whose variable is never used after declaration.
@@ -378,6 +385,7 @@ pub struct CodeGenerator<'ast> {
     /// Names `use` brings in as constants (`use std::f32::consts::PI`): a receiver of this name is a value, not a type.
     pub(crate) imported_const_names: std::collections::HashSet<String>,
     pub(crate) imported_fn_names: std::collections::HashMap<String, String>, // `use crate::ops::double`: bare name -> the path it names
+    pub(crate) glob_paths: Vec<String>, // `use crate::shapes::Round::*`: the path it imports everything from
     /// Names imported via `use std::strings` (etc.) that map to windjammer_runtime modules.
     /// Used to emit `module::fn` instead of `module.fn` for free functions.
     pub(crate) runtime_std_module_imports: std::collections::HashSet<String>,
@@ -481,6 +489,7 @@ impl<'ast> CodeGenerator<'ast> {
             needs_hashmap_import: false,
             needs_hashset_import: false,
             uses_enumerable: false,
+            uses_float_sum: false,
             target,
             is_module: false,
             current_output_file: std::path::PathBuf::new(),
@@ -541,7 +550,9 @@ impl<'ast> CodeGenerator<'ast> {
             literal_init_wj_int_loop_counters: std::collections::HashSet::new(),
             explicit_wj_int_annotated_locals: std::collections::HashSet::new(),
             module_string_consts: std::collections::HashSet::new(),
+            shared_stdlib_string_consts: None,
             module_const_types: std::collections::HashMap::new(),
+            lazy_static_consts: std::collections::HashSet::new(),
             loop_body_depth: 0,
             unused_let_bindings: std::collections::HashSet::new(),
             inferred_borrowed_params: std::collections::HashSet::new(),
@@ -629,6 +640,7 @@ impl<'ast> CodeGenerator<'ast> {
             import_fn_alias_map: std::collections::HashMap::new(),
             imported_const_names: Default::default(),
             imported_fn_names: Default::default(),
+            glob_paths: Default::default(),
             runtime_std_module_imports: std::collections::HashSet::new(),
             imported_path_roots: std::collections::HashSet::new(),
             extern_function_names: extern_fn_names,
