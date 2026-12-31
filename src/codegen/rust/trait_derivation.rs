@@ -400,6 +400,17 @@ impl CodeGenerator<'_> {
         self.idiom.crate_user_type_names.contains(base) || self.user_declared_struct_names.contains(base)
     }
 
+    /// The last segment of `name`, by which the tables of declared types know it; the whole of a full std path when the
+    /// crate declares a type with the std type's name.
+    pub(super) fn crate_type_name<'n>(&self, name: &'n str) -> &'n str {
+        let leaf = crate::type_classification::type_name_leaf(name);
+        if self.type_is_declared_in_crate(leaf) {
+            crate::type_classification::program_type_name(name)
+        } else {
+            leaf
+        }
+    }
+
     /// (structs of the crate that cannot derive Debug/Clone, every type name the crate declares).
     pub fn crate_derive_facts_snapshot(&self) -> (std::collections::HashSet<String>, std::collections::HashSet<String>) {
         (self.trait_object_types.clone(), self.idiom.crate_user_type_names.clone())
@@ -710,7 +721,7 @@ impl CodeGenerator<'_> {
             Type::Array(inner, _) => self.is_partial_eq_type(inner),
             Type::Parameterized(base, args) => {
                 matches!(
-                    base.as_str(),
+                    crate::type_classification::std_type_name(base),
                     "Vec"
                         | "Option"
                         | "Result"

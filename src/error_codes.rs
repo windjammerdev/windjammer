@@ -594,11 +594,31 @@ process::run_with_args("echo", [name])"#.to_string()),
             maturity: GuaranteeMaturity::HighConfidence,
         });
         self.register(WjErrorCode {
+            code: "WJ0221".to_string(),
+            title: "Windjammer package linked by Cargo.toml but not declared in wj.toml".to_string(),
+            explanation: "A package's `Cargo.toml` links another Windjammer package by `path`, but its `wj.toml` does not list it under `[dependencies]`. `wj.toml` is the one source of a package's Windjammer dependencies: the interpreter loads dependency source from it and the compiled build orders packages by it, so an edge only Cargo knows is a failure at run time (and a silent difference between the two loops). Declare the edge in `wj.toml`; the message names the line to add.".to_string(),
+            causes: vec!["`Cargo.toml` has `sib = { path = \"../sib\" }` where `../sib` is a Windjammer package, and `wj.toml` has no `sib` dependency.".to_string()],
+            solutions: vec!["Add `sib = { path = \"../sib\" }` under `[dependencies]` in `wj.toml` (the message gives the exact line).".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
             code: "WJ0223".to_string(),
             title: "Method two imported packages both add to a type".to_string(),
             explanation: "A method call `x.m()` on a type that two packages the calling module imports both extend with an `m` (an inherent `impl` a package adds to another package's type; compiled builds lower it to an extension trait), while the type's own package declares no `m`. Neither engine picks one: `wj check`, `wj build` and the interpreter's loader stop on the call. The type's own inherent method always wins over every extension, and only the packages a module imports (`use pkg::..`) or belongs to take part; there is no qualified-call syntax that names a package's method, so import only the package whose method you mean in that module.".to_string(),
             causes: vec!["`g.f()` where the packages `one` and `two` both add `f` to `Graph` and the module imports both".to_string()],
             solutions: vec!["Import only the package whose method you mean in the calling module (move the other import to another module), or rename one of the methods.".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0224".to_string(),
+            title: "Dev-dependency used outside tests".to_string(),
+            explanation: "A Rust crate the project declares only under `[dev-dependencies]` exists for tests alone: `wj test`, interpreted and compiled, serves its signature surface (`rust/<crate>.wji`) like a `[dependencies]` crate's, so a test helper crate can hand the test a value of the program's own crates. A run or build entry never loads it: `wj run`, `wj build` and the REPL build their crate host and their Cargo manifest without it. Inside one project the rule holds per file: a test source (`tests/*.wj`, `*_test.wj`) may name the crate, a program or library file may not, so `wj check`, `wj build` and `wj run` stop on the `use` or the call, and the interpreter's loader refuses it with the same text.".to_string(),
+            causes: vec!["A program file (`src/main.wj`, a library module) imports or calls a crate that wj.toml lists only under `[dev-dependencies]`".to_string()],
+            solutions: vec!["Call the crate from a test (`tests/*.wj`, `*_test.wj`), or move it under [dependencies] if the shipped program needs it.".to_string()],
             example: None,
             rust_codes: vec![],
             maturity: GuaranteeMaturity::HighConfidence,

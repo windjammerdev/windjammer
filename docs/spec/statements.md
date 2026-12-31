@@ -233,6 +233,25 @@ n=1
 n=0
 ```
 
+**SPEC-STMT-014** An `if` without `else` (`if let` included) and the body of `loop`, `while`, `while let` and `for` give nothing. A last statement with a value there, a call's value included, is a compile-time error, WJ0003, the same in `wj check`, `wj build` and `wj run`: the value would be lost without a word. The program says what it is for: `let _ = e` throws it away and `return e` leaves the function with it. A `;` after the value says neither: `e;` there is the same error as `e`. A call that returns nothing, an assignment, and an `if`/`else` or `match` whose every branch ends that way are fine. A call is judged by its declared result: the program's functions and methods, a Rust crate's signature surface, and the body of a closure bound with `let` (`let f = |n: int| n + 1`, then `f(i)` has a value). An index (`v[0]`), a field (`p.x`), arithmetic and a literal are values whatever their type, so a `match` over indexes is one too. A call whose result type no declaration gives is not judged.
+
+<!-- example: tests/spec/statements/SPEC-STMT-014.wj -->
+```windjammer
+fn grade(kind: int, late: bool) -> int {
+    if late {
+        match kind { 1 => 10, _ => 20 }
+    }
+    kind
+}
+
+fn main() {
+    let mut seen: HashMap<int, int> = HashMap::new()
+    for i in 0..3 { let _ = seen.insert(i, i) }
+    print("${grade(1, true)} ${seen.len()}")
+}
+```
+`wj check` reports an error containing: `WJ0003: mismatched types: an `if` without `else` ends with a value, and nothing uses it`
+
 ## Shadowing scope
 
 **SPEC-STMT-010** A block introduces a scope; bindings made inside end at its closing brace and never leak out.

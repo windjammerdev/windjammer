@@ -1,0 +1,1 @@
+bug_cross_crate_demoted_str_owned_arg_must_auto_borrow_test::cross_crate_demoted_str_owned_arg_must_auto_borrow

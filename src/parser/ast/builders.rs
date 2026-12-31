@@ -455,6 +455,7 @@ pub fn stmt_match<'ast>(
         value,
         arms,
         location: None,
+        origin: super::core::MatchOrigin::Match,
     }
 }
 

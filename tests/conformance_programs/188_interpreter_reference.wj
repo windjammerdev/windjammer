@@ -1,0 +1,55 @@
+// reference: interpreter
+// No expected output is written down for this program and no model computes it: every backend has to print what the
+// interpreter prints. Durations, a running total per day and a longest-shift search over plain values.
+
+struct Shift {
+    day: string,
+    start: int,
+    end: int,
+}
+
+impl Shift {
+    fn minutes(self) -> int {
+        if self.end >= self.start { self.end - self.start } else { self.end + 1440 - self.start }
+    }
+}
+
+fn clock(total: int) -> string {
+    let hours = total / 60
+    let minutes = total % 60
+    let pad = if minutes < 10 { "0" } else { "" }
+    "${hours}:${pad}${minutes}"
+}
+
+fn longest(shifts: Vec<Shift>) -> Option<string> {
+    let mut best = -1
+    let mut day: Option<string> = None
+    for s in shifts {
+        if s.minutes() > best {
+            best = s.minutes()
+            day = Some(s.day)
+        }
+    }
+    day
+}
+
+fn main() {
+    let shifts = [
+        Shift { day: "mon", start: 545, end: 1020 },
+        Shift { day: "tue", start: 1330, end: 365 },
+        Shift { day: "wed", start: 600, end: 607 },
+    ]
+    let mut total = 0
+    for s in shifts {
+        total += s.minutes()
+        println("${s.day} ${clock(s.start)} to ${clock(s.end)}: ${clock(s.minutes())}, so far ${clock(total)}")
+    }
+    match longest(shifts) {
+        Some(day) => println("longest: ${day}"),
+        None => println("no shifts"),
+    }
+    match longest(Vec::new()) {
+        Some(day) => println("longest: ${day}"),
+        None => println("no shifts"),
+    }
+}
