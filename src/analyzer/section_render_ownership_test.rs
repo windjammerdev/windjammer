@@ -90,8 +90,10 @@ fn sort_and_return(items: Vec<i32>) -> Vec<i32> {
         );
     }
 
+    /// `as_float` only reads its receiver (SELF-READ), so a formal used by nothing else is lent (OWN-READONLY). `Op` is
+    /// a Copy enum and stays by value (OWN-COPY-SEED).
     #[test]
-    fn evaluate_method_keeps_owned_val_formals() {
+    fn evaluate_method_lends_the_val_formals_it_only_reads() {
         let src = r#"
 pub enum Val {
     F(f32),
@@ -127,34 +129,25 @@ impl Eval {
 "#;
         let program = parse_program(src);
         let mut analyzer = Analyzer::new();
-        let (_funcs, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (_, registry, _) = analyzer.analyze_program(&program).expect("analyze");
         let eval = registry
             .get_signature("Eval::evaluate")
             .expect("Eval::evaluate");
-        crate::neprintln!(
-            "Eval::evaluate ownership={:?} has_self={} emitted={:?}",
-            eval.param_ownership, eval.has_self_receiver, eval.emitted_rust_ref_params
+        assert!(eval.has_self_receiver);
+        assert_eq!(
+            eval.param_ownership,
+            vec![
+                OwnershipMode::Borrowed,
+                OwnershipMode::Owned,
+                OwnershipMode::Borrowed,
+                OwnershipMode::Borrowed,
+            ],
+            "self, op, a, b"
         );
-        // skip self: ownership for a, b
-        let a_b = if eval.has_self_receiver {
-            eval.param_ownership.get(1..).unwrap_or(&[])
-        } else {
-            &eval.param_ownership
-        };
-        // op, a, b — find Val slots (Owned expected for a,b)
-        assert!(
-            eval.param_ownership
-                .iter()
-                .filter(|m| **m == OwnershipMode::Owned)
-                .count()
-                >= 2,
-            "evaluate must keep owned Val formals; got {:?}",
-            eval.param_ownership
-        );
-        let _ = a_b;
     }
 
-    fn owned_enum_consumed_by_as_float_stays_owned() {
+    #[test]
+    fn enum_only_read_through_as_float_is_lent() {
         let src = r#"
 pub enum Val {
     F(f32),
@@ -174,29 +167,20 @@ pub fn add(a: Val, b: Val) -> f32 {
 "#;
         let program = parse_program(src);
         let mut analyzer = Analyzer::new();
-        let (funcs, registry, _) = analyzer.analyze_program(&program).expect("analyze");
+        let (_, registry, _) = analyzer.analyze_program(&program).expect("analyze");
         let as_float = registry
             .get_signature("Val::as_float")
             .expect("Val::as_float");
-        crate::neprintln!(
-            "Val::as_float ownership={:?} has_self={}",
-            as_float.param_ownership, as_float.has_self_receiver
+        assert_eq!(
+            as_float.param_ownership,
+            vec![OwnershipMode::Borrowed],
+            "as_float reads self"
         );
-        crate::neprintln!(
-            "bare as_float={:?}",
-            registry
-                .get_signature("as_float")
-                .map(|s| &s.param_ownership)
-        );
-        let add = funcs.iter().find(|f| f.decl.name == "add").expect("add");
-        crate::neprintln!("add inferred={:?}", add.inferred_ownership);
         let add_sig = registry.get_signature("add").expect("add sig");
-        crate::neprintln!("add registry ownership={:?}", add_sig.param_ownership);
         assert_eq!(
             add_sig.param_ownership,
-            vec![OwnershipMode::Owned, OwnershipMode::Owned],
-            "add must keep owned Val formals; got {:?}",
-            add_sig.param_ownership
+            vec![OwnershipMode::Borrowed, OwnershipMode::Borrowed],
+            "add only reads a and b"
         );
     }
 }
