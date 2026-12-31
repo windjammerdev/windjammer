@@ -11,7 +11,7 @@ use super::owned_formal_restore::{
     registry_key_simple_name_is,
 };
 use super::readonly_borrow_passthrough::param_readonly_custom_borrow_passthrough;
-use super::{HardOwnedCache, ProgramLookup};
+use super::{BarePassContext, ProgramLookup};
 use crate::analyzer::{FunctionSignature, SignatureRegistry};
 use crate::parser::{Expression, Item, Program, Statement, Type};
 
@@ -127,7 +127,7 @@ pub(super) fn callee_pub_owned_formal_skip_bare_pass(
     callee_key: &str,
     param_idx: usize,
     lookup: Option<&ProgramLookup<'_>>,
-    cache: &HardOwnedCache,
+    cache: &BarePassContext,
 ) -> bool {
     let formal_ty = sig
         .formal_param_types
@@ -151,13 +151,8 @@ pub(super) fn callee_pub_owned_formal_skip_bare_pass(
     let is_pub_free_fn = if let Some(lookup) = lookup {
         lookup.is_pub_free_fn(callee_key)
     } else {
-        programs.iter().any(|program| {
-            program.items.iter().any(|item| {
-                matches!(item, Item::Function { decl, .. }
-                    if registry_key_simple_name_is(callee_key, &decl.name)
-                        && decl.is_pub
-                        && decl.parent_type.is_none())
-            })
+        super::free_fn_named_satisfies(programs, callee_key, cache, |decl| {
+            decl.is_pub && decl.parent_type.is_none()
         })
     };
     if !is_pub_free_fn {
@@ -172,7 +167,7 @@ pub(super) fn callee_pub_owned_formal_skip_bare_pass(
     let body_info = if let Some(lookup) = lookup {
         lookup.function_body(callee_key, param_idx)
     } else {
-        find_function_body_for_registry_key(programs, callee_key, param_idx)
+        find_function_body_for_registry_key(programs, callee_key, param_idx, cache)
     };
     if let Some((param_name, body)) = body_info {
         // bare forward into hard Owned (extern / Vec / consuming
@@ -200,7 +195,7 @@ pub(super) fn callee_pub_owned_formal_skip_bare_pass(
         let body_info = if let Some(lookup) = lookup {
             lookup.function_body(callee_key, param_idx)
         } else {
-            find_function_body_for_registry_key(programs, callee_key, param_idx)
+            find_function_body_for_registry_key(programs, callee_key, param_idx, cache)
         };
         if let Some((param_name, body)) = body_info {
             if param_readonly_field_projection_only(body, param_name) {
@@ -241,6 +236,7 @@ pub(super) fn callee_pub_owned_formal_skip_bare_pass(
                 callee_key,
                 param_idx,
                 &std::collections::HashSet::new(),
+                cache,
             )
         };
         if owned_custom {
@@ -261,7 +257,7 @@ fn programs_have_multi_callee_bare_probe_for_target(
     programs: &[&Program],
     target_callee: &str,
 ) -> bool {
-    ProgramLookup::build(programs)
+    ProgramLookup::build(programs, &BarePassContext::uncached())
         .multi_bare_targets
         .contains(target_callee)
 }
@@ -380,13 +376,28 @@ fn visit_expr_bare_callees_for_binding(
     }
 }
 
+/// The body of the function `registry_key` names, with the name of its `param_idx`-th non-`self` parameter. A
+/// free-function key resolves by module path (see [`BarePassContext::declaring_module`]): an ambiguous key has no
+/// body, and a sibling module's homonym is never chosen by module order.
 pub(super) fn find_function_body_for_registry_key<'a>(
     programs: &'a [&Program],
     registry_key: &str,
     param_idx: usize,
+    ctx: &BarePassContext,
 ) -> Option<(&'a str, &'a [&'a Statement<'a>])> {
     let simple = registry_key.rsplit("::").next().unwrap_or(registry_key);
     let type_method = registry_key_is_type_qualified_method(registry_key);
+    if !type_method {
+        match super::declaring_program(programs, registry_key, ctx) {
+            super::DeclaringModule::One(i) => {
+                let decl = super::free_fn_named_by_key(programs[i], registry_key)?;
+                let param = non_self_param(&decl.parameters, param_idx)?;
+                return Some((param.name.as_str(), decl.body.as_slice()));
+            }
+            super::DeclaringModule::Ambiguous => return None,
+            super::DeclaringModule::None | super::DeclaringModule::Unknown => {}
+        }
+    }
     for program in programs {
         for item in &program.items {
             if !type_method {

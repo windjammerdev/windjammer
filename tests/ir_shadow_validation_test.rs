@@ -30,10 +30,9 @@ fn shadow_validation_clean_for_simple_copy_param() {
     );
 }
 
+/// A read-only text formal is `&str` to the analyzer and a lent `string` to the IR: one decision, spelled twice.
 #[test]
-fn shadow_validation_reports_string_type_discrepancy() {
-    // Known gap: IR resolves string params as BaseType::String while analyzer
-    // may infer Custom("str") for &str optimization. Shadow mode catches this.
+fn shadow_validation_clean_for_a_string_param_read_through_a_method() {
     let result = analyze_and_validate(
         r#"
         fn greet(name: string) -> i32 {
@@ -42,8 +41,9 @@ fn shadow_validation_reports_string_type_discrepancy() {
     "#,
     );
     assert!(
-        !result.is_clean(),
-        "string param should surface IR vs analyzer type discrepancy during migration"
+        result.is_clean(),
+        "expected clean shadow validation, got: {:?}",
+        result.discrepancies
     );
 }
 

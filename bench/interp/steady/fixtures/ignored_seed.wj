@@ -1,0 +1,37 @@
+// A planted wj program that ignores the seed: each iteration starts from its own number instead of the last checksum.
+use std::env
+use std::time
+use std::time::Instant
+
+const P: int = 1000000007
+
+fn kernel(size: int, seed: int) -> int {
+    let mut h = seed
+    let mut i = 0
+    while i < size {
+        h = (h * 31 + i) % P
+        i += 1
+    }
+    h
+}
+
+fn main() {
+    let args = env::args()
+    let iters = args[1].parse::<int>() ?? 0
+    let size = args[2].parse::<int>() ?? 0
+    let mut seed = args[3].parse::<int>() ?? 0
+    let mut k = 1
+    while k <= iters {
+        let pace_ms = 100
+        let t0 = Instant::now()
+        seed = kernel(size, k)
+        let used_ms = t0.elapsed().as_millis() as int
+        if used_ms < pace_ms {
+            time::sleep_millis((pace_ms - used_ms) as u64)
+        }
+        let ns = t0.elapsed().as_nanos()
+        eprintln("ITER_NS ${k} ${ns} ${seed}")
+        k += 1
+    }
+    println("${seed}")
+}
