@@ -16,6 +16,8 @@
 //! - Compiled `wj test` (needs cargo + a long runtime build) is opt-in:
 //!   `WJ_SMOKE_COMPILED=1 cargo test --test all installed_binary_smoke`.
 
+#[path = "common/capped.rs"]
+mod capped;
 #[path = "common/installed_sandbox.rs"]
 mod installed_sandbox;
 
@@ -286,13 +288,9 @@ fn check_case(sb: &Sandbox, case: &Case) -> Vec<String> {
 /// Fixture creation uses the real binary directly (not the binary/mutant under test). Its HOME is the sandbox's, not
 /// `w`: `wj` keeps caches under HOME (the staleness verdict holds the second it was made), and `w` is the compared tree.
 fn new_project(w: &Path, sb: &Sandbox, template: &str) {
-    let st = Command::new(real_wj())
-        .current_dir(w)
-        .env_clear()
-        .env("HOME", &sb.home)
-        .args(["new", "proj", "--template", template])
-        .output()
-        .unwrap();
+    let mut new = Command::new(real_wj());
+    new.current_dir(w).env_clear().env("HOME", &sb.home).args(["new", "proj", "--template", template]);
+    let st = capped::capped(&mut new).output().unwrap();
     assert!(
         st.status.success(),
         "wj new {template}: {}",

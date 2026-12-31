@@ -552,10 +552,19 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let local = !name.contains("::") && (self.param_vars.contains_key(name) || self.scopes.iter().any(|s| s.contains_key(name)));
         let registry = self.registry.filter(|_| !local)?;
         let scoped = registry.scoped_key(&self.analyzed.module_path, name);
+        let imported = || self.analyzed.imported_paths.get(name).and_then(|p| registry.imported_free_function(p)).map(|(_, s)| s);
+        // A name the file imports by `use` names that declaration: the bare key holds whichever same-named
+        // function of another module was merged last (C3 lexical scope). The file's own declaration of the name
+        // is restored on the bare key before lowering, and a file cannot both declare and import one name.
+        if scoped.is_none() && !name.contains("::") {
+            if let Some(sig) = imported() {
+                return Some(sig);
+            }
+        }
         // The bare key may hold a method: the call then names the free function the file imports by `use`.
         self.resolve_callee_signature(scoped.as_deref().unwrap_or(name), arg_count)
             .filter(|s| !s.has_self_receiver)
-            .or_else(|| self.analyzed.imported_paths.get(name).and_then(|p| registry.imported_free_function(p)).map(|(_, s)| s))
+            .or_else(imported)
     }
 
     fn resolve_callee_signature(
