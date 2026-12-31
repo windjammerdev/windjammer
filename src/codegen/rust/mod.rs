@@ -75,6 +75,7 @@ pub mod if_statement_generation;
 pub mod import_generation;
 mod inline_module_items;
 mod int_formal_scan_extra;
+mod int_held_by_type;
 mod int_promotion_type_inference;
 pub mod intrinsic_lowering;
 mod ir_call_site;

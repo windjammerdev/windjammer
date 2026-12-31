@@ -490,7 +490,7 @@ pub fn expand_glob_import(
             ));
         }
         for (name, qkey) in exports {
-            if debug_struct_import_trace() && name.contains("Dialogue") {
+            if debug_struct_import_trace() {
                 trace_import(format!("    {} → {}", name, qkey));
             }
             out.insert(name.clone(), qkey.clone());
