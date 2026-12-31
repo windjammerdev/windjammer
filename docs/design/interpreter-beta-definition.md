@@ -84,9 +84,11 @@ its kernel-to-class table is `workloads()`, and the file's keys are in [results/
 file with only the old two totals, or an invalid or smoke run, never reads GREEN.
 
 The harness measures steady speed (iterations after warm-up, in one process) and its `--check-ladder`, `--replay` and
-`--verdict` judge the same two bars, on each class's geometric mean. `results/interp-vs-rust.json` is written only by
-`--verdict`, from a macOS measurement and a Linux or Windows one of the same commit, each judged on its own. The
-scorecard rows above are the beta gate.
+`--verdict` judge the same two bars. The figure is each class's geometric mean, and the scorecard rows read that same
+figure. `results/interp-vs-rust.json` is written only by `--verdict`, from a macOS measurement and a Linux or Windows one
+of the same commit, each judged on its own, both from the listed benchmark machines and on AC power. The bar is Rust
+written by hand; the share of our own compiled output is reported beside it and judged nowhere. The scorecard rows above
+are the beta gate.
 
 ### Bugs
 

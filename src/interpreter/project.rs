@@ -11,7 +11,7 @@ use super::error::{ErrorKind, RuntimeError, Span};
 use crate::module_system::sources::SourceFile;
 use crate::parser::{Item, Program};
 use crate::resolve::{Collected, Def, DefId, DefKind, Found, ResolvedProgram};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A parsed program file placed in the module tree.
@@ -25,7 +25,7 @@ pub struct LoadedFile {
 /// Each is mounted as a top-level module and treated as its own crate for visibility.
 pub type ExternalCrates = Vec<(String, Vec<SourceFile>)>;
 
-fn semantic_at(msg: String, loc: Option<&crate::source_map::Location>) -> RuntimeError {
+pub(super) fn semantic_at(msg: String, loc: Option<&crate::source_map::Location>) -> RuntimeError {
     let mut e = RuntimeError::new(ErrorKind::Semantic, msg);
     e.span = loc.map(|l| Span { file: l.file.to_string_lossy().to_string(), line: l.line, column: l.column });
     e
@@ -152,7 +152,26 @@ pub fn script_sources(entry: &Path, share: Option<&super::parse_share::ParseShar
     if let Some(missing) = script_modules::missing_crate_modules_in(entry, &start, &found).first() {
         return Err(RuntimeError::new(ErrorKind::Semantic, format!("{} [WJ0006]\n  help: {}", missing.message(), missing.help())));
     }
-    Ok(found.into_iter().map(|(_, f)| f).collect())
+    let mut files: Vec<LoadedFile> = found.into_iter().map(|(_, f)| f).collect();
+    // a script that reaches its package's crate runs in it: an impl in a module it never names still belongs to the type
+    let reached: Vec<SourceFile> = files
+        .iter()
+        .map(|f| SourceFile {
+            module_path: f.module_path.clone(),
+            file: f.file.clone(),
+        })
+        .collect();
+    let rest =
+        crate::module_system::sources::package_crate_modules(entry, &reached).map_err(|e| {
+            RuntimeError::new(
+                ErrorKind::Semantic,
+                format!("cannot read the package of {}: {}", entry.display(), e),
+            )
+        })?;
+    for s in &rest {
+        files.extend(parse_files(std::slice::from_ref(s), share)?);
+    }
+    Ok(files)
 }
 
 impl Interpreter {
@@ -235,7 +254,8 @@ impl Interpreter {
             crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root)
         };
         // every test of a run loads the same project: one resolve serves them all (`parse_share.rs`)
-        let resolved: std::sync::Arc<ResolvedProgram<'static>> = match self.parse_share.clone() {
+        let resolved: std::sync::Arc<super::parse_share::Resolved> = match self.parse_share.clone()
+        {
             Some(share) => {
                 let files = all
                     .iter()
@@ -255,7 +275,7 @@ impl Interpreter {
                 };
                 share.resolved(key, resolve)
             }
-            None => std::sync::Arc::new(resolve()),
+            None => std::sync::Arc::new(super::parse_share::Resolved::new(resolve())),
         };
         let module_ids = self.module_ids(&resolved.collected);
         // E0034 decided when the call runs: the receiver's type is the interpreter's to know (`wj check` reports the
@@ -267,13 +287,9 @@ impl Interpreter {
             });
             self.open_trait_calls.insert(o.key.0, keys.collect());
         }
-        // the privacy check `wj check` and `wj build` run (`resolve::private_uses`): imports, re-exports and calls
-        if let Some(bad) = crate::resolve::private_uses(&resolved).first() {
-            return Err(semantic_at(format!("{} (E0603)", bad.message(&resolved)), bad.location.as_ref()));
-        }
-        // ADR-0040: a module re-exports a name only through an explicit `pub use` (the check `wj check` runs, WJ0194)
-        if let Some(bad) = crate::resolve::implicit_reexports(&resolved).first() {
-            return Err(semantic_at(format!("{}: add `{}` to the module (WJ0194)", bad.message(&resolved), bad.line(&resolved)), bad.location.as_ref()));
+        // a private item used from outside (E0603), or a name its module does not re-export (WJ0194)
+        if let Some(refused) = resolved.refusal() {
+            return Err(refused);
         }
         self.bind_uses(&resolved, &module_ids)?;
         // impl blocks name their type and trait through the scope just bound (`use a::Show as S; impl S for P`)
@@ -359,8 +375,17 @@ impl Interpreter {
         match d.kind {
             DefKind::Module => ids.get(&d.id).map(|&m| Import::Module(m)),
             DefKind::Variant { owner } => {
+                // by declaration: the enum the resolver found, keyed as it was registered in its own module
                 let e = c.defs.get(owner);
-                ids.get(&e.module).map(|&m| Import::Item(m, format!("{}::{}", e.name, d.name)))
+                let m = *ids.get(&e.module)?;
+                let key = self.declared_type_key(m, &e.name);
+                let idx = self
+                    .enums
+                    .get(&key)?
+                    .variants
+                    .iter()
+                    .position(|v| v.name == d.name)?;
+                Some(Import::Variant(key, idx))
             }
             _ => ids.get(&d.module).map(|&m| Import::Item(m, d.name.clone())),
         }
@@ -372,10 +397,9 @@ impl Interpreter {
         scopes.sort_by_key(|(d, _)| **d);
         for (mdef, scope) in scopes {
             let Some(&m) = ids.get(mdef) else { continue };
-            for u in &scope.uses {
+            for (index, u) in scope.uses.iter().enumerate() {
                 let segs = &u.segments;
-                let mut found: Vec<Found> = c.resolve_type_path(*mdef, segs);
-                found.extend(c.lookup_path_value(*mdef, segs));
+                let found: Vec<Found> = c.resolve_own_use(*mdef, index);
                 let defs: Vec<&Def> = found.iter().filter_map(|f| match f { Found::Def(d) => Some(c.defs.get(*d)), _ => None }).collect();
                 match &u.binding {
                     crate::resolve::Binding::Named(local) => {
@@ -404,7 +428,7 @@ impl Interpreter {
                         if let Some(imp) = imp {
                             self.modules[m].imports.insert(local.clone(), imp);
                         } else if defs.is_empty() {
-                            return Err(semantic_at(format!("unresolved import `{}` (E0432)", segs.join("::")), u.location.as_ref()));
+                            return Err(semantic_at(format!("{} ({})", crate::resolve::unresolved_import_message(segs), crate::resolve::UNRESOLVED_IMPORT_CODE), u.location.as_ref()));
                         }
                     }
                     crate::resolve::Binding::Glob => {
@@ -425,43 +449,70 @@ impl Interpreter {
         Ok(())
     }
 
-    /// `use target::*`: every name visible in `target` (items and its own imports); enum: its variants.
+    /// `use target::*`: every name visible in `target` (items and its `pub use`s, globs followed); enum: its variants.
     fn bind_glob(&mut self, c: &Collected<'static>, ids: &HashMap<DefId, usize>, target: &Def, into: usize, from: DefId) {
-        let mut names: Vec<String> = Vec::new();
-        if target.kind == DefKind::Enum {
-            for v in c.members.get(&target.id).into_iter().flatten() {
-                names.push(c.defs.get(*v).name.clone());
-            }
-        } else if let Some(scope) = c.modules.get(&target.id) {
-            names.extend(scope.items.keys().cloned());
-            for u in &scope.uses {
-                if let crate::resolve::Binding::Named(n) = &u.binding {
-                    if u.is_pub {
-                        names.push(n.clone());
-                    }
-                }
-            }
-        }
-        names.sort();
-        names.dedup();
+        let mut names = BTreeSet::new();
+        glob_names(c, target, &mut HashSet::new(), &mut names);
         for n in names {
             let segs = [n.clone()];
-            let mut found: Vec<DefId> = Vec::new();
-            for f in c.lookup(target.id, &segs[0], crate::resolve::Ns::Type).into_iter().chain(c.lookup(target.id, &segs[0], crate::resolve::Ns::Value)) {
-                if let Found::Def(d) = f {
-                    found.push(d);
-                }
-            }
-            if target.kind == DefKind::Enum {
-                found = c.members.get(&target.id).into_iter().flatten().copied().filter(|v| c.defs.get(*v).name == n).collect();
-            }
+            let found: Vec<DefId> = if target.kind == DefKind::Enum {
+                // an enum is no module scope: its members are its variants (a scope lookup in it has nothing to read)
+                c.members
+                    .get(&target.id)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|v| c.defs.get(*v).name == n)
+                    .collect()
+            } else {
+                c.lookup(target.id, &segs[0], crate::resolve::Ns::Type)
+                    .into_iter()
+                    .chain(c.lookup(target.id, &segs[0], crate::resolve::Ns::Value))
+                    .filter_map(|f| match f {
+                        Found::Def(d) => Some(d),
+                        Found::External(_) => None,
+                    })
+                    .collect()
+            };
             let pick = found.iter().map(|d| c.defs.get(*d)).find(|d| c.is_visible_from(d, from) && !matches!(d.kind, DefKind::Impl));
             if let Some(d) = pick {
-                if let Some(imp) = self.import_for(c, ids, d) {
-                    self.modules[into].imports.entry(n).or_insert(imp);
+                match self.import_for(c, ids, d) {
+                    // modules that re-export each other hand a module its own item back: that name is already here
+                    Some(Import::Item(m, item)) if m == into && item == n => {}
+                    Some(imp) => {
+                        self.modules[into].imports.entry(n).or_insert(imp);
+                    }
+                    None => {}
                 }
             }
         }
     }
 }
 
+/// The names `use target::*` can bring in: an enum's variants; a module's items, its named `pub use`s and, through each
+/// `pub use other::*`, the names of `other`. `seen` ends a ring of modules that re-export each other.
+fn glob_names(c: &Collected<'static>, target: &Def, seen: &mut HashSet<DefId>, names: &mut BTreeSet<String>) {
+    if !seen.insert(target.id) {
+        return;
+    }
+    if target.kind == DefKind::Enum {
+        names.extend(c.members.get(&target.id).into_iter().flatten().map(|v| c.defs.get(*v).name.clone()));
+        return;
+    }
+    let Some(scope) = c.modules.get(&target.id) else { return };
+    names.extend(scope.items.keys().cloned());
+    for u in scope.uses.iter().filter(|u| u.is_pub) {
+        match &u.binding {
+            crate::resolve::Binding::Named(n) => {
+                names.insert(n.clone());
+            }
+            crate::resolve::Binding::Glob => {
+                for f in c.resolve_type_path(target.id, &u.segments) {
+                    if let Found::Def(d) = f {
+                        glob_names(c, c.defs.get(d), seen, names);
+                    }
+                }
+            }
+        }
+    }
+}

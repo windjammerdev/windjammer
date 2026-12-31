@@ -121,6 +121,7 @@ pub mod solver_widths;
 pub mod source_map_align;
 pub mod statement_generation;
 pub mod statement_mut_binding_scan;
+mod std_callee;
 mod std_item_names;
 pub mod stdlib_method_signatures;
 pub mod stdlib_signature_specialization;
@@ -160,3 +161,5 @@ pub mod method_call_expression_generation;
 pub mod runtime_signatures;
 pub mod rust_stdlib_annotations;
 pub mod stdlib_method_traits;
+
+mod own_names;

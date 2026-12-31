@@ -417,6 +417,8 @@ fn compile_file_impl(
             .map_err(|e| anyhow::anyhow!("register_traits_from_program: {}", e))?;
     }
 
+    // Set per file, never left over from the previous one: only std's own sources hold owned contracts (OWN-VEC-UNUSED).
+    module_compiler.analyzer.std_stub_source = crate::embedded_assets::is_std_source(&source);
     let (analyzed, signatures, analyzed_trait_methods) = module_compiler
         .analyzer
         .analyze_program_with_global_signatures(&program, &module_compiler.global_signatures)

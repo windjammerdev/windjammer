@@ -163,6 +163,14 @@ pub fn build_project_with_config(
 
     let mut deferred_lint_errors: Vec<String> = Vec::new();
     let build = LoneBuild::new(path, &wj_files, library, config)?;
+    // the crate-wide pre-pass over the constants of every file of the build (as the library build does), so an
+    // imported constant (`use crate::grid::SIZE`) types its uses in the importing module
+    let sibling_programs = super::lone_script_modules::sibling_programs(build.files());
+    let crate_const_types = std::sync::Arc::new(Analyzer::library_const_types(&sibling_programs));
+    let crate_const_table =
+        crate::type_inference::const_table::ConstTable::from_programs(&sibling_programs);
+    let peer_field_types =
+        super::lone_script_modules::peer_struct_field_types(path, &wj_files, &build, library);
     for file in build.files() {
         let source = std::fs::read_to_string(file)?;
         let (_parser, program) = parse_lone_script(file, &source, path, &build, library, config)?;
@@ -200,41 +208,7 @@ pub fn build_project_with_config(
             );
         }
 
-        for item in &program.items {
-            match item {
-                Item::Struct { decl, .. } => {
-                    let struct_name = &decl.name;
-
-                    if analyzer.is_copy_struct(struct_name) {
-                        let is_local_copy = decl.fields.is_empty()
-                            || decl.fields.iter().all(|f| {
-                                is_type_copy_for_single_file_build(&f.field_type, &analyzer)
-                            });
-
-                        if !is_local_copy {
-                            analyzer.unregister_copy_struct(struct_name);
-                        }
-                    }
-                }
-                Item::Enum { decl, .. }
-                    if analyzer.is_copy_struct(&decl.name) => {
-                        use crate::parser::ast::EnumVariantData;
-                        let all_copy = decl.variants.iter().all(|v| match &v.data {
-                            EnumVariantData::Unit => true,
-                            EnumVariantData::Tuple(types) => types
-                                .iter()
-                                .all(|t| is_type_copy_for_single_file_build(t, &analyzer)),
-                            EnumVariantData::Struct(fields) => fields
-                                .iter()
-                                .all(|(_, ft)| is_type_copy_for_single_file_build(ft, &analyzer)),
-                        });
-                        if !all_copy {
-                            analyzer.unregister_copy_struct(&decl.name);
-                        }
-                    }
-                _ => {}
-            }
-        }
+        unregister_local_non_copy_types(&mut analyzer, &program);
 
         let (_, first_pass_registry, _) = analyzer
             .analyze_program_with_global_signatures(&program, &global_signatures)
@@ -246,6 +220,7 @@ pub fn build_project_with_config(
 
         let mut analyzer_pass2 =
             Analyzer::new_with_copy_structs(copy_structs_set).with_trait_names(&build.trait_names);
+        analyzer_pass2.seed_module_const_types(crate_const_types.clone());
         analyzer_pass2
             .check_forbidden_rust_patterns(&program)
             .map_err(|e| anyhow::anyhow!("{}", e))?;
@@ -267,6 +242,7 @@ pub fn build_project_with_config(
 
         let mut numeric_inference =
             super::library_codegen_inputs::numeric_inference_with_dependencies(&external_paths);
+        numeric_inference.extend_const_types(&crate_const_table);
         numeric_inference.infer_program(&program);
         super::bail_on_inference_errors(&numeric_inference.errors, "Numeric", Some(file))?;
 
@@ -279,7 +255,7 @@ pub fn build_project_with_config(
         let mut codegen = if wj_files.contains(file) { CodeGenerator::new(registry.clone(), target) } else { CodeGenerator::new_for_module(registry.clone(), target) };
         codegen.set_config(config.clone());
         codegen.set_global_signature_registry(std::sync::Arc::new(global_signatures.clone()));
-        super::lone_script_modules::set_file(&mut codegen, file, path, &wj_files, library, config)?;
+        super::lone_script_modules::set_file(&mut codegen, file, path, &wj_files, build.files(), &peer_field_types, library)?;
         codegen.set_analyzed_trait_methods(analyzer.analyzed_trait_methods.clone());
         codegen.set_copy_types_registry(copy_registry);
         codegen.set_explicit_copy_types_registry(explicit_copy);
@@ -461,6 +437,45 @@ pub fn resolve_project_shadow(path: &Path) -> Result<crate::resolve::ResolveRepo
     Ok(crate::resolve::resolve_program(&inputs).report)
 }
 
+/// A struct or enum the metadata called Copy whose own fields here are not all Copy is not Copy in this file.
+fn unregister_local_non_copy_types(analyzer: &mut Analyzer, program: &crate::parser::Program<'_>) {
+    for item in &program.items {
+        match item {
+            Item::Struct { decl, .. } => {
+                let struct_name = &decl.name;
+
+                if analyzer.is_copy_struct(struct_name) {
+                    let is_local_copy = decl.fields.is_empty()
+                        || decl
+                            .fields
+                            .iter()
+                            .all(|f| is_type_copy_for_single_file_build(&f.field_type, analyzer));
+
+                    if !is_local_copy {
+                        analyzer.unregister_copy_struct(struct_name);
+                    }
+                }
+            }
+            Item::Enum { decl, .. } if analyzer.is_copy_struct(&decl.name) => {
+                use crate::parser::ast::EnumVariantData;
+                let all_copy = decl.variants.iter().all(|v| match &v.data {
+                    EnumVariantData::Unit => true,
+                    EnumVariantData::Tuple(types) => types
+                        .iter()
+                        .all(|t| is_type_copy_for_single_file_build(t, analyzer)),
+                    EnumVariantData::Struct(fields) => fields
+                        .iter()
+                        .all(|(_, ft)| is_type_copy_for_single_file_build(ft, analyzer)),
+                });
+                if !all_copy {
+                    analyzer.unregister_copy_struct(&decl.name);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -576,24 +591,40 @@ pub fn parse_level(text: &str) -> Option<u8> { None }
         );
     }
 
+    /// An app whose `wj.toml` names a path dependency `qs` (by a relative path)
+    /// whose generated `lib.rs` takes `get(query: String, key: &str)`.
+    /// Returns the app's `src` directory.
+    fn app_with_shared_key_path_dep(root: &std::path::Path) -> std::path::PathBuf {
+        let dep = root.join("qs_build");
+        std::fs::create_dir_all(&dep).unwrap();
+        std::fs::write(
+            dep.join("lib.rs"),
+            "pub fn get(query: String, key: &str) -> Option<String> { None }\n",
+        )
+        .unwrap();
+        let app = root.join("app");
+        std::fs::create_dir_all(app.join("src")).unwrap();
+        std::fs::write(
+            app.join("wj.toml"),
+            "[package]\nname = \"app\"\n\n[dependencies]\nqs = { path = \"../qs_build\" }\n",
+        )
+        .unwrap();
+        app.join("src")
+    }
+
     #[test]
-    fn notes_api_path_deps_recover_querystring_get_key_shared() {
-        let app = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("repo parent")
-            .join("windjammer-ecosystem/apps/wj-notes-api/src");
-        if !app.exists() {
-            return;
-        }
+    fn path_dep_generated_abi_keeps_a_shared_key_param() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = app_with_shared_key_path_dep(tmp.path());
         let mut registry = SignatureRegistry::new();
         let found = load_path_dep_signatures_into_registry(&app, &mut registry, None).unwrap();
         assert!(
-            found.contains_key("wj_querystring"),
-            "expected wj_querystring path-dep, got {found:?}"
+            found.contains_key("qs"),
+            "expected the qs path-dep, got {found:?}"
         );
         let sig = registry
-            .get_signature("wj_querystring::get")
-            .expect("wj_querystring::get from build/lib.rs");
+            .get_signature("qs::get")
+            .expect("qs::get from the generated lib.rs");
         assert_eq!(
             sig.emitted_rust_ref_params.as_deref(),
             Some(&[false, true][..]),
@@ -648,13 +679,8 @@ pub fn parse_level(text: &str) -> Option<u8> { None }
 
     #[test]
     fn import_alias_path_dep_abi_overwrites_analyzer_owned_stub() {
-        let app = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("repo parent")
-            .join("windjammer-ecosystem/apps/wj-notes-api/src");
-        if !app.exists() {
-            return;
-        }
+        let tmp = tempfile::tempdir().unwrap();
+        let app = app_with_shared_key_path_dep(tmp.path());
         let mut registry = SignatureRegistry::new();
         load_path_dep_signatures_into_registry(&app, &mut registry, None).unwrap();
         let stub = crate::analyzer::FunctionSignature {
@@ -673,7 +699,7 @@ pub fn parse_level(text: &str) -> Option<u8> { None }
         };
         registry.add_function("qs_get".to_string(), stub);
         let mut aliases = HashMap::new();
-        aliases.insert("qs_get".to_string(), "wj_querystring::get".to_string());
+        aliases.insert("qs_get".to_string(), "qs::get".to_string());
         crate::codegen::rust::program_generation::install_import_alias_path_dep_signatures(
             &mut registry,
             &aliases,

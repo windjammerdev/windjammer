@@ -1,7 +1,7 @@
 //! Project-wide symbol index: structs, functions and the names each file brings into scope.
 
-use crate::parser::{FunctionDecl, ImplBlock, Item, Program, Type};
-use crate::resolve::{Collected, DefId, DefKind, Found};
+use crate::parser::{Expression, FunctionDecl, ImplBlock, Item, Program, Type};
+use crate::resolve::{CallKind, Collected, DefId, DefKind, ExprKey, Found, Res, ResolvedProgram};
 use std::collections::{HashMap, HashSet};
 
 pub struct StructInfo {
@@ -26,6 +26,8 @@ pub struct FnInfo {
 pub struct Index {
     pub structs: HashMap<String, Vec<StructInfo>>,
     pub fns: HashMap<String, Vec<FnInfo>>,
+    /// The calls, by node, that name a built-in function where they stand.
+    built_in_calls: HashSet<ExprKey>,
     /// Every user-declared type-like name (struct, enum, trait, alias, bound).
     pub types: HashSet<String>,
     /// Struct/enum name -> methods available on it (inherent, project-trait and known std-trait impls).
@@ -198,17 +200,50 @@ fn fn_info(d: &FunctionDecl<'_>) -> FnInfo {
 impl Index {
     /// The index of `programs`; `resolved` is the name resolution of the same programs, from which every trait
     /// declaration and the trait of every impl block are read by identity.
-    pub fn build(programs: &[&Program<'_>], resolved: &Collected<'_>) -> Self {
+    pub fn build(programs: &[&Program<'_>], resolved: &ResolvedProgram<'_>) -> Self {
         let mut idx = Index::default();
-        idx.collect_traits(resolved);
+        idx.collect_traits(&resolved.collected);
         for p in programs {
             idx.add_items(&p.items);
         }
-        let mut modules: Vec<String> = programs.iter().flat_map(|p| crate::check::std_calls::std_imports(&p.items).into_values()).collect();
+        let mut modules: Vec<String> = programs
+            .iter()
+            .flat_map(|p| crate::check::std_calls::std_imports(&p.items).into_values())
+            .collect();
         modules.sort();
         modules.dedup();
-        idx.declared = Some(super::declared::Declared::load(modules.iter().map(String::as_str)));
+        idx.add_called_built_ins(resolved);
+        idx.declared = Some(super::declared::Declared::load(
+            modules.iter().map(String::as_str),
+        ));
         idx
+    }
+
+    /// `fns` goes by name. Where the program declares a `println` in one module and calls the built-in one in another,
+    /// the name has two functions, so no call of it is checked against the declared one alone.
+    fn add_called_built_ins(&mut self, resolved: &ResolvedProgram<'_>) {
+        let built_in = resolved
+            .calls
+            .iter()
+            .filter(|c| c.kind == CallKind::Free && matches!(c.res, Res::Prim(_)));
+        for call in built_in {
+            self.built_in_calls.insert(call.key);
+            if let Some(declared) = self.fns.get_mut(&call.callee) {
+                declared.push(FnInfo {
+                    params: Vec::new(),
+                    ret: None,
+                    generic: true,
+                    has_self: false,
+                    bounds: Vec::new(),
+                });
+            }
+        }
+    }
+
+    /// Does this call name a built-in function, by what is in scope where it stands?
+    pub(super) fn calls_built_in(&self, call: &Expression<'_>) -> bool {
+        self.built_in_calls
+            .contains(&ExprKey(call as *const Expression<'_> as usize))
     }
 
     /// True when some type in the program declares a method, trait method or field of this name.

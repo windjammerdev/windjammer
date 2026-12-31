@@ -20,16 +20,21 @@ impl<'ast> CodeGenerator<'ast> {
                     &return_type.map_names(&mut |n| self.spell_std_item(n)),
                 ));
             } else {
-                let rendered = self.type_to_rust(return_type);
-                // A returned `fn(A) -> B` is usually a capturing closure; a Rust fn pointer cannot be one.
-                match rendered.strip_prefix("fn(") {
-                    Some(rest)
-                        if matches!(return_type, Type::FunctionPointer { .. }) && !func.is_extern =>
-                    {
-                        output.push_str("impl Fn(");
-                        output.push_str(rest);
+                match return_type {
+                    // A returned `fn(A) -> B` is usually a capturing closure; a Rust fn pointer cannot be one.
+                    Type::FunctionPointer {
+                        params,
+                        return_type,
+                    } if !func.is_extern => {
+                        let closure = Type::ClosureTrait {
+                            kind: "Fn".to_string(),
+                            params: params.clone(),
+                            return_type: return_type.clone(),
+                            dynamic: false,
+                        };
+                        output.push_str(&self.type_to_rust(&closure));
                     }
-                    _ => output.push_str(&rendered),
+                    _ => output.push_str(&self.type_to_rust(return_type)),
                 }
             }
         }
@@ -99,7 +104,12 @@ impl<'ast> CodeGenerator<'ast> {
     /// compiler could not prove every sink call inside the grant (computed paths, hosts, names).
     pub(in crate::codegen::rust) fn capability_install_statement(&self, func: &FunctionDecl<'ast>) -> Option<String> {
         let install = self.config.capability_install.as_ref()?;
-        (func.name == "main" && !self.is_module).then(|| format!("{}{};\n", self.indent(), install))
+        // A method or a function of an inline module may be called `main` too; the program does not start there.
+        let starts_the_program = !self.is_module
+            && self.current_module_path.is_empty()
+            && func.parent_type.is_none()
+            && self.idiom.entry_function.as_ref() == Some(&func.name);
+        starts_the_program.then(|| format!("{}{};\n", self.indent(), install))
     }
 
     /// Same, for a `main` that has wrapping decorators (`@timeout`, `@bench`, ...).
@@ -153,11 +163,17 @@ impl<'ast> CodeGenerator<'ast> {
         let mut added_modules = Vec::new();
         let mut added_alias_keys = Vec::new();
         let mut added_roots = Vec::new();
+        let mut outer_functions = Vec::new();
+        let outer_names = self.enter_body_names(body);
         for stmt in body {
             let Statement::Use { path, alias, .. } = stmt else {
                 continue;
             };
             if let Some(alias_name) = alias {
+                let outer = self
+                    .import_fn_alias_map
+                    .insert(alias_name.clone(), path.join("::"));
+                outer_functions.push((alias_name.clone(), outer));
                 if !self.module_alias_map.contains_key(alias_name) {
                     if let Some(last) = path.last() {
                         self.module_alias_map
@@ -184,6 +200,8 @@ impl<'ast> CodeGenerator<'ast> {
             added_modules,
             added_alias_keys,
             added_roots,
+            outer_functions,
+            outer_names,
         }
     }
 
@@ -198,6 +216,13 @@ impl<'ast> CodeGenerator<'ast> {
         for name in scope.added_roots {
             self.imported_path_roots.remove(&name);
         }
+        for (name, outer) in scope.outer_functions.into_iter().rev() {
+            match outer {
+                Some(function) => self.import_fn_alias_map.insert(name, function),
+                None => self.import_fn_alias_map.remove(&name),
+            };
+        }
+        self.leave_body_names(scope.outer_names);
     }
 }
 
@@ -206,4 +231,7 @@ pub(in crate::codegen::rust) struct BlockImports {
     added_modules: Vec<String>,
     added_alias_keys: Vec<String>,
     added_roots: Vec<String>,
+    /// The functions the body's renaming imports hide, by the new name.
+    outer_functions: Vec<(String, Option<String>)>,
+    outer_names: super::own_names::BodyOwnNames,
 }

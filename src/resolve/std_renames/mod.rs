@@ -805,10 +805,12 @@ impl Pass<'_> {
                 value,
                 arms,
                 location,
+                origin,
             } => Statement::Match {
                 value: self.expr(value),
                 arms: arms.iter().map(|a| self.arm(a)).collect(),
                 location,
+                origin,
             },
             Statement::For {
                 pattern,
@@ -876,6 +878,7 @@ impl Pass<'_> {
             pattern: p.pattern(&arm.pattern),
             guard: arm.guard.map(|g| p.expr(g)),
             body: p.expr(arm.body),
+            end_location: arm.end_location.clone(),
         })
     }
 
@@ -1091,10 +1094,12 @@ impl Pass<'_> {
             Expression::Cast {
                 expr,
                 type_,
+                wrapping,
                 location,
             } => Expression::Cast {
                 expr: self.expr(expr),
                 type_: self.ty(&type_),
+                wrapping,
                 location,
             },
             Expression::Index {

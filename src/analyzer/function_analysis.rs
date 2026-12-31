@@ -608,8 +608,7 @@ impl<'ast> Analyzer<'ast> {
         // owned `String` at the API boundary with borrow at `.get()` call sites.
         if func.parent_type.is_none() {
             for param in &func.parameters {
-                let live_body = Self::param_live_body(&param.name, &func.body);
-                let body = &*live_body;
+                let body = &*Self::param_live_body(&param.name, &func.body);
                 if Self::trait_param_is_owned_string(&param.type_) {
                     if param.pins_str_ref() {
                         inferred_ownership.insert(param.name.clone(), OwnershipMode::Borrowed);
@@ -829,9 +828,10 @@ impl<'ast> Analyzer<'ast> {
             const_static_optimizations,
             smallvec_optimizations,
             cow_optimizations,
+            file_scope: self.file_scope.clone(),
             cache_locality,
             str_ref_optimizable_params,
-            module_path: Vec::new(), module_const_types: self.module_const_types.clone(), type_aliases: self.type_aliases.clone(), imported_paths: self.imported_paths.clone(), param_traits: self.param_traits(func),
+            module_path: Vec::new(), module_const_types: self.module_const_types.clone(), type_aliases: self.type_aliases.clone(), imported_paths: self.imported_paths.clone(), glob_paths: self.glob_paths.clone(), param_traits: self.param_traits(func),
         })
     }
 

@@ -1,0 +1,2 @@
+### Changed
+- **Interpreter speed is compared with hand-written Rust and with compiled Windjammer.** `scripts/wj/interp_vs_rust.wj` reports both percents (the bar stays hand-written Rust), fails a row whose compiled and interpreted results differ, refuses a run on battery, and takes a verdict only from the listed benchmark machines; the scorecard reads the geometric mean the harness judges, from a file of exactly two machines.

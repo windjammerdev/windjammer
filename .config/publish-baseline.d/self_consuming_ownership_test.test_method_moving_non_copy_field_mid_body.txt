@@ -1,0 +1,1 @@
+self_consuming_ownership_test::test_method_moving_non_copy_field_mid_body

@@ -545,11 +545,7 @@ impl<'ast> CodeGenerator<'ast> {
                 &param.name,
                 func,
             )
-            && !((matches!(&param.type_, Type::Vec(_))
-                || matches!(
-                    &param.type_,
-                    Type::Parameterized(name, _) if name == "Vec"
-                ))
+            && !(param.type_.is_vec_type()
                 && self.param_has_readonly_expression_use(func.body.as_slice(), &param.name)
                 && !self.param_has_owning_method_use(func.body.as_slice(), &param.name, func))
         {

@@ -77,3 +77,52 @@ fn two_missing_modules_are_two_diagnostics() {
     assert!(!ok, "{text}");
     assert!(text.contains("`crate::rendering::graph::ShaderFile`") && text.contains("`crate::physics::world::World`"), "{text}");
 }
+
+#[test]
+fn one_missing_module_is_reported_once_beside_the_resolvers_own_report() {
+    let d = tempfile::tempdir().unwrap();
+    project(d.path(), false);
+    let (_, text) = run(d.path(), &["check"]);
+    assert_eq!(text.matches("no wj.toml marks the crate root").count(), 1, "{text}");
+}
+
+#[test]
+fn check_of_a_directory_with_no_manifest_reports_the_missing_module() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("a.wj"), "use crate::rendering::graph::ShaderFile\n\npub fn f() {}\n").unwrap();
+    let out = Command::new(WJ).arg("check").arg(d.path()).output().unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!out.status.success(), "{text}");
+    assert!(text.contains("WJ0006") && text.contains("no wj.toml marks the crate root") && text.contains("`rendering`"), "{text}");
+}
+
+#[test]
+fn check_of_a_directory_does_not_report_a_name_a_sibling_file_declares() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("a.wj"), "use crate::rendering::ShaderFile\n\npub fn f() {}\n").unwrap();
+    fs::write(d.path().join("b.wj"), "pub mod rendering {\n    pub struct ShaderFile {}\n}\n").unwrap();
+    let out = Command::new(WJ).arg("check").arg(d.path()).output().unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!text.contains("no wj.toml marks the crate root"), "{text}");
+}
+
+#[test]
+fn check_of_a_directory_does_not_report_a_name_a_sibling_imports_or_renames() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("model.wj"), "pub enum Color {\n    Red,\n}\n").unwrap();
+    fs::write(d.path().join("main.wj"), "mod other\npub use model::Color as Hue\n\nfn main() {}\n").unwrap();
+    fs::write(d.path().join("other.wj"), "use crate::Hue::Red\n\npub fn f() {}\n").unwrap();
+    let out = Command::new(WJ).arg("check").arg(d.path()).output().unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!text.contains("no wj.toml marks the crate root"), "{text}");
+}
+
+#[test]
+fn check_of_a_directory_gives_up_when_a_sibling_imports_a_glob() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("main.wj"), "pub use model::*\n\nfn main() {}\n").unwrap();
+    fs::write(d.path().join("other.wj"), "use crate::Anything::Red\n\npub fn f() {}\n").unwrap();
+    let out = Command::new(WJ).arg("check").arg(d.path()).output().unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!text.contains("no wj.toml marks the crate root"), "{text}");
+}
