@@ -176,7 +176,8 @@ fn refresh_surfaces(t: &RunTarget) {
     let Some(root) = t.project_root.as_deref() else {
         return;
     };
-    if crate::package::rust_surface::load(root).is_empty() {
+    // the test view, as `cache::ensure` and the check after it read the crates
+    if crate::package::rust_surface::load(root, crate::package::Entry::Test).is_empty() {
         return;
     }
     for note in crate::package::rust_surface_gen::cache::ensure(

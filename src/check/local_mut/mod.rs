@@ -44,7 +44,7 @@ pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::progr
     let crates = root
         .and_then(crate::project_paths::manifest_path)
         .and_then(|m| m.parent().map(std::path::Path::to_path_buf))
-        .map(|dir| crate::package::rust_surface::load(&dir))
+        .map(|dir| crate::package::rust_surface::load(&dir, crate::package::Entry::Test))
         .unwrap_or_default();
     param_moved::kept_scalars(parsed, &mut facts);
     param_moved::lent_parameters(parsed, &mut facts);
