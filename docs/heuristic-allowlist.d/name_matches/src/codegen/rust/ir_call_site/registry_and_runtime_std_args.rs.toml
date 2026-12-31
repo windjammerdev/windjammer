@@ -1,2 +1,0 @@
-# ratchet-raise 1: moved unchanged from ir_call_site.rs by the module split; the section total is the same
-name_matches."src/codegen/rust/ir_call_site/registry_and_runtime_std_args.rs" = 1

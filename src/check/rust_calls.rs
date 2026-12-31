@@ -177,6 +177,22 @@ impl Imports {
     }
 }
 
+/// Bare names imported from surfaced crates, as `(crate, item)`: what [`Imports::get`] resolves at the top level.
+pub(crate) fn imports(
+    crates: &RustCrates,
+    items: &[Item<'_>],
+) -> HashMap<String, (String, String)> {
+    let i = Imports::of(crates, items);
+    let mut out: HashMap<String, (String, String)> = i
+        .globs
+        .iter()
+        .filter(|(n, _)| !i.own.contains(*n))
+        .filter_map(|(n, m)| Some((n.clone(), m.clone()?)))
+        .collect();
+    out.extend(i.explicit);
+    out
+}
+
 /// The name an item declares in its module's namespace.
 fn item_name<'i>(item: &'i Item<'_>) -> Option<&'i str> {
     match item {

@@ -73,6 +73,8 @@ pub struct CallResolution {
     pub str_args: Vec<Option<String>>,
     /// Per argument: its name when it is a plain identifier (a parameter or local passed along).
     pub ident_args: Vec<Option<String>>,
+    /// The callee's first segment is a name an import of the body binds (`use std::math as m`, then `m::sqrt(..)`).
+    pub head_bound_here: bool,
 }
 
 /// `x.m()` on a local of a known type that no inherent method answers while two traits in scope provide `m` (E0034).

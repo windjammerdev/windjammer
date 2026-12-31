@@ -382,6 +382,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) module_alias_map: std::collections::HashMap<String, String>,
     /// Function import alias → fully qualified path (`use dep::fn as alias`).
     pub(crate) import_fn_alias_map: std::collections::HashMap<String, String>,
+    /// What the program's `use std::.. as ..` lines call the std items that the program text names by their full path.
+    pub(crate) std_item_names: crate::codegen::rust::std_item_names::StdItemNames,
     /// Names `use` brings in as constants (`use std::f32::consts::PI`): a receiver of this name is a value, not a type.
     pub(crate) imported_const_names: std::collections::HashSet<String>,
     pub(crate) imported_fn_names: std::collections::HashMap<String, String>, // `use crate::ops::double`: bare name -> the path it names
@@ -638,6 +640,7 @@ impl<'ast> CodeGenerator<'ast> {
             import_aliases: std::collections::HashSet::new(),
             module_alias_map: std::collections::HashMap::new(),
             import_fn_alias_map: std::collections::HashMap::new(),
+            std_item_names: Default::default(),
             imported_const_names: Default::default(),
             imported_fn_names: Default::default(),
             glob_paths: Default::default(),

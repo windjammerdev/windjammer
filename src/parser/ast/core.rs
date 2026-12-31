@@ -189,6 +189,8 @@ pub enum Statement<'ast> {
         value: &'ast Expression<'ast>,
         arms: Vec<MatchArm<'ast>>,
         location: SourceLocation,
+        /// What the program wrote: a `match`, or what the parser desugared into one.
+        origin: MatchOrigin,
     },
     For {
         pattern: Pattern<'ast>,
@@ -254,11 +256,26 @@ impl<'ast> Statement<'ast> {
     }
 }
 
+/// What a [`Statement::Match`] was written as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MatchOrigin {
+    /// A `match`, or one a compiler pass made.
+    Match,
+    /// `if let`, with or without a written `else`.
+    IfLet { else_written: bool },
+    /// The `match` inside the loop `while let` is lowered to.
+    WhileLet,
+    /// `matches!(..)`.
+    Matches,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MatchArm<'ast> {
     pub pattern: Pattern<'ast>,
     pub guard: Option<&'ast Expression<'ast>>, // Optional guard: if condition
     pub body: &'ast Expression<'ast>,
+    /// Where the written arm's body ends: the `,` or `}` after it. `None` for an arm the parser made.
+    pub end_location: SourceLocation,
 }
 
 /// What a `select` arm waits on.

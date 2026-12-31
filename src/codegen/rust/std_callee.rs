@@ -31,6 +31,14 @@ impl StdCallee {
 impl<'ast> CodeGenerator<'ast> {
     /// The std function `callee_name` names in this file, empty when it names one of the program's or a package's.
     pub(in crate::codegen::rust) fn std_callee(&self, callee_name: &str) -> StdCallee {
+        // A path written from `std::` names std's function, also beside a program's own `strings`: a renamed std import
+        // keeps the full path there (`resolve::std_renames`).
+        if let Some(path) = callee_name
+            .strip_prefix("std::")
+            .filter(|p| p.contains("::"))
+        {
+            return StdCallee::at(path);
+        }
         if self.path_names_program_item(callee_name) {
             return StdCallee::default();
         }

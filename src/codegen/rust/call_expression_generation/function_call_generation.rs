@@ -595,14 +595,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
             gen.global_signature_registry.as_deref(),
         )
     } {
-        let normalized = func_name.replace('.', "::");
-        let module = normalized
-            .strip_prefix("std::")
-            .unwrap_or(normalized.as_str())
-            .rsplit_once("::")
-            .map(|(m, _)| m)
-            .unwrap_or("random");
-        func_str = format!("{module}::{rt_method}");
+        func_str = gen.runtime_function_path(func_name, &rt_method);
     }
 
     // Bare `min(a, b)` on floats → Rust float min (no unqualified `min` in scope).
