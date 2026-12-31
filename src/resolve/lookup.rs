@@ -4,7 +4,9 @@
 
 use super::collect::{base_type_name, Collected};
 use super::def::{Def, DefId, DefKind};
+use super::prelude::{is_always_available, is_prelude_type, is_prelude_value};
 use super::uses::Binding;
+use crate::stdlib_surface::std_modules::INTERNAL_HEADS;
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -20,7 +22,34 @@ pub enum Found {
     External(Vec<String>),
 }
 
-type Guard = Vec<(DefId, String, Ns)>;
+/// The lookups in progress (a cycle of imports ends there) and the lookup mode, which travels with them: with
+/// `explicit_only` the implicit child re-export rule (ADR-0040) is skipped all the way down. A mode in the argument,
+/// not in `Collected`, keeps the resolved program immutable and `Sync`, so the interpreter can share it.
+#[derive(Default)]
+pub(crate) struct Guard {
+    seen: Vec<(DefId, String, Ns)>,
+    explicit_only: bool,
+    /// While set, a lookup does not take a name from a glob of a module outside the program (`use std::test::*`): the
+    /// module position of a path written from `crate`/`self`/`super` names the program's own modules, which an outside
+    /// glob can never bring in. Also a mode of the lookup, so it travels in the guard (not in `Collected`).
+    skip_outside_globs: bool,
+    /// The `use` declarations whose own path is being resolved, by module and position in its scope. A `use` never
+    /// takes the head of its path from the name it binds itself: `use log::log` names the outside `log::log`, never
+    /// `log::log::log`, and `use C::C` next to `enum C { C(int) }` names the variant through the enum.
+    resolving: Vec<(DefId, usize)>,
+}
+
+impl Guard {
+    /// A guard for a lookup that skips the implicit child re-export rule (`reexports.rs`).
+    pub(super) fn explicit_only() -> Self {
+        Guard {
+            seen: Vec::new(),
+            explicit_only: true,
+            skip_outside_globs: false,
+            resolving: Vec::new(),
+        }
+    }
+}
 
 const MAX_ALIAS_DEPTH: u8 = 8;
 
@@ -54,15 +83,97 @@ fn dedupe(v: Vec<Found>) -> Vec<Found> {
     out
 }
 
+/// Is this path rooted in std, or in the crate std lowers to?
+pub fn names_std(path: &[String]) -> bool {
+    path.first()
+        .is_some_and(|head| INTERNAL_HEADS.contains(&head.as_str()))
+}
+
 impl<'a> Collected<'a> {
-    /// Look `name` up in `module`'s scope (items, imports, globs).
+    /// Look `name` up in `module`'s scope (items, imports, globs). An always-available name is never taken from a child
+    /// module without an import: `HashMap` in the crate root is std's, whatever `mod shapes` declares.
     pub fn lookup(&self, module: DefId, name: &str, ns: Ns) -> Vec<Found> {
-        self.lookup_in_module(module, name, ns, &mut Vec::new())
+        let mut guard = match is_always_available(name, ns) {
+            true => Guard::explicit_only(),
+            false => Guard::default(),
+        };
+        self.lookup_in_module(module, name, ns, &mut guard)
+    }
+
+    /// Does the always-available `name` mean something of the program in `module`: its own declaration, or what an import
+    /// brings in under that name (`use crate::shapes::HashMap`, `use dep::shout as println`)? Std's own item is no
+    /// replacement, however it is imported.
+    pub fn replaces_always_available(&self, module: DefId, name: &str, ns: Ns) -> bool {
+        let found = self.lookup(module, name, ns);
+        if found.is_empty() {
+            return self.imports_unseen(module, name);
+        }
+        found.iter().any(|found| match found {
+            Found::Def(_) => true,
+            Found::External(path) => {
+                !names_std(path) || path.last().is_some_and(|last| last != name)
+            }
+        })
+    }
+
+    /// Does an import bind `name` to nothing that was given (`use crate::shapes::area` where the file of `mod shapes` was
+    /// left out)?
+    fn imports_unseen(&self, module: DefId, name: &str) -> bool {
+        self.modules[&module].uses.iter().any(|u| {
+            u.binding == Binding::Named(name.to_string())
+                && [Ns::Type, Ns::Value].into_iter().all(|ns| {
+                    self.resolve_use_path(module, &u.segments, ns, &mut Guard::default())
+                        .is_empty()
+                })
+        })
+    }
+
+    /// Does `module` import by `*` from something that was not given (a file left out, a dependency)? Any name may come from
+    /// there, an always-available one too. Std's modules bring in none but their own (`debug` of `std::log`).
+    pub fn has_unseen_glob(&self, module: DefId) -> bool {
+        self.modules[&module].uses.iter().any(|u| {
+            u.binding == Binding::Glob
+                && !names_std(&u.segments)
+                && self
+                    .resolve_use_path(module, &u.segments, Ns::Type, &mut Guard::default())
+                    .iter()
+                    .any(|found| match found {
+                        Found::External(_) => true,
+                        Found::Def(target) => self.is_unseen_file(*target),
+                    })
+        })
+    }
+
+    /// `mod shapes` whose file was not given: nothing is known of what it holds.
+    fn is_unseen_file(&self, def: DefId) -> bool {
+        self.modules
+            .get(&def)
+            .is_some_and(|scope| scope.items.is_empty() && scope.uses.is_empty())
     }
 
     /// Resolve a (possibly qualified) type path as written in `module`.
     pub fn resolve_type_path(&self, module: DefId, segs: &[String]) -> Vec<Found> {
-        self.resolve_use_path(module, segs, Ns::Type, &mut Vec::new())
+        self.resolve_use_path(module, segs, Ns::Type, &mut Guard::default())
+    }
+
+    /// What the `index`th `use` of `module` names: its path in the type namespace, then in the value namespace,
+    /// resolved without the binding that `use` makes itself (`use log::log` is the outside `log::log`).
+    pub fn resolve_own_use(&self, module: DefId, index: usize) -> Vec<Found> {
+        let mut out = self.resolve_own_use_in(module, index, Ns::Type);
+        out.extend(self.resolve_own_use_in(module, index, Ns::Value));
+        out
+    }
+
+    /// [`Self::resolve_own_use`] in one namespace: the head of a glob (`use C::*`) names a type-namespace container.
+    pub fn resolve_own_use_in(&self, module: DefId, index: usize, ns: Ns) -> Vec<Found> {
+        let Some(u) = self.modules.get(&module).and_then(|s| s.uses.get(index)) else {
+            return Vec::new();
+        };
+        let mut guard = Guard {
+            resolving: vec![(module, index)],
+            ..Guard::default()
+        };
+        self.resolve_use_path(module, &u.segments, ns, &mut guard)
     }
 
     pub fn parent_of(&self, module: DefId) -> Option<DefId> {
@@ -74,24 +185,43 @@ impl<'a> Collected<'a> {
             return if ns == Ns::Type { special } else { Vec::new() };
         }
         let key = (module, name.to_string(), ns);
-        if guard.contains(&key) {
+        if guard.seen.contains(&key) {
             return Vec::new();
         }
-        guard.push(key);
+        guard.seen.push(key);
         let mut found = self.lookup_direct(module, name, ns, guard);
         if found.is_empty() {
             found = self.lookup_globs(module, name, ns, guard);
+            // a glob of something outside the program (`use std::collections::*`) may or may not hold the name: the
+            // answer is only a guess, and a package the program has is the better one
+            if ns == Ns::Type && found.iter().any(|f| matches!(f, Found::External(_))) {
+                if let Some(root) = self.package_root_named(module, name) {
+                    found = vec![Found::Def(root)];
+                }
+            }
         }
-        if found.is_empty() && !self.explicit_only.get() {
+        if found.is_empty() && !guard.explicit_only {
             found = self.lookup_child_reexports(module, name, ns, guard);
         }
-        if found.is_empty() && ns == Ns::Type && self.own_name.as_deref() == Some(name) && self.crate_root_of(module) == self.root {
-            // the package's own library name (`use app::money::cents` in a test of `app`), as the compiled test
-            // crate sees it: the program root; a module or import of that name above wins, as in Rust
+        if found.is_empty() && ns == Ns::Type && self.is_own_name(module, name) {
             found = vec![Found::Def(self.root)];
         }
-        guard.pop();
+        guard.seen.pop();
         dedupe(found)
+    }
+
+    /// The package's own library name (`use app::money::cents` in a test of `app`) names the program root, as the
+    /// compiled test crate sees it; a module or import of that name wins, as in Rust.
+    fn is_own_name(&self, module: DefId, name: &str) -> bool {
+        self.own_name.as_deref() == Some(name) && self.crate_root_of(module) == self.root
+    }
+
+    /// The root of the package `name` stands for in `module`: a dependency, or the program itself.
+    fn package_root_named(&self, module: DefId, name: &str) -> Option<DefId> {
+        if self.is_own_name(module, name) {
+            return Some(self.root);
+        }
+        self.crate_roots.iter().copied().find(|d| *d != self.root && self.defs.get(*d).name == name)
     }
 
     /// The root `crate::` names from inside `module`: its dependency crate's root, else the program root.
@@ -151,10 +281,15 @@ impl<'a> Collected<'a> {
             .filter(|d| accepts(self.defs.get(**d), ns))
             .map(|d| Found::Def(*d))
             .collect();
-        for u in &scope.uses {
-            if u.binding == Binding::Named(name.to_string()) {
-                out.extend(self.resolve_use_path(module, &u.segments, ns, guard));
+        for (index, u) in scope.uses.iter().enumerate() {
+            if u.binding != Binding::Named(name.to_string())
+                || guard.resolving.contains(&(module, index))
+            {
+                continue;
             }
+            guard.resolving.push((module, index));
+            out.extend(self.resolve_use_path(module, &u.segments, ns, guard));
+            guard.resolving.pop();
         }
         out
     }
@@ -203,12 +338,20 @@ impl<'a> Collected<'a> {
             for target in self.resolve_use_path(module, &u.segments, Ns::Type, guard) {
                 match target {
                     Found::Def(d) => out.extend(self.member(d, name, ns, guard, 0)),
+                    // an external crate's glob supplies no crate head: `use std::*` binds `fs`, never `std` itself, and
+                    // `use windjammer_runtime::test::*` binds no `windjammer_runtime` (`glob_withholds`)
                     Found::External(p) if !glob_withholds(&p, name, &self.declared_crates) => external_glob = Some(p),
                     Found::External(_) => {}
                 }
             }
         }
-        if out.is_empty() && !self.skip_outside_globs.get() {
+        // The language prelude is declared (`prelude.rs`) and an unseen crate's exports are not: a glob of one never
+        // takes a prelude name (`Vec` after `use windjammer_runtime::test::*` is the prelude's `Vec`).
+        let prelude = match ns {
+            Ns::Type => is_prelude_type(name),
+            Ns::Value => is_prelude_value(name),
+        };
+        if out.is_empty() && !guard.skip_outside_globs && !prelude {
             if let Some(mut p) = external_glob {
                 p.push(name.to_string());
                 out.push(Found::External(p));
@@ -226,9 +369,9 @@ impl<'a> Collected<'a> {
         ns: Ns,
         guard: &mut Guard,
     ) -> Vec<Found> {
-        let outer = self.skip_outside_globs.replace(false);
+        let outer = std::mem::replace(&mut guard.skip_outside_globs, false);
         let found = self.resolve_use_path_from(module, segs, ns, guard);
-        self.skip_outside_globs.set(outer);
+        guard.skip_outside_globs = outer;
         found
     }
 
@@ -243,11 +386,27 @@ impl<'a> Collected<'a> {
             return Vec::new();
         };
         let first_ns = if rest.is_empty() { ns } else { Ns::Type };
+        // The head is being looked up already in a scope that declares an item of that name (the root's `mod c` while
+        // the root's own `use c::c` is resolved): the lookup in progress answers with that item, so this path, which
+        // starts at its own binding, names nothing more. It is no outside crate `c`: taking it for one made a
+        // sibling's `use c::c` resolve to `c::c::c::c`. Without such an item (`use log::log`) the head stays outside.
+        let declared_in_progress = |m: DefId, guard: &Guard| {
+            guard.seen.contains(&(m, first.clone(), first_ns))
+                && self.modules[&m]
+                    .items
+                    .get(first)
+                    .is_some_and(|ds| ds.iter().any(|d| accepts(self.defs.get(*d), first_ns)))
+        };
+        let mut cycle = declared_in_progress(module, guard);
         let mut cur = self.lookup_in_module(module, first, first_ns, guard);
         if cur.is_empty() && module != self.root {
+            cycle |= declared_in_progress(self.root, guard);
             cur = self.lookup_in_module(self.root, first, first_ns, guard);
         }
         if cur.is_empty() {
+            if cycle && !rest.is_empty() {
+                return Vec::new();
+            }
             return vec![Found::External(segs.to_vec())];
         }
         // a path written from `crate`/`self`/`super` names the program's own modules: a glob of a module outside the
@@ -257,9 +416,9 @@ impl<'a> Collected<'a> {
             let is_last = i + 1 == rest.len();
             let seg_ns = if is_last { ns } else { Ns::Type };
             let was_root = cur.contains(&Found::Def(self.root));
-            let skip = self.skip_outside_globs.replace(from_program && !is_last);
+            let skip = std::mem::replace(&mut guard.skip_outside_globs, from_program && !is_last);
             cur = self.step(cur, seg, seg_ns, guard);
-            self.skip_outside_globs.set(skip);
+            guard.skip_outside_globs = skip;
             if cur.is_empty() && (!is_last || was_root) {
                 // A module (file) we were not given: outside the program, not a typo.
                 return vec![Found::External(segs[..=i + 1].to_vec())];
@@ -394,7 +553,7 @@ impl<'a> Collected<'a> {
 
     /// Resolve a qualified path whose last segment is in the value namespace.
     pub fn lookup_path_value(&self, module: DefId, segs: &[String]) -> Vec<Found> {
-        self.resolve_use_path(module, segs, Ns::Value, &mut Vec::new())
+        self.resolve_use_path(module, segs, Ns::Value, &mut Guard::default())
     }
 }
 

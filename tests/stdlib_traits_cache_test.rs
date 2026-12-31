@@ -15,11 +15,11 @@ fn test_for_library_pass_reuses_cached_drop_trait_analysis() {
 
     let drop1 = a1
         .analyzed_trait_methods
-        .get("Drop")
+        .get("std::ops::Drop")
         .and_then(|m| m.get("drop"));
     let drop2 = a2
         .analyzed_trait_methods
-        .get("Drop")
+        .get("std::ops::Drop")
         .and_then(|m| m.get("drop"));
 
     assert!(drop1.is_some(), "Drop::drop should be analyzed");

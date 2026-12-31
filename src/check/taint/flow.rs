@@ -1014,7 +1014,10 @@ fn root_ident(e: &Expression<'_>) -> Option<String> {
 fn full(external: &str, callee: &str) -> String {
     let mut segs = callee.rsplit("::");
     let last = segs.next().unwrap_or(callee);
-    if external == last || external.ends_with(&format!("::{last}")) {
+    if crate::stdlib_surface::std_functions::declares_path(external)
+        || external == last
+        || external.ends_with(&format!("::{last}"))
+    {
         return external.to_string();
     }
     // `process::Command::new` after `use std::process`: the resolver reports the module (`std::process`), and the type

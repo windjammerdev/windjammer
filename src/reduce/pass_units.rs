@@ -54,7 +54,7 @@ fn reduce_units(s: &mut Session, file: &str, base: Vec<Tok>, us: &[Range<usize>]
     let build = |p: &super::project::Project, removed: &[usize]| {
         let mut r: Vec<Range<usize>> = removed.iter().map(|&i| us[i].clone()).collect();
         r.sort_by_key(|x| x.start);
-        p.with_file(file, render(&without_ranges(&base, &r)))
+        Some(p.with_file(file, render(&without_ranges(&base, &r))))
     };
     let keep = ddmin(s, us.len(), &build);
     let removed: Vec<Range<usize>> = (0..us.len())

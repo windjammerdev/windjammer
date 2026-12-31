@@ -10,14 +10,8 @@ pub(crate) fn path_to_toml_string(path: &Path) -> String {
     sanitize_path_for_toml(&abs)
 }
 
-/// Sanitize a path for use in TOML string values:
-/// - Strip Windows extended-length prefix (\\?\)
-/// - Convert backslashes to forward slashes (valid in Cargo.toml on all platforms)
-pub(crate) fn sanitize_path_for_toml(path: &Path) -> String {
-    let s = path.display().to_string();
-    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
-    s.replace('\\', "/")
-}
+// the TOML writers live in `project_paths` so the package layer can use them too
+pub(crate) use crate::project_paths::{sanitize_path_for_toml, toml_str};
 
 /// Find windjammer-runtime path for Cargo.toml dependency
 pub(crate) fn find_windjammer_runtime_path() -> PathBuf {

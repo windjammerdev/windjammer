@@ -10,8 +10,9 @@
     feature = "codegen_tests",
 ))]
 
-//! A local bound to `.len()` is a Rust `usize`; passing it to an `int` (i64) formal needs the call-site cast,
-//! exactly as `f(raw.len())` gets one. A local that already is an `int` is passed as is.
+//! A local declared `usize` needs the call-site cast when it is passed to an `int` (i64) formal, exactly as
+//! `f(raw.len())` gets one. A local with no declared type that only goes to an `int` formal is an `int` itself: the
+//! length is cast once, where the local is bound. A local that already is an `int` is passed as is.
 
 #[path = "common/test_utils.rs"]
 mod test_utils;
@@ -25,7 +26,7 @@ fn show(n: int) -> int {
 
 pub fn measure(text: string) -> int {
     let raw = text + ""
-    let count = raw.len()
+    let count: usize = raw.len()
     show(count)
 }
 "#;
@@ -33,6 +34,30 @@ pub fn measure(text: string) -> int {
     assert!(
         rust.contains("show(count as i64)"),
         "usize local must be cast to the i64 formal:\n{rust}"
+    );
+    assert!(
+        test_utils::verify_rust_compiles(&rust).is_ok(),
+        "must rustc:\n{rust}"
+    );
+}
+
+#[test]
+fn length_bound_to_a_local_for_an_int_formal_is_cast_once() {
+    let source = r#"
+fn show(n: int) -> int {
+    n + 1
+}
+
+pub fn measure(text: string) -> int {
+    let raw = text + ""
+    let count = raw.len()
+    show(count)
+}
+"#;
+    let rust = test_utils::compile_single(source);
+    assert!(
+        rust.contains("let count = (raw.len() as i64);") && rust.contains("show(count)"),
+        "the length must be cast where the local is bound, and only there:\n{rust}"
     );
     assert!(
         test_utils::verify_rust_compiles(&rust).is_ok(),

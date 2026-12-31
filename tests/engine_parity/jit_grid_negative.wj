@@ -1,0 +1,10 @@
+// A negative index into a row is out of range, not an element before it.
+fn main() {
+    let m = [[0.5; 30]; 2]
+    let mut s = 0.0
+    let mut j = 12
+    while j > -20 {
+        s += m[1][j]
+        j -= 1
+    }
+}

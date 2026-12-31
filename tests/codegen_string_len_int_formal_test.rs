@@ -45,6 +45,7 @@ fn main() {
     assert!(
         generated.contains("int_to_dec(len as i64)")
             || generated.contains("let len = raw.len() as i64")
+            || generated.contains("let len = (raw.len() as i64)")
             || generated.contains("let len: i64 = "),
         "string.len() (usize) must not feed i64 formal bare (E0308). Got:\n{generated}"
     );

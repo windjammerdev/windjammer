@@ -650,13 +650,44 @@ impl An<'_> {
                 VElem::Float(w)
             }
             Some(Class::Vec(Elem::Scalar(Ty::Int(t @ (IntTy::I32 | IntTy::U32))))) => VElem::Int(t),
-            Some(Class::Vec(Elem::Scalar(t))) => return no(Rule::E3, format!("`{name}` is a vector of {t:?} (only f32/f64 vectors, and i32/u32 to read)")),
-            Some(Class::Vec(Elem::Struct(s))) => return no(Rule::E3, format!("`{name}` is a vector of `{}` structs (an array of structs, not packed)", s.name)),
-            Some(Class::Vec(Elem::Unknown)) => return no(Rule::E3, format!("`{name}` was empty at entry (its element type is unknown)")),
+            Some(Class::Vec(Elem::Scalar(t))) => {
+                return no(
+                    Rule::E3,
+                    format!(
+                        "`{name}` is a vector of {t:?} (only f32/f64 vectors, and i32/u32 to read)"
+                    ),
+                )
+            }
+            Some(Class::Vec(Elem::Struct(s))) => {
+                return no(
+                    Rule::E3,
+                    format!(
+                        "`{name}` is a vector of `{}` structs (an array of structs, not packed)",
+                        s.name
+                    ),
+                )
+            }
+            Some(Class::Vec(Elem::Row(_))) => {
+                return no(
+                    Rule::E3,
+                    format!("`{name}` is a vector of vectors (not packed)"),
+                )
+            }
+            Some(Class::Vec(Elem::Unknown)) => {
+                return no(
+                    Rule::E3,
+                    format!("`{name}` was empty at entry (its element type is unknown)"),
+                )
+            }
             Some(_) => return no(Rule::E3, format!("`{name}` is not a vector")),
             None => return no(Rule::E3, format!("`{name}` is not a local of the loop")),
         };
-        self.vecs.push(VecUse { name, elem, written: false, reads: Vec::new() });
+        self.vecs.push(VecUse {
+            name,
+            elem,
+            written: false,
+            reads: Vec::new(),
+        });
         let v = self.vecs.len() - 1;
         self.guards.push(Guard::Packed(v));
         Ok(v)
@@ -912,7 +943,8 @@ impl An<'_> {
                 return Ok(V::F(self.op(Op::F(f, x, None))));
             }
         }
-        let Some(c) = self.reg.call(e) else { return no(Rule::E5, "not a call of a module function the closure compiler resolved (a builtin, an intrinsic or a local)") };
+        // calls are also registered for the pure-helper inline (on by default); offload takes them with the step switch only
+        let Some(c) = self.reg.call(e).filter(|_| self.it.jit_inline_step) else { return no(Rule::E5, "not a call of a module function the closure compiler resolved (a builtin, an intrinsic or a local)") };
         let f = c.site.f.clone();
         self.inline(&f, arguments)
     }
