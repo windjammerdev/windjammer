@@ -529,7 +529,6 @@ impl<'ast> CodeGenerator<'ast> {
                                 );
                             self.refresh_call_site_signature_for_arg(Some(local), &callee_name, i)
                         })
-                        .or_else(|| self.global_free_call_signature_fallback(function))
                     else {
                         *all_mut_targets = false;
                         continue;
@@ -618,7 +617,6 @@ impl<'ast> CodeGenerator<'ast> {
                                 );
                             self.refresh_call_site_signature_for_arg(Some(local), &callee_name, i)
                         })
-                        .or_else(|| self.global_free_call_signature_fallback(function))
                     else {
                         *all_demoted_borrow = false;
                         continue;
@@ -700,7 +698,6 @@ impl<'ast> CodeGenerator<'ast> {
                     }
                     let Some(sig) = self
                         .resolve_free_call_signature(function, Some(call_arg_count))
-                        .or_else(|| self.global_free_call_signature_fallback(function))
                     else {
                         *all_owned_targets = false;
                         continue;

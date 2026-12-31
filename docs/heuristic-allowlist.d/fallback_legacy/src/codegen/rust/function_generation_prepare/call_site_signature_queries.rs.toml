@@ -1,2 +1,0 @@
-# ratchet-raise 5: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
-fallback_legacy."src/codegen/rust/function_generation_prepare/call_site_signature_queries.rs" = 5
