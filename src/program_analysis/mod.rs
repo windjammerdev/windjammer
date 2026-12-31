@@ -54,6 +54,7 @@ type Slot<T> = Arc<OnceLock<Arc<T>>>;
 pub struct ProgramAnalysis {
     mode: Mode,
     stdlib: OnceLock<Arc<SignatureRegistry>>,
+    stdlib_string_consts: OnceLock<Arc<std::collections::HashSet<String>>>,
     analyses: Mutex<HashMap<keys::AnalysisKey, Slot<Analysis>>>,
     numerics: Mutex<HashMap<FileKey, Slot<UnifiedNumericInference>>>,
 }
@@ -63,6 +64,7 @@ impl ProgramAnalysis {
         Self {
             mode,
             stdlib: OnceLock::new(),
+            stdlib_string_consts: OnceLock::new(),
             analyses: Mutex::new(HashMap::new()),
             numerics: Mutex::new(HashMap::new()),
         }
@@ -83,6 +85,18 @@ impl ProgramAnalysis {
             .get_or_init(|| {
                 count(Stage::RegistryCopy);
                 Arc::new(SignatureRegistry::stdlib().clone())
+            })
+            .clone()
+    }
+
+    /// The stdlib `const string` names the generator reads for every file: scanned once per session, then shared.
+    pub fn stdlib_string_consts(&self) -> Arc<std::collections::HashSet<String>> {
+        self.stdlib_string_consts
+            .get_or_init(|| {
+                Arc::new(
+                    crate::analyzer::stdlib_string_consts::scan_stdlib_string_const_names()
+                        .unwrap_or_default(),
+                )
             })
             .clone()
     }
@@ -201,6 +215,28 @@ impl ProgramAnalysis {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_stdlib_string_consts_equal_a_fresh_scan() {
+        let fresh = crate::analyzer::stdlib_string_consts::scan_stdlib_string_const_names()
+            .expect("embedded stdlib materializes");
+        assert!(!fresh.is_empty(), "stdlib declares string consts");
+        assert_eq!(
+            *ProgramAnalysis::new(Mode::Shared).stdlib_string_consts(),
+            fresh
+        );
+    }
+
+    #[test]
+    fn session_scans_the_stdlib_string_consts_once() {
+        let session = ProgramAnalysis::new(Mode::Shared);
+        let first = session.stdlib_string_consts();
+        let second = session.stdlib_string_consts();
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "a second access must return the session's set, not scan again"
+        );
+    }
 
     #[test]
     fn products_are_send_and_sync() {
