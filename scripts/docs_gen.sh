@@ -4,6 +4,7 @@
 #   scripts/docs_gen.sh                  also builds them, and rewrites <!-- wj:gen --> regions
 #   scripts/docs_gen.sh --check          fail on drift (what CI runs)
 #   scripts/docs_gen.sh --out [DIR]      build the published, never-committed artifacts (metrics.json, deps.md, deps.dot) into DIR (default target/docs-gen)
+#   scripts/docs_gen.sh --grammar        regenerate the committed TextMate grammar (editors/textmate/, vscode-extension/syntaxes/); --check fails when it differs
 #   scripts/docs_gen.sh --verify         run every docs check (gen, regions, fences, links, claims, freshness)
 #   scripts/docs_gen.sh --update-baseline  re-record ratchet baselines in docs/docs-truth.toml
 set -euo pipefail
@@ -14,7 +15,8 @@ case "${1:-}" in
   --check) run gen --check ;;
   --out) shift; run gen --out "$@" ;;
   --verify) run check ;;
+  --grammar) run gen-grammar ;;
   --update-baseline) run update-baseline ;;
   "") run gen ;;
-  *) echo "usage: $0 [--build|--check|--verify|--out [DIR]|--update-baseline]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--build|--check|--verify|--grammar|--out [DIR]|--update-baseline]" >&2; exit 2 ;;
 esac

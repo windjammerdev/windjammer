@@ -7,6 +7,7 @@
 //!
 //! Needs an adapter. On a GPU-less machine build with `--features software-adapter-for-tests` (debug only) so lavapipe
 //! is used, and set `WJ_REQUIRE_GPU=1` so a missing adapter fails instead of skipping. Mutants: `scripts/verify-wj-gpu-mutations.sh --real`.
+//! Every device opened here prints its `adapter:` line (as `conformance` does), so a run shows which adapter it used.
 #![cfg(all(feature = "wgpu-backend", debug_assertions))]
 
 mod common;
@@ -57,9 +58,11 @@ fn at_once<T: Send + 'static>(n: usize, work: fn(usize, &Barrier) -> T) -> Vec<T
         .collect()
 }
 
-/// A device that has been used: one buffer written and read back, so it holds a resource when dropped.
+/// A device that has been used: one buffer written and read back, so it holds a resource when dropped. Each one prints
+/// its adapter line (`report_adapter`), so a run's log shows which adapter every device opened on.
 fn used(i: usize) -> Option<Device> {
     real_device().map(|mut d| {
+        report_adapter(&d);
         let b = d.create_buffer("storage", 16).unwrap();
         d.write_buffer(b, 0, &[i as u8; 16]).unwrap();
         assert_eq!(
@@ -153,5 +156,38 @@ fn eight_devices_dropped_at_once_are_all_destroyed() {
         after.outside_lock, 0,
         "a device was opened or destroyed without the lifecycle lock ({} times)",
         after.outside_lock
+    );
+}
+
+/// Set in the child run of `every_open_prints_its_adapter`, so the child does not run that test again.
+const CHILD: &str = "WJ_REAL_LIFECYCLE_CHILD";
+
+/// Every device the lifecycle tests open prints one `adapter:` line at line start. The test runs this binary again on
+/// the eight-device test and counts the lines in its stderr: one per open device, or none (and a SKIP line) when
+/// there is no adapter.
+#[test]
+fn every_open_prints_its_adapter() {
+    if std::env::var_os(CHILD).is_some() {
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "eight_devices_dropped_at_once_are_all_destroyed",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "the child run failed: {}", err);
+    let lines = err.lines().filter(|l| l.starts_with("adapter: ")).count();
+    let skipped = err.lines().any(|l| l.starts_with("SKIP"));
+    assert_eq!(
+        lines,
+        if skipped { 0 } else { 8 },
+        "8 opens must print 8 adapter lines; stderr: {}",
+        err
     );
 }

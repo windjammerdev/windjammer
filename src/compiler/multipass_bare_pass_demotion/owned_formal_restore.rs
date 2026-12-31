@@ -6,20 +6,22 @@ use super::callee_binding_probe::{
 use super::hard_owned_forwarding::param_forwarded_bare_into_hard_owned_callee;
 use super::hint_collection::{is_copy_formal_name, is_vec_container_type};
 use super::param_usage::param_stored_in_struct_literal;
-use super::{HardOwnedCache, ProgramLookup};
+use super::{BarePassContext, ProgramLookup};
 use crate::analyzer::{FunctionSignature, OwnershipMode, SignatureRegistry};
 use crate::parser::{FunctionDecl, Item, Program, Type};
 
 // if a formal is already demoted but its body still forwards the
 /// binding bare into an owned callee (typically `extern` FFI), restore Owned.
+/// `module_paths[i]` is the module path of `programs[i]` (empty: unknown).
 pub fn restore_owned_formals_forwarded_to_owned_callees(
     registry: &mut SignatureRegistry,
     programs: &[&Program],
+    module_paths: &[Vec<String>],
 ) {
     restore_owned_formals_forwarded_to_owned_callees_with_cache(
         registry,
         programs,
-        &HardOwnedCache::memoizing(),
+        &BarePassContext::memoizing_in_modules(module_paths),
     );
 }
 
@@ -28,7 +30,7 @@ pub fn restore_owned_formals_forwarded_to_owned_callees(
 pub(super) fn restore_owned_formals_forwarded_to_owned_callees_with_cache(
     registry: &mut SignatureRegistry,
     programs: &[&Program],
-    cache: &HardOwnedCache,
+    cache: &BarePassContext,
 ) {
     let keys: Vec<String> = registry.signatures.keys().cloned().collect();
     for key in keys {
@@ -45,7 +47,8 @@ pub(super) fn restore_owned_formals_forwarded_to_owned_callees_with_cache(
             ) {
                 continue;
             }
-            let Some((param_name, body)) = find_function_body_for_registry_key(programs, &key, idx)
+            let Some((param_name, body)) =
+                find_function_body_for_registry_key(programs, &key, idx, cache)
             else {
                 continue;
             };
@@ -196,49 +199,43 @@ pub(super) fn programs_declare_pub_free_fn_owned_custom_formal_at(
     callee_key: &str,
     param_idx: usize,
     copy_types: &std::collections::HashSet<String>,
+    ctx: &BarePassContext,
 ) -> bool {
     if registry_key_is_type_qualified_method(callee_key) {
         return false;
     }
-    programs.iter().any(|program| {
-        program.items.iter().any(|item| {
-            let Item::Function { decl, .. } = item else {
-                return false;
-            };
-            if !registry_key_simple_name_is(callee_key, &decl.name) {
-                return false;
-            }
-            if !decl.is_pub || decl.parent_type.is_some() {
-                return false;
-            }
-            non_self_param(&decl.parameters, param_idx).is_some_and(|p| {
+    super::free_fn_named_satisfies(programs, callee_key, ctx, |decl| {
+        decl.is_pub
+            && decl.parent_type.is_none()
+            && non_self_param(&decl.parameters, param_idx).is_some_and(|p| {
                 matches!(&p.type_, Type::Custom(name)
                     if !crate::codegen::rust::types::is_windjammer_text_type(&p.type_)
                         && !is_copy_formal_name(name, copy_types))
             })
-        })
     })
 }
 
 // `pub fn` module APIs with owned `Vec` / non-Copy `Custom` formals stay
 /// owned in the global registry (product decode_startup / live_publishable).
+/// `module_paths[i]` is the module path of `programs[i]` (empty: unknown).
 pub fn restore_pub_owned_non_copy_api_formals(
     registry: &mut SignatureRegistry,
     programs: &[&Program],
+    module_paths: &[Vec<String>],
 ) {
     restore_pub_owned_non_copy_api_formals_with_cache(
         registry,
         programs,
-        &HardOwnedCache::uncached(),
+        &BarePassContext::uncached_in_modules(module_paths),
     );
 }
 
 pub(super) fn restore_pub_owned_non_copy_api_formals_with_cache(
     registry: &mut SignatureRegistry,
     programs: &[&Program],
-    cache: &HardOwnedCache,
+    cache: &BarePassContext,
 ) {
-    let lookup = ProgramLookup::build(programs);
+    let lookup = ProgramLookup::build(programs, cache);
     let keys: Vec<String> = registry.signatures.keys().cloned().collect();
     for key in keys {
         let Some(sig) = registry.get_signature(&key).cloned() else {
