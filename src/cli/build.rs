@@ -2,9 +2,12 @@
 //
 // This command compiles Windjammer source files to Rust.
 
+use super::build_caps::{self, Flavor};
+use crate::check::Program;
+use crate::compiler_config::CompilerConfig;
 use anyhow::Result;
 use colored::*;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `--metadata NAME=PATH` is repeatable; one flag may also list `NAME=PATH,NAME=PATH`.
 /// Malformed entries and paths that do not exist are errors (they used to be dropped silently).
@@ -43,14 +46,55 @@ fn follow_lock(path: &Path, strict: bool) -> Result<()> {
     }
 }
 
-/// The compiler configuration of a build of `path`: `config` plus what the project's effects decide (ADR-0021).
+/// The compiler configuration of a build of `path`: `config` plus how its entry names modules and what the project's
+/// effects decide (ADR-0021).
 /// Shared with the in-process generator of the predictions (`cli::widths_gate`), which must build as `wj build` does.
-pub(crate) fn with_project_facts(config: crate::compiler_config::CompilerConfig, path: &Path, library: bool) -> Result<crate::compiler_config::CompilerConfig> {
-    // ADR-0021: capability findings stop the build; the generated main installs the grant only when needed
-    let config = config.with_capability_install(super::build_caps::prepare(path, library)?);
-    // ADR-0021 E4b: the calls of `durable fn`s that are journaled steps
-    let (steps, reads) = crate::check::durable_sites::discover_split(path).map_err(anyhow::Error::msg)?;
-    Ok(config.with_durable_steps(steps).with_durable_read_steps(reads))
+pub(crate) fn with_project_facts(
+    config: CompilerConfig,
+    path: &Path,
+    library: bool,
+) -> Result<CompilerConfig> {
+    Ok(ProjectFacts::of(&Program::at(path)?, path, library)?.configure(config))
+}
+
+/// What a build of a program takes from how its entry names modules and from its effects (ADR-0021).
+struct ProjectFacts {
+    /// A file built alone: the `use crate::name` paths of the entry name its sibling modules.
+    entry_names_siblings: bool,
+    /// The grant the generated `main` installs, only when needed.
+    grant: Option<crate::ir::effect_facts::Grant>,
+    /// E4b: the calls of `durable fn`s that are journaled steps, and among them the ones that only read.
+    durable: (DurableSites, DurableSites),
+}
+
+type DurableSites = Vec<(PathBuf, usize, usize)>;
+
+impl ProjectFacts {
+    /// The facts of `program`, the program at `path`; capability findings are errors.
+    fn of(program: &Program, path: &Path, library: bool) -> Result<Self> {
+        let grant = build_caps::prepare(program, path, library)?;
+        Ok(Self {
+            entry_names_siblings: path.is_file() && !library,
+            grant,
+            durable: crate::check::durable_sites::discover_split(program, path)
+                .map_err(anyhow::Error::msg)?,
+        })
+    }
+
+    fn install(&self, flavor: Flavor) -> Option<String> {
+        self.grant
+            .as_ref()
+            .map(|g| build_caps::install_statement(g, flavor))
+    }
+
+    fn configure(&self, config: CompilerConfig) -> CompilerConfig {
+        let (steps, reads) = self.durable.clone();
+        config
+            .with_entry_use_paths_name_sibling_modules(self.entry_names_siblings)
+            .with_capability_install(self.install(Flavor::Rust))
+            .with_durable_steps(steps)
+            .with_durable_read_steps(reads)
+    }
 }
 
 /// Build options for JavaScript target
@@ -91,7 +135,6 @@ pub fn execute(
     let config = crate::compiler_config::CompilerConfig::from_env()
         .with_shadow_validate_strict(ir_shadow_validate)
         .with_skip_cargo_toml_generation(no_generate_cargo_toml)
-        .with_entry_use_paths_name_sibling_modules(path.is_file() && !library)
         .with_unchecked_arithmetic(options.unchecked_arithmetic)
         .with_emit_source_maps(options.source_maps || check)
         .with_mem_report(options.mem_report);
@@ -102,6 +145,10 @@ pub fn execute(
         if !path.exists() {
             anyhow::bail!("path not found: {}", path.display());
         }
+        // WJ0221: a Cargo link the wj.toml does not declare is refused here as in `wj check` and the interpreter
+        if let Some(root) = crate::module_system::project::find_manifest_dir(path) {
+            crate::package::cargo_edges::check(&root).map_err(|e| anyhow::anyhow!(e))?;
+        }
         // ADR-0026: Rust crates without a hand-written surface get a generated one in .wj-cache (one note line each)
         if let Some(root) = crate::module_system::project::find_manifest_dir(path) {
             for note in crate::package::rust_surface_gen::cache::ensure(&root, Some(output_dir), crate::toolchain::install::cargo_home().as_deref()) {
@@ -110,12 +157,18 @@ pub fn execute(
                 }
             }
         }
-        // the error checks of every file of the program, the list `wj test` stops on too
-        crate::check::build_gates::stop(&crate::check::Program::at(path)?, &mut |text| {
-            crate::neprintln!("{text}")
-        })?;
-        follow_lock(path, options.locked)?;
-        let config = with_project_facts(config, path, library)?;
+        // everything that can stop the build before generation reads one parse, freed before the pipeline parses for itself
+        let facts = {
+            let program = Program::at(path)?;
+            // the error checks of every file of the program, the list `wj test` stops on too
+            crate::check::build_gates::stop(&program, enable_lint, &mut |text| {
+                crate::neprintln!("{text}")
+            })?;
+            follow_lock(path, options.locked)?;
+            ProjectFacts::of(&program, path, library)?
+        };
+        let config = facts.configure(config);
+        report.phase("pre-build checks");
 
         if target_str.eq_ignore_ascii_case("rust") {
             if let Some(root) = crate::module_system::project::find_manifest_dir(path) {
@@ -152,12 +205,16 @@ pub fn execute(
                 use crate::codegen::backend::{CodegenConfig, Target};
                 let target: Target = target_str.parse().map_err(|e: String| anyhow::anyhow!(e))?;
                 // ADR-0021: capability findings stop the build; the program installs its grant only when needed
-                let flavor = if target == Target::Go { super::build_caps::Flavor::Go } else { super::build_caps::Flavor::JavaScript };
+                let flavor = if target == Target::Go {
+                    Flavor::Go
+                } else {
+                    Flavor::JavaScript
+                };
                 let config = CodegenConfig {
                     target,
                     output_dir: output_dir.to_path_buf(),
                     tree_shake: options.tree_shake,
-                    capability_install: super::build_caps::prepare_for(path, library, flavor)?,
+                    capability_install: facts.install(flavor),
                     ..Default::default()
                 };
                 return build_portable(path, &config, options.source_maps);
@@ -316,7 +373,8 @@ fn build_portable(path: &Path, config: &crate::codegen::backend::CodegenConfig, 
     let file = portable_source(path)?;
     let source = fs::read_to_string(&file)?;
     let (parser, program) = crate::compiler::parse_wj_source(&file, &source)?;
-    crate::compiler::emit_parser_warnings(&parser)?;
+    let program = crate::resolve::by_std_path(program);
+    crate::compiler::emit_parser_warnings(parser.warnings())?;
     let output = crate::codegen::generate(&program, config.target, Some(config.clone()))?;
 
     fs::create_dir_all(&config.output_dir)?;

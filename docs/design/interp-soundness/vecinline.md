@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 5457283f4156
+last_verified: e22275a7c67b
 ---
 # perf-jit-vec-inline: invalidation argument (written before the change)
 
@@ -26,7 +26,7 @@ pointer to the old buffer because all views were cleared before it.
 `Ctx::views` (`View{key, ptr, len}`, by `slot % 4`) already lets machine code STORE into a packed vector without a call;
 `index_set` fills it after `Rc::make_mut` (so the storage is unique). I add a read-only flavor:
 * Built by `index_get` after a successful direct packed read, only when the body is `Packed` with exactly the wanted
-  element type (bool / i64 / float: `view_elem`), AND uniquely owned (`Rc::strong_count == 1 && weak_count == 0`).
+  element type (bool, float, or an integer width the packing holds as an `i64`: `view_elem`), AND uniquely owned (`Rc::strong_count == 1 && weak_count == 0`).
   Key = `view_key(slot, type) | READ_VIEW`. A store view of the same slot/type already in the bucket is kept (it is
   unique and written through, so it serves reads).
 * Inline read (`view_load`): `(key & !READ_VIEW) == view_key(slot, type)` AND `(unsigned) i < len`; else call the

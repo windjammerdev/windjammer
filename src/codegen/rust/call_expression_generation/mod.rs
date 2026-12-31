@@ -15,7 +15,7 @@ mod trait_call_generation;
 
 use crate::parser::*;
 
-use super::{ast_utilities, CodeGenerator};
+use super::CodeGenerator;
 
 impl<'ast> CodeGenerator<'ast> {
     /// Generate code for a function call expression
@@ -43,9 +43,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
             // `(h.run)(x)`: the field holds a callable and the struct declares no method `run`
             if self.calls_callable_field(call_obj, call_method) {
-                let obj = self.generate_expression(call_obj);
-                let args: Vec<String> = arguments.iter().map(|(_, a)| self.generate_expression(a)).collect();
-                return format!("({obj}.{call_method})({})", args.join(", "));
+                return self.callable_field_call(call_obj, call_method, arguments);
             }
             return trait_call_generation::generate_call_on_field_access(
                 self,
@@ -55,15 +53,19 @@ impl<'ast> CodeGenerator<'ast> {
             );
         }
 
-        let func_name = ast_utilities::extract_function_name(function);
+        let func_name = self.callee_link_name(function);
         // `ffi::f(..)` naming the extern `f` of a child module (`ffi/api.wj`) is the call `ffi::api::f(..)`: every
         // later lookup reads that declaration (its `string` parameters are `FfiString` at the boundary).
-        let func_name = self.child_module_extern_path(&func_name).unwrap_or(func_name);
+        let func_name = self
+            .child_module_extern_path(&func_name)
+            .unwrap_or(func_name);
 
-        if let Some(done) =
-            stdlib_call_generation::try_early_stdio_and_test_dispatch(self, function, arguments)
-        {
-            return done;
+        if !self.calls_local_value(function) {
+            if let Some(done) =
+                stdlib_call_generation::try_early_stdio_and_test_dispatch(self, function, arguments)
+            {
+                return done;
+            }
         }
 
         function_call_generation::generate_plain_function_call(

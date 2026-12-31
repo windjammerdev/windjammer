@@ -15,6 +15,9 @@
 #[path = "common/hash_iteration_lint.rs"]
 mod hash_iteration_lint;
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -71,7 +74,7 @@ fn hash_tree(dir: &Path, base: &Path, scratch: &str, out: &mut BTreeMap<String, 
             let text = String::from_utf8_lossy(&text).replace(base.to_str().unwrap(), "<OUT>").replace(scratch, "<TMP>");
             let text = mask_crate_identity(&text);
             let h = text.bytes().fold(1469598103934665603u64, |h, b| (h ^ b as u64).wrapping_mul(1099511628211));
-            out.insert(p.strip_prefix(base).unwrap().to_string_lossy().into_owned(), h);
+            out.insert(rel_key(p.strip_prefix(base).unwrap()), h);
         }
     }
 }
@@ -149,7 +152,7 @@ fn every_build_is_byte_identical_across_runs_and_thread_counts() {
                         for t in targets {
                             let r: Vec<_> = (0..runs).map(|i| build_once(f, t, [1, 4, 2, 8, 3, 16][i % 6])).collect();
                             if let Some(d) = divergence(&r) {
-                                let rel = f.strip_prefix(root()).unwrap().to_string_lossy().into_owned();
+                                let rel = rel_key(f.strip_prefix(root()).unwrap());
                                 found.push((format!("{rel} [{t}]"), d));
                             }
                         }
@@ -221,6 +224,23 @@ fn hash_iteration_in_codegen_paths_only_shrinks() {
 }
 
 // --- self-tests -------------------------------------------------------------------------------
+
+/// Fields declared in `parent.rs` and iterated in `parent/child.rs` count (a module split must not blind the lint).
+/// Must-fail: in `measure_sources`, delete the line `extra.extend(names.iter().cloned());` inside the `while let` ancestor loop.
+#[test]
+fn selftest_lint_child_module_inherits_parent_hash_fields() {
+    let parent = "use std::collections::HashMap;\npub struct Reg {\n    pub entries: HashMap<String, u32>,\n}\n";
+    let child = "impl Reg {\n    fn dump(&self, out: &mut String) {\n        for (k, _) in &self.entries { out.push_str(k); }\n    }\n}\n";
+    let mut srcs: BTreeMap<String, String> = BTreeMap::new();
+    srcs.insert("src/analyzer/parent.rs".into(), parent.into());
+    srcs.insert("src/analyzer/parent/child.rs".into(), child.into());
+    srcs.insert("src/analyzer/parent/deep/leaf.rs".into(), child.into());
+    srcs.insert("src/analyzer/other/unrelated.rs".into(), child.into());
+    let got = hash_iteration_lint::measure_sources(&srcs);
+    assert_eq!(got.get("src/analyzer/parent/child.rs"), Some(&1), "{got:?}");
+    assert_eq!(got.get("src/analyzer/parent/deep/leaf.rs"), Some(&1), "{got:?}");
+    assert_eq!(got.get("src/analyzer/other/unrelated.rs"), None, "fields must not leak to unrelated modules: {got:?}");
+}
 
 #[test]
 fn selftest_divergence_detects_differing_output() {

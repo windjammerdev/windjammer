@@ -49,7 +49,7 @@ impl<'ast> CodeGenerator<'ast> {
             .all(|(a, b)| a.name == b.name)
     }
 
-    pub(super) fn generate_struct(&mut self, s: &StructDecl) -> String {
+    pub(super) fn generate_struct(&mut self, s: &StructDecl<'ast>) -> String {
         let mut output = String::new();
         let mut derives_deserialize = false;
 
@@ -103,9 +103,7 @@ impl<'ast> CodeGenerator<'ast> {
                     let args: Vec<String> = decorator
                         .arguments
                         .iter()
-                        .map(|(key, expr)| {
-                            format!("{} = {}", key, self.generate_expression_immut(expr))
-                        })
+                        .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
                         .collect();
                     output.push_str(&args.join(", "));
                     output.push_str(")]\n");
@@ -134,13 +132,8 @@ impl<'ast> CodeGenerator<'ast> {
                 };
 
                 if !traits.is_empty() {
-                    output.push_str(&format!("#[derive({})]\n", traits.join(", ")));
-                    derives_deserialize |= traits.iter().any(|t| t == "Deserialize");
-
-                    // Track if this struct has PartialEq for enum derive inference
-                    if traits.iter().any(|t| t == "PartialEq") {
-                        // Note: partial_eq_types is already populated in pre-pass, no need to insert here
-                    }
+                    output.push_str(&self.derive_attribute(&traits));
+                    derives_deserialize |= DerivableTrait::Deserialize.listed_in(&traits);
                 }
             } else if decorator.is(DecoratorKind::Derive) {
                 // Special handling for @derive decorator - generates #[derive(Trait1, Trait2)]
@@ -153,8 +146,8 @@ impl<'ast> CodeGenerator<'ast> {
                         DerivableTrait::Copy.remove_from(&mut inferred);
                     }
                     let merged = CodeGenerator::merge_standard_derive_traits(traits, inferred);
-                    output.push_str(&format!("#[derive({})]\n", merged.join(", ")));
-                    derives_deserialize |= merged.iter().any(|t| t == "Deserialize");
+                    output.push_str(&self.derive_attribute(&merged));
+                    derives_deserialize |= DerivableTrait::Deserialize.listed_in(&merged);
 
                     if DerivableTrait::Copy.listed_in(&merged) {
                         self.copy_types_registry.insert(s.name.clone());
@@ -173,9 +166,7 @@ impl<'ast> CodeGenerator<'ast> {
                     let args: Vec<String> = decorator
                         .arguments
                         .iter()
-                        .map(|(key, expr)| {
-                            format!("{} = {}", key, self.generate_expression_immut(expr))
-                        })
+                        .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
                         .collect();
                     output.push_str(&args.join(", "));
                     output.push_str(")]\n");
@@ -193,8 +184,8 @@ impl<'ast> CodeGenerator<'ast> {
         if !has_derive_decorator {
             let inferred_traits = self.infer_derivable_traits(s);
             if !inferred_traits.is_empty() {
-                output.push_str(&format!("#[derive({})]\n", inferred_traits.join(", ")));
-                derives_deserialize |= inferred_traits.iter().any(|t| t == "Deserialize");
+                output.push_str(&self.derive_attribute(&inferred_traits));
+                derives_deserialize |= DerivableTrait::Deserialize.listed_in(&inferred_traits);
 
                 // TDD FIX: Register this struct as Copy if it was inferred
                 // This allows other structs to know this type is Copy when checking their fields
@@ -225,7 +216,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Add where clause if present
-        output.push_str(&codegen_helpers::format_where_clause(&s.where_clause));
+        output.push_str(&self.where_clause_to_rust(&s.where_clause));
 
         // Check for tuple struct: struct Name(T1, T2);
         if let Some(tuple_types) = &s.tuple_fields {
@@ -275,22 +266,19 @@ impl<'ast> CodeGenerator<'ast> {
                             match key.as_str() {
                                 "short" => {
                                     // short takes a character literal
-                                    format!("short = {}", self.generate_expression_immut(expr))
+                                    format!("short = {}", self.generate_initializer(expr))
                                 }
                                 "long" => {
                                     // long takes a string literal
-                                    format!("long = {}", self.generate_expression_immut(expr))
+                                    format!("long = {}", self.generate_initializer(expr))
                                 }
                                 "default_value" => {
-                                    format!(
-                                        "default_value = {}",
-                                        self.generate_expression_immut(expr)
-                                    )
+                                    format!("default_value = {}", self.generate_initializer(expr))
                                 }
                                 "help" => {
-                                    format!("help = {}", self.generate_expression_immut(expr))
+                                    format!("help = {}", self.generate_initializer(expr))
                                 }
-                                _ => format!("{} = {}", key, self.generate_expression_immut(expr)),
+                                _ => format!("{} = {}", key, self.generate_initializer(expr)),
                             }
                         })
                         .collect();
@@ -302,9 +290,7 @@ impl<'ast> CodeGenerator<'ast> {
                     let args: Vec<String> = decorator
                         .arguments
                         .iter()
-                        .map(|(key, expr)| {
-                            format!("{} = {}", key, self.generate_expression_immut(expr))
-                        })
+                        .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
                         .collect();
                     output.push_str(&args.join(", "));
                     output.push_str(")]\n");
@@ -340,7 +326,7 @@ impl<'ast> CodeGenerator<'ast> {
                 .all(|f| Self::is_gpu_serializable_type(&f.field_type))
             && !self.method_exists_on_type_name(&s.name, "to_bytes")
         {
-            output.push_str(&Self::generate_to_bytes_impl(s));
+            output.push_str(&self.generate_to_bytes_impl(s));
         }
 
         output
@@ -360,10 +346,11 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// Generates an impl block with `to_bytes(&self) -> Vec<u8>` for GPU-serializable structs.
-    fn generate_to_bytes_impl(s: &StructDecl) -> String {
+    fn generate_to_bytes_impl(&self, s: &StructDecl) -> String {
         let mut out = String::new();
         out.push_str(&format!("\nimpl {} {{\n", s.name));
-        out.push_str("    pub fn to_bytes(&self) -> Vec<u8> {\n");
+        let vec = self.built_in_type_path("Vec");
+        out.push_str(&format!("    pub fn to_bytes(&self) -> {vec}<u8> {{\n"));
 
         // Calculate total byte size for capacity hint
         let cap = s
@@ -372,8 +359,7 @@ impl<'ast> CodeGenerator<'ast> {
             .map(|f| Self::byte_size_of_type(&f.field_type))
             .sum::<usize>();
         out.push_str(&format!(
-            "        let mut __bytes = Vec::with_capacity({});\n",
-            cap
+            "        let mut __bytes = {vec}::with_capacity({cap});\n"
         ));
 
         for field in &s.fields {
@@ -455,6 +441,29 @@ impl<'ast> CodeGenerator<'ast> {
         .to_string()
     }
 
+    /// The Rust text of an impl's target type: the head as `rust_impl_target_name` maps it, and the parsed type
+    /// arguments (`Reg<int, Map<string, int>>`) rendered by the same mapper as every other type.
+    pub(super) fn rust_impl_target(&self, impl_block: &ImplBlock) -> String {
+        if impl_block.target_type_args.is_empty() {
+            return self.spell_std_item(&Self::rust_impl_target_name(&impl_block.type_name));
+        }
+        let head = impl_block
+            .type_name
+            .split('<')
+            .next()
+            .unwrap_or(&impl_block.type_name);
+        let args: Vec<String> = impl_block
+            .target_type_args
+            .iter()
+            .map(|t| self.type_to_rust(t))
+            .collect();
+        format!(
+            "{}<{}>",
+            self.spell_std_item(&Self::rust_impl_target_name(head)),
+            args.join(", ")
+        )
+    }
+
     pub(super) fn generate_enum(&mut self, e: &EnumDecl) -> String {
         let mut output = String::new();
 
@@ -466,12 +475,15 @@ impl<'ast> CodeGenerator<'ast> {
         // All enums get Clone, Debug by default
         // Only add PartialEq if ALL variants support it
         // Unit-only enums (no data) also get Copy
-        let mut traits = vec!["Clone".to_string(), "Debug".to_string()];
+        let mut traits = vec![
+            DerivableTrait::Clone.name().to_string(),
+            DerivableTrait::Debug.name().to_string(),
+        ];
 
         // Check if all variants support PartialEq
         let all_variants_partial_eq = self.all_enum_variants_are_partial_eq(&e.variants);
         if all_variants_partial_eq {
-            traits.push("PartialEq".to_string());
+            DerivableTrait::PartialEq.push_onto(&mut traits);
         }
 
         // WINDJAMMER PHILOSOPHY: Auto-derive Copy for enums when ALL variant fields are Copy types.
@@ -484,8 +496,8 @@ impl<'ast> CodeGenerator<'ast> {
             self.copy_types_registry.insert(e.name.clone());
         }
         if self.enum_is_serde_derivable(e) {
-            traits.push("Serialize".to_string());
-            traits.push("Deserialize".to_string());
+            DerivableTrait::Serialize.push_onto(&mut traits);
+            DerivableTrait::Deserialize.push_onto(&mut traits);
         }
         // Traits the user listed in `@derive(..)` (`Eq`, `PartialOrd`, `Ord`, `Hash`, ..) are honored too;
         // without them `a < b` on a `@derive(PartialOrd)` enum compiled to E0369 while the interpreter ran it.
@@ -501,7 +513,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         if !traits.is_empty() {
-            output.push_str(&format!("#[derive({})]\n", traits.join(", ")));
+            output.push_str(&self.derive_attribute(&traits));
         }
 
         let pub_prefix = if e.is_pub { "pub " } else { "" };
@@ -597,7 +609,14 @@ impl<'ast> CodeGenerator<'ast> {
         // Generate supertraits: trait Manager: Employee + Person
         if !trait_decl.supertraits.is_empty() {
             output.push_str(": ");
-            output.push_str(&trait_decl.supertraits.join(" + "));
+            output.push_str(
+                &trait_decl
+                    .supertraits
+                    .iter()
+                    .map(|t| self.bound_to_rust(t))
+                    .collect::<Vec<_>>()
+                    .join(" + "),
+            );
         }
 
         output.push_str(" {\n");
@@ -880,7 +899,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         if let Some(trait_name) = &impl_block.trait_name {
             // Trait implementation: impl<T> Trait<TypeArgs> for Type<T>
-            output.push_str(trait_name);
+            output.push_str(&self.trait_to_rust(trait_name));
 
             // Generate trait type arguments if present: From<int> -> From<i64>
             if let Some(type_args) = &impl_block.trait_type_args {
@@ -891,15 +910,15 @@ impl<'ast> CodeGenerator<'ast> {
                 output.push('>');
             }
 
-            output.push_str(&format!(" for {}", Self::rust_impl_target_name(&impl_block.type_name)));
+            output.push_str(&format!(" for {}", self.rust_impl_target(impl_block)));
         } else {
             // Inherent implementation: impl<T> Type<T>
-            output.push_str(&Self::rust_impl_target_name(&impl_block.type_name));
+            output.push_str(&self.rust_impl_target(impl_block));
         }
 
         // Generic impl header type params (for per-method where clauses).
         let merged_where = impl_block.where_clause.clone();
-        let where_text = codegen_helpers::format_where_clause(&merged_where);
+        let where_text = self.where_clause_to_rust(&merged_where);
         output.push_str(&where_text);
 
         output.push_str(" {\n");
@@ -917,7 +936,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        let inferred_output = Self::inferred_operator_output(impl_block).map(|ret| format!("type Output = {};\n", self.type_to_rust(ret)));
+        let inferred_output = self.inferred_operator_output(impl_block);
         if let Some(decl) = &inferred_output {
             output.push_str(&self.indent());
             output.push_str(decl);
@@ -1091,8 +1110,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        self.current_impl_generic_type_params =
-            codegen_helpers::impl_block_type_param_names(impl_block);
+        self.note_impl_type_params(impl_block);
 
         for func in &impl_block.functions {
             self.register_impl_ast_method_formals(&impl_block.type_name, func);
@@ -1517,6 +1535,19 @@ impl<'ast> CodeGenerator<'ast> {
 }
 
 impl<'ast> CodeGenerator<'ast> {
+    /// The current `impl` block's type parameters and the bounds it declares itself (`impl<T: Eq> ..`, its `where`
+    /// clause): what a method's inferred bounds are checked against. Overwritten at the next `impl`; read only while
+    /// `current_impl_generic_type_params` is not empty, which is cleared when the block ends.
+    fn note_impl_type_params(&mut self, impl_block: &ImplBlock<'_>) {
+        self.current_impl_generic_type_params = codegen_helpers::impl_block_type_param_names(impl_block);
+        self.current_impl_declared_bounds = impl_block
+            .type_params
+            .iter()
+            .map(|p| (p.name.clone(), p.bounds.clone()))
+            .chain(impl_block.where_clause.iter().cloned())
+            .collect();
+    }
+
     /// `#[..]` attributes for an impl block's decorators (Windjammer decorators mapped to Rust attributes).
     fn impl_decorator_attributes(&mut self, impl_block: &ImplBlock<'ast>) -> String {
         let mut output = String::new();
@@ -1529,9 +1560,7 @@ impl<'ast> CodeGenerator<'ast> {
                 let args: Vec<String> = decorator
                     .arguments
                     .iter()
-                    .map(|(key, expr)| {
-                        format!("{} = {}", key, self.generate_expression_immut(expr))
-                    })
+                    .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
                     .collect();
                 output.push_str(&args.join(", "));
                 output.push_str(")]\n");
@@ -1543,30 +1572,54 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// An operator impl (`impl Add for V`) that omits `type Output` takes the declared return type of its one
     /// operator method: the trait declares `Output` as that method's result, so the signature is the declaration.
-    fn inferred_operator_output<'a>(impl_block: &'a ImplBlock<'ast>) -> Option<&'a Type> {
+    fn inferred_operator_output(&self, impl_block: &ImplBlock<'ast>) -> Option<String> {
         impl_block
             .trait_name
             .as_deref()
-            .filter(|t| crate::type_classification::is_consuming_operator_trait(t))
-            .filter(|_| !impl_block.associated_types.iter().any(|a| crate::type_classification::is_operator_output_type(&a.name)))
+            .filter(|t| {
+                self.builtin_trait(t)
+                    .is_some_and(|t| t.is_consuming_operator())
+            })
+            .filter(|_| {
+                !impl_block
+                    .associated_types
+                    .iter()
+                    .any(|a| crate::type_classification::is_operator_output_type(&a.name))
+            })
             .and(match impl_block.functions.as_slice() {
                 [only] => only.return_type.as_ref(),
                 _ => None,
             })
+            .map(|ret| format!("type Output = {};\n", self.type_to_rust(ret)))
     }
 
     /// `self.clone()` (written, or inserted where `self` is reused) clones `Self<T>`, whose derived `Clone` needs
     /// `T: Clone`: an impl whose parameters do not state it gets it, so the Rust output type-checks.
-    fn add_clone_bound_for_self_clones(&self, output: &mut String, impl_block: &ImplBlock<'ast>, header_start: usize) {
+    fn add_clone_bound_for_self_clones(
+        &self,
+        output: &mut String,
+        impl_block: &ImplBlock<'ast>,
+        header_start: usize,
+    ) {
         if !impl_block.type_params.is_empty() && output.contains("self.clone()") {
-            let missing = |p: &crate::parser::TypeParam| !p.bounds.iter().any(|b| crate::type_classification::is_clone_bound(b));
+            let missing = |p: &crate::parser::TypeParam| {
+                !p.bounds
+                    .iter()
+                    .any(|b| self.builtin_trait(b) == Some(DerivableTrait::Clone))
+            };
             if impl_block.type_params.iter().any(missing) {
                 let mut with_clone = impl_block.type_params.clone();
                 for p in with_clone.iter_mut().filter(|p| missing(p)) {
-                    p.bounds.push("Clone".to_string());
+                    p.bounds
+                        .push(self.std_bound(DerivableTrait::Clone).to_string());
                 }
-                let (old_tp, new_tp) = (self.format_type_params(&impl_block.type_params), self.format_type_params(&with_clone));
-                let header_end = output[header_start..].find(" {\n").map_or(header_start, |i| header_start + i);
+                let (old_tp, new_tp) = (
+                    self.format_type_params(&impl_block.type_params),
+                    self.format_type_params(&with_clone),
+                );
+                let header_end = output[header_start..]
+                    .find(" {\n")
+                    .map_or(header_start, |i| header_start + i);
                 let header = output[header_start..header_end].replacen(&old_tp, &new_tp, 1);
                 output.replace_range(header_start..header_end, &header);
             }

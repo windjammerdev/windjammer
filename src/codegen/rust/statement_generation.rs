@@ -15,11 +15,11 @@ use super::self_analysis;
 use super::string_analysis;
 
 /// Result of looking ahead to detect Option field take/replace patterns.
-enum OptionFieldPattern {
+enum OptionFieldPattern<'ast> {
     /// Next statement is `self.field = None` — fold into `.take()`
     ClearToNone(usize),
     /// Next statement is `self.field = Some(expr)` — fold into `.replace(expr)`
-    ReplaceWith(usize, String),
+    ReplaceWith(usize, &'ast Expression<'ast>),
     /// No recognizable pattern
     None,
 }
@@ -154,7 +154,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
             Type::Custom(name) if self.struct_fields_include_wj_int(name) => Type::Int,
             Type::Tuple(elems) => {
-                if elems.iter().any(|e| self.type_contains_wj_int_width(e)) {
+                if self.type_holds_wj_int(ret_ty) == Some(true) {
                     Type::Int
                 } else if elems.iter().any(|e| {
                     matches!(Self::peel_option_result_payload(e), Type::Int32)
@@ -195,46 +195,9 @@ impl<'ast> CodeGenerator<'ast> {
             Type::Custom(n) if matches!(n.as_str(), "int" | "i64" | "u64" | "usize" | "isize") => {
                 false
             }
-            Type::Custom(n) if self.struct_fields_include_wj_int(n) => false,
-            Type::Custom(n) if self.type_contains_wj_int_width(&Type::Custom(n.clone())) => false,
-            // `(Once, SharedInt)` / `(int, int)` / `(Pool, bool)` — do not force i32
-            // literals into i64 SharedInt / channel payloads (wj-sync Counter graduation).
-            // Empty tuples stay unit-like (prefer i32 builder demotion).
-            Type::Tuple(elems) => {
-                elems.is_empty() || !elems.iter().any(|t| self.type_contains_wj_int_width(t))
-            }
-            // `Vec<int>` / `HashMap<…, int>` channel/pool payloads — keep i64 peers
-            // (`pool_run_double` → `v * 2` not `v * 2_i32`).
-            Type::Vec(inner) | Type::Array(inner, _) => !self.type_contains_wj_int_width(inner),
-            Type::Parameterized(name, args)
-                if matches!(
-                    name.as_str(),
-                    "Vec" | "HashMap" | "BTreeMap" | "HashSet" | "BTreeSet"
-                ) && args.iter().any(|a| self.type_contains_wj_int_width(a)) =>
-            {
-                false
-            }
-            _ => true,
-        }
-    }
-
-    /// True when `t` is WJ `int`/`i64` or a struct/tuple/collection carrying that width.
-    fn type_contains_wj_int_width(&self, t: &Type) -> bool {
-        match Self::peel_option_result_payload(t) {
-            Type::Int => true,
-            Type::Custom(n)
-                if matches!(
-                    n.as_str(),
-                    "int" | "i64" | "SharedInt" | "Counter" | "AtomicI64"
-                ) =>
-            {
-                true
-            }
-            Type::Custom(n) if self.struct_fields_include_wj_int(n) => true,
-            Type::Tuple(elems) => elems.iter().any(|e| self.type_contains_wj_int_width(e)),
-            Type::Vec(inner) | Type::Array(inner, _) => self.type_contains_wj_int_width(inner),
-            Type::Parameterized(_, args) => args.iter().any(|a| self.type_contains_wj_int_width(a)),
-            _ => false,
+            // `(Once, Tally)`, `Vec<int>`, `struct Meter { inner: AtomicI64 }`: a number beside a value that holds an
+            // `int` stays one. A return type this file has no declaration of is not taken for an i32 builder either.
+            other => self.type_holds_wj_int(other) == Some(false),
         }
     }
 
@@ -718,13 +681,7 @@ impl<'ast> CodeGenerator<'ast> {
                 else_block,
                 ..
             } => self.generate_if_statement(condition, then_block, else_block),
-            Statement::Match { value, arms, .. } => {
-                let generated = self.generate_match_statement(value, arms);
-                // if-without-else / loop bodies are void (`()`). A value-producing
-                // `match` that unifies with the function return type must be an
-                // explicit `return match` (E0308 otherwise — wj-todo-cli edit branch).
-                self.maybe_return_value_match_in_void_block(generated, arms)
-            }
+            Statement::Match { value, arms, .. } => self.generate_match_statement(value, arms),
             Statement::Loop { .. }
             | Statement::While { .. }
             | Statement::For { .. }
@@ -1011,7 +968,7 @@ impl<'ast> CodeGenerator<'ast> {
                     self.skip_block_indices.insert(next_idx);
                 }
                 OptionFieldPattern::ReplaceWith(next_idx, replacement) => {
-                    let replacement_str = replacement.to_string();
+                    let replacement_str = self.generate_initializer(replacement);
                     *value_str = format!("{}.replace({})", value_str, replacement_str);
                     self.skip_block_indices.insert(next_idx);
                 }
@@ -1237,7 +1194,7 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// Check if the next statement in the current block assigns None or Some(...)
     /// to the same field that was just read.
-    fn next_statement_option_pattern(&self, field_path: &str) -> OptionFieldPattern {
+    fn next_statement_option_pattern(&self, field_path: &str) -> OptionFieldPattern<'ast> {
         let next_idx = self.current_block_local_idx + 1;
         if next_idx >= self.current_function_body.len() {
             return OptionFieldPattern::None;
@@ -1256,8 +1213,8 @@ impl<'ast> CodeGenerator<'ast> {
                 }
                 if self.expression_is_none(value) {
                     OptionFieldPattern::ClearToNone(next_idx)
-                } else if let Some(inner) = self.expression_unwrap_some(value) {
-                    OptionFieldPattern::ReplaceWith(next_idx, inner.to_string())
+                } else if let Some(inner) = Self::unwrap_some_argument(value) {
+                    OptionFieldPattern::ReplaceWith(next_idx, inner)
                 } else {
                     OptionFieldPattern::None
                 }
@@ -1278,7 +1235,7 @@ impl<'ast> CodeGenerator<'ast> {
         )
     }
 
-    fn expression_unwrap_some(&self, expr: &Expression<'ast>) -> Option<String> {
+    fn unwrap_some_argument(expr: &'ast Expression<'ast>) -> Option<&'ast Expression<'ast>> {
         if let Expression::Call {
             function,
             arguments,
@@ -1287,8 +1244,7 @@ impl<'ast> CodeGenerator<'ast> {
         {
             if let Expression::Identifier { name, .. } = &**function {
                 if name == "Some" && arguments.len() == 1 {
-                    let inner_str = self.generate_expression_immut(arguments[0].1);
-                    return Some(inner_str);
+                    return Some(arguments[0].1);
                 }
             }
         }
@@ -1724,100 +1680,6 @@ impl<'ast> CodeGenerator<'ast> {
             }
             _ => false,
         }
-    }
-
-    /// Void blocks (`if` without `else`, loop bodies) must evaluate to `()`.
-    /// When a statement `match`/`if let` yields a non-unit value (typically the
-    /// function return type), emit `return match` / `return if let`.
-    fn maybe_return_value_match_in_void_block(
-        &self,
-        generated: String,
-        arms: &[crate::parser::MatchArm<'ast>],
-    ) -> String {
-        if !self.in_void_block || self.in_expression_context {
-            return generated;
-        }
-        let Some(ret_ty) = self.current_function_return_type.as_ref() else {
-            return generated;
-        };
-        // Empty-arm / statement-only matches already produce `()` — leave them alone.
-        let has_void_arm = arms.iter().any(|arm| {
-            matches!(
-                arm.body,
-                Expression::Block { statements, .. } if statements.is_empty()
-            )
-        });
-        if has_void_arm {
-            return generated;
-        }
-        // Only wrap when an arm clearly produces a non-unit value that unifies
-        // with the function return (or is an Ok/Err constructing a Result return).
-        let arms_yield_return = arms.iter().any(|arm| {
-            if let Some(arm_ty) = self.infer_expression_type(arm.body) {
-                return self.types_unify_for_return(&arm_ty, ret_ty);
-            }
-            match (arm.body, ret_ty) {
-                (
-                    Expression::Call {
-                        function: Expression::Identifier { name, .. },
-                        ..
-                    },
-                    Type::Result(_, _),
-                ) if name == "Ok"
-                    || name == "Err"
-                    || name.ends_with("::Ok")
-                    || name.ends_with("::Err") =>
-                {
-                    true
-                }
-                (
-                    Expression::Call {
-                        function: Expression::FieldAccess { field, .. },
-                        ..
-                    },
-                    Type::Result(_, _),
-                ) if field == "Ok" || field == "Err" => true,
-                _ => false,
-            }
-        });
-        if !arms_yield_return {
-            return generated;
-        }
-
-        // Prefix the match / if-let keyword (after any borrow-break `let`).
-        let keyword = if let Some(idx) = generated.find("if let ") {
-            idx
-        } else if let Some(idx) = generated.rfind("match ") {
-            idx
-        } else {
-            return generated;
-        };
-
-        let mut out = String::with_capacity(generated.len() + 8);
-        out.push_str(&generated[..keyword]);
-        out.push_str("return ");
-        out.push_str(&generated[keyword..]);
-        // `return match { ... };` needs a statement terminator.
-        if out.ends_with("}\n") {
-            out.insert(out.len() - 1, ';');
-        } else if out.ends_with('}') {
-            out.push(';');
-        }
-        out
-    }
-
-    fn types_unify_for_return(&self, arm_ty: &Type, ret_ty: &Type) -> bool {
-        if arm_ty == ret_ty {
-            return true;
-        }
-        matches!(
-            (arm_ty, ret_ty),
-            (Type::Result(_, _), Type::Result(_, _))
-                | (Type::Option(_), Type::Option(_))
-                | (Type::String, Type::String)
-                | (Type::Int, Type::Int | Type::Int32)
-                | (Type::Int32, Type::Int | Type::Int32)
-        )
     }
 
     /// `if let Some(x) = map.get_mut(k)` must match directly — borrow-break to owned

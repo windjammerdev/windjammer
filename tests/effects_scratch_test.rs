@@ -1,6 +1,9 @@
 //! `wj test --interpret` gives each run a private scratch directory (`env::temp_dir()`), granted for reading
 //! and writing; nothing else outside the project is, and env/network stay opt-in.
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::process::Command;
 
@@ -53,7 +56,7 @@ fn writing_elsewhere_in_system_temp_is_denied() {
     let other = std::env::temp_dir().join("wj-scratch-test-outside.txt");
     let (ok, out) = run_test(&format!(
         "use std::fs\n@test\nfn outside() {{\n    fs::write(\"{}\", \"x\").unwrap()\n}}\n",
-        other.display()
+        plain_paths::path_to_wj_string_literal(&other)
     ));
     assert!(!ok, "{out}");
     assert!(out.contains("fs.write"), "{out}");
@@ -73,14 +76,32 @@ fn env_stays_opt_in() {
 fn unsandboxed_interpreted_temp_dir_is_the_system_one_like_compiled() {
     let d = tempfile::tempdir().unwrap();
     let f = d.path().join("prog.wj");
-    fs::write(&f, "use std::env\nfn main() {\n    println(env::temp_dir())\n}\n").unwrap();
-    let o = Command::new(WJ).args(["run", "--interpret", "--allow", "console"]).arg(&f).current_dir(d.path()).env_remove("WJ_CAPS").output().unwrap();
-    let out = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    fs::write(
+        &f,
+        "use std::env\nfn main() {\n    println(env::temp_dir())\n}\n",
+    )
+    .unwrap();
+    let o = Command::new(WJ)
+        .args(["run", "--interpret", "--allow", "console"])
+        .arg(&f)
+        .current_dir(d.path())
+        .env_remove("WJ_CAPS")
+        .output()
+        .unwrap();
+    let out = format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
     assert!(o.status.success(), "{out}");
     // the system temp directory (where `tempfile` puts this test's own dir), not a `wj-scratch-` sandbox dir
     let got = String::from_utf8_lossy(&o.stdout).trim().to_string();
     // compared as paths (component-wise): `std::env::temp_dir()` keeps a trailing separator on Windows (`...\Temp\`)
     // and on macOS (`$TMPDIR` ends in `/`), while the tempdir's parent does not; both name the same directory
-    assert_eq!(std::path::Path::new(&got), d.path().parent().unwrap(), "{out}");
+    assert_eq!(
+        std::path::Path::new(&got),
+        d.path().parent().unwrap(),
+        "{out}"
+    );
     assert!(!got.contains("wj-scratch-"), "{got}");
 }

@@ -127,7 +127,7 @@ pub fn project_root(entry: &Path) -> PathBuf {
 }
 
 /// The directory of the nearest `wj.toml` at or above `start`.
-fn manifest_dir(start: &Path) -> Option<PathBuf> {
+pub(crate) fn manifest_dir(start: &Path) -> Option<PathBuf> {
     let mut cur = if start.is_dir() { Some(start) } else { start.parent() };
     while let Some(d) = cur {
         if d.join("wj.toml").is_file() {
@@ -136,6 +136,18 @@ fn manifest_dir(start: &Path) -> Option<PathBuf> {
         cur = d.parent();
     }
     None
+}
+
+/// `[run] working-directory` of the project of `entry` (the default when it has no manifest or no `[run]`).
+pub(crate) fn run_working_directory(
+    entry: &Path,
+) -> Result<crate::ir::effect_facts::WorkingDirectory, String> {
+    let Some(d) = manifest_dir(entry) else {
+        return Ok(Default::default());
+    };
+    let text = std::fs::read_to_string(d.join("wj.toml"))
+        .map_err(|e| format!("cannot read wj.toml: {e}"))?;
+    crate::ir::effect_facts::run_dir::from_manifest_text(&text)
 }
 
 /// What a run of `entry` may do:
@@ -167,6 +179,7 @@ pub fn gate_for_run(entry: &Path, sandbox: bool, allow: &[String], allow_network
         deps: BTreeMap::new(),
         default_dep: Grant::sandbox(&root),
         enforce_deps: false,
+        working_directory: Default::default(),
     });
     if let Some(app) = grants.app.as_mut() {
         for a in allow {
@@ -206,12 +219,34 @@ fn expand_allow_temp(spec: &str) -> Vec<String> {
 /// A fresh private directory under the system temp directory, removed when the guard is dropped.
 pub struct Scratch(PathBuf);
 
+/// The system temporary directory as the interpreter reports it: the virtual `/tmp` on wasm32, where
+/// `std::env::temp_dir` panics (the runtime's `env::temp_dir` and `std/env/mod.wj` declare the same `/tmp`, so the
+/// playground and the compiled path agree). `native` is only called off wasm32.
+pub(crate) fn temp_dir_on(wasm32: bool, native: impl FnOnce() -> PathBuf) -> PathBuf {
+    if wasm32 {
+        PathBuf::from("/tmp")
+    } else {
+        native()
+    }
+}
+
+/// [`temp_dir_on`] for the target this interpreter was built for.
+pub(crate) fn system_temp_dir() -> PathBuf {
+    temp_dir_on(crate::platform::is_wasm32(), std::env::temp_dir)
+}
+
 impl Scratch {
     pub fn new() -> Option<Scratch> {
         // `create_dir` fails when the name exists, so a clash retries with another name; no shared counter needed
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
         let dir = (0..32u32)
-            .map(|i| std::env::temp_dir().join(format!("wj-scratch-{}-{:x}", std::process::id(), nanos.wrapping_add(i.wrapping_mul(7919)))))
+            .map(|i| {
+                system_temp_dir().join(format!(
+                    "wj-scratch-{}-{:x}",
+                    std::process::id(),
+                    nanos.wrapping_add(i.wrapping_mul(7919))
+                ))
+            })
             .find(|d| std::fs::create_dir(d).is_ok())?;
         crate::platform::restrict_dir_to_owner(&dir);
         // the canonical form: grants compare canonical paths (macOS /var is /private/var)
@@ -381,6 +416,23 @@ impl Interpreter {
             return Ok(());
         }
         let package = self.cap_package();
+        // one base for the decision and the operation: a relative file path means the program's working directory (the
+        // project's manifest directory for a project run, see `virtual_cwd.rs`), which is where the builtin opens it
+        let abs;
+        let resource = match resource {
+            Some(r)
+                if matches!(effect, EffectKind::FsRead | EffectKind::FsWrite)
+                    && !Path::new(r).is_absolute()
+                    && !r.starts_with('/') =>
+            {
+                let base = self.current_dir_io().unwrap_or_default();
+                abs = crate::ir::effect_facts::scope_match::lexical_abs(r, &base)
+                    .to_string_lossy()
+                    .to_string();
+                Some(abs.as_str())
+            }
+            other => other,
+        };
         // a mocked http port (--mock-http) never touches the network, so the default profile lets it through
         let mocked_net = matches!(effect, EffectKind::NetConnect | EffectKind::NetListen) && matches!(self.http, super::builtins::std_http::HttpMode::Mock(_));
         let Some(gate) = self.caps.as_mut() else { return Ok(()) };
@@ -521,6 +573,25 @@ fn arg_text(v: Option<&Value>) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// wasm32 reports the virtual `/tmp` and never asks the host (`std::env::temp_dir` panics there): the closure
+    /// panics, so a call through it fails the test. Off wasm32 the host's answer is used as is.
+    #[test]
+    fn temp_dir_on_wasm32_is_the_virtual_tmp_and_never_asks_the_host() {
+        assert_eq!(
+            temp_dir_on(true, || panic!("std::env::temp_dir panics on wasm32")),
+            PathBuf::from("/tmp")
+        );
+        assert_eq!(
+            temp_dir_on(false, || PathBuf::from("/host/tmp")),
+            PathBuf::from("/host/tmp")
+        );
+        assert_eq!(
+            system_temp_dir(),
+            std::env::temp_dir(),
+            "this test target is not wasm32"
+        );
+    }
+
     use super::*;
     use crate::interpreter::builtins::Registry;
 
@@ -587,6 +658,61 @@ mod tests {
         CapGate::new(g, CapMode::Enforce)
     }
 
+    /// The runtime decides a relative file path against the program's working directory (the manifest directory in a
+    /// project run), whatever directory the process runs in, so it gives the static pass's verdict. Reaches the runtime
+    /// gate directly, past the static check.
+    #[test]
+    fn relative_paths_are_decided_against_the_program_working_directory() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        assert_ne!(
+            std::env::current_dir().unwrap(),
+            dir,
+            "the process is not in the project"
+        );
+        let g = crate::ir::effect_facts::grant_from_manifest_text(
+            "[capabilities]\nfs.write = [\"./*.txt\"]\n",
+            &dir,
+        )
+        .unwrap()
+        .unwrap();
+        let mut it = Interpreter::new_capturing();
+        it.virtual_cwd = Some(dir.clone());
+        it.set_caps(Some(CapGate::new(g, CapMode::Enforce)));
+        assert!(
+            it.cap_decide(&EffectKind::FsWrite, Some("here.txt"))
+                .is_ok(),
+            "inside ./*.txt of the grant directory"
+        );
+        let refused = format!(
+            "{:?}",
+            it.cap_decide(&EffectKind::FsWrite, Some("sub/here.txt"))
+                .unwrap_err()
+        );
+        assert!(refused.contains("capability denied"), "{refused}");
+        assert!(
+            it.cap_decide(&EffectKind::FsWrite, Some("../here.txt"))
+                .is_err(),
+            "above the grant directory"
+        );
+        // without a program directory the base is the process's, where the builtin would open the name: refused here
+        let mut bare = Interpreter::new_capturing();
+        bare.set_caps(Some(CapGate::new(
+            crate::ir::effect_facts::grant_from_manifest_text(
+                "[capabilities]\nfs.write = [\"./*.txt\"]\n",
+                &dir,
+            )
+            .unwrap()
+            .unwrap(),
+            CapMode::Enforce,
+        )));
+        assert!(
+            bare.cap_decide(&EffectKind::FsWrite, Some("here.txt"))
+                .is_err(),
+            "the process directory is outside the grant"
+        );
+    }
+
     /// `cap_gate_ffi` is the only guard in front of host-bridge externs: a grant for one name must not cover another.
     #[test]
     fn ffi_calls_need_a_grant_by_name() {
@@ -602,6 +728,43 @@ mod tests {
         let mut open = Interpreter::new_capturing();
         open.set_caps(Some(gate("[capabilities]\nffi = true\n")));
         assert!(open.cap_gate_ffi("anything").is_ok());
+    }
+
+    /// A dependency's extern (the crate host's `call_crate_fn` asks `cap_decide(Ffi, name)`) is decided by the
+    /// dependency's own grant, never the application's. Reaches the runtime gate directly, past the static check.
+    #[test]
+    fn a_dependency_extern_is_decided_by_the_dependency_grant_at_run_time() {
+        let root = std::env::current_dir().unwrap();
+        let decide = |manifest: &str| {
+            let grants =
+                crate::ir::effect_facts::PackageGrants::from_manifest_text(manifest, &root, None)
+                    .unwrap();
+            let mut it = Interpreter::new_capturing();
+            it.dep_crates.insert("sib".to_string());
+            it.scope.module = it.module_at_for_test(&["sib", "twice"]);
+            it.set_caps(CapGate::with_packages(grants, CapMode::Enforce));
+            it.cap_decide(&EffectKind::Ffi, Some("sib_twice_ffi"))
+                .map_err(|e| format!("{e:?}"))
+        };
+        let app_only = "[capabilities]\nffi = [\"sib_twice_ffi\"]\n";
+        let text = decide(app_only).unwrap_err();
+        assert!(
+            text.contains("capability denied: ffi(sib_twice_ffi)")
+                && text.contains("(dependency `sib`)"),
+            "{text}"
+        );
+        let granted =
+            format!("{app_only}\n[capabilities.dependencies.sib]\nffi = [\"sib_twice_ffi\"]\n");
+        assert!(
+            decide(&granted).is_ok(),
+            "the dependency's own grant allows it"
+        );
+        let other =
+            format!("{app_only}\n[capabilities.dependencies.sib]\nffi = [\"sib_other_ffi\"]\n");
+        assert!(
+            decide(&other).is_err(),
+            "a dependency grant for another symbol does not cover it"
+        );
     }
 
     #[test]

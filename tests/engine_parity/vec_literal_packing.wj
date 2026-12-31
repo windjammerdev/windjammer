@@ -1,0 +1,30 @@
+// A list literal and `[x; n]` are stored packed, and stay packed when a typed 64-bit value is stored among untyped
+// literals. Copies keep their own elements, and what an element reads as is the declared type.
+fn first(v: Vec<f64>) -> f64 { v[0] }
+
+fn main() {
+    let half: f64 = 0.5
+    let mut a: Vec<f64> = [1.0, 2.0, 3.0]
+    let b = a.clone()
+    a[1] = half
+    a.push(4.0)
+    println("${a:?} ${b:?} ${first(a) + first(b)}")
+
+    let k: int = 9
+    let mut c = [1, 2, 3]
+    let d = c.clone()
+    c[0] = k
+    c.push(10)
+    println("${c:?} ${d:?} ${c[0] - 20} ${c[3]}")
+
+    let mut z = [0; 4]
+    z[2] = k * 2
+    let e: Vec<u8> = [1, 2, 255]
+    let t = [true, false, true]
+    let s = ["x", "y"]
+    let n: Vec<Vec<int>> = [[1], [2, 3], []]
+    println("${z:?} ${e:?} ${t:?} ${s:?} ${n:?}")
+    let mut grid = [[0; 2]; 3]
+    grid[1][1] = 5
+    println("${grid:?} ${grid.len()} ${grid[2] == grid[0]} ${grid[1] == grid[0]}")
+}

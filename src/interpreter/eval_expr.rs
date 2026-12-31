@@ -292,9 +292,17 @@ impl Interpreter {
                 })))
             }
 
-            Expression::Cast { expr, type_, location } => {
+            Expression::Cast {
+                expr,
+                type_,
+                wrapping,
+                location,
+            } => {
                 let v = self.eval(expr)?;
                 self.mark(location.as_ref());
+                if *wrapping {
+                    return self.wrapping_cast(v, type_);
+                }
                 self.cast(v, type_)
             }
 
@@ -320,7 +328,7 @@ impl Interpreter {
                     items.push(self.eval(x)?);
                 }
                 self.note_moves(elements.iter().copied());
-                Ok(Value::vec(items))
+                Ok(Value::list(items))
             }
 
             Expression::MacroInvocation { name, args, is_repeat, location, .. } => {
@@ -531,6 +539,13 @@ impl Interpreter {
                 },
             };
             is_key = true;
+        }
+        // a std struct by its path is the host's, also in a program with a struct of that name
+        if name.starts_with("std::") && !is_key {
+            let std_name = crate::type_classification::std_type_name(&name);
+            if let Some(names) = self.builtins.constructible_fields(std_name) {
+                return self.eval_host_struct_literal(std_name, names, fields, env);
+            }
         }
         // enum struct variant: Enum::Variant { .. }
         let is_struct = is_key && self.structs.contains_key(&name);

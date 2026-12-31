@@ -41,6 +41,7 @@ env::vars | process environment syscall behind the env capability
 process::exit | process control syscall behind the process capability
 process::pid | process control syscall behind the process capability
 process::run_with_args | process control syscall behind the process capability
+process::run_in_dir | process control syscall behind the process and fs.read capabilities
 process::run | process control syscall behind the process capability
 subprocess::spawn | process control syscall behind the process capability
 subprocess::wait | process control syscall behind the process capability

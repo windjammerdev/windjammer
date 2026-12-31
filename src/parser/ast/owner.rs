@@ -59,6 +59,40 @@ impl AstArenas {
     }
 }
 
+/// An arena bundle being filled by a pass that rewrites a parsed program (`resolve::std_renames`). [`AstBuilder::finish`]
+/// seals it, so nothing is allocated in it once a `Program` can see it.
+pub struct AstBuilder(Arc<AstArenas>);
+
+impl AstBuilder {
+    pub fn new() -> Self {
+        AstBuilder(Arc::new(AstArenas::new()))
+    }
+
+    /// SAFETY of the lifetime extension (all three): the node lives in this builder's arenas, which `finish` hands to
+    /// the owner of the program the node is put in; arena chunks never move.
+    pub fn expr(&self, node: Expression<'static>) -> &'static Expression<'static> {
+        unsafe { &*(self.0.expr.alloc(node) as *const Expression<'static>) }
+    }
+
+    pub fn stmt(&self, node: Statement<'static>) -> &'static Statement<'static> {
+        unsafe { &*(self.0.stmt.alloc(node) as *const Statement<'static>) }
+    }
+
+    pub fn pattern(&self, node: Pattern<'static>) -> &'static Pattern<'static> {
+        unsafe { &*(self.0.pattern.alloc(node) as *const Pattern<'static>) }
+    }
+
+    pub fn finish(self) -> AstOwner {
+        AstOwner::of(self.0)
+    }
+}
+
+impl Default for AstBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Default for AstArenas {
     fn default() -> Self {
         Self::new()
@@ -82,6 +116,12 @@ impl AstOwner {
 
     pub fn of(arenas: Arc<AstArenas>) -> Self {
         AstOwner(vec![arenas])
+    }
+
+    /// The ledgers of the arenas this owner keeps alive.
+    #[cfg(test)]
+    pub(crate) fn ledgers(&self) -> Vec<ArenaLedger> {
+        self.0.iter().map(|a| a.ledger()).collect()
     }
 
     /// Union of owners, for programs assembled from the items of several programs.

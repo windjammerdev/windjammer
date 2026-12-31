@@ -101,18 +101,41 @@ pub fn measure(root: &Path) -> BTreeMap<String, usize> {
     for d in DIRS {
         walk(&root.join(d), &mut files);
     }
-    // Fields are often declared in `mod.rs` and iterated in a sibling file: share `self.<field>` names, but only
-    // within one directory. Sharing across the whole tree flagged every `Vec` that happens to be called `fields`,
-    // `params` or `enums` in an unrelated module as soon as any file declared a hash container with that name.
-    let mut by_dir: BTreeMap<std::path::PathBuf, BTreeSet<String>> = BTreeMap::new();
-    for f in &files {
-        by_dir.entry(f.parent().unwrap().to_path_buf()).or_default().extend(field_names(&std::fs::read_to_string(f).unwrap()));
+    let srcs: BTreeMap<String, String> = files
+        .iter()
+        .map(|f| (f.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"), std::fs::read_to_string(f).unwrap()))
+        .collect();
+    measure_sources(&srcs)
+}
+
+/// Per-file hit counts for `(root-relative path -> source)`. A file sees the struct fields declared
+/// - in its own directory (fields are often declared in `mod.rs` and iterated in a sibling file), and
+/// - in the parent module file of every enclosing directory: `x/y.rs` sees the fields of `x.rs`
+///   (and `x/y/z.rs` those of `x/y.rs` and `x.rs`), so splitting a module into `x/` does not hide iterations.
+///
+/// Sharing across the whole tree would flag every `Vec` that happens to be called `fields`, `params`
+/// or `enums` in an unrelated module as soon as any file declared a hash container with that name.
+pub fn measure_sources(srcs: &BTreeMap<String, String>) -> BTreeMap<String, usize> {
+    let fields: BTreeMap<&str, BTreeSet<String>> = srcs.iter().map(|(f, s)| (f.as_str(), field_names(s))).collect();
+    let mut by_dir: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for (f, names) in &fields {
+        by_dir.entry(f.rsplit_once('/').map_or("", |x| x.0)).or_default().extend(names.iter().cloned());
     }
     let mut out = BTreeMap::new();
-    for f in &files {
-        let n = scan_with(&std::fs::read_to_string(f).unwrap(), &by_dir[f.parent().unwrap()]).len();
+    for (f, src) in srcs {
+        let dir = f.rsplit_once('/').map_or("", |x| x.0);
+        let mut extra = by_dir[dir].clone();
+        // Declared parent modules: for each ancestor directory `a/b/x`, the file `a/b/x.rs`.
+        let mut anc = dir;
+        while let Some((up, _)) = anc.rsplit_once('/') {
+            if let Some(names) = fields.get(format!("{anc}.rs").as_str()) {
+                extra.extend(names.iter().cloned());
+            }
+            anc = up;
+        }
+        let n = scan_with(src, &extra).len();
         if n > 0 {
-            out.insert(f.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"), n);
+            out.insert(f.clone(), n);
         }
     }
     out

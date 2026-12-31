@@ -74,7 +74,7 @@ pub use crate::parser::ast::*;
 // ============================================================================
 
 /// A structured diagnostic emitted during parsing.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseWarning {
     pub message: String,
     pub file: Option<String>,
@@ -130,6 +130,14 @@ pub struct Parser {
     pub(crate) in_unary_operand: bool,
     /// Node spans (on for `new_with_source`, off for `new` unless `enable_span_log()` is called).
     pub(crate) span_log: std::cell::RefCell<Option<crate::parser::span_log::SpanLog>>,
+}
+
+/// The text of a `Token::Invalid`, located at the problem itself.
+pub(crate) fn lexical_error(message: &str, at: &crate::lexer::TokenWithLocation) -> String {
+    format!(
+        "Lexical error: {} (at line {}, column {})",
+        message, at.src_line, at.src_column
+    )
 }
 
 impl Parser {
@@ -251,10 +259,7 @@ impl Parser {
         self.tokens
             .iter()
             .filter_map(|t| match &t.token {
-                Token::Invalid(m) => Some(format!(
-                    "Lexical error: {} (at line {}, column {})",
-                    m, t.src_line, t.src_column
-                )),
+                Token::Invalid(m) => Some(lexical_error(m, t)),
                 _ => None,
             })
             .collect()
@@ -398,6 +403,12 @@ impl Parser {
         let mut p = Parser::new(tokens);
         p.arenas = parent.arenas.clone();
         p
+    }
+
+    /// Free the token stream of a finished parse: whoever keeps the parser for its warnings and spans does not pay for it.
+    pub(crate) fn discard_tokens(&mut self) {
+        self.tokens = Vec::new();
+        self.position = 0;
     }
 
     /// Ledger of the arena bundle currently being filled (the one the next `parse()` will seal).
@@ -734,80 +745,10 @@ impl Parser {
                     location: self.current_location(),
                 })
             }
-            Token::Extern => {
-                // `extern let` (GPU) | `extern struct` / `extern impl` (FFI types) | `extern fn` (FFI)
-                if self.peek(1) == Some(&Token::Let) {
-                    self.advance(); // consume extern
-                    self.advance(); // consume let
-
-                    let name = if let Token::Ident(n) = self.current_token() {
-                        let n = n.clone();
-                        self.advance();
-                        n
-                    } else {
-                        return Err("Expected variable name after extern let".to_string());
-                    };
-
-                    self.expect(Token::Colon)?;
-                    let type_ = self.parse_type()?;
-
-                    // Semicolon optional (ASI)
-                    if self.current_token() == &Token::Semicolon {
-                        self.advance();
-                    }
-
-                    Ok(Item::ExternLet {
-                        name,
-                        type_,
-                        decorators,
-                        is_pub,
-                        location: self.current_location(),
-                    })
-                } else {
-                    self.advance(); // consume Extern
-                    match self.current_token() {
-                        Token::Struct => {
-                            self.advance();
-                            let mut struct_decl = self.parse_struct(true)?;
-                            struct_decl.decorators = decorators;
-                            struct_decl.is_pub = is_pub;
-                            struct_decl.doc_comment = doc_comment;
-                            Ok(Item::Struct {
-                                decl: struct_decl,
-                                location: self.current_location(),
-                            })
-                        }
-                        Token::Impl => {
-                            self.advance();
-                            let mut impl_block = self.parse_impl(true)?;
-                            impl_block.decorators = decorators;
-                            Ok(Item::Impl {
-                                block: impl_block,
-                                location: self.current_location(),
-                            })
-                        }
-                        Token::Fn => {
-                            self.expect(Token::Fn)?; // Expect fn after extern
-                            self.in_extern_fn = true;
-                            let mut func = self.parse_function()?;
-                            self.in_extern_fn = false;
-                            func.is_extern = true; // Mark as extern function
-                            func.is_pub = is_pub;
-                            func.decorators = decorators;
-                            func.doc_comment = doc_comment;
-                            Ok(Item::Function {
-                                decl: func,
-                                location: self.current_location(),
-                            })
-                        }
-                        _ => {
-                            Err("expected `let`, `struct`, `impl`, or `fn` after `extern`"
-                                .to_string())
-                        }
-                    }
-                }
-            }
+            Token::Extern => self.parse_extern_item(decorators, is_pub, doc_comment),
             Token::Use => {
+                // the item starts at `use`: take its location before parsing past the path
+                let location = self.current_location();
                 self.advance(); // consume 'use'
                 let (path, alias) = self.parse_use()?;
                 // Consume optional semicolon (ASI - automatic semicolon insertion)
@@ -818,7 +759,7 @@ impl Parser {
                     path,
                     alias,
                     is_pub, // THE WINDJAMMER WAY: Track pub use for re-exports
-                    location: self.current_location(),
+                    location,
                 })
             }
             Token::Ident(name)
@@ -839,30 +780,7 @@ impl Parser {
                     location: self.current_location(),
                 })
             }
-            Token::Type => {
-                self.advance(); // consume 'type'
-                let name = if let Token::Ident(n) = self.current_token() {
-                    let name = n.clone();
-                    self.advance();
-                    name
-                } else {
-                    return Err("Expected type alias name".to_string());
-                };
-                let type_params = self.parse_type_params()?;
-                self.expect(Token::Assign)?;
-                let target = self.parse_type()?;
-                // Semicolon optional (ASI)
-                if self.current_token() == &Token::Semicolon {
-                    self.advance();
-                }
-                Ok(Item::TypeAlias {
-                    name,
-                    type_params,
-                    target,
-                    is_pub,
-                    location: self.current_location(),
-                })
-            }
+            Token::Type => self.parse_type_alias_item(is_pub),
             Token::Ident(_) if self.peek(1) == Some(&Token::Bang) => {
                 let expr = self.parse_expression()?;
                 Ok(Item::Macro {
@@ -877,6 +795,108 @@ impl Parser {
                 self.pos_desc()
             )),
         }
+    }
+
+    /// `extern let` (GPU) | `extern struct` / `extern impl` (FFI types) | `extern fn` (FFI), at the `extern` token.
+    fn parse_extern_item(
+        &mut self,
+        decorators: Vec<Decorator<'static>>,
+        is_pub: bool,
+        doc_comment: Option<String>,
+    ) -> Result<Item<'static>, String> {
+        if self.peek(1) == Some(&Token::Let) {
+            self.advance(); // consume extern
+            self.advance(); // consume let
+
+            let name = if let Token::Ident(n) = self.current_token() {
+                let n = n.clone();
+                self.advance();
+                n
+            } else {
+                return Err("Expected variable name after extern let".to_string());
+            };
+
+            self.expect(Token::Colon)?;
+            let type_ = self.parse_type()?;
+
+            // Semicolon optional (ASI)
+            if self.current_token() == &Token::Semicolon {
+                self.advance();
+            }
+
+            Ok(Item::ExternLet {
+                name,
+                type_,
+                decorators,
+                is_pub,
+                location: self.current_location(),
+            })
+        } else {
+            self.advance(); // consume Extern
+            match self.current_token() {
+                Token::Struct => {
+                    self.advance();
+                    let mut struct_decl = self.parse_struct(true)?;
+                    struct_decl.decorators = decorators;
+                    struct_decl.is_pub = is_pub;
+                    struct_decl.doc_comment = doc_comment;
+                    Ok(Item::Struct {
+                        decl: struct_decl,
+                        location: self.current_location(),
+                    })
+                }
+                Token::Impl => {
+                    self.advance();
+                    let mut impl_block = self.parse_impl(true)?;
+                    impl_block.decorators = decorators;
+                    Ok(Item::Impl {
+                        block: impl_block,
+                        location: self.current_location(),
+                    })
+                }
+                Token::Fn => {
+                    self.expect(Token::Fn)?; // Expect fn after extern
+                    self.in_extern_fn = true;
+                    let mut func = self.parse_function()?;
+                    self.in_extern_fn = false;
+                    func.is_extern = true; // Mark as extern function
+                    func.is_pub = is_pub;
+                    func.decorators = decorators;
+                    func.doc_comment = doc_comment;
+                    Ok(Item::Function {
+                        decl: func,
+                        location: self.current_location(),
+                    })
+                }
+                _ => Err("expected `let`, `struct`, `impl`, or `fn` after `extern`".to_string()),
+            }
+        }
+    }
+
+    /// `type Name<T> = Target`, at the `type` token.
+    fn parse_type_alias_item(&mut self, is_pub: bool) -> Result<Item<'static>, String> {
+        self.advance(); // consume 'type'
+        let name = if let Token::Ident(n) = self.current_token() {
+            let name = n.clone();
+            self.advance();
+            name
+        } else {
+            return Err("Expected type alias name".to_string());
+        };
+        let type_params = self.parse_type_params()?;
+        self.expect(Token::Assign)?;
+        let target = self.parse_type()?;
+        // Semicolon optional (ASI)
+        if self.current_token() == &Token::Semicolon {
+            self.advance();
+        }
+        Ok(Item::TypeAlias {
+            name,
+            type_params,
+            target,
+            is_pub,
+            location: self.current_location(),
+        })
     }
 
     fn parse_bound_alias(&mut self) -> Result<Item<'static>, String> {

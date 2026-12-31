@@ -10,6 +10,9 @@
 //! 3. a flagged program takes the in-process path (no silent fall back to a child process);
 //! 4. mutation check: an in-process predictor that drops a family makes (2) fail.
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::path::{Path, PathBuf};
 use windjammer::cli::widths_gate::{built_in_process, built_via_child, predicted_widths_via, Source};
 use windjammer::diagnostics::Diagnostic;
@@ -85,7 +88,7 @@ fn differences(files: &[PathBuf], drop: Option<char>) -> (Vec<String>, Vec<char>
             continue;
         }
         flagged += 1;
-        let rel = f.strip_prefix(root()).unwrap_or(f).display().to_string();
+        let rel = rel_key(f.strip_prefix(root()).unwrap_or(f));
         if drop.is_none() {
             assert_eq!(how, Some(Source::InProcess), "{rel}: the build generator fell back to a child process");
         }
@@ -145,7 +148,7 @@ fn the_differential_fails_when_the_in_process_predictor_drops_a_family() {
     // closure_string_param_literal.wj, compiles since a let-bound closure's call converts its arguments.
     let family_c = corpus().into_iter().find(|f| predicted_widths_via(f, false).0.iter().any(|d| family(d) == 'C'));
     let mut cases: Vec<(PathBuf, char)> = vec![
-        (r.join("tests/drift_corpus/repros/let_literal_captured_by_closure.wj"), 'A'),
+        (r.join("tests/engine_parity/vec_retag_int_range_neg_unsigned.wj"), 'A'),
     ];
     cases.extend(family_b.map(|f| (f, 'B')));
     cases.extend(family_c.map(|f| (f, 'C')));

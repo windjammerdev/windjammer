@@ -1,0 +1,102 @@
+// Game-style entity update: `frames` frames over 1,000 structs with f32 fields and nested positions, moved with `for` and
+// bounced off the walls with an index loop. The seed shifts the starting velocities; every entity is folded in, truncated
+// at 1/64.
+use std::env
+use std::time::Instant
+
+const P: int = 1000000007
+
+fn fold(h: int, v: int) -> int {
+    (h * 31 + v % P + P) % P
+}
+
+struct Vec2 {
+    x: f32,
+    y: f32,
+}
+
+struct Entity {
+    pos: Vec2,
+    vel: Vec2,
+    hp: f32,
+}
+
+fn make(n: int, seed: int) -> Vec<Entity> {
+    let mut v: Vec<Entity> = Vec::new()
+    let mut i = 0
+    while i < n {
+        let px = (i % 97) as f32
+        let py = (i % 89) as f32
+        let vx = (((i + seed) % 7) as f32) * 0.25 - 0.75
+        let vy = (((i + seed) % 5) as f32) * 0.5 - 1.0
+        v.push(Entity { pos: Vec2 { x: px, y: py }, vel: Vec2 { x: vx, y: vy }, hp: 100.0 })
+        i += 1
+    }
+    v
+}
+
+fn integrate(v: Vec<Entity>, dt: f32) {
+    for p in mut v {
+        p.pos.x += p.vel.x * dt
+        p.pos.y += p.vel.y * dt
+    }
+}
+
+fn bounce(v: Vec<Entity>) {
+    let n = v.len()
+    let mut i = 0
+    while i < n {
+        if v[i].pos.x > 96.0 {
+            v[i].pos.x = 192.0 - v[i].pos.x
+            v[i].vel.x = -v[i].vel.x
+        }
+        if v[i].pos.x < 0.0 {
+            v[i].pos.x = -v[i].pos.x
+            v[i].vel.x = -v[i].vel.x
+        }
+        if v[i].pos.y > 88.0 {
+            v[i].pos.y = 176.0 - v[i].pos.y
+            v[i].vel.y = -v[i].vel.y
+        }
+        if v[i].pos.y < 0.0 {
+            v[i].pos.y = -v[i].pos.y
+            v[i].vel.y = -v[i].vel.y
+        }
+        v[i].hp = 100.0 - (100.0 - v[i].hp) * 0.5 - 0.25
+        i += 1
+    }
+}
+
+fn kernel(frames: int, seed: int) -> int {
+    let mut v = make(1000, seed)
+    let mut f = 0
+    while f < frames {
+        integrate(v, 0.1)
+        bounce(v)
+        f += 1
+    }
+    let mut h = seed
+    for p in v {
+        h = fold(
+            fold(fold(h, (p.pos.x * 64.0) as int), (p.pos.y * 64.0) as int),
+            (p.hp * 64.0) as int,
+        )
+    }
+    h
+}
+
+fn main() {
+    let args = env::args()
+    let iters = args[1].parse::<int>() ?? 0
+    let size = args[2].parse::<int>() ?? 0
+    let mut seed = args[3].parse::<int>() ?? 0
+    let mut k = 1
+    while k <= iters {
+        let t0 = Instant::now()
+        seed = kernel(size, seed)
+        let ns = t0.elapsed().as_nanos()
+        eprintln("ITER_NS ${k} ${ns} ${seed}")
+        k += 1
+    }
+    println("${seed}")
+}

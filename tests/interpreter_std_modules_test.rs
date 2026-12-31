@@ -15,6 +15,9 @@
 //! (`json`, `re`, `hashlib`, `base64`, `csv`, `urllib`, `datetime`) at test time, never by the
 //! interpreter. Skipped loudly when `python3` is missing.
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -322,13 +325,14 @@ print("999ms")
 #[test]
 fn fs_directory_operations_match_python() {
     let dir = TempDir::new().unwrap();
-    let root = dir.path().to_string_lossy().to_string();
+    let root = plain_paths::path_to_toml_string(dir.path());
+    let root_lit = plain_paths::path_to_wj_string_literal(dir.path());
     let src = format!(
         r##"
 use std::fs
 use std::path
 fn main() {{
-    let root = "{root}"
+    let root = "{root_lit}"
     fs::create_dir(path::join(root, "sub")).unwrap_or(())
     fs::write(path::join(root, "a.txt"), "hello").unwrap_or(())
     fs::write_bytes(path::join(root, "b.bin"), [1, 2, 3, 255]).unwrap_or(())
@@ -349,7 +353,7 @@ fn main() {{
     match fs::metadata(path::join(root, "a.txt")) {{ Ok(m) => println("${{m.size()}} ${{m.is_file()}}"), Err(e) => println(e) }}
     println("${{fs::extension("x/y.tar.gz").unwrap_or("-")}} ${{fs::file_stem("x/y.tar.gz").unwrap_or("-")}} ${{path::file_name("x/y.tar.gz").unwrap_or("-")}}")
     println("${{fs::parent("x/y/z").unwrap_or("-")}} ${{fs::is_absolute("/a")}} ${{fs::is_relative("/a")}}")
-    match fs::read("{root}/missing") {{ Ok(_) => println("ok"), Err(e) => println(e) }}
+    match fs::read("{root_lit}/missing") {{ Ok(_) => println("ok"), Err(e) => println(e) }}
     fs::remove_dir_all(path::join(root, "sub")).unwrap_or(())
     println(fs::exists(path::join(root, "sub")))
 }}

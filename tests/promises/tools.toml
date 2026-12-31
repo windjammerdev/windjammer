@@ -165,19 +165,66 @@ exit = 2
 name = "cache path prints the shared target dir"
 polarity = "positive"
 args = ["cache", "path"]
-stdout_has = ["cargo-target/shared"]
+stdout_has = [{ path = "cargo-target/shared" }]
 
 [[case]]
 name = "cache path --verify prints the verify target dir"
 polarity = "positive"
 args = ["cache", "path", "--verify"]
-stdout_has = ["cargo-target/verify"]
+stdout_has = [{ path = "cargo-target/verify" }]
 
 [[case]]
 name = "cache status reports sizes"
 polarity = "positive"
 args = ["cache", "status"]
 stdout_has = ["Windjammer Cargo cache"]
+
+[[case]]
+name = "cache status lists every cache root on the machine with the total and the budget"
+polarity = "positive"
+files = { "cache/host/blob" = "x" }
+env = { WJ_CARGO_TARGET_ROOT = "{w}/cache" }
+args = ["cache", "status"]
+stdout_has = ["All wj cache roots on this machine", "total:", "budget:"]
+creates = ["cache/host/blob"]
+
+[[case]]
+name = "cache gc brings the machine's caches under the budget"
+polarity = "positive"
+args = ["cache", "gc"]
+stdout_has = ["Freed"]
+
+[[case]]
+name = "cache gc --dry-run reports and deletes nothing"
+polarity = "positive"
+files = { "cache/host/blob" = "x" }
+env = { WJ_CARGO_TARGET_ROOT = "{w}/cache" }
+args = ["cache", "gc", "--dry-run"]
+stdout_has = ["dry run:"]
+creates = ["cache/host/blob"]
+
+[[case]]
+name = "cache gc --adopt registers a cache root from before the index"
+polarity = "positive"
+files = { "old-lane/host/blob" = "x", "old-lane/.last_reclaim" = "" }
+args = ["cache", "gc", "--adopt", "{w}/old-lane"]
+stdout_has = ["adopted"]
+creates = ["old-lane/host/blob"]
+
+[[case]]
+name = "cache gc --adopt refuses a directory that holds nothing wj wrote"
+polarity = "negative"
+files = { "documents/notes.txt" = "mine", "documents/run/x" = "mine", "documents/meta/notes.txt" = "mine" }
+args = ["cache", "gc", "--adopt", "{w}/documents"]
+exit = 1
+stderr_has = ["not a wj cache root"]
+creates = ["documents/notes.txt"]
+
+[[case]]
+name = "cache gc --dry-run rejects arguments"
+polarity = "negative"
+args = ["cache", "gc", "--dry-run", "extra"]
+exit = 2
 
 [[case]]
 name = "cache setup writes env helpers"
@@ -284,7 +331,7 @@ output_has = ["path not found"]
 name = "self-install installs wj into ~/.wj/bin"
 polarity = "positive"
 args = ["self-install"]
-output_has = [".wj/bin"]
+output_has = [{ path = ".wj/bin" }]
 
 [[case]]
 name = "self-install rejects arguments"
