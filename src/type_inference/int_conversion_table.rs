@@ -69,7 +69,7 @@ impl IntWidth {
         }
     }
 
-    /// A declared Windjammer or Rust integer type name (`int` is `i64`, `uint` is `u32`).
+    /// A declared Windjammer or Rust integer type name (`int` is `i64`, `uint` is `u64`, as the Rust backend emits them).
     pub fn from_name(name: &str) -> Option<IntWidth> {
         Some(match name {
             "i8" => IntWidth::I8,
@@ -80,8 +80,8 @@ impl IntWidth {
             "isize" => IntWidth::Isize,
             "u8" => IntWidth::U8,
             "u16" => IntWidth::U16,
-            "u32" | "uint" => IntWidth::U32,
-            "u64" => IntWidth::U64,
+            "u32" => IntWidth::U32,
+            "u64" | "uint" => IntWidth::U64,
             "u128" => IntWidth::U128,
             "usize" => IntWidth::Usize,
             _ => return None,

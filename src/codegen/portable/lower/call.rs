@@ -196,9 +196,14 @@ impl<'e> Lowerer<'e> {
             let (a, ret) = self.lower_args_sig(&sig, args, want, false)?;
             return Ok(PExpr::new(ret, PK::StaticCall { owner, name: name.to_string(), args: a }));
         }
+        let std_owner = crate::type_classification::std_type_name(&owner);
         let mut out = Vec::new();
         for (i, (_, a)) in args.iter().enumerate() {
-            let w = self.env.surface.declared_static_arg(&owner, name, i).or_else(|| out.first().map(|p: &PExpr| p.ty.clone()).filter(|_| i > 0));
+            let w = self
+                .env
+                .surface
+                .declared_static_arg(std_owner, name, i)
+                .or_else(|| out.first().map(|p: &PExpr| p.ty.clone()).filter(|_| i > 0));
             let v = self.expr(a, w.as_ref())?;
             out.push(self.own(v));
         }

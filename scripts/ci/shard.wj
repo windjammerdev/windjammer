@@ -22,7 +22,7 @@
 // mutants: `cargo mutants --shard K/N --timeout-multiplier 2`; a shard that tested 0 mutants fails.
 //
 // Writes the shard record to --out ALWAYS (the aggregate job reads it). Exit status: 0 when the shard ran what it was meant to
-// run (test failures are not an error here: the aggregate subtracts .config/known-test-failures.txt), 1 when it ran 0 tests,
+// run (test failures are not an error here: the aggregate subtracts .config/known-test-failures.d), 1 when it ran 0 tests,
 // did not cover its expected set, or tested 0 mutants (the zero-test rule of scripts/lib/test-count.sh), 2 on usage errors.
 use std::collections::HashMap
 use std::collections::HashSet
@@ -83,11 +83,17 @@ fn uf_find(parent: Vec<int>, i: int) -> int {
 fn bucket_modules(listed: Vec<string>, k: int, n: int) -> Vec<string> {
     let mut idx: HashMap<string, int> = HashMap::new()
     let mut mods: Vec<string> = Vec::new()
+    // test_mod[t]: the index of listed[t]'s module, kept here so the family pass below needs no lookup that could miss
+    let mut test_mod: Vec<int> = Vec::new()
     for t in listed {
         let m = module_of(t)
-        if !idx.contains_key(m) {
-            idx.insert(m, mods.len() as int)
-            mods.push(m)
+        match idx.get(m) {
+            Some(o) => test_mod.push(*o),
+            None => {
+                test_mod.push(mods.len() as int)
+                idx.insert(m, mods.len() as int)
+                mods.push(m)
+            }
         }
     }
     let mut parent: Vec<int> = Vec::new()
@@ -98,7 +104,10 @@ fn bucket_modules(listed: Vec<string>, k: int, n: int) -> Vec<string> {
     }
     // every `::`-closed path segment of a test name, each distinct prefix once: a suffix of it that is a module name ties that module to the test's module
     let mut seen: HashSet<string> = HashSet::new()
+    let mut ti = 0
     for t in listed {
+        let own = test_mod[ti as usize]
+        ti += 1
         let parts = strings.split(t, "::")
         if parts.len() < 2 {
             continue
@@ -108,15 +117,14 @@ fn bucket_modules(listed: Vec<string>, k: int, n: int) -> Vec<string> {
             continue
         }
         seen.insert(prefix)
-        let own = *idx.get(parts[0]).unwrap()
         let mut si = 0
         while si < parts.len() - 1 {
             let seg = parts[si]
             let mut p = 0
             while p < seg.len() {
                 let cand = seg[p..seg.len()].to_string()
-                if idx.contains_key(cand) {
-                    let ra = uf_find(parent, *idx.get(cand).unwrap())
+                if let Some(c) = idx.get(cand) {
+                    let ra = uf_find(parent, *c)
                     let rb = uf_find(parent, own)
                     if ra != rb {
                         parent[ra as usize] = rb
@@ -399,10 +407,10 @@ fn final_counts(lines: Vec<string>) -> Counts {
 // same rule as final_counts' last result line). A third source, independent of the per-test lines and of the results file.
 fn failures_list(lines: Vec<string>) -> Vec<string> {
     let mut out: Vec<string> = Vec::new()
-    let mut start = -1
-    let mut i = 0
-    while i < lines.len() {
-        if lines[i] == "failures:" {
+    let mut start: int = -1
+    let mut i: int = 0
+    while i < lines.len() as int {
+        if lines[i as usize] == "failures:" {
             start = i
         }
         i += 1
@@ -410,9 +418,9 @@ fn failures_list(lines: Vec<string>) -> Vec<string> {
     if start < 0 {
         return out
     }
-    let mut j = start + 1
-    while j < lines.len() && lines[j].starts_with("    ") && strings.trim(lines[j]).len() > 0 {
-        let nm = strings.trim(lines[j])
+    let mut j: int = start + 1
+    while j < lines.len() as int && lines[j as usize].starts_with("    ") && strings.trim(lines[j as usize]).len() > 0 {
+        let nm = strings.trim(lines[j as usize])
         if !out.contains(nm) {
             out.push(nm)
         }
@@ -583,7 +591,7 @@ fn collect(lines: Vec<string>, label: string) -> Collected {
     }
     let mut stdout_names: HashSet<string> = HashSet::new()
     for t in from_stdout.ok {
-        stdout_names.insert(t)
+        let _ = stdout_names.insert(t)
     }
     let mut file_ok: Vec<string> = Vec::new()
     for t in from_file.ok {
@@ -965,16 +973,16 @@ fn main() {
         let mut have_ignored: HashSet<string> = HashSet::new()
         let mut have_expected: HashSet<string> = HashSet::new()
         for x in expected {
-            have_expected.insert(x)
+            let _ = have_expected.insert(x)
         }
         for x in parsed.ok {
-            have_ok.insert(x)
+            let _ = have_ok.insert(x)
         }
         for x in parsed.failed {
-            have_failed.insert(x)
+            let _ = have_failed.insert(x)
         }
         for x in parsed.ignored {
-            have_ignored.insert(x)
+            let _ = have_ignored.insert(x)
         }
         let mut tlisted = 0
         match process.run_with_output("sh", ["-c", cargo + " test --release " + tsel + " -- --list " + tfilter + " 2>/dev/null"]) {
@@ -1102,13 +1110,13 @@ fn main() {
     }
     let mut seen: HashSet<string> = HashSet::new()
     for t in parsed.ok {
-        seen.insert(t)
+        let _ = seen.insert(t)
     }
     for t in parsed.failed {
-        seen.insert(t)
+        let _ = seen.insert(t)
     }
     for t in parsed.ignored {
-        seen.insert(t)
+        let _ = seen.insert(t)
     }
     let mut missing: Vec<string> = Vec::new()
     for t in expected {
@@ -1123,7 +1131,7 @@ fn main() {
     let mut ok_final: Vec<string> = Vec::new()
     let mut failed_set: HashSet<string> = HashSet::new()
     for t in parsed.failed {
-        failed_set.insert(t)
+        let _ = failed_set.insert(t)
     }
     for t in parsed.ok {
         if !failed_set.contains(t) {

@@ -44,6 +44,8 @@ impl<'ast> CodeGenerator<'ast> {
     ) -> Option<Type> {
         let base = self.infer_expression_type(value)?;
         let collection_name = match &base {
+            // the program's own `Vec` or `HashSet` holds what its declaration says
+            Type::Custom(n) if self.is_unit_declared_type(n) => return Some(base),
             Type::Custom(n)
                 if crate::type_classification::is_single_elem_iterable_base(n)
                     || crate::type_classification::is_set_type_name(n) =>
@@ -112,6 +114,97 @@ impl<'ast> CodeGenerator<'ast> {
         Some(base)
     }
 
+    /// The module (crate-relative segments) that declares the free function `function` names, read from this
+    /// file's `use crate::..` of it (`use crate::a::w::f` then `f(..)`, or `use crate::a::w` then `w::f(..)`).
+    /// `None` for a function this file declares or any callee that is not a same-crate import.
+    fn imported_callee_declaring_module(&self, function: &Expression<'_>) -> Option<Vec<String>> {
+        let Expression::Identifier { name, .. } = function else { return None };
+        let mut full: Vec<String> = match name.split_once("::") {
+            Some((head, rest)) => {
+                let mut v: Vec<String> = self.idiom.same_crate_use_paths.get(head)?.split("::").map(str::to_string).collect();
+                v.extend(rest.split("::").map(str::to_string));
+                v
+            }
+            None => self.idiom.same_crate_use_paths.get(name.as_str())?.split("::").map(str::to_string).collect(),
+        };
+        if full.len() < 2 || full[0] != "crate" {
+            return None;
+        }
+        full.pop(); // the function's own name
+        Some(full.split_off(1))
+    }
+
+    /// Rebuild `ty` with every bare user type name (`Type::Custom`) replaced by `leaf(name)` when that returns
+    /// `Some`; all other shapes are walked structurally and kept.
+    fn map_custom_leaves(ty: &Type, leaf: &dyn Fn(&str) -> Option<Type>) -> Type {
+        let q = |t: &Type| Box::new(Self::map_custom_leaves(t, leaf));
+        match ty {
+            Type::Custom(n) if !n.contains("::") && !n.contains('.') => leaf(n).unwrap_or_else(|| ty.clone()),
+            Type::Vec(t) => Type::Vec(q(t.as_ref())),
+            Type::Option(t) => Type::Option(q(t.as_ref())),
+            Type::Reference(t) => Type::Reference(q(t.as_ref())),
+            Type::MutableReference(t) => Type::MutableReference(q(t.as_ref())),
+            Type::Array(t, n) => Type::Array(q(t.as_ref()), *n),
+            Type::Result(a, b) => Type::Result(q(a.as_ref()), q(b.as_ref())),
+            Type::Tuple(items) => Type::Tuple(items.iter().map(|t| Self::map_custom_leaves(t, leaf)).collect()),
+            Type::Parameterized(base, args) => {
+                Type::Parameterized(base.clone(), args.iter().map(|t| Self::map_custom_leaves(t, leaf)).collect())
+            }
+            _ => ty.clone(),
+        }
+    }
+
+    /// A type a callee's signature names is spelled in the callee's module. Re-spell each user type it names by
+    /// its declaration, through the callee's module: `crate::<callee module>::T` when that module's public namespace
+    /// binds `T` (declares it `pub` or re-exports it), which this file can name because its `use` of the callee
+    /// already reaches that module. Never the bare name, which this file may bind to a different `T` or to nothing.
+    /// `None` when a crate type it names is not offered by the callee's module (the callee only imports it): the
+    /// annotation is then omitted, and Rust infers the binding from the call's return type. A name no crate module
+    /// declares (std, a dependency, a generic) is left as is. `use super::..` / `use self::..` imports are not
+    /// followed (`imported_callee_declaring_module`), so such callees fall back to the file-scope check.
+    fn qualify_callee_declared_type(&self, ty: &Type, module: &[String]) -> Option<Type> {
+        let exports = self.module_type_exports.get(&module.join("::"));
+        let unresolved = std::cell::Cell::new(false);
+        let qualified = Self::map_custom_leaves(ty, &|n| {
+            if exports.is_some_and(|e| e.contains_key(n)) {
+                let mut path = vec!["crate".to_string()];
+                path.extend(module.iter().cloned());
+                path.push(n.to_string());
+                return Some(Type::Custom(path.join("::")));
+            }
+            if self.type_defining_modules.contains_key(n) {
+                unresolved.set(true);
+            }
+            None
+        });
+        (!unresolved.get()).then_some(qualified)
+    }
+
+    /// True when this file binds the bare name `leaf` to a type: it declares it, or imports it by `use`
+    /// (a glob's expansion included, with the globbed module's `pub use` re-exports).
+    fn leaf_is_bound_here(&self, leaf: &str) -> bool {
+        self.idiom.file_scope_type_names.contains(leaf)
+            || self.idiom.imported_crate_types.contains_key(leaf)
+            || self.user_declared_struct_names.contains(leaf)
+    }
+
+    /// The collection type an unannotated `let var = value` is ascribed, or `None` to let Rust infer it. A
+    /// value that is a call of an imported function takes its type from that function's declaring module.
+    fn inferred_let_ascription_type(&self, var_name: Option<&str>, value: &Expression<'_>) -> Option<Type> {
+        let ty = self.local_var_types.get(var_name?)?;
+        if !matches!(ty, Type::Vec(_) | Type::Parameterized(_, _)) {
+            return None;
+        }
+        let ty = match value {
+            Expression::Call { function, .. } => match self.imported_callee_declaring_module(function) {
+                Some(module) => self.qualify_callee_declared_type(ty, &module)?,
+                None => ty.clone(),
+            },
+            _ => ty.clone(),
+        };
+        self.collection_ascription_is_valid(&ty).then_some(ty)
+    }
+
     /// A collection `let` ascription is emitted only for concrete types whose names resolve in this file.
     fn collection_ascription_is_valid(&self, ty: &Type) -> bool {
         !crate::codegen::rust::types::type_contains_unbound_generic_param(ty) && self.type_names_are_in_file_scope(ty)
@@ -120,12 +213,17 @@ impl<'ast> CodeGenerator<'ast> {
     /// False when `ty` names a non-std type that this file neither declares nor imports: an annotation
     /// spelling it would not resolve (`let rules: Vec<Rule>` in a test that never imports `Rule`).
     pub(in crate::codegen::rust) fn type_names_are_in_file_scope(&self, ty: &Type) -> bool {
-        if self.idiom.file_scope_is_open {
-            return true;
-        }
         let named_ok = |n: &str| {
             let leaf = crate::type_classification::type_name_leaf(n);
-            n.contains("::")
+            // A glob or `mod` makes the scope open, but a crate type this file neither declares nor binds by a
+            // `use` (a glob binds its module's declarations and `pub use` re-exports) is not nameable by its bare
+            // name there (and a same-named type may be another declaration).
+            // Decided by declaration (`type_defining_modules` lists crate declarations only, never a
+            // dependency's), not by matching a name's last segment.
+            let crate_declared = self.type_defining_modules.contains_key(leaf);
+            let bound_here = self.leaf_is_bound_here(leaf);
+            (self.idiom.file_scope_is_open && !(crate_declared && !bound_here))
+                || n.contains("::")
                 || self.idiom.file_scope_type_names.contains(leaf)
                 // Library modules import the crate types their annotations name (`format_auto_super_type_imports`).
                 || (self.is_module && self.type_defining_modules.contains_key(leaf))
@@ -190,7 +288,7 @@ impl<'ast> CodeGenerator<'ast> {
             _ => return None,
         };
         let unit = || Type::Tuple(Vec::new());
-        match name {
+        match crate::type_classification::std_type_name(name) {
             "Vec" => Some(Type::Vec(Box::new(unit()))),
             "HashMap" | "BTreeMap" => Some(Type::Parameterized(name.to_string(), vec![unit(), unit()])),
             "HashSet" | "BTreeSet" | "VecDeque" => Some(Type::Parameterized(name.to_string(), vec![unit()])),
@@ -677,6 +775,9 @@ impl<'ast> CodeGenerator<'ast> {
                 self.collect_declared_list_from_adapter(value, t, &mut value_str);
                 self.convert_usize_into_declared_int(&mut value_str, value, t);
 
+                if is_string_type {
+                    self.own_text_view(value, &mut value_str);
+                }
                 // Convert string literals OR identifiers to String when target is String
                 if is_string_type && value_str != "String::new()" {
                     let should_convert = matches!(
@@ -733,16 +834,13 @@ impl<'ast> CodeGenerator<'ast> {
                     value,
                     Expression::MethodCall { .. } | Expression::MacroInvocation { .. }
                 );
-                let needs_collection_ascription_sv = !type_inferred_from_context && !self.let_value_is_scalar(value)
-                    && var_name.is_some_and(|vn| {
-                        self.local_var_types.get(vn).is_some_and(|ty| {
-                            matches!(ty, Type::Vec(_) | Type::Parameterized(_, _))
-                                && self.collection_ascription_is_valid(ty)
-                        })
-                    });
-                let ascription_start = output.len(); if needs_collection_ascription_sv {
-                    let vn = var_name.unwrap();
-                    let ty = self.local_var_types.get(vn).unwrap().clone();
+                let ascription_ty_sv = if type_inferred_from_context || self.let_value_is_scalar(value) {
+                    None
+                } else {
+                    self.inferred_let_ascription_type(var_name, value)
+                };
+                let needs_collection_ascription_sv = ascription_ty_sv.is_some();
+                let ascription_start = output.len(); if let Some(ty) = ascription_ty_sv {
                     output.push_str(": ");
                     output.push_str(&self.type_to_rust(&ty));
                 } else if string_utilities::untyped_let_rhs_needs_string_ascription(value) {
@@ -1125,6 +1223,9 @@ impl<'ast> CodeGenerator<'ast> {
                 let is_string_type = matches!(t, Type::String)
                     || matches!(t, Type::Custom(name) if name == "String" || name == "string");
 
+                if is_string_type {
+                    self.own_text_view(value, &mut value_str);
+                }
                 // Convert string literals OR identifiers to String when target is String
                 if is_string_type && value_str != "String::new()" {
                     if let Expression::Literal {
@@ -1620,8 +1721,10 @@ impl<'ast> CodeGenerator<'ast> {
             &self.emitted_rust_ref_formals,
             &self.current_function_params,
         );
-        let Expression::Identifier { name, .. } = value else { return };
-        if !string_utilities::demoted_wj_text_param_emits_rust_str_ref_extended(
+        let Expression::Identifier { name, .. } = value else {
+            return;
+        };
+        if !super::demoted_text_params::demoted_wj_text_param_emits_rust_str_ref_extended(
             name,
             &self.emitted_rust_ref_formals,
             Some(&self.str_ref_optimized_params),
