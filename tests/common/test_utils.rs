@@ -16,6 +16,9 @@
 //! eliminating race conditions in parallel test execution.
 #![allow(dead_code)]
 
+#[path = "capped.rs"]
+mod capped;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -76,6 +79,7 @@ where
         {
             let mut cmd = Command::new(wj_binary());
             cmd.args(args);
+            capped::capped(&mut cmd);
             cmd
         },
         SUBPROCESS_TIMEOUT,
@@ -106,6 +110,7 @@ pub fn cargo_check_generated(build_dir: &Path) {
         .env("CARGO_INCREMENTAL", "0")
         .env("CARGO_PROFILE_DEV_DEBUG", "0")
         .args(["check", "--quiet"]);
+    capped::capped(&mut cmd);
 
     let output = run_with_timeout(cmd, SUBPROCESS_TIMEOUT)
         .unwrap_or_else(|e| panic!("cargo check failed to run: {}", e));
@@ -133,6 +138,7 @@ pub fn cargo_build_generated(build_dir: &Path) -> PathBuf {
         .env("CARGO_INCREMENTAL", "0")
         .env("CARGO_PROFILE_DEV_DEBUG", "0")
         .args(["build", "--quiet"]);
+    capped::capped(&mut cmd);
 
     let output = run_with_timeout(cmd, SUBPROCESS_TIMEOUT)
         .unwrap_or_else(|e| panic!("cargo build failed to run: {}", e));
@@ -639,12 +645,10 @@ pub fn compile_source(name: &str, source: &str) -> Result<String, String> {
 // Path helpers
 // =============================================================================
 
-/// Convert a path to TOML-safe string (forward slashes, no Windows \\?\ prefix).
-pub fn path_to_toml_string(path: &Path) -> String {
-    let s = path.display().to_string();
-    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
-    s.replace('\\', "/")
-}
+#[path = "plain_paths.rs"]
+mod plain_paths;
+/// Convert a path to a TOML-safe string; see `plain_paths::path_to_toml_string`.
+pub use plain_paths::path_to_toml_string;
 
 /// Get the path to the `wj` compiler binary (tip / dev build under test).
 pub fn wj_binary() -> PathBuf {

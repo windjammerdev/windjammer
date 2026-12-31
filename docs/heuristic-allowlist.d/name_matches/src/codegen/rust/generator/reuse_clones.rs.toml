@@ -1,0 +1,2 @@
+# ratchet-raise 1: moved unchanged from generator.rs by the module split; the section total is the same
+name_matches."src/codegen/rust/generator/reuse_clones.rs" = 1

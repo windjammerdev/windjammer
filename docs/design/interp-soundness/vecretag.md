@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 57637b4f6b6d
+last_verified: 47dba9234f37
 ---
 # Soundness: retagging a local literal vector at a `Vec<f64>` / `Vec<iN>` call (`retag_arg`, resolved/expr.rs)
 
@@ -55,12 +55,19 @@ family or the formal's own width.
    elements, so it is a `Vec<f64>` and the literal is one of its elements: same rule as item 1 (a `Lit` adopts the other
    operand's type; the value is unchanged). An `f32` packing, a packing that is itself `Lit`, and a typed value of another
    width still decline and unpack, as before. Visible difference: reading the element back gives `F64` instead of `Lit`
-   (item 2). The caller-pushes-between-calls pattern (`peek(v); v.push(2.5)`) therefore neither unpacks nor needs a
+   (item 2). The mirror holds too: a typed `f64` or `i64` element stored into a packing of untyped literals shows the
+   vector's element type, so the packing takes that tag and keeps its bits (every literal is one of the type's values with
+   the same bits; a `Packed::Int` holds `i64`s). A narrower typed element still unpacks,
+   and so does any typed element stored by a unit that inlines a call which changes state (`Ctx::keeps_types`, mutant
+   `steptypes`): its later reads were compiled for literals, and a read that finds another type could not leave the call. And an untyped integer literal
+   stored into a typed integer packing is stored as that type when it fits. The caller-pushes-between-calls pattern (`peek(v); v.push(2.5)`) therefore neither unpacks nor needs a
    second retag. Integers need no such rule: measured on the base build, an integer literal pushed into a typed integer
    packing already stays packed (`vec_shape_adopt.wj`: 6 of its 8 pushes), so only the float store was changed.
    Not served: an annotated EMPTY vec (`let mut v: Vec<float> = []`) still holds `Lit` after literal pushes (the empty
    body has no element type), so it is retagged once at its first call (one O(n) copy of the packed buffer, no per-call
    work; `vec_shape_a.wj`).
+   A list literal and `[x; n]` build a packed body from the start (`VecBody::of_literal`, `repeated`), under the same rules
+   (`vec_literal_packing.wj`).
 
    Companion change (cost only, no semantics): the "does this argument need coercion" test looked at the first element
    through `Deref` (`t.first()`), which materializes a packed body's whole `Vec<Value>` view (O(n)) and is dropped again by
@@ -68,7 +75,16 @@ family or the formal's own width.
    `VecBody::first_is` asks the packed scalar directly (`needs_coerce`, and the two `Vec` arms of `coerce`), so a call
    neither unpacks nor builds the view. Unit test `needs_coerce_does_not_unpack_a_packed_vector` (coerce.rs).
 
+## The tree walker
+`eval_args` (call.rs) makes the same retag (`retag_local_arg`) for a plain variable passed to a non-mutated `Vec<f64>` /
+`Vec<iN>` parameter, method calls included: the walker also runs every function outside the resolved engine's subset, and
+`bench/interp/scaling` vecpass did not finish in 180 s on it at 1x. Items 1 to 3 hold unchanged (same `retagged`, a new
+body, only a cell that holds the vector itself); `nofast-vecretag` switches both engines' retag off. Consequence for the
+parity tests: the walker is no longer an independent reference for the element tag after such a call; the range errors
+still come from the generic `coerce`, which both engines reach when `retagged` declines.
+
 ## Tests
+`tests/common/call_allocs.rs` (target `call_allocs`): bytes allocated per walker call do not follow the vector's length.
 `tests/engine_parity/vec_shape_{a..g,adopt}.wj` (the downstream shapes: annotated empty vec, two hops, returned vec, push between calls, constructors, element stores, struct field; exact counts in `the_downstream_vector_shapes_retag_at_most_once`), `tests/engine_parity/vec_retag.wj`, `vec_retag_int.wj` (a thousand calls: one retag), `vec_retag_int_range_*.wj` (walker vs resolved; read-only callee with the caller pushing between calls, a mutating
 callee, return, struct store, `f(v, v)`, recursion, method, `Vec<f32>`, nested, closure capture); counter `vecretag` in
 `tests/interpreter_fast_paths_test.rs`; kernel `bench/interp/vecpass.wj`.

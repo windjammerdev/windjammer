@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: bdf758062bea
+last_verified: b9db275b2ccf
 ---
 # perf-jit-push-inline: the pending-length protocol (written before the code)
 
@@ -18,7 +18,7 @@ elements `[len, plen)` are initialized in spare capacity.
   `pptr + plen*size`, `plen += 1`, count `pushinl`. Otherwise call the helper (a normal `rt::push`).
 * Arming: only `rt::push` arms. After it has pushed through the existing code (so the body is the unique, packed one,
   `Rc::make_mut` done, `cache` dropped), it re-reads the body; if that is `Packed` with EXACTLY the pushed element type
-  (bool, float, or an integer width the packing holds as an `i64`: `push_elem`; `u64`/`usize`/`i128`/`u128` are never packed and stay on the old path) it fills the record from the new buffer.
+  (bool, float, or an integer width the packing holds as an `i64`: `view_elem`; `u64`/`usize`/`i128`/`u128` are never packed and stay on the old path) it fills the record from the new buffer.
 * Flush = `Vec::set_len(plen)` of `pvec` (by `pkind`) and `pk = 0`, counted `pushflush` when it does work; `pushinl`
   is counted there too (pending length minus the vector's own). Idempotent.
 

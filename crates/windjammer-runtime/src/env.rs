@@ -49,7 +49,9 @@ pub fn home_dir() -> Option<String> {
 
 /// The temporary directory: `caps_core::grant::temp_dir` (the grant's scratch dir when it has one, else the system one)
 pub fn temp_dir() -> String {
-    crate::caps_core::grant::temp_dir(crate::caps::installed()).to_string_lossy().to_string()
+    crate::caps_core::grant::temp_dir(crate::caps::installed())
+        .to_string_lossy()
+        .to_string()
 }
 
 /// Get all environment variables

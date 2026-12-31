@@ -58,6 +58,17 @@ pub fn shared_cache_root() -> PathBuf {
     cache_root_from_lookup(env_lookup)
 }
 
+/// Where this machine's cache index lives (`machine` under the platform cache directory): every cache root, wherever
+/// `WJ_CARGO_TARGET_ROOT` put it, registers here, so one budget covers them all (`cargo_cache::machine`).
+pub fn machine_cache_dir() -> PathBuf {
+    crate::platform::user_cache_dir(&env_lookup).join("machine")
+}
+
+/// The user's configuration file (`~/.wj/config.toml`), when a home directory is known.
+pub fn user_config_file() -> Option<PathBuf> {
+    crate::platform::user_config_file(&env_lookup)
+}
+
 /// Behavior-affecting compiler settings. Build once at the driver edge and pass down.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[derive(Default)]
@@ -66,8 +77,6 @@ pub struct CompilerConfig {
     pub ir_cutover: IrCutoverConfig,
     /// Use the shared IR coercion engine inside `compute_arg_coercion` (experimental).
     pub ir_coercion_engine: bool,
-    /// Build libraries with the legacy multipass path instead of Salsa.
-    pub legacy_multipass: bool,
     /// Emit AoSoA cache-locality hint comments at the end of generated Rust.
     pub emit_aosoa_hints: bool,
     /// Write a cache-locality JSON report to this path during codegen.
@@ -151,7 +160,6 @@ impl CompilerConfig {
                 locals: !on("WJ_IR_CUTOVER_DISABLE_LOCALS"),
             },
             ir_coercion_engine: on("WJ_IR_COERCION_ENGINE"),
-            legacy_multipass: truthy("WJ_LEGACY_MULTIPASS"),
             emit_aosoa_hints: on("WJ_EMIT_AOSOA_HINTS"),
             cache_locality_json: path("WJ_CACHE_LOCALITY_JSON"),
             shadow_validate_strict: false,

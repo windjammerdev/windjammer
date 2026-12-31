@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 3406ef05bb35
+last_verified: 42c4c32fcb9b
 ---
 # Surface syntax guide (ADR-0014 Phase 1)
 
@@ -76,7 +76,8 @@ in `src/intrinsics/mod.rs`), so every later phase sees one thing and backends lo
 The interpreter implements the same intrinsics natively. Name matching for intrinsics lives only
 in `src/intrinsics/` (`Intrinsic::from_call_name`, `from_macro_name`); the Rust backend, the
 interpreter and `portable::lower::intrinsics` all ask the registry. A user function or local with
-an intrinsic's name shadows it on every backend.
+an intrinsic's name shadows it on every backend; `wj check`, `wj build`, `wj test` and `wj run` report such a
+function (and a type named like `Option` or `HashMap`) as W0022, SPEC-INTR-009.
 
 ### Backend notes (Go / JavaScript / TypeScript)
 

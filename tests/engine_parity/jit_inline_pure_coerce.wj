@@ -1,13 +1,17 @@
 // Vector arguments the walker converts at the call. `d` takes a vector of untyped float literals as `Vec<f32>`: the
-// inline reads it with the callee's element type. `get` takes a fresh vector of untyped literals on every outer
-// round: the walker retags the caller's vector in place at the first call, so the inline must not read it first
+// inline reads it with the callee's element type. `get` takes a fresh vector of untyped literals as `Vec<i32>`
+// on every outer round (a generic function's result is one): the walker retags the caller's vector in place at the first call, so the inline must not read it first
 // (`rt::vec_bind_ok` makes the unit leave and the closure engine make the call; `vecretag` counts every round).
 fn d(v: Vec<f32>, i: int) -> f32 {
     v[i as usize] - v[i as usize + 1]
 }
 
-fn get(v: Vec<float>, i: int) -> float {
+fn get(v: Vec<i32>, i: int) -> i32 {
     v[i as usize]
+}
+
+fn same<T>(x: T) -> T {
+    x
 }
 
 fn main() {
@@ -19,13 +23,14 @@ fn main() {
         c += 1
     }
     println("${s}")
-    let mut t = 0.0
+    let mut t: i32 = 0
+    let three = same(3)
     let mut r = 0
     while r < 3 {
-        let mut w: Vec<float> = Vec::new()
+        let mut w: Vec<i32> = Vec::new()
         let mut k = 0
         while k < 100 {
-            w.push(1.5)
+            w.push(three)
             k += 1
         }
         let mut c = 0

@@ -16,7 +16,9 @@ impl<'ast> CodeGenerator<'ast> {
         if let Expression::Identifier { name, .. } = object {
             if self.identifier_is_local_binding(name) {
                 return match receiver_type_name {
-                    Some(tn) if tn.chars().next().is_some_and(|c| c.is_ascii_uppercase()) => format!("{tn}::{method}"),
+                    Some(tn) if crate::type_classification::is_type_path(tn) => {
+                        format!("{tn}::{method}")
+                    }
                     _ => method.to_string(),
                 };
             }
@@ -24,6 +26,23 @@ impl<'ast> CodeGenerator<'ast> {
         super::stdlib_method_traits::module_qualified_method_name(receiver_type_name, object, method, |name| {
             self.is_imported_runtime_std_module(name)
         })
+    }
+
+    /// [`Self::qualified_method_key`] with the receiver's inferred type: `Type::method` for a local value, never the bare
+    /// name, which a free function may have.
+    pub(in crate::codegen::rust) fn declared_method_key(
+        &self,
+        object: &Expression<'ast>,
+        method: &str,
+    ) -> String {
+        let receiver = self
+            .infer_type_name(object)
+            .filter(|_| self.is_local_receiver(object));
+        self.qualified_method_key(receiver.as_deref(), object, method)
+    }
+
+    fn is_local_receiver(&self, object: &Expression<'ast>) -> bool {
+        matches!(object, Expression::Identifier { name, .. } if self.identifier_is_local_binding(name))
     }
 
     /// C3: the receiver's resolved type defines `method` in its own impl (`Pool::contains`, `Table::find`), so the

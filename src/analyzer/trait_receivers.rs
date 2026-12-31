@@ -166,18 +166,39 @@ impl<'ast> Analyzer<'ast> {
     }
 
     /// Adds every `(trait, method)` an implementation of `program` writes through. Returns whether one was new.
-    pub fn raise_trait_receivers_written_by_impls(&mut self, program: &Program<'ast>, registry: &SignatureRegistry) -> bool {
+    pub fn raise_trait_receivers_written_by_impls(
+        &mut self,
+        program: &Program<'ast>,
+        registry: &SignatureRegistry,
+    ) -> bool {
+        self.enter_file(program);
         let mut found = TraitReceivers::clone(&self.trait_receivers);
         found.declare(program);
         let mut blocks = Vec::new();
-        for_each_item(&program.items, &mut |item| {
-            if let Item::Impl { block, .. } = item {
-                blocks.push(block);
+        for item in &program.items {
+            match item {
+                Item::Impl { block, .. } => blocks.push((Vec::new(), block)),
+                Item::Mod { name, items, .. } => {
+                    let nested = super::nested_mod_items::flatten_with_paths(name, items);
+                    blocks.extend(nested.into_iter().filter_map(|(module, item)| match item {
+                        Item::Impl { block, .. } => Some((module, block)),
+                        _ => None,
+                    }));
+                }
+                _ => {}
             }
-        });
-        for block in blocks {
-            let Some(trait_name) = block.trait_name.as_deref() else { continue };
-            if crate::type_classification::is_consuming_operator_trait(type_name_leaf(trait_name)) {
+        }
+        for (module, block) in blocks {
+            self.trait_names_module = module;
+            let Some(trait_name) = block.trait_name.as_deref() else {
+                continue;
+            };
+            // the receiver of an operator is its operand; what a trait of Rust's std does says nothing about the program's
+            // own trait of that name
+            if self
+                .builtin_trait(trait_name)
+                .is_some_and(|t| t.is_consuming_operator() || self.trait_names.is_taken(t))
+            {
                 continue;
             }
             self.enter_impl_body(block, program);
@@ -190,6 +211,7 @@ impl<'ast> Analyzer<'ast> {
             }
             self.leave_impl_body();
         }
+        self.trait_names_module.clear();
         let changed = found != *self.trait_receivers;
         if changed {
             self.trait_receivers = Arc::new(found);

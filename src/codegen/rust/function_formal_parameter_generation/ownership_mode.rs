@@ -506,35 +506,20 @@ impl<'ast> CodeGenerator<'ast> {
         if trait_impl_owned_string {
             ownership_mode = OwnershipMode::Owned;
         } else if self.in_trait_impl {
-            if let Some(trait_own) = self
-                .current_trait_impl_name
-                .as_ref()
-                .and_then(|trait_name| {
-                    let methods = self
-                        .analyzed_trait_methods
-                        .get(trait_name.as_str())
-                        .or_else(|| {
-                            trait_name
-                                .rfind("::")
-                                .map(|i| &trait_name[i + 2..])
-                                .and_then(|key| self.analyzed_trait_methods.get(key))
-                        });
-                    methods.and_then(|m| {
-                        m.get(func.name.as_str()).and_then(|trait_fn| {
-                            // Use position-based lookup: impl param names
-                            // may differ from trait (e.g., ctx vs app).
-                            trait_fn
-                                .decl
-                                .parameters
-                                .get(param_idx)
-                                .and_then(|trait_param| {
-                                    trait_fn.inferred_ownership.get(&trait_param.name).copied()
-                                })
-                                .or_else(|| trait_fn.inferred_ownership.get(&param.name).copied())
+            if let Some(trait_own) = self.implemented_trait_methods().and_then(|m| {
+                m.get(func.name.as_str()).and_then(|trait_fn| {
+                    // Use position-based lookup: impl param names
+                    // may differ from trait (e.g., ctx vs app).
+                    trait_fn
+                        .decl
+                        .parameters
+                        .get(param_idx)
+                        .and_then(|trait_param| {
+                            trait_fn.inferred_ownership.get(&trait_param.name).copied()
                         })
-                    })
+                        .or_else(|| trait_fn.inferred_ownership.get(&param.name).copied())
                 })
-            {
+            }) {
                 ownership_mode = trait_own;
             } else if param.name != "self"
                 && !matches!(&param.type_, Type::Reference(_) | Type::MutableReference(_))
@@ -560,11 +545,7 @@ impl<'ast> CodeGenerator<'ast> {
                 &param.name,
                 func,
             )
-            && !((matches!(&param.type_, Type::Vec(_))
-                || matches!(
-                    &param.type_,
-                    Type::Parameterized(name, _) if name == "Vec"
-                ))
+            && !(param.type_.is_vec_type()
                 && self.param_has_readonly_expression_use(func.body.as_slice(), &param.name)
                 && !self.param_has_owning_method_use(func.body.as_slice(), &param.name, func))
         {

@@ -11,6 +11,8 @@ use super::res::{AmbiguousMethod, ExtensionCall, ExtensionCallKind, OpenTraitCal
 use crate::parser::Type;
 use std::collections::{HashMap, HashSet};
 
+use super::res::ReceiverTy;
+
 /// What walking the bodies finds.
 pub struct Walked {
     pub calls: Vec<CallResolution>,
@@ -67,6 +69,12 @@ enum Ty {
     Seq(Box<Ty>),
     /// `Option<T>` / `Result<T, E>`: `?`, `unwrap()` and `expect()` give `T`.
     Wrap(Box<Ty>),
+    /// A type declared outside the program that its `use` names, by its declared name.
+    Import(String),
+    /// What a function declared outside the program returns, by the function's path.
+    ResultOf(String),
+    /// Not a value: the function, type or module that a `use` in the body brings into scope.
+    Item,
 }
 
 struct Walker<'w, 'c, 'a> {
@@ -132,10 +140,12 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             Type::Option(e) | Type::Result(e, _) => Some(Ty::Wrap(Box::new(self.written_ty(module, e, self_def)?))),
             Type::Parameterized(n, args) => match (n.as_str(), args.first()) {
                 ("Vec", Some(e)) => Some(Ty::Seq(Box::new(self.written_ty(module, e, self_def)?))),
-                ("Option" | "Result", Some(e)) => Some(Ty::Wrap(Box::new(self.written_ty(module, e, self_def)?))),
-                _ => self.named_def(module, n, self_def).map(Ty::Def),
+                ("Option" | "Result", Some(e)) => {
+                    Some(Ty::Wrap(Box::new(self.written_ty(module, e, self_def)?)))
+                }
+                _ => self.named_ty(module, n, self_def),
             },
-            Type::Custom(n) => self.named_def(module, n, self_def).map(Ty::Def),
+            Type::Custom(n) => self.named_ty(module, n, self_def),
             _ => None,
         }
     }
@@ -155,8 +165,29 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         }
     }
 
+    /// [`Self::named_def`], or the type outside the program that a `use` of `module` brings in under `name`.
+    fn named_ty(&self, module: DefId, name: &str, self_def: Option<DefId>) -> Option<Ty> {
+        if let Some(d) = self.named_def(module, name, self_def) {
+            return Some(Ty::Def(d));
+        }
+        if name == "Self" || self.ctx.generics.iter().any(|g| g == name) {
+            return None;
+        }
+        let segs: Vec<String> = name.split("::").map(str::to_string).collect();
+        match self.c.resolve_type_path(module, &segs).as_slice() {
+            // a lone name is no import: a type parameter of the function that declares it, or an undeclared type
+            [Found::External(path)] if path.len() > 1 => path.last().cloned().map(Ty::Import),
+            _ => None,
+        }
+    }
+
     fn local_type(&self, name: &str) -> Option<Ty> {
-        self.types.iter().rev().find_map(|m| m.get(name)).cloned().flatten()
+        self.types
+            .iter()
+            .rev()
+            .find_map(|m| m.get(name))
+            .cloned()
+            .flatten()
     }
 
     /// The type of the value `e` evaluates to, where the program's declarations fix it: a local with a known type, a
@@ -166,18 +197,37 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
     fn ty_of(&self, e: &Expression<'_>) -> Option<Ty> {
         match e {
             Expression::Identifier { name, .. } if self.is_local(name) => self.local_type(name),
-            Expression::StructLiteral { name, .. } => self.named_def(self.ctx.module, name, self.body_self_def()).map(Ty::Def),
-            Expression::Call { function: Expression::Identifier { name, .. }, .. } => self.call_result_ty(name),
-            Expression::MethodCall { object, method, .. } => self.method_result_ty(self.ty_of(object)?, method),
+            Expression::StructLiteral { name, .. } => {
+                self.named_ty(self.ctx.module, name, self.body_self_def())
+            }
+            Expression::Call {
+                function: Expression::Identifier { name, .. },
+                ..
+            } => self.call_result_ty(name),
+            Expression::MethodCall { object, method, .. } => {
+                self.method_result_ty(self.ty_of(object)?, method)
+            }
             Expression::FieldAccess { object, field, .. } => {
-                let Ty::Def(d) = self.ty_of(object)? else { return None };
-                let f = self.c.struct_decls.get(&d)?.fields.iter().find(|f| f.name == *field)?;
+                let Ty::Def(d) = self.ty_of(object)? else {
+                    return None;
+                };
+                let f = self
+                    .c
+                    .struct_decls
+                    .get(&d)?
+                    .fields
+                    .iter()
+                    .find(|f| f.name == *field)?;
                 self.written_ty(self.c.defs.get(d).module, &f.field_type, Some(d))
             }
-            Expression::Index { object, index, .. } if !matches!(index, Expression::Range { .. }) => match self.ty_of(object)? {
-                Ty::Seq(t) => Some(*t),
-                _ => None,
-            },
+            Expression::Index { object, index, .. }
+                if !matches!(index, Expression::Range { .. }) =>
+            {
+                match self.ty_of(object)? {
+                    Ty::Seq(t) => Some(*t),
+                    _ => None,
+                }
+            }
             Expression::TryOp { expr, .. } => match self.ty_of(expr)? {
                 Ty::Wrap(t) => Some(*t),
                 _ => None,
@@ -199,7 +249,11 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         } else {
             self.c.resolve_free(&self.ctx, name)
         };
-        let Res::Def(id) = res else { return None };
+        let id = match res {
+            Res::Def(id) => id,
+            Res::Unresolved(Reason::External(path)) => return Some(Ty::ResultOf(path)),
+            _ => return None,
+        };
         let def = self.c.defs.get(id);
         match def.kind {
             DefKind::Fn | DefKind::ExternFn => self.returns(id, def.module, None),
@@ -250,7 +304,8 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         }
     }
 
-    /// Is trait `tr` in scope in the current module: declared there, or imported under some name?
+    /// Is trait `tr` in scope in the current module: declared there, imported under some name, or brought in by a glob
+    /// (`use a::*` makes `a`'s traits callable on a value just as `use a::Port` does)?
     fn trait_in_scope(&self, tr: DefId) -> bool {
         let module = self.ctx.module;
         if self.c.defs.get(tr).module == module {
@@ -259,7 +314,10 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         let Some(scope) = self.c.modules.get(&module) else { return false };
         scope.uses.iter().any(|u| match &u.binding {
             super::uses::Binding::Named(n) => self.c.lookup(module, n, Ns::Type).contains(&Found::Def(tr)),
-            super::uses::Binding::Glob => false,
+            super::uses::Binding::Glob => {
+                let name = &self.c.defs.get(tr).name;
+                self.c.lookup(module, name, Ns::Type).contains(&Found::Def(tr))
+            }
         })
     }
 
@@ -268,8 +326,11 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
     fn check_ambiguous(&mut self, call: &Expression<'_>, object: &Expression<'_>, method: &str) {
         let ty = match self.ty_of(object) {
             Some(Ty::Def(ty)) => ty,
+            // the type is not one the program declares: the running program knows it
+            None | Some(Ty::Import(_) | Ty::ResultOf(_)) => {
+                return self.open_call(call, object, method)
+            }
             Some(_) => return, // a sequence's or an option's methods are the library's
-            None => return self.open_call(call, object, method),
         };
         let mut providers: Vec<DefId> = Vec::new();
         // extension methods (an inherent impl another package adds to the type), by package: imported here or not
@@ -468,13 +529,24 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         if let Some((_, names)) = joined.split_once("::{") {
             for n in names.trim_end_matches('}').split(',').map(str::trim).filter(|n| !n.is_empty()) {
                 let local = n.rsplit_once(" as ").map_or(n, |(_, a)| a);
-                self.bind(local);
+                self.bind_item(local);
             }
         } else if let Some(last) = alias.or_else(|| joined.rsplit("::").next()) {
             if last != "*" {
-                self.bind(last);
+                self.bind_item(last);
             }
         }
+    }
+
+    fn bind_item(&mut self, name: &str) {
+        self.bind(name);
+        self.set_type(name, Some(Ty::Item));
+    }
+
+    /// `name` is a parameter or a binding of the body, not an item that a `use` in the body names.
+    fn is_value(&self, name: &str) -> bool {
+        let ty = self.types.iter().rev().find_map(|scope| scope.get(name));
+        self.is_local(name) && ty != Some(&Some(Ty::Item))
     }
 
     /// A match arm over a value of type `ty`: `x` binds the value, `Some(x)` / `Ok(x)` what an `Option`/`Result` holds.
@@ -540,6 +612,21 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
                     self.expr(object);
                     self.check_ambiguous(e, object, method);
                     self.method_call(e, method, arguments.len(), location);
+                    let ty = match self.ty_of(object) {
+                        Some(Ty::Def(ty)) => Some(ReceiverTy::Def(ty)),
+                        Some(Ty::Import(name)) => Some(ReceiverTy::Import(name)),
+                        Some(Ty::ResultOf(path)) => Some(ReceiverTy::ResultOf(path)),
+                        _ => None,
+                    };
+                    let names_module = matches!(object, Expression::Identifier { name, .. } if !self.is_value(name));
+                    if let Some(call) = self
+                        .out
+                        .last_mut()
+                        .filter(|_| ty.is_some() || !names_module)
+                    {
+                        call.receiver =
+                            Some((ExprKey(*object as *const Expression<'_> as usize), ty));
+                    }
                 }
                 arguments.iter().for_each(|(_, a)| self.expr(a));
             }
@@ -626,7 +713,18 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         self.push_with_callee(e, e, kind, callee, argc, res)
     }
 
-    fn push_with_callee(&mut self, e: &Expression<'_>, f: &Expression<'_>, kind: CallKind, callee: String, argc: usize, res: Res) {
+    fn push_with_callee(
+        &mut self,
+        e: &Expression<'_>,
+        f: &Expression<'_>,
+        kind: CallKind,
+        callee: String,
+        argc: usize,
+        res: Res,
+    ) {
+        let head_bound_here = callee
+            .split_once("::")
+            .is_some_and(|(head, _)| self.is_local(head));
         self.out.push(CallResolution {
             key: ExprKey(e as *const Expression<'_> as usize),
             callee_key: ExprKey(f as *const Expression<'_> as usize),
@@ -639,6 +737,9 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             res,
             str_args: literal_string_args(e),
             ident_args: ident_args(e),
+            calls_value: false,
+            receiver: None,
+            head_bound_here,
         });
     }
 
@@ -667,6 +768,10 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
                 self.c.resolve_free(&self.ctx, name)
             };
             self.push_with_callee(call, callee, CallKind::Free, name.clone(), argc, res);
+            let calls_value = self.is_value(name);
+            if let Some(pushed) = self.out.last_mut() {
+                pushed.calls_value = calls_value;
+            }
             return;
         }
         let segs: Vec<&str> = name.split("::").collect();
