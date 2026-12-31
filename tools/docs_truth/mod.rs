@@ -23,6 +23,7 @@ pub mod freshness;
 pub mod gen_cli;
 pub mod gen_deps;
 pub mod gen_errors;
+pub mod gen_grammar;
 pub mod gen_interp;
 pub mod gen_lang;
 pub mod gen_llms;

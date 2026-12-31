@@ -228,11 +228,7 @@ impl<'ast> CodeGenerator<'ast> {
                             | crate::parser::Type::MutableReference(inner) => inner.as_ref(),
                             other => other,
                         };
-                        matches!(bare, crate::parser::Type::String)
-                            || matches!(
-                                bare,
-                                crate::parser::Type::Custom(n) if n == "String" || n == "str"
-                            )
+                        crate::codegen::rust::types::is_windjammer_text_type(bare)
                     });
             // Clone when non-Copy, or for Custom elements (empty WJ std stubs may be mis-
             // classified Copy while runtime types are Clone-only — E0507 on `rows[0]`).

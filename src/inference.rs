@@ -30,6 +30,18 @@
 use crate::parser::{BinaryOp, Expression, FunctionDecl, Item, Statement, TypeParam};
 use std::collections::{HashMap, HashSet};
 
+/// Is the written bound `written` the std trait `inferred`? `Into<string>` covers an inferred `Into`, and
+/// `std::fmt::Display` an inferred `Display`.
+pub(crate) fn bound_covers(written: &str, inferred: &str) -> bool {
+    let name = written.split('<').next().unwrap_or(written);
+    let name = if name.starts_with("std::") {
+        name.rsplit("::").next().unwrap_or(name)
+    } else {
+        name
+    };
+    name == inferred
+}
+
 /// Collect inferred trait bounds for all functions and impl methods in a program.
 ///
 /// This eliminates the duplicated loop pattern found in compilation_pipeline,
@@ -109,10 +121,7 @@ impl InferredBounds {
                 // Add inferred bounds that aren't already explicit
                 if let Some(inferred) = self.bounds.get(&param.name) {
                     for trait_name in inferred {
-                        // An explicit `Into<string>` already covers an inferred `Into`.
-                        let covered = merged_bounds
-                            .iter()
-                            .any(|b| b.split('<').next() == Some(trait_name.as_str()));
+                        let covered = merged_bounds.iter().any(|b| bound_covers(b, trait_name));
                         if !covered && !merged_bounds.contains(trait_name) {
                             merged_bounds.push(trait_name.clone());
                         }

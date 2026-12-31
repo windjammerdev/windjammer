@@ -46,7 +46,11 @@ impl<'ast> CodeGenerator<'ast> {
     /// Generate code for a block of statements
     pub(crate) fn generate_block(&mut self, stmts: &[&'ast Statement<'ast>]) -> String {
         let saved = self.enter_param_shadow_scope(stmts);
+        let outer_constants = self.idiom.body_constants.len();
+        let imports = self.enter_block_imports(stmts);
         let out = self.generate_block_in_scope(stmts);
+        self.leave_block_imports(imports);
+        self.idiom.body_constants.truncate(outer_constants);
         self.leave_param_shadow_scope(saved);
         out
     }
@@ -379,7 +383,9 @@ impl<'ast> CodeGenerator<'ast> {
     /// A block expression: a `let` in it that rebinds a borrowed parameter's name ends that parameter's scope.
     pub(in crate::codegen::rust) fn generate_block_expr_scoped(&mut self, stmts: &[&'ast Statement<'ast>], is_unsafe: bool) -> String {
         let saved = self.enter_param_shadow_scope(stmts);
+        let imports = self.enter_block_imports(stmts);
         let out = self.generate_block_expr(stmts, is_unsafe);
+        self.leave_block_imports(imports);
         self.leave_param_shadow_scope(saved);
         out
     }

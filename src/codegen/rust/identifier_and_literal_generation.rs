@@ -32,8 +32,19 @@ impl<'ast> CodeGenerator<'ast> {
         expr: &Expression<'_>,
     ) -> bool {
         let name = match expr {
-            Expression::Identifier { name, .. } => name,
-            Expression::FieldAccess { field, .. } => field,
+            Expression::Identifier { name, .. } => {
+                // The binding in scope decides: `let value = 7` after an inner-block `let value = "caption"`
+                // is an int, though the literal-binding set covers the whole function (#125).
+                if self.local_var_types.get(name.as_str()).is_some_and(|t| {
+                    matches!(t, Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool)
+                }) {
+                    return false;
+                }
+                name
+            }
+            // A field access is static text only when it names a module or type const (`config.NAME`);
+            // a struct field never is, whatever its name (#125).
+            Expression::FieldAccess { object, field, .. } => return self.field_access_names_string_const(object, field),
             _ => return false,
         };
         crate::codegen::rust::string_utilities::is_string_const_identifier(
@@ -41,6 +52,29 @@ impl<'ast> CodeGenerator<'ast> {
             self.auto_clone_analysis.as_ref(),
             Some(&self.module_string_consts),
         )
+    }
+
+    /// `object.field` names a module or type `const …: string`, not a struct field: `object` is a
+    /// module or type path, decided as `generate_field_access` decides between `::` and `.`.
+    pub(in crate::codegen::rust) fn field_access_names_string_const(
+        &self,
+        object: &Expression<'_>,
+        field: &str,
+    ) -> bool {
+        self.field_access_object_is_path(object) && self.module_string_consts.contains(field)
+    }
+
+    fn field_access_object_is_path(&self, object: &Expression<'_>) -> bool {
+        match object {
+            Expression::Identifier { name, .. } => {
+                !self.identifier_is_local_binding(name)
+                    && (name.contains("::")
+                        || name.chars().next().is_some_and(|c| c.is_uppercase())
+                        || self.identifier_is_static_call_root(name))
+            }
+            Expression::FieldAccess { object, .. } => self.field_access_object_is_path(object),
+            _ => false,
+        }
     }
 
     /// The value of `expr` can be a module string constant (`let x = KIND`, `if c { KIND } else { s }`):
@@ -118,6 +152,16 @@ impl<'ast> CodeGenerator<'ast> {
         })
     }
 
+    /// Does the place `name` is generated for own its text, while `name` is a `const NAME: string`?
+    fn owned_text_of_const(&self, name: &str) -> bool {
+        (self.in_match_arm_needing_string || self.in_owned_value_context)
+            && super::string_utilities::is_string_const_identifier(
+                name,
+                None,
+                Some(&self.module_string_consts),
+            )
+    }
+
     pub(in crate::codegen::rust) fn generate_identifier(
         &mut self,
         name: &str,
@@ -134,6 +178,10 @@ impl<'ast> CodeGenerator<'ast> {
             .local_variable_scopes
             .iter()
             .any(|scope| scope.contains(name));
+
+        if !is_parameter && !is_local_variable && self.lazy_static_consts.contains(name) {
+            return format!("{name}.clone()");
+        }
 
         let is_implicit_self_field = self.in_impl_block
             && !is_parameter
@@ -162,10 +210,12 @@ impl<'ast> CodeGenerator<'ast> {
             || name.ends_with("::None")
             || crate::type_classification::is_enum_variant_constructor_path(name)
         {
-            return if name == "None" {
-                "None".to_string()
+            let spelled = self.spell_std_item(name);
+            // `std::mime::APPLICATION_JSON` is a path like a variant's, and a constant
+            return if self.owned_text_of_const(name) {
+                format!("{spelled}.to_string()")
             } else {
-                name.to_string()
+                spelled
             };
         }
 
@@ -194,10 +244,7 @@ impl<'ast> CodeGenerator<'ast> {
             return base_name;
         }
 
-        if (self.in_match_arm_needing_string || self.in_owned_value_context)
-            && self.module_string_consts.contains(name)
-            && !base_name.ends_with(".to_string()")
-        {
+        if self.owned_text_of_const(name) && !base_name.ends_with(".to_string()") {
             return format!("{}.to_string()", base_name);
         }
 

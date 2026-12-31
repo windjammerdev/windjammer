@@ -6,6 +6,14 @@ use crate::component_analyzer::ComponentInfo;
 use crate::parser::{BinaryOp, Expression, ImplBlock, Literal, Statement, StructDecl, Type};
 use std::collections::HashMap;
 
+/// The text of an event handler's button: the method's declared name with a capital, whatever the name is.
+fn method_label(name: &str) -> String {
+    let mut chars = name.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + chars.as_str()
+    })
+}
+
 pub struct WasmComponentGenerator {
     components: HashMap<String, ComponentInfo>,
 }
@@ -159,8 +167,8 @@ impl WasmComponentGenerator {
         code.push_str(&format!("impl {} {{\n", type_name));
         code.push_str("    fn render(&self) -> Result<(), JsValue> {\n");
 
-        // Find the render method to generate HTML
-        if let Some(_render_method) = impl_block.functions.iter().find(|m| m.name == "render") {
+        // The HTML of a component that declares a render method
+        if component_info.render_method.is_some() {
             code.push_str("        // Build the HTML\n");
             code.push_str("        let html = format!(r#\"\n");
             code.push_str("            <div class=\"counter-app\">\n");
@@ -178,7 +186,7 @@ impl WasmComponentGenerator {
             // Generate buttons for each event handler
             for method in &component_info.methods {
                 if method.is_event_handler {
-                    let label = self.method_name_to_label(&method.name);
+                    let label = method_label(&method.name);
                     code.push_str(&format!("                    <button class=\"btn btn-{}\" id=\"btn-{}\">{}</button>\n", 
                         method.name, method.name, label));
                 }
@@ -217,22 +225,6 @@ impl WasmComponentGenerator {
         code.push_str("}\n");
 
         code
-    }
-
-    fn method_name_to_label(&self, name: &str) -> String {
-        match name {
-            "increment" => "+".to_string(),
-            "decrement" => "−".to_string(),
-            "reset" => "Reset".to_string(),
-            _ => {
-                // Capitalize first letter
-                let mut chars = name.chars();
-                match chars.next() {
-                    None => String::new(),
-                    Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-                }
-            }
-        }
     }
 
     fn transform_statement(
@@ -360,5 +352,44 @@ impl WasmComponentGenerator {
         code.push_str("use std::cell::RefCell;\n");
         code.push('\n');
         code
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::codegen::backend::Target;
+
+    fn component(methods: &str) -> String {
+        let source =
+            format!("@component\nstruct Panel {{ total: int }}\nimpl Panel {{ {methods} }}\n");
+        let tokens = crate::lexer::Lexer::new(&source).tokenize_with_locations();
+        let mut parser = crate::parser::Parser::new(tokens);
+        let program = parser.parse().unwrap();
+        crate::codegen::generate(&program, Target::WebAssembly, None)
+            .unwrap()
+            .source
+    }
+
+    /// Every handler's button shows the handler's own name; no name has a label of its own.
+    #[test]
+    fn a_button_is_labeled_by_the_declared_method() {
+        let code = component("fn increment(self) { total = total + 1 } fn reset(self) { total = 0 } fn double_it(self) { total = total * 2 } fn render(self) { }");
+        for (method, label) in [
+            ("increment", "Increment"),
+            ("reset", "Reset"),
+            ("double_it", "Double_it"),
+        ] {
+            assert!(
+                code.contains(&format!("id=\"btn-{method}\">{label}</button>")),
+                "{method}: {code}"
+            );
+        }
+    }
+
+    /// The HTML is written for a component that declares a render method, as the component's analysis found it.
+    #[test]
+    fn only_a_component_with_a_render_method_builds_html() {
+        assert!(component("fn render(self) { }").contains("set_inner_html"));
+        assert!(!component("fn draw(self) { }").contains("set_inner_html"));
     }
 }

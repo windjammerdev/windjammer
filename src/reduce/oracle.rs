@@ -1,6 +1,7 @@
 //! Oracles: "is the bug still present in this project?". Specs are parsed from the CLI; evaluation
 //! writes the candidate to a scratch directory and runs the compiler (or a user command) on it.
 
+use super::engines::{disagree, EngineJob, EnginePair, RealEngines};
 use super::proc;
 use super::project::Project;
 use anyhow::{bail, Result};
@@ -18,6 +19,9 @@ pub enum Oracle {
     Panic,
     /// Interpreted and compiled runs disagree.
     Miscompile,
+    /// Interpreter and compiled build run the candidate and disagree (stdout, exit status or panic
+    /// presence); a candidate either side cannot build is not interesting.
+    Engines(Arc<dyn EnginePair>),
     /// Shell command run in the candidate directory; exit status 0 means the bug is present.
     Cmd(String),
     /// In-process predicate (library use and tests).
@@ -60,7 +64,8 @@ impl Oracle {
         match spec {
             "panic" | "crash" => Ok(Oracle::Panic),
             "miscompile" => Ok(Oracle::Miscompile),
-            _ => bail!("unknown oracle `{spec}`; expected rustc-error E0308[:regex] | panic | crash | miscompile | cmd '<shell>'"),
+            "engines-disagree" => Ok(Oracle::Engines(Arc::new(RealEngines::real()))),
+            _ => bail!("unknown oracle `{spec}`; expected rustc-error E0308[:regex] | panic | crash | miscompile | engines-disagree | cmd '<shell>'"),
         }
     }
 
@@ -72,6 +77,7 @@ impl Oracle {
             }
             Oracle::Panic => "panic".into(),
             Oracle::Miscompile => "miscompile".into(),
+            Oracle::Engines(_) => "engines-disagree".into(),
             Oracle::Cmd(c) => format!("cmd '{c}'"),
             Oracle::Predicate(_) => "predicate".into(),
         }
@@ -115,6 +121,17 @@ impl Oracle {
     fn run_in(&self, env: &OracleEnv, src: &Path, out: &Path, worker: usize) -> bool {
         match self {
             Oracle::Predicate(_) => unreachable!(),
+            Oracle::Engines(pair) => {
+                let (i, c) = pair.run_both(&EngineJob {
+                    src,
+                    out,
+                    worker,
+                    timeout: env.timeout,
+                    wj_bin: &env.wj_bin,
+                    target_base: &env.target_base,
+                });
+                disagree(&i, &c)
+            }
             Oracle::Cmd(c) => {
                 let mut cmd = Command::new("/bin/sh");
                 cmd.arg("-c")
@@ -210,6 +227,10 @@ mod tests {
         assert!(matches!(
             Oracle::parse("miscompile").unwrap(),
             Oracle::Miscompile
+        ));
+        assert!(matches!(
+            Oracle::parse("engines-disagree").unwrap(),
+            Oracle::Engines(_)
         ));
         assert!(
             matches!(Oracle::parse("cmd 'grep -q x main.wj'").unwrap(), Oracle::Cmd(c) if c == "grep -q x main.wj")

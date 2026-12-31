@@ -61,14 +61,18 @@ impl<'ast> CodeGenerator<'ast> {
                     *expr_str = super::string_utilities::coerce_expr_to_owned_string(expr_str);
                     return;
                 }
-                if let crate::parser::Expression::FieldAccess { field, .. } = expr {
-                    if self.module_string_consts.contains(field) {
+                if let crate::parser::Expression::FieldAccess { object, field, .. } = expr {
+                    if self.field_access_names_string_const(object, field) {
                         *expr_str = super::string_utilities::coerce_expr_to_owned_string(expr_str);
                         return;
                     }
                 }
                 if let crate::parser::Expression::Identifier { name, .. } = expr {
-                    if self.module_string_consts.contains(name) {
+                    if super::string_utilities::is_string_const_identifier(
+                        name,
+                        None,
+                        Some(&self.module_string_consts),
+                    ) {
                         *expr_str = super::string_utilities::coerce_expr_to_owned_string(expr_str);
                         return;
                     }

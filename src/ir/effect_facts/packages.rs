@@ -12,6 +12,7 @@
 
 use super::grant::Grant;
 use super::lock::CapLock;
+use super::run_dir::WorkingDirectory;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -24,6 +25,9 @@ pub struct PackageGrants {
     pub default_dep: Grant,
     /// Dependencies are checked (a `[capabilities]` table or a lock file exists).
     pub enforce_deps: bool,
+    /// `[run] working-directory`: whether a relative literal path is judged against the grant's directory or left to
+    /// the runtime gate (`run_dir.rs`).
+    pub working_directory: WorkingDirectory,
 }
 
 impl PackageGrants {
@@ -50,7 +54,14 @@ impl PackageGrants {
                 }
             }
         }
-        Ok(PackageGrants { app, deps, default_dep: Grant::sandbox(root), enforce_deps: caps.is_some() || lock.is_some() })
+        let working_directory = super::run_dir::from_doc(&doc)?;
+        Ok(PackageGrants {
+            app,
+            deps,
+            default_dep: Grant::sandbox(root),
+            enforce_deps: caps.is_some() || lock.is_some(),
+            working_directory,
+        })
     }
 
     /// The grant that governs code of `package` (`""` = the application). `None` = not checked.
