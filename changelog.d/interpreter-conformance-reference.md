@@ -1,0 +1,2 @@
+### Tests
+- **Every backend is compared with the interpreter.** The conformance suite and `scripts/wj/target_tiers.wj` take what the interpreter prints as the expected output, after it has matched the program's independent expectation; where it does not match, the independent expectation stays. A program can now be a conformance program without a written expectation (`// reference: interpreter`), and the output before a panic is compared too.
