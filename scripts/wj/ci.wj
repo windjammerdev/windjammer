@@ -21,6 +21,7 @@
 //   ci.sh release ID          print the delete command; once the remote lane is gone, free the lane and delete the local branch
 //   ci.sh list                tickets, lanes and last results
 //   ci.sh free-lane [--job J] print the lane (ci/lane-1..4) a submit of J would take; exit 14 when all four are busy
+//   ci.sh kaizen [--root DIR] [--only a,b] [--verbose] [--list]   (root defaults to the git toplevel) every cheap repo invariant in one pass: one line per gate, then KAIZEN: PASS or KAIZEN: FAIL n of m
 //   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1b-m10, w1-w4) shown refused; d1 (diff_scan cache keyed by
 //        the full shas, one-pass matcher, invalid-byte fixture); pd1 (a planted term in an unpublished batch commit is refused and never pushed, the
 //        same batch without it is pushed); h2 (an unwritable WJ_CI_HOME is its own error, exit 16); hc2 (an encoding header, a graft or a shallow boundary cannot hide a term from the scan); hc1 (a term added then removed in the batch refuses under a
@@ -116,6 +117,27 @@ fn run_in(dir: string, cmd: string) -> Out {
 fn out_of(cmd: string) -> string {
     strings.trim(run(cmd).out)
 }
+
+// A temp directory `$TMPDIR/<template>` (or under /tmp) that goes away with this process: the shell that makes it leaves a
+// watcher that removes it once this process is gone, however it ends, so an early return, an error or a signal before the
+// caller's own `rm -rf` leaves nothing behind. "" when it cannot be made.
+fn temp_dir(template: string) -> string {
+    temp_dir_for(template, process.pid())
+}
+
+// The shell side of temp_dir: the watcher polls `kill -0 <pid>` and removes the directory once it says the process is gone.
+// - pid is passed in, not the shell's $PPID: under Git-Bash a native wj.exe's child sees $PPID 1, and a watcher of a pid
+//   that is already gone removed the new directory before the caller used it;
+// - "gone" is ESRCH only (EPERM means the process is alive and not ours); a pid of 1 or less, or one that is gone or cannot
+//   be read when the directory is made (a Windows pid that the shell's kill does not know), gets no watcher, and the
+//   caller's own `rm -rf` is the only cleanup;
+// - the watcher also stops once the directory is gone (the caller removed it), and HUP or TERM to it removes the directory
+//   too, since some shells skip an EXIT trap on a signal they do not trap.
+fn temp_dir_for(template: string, pid: int) -> string {
+    out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; d=$(mktemp -d \"$t/" + template + "\") || exit 1; w=" + pid.to_string() + "; " + TEMP_DIR_WATCH + "printf '%s' \"$d\"")
+}
+
+const TEMP_DIR_WATCH: string = "gone() { e=$(LC_ALL=C kill -0 \"$w\" 2>&1) && return 1; case $e in *[Nn]'o such process'*) return 0;; esac; return 1; }; alive() { e=$(LC_ALL=C kill -0 \"$w\" 2>&1) && return 0; case $e in *[Pp]'ermitted'*|*EPERM*) return 0;; esac; return 1; }; if [ \"$w\" -gt 1 ] 2>/dev/null && alive; then (trap 'rm -rf \"$d\"' EXIT; trap 'exit 1' HUP TERM; while [ -d \"$d\" ] && ! gone; do sleep 1; done) >/dev/null 2>&1 </dev/null & fi; "
 
 fn git_in(dir: string, args: string) -> Out {
     run("git -C " + quote(dir) + " " + args)
@@ -1197,7 +1219,7 @@ fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string
 
 // the body. force = true (WJ_CI_FORCE_TOOLS set): the harness's tool files replace the base's own, each logged "forced"; off by default
 fn make_job_commit_f(cfg: Cfg, repo: string, sha: string, lane: string, id: string, job: string, matrix: string, extra: Vec<string>, trailers: string, eco: string, force: bool) -> Gate {
-    let tmp = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-job.XXXXXX\"")
+    let tmp = temp_dir("wj-ci-job.XXXXXX")
     if tmp == "" {
         return refuse(4, "cannot make a temp dir")
     }
@@ -1803,8 +1825,8 @@ fn cmd_fetch(cfg: Cfg, args: Vec<string>) -> int {
         return 11
     }
     run("printf '%s\\n' " + quote(m.out) + " > " + quote(dir + "/matrix.json"))
-    run("git -C " + quote(t.repo) + " show " + t.local_sha + ":.config/known-test-failures.txt > " + quote(dir + "/known.txt") + " 2>/dev/null || : > " + quote(dir + "/known.txt"))
-    let agg = run("sh " + quote(cfg.root + "/scripts/ci/aggregate.sh") + " " + quote(dir + "/matrix.json") + " " + quote(dir + "/dl") + " " + t.local_sha + " " + quote(dir + "/known.txt"))
+    run("mkdir -p " + quote(dir + "/known.d") + " && git -C " + quote(t.repo) + " archive " + t.local_sha + " .config/known-test-failures.d 2>/dev/null | tar -x -C " + quote(dir + "/known.d") + " 2>/dev/null; mkdir -p " + quote(dir + "/known.d/.config/known-test-failures.d"))
+    let agg = run("sh " + quote(cfg.root + "/scripts/ci/aggregate.sh") + " " + quote(dir + "/matrix.json") + " " + quote(dir + "/dl") + " " + t.local_sha + " " + quote(dir + "/known.d/.config/known-test-failures.d"))
     // the run's own result.json must be about the same tree
     let res = run("cat \"$(find " + quote(dir + "/dl") + " -name result.json -type f | head -1)\" 2>/dev/null")
     if strings.trim(res.out) != "" {
@@ -1961,7 +1983,7 @@ fn world_cfg(real: Cfg, dir: string) -> Cfg {
 // a scratch world (see scripts/ci/selftest/world.sh)
 // mode 0: the lane branch is a job-spec commit on the work commit (what submit makes); any other mode: no lane branch
 fn make_world(real: Cfg, tag: string, known: string, job: string, mode: int, extra: Vec<string>) -> World {
-    let dir = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-st-" + tag + ".XXXXXX\"")
+    let dir = temp_dir("wj-ci-st-" + tag + ".XXXXXX")
     run("sh " + quote(tool(real, "selftest/world.sh")) + " " + quote(dir) + " " + quote(known))
     let cfg = world_cfg(real, dir)
     let src = dir + "/src"
@@ -2077,7 +2099,7 @@ fn make_run_files(real: Cfg, w: World, run_id: string, fail: string, sha: string
     }
     let m = matrix_for("suite:linux:2") ?? "{}"
     run("printf '%s\\n' " + quote(m) + " > " + quote(w.dir + "/m.json"))
-    run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(w.dir + "/m.json") + " " + quote(dl) + " " + sha + " " + quote(w.src + "/.config/known-test-failures.txt") + " > " + quote(dl + "/result/result.json"))
+    run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(w.dir + "/m.json") + " " + quote(dl) + " " + sha + " " + quote(w.src + "/.config/known-test-failures.d") + " > " + quote(dl + "/result/result.json"))
 }
 
 fn set_runs(w: World, job_commit: string, run_id: string) {
@@ -2991,7 +3013,7 @@ fn run_case(real: Cfg, name: string) -> bool {
     if name == "bw0" || name == "bw1" || name == "bw2" || name == "bw3" || name == "bw4" || name == "bw5" || name == "bw6" {
         // byte-compare gate on blob ids: the tested copy is the real batch workflow with bytes appended (a YAML-subset parser would be
         // blind to each of these), so the verdict must follow the bytes, not the YAML
-        let d = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-st-bw.XXXXXX\"")
+        let d = temp_dir("wj-ci-st-bw.XXXXXX")
         let wf = quote(real.root + "/.github/workflows/batch-lane.yml")
         let base_blob = out_of("git hash-object " + wf)
         let extra = if name == "bw1" { "# x\\r  on:\\r  workflow_dispatch:\\n" }
@@ -3296,6 +3318,18 @@ fn run_case(real: Cfg, name: string) -> bool {
         ok = show("e4", "repeat=3 against a tree whose own shard.wj lacks --repeat is refused, naming repeat= and shard.wj", 0, if strings.contains(r_rep, "repeat=") && strings.contains(r_rep, "scripts/ci/shard.wj") && strings.contains(r_rep, "silently ignored") { 0 } else { 1 }, r_rep) && ok
         ok = show("e4", "nocapture=1 against that tree is refused, naming nocapture=", 0, if strings.contains(r_nc, "nocapture=") && strings.contains(r_nc, "scripts/ci/shard.wj") { 0 } else { 1 }, r_nc) && ok
         ok = show("e4", "no refusal for a job without options on that old tree, nor for options on a tree that lacks the files or carries the harness copies", 0, if option_plumbing_refusal(w.src, old_sha, m_none) == "" && option_plumbing_refusal(w.src, w.sha, m_rep) == "" && option_plumbing_refusal(w.src, w.sha, m_nc) == "" { 0 } else { 1 }, option_plumbing_refusal(w.src, w.sha, m_rep)) && ok
+        // the workflow probe, and each option by its own marker: a tree whose copies know repeat but not nocapture takes repeat= and refuses nocapture=
+        let gen = "set -e; cd " + quote(w.src) + "; export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.invalid GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.invalid; "
+        let old_wf = out_of(gen + "git checkout -q -b old-wf " + w.sha + "; mkdir -p .github/workflows; printf 'name: offload\\n' > .github/workflows/offload.yml; git add .github/workflows/offload.yml; git commit -q -m 'pre-54 offload.yml'; git rev-parse HEAD")
+        let rep_only = out_of(gen + "git checkout -q -b repeat-only " + w.sha + "; mkdir -p .github/workflows scripts/ci; printf 'env:\\n  SHARD_REPEAT: 1\\n' > .github/workflows/offload.yml; printf '%s\\n' --repeat > scripts/ci/shard.wj; git add .github/workflows/offload.yml scripts/ci/shard.wj; git commit -q -m 'repeat only'; git rev-parse HEAD")
+        let both = out_of(gen + "git checkout -q -b both-options " + w.sha + "; mkdir -p .github/workflows scripts/ci; printf 'env:\\n  SHARD_REPEAT: 1\\n  SHARD_NOCAPTURE: 0\\n' > .github/workflows/offload.yml; printf '%s\\n' --repeat --nocapture > scripts/ci/shard.wj; git add .github/workflows/offload.yml scripts/ci/shard.wj; git commit -q -m 'both options'; git rev-parse HEAD")
+        let r_wf = option_plumbing_refusal(w.src, old_wf, m_rep)
+        ok = show("e4", "repeat=3 against a tree whose own offload.yml lacks SHARD_REPEAT is refused, naming offload.yml", 0, if strings.contains(r_wf, ".github/workflows/offload.yml") && strings.contains(r_wf, "SHARD_REPEAT") { 0 } else { 1 }, r_wf) && ok
+        let r_ro = option_plumbing_refusal(w.src, rep_only, m_nc)
+        ok = show("e4", "copies that know repeat but not nocapture: nocapture=1 is refused (SHARD_NOCAPTURE), repeat=3 is not", 0, if strings.contains(r_ro, "SHARD_NOCAPTURE") && option_plumbing_refusal(w.src, rep_only, m_rep) == "" { 0 } else { 1 }, r_ro) && ok
+        ok = show("e4", "copies that know both options refuse neither", 0, if option_plumbing_refusal(w.src, both, m_rep) == "" && option_plumbing_refusal(w.src, both, m_nc) == "" { 0 } else { 1 }, option_plumbing_refusal(w.src, both, m_nc)) && ok
+        let c4 = cmd_submit(w.cfg, ["--sha", rep_only, "--job", "tests:a_test,nocapture=1", "--repo", w.src, "--lane", "2"])
+        ok = show("e4", "submit of nocapture=1 on the repeat-only tree exits 4 and takes no lane", 4, c4, "") && ok
         let c3 = cmd_submit(w.cfg, ["--sha", old_sha, "--job", "tests:a_test,repeat=3", "--repo", w.src, "--lane", "2"])
         ok = show("e4", "submit of repeat=3 on the old-shard tree exits 4 and takes no lane", 4, c3, "") && ok
         drop_world(w)
@@ -3606,12 +3640,140 @@ fn run_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return ok
     }
+    if name == "td1" || name == "td2" || name == "td3" || name == "td4" {
+        return temp_dir_case(name)
+    }
+    if name == "td5" {
+        return no_pgrep_case(real)
+    }
     say("unknown selftest case " + name)
     false
 }
 
+fn dir_there(d: string) -> int {
+    if d != "" && run("test -d " + quote(d)).status == 0 { 1 } else { 0 }
+}
+
+// pgrep and pkill are how td1, td2 and td4 find a watcher. Git for Windows has neither (and its ps shows no command lines), and a
+// sandbox can leave pgrep blind (macOS Seatbelt): so both must be on PATH and pgrep -f must find a probe process started here.
+// The probe's marker is spelled through $m so that this shell's own command line does not match it.
+fn have_pgrep() -> bool {
+    run("command -v pgrep >/dev/null 2>&1 && command -v pkill >/dev/null 2>&1 || exit 1; m=wj-ci-pgrep; sh -c \"sleep 3; : $m-probe\" >/dev/null 2>&1 </dev/null & p=$!; sleep 1; n=$(pgrep -f 'wj-ci-pgrep-prob[e]' | wc -l | tr -d ' '); kill $p 2>/dev/null; [ \"$n\" -ge 1 ] 2>/dev/null").status == 0
+}
+
+// whether this shell's kill can see `pid` alive, which is when temp_dir_for starts a watcher; under Git-Bash MSYS kill may not
+// know a native wj.exe's Windows pid, and then there is by design no watcher to count
+fn shell_sees(pid: int) -> bool {
+    run("e=$(LC_ALL=C kill -0 " + pid.to_string() + " 2>&1) && exit 0; case $e in *[Pp]'ermitted'*|*EPERM*) exit 0;; esac; exit 1").status == 0
+}
+
+// watcher shells of temp dirs made from `tag`: their command line holds the template ([x] keeps pgrep from matching itself).
+// Call only when have_pgrep(); -1 means pgrep gave no count.
+fn watchers_of(tag: string) -> int {
+    let pat = "wj-ci-st-" + tag[0..tag.len() - 1].to_string() + "[" + tag[tag.len() - 1..tag.len()].to_string() + "]"
+    let n = out_of("pgrep -f " + quote(pat) + " | wc -l | tr -d ' '")
+    n.parse::<int>().unwrap_or(-1)
+}
+
+fn skip(name: string, what: string, why: string) -> bool {
+    say("SKIP " + name + "  " + what + "  [" + why + "]")
+    true
+}
+
+// a watcher-count assert: `some` is 1 when the case expects a watcher, 0 when it expects none; a loud SKIP without pgrep
+fn show_watchers(name: string, what: string, some: int, tag: string) -> bool {
+    if !have_pgrep() {
+        return skip(name, what, "no pgrep/pkill on PATH, so watchers cannot be counted")
+    }
+    let n = watchers_of(tag)
+    let got = if n < 0 { -1 } else { if n > 0 { 1 } else { 0 } }
+    show(name, what, some, got, if n < 0 { "pgrep gave no count" } else { n.to_string() + " found" })
+}
+
+// temp_dir and its watcher (td1: this process; td2: a pid that is 1 or already gone; td3: a pid that exits later; td4: a signal)
+fn temp_dir_case(name: string) -> bool {
+    if name == "td1" {
+        let d = temp_dir("wj-ci-st-td1.XXXXXX")
+        run("sleep 2")
+        // the regression test, whatever the platform: the directory outlives the caller's use of it
+        let mut ok = show("td1", "a temp dir of this running process is still there 2 s later", 1, dir_there(d), d)
+        let me = process.pid()
+        if !shell_sees(me) {
+            skip("td1", "it has a watcher", "the shell's kill does not see this process (pid " + me.to_string() + "), so by design there is none")
+            run("rm -rf " + quote(d))
+            return skip("td1", "the watcher stops once the caller removed the directory", "no watcher was started") && ok
+        }
+        ok = show_watchers("td1", "it has a watcher", 1, "td1") && ok
+        run("rm -rf " + quote(d))
+        run("sleep 2")
+        return show_watchers("td1", "the watcher stops once the caller removed the directory", 0, "td1") && ok
+    }
+    if name == "td2" {
+        // the Git-Bash shape: the watched pid is 1, or a process that has already exited; the directory must outlive the
+        // caller's use of it (an early removal is the bug), and no watcher is left behind
+        let gone_pid = out_of("true & p=$!; wait $p; echo $p").parse::<int>().unwrap_or(0)
+        let one = temp_dir_for("wj-ci-st-td2.XXXXXX", 1)
+        let late = temp_dir_for("wj-ci-st-td2.XXXXXX", gone_pid)
+        run("sleep 2")
+        let mut ok = show("td2", "the exited process had a real pid", 1, if gone_pid > 1 { 1 } else { 0 }, gone_pid.to_string())
+        ok = show("td2", "watching pid 1: the directory is still there 2 s later", 1, dir_there(one), one) && ok
+        ok = show("td2", "watching a pid that has already exited: the directory is still there 2 s later", 1, dir_there(late), late) && ok
+        ok = show_watchers("td2", "and neither has a watcher", 0, "td2") && ok
+        run("rm -rf " + quote(one) + " " + quote(late))
+        return ok
+    }
+    if name == "td3" {
+        let pid = out_of("sleep 5 >/dev/null 2>&1 </dev/null & echo $!").parse::<int>().unwrap_or(0)
+        let d = temp_dir_for("wj-ci-st-td3.XXXXXX", pid)
+        let mut ok = show("td3", "the directory is there while the watched process runs", 1, dir_there(d), d)
+        run("i=0; while [ -d " + quote(d) + " ] && [ $i -lt 15 ]; do sleep 1; i=$((i+1)); done")
+        ok = show("td3", "it is removed once the watched process has exited", 0, dir_there(d), d) && ok
+        run("rm -rf " + quote(d))
+        return ok
+    }
+    // td4: SIGTERM to the watcher (a process-group TERM) still removes the directory; the watcher is found with pkill
+    if !have_pgrep() {
+        return skip("td4", "TERM to the watcher removes the directory", "no pgrep/pkill on PATH, so the watcher cannot be found")
+    }
+    let pid = out_of("sleep 30 >/dev/null 2>&1 </dev/null & echo $!").parse::<int>().unwrap_or(0)
+    let d = temp_dir_for("wj-ci-st-td4.XXXXXX", pid)
+    let mut ok = show_watchers("td4", "the watcher is running", 1, "td4")
+    run("pkill -TERM -f 'wj-ci-st-td[4]'")
+    run("i=0; while [ -d " + quote(d) + " ] && [ $i -lt 5 ]; do sleep 1; i=$((i+1)); done")
+    ok = show("td4", "TERM to the watcher removes the directory", 0, dir_there(d), d) && ok
+    run("kill " + pid.to_string() + " 2>/dev/null; rm -rf " + quote(d))
+    ok
+}
+
+// td5: td1, td2 and td4 under a PATH that has every command of this one except pgrep and pkill (the Git for Windows shape):
+// the watcher-count asserts print SKIP, the rest still run, and nothing FAILs
+fn no_pgrep_case(real: Cfg) -> bool {
+    let d = temp_dir("wj-ci-st-td5.XXXXXX")
+    if d == "" {
+        return show("td5", "a scratch directory", 1, 0, "")
+    }
+    // PATH keeps its directories in order; each one that holds pgrep or pkill is replaced by one stand-in directory holding links
+    // to its other commands (a wrapper earlier on PATH that runs "the next X on PATH" still finds X)
+    let shim = d + "/bin"
+    run("mkdir -p " + quote(shim) + " && printf '%s\\n' \"$PATH\" | tr : '\\n' > " + quote(d + "/dirs") + "; np=; while IFS= read -r p; do [ -d \"$p\" ] || continue; e=$p; if [ -e \"$p/pgrep\" ] || [ -e \"$p/pkill\" ]; then e=" + quote(shim) + "; for b in $(ls -1 \"$p\" | grep -v -x -e pgrep -e pkill); do [ -e " + quote(shim) + "/\"$b\" ] || ln -s \"$p/$b\" " + quote(shim) + "/\"$b\"; done; fi; case :$np: in *:\"$e\":*) ;; *) np=$np:$e;; esac; done < " + quote(d + "/dirs") + "; printf '%s' \"$np\" | sed 's/^://' > " + quote(d + "/path"))
+    let path = "PATH=\"$(cat " + quote(d + "/path") + ")\" "
+    let mut ok = show("td5", "the PATH stand-in has no pgrep", 0, run(path + "sh -c 'command -v pgrep' >/dev/null 2>&1 && echo 1 || echo 0").out.trim().parse::<int>().unwrap_or(-1), "")
+    let log = d + "/child.log"
+    let code = run("cd " + quote(real.root) + " && mkdir -p " + quote(d + "/tmp") + " && TMPDIR=" + quote(d + "/tmp") + " " + path + "sh scripts/wj/ci.sh selftest td1 td2 td4 > " + quote(log) + " 2>&1").status
+    let nfail = out_of("grep -c '^FAIL' " + quote(log) + " || true")
+    let nskip = out_of("grep -c '^SKIP' " + quote(log) + " || true")
+    let detail = out_of("grep -E '^(FAIL|SKIP)' " + quote(log) + " | head -6 | tr '\\n' ';'")
+    ok = show("td5", "td1 td2 td4 without pgrep: no FAIL line", 0, nfail.parse::<int>().unwrap_or(-1), detail) && ok
+    ok = show("td5", "the watcher asserts (td1 x2, td2 x1, td4 x1) each print SKIP", 4, nskip.parse::<int>().unwrap_or(-1), detail) && ok
+    ok = show("td5", "and the child selftest exits 0", 0, code, "") && ok
+    let left = out_of("ls -A " + quote(d + "/tmp") + " | tr '\\n' ' '")
+    ok = show("td5", "and it leaves nothing in its TMPDIR", 0, if left == "" { 0 } else { 1 }, left) && ok
+    run("rm -rf " + quote(d))
+    ok
+}
+
 fn all_cases() -> Vec<string> {
-    ["e1", "d1n", "b0", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "bw6", "bwg", "bwg2", "bwg3", "bwg4", "bwg5", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "o1", "o3", "z1", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "pb3", "l1", "l2", "h1", "sc1", "sp1", "e2", "e3", "e4", "h2", "pd1", "pm1", "bwg6", "g8p", "g8q", "hc1", "hc2", "hs1"]
+    ["e1", "d1n", "b0", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "bw6", "bwg", "bwg2", "bwg3", "bwg4", "bwg5", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "o1", "o3", "z1", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "pb3", "l1", "l2", "h1", "sc1", "sp1", "e2", "e3", "e4", "h2", "pd1", "pm1", "bwg6", "g8p", "g8q", "hc1", "hc2", "hs1", "td1", "td2", "td3", "td4", "td5"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
@@ -3679,10 +3841,136 @@ fn selftest_verdict(failed: Vec<string>, np: string, nf: string, ns: string) -> 
     Gate { code: 0, msg: "selftest OK" + (if ns != "0" { " (" + ns + " skipped)" } else { "" }) + ": every gate passed its clean case and refused each mutant" }
 }
 
+// ---- kaizen: every cheap repo invariant, one verdict -----------------------------------------------------------------------------------
+// `ci.sh kaizen [--root DIR] [--only a,b] [--verbose]` runs each gate that needs no cargo, as its own script does, and prints one line per
+// gate and then the verdict (`KAIZEN: PASS` or `KAIZEN: FAIL n of m`). It calls the existing gates and judges nothing itself. Exit 0 or 1.
+// The gates that need cargo (the heuristic allowlist, docs budgets and module maps are cargo tests, fmt PR lines needs rustfmt on a base)
+// stay in the merge gate; private scans run separately. Proof that each gate turns the verdict red: scripts/ci/selftest/kaizen_selftest.sh.
+struct KGate {
+    name: string,
+    cmd: string,
+}
+
+// Each command is the one scripts/merge_gate.sh runs for that gate, grants included (kaizen_selftest.sh compares the two). check_versions is
+// not in merge_gate.sh: publish.yml runs it, without grants, with a v$VERSION argument that kaizen leaves out (no tag exists yet).
+fn kaizen_gates() -> Vec<KGate> {
+    let w = quote(getenv_or("WJ", "wj")) + " run "
+    let mut g: Vec<KGate> = Vec::new()
+    g.push(KGate { name: "us_english", cmd: w + "--allow process --allow 'fs.read=**' scripts/wj/us_english_gate.wj ." })
+    g.push(KGate { name: "changelog_fragments", cmd: w + "scripts/wj/changelog_collect.wj --check" })
+    g.push(KGate { name: "orphan_tests", cmd: w + "scripts/wj/check_orphan_tests.wj" })
+    g.push(KGate { name: "versions", cmd: w + "scripts/wj/check_versions.wj" })
+    g.push(KGate { name: "release_scorecard", cmd: w + "scripts/wj/release_scorecard.wj -- --check" })
+    g.push(KGate { name: "zero_test_guard", cmd: "sh scripts/lib/zero-test-gate.sh" })
+    g
+}
+
+fn cmd_kaizen(args: Vec<string>) -> int {
+    let known = ["--verbose", "--list"]
+    let mut k = 0
+    while k < args.len() {
+        let a = args[k]
+        if a == "--root" || a == "--only" {
+            k += 2
+            continue
+        }
+        let mut ok = false
+        for n in known {
+            if n == a {
+                ok = true
+            }
+        }
+        if !ok {
+            println("KAIZEN: FAIL unknown argument '" + a + "'")
+            return 1
+        }
+        k += 1
+    }
+    let mut root = flag(args, "--root", "")
+    if has_flag(args, "--root") && root == "" {
+        println("KAIZEN: FAIL --root needs a directory")
+        return 1
+    }
+    if root == "" {
+        let t = run("git rev-parse --show-toplevel 2>/dev/null")
+        root = strings.trim(t.out)
+        if t.status != 0 || root == "" {
+            println("KAIZEN: FAIL not inside a git checkout and no --root given")
+            return 1
+        }
+    }
+    let only = flag(args, "--only", "")
+    if has_flag(args, "--only") && only == "" {
+        println("KAIZEN: FAIL --only needs a comma-separated list of gate names")
+        return 1
+    }
+    let verbose = has_flag(args, "--verbose")
+    if has_flag(args, "--list") {
+        for g in kaizen_gates() {
+            println(g.name + "|" + g.cmd)
+        }
+        return 0
+    }
+    let wanted = strings.split(only, ",")
+    if only != "" {
+        for n in wanted {
+            let mut found = false
+            for g in kaizen_gates() {
+                if g.name == n {
+                    found = true
+                }
+            }
+            if !found {
+                println("KAIZEN: FAIL unknown gate '" + n + "'")
+                return 1
+            }
+        }
+    }
+    let mut total = 0
+    let mut failed = 0
+    for g in kaizen_gates() {
+        let mut pick = only == ""
+        for n in wanted {
+            if n == g.name {
+                pick = true
+            }
+        }
+        if !pick {
+            continue
+        }
+        total += 1
+        let r = run_in(root, g.cmd + " 2>&1")
+        if r.status == 0 {
+            println("GATE " + g.name + ": PASS")
+        } else {
+            failed += 1
+            println("GATE " + g.name + ": FAIL (exit " + r.status.to_string() + ")")
+            if verbose {
+                let lines = strings.split_lines(r.out)
+                let mut i = if lines.len() > 5 { lines.len() - 5 } else { 0 }
+                while i < lines.len() {
+                    println("    " + lines[i])
+                    i += 1
+                }
+            }
+        }
+    }
+    if total == 0 {
+        println("KAIZEN: FAIL no gate selected")
+        return 1
+    }
+    if failed == 0 {
+        println("KAIZEN: PASS")
+        return 0
+    }
+    println("KAIZEN: FAIL " + failed.to_string() + " of " + total.to_string())
+    1
+}
+
 fn main() {
     let args = env.args()
     if args.len() < 2 {
-        say("usage: ci.sh submit|status|wait|fetch|release|list|free-lane|selftest ...  (see the header of scripts/wj/ci.wj)")
+        say("usage: ci.sh submit|status|wait|fetch|release|list|free-lane|selftest|kaizen ...  (see the header of scripts/wj/ci.wj)")
         process.exit(4)
     }
     let cfg = cfg_from_env()
@@ -3709,6 +3997,8 @@ fn main() {
         cmd_free_lane(cfg, rest)
     } else if cmd == "selftest" {
         cmd_selftest(cfg, rest)
+    } else if cmd == "kaizen" {
+        cmd_kaizen(rest)
     } else {
         say("unknown command '" + cmd + "'")
         4

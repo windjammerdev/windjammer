@@ -127,11 +127,90 @@ pub fn program_sources(source_root: &Path, entry: &Path) -> std::io::Result<Vec<
 /// The package a test file runs in: its source root (`<project>/src` when it exists, else the project directory) and
 /// crate root. `None` for a file outside any project, in a project without a crate root, or the crate root itself.
 pub fn package_crate_root(file: &Path) -> Option<(PathBuf, PathBuf)> {
-    let project = super::project::find_manifest_dir(file)?;
-    let src = project.join(super::project::PACKAGE_SOURCE_DIR);
-    let root = if src.is_dir() { src } else { project };
+    let root = match super::project::find_manifest_dir(file) {
+        Some(project) => {
+            let src = project.join(super::project::PACKAGE_SOURCE_DIR);
+            if src.is_dir() { src } else { project }
+        }
+        // A package without a manifest still owns its module tree: the root the compiled build derives for a loose
+        // file (`project_paths::find_source_root`), when it holds a crate root. Otherwise `use crate::a::b` from a
+        // test could not reach a sibling module, and the import would stay unresolved.
+        None => crate::project_paths::find_source_root(file)?.to_path_buf(),
+    };
     let entry = ["lib.wj", "main.wj", "mod.wj"].iter().map(|n| root.join(n)).find(|e| e.is_file())?;
     (canon(&entry) != canon(file)).then_some((root, entry))
+}
+
+/// The modules of the package crate of the script `entry` that `reached` (the files its `use` and `mod` items reach,
+/// `script_modules::walk`) does not hold yet; empty unless `reached` holds a file of that crate other than `entry`.
+///
+/// A script that imports from its package (`use crate::world::World` in `tests/t.wj`) runs in the package's crate, as
+/// a test file does ([`test_program_sources`]): an `impl` belongs to the type it names wherever in the crate it is
+/// declared, so `impl World { .. }` in `world_impl.wj`, a module the script never names, is part of its program. Every
+/// module is given at its own module path ([`program_sources`]); the crate root file is left out (the script is the root
+/// of its run), and so is a module whose path `reached` already places. `wj check` (`check::files`) and the interpreter
+/// (`interpreter::project::script_sources`) both add these, so both see the same program.
+pub fn package_crate_modules(
+    entry: &Path,
+    reached: &[SourceFile],
+) -> std::io::Result<Vec<SourceFile>> {
+    let Some((root, crate_root)) = package_crate_root(entry) else {
+        return Ok(Vec::new());
+    };
+    let crate_files = program_sources(&root, &crate_root)?;
+    let in_crate: std::collections::HashSet<PathBuf> =
+        crate_files.iter().map(|s| canon(&s.file)).collect();
+    let entry_file = canon(entry);
+    let placed: std::collections::HashSet<PathBuf> =
+        reached.iter().map(|s| canon(&s.file)).collect();
+    if !placed
+        .iter()
+        .any(|f| *f != entry_file && in_crate.contains(f))
+    {
+        return Ok(Vec::new());
+    }
+    let taken: std::collections::HashSet<&Vec<String>> =
+        reached.iter().map(|s| &s.module_path).collect();
+    Ok(crate_files
+        .into_iter()
+        .filter(|s| {
+            !s.module_path.is_empty()
+                && !taken.contains(&s.module_path)
+                && !placed.contains(&canon(&s.file))
+        })
+        .collect())
+}
+
+/// The program a test file of a package runs in ([`test_program_sources`]).
+pub struct TestProgram {
+    /// The program's files with their module paths, the test file among them.
+    pub sources: Vec<SourceFile>,
+    /// The test file's module path.
+    pub module_path: Vec<String>,
+    /// The crate root ([`package_crate_root`]).
+    pub entry: PathBuf,
+}
+
+/// The program a test file of a package runs in. A test source is not a module of the program, so it is mounted at its
+/// path under the source root (at its stem when that path is empty or taken). `Ok(None)` for a file outside a package
+/// ([`package_crate_root`]).
+pub fn test_program_sources(file: &Path) -> std::io::Result<Option<TestProgram>> {
+    let file = canon(file);
+    let Some((root, entry)) = package_crate_root(&file) else { return Ok(None) };
+    let mut sources = program_sources(&root, &entry)?;
+    let module_path = match sources.iter().find(|s| canon(&s.file) == file) {
+        Some(s) => s.module_path.clone(),
+        None => {
+            let stem = || vec![file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()];
+            let mut path = if file.starts_with(&root) { crate::resolve::module_path_from_file(&root, &file) } else { stem() };
+            if path.is_empty() || sources.iter().any(|s| s.module_path == path) {
+                path = stem();
+            }
+            sources.push(SourceFile { module_path: path.clone(), file: file.clone() });
+            path
+        }
+    };
+    Ok(Some(TestProgram { sources, module_path, entry }))
 }
 
 fn canon(p: &Path) -> PathBuf {

@@ -19,9 +19,32 @@ fn strukt(name: &str, fields: Vec<(&str, Value)>) -> Value {
     }))
 }
 
-/// The one place the interpreter reads the host environment on a program's behalf.
+/// The one place the interpreter reads the host environment on a program's behalf. A variable the toolchain reserves
+/// (`WJ_TOOLCHAIN_EXE`) reads as unset, as in a compiled program, where the runtime removes it before program code runs.
 pub(crate) fn host_var(name: &str) -> Result<String, String> {
+    if crate::ir::effect_facts::grant::reserved_env(name) {
+        return Err(std::env::VarError::NotPresent.to_string());
+    }
     std::env::var(name).map_err(|e| e.to_string())
+}
+
+/// A write of a variable the toolchain reserves is refused whatever the grant, profile or warn mode (the compiled
+/// runtime's `caps::env_write` does the same); with a grant in force the gate has already refused it.
+fn refuse_reserved_env(name: &str) -> R<()> {
+    if !crate::ir::effect_facts::grant::reserved_env(name) {
+        return Ok(());
+    }
+    let d = crate::ir::effect_facts::grant::reserved_env_denial(name);
+    Err(RuntimeError::new(
+        ErrorKind::CapabilityDenied,
+        format!(
+            "capability denied: {}\n  = grant in force: {}\n  = to allow: {}",
+            d.subject(),
+            d.grant,
+            d.fix
+        ),
+    )
+    .into())
 }
 
 
@@ -151,11 +174,15 @@ pub fn register(r: &mut Registry) {
         Ok(Value::str(host_var(&arg_str(&a, 0, "get_or")?).unwrap_or_else(|_| arg_str(&a, 1, "get_or").map(|s| (*s).clone()).unwrap_or_default())))
     });
     r.func("env::set", |_, a| {
-        std::env::set_var(arg_str(&a, 0, "set")?.as_str(), arg_str(&a, 1, "set")?.as_str());
+        let name = arg_str(&a, 0, "set")?;
+        refuse_reserved_env(&name)?;
+        std::env::set_var(name.as_str(), arg_str(&a, 1, "set")?.as_str());
         Ok(Value::Unit)
     });
     r.func("env::remove", |_, a| {
-        std::env::remove_var(arg_str(&a, 0, "remove")?.as_str());
+        let name = arg_str(&a, 0, "remove")?;
+        refuse_reserved_env(&name)?;
+        std::env::remove_var(name.as_str());
         Ok(Value::Unit)
     });
     // a Result, as the runtime's `current_dir() -> Result<String, String>`
@@ -173,7 +200,13 @@ pub fn register(r: &mut Registry) {
     });
     r.func("env::home_dir", |_, _| Ok(Value::option(host_var("HOME").ok().map(Value::str))));
     // a sandboxed test/REPL session has a private scratch directory (ADR-0021); everyone else gets the system one
-    r.func("env::temp_dir", |it, _| Ok(Value::str(it.scratch_dir().unwrap_or_else(std::env::temp_dir).to_string_lossy().to_string())));
+    r.func("env::temp_dir", |it, _| {
+        Ok(Value::str(
+            crate::ir::effect_facts::grant::temp_dir(it.cap_grant())
+                .to_string_lossy()
+                .to_string(),
+        ))
+    });
     r.func("fs::read_to_string", |it, a| {
         let p = arg_str(&a, 0, "fs::read_to_string")?;
         if crate::ir::effect_facts::grant::is_stdin(&p) {
@@ -251,6 +284,7 @@ pub fn register(r: &mut Registry) {
             Err(e) => io_err(e),
         })
     });
+    register_io_free_fns(r);
     r.pure(Kind::Struct, "read_line", |it, v, a| {
         if !matches!(v, Value::Struct(s) if &*s.name == "Stdin") {
             return Err(semantic("`read_line` is only available on stdin"));
@@ -516,4 +550,139 @@ pub fn assoc_numeric(it: &mut Interpreter, path: &str, args: &[Value]) -> Option
         ("Option", "default") => Some(Ok(Value::none())),
         _ => None,
     }
+}
+
+/// Which standard stream a handle value names (`io::stdout()`, `io::stderr()`, `io::stdin()`, `io::stdin().lock()`).
+fn std_stream(v: &Value) -> Option<&'static str> {
+    match v {
+        Value::Struct(s) => match &*s.name {
+            "Stdout" => Some("Stdout"),
+            "Stderr" => Some("Stderr"),
+            "Stdin" => Some("Stdin"),
+            "StdinLock" => Some("StdinLock"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The free functions of `windjammer_runtime::io` that print, write to a stream handle or read a whole stream.
+/// Handles are the standard streams only: files are not interpreter values, so `buf_reader` and `buf_writer`
+/// (which take a `File`) stay compiled-only.
+fn register_io_free_fns(r: &mut Registry) {
+    r.func("io::print", |it, a| {
+        it.write_out(&arg_str(&a, 0, "io::print")?);
+        Ok(Value::Unit)
+    });
+    r.func("io::println", |it, a| {
+        let s = arg_str(&a, 0, "io::println")?;
+        it.write_out(&s);
+        it.write_out("\n");
+        Ok(Value::Unit)
+    });
+    r.func("io::eprint", |it, a| {
+        it.write_err(&arg_str(&a, 0, "io::eprint")?);
+        Ok(Value::Unit)
+    });
+    r.func("io::eprintln", |it, a| {
+        let s = arg_str(&a, 0, "io::eprintln")?;
+        it.write_err(&s);
+        it.write_err("\n");
+        Ok(Value::Unit)
+    });
+    r.func("io::stdout", |_, _| Ok(strukt("Stdout", vec![])));
+    r.func("io::stderr", |_, _| Ok(strukt("Stderr", vec![])));
+    // OBSERVED: the port records it and replay answers from the log. Captured output is never a terminal.
+    r.func("io::is_terminal", |it, _| {
+        use std::io::IsTerminal;
+        Ok(Value::Bool(
+            !it.capture_output && std::io::stdout().is_terminal(),
+        ))
+    });
+    fn put(it: &mut Interpreter, w: &Value, b: &[u8], what: &str) -> R<Value> {
+        match std_stream(w) {
+            Some("Stdout") => it.write_out_bytes(b),
+            Some("Stderr") => it.write_err_bytes(b),
+            _ => {
+                return Err(semantic(format!(
+                    "`{what}` writes to io::stdout() or io::stderr() in the interpreter"
+                )))
+            }
+        }
+        Ok(Value::ok(Value::Unit))
+    }
+    r.func("io::write_str", |it, a| {
+        let s = arg_str(&a, 1, "io::write_str")?;
+        put(
+            it,
+            &arg(&a, 0, "io::write_str")?,
+            s.as_bytes(),
+            "io::write_str",
+        )
+    });
+    r.func("io::write_all", |it, a| {
+        let items = it.to_items(arg(&a, 1, "io::write_all")?)?;
+        let bytes: Vec<u8> = items
+            .iter()
+            .map(|v| {
+                let n = arg_int(std::slice::from_ref(v), 0, "io::write_all")?;
+                u8::try_from(n).map_err(|_| {
+                    semantic(format!("`io::write_all` takes bytes (0..=255), found {n}"))
+                })
+            })
+            .collect::<R<_>>()?;
+        put(it, &arg(&a, 0, "io::write_all")?, &bytes, "io::write_all")
+    });
+    r.func("io::flush", |it, a| {
+        match std_stream(&arg(&a, 0, "io::flush")?) {
+            Some("Stdout") => it.flush(),
+            Some(_) => {}
+            None => {
+                return Err(semantic(
+                    "`io::flush` flushes io::stdout() or io::stderr() in the interpreter",
+                ))
+            }
+        }
+        Ok(Value::ok(Value::Unit))
+    });
+    r.pure(Kind::Struct, "lock", |_, v, _| {
+        if std_stream(v) != Some("Stdin") {
+            return Err(semantic("`lock` is only available on stdin"));
+        }
+        Ok(strukt("StdinLock", vec![]))
+    });
+    r.func("io::read_all", |_, a| {
+        use std::io::Read;
+        if !matches!(
+            std_stream(&arg(&a, 0, "io::read_all")?),
+            Some("Stdin" | "StdinLock")
+        ) {
+            return Err(semantic(
+                "`io::read_all` reads io::stdin() in the interpreter",
+            ));
+        }
+        let mut buf = Vec::new();
+        Ok(match std::io::stdin().read_to_end(&mut buf) {
+            Ok(_) => Value::ok(Value::vec(
+                buf.into_iter().map(|b| Value::int(b as i128)).collect(),
+            )),
+            Err(e) => io_err(e),
+        })
+    });
+    r.func("io::read_lines", |_, a| {
+        use std::io::BufRead;
+        // the runtime takes a `BufRead`: `Stdin` itself is not one, its lock is
+        if std_stream(&arg(&a, 0, "io::read_lines")?) != Some("StdinLock") {
+            return Err(semantic(
+                "`io::read_lines` needs a buffered reader: pass `io::stdin().lock()`",
+            ));
+        }
+        let lines = std::io::stdin()
+            .lock()
+            .lines()
+            .map_while(Result::ok)
+            .map(Value::str)
+            .collect();
+        Ok(Value::vec(lines))
+    });
 }
