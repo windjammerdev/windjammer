@@ -74,8 +74,15 @@ fn planted() -> tempfile::TempDir {
         "pub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |_, a| {\n        let x = int(&a, 0)?;\n        let b = (x + 1) * 2;\n        Ok(Value::int(b - 2))\n    });\n}\n",
     );
     w("docs/std_surface.toml", "");
+    // two runtime modules the compiler compiles from the same file: `caps_core` as `ir::effect_facts::model`, which
+    // re-exports its `m`, and `rows_core` under its own name
+    w("crates/windjammer-runtime/src/lib.rs", "pub mod caps_core;\n#[cfg(feature = \"rows\")]\nmod rows_core;\n");
+    w("src/ir/effect_facts/mod.rs", "#[path = \"../../../crates/windjammer-runtime/src/caps_core/mod.rs\"]\npub mod model;\npub use self::model::{kind, m};\n");
+    w("src/interpreter/mod.rs", INTERPRETER_MOD);
     t
 }
+
+const INTERPRETER_MOD: &str = "// one source\n#[path = \"../../crates/windjammer-runtime/src/rows_core/mod.rs\"]\npub(crate) mod rows_core;\nmod builtins;\n";
 
 fn ledger(dir: &Path, name: &str, body: &str) -> PathBuf {
     let p = dir.join(name);
@@ -519,4 +526,100 @@ fn plant_an_unlisted_value_wrapper_is_counted() {
     ] {
         assert_new(RT_DELEGATES, &native(body), body);
     }
+}
+
+// ---- which modules are shared: the declarations decide, not the name ----
+
+const RT_ROWS: &str = "pub fn dup(data: &str) -> Vec<String> {\n    crate::rows_core::dup(data)\n}\n";
+/// The shapes of the csv natives: arguments converted by type, the result wrapped by type.
+const INTERP_ROWS: &str = "Ok(core_value(rows_core::dup(&arg_str(&a, 0, \"dup\")?)))";
+
+fn assert_delegates(rt: &str, interp: &str, what: &str) {
+    let Some((ok, out)) = run_planted(rt, interp) else { return };
+    assert!(ok, "{what}: {out}");
+    assert!(out.contains("0 counted, 1 delegating"), "{what}: {out}");
+}
+
+/// A module that the compiler includes with `#[path]` from the runtime is shared, whatever it is called there and by any
+/// path to it.
+#[test]
+fn a_module_both_sides_compile_from_one_file_is_shared() {
+    for body in [
+        INTERP_ROWS,
+        "Ok(core_value(crate::interpreter::rows_core::dup(&core_arg::<Vec<String>>(it, &a, 0, \"dup\")?)))",
+        "{\n        Ok(core_value(rows_core::dup(\n            &core_arg::<Vec<Vec<String>>>(it, &a, 0, \"dup\")?,\n            &core_arg(\n                it,\n                &a,\n                1,\n                \"dup\",\n            )?,\n        )))\n    }",
+    ] {
+        assert_delegates(RT_ROWS, &native(body), body);
+    }
+    let caps = "pub fn dup() -> i64 {\n    crate::caps_core::m::dup()\n}\n";
+    assert_delegates(caps, &native("Ok(core_value(crate::ir::effect_facts::model::m::dup()))"), "by the module's own name");
+}
+
+/// A `_core` module that each side has for itself is two bodies: the runtime does not declare it, the compiler has a
+/// module of its own, or its `#[path]` leads somewhere else.
+#[test]
+fn a_core_module_that_is_not_one_file_is_not_shared() {
+    let Some(eco) = ecosystem() else { return };
+    let run = |interpreter: &str, runtime: &str, module: &str| {
+        let t = planted();
+        plant_both(&t, &RT_ROWS.replace("rows_core", module), &native(&INTERP_ROWS.replace("rows_core", module)));
+        fs::write(t.path().join("src/interpreter/mod.rs"), interpreter).unwrap();
+        fs::write(t.path().join("crates/windjammer-runtime/src/lib.rs"), runtime).unwrap();
+        let (b, p) = (ledger(t.path(), "baseline.txt", ""), ledger(t.path(), "prims.txt", ""));
+        gate(&eco, t.path(), &b, &p)
+    };
+    let (ok, out) = run(INTERPRETER_MOD, "mod rows_core;\n", "rows_core");
+    assert!(ok, "the shared module itself: {out}");
+    let (ok, out) = run(&INTERPRETER_MOD.replace("rows_core/mod.rs", "rows_core.rs"), "mod rows_core;\n", "rows_core");
+    assert!(ok, "the shared module as one file: {out}");
+    let own = "mod own_core;\nmod builtins;\n";
+    let elsewhere = "#[path = \"../shared/rows_core/mod.rs\"]\nmod rows_core;\n";
+    let another_file = "#[path = \"../../crates/windjammer-runtime/src/rows_core/old.rs\"]\nmod rows_core;\n";
+    let commented = "// #[path = \"../../crates/windjammer-runtime/src/rows_core/mod.rs\"]\nmod rows_core;\n";
+    for (what, interpreter, runtime, module) in [
+        ("each side has its own", own, "mod own_core;\n", "own_core"),
+        ("a path to another directory", elsewhere, "mod rows_core;\n", "rows_core"),
+        ("a path to another file", another_file, "mod rows_core;\n", "rows_core"),
+        ("a path in a comment", commented, "mod rows_core;\n", "rows_core"),
+        ("not declared by the runtime", INTERPRETER_MOD, "mod other;\n", "rows_core"),
+    ] {
+        let (ok, out) = run(interpreter, runtime, module);
+        assert!(!ok && out.contains("NEW duplicate with logic: m::dup") && out.contains("0 delegating"), "{what}: {out}");
+    }
+}
+
+/// Two different functions of one shared module are two meanings.
+#[test]
+fn calls_to_different_shared_functions_are_counted() {
+    assert_new(RT_ROWS, &native(&INTERP_ROWS.replace("rows_core::dup", "rows_core::dup_trimmed")), "another function");
+    assert_new(RT_ROWS, &native("Ok(core_value(effect_facts::m::dup(&arg_str(&a, 0, \"dup\")?)))"), "another module");
+}
+
+/// An argument is converted by the listed converters alone, and those take nothing but the native's own arguments.
+#[test]
+fn logic_in_a_converted_argument_is_counted() {
+    for arg in [
+        "arg_str(&a, 0, \"dup\")?.trim()",
+        "arg_str(&a, first(it), \"dup\")?",
+        "arg_str(&b, 0, \"dup\")?",
+        "arg_str(&a, 0, \"dup\").unwrap_or_default()",
+        "rows_without_blanks(it, &a, 0, \"dup\")?",
+        "core_arg::<{ N + 1 }>(it, &a, 0, \"dup\")?",
+    ] {
+        assert_new(RT_ROWS, &native(&format!("Ok(core_value(rows_core::dup(&{arg})))")), arg);
+    }
+    assert_new(RT_ROWS, &native("Ok(sorted_value(rows_core::dup(&arg_str(&a, 0, \"dup\")?)))"), "an unlisted result wrapper");
+}
+
+/// The primitives ledger is for bodies that are host primitives; a pair with one shared body does not belong there.
+#[test]
+fn a_primitives_entry_for_a_shared_body_fails() {
+    let Some(eco) = ecosystem() else { return };
+    let t = planted();
+    plant_both(&t, RT_ROWS, &native(INTERP_ROWS));
+    let b = ledger(t.path(), "baseline.txt", "");
+    let p = ledger(t.path(), "prims.txt", "m::dup | no second body\n");
+    let (ok, out) = gate(&eco, t.path(), &b, &p);
+    assert!(!ok, "{out}");
+    assert!(out.contains("primitives entry not needed: both bodies of m::dup only call rows_core::dup"), "{out}");
 }

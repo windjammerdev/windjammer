@@ -1,2 +1,0 @@
-# ratchet-raise 1: moved unchanged from signature_promotion.rs by the module split; the section total is the same
-name_matches."src/codegen/rust/signature_promotion/call_site_resolution.rs" = 1

@@ -2,7 +2,9 @@
 //! `std::crypto` (hashes and base64) and `std::time` (`DateTime`). Backed by the same crates as
 //! `windjammer-runtime`, so results are identical to compiled programs.
 
+use super::core_value::{core_arg, core_value};
 use super::*;
+use crate::interpreter::csv_core;
 use crate::interpreter::native::{downcast, Native};
 use crate::parser::Type;
 use std::any::Any;
@@ -39,10 +41,6 @@ fn field(v: &Value, name: &str) -> Option<Value> {
         Value::Struct(sv) => sv.fields.iter().find(|(n, _)| &**n == name).map(|(_, x)| x.clone()),
         _ => None,
     }
-}
-
-fn strings_of(it: &mut Interpreter, v: Value) -> R<Vec<String>> {
-    Ok(it.to_items(v)?.iter().map(|x| if let Value::Str(t) = x { (**t).clone() } else { String::new() }).collect())
 }
 
 fn bytes_of(it: &mut Interpreter, v: Value) -> R<Vec<u8>> {
@@ -415,20 +413,18 @@ fn register_csv_url_mime(r: &mut Registry) {
     r.func("csv::writer_with_delimiter", |_, _| {
         Err(unsupported("`csv::writer_with_delimiter` returns the Rust csv crate's builder, which has no Windjammer API; use `csv::write`"))
     });
-    r.func("csv::parse", |it, a| csv_parse(it, &arg_str(&a, 0, "parse")?, b',', false));
+    r.func("csv::parse", |_, a| Ok(core_value(csv_core::parse(&arg_str(&a, 0, "parse")?))));
     r.func("csv::parse_bytes", |it, a| {
         let b = bytes_of(it, arg(&a, 0, "parse_bytes")?)?;
-        csv_parse(it, &String::from_utf8_lossy(&b), b',', false)
+        Ok(core_value(csv_core::parse(&String::from_utf8_lossy(&b))))
     });
-    r.func("csv::parse_with_headers", |it, a| csv_parse(it, &arg_str(&a, 0, "parse_with_headers")?, b',', true));
-    r.func("csv::write", |it, a| {
-        let rows = rows_of(it, arg(&a, 0, "write")?)?;
-        csv_write(None, &rows)
-    });
+    r.func("csv::parse_with_headers", |_, a| Ok(core_value(csv_core::parse_with_headers(&arg_str(&a, 0, "parse_with_headers")?))));
+    r.func("csv::write", |it, a| Ok(core_value(csv_core::write(&core_arg::<Vec<Vec<String>>>(it, &a, 0, "write")?))));
     r.func("csv::write_with_headers", |it, a| {
-        let head = strings_of(it, arg(&a, 0, "write_with_headers")?)?;
-        let rows = rows_of(it, arg(&a, 1, "write_with_headers")?)?;
-        csv_write(Some(head), &rows)
+        Ok(core_value(csv_core::write_with_headers(
+            &core_arg::<Vec<String>>(it, &a, 0, "write_with_headers")?,
+            &core_arg::<Vec<Vec<String>>>(it, &a, 1, "write_with_headers")?,
+        )))
     });
 
     r.func("url::parse", |_, a| {
@@ -507,49 +503,6 @@ fn register_csv_url_mime(r: &mut Registry) {
     r.func("mime::is_image", |_, a| Ok(Value::Bool(arg_str(&a, 0, "is_image")?.starts_with("image/"))));
     r.func("mime::is_audio", |_, a| Ok(Value::Bool(arg_str(&a, 0, "is_audio")?.starts_with("audio/"))));
     r.func("mime::is_video", |_, a| Ok(Value::Bool(arg_str(&a, 0, "is_video")?.starts_with("video/"))));
-}
-
-fn rows_of(it: &mut Interpreter, v: Value) -> R<Vec<Vec<String>>> {
-    let mut out = Vec::new();
-    for row in it.to_items(v)? {
-        out.push(strings_of(it, row)?);
-    }
-    Ok(out)
-}
-
-fn csv_parse(_: &mut Interpreter, data: &str, delim: u8, with_headers: bool) -> R {
-    let mut rd = csv::ReaderBuilder::new().has_headers(false).delimiter(delim).from_reader(std::io::Cursor::new(data));
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    for rec in rd.records() {
-        match rec {
-            Ok(r) => rows.push(r.iter().map(|f| f.to_string()).collect()),
-            Err(e) => return Ok(Value::err(s(&e.to_string()))),
-        }
-    }
-    let to_val = |rows: Vec<Vec<String>>| Value::vec(rows.into_iter().map(|r| Value::vec(r.iter().map(|f| s(f)).collect())).collect());
-    if with_headers {
-        let head = if rows.is_empty() { Vec::new() } else { rows.remove(0) };
-        return Ok(Value::ok(Value::tuple(vec![Value::vec(head.iter().map(|f| s(f)).collect()), to_val(rows)])));
-    }
-    Ok(Value::ok(to_val(rows)))
-}
-
-fn csv_write(head: Option<Vec<String>>, rows: &[Vec<String>]) -> R {
-    let mut w = csv::Writer::from_writer(vec![]);
-    if let Some(h) = head {
-        if let Err(e) = w.write_record(&h) {
-            return Ok(Value::err(s(&e.to_string())));
-        }
-    }
-    for r in rows {
-        if let Err(e) = w.write_record(r) {
-            return Ok(Value::err(s(&e.to_string())));
-        }
-    }
-    Ok(match w.into_inner() {
-        Ok(d) => Value::ok(s(&String::from_utf8_lossy(&d))),
-        Err(e) => Value::err(s(&e.to_string())),
-    })
 }
 
 const MIME_CONSTS: &[(&str, &str)] = &[

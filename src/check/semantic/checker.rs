@@ -1526,6 +1526,11 @@ impl Visitor for Checker<'_, '_, '_> {
                 self.field_access(object, field, &loc);
             }
             Expression::Binary { left, op, right, .. } => self.operands(left, *op, right),
+            Expression::Cast {
+                expr,
+                wrapping: true,
+                ..
+            } => self.wrapping_operand(expr),
             Expression::MacroInvocation { name, args, .. } if name == "format" => {
                 self.display_args(args);
                 self.debug_of_iterator(args);

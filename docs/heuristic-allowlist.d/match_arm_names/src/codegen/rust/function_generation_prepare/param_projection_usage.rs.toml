@@ -1,2 +1,0 @@
-# ratchet-raise 2: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
-match_arm_names."src/codegen/rust/function_generation_prepare/param_projection_usage.rs" = 2
