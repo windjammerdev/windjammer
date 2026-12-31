@@ -585,7 +585,7 @@ fn imported_fn(cx: &Cx, name: &str) -> Option<Rc<FuncDef>> {
         }
         (module, name) = match m.imports.get(name)? {
             Import::Item(m, n) | Import::Both(_, m, n) => (*m, n.as_str()),
-            Import::Module(_) | Import::Std(_) => return None,
+            Import::Module(_) | Import::Std(_) | Import::Variant(..) => return None,
         };
     }
     None
