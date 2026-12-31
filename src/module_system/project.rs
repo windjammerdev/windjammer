@@ -55,6 +55,11 @@ pub fn dependency_crate_names(root: &Path) -> std::collections::HashSet<String> 
         .collect()
 }
 
+/// [`dependency_crate_names`] of the project the file (or directory) at `path` is in.
+pub fn dependency_crates_of(path: &Path) -> std::collections::HashSet<String> {
+    find_manifest_dir(path).map(|root| dependency_crate_names(&root)).unwrap_or_default()
+}
+
 /// The name the package's library is imported by (`use app::money` in its tests): `[lib] name`, else the package
 /// name, `-` spelled `_` (Cargo's rule, which the compiled test crate follows).
 pub fn own_lib_name(root: &Path) -> Option<String> {
@@ -64,7 +69,8 @@ pub fn own_lib_name(root: &Path) -> Option<String> {
     Some(name.replace('-', "_"))
 }
 
-fn package_name(root: &Path) -> Option<String> {
+/// The `[package].name` of the `wj.toml` in `root`, when it reads, parses and names one (not empty).
+pub fn package_name(root: &Path) -> Option<String> {
     let v: toml::Value = std::fs::read_to_string(root.join(MANIFEST)).ok()?.parse().ok()?;
     let name = v.get("package")?.get("name")?.as_str()?.to_string();
     (!name.is_empty()).then_some(name)

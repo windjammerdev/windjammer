@@ -91,6 +91,7 @@ const MODULES: &[(&str, u8)] = &[
     ("ffi", WINDJAMMER | RUST | PURE),
     ("file", RUST_MACRO),
     ("fixtures", WINDJAMMER),
+    ("float_sum", WINDJAMMER),
     ("fmt", RUST | PURE),
     ("format", RUST_MACRO),
     ("format_args", RUST_MACRO),

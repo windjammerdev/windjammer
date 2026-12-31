@@ -145,6 +145,7 @@ fn cmd_mcp_bind(server: &str, tools: Option<std::path::PathBuf>, stdio: Option<S
 
 /// `wj run --pair-list FILE`: run every listed program interpreted and exit with the batch status.
 fn run_pair_list_and_exit(list: &std::path::Path, (hash_seed, sched_seed): (u64, u64), no_jit: bool, jit_loop_hot: Option<u32>, caps: String) -> ! {
+    windjammer::test_runner::session::share_caches();
     let opts = windjammer::interpreter::runner::RunOptions { hash_seed, sched_seed, no_jit, jit_loop_hot, caps_mode: caps, ..Default::default() };
     std::process::exit(windjammer::interpreter::runner::run_pair_list(list, opts))
 }
@@ -350,8 +351,30 @@ pub fn run(cli: Cli) -> Result<()> {
         Commands::Fmt { check, rust, paths } => {
             windjammer::cli::fmt::execute(check, &paths, rust)?;
         }
-        Commands::Fix { path, check, docs } => {
-            windjammer::cli::fix::execute(&path, check, docs)?;
+        Commands::Fix {
+            path,
+            check,
+            docs,
+            to,
+            from,
+            apply,
+            allow_dirty,
+        } => {
+            let path = path.unwrap_or_else(|| std::path::PathBuf::from("."));
+            match to {
+                Some(to) => {
+                    let opts = windjammer::cli::fix_to::MigrateOptions {
+                        to,
+                        from,
+                        apply,
+                        allow_dirty,
+                    };
+                    windjammer::cli::fix_to::execute(&path, &opts)?;
+                }
+                None => {
+                    windjammer::cli::fix::execute(&path, check, docs)?;
+                }
+            }
         }
         Commands::Lint { path, strict } => {
             windjammer::cli::lint::execute(&path, strict)?;
@@ -447,6 +470,7 @@ fn cmd_test(command: Commands) -> Result<()> {
         seeds,
         faults,
         timeout,
+        limits,
         watch,
         doc,
         compiled,
@@ -467,7 +491,7 @@ fn cmd_test(command: Commands) -> Result<()> {
     }
     let allow_empty = allow_empty || doc_count > 0;
     if interpret {
-        run_interpreted_tests(path, (filter, reaching), list, allow_empty, json, (simulate, seeds, seed, faults), timeout.map(std::time::Duration::from_secs), switches)?;
+        run_interpreted_tests(path, (filter, reaching), list, allow_empty, json, (simulate, seeds, seed, faults), timeout.map(std::time::Duration::from_secs), switches, limits)?;
         exit_if_doctests_failed(doc_failed);
         return Ok(());
     }
@@ -697,8 +721,14 @@ fn cmd_validate_wjsl(path: &std::path::Path) -> Result<()> {
 
 /// Run the Windjammerscript REPL (state persists between inputs).
 fn run_repl() -> Result<()> {
+    windjammer::test_runner::session::share_caches();
     // ADR-0031: calls into the surfaced Rust crates of the project around the working directory
-    let crates = windjammer::cli::crate_host_build::host_for_repl(std::path::Path::new("."), &mut |m| eprintln!("{m}")).unwrap_or_else(|e| {
+    let crates = windjammer::cli::crate_host_build::host_for_repl(
+        std::path::Path::new("."),
+        output_of(None),
+        &mut |m| eprintln!("{m}"),
+    )
+    .unwrap_or_else(|e| {
         eprintln!("wj: Rust crate calls are not available in this REPL: {e}");
         None
     });
@@ -755,17 +785,43 @@ fn parse_seed_range(text: &str) -> anyhow::Result<std::ops::RangeInclusive<u64>>
 
 /// `wj test --simulate` options: the seeds to try and the fault rate.
 /// `wj test --interpret`: the simulation setup, the crate host, then the interpreted run.
-fn run_interpreted_tests(path: Option<std::path::PathBuf>, (filter, reaching): (Option<String>, Option<String>), list: bool, allow_empty: bool, json: bool, sim_args: (bool, Option<String>, Option<u64>, f64), timeout: Option<std::time::Duration>, switches: windjammer::interpreter::runner::JitSwitches) -> Result<()> {
+fn run_interpreted_tests(path: Option<std::path::PathBuf>, (filter, reaching): (Option<String>, Option<String>), list: bool, allow_empty: bool, json: bool, sim_args: (bool, Option<String>, Option<u64>, f64), timeout: Option<std::time::Duration>, switches: windjammer::interpreter::runner::JitSwitches, limits: Option<String>) -> Result<()> {
+    let limits = limits.map(|t| windjammer::interpreter::limits::LimitSpec::parse(&t)).transpose().map_err(|e| anyhow::anyhow!(e))?;
     let (simulate, seeds, seed, faults) = sim_args;
     let sim = sim_run(simulate, seeds, seed, faults)?;
     // ADR-0031: the crate host for the project's surfaced Rust crates (built once, cached)
-    let here = path.clone().unwrap_or_else(|| std::path::PathBuf::from("."));
-    let crates = if list { None } else { windjammer::cli::crate_host_build::host_for_path(&here, &mut |m| eprintln!("{m}")).map_err(|e| anyhow::anyhow!(e))? };
-    if !list {
-        // the literal widths of a file are kept by content next to the cached runs, so a repeat run and every test of this one reuse them (`wj run` shares the same entries)
-        windjammer::cli::check::share_run_facts();
-    }
-    windjammer::test_runner::interpreted::run_interpreted(path.as_deref(), filter.as_deref(), reaching.as_deref(), list, allow_empty, json, sim, crates, switches, timeout)
+    let here = path
+        .clone()
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let crates = if list {
+        None
+    } else {
+        windjammer::cli::crate_host_build::host_for_path(&here, output_of(None), &mut |m| {
+            eprintln!("{m}")
+        })
+        .map_err(|e| anyhow::anyhow!(e))?
+    };
+    // the stores a repeat run reuses: the std tables, per-file analysis and the literal widths of a file (`wj run` shares the same entries)
+    windjammer::test_runner::session::share_caches();
+    windjammer::test_runner::interpreted::run_interpreted(
+        path.as_deref(),
+        filter.as_deref(),
+        reaching.as_deref(),
+        list,
+        allow_empty,
+        json,
+        sim,
+        crates,
+        switches,
+        timeout,
+        limits,
+        &|program| {
+            windjammer::cli::check::require_clean_program(
+                program,
+                windjammer::diagnostics::render::Format::Human,
+            )
+        },
+    )
 }
 
 fn sim_run(simulate: bool, seeds: Option<String>, seed: Option<u64>, faults: f64) -> anyhow::Result<Option<windjammer::interpreter::runner::SimRun>> {

@@ -3,6 +3,8 @@
 use super::{FunctionSignature, SignatureRegistry};
 use std::collections::HashMap;
 
+mod call_links;
+
 /// Every declaration of a key that two impls of one type share with different formals (`impl Mul<f32> for V` and
 /// `impl Mul<V> for V` both define `V::mul`): `signatures` holds the last, this holds all, so a call is resolved by
 /// its arguments' types. Not part of the metadata snapshot: a dependency's overloads fall back to the last one.
@@ -36,6 +38,16 @@ impl Overloads {
 }
 
 impl SignatureRegistry {
+    /// The signature registered under exactly `key` (a declaration key from the registry's own key lists).
+    pub fn signature_declared_at(&self, key: &str) -> Option<&FunctionSignature> {
+        self.layers().find_map(|r| r.signatures.get(key))
+    }
+
+    /// The registered keys that begin with `prefix` (`vs::deep::`), in this layer and the layers below.
+    pub(crate) fn keys_below<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.layers().flat_map(move |r| r.signatures.range(prefix.to_string()..).map(|(k, _)| k.as_str()).take_while(move |k| k.starts_with(prefix)))
+    }
+
     /// Every declaration of method key `key` when several impls of one type define it with different formals
     /// (this layer, then the layers below); empty when the key has one declaration.
     pub fn overloads_at(&self, key: &str) -> &[FunctionSignature] {
@@ -290,6 +302,22 @@ impl SignatureRegistry {
             self.impl_method_traits.insert(key.clone(), t.split('<').next().unwrap_or(t).to_string());
         }
         self.trait_impl_method_keys.insert(key);
+    }
+
+    /// Registers `func` of an inherent impl `block` (`impl Type { fn method }`) under `Type::method`, and records that
+    /// declaration: [`Self::is_inherent_method_key`] then knows `Type::method` names a member of `Type`, not a free
+    /// function of a module called `Type`.
+    pub fn add_inherent_method(
+        &mut self,
+        block: &crate::parser::ImplBlock<'_>,
+        func: &crate::parser::FunctionDecl<'_>,
+        sig: FunctionSignature,
+    ) {
+        let (type_name, method) = (&block.type_name, &func.name);
+        let base = type_name.split('<').next().unwrap_or(type_name);
+        self.inherent_method_keys
+            .insert(format!("{base}::{method}"));
+        self.add_function(format!("{type_name}::{method}"), sig);
     }
 
     /// The trait an impl method `Type::method` implements, as its `impl Trait for Type` declares it.

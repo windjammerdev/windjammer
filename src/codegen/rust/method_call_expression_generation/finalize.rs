@@ -415,13 +415,7 @@ impl<'ast> CodeGenerator<'ast> {
                     ) {
                         ownership = OwnershipMode::MutBorrowed;
                     } else if let Some(rt) = receiver_type_name.as_deref() {
-                        let qualified = format!("{rt}::{method}");
-                        if self
-                            .function_emitted_mut_arg_indices
-                            .get(&qualified)
-                            .or_else(|| self.function_emitted_mut_arg_indices.get(method))
-                            .is_some_and(|indices| indices.contains(&i))
-                        {
+                        if self.method_emits_mut_slot(rt, method, i) {
                             ownership = OwnershipMode::MutBorrowed;
                         }
                     }
@@ -710,13 +704,7 @@ impl<'ast> CodeGenerator<'ast> {
                                 )
                             });
                             let defining_module_emits_mut =
-                                receiver_type_name.as_deref().is_some_and(|rt| {
-                                    let qualified = format!("{rt}::{method}");
-                                    self.function_emitted_mut_arg_indices
-                                        .get(&qualified)
-                                        .or_else(|| self.function_emitted_mut_arg_indices.get(method))
-                                        .is_some_and(|indices| indices.contains(&i))
-                                });
+                                receiver_type_name.as_deref().is_some_and(|rt| self.method_emits_mut_slot(rt, method, i));
                             if is_collection_key || !can_mut {
                                 // `&mut T` formals reborrow bare — never stack shared `&`
                                 // (`take_edges(&csr)` → `&&mut DenseCsr`).
@@ -852,20 +840,10 @@ impl<'ast> CodeGenerator<'ast> {
                             if formal_is_owned_string {
                                 // P3.376: module `const …: string` constants (by declaration) lower
                                 // to `&'static str`; owned `string` formals need `.to_string()`.
-                                let arg_is_string_const = arguments.get(i).is_some_and(|(_, arg_expr)| {
-                                    let name = match arg_expr {
-                                        Expression::Identifier { name, .. } => Some(name.as_str()),
-                                        Expression::FieldAccess { field, .. } => Some(field.as_str()),
-                                        _ => None,
-                                    };
-                                    name.is_some_and(|n| {
-                                        crate::codegen::rust::string_utilities::is_string_const_identifier(
-                                            n,
-                                            self.auto_clone_analysis.as_ref(),
-                                            Some(&self.module_string_consts),
-                                        )
-                                    })
-                                });
+                                // A struct field named like a const or a literal binding is not one (#125).
+                                let arg_is_string_const = arguments
+                                    .get(i)
+                                    .is_some_and(|(_, arg_expr)| self.expression_is_static_str_value(arg_expr));
                                 if arg_is_string_const && !arg_str.ends_with(".to_string()") {
                                     return format!("{}.to_string()", arg_str);
                                 }
@@ -1455,7 +1433,7 @@ impl<'ast> CodeGenerator<'ast> {
         // Split borrows on different fields (self.dash.activate(&mut self.player)) need no temp.
         let receiver_borrows_self = self.codegen_expression_traces_to_self(object);
         let mut self_borrow_temps: Vec<(String, String)> = Vec::new();
-        let args = if receiver_borrows_self {
+        let args = if receiver_borrows_self && !self.is_index_of_range(receiver_type_name.as_deref(), method, arguments.len()) {
             let needs_extraction = arguments.iter().any(|(_label, arg)| {
                 self.expression_borrows_self(arg) && !self.disjoint_self_field_accesses(object, arg)
             });
@@ -1574,13 +1552,13 @@ impl<'ast> CodeGenerator<'ast> {
                     && crate::codegen::rust::string_utilities::return_type_expects_owned_string(
                         &self.current_function_return_type,
                     ));
+            // Chained receiver (`substring(..).trim()`): emit bare slice so precedence
+            // yields `(text[s..e]).trim()`, not `&(text[s..e].trim())`, and no copy that only the statement holds.
+            if self.in_field_access_object && (!needs_owned || !self.in_call_argument_generation) {
+                return slice_inner;
+            }
             if needs_owned {
                 return format!("({slice_inner}).to_string()");
-            }
-            // Chained receiver (`substring(..).trim()`): emit bare slice so precedence
-            // yields `(text[s..e]).trim()`, not `&(text[s..e].trim())`.
-            if self.in_field_access_object {
-                return slice_inner;
             }
             // Standalone / `let` binding: bare `[s..e]` is unsized — emit `&str`.
             return format!("&{slice_inner}");
@@ -1624,8 +1602,8 @@ impl<'ast> CodeGenerator<'ast> {
         let separator = match object {
             Expression::Call { .. } | Expression::MethodCall { .. } => ".", // Instance method on return value
             Expression::Identifier { name, .. } => {
-                // Enum variant paths parse as one identifier: `ShaderFile::HiZCull.to_path()`
-                if Self::is_enum_variant_qualified_path(name) {
+                // An enum variant path (`ShaderFile::HiZCull.to_path()`) or a unit struct (`Logger.log(..)`)
+                if self.dot_call_names_a_value(name, method) {
                     "."
                 } else if self.identifier_is_static_call_root(name) {
                     "::" // Vec::new(), std::fs::read(), tokio::spawn()
@@ -1968,7 +1946,7 @@ impl<'ast> CodeGenerator<'ast> {
         let needs_format_temp = |arg_str: &str| -> bool {
             arg_str.contains("format!(") || arg_str.contains("write!(&mut __s,")
         };
-        let has_format_arg = processed_args.iter().any(|arg_str| needs_format_temp(arg_str));
+        let has_format_arg = processed_args.iter().any(|arg_str| needs_format_temp(arg_str)) && !self.keep_split_pattern_in_place(object, method, &mut processed_args);
         self.convert_slice_args_to_vec_formals(arguments, resolved_signature.as_ref().or(method_signature.as_ref()), &mut processed_args);
         self.widen_index_option_for_signed_default(arguments, method, inferred_receiver_ty.as_ref(), &mut obj_str, &mut processed_args); self.lower_option_default_and_cmp(object, method, inferred_receiver_ty.as_ref(), &mut obj_str, &mut processed_args); processed_args = self.unborrow_ref_closure_args(arguments, processed_args);
         let base_expr = if has_format_arg {

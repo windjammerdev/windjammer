@@ -1,0 +1,1 @@
+ownership_method_test::test_auto_wrap_function_pointer_in_iterator_adapter

@@ -86,7 +86,7 @@ fn fragment_names(dir: string) -> Vec<string> {
         },
     }
     for ent in entries {
-        let name = path.file_name(ent.path()) ?? ""
+        let name = path::file_name(ent.path()) ?? ""
         if ent.is_file() && name.ends_with(".md") && name != "README.md" {
             names.push(name)
         }
@@ -100,7 +100,7 @@ fn stray_files(dir: string) -> Vec<string> {
     let mut stray: Vec<string> = []
     let entries = fs.read_dir(dir) ?? []
     for ent in entries {
-        let name = path.file_name(ent.path()) ?? ""
+        let name = path::file_name(ent.path()) ?? ""
         if ent.is_file() && !name.ends_with(".md") && !name.starts_with(".") {
             stray.push(name)
         }
@@ -306,7 +306,7 @@ fn selftest(fixtures: string, mode: int) -> int {
     let entries = fs.read_dir(fixtures) ?? []
     let mut bad_seen = 0
     for ent in entries {
-        let name = path.file_name(ent.path()) ?? ""
+        let name = path::file_name(ent.path()) ?? ""
         if ent.is_dir() && name.starts_with("bad_") {
             bad_seen = bad_seen + 1
             failed = failed + expect(check(fixtures + "/" + name) == 1, "${name} is refused")

@@ -4,6 +4,19 @@ use std::collections::HashSet;
 use crate::parser::*;
 
 use super::Analyzer;
+
+/// Is `self` itself an element of a list or tuple that `expr` writes out (`[self, other]`, `vec![self]`, `(self, 1)`)?
+/// The list owns its elements, so the method takes `self` by value.
+pub(crate) fn list_or_tuple_holds_self(expr: &Expression) -> bool {
+    let elements = match expr {
+        Expression::Array { elements, .. } | Expression::Tuple { elements, .. } => elements,
+        Expression::MacroInvocation { name, args, .. } if name == "vec" => args,
+        _ => return false,
+    };
+    let is_self = |e: &Expression| matches!(e, Expression::Identifier { name, .. } if name == "self");
+    elements.iter().any(|e| is_self(e) || list_or_tuple_holds_self(e))
+}
+
 impl<'ast> Analyzer<'ast> {
     /// Check if a function returns Self (for builder pattern detection)
     pub(super) fn function_returns_self(&self, func: &FunctionDecl) -> bool {
@@ -103,7 +116,7 @@ impl<'ast> Analyzer<'ast> {
             Expression::StructLiteral { fields, .. } => fields
                 .iter()
                 .any(|(_, v)| matches!(v, Expression::Identifier { name, .. } if name == "self")),
-            _ => false,
+            _ => list_or_tuple_holds_self(expr),
         }
     }
 
@@ -118,7 +131,7 @@ impl<'ast> Analyzer<'ast> {
     fn statement_consumes_bare_self(&self, stmt: &Statement) -> bool {
         match stmt {
             Statement::Let { value, .. } => {
-                matches!(value, Expression::Identifier { name, .. } if name == "self")
+                matches!(value, Expression::Identifier { name, .. } if name == "self") || list_or_tuple_holds_self(value)
             }
             Statement::Return {
                 value: Some(expr), ..
@@ -132,6 +145,7 @@ impl<'ast> Analyzer<'ast> {
                                 matches!(v, Expression::Identifier { name, .. } if name == "self")
                             })
                     )
+                    || list_or_tuple_holds_self(expr)
             }
             Statement::If {
                 then_block,
@@ -693,7 +707,7 @@ impl<'ast> Analyzer<'ast> {
                                 }
                             }
                             // Fallback: bare method name
-                            if let Some(sig) = reg.lookup_method(method) {
+                            if let Some(sig) = reg.only_method_named(method) {
                                 return sig.has_self_receiver
                                     && sig.param_ownership.first()
                                         == Some(&super::OwnershipMode::Owned);
@@ -1219,16 +1233,13 @@ impl<'ast> Analyzer<'ast> {
     fn call_arg_moves_non_copy_self_field_for_method(
         &self,
         expr: &Expression,
-        _object: &Expression,
+        object: &Expression,
         method: &str,
         arg_index: usize,
         registry: Option<&crate::analyzer::SignatureRegistry>,
     ) -> bool {
         if let Some(reg) = registry {
-            if let Some(sig) = reg
-                .lookup_method(method)
-                .or_else(|| reg.get_signature(method))
-            {
+            if let Some(sig) = self.callee_of_method_call(object, method, reg) {
                 let param_idx = sig.arg_param_index(arg_index);
                 if sig.param_ownership.get(param_idx).is_some_and(|m| {
                     matches!(
@@ -1270,28 +1281,20 @@ impl<'ast> Analyzer<'ast> {
         let Some(reg) = registry else {
             return false;
         };
-        let name = match function {
-            Expression::Identifier { name, .. } => name.as_str(),
-            Expression::FieldAccess { object, field, .. } => {
-                if let Expression::Identifier { name: obj, .. } = &**object {
-                    let key = format!("{obj}::{field}");
-                    if let Some(sig) = reg.get_signature(&key).or_else(|| reg.lookup_method(field))
-                    {
-                        let param_idx = sig.arg_param_index(arg_index);
-                        return sig.param_ownership.get(param_idx).is_some_and(|m| {
-                            matches!(
-                                m,
-                                crate::analyzer::OwnershipMode::Borrowed
-                                    | crate::analyzer::OwnershipMode::MutBorrowed
-                            )
-                        });
-                    }
-                }
-                field.as_str()
+        let callee = match function {
+            Expression::Identifier { name, .. } => {
+                reg.function_of_bare_call(self.link_name(function, name), None)
             }
+            Expression::FieldAccess { object, field, .. } => match &**object {
+                Expression::Identifier { name: obj, .. } => {
+                    reg.get_signature(&format!("{obj}::{field}"))
+                }
+                _ => None,
+            }
+            .or_else(|| reg.only_method_named(field)),
             _ => return false,
         };
-        let Some(sig) = reg.get_signature(name).or_else(|| reg.lookup_method(name)) else {
+        let Some(sig) = callee else {
             return false;
         };
         let param_idx = sig.arg_param_index(arg_index);

@@ -61,11 +61,7 @@ pub const TOOLCHAIN_ENV: &str = "WJ_TOOLCHAIN_EXE";
 
 /// True for an environment variable the toolchain reserves ([`TOOLCHAIN_ENV`]); names are case-insensitive on Windows.
 pub fn reserved_env(name: &str) -> bool {
-    if cfg!(windows) {
-        name.eq_ignore_ascii_case(TOOLCHAIN_ENV)
-    } else {
-        name == TOOLCHAIN_ENV
-    }
+    super::super::platform_core::env_names_equal(name, TOOLCHAIN_ENV)
 }
 
 /// The denial for a write of a reserved variable: no grant allows it, so the fix names none.
@@ -164,6 +160,44 @@ struct ReadCache {
     /// When the cached decisions were last known to be fresh; older than `CACHE_TTL` they are dropped, which bounds how long a
     /// change made behind the program's back (another process swapping a link) can go unnoticed.
     stamp: Option<std::time::Instant>,
+    /// Tests only: where the time-to-live reads the time from, when not the system clock (`Grant::use_manual_clock`).
+    #[cfg(test)]
+    clock: Option<std::sync::Arc<ManualClock>>,
+}
+
+impl ReadCache {
+    /// The time a decision is made at. The system clock, always, outside a test build.
+    fn now(&self) -> std::time::Instant {
+        #[cfg(test)]
+        if let Some(clock) = &self.clock {
+            return clock.now();
+        }
+        std::time::Instant::now()
+    }
+}
+
+/// A clock that only moves when told to (see `Grant::use_manual_clock`). It exists only under `cfg(test)`, so no library build
+/// has it with any feature: a program that could reach it could stop the clock and be served a stale decision for as long as it
+/// runs.
+#[cfg(test)]
+#[derive(Debug)]
+pub struct ManualClock {
+    base: std::time::Instant,
+    offset_nanos: std::sync::atomic::AtomicU64,
+}
+
+#[cfg(test)]
+impl ManualClock {
+    pub fn now(&self) -> std::time::Instant {
+        self.base
+            + std::time::Duration::from_nanos(
+                self.offset_nanos.load(std::sync::atomic::Ordering::Relaxed),
+            )
+    }
+    pub fn advance(&self, by: std::time::Duration) {
+        self.offset_nanos
+            .fetch_add(by.as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 const CACHE_TTL: std::time::Duration = std::time::Duration::from_micros(100);
@@ -194,14 +228,28 @@ pub fn reset_decision_cache() {
 
 impl Clone for Grant {
     fn clone(&self) -> Grant {
-        Grant { allow: self.allow.clone(), deny: self.deny.clone(), root: self.root.clone(), prefix_cache: Default::default(), read_cache: Default::default(), scratch: self.scratch.clone() }
+        Grant {
+            allow: self.allow.clone(),
+            deny: self.deny.clone(),
+            root: self.root.clone(),
+            prefix_cache: Default::default(),
+            read_cache: Default::default(),
+            scratch: self.scratch.clone(),
+        }
     }
 }
 
 impl Grant {
     /// Nothing but the default-granted determinism effects.
     pub fn sandbox(root: &Path) -> Grant {
-        Grant { allow: BTreeMap::new(), deny: BTreeSet::new(), root: m::lexical_abs(".", root_base(root).as_path()), prefix_cache: Default::default(), read_cache: Default::default(), scratch: None }
+        Grant {
+            allow: BTreeMap::new(),
+            deny: BTreeSet::new(),
+            root: m::lexical_abs(".", root_base(root).as_path()),
+            prefix_cache: Default::default(),
+            read_cache: Default::default(),
+            scratch: None,
+        }
     }
 
     /// Everything allowed (a trusted run).
@@ -292,8 +340,19 @@ impl Grant {
     /// A capability value's grant (`std::cap`): only `kind`, restricted to `patterns`, each of which this grant already
     /// covers. `patterns` empty = the whole of this grant's scope for `kind` (`cap::net()`); anything this grant does
     /// not cover is refused, so narrowing can never widen.
-    pub fn derive_scope(&self, kind: &EffectKind, patterns: Option<&[String]>) -> Result<Grant, Denial> {
-        let mut out = Grant { allow: BTreeMap::new(), deny: BTreeSet::new(), root: self.root.clone(), prefix_cache: Default::default(), read_cache: Default::default(), scratch: self.scratch.clone() };
+    pub fn derive_scope(
+        &self,
+        kind: &EffectKind,
+        patterns: Option<&[String]>,
+    ) -> Result<Grant, Denial> {
+        let mut out = Grant {
+            allow: BTreeMap::new(),
+            deny: BTreeSet::new(),
+            root: self.root.clone(),
+            prefix_cache: Default::default(),
+            read_cache: Default::default(),
+            scratch: self.scratch.clone(),
+        };
         let Some(scope) = self.allow.get(kind) else {
             return match self.check(kind, None) {
                 Err(d) => Err(d),
@@ -414,11 +473,18 @@ impl Grant {
             }
             if !c.disabled {
                 let now = GENERATION.load(Relaxed);
-                let fresh = c.stamp.is_some_and(|t| t.elapsed() < CACHE_TTL);
+                let at = c.now();
+                let fresh = c
+                    .stamp
+                    .is_some_and(|t| at.saturating_duration_since(t) < CACHE_TTL);
                 if c.generation != now || !fresh {
                     c.allowed.clear();
                     c.generation = now;
-                    c.stamp = if cfg!(target_arch = "wasm32") { None } else { Some(std::time::Instant::now()) };
+                    c.stamp = if cfg!(target_arch = "wasm32") {
+                        None
+                    } else {
+                        Some(at)
+                    };
                 }
                 if c.allowed.contains(res) {
                     return Ok(());
@@ -639,6 +705,22 @@ impl Grant {
             }
         }
         Err(OpenError::Io(std::io::Error::from_raw_os_error(libc::ELOOP)))
+    }
+
+    /// Test seam: from here on this grant's decision cache reads its time-to-live from the returned clock, which only moves when
+    /// the caller advances it, instead of the system clock (the only difference; nothing else in the cache changes). It lets a
+    /// test put a check at an exact age of a cached decision. Under `cfg(test)` only: `tests/effects_decision_ttl_test.rs`
+    /// compiles this directory itself, because the library a test links is not a test build.
+    #[cfg(test)]
+    pub fn use_manual_clock(&self) -> std::sync::Arc<ManualClock> {
+        let clock = std::sync::Arc::new(ManualClock {
+            base: std::time::Instant::now(),
+            offset_nanos: std::sync::atomic::AtomicU64::new(0),
+        });
+        let mut c = self.read_cache.lock().unwrap_or_else(|e| e.into_inner());
+        c.clock = Some(clock.clone());
+        c.stamp = None;
+        clock
     }
 
     fn forget_decisions(&mut self) {
@@ -929,7 +1011,9 @@ mod temp_dir_tests {
         g.set_scratch(&scratch);
         assert_eq!(temp_dir(Some(&g)), scratch);
         let inside = scratch.join("a.txt");
-        assert!(g.check(&EffectKind::FsWrite, Some(&inside.to_string_lossy())).is_ok());
+        assert!(g
+            .check(&EffectKind::FsWrite, Some(&inside.to_string_lossy()))
+            .is_ok());
         // a copy of the grant keeps the scratch dir
         assert_eq!(temp_dir(Some(&g.clone())), scratch);
     }

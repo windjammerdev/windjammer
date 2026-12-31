@@ -158,6 +158,12 @@ impl<'ast> CodeGenerator<'ast> {
                             sig.param_ownership[param_idx] =
                                 crate::analyzer::OwnershipMode::Borrowed;
                         }
+                        // The emitted ref is the published formal, as for free functions: a text
+                        // demotion read from the formals alone must still see `&str`.
+                        while sig.formal_param_types.len() <= param_idx {
+                            sig.formal_param_types.push(param.type_.clone());
+                        }
+                        sig.formal_param_types[param_idx] = sig.param_types[param_idx].clone();
                     } else {
                         // Emitted owned Rust formal (Copy aggregates included). Analyzer
                         // ownership may still be Borrowed from field reads (regression-060
@@ -297,19 +303,19 @@ impl<'ast> CodeGenerator<'ast> {
                     } else {
                         updated.param_ownership.push(own);
                     }
-                    if reg_idx < updated.formal_param_types.len() {
-                        updated.formal_param_types[reg_idx] = param.type_.clone();
-                    } else {
-                        while updated.formal_param_types.len() <= reg_idx {
-                            updated.formal_param_types.push(param.type_.clone());
-                        }
-                    }
-                } else if reg_idx == updated.param_types.len() {
-                    updated.param_types.push(ty);
-                    updated.param_ownership.push(own);
-                    while updated.formal_param_types.len() < updated.param_types.len() {
+                    while updated.formal_param_types.len() <= reg_idx {
                         updated.formal_param_types.push(param.type_.clone());
                     }
+                    // the emitted ref (when there is one) is the published formal
+                    updated.formal_param_types[reg_idx] = updated.param_types[reg_idx].clone();
+                } else if reg_idx == updated.param_types.len() {
+                    while updated.formal_param_types.len() < reg_idx {
+                        updated.formal_param_types.push(param.type_.clone());
+                    }
+                    updated.formal_param_types.truncate(reg_idx);
+                    updated.formal_param_types.push(ty.clone());
+                    updated.param_types.push(ty);
+                    updated.param_ownership.push(own);
                 }
                 user_param_idx += 1;
             }

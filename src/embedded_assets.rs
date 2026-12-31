@@ -99,6 +99,14 @@ pub fn files(asset: Asset) -> &'static [(&'static str, &'static [u8])] {
     asset.table()
 }
 
+/// Whether `text` is one of std's own sources (`std/process.wj`). Compared with the sources baked into this compiler,
+/// wherever the file is: an installed `wj` has no checkout to look in.
+pub fn is_std_source(text: &str) -> bool {
+    files(Asset::StdWj)
+        .iter()
+        .any(|(_, std)| *std == text.as_bytes())
+}
+
 /// One embedded file as text (`rel` is relative to the tree, with `/` separators).
 pub fn text(asset: Asset, rel: &str) -> Option<&'static str> {
     asset.table().iter().find(|(p, _)| *p == rel).and_then(|(_, b)| std::str::from_utf8(b).ok())

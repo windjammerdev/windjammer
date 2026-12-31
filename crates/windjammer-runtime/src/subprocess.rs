@@ -102,7 +102,7 @@ fn pop_line(lines: &LineQueue) -> Result<String, String> {
 /// program which one through `WJ_TOOLCHAIN_EXE`, captured once before program code can touch the environment
 /// (`caps::seal_environment`), and the interpreter answers with its own executable (the same contract, `std_proc.rs`).
 /// Without a running toolchain `wj` is an error, never a PATH lookup. Every other name is used as given.
-pub fn resolve_program(name: &str) -> Result<std::path::PathBuf, String> {
+pub(crate) fn resolve_program(name: &str) -> Result<std::path::PathBuf, String> {
     if name != "wj" {
         return Ok(std::path::PathBuf::from(name));
     }
@@ -227,6 +227,30 @@ pub fn wait(handle: SubprocessHandle) -> Result<i32, String> {
             .map_err(|e| e.to_string())
             .map(|st| st.code().unwrap_or(-1))
     })
+}
+
+/// The exit code if the child has exited, `None` if it is still running (never blocks).
+pub fn try_wait(handle: SubprocessHandle) -> Result<Option<i32>, String> {
+    with_session(handle, |s| {
+        s.child
+            .try_wait()
+            .map_err(|e| e.to_string())
+            .map(|st| st.map(|st| st.code().unwrap_or(-1)))
+    })
+}
+
+/// Wait up to `millis` for the child to exit: its exit code, or `None` when it is still running after that long.
+pub fn wait_timeout(handle: SubprocessHandle, millis: u64) -> Result<Option<i32>, String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(millis);
+    loop {
+        if let Some(code) = try_wait(handle)? {
+            return Ok(Some(code));
+        }
+        if std::time::Instant::now() >= deadline {
+            return Ok(None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 pub fn close(handle: SubprocessHandle) -> Result<(), String> {

@@ -265,8 +265,13 @@ Verified against `src/module_system/`, `src/file_compiler.rs` and the tests in `
   `metadata.json` from path dependencies is discovered so ownership signatures cross crate boundaries
   (`src/compiler/dependency_resolution.rs`). There is no registry; see [ADR-0010](adr/0010-package-source-of-truth.md).
 
-Not supported or not verified: aliases in `use` (`use std::fs as filesystem`) and the dotted submodule form (`use std::http.client`)
-that earlier versions of this document proposed. Check `tests/` before relying on them.
+- **Aliases:** `use std::fs as files` and `use std::map::Map as Dict` give a standard-library name another spelling in the
+  file, inline module, function or block the import stands in, also beside a name of the program that std has too. A
+  `pub use .. as ..` passes the renamed item on to other modules and to packages that depend on this one
+  (`src/resolve/std_renames/`, `tests/std_use_as_every_name_test.rs`).
+
+Not supported: the dotted submodule form (`use std::http.client`) that earlier versions of this document proposed, and an
+alias inside a group (`use std::math::{sqrt as root}`).
 
 ## Best Practices
 
@@ -348,6 +353,10 @@ Every `strsim::` call is checked against the surface (unknown function `WJ0050`,
 types `WJ0003`); `string` parameters are passed as `&str`. Functions whose Rust signature Windjammer cannot express
 yet (generic, trait-bound, returning a borrow, crate-defined types) are listed at the end of the surface as
 `// skipped <name>: <reason>`, and calling one says why.
+
+The functions of the crate's public modules stand in the surface as in the crate, in `pub mod deep { .. }` blocks, and are
+called the same way: `vs::deep::low(..)`, or `deep::low(..)` after `use vs::deep`. A module that only one target
+compiles, or that is `#[doc(hidden)]`, is left out.
 
 **Pinning and curating.** `wj rust-surface strsim --write` (optionally `--fn levenshtein --fn jaro`) writes an
 editable copy to `rust/strsim.wji`. That file is source: commit it, edit it, add hand-written declarations for

@@ -21,6 +21,7 @@
 //   ci.sh release ID          print the delete command; once the remote lane is gone, free the lane and delete the local branch
 //   ci.sh list                tickets, lanes and last results
 //   ci.sh free-lane [--job J] print the lane (ci/lane-1..4) a submit of J would take; exit 14 when all four are busy
+//   ci.sh kaizen [--root DIR] [--only a,b] [--verbose] [--list]   (root defaults to the git toplevel) every cheap repo invariant in one pass: one line per gate, then KAIZEN: PASS or KAIZEN: FAIL n of m
 //   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1b-m10, w1-w4) shown refused; d1 (diff_scan cache keyed by
 //        the full shas, one-pass matcher, invalid-byte fixture); pd1 (a planted term in an unpublished batch commit is refused and never pushed, the
 //        same batch without it is pushed); h2 (an unwritable WJ_CI_HOME is its own error, exit 16); hc2 (an encoding header, a graft or a shallow boundary cannot hide a term from the scan); hc1 (a term added then removed in the batch refuses under a
@@ -117,6 +118,27 @@ fn out_of(cmd: string) -> string {
     strings.trim(run(cmd).out)
 }
 
+// A temp directory `$TMPDIR/<template>` (or under /tmp) that goes away with this process: the shell that makes it leaves a
+// watcher that removes it once this process is gone, however it ends, so an early return, an error or a signal before the
+// caller's own `rm -rf` leaves nothing behind. "" when it cannot be made.
+fn temp_dir(template: string) -> string {
+    temp_dir_for(template, process.pid())
+}
+
+// The shell side of temp_dir: the watcher polls `kill -0 <pid>` and removes the directory once it says the process is gone.
+// - pid is passed in, not the shell's $PPID: under Git-Bash a native wj.exe's child sees $PPID 1, and a watcher of a pid
+//   that is already gone removed the new directory before the caller used it;
+// - "gone" is ESRCH only (EPERM means the process is alive and not ours); a pid of 1 or less, or one that is gone or cannot
+//   be read when the directory is made (a Windows pid that the shell's kill does not know), gets no watcher, and the
+//   caller's own `rm -rf` is the only cleanup;
+// - the watcher also stops once the directory is gone (the caller removed it), and HUP or TERM to it removes the directory
+//   too, since some shells skip an EXIT trap on a signal they do not trap.
+fn temp_dir_for(template: string, pid: int) -> string {
+    out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; d=$(mktemp -d \"$t/" + template + "\") || exit 1; w=" + pid.to_string() + "; " + TEMP_DIR_WATCH + "printf '%s' \"$d\"")
+}
+
+const TEMP_DIR_WATCH: string = "gone() { e=$(LC_ALL=C kill -0 \"$w\" 2>&1) && return 1; case $e in *[Nn]'o such process'*) return 0;; esac; return 1; }; alive() { e=$(LC_ALL=C kill -0 \"$w\" 2>&1) && return 0; case $e in *[Pp]'ermitted'*|*EPERM*) return 0;; esac; return 1; }; if [ \"$w\" -gt 1 ] 2>/dev/null && alive; then (trap 'rm -rf \"$d\"' EXIT; trap 'exit 1' HUP TERM; while [ -d \"$d\" ] && ! gone; do sleep 1; done) >/dev/null 2>&1 </dev/null & fi; "
+
 fn git_in(dir: string, args: string) -> Out {
     run("git -C " + quote(dir) + " " + args)
 }
@@ -170,7 +192,7 @@ fn say(msg: string) {
     // selftest tally: one word per PASS/FAIL/SKIP line, counted by cmd_selftest (the file is per interpreter process)
     if msg.starts_with("PASS ") || msg.starts_with("FAIL ") || msg.starts_with("SKIP ") {
         let word = msg[0..4].to_string().trim()
-        run("echo " + word + " >> " + quote(tally_path()))
+        let _ = run("echo " + word + " >> " + quote(tally_path()))
     }
 }
 
@@ -489,7 +511,7 @@ fn diff_scan_with(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary:
         + "-p --format='@@C %h'") + " | body | scan | LC_ALL=C awk '/^@@C /{c=$2;next}{h[c]=1}END{for(k in h)print k}' | LC_ALL=C sort"
     let o = run("WJ_SCAN_NO_RG=" + (if force_perl { "1" } else { "" }) + " WJ_SCAN_RE=" + quote(re) + " bash -c " + quote(script))
     if o.status == 0 && key != "" {
-        run("mkdir -p " + quote(cfg.home + "/scan-cache") + " && printf 'scan-v2 ok\\n%s' " + quote(o.out) + " > " + quote(cache + ".tmp.$$") + " && mv " + quote(cache + ".tmp.$$") + " " + quote(cache))
+        let _ = run("mkdir -p " + quote(cfg.home + "/scan-cache") + " && printf 'scan-v2 ok\\n%s' " + quote(o.out) + " > " + quote(cache + ".tmp.$$") + " && mv " + quote(cache + ".tmp.$$") + " " + quote(cache))
     }
     o
 }
@@ -955,36 +977,37 @@ fn job_trailers(b: JobBase) -> string {
     BASE_TRAILER + ": " + b.mb + "\n" + INTRODUCE_TRAILER + ": " + (if b.allow_introduce { "yes" } else { "no" })
 }
 
-// A ref named like the base branch counts as the trunk only when it is a local branch or its remote is the canonical repository (a remote
-// whose url is a windjammerdev or jeffreyfriedman windjammer repo, or one marked `git config remote.NAME.wj-trunk true`). A ref of the
-// same name on any other remote (a contributor's fork, a scratch remote) can sit on a member commit, and the "nearest merge base" rule would
-// then make that member the merge base; such refs are ignored.
-fn trunk_ref_trusted(repo: string, refname: string) -> bool {
-    if !refname.starts_with("refs/remotes/") {
+// A remote counts as the trunk when its EFFECTIVE url (`git ls-remote --get-url NAME`: url.<base>.insteadOf rewrites applied, so the
+// url a fetch really uses) is the canonical repository (PUBLIC_SLUG, https or ssh form), or when it is marked `git config
+// remote.NAME.wj-trunk true`. A remote with several urls is not trusted by url (fetch and push may go to different places).
+fn remote_url(repo: string, remote: string) -> string {
+    strings.trim(gate_git_in(repo, "ls-remote", "--get-url " + quote(remote)).out)
+}
+
+fn remote_trusted(repo: string, remote: string) -> bool {
+    if strings.trim(gate_git_in(repo, "config", "--get " + quote("remote." + remote + ".wj-trunk")).out) == "true" {
         return true
     }
-    let rest = refname[13..refname.len()].to_string()
-    let parts = strings.split(rest, "/")
-    if parts.len() < 2 {
+    let urls = strings.split_lines(strings.trim(gate_git_in(repo, "config", "--get-all " + quote("remote." + remote + ".url")).out))
+    if urls.len() != 1 {
         return false
     }
-    let remote = parts[0]
-    if strings.trim(git_in(repo, "config --get remote." + remote + ".wj-trunk").out) == "true" {
-        return true
-    }
-    let url = strings.trim(git_in(repo, "config --get remote." + remote + ".url").out)
-    for slug in ["windjammerdev/windjammer", "jeffreyfriedman/windjammer"] {
-        for pre in ["https://github.com/", "git@github.com:", "ssh://git@github.com/"] {
-            if url == pre + slug || url == pre + slug + ".git" {
-                return true
-            }
+    url_is_canonical(remote_url(repo, remote))
+}
+
+// True only for the six canonical forms of the public repository: PUBLIC_SLUG behind each of the three github prefixes, with and
+// without a trailing ".git". Pure, so the selftest drives it directly.
+fn url_is_canonical(url: string) -> bool {
+    for pre in ["https://github.com/", "git@github.com:", "ssh://git@github.com/"] {
+        if url == pre + PUBLIC_SLUG || url == pre + PUBLIC_SLUG + ".git" {
+            return true
         }
     }
     false
 }
 
 // The PR's merge base with the base branch (cfg.base_ref). The AUTOMATIC base always comes from every ref that tracks the branch
-// (refs/heads/B, refs/remotes/*/B): the nearest of their merge bases (every other candidate's merge base is its ancestor);
+// (refs/heads/B, refs/remotes/*/B) that is trusted (see the notes below): the nearest of their merge bases (every other candidate's merge base is its ancestor);
 // unrelated histories (a scrubbed public remote) have none and drop out; divergent candidates are refused. `forced` (--base REF)
 // can only name a NEARER base: its merge base must equal or descend from the automatic one, so a caller can never pick an older
 // base than the integration head's. allow_introduce is true only while NO ref of the base branch (and not the forced ref) carries
@@ -992,15 +1015,66 @@ fn trunk_ref_trusted(repo: string, refname: string) -> bool {
 // A forced ref never replaces the automatic candidates in that decision, it is added to them.
 fn job_base(repo: string, sha: string, base_ref: string, forced: string) -> Result<JobBase, string> {
     let branch = if base_ref.starts_with("refs/heads/") { base_ref[11..base_ref.len()].to_string() } else { base_ref }
-    let mut cands: Vec<string> = Vec::new()
-    let o = gate_git_in(repo, "for-each-ref", "--format='%(refname)' " + quote("refs/heads/" + branch) + " " + quote("refs/remotes/*/" + branch))
+    let o = gate_git_in(repo, "for-each-ref", "--format='%(refname)' " + quote("refs/heads/" + branch) + " refs/remotes")
     if o.status != 0 {
         return Err("git for-each-ref failed in " + repo + ": " + strings.trim(o.err))
     }
+    let rl = gate_git_in(repo, "remote", "")
+    if rl.status != 0 {
+        return Err("git remote failed in " + repo + ": " + strings.trim(rl.err))
+    }
+    let remotes = strings.split_lines(strings.trim(rl.out))
+    // Trust is decided per ref. A remote-tracking ref counts only when it is EXACTLY refs/remotes/<remote>/<branch> for a configured remote
+    // and that remote is trusted. Every remote-tracking ref is listed and this comparison alone decides: refs/remotes/<remote>/<dir>/<branch>
+    // is another branch of <remote> and is skipped, while a remote whose own name holds a `/` still finds its ref. The local branch counts only when it is an ancestor of (or equal to) a trusted remote ref; with no trusted remote
+    // ref there is nothing to compare it with and it stands alone.
+    let mut trusted: Vec<string> = Vec::new()
+    let mut ignored: Vec<string> = Vec::new()
+    let mut local_ref = ""
     for r in strings.split_lines(strings.trim(o.out)) {
-        if r.len() > 0 && trunk_ref_trusted(repo, r) {
-            cands.push(r)
+        if r.len() > 0 {
+            if r.starts_with("refs/remotes/") {
+                let mut owner = ""
+                let mut ri = 0
+                while ri < remotes.len() {
+                    if remotes[ri].len() > 0 && r == "refs/remotes/" + remotes[ri] + "/" + branch {
+                        owner = remotes[ri]
+                    }
+                    ri += 1
+                }
+                let mid = if r.ends_with("/" + branch) && r.len() > 13 + branch.len() + 1 { r[13..r.len() - branch.len() - 1].to_string() } else { "" }
+                if owner != "" && remote_trusted(repo, owner) {
+                    trusted.push(r)
+                } else if owner != "" || (mid != "" && !strings.contains(mid, "/")) {
+                    // a configured but untrusted remote, or refs/remotes/<name>/<branch> of a remote this repository does not define
+                    ignored.push(r)
+                }
+            } else {
+                local_ref = r
+            }
         }
+    }
+    let mut cands: Vec<string> = Vec::new()
+    if local_ref != "" {
+        let mut keep = trusted.len() == 0
+        let mut ti = 0
+        while ti < trusted.len() {
+            if gate_git_in(repo, "merge-base", "--is-ancestor " + quote(local_ref) + " " + quote(trusted[ti])).status == 0 {
+                keep = true
+            }
+            ti += 1
+        }
+        if keep {
+            cands.push(local_ref)
+        } else {
+            ignored.push(local_ref)
+        }
+    }
+    for t in trusted {
+        cands.push(t)
+    }
+    if cands.len() == 0 && ignored.len() > 0 {
+        return Err("no trusted ref of the base branch " + branch + ": ignored " + strings.join(ignored, ", ") + " (a remote is trusted when its url is the canonical repository, or it is marked `git config remote.NAME.wj-trunk true`)")
     }
     let mut mbs: Vec<string> = Vec::new()
     let mut refs: Vec<string> = Vec::new()
@@ -1013,7 +1087,7 @@ fn job_base(repo: string, sha: string, base_ref: string, forced: string) -> Resu
         }
     }
     if mbs.len() == 0 {
-        return Err("no ref of the base branch " + branch + " (refs/heads/" + branch + ", refs/remotes/*/" + branch + ") shares history with " + sha + "; fetch it (--base REF alone cannot stand in for it)")
+        return Err("no ref of the base branch " + branch + " (refs/heads/" + branch + ", refs/remotes/*/" + branch + ") shares history with " + sha + "; fetch it (--base REF alone cannot stand in for it)" + (if ignored.len() > 0 { "; ignored as untrusted: " + strings.join(ignored, ", ") } else { "" }))
     }
     let mut pick = -1
     let mut i = 0
@@ -1063,18 +1137,29 @@ fn job_base(repo: string, sha: string, base_ref: string, forced: string) -> Resu
 // a remote that cannot be fetched is refused, never skipped
 fn refresh_base(repo: string, base_ref: string) -> Result<int, string> {
     let branch = if base_ref.starts_with("refs/heads/") { base_ref[11..base_ref.len()].to_string() } else { base_ref }
-    let o = git_in(repo, "for-each-ref --format='%(refname)' " + quote("refs/remotes/*/" + branch))
+    // Only trusted remotes are fetched, and from the url the trust check resolved (gate_git: the submitter's global config, with its
+    // insteadOf rules, never redirects the fetch); a remote's name comes from the configuration, never from splitting the ref.
+    let rl = gate_git_in(repo, "remote", "")
+    if rl.status != 0 {
+        return Err("git remote failed in " + repo + ": " + strings.trim(rl.err))
+    }
+    let remotes = strings.split_lines(strings.trim(rl.out))
     let mut n = 0
-    for r in strings.split_lines(strings.trim(o.out)) {
-        if r.len() == 0 {
-            continue
+    let mut i = 0
+    while i < remotes.len() {
+        let remote = remotes[i]
+        i += 1
+        if remote.len() > 0 {
+            let r = "refs/remotes/" + remote + "/" + branch
+            if gate_git_in(repo, "rev-parse", "--verify -q " + quote(r)).status == 0 && remote_trusted(repo, remote) {
+                let url = remote_url(repo, remote)
+                let f = gate_git_in(repo, "fetch", "-q --no-tags " + quote(url) + " " + quote("+refs/heads/" + branch + ":" + r))
+                if f.status != 0 {
+                    return Err("cannot refresh " + r + " (git fetch " + remote + " failed: " + strings.trim(f.err) + "); fix the remote")
+                }
+                n += 1
+            }
         }
-        let remote = strings.split(r, "/")[2]
-        let f = git_in(repo, "fetch -q --no-tags " + quote(remote) + " " + quote("+refs/heads/" + branch + ":" + r))
-        if f.status != 0 {
-            return Err("cannot refresh " + r + " (git fetch " + remote + " failed: " + strings.trim(f.err) + "); fix the remote")
-        }
-        n += 1
     }
     Ok(n)
 }
@@ -1197,7 +1282,7 @@ fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string
 
 // the body. force = true (WJ_CI_FORCE_TOOLS set): the harness's tool files replace the base's own, each logged "forced"; off by default
 fn make_job_commit_f(cfg: Cfg, repo: string, sha: string, lane: string, id: string, job: string, matrix: string, extra: Vec<string>, trailers: string, eco: string, force: bool) -> Gate {
-    let tmp = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-job.XXXXXX\"")
+    let tmp = temp_dir("wj-ci-job.XXXXXX")
     if tmp == "" {
         return refuse(4, "cannot make a temp dir")
     }
@@ -1803,8 +1888,8 @@ fn cmd_fetch(cfg: Cfg, args: Vec<string>) -> int {
         return 11
     }
     run("printf '%s\\n' " + quote(m.out) + " > " + quote(dir + "/matrix.json"))
-    run("git -C " + quote(t.repo) + " show " + t.local_sha + ":.config/known-test-failures.txt > " + quote(dir + "/known.txt") + " 2>/dev/null || : > " + quote(dir + "/known.txt"))
-    let agg = run("sh " + quote(cfg.root + "/scripts/ci/aggregate.sh") + " " + quote(dir + "/matrix.json") + " " + quote(dir + "/dl") + " " + t.local_sha + " " + quote(dir + "/known.txt"))
+    run("mkdir -p " + quote(dir + "/known.d") + " && git -C " + quote(t.repo) + " archive " + t.local_sha + " .config/known-test-failures.d 2>/dev/null | tar -x -C " + quote(dir + "/known.d") + " 2>/dev/null; mkdir -p " + quote(dir + "/known.d/.config/known-test-failures.d"))
+    let agg = run("sh " + quote(cfg.root + "/scripts/ci/aggregate.sh") + " " + quote(dir + "/matrix.json") + " " + quote(dir + "/dl") + " " + t.local_sha + " " + quote(dir + "/known.d/.config/known-test-failures.d"))
     // the run's own result.json must be about the same tree
     let res = run("cat \"$(find " + quote(dir + "/dl") + " -name result.json -type f | head -1)\" 2>/dev/null")
     if strings.trim(res.out) != "" {
@@ -1961,7 +2046,7 @@ fn world_cfg(real: Cfg, dir: string) -> Cfg {
 // a scratch world (see scripts/ci/selftest/world.sh)
 // mode 0: the lane branch is a job-spec commit on the work commit (what submit makes); any other mode: no lane branch
 fn make_world(real: Cfg, tag: string, known: string, job: string, mode: int, extra: Vec<string>) -> World {
-    let dir = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-st-" + tag + ".XXXXXX\"")
+    let dir = temp_dir("wj-ci-st-" + tag + ".XXXXXX")
     run("sh " + quote(tool(real, "selftest/world.sh")) + " " + quote(dir) + " " + quote(known))
     let cfg = world_cfg(real, dir)
     let src = dir + "/src"
@@ -1969,7 +2054,7 @@ fn make_world(real: Cfg, tag: string, known: string, job: string, mode: int, ext
     let lane = "ci/lane-1"
     let m = matrix_for(job) ?? "{}"
     if mode == 0 {
-        make_job_commit(cfg, src, sha, lane, "selftest", job, m, extra, world_trailers(src, sha), "")
+        let _ = make_job_commit(cfg, src, sha, lane, "selftest", job, m, extra, world_trailers(src, sha), "")
     }
     World { cfg: cfg, dir: dir, src: src, sha: sha, lane: lane }
 }
@@ -2021,6 +2106,25 @@ fn refused(r: Result<string, string>) -> int {
     }
 }
 
+// true when a real rg (not a shell function) is on PATH of a plain sh, as diff_scan's own `command -v rg` sees it
+fn rg_on_path() -> bool {
+    run("command -v rg >/dev/null 2>&1").status == 0
+}
+
+// CI is set (non-empty) on a lane: a missing rg must then FAIL, not SKIP, or a lane image without rg never tests the rg path
+fn ci_set() -> bool {
+    getenv_or("CI", "") != ""
+}
+
+// the row for a check that needs rg when rg is missing: FAIL on CI, SKIP (saying why) on a local run. true when it did not fail.
+fn rg_missing_row(name: string, what: string) -> bool {
+    if ci_set() {
+        return show(name, what + ": rg is missing and CI is set, so the rg path is untested", 1, 0, "rg missing")
+    }
+    say("SKIP " + name + "  " + what + ": rg is not on PATH (rg missing), diff_scan ran the perl fallback, so rg was not exercised")
+    true
+}
+
 fn show(name: string, what: string, expect: int, got: int, detail: string) -> bool {
     let ok = expect == got
     say((if ok { "PASS " } else { "FAIL " }) + name + "  " + what + "  expect " + expect.to_string() + " got " + got.to_string() + (if detail != "" { "  [" + strings.trim(detail) + "]" } else { "" }))
@@ -2058,7 +2162,7 @@ fn make_run_files(real: Cfg, w: World, run_id: string, fail: string, sha: string
     }
     let m = matrix_for("suite:linux:2") ?? "{}"
     run("printf '%s\\n' " + quote(m) + " > " + quote(w.dir + "/m.json"))
-    run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(w.dir + "/m.json") + " " + quote(dl) + " " + sha + " " + quote(w.src + "/.config/known-test-failures.txt") + " > " + quote(dl + "/result/result.json"))
+    run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(w.dir + "/m.json") + " " + quote(dl) + " " + sha + " " + quote(w.src + "/.config/known-test-failures.d") + " > " + quote(dl + "/result/result.json"))
 }
 
 fn set_runs(w: World, job_commit: string, run_id: string) {
@@ -2362,7 +2466,7 @@ fn hostile_case(real: Cfg, name: string) -> bool {
         ["core.attributesFile", d + "/hostile.attrs"], ["core.bigFileThreshold", "1"], ["log.showRoot", "false"], ["core.pager", "false"]]
     let gc = d + "/hostile.gitconfig"
     for k in keys {
-        run("git config --file " + quote(gc) + " " + k[0] + " " + quote(k[1]))
+        let _ = run("git config --file " + quote(gc) + " " + k[0] + " " + quote(k[1]))
     }
     // the global row: the hostile file is the submitter's global config while the gate runs
     env.set("GIT_CONFIG_GLOBAL", gc)
@@ -2376,13 +2480,13 @@ fn hostile_case(real: Cfg, name: string) -> bool {
     // (the scan cache is cleared first, so this row scans afresh rather than replaying the global row's finding)
     run("rm -rf " + quote(w.cfg.home + "/scan-cache"))
     for k in keys {
-        run("git -C " + quote(w.cfg.repo) + " config --local " + k[0] + " " + quote(k[1]))
+        let _ = run("git -C " + quote(w.cfg.repo) + " config --local " + k[0] + " " + quote(k[1]))
     }
     let shown2 = out_of("git -C " + quote(w.cfg.repo) + " log -p refs/heads/" + w.lane + " -2 | grep -c zz-forbidden-zz")
     ok = show(name, "fixture: with the keys in the repository config a plain git log -p shows the term nowhere", 1, if shown2 == "0" { 1 } else { 0 }, "lines=" + shown2) && ok
     ok = gate_case(name, "and refuses under the same keys in the repository's own config", g8_gate(w), 10, "a forbidden pattern in a blob changed by commit") && ok
     for k in keys {
-        run("git -C " + quote(w.cfg.repo) + " config --local --unset " + k[0])
+        let _ = run("git -C " + quote(w.cfg.repo) + " config --local --unset " + k[0])
     }
     // the replace row: a refs/replace entry shows a clean blob in place of the one carrying the term, which the push still sends
     // (the scan cache is cleared first: the rows above already cached this head's finding, and the row must scan afresh)
@@ -2738,7 +2842,12 @@ fn run_case(real: Cfg, name: string) -> bool {
         lane_amend_raw(w2, ".ci/latin1.txt", "a\\0377b zz-forbidden-zz", "job")
         let inv = diff_scan(w2.cfg, w2.lane, Vec::new(), "zz-forbidden-zz", true)
         let invp = diff_scan_with(Cfg { root: w2.cfg.root, home: w2.dir + "/home-perl", repo: w2.cfg.repo, patterns: w2.cfg.patterns, slug: w2.cfg.slug, push_url: w2.cfg.push_url, remote: w2.cfg.remote, gh: w2.cfg.gh, base_ref: w2.cfg.base_ref, selftest: true }, w2.lane, Vec::new(), "zz-forbidden-zz", true, true)
-        ok = show("d1", "a forbidden string after an invalid UTF-8 byte is found by the rg matcher (G1c must not fail open)", 1, if strings.trim(inv.out).len() > 0 && strings.trim(inv.out) == strings.trim(invp.out) { 1 } else { 0 }, "rg " + strings.trim(inv.out) + " perl " + strings.trim(invp.out)) && ok
+        if rg_on_path() {
+            ok = show("d1", "a forbidden string after an invalid UTF-8 byte is found by the rg matcher (G1c must not fail open)", 1, if strings.trim(inv.out).len() > 0 && strings.trim(inv.out) == strings.trim(invp.out) { 1 } else { 0 }, "rg " + strings.trim(inv.out) + " perl " + strings.trim(invp.out)) && ok
+        } else {
+            ok = rg_missing_row("d1", "the invalid UTF-8 rg matcher row") && ok
+            ok = show("d1", "a forbidden string after an invalid UTF-8 byte is found by the perl matcher", 1, if strings.trim(invp.out).len() > 0 { 1 } else { 0 }, "perl " + strings.trim(invp.out)) && ok
+        }
         // the key covers the public shas: the same lane with every commit excluded is clean, not the cached hit
         let head2 = out_of("git -C " + quote(w2.cfg.repo) + " rev-parse " + quote(w2.lane))
         let excl = diff_scan(w2.cfg, w2.lane, [head2], "zz-forbidden-zz", true)
@@ -2764,8 +2873,46 @@ fn run_case(real: Cfg, name: string) -> bool {
         run("chmod -R u+rw " + quote(cdir4))
         ok = show("d1", "an unreadable cache entry is a miss and rescans", 1, if strings.trim(u4.out) == strings.trim(s4.out) { 1 } else { 0 }, "unreadable " + strings.trim(u4.out)) && ok
         drop_world(w4)
+        // case folding: the forbidden word sits in the lane in OTHER case, the pattern is lower case. Dropping `-i` from the rg matcher,
+        // or `/i` from the perl matcher, leaves a mixed-case leak unseen (G1c fails open), so each matcher must find it on its own.
+        let w5 = make_world(real, "d1e", "", "suite:linux:2", 0, Vec::new())
+        lane_amend(w5, ".ci/leak.txt", "ZZ-Forbidden-ZZ", "job")
+        let mc = diff_scan(w5.cfg, w5.lane, Vec::new(), "zz-forbidden-zz", true)
+        let mut c5 = w5.cfg
+        c5.home = w5.dir + "/home-perl"
+        let mp = diff_scan_with(c5, w5.lane, Vec::new(), "zz-forbidden-zz", true, true)
+        let mh = strings.trim(mc.out)
+        // diff_scan falls back to perl when rg is missing, so without rg this row would pass on perl and say nothing: it SKIPs, saying why
+        if rg_on_path() {
+            ok = show("d1", "a forbidden word in other case in a diff line is found by the rg matcher (case-insensitive; engine rg)", 1, if mc.status == 0 && mh.len() > 0 { 1 } else { 0 }, "rg " + mh) && ok
+        } else {
+            ok = rg_missing_row("d1", "the rg matcher row") && ok
+        }
+        ok = show("d1", "a forbidden word in other case in a diff line is found by the perl matcher (case-insensitive)", 1, if mp.status == 0 && strings.trim(mp.out) == mh && mh.len() > 0 { 1 } else { 0 }, "perl " + strings.trim(mp.out) + " rg " + mh) && ok
+        drop_world(w5)
         drop_world(w)
         return ok
+    }
+    if name == "d1n" {
+        // must-fail: with no rg on PATH the d1 rg row must SKIP (rg missing), never PASS on the perl fallback, and the perl row must still PASS
+        let d = run("mktemp -d").out.trim()
+        let sh = "cd " + quote(real.root) + " && W=$WJ; [ -n \"$W\" ] || W=$(command -v wj); S=" + quote(d) + " && for t in git perl bash sh env grep sed awk cat ls rm mkdir mktemp printf sort tr head tail cut date chmod cp mv find xargs tee wc uname dirname basename ln touch sleep id hostname flock diff cmp realpath readlink python3 jq; do p=$(command -v $t) && ln -s $p $S/$t; done; "
+            + "if PATH=$S command -v rg >/dev/null 2>&1; then echo SHIM-HAS-RG; exit 0; fi; PATH=$S WJ=$W bash scripts/wj/ci.sh selftest d1 2>&1"
+        let sub = run("unset CI; " + sh)
+        let subci = run("CI=1; export CI; " + sh)
+        run("rm -rf " + quote(d))
+        let o = sub.out
+        let no_rg = if strings.contains(o, "SHIM-HAS-RG") { 0 } else { 1 }
+        let a = show("d1n", "the shim PATH really holds no rg", 1, no_rg, "")
+        let b = show("d1n", "with no rg the d1 rg row does not print PASS", 1, if strings.contains(o, "PASS d1  a forbidden word in other case in a diff line is found by the rg matcher") { 0 } else { 1 }, "")
+        let c = show("d1n", "with no rg the d1 rg row says SKIP (rg missing)", 1, if strings.contains(o, "SKIP d1  the rg matcher row: rg is not on PATH (rg missing)") { 1 } else { 0 }, "")
+        let e = show("d1n", "with no rg the perl row still PASSes", 1, if strings.contains(o, "PASS d1  a forbidden word in other case in a diff line is found by the perl matcher") { 1 } else { 0 }, "")
+        // on a lane (CI set) the same missing rg is a FAIL, never a SKIP and never a PASS on perl
+        let oc = subci.out
+        let f = show("d1n", "with no rg and CI=1 the d1 rg row FAILs", 1, if strings.contains(oc, "FAIL d1  the rg matcher row: rg is missing and CI is set") { 1 } else { 0 }, "")
+        let g = show("d1n", "with no rg and CI=1 the d1 rg row neither PASSes nor SKIPs", 1, if strings.contains(oc, "PASS d1  a forbidden word in other case in a diff line is found by the rg matcher") || strings.contains(oc, "SKIP d1  the rg matcher row") { 0 } else { 1 }, "")
+        let h = show("d1n", "with no rg and CI=1 the d1 run exits nonzero", 1, if subci.status != 0 { 1 } else { 0 }, "exit " + subci.status.to_string())
+        return a && b && c && e && f && g && h
     }
     if name == "b0" {
         // baseline: a clean lane passes every gate, and an end-to-end submit pushes the gated job commit itself and writes the ticket
@@ -2929,7 +3076,7 @@ fn run_case(real: Cfg, name: string) -> bool {
     if name == "bw0" || name == "bw1" || name == "bw2" || name == "bw3" || name == "bw4" || name == "bw5" || name == "bw6" {
         // byte-compare gate on blob ids: the tested copy is the real batch workflow with bytes appended (a YAML-subset parser would be
         // blind to each of these), so the verdict must follow the bytes, not the YAML
-        let d = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-st-bw.XXXXXX\"")
+        let d = temp_dir("wj-ci-st-bw.XXXXXX")
         let wf = quote(real.root + "/.github/workflows/batch-lane.yml")
         let base_blob = out_of("git hash-object " + wf)
         let extra = if name == "bw1" { "# x\\r  on:\\r  workflow_dispatch:\\n" }
@@ -2970,7 +3117,7 @@ fn run_case(real: Cfg, name: string) -> bool {
                 run(env + "git rm -q .github/workflows/batch-lane.yml && git commit -q -m drop-it")
             } else if name == "bwg5" {
                 // a member edits the workflow (M), the tested head sits on M, and submit --base names M: the recorded base then holds the edit
-                run(env + "printf ' ' >> .github/workflows/batch-lane.yml && git add -A && git commit -q -m member-edit && printf 'x\\n' > zz.txt && git add -A && git commit -q -m tested-head")
+                let _ = run(env + "printf ' ' >> .github/workflows/batch-lane.yml && git add -A && git commit -q -m member-edit && printf 'x\\n' > zz.txt && git add -A && git commit -q -m tested-head")
             }
         }
         let sha = out_of("git -C " + quote(s) + " rev-parse work")
@@ -2980,7 +3127,7 @@ fn run_case(real: Cfg, name: string) -> bool {
         if name == "bwg6" {
             // a replace ref shows the base's .github/workflows folder in place of the job commit's, so a path lookup that honors
             // refs/replace reads the base's blob id; the push still sends the edited one
-            run("cd " + quote(s) + " && git replace $(git rev-parse " + lj + ":.github/workflows) $(git rev-parse next/v0.50.0:.github/workflows)")
+            let _ = run("cd " + quote(s) + " && git replace $(git rev-parse " + lj + ":.github/workflows) $(git rev-parse next/v0.50.0:.github/workflows)")
         }
         let gb = gate_base(w.cfg, s, lj)
         let want = if name == "bwg2" { 0 } else { 10 }
@@ -3234,6 +3381,18 @@ fn run_case(real: Cfg, name: string) -> bool {
         ok = show("e4", "repeat=3 against a tree whose own shard.wj lacks --repeat is refused, naming repeat= and shard.wj", 0, if strings.contains(r_rep, "repeat=") && strings.contains(r_rep, "scripts/ci/shard.wj") && strings.contains(r_rep, "silently ignored") { 0 } else { 1 }, r_rep) && ok
         ok = show("e4", "nocapture=1 against that tree is refused, naming nocapture=", 0, if strings.contains(r_nc, "nocapture=") && strings.contains(r_nc, "scripts/ci/shard.wj") { 0 } else { 1 }, r_nc) && ok
         ok = show("e4", "no refusal for a job without options on that old tree, nor for options on a tree that lacks the files or carries the harness copies", 0, if option_plumbing_refusal(w.src, old_sha, m_none) == "" && option_plumbing_refusal(w.src, w.sha, m_rep) == "" && option_plumbing_refusal(w.src, w.sha, m_nc) == "" { 0 } else { 1 }, option_plumbing_refusal(w.src, w.sha, m_rep)) && ok
+        // the workflow probe, and each option by its own marker: a tree whose copies know repeat but not nocapture takes repeat= and refuses nocapture=
+        let gen = "set -e; cd " + quote(w.src) + "; export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.invalid GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.invalid; "
+        let old_wf = out_of(gen + "git checkout -q -b old-wf " + w.sha + "; mkdir -p .github/workflows; printf 'name: offload\\n' > .github/workflows/offload.yml; git add .github/workflows/offload.yml; git commit -q -m 'pre-54 offload.yml'; git rev-parse HEAD")
+        let rep_only = out_of(gen + "git checkout -q -b repeat-only " + w.sha + "; mkdir -p .github/workflows scripts/ci; printf 'env:\\n  SHARD_REPEAT: 1\\n' > .github/workflows/offload.yml; printf '%s\\n' --repeat > scripts/ci/shard.wj; git add .github/workflows/offload.yml scripts/ci/shard.wj; git commit -q -m 'repeat only'; git rev-parse HEAD")
+        let both = out_of(gen + "git checkout -q -b both-options " + w.sha + "; mkdir -p .github/workflows scripts/ci; printf 'env:\\n  SHARD_REPEAT: 1\\n  SHARD_NOCAPTURE: 0\\n' > .github/workflows/offload.yml; printf '%s\\n' --repeat --nocapture > scripts/ci/shard.wj; git add .github/workflows/offload.yml scripts/ci/shard.wj; git commit -q -m 'both options'; git rev-parse HEAD")
+        let r_wf = option_plumbing_refusal(w.src, old_wf, m_rep)
+        ok = show("e4", "repeat=3 against a tree whose own offload.yml lacks SHARD_REPEAT is refused, naming offload.yml", 0, if strings.contains(r_wf, ".github/workflows/offload.yml") && strings.contains(r_wf, "SHARD_REPEAT") { 0 } else { 1 }, r_wf) && ok
+        let r_ro = option_plumbing_refusal(w.src, rep_only, m_nc)
+        ok = show("e4", "copies that know repeat but not nocapture: nocapture=1 is refused (SHARD_NOCAPTURE), repeat=3 is not", 0, if strings.contains(r_ro, "SHARD_NOCAPTURE") && option_plumbing_refusal(w.src, rep_only, m_rep) == "" { 0 } else { 1 }, r_ro) && ok
+        ok = show("e4", "copies that know both options refuse neither", 0, if option_plumbing_refusal(w.src, both, m_rep) == "" && option_plumbing_refusal(w.src, both, m_nc) == "" { 0 } else { 1 }, option_plumbing_refusal(w.src, both, m_nc)) && ok
+        let c4 = cmd_submit(w.cfg, ["--sha", rep_only, "--job", "tests:a_test,nocapture=1", "--repo", w.src, "--lane", "2"])
+        ok = show("e4", "submit of nocapture=1 on the repeat-only tree exits 4 and takes no lane", 4, c4, "") && ok
         let c3 = cmd_submit(w.cfg, ["--sha", old_sha, "--job", "tests:a_test,repeat=3", "--repo", w.src, "--lane", "2"])
         ok = show("e4", "submit of repeat=3 on the old-shard tree exits 4 and takes no lane", 4, c3, "") && ok
         drop_world(w)
@@ -3411,7 +3570,7 @@ fn run_case(real: Cfg, name: string) -> bool {
         ok = show("pb1", "--base naming a NEARER commit (the PR head) never turns the opt-in on", 0, if near.mb == w2sha && !near.allow_introduce { 0 } else { 1 }, near.mb) && ok
         run(env + "git reset -q --hard " + w.sha)
         // an unrelated history under refs/remotes (a stale public snapshot) has no merge base and is skipped; a nearer one wins
-        run(env + "t=$(git commit-tree $(git mktree </dev/null) -m stale) && git update-ref refs/remotes/pub/next/v0.50.0 $t && git update-ref refs/remotes/o/next/v0.50.0 " + w.sha + " && git config remote.pub.wj-trunk true && git config remote.o.wj-trunk true")
+        run(env + "t=$(git commit-tree $(git mktree </dev/null) -m stale) && git update-ref refs/remotes/pub/next/v0.50.0 $t && git update-ref refs/remotes/o/next/v0.50.0 " + w2sha + " && git config remote.pub.wj-trunk true && git config remote.o.wj-trunk true")
         let jb3 = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: true, from: "" }
         ok = show("pb1", "an unrelated ref drops out, the nearest merge base (refs/remotes/o) wins", 0, if jb3.mb == w.sha && jb3.from == "refs/remotes/o/next/v0.50.0" && !jb3.allow_introduce { 0 } else { 1 }, jb3.mb + " " + jb3.from) && ok
         let forced = job_base(w.src, w.sha, w.cfg.base_ref, "refs/remotes/pub/next/v0.50.0")
@@ -3459,6 +3618,126 @@ fn run_case(real: Cfg, name: string) -> bool {
         run(env + "git config remote.fork.url https://github.com/windjammerdev/windjammer.git")
         let jb2 = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
         ok = show("pb3", "control: the same ref on the canonical repository's remote is trusted (nearest wins)", 0, if jb2.mb == w.sha { 0 } else { 1 }, "mb " + jb2.mb + " from " + jb2.from) && ok
+        drop_world(w)
+        return ok
+    }
+    if name == "pb4" {
+        // which refs of the base branch count as the trunk: the effective url (insteadOf, several urls), a local branch only below a
+        // trusted remote ref, an exact remote/branch name, and a world with a foreign remote only
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let env = "cd " + quote(w.src) + " && "
+        let c1 = out_of("git -C " + quote(w.src) + " rev-parse next/v0.50.0")
+        let canon = "https://github.com/" + PUBLIC_SLUG + ".git"
+        let foreign = "https://github.com/someone/windjammer.git"
+        // 1. a canonical-looking url that an insteadOf rewrite sends to a fork is not the trunk
+        run(env + "git update-ref refs/remotes/r1/next/v0.50.0 " + w.sha + " && git config remote.r1.url " + canon + " && git config " + quote("url." + foreign + ".insteadOf") + " " + canon)
+        let a1 = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
+        let mut ok = show("pb4", "a url that insteadOf rewrites to a fork is not trusted: the merge base stays the trunk's", 0, if a1.mb == c1 && a1.from == "refs/heads/next/v0.50.0" { 0 } else { 1 }, "mb " + a1.mb + " from " + a1.from)
+        run(env + "git config --unset " + quote("url." + foreign + ".insteadOf") + " && git config --unset-all remote.r1.url")
+        // 1b. a remote with several urls is not trusted by url (the last one is canonical here, the first is not)
+        run(env + "git config --add remote.r1.url " + foreign + " && git config --add remote.r1.url " + canon)
+        let a1b = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
+        ok = show("pb4", "a remote with two urls is not trusted by url", 0, if a1b.mb == c1 && a1b.from == "refs/heads/next/v0.50.0" { 0 } else { 1 }, "mb " + a1b.mb + " from " + a1b.from) && ok
+        run(env + "git config --unset-all remote.r1.url && git config remote.r1.url " + canon)
+        let a1c = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
+        ok = show("pb4", "control: the same remote with the one canonical url is trusted", 0, if a1c.mb == w.sha && a1c.from == "refs/remotes/r1/next/v0.50.0" { 0 } else { 1 }, "mb " + a1c.mb + " from " + a1c.from) && ok
+        // 1d. the same, with the canonical url FIRST (ls-remote --get-url prints the first one): still not trusted
+        run(env + "git config --unset-all remote.r1.url && git config remote.r1.url " + canon + " && git config --add remote.r1.url " + foreign)
+        let a1d = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
+        ok = show("pb4", "a remote with two urls, the canonical one first, is not trusted either", 0, if a1d.mb == c1 && a1d.from == "refs/heads/next/v0.50.0" { 0 } else { 1 }, "mb " + a1d.mb + " from " + a1d.from) && ok
+        // 1e. another repository on the same host is not a canonical url
+        run(env + "git config --unset-all remote.r1.url && git config remote.r1.url https://github.com/example-owner/example-backup.git")
+        let a1e = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
+        ok = show("pb4", "a remote at another repository slug is not trusted by url", 0, if a1e.mb == c1 && a1e.from == "refs/heads/next/v0.50.0" { 0 } else { 1 }, "mb " + a1e.mb + " from " + a1e.from) && ok
+        run(env + "git update-ref -d refs/remotes/r1/next/v0.50.0 && git config --remove-section remote.r1")
+        // 1f. the trusted slug list is exactly PUBLIC_SLUG: the trust check names no other owner/repository literal
+        let body = out_of("sed -n '/^fn url_is_canonical/,/^}/p' " + quote(real.root + "/scripts/wj/ci.wj"))
+        let widened = out_of("sed -n '/^fn url_is_canonical/,/^}/p' " + quote(real.root + "/scripts/wj/ci.wj") + " | grep -oE '\"[^\"]*\"' | grep '/' | grep -vxE '\"(https://github[.]com/|ssh://git@github[.]com/)\"' | grep -c ''; true")
+        ok = show("pb4", "url_is_canonical reads PUBLIC_SLUG and holds no other slash literal (no bare owner/repo list)", 1, if strings.contains(body, "PUBLIC_SLUG") && widened == "0" { 1 } else { 0 }, "other slash literals " + widened) && ok
+        // 1g. behavioral: url_is_canonical accepts exactly the six canonical forms and rejects other owners, including slugs built at runtime
+        let mut good = 0
+        let mut bad = 0
+        for pre in ["https://github.com/", "git@github.com:", "ssh://git@github.com/"] {
+            for suf in ["", ".git"] {
+                if url_is_canonical(pre + PUBLIC_SLUG + suf) { good += 1 }
+                let other = "example" + "-" + "owner"
+                for repo in ["windjammer", "example-backup"] {
+                    if url_is_canonical(pre + other + "/" + repo + suf) { bad += 1 }
+                }
+                if url_is_canonical(pre + PUBLIC_SLUG + "x" + suf) { bad += 1 }
+                if url_is_canonical(pre + PUBLIC_SLUG + "/" + suf) { bad += 1 }
+            }
+        }
+        if url_is_canonical("") { bad += 1 }
+        if url_is_canonical("http://github.com/" + PUBLIC_SLUG) { bad += 1 }
+        if url_is_canonical("https://example.com/" + PUBLIC_SLUG) { bad += 1 }
+        ok = show("pb4", "url_is_canonical accepts the six canonical forms and no other owner's slug", 0, if good == 6 && bad == 0 { 0 } else { 1 }, "accepted " + good.to_string() + " of 6, wrongly accepted " + bad.to_string()) && ok
+        // 2. a local branch that has run ahead of every trusted remote ref is not the trunk
+        run(env + "git update-ref refs/remotes/r2/next/v0.50.0 " + c1 + " && git config remote.r2.url " + canon + " && git update-ref refs/heads/next/v0.50.0 " + w.sha)
+        let a2 = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
+        ok = show("pb4", "a local base branch ahead of the trusted remote ref is ignored", 0, if a2.mb == c1 && a2.from == "refs/remotes/r2/next/v0.50.0" { 0 } else { 1 }, "mb " + a2.mb + " from " + a2.from) && ok
+        run(env + "git update-ref refs/heads/next/v0.50.0 " + c1 + " && git update-ref -d refs/remotes/r2/next/v0.50.0 && git config --remove-section remote.r2")
+        // 3. refs/remotes/<remote>/<dir>/<branch> is another branch of a trusted remote, not the base branch
+        run(env + "git update-ref refs/remotes/r3/sub/next/v0.50.0 " + w.sha + " && git config remote.r3.url " + canon)
+        let a3 = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
+        ok = show("pb4", "a nested branch name ending in the base branch is not the base branch", 0, if a3.mb == c1 && a3.from == "refs/heads/next/v0.50.0" { 0 } else { 1 }, "mb " + a3.mb + " from " + a3.from) && ok
+        run(env + "git update-ref -d refs/remotes/r3/sub/next/v0.50.0 && git config --remove-section remote.r3")
+        // 2b. a trusted ref with unrelated history drops the local branch: the error says the refs were ignored as untrusted
+        run(env + "t=$(git commit-tree $(git mktree </dev/null) -m stale) && git update-ref refs/remotes/r7/next/v0.50.0 $t && git config remote.r7.url " + canon)
+        let e7 = match job_base(w.src, w.sha, w.cfg.base_ref, "") { Ok(_) => "", Err(m) => m }
+        ok = show("pb4", "an unrelated trusted ref that drops the local branch: the error names the untrusted ref", 1, if strings.contains(e7, "ignored as untrusted") && strings.contains(e7, "refs/heads/next/v0.50.0") { 1 } else { 0 }, e7) && ok
+        run(env + "git update-ref -d refs/remotes/r7/next/v0.50.0 && git config --remove-section remote.r7")
+        // 6. only a foreign remote carries the base branch: no trusted ref at all
+        run(env + "git update-ref refs/remotes/r6/next/v0.50.0 " + w.sha + " && git config remote.r6.url " + foreign + " && git update-ref -d refs/heads/next/v0.50.0")
+        let e6 = match job_base(w.src, w.sha, w.cfg.base_ref, "") { Ok(_) => "", Err(m) => m }
+        ok = show("pb4", "only a foreign remote carries the base branch: refused, naming the ignored ref", 1, if strings.contains(e6, "no trusted ref of the base branch") && strings.contains(e6, "refs/remotes/r6/next/v0.50.0") { 1 } else { 0 }, e6) && ok
+        // 6b. the ref of a remote this repository does not define is named as ignored; another branch of a remote is not named at all
+        run(env + "git update-ref -d refs/remotes/r6/next/v0.50.0 && git config --remove-section remote.r6 && git update-ref refs/remotes/gx/next/v0.50.0 " + w.sha
+            + " && git update-ref refs/remotes/gx/sub/next/v0.50.0 " + w.sha)
+        let e8 = match job_base(w.src, w.sha, w.cfg.base_ref, "") { Ok(_) => "", Err(m) => m }
+        ok = show("pb4", "an undefined remote's ref of the base branch is named as ignored, a nested branch is not named", 1, if strings.contains(e8, "ignored refs/remotes/gx/next/v0.50.0") && !strings.contains(e8, "gx/sub") { 1 } else { 0 }, e8) && ok
+        drop_world(w)
+        return ok
+    }
+    if name == "pb5" {
+        // the submitter's global git config (GIT_CONFIG_GLOBAL, insteadOf rules and remotes) never reaches the trust check or the refresh
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let in_src = "cd " + quote(w.src) + " && "
+        let c1 = out_of("git -C " + quote(w.src) + " rev-parse next/v0.50.0")
+        let canon = "https://github.com/" + PUBLIC_SLUG + ".git"
+        let gc = w.dir + "/global.gitconfig"
+        // a remote that is not defined in the repository but in the global config is no remote here
+        run("git config --file " + quote(gc) + " remote.gr.url " + canon)
+        run(in_src + "git update-ref refs/remotes/gr/next/v0.50.0 " + w.sha)
+        env.set("GIT_CONFIG_GLOBAL", gc)
+        let g1 = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
+        env.remove("GIT_CONFIG_GLOBAL")
+        let mut ok = show("pb5", "a remote defined only in the global config is not a trusted remote", 0, if g1.mb == c1 && g1.from == "refs/heads/next/v0.50.0" { 0 } else { 1 }, "mb " + g1.mb + " from " + g1.from)
+        run(in_src + "git update-ref -d refs/remotes/gr/next/v0.50.0")
+        // a global insteadOf rule does not turn the canonical url into another one
+        run(in_src + "git update-ref refs/remotes/rc/next/v0.50.0 " + w.sha + " && git config remote.rc.url " + canon)
+        run("git config --file " + quote(gc) + " " + quote("url." + w.dir + "/nowhere.insteadOf") + " " + canon)
+        env.set("GIT_CONFIG_GLOBAL", gc)
+        let g2 = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
+        env.remove("GIT_CONFIG_GLOBAL")
+        ok = show("pb5", "a global insteadOf rule over the canonical url does not change what the trust check sees", 0, if g2.mb == w.sha && g2.from == "refs/remotes/rc/next/v0.50.0" { 0 } else { 1 }, "mb " + g2.mb + " from " + g2.from) && ok
+        run(in_src + "git update-ref -d refs/remotes/rc/next/v0.50.0 && git config --remove-section remote.rc")
+        // refresh: a trusted remote is fetched from its own url even when the global config rewrites that url to a fork; an untrusted one is not fetched
+        let td = w.dir + "/trusted.git"
+        let fd = w.dir + "/fork.git"
+        run(in_src + "git clone -q --bare . " + quote(td) + " && git clone -q --bare . " + quote(fd) + " && git -C " + quote(fd) + " update-ref refs/heads/next/v0.50.0 " + w.sha)
+        run(in_src + "t=$(git commit-tree $(git mktree </dev/null) -m stale) && git update-ref refs/remotes/rt/next/v0.50.0 $t && git update-ref refs/remotes/ru/next/v0.50.0 $t && git config remote.rt.url " + quote(td)
+            + " && git config remote.rt.wj-trunk true && git config remote.ru.url " + quote(fd))
+        let stale = out_of("git -C " + quote(w.src) + " rev-parse refs/remotes/ru/next/v0.50.0")
+        run("git config --file " + quote(gc) + " --unset " + quote("url." + w.dir + "/nowhere.insteadOf") + " && git config --file " + quote(gc) + " " + quote("url." + fd + ".insteadOf") + " " + quote(td))
+        env.set("GIT_CONFIG_GLOBAL", gc)
+        let rr = refresh_base(w.src, w.cfg.base_ref)
+        env.remove("GIT_CONFIG_GLOBAL")
+        let rt = out_of("git -C " + quote(w.src) + " rev-parse refs/remotes/rt/next/v0.50.0")
+        let ru = out_of("git -C " + quote(w.src) + " rev-parse refs/remotes/ru/next/v0.50.0")
+        ok = show("pb5", "refresh fetches the trusted remote from its own url, not the global rewrite to a fork", 0, if rt == c1 { 0 } else { 1 }, "rt " + rt + " (fork would give " + w.sha + ")") && ok
+        ok = show("pb5", "refresh does not fetch an untrusted remote", 0, if ru == stale { 0 } else { 1 }, "ru " + ru) && ok
+        ok = show("pb5", "refresh counts exactly the one trusted remote", 0, match rr { Ok(n) => if n == 1 { 0 } else { 1 }, Err(_) => 1 }, "") && ok
         drop_world(w)
         return ok
     }
@@ -3544,12 +3823,140 @@ fn run_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return ok
     }
+    if name == "td1" || name == "td2" || name == "td3" || name == "td4" {
+        return temp_dir_case(name)
+    }
+    if name == "td5" {
+        return no_pgrep_case(real)
+    }
     say("unknown selftest case " + name)
     false
 }
 
+fn dir_there(d: string) -> int {
+    if d != "" && run("test -d " + quote(d)).status == 0 { 1 } else { 0 }
+}
+
+// pgrep and pkill are how td1, td2 and td4 find a watcher. Git for Windows has neither (and its ps shows no command lines), and a
+// sandbox can leave pgrep blind (macOS Seatbelt): so both must be on PATH and pgrep -f must find a probe process started here.
+// The probe's marker is spelled through $m so that this shell's own command line does not match it.
+fn have_pgrep() -> bool {
+    run("command -v pgrep >/dev/null 2>&1 && command -v pkill >/dev/null 2>&1 || exit 1; m=wj-ci-pgrep; sh -c \"sleep 3; : $m-probe\" >/dev/null 2>&1 </dev/null & p=$!; sleep 1; n=$(pgrep -f 'wj-ci-pgrep-prob[e]' | wc -l | tr -d ' '); kill $p 2>/dev/null; [ \"$n\" -ge 1 ] 2>/dev/null").status == 0
+}
+
+// whether this shell's kill can see `pid` alive, which is when temp_dir_for starts a watcher; under Git-Bash MSYS kill may not
+// know a native wj.exe's Windows pid, and then there is by design no watcher to count
+fn shell_sees(pid: int) -> bool {
+    run("e=$(LC_ALL=C kill -0 " + pid.to_string() + " 2>&1) && exit 0; case $e in *[Pp]'ermitted'*|*EPERM*) exit 0;; esac; exit 1").status == 0
+}
+
+// watcher shells of temp dirs made from `tag`: their command line holds the template ([x] keeps pgrep from matching itself).
+// Call only when have_pgrep(); -1 means pgrep gave no count.
+fn watchers_of(tag: string) -> int {
+    let pat = "wj-ci-st-" + tag[0..tag.len() - 1].to_string() + "[" + tag[tag.len() - 1..tag.len()].to_string() + "]"
+    let n = out_of("pgrep -f " + quote(pat) + " | wc -l | tr -d ' '")
+    n.parse::<int>().unwrap_or(-1)
+}
+
+fn skip(name: string, what: string, why: string) -> bool {
+    say("SKIP " + name + "  " + what + "  [" + why + "]")
+    true
+}
+
+// a watcher-count assert: `some` is 1 when the case expects a watcher, 0 when it expects none; a loud SKIP without pgrep
+fn show_watchers(name: string, what: string, some: int, tag: string) -> bool {
+    if !have_pgrep() {
+        return skip(name, what, "no pgrep/pkill on PATH, so watchers cannot be counted")
+    }
+    let n = watchers_of(tag)
+    let got = if n < 0 { -1 } else { if n > 0 { 1 } else { 0 } }
+    show(name, what, some, got, if n < 0 { "pgrep gave no count" } else { n.to_string() + " found" })
+}
+
+// temp_dir and its watcher (td1: this process; td2: a pid that is 1 or already gone; td3: a pid that exits later; td4: a signal)
+fn temp_dir_case(name: string) -> bool {
+    if name == "td1" {
+        let d = temp_dir("wj-ci-st-td1.XXXXXX")
+        run("sleep 2")
+        // the regression test, whatever the platform: the directory outlives the caller's use of it
+        let mut ok = show("td1", "a temp dir of this running process is still there 2 s later", 1, dir_there(d), d)
+        let me = process.pid()
+        if !shell_sees(me) {
+            skip("td1", "it has a watcher", "the shell's kill does not see this process (pid " + me.to_string() + "), so by design there is none")
+            run("rm -rf " + quote(d))
+            return skip("td1", "the watcher stops once the caller removed the directory", "no watcher was started") && ok
+        }
+        ok = show_watchers("td1", "it has a watcher", 1, "td1") && ok
+        run("rm -rf " + quote(d))
+        run("sleep 2")
+        return show_watchers("td1", "the watcher stops once the caller removed the directory", 0, "td1") && ok
+    }
+    if name == "td2" {
+        // the Git-Bash shape: the watched pid is 1, or a process that has already exited; the directory must outlive the
+        // caller's use of it (an early removal is the bug), and no watcher is left behind
+        let gone_pid = out_of("true & p=$!; wait $p; echo $p").parse::<int>().unwrap_or(0)
+        let one = temp_dir_for("wj-ci-st-td2.XXXXXX", 1)
+        let late = temp_dir_for("wj-ci-st-td2.XXXXXX", gone_pid)
+        run("sleep 2")
+        let mut ok = show("td2", "the exited process had a real pid", 1, if gone_pid > 1 { 1 } else { 0 }, gone_pid.to_string())
+        ok = show("td2", "watching pid 1: the directory is still there 2 s later", 1, dir_there(one), one) && ok
+        ok = show("td2", "watching a pid that has already exited: the directory is still there 2 s later", 1, dir_there(late), late) && ok
+        ok = show_watchers("td2", "and neither has a watcher", 0, "td2") && ok
+        run("rm -rf " + quote(one) + " " + quote(late))
+        return ok
+    }
+    if name == "td3" {
+        let pid = out_of("sleep 5 >/dev/null 2>&1 </dev/null & echo $!").parse::<int>().unwrap_or(0)
+        let d = temp_dir_for("wj-ci-st-td3.XXXXXX", pid)
+        let mut ok = show("td3", "the directory is there while the watched process runs", 1, dir_there(d), d)
+        run("i=0; while [ -d " + quote(d) + " ] && [ $i -lt 15 ]; do sleep 1; i=$((i+1)); done")
+        ok = show("td3", "it is removed once the watched process has exited", 0, dir_there(d), d) && ok
+        run("rm -rf " + quote(d))
+        return ok
+    }
+    // td4: SIGTERM to the watcher (a process-group TERM) still removes the directory; the watcher is found with pkill
+    if !have_pgrep() {
+        return skip("td4", "TERM to the watcher removes the directory", "no pgrep/pkill on PATH, so the watcher cannot be found")
+    }
+    let pid = out_of("sleep 30 >/dev/null 2>&1 </dev/null & echo $!").parse::<int>().unwrap_or(0)
+    let d = temp_dir_for("wj-ci-st-td4.XXXXXX", pid)
+    let mut ok = show_watchers("td4", "the watcher is running", 1, "td4")
+    run("pkill -TERM -f 'wj-ci-st-td[4]'")
+    run("i=0; while [ -d " + quote(d) + " ] && [ $i -lt 5 ]; do sleep 1; i=$((i+1)); done")
+    ok = show("td4", "TERM to the watcher removes the directory", 0, dir_there(d), d) && ok
+    run("kill " + pid.to_string() + " 2>/dev/null; rm -rf " + quote(d))
+    ok
+}
+
+// td5: td1, td2 and td4 under a PATH that has every command of this one except pgrep and pkill (the Git for Windows shape):
+// the watcher-count asserts print SKIP, the rest still run, and nothing FAILs
+fn no_pgrep_case(real: Cfg) -> bool {
+    let d = temp_dir("wj-ci-st-td5.XXXXXX")
+    if d == "" {
+        return show("td5", "a scratch directory", 1, 0, "")
+    }
+    // PATH keeps its directories in order; each one that holds pgrep or pkill is replaced by one stand-in directory holding links
+    // to its other commands (a wrapper earlier on PATH that runs "the next X on PATH" still finds X)
+    let shim = d + "/bin"
+    run("mkdir -p " + quote(shim) + " && printf '%s\\n' \"$PATH\" | tr : '\\n' > " + quote(d + "/dirs") + "; np=; while IFS= read -r p; do [ -d \"$p\" ] || continue; e=$p; if [ -e \"$p/pgrep\" ] || [ -e \"$p/pkill\" ]; then e=" + quote(shim) + "; for b in $(ls -1 \"$p\" | grep -v -x -e pgrep -e pkill); do [ -e " + quote(shim) + "/\"$b\" ] || ln -s \"$p/$b\" " + quote(shim) + "/\"$b\"; done; fi; case :$np: in *:\"$e\":*) ;; *) np=$np:$e;; esac; done < " + quote(d + "/dirs") + "; printf '%s' \"$np\" | sed 's/^://' > " + quote(d + "/path"))
+    let path = "PATH=\"$(cat " + quote(d + "/path") + ")\" "
+    let mut ok = show("td5", "the PATH stand-in has no pgrep", 0, run(path + "sh -c 'command -v pgrep' >/dev/null 2>&1 && echo 1 || echo 0").out.trim().parse::<int>().unwrap_or(-1), "")
+    let log = d + "/child.log"
+    let code = run("cd " + quote(real.root) + " && mkdir -p " + quote(d + "/tmp") + " && TMPDIR=" + quote(d + "/tmp") + " " + path + "sh scripts/wj/ci.sh selftest td1 td2 td4 > " + quote(log) + " 2>&1").status
+    let nfail = out_of("grep -c '^FAIL' " + quote(log) + " || true")
+    let nskip = out_of("grep -c '^SKIP' " + quote(log) + " || true")
+    let detail = out_of("grep -E '^(FAIL|SKIP)' " + quote(log) + " | head -6 | tr '\\n' ';'")
+    ok = show("td5", "td1 td2 td4 without pgrep: no FAIL line", 0, nfail.parse::<int>().unwrap_or(-1), detail) && ok
+    ok = show("td5", "the watcher asserts (td1 x2, td2 x1, td4 x1) each print SKIP", 4, nskip.parse::<int>().unwrap_or(-1), detail) && ok
+    ok = show("td5", "and the child selftest exits 0", 0, code, "") && ok
+    let left = out_of("ls -A " + quote(d + "/tmp") + " | tr '\\n' ' '")
+    ok = show("td5", "and it leaves nothing in its TMPDIR", 0, if left == "" { 0 } else { 1 }, left) && ok
+    run("rm -rf " + quote(d))
+    ok
+}
+
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "bw6", "bwg", "bwg2", "bwg3", "bwg4", "bwg5", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "o1", "o3", "z1", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "pb3", "l1", "l2", "h1", "sc1", "sp1", "e2", "e3", "e4", "h2", "pd1", "pm1", "bwg6", "g8p", "g8q", "hc1", "hc2", "hs1"]
+    ["e1", "d1n", "b0", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "bw6", "bwg", "bwg2", "bwg3", "bwg4", "bwg5", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "o1", "o3", "z1", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "pb3", "pb4", "pb5", "l1", "l2", "h1", "sc1", "sp1", "e2", "e3", "e4", "h2", "pd1", "pm1", "bwg6", "g8p", "g8q", "hc1", "hc2", "hs1", "td1", "td2", "td3", "td4", "td5"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
@@ -3617,10 +4024,136 @@ fn selftest_verdict(failed: Vec<string>, np: string, nf: string, ns: string) -> 
     Gate { code: 0, msg: "selftest OK" + (if ns != "0" { " (" + ns + " skipped)" } else { "" }) + ": every gate passed its clean case and refused each mutant" }
 }
 
+// ---- kaizen: every cheap repo invariant, one verdict -----------------------------------------------------------------------------------
+// `ci.sh kaizen [--root DIR] [--only a,b] [--verbose]` runs each gate that needs no cargo, as its own script does, and prints one line per
+// gate and then the verdict (`KAIZEN: PASS` or `KAIZEN: FAIL n of m`). It calls the existing gates and judges nothing itself. Exit 0 or 1.
+// The gates that need cargo (the heuristic allowlist, docs budgets and module maps are cargo tests, fmt PR lines needs rustfmt on a base)
+// stay in the merge gate; private scans run separately. Proof that each gate turns the verdict red: scripts/ci/selftest/kaizen_selftest.sh.
+struct KGate {
+    name: string,
+    cmd: string,
+}
+
+// Each command is the one scripts/merge_gate.sh runs for that gate, grants included (kaizen_selftest.sh compares the two). check_versions is
+// not in merge_gate.sh: publish.yml runs it, without grants, with a v$VERSION argument that kaizen leaves out (no tag exists yet).
+fn kaizen_gates() -> Vec<KGate> {
+    let w = quote(getenv_or("WJ", "wj")) + " run "
+    let mut g: Vec<KGate> = Vec::new()
+    g.push(KGate { name: "us_english", cmd: w + "--allow process --allow 'fs.read=**' scripts/wj/us_english_gate.wj ." })
+    g.push(KGate { name: "changelog_fragments", cmd: w + "scripts/wj/changelog_collect.wj --check" })
+    g.push(KGate { name: "orphan_tests", cmd: w + "scripts/wj/check_orphan_tests.wj" })
+    g.push(KGate { name: "versions", cmd: w + "scripts/wj/check_versions.wj" })
+    g.push(KGate { name: "release_scorecard", cmd: w + "scripts/wj/release_scorecard.wj -- --check" })
+    g.push(KGate { name: "zero_test_guard", cmd: "sh scripts/lib/zero-test-gate.sh" })
+    g
+}
+
+fn cmd_kaizen(args: Vec<string>) -> int {
+    let known = ["--verbose", "--list"]
+    let mut k = 0
+    while k < args.len() {
+        let a = args[k]
+        if a == "--root" || a == "--only" {
+            k += 2
+            continue
+        }
+        let mut ok = false
+        for n in known {
+            if n == a {
+                ok = true
+            }
+        }
+        if !ok {
+            println("KAIZEN: FAIL unknown argument '" + a + "'")
+            return 1
+        }
+        k += 1
+    }
+    let mut root = flag(args, "--root", "")
+    if has_flag(args, "--root") && root == "" {
+        println("KAIZEN: FAIL --root needs a directory")
+        return 1
+    }
+    if root == "" {
+        let t = run("git rev-parse --show-toplevel 2>/dev/null")
+        root = strings.trim(t.out)
+        if t.status != 0 || root == "" {
+            println("KAIZEN: FAIL not inside a git checkout and no --root given")
+            return 1
+        }
+    }
+    let only = flag(args, "--only", "")
+    if has_flag(args, "--only") && only == "" {
+        println("KAIZEN: FAIL --only needs a comma-separated list of gate names")
+        return 1
+    }
+    let verbose = has_flag(args, "--verbose")
+    if has_flag(args, "--list") {
+        for g in kaizen_gates() {
+            println(g.name + "|" + g.cmd)
+        }
+        return 0
+    }
+    let wanted = strings.split(only, ",")
+    if only != "" {
+        for n in wanted {
+            let mut found = false
+            for g in kaizen_gates() {
+                if g.name == n {
+                    found = true
+                }
+            }
+            if !found {
+                println("KAIZEN: FAIL unknown gate '" + n + "'")
+                return 1
+            }
+        }
+    }
+    let mut total = 0
+    let mut failed = 0
+    for g in kaizen_gates() {
+        let mut pick = only == ""
+        for n in wanted {
+            if n == g.name {
+                pick = true
+            }
+        }
+        if !pick {
+            continue
+        }
+        total += 1
+        let r = run_in(root, g.cmd + " 2>&1")
+        if r.status == 0 {
+            println("GATE " + g.name + ": PASS")
+        } else {
+            failed += 1
+            println("GATE " + g.name + ": FAIL (exit " + r.status.to_string() + ")")
+            if verbose {
+                let lines = strings.split_lines(r.out)
+                let mut i = if lines.len() > 5 { lines.len() - 5 } else { 0 }
+                while i < lines.len() {
+                    println("    " + lines[i])
+                    i += 1
+                }
+            }
+        }
+    }
+    if total == 0 {
+        println("KAIZEN: FAIL no gate selected")
+        return 1
+    }
+    if failed == 0 {
+        println("KAIZEN: PASS")
+        return 0
+    }
+    println("KAIZEN: FAIL " + failed.to_string() + " of " + total.to_string())
+    1
+}
+
 fn main() {
     let args = env.args()
     if args.len() < 2 {
-        say("usage: ci.sh submit|status|wait|fetch|release|list|free-lane|selftest ...  (see the header of scripts/wj/ci.wj)")
+        say("usage: ci.sh submit|status|wait|fetch|release|list|free-lane|selftest|kaizen ...  (see the header of scripts/wj/ci.wj)")
         process.exit(4)
     }
     let cfg = cfg_from_env()
@@ -3647,6 +4180,8 @@ fn main() {
         cmd_free_lane(cfg, rest)
     } else if cmd == "selftest" {
         cmd_selftest(cfg, rest)
+    } else if cmd == "kaizen" {
+        cmd_kaizen(rest)
     } else {
         say("unknown command '" + cmd + "'")
         4

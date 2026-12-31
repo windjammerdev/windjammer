@@ -101,8 +101,9 @@ const NOT_PROGRAM_STD: &[&str] =
 /// interpreter builtin can mirror them. The interpreter implements the same semantics natively (src/interpreter/durable_rt.rs,
 /// gated by tests/effect_durable_test.rs and the compiled-journal differential). `task::*` are the lowering targets of the
 /// ADR-0004 syntax (`spawn`, `async`, `select`, the scheduler's local queue): the interpreter runs the syntax itself
-/// (src/interpreter/sched.rs, tests/conformance/concurrency/), and no program names these functions.
-const COMPILED_ONLY: &[&str] = &["caps::open_write", "caps::entry_op", "caps::rename", "caps::copy", "caps::dir_all", "durable::run", "durable::step", "durable::step_read", "durable::to_json", "task::local", "task::run_pending_local", "task::select", "task::spawn"];
+/// (src/interpreter/sched.rs, tests/conformance/concurrency/), and no program names these functions. `io::buf_reader` and
+/// `io::buf_writer` take a `std::fs::File`, which is not an interpreter value (files go through `fs::*`/`caps`).
+const COMPILED_ONLY: &[&str] = &["caps::open_write", "caps::entry_op", "caps::rename", "caps::copy", "caps::dir_all", "durable::run", "durable::step", "durable::step_read", "durable::to_json", "task::local", "task::run_pending_local", "task::select", "task::spawn", "io::buf_reader", "io::buf_writer"];
 
 /// Runtime top-level modules that are implementation cores or platform glue, not a surface programs import: their
 /// public face is the sibling module (`caps`, `durable`, `net`/`http`, `fs`, ...), which re-exports or wraps them.
@@ -160,13 +161,20 @@ fn flatten_use(tree: &syn::UseTree, prefix: &mut Vec<String>, out: &mut Vec<(Vec
 
 /// The string of a `#[path = "..."]` attribute, if the item has one.
 fn path_attr(attrs: &[syn::Attribute]) -> Option<String> {
-    attrs.iter().find(|a| a.path().is_ident("path")).map(|a| match &a.meta {
-        syn::Meta::NameValue(syn::MetaNameValue {
-            value: syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }),
-            ..
-        }) => s.value(),
-        _ => panic!("malformed #[path] attribute"),
-    })
+    attrs
+        .iter()
+        .find(|a| a.path().is_ident("path"))
+        .map(|a| match &a.meta {
+            syn::Meta::NameValue(syn::MetaNameValue {
+                value:
+                    syn::Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(s),
+                        ..
+                    }),
+                ..
+            }) => s.value(),
+            _ => panic!("malformed #[path] attribute"),
+        })
 }
 
 /// Parse `file` (and, recursively, its `mod x;` children) into `mods`, keyed by module path from the crate root.
@@ -192,7 +200,8 @@ fn load_rt_module(mods: &mut BTreeMap<Vec<String>, RtModule>, path: Vec<String>,
                 let name = md.ident.to_string();
                 let mut child_path = path.clone();
                 child_path.push(name.clone());
-                m.children.insert(name.clone(), (is_pub(&md.vis), child_path.clone()));
+                m.children
+                    .insert(name.clone(), (is_pub(&md.vis), child_path.clone()));
                 pending_children.push((name, child_path, path_attr(&md.attrs)));
             }
             _ => {}
@@ -493,20 +502,29 @@ fn the_module_walker_follows_path_attributes_and_rejects_missing_modules() {
         fs::write(p, body).unwrap();
     };
     w("lib.rs", "pub mod core;\n");
-    w("core/mod.rs", "#[path = \"../platform/x.rs\"]\npub mod plat;\npub fn here() {}\n");
+    w(
+        "core/mod.rs",
+        "#[path = \"../platform/x.rs\"]\npub mod plat;\npub fn here() {}\n",
+    );
     w("platform/x.rs", "pub fn there() {}\npub mod inner;\n");
     w("platform/inner.rs", "pub fn deep() {}\n");
     let mut mods = BTreeMap::new();
     load_rt_module(&mut mods, Vec::new(), &src.join("lib.rs"), &src);
     let mut names = BTreeSet::new();
     emit_rt_names(&mods, &["core".to_string()], "core", &mut names);
-    let want: BTreeSet<String> =
-        ["core::here", "core::plat::there", "core::plat::inner::deep"].iter().map(|s| s.to_string()).collect();
+    let want: BTreeSet<String> = ["core::here", "core::plat::there", "core::plat::inner::deep"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     assert_eq!(names, want);
 
-    for (bad, expect) in
-        [("#[path = \"../platform/gone.rs\"]\npub mod plat;\n", "does not exist"), ("pub mod gone;\n", "has neither")]
-    {
+    for (bad, expect) in [
+        (
+            "#[path = \"../platform/gone.rs\"]\npub mod plat;\n",
+            "does not exist",
+        ),
+        ("pub mod gone;\n", "has neither"),
+    ] {
         w("core/mod.rs", bad);
         let err = std::panic::catch_unwind(|| {
             let mut mods = BTreeMap::new();

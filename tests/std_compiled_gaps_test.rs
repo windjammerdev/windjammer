@@ -146,6 +146,19 @@ fn main() {
     assert_eq!(log_lines("--compiled", program), interpreted);
 }
 
+/// `join` and `file_name` have one spelling, `std::path`: the `std::fs` forms are gone and `wj check` says so.
+#[test]
+fn join_and_file_name_have_one_spelling_under_path() {
+    for call in ["fs::join(\"a\", \"b\")", "fs.join(\"a\", \"b\")", "fs::file_name(\"a/b\")", "fs.file_name(\"a/b\")"] {
+        let dir = Scratch::new("fs-join-gone");
+        let file = dir.join("prog.wj");
+        std::fs::write(&file, format!("use std::fs\n\nfn main() {{\n    println(\"${{{call}}}\")\n}}\n")).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_wj")).arg("check").arg(&file).current_dir(dir.path()).stdin(Stdio::null()).output().unwrap();
+        let t = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(!o.status.success() && t.contains("WJ0002"), "`{call}` must be refused with WJ0002:\n{t}");
+    }
+}
+
 /// The values themselves differ from run to run, so each line states what holds for every one of them.
 #[test]
 fn random_values_keep_their_limits_in_both_engines() {
@@ -299,15 +312,3 @@ fn without_the_native_boundary_a_panicking_native_crashes_the_interpreter() {
     }
 }
 
-/// `join` and `file_name` have one spelling, `std::path`: the `std::fs` forms are gone and `wj check` says so.
-#[test]
-fn join_and_file_name_have_one_spelling_under_path() {
-    for call in ["fs::join(\"a\", \"b\")", "fs.join(\"a\", \"b\")", "fs::file_name(\"a/b\")", "fs.file_name(\"a/b\")"] {
-        let dir = Scratch::new("fs-join-gone");
-        let file = dir.join("prog.wj");
-        std::fs::write(&file, format!("use std::fs\n\nfn main() {{\n    println(\"${{{call}}}\")\n}}\n")).unwrap();
-        let o = Command::new(env!("CARGO_BIN_EXE_wj")).arg("check").arg(&file).current_dir(dir.path()).stdin(Stdio::null()).output().unwrap();
-        let t = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-        assert!(!o.status.success() && t.contains("WJ0002"), "`{call}` must be refused with WJ0002:\n{t}");
-    }
-}

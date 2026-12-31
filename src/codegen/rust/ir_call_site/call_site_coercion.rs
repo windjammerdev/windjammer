@@ -30,6 +30,13 @@ impl<'ast> CodeGenerator<'ast> {
             return None;
         }
 
+        // User-written `&mut x` names the place the callee writes: it is never stripped, whatever
+        // ownership the callee's signature records (`Vec::push(&mut rows[1], 9)` writes `rows[1]`;
+        // `rows[1].clone()` would write a copy and lose the write).
+        if is_user_mut_borrow(arg_expr) && arg_str.trim_start().starts_with("&mut ") {
+            return Some(arg_str.to_string());
+        }
+
         // User-written `&x` / `&mut x`: preserve only when callee expects a borrow.
         // Owned formals need IR coercion (clone/deref), not passthrough.
         if crate::codegen::rust::expression_helpers::is_reference_expression(arg_expr)
@@ -40,11 +47,6 @@ impl<'ast> CodeGenerator<'ast> {
                 .get_signature(callee_name)
                 .cloned()
                 .or_else(|| registry.lookup_method(callee_name).cloned())
-                .or_else(|| {
-                    local_sig
-                        .cloned()
-                        .filter(|local| local.emitted_rust_ref_params.is_none())
-                })
                 .or_else(|| local_sig.cloned())
                 .or_else(|| {
                     receiver_type_name.and_then(|rt| {
@@ -56,6 +58,11 @@ impl<'ast> CodeGenerator<'ast> {
                     })
                 });
             if let Some(ref sig) = early_sig {
+                if let Some(list) = self.range_slice_into_list_formal(
+                    sig, callee_name, arg_index, arg_expr, arg_str, receiver_type_name,
+                ) {
+                    return Some(list);
+                }
                 let pidx = sig.arg_param_index(arg_index);
                 let wants_borrow = sig.param_types.get(pidx).is_some_and(|t| {
                     matches!(t, Type::Reference(_) | Type::MutableReference(_))
@@ -216,7 +223,7 @@ impl<'ast> CodeGenerator<'ast> {
         // even if a buggy callee key looks like `local_var::method`.
         if receiver_type_name.is_none()
             && Self::is_module_boundary_callee(callee_name)
-            && self.same_crate_callee_key(callee_name).is_none()
+            && self.same_crate_callee_key(callee_name).or_else(|| self.module_alias_callee_key(callee_name)).is_none()
             && !self.path_call_through_same_crate_use(callee_name)
             && !crate::codegen::rust::stdlib_method_traits::is_runtime_std_module(
                 crate::codegen::rust::stdlib_method_traits::runtime_module_segment_from_callee_path(
@@ -3772,4 +3779,15 @@ impl<'ast> CodeGenerator<'ast> {
 
         Some(coerced)
     }
+}
+
+/// Is `expr` a borrow the source wrote as `&mut place`?
+pub(crate) fn is_user_mut_borrow(expr: &Expression<'_>) -> bool {
+    matches!(
+        expr,
+        Expression::Unary {
+            op: crate::parser::UnaryOp::MutRef,
+            ..
+        }
+    )
 }

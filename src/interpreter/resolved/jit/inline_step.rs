@@ -370,7 +370,16 @@ impl Lo<'_, '_> {
         if let Some(l) = path.last_mut() {
             l.idx += 1;
         }
-        self.exits.push(Exit { path, spills: Vec::new(), planned: true, after: true, structs: Vec::new(), poison: true, callee: None });
+        self.exits.push(Exit {
+            path,
+            spills: Vec::new(),
+            planned: true,
+            after: true,
+            structs: Vec::new(),
+            poison: true,
+            stop: false,
+            callee: None,
+        });
         let pid = self.exits.len() - 1;
         let d = self.b.use_var(dirty);
         let (bad, ok) = (self.b.create_block(), self.b.create_block());

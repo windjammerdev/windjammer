@@ -1,5 +1,5 @@
 // Ratcheting test runner: fails only on NEW test failures.
-// Known failures are tracked in .config/known-test-failures.txt
+// Known failures are tracked in .config/known-test-failures.d
 //
 //   wj run scripts/wj/check_test_ratchet.wj [cargo-test-args...]     (run from the repository root)
 //   wj run scripts/wj/check_test_ratchet.wj --release --test all -- specific_test
@@ -8,7 +8,24 @@ use std::fs
 use std::process
 use std::strings
 
-const KNOWN: string = ".config/known-test-failures.txt"
+const KNOWN: string = ".config/known-test-failures.d"
+// The ledger is a folder of one-entry fragment files (README.md is not one), joined in byte order of the paths.
+fn known_text() -> string {
+    let mut paths: Vec<string> = Vec::new()
+    for e in fs.read_dir(KNOWN).unwrap_or(Vec::new()) {
+        let p = e.path()
+        if !strings.ends_with(p, "/README.md") {
+            paths.push(p)
+        }
+    }
+    paths.sort()
+    let mut text = ""
+    for p in paths {
+        text = text + (fs.read_to_string(p).ok() ?? "") + "\n"
+    }
+    text
+}
+
 fn output_copy() -> string {
     env.get_or("TMPDIR", "/tmp") + "/test-ratchet-output.txt"
 }
@@ -84,7 +101,7 @@ fn main() {
         cargo_args.push(args[k])
         k = k + 1
     }
-    if !fs.is_file(KNOWN) {
+    if !fs.is_dir(KNOWN) {
         println("⚠️  No known-failures file at ${KNOWN} — running tests normally")
         let code = cargo_test_tee(cargo_args)
         if code == 0 && zero_tests(strings.split_lines(fs.read_to_string(output_copy()) ?? "")) {
@@ -95,7 +112,7 @@ fn main() {
     }
     // strip comments and blank lines so a header-only file stays empty for the ratchet
     let mut known: Vec<string> = Vec::new()
-    for line in strings.split_lines(fs.read_to_string(KNOWN) ?? "") {
+    for line in strings.split_lines(known_text()) {
         let t = strings.trim(line)
         if t.len() == 0 || t.starts_with("#") {
             continue
@@ -138,7 +155,7 @@ fn main() {
     println("   Actual failures: ${actual.len()}")
     if fixed.len() > 0 {
         println("")
-        println("🎉 ${fixed.len()} test(s) now PASSING — remove from known-test-failures.txt:")
+        println("🎉 ${fixed.len()} test(s) now PASSING — remove from known-test-failures.d:")
         for f in fixed {
             println("   ✓ ${f}")
         }

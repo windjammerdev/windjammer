@@ -1,0 +1,22 @@
+// An index past the last row, and a negative index into a row, are the walker's failures.
+fn at(m: Vec<Vec<f64>>, i: int, j: int) -> f64 {
+    let mut s = 0.0
+    let mut k = 0
+    while k < 20 {
+        s += m[i + k % 2][j - k]
+        k += 1
+    }
+    s
+}
+
+fn main() {
+    let m = [[0.5; 30]; 2]
+    println("${at(m, 0, 25)}")
+    let mut s = 0.0
+    let mut i = 0
+    while i < 5 {
+        s += m[i][i * 3]
+        i += 1
+    }
+    println("${s}")
+}

@@ -11,6 +11,7 @@ mod derived;
 mod identity;
 mod runtime_std;
 mod snapshot;
+pub mod type_scopes;
 pub use snapshot::{install_layer_store, shared_entry, LayerStore};
 
 /// True when `a` and `b` differ only by shared/mut ref wrapping of the same inner type
@@ -157,6 +158,8 @@ pub struct SignatureRegistry {
     impl_method_traits: BTreeMap<String, String>, // `Type::method` of `impl Trait for Type` -> the declared `Trait`
     /// Types and extension traits the dependencies declare.
     dependency: identity::DependencyFacts,
+    /// What the program's colliding type names mean in each of its modules.
+    type_scopes: std::sync::Arc<type_scopes::TypeScopes>,
     /// `Type::method` keys of inherent impls (`impl Type`) the program declares.
     pub(super) inherent_method_keys: HashSet<String>,
     /// WJ `std::module` names populated by the runtime scanner (`http`, `csv` from
@@ -242,6 +245,7 @@ impl SignatureRegistry {
             impl_method_traits: BTreeMap::new(),
             overloads: Default::default(),
             dependency: Default::default(),
+            type_scopes: Default::default(),
             inherent_method_keys: HashSet::new(),
             runtime_std_modules: BTreeSet::new(),
             runtime_std_rust_stems: BTreeMap::new(),
@@ -802,25 +806,12 @@ impl SignatureRegistry {
         std::iter::successors(Some(self), |reg| reg.global_fallback.as_deref())
     }
 
-    /// The signature registered under exactly `key` (a declaration key from the registry's own key lists).
-    pub fn signature_declared_at(&self, key: &str) -> Option<&FunctionSignature> {
-        self.layers().find_map(|r| r.signatures.get(key))
-    }
-
     pub fn get_signature(&self, name: &str) -> Option<&FunctionSignature> {
-        if let Some(sig) = self.signatures.get(name) {
-            return Some(sig);
-        }
-        self.global_fallback
-            .as_ref()
-            .and_then(|g| g.get_signature(name))
-    }
-
-    /// Check if a key exists in this registry's own `signatures` map (not the
-    /// fallback chain).  Used by codegen to distinguish locally-registered
-    /// signatures from those inherited through `global_fallback`.
-    pub fn has_signature_locally(&self, name: &str) -> bool {
-        self.signatures.contains_key(name)
+        let own = self.signatures.get(name);
+        own.or_else(|| match name.strip_prefix("std::") {
+            Some(std_key) => Self::std_signature(std_key),
+            None => self.global_fallback.as_ref()?.get_signature(name),
+        })
     }
 
     /// Baseline signature from `global_fallback` when a local entry shadows it.
@@ -2065,7 +2056,10 @@ mod tests {
             vec![OwnershipMode::Borrowed, OwnershipMode::Owned],
             "layered merge must not overlay importer [true,true] over fallback mixed formals"
         );
-        assert!(!local.has_signature_locally("require_nonempty"));
+        assert!(
+            !local.signatures.contains_key("require_nonempty"),
+            "the merge must not add a local entry over the fallback"
+        );
     }
 
     #[test]

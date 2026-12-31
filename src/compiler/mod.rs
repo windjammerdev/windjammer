@@ -4,6 +4,7 @@
 //! (`dependency_resolution`), incremental output handling (`cache_management`), Copy registry
 //! (`library_copy_registry`), and the large multipass library path (`library_multipass`).
 
+mod bin_main;
 pub mod cache_management;
 mod compilation_pipeline;
 mod converged_module_signatures;
@@ -13,6 +14,7 @@ mod path_dep_metadata;
 pub mod incremental;
 mod library_codegen_inputs;
 mod library_copy_registry;
+mod library_type_scopes;
 mod lone_script_modules;
 mod module_reexports;
 mod restored_module_signatures;
@@ -21,10 +23,16 @@ pub(crate) mod rust_surface_metadata;
 pub mod library_multipass;
 pub mod multipass_bare_pass_demotion;
 mod salsa_library_build;
+mod settling;
+#[cfg(test)]
+mod incremental_build_tests;
 mod std_stubs;
+
+mod std_reexports;
 
 pub use cache_management::write_if_changed;
 pub(crate) use compilation_pipeline::load_path_dep_signatures_into_registry;
+pub(crate) use dependency_resolution::find_library_metadata_root;
 pub use compilation_pipeline::{
     build_project, build_project_ext, build_project_with_config, resolve_project_shadow,
 };
@@ -123,9 +131,9 @@ pub(crate) fn parse_wj_source(
 }
 
 /// Emit parser warnings/errors to stderr. Returns `Err` if any diagnostic is an error.
-pub(crate) fn emit_parser_warnings(parser: &crate::parser::Parser) -> Result<()> {
+pub(crate) fn emit_parser_warnings(warnings: &[crate::parser::ParseWarning]) -> Result<()> {
     let mut has_errors = false;
-    for w in parser.warnings() {
+    for w in warnings {
         // a coded syntax diagnostic with a fix (`mut self`): the same one `wj check` reports, in the same layout
         if let Some(text) = w.file.as_deref().and_then(|f| crate::error_mapper::render_syntax_warning(f, &w.message, w.line.unwrap_or(1), w.column.unwrap_or(1))) {
             crate::neprint!("{text}");
@@ -176,6 +184,7 @@ pub(crate) fn write_generated_rust_and_meta<'ast>(
     attach_ir_module_if_missing(codegen, program, analyzed_functions);
     let auto_arena = codegen.config.auto_arena;
     let rust_code = crate::optimizer::run_with_auto_arena(auto_arena, &codegen.generate_program(program, analyzed_functions));
+    codegen.refuse_unsettled_numbers(source_file)?;
     let mut registry = std::mem::take(&mut codegen.signature_registry);
     codegen.apply_self_receiver_upgrades(&mut registry);
     codegen.signature_registry = registry;
@@ -247,8 +256,7 @@ fn attach_ir_module_if_missing<'ast>(
         return;
     }
     // Field types for the solver: cross-module structs (already on the generator) plus this file's own.
-    let mut fields = codegen.struct_field_types.clone();
-    fields.extend(crate::type_inference::struct_field_registry::local_struct_field_table(program));
+    let fields = library_type_scopes::one_file_fields(codegen, program);
     // In rounds, as a library build: callers read their callees' solved value-formal and receiver modes.
     let copy_types = codegen.copy_types_registry.clone();
     let ir_module =
