@@ -360,7 +360,6 @@ pub(super) fn set_file(
     codegen: &mut crate::codegen::rust::CodeGenerator<'_>,
     file: &Path,
     path: &Path,
-    wj_files: &[PathBuf],
     files: &[PathBuf],
     peer_field_types: &std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>,
     library: bool,
