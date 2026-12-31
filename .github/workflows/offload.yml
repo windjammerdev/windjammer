@@ -66,6 +66,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
     env:
+      WJ_ECOSYSTEM: ${{ github.workspace }}/windjammer-ecosystem
       SHARD_OS: ${{ matrix.os }}
       SHARD_KIND: ${{ matrix.kind }}
       SHARD_K: ${{ matrix.shard }}
