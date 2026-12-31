@@ -79,6 +79,8 @@ pub struct CallResolution {
     pub ident_args: Vec<Option<String>>,
     /// For a call through a value (`f(..)` on a local or a `const`, `(j.run)(..)`): what the value can hold.
     pub held: Held,
+    /// The callee's first segment is a name an import of the body binds (`use std::math as m`, then `m::sqrt(..)`).
+    pub head_bound_here: bool,
 }
 
 /// `x.m()` on a local of a known type that no inherent method answers while two traits in scope provide `m` (E0034).

@@ -201,7 +201,7 @@ impl<'ast> CodeGenerator<'ast> {
         } else {
             name
         };
-        let base = enum_name.rsplit("::").next().unwrap_or(enum_name);
+        let base = self.crate_type_name(enum_name);
         if self.copy_types_registry.contains(name)
             || self.copy_types_registry.contains(enum_name)
             || self.copy_types_registry.contains(base)
@@ -263,7 +263,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
         name.rsplit("::")
             .next()
-            .filter(|leaf| *leaf != name)
+            .filter(|leaf| *leaf != name && !name.starts_with("std::"))
             .and_then(|leaf| self.module_const_types.get(leaf))
     }
 }

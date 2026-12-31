@@ -127,7 +127,7 @@ Output:
 
 ## String escapes
 
-**SPEC-LEX-008** Inside a string literal `\n \t \r \\ \"` denote newline, tab, carriage return, backslash and double quote.
+**SPEC-LEX-008** Inside a string literal `\n \t \r \\ \" \'` denote newline, tab, carriage return, backslash, double quote and single quote.
 
 <!-- example: tests/spec/lexical/SPEC-LEX-008.wj -->
 ```windjammer
@@ -149,7 +149,7 @@ y
 
 ## Dollar escape
 
-**SPEC-LEX-009** `$$` inside a string literal is a literal `$`; a `$` not followed by `{` is also literal. `${` starts an interpolation. A literal `${` is written `$${` or `$\{`. Two literal dollars are written `$$$$`. (The escape is `$$`, not `\$`.) Content is never rewritten anywhere else: embedded JavaScript, CSS or SQL keeps every other character, and a single `$` is always safe.
+**SPEC-LEX-009** `$$` inside a string literal is a literal `$`; a `$` not followed by `{` is also literal. `${` starts an interpolation. A literal `${` is written `$${` or `$\{`. Two literal dollars are written `$$$$`. `\$` is a literal `$` as well, so `\$${x}` is a dollar sign and then the value of `x`. Content is never rewritten anywhere else: embedded JavaScript, CSS or SQL keeps every other character, and a single `$` is always safe.
 
 <!-- example: tests/spec/lexical/SPEC-LEX-009.wj -->
 ```windjammer
@@ -161,6 +161,7 @@ fn main() {
     println("$${x}")
     println("$\{x}")
     println("${x}")
+    println("\$${x}")
 }
 ```
 Output:
@@ -171,11 +172,12 @@ $$
 ${x}
 ${x}
 7
+$7
 ```
 
 ## Unicode and NUL escapes
 
-**SPEC-LEX-016** Inside a string or char literal, `\u{H}` with one to six hexadecimal digits denotes the Unicode scalar value with that code point, and `\0` denotes NUL. A `\u` that is not followed by a well-formed `{digits}` naming a scalar value is an ordinary escape (LEX-010): `"\u{zz}"` is `u{zz}`.
+**SPEC-LEX-016** Inside a string or char literal, `\u{H}` with one to six hexadecimal digits denotes the Unicode scalar value with that code point, and `\0` denotes NUL. A `\u` that is not followed by a well-formed `{digits}` naming a scalar value is a compile error (LEX-010): `"\u{zz}"`, `"\u{d800}"` and the JSON spelling `"\u00e9"` are refused.
 
 <!-- example: tests/spec/lexical/SPEC-LEX-016.wj -->
 ```windjammer
@@ -184,7 +186,6 @@ fn main() {
     println("${word.len()} ${word.chars().count()}")
     println("${'\u{41}'}${'\u{1F600}'}")
     println("${"a\0b".len()}")
-    println("bad \u{zz}")
 }
 ```
 Output:
@@ -192,27 +193,24 @@ Output:
 5 4
 A😀
 3
-bad u{zz}
 ```
 
 ## Other escapes
 
-**SPEC-LEX-010** A backslash followed by any character not listed in LEX-008 or LEX-016 denotes that character itself. (Hex escapes `\xNN` do not exist; see OPEN_QUESTIONS Q-001.)
+**SPEC-LEX-010** A backslash followed by anything that LEX-008, LEX-009, LEX-011 and LEX-016 do not list for that literal is a compile error (WJ0012) at the backslash; it never stands for some other text. A regular expression in an ordinary string therefore doubles its backslashes (`"\\d+"`) or is a raw string (LEX-014). Hex escapes `\xNN` do not exist: a string is UTF-8 text, so a character is written by its code point (`\u{41}`), and raw bytes belong in a `Vec<u8>`.
 
 <!-- example: tests/spec/lexical/SPEC-LEX-010.wj -->
-```windjammer
+<!-- should_fail: an unknown escape is refused by the lexer -->
+```windjammer,should_fail
 fn main() {
     println("a\qb")
 }
 ```
-Output:
-```text
-aqb
-```
+Error contains: `unknown escape`
 
 ## Char literals
 
-**SPEC-LEX-011** A char literal is one Unicode scalar value in single quotes; escapes `\n \t \r \\ \' \0` are allowed.
+**SPEC-LEX-011** A char literal is one Unicode scalar value in single quotes; escapes `\n \t \r \\ \' \" \0` and `\u{H}` (LEX-016) are allowed.
 
 <!-- example: tests/spec/lexical/SPEC-LEX-011.wj -->
 ```windjammer

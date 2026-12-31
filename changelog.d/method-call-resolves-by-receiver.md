@@ -1,0 +1,2 @@
+### Fixed
+- **A method keeps its own parameter modes when a free function elsewhere shares its name.** A plain call `fail(what, n)` to a free function in one file could change how `Holder::fail(self, code, msg: string)` in another file took `msg`, so `self.fail(3, "negative")` compiled to Rust that rustc refused (E0308). A plain call is now matched only to free functions by their declarations, never to a type's methods, and a method-call argument no longer falls back to a same-named function's signature.

@@ -1,0 +1,2 @@
+### Fixed
+- **A constant in a pattern is no longer compiled as an enum variant of the same name.** With `const EMPTY: int = 0` beside an unrelated `enum Slot { EMPTY, Full }`, `match n { EMPTY => .. }` was generated as `Slot::EMPTY` and rustc refused the program (E0308). The constant in scope now decides, also when it is imported, renamed, or declared in a function body, and a variant spelled `NOT_SET` can be matched by its bare name.

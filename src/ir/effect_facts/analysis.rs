@@ -394,11 +394,16 @@ fn unknown_resource(k: EffectKind) -> (EffectKind, Resource) {
     (k, if resourceful { Resource::Computed } else { Resource::None })
 }
 
-/// The resolver reports the module an external callee came from (`std::fs`); the callee's last segment completes it.
+/// The resolver reports the module an external callee came from (`std::fs`); the callee's last segment completes it. A
+/// path that already names a function std declares (`std::fs::write`, imported or re-exported under another name) is whole.
 pub(super) fn full_path(external: &str, callee: &str) -> String {
     let last = callee.rsplit("::").next().unwrap_or(callee);
     // a call written as one name is of the import itself, whatever that name is (`use std::process::run as r`)
-    if !callee.contains("::") || external == last || external.ends_with(&format!("::{last}")) {
+    if !callee.contains("::")
+        || crate::stdlib_surface::std_functions::declares_path(external)
+        || external == last
+        || external.ends_with(&format!("::{last}"))
+    {
         external.to_string()
     } else {
         format!("{external}::{last}")

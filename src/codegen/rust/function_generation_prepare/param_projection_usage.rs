@@ -61,25 +61,11 @@ impl<'ast> CodeGenerator<'ast> {
         &self,
         func: &FunctionDecl<'ast>,
     ) -> bool {
-        fn type_is_text(t: &Type) -> bool {
-            crate::codegen::rust::types::is_windjammer_text_type(t)
-        }
-        fn type_is_text_result(t: &Type) -> bool {
-            match t {
-                Type::Result(ok, _) => type_is_text(ok),
-                Type::Parameterized(name, args) if name == "Result" => {
-                    args.first().is_some_and(type_is_text)
-                }
-                _ => false,
-            }
-        }
+        let is_text = crate::codegen::rust::types::is_windjammer_text_type;
         match func.return_type.as_ref() {
-            Some(t) if type_is_text(t) => true,
-            Some(t) if type_is_text_result(t) => true,
-            Some(Type::Parameterized(name, args)) if name == "Result" => {
-                args.first().is_some_and(type_is_text)
-            }
-            _ => false,
+            Some(Type::Result(ok, _)) => is_text(ok),
+            Some(t) => is_text(t),
+            None => false,
         }
     }
 

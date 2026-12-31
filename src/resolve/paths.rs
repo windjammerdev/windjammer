@@ -4,8 +4,8 @@
 
 use super::collect::Collected;
 use super::def::{DefId, DefKind};
-use super::lookup::{Found, Ns};
-use super::prelude::{is_prelude_type, is_prelude_value};
+use super::lookup::{Found, Guard, Ns};
+use super::prelude::{is_always_available, is_prelude_type};
 use super::res::{Reason, Res};
 use super::uses::{Binding, UseDecl};
 use crate::stdlib_surface::{std_functions, std_modules};
@@ -66,7 +66,7 @@ impl<'a> Collected<'a> {
             !s.items.contains_key(name) && s.uses.iter().filter(named).any(|u| !u.is_pub)
         });
         let seen = |f: &Found| matches!(f, Found::Def(d) if self.is_visible_from(self.defs.get(*d), from));
-        !private_import && self.member(target, name, ns, &mut Vec::new(), 0).iter().any(seen)
+        !private_import && self.member(target, name, ns, &mut Guard::default(), 0).iter().any(seen)
     }
 
     /// Look `name` up from inside a body: its own imports, its module, then the globs of the body that lead outside the
@@ -75,13 +75,13 @@ impl<'a> Collected<'a> {
     pub(super) fn lookup_in_body(&self, ctx: &Ctx<'_>, name: &str, ns: Ns) -> Vec<Found> {
         let written = [name.to_string()];
         if let Some(path) = self.through_body_use(ctx, &written, ns) {
-            let found = self.resolve_use_path(ctx.module, &path, ns, &mut Vec::new());
+            let found = self.resolve_use_path(ctx.module, &path, ns, &mut Guard::default());
             if !found.is_empty() {
                 return found;
             }
         }
         let found = self.lookup(ctx.module, name, ns);
-        if !found.is_empty() || is_prelude_value(name) || is_prelude_type(name) || matches!(name, "std" | "core" | "alloc") {
+        if !found.is_empty() || is_always_available(name, Ns::Value) || is_prelude_type(name) || matches!(name, "std" | "core" | "alloc") {
             return found;
         }
         let module_name = ns == Ns::Type && is_crate_like(name);
@@ -99,7 +99,7 @@ impl<'a> Collected<'a> {
         if !found.is_empty() {
             return found_to_res(found, name);
         }
-        if is_prelude_value(name) {
+        if is_always_available(name, Ns::Value) {
             return Res::Prim(name.to_string());
         }
         Res::Unresolved(Reason::NotFound(name.to_string()))
@@ -114,7 +114,7 @@ impl<'a> Collected<'a> {
         };
         let last = segs.len() - 1;
         for seg in &segs[1..last] {
-            let found = self.member(cur, seg, Ns::Type, &mut Vec::new(), 0);
+            let found = self.member(cur, seg, Ns::Type, &mut Guard::default(), 0);
             match found_to_res(found, &text) {
                 Res::Def(d) => cur = d,
                 other => return other,
@@ -163,7 +163,7 @@ impl<'a> Collected<'a> {
     fn finish_member(&self, def: DefId, name: &str, text: &str) -> Res {
         match self.defs.get(def).kind {
             DefKind::Module => {
-                let found = self.member(def, name, Ns::Value, &mut Vec::new(), 0);
+                let found = self.member(def, name, Ns::Value, &mut Guard::default(), 0);
                 found_to_res(found, text)
             }
             DefKind::Enum => match self.variant_named(def, name) {

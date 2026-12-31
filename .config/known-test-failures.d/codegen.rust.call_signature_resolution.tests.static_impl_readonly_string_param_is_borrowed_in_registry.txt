@@ -1,0 +1,2 @@
+# owner: ownership
+codegen::rust::call_signature_resolution::tests::static_impl_readonly_string_param_is_borrowed_in_registry

@@ -725,6 +725,8 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
 
     fn push_with_callee(&mut self, e: &Expression<'_>, f: &Expression<'_>, kind: CallKind, callee: String, argc: usize, res: Res) {
         let segs: Vec<String> = callee.split("::").map(str::to_string).collect();
+        let head_bound_here = segs.len() > 1
+            && (self.is_local(&segs[0]) || self.c.through_body_use(&self.ctx, &segs[..1], Ns::Type).is_some());
         let path = match kind {
             CallKind::Free | CallKind::Path if !matches!(res, Res::Local(_)) => self.c.through_body_use(&self.ctx, &segs, Ns::Value).unwrap_or(segs),
             _ => segs,
@@ -743,6 +745,7 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             str_args: literal_string_args(e),
             ident_args: ident_args(e),
             held: Held::default(),
+            head_bound_here,
         });
     }
 

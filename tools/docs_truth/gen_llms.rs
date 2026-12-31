@@ -5,7 +5,7 @@
 
 use super::Ctx;
 
-const RAW: &str = "https://raw.githubusercontent.com/jeffreyfriedman/windjammer/main/";
+const RAW: &str = "https://raw.githubusercontent.com/windjammerdev/windjammer/main/";
 
 /// The URL `llms.txt` gives for `path`: the published site for a built page (it is not in git, so the raw GitHub URL
 /// would be a 404), the raw file on `main` for a committed one.

@@ -58,11 +58,20 @@ impl<'m> Go<'m> {
 
     pub fn fresh(&mut self, base: &str) -> String {
         self.tmp += 1;
-        format!("wj{base}{}", self.tmp)
+        format!("{}{base}{}", names::GENERATED, self.tmp)
     }
 
     pub fn unsupported<T>(&self, what: impl Into<String>) -> PResult<T> {
         Err(Unsupported { what: what.into(), line: 0 })
+    }
+
+    /// The Go name of a free function of the program: its own, or [`names::ENTRY`] for the one the program starts at.
+    pub fn fn_name(&self, name: &str) -> String {
+        if self.m.entry_fn().is_some_and(|f| f.name == name) {
+            names::ENTRY.to_string()
+        } else {
+            names::ident(name)
+        }
     }
 
     /// Find a user function/method by owner and name.

@@ -322,33 +322,30 @@ impl<'ast> CodeGenerator<'ast> {
             {
                 continue;
             }
-            let matches_var = |e: &Expression| match e {
-                Expression::Identifier { name, .. } => name == var_name,
-                Expression::Unary {
-                    op: crate::parser::UnaryOp::MutRef,
-                    operand,
-                    ..
-                } => matches!(&**operand, Expression::Identifier { name, .. } if name == var_name),
-                // WJ `f(v.clone())` into a MutBorrowed formal peels to `&mut v` at emit
-                // Count the clone receiver so the owned binding gets `mut`.
-                Expression::MethodCall {
-                    object,
-                    method,
-                    arguments,
-                    ..
-                } if (method == "clone" || method == "copy") && arguments.is_empty() => {
-                    matches!(
-                        &**object,
-                        Expression::Identifier { name, .. } if name == var_name
-                    )
-                }
-                _ => false,
-            };
-            if matches_var(arg) {
+            if Self::argument_lends_variable(arg, var_name) {
                 return true;
             }
         }
         false
+    }
+
+    /// Whether this argument of a `&mut` parameter is emitted as `&mut var_name`, which needs a `mut` binding: the
+    /// variable itself, and `v.clone()`, whose copy the emitter peels (`is_explicit_user_clone_call`). Any other call
+    /// on the variable makes a value of its own, and that value is what the callee changes.
+    fn argument_lends_variable(arg: &Expression, var_name: &str) -> bool {
+        let is_var =
+            |e: &Expression| matches!(e, Expression::Identifier { name, .. } if name == var_name);
+        match arg {
+            Expression::Unary {
+                op: crate::parser::UnaryOp::MutRef,
+                operand,
+                ..
+            } => is_var(operand),
+            Expression::MethodCall { object, .. } => {
+                super::super::expression_helpers::is_explicit_user_clone_call(arg) && is_var(object)
+            }
+            _ => is_var(arg),
+        }
     }
 
     /// `cache.place(grid, ...)` lowers to `place(&mut grid, ...)` when the resolved method signature
@@ -371,30 +368,6 @@ impl<'ast> CodeGenerator<'ast> {
         let Some(sig) = self.get_signature_with_global(&qualified_name) else {
             return false;
         };
-        let matches_var = |e: &Expression| match e {
-            Expression::Identifier { name, .. } => name == var_name,
-            Expression::Unary {
-                op: crate::parser::UnaryOp::MutRef,
-                operand,
-                ..
-            } => matches!(
-                &**operand,
-                Expression::Identifier { name, .. } if name == var_name
-            ),
-            Expression::MethodCall {
-                object,
-                method,
-                arguments,
-                ..
-            } if (method == "clone" || method == "copy") && arguments.is_empty() => {
-                matches!(
-                    &**object,
-                    Expression::Identifier { name, .. } if name == var_name
-                )
-            }
-            _ => false,
-        };
-
         for (i, (_label, arg)) in arguments.iter().enumerate() {
             let sig_param_idx = sig.arg_param_index(i);
 
@@ -416,7 +389,7 @@ impl<'ast> CodeGenerator<'ast> {
                 ) {
                     continue;
                 }
-                if matches_var(arg) {
+                if Self::argument_lends_variable(arg, var_name) {
                     return true;
                 }
             }
