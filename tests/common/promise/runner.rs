@@ -4,7 +4,7 @@
 #[path = "../capped.rs"]
 mod capped;
 
-use super::model::Case;
+use super::model::{Case, Needle};
 use super::super::installed_sandbox::Sandbox;
 use std::io::Write;
 use std::path::Path;
@@ -180,8 +180,9 @@ pub fn run_case(sb: &Sandbox, case: &Case) -> Result<(), String> {
     }
     for (hay, needles, label) in [(&r.stdout, &case.stdout_has, "stdout"), (&r.stderr, &case.stderr_has, "stderr"), (&both, &case.output_has, "output")] {
         for n in needles {
-            if !hay.contains(&subst(n, &w, &sb.bin)) {
-                why.push(format!("{label} lacks {n:?}"));
+            if !n.found_in(hay, &subst(n.text(), &w, &sb.bin)) {
+                let kind = if matches!(n, Needle::Path(_)) { " (path, either separator)" } else { "" };
+                why.push(format!("{label} lacks {:?}{kind}", n.text()));
             }
         }
     }
