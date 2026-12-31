@@ -108,13 +108,7 @@ impl<'ast> CodeGenerator<'ast> {
                 })
             })
         };
-        let mut_arg_emitted = {
-            let simple = callee_name.rsplit("::").next().unwrap_or(callee_name);
-            self.function_emitted_mut_arg_indices
-                .get(callee_name)
-                .or_else(|| self.function_emitted_mut_arg_indices.get(simple))
-                .is_some_and(|indices| indices.contains(&arg_index))
-        };
+        let mut_arg_emitted = self.callee_emits_mut_slot(callee_name, Some(sig), arg_index);
         let expects_mut = mut_arg_emitted
             || matches!(
                 sig.param_types.get(param_idx),

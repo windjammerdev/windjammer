@@ -30,7 +30,6 @@ mod std_data;
 mod std_extra;
 mod std_fns;
 pub(crate) mod std_proc;
-mod std_legacy;
 mod std_runtime_gaps;
 mod test_assert;
 pub mod std_http;
@@ -47,6 +46,10 @@ pub(crate) mod thread;
 pub(crate) mod time;
 mod text;
 mod type_path;
+
+// `std::async` and `std::compute`; what `std/` declares and only a compiled program runs
+mod std_async;
+mod std_refused;
 
 pub use seq::collect_into;
 pub use std_fns::assoc_numeric;
@@ -208,7 +211,8 @@ impl Registry {
         std_data::register(&mut r);
         std_proc::register(&mut r);
         std_runtime_gaps::register(&mut r);
-        std_legacy::register(&mut r);
+        std_async::register(&mut r);
+        std_refused::register(&mut r);
         std_extra::register(&mut r);
         std_http::register(&mut r);
         std_http_server::register(&mut r);

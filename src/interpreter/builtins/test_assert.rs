@@ -1,8 +1,8 @@
 //! `std::test`: the one assertion module, mirroring the compiled surface (`windjammer_runtime::test`).
 //!
-//! `assert`, `assert_eq` and `assert_ne` are intrinsics (`interpreter/intrinsics.rs`, plus the `test::` aliases in
-//! `std_legacy`). Every function here panics with the same text as its runtime twin in
-//! `crates/windjammer-runtime/src/test.rs`; `tests/std_test_module_test.rs` runs both and compares the messages.
+//! `assert`, `assert_eq` and `assert_ne` without `test::` are intrinsics (`interpreter/intrinsics.rs`). Every function
+//! here panics with the same text as its runtime twin in `crates/windjammer-runtime/src/test.rs`;
+//! `tests/std_test_module_test.rs` runs both and compares the messages.
 
 use super::*;
 use crate::interpreter::error::panic_ctl;
@@ -181,7 +181,45 @@ fn fail_test(it: &mut Interpreter, a: &[Value]) -> R {
     fail(format!("Test failed: {message}"))
 }
 
+fn assertion(ok: bool, text: impl FnOnce() -> R<String>) -> R {
+    if ok {
+        Ok(Value::Unit)
+    } else {
+        fail(text()?)
+    }
+}
+
+/// The two operands of `test::assert_eq` / `test::assert_ne`, each with its debug text.
+fn eq_pair(it: &mut Interpreter, a: &[Value], name: &str) -> R<(Value, Value, String, String)> {
+    let (l, r) = (arg(a, 0, name)?, arg(a, 1, name)?);
+    let (ls, rs) = (it.debug_string(&l)?, it.debug_string(&r)?);
+    Ok((l, r, ls, rs))
+}
+
 pub fn register(r: &mut Registry) {
+    r.func("test::assert", |_, a| {
+        let ok = matches!(arg(&a, 0, "assert")?, Value::Bool(true));
+        assertion(ok, || {
+            let msg = if a.len() > 1 {
+                arg_str(&a, 1, "assert")?.to_string()
+            } else {
+                String::new()
+            };
+            Ok(format!("Assertion failed: {msg}"))
+        })
+    });
+    r.func("test::assert_eq", |it, a| {
+        let (l, rr, ls, rs) = eq_pair(it, &a, "assert_eq")?;
+        assertion(l.structural_eq(&rr), || {
+            Ok(format!("Assertion failed: {ls} != {rs}"))
+        })
+    });
+    r.func("test::assert_ne", |it, a| {
+        let (l, rr, ls, rs) = eq_pair(it, &a, "assert_ne")?;
+        assertion(!l.structural_eq(&rr), || {
+            Ok(format!("Assertion failed: {ls} == {rs}"))
+        })
+    });
     r.func("test::fail", |it, a| fail_test(it, &a));
     r.func("fail", |it, a| fail_test(it, &a));
     r.func("assert_gt", |it, a| compare(it, &a, "assert_gt", ">", |o| o == O::Greater));

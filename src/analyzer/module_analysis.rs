@@ -121,6 +121,7 @@ impl<'ast> Analyzer<'ast> {
         global_signatures: &std::sync::Arc<SignatureRegistry>,
     ) -> Result<ProgramAnalysisResult<'ast>, String> {
         crate::debug_env::count(crate::debug_env::Stage::AnalyzerPass);
+        self.call_facts = std::sync::Arc::new(crate::resolve::call_facts(program));
         // THE PROPER SOLUTION: Multi-pass ownership analysis
         // Iterate until convergence - no workarounds, no heuristics, just correctness
 
@@ -148,6 +149,7 @@ impl<'ast> Analyzer<'ast> {
                     if is_copy {
                         self.copy_enums.insert(decl.name.clone());
                     }
+                    self.record_declared_type(&decl.name, &decl.type_params);
                     self.enum_variant_payloads.insert(decl.name.clone(), decl.variants.iter().map(|v| (v.name.clone(), v.data.clone())).collect());
                 }
                 Item::Trait { decl, .. } => {
@@ -155,11 +157,18 @@ impl<'ast> Analyzer<'ast> {
                     self.trait_definitions
                         .insert(decl.name.clone(), decl.clone());
                 }
+                Item::Struct { decl, .. } => self.record_declared_type(&decl.name, &decl.type_params),
                 Item::Const { name, type_, .. } | Item::Static { name, type_, .. } => {
                     // The map is usually the library-wide one shared by every file; copy it only when this
                     // file changes an entry (a copy per file is kept by every analyzed function, Q-MEM-1).
                     if self.module_const_types.get(name) != Some(type_) {
                         std::sync::Arc::make_mut(&mut self.module_const_types).insert(name.clone(), type_.clone());
+                    }
+                    // The files analyzed after this one name it `module::NAME` (`geo::LIMIT`).
+                    if let Some(qualified) = crate::type_inference::const_table::qualified_name(&item.location(), name) {
+                        if self.module_const_types.get(&qualified) != Some(type_) {
+                            std::sync::Arc::make_mut(&mut self.module_const_types).insert(qualified, type_.clone());
+                        }
                     }
                 }
                 Item::Use { path, alias: None, .. } if path.len() >= 2 && path[0] != "std" => {
@@ -177,9 +186,41 @@ impl<'ast> Analyzer<'ast> {
                     let params = type_params.iter().map(|p| p.name.clone()).collect();
                     std::sync::Arc::make_mut(&mut self.type_aliases).insert(name.clone(), (params, target.clone()));
                 }
+                Item::Mod {
+                    name: mod_name,
+                    items,
+                    ..
+                } => {
+                    // An inline module's aliases are keyed by their module path (`units::Meters`), the identity
+                    // `AnalyzedFunction::module_path` gives (C3): two modules may each declare a `Speed`.
+                    for (module_path, inner) in
+                        crate::analyzer::nested_mod_items::flatten_with_paths(mod_name, items)
+                    {
+                        if let Item::TypeAlias {
+                            name,
+                            type_params,
+                            target,
+                            ..
+                        } = inner
+                        {
+                            let params = type_params.iter().map(|p| p.name.clone()).collect();
+                            let key = format!("{}::{name}", module_path.join("::"));
+                            std::sync::Arc::make_mut(&mut self.type_aliases)
+                                .insert(key, (params, target.clone()));
+                        }
+                    }
+                }
                 _ => {}
             }
         }
+        // The aliases this file's `use` items bind, resolved like struct imports (glob imports included).
+        self.alias_imports = std::sync::Arc::new(
+            crate::type_inference::struct_field_registry::use_import_keys(
+                &program.items,
+                &[],
+                &self.type_aliases,
+            ),
+        );
 
         // PHASE 0b: Struct Copy registry — fixed-point to match codegen and main.rs PASS 0.
         // Single forward pass fails when struct A references Copy struct B but B is declared

@@ -10,6 +10,7 @@ mod prelude;
 mod reexports;
 mod res;
 mod trait_names;
+mod unit_value;
 mod uses;
 mod values;
 mod visibility;
@@ -39,6 +40,11 @@ pub use res::{
     DiagnosticKind, ExprKey, ExtensionCall, ExtensionCallKind, FnRef, OpenTraitCall, Reason, Res,
     ResolveReport,
 };
+pub use unit_value::{is_unit_value_call, UnitValueFacts};
+
+mod local_calls;
+pub use local_calls::{call_facts, CallFacts, ReceiverType};
+pub use res::ReceiverTy;
 
 use crate::parser::ast::core::Program;
 use std::path::{Path, PathBuf};

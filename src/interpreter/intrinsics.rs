@@ -60,11 +60,15 @@ impl Interpreter {
                     let x = self.eval(args[0])?;
                     let n = match self.eval(args[1])? {
                         Value::Int(n, _) if n >= 0 => n as usize,
-                        _ => return Err(semantic("vec![x; n] needs a non-negative integer length")),
+                        _ => {
+                            return Err(semantic("vec![x; n] needs a non-negative integer length"))
+                        }
                     };
-                    return Ok(Value::vec(vec![x; n]));
+                    return Ok(Value::Vec(std::rc::Rc::new(
+                        super::vecbody::VecBody::repeated(x, n),
+                    )));
                 }
-                Ok(Value::vec(self.eval_all_exprs(args)?))
+                Ok(Value::list(self.eval_all_exprs(args)?))
             }
             Intrinsic::Panic | Intrinsic::Todo | Intrinsic::Unreachable => {
                 let user = self.message_text(args, 0)?;

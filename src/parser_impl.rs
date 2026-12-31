@@ -74,7 +74,7 @@ pub use crate::parser::ast::*;
 // ============================================================================
 
 /// A structured diagnostic emitted during parsing.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseWarning {
     pub message: String,
     pub file: Option<String>,
@@ -403,6 +403,12 @@ impl Parser {
         let mut p = Parser::new(tokens);
         p.arenas = parent.arenas.clone();
         p
+    }
+
+    /// Free the token stream of a finished parse: whoever keeps the parser for its warnings and spans does not pay for it.
+    pub(crate) fn discard_tokens(&mut self) {
+        self.tokens = Vec::new();
+        self.position = 0;
     }
 
     /// Ledger of the arena bundle currently being filled (the one the next `parse()` will seal).

@@ -115,6 +115,9 @@ pub struct Module {
     /// Program modules glob-imported here (`use shapes::*`) by a single-file run; a project binds each name a glob
     /// brings in as an `Import` instead.
     pub prog_globs: Vec<usize>,
+    /// Other external modules glob-imported here (`use strsim::*`), as `strsim`: a bare call the load recorded as an
+    /// unserved crate call through one of them traps as that call.
+    pub crate_globs: Vec<String>,
 }
 
 pub struct Scope {
@@ -169,6 +172,9 @@ pub struct Interpreter {
     /// (`resolve::OpenTraitCall`), by the call expression's address: those traits' keys and paths. The call is E0034 when
     /// the receiver's type implements two of them and has no inherent `m` (the rule `wj check` applies as WJ0214).
     pub(crate) open_trait_calls: HashMap<usize, Vec<(String, String)>>,
+    /// The type key of each method receiver whose type the declarations fix, by the receiver expression's address: the
+    /// call is that type's method, whatever other types declare one of the same name (`analysis.rs`).
+    pub(crate) receiver_types: HashMap<usize, String>,
     /// `impl From<S> for T`: every impl of a target type with its source type (several coexist; see `from_impls.rs`).
     /// The synthesized `{ ... }` block of each `thread {}` / `async {}` statement, by statement address.
     /// Struct, enum and trait names declared in several modules, and the key (`module::Name`) of each declaration
@@ -406,6 +412,7 @@ impl Interpreter {
             methods: HashMap::new(),
             extensions: Default::default(),
             open_trait_calls: HashMap::new(),
+            receiver_types: HashMap::new(),
             from_impls: HashMap::new(),
             op_impls: HashMap::new(),
             dup_types: Default::default(),
@@ -744,6 +751,7 @@ impl Module {
             fallback: None,
             std_globs: Vec::new(),
             prog_globs: Vec::new(),
+            crate_globs: Vec::new(),
         }
     }
 }
@@ -795,9 +803,11 @@ pub(crate) struct FastHits {
     pub(crate) vecresolve: u64,
     /// `s.push_str` of an interpolated string formatted straight into one buffer.
     pub(crate) pushfmt: u64,
-    /// Machine-code stores written straight into a packed vector's storage (a `View`).
+    /// Machine-code stores written straight into a packed vector's storage (a `View`; counted under `WJ_JIT_DEBUG`
+    /// only, `Lo::count_hit`).
     pub(crate) packedstore: u64,
-    /// Machine-code field reads and writes straight on a vector of structs (a row view, `jit/rows.rs`).
+    /// Machine-code field reads and writes straight on a vector of structs (a row view, `jit/rows.rs`; counted under
+    /// `WJ_JIT_DEBUG` only, `Lo::count_hit`).
     pub(crate) rowview: u64,
     /// Lowered `match` values known never to be references (a `let` of one gets a plain slot).
     pub(crate) matchval: u64,
@@ -824,7 +834,8 @@ pub(crate) struct FastHits {
     pub(crate) mapjit: u64,
     /// Map lookups / inserts machine code served without the general helper (`jit/rt.rs::direct_map`).
     pub(crate) mapleanget: u64,
-    /// Machine-code element reads straight from a packed vector's storage (a read `View`, `jit/rt.rs::read_view`).
+    /// Machine-code element reads straight from a packed vector's storage (a read `View`, `jit/rt.rs::read_view`;
+    /// counted under `WJ_JIT_DEBUG` only, `Lo::count_hit`).
     pub(crate) packedread: u64,
     /// Pushes machine code made straight into a packed vector's spare capacity (pending length, `jit/rt.rs::arm_push`).
     pub(crate) pushinl: u64,
@@ -899,6 +910,12 @@ pub(crate) struct FastHits {
     /// A local `Vec<float>` of untyped float literals retagged `f64` once at a call whose parameter is `Vec<f64>`
     /// (`resolved/expr.rs::retag_arg`), so later calls do not rebuild it.
     pub(crate) vecretag: u64,
+    /// Rows entered into a grid view (`v[i][j]`, `jit/grid.rs`), and elements machine code reached through one (the
+    /// second is counted under `WJ_JIT_DEBUG` only, as every count machine code makes).
+    pub(crate) gridrow: u64,
+    pub(crate) gridview: u64,
+    /// Machine-code units that bound an untyped literal at the width it is later given (`jit/lower.rs::Widths`).
+    pub(crate) litwidth: u64,
 }
 
 /// Every `FastHits` counter, listed once: `merge` (summing the counters of several interpreters) and `line` (the
@@ -921,7 +938,7 @@ macro_rules! fast_hits_counters {
         const _: () = assert!(std::mem::size_of::<FastHits>() == 8 * [$(stringify!($f)),*].len(), "a FastHits counter is missing from fast_hits_counters!");
     };
 }
-fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect importcall fieldrecv inlinepure widebind inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide jitcalls jitreuse);
+fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect importcall fieldrecv inlinepure widebind inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide gridrow gridview litwidth jitcalls jitreuse);
 
 /// What the resolved engine left to the tree walker, counted (`WJ_JIT_DEBUG` prints it with [`Fallbacks`]).
 #[derive(Default, Debug, Clone, Copy)]

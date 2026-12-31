@@ -127,7 +127,11 @@ pub(super) fn insert_stmt(cx: &mut Cx, s: S) -> Option<Code> {
     }
     let slot = cx.local(name).filter(|s| cx.slot_ty(*s).is_none())?;
     let generic = expr(cx, call)?.code();
-    let (kc, xc) = (expr(cx, k)?.code(), expr(cx, x)?.code());
+    let (kx, xx) = (expr(cx, k)?, expr(cx, x)?);
+    let (kc, xc) = (
+        super::method::stored(cx, k, kx).code(),
+        super::method::stored(cx, x, xx).code(),
+    );
     Some(Box::new(move |it, b| {
         // another receiver (a `Vec`'s `insert(i, x)`...), or a box in use: the generic call
         if it.fast_off("mapins") || !local_map(&mut it.rstack[b + slot], |_| ()) {

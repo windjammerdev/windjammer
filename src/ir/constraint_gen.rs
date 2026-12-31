@@ -20,6 +20,9 @@ mod stored;
 mod call_result;
 mod opaque_receiver;
 mod structure;
+mod value_types;
+mod type_alias;
+pub(crate) use type_alias::{expand_aliases, AliasScope};
 pub(crate) mod text_formals;
 use numeric::{emit_numeric_class_constraint, is_int_literal_tree, literal_rule, literal_to_base_type};
 
@@ -109,6 +112,10 @@ pub struct FunctionConstraints {
     /// Each read of a local or parameter (by the identifier's source position) and the variable of the binding it
     /// reads (lexical scoping): a width published per use names the right binding when a name is rebound.
     pub ident_uses: Vec<((usize, usize), ConstraintVar)>,
+    /// The value of each expression that can be an operand (a constant, a field, a call, ..), by its conversion key.
+    pub operand_vars: Vec<(crate::ir::numeric_facts::ConversionKey, ConstraintVar)>,
+    /// The operands of an operator that meets two declared integer widths (`an_int + an_i32`), with the width of each.
+    pub mixed_operands: Vec<(crate::ir::numeric_facts::ConversionKey, BaseType)>,
 }
 
 /// Walks the AST body and emits constraints for the unified solver.
@@ -137,6 +144,8 @@ struct AstConstraintWalker<'a, 'ast> {
     element_stores: Vec<(crate::ir::numeric_facts::ConversionKey, ConstraintVar, ConstraintVar)>,
     index_use_keys: Vec<(crate::ir::numeric_facts::ConversionKey, ConstraintVar)>,
     ident_uses: Vec<((usize, usize), ConstraintVar)>,
+    operand_vars: Vec<(crate::ir::numeric_facts::ConversionKey, ConstraintVar)>,
+    mixed_operands: Vec<(crate::ir::numeric_facts::ConversionKey, BaseType)>,
     /// Declared types of annotated locals (`let q: VecDeque<int> = ...`), for receiver classification.
     local_decl_types: HashMap<String, BaseType>,
     /// Names bound by `for v in a..b`.
@@ -164,6 +173,8 @@ struct AstConstraintWalker<'a, 'ast> {
     loop_values: Vec<ConstraintVar>,
     /// The declared type of the `let` whose initializer is the call being walked (`let a: P<f32> = P::new(3.0)`).
     expected_call_type: Option<Type>,
+    /// Locals that hold a closure (`let f = |x: int| ..`), by their variable.
+    local_closures: std::collections::HashSet<ConstraintVar>,
 }
 
 impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
@@ -181,7 +192,11 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             let var = cs.fresh_var();
             param_vars.insert(param.name.clone(), var);
 
-            let base = parser_type_to_base_type(&param.type_);
+            let base = parser_type_to_base_type(&expand_aliases(
+                &param.type_,
+                &analyzed.type_aliases,
+                AliasScope::of_function(analyzed),
+            ));
             if base != BaseType::Inferred {
                 cs.add_because(
                     Constraint::TypeIs(var, base.clone()),
@@ -297,7 +312,11 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         for (idx, inferred_ty) in analyzed.inferred_param_types.iter().enumerate() {
             if let Some(param) = analyzed.decl.parameters.get(idx) {
                 if let Some(&var) = param_vars.get(&param.name) {
-                    let base = parser_type_to_base_type(&structure::expand_aliases(inferred_ty, &analyzed.type_aliases));
+                    let base = parser_type_to_base_type(&expand_aliases(
+                        inferred_ty,
+                        &analyzed.type_aliases,
+                        AliasScope::of_function(analyzed),
+                    ));
                     if base != BaseType::Inferred {
                         cs.add_because(Constraint::TypeIs(var, base.clone()), tagged("TY-ANALYZER-SEED"));
                         emit_numeric_class_constraint(&mut cs, var, &base);
@@ -328,7 +347,13 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             .decl
             .return_type
             .as_ref()
-            .map(|rt| parser_type_to_base_type(&structure::expand_aliases(rt, &analyzed.type_aliases)))
+            .map(|rt| {
+                parser_type_to_base_type(&expand_aliases(
+                    rt,
+                    &analyzed.type_aliases,
+                    AliasScope::of_function(analyzed),
+                ))
+            })
             .unwrap_or(BaseType::Unit);
         if return_base != BaseType::Inferred {
             cs.add_because(Constraint::TypeIs(return_var, return_base.clone()), tagged("NUM-DECLARED"));
@@ -355,6 +380,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             element_stores: Vec::new(),
             index_use_keys: Vec::new(),
             ident_uses: Vec::new(),
+            operand_vars: Vec::new(),
+            mixed_operands: Vec::new(),
             local_decl_types: HashMap::new(),
             range_loop_vars: std::collections::HashSet::new(),
             bind_counts: std::collections::BTreeMap::new(),
@@ -368,6 +395,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             closure_param_types: HashMap::new(),
             loop_values: Vec::new(),
             expected_call_type: None,
+            local_closures: Default::default(),
         }
     }
 
@@ -505,7 +533,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 .or_else(|| sig.formal_param_type(param_idx))
                 .or_else(|| sig.param_types.get(param_idx))
             {
-                let base = parser_type_to_base_type(&structure::expand_aliases(ty, &self.analyzed.type_aliases));
+                let base = self.declared_base(ty);
                 self.note_opaque_formal(&base, arg_var);
                 if base == BaseType::Usize {
                     // A `usize` formal is an index slot (ADR-0028): the argument keeps its class and is converted here.
@@ -776,7 +804,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     );
                 }
                 if let Some(ty) = type_ {
-                    let base = parser_type_to_base_type(&structure::expand_aliases(ty, &self.analyzed.type_aliases));
+                    let base = self.declared_base(ty);
                     if let Pattern::Identifier(n) | Pattern::MutBinding(n) = pattern {
                         self.local_decl_types.insert(n.clone(), base.clone());
                     }
@@ -796,7 +824,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 let val_var = self.walk_expression(value);
                 let var = self.resolve_var(name);
                 self.cs.add_because(Constraint::TypeEquals(var, val_var), tagged("TY-UNIFY"));
-                let base = parser_type_to_base_type(type_);
+                let base = self.declared_base(type_);
                 if base != BaseType::Inferred {
                     self.cs.add_because(Constraint::TypeIs(var, base.clone()), tagged("NUM-DECLARED"));
                     emit_numeric_class_constraint(&mut self.cs, var, &base);
@@ -809,7 +837,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 let val_var = self.walk_expression(value);
                 let var = self.resolve_var(name);
                 self.cs.add_because(Constraint::TypeEquals(var, val_var), tagged("TY-UNIFY"));
-                let base = parser_type_to_base_type(type_);
+                let base = self.declared_base(type_);
                 if base != BaseType::Inferred {
                     self.cs.add_because(Constraint::TypeIs(var, base.clone()), tagged("NUM-DECLARED"));
                     emit_numeric_class_constraint(&mut self.cs, var, &base);
@@ -973,8 +1001,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         var
     }
 
-    /// Walk an expression, returning a constraint var representing its result type.
-    fn walk_expression(&mut self, expr: &Expression<'ast>) -> ConstraintVar {
+    /// The parts of `walk_expression` (`value_types.rs`).
+    fn walk_expression_parts(&mut self, expr: &Expression<'ast>) -> ConstraintVar {
         match expr {
             Expression::Literal { value, location } => self.walk_literal(value, location),
 
@@ -991,6 +1019,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             } => {
                 let l = self.walk_expression(left);
                 let r = self.walk_expression(right);
+                self.note_mixed_operands(op, left, right);
                 let result = self.cs.fresh_var();
                 // Constant folding prints `8 + 4 + 16` as one literal at the expression's position.
                 if is_arithmetic_op(op) && is_int_literal_tree(left) && is_int_literal_tree(right) {
@@ -1016,6 +1045,11 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     self.cs.add_because(Constraint::NumericPeers(l, r, Some(result)), tagged("TY-UNIFY"));
                     self.cs.add_because(Constraint::IsNumeric(l), tagged("NUM-MIXED"));
                     self.cs.add_because(Constraint::IsNumeric(r), tagged("NUM-MIXED"));
+                } else if matches!(op, BinaryOp::Shl | BinaryOp::Shr) && !is_int_literal_tree(right) {
+                    // A shift has the width of what it shifts; the amount is a number of its own (`x << (n as u32)`).
+                    self.cs.add_because(Constraint::TypeEquals(result, l), tagged("TY-UNIFY"));
+                    self.cs.add_because(Constraint::IsInteger(l), tagged("NUM-MIXED"));
+                    self.cs.add_because(Constraint::IsInteger(r), tagged("NUM-MIXED"));
                 } else if is_bitwise_op(op) {
                     // Bitwise: operands same integer type, result same type
                     self.cs.add_because(Constraint::TypeEquals(l, r), tagged("TY-UNIFY"));
@@ -1050,6 +1084,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                         self.cs.add_because(Constraint::TypeEquals(result, inner), tagged("TY-UNIFY"));
                         self.cs.add_because(Constraint::IsNumeric(inner), tagged("NUM-MIXED"));
                     }
+                    UnaryOp::Deref if self.type_pointee(operand, result) => {}
                     _ => {
                         self.cs.add_because(Constraint::TypeEquals(result, inner), tagged("TY-UNIFY"));
                     }
@@ -1078,16 +1113,10 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 if let Some(callee_name) = Self::extract_callee_name(function) {
                     self.call_targets.push(callee_name.clone());
                     self.emit_variant_payload_types(&callee_name, &arg_vars, arguments);
-                    let structural =
-                        self.prelude_constructor_parts(&callee_name, result, &arg_vars)
-                            || self.emit_surface_static_call(
-                                &callee_name,
-                                arguments,
-                                &arg_vars,
-                                result,
-                            )
-                            || (!self.calls_own_function(&callee_name)
-                                && self.intrinsic_call(&callee_name, &arg_vars));
+                    let structural = self.prelude_constructor_parts(&callee_name, result, &arg_vars)
+                        || self.emit_surface_static_call(&callee_name, arguments, &arg_vars, result)
+                        || self.call_local_closure(function, &callee_name, &arg_vars, result)
+                        || (!self.calls_own_function(&callee_name) && self.intrinsic_call(&callee_name, &arg_vars));
 
                     if structural {
                     } else if let Some(sig) = self
@@ -1095,7 +1124,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                         .cloned()
                     {
                         self.emit_call_site_constraints_declared(&sig, &arg_vars, arguments, expected_type.as_ref());
-                        self.emit_call_result_type_constraints(result, Some(&sig), None, None);
+                        let instance = self.instantiated_signature(sig, arguments);
+                        self.emit_call_result_type_constraints(result, Some(&instance), None, None);
                     } else if !self.call_is_modeled(&callee_name) {
                         self.numeric_unmodelled.opaque.extend(arg_vars.iter().copied().chain([result]));
                     }
@@ -1169,7 +1199,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                         .add_because(Constraint::IsInteger(operand), tagged("NUM-CLASS"));
                 }
                 let result = self.cs.fresh_var();
-                let base = parser_type_to_base_type(type_);
+                let base = self.declared_base(type_);
                 if base != BaseType::Inferred {
                     self.cs.add_because(Constraint::TypeIs(result, base.clone()), tagged("NUM-CAST"));
                     emit_numeric_class_constraint(&mut self.cs, result, &base);
@@ -1177,29 +1207,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 result
             }
 
-            Expression::Index { object, index, .. } => {
-                let obj_var = self.walk_expression(object);
-                // NUM-USIZE (ADR-0028): an index (or a slice bound) is an index use.
-                let idx_var = match index {
-                    Expression::Range { start, end, .. } => {
-                        let s = self.walk_expression(start);
-                        let e = self.walk_expression(end);
-                        self.cs.add_because(Constraint::TypeEquals(s, e), tagged("TY-UNIFY"));
-                        s
-                    }
-                    other => self.walk_expression(other),
-                };
-                self.cs.add_because(Constraint::IsNumeric(idx_var), tagged("NUM-INDEX"));
-                self.index_uses.push(idx_var);
-                self.index_conversion_site(object, index, idx_var);
-                self.cs.add_because(
-                    Constraint::PrefersUsize(idx_var),
-                    origin("NUM-USIZE", "an index: an index class unless a width is declared", &index.location()),
-                );
-                let result = self.cs.fresh_var();
-                self.index_parts(obj_var, index, result);
-                result
-            }
+            Expression::Index { object, index, .. } => self.walk_index(object, index),
 
             Expression::Tuple { elements, .. } => {
                 let result = self.cs.fresh_var();
@@ -1508,6 +1516,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             element_stores: self.element_stores,
             index_use_keys: self.index_use_keys,
             ident_uses: self.ident_uses,
+            operand_vars: self.operand_vars,
+            mixed_operands: self.mixed_operands,
             execution_constraints: self.execution_constraints,
         }
     }

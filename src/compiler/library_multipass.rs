@@ -6,7 +6,6 @@ use crate::codegen::rust::generator::package_scope::PackageScope;
 use crate::codegen::rust::CodeGenerator;
 use crate::metadata::{metadata_function_sig_from_analyzer, CrateMetadata};
 use crate::parser::ast::core::Item;
-use crate::parser::Parser;
 // Legacy float/int inference replaced by UnifiedNumericInference
 use crate::CompilationTarget;
 use anyhow::Result;
@@ -54,7 +53,6 @@ fn refresh_mod_declarations_for_handwritten_rs(
 /// Remove shader files from parsed sources (uses upfront parse — no re-tokenize).
 fn filter_shader_files(
     sources: &mut Vec<(PathBuf, String)>,
-    parsers: &mut Vec<Parser>,
     parsed_programs: &mut Vec<crate::parser::Program<'static>>,
 ) -> (HashMap<PathBuf, HashSet<String>>, usize) {
     let mut filtered_modules_by_dir: HashMap<PathBuf, HashSet<String>> = HashMap::new();
@@ -143,7 +141,6 @@ fn filter_shader_files(
         for i in (0..sources.len()).rev() {
             if drop_mask[i] {
                 sources.remove(i);
-                parsers.remove(i);
                 parsed_programs.remove(i);
             }
         }
@@ -188,9 +185,41 @@ fn source_base(base_path: &Path) -> PathBuf {
 }
 
 /// TDD FIX: Build library with global multi-pass analysis
+/// Every source's program, from `db`: a file whose text is the same as in the database's previous build reuses
+/// that parse; the cross-file passes always run on every file. Parser diagnostics go to `deferred_lint_errors`.
+fn parse_upfront(
+    db: &mut crate::compiler_database::CompilerDatabase,
+    sources: &[(PathBuf, String)],
+    deferred_lint_errors: &mut Vec<String>,
+) -> Result<Vec<crate::parser::Program<'static>>> {
+    let parse_runs_before = db.parse_runs();
+    let mut parsed_programs = Vec::with_capacity(sources.len());
+    for (file, source) in sources {
+        let outcome = db.parse(file, source);
+        let program = outcome
+            .result
+            .map_err(|e| anyhow::anyhow!("Parse error in {}: {}", file.display(), e))?;
+        if let Err(e) = super::emit_parser_warnings(&outcome.warnings) {
+            deferred_lint_errors.push(format!("{}", e));
+        }
+        parsed_programs.push(program);
+    }
+    if profiling_enabled() {
+        let reparsed = db.parse_runs() - parse_runs_before;
+        crate::neprintln!(
+            "[wj-profile] Parse upfront: {} of {} files parsed, {} reused",
+            reparsed,
+            sources.len(),
+            sources.len() - reparsed
+        );
+    }
+    Ok(parsed_programs)
+}
+
 /// Solves cross-file transitive mutability inference
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_library_multipass(
+    db: &mut crate::compiler_database::CompilerDatabase,
     wj_files: &[PathBuf],
     base_path: &Path,
     output: &Path,
@@ -246,23 +275,13 @@ pub(crate) fn build_library_multipass(
     let parse_start = Instant::now();
     // PERFORMANCE: Parse all files once upfront and reuse ASTs across all pipeline
     // phases. Shader filtering uses parsed ASTs (no duplicate tokenization).
-    let mut parsers: Vec<Parser> = Vec::with_capacity(sources.len());
-    let mut parsed_programs: Vec<crate::parser::Program<'static>> =
-        Vec::with_capacity(sources.len());
     let mut deferred_lint_errors: Vec<String> = Vec::new();
-    for (file, source) in &sources {
-        let (parser, program) = super::parse_wj_source(file, source)?;
-        if let Err(e) = super::emit_parser_warnings(&parser) {
-            deferred_lint_errors.push(format!("{}", e));
-        }
-        parsed_programs.push(program);
-        parsers.push(parser);
-    }
+    let mut parsed_programs = parse_upfront(db, &sources, &mut deferred_lint_errors)?;
     profile_phase(&report, "Parse upfront", parse_start);
 
     let shader_filter_start = Instant::now();
     let (filtered_modules_by_dir, shader_count) =
-        filter_shader_files(&mut sources, &mut parsers, &mut parsed_programs);
+        filter_shader_files(&mut sources, &mut parsed_programs);
     if shader_count > 0 {
         crate::neprintln!(
             "  Skipped {} shader file(s) from Rust pipeline (use WJSL target for GPU shaders)",
@@ -375,16 +394,15 @@ pub(crate) fn build_library_multipass(
         &trait_names,
     );
     let mut dep_registry = SignatureRegistry::new();
+    // The files analyzed again are decided by this build; only the others are known from their sidecars.
+    let unwritten = crate::metadata::build_sidecars::Unwritten::of(reanalysis_set.iter().map(|&i| sources[i].0.as_path()), &cache_root);
     {
         let mut dep_copy_structs = Vec::new();
         let mut dep_struct_fields: HashMap<String, Vec<Vec<String>>> = HashMap::new();
         for root in &dep_roots {
             crate::metadata::merge_wj_meta_signatures_from_dir_inner_pub(
-                root,
-                &cache_root,
-                &mut dep_registry,
-                &mut dep_copy_structs,
-                &mut dep_struct_fields,
+                root, &cache_root, &unwritten,
+                &mut dep_registry, &mut dep_copy_structs, &mut dep_struct_fields,
             );
         }
         // Qualified `dep_crate::fn` call sites need crate-prefix aliases.
@@ -424,7 +442,7 @@ pub(crate) fn build_library_multipass(
     // Merge same-crate `.wj.meta` AFTER dependency filtering. Do not drop again —
     // a second `drop_dependency_signatures_for_local_types` would delete bare
     // `Type::method` keys from defining-module metas (cross-file &str).
-    crate::metadata::merge_wj_meta_signatures_for_crate_build(&src_base, &cache_root, &mut global_registry);
+    crate::metadata::merge_wj_meta_signatures_for_crate_build(&src_base, &cache_root, &unwritten, &mut global_registry);
     let mut global_float_signatures: HashMap<
         String,
         (
@@ -778,7 +796,7 @@ pub(crate) fn build_library_multipass(
     let step4b_analyze_start = Instant::now();
     let mut step_done = 0usize;
     let mut step4b_analyzed_count = 0usize;
-    let library_consts = std::sync::Arc::new(Analyzer::library_const_types(&parsed_programs));
+    let library_types = crate::analyzer::LibraryTypes::from_programs(&parsed_programs);
     let mut step4b_skipped_count = 0usize;
     {
         let user_in_reanalysis = user_file_indices
@@ -873,7 +891,7 @@ pub(crate) fn build_library_multipass(
             &global_copy_structs,
             &global_struct_fields,
             &struct_defining_module_paths,
-            &library_consts,
+            &library_types,
             &trait_receivers,
             &trait_names,
             enable_lint,
@@ -1314,7 +1332,7 @@ pub(crate) fn build_library_multipass(
             codegen.set_explicit_copy_types_registry((*global_explicit_copy_structs_arc).clone());
             codegen.set_non_copy_types_registry((*global_non_copy_types_arc).clone());
             codegen.set_global_struct_field_types((*global_struct_fields).clone());
-            codegen.set_library_const_types(&library_consts);
+            codegen.set_library_const_types(&library_types.consts);
             codegen.set_global_enum_variant_types((*global_enum_variant_types).clone());
             super::library_codegen_inputs::apply_stdlib_api_types(&mut codegen, &needed_stdlib_modules, config);
             codegen.set_output_position(&analysis.output_file, output, src_base.as_path());
@@ -1616,7 +1634,7 @@ fn analyze_file_for_step4b(
         HashMap<String, HashMap<String, crate::parser::ast::types::Type>>,
     >,
     struct_defining_module_paths: &std::sync::Arc<HashMap<String, Vec<Vec<String>>>>,
-    library_consts: &std::sync::Arc<HashMap<String, crate::parser::ast::types::Type>>,
+    library_types: &crate::analyzer::LibraryTypes,
     trait_receivers: &std::sync::Arc<crate::analyzer::trait_receivers::TraitReceivers>,
     trait_names: &std::sync::Arc<crate::resolve::PackageTraitNames>,
     enable_lint: bool,
@@ -1639,7 +1657,7 @@ fn analyze_file_for_step4b(
     .with_trait_names(trait_names);
     analyzer.ownership_preconverged = true;
     analyzer.std_stub_source = std_stubs.is_stub(file);
-    analyzer.seed_module_const_types(library_consts.clone());
+    analyzer.seed_library_types(library_types);
     analyzer.trait_receivers = trait_receivers.clone();
 
     analyzer

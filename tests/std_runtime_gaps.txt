@@ -25,10 +25,6 @@ basic_test::test_string_uppercase
 basic_test::test_vec_creation
 basic_test::test_vec_push
 cli::app
-config::get
-config::get_backend
-config::get_or
-config::has_backend
 crypto::hash_password_with_cost
 csv::parse_bytes
 csv::reader_with_delimiter
@@ -36,14 +32,6 @@ csv::writer_with_delimiter
 encoding::json_decode
 encoding::json_encode
 encoding::json_encode_pretty
-fs::current_dir
-fs::extension
-fs::file_name
-fs::file_stem
-fs::is_absolute
-fs::is_relative
-fs::join
-fs::parent
 json::json_string
 log::debug_enabled
 log::debug_with

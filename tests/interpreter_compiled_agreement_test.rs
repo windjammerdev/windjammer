@@ -330,6 +330,19 @@ fn json_target_types_come_from_a_std_glob_in_the_function_body() {
     }
 }
 
+/// A `usize` counter stored in a list, map or set of `int` is an `int` there, as in the compiled program: the
+/// interpreter kept it a `usize`, so `v[0] - 5` stopped with "attempt to subtract with overflow".
+#[test]
+fn a_usize_stored_in_a_list_or_map_of_int_is_an_int() {
+    let src = include_str!("engine_parity/stored_usize_converts.wj");
+    let (code, out, err) = run("stored-usize", src);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "-5 [0, 1, 1, 2, 2, 3, 3, 1]\n-9\n-19\n"),
+        "{err}"
+    );
+}
+
 /// A project whose `main` prints and whose module `util` declares `a` and `c` but not `b`; `main.wj` imports `b`
 /// by name in a brace group, in a function that nothing calls.
 fn missing_import_project(name: &str) -> Scratch {

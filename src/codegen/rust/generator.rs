@@ -411,6 +411,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) current_module_path: Vec<String>,
     /// Callee expression address -> resolver definition path (`same_crate_callee.rs`, C3).
     pub(crate) call_targets: std::collections::HashMap<usize, String>,
+    /// Callee expression addresses that name a parameter or a local value (`same_crate_callee.rs`).
+    pub(crate) local_callees: std::collections::HashSet<usize>,
     /// Methods whose self receiver was upgraded from Borrowed to MutBorrowed
     /// during codegen (body-modification analysis). Used to update registry
     /// before writing metadata so cross-file builds see correct ownership.
@@ -433,6 +435,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) ir_module: Option<crate::ir::pipeline::IrModule>,
     /// Hard errors for boundary calls with no registry signature (fail closed — no guesses).
     pub(crate) boundary_signature_errors: std::cell::RefCell<Vec<String>>,
+    /// Numbers of a type nothing settles that a cast would have cut (NUM-UNSETTLED): `refuse_unsettled_numbers`.
+    pub(crate) unsettled_numbers: std::cell::RefCell<Vec<crate::codegen::rust::solver_widths::UnsettledNumber>>,
 }
 
 // RECURSION GUARD MACRO: Check depth before entering recursive functions
@@ -654,6 +658,7 @@ impl<'ast> CodeGenerator<'ast> {
             inline_module_names: std::collections::HashSet::new(),
             current_module_path: Vec::new(),
             call_targets: std::collections::HashMap::new(),
+            local_callees: std::collections::HashSet::new(),
             self_receiver_upgrades: std::collections::HashMap::new(),
             ir_cutover: IrCutoverConfig::production(),
             config: crate::compiler_config::CompilerConfig::default(),
@@ -662,6 +667,7 @@ impl<'ast> CodeGenerator<'ast> {
             ir_module_functions: Vec::new(),
             ir_module: None,
             boundary_signature_errors: std::cell::RefCell::new(Vec::new()),
+            unsettled_numbers: Default::default(),
         }
     }
 

@@ -62,7 +62,8 @@ pub fn local_struct_field_table(
     fields
 }
 
-/// Tuple-variant payloads (`Val::Int(i64)`) are positional fields of `Val::Int` (NUM-FIELD-DECLARED). An enum in a
+/// Tuple-variant payloads (`Val::Int(i64)`) are positional fields of `Val::Int` (NUM-FIELD-DECLARED), and a struct
+/// variant's fields (`Rule::Within { most: int }`) are the fields of `Rule::Within`. An enum in a
 /// nested `mod shapes { .. }` block is keyed by its module path (`shapes::Token::Num`), as its structs are.
 fn merge_variant_payloads_from_items(
     items: &[Item<'_>],
@@ -73,18 +74,13 @@ fn merge_variant_payloads_from_items(
         match item {
             Item::Enum { decl, .. } => {
                 for v in &decl.variants {
-                    if let crate::parser::EnumVariantData::Tuple(tys) = &v.data {
-                        let payload = tys
-                            .iter()
-                            .enumerate()
-                            .map(|(i, t)| (i.to_string(), t.clone()))
-                            .collect();
-                        let key = qualify_struct_key(
-                            module_prefix,
-                            &format!("{}::{}", decl.name, v.name),
-                        );
-                        fields.insert(key, payload);
-                    }
+                    let payload = match &v.data {
+                        crate::parser::EnumVariantData::Tuple(tys) => tys.iter().enumerate().map(|(i, t)| (i.to_string(), t.clone())).collect(),
+                        crate::parser::EnumVariantData::Struct(named) => named.iter().cloned().collect(),
+                        crate::parser::EnumVariantData::Unit => continue,
+                    };
+                    let key = qualify_struct_key(module_prefix, &format!("{}::{}", decl.name, v.name));
+                    fields.insert(key, payload);
                 }
             }
             Item::Mod { name, items, .. } => {
@@ -144,11 +140,12 @@ pub(crate) fn use_prefix_module_candidates(
     }
 }
 
-/// Resolve `use` path (last segment = type name) to a key present in `struct_field_types`.
-pub fn resolve_use_path_to_qualified_key(
+/// Resolve `use` path (last segment = type name) to a key present in `struct_field_types`. Any registry keyed by
+/// module-qualified path resolves through this (`type` aliases too), so a path means the same declaration everywhere.
+pub fn resolve_use_path_to_qualified_key<V>(
     path: &[String],
     current_module: &[String],
-    struct_field_types: &HashMap<String, HashMap<String, Type>>,
+    struct_field_types: &HashMap<String, V>,
     defining_paths: &HashMap<String, Vec<Vec<String>>>,
 ) -> Option<String> {
     if path.is_empty() {
@@ -210,10 +207,10 @@ pub fn resolve_use_path_to_qualified_key(
 }
 
 /// `use foo::{A, B};` → `path` is a single string like `foo::{A, B}`.
-pub fn register_braced_use_imports(
+pub fn register_braced_use_imports<V>(
     combined: &str,
     current_module: &[String],
-    struct_field_types: &HashMap<String, HashMap<String, Type>>,
+    struct_field_types: &HashMap<String, V>,
     defining_paths: &HashMap<String, Vec<Vec<String>>>,
     out: &mut HashMap<String, String>,
 ) {
@@ -427,10 +424,10 @@ pub fn merge_module_reexports_from_items<'ast>(
 }
 
 /// `use path::to::module::*` — register imported struct keys for that module's public namespace.
-pub fn expand_glob_import(
+pub fn expand_glob_import<V>(
     path: &[String],
     current_module: &[String],
-    struct_field_types: &HashMap<String, HashMap<String, Type>>,
+    struct_field_types: &HashMap<String, V>,
     _defining_paths: &HashMap<String, Vec<Vec<String>>>,
     module_re_exports: &HashMap<String, HashMap<String, String>>,
     out: &mut HashMap<String, String>,
@@ -490,7 +487,7 @@ pub fn expand_glob_import(
             ));
         }
         for (name, qkey) in exports {
-            if debug_struct_import_trace() && name.contains("Dialogue") {
+            if debug_struct_import_trace() {
                 trace_import(format!("    {} → {}", name, qkey));
             }
             out.insert(name.clone(), qkey.clone());
@@ -617,20 +614,77 @@ pub fn lookup_struct_field_map<'a>(
     // Single-file nested `mod foo { struct Bar ... }`: registry key is `foo::Bar` but literals use `Bar`.
     // Only use this when unambiguous (exactly one `*::Bar` key).
     if !base_name.contains("::") {
-        let suffix = format!("::{}", base_name);
-        let mut hit: Option<&'a HashMap<String, Type>> = None;
-        for (k, v) in struct_field_types.iter() {
-            if k.ends_with(&suffix) {
-                if hit.is_some() {
-                    return None;
-                }
-                hit = Some(v);
-            }
-        }
-        if let Some(m) = hit {
-            return Some(m);
-        }
+        return unique_nested_key(struct_field_types, base_name).map(|(_, m)| m);
     }
 
     None
+}
+
+/// The one entry declared under `name` in some module (`foo::Bar` for `Bar`), when exactly one module declares it;
+/// two declarations are ambiguous and give none.
+pub fn unique_nested_key<'a, V>(
+    registry: &'a HashMap<String, V>,
+    name: &str,
+) -> Option<(&'a String, &'a V)> {
+    let suffix = format!("::{}", name);
+    let mut hits = registry.iter().filter(|(k, _)| k.ends_with(&suffix));
+    let hit = hits.next()?;
+    hits.next().is_none().then_some(hit)
+}
+
+/// Unqualified name → the module paths that declare it, for a registry keyed by module-qualified path (sorted, so
+/// resolution never depends on registration order).
+pub fn defining_paths_of_keys<V>(
+    registry: &HashMap<String, V>,
+) -> HashMap<String, Vec<Vec<String>>> {
+    let mut out: HashMap<String, Vec<Vec<String>>> = HashMap::new();
+    for key in registry.keys() {
+        let mut segs: Vec<String> = key.split("::").map(str::to_string).collect();
+        let Some(name) = segs.pop() else { continue };
+        out.entry(name).or_default().push(segs);
+    }
+    for paths in out.values_mut() {
+        paths.sort();
+    }
+    out
+}
+
+/// The names a file's top-level `use` items bind to entries of `registry`: name → registry key. Plain, aliased
+/// (`as`), braced and glob (`*`) imports, each resolved from `current_module` by the rules above.
+pub fn use_import_keys<V>(
+    items: &[Item<'_>],
+    current_module: &[String],
+    registry: &HashMap<String, V>,
+) -> HashMap<String, String> {
+    let defining = defining_paths_of_keys(registry);
+    let mut out = HashMap::new();
+    for item in items {
+        let Item::Use { path, alias, .. } = item else {
+            continue;
+        };
+        if path.len() == 1 && path[0].contains("::{") {
+            register_braced_use_imports(&path[0], current_module, registry, &defining, &mut out);
+        } else if path.last().is_some_and(|l| l == "*") {
+            expand_glob_import(
+                path,
+                current_module,
+                registry,
+                &defining,
+                &HashMap::new(),
+                &mut out,
+            );
+        } else if path.len() >= 2 {
+            if let Some(key) =
+                resolve_use_path_to_qualified_key(path, current_module, registry, &defining)
+            {
+                out.insert(
+                    alias
+                        .clone()
+                        .unwrap_or_else(|| path[path.len() - 1].clone()),
+                    key,
+                );
+            }
+        }
+    }
+    out
 }
