@@ -1,2 +1,0 @@
-# owner: ownership
-analyzer::usage_tracking::storage_tracking::kill_factory_storage_tests::expression_stores_identifier_detects_itemstack_new_call
