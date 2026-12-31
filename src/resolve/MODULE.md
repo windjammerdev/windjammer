@@ -10,7 +10,7 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
 ## Inputs / outputs
 - In: `&[ParsedFile]` (module path + parser `Program`). Pure; no IO, no globals.
 - Out: `ResolvedProgram { collected (DefTable + scopes), calls: Vec<CallResolution>, report }`.
-- Data for fact passes (ADR-0021): `fn_refs` (functions named as values), `CallResolution::{str_args, ident_args}`, `Collected::decls` (function def -> declaration), `Collected::trait_decls` (trait def -> declaration) and `ImplInfo::block` (each impl's block, with the trait its scope resolves in `trait_def`: `wj check`'s semantic index reads both).
+- Data for fact passes (ADR-0021): `fn_refs` (functions named as values: the program's, std's and a crate's; a `const` that holds one stands for it), `CallResolution::{str_args, ident_args, held}`, `Collected::decls` (function def -> declaration), `Collected::trait_decls` (trait def -> declaration) and `ImplInfo::block` (each impl's block, with the trait its scope resolves in `trait_def`: `wj check`'s semantic index reads both).
 - `std_renames`: `Program` -> `Program`, before the rest; `None` when no std name is renamed.
 - `ResolveReport`: counts (resolved / method_candidates / unresolved / ambiguous, by reason) + diagnostics.
 
@@ -20,7 +20,8 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
    `meanings.rs` - everything a path can mean, std included, for the std path check: a module's own names hide its globs, a glob brings in what every module it reaches has, and a std glob what std declares.
    `constants.rs` - which `const` a bare name in a pattern denotes in a module (`constant_named`), and the enum it is a value of; codegen asks it before it takes the name for an enum's variant.
 3. `paths.rs`   - callee paths: `f`, `mod::f`, `Type::assoc`, `Self::assoc`, `Trait::m`, `Enum::V`.
-4. `walk.rs`    - walks bodies, tracks locals (shadowing), emits `CallResolution`s.
+4. `walk.rs`    - walks bodies, tracks locals (shadowing) and the `use`s of a body per block (`Ctx::body_uses`), emits `CallResolution`s.
+   `values.rs`  - the functions each local and `const` can hold (`FnRef`, `CallResolution::held`), for calls through a value.
    `local_calls.rs` - `call_facts`: per file, the callees that name a local value (a closure, a parameter) and the declared type of each method receiver. A pass that links a call to a signature asks this first, so a call is never linked by a name that something else also has.
 5. `visibility.rs` - Rust's privacy rule (`private_uses`): a private item called, imported (`use`) or re-exported (`pub use`) outside its module and that module's descendants. The one check `wj check`, `wj build` and the interpreter share (WJ0019).
 6. `reexports.rs` - ADR-0040: `implicit_reexports` resolves every `use` and resolved path call a second time with the implicit child re-export rule switched off (`Guard::explicit_only`) and reports each step the two resolutions disagree on (WJ0194, with the `pub use` line that fixes it). Decided by declaration: the declaring module and its parent, never names.

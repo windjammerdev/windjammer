@@ -405,8 +405,8 @@ fn edges(
         }
     }
     for f in &r.fn_refs {
-        if let Some(from) = f.enclosing {
-            add(from, f.def);
+        if let (Some(from), Res::Def(d)) = (f.enclosing, &f.res) {
+            add(from, *d);
         }
     }
     // links resolution leaves implicit

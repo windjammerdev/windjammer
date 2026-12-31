@@ -22,6 +22,7 @@ use crate::resolve::CallFacts;
 use iter_use::Use;
 use numeric_flow::Callee;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 pub struct FileInput<'a> {
     pub file: &'a str,
@@ -33,10 +34,9 @@ pub struct FileInput<'a> {
 
 pub fn check_file(idx: &Index, input: &FileInput<'_>, out: &mut Vec<Diagnostic>) {
     let six = SourceIndex::new(input.file, input.text);
-    let names = FileNames::collect(input.items);
     let mut cx = Cx {
         idx,
-        names: &names,
+        names: Rc::new(FileNames::collect(input.items)),
         loc: Locator::new(&six),
         out,
         aliases: crate::check::std_calls::std_imports(input.items),
@@ -47,7 +47,8 @@ pub fn check_file(idx: &Index, input: &FileInput<'_>, out: &mut Vec<Diagnostic>)
 
 struct Cx<'a, 'o> {
     idx: &'a Index,
-    names: &'a FileNames,
+    /// The names of the file; inside a block, with the `use`s of the blocks around it (`block_enter`).
+    names: Rc<FileNames>,
     loc: Locator<'a>,
     out: &'o mut Vec<Diagnostic>,
     /// `use std::strings` -> `strings`: the std modules this file imports, by the name it uses.
@@ -701,6 +702,8 @@ struct Checker<'c, 'a, 'o> {
     macro_locs: Vec<SourceLocation>,
     /// The function's type parameters and their bounds (impl and method `<T: ..>` and `where` clauses).
     generics: HashMap<String, Vec<String>>,
+    /// For each block being walked, the names in scope outside it when the block has `use`s of its own.
+    outer_names: Vec<Option<Rc<FileNames>>>,
 }
 
 impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
@@ -726,6 +729,7 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
             skip: HashSet::new(),
             macro_locs: Vec::new(),
             generics: HashMap::new(),
+            outer_names: Vec::new(),
         }
     }
 
@@ -1613,6 +1617,19 @@ fn may_be_callable(t: &Type) -> bool {
 }
 
 impl Visitor for Checker<'_, '_, '_> {
+    /// A block's own `use`s count from the block's start to its end, in the blocks inside it too.
+    fn block_enter(&mut self, stmts: &[&Statement<'_>]) {
+        let inner = self.cx.names.with_block(stmts).map(Rc::new);
+        self.outer_names
+            .push(inner.map(|n| std::mem::replace(&mut self.cx.names, n)));
+    }
+
+    fn block_exit(&mut self) {
+        if let Some(Some(outer)) = self.outer_names.pop() {
+            self.cx.names = outer;
+        }
+    }
+
     fn expr(&mut self, e: &Expression<'_>) {
         self.list_use_in_expr(e);
         match e {

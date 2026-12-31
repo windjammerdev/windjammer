@@ -94,6 +94,7 @@ fn note_unserved(
 /// First registry-unsupported feature used by the program, if any.
 /// `crate_fn`: does the crate host serve this `crate::function` path (ADR-0031).
 /// `std_fn`: does the interpreter implement this `std::module::function` path.
+/// `in_reach`: the functions a call written so reaches in that module without a named import (`Interpreter::functions_in_reach`).
 /// `surface`: what the declared `.wji` surface of a crate says of a name (`crate`, `name`).
 /// `deferred`: an `extern fn` or a Rust crate function nothing serves is recorded there (once per name, at its first call site)
 /// instead of refusing the program: one panel that draws with a crate must not stop every test of its package. It feeds only the
@@ -106,6 +107,7 @@ pub(crate) fn check(
     crate_fn: &dyn Fn(&str) -> bool,
     bridged: &dyn Fn(&str) -> bool,
     std_fn: &dyn Fn(&str) -> bool,
+    in_reach: &dyn Fn(DefId, &str) -> Vec<String>,
     surface: &dyn Fn(&str, &str) -> Surface,
     deferred: &mut Vec<Unserved>,
 ) -> Result<(), RuntimeError> {
@@ -128,13 +130,20 @@ pub(crate) fn check(
                 if !call.callee.contains("::") && super::intrinsics::Intrinsic::from_call_name(&call.callee).is_some() {
                     continue;
                 }
+                // the resolver cannot know what the glob of a crate brings in, nor which of two globs has the name; the
+                // functions the call can run decide
+                let reached = in_reach(call.module, &call.callee);
+                if matches!(&reached[..], [one] if crate_fn(one) || std_fn(one)) {
+                    continue;
+                }
+                if reached.len() > 1 && reached.iter().any(|p| crate_fn(p)) {
+                    return Err(at("deps.rust_crate", super::call::ambiguous_globs(&call.callee, &reached)));
+                }
                 let head = path.split("::").next().unwrap_or("");
                 if rust_crates.iter().any(|c| c == head) {
                     // name the call (`strsim::levenshtein`), not only the import (`strsim`): ADR-0026
                     let called = match call.callee.split_once("::") {
                         Some((_, rest)) if !path.ends_with(&format!("::{rest}")) => format!("{}::{}", path, rest),
-                        // `use vs::deep::low as seven`: the import names the function itself
-                        _ if !call.callee.contains("::") && !crate_fn(path) && !path.ends_with(&format!("::{}", call.callee)) => format!("{}::{}", path, call.callee),
                         _ => path.clone(),
                     };
                     // ADR-0031: a function the crate host serves runs interpreted
@@ -181,8 +190,10 @@ pub(crate) fn check(
     // records it (`fn_refs`) the way it records a call, and it is judged by the same rule, so a program that only passes
     // the extern along still gets the compiled path.
     for r in &resolved.fn_refs {
-        if resolved.collected.defs.get(r.def).kind == DefKind::ExternFn {
-            note_unserved(resolved, r.def, r.location.as_ref(), bridged, deferred);
+        if let Res::Def(d) = r.res {
+            if resolved.collected.defs.get(d).kind == DefKind::ExternFn {
+                note_unserved(resolved, d, r.location.as_ref(), bridged, deferred);
+            }
         }
     }
     Ok(())
