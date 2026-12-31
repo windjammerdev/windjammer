@@ -25,6 +25,13 @@ pub struct Unmodelled {
     /// signature, an argument at a generic or alias-typed formal, a struct literal field of an unknown struct, a
     /// value passed to an unknown method. Their classes (and the parts of those classes) are not published.
     pub opaque: Vec<ConstraintVar>,
+    /// NUM-TUPLE: `t.0` on a value whose type the walk cannot read from a declaration, as (the value, the field
+    /// read). The read is field `i` of the value's class; it is modeled only when that class is a tuple the walk
+    /// built or matched (`tuple_values`), otherwise (a tuple struct of another module) it is held like an unknown
+    /// field.
+    pub tuple_projections: Vec<(ConstraintVar, ConstraintVar)>,
+    /// Values that are tuples by construction: a tuple literal `(a, b)` or a tuple pattern `(x, y)`.
+    pub tuple_values: Vec<ConstraintVar>,
 }
 
 impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
@@ -33,7 +40,6 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         self.emit_read_field_ref(object, expr);
         let obj_var = self.walk_expression(object);
         let field_var = self.cs.fresh_var();
-        let _ = obj_var;
         let fields = self.struct_field_types.unwrap_or_else(|| empty_struct_field_types());
         match crate::ir::expr_static_type::declared_type_of(expr, &self.analyzed.decl, fields)
             .or_else(|| self.local_struct_field_type(object, expr, fields))
@@ -52,7 +58,32 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 );
                 emit_numeric_class_constraint(&mut self.cs, field_var, &base);
             }
-            None => self.numeric_unmodelled.unknown_fields.push(field_var),
+            None => match expr {
+                // `p.0` of a value with no declared type (a local bound to a list of tuple literals, its element):
+                // field 0 of the value's class, so a width a use fixes on the read reaches the tuple literal's
+                // field, and the reverse. A value of a declared type keeps the declared path above.
+                Expression::FieldAccess { field, .. }
+                    if field.parse::<u8>().is_ok() && self.static_type(object).is_none() =>
+                {
+                    let i = field.parse::<u8>().expect("checked above");
+                    self.cs.add_because(
+                        Constraint::HasPart(
+                            obj_var,
+                            crate::ir::constraints::Part::Field(i),
+                            field_var,
+                        ),
+                        origin(
+                            "NUM-TUPLE",
+                            format!("`.{}` reads field {} of the tuple", field, i),
+                            &expr.location(),
+                        ),
+                    );
+                    self.numeric_unmodelled
+                        .tuple_projections
+                        .push((obj_var, field_var));
+                }
+                _ => self.numeric_unmodelled.unknown_fields.push(field_var),
+            },
         }
         field_var
     }

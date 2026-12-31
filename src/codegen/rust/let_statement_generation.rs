@@ -112,6 +112,13 @@ impl<'ast> CodeGenerator<'ast> {
         Some(base)
     }
 
+    /// `let all = items`: the binding takes the type of the value it names, which rustc already knows (the element
+    /// widths the solver fixed at that value's own initializer included). A written ascription could only restate it,
+    /// or contradict it when it is rebuilt from defaults (`Vec<i64>` for `vec![1_u64]`).
+    fn let_value_is_binding_copy(value: &Expression<'ast>) -> bool {
+        matches!(value, Expression::Identifier { .. })
+    }
+
     /// A collection `let` ascription is emitted only for concrete types whose names resolve in this file.
     fn collection_ascription_is_valid(&self, ty: &Type) -> bool {
         !crate::codegen::rust::types::type_contains_unbound_generic_param(ty) && self.type_names_are_in_file_scope(ty)
@@ -733,7 +740,9 @@ impl<'ast> CodeGenerator<'ast> {
                     value,
                     Expression::MethodCall { .. } | Expression::MacroInvocation { .. }
                 );
-                let needs_collection_ascription_sv = !type_inferred_from_context && !self.let_value_is_scalar(value)
+                let needs_collection_ascription_sv = !type_inferred_from_context
+                    && !self.let_value_is_scalar(value)
+                    && !Self::let_value_is_binding_copy(value)
                     && var_name.is_some_and(|vn| {
                         self.local_var_types.get(vn).is_some_and(|ty| {
                             matches!(ty, Type::Vec(_) | Type::Parameterized(_, _))
@@ -1154,12 +1163,13 @@ impl<'ast> CodeGenerator<'ast> {
             } else {
                 // E0282: Emit type ascription for collection types inferred from
                 // forward-scanned .push()/.insert() usage
-                let needs_collection_ascription = var_name.is_some_and(|vn| {
-                    self.local_var_types.get(vn).is_some_and(|ty| {
-                        matches!(ty, Type::Vec(_) | Type::Parameterized(_, _))
-                            && self.collection_ascription_is_valid(ty)
-                    })
-                });
+                let needs_collection_ascription = !Self::let_value_is_binding_copy(value)
+                    && var_name.is_some_and(|vn| {
+                        self.local_var_types.get(vn).is_some_and(|ty| {
+                            matches!(ty, Type::Vec(_) | Type::Parameterized(_, _))
+                                && self.collection_ascription_is_valid(ty)
+                        })
+                    });
                 let ascription_start = output.len(); if needs_collection_ascription {
                     let vn = var_name.unwrap();
                     let ty = self.local_var_types.get(vn).unwrap().clone();
