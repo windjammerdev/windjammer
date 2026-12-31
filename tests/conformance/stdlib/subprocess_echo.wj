@@ -1,5 +1,5 @@
 // Conformance Test: std::subprocess (Rust backend)
-//
+// allow: process=echo
 // EXPECTED OUTPUT:
 // [subprocess_echo] hello
 // [subprocess_all] PASSED

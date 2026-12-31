@@ -4,10 +4,10 @@
 
 use crate::parser::*;
 
-use std::collections::HashMap;
 
 use super::stdlib_method_traits;
 use super::{Analyzer, OwnershipMode, SignatureRegistry};
+use crate::ir::local_scope::LocalCallees;
 
 mod field_move_queries;
 mod field_only_param_use;
@@ -391,6 +391,7 @@ impl<'ast> Analyzer<'ast> {
         param_name: &str,
         expr: &Expression,
         func: &FunctionDecl<'ast>,
+        locals: &LocalCallees,
         results: &mut Vec<(String, usize, bool, bool)>,
     ) {
         match expr {
@@ -400,16 +401,19 @@ impl<'ast> Analyzer<'ast> {
                 ..
             } => {
                 let is_bare = matches!(&**function, Expression::Identifier { .. });
+                // A plain call of a local binding (a closure, a parameter) calls that binding, never the registered
+                // function of the same name: the shared local-scope rule (`LocalCallees`), as the IR resolves it.
+                let calls_local = is_bare && locals.calls_local(expr);
                 for (i, (_name, arg)) in arguments.iter().enumerate() {
-                    if self.expr_is_identifier(arg, param_name) {
+                    if !calls_local && self.expr_is_identifier(arg, param_name) {
                         if let Some(func_name) = self.extract_function_name(function) {
                             results.push((func_name, i, false, is_bare));
                         }
                     }
                 }
-                self.collect_passthrough_from_expr(param_name, function, func, results);
+                self.collect_passthrough_from_expr(param_name, function, func, locals, results);
                 for (_name, arg) in arguments {
-                    self.collect_passthrough_from_expr(param_name, arg, func, results);
+                    self.collect_passthrough_from_expr(param_name, arg, func, locals, results);
                 }
             }
             Expression::MethodCall {
@@ -431,39 +435,39 @@ impl<'ast> Analyzer<'ast> {
                         results.push((method_key, i, is_self_field_call, false));
                     }
                 }
-                self.collect_passthrough_from_expr(param_name, object, func, results);
+                self.collect_passthrough_from_expr(param_name, object, func, locals, results);
                 for (_, arg) in arguments {
-                    self.collect_passthrough_from_expr(param_name, arg, func, results);
+                    self.collect_passthrough_from_expr(param_name, arg, func, locals, results);
                 }
             }
             Expression::TryOp { expr, .. } => {
-                self.collect_passthrough_from_expr(param_name, expr, func, results);
+                self.collect_passthrough_from_expr(param_name, expr, func, locals, results);
             }
             Expression::Block { statements, .. } => {
                 for stmt in statements {
-                    self.collect_passthrough_from_stmt(param_name, stmt, func, results);
+                    self.collect_passthrough_from_stmt(param_name, stmt, func, locals, results);
                 }
             }
             Expression::Unary { operand, .. } => {
-                self.collect_passthrough_from_expr(param_name, operand, func, results);
+                self.collect_passthrough_from_expr(param_name, operand, func, locals, results);
             }
             Expression::Cast { expr, .. } => {
-                self.collect_passthrough_from_expr(param_name, expr, func, results);
+                self.collect_passthrough_from_expr(param_name, expr, func, locals, results);
             }
             Expression::Binary { left, right, .. } => {
-                self.collect_passthrough_from_expr(param_name, left, func, results);
-                self.collect_passthrough_from_expr(param_name, right, func, results);
+                self.collect_passthrough_from_expr(param_name, left, func, locals, results);
+                self.collect_passthrough_from_expr(param_name, right, func, locals, results);
             }
             Expression::Index { object, index, .. } => {
-                self.collect_passthrough_from_expr(param_name, object, func, results);
-                self.collect_passthrough_from_expr(param_name, index, func, results);
+                self.collect_passthrough_from_expr(param_name, object, func, locals, results);
+                self.collect_passthrough_from_expr(param_name, index, func, locals, results);
             }
             Expression::FieldAccess { object, .. } => {
-                self.collect_passthrough_from_expr(param_name, object, func, results);
+                self.collect_passthrough_from_expr(param_name, object, func, locals, results);
             }
             Expression::Tuple { elements, .. } => {
                 for e in elements {
-                    self.collect_passthrough_from_expr(param_name, e, func, results);
+                    self.collect_passthrough_from_expr(param_name, e, func, locals, results);
                 }
             }
             Expression::MacroInvocation { name, args, .. } => {
@@ -489,14 +493,14 @@ impl<'ast> Analyzer<'ast> {
                         if self.expr_is_identifier(arg, param_name) {
                             results.push((name.clone(), i, false, true));
                         }
-                        self.collect_passthrough_from_expr(param_name, arg, func, results);
+                        self.collect_passthrough_from_expr(param_name, arg, func, locals, results);
                     }
                 } else {
                     for arg in args {
                         if self.expr_is_identifier(arg, param_name) {
                             results.push((name.clone(), 0, false, true));
                         }
-                        self.collect_passthrough_from_expr(param_name, arg, func, results);
+                        self.collect_passthrough_from_expr(param_name, arg, func, locals, results);
                     }
                 }
             }
