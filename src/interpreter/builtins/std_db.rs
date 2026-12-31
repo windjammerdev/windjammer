@@ -105,6 +105,84 @@ fn run(conn: &Conn, sql: &str, params: &[String]) -> Result<(Vec<Row>, i64), Str
     Ok((rows, changes))
 }
 
+/// The authorizer's state for one [`run_gated`]: the interpreter whose gate decides, and its denial, reported once
+/// SQLite has refused the statement.
+struct Gate<'a> {
+    it: &'a mut Interpreter,
+    denied: Option<crate::interpreter::error::Ctl>,
+}
+
+/// SQLite's authorizer while a statement of the program is prepared: a statement that opens another database file
+/// (`ATTACH`, `VACUUM INTO`) asks the run's capability gate for it, as `db::connect` does for its own
+/// (`sqlite_statement_use`, the rule the compiled runtime follows).
+unsafe extern "C" fn authorize(
+    data: *mut std::ffi::c_void,
+    action: std::os::raw::c_int,
+    arg1: *const std::os::raw::c_char,
+    arg2: *const std::os::raw::c_char,
+    _: *const std::os::raw::c_char,
+    _: *const std::os::raw::c_char,
+) -> std::os::raw::c_int {
+    use crate::ir::effect_facts::scope_match::{sqlite_statement_use, SqlFileUse};
+    // SAFETY: `data` is the `Gate` that `run_gated` installed and removes before it goes out of scope; SQLite passes
+    // NUL-terminated strings or null, valid for the duration of the call.
+    let gate = unsafe { &mut *(data as *mut Gate) };
+    if gate.denied.is_some() {
+        return ffi::SQLITE_DENY;
+    }
+    let text = |p: *const std::os::raw::c_char| {
+        (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_string_lossy())
+    };
+    let (arg1, arg2) = (text(arg1), text(arg2));
+    match sqlite_statement_use(action, arg1.as_deref(), arg2.as_deref()) {
+        SqlFileUse::Free => ffi::SQLITE_OK,
+        SqlFileUse::Refused => ffi::SQLITE_DENY,
+        SqlFileUse::Write(file) => {
+            // SQLite opens a relative name against the process's directory, not the program's (`virtual_cwd.rs`)
+            let path = std::env::current_dir()
+                .map(|d| d.join(file))
+                .unwrap_or_else(|_| file.into());
+            match gate.it.cap_decide(
+                &crate::ir::effect_facts::EffectKind::FsWrite,
+                Some(&path.to_string_lossy()),
+            ) {
+                Ok(()) => ffi::SQLITE_OK,
+                Err(e) => {
+                    gate.denied = Some(e);
+                    ffi::SQLITE_DENY
+                }
+            }
+        }
+    }
+}
+
+/// [`run`] with the authorizer installed: a capability denial stops the program (`Err`), any other failure is the
+/// statement's error (`Ok(Err)`).
+fn run_gated(
+    it: &mut Interpreter,
+    v: &Value,
+    sql: &str,
+    params: &[String],
+) -> R<Result<(Vec<Row>, i64), String>> {
+    let conn = conn(v)?;
+    let mut gate = Gate { it, denied: None };
+    // SAFETY: a live handle; the authorizer reads `gate` only during `run` below and is removed before `gate` is dropped.
+    unsafe {
+        ffi::sqlite3_set_authorizer(
+            conn.0,
+            Some(authorize),
+            &mut gate as *mut Gate as *mut std::ffi::c_void,
+        )
+    };
+    let r = run(conn, sql, params);
+    // SAFETY: as above; no callback afterwards.
+    unsafe { ffi::sqlite3_set_authorizer(conn.0, None, std::ptr::null_mut()) };
+    match gate.denied {
+        Some(e) => Err(e),
+        None => Ok(r),
+    }
+}
+
 fn step_all(db: *mut ffi::sqlite3, stmt: *mut ffi::sqlite3_stmt, params: &[String], next: &mut usize, rows: &mut Vec<Row>) -> Result<(), String> {
     // SAFETY: `stmt` is a live prepared statement of `db`; text is copied (SQLITE_TRANSIENT).
     unsafe {
@@ -167,14 +245,26 @@ fn res(r: Result<Value, String>) -> Value {
 pub fn register(r: &mut Registry) {
     r.type_name("Connection");
     r.type_name("Row");
-    r.func("db::connect", |_, a| Ok(res(open(&arg_str(&a, 0, "connect")?).map(|c| Value::Native(Rc::new(c))))));
+    r.func("db::connect", |_, a| {
+        Ok(res(
+            open(&arg_str(&a, 0, "connect")?).map(|c| Value::Native(Rc::new(c)))
+        ))
+    });
     r.native("Connection", "query", |it, v, a| {
         let (sql, ps) = (arg_str(&a, 0, "query")?, params(it, &a)?);
-        Ok(res(run(conn(v)?, &sql, &ps).map(|(rows, _)| Value::vec(rows.into_iter().map(|r| Value::Native(Rc::new(r))).collect()))))
+        Ok(res(run_gated(it, v, &sql, &ps)?.map(|(rows, _)| {
+            Value::vec(
+                rows.into_iter()
+                    .map(|r| Value::Native(Rc::new(r)))
+                    .collect(),
+            )
+        })))
     });
     r.native("Connection", "execute", |it, v, a| {
         let (sql, ps) = (arg_str(&a, 0, "execute")?, params(it, &a)?);
-        Ok(res(run(conn(v)?, &sql, &ps).map(|(_, n)| Value::Int(n as i128, IntTy::I64))))
+        Ok(res(
+            run_gated(it, v, &sql, &ps)?.map(|(_, n)| Value::Int(n as i128, IntTy::I64))
+        ))
     });
     r.native("Connection", "close", |_, _, _| Ok(Value::ok(Value::Unit)));
     r.native("Row", "get", |_, v, a| {

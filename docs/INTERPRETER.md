@@ -60,6 +60,8 @@ path.
 
 ## Projects
 
+Working directory. An interpreted run of a project (a `wj.toml` is found above the entry) starts with the manifest directory as its working directory, wherever `wj` was started and whether or not capabilities are enforced: `fs::current_dir()` reports it, and relative paths in file, `path::` and `db::connect` calls are opened there. The capability gate decides a relative path against that same directory. A project whose `wj.toml` sets `[run] working-directory = "launch"` keeps the directory `wj` was started from instead (the operating system's, never `PWD`); the gate then decides relative paths there, and `wj check` leaves relative path literals to that run-time decision (see the book's `wj.toml` reference). A lone file without a manifest keeps the process's directory, except that `wj test --interpret` gives a lone file its own directory when the process runs outside it. Compiled builds still use the process working directory; aligning them is separate design work.
+
 **One module system.** The interpreter loads a program with the compiler's own file walker and module paths
 (`module_system::sources`, the same walker behind the compiled build) and binds every `use` with the compiler's resolver
 (`resolve`, `DefId`s): nested modules, `mod.wj` with `pub mod`, directories without `mod.wj`, aliases, groups `{a, b}`, globs,

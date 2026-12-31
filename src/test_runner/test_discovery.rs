@@ -220,4 +220,43 @@ mod tests {
         assert_eq!(d.errors.len(), 1);
         assert!(d.error_summary().contains("bad_test.wj"));
     }
+
+    #[test]
+    fn a_file_counts_by_its_tests() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        write(
+            tmp.path(),
+            "a_test.wj",
+            "fn test_one() {}\nfn test_two() {}\n",
+        );
+        write(tmp.path(), "b_test.wj", "fn helper() {}\n");
+        write(tmp.path(), "c.wj", "@test\nfn three() {}\n");
+        let d = discover(tmp.path()).unwrap();
+        assert_eq!(
+            (d.files.len(), d.test_count()),
+            (2, 3),
+            "a test file without a test is no test file"
+        );
+        assert!(d.errors.is_empty());
+    }
+
+    #[test]
+    fn a_test_file_that_does_not_parse_is_an_error_and_an_unrelated_one_is_not() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        write(tmp.path(), "broken_test.wj", "fn (\n");
+        write(tmp.path(), "draft.wj", "fn (\n");
+        let d = discover(tmp.path()).unwrap();
+        let failed: Vec<PathBuf> = d.errors.iter().map(|e| e.path.clone()).collect();
+        assert_eq!(failed, [tmp.path().join("broken_test.wj")]);
+    }
+
+    #[test]
+    fn a_path_derived_module_name_is_an_identifier() {
+        let root = Path::new("/p");
+        let names = assign_module_names(
+            &[root.join("a-b/my_test.wj"), root.join("2 c/my_test.wj")],
+            root,
+        );
+        assert_eq!(names, vec!["a_b__my_test", "_2_c__my_test"]);
+    }
 }

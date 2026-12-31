@@ -1,0 +1,2 @@
+### Added
+- **`[run] working-directory = "launch"` in `wj.toml`.** An interpreted project run then resolves relative paths against the directory it was started from instead of the manifest directory, and `wj check` leaves relative path literals to the run-time capability check. The repository's scripts use it, so `scripts/wj`, `scripts/results` and `scripts/book` tools read and write where they are launched, with or without `PWD`.
