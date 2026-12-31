@@ -6,7 +6,7 @@
 
 use crate::parser::{Expression, Literal, OwnershipHint, Type, UnaryOp};
 
-use super::{operators, CodeGenerator};
+use super::{operators, type_classification_utilities, CodeGenerator};
 
 impl<'ast> CodeGenerator<'ast> {
     /// Generate code for cast expression (expr as Type)
@@ -15,6 +15,7 @@ impl<'ast> CodeGenerator<'ast> {
         &mut self,
         expr: &Expression<'ast>,
         type_: &Type,
+        wrapping: bool,
     ) -> String {
         // collapse `(e as i32|i64) as usize` → `e as usize`.
         // Terrain / frame_analysis wrote mid-width truncations; a single `as usize`
@@ -23,11 +24,12 @@ impl<'ast> CodeGenerator<'ast> {
             if let Expression::Cast {
                 expr: inner,
                 type_: mid,
+                wrapping: false,
                 ..
             } = expr
             {
                 if Self::cast_target_is_i32(mid) || Self::cast_target_is_i64(mid) {
-                    return self.generate_cast(inner, type_);
+                    return self.generate_cast(inner, type_, wrapping);
                 }
             }
         }
@@ -39,6 +41,9 @@ impl<'ast> CodeGenerator<'ast> {
         // force `3_u64` inside the division.
         let prev_call_arg = self.call_arg_expected_type.take();
         let prev_assign_int = self.assignment_int_target_type.take();
+        // Same for a float argument or assignment target: `f(((k + 5) % 1000) as f64)` must
+        // not cast `k + 5` to `f64` inside the integer remainder (E0277 `f64 % i64`).
+        let prev_assign_float = self.assignment_float_target_type.take();
         let prev_in_struct_field = self.in_struct_literal_field;
         self.in_struct_literal_field = false;
         // The cast applies to the WHOLE operand: an index-position `usize` expectation belongs to the
@@ -75,6 +80,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         self.call_arg_expected_type = prev_call_arg;
         self.assignment_int_target_type = prev_assign_int;
+        self.assignment_float_target_type = prev_assign_float;
         self.in_struct_literal_field = prev_in_struct_field;
         self.in_index_context = prev_in_index;
         // Copy cast targets must not keep a stale shared borrow on the operand
@@ -118,6 +124,17 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         let type_str = self.type_to_rust(type_);
+        // `wrapping_as` takes integers only. Rust's `as` takes a float, a `bool` and a `char` too, so where the
+        // operand's type is not known here, `| 0` has rustc refuse those; an integer it leaves as it is.
+        let is_integer = |t: Type| match t {
+            Type::Reference(t) | Type::MutableReference(t) => {
+                type_classification_utilities::is_integer_type(&t)
+            }
+            t => type_classification_utilities::is_integer_type(&t),
+        };
+        if wrapping && !self.infer_expression_type(expr).is_some_and(is_integer) {
+            expr_str = format!("({expr_str} | 0)");
+        }
         let cast = format!("{} as {}", expr_str, type_str);
         crate::codegen::rust::expression_utilities::sanitize_cast_trailing_clone(&cast)
     }

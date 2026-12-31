@@ -16,6 +16,7 @@ pub(crate) mod module_resolution;
 pub mod project;
 pub mod script_modules;
 pub mod sources;
+pub mod std_names;
 
 pub use generated_header::{is_generated_mod_rs, GENERATED_LIB_RS_HEADER, GENERATED_MOD_RS_HEADER};
 pub use module_graph::{discover_nested_modules, Module, ModuleTree};

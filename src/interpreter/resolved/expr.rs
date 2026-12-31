@@ -10,7 +10,7 @@ use super::fast::{self, Cond, Operand};
 use super::island::{self, Island};
 use super::typed::{self, small, unbox, I};
 use super::{Code, CompiledFn};
-use crate::interpreter::engine::{FuncDef, Interpreter};
+use crate::interpreter::engine::{FuncDef, Import, Interpreter};
 use crate::interpreter::eval_expr::lead_loc;
 use crate::interpreter::error::{semantic, unsupported, R};
 use crate::interpreter::int::IntTy;
@@ -263,7 +263,12 @@ pub(super) fn expr(cx: &mut Cx, e: E) -> Option<X> {
                 }
             }
         }
-        Expression::Cast { expr: inner, type_, location } => cast(cx, inner, type_, location.as_ref())?,
+        Expression::Cast {
+            expr: inner,
+            type_,
+            wrapping,
+            location,
+        } => cast(cx, inner, type_, *wrapping, location.as_ref())?,
         Expression::Index { object, index, .. } => {
             let (o, i) = (expr_eval(cx, object)?.code(), expr_eval(cx, index)?.code());
             let loc = lead_loc(e);
@@ -313,7 +318,7 @@ pub(super) fn expr(cx: &mut Cx, e: E) -> Option<X> {
         }
         Expression::Array { elements, .. } => {
             let cs = evals(cx, elements.iter().copied())?;
-            X::V(Box::new(move |it, b| Ok(Value::vec(run_all(it, b, &cs)?))))
+            X::V(Box::new(move |it, b| Ok(Value::list(run_all(it, b, &cs)?))))
         }
         Expression::Range { start, end, inclusive, .. } => {
             let (s, en) = (expr_eval(cx, start)?.code(), expr_eval(cx, end)?.code());
@@ -383,7 +388,14 @@ pub(super) fn range_code(s: Code, en: Code, inclusive: bool) -> Code {
 }
 
 /// `e as T`: a `small` integer target is typed (`cast` always yields that width or fails).
-fn cast(cx: &mut Cx, inner: E, ty: &'static Type, loc: Loc) -> Option<X> {
+fn cast(cx: &mut Cx, inner: E, ty: &'static Type, wrapping: bool, loc: Loc) -> Option<X> {
+    let of = move |it: &Interpreter, v| {
+        if wrapping {
+            it.wrapping_cast(v, ty)
+        } else {
+            it.cast(v, ty)
+        }
+    };
     let target = IntTy::from_type(ty).filter(|t| small(*t));
     Some(match (expr_eval(cx, inner)?, target) {
         (X::I(i, _), Some(t)) => X::I(
@@ -400,7 +412,7 @@ fn cast(cx: &mut Cx, inner: E, ty: &'static Type, loc: Loc) -> Option<X> {
                 I::Code(Box::new(move |it, b| {
                     let x = v(it, b)?;
                     it.mark(loc);
-                    unbox(it.cast(x, ty)?, t)
+                    unbox(of(it, x)?, t)
                 })),
                 t,
             )
@@ -410,7 +422,7 @@ fn cast(cx: &mut Cx, inner: E, ty: &'static Type, loc: Loc) -> Option<X> {
             X::V(Box::new(move |it, b| {
                 let x = v(it, b)?;
                 it.mark(loc);
-                it.cast(x, ty)
+                of(it, x)
             }))
         }
     })
@@ -447,8 +459,10 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
             strip_refs(it.call_value(&f, args)?)
         })));
     }
-    // a module function (shadows intrinsics, as in the walker)
-    if let Some(f) = cx.it.modules[cx.module].funcs.get(name.as_str()).cloned() {
+    // a module function (shadows intrinsics, as in the walker), or one a `use` brought in from another module
+    let own = cx.it.modules[cx.module].funcs.get(name.as_str()).cloned();
+    let imported = own.is_none();
+    if let Some(f) = own.or_else(|| imported_fn(cx, name)) {
         // a parameter the callee mutates gets the place its argument resolves to (`place::arg`), as `eval_args` does
         let mutated = cx.it.param_mutation(&f);
         let places = mutated.iter().any(|m| *m);
@@ -500,13 +514,17 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
         if places {
             cx.it.fast.placeargs += 1;
         }
+        if imported {
+            cx.it.fast.importcall += 1;
+        }
         let ret = f.ret.and_then(IntTy::from_type).filter(|t| small(*t) && !f.is_async && !f.is_extern);
         let widths = args.iter().map(|a| if let X::I(_, u) = a { Some(*u) } else { None }).collect();
         let site = Rc::new(Site { f, args, widths, target: std::cell::OnceCell::new() });
-        // `WJ_JIT_INLINE_STEP`: a recorded call is registered with its site, so machine code calls (or inlines)
+        // `WJ_JIT_INLINE_PURE` / `_STEP`: a recorded call is registered with its site, so machine code calls (or inlines)
         // exactly the function this closure calls (`osr::CallReg`); a small-integer result included (a pure helper,
         // `jit/inline_pure.rs`; the statement consumers require no return value)
-        if cx.it.jit_inline_step && cx.recording() {
+        // (an imported one is not registered: machine code reads a callee's body with the loop's own module)
+        if (cx.it.jit_inline_pure || cx.it.jit_inline_step) && cx.recording() && !imported {
             cx.reg.record_call(e, super::osr::CallReg { site: site.clone(), loc });
         }
         return Some(match ret {
@@ -552,6 +570,59 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
         }
         Ok(Value::Unit)
     })))
+}
+
+/// The function a call of `name` (`f`, `part::f`) reaches through the module's `use` declarations and child modules
+/// (`call.rs::resolve_in`: own function, constant, import, at every module on the way), found once instead of at every
+/// call. `None` leaves the call to the walker: a name that is something else, `drop`, or a run under `--hot`, where a
+/// reload replaces the functions of one file while the callers in another stay compiled.
+/// Soundness: `docs/design/interp-soundness/compiled-calls.md`.
+fn imported_fn(cx: &Cx, name: &str) -> Option<Rc<FuncDef>> {
+    let it = &*cx.it;
+    // a program with two types of one name: the walker looks a name up by its type key (`type_key`), a single name too
+    if name == "drop" || it.hot.is_some() || it.fast_off("importcall") || !it.dup_types.is_empty() {
+        return None;
+    }
+    let (mut module, mut name) = (cx.module, name);
+    // a chain of re-exports is short; a longer walk is a cycle, which the walker reports
+    for _ in 0..16 {
+        // `part::f`: through the modules of the program only (a type of that name is the walker's to decide)
+        while let Some((first, rest)) = name.split_once("::") {
+            if it.type_aliases.contains_key(first)
+                || it.structs.contains_key(first)
+                || it.enums.contains_key(first)
+            {
+                return None;
+            }
+            module = match first {
+                "crate" => it.crate_root_module(module),
+                "self" | "Self" | "super" => return None,
+                _ => match (
+                    it.modules[module].children.get(first),
+                    it.modules[module].imports.get(first),
+                ) {
+                    (Some(m), _) | (None, Some(Import::Module(m) | Import::Both(m, _, _))) => *m,
+                    _ => return None,
+                },
+            };
+            name = rest;
+        }
+        let m = &it.modules[module];
+        if it.type_aliases.contains_key(name) {
+            return None;
+        }
+        if let Some(f) = m.funcs.get(name) {
+            return Some(f.clone());
+        }
+        if m.consts.contains_key(name) {
+            return None;
+        }
+        (module, name) = match m.imports.get(name)? {
+            Import::Item(m, n) | Import::Both(_, m, n) => (*m, n.as_str()),
+            Import::Module(_) | Import::Std(_) | Import::Variant(..) => return None,
+        };
+    }
+    None
 }
 
 /// `Vec<f64>`, `Vec<float>`, `Vec<int>` and the other integer widths: the parameter types `retag_arg` serves.

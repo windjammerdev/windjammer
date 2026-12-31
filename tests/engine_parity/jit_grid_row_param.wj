@@ -1,0 +1,38 @@
+// A row lent for writing (`edit`) beside a copy of the grid that holds it: the copy is taken before the call (lending the
+// row and the grid itself to one call is WJ0219), so the callee's reads of its grid never see the stores through the row.
+fn mix(edit row: Vec<int>, m: Vec<Vec<int>>) -> int {
+    let mut m = m
+    let mut s = 0
+    let mut i = 0
+    while i < 60 {
+        s += m[0][i % 4]
+        row[i % 4] = row[i % 4] + i
+        m[1][i % 4] = s % 100
+        s += m[0][i % 4]
+        row.push(i)
+        i += 1
+    }
+    s
+}
+
+fn store(edit row: Vec<int>, m: Vec<Vec<int>>) -> int {
+    let mut m = m
+    let mut s = 0
+    let mut i = 0
+    while i < 60 {
+        s += m[0][i % 4]
+        row[i % 4] = row[i % 4] + i
+        m[1][i % 4] = s % 100
+        s += m[0][i % 4]
+        i += 1
+    }
+    s
+}
+
+fn main() {
+    let mut m: Vec<Vec<int>> = [[1, 2, 3, 4], [5, 6, 7, 8]]
+    let keep = m[0].clone()
+    println("${store(edit m[1], m)} ${m:?} ${keep:?}")
+    println("${store(edit m[0], m)} ${m:?} ${keep:?}")
+    println("${mix(edit m[0], m)} ${m:?} ${keep:?}")
+}

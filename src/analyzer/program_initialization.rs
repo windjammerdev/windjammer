@@ -214,19 +214,26 @@ fn build_stdlib_trait_definitions<'ast>(trait_definitions: &mut HashMap<String, 
         }
     };
 
-    // Register common operator traits
-    trait_definitions.insert("Add".to_string(), create_binary_op_trait("Add", "add"));
-    trait_definitions.insert("Sub".to_string(), create_binary_op_trait("Sub", "sub"));
-    trait_definitions.insert("Mul".to_string(), create_binary_op_trait("Mul", "mul"));
-    trait_definitions.insert("Div".to_string(), create_binary_op_trait("Div", "div"));
-    trait_definitions.insert("Rem".to_string(), create_binary_op_trait("Rem", "rem"));
+    // Keyed by the trait's path (`Analyzer::trait_key`): the bare name is a trait of the program
+    for (operator, method) in [
+        (DerivableTrait::Add, "add"),
+        (DerivableTrait::Sub, "sub"),
+        (DerivableTrait::Mul, "mul"),
+        (DerivableTrait::Div, "div"),
+        (DerivableTrait::Rem, "rem"),
+    ] {
+        trait_definitions.insert(
+            operator.rust_path().to_string(),
+            create_binary_op_trait(operator.rust_path(), method),
+        );
+    }
 
     // Register unary operator traits
     // Neg: -x
     trait_definitions.insert(
-        "Neg".to_string(),
+        DerivableTrait::Neg.rust_path().to_string(),
         TraitDecl {
-            name: "Neg".to_string(),
+            name: DerivableTrait::Neg.rust_path().to_string(),
             generics: vec![],
             supertraits: vec![],
             methods: vec![TraitMethod {
@@ -258,9 +265,9 @@ fn build_stdlib_trait_definitions<'ast>(trait_definitions: &mut HashMap<String, 
     // Rust std `Drop::drop(&mut self)` — Windjammer users write `fn drop(self)`; generated Rust
     // must match or rustc reports E0186/E0053. Not parsed from .wj, so register like operator traits.
     trait_definitions.insert(
-        "Drop".to_string(),
+        DerivableTrait::Drop.rust_path().to_string(),
         TraitDecl {
-            name: "Drop".to_string(),
+            name: DerivableTrait::Drop.rust_path().to_string(),
             generics: vec![],
             supertraits: vec![],
             methods: vec![TraitMethod {
@@ -288,12 +295,53 @@ fn build_stdlib_trait_definitions<'ast>(trait_definitions: &mut HashMap<String, 
 }
 
 impl<'ast> Analyzer<'ast> {
+    /// An analyzer of a file of the package whose trait names mean `names`.
+    pub(crate) fn with_trait_names(
+        mut self,
+        names: &Arc<crate::resolve::PackageTraitNames>,
+    ) -> Self {
+        self.package_trait_names = names.clone();
+        self
+    }
+
+    /// The trait names written from here on are those of `program`'s file.
+    pub(super) fn enter_file(&mut self, program: &Program<'_>) {
+        self.trait_names = self.package_trait_names.of(program);
+        self.trait_names_module.clear();
+    }
+
+    /// The trait of Rust's std that the trait name `written` means in the file being analyzed.
+    pub(super) fn builtin_trait(&self, written: &str) -> Option<DerivableTrait> {
+        self.trait_names.builtin(&self.trait_names_module, written)
+    }
+
+    /// The key of the trait `written` means in `trait_definitions` and `analyzed_trait_methods`: the path of a trait of
+    /// Rust's std, the bare name of any other.
+    pub(super) fn trait_key<'t>(&self, written: &'t str) -> &'t str {
+        match self.builtin_trait(written) {
+            Some(trait_) => trait_.rust_path(),
+            None => crate::type_classification::type_name_leaf(written),
+        }
+    }
+
+    /// The methods of the trait that `written`, the trait of an impl block, means.
+    pub(super) fn trait_methods(
+        &self,
+        written: &str,
+    ) -> Option<&HashMap<String, AnalyzedFunction<'ast>>> {
+        if let Some(trait_) = self.builtin_trait(written) {
+            return self.analyzed_trait_methods.get(trait_.rust_path());
+        }
+        self.analyzed_trait_methods
+            .get(written)
+            .or_else(|| self.analyzed_trait_methods.get(self.trait_key(written)))
+    }
+
     /// Analyze prelude traits that exist only in `trait_definitions` (no `trait Drop` in user source).
     fn hydrate_prelude_trait_method_signatures(&mut self) -> Result<(), String> {
-        const PRELUDE_TRAIT_KEYS: &[&str] = &["Drop"];
         let empty_registry = SignatureRegistry::new();
-        for &trait_key in PRELUDE_TRAIT_KEYS {
-            let Some(decl) = self.trait_definitions.get(trait_key).cloned() else {
+        for trait_ in [DerivableTrait::Drop] {
+            let Some(decl) = self.trait_definitions.get(trait_.rust_path()).cloned() else {
                 continue;
             };
             let mut to_add: Vec<(String, AnalyzedFunction<'ast>)> = Vec::new();

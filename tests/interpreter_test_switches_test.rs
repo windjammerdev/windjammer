@@ -42,7 +42,7 @@ struct Run {
 /// `wj test --interpret ARGS... PATH` with the interpreter switches' environment cleared, then `env` and the mutant `arm` set.
 fn wj_test(path: &Path, args: &[&str], env: &[(&str, &str)], arm: Arm) -> Run {
     let mut c = Command::new(WJ);
-    for v in ["WJ_JIT", "WJ_JIT_LOOP_HOT", "WJ_JIT_DEBUG", "WJ_JIT_INLINE_STEP", "WJ_FOR_MUT_LOWER"] {
+    for v in ["WJ_JIT", "WJ_JIT_LOOP_HOT", "WJ_JIT_DEBUG", "WJ_JIT_INLINE_PURE", "WJ_JIT_INLINE_STEP", "WJ_FOR_MUT_LOWER"] {
         c.env_remove(v);
     }
     arm.apply(&mut c);

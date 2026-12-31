@@ -13,7 +13,7 @@ fn main() {
     let u = t
     for i in 0..2 {
         s(edit t)
-        f(edit a)
+        let _ = f(edit a)
     }
     println("${a} ${c} ${r} ${t} ${u}")
 }

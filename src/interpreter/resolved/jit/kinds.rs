@@ -39,6 +39,8 @@ pub(crate) enum Class {
 pub(crate) enum Elem {
     Scalar(Ty),
     Struct(Shape),
+    /// A `Vec` whose first element is a scalar of this type (`v[i][j]`, `lower_grid.rs`).
+    Row(Ty),
     Unknown,
 }
 
@@ -129,7 +131,10 @@ pub(crate) fn class_of_is(v: &Value, c: &Class) -> bool {
                     (Some(t), Elem::Scalar(u)) => t == *u,
                     (Some(_), _) => false,
                     (None, Elem::Struct(sh)) => shape_is(&x, sh),
-                    (None, Elem::Unknown) => !matches!(x, Value::Struct(_)),
+                    (None, Elem::Row(t)) => row_elem(&x) == Some(*t),
+                    (None, Elem::Unknown) => {
+                        !matches!(x, Value::Struct(_)) && row_elem(&x).is_none()
+                    }
                     (None, Elem::Scalar(_)) => false,
                 },
             }
@@ -289,6 +294,14 @@ fn map_elem(m: &crate::interpreter::kmap::KMap) -> Elem {
     }
 }
 
+/// The scalar type of a vector's first element (`None`: not a vector, an empty one, or no scalar).
+fn row_elem(v: &Value) -> Option<Ty> {
+    match v {
+        Value::Vec(row) => row.get_value(0).and_then(|x| ty_of(&x)),
+        _ => None,
+    }
+}
+
 fn shape(v: &Value) -> Option<Shape> {
     match v {
         Value::Struct(s) => Some(shape_of(s, true)),
@@ -334,9 +347,10 @@ pub(crate) fn class_of(v: &Value) -> Class {
         Value::Map(m) if m.hashed => Class::Map(map_elem(m)),
         Value::Vec(items) => Class::Vec(match items.get_value(0) {
             None => Elem::Unknown,
-            Some(x) => match (ty_of(&x), shape(&x)) {
-                (Some(t), _) => Elem::Scalar(t),
-                (_, Some(s)) => Elem::Struct(s),
+            Some(x) => match (ty_of(&x), shape(&x), row_elem(&x)) {
+                (Some(t), ..) => Elem::Scalar(t),
+                (_, Some(s), _) => Elem::Struct(s),
+                (_, _, Some(t)) => Elem::Row(t),
                 _ => Elem::Unknown,
             },
         }),

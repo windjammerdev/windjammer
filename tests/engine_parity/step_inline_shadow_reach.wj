@@ -1,11 +1,11 @@
 // Shadow stores, condition 1: values defined before the callee's first state change and read after an exit inside
-// it (pushing the literal-initialized counter `r` and reading it back leaves machine code there): a local, a by-value formal and an argument temporary.
+// it (the vector starts with untyped literals, so pushing a typed value and reading it back leaves machine code there): a local, a by-value formal and an argument temporary.
 fn step(edit xs: Vec<int>, k: int, t: int) {
     let base = k * 10 + t
     let mut w = t % 5
     let mut r = 0
     while r < 2 {
-        xs.push(r)
+        xs.push(r + k)
         xs[0] = xs[0] + xs[xs.len() - 1]
         r += 1
     }
@@ -17,7 +17,7 @@ fn step(edit xs: Vec<int>, k: int, t: int) {
 }
 
 fn main() {
-    let mut xs: Vec<int> = [0, 0]
+    let mut xs = [0, 0]
     let mut i = 0
     while i < 30 {
         step(edit xs, i, i * 3 + 1)

@@ -305,8 +305,8 @@ impl MaterialPalette {
     }
 
     #[test]
-    fn ctor_arg_self_field_then_write_other_field_owns_self() {
-        // `Vox::new(self.scene); self.grid = 1` must be owned `self`.
+    fn ctor_arg_self_field_then_write_other_field_keeps_mut_self() {
+        // `Vox::new(self.scene); self.grid = 1` writes a field, so `&mut self` (SELF-MUT); the field read is cloned.
         let src = r#"
 pub struct Scene {
     pub label: string,
@@ -348,8 +348,8 @@ impl Demo {
             .expect("self ownership");
         assert_eq!(
             mode,
-            OwnershipMode::Owned,
-            "initialize must own self to move scene; got {mode:?}"
+            OwnershipMode::MutBorrowed,
+            "initialize writes self.grid, so it keeps &mut self; got {mode:?}"
         );
     }
 

@@ -9,7 +9,38 @@ use std::path::{Path, PathBuf};
 // The OS-specific file operations the compiler and the runtime share: ONE source, compiled into both.
 #[path = "../crates/windjammer-runtime/src/platform_core/mod.rs"]
 pub(crate) mod platform_core;
-pub use platform_core::sync_path;
+pub use platform_core::{has_path_separator, sync_path};
+
+/// Whether this build targets the browser (wasm32), where the host has no temporary directory to ask.
+#[cfg(target_arch = "wasm32")]
+pub const fn is_wasm32() -> bool {
+    true
+}
+
+/// Whether this build targets the browser (wasm32), where the host has no temporary directory to ask.
+#[cfg(not(target_arch = "wasm32"))]
+pub const fn is_wasm32() -> bool {
+    false
+}
+
+// ---- clock port ---------------------------------------------------------------------------------------------
+
+/// The clock port: origin of the monotonic clock, shared by the interpreter and the checker. The browser host
+/// (wasm32, ADR-0034) has no clock and always runs with deterministic time, so its epoch is never read.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type Epoch = std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Copy)]
+pub(crate) struct Epoch;
+#[cfg(target_arch = "wasm32")]
+impl Epoch {
+    pub(crate) fn now() -> Epoch {
+        Epoch
+    }
+    pub(crate) fn elapsed(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+}
 
 // ---- peak resident memory ---------------------------------------------------------------------------------------
 
@@ -133,6 +164,42 @@ pub fn extra_c_libraries() -> Vec<libloading::os::unix::Library> {
 #[cfg(all(unix, not(all(target_os = "linux", target_env = "gnu"))))]
 pub fn extra_c_libraries() -> Vec<libloading::os::unix::Library> {
     Vec::new()
+}
+
+/// The C libraries an `extern fn` symbol is looked up in: the process image, then `extra_c_libraries`. They are opened by
+/// `open` and stay open while the value lives, so an address `symbol` returns stays valid as long as the value does.
+#[cfg(unix)]
+pub struct CLibraries(Vec<libloading::os::unix::Library>);
+
+/// Windows has no C library lookup yet (docs/design/platform-boundary.md, follow-up): nothing is opened.
+#[cfg(not(unix))]
+pub struct CLibraries;
+
+#[cfg(unix)]
+impl CLibraries {
+    pub fn open() -> Self {
+        CLibraries(std::iter::once(libloading::os::unix::Library::this()).chain(extra_c_libraries()).collect())
+    }
+
+    /// The address of C symbol `name` in the first library that exports it.
+    pub fn symbol(&self, name: &str) -> Option<*const ()> {
+        self.0.iter().find_map(|lib| {
+            // SAFETY: only the address is taken; the caller calls it after checking the declared signature.
+            let p = *unsafe { lib.get::<*const ()>(name.as_bytes()) }.ok()?;
+            (!p.is_null()).then_some(p)
+        })
+    }
+}
+
+#[cfg(not(unix))]
+impl CLibraries {
+    pub fn open() -> Self {
+        CLibraries
+    }
+
+    pub fn symbol(&self, _name: &str) -> Option<*const ()> {
+        None
+    }
 }
 
 // ---- files ------------------------------------------------------------------------------------------------------
@@ -356,8 +423,33 @@ pub fn instructions_retired() -> Option<u64> {
     None
 }
 
+/// Put a child about to be spawned in its own process group, so a Ctrl-C meant for the parent does not reach it
+/// (on Windows also without a console window). Where the OS has no such notion this does nothing.
+#[cfg(unix)]
+pub fn detach_process_group(cmd: &mut std::process::Command) {
+    std::os::unix::process::CommandExt::process_group(cmd, 0);
+}
+
+#[cfg(windows)]
+pub fn detach_process_group(cmd: &mut std::process::Command) {
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::os::windows::process::CommandExt::creation_flags(
+        cmd,
+        CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+    );
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn detach_process_group(_cmd: &mut std::process::Command) {}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn is_wasm32_matches_the_build_target() {
+        assert_eq!(super::is_wasm32(), cfg!(target_arch = "wasm32"));
+    }
+
     use super::*;
 
     #[test]

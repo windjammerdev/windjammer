@@ -225,6 +225,23 @@ fn hash_iteration_in_codegen_paths_only_shrinks() {
 
 // --- self-tests -------------------------------------------------------------------------------
 
+/// Fields declared in `parent.rs` and iterated in `parent/child.rs` count (a module split must not blind the lint).
+/// Must-fail: in `measure_sources`, delete the line `extra.extend(names.iter().cloned());` inside the `while let` ancestor loop.
+#[test]
+fn selftest_lint_child_module_inherits_parent_hash_fields() {
+    let parent = "use std::collections::HashMap;\npub struct Reg {\n    pub entries: HashMap<String, u32>,\n}\n";
+    let child = "impl Reg {\n    fn dump(&self, out: &mut String) {\n        for (k, _) in &self.entries { out.push_str(k); }\n    }\n}\n";
+    let mut srcs: BTreeMap<String, String> = BTreeMap::new();
+    srcs.insert("src/analyzer/parent.rs".into(), parent.into());
+    srcs.insert("src/analyzer/parent/child.rs".into(), child.into());
+    srcs.insert("src/analyzer/parent/deep/leaf.rs".into(), child.into());
+    srcs.insert("src/analyzer/other/unrelated.rs".into(), child.into());
+    let got = hash_iteration_lint::measure_sources(&srcs);
+    assert_eq!(got.get("src/analyzer/parent/child.rs"), Some(&1), "{got:?}");
+    assert_eq!(got.get("src/analyzer/parent/deep/leaf.rs"), Some(&1), "{got:?}");
+    assert_eq!(got.get("src/analyzer/other/unrelated.rs"), None, "fields must not leak to unrelated modules: {got:?}");
+}
+
 #[test]
 fn selftest_divergence_detects_differing_output() {
     let a: BTreeMap<String, u64> = [("m.rs".to_string(), 1)].into();

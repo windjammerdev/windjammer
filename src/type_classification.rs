@@ -221,28 +221,6 @@ pub fn type_to_registry_base(ty: &crate::parser::ast::types::Type) -> Option<Str
     }
 }
 
-/// Returns true if the given `Type` is a stdlib container or wrapper.
-/// Used by mutation detection to decide whether known-mutating heuristics
-/// (like `push`, `insert`, `clear`) should apply even when a qualified
-/// registry lookup missed.
-pub fn is_stdlib_collection_or_wrapper(ty: &crate::parser::ast::types::Type) -> bool {
-    use crate::parser::ast::types::Type;
-    match ty {
-        Type::Reference(inner) | Type::MutableReference(inner) => {
-            is_stdlib_collection_or_wrapper(inner)
-        }
-        Type::Vec(_) | Type::Option(_) | Type::Result(_, _) | Type::String | Type::Array(_, _) => {
-            true
-        }
-        Type::Parameterized(name, _) | Type::Custom(name) => {
-            let base = name.split('<').next().unwrap_or(name);
-            let short = base.rsplit("::").next().unwrap_or(base);
-            is_stdlib_container(short)
-        }
-        _ => false,
-    }
-}
-
 /// Large collection types (high heap allocation cost, never Copy).
 pub fn is_large_collection(name: &str) -> bool {
     // Maps/sets (including IndexMap) — not Vec/medium collections.
@@ -283,6 +261,32 @@ pub const OWNED_STR_SLOT_CONTAINER_NAMES: &[&str] = &[
     "SlotMap",
     "ConcurrentMap",
 ];
+
+/// The name std itself uses for a type written by its full path (`std::collections::HashMap` is `HashMap`). Any other
+/// name comes back as it is: a path into the program names one of its own types, whatever its last segment.
+pub fn std_type_name(name: &str) -> &str {
+    if name.starts_with("std::") {
+        type_name_leaf(name)
+    } else {
+        name
+    }
+}
+
+/// The name by which tables of the program's own types know `name`: the last segment, except of a full std path, which
+/// names none of them (`std::map::Map` is not the program's `Map`).
+pub fn program_type_name(name: &str) -> &str {
+    if name.starts_with("std::") {
+        name
+    } else {
+        type_name_leaf(name)
+    }
+}
+
+/// Is `path` written like a type (`Foo`, `Foo::Bar`), or the full path of a type of std? A path into a module of the
+/// program starts with the module's name and is not one.
+pub fn is_type_path(path: &str) -> bool {
+    std_type_name(path).starts_with(|c: char| c.is_ascii_uppercase())
+}
 
 /// Leaf type name from a possibly qualified or generic type string.
 pub fn type_name_leaf(name: &str) -> &str {
@@ -557,73 +561,6 @@ pub fn is_language_level_payload_method(method: &str) -> bool {
 }
 
 // =============================================================================
-// Trait Classification
-// =============================================================================
-
-/// Operator traits that consume `self` (owned receiver).
-pub fn is_consuming_operator_trait(name: &str) -> bool {
-    let base = name.rsplit("::").next().unwrap_or(name);
-    matches!(
-        base,
-        "Add"
-            | "Sub"
-            | "Mul"
-            | "Div"
-            | "Rem"
-            | "Neg"
-            | "Not"
-            | "BitAnd"
-            | "BitOr"
-            | "BitXor"
-            | "Shl"
-            | "Shr"
-    )
-}
-
-/// Every `std::ops` operator trait: the consuming operators plus their compound-assignment forms.
-/// A bound, supertrait or impl naming one needs `use std::ops::<Trait>;` in generated Rust.
-pub fn is_std_ops_trait(name: &str) -> bool {
-    let base = name.rsplit("::").next().unwrap_or(name);
-    is_consuming_operator_trait(base)
-        || base
-            .strip_suffix("Assign")
-            .is_some_and(is_consuming_operator_trait)
-}
-
-/// Conversion traits that consume `self` (owned receiver).
-pub fn is_consuming_conversion_trait(name: &str) -> bool {
-    let base = name.rsplit("::").next().unwrap_or(name);
-    matches!(base, "Into" | "From" | "TryInto" | "TryFrom")
-}
-
-/// All traits where `self` should be owned (operators + conversions).
-pub fn is_owned_self_trait(name: &str) -> bool {
-    is_consuming_operator_trait(name) || is_consuming_conversion_trait(name)
-}
-
-/// Derive-style traits that use `&self` (borrowed receiver).
-pub fn is_ref_receiver_trait(name: &str) -> bool {
-    let base = name.rsplit("::").next().unwrap_or(name);
-    matches!(
-        base,
-        "Display"
-            | "Debug"
-            | "Hash"
-            | "PartialEq"
-            | "Eq"
-            | "PartialOrd"
-            | "Ord"
-            | "Clone"
-            | "Copy"
-            | "Default"
-            | "Iterator"
-            | "IntoIterator"
-            | "AsRef"
-            | "Deref"
-    )
-}
-
-// =============================================================================
 // Constructor / Factory Names
 // =============================================================================
 
@@ -755,30 +692,6 @@ mod tests {
             type_to_registry_base(&Type::Custom("Grid".into())),
             Some("Grid".into())
         );
-        assert!(is_stdlib_collection_or_wrapper(&Type::Vec(Box::new(
-            Type::Int
-        ))));
-        assert!(is_stdlib_collection_or_wrapper(&Type::Reference(Box::new(
-            Type::Vec(Box::new(Type::Int))
-        ))));
-        assert!(!is_stdlib_collection_or_wrapper(&Type::Custom(
-            "AppDeps".into()
-        )));
-    }
-
-    #[test]
-    fn test_trait_classification() {
-        assert!(is_consuming_operator_trait("Add"));
-        assert!(is_consuming_operator_trait("std::ops::Sub"));
-        assert!(!is_consuming_operator_trait("Display"));
-
-        assert!(is_ref_receiver_trait("Debug"));
-        assert!(is_ref_receiver_trait("Clone"));
-        assert!(!is_ref_receiver_trait("Add"));
-
-        assert!(is_owned_self_trait("Into"));
-        assert!(is_owned_self_trait("Add"));
-        assert!(!is_owned_self_trait("Display"));
     }
 
     #[test]
@@ -896,11 +809,6 @@ pub fn is_primitive_type_name(name: &str) -> bool {
 /// The associated type an operator trait declares as its result (`type Output = ..;`).
 pub fn is_operator_output_type(name: &str) -> bool {
     name == "Output"
-}
-
-/// A generic bound that is the `Clone` trait (`T: Clone`).
-pub fn is_clone_bound(bound: &str) -> bool {
-    bound == "Clone"
 }
 
 /// The `consts` module of `std::f32` / `std::f64`: it declares constants, so an import from it names a value.

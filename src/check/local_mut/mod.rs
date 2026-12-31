@@ -17,6 +17,7 @@ pub mod loop_copy;
 pub mod param_moved;
 pub mod receiver;
 mod types;
+pub mod unused_value;
 mod walk;
 
 use super::front::Parsed;
@@ -33,12 +34,31 @@ pub const CODE: &str = "WJ0051";
 /// `WJ0051` diagnostics for every file of one program.
 /// Also the `WJ0211` diagnostics (`param_moved.rs`): parameters that are changed and given away.
 /// Also the `WJ0212` diagnostics (`fn_value.rs`): a function that changes a parameter, reached through a value.
+/// Also the `WJ0003` diagnostics for a block that gives nothing and ends with a value (`unused_value.rs`).
 /// Also the `WJ0203` diagnostics (`receiver.rs`): the same facts and the same walk, with `self` as the watched binding.
 /// `root`: where the program's `wj.toml` is looked for.
-pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::program_analysis::ProgramAnalysis, root: Option<&std::path::Path>) -> Vec<Diagnostic> {
-    let files: Vec<facts::SourceFile<'_>> = parsed.iter().map(|p| facts::SourceFile { name: p.file.as_str(), text: p.text.as_str(), program: &p.program }).collect();
+pub fn run(
+    parsed: &[&Parsed],
+    tables: Arc<StdlibTables>,
+    session: &crate::program_analysis::ProgramAnalysis,
+    root: Option<&std::path::Path>,
+) -> Vec<Diagnostic> {
+    let files: Vec<facts::SourceFile<'_>> = parsed
+        .iter()
+        .map(|p| facts::SourceFile {
+            name: p.file.as_str(),
+            text: p.text.as_str(),
+            program: p.as_built(),
+        })
+        .collect();
     let mut facts = facts::Facts::build(&files, tables, session);
     let mut out = Vec::new();
+    // ADR-0026: what the Rust crates' signature surfaces declare their functions return
+    let crates = root
+        .and_then(crate::project_paths::manifest_path)
+        .and_then(|m| m.parent().map(std::path::Path::to_path_buf))
+        .map(|dir| crate::package::rust_surface::load(&dir, crate::package::Entry::Test))
+        .unwrap_or_default();
     param_moved::given_away(parsed, &mut facts);
     param_moved::run(parsed, &mut facts, &mut out);
     let copied: std::collections::HashSet<(String, Option<usize>)> = out
@@ -84,6 +104,7 @@ pub fn run(parsed: &[&Parsed], tables: Arc<StdlibTables>, session: &crate::progr
                 out.push(d);
             }
         }
+        unused_value::run(p, &facts, &crates, std::mem::take(&mut w.tails), &mut out);
     }
     fn_value::run(parsed, &facts, &mut out);
     receiver::run(parsed, &facts, root, &mut out);

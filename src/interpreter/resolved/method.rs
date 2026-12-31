@@ -15,20 +15,25 @@ use super::expr::{expr, expr_arg, X};
 use super::island::Island;
 use super::Code;
 use super::CompiledFn;
-use crate::interpreter::engine::{FuncDef, Interpreter};
 use crate::interpreter::builtins::{Kind, MethodImpl};
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
-use crate::interpreter::error::R;
+use crate::interpreter::engine::{FuncDef, Interpreter};
+use crate::interpreter::error::{semantic, R};
+use crate::interpreter::int::IntTy;
 use crate::interpreter::place::deref_value;
 use crate::interpreter::value::{Name, Place, Value};
-use crate::interpreter::int::IntTy;
 use crate::parser::{BinaryOp, Expression, Type, UnaryOp};
 use crate::source_map::Location;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+/// Resolves a field receiver to its place (`place::resolver`).
+type FieldPlace = Box<dyn Fn(&mut Interpreter, usize) -> R<Option<Place>>>;
 
 enum Recv {
     /// A (boxed) local: its walker slot is the place.
     Local(usize),
+    /// Fields of a local (`self.items`, `c.inner`): the place the walker resolves, read there.
+    Field(FieldPlace),
     /// A computed receiver (no place unless it evaluates to a reference).
     Value(Code),
 }
@@ -84,7 +89,13 @@ fn method_call_generic(
             cx.need_box(s);
             Recv::Local(s)
         }
-        // a field / index receiver is a place the walker resolves
+        e @ Expression::FieldAccess { .. }
+            if !cx.it.fast_off("fieldrecv") && field_of_local(cx, e) =>
+        {
+            cx.it.fast.fieldrecv += 1;
+            Recv::Field(Box::new(super::place::resolver(cx, e)?))
+        }
+        // any other field / index receiver is a place the walker resolves
         e if Interpreter::is_place_expr(e) => return None,
         e => Recv::Value(expr(cx, e)?.code()),
     };
@@ -96,7 +107,7 @@ fn method_call_generic(
         (_, false) => None,
         // a builtin map or set: no user method, so its arguments are only read (no box for a place argument)
         (Recv::Local(s), true) if cx.builtin_collection(*s) => None,
-        (Recv::Local(_), true) => {
+        (Recv::Local(_) | Recv::Field(_), true) => {
             // the receiver and place arguments may be taken by `&mut`: boxed. Other arguments the walker
             // only reads when none holds a closure or a call: they keep their slots
             let (places, reads): (Vec<E>, Vec<E>) = arguments
@@ -113,7 +124,10 @@ fn method_call_generic(
     };
     let args: Vec<X> = arguments
         .iter()
-        .map(|(_, a)| expr_arg(cx, Interpreter::edit_arg(a)))
+        .map(|(_, a)| {
+            let a = Interpreter::edit_arg(a);
+            expr_arg(cx, a).map(|x| stored(cx, a, x))
+        })
         .collect::<Option<_>>()?;
     let hint: Option<Type> = type_args.and_then(|t| t.first().cloned());
     let cache = SiteCache::default();
@@ -138,6 +152,15 @@ fn method_call_generic(
                     // the walker slot itself is the place: reading it again would give `v`
                     v => (Some(Place::of_slot(slot)), v),
                 }
+            }
+            Recv::Field(resolve) => {
+                let Some(p) = resolve(it, b)? else {
+                    return Err(semantic(
+                        "resolved engine: a field receiver resolved to no place",
+                    ));
+                };
+                let v = p.read()?;
+                (Some(p), v)
             }
             Recv::Value(c) => {
                 let v = c(it, b)?;
@@ -193,7 +216,8 @@ fn method_call_generic(
         }
         it.mark(loc);
         it.type_hint = hint.clone();
-        if method == "into" && hint.is_none() {
+        if matches!(method, "into" | "sum") && hint.is_none() {
+            // the declared type: which `From` impl for `into`, the float width for `sum` (walker: call.rs)
             it.type_hint = it.take_expected(whole);
         }
         match user {
@@ -206,6 +230,30 @@ fn method_call_generic(
             None => it.call_builtin_method(recv, place, method, vals),
         }
     })))
+}
+
+/// The std method argument `e` compiled to `x`, converted where the compiled program converts it
+/// (`compiled_facts.rs`, stored widths).
+pub(super) fn stored(cx: &mut Cx, e: E, x: X) -> X {
+    let Some(t) = cx.it.stored_width(cx.module, e) else {
+        return x;
+    };
+    let x = x.code();
+    X::V(Box::new(move |it, b| {
+        Ok(crate::interpreter::compiled_facts::convert_stored(
+            x(it, b)?,
+            t,
+        ))
+    }))
+}
+
+/// `a.b.c` whose root `a` is a local of the function: resolving it evaluates nothing but field reads.
+fn field_of_local(cx: &Cx, e: E) -> bool {
+    match e {
+        Expression::FieldAccess { object, .. } => field_of_local(cx, object),
+        Expression::Identifier { name, .. } => cx.local(name).is_some(),
+        _ => false,
+    }
 }
 
 /// Inline cache of a method call site: the user method found for the last receiver type, and its

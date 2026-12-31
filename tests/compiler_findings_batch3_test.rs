@@ -14,7 +14,7 @@
 //! program. Every test emits Rust for a small program and requires `rustc` to accept it.
 //!
 //! Numeric-width classes belong to the numeric solver (convergence C4) and ownership classes to the
-//! convergence stream: those tests are ratcheted in `.config/known-test-failures.txt`.
+//! convergence stream: those tests are ratcheted in `.config/known-test-failures.d`.
 
 use std::fs;
 use std::process::Command;

@@ -116,6 +116,15 @@ pub fn type_to_rust_mapped_with_aliases(
     }
 }
 
+/// A trait named by its full std path is spelled like any other std item; other names are printed as they are.
+fn trait_path(name: &str, map_custom: &dyn Fn(&str) -> String) -> String {
+    if name.starts_with("std::") {
+        map_custom(name)
+    } else {
+        name.to_string()
+    }
+}
+
 /// Like [`type_to_rust`], but applies `map_custom` to non-special `Custom` names and to
 /// `Parameterized` base names (after Signal/Box special cases) before `module.Type` → `module::Type`.
 pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) -> String {
@@ -150,7 +159,7 @@ pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) ->
             let dotted = format!("{}::{}", base, assoc_name).replace("::", ".");
             map_custom(&dotted).replace('.', "::")
         }
-        Type::TraitObject(trait_name) => format!("dyn {}", trait_name),
+        Type::TraitObject(trait_name) => format!("dyn {}", trait_path(trait_name, map_custom)),
         // `dyn Fn(int) -> int` / `impl FnMut(string)`: the parameters follow the function-pointer conventions
         Type::ClosureTrait { kind, params, return_type, dynamic } => {
             let as_pointer = Type::FunctionPointer { params: params.clone(), return_type: return_type.clone() };
@@ -163,7 +172,7 @@ pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) ->
             // As a bare type (param or return), use static dispatch: `impl Trait`.
             // Context-dependent dynamic dispatch is handled by the surrounding type
             // (Reference, Vec, Box, Option) which check for ImplTrait in their arms.
-            format!("impl {}", trait_name)
+            format!("impl {}", trait_path(trait_name, map_custom))
         }
         Type::Parameterized(base, args) => {
             // ADR-0004 `Task<T>` -> the runtime's task handle
@@ -182,7 +191,7 @@ pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) ->
             // Dynamic dispatch: Box<trait Foo> -> Box<dyn Foo>
             } else if base == "Box" && args.len() == 1 {
                 if let Type::ImplTrait(trait_name) = &args[0] {
-                    format!("Box<dyn {}>", trait_name)
+                    format!("Box<dyn {}>", trait_path(trait_name, map_custom))
                 } else if matches!(&args[0], Type::Custom(name) if name == "str") {
                     "Box<str>".to_string()
                 } else {
@@ -229,7 +238,7 @@ pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) ->
         Type::Option(inner) => {
             // Dynamic dispatch: Option<trait Foo> -> Option<Box<dyn Foo>>
             if let Type::ImplTrait(trait_name) = &**inner {
-                format!("Option<Box<dyn {}>>", trait_name)
+                format!("Option<Box<dyn {}>>", trait_path(trait_name, map_custom))
             } else {
                 format!(
                     "Option<{}>",
@@ -247,7 +256,7 @@ pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) ->
         Type::Vec(inner) => {
             // Dynamic dispatch: Vec<trait Foo> -> Vec<Box<dyn Foo>> (heterogeneous collection)
             if let Type::ImplTrait(trait_name) = &**inner {
-                format!("Vec<Box<dyn {}>>", trait_name)
+                format!("Vec<Box<dyn {}>>", trait_path(trait_name, map_custom))
             } else {
                 format!(
                     "Vec<{}>",
@@ -279,10 +288,10 @@ pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) ->
                 "&str".to_string()
             // Special case: &dyn Trait (don't box when already a reference)
             } else if let Type::TraitObject(trait_name) = &**inner {
-                format!("&dyn {}", trait_name)
+                format!("&dyn {}", trait_path(trait_name, map_custom))
             // Dynamic dispatch: &trait Foo -> &dyn Foo
             } else if let Type::ImplTrait(trait_name) = &**inner {
-                format!("&dyn {}", trait_name)
+                format!("&dyn {}", trait_path(trait_name, map_custom))
             } else {
                 format!("&{}", type_to_rust_mapped(inner, map_custom))
             }
@@ -290,10 +299,10 @@ pub fn type_to_rust_mapped(type_: &Type, map_custom: &dyn Fn(&str) -> String) ->
         Type::MutableReference(inner) => {
             // Special case: &mut dyn Trait (don't box when already a reference)
             if let Type::TraitObject(trait_name) = &**inner {
-                format!("&mut dyn {}", trait_name)
+                format!("&mut dyn {}", trait_path(trait_name, map_custom))
             // Dynamic dispatch: &mut trait Foo -> &mut dyn Foo
             } else if let Type::ImplTrait(trait_name) = &**inner {
-                format!("&mut dyn {}", trait_name)
+                format!("&mut dyn {}", trait_path(trait_name, map_custom))
             } else {
                 // FIXED: Don't convert &mut Vec<T> to &mut [T] - slices can't push/pop!
                 // Always preserve the exact inner type with &mut prefix

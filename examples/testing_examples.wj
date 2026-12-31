@@ -200,7 +200,7 @@ fn example_single_benchmark() {
     // Measure a single run
     let time = bench(|| {
         for i in 0..100 {
-            render_sprite(i, i);
+            let _ = render_sprite(i, i)
         }
     });
     

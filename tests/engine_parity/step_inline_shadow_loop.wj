@@ -5,7 +5,7 @@ fn walk(edit xs: Vec<int>, n: int) {
     let mut acc = 0
     let mut j = 0
     while j < n {
-        acc = acc + j * 2
+        acc = acc + j * n
         acc = acc % 1000
         xs.push(acc)
         xs[0] = xs[0] + xs[xs.len() - 1]
@@ -15,7 +15,7 @@ fn walk(edit xs: Vec<int>, n: int) {
 }
 
 fn main() {
-    let mut xs: Vec<int> = [0, 0]
+    let mut xs = [0, 0]
     let mut s = 0
     while s < 12 {
         walk(edit xs, s % 4 + 1)

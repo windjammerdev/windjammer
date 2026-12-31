@@ -21,8 +21,9 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Try leaf type name for cross-crate qualified types (e.g. "engine::bt::BehaviorTree" → "BehaviorTree")
+        // The leaf of a full std path (`std::collections::HashMap`) names std's type, not a type of the program.
         let leaf = receiver_type.rsplit("::").next().unwrap_or(receiver_type);
-        if leaf != receiver_type {
+        if leaf != receiver_type && !receiver_type.starts_with("std::") {
             if let Some(methods) = self.method_signatures_by_type.get(leaf) {
                 if let Some(sig) = methods.get(method_name) {
                     return Some(sig);
@@ -52,7 +53,10 @@ impl<'ast> CodeGenerator<'ast> {
         arg_count: usize,
     ) -> Option<crate::analyzer::FunctionSignature> {
         // A module-path receiver (`let r = store::Repo { .. }`) is its leaf type: methods register as `Repo::m`.
-        let leaf = receiver_type.rsplit_once("::").map(|(_, l)| l);
+        let leaf = receiver_type
+            .rsplit_once("::")
+            .map(|(_, l)| l)
+            .filter(|_| !receiver_type.starts_with("std::"));
         self.method_sig_exact(receiver_type, method, arg_count)
             .or_else(|| self.method_sig_exact(leaf?, method, arg_count))
     }

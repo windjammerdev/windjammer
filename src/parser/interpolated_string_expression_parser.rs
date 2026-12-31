@@ -60,6 +60,10 @@ impl Parser {
                         if tok_with_loc.token == crate::lexer::Token::Eof {
                             break;
                         }
+                        // Reported as any other lexical error is, at its own place in the file.
+                        if let crate::lexer::Token::Invalid(message) = &tok_with_loc.token {
+                            return Err(crate::parser_impl::lexical_error(message, &tok_with_loc));
+                        }
                         let mut tok_with_loc = tok_with_loc;
                         tok_with_loc.line = outer_line;
                         tok_with_loc.column +=

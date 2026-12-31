@@ -104,11 +104,11 @@ pub fn analyze(it: &mut Interpreter, f: &Rc<FuncDef>) -> (Vec<bool>, bool) {
                 || crate::parser::edit_marker::is_edit_parameter(p),
         );
     }
-    let self_mut = set.contains("self")
-        || f.params.first().map(|p| p.name == "self" && p.ownership == crate::parser::OwnershipHint::Mut).unwrap_or(false);
-    // a method that returns `self` (builder style) consumes it instead of borrowing
-    let returns_self = matches!(f.ret, Some(Type::Custom(n)) if n == "Self" || Some(n.as_str()) == f.self_ty.as_deref());
-    (out, self_mut && !returns_self)
+    // `self = value` changes the caller's value as `self.field = value` does: both compile to `&mut self`. A method that
+    // gives its receiver away (returns or stores `self`) compiles to an owned `self`, so its writes stay in its own copy.
+    // A receiver declared `&mut self` (a trait's contract) is always the caller's.
+    let writes = set.contains("self");
+    (out, super::receiver::declared_mut(it, f) || writes && !super::receiver::gives_self_away(it, f))
 }
 
 fn root(e: &'static Expression<'static>) -> Option<&'static str> {
@@ -156,7 +156,11 @@ fn scan_stmt(it: &mut Interpreter, module: usize, s: &'static Statement<'static>
         Statement::Assignment { target, value, compound_op, .. } => {
             match (target, compound_op) {
                 // a whole-value `=` changes no caller's value unless the name is `self`
-                (Expression::Identifier { .. }, None) => {}
+                (Expression::Identifier { name, .. }, None) => {
+                    if name == "self" {
+                        out.insert("self");
+                    }
+                }
                 _ => {
                     if let Some(r) = root(target) {
                         out.insert(r);
@@ -227,6 +231,18 @@ fn writes_receiver(it: &mut Interpreter, method: &str) -> bool {
     cands.iter().any(|g| it.self_mutation(g))
 }
 
+/// The method `object.method(..)` calls when the declarations fix the type of `object` and that type declares it.
+fn declared_method(
+    it: &Interpreter,
+    object: &'static Expression<'static>,
+    method: &str,
+) -> Option<Rc<FuncDef>> {
+    let ty = it
+        .receiver_types
+        .get(&(object as *const Expression<'static> as usize))?;
+    it.methods.get(&(ty.clone(), method.to_string())).cloned()
+}
+
 fn scan_expr(it: &mut Interpreter, module: usize, e: &'static Expression<'static>, out: &mut Muts) {
     match e {
         Expression::Literal { .. } | Expression::Identifier { .. } => {}
@@ -274,9 +290,19 @@ fn scan_expr(it: &mut Interpreter, module: usize, e: &'static Expression<'static
             for (_, a) in arguments {
                 scan_expr(it, module, a, out);
             }
+            let declared = declared_method(it, object, method);
             if arguments.iter().any(|(_, a)| root(a).is_some()) {
-                let cands: Vec<Rc<FuncDef>> = it.methods.iter().filter(|((_, m), _)| m == method).map(|(_, f)| f.clone()).collect();
-                let writes: Vec<Rc<Vec<bool>>> = cands.iter().map(|g| it.param_mutation(g)).collect();
+                let cands: Vec<Rc<FuncDef>> = match &declared {
+                    Some(f) => vec![f.clone()],
+                    None => it
+                        .methods
+                        .iter()
+                        .filter(|((_, m), _)| m == method)
+                        .map(|(_, f)| f.clone())
+                        .collect(),
+                };
+                let writes: Vec<Rc<Vec<bool>>> =
+                    cands.iter().map(|g| it.param_mutation(g)).collect();
                 for (i, (_, a)) in arguments.iter().enumerate() {
                     let writers = writes.iter().filter(|w| w.get(i) == Some(&true)).count();
                     if let Some(r) = root(a).filter(|_| writers > 0) {
@@ -287,7 +313,10 @@ fn scan_expr(it: &mut Interpreter, module: usize, e: &'static Expression<'static
                 }
             }
             if let Some(r) = root(object) {
-                let mutating = it.builtins.is_mutating_name(method) || writes_receiver(it, method);
+                let mutating = match &declared {
+                    Some(f) => it.self_mutation(f),
+                    None => it.builtins.is_mutating_name(method) || writes_receiver(it, method),
+                };
                 if mutating {
                     out.insert(r);
                 }

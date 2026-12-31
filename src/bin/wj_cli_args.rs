@@ -373,6 +373,13 @@ pub enum Commands {
         #[arg(short, long)]
         filter: Option<String>,
 
+        /// Run (or with --list, list) only the tests that reach the definition NAME through what they call or use
+        ///
+        /// NAME is a function, method, type, trait, constant or static, given by name (`area`), path suffix
+        /// (`Square::area`) or full path. Doctests are not test functions: they do not run with --reaching.
+        #[arg(long, value_name = "NAME", conflicts_with = "doc")]
+        reaching: Option<String>,
+
         /// Show output from passing tests
         #[arg(long)]
         nocapture: bool,
@@ -452,6 +459,12 @@ pub enum Commands {
         /// With --interpret: stop the run when one test runs longer than SECS seconds, naming the test and its file (exit status 124)
         #[arg(long, value_name = "SECS", requires = "interpret", value_parser = clap::value_parser!(u64).range(1..))]
         timeout: Option<u64>,
+        /// With --interpret: resource limits for each test `fuel=N,wall=SECS,output=BYTES,calls=N,mem=MB`; a test that exceeds one
+        /// fails with the limit's message, the other tests still run, and the run exits 124 at the end. `mem` is the growth of the
+        /// process's peak resident memory during the test: it can undercount after a larger earlier test, and never over-reports.
+        /// Limits force the tree-walking engine
+        #[arg(long, value_name = "LIMITS", requires = "interpret")]
+        limits: Option<String>,
         /// Re-run the tests on every source change
         #[arg(long)]
         watch: bool,
@@ -510,7 +523,7 @@ pub enum Commands {
         #[arg(value_name = "PATH")]
         path: PathBuf,
 
-        /// Bug oracle: `rustc-error E0308[:regex]`, `panic` (alias `crash`), `miscompile`, or `cmd '<shell>'` (exit 0 = bug present)
+        /// Bug oracle: `rustc-error E0308[:regex]`, `panic` (alias `crash`), `miscompile`, `engines-disagree` (interpreter and compiled build disagree), or `cmd '<shell>'` (exit 0 = bug present)
         #[arg(long, value_name = "SPEC")]
         oracle: String,
 
@@ -566,19 +579,35 @@ pub enum Commands {
         paths: Vec<PathBuf>,
     },
 
-    /// Migrate deprecated forms to Windjammer: surface syntax (`println!`, `vec![]`, `format!`, ...), the `mut` of changed locals (WJ0051), and `&mut` / `mut` parameters and arguments to `edit` (WJ0218, WJ0220); prints what needs a manual migration
+    /// Migrate deprecated forms to Windjammer: surface syntax (`println!`, `vec![]`, `format!`, ...), the `mut` of changed locals (WJ0051), and `&mut` / `mut` parameters and arguments to `edit` (WJ0218, WJ0220); prints what needs a manual migration; `--to VERSION` migrates code to a release
     Fix {
-        /// File or directory to rewrite in place
-        #[arg(value_name = "PATH")]
-        path: PathBuf,
+        /// File or directory to rewrite in place (with --to: default the current directory)
+        #[arg(value_name = "PATH", required_unless_present = "to")]
+        path: Option<PathBuf>,
 
         /// Do not write; exit non-zero if any file would change
-        #[arg(long)]
+        #[arg(long, conflicts_with = "to")]
         check: bool,
 
         /// Also migrate ```windjammer / ```wj code fences in .md files
-        #[arg(long)]
+        #[arg(long, conflicts_with = "to")]
         docs: bool,
+
+        /// Migrate to release VERSION: apply the rule files `migrations/to-X.Y.Z.wj` of every release after --from, up to VERSION (a dry run unless --apply)
+        #[arg(long, value_name = "VERSION")]
+        to: Option<String>,
+
+        /// The release the code is on (default: the release of the project's toolchain pin)
+        #[arg(long, value_name = "VERSION", requires = "to")]
+        from: Option<String>,
+
+        /// With --to: write the migrated files (default: only report what would change)
+        #[arg(long, requires = "to")]
+        apply: bool,
+
+        /// With --to --apply: write even when the git work tree has uncommitted changes or there is none
+        #[arg(long, requires = "to")]
+        allow_dirty: bool,
     },
 
     /// Run Rust leakage linter on .wj files (W0001-W0004)

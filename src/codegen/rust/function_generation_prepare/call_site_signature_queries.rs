@@ -5,6 +5,26 @@ use crate::codegen::rust::type_analysis;
 use crate::codegen::rust::CodeGenerator;
 use crate::parser::*;
 
+/// Some statement of `body` binds `name` (`let`, a loop variable, a `match` arm), in any nested block.
+fn body_binds(body: &[&Statement<'_>], name: &str) -> bool {
+    use crate::analyzer::param_scope::binds;
+    body.iter().any(|stmt| match stmt {
+        Statement::Let { pattern, else_block, .. } => {
+            binds(pattern, name) || else_block.as_ref().is_some_and(|b| body_binds(b, name))
+        }
+        Statement::For { pattern, body, .. } => binds(pattern, name) || body_binds(body, name),
+        Statement::While { body, .. } | Statement::Loop { body, .. } => body_binds(body, name),
+        Statement::If { then_block, else_block, .. } => {
+            body_binds(then_block, name) || else_block.as_ref().is_some_and(|b| body_binds(b, name))
+        }
+        Statement::Match { arms, .. } => arms.iter().any(|arm| {
+            binds(&arm.pattern, name)
+                || matches!(arm.body, Expression::Block { statements, .. } if body_binds(statements, name))
+        }),
+        _ => false,
+    })
+}
+
 impl<'ast> CodeGenerator<'ast> {
     pub(super) fn for_each_param_call_argument_site<F>(
         &self,
@@ -97,52 +117,27 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
 
-    fn global_free_call_signature_fallback_for_method(
+    /// The function `module.f(..)` names (`strings.len(text)` after `use std::strings`), by its exact key. A binding
+    /// of that name is a value, never the module: when its type is unknown, so is the method it calls.
+    fn module_function_signature(
         &self,
         object: &Expression<'ast>,
-        method: &str,
+        function: &str,
+        func: &FunctionDecl<'ast>,
     ) -> Option<crate::analyzer::FunctionSignature> {
         let Expression::Identifier { name, .. } = object else {
             return None;
         };
-        // Typed locals are resolved by `method_call_signature_for_arg` first.
-        // Untyped identifiers (`strings` after `use std::strings`) look up the
-        // free-fn key only — no suffix homonym for `len`.
-        let key = format!("{name}::{method}");
-        self.get_signature_with_global(&key)
-            .cloned()
-            .or_else(|| self.signature_registry.get_signature(&key).cloned())
-            .or_else(|| {
-                self.global_signature_registry
-                    .as_ref()
-                    .and_then(|g| g.get_signature(&key).cloned())
-            })
-    }
-
-
-    pub(super) fn global_free_call_signature_fallback(
-        &self,
-        function: &Expression<'ast>,
-    ) -> Option<crate::analyzer::FunctionSignature> {
-        let global = self.global_signature_registry.as_ref()?;
-        match function {
-            Expression::Identifier { name, .. } => global
-                .get_signature(name)
-                .or_else(|| global.find_unique_signature_ending_with(name))
-                .cloned(),
-            Expression::FieldAccess { object, field, .. } => {
-                let receiver = match &**object {
-                    Expression::Identifier { name, .. } => Some(name.as_str()),
-                    _ => None,
-                }?;
-                let key = format!("{receiver}::{field}");
-                global
-                    .get_signature(&key)
-                    .or_else(|| global.find_unique_signature_ending_with(field))
-                    .cloned()
-            }
-            _ => None,
+        let bound = func.parameters.iter().any(|p| p.name == *name)
+            || body_binds(func.body.as_slice(), name);
+        if bound {
+            return None;
         }
+        let key = format!("{name}::{function}");
+        self.get_signature_with_global(&key)
+            .or_else(|| self.signature_registry.get_signature(&key))
+            .or_else(|| self.global_signature_registry.as_ref()?.get_signature(&key))
+            .cloned()
     }
 
 
@@ -166,15 +161,12 @@ impl<'ast> CodeGenerator<'ast> {
                     if Self::expr_is_param_or_string_add_lhs(arg, param_name)
                         || Self::expr_is_field_or_index_of_param(arg, param_name)
                     {
-                        let sig = self
-                            .method_call_signature_for_arg(object, method, i, func)
-                            .or_else(|| {
-                                self.global_free_call_signature_fallback_for_method(object, method)
-                            });
-                        if let Some(mut sig) = sig {
+                        if let Some(mut sig) =
+                            self.method_call_signature_for_arg(object, method, i, func)
+                        {
                             // P3.669: rewrite bare `get` → `json::get` for runtime-std
                             // oracle in demotion visitors (multipass MethodCall resolve).
-                            let qualified = self.qualified_method_key(None, object, method);
+                            let qualified = self.declared_method_key(object, method);
                             if qualified.contains("::") && sig.name != qualified {
                                 sig.name = qualified;
                             }
@@ -197,10 +189,9 @@ impl<'ast> CodeGenerator<'ast> {
                     if Self::expr_is_param_or_string_add_lhs(arg, param_name)
                         || Self::expr_is_field_or_index_of_param(arg, param_name)
                     {
-                        let sig = self
-                            .resolve_free_call_signature(function, Some(call_arg_count))
-                            .or_else(|| self.global_free_call_signature_fallback(function));
-                        if let Some(sig) = sig {
+                        if let Some(sig) =
+                            self.resolve_free_call_signature(function, Some(call_arg_count))
+                        {
                             visit(&sig, i);
                         }
                     }
@@ -356,7 +347,8 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
 
-    /// Preregistered Rust formal is owned `String` (AsRef-runtime pin), not `&str`.
+    /// The callee's Rust formal, as this unit emitted it, is `String` (AsRef-runtime pin): not `&str`, and not the
+    /// generic `impl Into<String>`.
     pub(in crate::codegen::rust) fn preregistered_free_call_arg_emits_owned_string(
         &self,
         callee_name: &str,
@@ -380,18 +372,15 @@ impl<'ast> CodeGenerator<'ast> {
         } else {
             vec![callee_name, simple, lookup_ref]
         };
-        for key in keys {
-            let Some(formal) = self
-                .preregistered_free_function_emitted_params
-                .get(key)
-                .and_then(|formals| formals.get(arg_index))
-            else {
-                continue;
-            };
-            let ty = formal.split_once(':').map(|(_, t)| t.trim()).unwrap_or("");
-            return ty == "String" || ty.starts_with("String ");
-        }
-        false
+        keys.iter()
+            .find_map(|key| {
+                self.idiom
+                    .free_fn_string_formals
+                    .get(*key)?
+                    .get(arg_index)
+                    .copied()
+            })
+            .unwrap_or(false)
     }
 
 
@@ -516,11 +505,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
         // Cross-file: defining module recorded emitted `&mut T` for this user-arg slot.
         // Indices are user-param positions (excluding `self`), matching call-site `arg_index`.
-        if self
-            .function_emitted_mut_arg_indices
-            .get(sig.name.as_str())
-            .is_some_and(|set| set.contains(&arg_index))
-        {
+        if self.callee_emits_mut_slot(sig.name.as_str(), Some(sig), arg_index) {
             return true;
         }
         // Owned `mut T` AppDeps formals also analyze as MutBorrowed — they are not
@@ -534,10 +519,12 @@ impl<'ast> CodeGenerator<'ast> {
         )
     }
 
-
-    pub(super) fn callee_name_from_call_function(&self, function: &Expression<'ast>) -> Option<String> {
+    pub(super) fn callee_name_from_call_function(
+        &self,
+        function: &Expression<'ast>,
+    ) -> Option<String> {
         match function {
-            Expression::Identifier { name, .. } => Some(name.clone()),
+            Expression::Identifier { name, .. } => Some(self.link_name(function, name).to_string()),
             Expression::FieldAccess { object, field, .. } => {
                 if let Some(prefix) = self.callee_name_from_call_function(object) {
                     Some(format!("{}::{}", prefix, field))
@@ -559,8 +546,7 @@ impl<'ast> CodeGenerator<'ast> {
     ) -> bool {
         // P3.669: runtime-std shared-ref slots are not owned method args for demotion.
         if let Some(sig) = self.method_call_signature_for_arg(object, method, arg_index, func) {
-            let runtime_key =
-                self.qualified_method_key(None, object, method);
+            let runtime_key = self.declared_method_key(object, method);
             if crate::codegen::rust::stdlib_method_traits::runtime_std_param_needs_auto_borrow_resolved(
                 &self.signature_registry,
                 &runtime_key,
@@ -571,7 +557,6 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         if let Some(rt) = self.mc_infer_method_receiver_type_name(object) {
-            let qualified = format!("{rt}::{method}");
             // Field-mutating / emitted `&mut T` slots are not owned contracts
             // (`Host::take_edges(csr: DenseCsr)` → `csr: &mut DenseCsr`).
             let ast_field_written = self
@@ -581,14 +566,7 @@ impl<'ast> CodeGenerator<'ast> {
                 .and_then(|flags| flags.get(arg_index))
                 .copied()
                 == Some(true);
-            let emitted_mut = self
-                .function_emitted_mut_arg_indices
-                .get(qualified.as_str())
-                .is_some_and(|set| set.contains(&arg_index))
-                || self
-                    .function_emitted_mut_arg_indices
-                    .get(method)
-                    .is_some_and(|set| set.contains(&arg_index));
+            let emitted_mut = self.method_emits_mut_slot(&rt, method, arg_index);
             if ast_field_written || emitted_mut {
                 return false;
             }
@@ -793,7 +771,7 @@ impl<'ast> CodeGenerator<'ast> {
         // Module-qualified stdlib (`strings.len(json)`) is a MethodCall on an
         // untyped identifier — `{module}::{method}` is the free-fn key.
         if receiver_type.is_none() {
-            return self.global_free_call_signature_fallback_for_method(object, method);
+            return self.module_function_signature(object, method, func);
         }
         let rt = receiver_type.as_ref()?;
         // `Vec<T>::push` / `HashMap<K,V>::get` must resolve to the stdlib base key

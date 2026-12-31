@@ -182,6 +182,57 @@ fn main() {
     );
 }
 
+/// A call site that runs again (a loop) moves its argument each time: the callee drops it, not the caller's scope.
+#[test]
+fn a_call_site_run_again_still_moves_its_argument() {
+    let Some(want) = rust(
+        r#"
+struct Noisy { n: i64 }
+impl Drop for Noisy { fn drop(&mut self) { println!("drop {}", self.n) } }
+fn eat(x: Noisy) -> i64 { let y = x; y.n }
+fn eatm(mut x: Noisy) -> i64 { x.n += 100; x.n }
+fn main() {
+    let mut i = 0;
+    while i < 3 {
+        let v = Noisy { n: i };
+        let k = eat(v);
+        let w = Noisy { n: 10 + i };
+        let m = eatm(w);
+        println!("got {} {}", k, m);
+        i += 1;
+    }
+    println!("end");
+}
+"#,
+    ) else {
+        eprintln!("SKIPPED: rustc unavailable");
+        return;
+    };
+    let wj = r#"
+struct Noisy { n: int }
+impl Drop for Noisy { fn drop(&mut self) { println("drop ${self.n}") } }
+fn eat(x: Noisy) -> int { let y = x; y.n }
+fn eatm(mut x: Noisy) -> int { x.n += 100; x.n }
+fn main() {
+    let mut i = 0
+    while i < 3 {
+        let v = Noisy { n: i }
+        let k = eat(v)
+        let w = Noisy { n: 10 + i }
+        let m = eatm(w)
+        println("got ${k} ${m}")
+        i += 1
+    }
+    println("end")
+}
+"#;
+    for engine in ["walker", "resolved"] {
+        let got = interp_with(wj, &["--engine", engine]);
+        assert_eq!(got.stdout, want.stdout, "{engine}: stdout differs");
+        assert_eq!(got.code, want.code, "{engine}: exit status differs");
+    }
+}
+
 #[test]
 fn slicing_panics_use_rusts_messages() {
     for (wj_expr, rs_expr) in [
@@ -544,4 +595,117 @@ fn main() {
 }
 "#,
     );
+}
+
+/// A method whose body moves `self` owns its receiver: the object dies inside it, whether called as `u.consume()` or
+/// `Noisy::consume(u)`. A method that only reads `self` borrows it (`&self`), so the caller's scope still drops it.
+#[test]
+fn a_method_that_moves_self_drops_its_receiver() {
+    let Some(want) = rust(
+        r#"
+struct Noisy { n: i64 }
+impl Drop for Noisy { fn drop(&mut self) { println!("drop {}", self.n) } }
+impl Noisy {
+    fn consume(self) -> i64 { let y = self; y.n }
+    fn keep(&self) -> i64 { self.n }
+}
+fn main() {
+    let u = Noisy { n: 1 };
+    let a = u.consume();
+    println!("a {}", a);
+    let w = Noisy { n: 2 };
+    let b = Noisy::consume(w);
+    println!("b {}", b);
+    let x = Noisy { n: 3 };
+    let c = x.keep();
+    println!("c {}", c);
+    let mut i = 0;
+    while i < 2 {
+        let v = Noisy { n: 10 + i };
+        let d = v.consume();
+        println!("d {}", d);
+        i += 1;
+    }
+    println!("end");
+}
+"#,
+    ) else {
+        eprintln!("SKIPPED: rustc unavailable");
+        return;
+    };
+    let wj = r#"
+struct Noisy { n: int }
+impl Drop for Noisy { fn drop(&mut self) { println("drop ${self.n}") } }
+impl Noisy {
+    fn consume(self) -> int { let y = self; y.n }
+    fn keep(self) -> int { self.n }
+}
+fn main() {
+    let u = Noisy { n: 1 }
+    let a = u.consume()
+    println("a ${a}")
+    let w = Noisy { n: 2 }
+    let b = Noisy::consume(w)
+    println("b ${b}")
+    let x = Noisy { n: 3 }
+    let c = x.keep()
+    println("c ${c}")
+    let mut i = 0
+    while i < 2 {
+        let v = Noisy { n: 10 + i }
+        let d = v.consume()
+        println("d ${d}")
+        i += 1
+    }
+    println("end")
+}
+"#;
+    for engine in ["walker", "resolved"] {
+        let got = interp_with(wj, &["--engine", engine]);
+        assert_eq!(got.stdout, want.stdout, "{engine}: stdout differs");
+        assert_eq!(got.code, want.code, "{engine}: exit status differs");
+    }
+}
+
+/// `Trait::method(u)` with a method whose body moves `self` owns its receiver too: the object dies inside the call.
+#[test]
+fn a_trait_path_call_that_moves_self_drops_its_receiver() {
+    let Some(want) = rust(
+        r#"
+struct Noisy { n: i64 }
+impl Drop for Noisy { fn drop(&mut self) { println!("drop {}", self.n) } }
+trait Eat { fn eat(self) -> i64; }
+impl Eat for Noisy {
+    fn eat(self) -> i64 { let y = self; y.n }
+}
+fn main() {
+    let t = Noisy { n: 4 };
+    let e = Eat::eat(t);
+    println!("e {}", e);
+    println!("end");
+}
+"#,
+    ) else {
+        eprintln!("SKIPPED: rustc unavailable");
+        return;
+    };
+    let wj = r#"
+struct Noisy { n: int }
+impl Drop for Noisy { fn drop(&mut self) { println("drop ${self.n}") } }
+trait Eat { fn eat(self) -> int }
+impl Eat for Noisy {
+    fn eat(self) -> int { let y = self; y.n }
+}
+fn main() {
+    let t = Noisy { n: 4 }
+    let e = Eat::eat(t)
+    println("e ${e}")
+    println("end")
+}
+"#;
+    for engine in ["walker", "resolved"] {
+        let got = interp_with(wj, &["--engine", engine]);
+        assert_eq!(got.stdout, want.stdout, "{engine}: stdout differs");
+        assert_eq!(got.code, want.code, "{engine}: exit status differs");
+    }
 }

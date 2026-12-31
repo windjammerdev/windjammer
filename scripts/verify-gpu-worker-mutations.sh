@@ -15,7 +15,8 @@ notrun=0
 # added, and a listed mutant on a portable file is an error on every OS.
 UNIX_ONLY="s1-second-link s1-nofollow s2-reopen-out s3-bell-regular-file c1-inflight f1-errors-reset n1-env-read
 f3-spool-unopenable f3-worker-skip f3-result-unwritable f4-client-deadline f4-own-cap
-res-namespace-read res-namespace-release res-byte-cap res-buf-cap res-total-cap res-release-frees res-release-name-held res-departed-client res-device-loss res-failed-run res-poll-removes-name res-namespace-reset res-device-max-buffer"
+res-namespace-read res-namespace-release res-byte-cap res-buf-cap res-total-cap res-release-frees res-release-name-held res-departed-client res-device-loss res-failed-run res-poll-removes-name res-namespace-reset res-device-max-buffer
+spool-others-writable spool-mask-o002 spool-mask-o020 worker-mkdir-mode bell-other-owner bell-unknown worker-bell-gone epoch-sync written-rebind decl-kind decl-len decl-width"
 UNIX_FILES=$(tr -d '\r' < $C/src/lib.rs | awk '/^#\[cfg\(unix\)\]$/ {u=1; next} u && /^pub(\(crate\))? mod / {sub(/;$/, "", $3); print "'"$C"'/src/" $3 ".rs"} {u=0}')
 case "${WJ_MUT_WINDOWS:-}$(uname -s 2>/dev/null)" in 1*|*MINGW*|*MSYS*|*CYGWIN*) ON_WINDOWS=1 ;; *) ON_WINDOWS=0 ;; esac
 seen=" "
@@ -102,6 +103,24 @@ mutate kill res-device-loss $C/src/worker.rs 's/            self\.dev\.reset\(\)
 mutate kill res-failed-run $C/src/worker.rs 's/doomed\.extend\(/let _ = (/' --test worker a_failed_run
 # Transport: a poll that finds no result removes the name anyway
 mutate kill res-poll-removes-name $C/src/spool.rs 's/if !matches!\(&opened, Err\(e\) if e\.kind\(\) == io::ErrorKind::NotFound\)/if true/' --lib polling_for_a_result
+# A spool directory its group or others can write is served
+mutate kill spool-others-writable $C/src/spool.rs 's/if st\.st_mode & 0o022 != 0 \{/if false {/' --test worker a_spool_folder_others
+mutate kill spool-mask-o002 $C/src/spool.rs 's/st\.st_mode & 0o022/st.st_mode \& 0o002/' --test worker a_spool_folder_others
+mutate kill spool-mask-o020 $C/src/spool.rs 's/st\.st_mode & 0o022/st.st_mode \& 0o020/' --test worker a_spool_folder_others
+mutate kill worker-mkdir-mode $C/src/worker.rs 's/\.recursive\(true\)\.mode\(0o700\)/.recursive(true).mode(0o755)/' --test worker a_spool_the_worker_makes
+# Another user's FIFO passes for the client's bell
+mutate kill bell-other-owner $C/src/spool.rs 's/ && st\.st_uid == owner;/;/' --lib a_bell_of_another_user
+# A failed look at a bell reads as "the client is gone": in the look, and in what the worker makes of it
+mutate kill bell-unknown $C/src/spool.rs 's/Err\(_\) => Bell::Unknown,\r?\n    \}\r?\n\}/Err(_) => Bell::Gone,\n    }\n}/' --lib a_transient_open_error
+mutate kill worker-bell-gone $C/src/worker.rs 's/!= Bell::Gone/== Bell::Listening/' --test worker a_bell_that_cannot_be_opened
+# Epoch sync: names survive the slots the device dropped
+mutate kill epoch-sync $C/src/residency.rs 's/if epoch != self\.epoch \{/if false {/' --test worker a_lost_device
+# A written buffer is bound a second time
+mutate kill written-rebind $C/src/worker.rs 's/if b\.written && k\.bufs\.iter\(\)/if false \&\& k.bufs.iter()/' --test worker a_wrong_declaration
+# A declaration that does not match the held buffer is bound: its kind, its length, a float's width
+mutate kill decl-kind $C/src/worker.rs 's/\(found\.1, found\.2\) != \(kind, len\)/found.2 != len/' --test worker a_declaration_of_the_other_kind
+mutate kill decl-len $C/src/worker.rs 's/\(found\.1, found\.2\) != \(kind, len\)/found.1 != kind/' --test worker a_wrong_declaration
+mutate kill decl-width $C/src/worker.rs 's/found\.0 != k\.width/false/' --test worker a_wrong_declaration
 # A namespace reset keeps the buffers
 mutate kill res-namespace-reset $C/src/worker.rs 's/self\.held\.reset_client\(self\.client, self\.dev\);/let _ = self.client;/' --test worker a_namespace_reset
 # The device's largest buffer is ignored
