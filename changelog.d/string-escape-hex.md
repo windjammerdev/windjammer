@@ -1,0 +1,2 @@
+### Fixed
+- **An escape the language does not have is a compile error.** `"\xFF"`, `"\d"`, `"\u00e9"`, `"\u{zz}"` and `'\q'` used to lose their backslash and become other text (`xFF`, `d`, `u00e9`, ...) in every engine, without a word. They are now `WJ0012` at the backslash, with what to write instead: `\u{41}` for a character by its number, `\\d` (or a raw string `r#"\d+"#`) for a backslash, a `Vec<u8>` for raw bytes. The listed escapes are unchanged: `\n \t \r \0 \\ \" \' \u{..}`, and `\$` and `\{` in strings.

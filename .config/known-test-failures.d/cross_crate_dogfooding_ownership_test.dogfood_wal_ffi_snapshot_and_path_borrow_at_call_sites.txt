@@ -1,0 +1,2 @@
+# owner: ownership
+cross_crate_dogfooding_ownership_test::dogfood_wal_ffi_snapshot_and_path_borrow_at_call_sites

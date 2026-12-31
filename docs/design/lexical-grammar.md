@@ -6,7 +6,7 @@ last_verified: d564ce7ccfa2
 
 ## Never panic, always a diagnostic with a position
 The lexer is total. Any character that starts no token, and any malformed literal (empty `0x`,
-integer wider than 64 bits, unterminated string), becomes `Token::Invalid(message)`. `Parser::parse`
+integer wider than 64 bits, unterminated string, unknown escape), becomes `Token::Invalid(message)`. `Parser::parse`
 reports every `Invalid` token as `Lexical error: <message> (at line L, column C)` before parsing.
 Property tests: `tests/lexer_parser_never_panic_test.rs` (arbitrary text, token soup, mutated
 corpus programs).

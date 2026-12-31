@@ -43,6 +43,11 @@ impl StdStubs {
         (needed, stubs)
     }
 
+    /// Whether `file` is a prepended `std/<module>.wj` stub source.
+    pub(crate) fn is_stub(&self, file: &Path) -> bool {
+        self.files.contains(file)
+    }
+
     /// Snapshot the declared signatures (the runtime-facing contract) before the convergence rounds rewrite them.
     pub(crate) fn capture_contracts(&mut self, registry: &SignatureRegistry) {
         if !self.files.is_empty() {
