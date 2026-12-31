@@ -258,6 +258,15 @@ impl<'ast> CodeGenerator<'ast> {
         self.current_is_last_statement && self.in_function_body && !self.in_void_block && self.current_function_return_type.is_some()
     }
 
+    /// A field is a place of its own type, and so is an element (`toks[i]`), unless it is a reference.
+    fn is_place_of_its_own_type(&self, value: &Expression<'ast>) -> bool {
+        match value {
+            Expression::FieldAccess { .. } => true,
+            Expression::Index { .. } => !matches!(self.infer_expression_type(value), Some(Type::Reference(_) | Type::MutableReference(_))),
+            _ => false,
+        }
+    }
+
     /// Generate code for a match statement
     #[allow(clippy::too_many_lines)]
     pub(in crate::codegen::rust) fn generate_match_statement(
@@ -639,6 +648,7 @@ impl<'ast> CodeGenerator<'ast> {
                         }
                     }
                     self.cast_usize_arm_to_return_int(&mut body_str, main_arm.body);
+                    self.own_text_view_arm(arms, main_arm.body, &mut body_str);
                     output.push_str(&self.indent());
                     output.push_str(&body_str);
                     // `else` arm present and the match is the function's value: this arm is the value too
@@ -838,7 +848,7 @@ impl<'ast> CodeGenerator<'ast> {
                                 .unwrap_or(false)
                         };
                         if inner_type_is_copy {
-                            if matches!(value, Expression::FieldAccess { .. }) {
+                            if self.is_place_of_its_own_type(value) {
                                 value_str
                             } else {
                                 format!("*{}", value_str)
@@ -1324,6 +1334,7 @@ impl<'ast> CodeGenerator<'ast> {
             let mut arm_str = self.generate_expression(arm.body);
             self.in_void_block = old_void_block;
             self.cast_usize_arm_to_return_int(&mut arm_str, arm.body);
+            self.own_text_view_arm(arms, arm.body, &mut arm_str);
             self.in_match_arm_needing_string = old_in_match_arm;
 
             // `Some(value.clone())` does not end with `.clone()` — still rewrite

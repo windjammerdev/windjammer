@@ -246,27 +246,14 @@ pub(in crate::codegen::rust) fn generate_call_on_field_access<'ast>(
 
     let mut args: Vec<String> = {
         let prev_float = gen.push_float_method_argument_context(call_method, call_obj);
-        let built = if let Some(ref sig) = method_signature {
-            argument_generation::field_access_method_args_with_signature(
-                gen,
-                sig,
-                call_method,
-                &method_signature,
-                &type_name,
-                call_obj,
-                runtime_module,
-                arguments,
-            )
-        } else {
-            argument_generation::field_access_method_args_fallback(
-                gen,
-                call_method,
-                &type_name,
-                call_obj,
-                runtime_module,
-                arguments,
-            )
-        };
+        let built = argument_generation::field_access_method_args(
+            gen,
+            method_signature.as_ref(),
+            call_method,
+            type_name.as_deref(),
+            call_obj,
+            arguments,
+        );
         gen.assignment_float_target_type = prev_float;
         built
     };
@@ -631,6 +618,9 @@ pub(in crate::codegen::rust) fn generate_call_on_field_access<'ast>(
         gen.global_signature_registry(),
     )
     .unwrap_or_else(|| call_method.to_string());
+
+    // `Call(FieldAccess)` (match scrutinees, pipe stages) lends the copy asked for, like plain calls and `MethodCall`.
+    crate::codegen::rust::expression_utilities::lend_the_copy_asked_for(arguments, &mut args);
 
     let call_str = format!(
         "{}{}{}({})",

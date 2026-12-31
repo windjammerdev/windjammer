@@ -99,9 +99,12 @@ impl<'ast> Analyzer<'ast> {
         receiver_type: Option<&str>,
         registry: &SignatureRegistry,
     ) -> bool {
+        let std_name = receiver_type.map(crate::type_classification::std_type_name);
         // Iterator adapters on a std collection receiver borrow it (codegen inserts `.iter()`).
-        if matches!(receiver_type, Some("Vec" | "HashMap" | "HashSet" | "BTreeMap" | "BTreeSet" | "VecDeque"))
-            && super::stdlib_method_traits::ITERATOR_ONLY_ADAPTERS.contains(&method)
+        if matches!(
+            std_name,
+            Some("Vec" | "HashMap" | "HashSet" | "BTreeMap" | "BTreeSet" | "VecDeque")
+        ) && super::stdlib_method_traits::ITERATOR_ONLY_ADAPTERS.contains(&method)
         {
             return false;
         }
@@ -117,7 +120,10 @@ impl<'ast> Analyzer<'ast> {
         // A std collection's own methods (`v.sum()`, `v.map(..)`, `v.len()` on a `Vec` parameter) are
         // resolved through its receiver type; a bare-name hit on another type's by-value `self`
         // (`Iterator::sum`) says nothing about the collection.
-        if matches!(receiver_type, Some("Vec" | "HashMap" | "HashSet" | "BTreeMap" | "BTreeSet" | "VecDeque")) {
+        if matches!(
+            std_name,
+            Some("Vec" | "HashMap" | "HashSet" | "BTreeMap" | "BTreeSet" | "VecDeque")
+        ) {
             return false;
         }
         // Bare `get_signature("as_float")` misses `Val::as_float` and can hit a

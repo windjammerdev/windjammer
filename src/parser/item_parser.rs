@@ -354,6 +354,8 @@ impl Parser {
                 Token::Thread => Some("thread".to_string()),
                 Token::Async => Some("async".to_string()),
                 Token::Self_ => Some("self".to_string()), // "self" IS a reserved keyword
+                // an item can have the name of a type: `use std::random::float`
+                word if path_str.ends_with("::") => word.type_word().map(str::to_string),
                 _ => None,
             };
 
@@ -401,8 +403,12 @@ impl Parser {
             path_str.push_str("::{");
 
             loop {
-                if let Token::Ident(name) = self.current_token() {
-                    path_str.push_str(name);
+                let name = match self.current_token() {
+                    Token::Ident(name) => Some(name.clone()),
+                    word => word.type_word().map(str::to_string),
+                };
+                if let Some(name) = name {
+                    path_str.push_str(&name);
                     self.advance();
 
                     // Check for comma (more items) or closing brace

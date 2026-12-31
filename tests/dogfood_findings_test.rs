@@ -15,7 +15,7 @@
 //! Every test runs one small program three ways: compiled (`wj build --no-cargo` + `rustc`),
 //! interpreted (`wj run --interpret`), and against an independent, hand-derived expectation.
 //! Module-layout cases (`project_*`) build a small library project and require that the generated
-//! crate type-checks. Open compiler bugs are listed in `.config/known-test-failures.txt` with a
+//! crate type-checks. Open compiler bugs are listed in `.config/known-test-failures.d` with a
 //! pointer to `docs/known-issues/dogfood-findings.md`.
 
 use std::fs;
