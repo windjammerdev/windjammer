@@ -250,8 +250,10 @@ impl Interpreter {
         self.own_crate = own.clone();
         let script_root = all[0].module_path.is_empty()
             && !crate::module_system::project::is_crate_root_entry(&all[0].file);
+        // the declared crates: mounted dependencies, Rust-crate dependencies and the package's own library name, so
+        // that no external glob supplies one of them as a path head (`resolve::Collected::declared_crates`)
         let resolve = || {
-            crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root)
+            crate::resolve::resolve_program_script(&inputs, &dep_names, &rust_crates, own.as_deref(), script_root)
         };
         // every test of a run loads the same project: one resolve serves them all (`parse_share.rs`)
         let resolved: std::sync::Arc<super::parse_share::Resolved> = match self.parse_share.clone()
@@ -270,6 +272,7 @@ impl Interpreter {
                 let key = super::parse_share::ResolveKey {
                     files,
                     dep_names: dep_names.clone(),
+                    rust_crates: rust_crates.clone(),
                     own: own.clone(),
                     script_root,
                 };

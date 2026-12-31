@@ -55,6 +55,14 @@ pub fn dependency_crate_names(root: &Path) -> std::collections::HashSet<String> 
         .collect()
 }
 
+/// Every crate name a path in the package at `root` can start with from outside it, as its manifest declares them: the
+/// dependency crates ([`dependency_crate_names`]) and the package's own library name ([`own_lib_name`]).
+pub fn declared_crate_names(root: &Path) -> std::collections::HashSet<String> {
+    let mut names = dependency_crate_names(root);
+    names.extend(own_lib_name(root));
+    names
+}
+
 /// [`dependency_crate_names`] of the project the file (or directory) at `path` is in.
 pub fn dependency_crates_of(path: &Path) -> std::collections::HashSet<String> {
     find_manifest_dir(path).map(|root| dependency_crate_names(&root)).unwrap_or_default()

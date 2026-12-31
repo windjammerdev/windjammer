@@ -160,6 +160,7 @@ impl std::ops::Deref for Resolved {
 pub struct ResolveKey {
     pub files: Vec<(Vec<String>, std::path::PathBuf, usize)>,
     pub dep_names: Vec<String>,
+    pub rust_crates: Vec<String>,
     pub own: Option<String>,
     pub script_root: bool,
 }
