@@ -62,10 +62,9 @@ impl CopySemantics {
             // Custom types: check registry or known primitives
             Type::Custom(name) => {
                 self.copy_types.contains(name.as_str())
-                    || name
-                        .split("::")
-                        .last()
-                        .is_some_and(|b| self.copy_types.contains(b))
+                    || self
+                        .copy_types
+                        .contains(crate::type_classification::program_type_name(name))
                     || crate::type_classification::is_copy_primitive(name)
                     || name == "int"
             }

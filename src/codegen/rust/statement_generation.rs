@@ -208,7 +208,7 @@ impl<'ast> CodeGenerator<'ast> {
             Type::Vec(inner) | Type::Array(inner, _) => !self.type_contains_wj_int_width(inner),
             Type::Parameterized(name, args)
                 if matches!(
-                    name.as_str(),
+                    crate::type_classification::std_type_name(name),
                     "Vec" | "HashMap" | "BTreeMap" | "HashSet" | "BTreeSet"
                 ) && args.iter().any(|a| self.type_contains_wj_int_width(a)) =>
             {

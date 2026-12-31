@@ -145,6 +145,14 @@ pub fn compile_file_with_compiler(
     result
 }
 
+/// The program that `parser` reads, its std names resolved.
+fn parsed(parser: &mut crate::parser::Parser) -> anyhow::Result<crate::parser::Program<'static>> {
+    let program = parser
+        .parse()
+        .map_err(|e| anyhow::anyhow!("Parse error: {}", e))?;
+    Ok(crate::module_system::std_names::resolved(program))
+}
+
 /// Internal implementation of compile_file_with_compiler
 /// This is separated out so we can ensure cleanup happens in the outer function
 fn compile_file_impl(
@@ -174,9 +182,7 @@ fn compile_file_impl(
         input_path.to_string_lossy().to_string(),
         source.clone(),
     );
-    let program = wj_parser
-        .parse()
-        .map_err(|e| anyhow::anyhow!("Parse error: {}", e))?;
+    let program = parsed(&mut wj_parser)?;
 
     // Emit parser diagnostics (W0010: non-canonical string types, etc.)
     // W0010 normalizes the type before erroring, so codegen still works.

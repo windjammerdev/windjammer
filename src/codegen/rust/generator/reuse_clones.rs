@@ -73,7 +73,7 @@ impl<'ast> CodeGenerator<'ast> {
             return false;
         };
         let base = name.rsplit("::").next().unwrap_or(name.as_str());
-        !self.type_is_declared_in_crate(base)
+        !self.type_is_declared_in_crate(self.crate_type_name(name))
             && (self.signature_registry.runtime_type_is_non_clone(base)
                 || self
                     .global_signature_registry
