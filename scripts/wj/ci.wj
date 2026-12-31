@@ -192,7 +192,7 @@ fn say(msg: string) {
     // selftest tally: one word per PASS/FAIL/SKIP line, counted by cmd_selftest (the file is per interpreter process)
     if msg.starts_with("PASS ") || msg.starts_with("FAIL ") || msg.starts_with("SKIP ") {
         let word = msg[0..4].to_string().trim()
-        run("echo " + word + " >> " + quote(tally_path()))
+        let _ = run("echo " + word + " >> " + quote(tally_path()))
     }
 }
 
@@ -511,7 +511,7 @@ fn diff_scan_with(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary:
         + "-p --format='@@C %h'") + " | body | scan | LC_ALL=C awk '/^@@C /{c=$2;next}{h[c]=1}END{for(k in h)print k}' | LC_ALL=C sort"
     let o = run("WJ_SCAN_NO_RG=" + (if force_perl { "1" } else { "" }) + " WJ_SCAN_RE=" + quote(re) + " bash -c " + quote(script))
     if o.status == 0 && key != "" {
-        run("mkdir -p " + quote(cfg.home + "/scan-cache") + " && printf 'scan-v2 ok\\n%s' " + quote(o.out) + " > " + quote(cache + ".tmp.$$") + " && mv " + quote(cache + ".tmp.$$") + " " + quote(cache))
+        let _ = run("mkdir -p " + quote(cfg.home + "/scan-cache") + " && printf 'scan-v2 ok\\n%s' " + quote(o.out) + " > " + quote(cache + ".tmp.$$") + " && mv " + quote(cache + ".tmp.$$") + " " + quote(cache))
     }
     o
 }
@@ -1991,7 +1991,7 @@ fn make_world(real: Cfg, tag: string, known: string, job: string, mode: int, ext
     let lane = "ci/lane-1"
     let m = matrix_for(job) ?? "{}"
     if mode == 0 {
-        make_job_commit(cfg, src, sha, lane, "selftest", job, m, extra, world_trailers(src, sha), "")
+        let _ = make_job_commit(cfg, src, sha, lane, "selftest", job, m, extra, world_trailers(src, sha), "")
     }
     World { cfg: cfg, dir: dir, src: src, sha: sha, lane: lane }
 }
@@ -2403,7 +2403,7 @@ fn hostile_case(real: Cfg, name: string) -> bool {
         ["core.attributesFile", d + "/hostile.attrs"], ["core.bigFileThreshold", "1"], ["log.showRoot", "false"], ["core.pager", "false"]]
     let gc = d + "/hostile.gitconfig"
     for k in keys {
-        run("git config --file " + quote(gc) + " " + k[0] + " " + quote(k[1]))
+        let _ = run("git config --file " + quote(gc) + " " + k[0] + " " + quote(k[1]))
     }
     // the global row: the hostile file is the submitter's global config while the gate runs
     env.set("GIT_CONFIG_GLOBAL", gc)
@@ -2417,13 +2417,13 @@ fn hostile_case(real: Cfg, name: string) -> bool {
     // (the scan cache is cleared first, so this row scans afresh rather than replaying the global row's finding)
     run("rm -rf " + quote(w.cfg.home + "/scan-cache"))
     for k in keys {
-        run("git -C " + quote(w.cfg.repo) + " config --local " + k[0] + " " + quote(k[1]))
+        let _ = run("git -C " + quote(w.cfg.repo) + " config --local " + k[0] + " " + quote(k[1]))
     }
     let shown2 = out_of("git -C " + quote(w.cfg.repo) + " log -p refs/heads/" + w.lane + " -2 | grep -c zz-forbidden-zz")
     ok = show(name, "fixture: with the keys in the repository config a plain git log -p shows the term nowhere", 1, if shown2 == "0" { 1 } else { 0 }, "lines=" + shown2) && ok
     ok = gate_case(name, "and refuses under the same keys in the repository's own config", g8_gate(w), 10, "a forbidden pattern in a blob changed by commit") && ok
     for k in keys {
-        run("git -C " + quote(w.cfg.repo) + " config --local --unset " + k[0])
+        let _ = run("git -C " + quote(w.cfg.repo) + " config --local --unset " + k[0])
     }
     // the replace row: a refs/replace entry shows a clean blob in place of the one carrying the term, which the push still sends
     // (the scan cache is cleared first: the rows above already cached this head's finding, and the row must scan afresh)
@@ -3054,7 +3054,7 @@ fn run_case(real: Cfg, name: string) -> bool {
                 run(env + "git rm -q .github/workflows/batch-lane.yml && git commit -q -m drop-it")
             } else if name == "bwg5" {
                 // a member edits the workflow (M), the tested head sits on M, and submit --base names M: the recorded base then holds the edit
-                run(env + "printf ' ' >> .github/workflows/batch-lane.yml && git add -A && git commit -q -m member-edit && printf 'x\\n' > zz.txt && git add -A && git commit -q -m tested-head")
+                let _ = run(env + "printf ' ' >> .github/workflows/batch-lane.yml && git add -A && git commit -q -m member-edit && printf 'x\\n' > zz.txt && git add -A && git commit -q -m tested-head")
             }
         }
         let sha = out_of("git -C " + quote(s) + " rev-parse work")
@@ -3064,7 +3064,7 @@ fn run_case(real: Cfg, name: string) -> bool {
         if name == "bwg6" {
             // a replace ref shows the base's .github/workflows folder in place of the job commit's, so a path lookup that honors
             // refs/replace reads the base's blob id; the push still sends the edited one
-            run("cd " + quote(s) + " && git replace $(git rev-parse " + lj + ":.github/workflows) $(git rev-parse next/v0.50.0:.github/workflows)")
+            let _ = run("cd " + quote(s) + " && git replace $(git rev-parse " + lj + ":.github/workflows) $(git rev-parse next/v0.50.0:.github/workflows)")
         }
         let gb = gate_base(w.cfg, s, lj)
         let want = if name == "bwg2" { 0 } else { 10 }

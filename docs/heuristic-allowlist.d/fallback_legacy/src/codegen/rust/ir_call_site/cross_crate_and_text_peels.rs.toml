@@ -1,2 +1,0 @@
-# ratchet-raise 2: moved unchanged from ir_call_site.rs by the module split; the section total is the same
-fallback_legacy."src/codegen/rust/ir_call_site/cross_crate_and_text_peels.rs" = 2

@@ -896,6 +896,13 @@ pub trait Char {
     fn to_string(self) -> String;
 }
 
+// `std::boxed::Box<T>` owns one value and hands it out for reading and writing: a method or a field that `Box` does not
+// declare is the value's own (`b.tick()` on a `Box<Lamp>` is `Lamp::tick`). `src/typing/write_target.rs` reads `deref_mut`.
+pub trait Box<T> {
+    fn deref(self) -> &T;
+    fn deref_mut(&mut self) -> &mut T;
+}
+
 // A thread handle (`std::thread::JoinHandle<T>`): `join` returns the spawned closure's result, or the panic payload.
 pub trait JoinHandle<T> {
     fn join(self) -> Result<T, ThreadPanic>;

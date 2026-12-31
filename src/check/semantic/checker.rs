@@ -462,6 +462,13 @@ impl Visitor for Collect<'_> {
         }
     }
     fn stmt(&mut self, s: &Statement<'_>) {
+        // `use std::math as m`, `use std::map::Map as Dict` in a body: `m` and `Dict` are names of that body
+        if let Statement::Use {
+            alias: Some(name), ..
+        } = s
+        {
+            self.names.insert(name.clone());
+        }
         // `for v in vs` over a list of a project type: the binding has that type
         if let Statement::For { pattern: Pattern::Identifier(n) | Pattern::MutBinding(n), iterable, .. } = s {
             if let Some(t) = self.list_element(iterable) {
@@ -1230,6 +1237,7 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
                 || n == "Self"
                 || idx.types.contains(&n)
                 || idx.generic_names.contains(&n)
+                || self.locals.contains(&n)
                 || self.cx.names.has_value(&n)
                 || self.cx.names.glob
                 || self.cx.names.external

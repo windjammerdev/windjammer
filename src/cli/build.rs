@@ -326,6 +326,7 @@ fn build_portable(path: &Path, config: &crate::codegen::backend::CodegenConfig, 
     let file = portable_source(path)?;
     let source = fs::read_to_string(&file)?;
     let (parser, program) = crate::compiler::parse_wj_source(&file, &source)?;
+    let program = crate::resolve::by_std_path(program);
     crate::compiler::emit_parser_warnings(&parser)?;
     let output = crate::codegen::generate(&program, config.target, Some(config.clone()))?;
 

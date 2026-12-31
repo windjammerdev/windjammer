@@ -32,12 +32,13 @@ impl<'ast> CodeGenerator<'ast> {
     /// `TypeName::assoc` return type from the signature registry (Call or MethodCall form).
     /// No method-name heuristics — drives let-binding typing for Borrowed-string coercion.
     fn infer_associated_fn_return_type(&self, type_name: &str, method: &str) -> Option<Type> {
-        if !type_name.starts_with(|c: char| c.is_ascii_uppercase()) {
+        if !crate::type_classification::is_type_path(type_name) {
             return None;
         }
+        let own_name = crate::type_classification::std_type_name(type_name);
         let resolve_self = |ty: &Type| -> Type {
             match ty {
-                Type::Custom(n) if n == "Self" || n == type_name => {
+                Type::Custom(n) if n == "Self" || n == own_name => {
                     if type_name == "String" {
                         Type::String
                     } else {
@@ -425,11 +426,7 @@ impl<'ast> CodeGenerator<'ast> {
                         return Some(ret);
                     }
                     // Associated functions: `TypeName::assoc()` (may parse as MethodCall).
-                    if module_or_type
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_uppercase())
-                    {
+                    if crate::type_classification::is_type_path(module_or_type) {
                         if let Some(ret) =
                             self.infer_associated_fn_return_type(module_or_type, method)
                         {
@@ -702,11 +699,7 @@ impl<'ast> CodeGenerator<'ast> {
                         }
                     }
                     if let Some((type_name, method)) = name.rsplit_once("::") {
-                        if type_name
-                            .chars()
-                            .next()
-                            .is_some_and(|c| c.is_ascii_uppercase())
-                        {
+                        if crate::type_classification::is_type_path(type_name) {
                             if let Some(ret) =
                                 self.infer_associated_fn_return_type(type_name, method)
                             {
@@ -744,26 +737,23 @@ impl<'ast> CodeGenerator<'ast> {
                 let elem = self.list_item_type(elements.first()?)?;
                 Some(Type::Array(Box::new(elem), elements.len()))
             }
-            // TDD FIX: Macro invocations return known types
-            // format!() always returns String
-            // vec![] returns Vec<T> (but we don't infer T here)
-            Expression::MacroInvocation {
-                name,
-                args,
-                ..
-            } => {
-                match name.as_str() {
-                    "format" => Some(Type::String),
-                    "panic" => None, // Never returns (diverges)
-                    "println" | "print" | "eprintln" | "eprint" => None, // Returns ()
-                    "vec" => {
-                        // `let v = vec![1.0, 2.0]` must register `Vec<Float>` so `v[i]` knows the
-                        // element is Copy and we do not emit `&v[i]` (E0308) or `*&v[i]` (E0614).
-                        let elem_ty = args.first().and_then(|e| self.infer_expression_type(e).or_else(|| self.struct_literal_type(e)));
-                        elem_ty.map(|t| Type::Vec(Box::new(t)))
-                    }
-                    _ => None,
+            // A macro node has the type the built-in it stands for makes: text or a list. The others give no value
+            // (a print, an assertion, `panic`), and a macro of Rust's own says nothing about its type here.
+            Expression::MacroInvocation { name, args, .. } => {
+                let intrinsic = super::intrinsic_lowering::macro_node_intrinsic(name)?;
+                if intrinsic.makes_text() {
+                    return Some(Type::String);
                 }
+                if !intrinsic.makes_list() {
+                    return None;
+                }
+                // `let v = vec![1.0, 2.0]` must register `Vec<Float>` so `v[i]` knows the
+                // element is Copy and we do not emit `&v[i]` (E0308) or `*&v[i]` (E0614).
+                let first = args.first()?;
+                let elem_ty = self
+                    .infer_expression_type(first)
+                    .or_else(|| self.struct_literal_type(first))?;
+                Some(Type::Vec(Box::new(elem_ty)))
             }
             _ => None,
         }
