@@ -875,12 +875,20 @@ impl AssetLoader {
 "#,
     );
 
+    // MOVE-LAST-USE (docs/spec/inference.md): `error` is an owned binding and
+    // `failures.push((name, error))` is its last use, so it moves and is never cloned.
+    // The spec pins the behavior (compiles, no clone at the last use), not the lowering.
+    test.cargo_check().expect("generated Rust must compile");
     let map = test.compile().expect("compile");
     let rs = map.get("assets/loader.rs").expect("loader.rs");
 
     assert!(
-        rs.contains("__match_borrow_break") && rs.contains("error.clone()"),
-        "Err binding behind borrow-break .as_ref() must clone for owned tuple field. Got:\n{rs}"
+        rs.contains("failures.push("),
+        "the push of the (name, error) tuple must be emitted. Got:\n{rs}"
+    );
+    assert!(
+        !rs.contains("error.clone()"),
+        "MOVE-LAST-USE: the last use of owned `error` moves it; no clone. Got:\n{rs}"
     );
 }
 
@@ -982,17 +990,23 @@ impl BlendTree {
 "#,
     );
 
+    // BlendNode payloads are all u32/f32, so the enum is Copy (OWN-COPY-SEED). A Copy value is
+    // copied at every use and never cloned (MOVE-COPY-TYPE): the indexed element is copied or
+    // matched directly, with no `.clone()` on it.
+    test.cargo_check().expect("generated Rust must compile");
     let map = test.compile().expect("compile");
     let rs = map.get("animation/blend_tree.rs").expect("blend_tree.rs");
 
     assert!(
-        rs.contains("let mut __match_borrow_break = self.nodes[") && rs.contains("].clone();"),
-        "enum borrow-break must clone owned node into mut binding for ref mut patterns. Got:\n{rs}"
+        rs.contains("self.nodes["),
+        "the node must still be read from self.nodes. Got:\n{rs}"
     );
-    assert!(
-        !rs.contains("let __match_borrow_break = &self.nodes"),
-        "must not match on reference to cloned enum (ref pattern bindings). Got:\n{rs}"
-    );
+    for line in rs.lines().filter(|l| l.contains("self.nodes[")) {
+        assert!(
+            !line.contains(".clone()"),
+            "MOVE-COPY-TYPE: Copy enum element `self.nodes[..]` must not be cloned. Line: {line}\nGot:\n{rs}"
+        );
+    }
 }
 
 #[test]

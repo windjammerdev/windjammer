@@ -20,6 +20,47 @@ pub fn expression_is_literal_only_int(expr: &Expression) -> bool {
     }
 }
 
+/// The value of a literal-only integer expression (`2 * 3`, `-1`, `0 - 1`), folded with checked `i64` arithmetic.
+/// `None` when the expression is not literal-only or its fold overflows or divides by zero.
+pub fn literal_only_int_value(expr: &Expression) -> Option<i64> {
+    use crate::parser::{BinaryOp, UnaryOp};
+    match expr {
+        Expression::Literal {
+            value: Literal::Int(n),
+            ..
+        } => Some(*n),
+        Expression::Unary {
+            op: UnaryOp::Neg,
+            operand,
+            ..
+        } => literal_only_int_value(operand)?.checked_neg(),
+        Expression::Binary {
+            left, op, right, ..
+        } => {
+            let (a, b) = (
+                literal_only_int_value(left)?,
+                literal_only_int_value(right)?,
+            );
+            match op {
+                BinaryOp::Add => a.checked_add(b),
+                BinaryOp::Sub => a.checked_sub(b),
+                BinaryOp::Mul => a.checked_mul(b),
+                BinaryOp::Div => a.checked_div(b),
+                BinaryOp::Mod => a.checked_rem(b),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// A literal-only integer expression with no width of its own, which takes its typed peer's (`200 * 2` beside a
+/// `usize` is a `usize`). Only a non-negative value qualifies: a negative one (`-1`) is signed, and beside an
+/// unsigned peer it must not take that peer's width.
+pub fn literal_only_int_is_widthless(expr: &Expression) -> bool {
+    literal_only_int_value(expr).is_some_and(|v| v >= 0)
+}
+
 /// Untyped `let mut idx = 0` / `let mut colon_at = -1` — WJ `int`, never Rust `usize`.
 pub fn expression_is_int_literal_init(expr: &Expression) -> bool {
     match expr {

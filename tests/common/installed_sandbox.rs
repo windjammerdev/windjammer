@@ -8,6 +8,8 @@ use std::process::Command;
 
 use tempfile::TempDir;
 
+#[path = "capped.rs"]
+mod capped;
 #[path = "exec_copy.rs"]
 mod exec_copy;
 
@@ -48,13 +50,14 @@ impl Sandbox {
         let r = plain_dir(root.path());
         let prefix = r.join("prefix/bin");
         fs::create_dir_all(&prefix).unwrap();
-        // Installed as plain `wj` (cases spell `{bin_dir}/wj`); Windows runs an extensionless `.exe` by full path. A
-        // batch file is the exception: Windows starts it only by its `.cmd`/`.bat` extension (the mutant on Windows).
+        // Installed under the platform's executable name (`wj.exe` on Windows): PATH lookup, and so `wj doctor`, only
+        // finds `wj.exe` there, and an extension-less copy is not what any real install looks like. A batch file is the
+        // exception: Windows starts it only by its `.cmd`/`.bat` extension (the mutant on Windows).
         let bin = match bin_src.extension().and_then(|e| e.to_str()) {
             Some(ext) if ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat") => {
                 prefix.join("wj").with_extension(ext)
             }
-            _ => prefix.join("wj"),
+            _ => prefix.join(format!("wj{}", std::env::consts::EXE_SUFFIX)),
         };
         exec_copy::copy_executable(bin_src, &bin);
         let home = r.join("home");
@@ -117,6 +120,7 @@ impl Sandbox {
             .env("PATH", &self.empty_path)
             .env("HOME", &self.home)
             .env("NO_COLOR", "1");
+        capped::capped(&mut c);
         // An installed `wj` on Windows always has a temp dir and a profile; with neither, `temp_dir()` falls back to
         // `C:\Windows`, which is not writable, and the embedded std cannot be materialized (t-77cc01). Unix needs
         // nothing here: `temp_dir()` falls back to `/tmp`.
@@ -134,11 +138,17 @@ impl Sandbox {
         // Winsock finds its service providers through %SystemRoot%: without it every socket fails with os error 10106
         // ("the requested service provider could not be loaded"), so a network-allowed run cannot connect anywhere.
         // Every Windows process has it, so an installed `wj` always does. Probed on Windows: SystemRoot
-        // alone is enough (windir and SystemDrive are not needed), so the sandbox passes that one variable and nothing
-        // else from the host.
+        // alone is enough (windir and SystemDrive are not needed).
+        // rustc finds the MSVC linker through the Visual Studio setup API, which needs SystemRoot AND ProgramData
+        // (the VS instance store lives in %ProgramData%\Microsoft\VisualStudio); without ProgramData every cold build
+        // fails with "linker `link.exe` not found". Probed on Windows with a fresh HOME and target dir:
+        // ProgramData alone, ProgramFiles(x86), or SystemRoot + ProgramFiles(x86) are not enough. These two
+        // variables are all the sandbox passes from the host; a warm build cache hides a missing ProgramData.
         if cfg!(windows) {
-            if let Some(v) = std::env::var_os("SystemRoot") {
-                c.env("SystemRoot", v);
+            for k in ["SystemRoot", "ProgramData"] {
+                if let Some(v) = std::env::var_os(k) {
+                    c.env(k, v);
+                }
             }
         }
         c
