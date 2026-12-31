@@ -5,6 +5,7 @@ use super::core_value::{core_arg, core_value};
 use super::*;
 use crate::interpreter::error::Ctl;
 use crate::interpreter::error::{ErrorKind, RuntimeError};
+use crate::interpreter::math_core;
 use crate::interpreter::strings_core;
 use std::collections::BTreeMap;
 
@@ -21,9 +22,32 @@ fn strukt(name: &str, fields: Vec<(&str, Value)>) -> Value {
     }))
 }
 
-/// The one place the interpreter reads the host environment on a program's behalf.
+/// The one place the interpreter reads the host environment on a program's behalf. A variable the toolchain reserves
+/// (`WJ_TOOLCHAIN_EXE`) reads as unset, as in a compiled program, where the runtime removes it before program code runs.
 pub(crate) fn host_var(name: &str) -> Result<String, String> {
+    if crate::ir::effect_facts::grant::reserved_env(name) {
+        return Err(std::env::VarError::NotPresent.to_string());
+    }
     std::env::var(name).map_err(|e| e.to_string())
+}
+
+/// A write of a variable the toolchain reserves is refused whatever the grant, profile or warn mode (the compiled
+/// runtime's `caps::env_write` does the same); with a grant in force the gate has already refused it.
+fn refuse_reserved_env(name: &str) -> R<()> {
+    if !crate::ir::effect_facts::grant::reserved_env(name) {
+        return Ok(());
+    }
+    let d = crate::ir::effect_facts::grant::reserved_env_denial(name);
+    Err(RuntimeError::new(
+        ErrorKind::CapabilityDenied,
+        format!(
+            "capability denied: {}\n  = grant in force: {}\n  = to allow: {}",
+            d.subject(),
+            d.grant,
+            d.fix
+        ),
+    )
+    .into())
 }
 
 
@@ -153,11 +177,15 @@ pub fn register(r: &mut Registry) {
         Ok(Value::str(host_var(&arg_str(&a, 0, "get_or")?).unwrap_or_else(|_| arg_str(&a, 1, "get_or").map(|s| (*s).clone()).unwrap_or_default())))
     });
     r.func("env::set", |_, a| {
-        std::env::set_var(arg_str(&a, 0, "set")?.as_str(), arg_str(&a, 1, "set")?.as_str());
+        let name = arg_str(&a, 0, "set")?;
+        refuse_reserved_env(&name)?;
+        std::env::set_var(name.as_str(), arg_str(&a, 1, "set")?.as_str());
         Ok(Value::Unit)
     });
     r.func("env::remove", |_, a| {
-        std::env::remove_var(arg_str(&a, 0, "remove")?.as_str());
+        let name = arg_str(&a, 0, "remove")?;
+        refuse_reserved_env(&name)?;
+        std::env::remove_var(name.as_str());
         Ok(Value::Unit)
     });
     // a Result, as the runtime's `current_dir() -> Result<String, String>`
@@ -191,7 +219,12 @@ pub fn register(r: &mut Registry) {
                 let mut s = String::new();
                 f.read_to_string(&mut s).map(|_| s)
             }
-            None => std::fs::read_to_string(&*p),
+            None => crate::ir::effect_facts::grant::open_by_name(std::path::Path::new(&*p))
+                .and_then(|mut f| {
+                    use std::io::Read;
+                    let mut s = String::new();
+                    f.read_to_string(&mut s).map(|_| s)
+                }),
         };
         Ok(match read {
             Ok(s) => Value::ok(Value::str(s)),
@@ -304,13 +337,13 @@ fn register_std_modules(r: &mut Registry) {
     r.func("math::fma", |_, a| Ok(Value::float(f1(&a, "fma")?.mul_add(arg_f64(&a, 1, "fma")?, arg_f64(&a, 2, "fma")?))));
     r.func("math::min_f64", |_, a| Ok(Value::float(f1(&a, "min_f64")?.min(arg_f64(&a, 1, "min_f64")?))));
     r.func("math::max_f64", |_, a| Ok(Value::float(f1(&a, "max_f64")?.max(arg_f64(&a, 1, "max_f64")?))));
-    r.func("math::clamp_f64", |_, a| {
-        Ok(Value::float(f1(&a, "clamp_f64")?.clamp(arg_f64(&a, 1, "clamp_f64")?, arg_f64(&a, 2, "clamp_f64")?)))
+    r.func("math::clamp_f64", |it, a| {
+        Ok(core_value(math_core::clamp_f64_or_panic(core_arg(it, &a, 0, "clamp_f64")?, core_arg(it, &a, 1, "clamp_f64")?, core_arg(it, &a, 2, "clamp_f64")?)))
     });
     r.func("math::min_i64", |_, a| Ok(Value::Int(arg_int(&a, 0, "min_i64")?.min(arg_int(&a, 1, "min_i64")?), IntTy::I64)));
     r.func("math::max_i64", |_, a| Ok(Value::Int(arg_int(&a, 0, "max_i64")?.max(arg_int(&a, 1, "max_i64")?), IntTy::I64)));
-    r.func("math::clamp_i64", |_, a| {
-        Ok(Value::Int(arg_int(&a, 0, "clamp_i64")?.clamp(arg_int(&a, 1, "clamp_i64")?, arg_int(&a, 2, "clamp_i64")?), IntTy::I64))
+    r.func("math::clamp_i64", |it, a| {
+        Ok(core_value(math_core::clamp_i64_or_panic(core_arg(it, &a, 0, "clamp_i64")?, core_arg(it, &a, 1, "clamp_i64")?, core_arg(it, &a, 2, "clamp_i64")?)))
     });
     r.func("math::is_nan", |_, a| Ok(Value::Bool(f1(&a, "is_nan")?.is_nan())));
     r.func("math::is_infinite", |_, a| Ok(Value::Bool(f1(&a, "is_infinite")?.is_infinite())));
