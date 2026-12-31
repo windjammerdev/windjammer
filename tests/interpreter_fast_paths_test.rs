@@ -81,8 +81,16 @@ const CASES: &[(&str, &[&str])] = &[
         "tests/engine_parity/jit_hoist_disqualified.wj",
         &["hoisted", "hoistfail"],
     ),
-    ("bench/interp/strings.wj", &["pushfmt", "lenfast", "lencmp"]),
+    ("bench/interp/strings.wj", &["pushfmt", "lenfast", "lencmp", "fmtint"]),
     ("tests/engine_parity/len_cmp_cond.wj", &["lencmp"]),
+    (
+        "tests/engine_parity/word_int_values.wj",
+        &["wordslot", "wordcall"],
+    ),
+    (
+        "tests/engine_parity/word_int_indices.wj",
+        &["wordslot", "wordcall", "lentyped", "elemread"],
+    ),
     ("bench/interp/closures.wj", &["scalarpipe", "closurecreate"]),
     ("tests/engine_parity/closures_compiled.wj", &["closureenv", "closurescope", "closurecreate", "closurecopy"]),
     ("tests/engine_parity/scalar_pipe_taken.wj", &["scalarpipe"]),

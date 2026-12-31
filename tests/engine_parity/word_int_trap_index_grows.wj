@@ -1,0 +1,10 @@
+// `v[i]` reads `v` before it evaluates `i`: an index expression that grows the vector is checked against the old length.
+fn grow(v: Vec<int>) -> usize {
+    v.push(40)
+    v.len() - 1
+}
+
+fn main() {
+    let mut v: Vec<int> = [10, 20, 30]
+    println("${v.len()} ${v[grow(v)]}")
+}

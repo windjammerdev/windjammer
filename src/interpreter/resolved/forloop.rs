@@ -109,7 +109,19 @@ pub(super) fn for_stmt(cx: &mut Cx, s: S, pattern: &'static Pattern<'static>, it
         (_, Some((name, slot))) => (Box::new(move |it, b| island::read_boxed_raw(it, b + slot, name)), true),
         (Expression::Range { start, end, inclusive, .. }, _) => match (expr::expr(cx, start)?, expr::expr(cx, end)?) {
             // `for i in a..b` over typed bounds: count in place, the variable is a typed slot
-            (X::I(s0, st), X::I(e0, et)) => return typed_for(cx, s, (s0, e0, *inclusive, IntTy::unify(st, et)), pattern, body, label, site),
+            (X::I(s0, st), X::I(e0, et))
+                if typed::range_ty((st, s0.constant()), (et, e0.constant())).is_some() =>
+            {
+                return typed_for(
+                    cx,
+                    s,
+                    (s0, st, e0, et, *inclusive),
+                    pattern,
+                    body,
+                    label,
+                    site,
+                )
+            }
             (s0, e0) => (expr::range_code(s0.clean().code(), e0.clean().code(), *inclusive), false),
         },
         // `for x in &mut v`: a reference to the place, as the walker evaluates `&mut`
@@ -265,12 +277,21 @@ fn write_back(it: &mut Interpreter, b: usize, (place, n): (&Place, usize), (slot
     Ok(Value::Unit)
 }
 
-fn typed_for(cx: &mut Cx, s: S, bounds: (I, I, bool, IntTy), pattern: &'static Pattern<'static>, body: &'static [S], label: Option<&'static str>, site: Rc<OsrSite>) -> Option<Code> {
-    let (s0, e0, inclusive, ty) = bounds;
+fn typed_for(
+    cx: &mut Cx,
+    s: S,
+    bounds: (I, IntTy, I, IntTy, bool),
+    pattern: &'static Pattern<'static>,
+    body: &'static [S],
+    label: Option<&'static str>,
+    site: Rc<OsrSite>,
+) -> Option<Code> {
+    let (s0, st, e0, et, inclusive) = bounds;
+    let ty = typed::range_ty((st, s0.constant()), (et, e0.constant()))?;
     let (slot, kind, body) = var_and_body(cx, s, pattern, Some(ty), body)?;
     Some(Box::new(move |it, b| {
-        let lo = s0.get(it, b)? as i128;
-        let hi = e0.get(it, b)? as i128 + inclusive as i128;
+        let lo = st.number_of(s0.get(it, b)?);
+        let hi = et.number_of(e0.get(it, b)?) + inclusive as i128;
         range(it, b, (lo, hi, ty), (slot, kind), &body, label, &site)
     }))
 }

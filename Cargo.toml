@@ -291,6 +291,11 @@ path = "tests/interpreter_closure_keys_test.rs"
 name = "fast_paths"
 path = "tests/interpreter_fast_paths_test.rs"
 
+# u64 / usize and literal integers in typed slots vs the walker, traps included: cargo test --release --test word_ints
+[[test]]
+name = "word_ints"
+path = "tests/interpreter_word_ints_test.rs"
+
 # Fallback counts of the resolved engine held to bench/interp/fallbacks.tsv: cargo test --release --test fallbacks
 [[test]]
 name = "fallbacks"
