@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: c3c671d73d16
+last_verified: 7bdf6672a09a
 ---
 # The interpreter calls a package's own Rust code through the crate host
 
@@ -28,8 +28,10 @@ dependencies, but a package's own Rust half is not a dependency, so the ADR did 
 
 The crate host serves the Rust half too. This is ADR-0031 option A with one more input; it needs no new mechanism.
 
-- **What is served.** The root package and every Windjammer path dependency (`package::graph`) contribute their Rust
-  half when they have a `Cargo.toml`.
+- **What is served.** The root package and every Windjammer package of its dependency graph, direct or indirect
+  (`package::graph::build_order`, the graph `wj build` uses), contribute their Rust half when they have a `Cargo.toml`.
+  When two packages have one name, the first in that graph (the root package before its dependencies) is served, and
+  a warning names both.
   - Rust modules: the `mod X;` items of the Cargo library root (`[lib] path`, else `src/lib.rs`) that resolve to
     `X.rs` or `X/mod.rs` and that the package's `.wj` files name as `crate::X`. A Windjammer module named `X` wins.
   - Externs: the package's `extern fn` declarations, when it has an `ffi/` or `src/ffi/` directory. This is the same
@@ -48,8 +50,22 @@ The crate host serves the Rust half too. This is ADR-0031 option A with one more
     `FfiString`). It wraps each one in an owned Rust function that converts with `string_to_ffi` and
     `ffi_to_string`, as the compiled call sites do.
   - Its dependencies are the package's Cargo `[dependencies]`, with paths made absolute and `windjammer-runtime`
-    pointed at this compiler's runtime. Path dependencies that are Windjammer packages are left out: their Rust is
-    generated code, which the host cannot build without compiling the package.
+    pointed at this compiler's runtime. A path dependency that is a Windjammer package becomes a dependency on that
+    package's generated crate when the Rust half uses its Rust half (next point), and is left out otherwise.
+  - Its build script sets `CARGO_MANIFEST_DIR` for the compiler to the package's own directory, so
+    `env!("CARGO_MANIFEST_DIR")` in a mounted file finds the package's files as it does in the package's own build.
+- **A Rust half that uses another package's Rust half** (`use b::ffi::b_answer;`, with `b = { path = "../b" }` in
+  `Cargo.toml`). `cli::crate_host_pkg::link` links `wj_pkg_a` to `wj_pkg_b`.
+  - The link goes by the name Cargo gives the dependency: its key when it is renamed (`package = ".."`), the library's
+    name otherwise.
+  - `b` offers what its own library root declares by hand: the `pub mod` items that are Rust files, and the `pub use`
+    items over them. Only what the using files name is mounted, so an unrelated module of `b` is not built. `b`'s own
+    dependencies are linked in turn.
+  - The modules those files use through `crate::` come with them, and the features `a` asks for are passed on.
+  - A sibling without a `Cargo.toml` has no Rust half: the link is to its `gen/` crate, as in the compiled build.
+  - A package without any `.wj` file is an ordinary crate: its library root is built as it is.
+  - A name that `b` keeps private, or that its Windjammer half generates, is not served. The build then fails as Cargo's
+    does, and a warning names the file, the path and the reason.
 - **Signatures.**
   - Module functions come from the same generator as crate surfaces (`rust_surface_gen` over `X.rs`), keyed
     `<crate>::X::f`. A `use crate::X::f` in that package binds to that key.
@@ -69,6 +85,7 @@ The crate host serves the Rust half too. This is ADR-0031 option A with one more
 - A Rust module that uses `crate::` items of the real crate (generated code), or an `ffi` file that uses another
   Windjammer package's generated Rust, does not build in the host. The host build error names the file, and the
   compiled loop still runs it.
+- A feature that `a` asks `b` for and `b`'s own `[features]` does not declare is left out, with a warning.
 - Opaque handle types declared inside a package module are not served yet. The call is a preflight report naming the
   function.
 

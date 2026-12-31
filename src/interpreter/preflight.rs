@@ -7,7 +7,7 @@
 
 use super::error::{ErrorKind, RuntimeError, Span};
 use super::project::LoadedFile;
-use crate::resolve::{DefKind, Reason, Res, ResolvedProgram};
+use crate::resolve::{DefId, DefKind, Reason, Res, ResolvedProgram};
 
 /// Prefix of every preflight message; the runner keys the compiled fallback on [`is_preflight`].
 pub const TAG: &str = "not interpreted yet";
@@ -58,6 +58,29 @@ pub(crate) fn unserved_crate_call(path: &str, span: Option<Span>) -> RuntimeErro
     e
 }
 
+/// Record an `extern fn` nothing serves, once per extern, at the first place the program uses it.
+fn note_unserved(
+    resolved: &ResolvedProgram<'static>,
+    def: DefId,
+    loc: Option<&crate::source_map::Location>,
+    bridged: &dyn Fn(&str) -> bool,
+    deferred: &mut Vec<Unserved>,
+) {
+    let name = &resolved.collected.defs.get(def).name;
+    if bridged(name) {
+        return;
+    }
+    let (file, line, col) = loc
+        .map(|l| (l.file.clone(), l.line, l.column))
+        .unwrap_or_default();
+    let span = Span {
+        file: file.to_string_lossy().to_string(),
+        line,
+        column: col,
+    };
+    note(deferred, name, UnservedKind::Extern, unserved_extern(name, Some(span)));
+}
+
 /// First registry-unsupported feature used by the program, if any.
 /// `crate_fn`: does the crate host serve this `crate::function` path (ADR-0031).
 /// `std_fn`: does the interpreter implement this `std::module::function` path.
@@ -86,10 +109,7 @@ pub(crate) fn check(
         };
         match &call.res {
             Res::Def(d) if resolved.collected.defs.get(*d).kind == DefKind::ExternFn => {
-                let name = &resolved.collected.defs.get(*d).name;
-                if !bridged(name) {
-                    note(deferred, name, UnservedKind::Extern, unserved_extern(name, Some(span())));
-                }
+                note_unserved(resolved, *d, loc, bridged, deferred)
             }
             Res::Unresolved(Reason::External(path)) => {
                 // `use std::http::*` makes every bare name look external; intrinsics (`println`...) are not std members
@@ -128,6 +148,14 @@ pub(crate) fn check(
                 }
             }
             _ => {}
+        }
+    }
+    // An `extern fn` named as a value (`let g = host_only; apply(g, 1)`) is used as surely as one called: the resolver
+    // records it (`fn_refs`) the way it records a call, and it is judged by the same rule, so a program that only passes
+    // the extern along still gets the compiled path.
+    for r in &resolved.fn_refs {
+        if resolved.collected.defs.get(r.def).kind == DefKind::ExternFn {
+            note_unserved(resolved, r.def, r.location.as_ref(), bridged, deferred);
         }
     }
     Ok(())

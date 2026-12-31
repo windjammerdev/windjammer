@@ -142,8 +142,10 @@ name = "run --allow-network performs real requests"
 polarity = "positive"
 files = { "m.wj" = "use std::http\n\nfn main() {\n    match http::get(\"http://127.0.0.1:9/hello\") {\n        Ok(r) => println(\"${r.status_code()}\"),\n        Err(e) => println(\"ERR ${e}\"),\n    }\n}\n" }
 args = ["run", "--interpret", "--allow-network", "{w}/m.wj"]
-stdout_has = ["ERR Connection refused"]
-output_lacks = ["network access is disabled"]
+# Each OS words a refused connection its own way ("Connection refused", "actively refused it"); what the promise needs
+# is that the request was really tried: an error, and not the disabled-network one or Winsock failing to load (10106).
+stdout_has = ["ERR ", "refused"]
+output_lacks = ["network access is disabled", "os error 10106"]
 
 [[case]]
 name = "run --allow-network still reports parse errors"
@@ -404,7 +406,7 @@ output_has = ["unexpected value"]
 [[case]]
 name = "run --jit-inline-step inlines a pure helper called in an expression and prints what the walker prints"
 polarity = "positive"
-files = { "m.wj" = "fn get(v: Vec<float>, i: int) -> float {\n    v[i as usize]\n}\n\nfn main() {\n    let mut v: Vec<float> = []\n    let mut k = 0\n    while k < 100 {\n        v.push(k as float)\n        k += 1\n    }\n    let mut s = 0.0\n    let mut c = 0\n    while c < 1000 {\n        s += get(v, c % 100)\n        c += 1\n    }\n    println(\"${s}\")\n}\n" }
+files = { "m.wj" = "fn get(v: Vec<f32>, i: int) -> f32 {\n    v[i as usize]\n}\n\nfn main() {\n    let mut v: Vec<f32> = []\n    let mut k = 0\n    while k < 100 {\n        v.push(k as f32)\n        k += 1\n    }\n    let mut s: f32 = 0.0\n    let mut c = 0\n    while c < 1000 {\n        s += get(v, c % 100)\n        c += 1\n    }\n    println(\"${s}\")\n}\n" }
 args = ["run", "--interpret", "--jit-inline-step", "--jit-debug", "{w}/m.wj"]
 stdout_has = ["49500"]
 stderr_has = ["inlines a pure helper call", "inlinepure 1", "checks a pure helper's vector argument once per loop run", "vbindhoist 1"]
@@ -747,3 +749,28 @@ polarity = "negative"
 args = ["run", "--interpret", "--gpu-spool"]
 exit = 2
 output_has = ["a value is required"]
+
+[[case]]
+name = "run --jit-inline-pure inlines a pure helper called in an expression (on by default) and prints what the walker prints"
+polarity = "positive"
+files = { "m.wj" = "fn get(v: Vec<float>, i: int) -> float {\n    v[i as usize]\n}\n\nfn main() {\n    let mut v: Vec<float> = []\n    let mut k = 0\n    while k < 100 {\n        v.push(k as float)\n        k += 1\n    }\n    let mut s = 0.0\n    let mut c = 0\n    while c < 1000 {\n        s += get(v, c % 100)\n        c += 1\n    }\n    println(\"${s}\")\n}\n" }
+args = ["run", "--interpret", "--jit-inline-pure", "--jit-debug", "{w}/m.wj"]
+stdout_has = ["49500"]
+stderr_has = ["inlines a pure helper call (WJ_JIT_INLINE_PURE)", "inlinepure 1"]
+
+[[case]]
+name = "run: WJ_JIT_INLINE_PURE=0 turns the pure-helper inline off, same output"
+polarity = "positive"
+files = { "m.wj" = "fn get(v: Vec<float>, i: int) -> float {\n    v[i as usize]\n}\n\nfn main() {\n    let mut v: Vec<float> = []\n    let mut k = 0\n    while k < 100 {\n        v.push(k as float)\n        k += 1\n    }\n    let mut s = 0.0\n    let mut c = 0\n    while c < 1000 {\n        s += get(v, c % 100)\n        c += 1\n    }\n    println(\"${s}\")\n}\n" }
+args = ["run", "--interpret", "--jit-debug", "{w}/m.wj"]
+env = { "WJ_JIT_INLINE_PURE" = "0" }
+stdout_has = ["49500"]
+stderr_has = ["inlinepure 0"]
+
+[[case]]
+name = "run --jit-inline-pure takes no value"
+polarity = "negative"
+files = { "m.wj" = "fn get(v: Vec<float>, i: int) -> float {\n    v[i as usize]\n}\n\nfn main() {\n    let mut v: Vec<float> = []\n    let mut k = 0\n    while k < 100 {\n        v.push(k as float)\n        k += 1\n    }\n    let mut s = 0.0\n    let mut c = 0\n    while c < 1000 {\n        s += get(v, c % 100)\n        c += 1\n    }\n    println(\"${s}\")\n}\n" }
+args = ["run", "--interpret", "--jit-inline-pure=yes", "{w}/m.wj"]
+exit = 2
+output_has = ["unexpected value"]

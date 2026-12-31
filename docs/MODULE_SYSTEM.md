@@ -265,8 +265,13 @@ Verified against `src/module_system/`, `src/file_compiler.rs` and the tests in `
   `metadata.json` from path dependencies is discovered so ownership signatures cross crate boundaries
   (`src/compiler/dependency_resolution.rs`). There is no registry; see [ADR-0010](adr/0010-package-source-of-truth.md).
 
-Not supported or not verified: aliases in `use` (`use std::fs as filesystem`) and the dotted submodule form (`use std::http.client`)
-that earlier versions of this document proposed. Check `tests/` before relying on them.
+- **Aliases:** `use std::fs as files` and `use std::map::Map as Dict` give a standard-library name another spelling in the
+  file, inline module, function or block the import stands in, also beside a name of the program that std has too. A
+  `pub use .. as ..` passes the renamed item on to other modules and to packages that depend on this one
+  (`src/resolve/std_renames/`, `tests/std_use_as_every_name_test.rs`).
+
+Not supported: the dotted submodule form (`use std::http.client`) that earlier versions of this document proposed, and an
+alias inside a group (`use std::math::{sqrt as root}`).
 
 ## Best Practices
 

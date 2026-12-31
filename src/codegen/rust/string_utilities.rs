@@ -3,6 +3,7 @@
 //! Helper functions for string type analysis and codegen decisions.
 //! These are pure functions with no state dependencies.
 
+use super::demoted_text_params::demoted_wj_text_param_emits_rust_str_ref_extended;
 use super::string_analysis::strip_enclosing_parens;
 use crate::analyzer::OwnershipMode;
 use crate::parser::{Expression, Literal, Statement, Type};
@@ -476,9 +477,10 @@ pub fn param_is_rust_string_ref(param_type: &Type) -> bool {
 pub fn is_string_const_identifier(
     name: &str,
     auto_clone: Option<&crate::auto_clone::AutoCloneAnalysis>,
-    module_string_consts: Option<&std::collections::HashSet<String>>,
+    string_consts: Option<&std::collections::HashSet<String>>,
 ) -> bool {
-    module_string_consts.is_some_and(|s| s.contains(name)) || auto_clone.is_some_and(|a| a.string_literal_vars.contains(name))
+    string_consts.is_some_and(|s| s.contains(crate::type_classification::std_type_name(name)))
+        || auto_clone.is_some_and(|a| a.string_literal_vars.contains(name))
 }
 
 /// Callee borrows a string parameter: Rust will receive `&str` or `&String`.
@@ -547,29 +549,12 @@ pub fn normalize_owned_string_producer_for_str_ref_param(
     {
         return;
     }
-    if crate::codegen::rust::call_site_borrow::expression_is_string_literal(arg_expr) {
-        // Peel `&String::from("lit")` / `"lit".to_string()` → bare `"lit"` for `&str`.
-        // Do not early-return on leading `&` — that blocked the peel and left
-        // `&String::from("…")` at method call sites (Blackboard::set_bool).
-        let mut s = arg_str.trim().to_string();
-        while s.starts_with('&') {
-            s = s[1..].trim().to_string();
-        }
-        if let Some(stripped) = s.strip_suffix(".to_string()") {
-            s = stripped.trim().to_string();
-        } else if let Some(stripped) = s.strip_suffix(".to_owned()") {
-            s = stripped.trim().to_string();
-        }
-        if let Some(inner) = s
-            .strip_prefix("String::from(")
-            .and_then(|rest| rest.strip_suffix(')'))
-        {
-            let lit = inner.trim();
-            if lit.starts_with('"') {
-                s = lit.to_string();
-            }
-        }
-        *arg_str = s;
+    // A text literal (also `"lit".to_string()`) for a `&str` formal is the literal itself, whatever was wrapped around its
+    // text on the way here (`&String::from("lit")`, `String::from("lit").clone()`).
+    // The conversion at an `extern` boundary is not such a wrapping: the generated declaration takes an `FfiString`.
+    // Callers that can reach an `extern fn` decide that from the callee's declaration and do not call this.
+    if let Some(lit) = crate::codegen::rust::call_site_borrow::string_literal_of(arg_expr) {
+        *arg_str = crate::codegen::rust::literals::generate_literal(lit);
         return;
     }
     if let Expression::Identifier { name, .. } = arg_expr {
@@ -1099,6 +1084,9 @@ pub fn finalize_string_literal_call_site_arg<'ast>(
         return;
     }
 
+    // An `extern fn` takes an `FfiString` (the call site converts the text): its argument is no `&str` to normalize.
+    let extern_callee = sig.is_some_and(|s| s.is_extern);
+
     if sig.is_some_and(|s| {
         let idx = s.arg_param_index(arg_index);
         crate::ir::emission_contract::callee_emits_shared_rust_ref_param(s, idx)
@@ -1109,7 +1097,9 @@ pub fn finalize_string_literal_call_site_arg<'ast>(
             || s.formal_param_type_for_arg(arg_index)
                 .is_some_and(param_is_rust_str_ref)
     }) {
-        normalize_owned_string_producer_for_str_ref_param(arg, arg_str);
+        if !extern_callee {
+            normalize_owned_string_producer_for_str_ref_param(arg, arg_str);
+        }
         return;
     }
 
@@ -1151,7 +1141,9 @@ pub fn finalize_string_literal_call_site_arg<'ast>(
 
     // Not an owned-string slot: peel IR ToOwnedString on literals (readonly WJ
     // `string` before emit flags, or demoted `&str` with Reference(String) write-back).
-    normalize_owned_string_producer_for_str_ref_param(arg, arg_str);
+    if !extern_callee {
+        normalize_owned_string_producer_for_str_ref_param(arg, arg_str);
+    }
 }
 
 /// When `expr_str` ends with `.clone()` and the cloned identifier is a
@@ -1203,51 +1195,6 @@ pub fn rewrite_borrowed_str_clone_to_to_string<'ast>(
     }
     false
 }
-
-/// WJ `string` formal lowered to Rust `&str` at emit (demotion / str-ref optimization).
-pub fn demoted_wj_text_param_emits_rust_str_ref_extended(
-    name: &str,
-    emitted_rust_ref_formals: &std::collections::HashSet<String>,
-    str_ref_optimized_params: Option<&std::collections::HashSet<String>>,
-    inferred_borrowed_params: Option<&std::collections::HashSet<String>>,
-    function_params: &[crate::parser::Parameter<'_>],
-) -> bool {
-    let is_string_type = function_params
-        .iter()
-        .any(|p| p.name == name && crate::codegen::rust::types::is_windjammer_text_type(&p.type_));
-    if !is_string_type {
-        return false;
-    }
-    emitted_rust_ref_formals.contains(name)
-        || str_ref_optimized_params.is_some_and(|s| s.contains(name))
-        || inferred_borrowed_params.is_some_and(|s| s.contains(name))
-}
-
-/// Tuple/push call args: `{param}.clone()` → `{param}.to_string()` for demoted text formals.
-pub fn rewrite_demoted_text_param_str_clones_in_rust_expr(
-    expr_str: &mut String,
-    emitted_rust_ref_formals: &std::collections::HashSet<String>,
-    str_ref_optimized_params: &std::collections::HashSet<String>,
-    inferred_borrowed_params: &std::collections::HashSet<String>,
-    function_params: &[crate::parser::Parameter<'_>],
-) {
-    for p in function_params {
-        if !crate::codegen::rust::types::is_windjammer_text_type(&p.type_) {
-            continue;
-        }
-        if !demoted_wj_text_param_emits_rust_str_ref_extended(
-            p.name.as_str(),
-            emitted_rust_ref_formals,
-            Some(str_ref_optimized_params),
-            Some(inferred_borrowed_params),
-            function_params,
-        ) {
-            continue;
-        }
-        *expr_str = crate::codegen::rust::expression_utilities::replace_whole_binding(expr_str, &format!("{}.clone()", p.name), &format!("{}.to_string()", p.name));
-    }
-}
-
 
 /// Rewrite `name` only as a full identifier token.
 ///
@@ -1685,6 +1632,42 @@ mod tests {
     }
 
     #[test]
+    fn a_text_literal_to_an_extern_fn_keeps_its_ffi_conversion() {
+        use crate::analyzer::{FunctionSignature, OwnershipMode};
+        use crate::parser::Expression;
+        use crate::test_utils::test_alloc_expr;
+
+        // `extern fn draw_label(text: string)`, registered with a borrowed `&str` parameter: the generated declaration
+        // takes an `FfiString`, so the call site's `string_to_ffi(..)` is the conversion, not a wrapping to peel back to
+        // the bare literal.
+        let sig = FunctionSignature {
+            name: "draw_label".into(),
+            param_types: vec![Type::Reference(Box::new(Type::Custom("str".into())))],
+            formal_param_types: vec![Type::String],
+            param_ownership: vec![OwnershipMode::Borrowed],
+            return_type: None,
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: false,
+            is_extern: true,
+            emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: None,
+        };
+        let arg = test_alloc_expr(Expression::Literal {
+            value: Literal::String("hello".into()),
+            location: None,
+        });
+        let converted = "windjammer_runtime::ffi::string_to_ffi(\"hello\".to_string())";
+        let mut arg_str = converted.to_string();
+        finalize_string_literal_call_site_arg(Some(&sig), 0, None, arg, &mut arg_str, None, None);
+        assert_eq!(
+            arg_str, converted,
+            "an extern text argument keeps its conversion"
+        );
+    }
+
+    #[test]
     fn no_emit_flags_borrowed_wj_string_must_not_invent_owned() {
         use crate::analyzer::{FunctionSignature, OwnershipMode};
         use crate::parser::Expression;
@@ -2027,3 +2010,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "literal_arg_normalize_tests.rs"]
+mod literal_arg_normalize_tests;

@@ -159,7 +159,7 @@ fn test_addition_associative() {
         let a = i * 13_i64 % 1000_i64;
         let b = i * 17_i64 % 1000_i64;
         let c = i * 19_i64 % 1000_i64;
-        assert_eq!(a + b + c, a + b + c);
+        assert_eq!(a + b + c, a + (b + c));
     }
 }
 

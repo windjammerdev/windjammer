@@ -56,7 +56,7 @@ pub fn targets(ctx: &Ctx) -> String {
     }
     let reason_rows: Vec<Vec<String>> = by_reason.iter().map(|((b, r), ps)| vec![format!("`{b}`"), r.clone(), ps.len().to_string()]).collect();
     format!(
-        "# Backend support matrix\n\nGenerated from `{SUPPORT}` and the program corpus in `tests/conformance_programs/`. A listed pair must fail its oracle; the harness ratchets the list down.\n\n{}\n## Known-unsupported pairs by cause\n\n{}",
+        "# Backend support matrix\n\nGenerated from `{SUPPORT}` and the program corpus in `tests/conformance_programs/`. A listed pair must fail against its reference; the harness ratchets the list down.\n\n{}\n## Known-unsupported pairs by cause\n\n{}",
         table(&["Backend", "Corpus programs", "Passing", "Known unsupported"], &rows),
         table(&["Backend", "Cause", "Programs"], &reason_rows)
     )

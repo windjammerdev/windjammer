@@ -30,6 +30,18 @@
 use crate::parser::{BinaryOp, Expression, FunctionDecl, Item, Statement, TypeParam};
 use std::collections::{HashMap, HashSet};
 
+/// Is the written bound `written` the std trait `inferred`? `Into<string>` covers an inferred `Into`, and
+/// `std::fmt::Display` an inferred `Display`.
+pub(crate) fn bound_covers(written: &str, inferred: &str) -> bool {
+    let name = written.split('<').next().unwrap_or(written);
+    let name = if name.starts_with("std::") {
+        name.rsplit("::").next().unwrap_or(name)
+    } else {
+        name
+    };
+    name == inferred
+}
+
 /// Collect inferred trait bounds for all functions and impl methods in a program.
 ///
 /// This eliminates the duplicated loop pattern found in compilation_pipeline,
@@ -109,10 +121,7 @@ impl InferredBounds {
                 // Add inferred bounds that aren't already explicit
                 if let Some(inferred) = self.bounds.get(&param.name) {
                     for trait_name in inferred {
-                        // An explicit `Into<string>` already covers an inferred `Into`.
-                        let covered = merged_bounds
-                            .iter()
-                            .any(|b| b.split('<').next() == Some(trait_name.as_str()));
+                        let covered = merged_bounds.iter().any(|b| bound_covers(b, trait_name));
                         if !covered && !merged_bounds.contains(trait_name) {
                             merged_bounds.push(trait_name.clone());
                         }
@@ -212,6 +221,13 @@ impl InferenceEngine {
 
     /// Infer trait bounds for a function
     pub fn infer_function_bounds(&mut self, func: &FunctionDecl) -> InferredBounds {
+        self.infer_function_bounds_with(func, &[])
+    }
+
+    /// Infer trait bounds for a method, where `impl_params` are the type parameters of its `impl` block: a parameter
+    /// typed `T` there is a generic one just as a function's own `<T>` is, so `y == x` needs `T: PartialEq`. The
+    /// bounds come back keyed by name; the caller decides which ones to emit (the impl's own are not repeated).
+    pub fn infer_function_bounds_with(&mut self, func: &FunctionDecl, impl_params: &[String]) -> InferredBounds {
         // If function has explicit where clause, skip inference to avoid conflicts
         // This is important for associated type bounds like `where P::Output: Display`
         // where we don't want to accidentally infer `P: Display` for the base type
@@ -221,6 +237,7 @@ impl InferenceEngine {
 
         // Collect type parameter names
         self.type_params = func.type_params.iter().map(|p| p.name.clone()).collect();
+        self.type_params.extend(impl_params.iter().cloned());
 
         // Map function parameters to their type parameters
         self.var_to_type_param.clear();
