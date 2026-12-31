@@ -168,6 +168,13 @@ impl UnifiedNumericInference {
         self.int_collector.reset_imported_type_registry();
     }
 
+    /// The constants every file of the crate declares (`ConstTable::from_programs`), for a build that infers one file
+    /// at a time (a single-file build and the modules it declares).
+    pub fn extend_const_types(&mut self, table: &crate::type_inference::const_table::ConstTable) {
+        self.float_collector.extend_const_types(table);
+        self.int_collector.extend_const_types(table);
+    }
+
     // --- Core inference pipeline ---
 
     /// Register types, signatures, and imports from the program.

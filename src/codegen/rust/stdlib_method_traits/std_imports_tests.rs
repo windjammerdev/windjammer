@@ -1,7 +1,6 @@
 //! Tests for runtime std import and module path emission.
 
 use super::*;
-use crate::parser::Expression;
 
 #[test]
 fn runtime_std_glob_imports_renamed_stem_items() {

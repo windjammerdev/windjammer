@@ -1445,7 +1445,7 @@ impl<'ast> CodeGenerator<'ast> {
         // Split borrows on different fields (self.dash.activate(&mut self.player)) need no temp.
         let receiver_borrows_self = self.codegen_expression_traces_to_self(object);
         let mut self_borrow_temps: Vec<(String, String)> = Vec::new();
-        let args = if receiver_borrows_self {
+        let args = if receiver_borrows_self && !self.is_index_of_range(receiver_type_name.as_deref(), method, arguments.len()) {
             let needs_extraction = arguments.iter().any(|(_label, arg)| {
                 self.expression_borrows_self(arg) && !self.disjoint_self_field_accesses(object, arg)
             });
@@ -1958,7 +1958,7 @@ impl<'ast> CodeGenerator<'ast> {
         let needs_format_temp = |arg_str: &str| -> bool {
             arg_str.contains("format!(") || arg_str.contains("write!(&mut __s,")
         };
-        let has_format_arg = processed_args.iter().any(|arg_str| needs_format_temp(arg_str));
+        let has_format_arg = processed_args.iter().any(|arg_str| needs_format_temp(arg_str)) && !self.keep_split_pattern_in_place(object, method, &mut processed_args);
         self.convert_slice_args_to_vec_formals(arguments, resolved_signature.as_ref().or(method_signature.as_ref()), &mut processed_args);
         self.widen_index_option_for_signed_default(arguments, method, inferred_receiver_ty.as_ref(), &mut obj_str, &mut processed_args); self.lower_option_default_and_cmp(object, method, inferred_receiver_ty.as_ref(), &mut obj_str, &mut processed_args); processed_args = self.unborrow_ref_closure_args(arguments, processed_args);
         let base_expr = if has_format_arg {

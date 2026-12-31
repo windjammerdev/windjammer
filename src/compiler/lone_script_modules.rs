@@ -26,6 +26,25 @@ pub(super) fn lone_script_files(path: &Path, wj_files: &[PathBuf], library: bool
     Ok(modules)
 }
 
+/// The parsed programs of the files of a lone-script build with more than one file (the entry and the modules it
+/// declares), for the crate-wide pre-pass over their `const` / `static` types: each file is generated alone, so a
+/// constant imported from a sibling module (`use crate::grid::SIZE`) is known only through this pass. Empty for a
+/// build of one file.
+pub(super) fn sibling_programs(files: &[PathBuf]) -> Vec<crate::parser::Program<'static>> {
+    if files.len() < 2 {
+        return Vec::new();
+    }
+    files
+        .iter()
+        .filter_map(|f| {
+            let source = std::fs::read_to_string(f).ok()?;
+            super::parse_wj_source(f, &source)
+                .ok()
+                .map(|(_, program)| program)
+        })
+        .collect()
+}
+
 /// `modules` reordered so a module comes after the modules it imports with `use crate::..` (a stable depth-first
 /// order: the declared order otherwise). Each file is generated from the metadata of the files already generated, so
 /// a caller generated before its callee's module sees the callee's default signatures (`push2(g.clone(), ..)`,
@@ -432,22 +451,39 @@ pub(super) fn write_directory_module_files(path: &Path, wj_files: &[PathBuf], ou
 }
 
 /// Parse one script of a lone-script build; a lone `main.wj` (a file given to `wj build`, not a project directory)
-/// also declares the sibling modules its `use crate::` paths name.
-pub(crate) fn parse_lone_script(
+/// also declares the sibling modules its `use crate::` paths name. `build` holds the files of the
+/// build, its entry last.
+pub(super) fn parse_lone_script(
     file: &Path,
     source: &str,
     path: &Path,
-    wj_files: &[PathBuf],
+    build: &LoneBuild,
     library: bool,
     config: &crate::compiler_config::CompilerConfig,
 ) -> anyhow::Result<(crate::parser::Parser, crate::parser::Program<'static>)> {
-    let (parser, mut program) = super::parse_wj_source(file, source)?;
-    if config.entry_use_paths_name_sibling_modules && !library && path.is_file() && wj_files.iter().any(|f| f == file) {
+    let (parser, program) = super::parse_wj_source(file, source)?;
+    let files = build.files();
+    let roots = module_roots(path);
+    let modules: Vec<_> = files
+        .iter()
+        .map(|f| (module_path_in_build(&roots, path, f), f.clone()))
+        .collect();
+    let mut program = super::std_reexports::resolve_script(
+        &modules,
+        path,
+        &module_path_in_build(&roots, path, file),
+        program,
+    );
+    if config.entry_use_paths_name_sibling_modules
+        && !library
+        && path.is_file()
+        && files.last().is_some_and(|entry| entry == file)
+    {
         let roots = module_roots(file);
         // the top-level modules this build generates, whichever file of the build names them
-        let reached: Vec<String> = lone_script_files(path, wj_files, library, config)?
+        let reached: Vec<String> = files
             .iter()
-            .filter(|m| !wj_files.contains(m))
+            .filter(|m| *m != file)
             .filter_map(|m| crate_module_name(&roots, m))
             .filter(|name| roots.iter().find_map(|r| crate::module_system::project::module_file_in(r, name)).is_some_and(|f| !same_file(&f, file)))
             .collect();

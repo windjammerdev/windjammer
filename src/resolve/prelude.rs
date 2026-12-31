@@ -171,3 +171,59 @@ pub fn is_prelude_type(name: &str) -> bool {
 pub fn is_type_checked_without_import(name: &str) -> bool {
     listed(name, Ns::Type).is_some_and(|u| u != Assumed)
 }
+
+/// What a prelude value gives when called: its declaration, as data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreludeResult {
+    Result,
+    Option,
+    /// Does not return (`panic`, `todo`, ..).
+    Never,
+    String,
+    Unit,
+}
+
+/// The declared result of each callable prelude value. A name not listed here declares nothing.
+pub const PRELUDE_RESULTS: &[(&str, PreludeResult)] = &[
+    ("Ok", PreludeResult::Result),
+    ("Err", PreludeResult::Result),
+    ("Some", PreludeResult::Option),
+    ("None", PreludeResult::Option),
+    ("panic", PreludeResult::Never),
+    ("todo", PreludeResult::Never),
+    ("unimplemented", PreludeResult::Never),
+    ("unreachable", PreludeResult::Never),
+    ("format", PreludeResult::String),
+    ("print", PreludeResult::Unit),
+    ("println", PreludeResult::Unit),
+    ("eprint", PreludeResult::Unit),
+    ("eprintln", PreludeResult::Unit),
+    ("drop", PreludeResult::Unit),
+    ("assert", PreludeResult::Unit),
+    ("assert_eq", PreludeResult::Unit),
+    ("assert_ne", PreludeResult::Unit),
+    ("assert_gt", PreludeResult::Unit),
+    ("assert_lt", PreludeResult::Unit),
+    ("assert_ge", PreludeResult::Unit),
+    ("assert_le", PreludeResult::Unit),
+    ("assert_approx_eq", PreludeResult::Unit),
+    ("assert_in_range", PreludeResult::Unit),
+    ("assert_some", PreludeResult::Unit),
+    ("assert_none", PreludeResult::Unit),
+    ("assert_ok", PreludeResult::Unit),
+    ("assert_err", PreludeResult::Unit),
+    ("assert_contains", PreludeResult::Unit),
+    ("assert_starts_with", PreludeResult::Unit),
+    ("assert_ends_with", PreludeResult::Unit),
+    ("assert_empty", PreludeResult::Unit),
+    ("assert_not_empty", PreludeResult::Unit),
+    ("assert_length", PreludeResult::Unit),
+];
+
+/// The declared result of the prelude value `name`, when the prelude declares one.
+pub fn prelude_result(name: &str) -> Option<PreludeResult> {
+    PRELUDE_RESULTS
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, r)| *r)
+}

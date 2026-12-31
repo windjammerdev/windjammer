@@ -31,6 +31,16 @@ pub fn imported_paths(items: &[Item<'_>]) -> HashMap<String, String> {
     out
 }
 
+/// The paths a file imports everything from (`use crate::shapes::Round::*` -> `shapes::Round`): modules, and enums whose
+/// variants it then names without the enum.
+pub fn glob_imported_paths(items: &[Item<'_>]) -> Vec<String> {
+    let globs = items.iter().filter_map(|item| match item {
+        Item::Use { path, .. } => path.join("::").strip_suffix("::*").map(str::to_string),
+        _ => None,
+    });
+    globs.map(|p| p.strip_prefix("crate::").or_else(|| p.strip_prefix("self::")).unwrap_or(&p).to_string()).collect()
+}
+
 /// What a file's own text says a bare call can name: the functions it declares, and the modules it imports by `*`.
 #[derive(Debug, Clone, Default)]
 pub struct FileScope {
@@ -90,11 +100,14 @@ fn glob_module(path: &[String]) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn paths(src: &str) -> HashMap<String, String> {
+    fn parsed(src: &str) -> &'static crate::parser::Program<'static> {
         let mut lexer = crate::lexer::Lexer::new(src);
         let parser = Box::leak(Box::new(crate::parser::Parser::new(lexer.tokenize_with_locations())));
-        let program = Box::leak(Box::new(parser.parse().expect("parse")));
-        imported_paths(&program.items)
+        Box::leak(Box::new(parser.parse().expect("parse")))
+    }
+
+    fn paths(src: &str) -> HashMap<String, String> {
+        imported_paths(&parsed(src).items)
     }
 
     #[test]
@@ -105,5 +118,11 @@ mod tests {
         assert_eq!(p.get("Deps").map(String::as_str), Some("usecases::Deps"));
         assert_eq!(p.get("g").map(String::as_str), Some("m::f"));
         assert!(!p.contains_key("f"));
+    }
+
+    #[test]
+    fn a_glob_import_names_what_it_opens() {
+        let program = parsed("use crate::shapes::Round::*\nuse std::fs::*\nuse self::ops::*\nuse ops::double\nfn main() {}\n");
+        assert_eq!(glob_imported_paths(&program.items), ["shapes::Round", "std::fs", "ops"]);
     }
 }

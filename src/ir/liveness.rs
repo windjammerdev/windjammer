@@ -19,6 +19,7 @@
 //! (`CompilerConfig::liveness_mutation_always_move`); `tests/inference_differential_test.rs`
 //! proves the oracles reject the result.
 
+use super::local_scope::{closure_param_names, pattern_names};
 use super::numeric_defaults::node_id;
 use crate::parser::ast::core::{Expression, Pattern, Statement};
 use std::collections::{BTreeMap, BTreeSet};
@@ -420,22 +421,6 @@ impl Collector {
     }
 }
 
-fn pattern_names(p: &Pattern<'_>, out: &mut Vec<String>) {
-    use crate::parser::ast::core::EnumPatternBinding as B;
-    match p {
-        Pattern::Identifier(n) | Pattern::MutBinding(n) | Pattern::Ref(n) | Pattern::RefMut(n) => out.push(n.clone()),
-        Pattern::Tuple(ps) | Pattern::Or(ps) => ps.iter().for_each(|p| pattern_names(p, out)),
-        Pattern::Reference(p) => pattern_names(p, out),
-        Pattern::EnumVariant(_, b) => match b {
-            B::Single(n) => out.push(n.clone()),
-            B::Tuple(ps) => ps.iter().for_each(|p| pattern_names(p, out)),
-            B::Struct(fs, _) => fs.iter().for_each(|(_, p)| pattern_names(p, out)),
-            B::None | B::Wildcard => {}
-        },
-        Pattern::Wildcard | Pattern::Literal(_) | Pattern::Range { .. } => {}
-    }
-}
-
 /// Identifier reads in `body` that are the last use of their binding, by [`node_id`].
 /// `entry` are the bindings declared at function entry (outside every loop). Value-semantics
 /// backends use this directly (a copy at a last use is unobservable).
@@ -623,16 +608,6 @@ fn root_name(e: &Expression<'_>) -> Option<String> {
         Expression::FieldAccess { object, .. } | Expression::Index { object, .. } => root_name(object),
         _ => None,
     }
-}
-
-/// Names bound by a closure parameter as written: `x`, `x: int`, `(k, v)`, `mut acc`.
-fn closure_param_names(p: &str) -> Vec<String> {
-    let pattern = p.split(':').next().unwrap_or(p);
-    pattern
-        .split(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
-        .filter(|n| !n.is_empty() && *n != "mut" && *n != "_")
-        .map(String::from)
-        .collect()
 }
 
 /// Bindings a closure body reads but does not bind itself: its captures (`self` excluded).

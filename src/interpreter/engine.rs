@@ -90,6 +90,10 @@ pub enum Import {
     /// A name that is both a module and a value (`pub use version::version` next to `mod version`):
     /// the module for paths (`version::f`), the item `name` of `module` for a bare use.
     Both(usize, usize, String),
+    /// An enum variant (`use Color::Red`), by its declaration: the enum's key and the variant's index. It is never
+    /// looked up again by name in the importing module, where the import itself may hold that name (`use C::C` next
+    /// to `enum C { C(int) }` binds `C`).
+    Variant(String, usize),
 }
 
 pub struct Module {
@@ -137,22 +141,7 @@ impl Scope {
     }
 }
 
-/// Origin of the monotonic clock. The browser host (wasm32, ADR-0034) has no clock and always runs with deterministic
-/// time, so its epoch is never read.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) type Epoch = std::time::Instant;
-#[cfg(target_arch = "wasm32")]
-#[derive(Clone, Copy)]
-pub(crate) struct Epoch;
-#[cfg(target_arch = "wasm32")]
-impl Epoch {
-    pub(crate) fn now() -> Epoch {
-        Epoch
-    }
-    pub(crate) fn elapsed(&self) -> std::time::Duration {
-        std::time::Duration::ZERO
-    }
-}
+pub(crate) use crate::platform::Epoch;
 
 pub struct Interpreter {
     // SAFETY note for `retained`: it is declared last, so it is dropped after every field that holds `&'static` AST
@@ -189,7 +178,22 @@ pub struct Interpreter {
     pub(crate) globals: HashMap<(usize, String), Slot>,
     pub(crate) scope: Scope,
     /// Call-site cache: call expression address -> the module function it resolved to.
-    pub(crate) call_cache: HashMap<usize, Rc<FuncDef>, std::hash::BuildHasherDefault<super::fasthash::AddrHasher>>,
+    pub(crate) call_cache:
+        HashMap<usize, Rc<FuncDef>, std::hash::BuildHasherDefault<super::fasthash::AddrHasher>>,
+    /// Call-site cache for a plain call of a function from another module (`use crate::f`): address -> (the module the
+    /// call ran in, function). An entry only answers for its own module.
+    pub(crate) import_call_cache: HashMap<
+        usize,
+        (usize, Rc<FuncDef>),
+        std::hash::BuildHasherDefault<super::fasthash::AddrHasher>,
+    >,
+    /// Path expressions that name a builtin constant (`Ordering::Relaxed`): name -> (module, value). Resolving
+    /// such a path walks imports and aliases on every evaluation; the answer only changes when definitions do.
+    pub(crate) const_path_cache: HashMap<
+        Box<str>,
+        (usize, Value),
+        std::hash::BuildHasherDefault<super::fasthash::AddrHasher>,
+    >,
     /// Recycled variable vectors of finished frames.
     pub(crate) vec_pool: Vec<Vec<(&'static str, Slot)>>,
     /// `--engine=resolved`: run compiled functions where possible (see `resolved/`).
@@ -241,9 +245,11 @@ pub struct Interpreter {
     pub(crate) fast: FastHits,
     /// The buffer `push_str("${..}")` formats into (`strfast.rs`): taken for the statement, returned cleared; empty while a nested statement holds it.
     pub(crate) fmt_scratch: String,
-    /// How often the resolved engine left its compiled form for a slower one (reported with `WJ_JIT_DEBUG`, so a
+    /// How often machine code gave way to a slower form (reported with `WJ_JIT_DEBUG`, so a
     /// gate can hold each count where it is: a fallback that grows is a regression no output shows).
     pub(crate) fallback: Fallbacks,
+    /// What the resolved engine left to the tree walker (same report, same gate).
+    pub(crate) walked: Walked,
     /// Statement registries of compiled code (`resolved/osr.rs`), alive as long as the code is.
     pub(crate) osr_regs: Vec<Rc<super::resolved::osr::Reg>>,
     /// Machine code of hot integer functions (ADR-0020 step 7, `--features jit`).
@@ -261,6 +267,8 @@ pub struct Interpreter {
     pub property_cases: Option<usize>,
     /// The working directory the program set with `fs::set_current_dir` (the process keeps its own; see `virtual_cwd.rs`).
     pub(crate) virtual_cwd: Option<std::path::PathBuf>,
+    /// Files a test asked about and tried to read (`read_watch.rs`); `None` outside tests.
+    pub(crate) read_watch: Option<Box<super::read_watch::ReadWatch>>,
     /// `std::log` threshold (0 = error .. 4 = trace); `None` until `log::init`.
     pub(crate) log_level: Option<i32>,
     /// How `std::http` client calls are answered (default: refuse).
@@ -356,6 +364,8 @@ pub struct Interpreter {
     /// call traps when it executes, so a run (or a test) that never reaches it is unaffected. One entry per extern, in
     /// first-call-site order, valued by the `ffi.extern_fn` refusal with the first call site's span.
     pub(crate) unbridged_externs: Vec<(String, RuntimeError)>,
+    /// The process's C libraries for scalar `extern fn`s, opened at the first lookup, with the symbols found so far.
+    pub(crate) c_library: super::c_library::CLibrary,
     /// Bridge library for `extern fn` (ADR-0020), when the project provides Rust code.
     pub(crate) host: Option<std::rc::Rc<super::host_bridge::HostLib>>,
     /// Rust crate dependencies called through the crate host (ADR-0031).
@@ -400,6 +410,8 @@ impl Interpreter {
             globals: HashMap::new(),
             scope: Scope::new(0),
             call_cache: HashMap::default(),
+            import_call_cache: HashMap::default(),
+            const_path_cache: HashMap::default(),
             vec_pool: Vec::new(),
             engine_resolved: false,
             compiled: HashMap::default(),
@@ -424,6 +436,7 @@ impl Interpreter {
             fast: FastHits::default(),
             fmt_scratch: String::new(),
             fallback: Fallbacks::default(),
+            walked: Walked::default(),
             #[cfg(feature = "jit")]
             jit: None,
             subprocesses: HashMap::new(),
@@ -436,6 +449,7 @@ impl Interpreter {
             rng: None,
             property_cases: None,
             virtual_cwd: None,
+            read_watch: None,
             log_level: None,
             http: Default::default(),
             caps: None,
@@ -488,6 +502,7 @@ impl Interpreter {
             project_loading: false,
             deferred_impls: Vec::new(),
             unbridged_externs: Vec::new(),
+            c_library: Default::default(),
             host: None,
             crate_host: None,
             hot: None,
@@ -591,6 +606,30 @@ impl Interpreter {
             if self.last_out_flush.elapsed() >= OUT_FLUSH_INTERVAL {
                 self.flush();
             }
+        }
+    }
+
+    /// Bytes on standard output exactly as given (`io::write_all`); captured output is text, so there other bytes are replaced.
+    pub(crate) fn write_out_bytes(&mut self, b: &[u8]) {
+        match std::str::from_utf8(b) {
+            Err(_) if !self.capture_output => {
+                if self.limits.is_some() {
+                    self.limit_output(b.len());
+                }
+                let _ = self.out.write_all(b);
+            }
+            _ => self.write_out(&String::from_utf8_lossy(b)),
+        }
+    }
+
+    /// Bytes on standard error exactly as given; captured output is text, so there other bytes are replaced.
+    pub(crate) fn write_err_bytes(&mut self, b: &[u8]) {
+        match std::str::from_utf8(b) {
+            Err(_) if self.err_output.is_none() && !self.capture_output => {
+                let _ = self.out.flush();
+                let _ = std::io::stderr().write_all(b);
+            }
+            _ => self.write_err(&String::from_utf8_lossy(b)),
         }
     }
 
@@ -799,6 +838,10 @@ pub(crate) struct FastHits {
     pub(crate) fnunit: u64,
     /// Loop units compiled with a call statement inlined (`WJ_JIT_INLINE_STEP`, `jit/inline_step.rs`).
     pub(crate) stepinline: u64,
+    /// Call sites compiled to a function that a `use` brought in from another module (`resolved/expr.rs`).
+    pub(crate) importcall: u64,
+    /// Method call sites compiled with a field of a local as the receiver (`resolved/method.rs`).
+    pub(crate) fieldrecv: u64,
     /// Loop units that inline a pure helper call in expression position (`jit/inline_pure.rs`).
     pub(crate) inlinepure: u64,
     /// Loop units with a counter increment lowered without its overflow check (`jit/ovf_elide.rs`).
@@ -869,18 +912,23 @@ macro_rules! fast_hits_counters {
         const _: () = assert!(std::mem::size_of::<FastHits>() == 8 * [$(stringify!($f)),*].len(), "a FastHits counter is missing from fast_hits_counters!");
     };
 }
-fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide jitcalls jitreuse);
+fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect importcall fieldrecv inlinepure inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide jitcalls jitreuse);
 
-/// Counts of the slower paths the resolved engine took (`WJ_JIT_DEBUG`'s `[fallback]` line). Every one is correct,
-/// so no output shows it; `tests/interpreter_fallbacks_test.rs` holds each kernel's counts to its ledger.
+/// What the resolved engine left to the tree walker, counted (`WJ_JIT_DEBUG` prints it with [`Fallbacks`]).
 #[derive(Default, Debug, Clone, Copy)]
-pub(crate) struct Fallbacks {
+pub(crate) struct Walked {
     /// Statements and expressions run as walker islands inside compiled code.
     pub(crate) island: u64,
     /// Calls the resolved engine ran in the tree walker (the callee is not compiled, or the call deopted).
-    pub(crate) walkercall: u64,
+    pub(crate) calls: u64,
     /// Compiled calls whose arguments did not have the compiled frame's types (run in the walker).
     pub(crate) deopt: u64,
+}
+
+/// Counts of the slower paths the machine code took. Every one is correct, as those of [`Walked`] are, so no output
+/// shows it; `tests/interpreter_fallbacks_test.rs` holds each kernel's counts of both to its ledger.
+#[derive(Default, Debug, Clone, Copy)]
+pub(crate) struct Fallbacks {
     /// Loop classifications machine code refused (outside the subset, or too many classifications).
     pub(crate) jitrefused: u64,
     /// Machine-code units given up after too many failed checks.
@@ -891,10 +939,10 @@ pub(crate) struct Fallbacks {
 
 impl Fallbacks {
     /// The `[fallback]` line of `WJ_JIT_DEBUG`.
-    pub(crate) fn line(&self) -> String {
+    pub(crate) fn line(&self, walked: &Walked) -> String {
         format!(
             "[fallback] island {} walkercall {} deopt {} jitrefused {} jitdead {} jitexit {}",
-            self.island, self.walkercall, self.deopt, self.jitrefused, self.jitdead, self.jitexit
+            walked.island, walked.calls, walked.deopt, self.jitrefused, self.jitdead, self.jitexit
         )
     }
 }

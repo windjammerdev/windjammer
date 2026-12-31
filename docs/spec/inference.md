@@ -113,6 +113,19 @@ text, is owned. The solver decides it, so a caller generated before the callee's
 an owned `String`.
 **Status.** Conforms.
 
+### OWN-VEC-UNUSED
+**Rule.** A `Vec` parameter that the body never reads, or only discards (`let _ = data`), is borrowed (`&Vec<T>`) by
+default, and a caller that keeps using its vector passes `&v` and does not clone. It is owned only when its
+declaration says so: the function is declared in a std stub source (`std/db.wj`, `params: Vec<string>`, which is a
+contract with the runtime type it lowers to) or is `extern`. The declaration's provenance decides, never a name.
+Windjammer has no `owned` marker yet (ADR-0003 is Proposed), so user code has no way to ask for an owned unused `Vec`.
+**Differs from the text rules.** OWN-PUB-TEXT-UNUSED and OWN-TEXT-API-UNUSED make an unread `string` parameter owned
+because of where the function sits (`pub`, returns text); this rule goes the other way for `Vec`: unread means
+borrowed, and owned needs a declaration.
+**Example.** `pub fn tally(items: Vec<i64>) -> i64 { 0 }` emits `items: &Vec<i64>`; `tally(nums)` twice emits
+`tally(&nums)` twice, with no `nums.clone()`.
+**Status.** Conforms. The owner chose: unused Vec parameters borrow by default; owned is declared.
+
 ### OWN-MUT-PARAM-COPY
 **Rule.** A parameter declared `mut` (`fn f(mut s: S)`) is owned: the callee changes its own copy and the caller's
 value is unchanged (SPEC-OWN-008). The caller moves its value at its last use and passes a copy otherwise.

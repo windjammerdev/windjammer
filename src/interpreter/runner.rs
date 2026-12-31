@@ -286,7 +286,10 @@ fn pair_run(file: &Path, resolved: bool, opts: &RunOptions) -> (i32, String, Str
         it.jit_loop_hot = n;
     }
     if super::caps::manifest_dir(file).is_some() {
-        it.virtual_cwd = project_cwd(file);
+        match project_cwd(file) {
+            Ok(d) => it.virtual_cwd = d,
+            Err(m) => return (1, String::new(), format!("error: {m}\n")),
+        }
     }
     match super::caps::gate_for_run(file, false, &[], false, &opts.caps_mode) {
         Ok(gate) => it.set_caps(gate),
@@ -373,9 +376,16 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         } else if opts.allow_network {
             it.set_http_mode(super::builtins::std_http::HttpMode::Real);
         }
-        // a project's relative paths mean its manifest directory (where its grant is anchored), whether or not a grant is enforced
+        // a project's relative paths mean its manifest directory (where its grant is anchored), whether or not a grant is
+        // enforced; or the launch directory, the process's own, with `[run] working-directory = "launch"`
         if super::caps::manifest_dir(&entry).is_some() {
-            it.virtual_cwd = project_cwd(&entry);
+            match project_cwd(&entry) {
+                Ok(d) => it.virtual_cwd = d,
+                Err(m) => {
+                    eprintln!("error: {m}");
+                    return RunOutcome::Exited(1);
+                }
+            }
         }
         match super::caps::gate_for_run(&entry, opts.sandbox, &opts.allow, opts.allow_network, &opts.caps_mode) {
             Ok(gate) => it.set_caps(gate),
@@ -452,7 +462,7 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         crate::debug_env::phase("main");
         if it.jit_debug {
             eprintln!("{}", it.fast.line());
-            eprintln!("{}", it.fallback.line());
+            eprintln!("{}", it.fallback.line(&it.walked));
         }
         if let Some(p) = &opts.result_json {
             let (steps, effect_calls, output_bytes) = it.usage();
@@ -751,7 +761,17 @@ fn run_one_test(
     let mut it = Interpreter::new_capturing();
     // A test of a nested project (`sub/wj.toml`) run from an outer root: relative paths mean the test's own project, as
     // when run from `sub/` (the compiled harness does the same, `mark_tests`); its grant is that project's.
-    it.virtual_cwd = project_cwd(&spec.file);
+    it.virtual_cwd = match project_cwd(&spec.file) {
+        Ok(d) => d,
+        Err(m) => {
+            return TestResult {
+                file: spec.file,
+                name: spec.display_name,
+                passed: false,
+                message: m,
+            }
+        }
+    };
     it.width_share = share.width.clone();
     it.parse_share = share.parse.clone();
     share.switches.apply(&mut it);
@@ -787,10 +807,19 @@ fn run_one_test(
     if let Some(h) = crates {
         it.attach_shared_crate_host(h.clone());
     }
+    // a test that would pass after reading a file it never probed, and that was not there, fails instead (read_watch.rs)
+    it.watch_reads(
+        scratch
+            .iter()
+            .map(|s| s.path().to_path_buf())
+            .chain([super::caps::system_temp_dir()])
+            .collect(),
+    );
     let outcome = match it.load_test_program(&spec.file) {
         Ok(mut path) => {
             path.extend(spec.mods.iter().cloned());
             it.run_test(&path, spec.assoc.as_deref(), &spec.name)
+                .and_then(|()| it.missing_read_failure().map_or(Ok(()), Err))
         }
         Err(e) => Err(e),
     };
@@ -805,25 +834,35 @@ fn run_one_test(
     TestResult { file: spec.file, name: spec.display_name, passed, message }
 }
 
-/// The directory relative paths mean for `file`. A project (a `wj.toml` at or above the file): always its manifest
-/// directory, the base its capability grant is anchored to and the static pass resolves against, whatever directory the
-/// process was started in (a subfolder of the project included). A lone file: its directory, when the process is
-/// elsewhere. The process keeps its directory (see `virtual_cwd.rs`).
-pub(crate) fn project_cwd(file: &Path) -> Option<PathBuf> {
+/// The directory relative paths mean for `file` (`None`: the process's own). A project (a `wj.toml` at or above the
+/// file): its manifest directory, the base its capability grant is anchored to and the static pass resolves against,
+/// whatever directory the process was started in (a subfolder of the project included); with `[run] working-directory
+/// = "launch"`, the process's own directory, read from the operating system (`run_dir.rs`). A lone file: its
+/// directory, when the process is elsewhere. The process keeps its directory (see `virtual_cwd.rs`). Err: the manifest's
+/// `[run]` table is invalid.
+pub(crate) fn project_cwd(file: &Path) -> Result<Option<PathBuf>, String> {
     let root = super::caps::project_root(file);
-    if super::caps::manifest_dir(file).is_none() {
-        let cwd = std::env::current_dir().ok()?;
+    if super::caps::manifest_dir(file).is_some() {
+        if super::caps::run_working_directory(file)?
+            == crate::ir::effect_facts::WorkingDirectory::Launch
+        {
+            return Ok(None);
+        }
+    } else {
+        let Ok(cwd) = std::env::current_dir() else {
+            return Ok(None);
+        };
         if std::fs::canonicalize(&cwd)
             .unwrap_or(cwd)
             .starts_with(&root)
         {
-            return None;
+            return Ok(None);
         }
     }
-    std::fs::canonicalize(&root)
+    Ok(std::fs::canonicalize(&root)
         .ok()
         .filter(|r| r.is_dir())
-        .map(super::virtual_cwd::stored_cwd)
+        .map(super::virtual_cwd::stored_cwd))
 }
 
 /// Put the interpreter in the simulated world for `cfg.seed`: virtual clock, seeded random numbers, scheduler and hash

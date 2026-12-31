@@ -120,6 +120,8 @@ pub struct AnalyzedFunction<'ast> {
     pub type_aliases: TypeAliases,
     /// The file's `use` imports: bare name -> the path it names (`parser::use_imports`, C3 identity).
     pub imported_paths: Arc<HashMap<String, String>>,
+    /// The paths the file imports everything from (`parser::use_imports::glob_imported_paths`).
+    pub glob_paths: Arc<Vec<String>>,
     /// The functions the file declares and the modules it imports by `*`.
     pub file_scope: Arc<crate::parser::use_imports::FileScope>,
     /// The traits each bound-typed parameter (`impl T`, `D: T`, `dyn T`) is known by, supertraits included.
@@ -391,6 +393,8 @@ pub struct Analyzer<'ast> {
     type_aliases: TypeAliases,
     /// The analyzed file's `use` imports (bare name -> path).
     imported_paths: Arc<HashMap<String, String>>,
+    /// The paths the analyzed file imports everything from.
+    glob_paths: Arc<Vec<String>>,
     /// The analyzed file's functions and `*` imports.
     file_scope: Arc<crate::parser::use_imports::FileScope>,
     /// Unqualified struct name → module paths where it is defined (for qualified field lookup).
@@ -403,6 +407,10 @@ pub struct Analyzer<'ast> {
     /// When true, global ownership already converged (library Step 3) — skip
     /// per-file multi-pass ownership loop in analyze_program_with_global_arc.
     pub ownership_preconverged: bool,
+    /// True while analyzing one of std's own declaration sources (`std/db.wj`): its formals are contracts
+    /// with the runtime they lower to, so an unread `Vec` formal there stays owned (OWN-VEC-UNUSED).
+    /// Set by the module compiler from the file's provenance (it lies under the std directory), never by name.
+    pub std_stub_source: bool,
     /// Top-level module functions in the current file (for mutual-recursion string contracts).
     top_level_functions: Option<HashMap<String, crate::parser::ast::FunctionDecl<'ast>>>,
     /// Recursion guards for the self-mutation walkers (owned by this analyzer pass).
@@ -434,10 +442,12 @@ impl<'ast> Analyzer<'ast> {
             module_const_types: Arc::new(HashMap::new()),
             type_aliases: Arc::new(HashMap::new()),
             imported_paths: Arc::new(HashMap::new()),
+            glob_paths: Arc::default(),
             file_scope: Arc::default(),
             struct_defining_module_paths: Arc::new(HashMap::new()),
             convergence_only: false,
             ownership_preconverged: false,
+            std_stub_source: false,
             top_level_functions: None,
             recursion_depths: RecursionDepths::default(),
         }

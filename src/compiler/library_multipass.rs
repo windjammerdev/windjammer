@@ -181,6 +181,12 @@ fn resolve_converged_local_signature<'a>(
     registry.find_unique_signature_ending_with(name)
 }
 
+/// The folder the module paths of the package at `base_path` start from.
+fn source_base(base_path: &Path) -> PathBuf {
+    let raw = crate::project_paths::entry_root(base_path).to_path_buf();
+    std::fs::canonicalize(&raw).unwrap_or(raw)
+}
+
 /// TDD FIX: Build library with global multi-pass analysis
 /// Solves cross-file transitive mutability inference
 #[allow(clippy::too_many_arguments)]
@@ -272,10 +278,8 @@ pub(crate) fn build_library_multipass(
         return Ok(());
     }
 
-    let src_base: PathBuf = {
-        let raw = crate::project_paths::entry_root(base_path).to_path_buf();
-        std::fs::canonicalize(&raw).unwrap_or(raw)
-    };
+    let src_base = source_base(base_path);
+    super::std_reexports::resolve_library(&sources, &src_base, &mut parsed_programs);
 
     let incremental_setup_start = Instant::now();
     // Dependency metadata roots (needed for both freshness check and analysis)
@@ -525,20 +529,28 @@ pub(crate) fn build_library_multipass(
             let batch: Vec<usize> = (batch_start..batch_end).collect();
             let batch_results: Vec<(usize, SignatureRegistry)> = batch
                 .into_par_iter()
-                .map(crate::narration::carried(|i: usize| -> Result<(usize, SignatureRegistry), String> {
-                    if !reanalysis_set.contains(&i) {
-                        return Ok((i, SignatureRegistry::empty()));
-                    }
-                    let (file, _source) = &sources[i];
-                    let program = &parsed_programs[i];
-                    let mut analyzer = pass_analyzer();
-                    analyzer.convergence_only = true;
-                    analyzer.trait_receivers = trait_receivers.clone();
-                    analyzer
-                        .analyze_program_with_global_arc(program, &global_arc)
-                        .map(|(_, file_registry, _)| (i, file_registry))
-                        .map_err(|e| format!("Analysis error in pass {pass_number} for {}: {e}", file.display()))
-                }))
+                .map(crate::narration::carried(
+                    |i: usize| -> Result<(usize, SignatureRegistry), String> {
+                        if !reanalysis_set.contains(&i) {
+                            return Ok((i, SignatureRegistry::empty()));
+                        }
+                        let (file, _source) = &sources[i];
+                        let program = &parsed_programs[i];
+                        let mut analyzer = pass_analyzer();
+                        analyzer.convergence_only = true;
+                        analyzer.std_stub_source = std_stubs.is_stub(file);
+                        analyzer.trait_receivers = trait_receivers.clone();
+                        analyzer
+                            .analyze_program_with_global_arc(program, &global_arc)
+                            .map(|(_, file_registry, _)| (i, file_registry))
+                            .map_err(|e| {
+                                format!(
+                                    "Analysis error in pass {pass_number} for {}: {e}",
+                                    file.display()
+                                )
+                            })
+                    },
+                ))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| anyhow::anyhow!(e))?;
             for (i, reg) in batch_results {
@@ -868,6 +880,7 @@ pub(crate) fn build_library_multipass(
             &library_consts,
             &trait_receivers,
             enable_lint,
+            &std_stubs,
         )
         .map_err(|e| anyhow::anyhow!(e))?;
         if user_file_count > 16 {
@@ -972,22 +985,33 @@ pub(crate) fn build_library_multipass(
             wrap_converged_borrow_param_types(sig);
         }
     }
+    // `module_paths[i]` is the module path of `parsed_programs[i]`: the bare-pass passes resolve a key by it.
+    let module_paths: Vec<Vec<String>> = sources
+        .iter()
+        .map(|(file, _)| {
+            crate::analyzer::type_collector::wj_file_to_module_path(&src_base, file)
+                .unwrap_or_default()
+        })
+        .collect();
     {
         use crate::codegen::rust::signature_promotion::wrap_converged_borrow_param_types;
         let program_refs: Vec<&crate::parser::Program> = parsed_programs.iter().collect();
         let reg = global_mut(&report, &mut final_global_registry);
-        crate::compiler::multipass_bare_pass_demotion::promote_callees_from_bare_pass_callers(
+        crate::compiler::multipass_bare_pass_demotion::promote_callees_from_bare_pass_callers_in_modules(
             reg,
             &program_refs,
+            &module_paths,
             &global_copy_structs,
         );
         crate::compiler::multipass_bare_pass_demotion::restore_pub_owned_non_copy_api_formals(
             reg,
             &program_refs,
+            &module_paths,
         );
         crate::compiler::multipass_bare_pass_demotion::restore_owned_formals_forwarded_to_owned_callees(
             reg,
             &program_refs,
+            &module_paths,
         );
         for sig in reg.signatures.values_mut() {
             wrap_converged_borrow_param_types(sig);
@@ -1024,6 +1048,14 @@ pub(crate) fn build_library_multipass(
                 // Per-file import aliases (`qs_get` → `wj_querystring::get`) overwrite analyzer Owned stubs before IR expected types are set.
                 let mut ir_reg = SignatureRegistry::layered(std::sync::Arc::clone(&final_global_registry));
                 crate::codegen::rust::program_generation::install_program_import_alias_signatures(&mut ir_reg, &parsed_programs[i]);
+                // C3: a bare call of a function this file declares names that declaration. The global bare key
+                // holds whichever same-named private function of a sibling module was merged last, and its
+                // formals would fix this file's argument literal widths (`0_u64` in a `u32` slot).
+                keep_own_definitions(
+                    &mut ir_reg,
+                    &analysis.registry,
+                    &own_definition_keys(&parsed_programs[i]),
+                );
                 let module = with_file_field_types(&mut library_fields, &parsed_programs[i], |fields| {
                     pipeline.lower_to_ir(&analysis.analyzed_functions, &ir_reg, Some(fields))
                 });
@@ -1048,7 +1080,7 @@ pub(crate) fn build_library_multipass(
     // body classification — restore owned formals again for call-site codegen.
     {
         let reg = global_mut(&report, &mut final_global_registry);
-        restore_registry_after_ir_sync(reg, &parsed_programs);
+        restore_registry_after_ir_sync(reg, &parsed_programs, &module_paths);
         // The restores above predict formals; the spelled value formals are the IR's: it has the last word.
         publish_value_formals(&formal_scope, reg, &sources, &ir_functions_by_index, &step4b_analyses);
         restored_signatures.assert_into(reg);
@@ -1582,6 +1614,7 @@ fn analyze_file_for_step4b(
     library_consts: &std::sync::Arc<HashMap<String, crate::parser::ast::types::Type>>,
     trait_receivers: &std::sync::Arc<crate::analyzer::trait_receivers::TraitReceivers>,
     enable_lint: bool,
+    std_stubs: &super::std_stubs::StdStubs,
 ) -> Result<Step4bFileAnalysis, String> {
     let (file, _source) = &sources[i];
     let program: &crate::parser::Program<'static> =
@@ -1598,6 +1631,7 @@ fn analyze_file_for_step4b(
         struct_defining_module_paths.clone(),
     );
     analyzer.ownership_preconverged = true;
+    analyzer.std_stub_source = std_stubs.is_stub(file);
     analyzer.seed_module_const_types(library_consts.clone());
     analyzer.trait_receivers = trait_receivers.clone();
 
@@ -1860,15 +1894,21 @@ fn with_file_field_types<R>(
 /// Undo what the IR ownership sync re-promoted: owned formals of public non-Copy APIs and of forwarders to owned
 /// callees, and the runtime-borrowed string signatures (`len` -> `strings::len`, re-applied by `.wj.meta` alias
 /// inserts), so call-site codegen sees the owned/borrowed split the runtime needs.
-fn restore_registry_after_ir_sync(reg: &mut SignatureRegistry, programs: &[crate::parser::Program<'static>]) {
+fn restore_registry_after_ir_sync(
+    reg: &mut SignatureRegistry,
+    programs: &[crate::parser::Program<'static>],
+    module_paths: &[Vec<String>],
+) {
     let program_refs: Vec<&crate::parser::Program> = programs.iter().collect();
     crate::compiler::multipass_bare_pass_demotion::restore_pub_owned_non_copy_api_formals(
         reg,
         &program_refs,
+        module_paths,
     );
     crate::compiler::multipass_bare_pass_demotion::restore_owned_formals_forwarded_to_owned_callees(
         reg,
         &program_refs,
+        module_paths,
     );
     // 4B-a / `.wj.meta` alias inserts re-apply `strings.wj` owned stubs
     // (`len` → `strings::len`). Runtime AsRef/&str must win before codegen.

@@ -203,4 +203,33 @@ mod tests {
             "{err}"
         );
     }
+
+    #[test]
+    fn failed_and_ignored_tests_count_as_run() {
+        let out = "test a ... ok\ntest b ... FAILED\ntest c ... FAILED\ntest d ... ignored\n\
+                   test result: FAILED. 1 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out\n";
+        assert_eq!(
+            check_selected_ran(&paths(&["a", "b", "c", "d"]), &parse_test_output(out, "")),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn counts_add_up_over_test_programs_and_only_result_lines_are_read() {
+        let out = "test a ... ok\ntest b ... FAILED\ntest c ... ignored, needs a network\n\
+                   test result: FAILED. 3 passed; 4 failed; 5 ignored; 0 measured\n\
+                   test result: ok. 10 passed; 20 failed; 30 ignored; 0 measured\n\
+                   my test a2 ... ok\ntest d is slow\ntest ... ok\n\
+                   passed; failed; ignored; test result: none\n\
+                   passed; test result: none\nfailed; test result: none\nignored; test result: none\n";
+        let r = parse_test_output(out, "");
+        assert_eq!((r.passed, r.failed, r.ignored), (13, 24, 35));
+        let mut each: Vec<(&str, &str)> = r
+            .individual_results
+            .iter()
+            .map(|(n, s)| (n.as_str(), s.as_str()))
+            .collect();
+        each.sort_unstable();
+        assert_eq!(each, [("a", "passed"), ("b", "failed"), ("c", "ignored")]);
+    }
 }
