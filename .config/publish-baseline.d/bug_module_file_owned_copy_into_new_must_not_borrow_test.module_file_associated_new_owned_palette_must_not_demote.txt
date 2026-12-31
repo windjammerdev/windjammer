@@ -1,0 +1,1 @@
+bug_module_file_owned_copy_into_new_must_not_borrow_test::module_file_associated_new_owned_palette_must_not_demote

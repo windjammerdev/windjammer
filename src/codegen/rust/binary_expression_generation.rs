@@ -377,23 +377,25 @@ impl<'ast> CodeGenerator<'ast> {
             left_is_usize = false;
             right_is_usize = false;
         }
-        let right_is_int_literal = matches!(
-            right,
-            Expression::Literal {
-                value: Literal::Int(_),
-                ..
-            }
-        );
-        let left_is_int_literal = matches!(
-            left,
-            Expression::Literal {
-                value: Literal::Int(_),
-                ..
-            }
-        );
+        // An untyped integer operand has no width of its own and takes its peer's. A literal-only expression
+        // (`200 * 2`) is one: constant folding prints it as a single literal (`400`), so it is decided as one. A
+        // negative one (`-1`) is signed and is not.
+        let right_is_int_literal = super::type_casting::literal_only_int_is_widthless(right);
+        let left_is_int_literal = super::type_casting::literal_only_int_is_widthless(left);
         // `prev[at & (WINDOW - 1)]`: an index computed from `int`s is an `int`, converted once and as a whole. Only
-        // `at + 1` and the like convert their one operand themselves.
-        let is_offset = matches!(op, BinaryOp::Add | BinaryOp::Sub) && (left_is_int_literal || right_is_int_literal);
+        // `at + 1` with a bare literal converts its one operand itself. A literal-only offset (`2 * 1 + i`) is an
+        // `int` sum like any other, so a negative `i` never reaches `usize` on its own.
+        let is_bare_int_literal = |e: &Expression<'ast>| {
+            matches!(
+                e,
+                Expression::Literal {
+                    value: Literal::Int(_),
+                    ..
+                }
+            )
+        };
+        let is_offset = matches!(op, BinaryOp::Add | BinaryOp::Sub)
+            && (is_bare_int_literal(left) || is_bare_int_literal(right));
         if self.in_index_context
             && !(solver_agreed || is_offset || left_is_usize || right_is_usize)
             && [left, right].iter().all(|e| matches!(self.infer_expression_type(e), Some(Type::Int)))
@@ -550,40 +552,77 @@ impl<'ast> CodeGenerator<'ast> {
                 })
             };
             if narrow_unsigned(left) && right_is_usize {
-                left_str = format!("{left_str} as usize");
+                left_str = format!(
+                    "{} as usize",
+                    self.cast_source_operand(op, left, &left_str, false, parent_is_cmp)
+                );
                 skip_mixed_int_promotion = true;
             } else if narrow_unsigned(right) && left_is_usize {
-                right_str = format!("{right_str} as usize");
+                right_str = format!(
+                    "{} as usize",
+                    self.cast_source_operand(op, right, &right_str, true, parent_is_cmp)
+                );
                 skip_mixed_int_promotion = true;
             } else if !skip_mixed_int_promotion && right_is_usize && !left_is_usize {
                 // Skip when loop-scan already chose `i as usize` vs bare `.len()`.
                 if let Some(width) = self.expression_narrow_signed_width_for_len_compare(left) {
-                    right_str = format!("({right_str} as {width})");
+                    right_str = format!(
+                        "({} as {width})",
+                        self.cast_source_operand(op, right, &right_str, true, parent_is_cmp)
+                    );
                     skip_mixed_int_promotion = true;
                 } else if let Some(width) = self.expression_unsigned_width_for_len_cast(left) {
-                    right_str = format!("({right_str} as {width})");
+                    right_str = format!(
+                        "({} as {width})",
+                        self.cast_source_operand(op, right, &right_str, true, parent_is_cmp)
+                    );
                     skip_mixed_int_promotion = true;
                 }
             } else if !skip_mixed_int_promotion && left_is_usize && !right_is_usize {
                 if let Some(width) = self.expression_narrow_signed_width_for_len_compare(right) {
-                    left_str = format!("({left_str} as {width})");
+                    left_str = format!(
+                        "({} as {width})",
+                        self.cast_source_operand(op, left, &left_str, false, parent_is_cmp)
+                    );
                     skip_mixed_int_promotion = true;
                 } else if let Some(width) = self.expression_unsigned_width_for_len_cast(right) {
-                    left_str = format!("({left_str} as {width})");
+                    left_str = format!(
+                        "({} as {width})",
+                        self.cast_source_operand(op, left, &left_str, false, parent_is_cmp)
+                    );
                     skip_mixed_int_promotion = true;
                 }
             }
         }
 
         if usize_signed_int_cast_will_apply && !skip_mixed_int_promotion {
+            // The cast covers the whole operand: `as` binds tighter than every binary operator, so a compound
+            // operand (`3 * v.len()`) is parenthesized first, decided from the operand's AST.
             if left_is_usize {
-                (left_str, right_str) = super::type_casting::cast_for_usize_binary_op(
-                    &left_str, &right_str, true, false,
-                );
+                let source = self.cast_source_operand(op, left, &left_str, false, parent_is_cmp);
+                (left_str, right_str) =
+                    super::type_casting::cast_for_usize_binary_op(&source, &right_str, true, false);
             } else {
-                (left_str, right_str) = super::type_casting::cast_for_usize_binary_op(
-                    &left_str, &right_str, false, true,
-                );
+                let source = self.cast_source_operand(op, right, &right_str, true, parent_is_cmp);
+                (left_str, right_str) =
+                    super::type_casting::cast_for_usize_binary_op(&left_str, &source, false, true);
+            }
+        }
+        // A negative literal-only operand (`-1`) beside a `usize` is signed: the `usize` side was cast to a signed
+        // width above. Printed from its folded value without a suffix, the constant takes that signed width and
+        // never the `usize` width the solver may have tied it to (`18446744073709551615_usize`).
+        if usize_signed_int_cast_will_apply {
+            let signed_const = |e: &Expression<'ast>| {
+                super::type_casting::literal_only_int_value(e)
+                    .filter(|v| *v < 0)
+                    .map(|v| format!("({v})"))
+            };
+            if left_is_usize {
+                if let Some(text) = signed_const(right) {
+                    right_str = text;
+                }
+            } else if let Some(text) = signed_const(left) {
+                left_str = text;
             }
         }
         // If both are usize: no cast (usize == usize is fine)
@@ -669,8 +708,8 @@ impl<'ast> CodeGenerator<'ast> {
                             && left_ty == IntType::I64
                             && right_ty == IntType::I64
                             && (left_is_int_literal || right_is_int_literal)
-                            && (self.wj_int_coord_builder_operand(left)
-                                || self.wj_int_coord_builder_operand(right)
+                            && (self.i32_coord_operand_beside(left, right)
+                                || self.i32_coord_operand_beside(right, left)
                                 || self.arithmetic_prefers_i32_ambiguous_int_local(left)
                                 || self.arithmetic_prefers_i32_ambiguous_int_local(right)
                                 || self.expression_is_codegen_i32(left)
@@ -804,9 +843,9 @@ impl<'ast> CodeGenerator<'ast> {
                                     // Unit/i32 builders demote bare `int` arith to i32 — but not
                                     // when an i64 local (channel job payload) is the non-literal.
                                     let left_is_payload = !left_is_int_literal
-                                        && !self.wj_int_coord_builder_operand(left);
+                                        && !self.i32_coord_operand_beside(left, right);
                                     let right_is_payload = !right_is_int_literal
-                                        && !self.wj_int_coord_builder_operand(right);
+                                        && !self.i32_coord_operand_beside(right, left);
                                     let i64_entity_peer = is_comparison
                                         && ((left_is_int_literal
                                             && self.comparison_should_prefer_i64_over_i32(
@@ -825,14 +864,14 @@ impl<'ast> CodeGenerator<'ast> {
                                     && self.function_prefers_i32_coord_locals()
                                     && left_ty == IntType::I64
                                     && right_ty == IntType::I32
-                                    && self.wj_int_coord_builder_operand(left)
+                                    && self.i32_coord_operand_beside(left, right)
                                 {
                                     promoted = IntType::I32;
                                 } else if is_arithmetic
                                     && self.function_prefers_i32_coord_locals()
                                     && left_ty == IntType::I32
                                     && right_ty == IntType::I64
-                                    && self.wj_int_coord_builder_operand(right)
+                                    && self.i32_coord_operand_beside(right, left)
                                 {
                                     promoted = IntType::I32;
                                 }
@@ -1009,6 +1048,7 @@ impl<'ast> CodeGenerator<'ast> {
                     right_str = format!("&{}", right_str);
                 }
             }
+            left_str = self.copy_text_left_read_again_on_right(left, right, left_str);
         }
 
         // TDD FIX: Smart XOR deref logic for comparisons
@@ -1287,48 +1327,8 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        // P3.369: i64/i32 index base + literal offset → usize slice index.
-        if self.in_index_context && is_arithmetic && matches!(op, BinaryOp::Add | BinaryOp::Sub) {
-            use crate::type_inference::IntType;
-            let lt = self.int_type_for_mixed_int_codegen(left);
-            let rt = self.int_type_for_mixed_int_codegen(right);
-            let lit = |e: &Expression<'ast>| {
-                matches!(
-                    e,
-                    Expression::Literal {
-                        value: Literal::Int(_),
-                        ..
-                    }
-                )
-            };
-            // Drop an `i32` the literal side was printed with (a cast, or the printer's suffix fact).
-            let strip_i32_suffix = |e: &Expression<'ast>, s: &mut String| {
-                if s.ends_with(" as i32") {
-                    *s = s.trim_end_matches(" as i32").to_string();
-                } else if self.ends_with_printed(e, crate::ir::safety_type::BaseType::I32) {
-                    s.truncate(s.len() - IntType::I32.rust_suffix().len() - 1);
-                }
-            };
-            if matches!(lt, IntType::I64 | IntType::I32) && lit(right) {
-                strip_i32_suffix(right, &mut right_str);
-                if !left_str.contains(" as usize") {
-                    if matches!(left, Expression::Binary { op: inner, .. } if operators::op_precedence(inner) >= operators::op_precedence(op)) {
-                        left_str = format!("({left_str})");
-                    }
-                    return format!("({} as usize) {} {}", left_str, op_str, right_str);
-                }
-            } else if matches!(rt, IntType::I64 | IntType::I32) && lit(left) {
-                strip_i32_suffix(left, &mut left_str);
-                if !right_str.contains(" as usize") {
-                    if matches!(right, Expression::Binary { op: inner, .. } if operators::op_precedence(inner) >= operators::op_precedence(op)
-                        && !operators::binary_rhs_needs_parens_for_rust_left_assoc(op, inner)) {
-                        right_str = format!("({right_str})");
-                    }
-                    return format!("{} {} ({} as usize)", left_str, op_str, right_str);
-                }
-            }
-        }
-
+        // An index expression is cast once, as a whole, by `maybe_cast_index_to_usize`
+        // (`v[(k - 1 + off) as usize]`); casting one operand here left `(k as usize) - 1 + off`.
         format!("{} {} {}", left_str, op_str, right_str)
     }
 }
@@ -1366,6 +1366,25 @@ impl<'ast> CodeGenerator<'ast> {
         let text = self.generate_expression(operand);
         if needs_parens { format!("({text})") } else { text }
     }
+
+    /// `text` (the operand as `generate_binary_operand` emitted it) made safe as the source of an `as` cast. `as`
+    /// binds tighter than every binary operator, so a binary operand that was emitted without its own parentheses
+    /// is wrapped; without this, `x <= 3 * v.len()` cast to `i64` reads `3 * v.len() as i64` and casts only `v.len()`.
+    /// Decided from the operand's AST and the same precedence rule the operand used, never from the emitted text.
+    fn cast_source_operand(
+        &self,
+        op: &BinaryOp,
+        operand: &Expression<'ast>,
+        text: &str,
+        is_right: bool,
+        parent_is_cmp: bool,
+    ) -> String {
+        if operators::cast_source_needs_parens(op, operand, is_right, parent_is_cmp) {
+            format!("({text})")
+        } else {
+            text.to_string()
+        }
+    }
 }
 
 impl<'ast> CodeGenerator<'ast> {
@@ -1399,6 +1418,40 @@ impl<'ast> CodeGenerator<'ast> {
 }
 
 impl<'ast> CodeGenerator<'ast> {
+    /// `s + s`, `self.name + self.name`, `v[0] + v[0]`: Rust's `+` on text takes its left operand by value, so a
+    /// right operand that reads the same place borrows a value the left has already moved (E0382). The left is
+    /// copied the way a method receiver is written (`s.clone() + &s`); the right stays a borrow of the place. The
+    /// decision reads the operands' places and the left's solved type, never a name or the emitted text.
+    fn copy_text_left_read_again_on_right(
+        &mut self,
+        left: &Expression<'ast>,
+        right: &Expression<'ast>,
+        left_str: String,
+    ) -> String {
+        if !same_place(left, right)
+            || !self.owned_text_value(left)
+            || self.place_root_is_borrowed_binding(left)
+        {
+            return left_str;
+        }
+        let prev = std::mem::replace(&mut self.in_field_access_object, true);
+        let place = self.generate_expression(left);
+        self.in_field_access_object = prev;
+        format!("{place}.clone()")
+    }
+
+    /// The place is a bare binding the function holds by reference (an inferred-borrowed parameter or an iterator
+    /// binding): `+` cannot take it by value, so the same-place copy above does not apply to it.
+    fn place_root_is_borrowed_binding(&self, place: &Expression<'ast>) -> bool {
+        match place {
+            Expression::Identifier { name, .. } => {
+                self.inferred_borrowed_params.contains(name.as_str())
+                    || self.borrowed_iterator_vars.contains(name)
+            }
+            _ => false,
+        }
+    }
+
     /// An operand whose declared or inferred type is owned text (`String`, not a reference to one).
     fn owned_text_value(&self, e: &Expression<'ast>) -> bool {
         self.infer_expression_type(e)
@@ -1461,6 +1514,47 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         generated.to_string()
+    }
+}
+
+/// Two operands name the same place: the same binding, the same field of the same place, or the same element
+/// (a literal or the same binding as index) of the same place. Compares the operands with each other only.
+fn same_place(a: &Expression<'_>, b: &Expression<'_>) -> bool {
+    match (a, b) {
+        (Expression::Identifier { name: x, .. }, Expression::Identifier { name: y, .. }) => x == y,
+        (
+            Expression::FieldAccess {
+                object: oa,
+                field: fa,
+                ..
+            },
+            Expression::FieldAccess {
+                object: ob,
+                field: fb,
+                ..
+            },
+        ) => fa == fb && same_place(oa, ob),
+        (
+            Expression::Index {
+                object: oa,
+                index: ia,
+                ..
+            },
+            Expression::Index {
+                object: ob,
+                index: ib,
+                ..
+            },
+        ) => {
+            let same_index = match (&**ia, &**ib) {
+                (Expression::Literal { value: x, .. }, Expression::Literal { value: y, .. }) => {
+                    x == y
+                }
+                (x, y) => same_place(x, y),
+            };
+            same_index && same_place(oa, ob)
+        }
+        _ => false,
     }
 }
 

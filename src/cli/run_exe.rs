@@ -147,3 +147,103 @@ fn library_dirs(built: &Path, cargo_json: &str) -> Vec<PathBuf> {
 fn messages<'a>(cargo_json: &'a str, reason: &'a str) -> impl Iterator<Item = Value> + 'a {
     cargo_json.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(move |v| v["reason"] == reason)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn artifact(exe: &Path, source: &str) -> String {
+        let target = serde_json::json!({ "name": "wj_run_1", "src_path": source });
+        serde_json::json!({ "reason": "compiler-artifact", "executable": exe, "target": target })
+            .to_string()
+    }
+
+    /// A built program `tree/release/NAME` and the directory of its run.
+    fn built(d: &Path, name: &str) -> PathBuf {
+        let exe = d.join("tree/release").join(name);
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, name).unwrap();
+        exe
+    }
+
+    #[test]
+    fn a_run_owns_its_executable_and_removes_it_when_done() {
+        let d = tempfile::TempDir::new().unwrap();
+        let work = d.path().join("work");
+        // what a killed run left behind
+        fs::create_dir_all(work.join("exe/killed-0")).unwrap();
+        let take = || {
+            let exe = built(d.path(), "p");
+            RunExe::take(&work, &artifact(&exe, "/p/main.rs"))
+                .unwrap()
+                .unwrap()
+        };
+        let (first, second) = (take(), take());
+        assert_ne!(first.path(), second.path());
+        assert!(
+            first.path().is_file() && second.path().is_file(),
+            "a running program keeps its file"
+        );
+        assert!(!work.join("exe/killed-0").exists());
+        let own = first.path().parent().unwrap().to_path_buf();
+        drop(first);
+        assert!(!own.exists() && second.path().is_file());
+        // only a taken name is tried again: any other failure is reported
+        assert!(own_dir(&d.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn the_program_among_several_executables_is_the_one_from_main_rs() {
+        let json = |a: &str, b: &str| {
+            format!(
+                "{}\nnot json\n{}\n",
+                artifact(Path::new("/t/a"), a),
+                artifact(Path::new("/t/b"), b)
+            )
+        };
+        assert_eq!(
+            program(&json("/p/tool.rs", "/p/main.rs")).unwrap().0,
+            Path::new("/t/b")
+        );
+        assert_eq!(
+            program(&json("/p/main.rs", "/p/tool.rs")).unwrap().0,
+            Path::new("/t/a")
+        );
+        assert_eq!(program(&json("/p/one.rs", "/p/two.rs")), None);
+    }
+
+    #[test]
+    fn the_program_finds_the_libraries_its_build_wrote() {
+        let d = tempfile::TempDir::new().unwrap();
+        let exe = built(d.path(), "p");
+        let profile = exe.parent().unwrap().to_path_buf();
+        let own = profile.join("build/x/out");
+        let linked = serde_json::json!({ "reason": "build-script-executed", "linked_paths": [format!("native={}", own.display()), "/usr/lib/elsewhere"] });
+        let json = format!("{linked}\n{}\n", artifact(&exe, "/p/main.rs"));
+        assert_eq!(
+            library_dirs(&exe, &json),
+            [own.clone(), profile.join("deps"), profile.clone()]
+        );
+        let run = RunExe::take(&d.path().join("work"), &json)
+            .unwrap()
+            .unwrap();
+        let cmd = run.command(&["a".into()]);
+        #[cfg(target_os = "linux")]
+        {
+            let set = cmd
+                .get_envs()
+                .find(|(k, _)| *k == "LD_LIBRARY_PATH")
+                .and_then(|(_, v)| v)
+                .unwrap();
+            let mut expected = vec![own, profile.join("deps"), profile];
+            // nothing is added but what the variable already held
+            expected.extend(
+                crate::compiler_config::env_value("LD_LIBRARY_PATH")
+                    .iter()
+                    .flat_map(std::env::split_paths),
+            );
+            assert_eq!(std::env::split_paths(set).collect::<Vec<_>>(), expected);
+        }
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["a"]);
+    }
+}

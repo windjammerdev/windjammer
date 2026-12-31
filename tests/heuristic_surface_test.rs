@@ -4,7 +4,7 @@
 //! `src/type_inference`), three kinds of heuristic surface (see `tests/common/heuristic_scan.rs`):
 //! name literals compared or searched (`name_matches`), name literals as match-arm patterns
 //! (`match_arm_names`) and `*fallback*` / `*legacy*` identifiers (`fallback_legacy`).
-//! The per-file numbers in `docs/heuristic-allowlist.toml` are CEILINGS: measured must stay `<=` them (a lower
+//! The per-file numbers in `docs/heuristic-allowlist.d` (one fragment file per row) are CEILINGS: measured must stay `<=` them (a lower
 //! measurement only prints `can tighten`), and with `WJ_RATCHET_BASE` set also `<=` the count at the merge-base.
 //! The totals are published in `docs/spec/convergence-burndown.md` and must match the allow-list.
 //!
@@ -24,7 +24,7 @@ use heuristic_scan::{count_file, is_test_file, spells_name, string_literals, unc
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-const ALLOWLIST_PATH: &str = "docs/heuristic-allowlist.toml";
+const ALLOWLIST_PATH: &str = "docs/heuristic-allowlist.d";
 const BURNDOWN_PATH: &str = "docs/spec/convergence-burndown.md";
 const COUNTED_DIRS: &[&str] = &["src/codegen/", "src/analyzer/", "src/ir/", "src/typing/", "src/type_inference/"];
 const SECTIONS: [&str; 3] = ["name_matches", "match_arm_names", "fallback_legacy"];
@@ -61,10 +61,8 @@ impl Allowlist {
 }
 
 fn load_allowlist() -> Allowlist {
-    let Ok(text) = std::fs::read_to_string(root().join(ALLOWLIST_PATH)) else {
-        return Allowlist::default();
-    };
-    toml::from_str(&text).expect("docs/heuristic-allowlist.toml parses")
+    let text = ratchet::read_ceiling(&root(), ALLOWLIST_PATH);
+    toml::from_str(&text).expect("docs/heuristic-allowlist.d joins into TOML that parses")
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -381,7 +379,7 @@ fn published_totals_line(a: &Allowlist) -> String {
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-#[ignore = "writes docs/heuristic-allowlist.toml"]
+#[ignore = "writes docs/heuristic-allowlist.d"]
 fn regenerate_heuristic_baseline() {
     let path = root().join(ALLOWLIST_PATH);
     let bootstrap = !path.exists();
@@ -395,25 +393,43 @@ fn regenerate_heuristic_baseline() {
             format_diff("regression", &diff.regressions)
         );
     }
-    let mut s = String::from(
-        "# Heuristic-surface ratchet CEILINGS. Read by tests/heuristic_surface_test.rs: measured <= ceiling.\n\
-         # Raising a row needs `# ratchet-raise <value>: <reason>` above it. Lower them after a deletion with\n\
-         #   cargo test --test all heuristic_surface_test::regenerate_heuristic_baseline -- --ignored\n\
-         # and update the published totals in docs/spec/convergence-burndown.md.\n\
-         # [conventions]: names a literal may spell without counting; each must be documented\n\
-         # (in backticks) in the doc it points to.\n\n[conventions]\n",
-    );
+    // one fragment per row (`<section>/<key>.toml`), so two PRs that lower different rows touch different files;
+    // a row that is still at its ceiling keeps its file (and any `# ratchet-raise` marker in it)
+    let mut rows: Vec<(String, String, String)> = Vec::new();
     for (k, v) in &old.conventions {
-        s.push_str(&format!("\"{k}\" = \"{v}\"\n"));
+        rows.push(("conventions".to_string(), k.clone(), format!("\"{v}\"")));
     }
-    // rows below are ceilings, one per key with a blank line between rows (neighboring edits merge cleanly)
     for section in SECTIONS {
-        s.push_str(&format!("\n[{section}]\n"));
         for (k, v) in &now[section] {
-            s.push_str(&format!("\n\"{k}\" = {v}\n"));
+            rows.push((section.to_string(), k.clone(), v.to_string()));
         }
     }
-    std::fs::write(&path, s).unwrap();
+    let mut keep = std::collections::BTreeSet::new();
+    for (section, key, value) in &rows {
+        let file = path.join(section).join(format!("{key}.toml"));
+        let text = format!("{section}.\"{key}\" = {value}\n");
+        let current = std::fs::read_to_string(&file).unwrap_or_default();
+        if current.lines().last().map(|l| format!("{l}\n")) != Some(text.clone()) {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, &text).unwrap();
+        }
+        keep.insert(file);
+    }
+    remove_stale_fragments(&path, &keep);
     let new = load_allowlist();
     println!("{}", published_totals_line(&new));
+}
+
+/// Delete every fragment under `dir` that is not in `keep` (a row that fell to zero or left the tree).
+fn remove_stale_fragments(dir: &std::path::Path, keep: &std::collections::BTreeSet<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            remove_stale_fragments(&p, keep);
+            let _ = std::fs::remove_dir(&p);
+        } else if p.extension().is_some_and(|x| x == "toml") && !keep.contains(&p) {
+            std::fs::remove_file(&p).unwrap();
+        }
+    }
 }

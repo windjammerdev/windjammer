@@ -10,6 +10,7 @@
 #                          is no longer refused, and its run host names the dev crate
 #        testhost-release  `host_profile(Entry::Test)` is "release" -> the interpreted test host compiles the
 #                          `#[cfg(debug_assertions)]` item out and the debug-assertions test fails
+#        repl-test-entry   `repl_near` asks for `Entry::Test` -> the REPL host is a test entry that names the dev crate
 # Exit 0 only if 1 passes and every mutation is caught. Output ends with a one-line result.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)   # the repository root: this file lives in scripts/
@@ -43,11 +44,11 @@ step "1. build + targeted tests"
 # shellcheck disable=SC2086
 cargo test --release --lib -- $LIB_TESTS >"$T/lib.log" 2>&1; tail -5 "$T/lib.log"
 tc_require "$T/lib.log" && grep -q "test result: ok" "$T/lib.log" && ! grep -q "test result: FAILED" "$T/lib.log" || { echo "FAIL: lib tests"; fail=1; }
-grep -q "a_run_host_never_names_a_dev_dependency_and_a_test_host_serves_its_imports" "$T/lib.log" || { echo "FAIL: the host entry tests did not run"; fail=1; }
+grep -q "a_run_host_never_names_a_dev_dependency_and_a_test_host_serves_its_imports" "$T/lib.log" && grep -q "the_repl_host_is_a_run_entry_without_dev_dependencies_and_the_test_host_is_a_test_entry" "$T/lib.log" || { echo "FAIL: the host entry tests did not run"; fail=1; }
 # shellcheck disable=SC2086
 cargo test --release $IT >"$T/it.log" 2>&1; tail -5 "$T/it.log"
 tc_require "$T/it.log" && grep -q "test result: ok" "$T/it.log" && ! grep -q "test result: FAILED" "$T/it.log" || { echo "FAIL: dev_dependency_surfaces_test"; fail=1; }
-[ "$(grep -c 'dev_dependency_surfaces_test::.* \.\.\. ok' "$T/it.log")" -eq 5 ] || { echo "FAIL: expected 5 passing dev_dependency_surfaces_test tests"; fail=1; }
+[ "$(grep -c 'dev_dependency_surfaces_test::.* \.\.\. ok' "$T/it.log")" -eq 6 ] || { echo "FAIL: expected 6 passing dev_dependency_surfaces_test tests"; fail=1; }
 
 # mutate NAME FILE FROM TO TARGET-ARGS EXPECT...   (every EXPECT must be among the failures, by assertion)
 mutate() {
@@ -56,7 +57,7 @@ mutate() {
   perl -0pi -e 'BEGIN { $a = shift; $b = shift } s/\Q$a\E/$b/' "$from" "$to" "$file"
   if cmp -s "$file" "$T/orig"; then echo "FAIL: mutation '$name' did not apply (the source text moved)"; fail=1; return; fi
   # shellcheck disable=SC2086
-  cargo test --release $args >"$T/m-$name.log" 2>&1
+  cargo test --release $args >"$T/m-$name.log" 2>&1   # zero-test-ok: a killed mutant fails its run; the per-EXPECT checks below prove the named tests ran
   caught=1
   grep -q "test result: FAILED" "$T/m-$name.log" || caught=0
   grep -q "panicked at" "$T/m-$name.log" || caught=0   # red by a failed assertion, not by a build error
@@ -79,6 +80,8 @@ mutate devdep-in-run $E 'self == Entry::Test
   the_run_host_shim_never_names_the_dev_dependency_and_the_test_host_does
 mutate testhost-release $H 'Entry::Test => "wj-test-host",' 'Entry::Test => "release",' "$IT" \
   interpreted_test_reaches_probe_through_the_dev_dependency_with_debug_assertions
+mutate repl-test-entry $H 'near(path, Entry::Run, true)' 'near(path, Entry::Test, true)' "--lib -- crate_host_build::" \
+  the_repl_host_is_a_run_entry_without_dev_dependencies_and_the_test_host_is_a_test_entry
 
 echo "=== result: $([ "$fail" -eq 0 ] && echo PASS || echo FAIL) (wj-gpu-s1)"
 [ "$fail" -eq 0 ]

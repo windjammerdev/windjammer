@@ -1,0 +1,22 @@
+// Every literal with an escape the language does not have is reported once, at the backslash.
+const K: string = "\xFF"
+//~@20+2 ERROR WJ0012 text holds characters, not bytes
+
+fn code(c: char) -> int {
+    match c {
+        '\x41' => 1,
+//~@10+2 ERROR WJ0012 write `\u{41}`
+        '\q' => 2,
+//~@10+2 ERROR WJ0012 write `q` alone
+        _ => 0,
+    }
+}
+
+fn main() {
+    println("é \d+ \w")
+//~@16+2 ERROR WJ0012 (and 1 more unknown escape in this literal)
+    println("caf\u00e9")
+//~@17+2 ERROR WJ0012 write `\u{e9}` for the character
+    println("\u{110000}")
+//~@14+2 ERROR WJ0012 code points run from 0 to 10ffff
+}

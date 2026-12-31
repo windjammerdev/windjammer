@@ -418,7 +418,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         // PRE-PASS: Collect import aliases so type_to_rust skips stdlib mappings
         // when the user has defined their own alias (e.g., `use std::collections::HashMap as Map`)
-        self.imported_fn_names = crate::parser::use_imports::imported_paths(&program.items);
+        self.record_imports(program);
         for item in &program.items {
             if let Item::Use {
                 alias: Some(alias_name),
@@ -1333,6 +1333,9 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
                 name, type_, value, ..
             } => {
                 self.module_const_types.insert(name.clone(), type_.clone());
+                if crate::codegen::rust::const_static_generation::is_heap_list_type(type_) {
+                    self.lazy_static_consts.insert(name.clone());
+                }
                 if crate::codegen::rust::types::is_windjammer_text_type(type_)
                     && matches!(
                         value,
