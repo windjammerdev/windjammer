@@ -14,25 +14,7 @@ use crate::ir::safety_type::BaseType;
 use crate::ir::solver::{is_integer_type, SolverResult};
 use std::collections::BTreeSet;
 
-/// Where a NUM-USIZE-TO-INT conversion goes: the expression's source position and its kind (a
-/// binary expression and the token after it can share a position).
-pub type ConversionKey = (usize, usize, u8);
-
-/// Key of an expression that may carry a conversion (`None` without a position).
-pub fn conversion_key(e: &crate::parser::Expression<'_>) -> Option<ConversionKey> {
-    use crate::parser::Expression as E;
-    let kind = match e {
-        E::Identifier { .. } => 1,
-        E::Binary { .. } => 2,
-        E::MethodCall { .. } => 3,
-        E::Call { .. } => 4,
-        E::Index { .. } => 5,
-        E::FieldAccess { .. } => 6,
-        _ => 0,
-    };
-    let l = e.location()?;
-    Some((l.line, l.column, kind))
-}
+pub use crate::typing::typed_body::{conversion_key, ConversionKey};
 
 struct View<'a> {
     result: &'a SolverResult,

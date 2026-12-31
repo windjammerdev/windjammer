@@ -23,6 +23,16 @@ pub enum Commands {
         /// Project template (cli, web, lib, wasm)
         #[arg(short, long, default_value = "cli")]
         template: String,
+
+        /// Do not write AGENTS.md and the `windjammer` agent skill into the new project
+        #[arg(long)]
+        no_agent_files: bool,
+    },
+
+    /// Agent guidance for a project (AGENTS.md and the `windjammer` skill)
+    Agent {
+        #[command(subcommand)]
+        action: AgentCommand,
     },
 
     /// Build a Windjammer project
@@ -363,6 +373,13 @@ pub enum Commands {
         #[arg(short, long)]
         filter: Option<String>,
 
+        /// Run (or with --list, list) only the tests that reach the definition NAME through what they call or use
+        ///
+        /// NAME is a function, method, type, trait, constant or static, given by name (`area`), path suffix
+        /// (`Square::area`) or full path. Doctests are not test functions: they do not run with --reaching.
+        #[arg(long, value_name = "NAME", conflicts_with = "doc")]
+        reaching: Option<String>,
+
         /// Show output from passing tests
         #[arg(long)]
         nocapture: bool,
@@ -500,7 +517,7 @@ pub enum Commands {
         #[arg(value_name = "PATH")]
         path: PathBuf,
 
-        /// Bug oracle: `rustc-error E0308[:regex]`, `panic` (alias `crash`), `miscompile`, or `cmd '<shell>'` (exit 0 = bug present)
+        /// Bug oracle: `rustc-error E0308[:regex]`, `panic` (alias `crash`), `miscompile`, `engines-disagree` (interpreter and compiled build disagree), or `cmd '<shell>'` (exit 0 = bug present)
         #[arg(long, value_name = "SPEC")]
         oracle: String,
 
@@ -556,19 +573,35 @@ pub enum Commands {
         paths: Vec<PathBuf>,
     },
 
-    /// Migrate deprecated surface syntax (`println!`, `vec![]`, `format!`, ...) to Windjammer forms and add the `mut` of changed locals (WJ0051)
+    /// Migrate deprecated surface syntax (`println!`, `vec![]`, `format!`, ...) to Windjammer forms and add the `mut` of changed locals (WJ0051); `--to VERSION` migrates code to a release
     Fix {
-        /// File or directory to rewrite in place
-        #[arg(value_name = "PATH")]
-        path: PathBuf,
+        /// File or directory to rewrite in place (with --to: default the current directory)
+        #[arg(value_name = "PATH", required_unless_present = "to")]
+        path: Option<PathBuf>,
 
         /// Do not write; exit non-zero if any file would change
-        #[arg(long)]
+        #[arg(long, conflicts_with = "to")]
         check: bool,
 
         /// Also migrate ```windjammer / ```wj code fences in .md files
-        #[arg(long)]
+        #[arg(long, conflicts_with = "to")]
         docs: bool,
+
+        /// Migrate to release VERSION: apply the rule files `migrations/to-X.Y.Z.wj` of every release after --from, up to VERSION (a dry run unless --apply)
+        #[arg(long, value_name = "VERSION")]
+        to: Option<String>,
+
+        /// The release the code is on (default: the release of the project's toolchain pin)
+        #[arg(long, value_name = "VERSION", requires = "to")]
+        from: Option<String>,
+
+        /// With --to: write the migrated files (default: only report what would change)
+        #[arg(long, requires = "to")]
+        apply: bool,
+
+        /// With --to --apply: write even when the git work tree has uncommitted changes or there is none
+        #[arg(long, requires = "to")]
+        allow_dirty: bool,
     },
 
     /// Run Rust leakage linter on .wj files (W0001-W0004)
@@ -1000,6 +1033,20 @@ pub enum McpCommand {
 }
 
 #[derive(Subcommand)]
+pub enum AgentCommand {
+    /// Write or refresh AGENTS.md and .claude/skills/windjammer/SKILL.md (running it again changes nothing)
+    Install {
+        /// Project directory (default: the current directory)
+        #[arg(value_name = "PATH", default_value = ".")]
+        path: PathBuf,
+
+        /// Also replace an AGENTS.md that differs from the shipped one (the skill is always refreshed)
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Subcommand)]
 pub enum CacheCommand {
     /// Print the shared (or --verify) Cargo target directory
     Path {
@@ -1007,8 +1054,21 @@ pub enum CacheCommand {
         #[arg(long)]
         verify: bool,
     },
-    /// Show cache sizes and free disk
+    /// Show this cache's sizes, then every cache root on the machine, their total, the budget and free disk
     Status,
+    /// Bring every cache root on the machine under the budget now (runs by itself once a day; never touches a root a build is using)
+    Gc {
+        /// Show what would be removed without deleting anything
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Also register this cache root from before wj kept an index (repeatable), dated by its own files, so the GC covers it
+        #[arg(long, value_name = "DIR")]
+        adopt: Vec<std::path::PathBuf>,
+    },
+    /// The automatic GC every wj invocation may start: runs only if none ran within the day, quiet, result in the GC log
+    #[command(name = "gc-daily", hide = true)]
+    GcDaily,
     /// Reclaim space (old incremental; aggressive when disk is low)
     Prune {
         /// Also clear debug incremental trees when reclaiming

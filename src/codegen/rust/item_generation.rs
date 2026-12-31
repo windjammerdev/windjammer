@@ -49,7 +49,7 @@ impl<'ast> CodeGenerator<'ast> {
             .all(|(a, b)| a.name == b.name)
     }
 
-    pub(super) fn generate_struct(&mut self, s: &StructDecl) -> String {
+    pub(super) fn generate_struct(&mut self, s: &StructDecl<'ast>) -> String {
         let mut output = String::new();
         let mut derives_deserialize = false;
 
@@ -103,9 +103,7 @@ impl<'ast> CodeGenerator<'ast> {
                     let args: Vec<String> = decorator
                         .arguments
                         .iter()
-                        .map(|(key, expr)| {
-                            format!("{} = {}", key, self.generate_expression_immut(expr))
-                        })
+                        .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
                         .collect();
                     output.push_str(&args.join(", "));
                     output.push_str(")]\n");
@@ -173,9 +171,7 @@ impl<'ast> CodeGenerator<'ast> {
                     let args: Vec<String> = decorator
                         .arguments
                         .iter()
-                        .map(|(key, expr)| {
-                            format!("{} = {}", key, self.generate_expression_immut(expr))
-                        })
+                        .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
                         .collect();
                     output.push_str(&args.join(", "));
                     output.push_str(")]\n");
@@ -275,22 +271,19 @@ impl<'ast> CodeGenerator<'ast> {
                             match key.as_str() {
                                 "short" => {
                                     // short takes a character literal
-                                    format!("short = {}", self.generate_expression_immut(expr))
+                                    format!("short = {}", self.generate_initializer(expr))
                                 }
                                 "long" => {
                                     // long takes a string literal
-                                    format!("long = {}", self.generate_expression_immut(expr))
+                                    format!("long = {}", self.generate_initializer(expr))
                                 }
                                 "default_value" => {
-                                    format!(
-                                        "default_value = {}",
-                                        self.generate_expression_immut(expr)
-                                    )
+                                    format!("default_value = {}", self.generate_initializer(expr))
                                 }
                                 "help" => {
-                                    format!("help = {}", self.generate_expression_immut(expr))
+                                    format!("help = {}", self.generate_initializer(expr))
                                 }
-                                _ => format!("{} = {}", key, self.generate_expression_immut(expr)),
+                                _ => format!("{} = {}", key, self.generate_initializer(expr)),
                             }
                         })
                         .collect();
@@ -302,9 +295,7 @@ impl<'ast> CodeGenerator<'ast> {
                     let args: Vec<String> = decorator
                         .arguments
                         .iter()
-                        .map(|(key, expr)| {
-                            format!("{} = {}", key, self.generate_expression_immut(expr))
-                        })
+                        .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
                         .collect();
                     output.push_str(&args.join(", "));
                     output.push_str(")]\n");
@@ -453,6 +444,17 @@ impl<'ast> CodeGenerator<'ast> {
             other => other,
         }
         .to_string()
+    }
+
+    /// The Rust text of an impl's target type: the head as `rust_impl_target_name` maps it, and the parsed type
+    /// arguments (`Reg<int, Map<string, int>>`) rendered by the same mapper as every other type.
+    pub(super) fn rust_impl_target(&self, impl_block: &ImplBlock) -> String {
+        if impl_block.target_type_args.is_empty() {
+            return Self::rust_impl_target_name(&impl_block.type_name);
+        }
+        let head = impl_block.type_name.split('<').next().unwrap_or(&impl_block.type_name);
+        let args: Vec<String> = impl_block.target_type_args.iter().map(|t| self.type_to_rust(t)).collect();
+        format!("{}<{}>", Self::rust_impl_target_name(head), args.join(", "))
     }
 
     pub(super) fn generate_enum(&mut self, e: &EnumDecl) -> String {
@@ -891,10 +893,10 @@ impl<'ast> CodeGenerator<'ast> {
                 output.push('>');
             }
 
-            output.push_str(&format!(" for {}", Self::rust_impl_target_name(&impl_block.type_name)));
+            output.push_str(&format!(" for {}", self.rust_impl_target(impl_block)));
         } else {
             // Inherent implementation: impl<T> Type<T>
-            output.push_str(&Self::rust_impl_target_name(&impl_block.type_name));
+            output.push_str(&self.rust_impl_target(impl_block));
         }
 
         // Generic impl header type params (for per-method where clauses).
@@ -1091,8 +1093,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        self.current_impl_generic_type_params =
-            codegen_helpers::impl_block_type_param_names(impl_block);
+        self.note_impl_type_params(impl_block);
 
         for func in &impl_block.functions {
             self.register_impl_ast_method_formals(&impl_block.type_name, func);
@@ -1517,6 +1518,19 @@ impl<'ast> CodeGenerator<'ast> {
 }
 
 impl<'ast> CodeGenerator<'ast> {
+    /// The current `impl` block's type parameters and the bounds it declares itself (`impl<T: Eq> ..`, its `where`
+    /// clause): what a method's inferred bounds are checked against. Overwritten at the next `impl`; read only while
+    /// `current_impl_generic_type_params` is not empty, which is cleared when the block ends.
+    fn note_impl_type_params(&mut self, impl_block: &ImplBlock<'_>) {
+        self.current_impl_generic_type_params = codegen_helpers::impl_block_type_param_names(impl_block);
+        self.current_impl_declared_bounds = impl_block
+            .type_params
+            .iter()
+            .map(|p| (p.name.clone(), p.bounds.clone()))
+            .chain(impl_block.where_clause.iter().cloned())
+            .collect();
+    }
+
     /// `#[..]` attributes for an impl block's decorators (Windjammer decorators mapped to Rust attributes).
     fn impl_decorator_attributes(&mut self, impl_block: &ImplBlock<'ast>) -> String {
         let mut output = String::new();
@@ -1529,9 +1543,7 @@ impl<'ast> CodeGenerator<'ast> {
                 let args: Vec<String> = decorator
                     .arguments
                     .iter()
-                    .map(|(key, expr)| {
-                        format!("{} = {}", key, self.generate_expression_immut(expr))
-                    })
+                    .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
                     .collect();
                 output.push_str(&args.join(", "));
                 output.push_str(")]\n");

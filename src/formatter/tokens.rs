@@ -300,6 +300,12 @@ impl Scanner {
         }
         if self.at(0) == Some('\\') {
             self.i += 1;
+            // `'\u{e9}'`: the braces belong to the escape
+            if self.at(0) == Some('u') && self.at(1) == Some('{') {
+                while self.at(0).is_some_and(|c| !matches!(c, '}' | '\'' | '\n')) {
+                    self.i += 1;
+                }
+            }
         }
         self.i += 1;
         if self.at(0) == Some('\'') {

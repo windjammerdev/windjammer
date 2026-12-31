@@ -1,0 +1,1 @@
+build_output_golden::sampled_examples_generate_the_recorded_rust
