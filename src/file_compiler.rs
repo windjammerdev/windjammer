@@ -206,9 +206,11 @@ impl ModuleCompiler {
         let mut lexer = lexer::Lexer::new(&source);
         let tokens = lexer.tokenize_with_locations();
         let mut parser = parser::Parser::new(tokens);
-        let program = parser
-            .parse()
-            .map_err(|e| anyhow::anyhow!("Parse error in {}: {}", module_path, e))?;
+        let program = crate::module_system::std_names::resolved(
+            parser
+                .parse()
+                .map_err(|e| anyhow::anyhow!("Parse error in {}: {}", module_path, e))?,
+        );
 
         // LANGUAGE DESIGN CHECK: Prohibit Rust-specific patterns (.as_str())
         // This must happen immediately after parsing, before any other processing
@@ -305,6 +307,8 @@ impl ModuleCompiler {
         // THE WINDJAMMER WAY: Store this program for cross-file trait inference
         self.all_programs.push(program.clone());
 
+        // Provenance of the file, not a name: std's own sources hold owned contracts (OWN-VEC-UNUSED).
+        self.analyzer.std_stub_source = crate::check::std_calls::is_std_source(&source);
         let (analyzed, signatures, analyzed_trait_methods) = self
             .analyzer
             .analyze_program_with_global_signatures(&program, &self.global_signatures)
@@ -514,72 +518,6 @@ impl ModuleCompiler {
     pub(crate) fn get_compiled_modules(&self) -> Vec<String> {
         // Return modules in arbitrary order (should topologically sort in future)
         self.compiled_modules.values().cloned().collect()
-    }
-
-    fn get_cargo_dependencies(&self) -> Vec<String> {
-        // Map stdlib module names to their Rust crate dependencies
-        let mut deps = Vec::new();
-
-        for module in &self.imported_stdlib_modules {
-            match module.as_str() {
-                "json" => {
-                    deps.push("serde = { version = \"1.0\", features = [\"derive\"] }".to_string());
-                    deps.push("serde_json = \"1.0\"".to_string());
-                }
-                "csv" => {
-                    deps.push("csv = \"1.3\"".to_string());
-                }
-                "http" => {
-                    // HTTP client (reqwest)
-                    deps.push(
-                        "reqwest = { version = \"0.11\", features = [\"json\"] }".to_string(),
-                    );
-                    // HTTP server (axum)
-                    deps.push("axum = \"0.7\"".to_string());
-                    deps.push("tokio = { version = \"1\", features = [\"full\"] }".to_string());
-                }
-                "time" => {
-                    deps.push("chrono = \"0.4\"".to_string());
-                }
-                "log" => {
-                    deps.push("log = \"0.4\"".to_string());
-                    deps.push("env_logger = \"0.11\"".to_string());
-                }
-                "regex" => {
-                    deps.push("regex = \"1.10\"".to_string());
-                }
-                "cli" => {
-                    deps.push("clap = { version = \"4.5\", features = [\"derive\"] }".to_string());
-                }
-                "db" => {
-                    deps.push("sqlx = { version = \"0.7\", features = [\"runtime-tokio-native-tls\", \"postgres\", \"sqlite\", \"mysql\"] }".to_string());
-                    deps.push("tokio = { version = \"1\", features = [\"full\"] }".to_string());
-                }
-                "random" => {
-                    deps.push("rand = \"0.8\"".to_string());
-                }
-                "crypto" => {
-                    deps.push("sha2 = \"0.10\"".to_string());
-                    deps.push("bcrypt = \"0.15\"".to_string());
-                    deps.push("base64 = \"0.21\"".to_string());
-                }
-                "process" => {
-                    // Uses std::process, no extra deps
-                }
-                "env" => {
-                    // Uses std::env, no extra deps
-                }
-                "async" => {
-                    deps.push("tokio = { version = \"1\", features = [\"full\"] }".to_string());
-                }
-                // fs, strings, math use std library (no extra deps)
-                _ => {}
-            }
-        }
-
-        deps.sort();
-        deps.dedup();
-        deps
     }
 }
 

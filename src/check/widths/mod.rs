@@ -28,8 +28,10 @@ pub fn generated_rust(path: &Path) -> Option<String> {
         return done;
     }
     let tokens = crate::lexer::Lexer::new(&source).tokenize_with_locations();
-    let program = crate::parser::Parser::new_with_source(tokens, file, source.clone()).parse().ok()?;
-    super::moves::generate(&program)
+    let program = crate::parser::Parser::new_with_source(tokens, file, source.clone())
+        .parse()
+        .ok()?;
+    super::moves::generate(&crate::resolve::by_std_path(program))
 }
 
 /// WJ0003 diagnostics for one file, from its generated Rust.

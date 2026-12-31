@@ -250,7 +250,8 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         }
     }
 
-    /// Is trait `tr` in scope in the current module: declared there, or imported under some name?
+    /// Is trait `tr` in scope in the current module: declared there, imported under some name, or brought in by a glob
+    /// (`use a::*` makes `a`'s traits callable on a value just as `use a::Port` does)?
     fn trait_in_scope(&self, tr: DefId) -> bool {
         let module = self.ctx.module;
         if self.c.defs.get(tr).module == module {
@@ -259,7 +260,10 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         let Some(scope) = self.c.modules.get(&module) else { return false };
         scope.uses.iter().any(|u| match &u.binding {
             super::uses::Binding::Named(n) => self.c.lookup(module, n, Ns::Type).contains(&Found::Def(tr)),
-            super::uses::Binding::Glob => false,
+            super::uses::Binding::Glob => {
+                let name = &self.c.defs.get(tr).name;
+                self.c.lookup(module, name, Ns::Type).contains(&Found::Def(tr))
+            }
         })
     }
 
@@ -626,7 +630,18 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         self.push_with_callee(e, e, kind, callee, argc, res)
     }
 
-    fn push_with_callee(&mut self, e: &Expression<'_>, f: &Expression<'_>, kind: CallKind, callee: String, argc: usize, res: Res) {
+    fn push_with_callee(
+        &mut self,
+        e: &Expression<'_>,
+        f: &Expression<'_>,
+        kind: CallKind,
+        callee: String,
+        argc: usize,
+        res: Res,
+    ) {
+        let head_bound_here = callee
+            .split_once("::")
+            .is_some_and(|(head, _)| self.is_local(head));
         self.out.push(CallResolution {
             key: ExprKey(e as *const Expression<'_> as usize),
             callee_key: ExprKey(f as *const Expression<'_> as usize),
@@ -639,6 +654,7 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             res,
             str_args: literal_string_args(e),
             ident_args: ident_args(e),
+            head_bound_here,
         });
     }
 

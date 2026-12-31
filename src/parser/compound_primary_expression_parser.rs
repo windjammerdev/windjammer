@@ -42,6 +42,7 @@ impl Parser {
                 pattern,
                 guard,
                 body,
+                end_location: self.current_location(),
             });
 
             // TDD: Match arms must be comma-separated
@@ -73,6 +74,7 @@ impl Parser {
             value,
             arms,
             location: self.current_location(),
+            origin: MatchOrigin::Match,
         });
         Ok(self.alloc_expr(Expression::Block {
             statements: vec![match_stmt],
@@ -381,8 +383,10 @@ impl Parser {
                 pattern,
                 guard,
                 body: then_body,
+                end_location: None,
             }];
 
+            let else_written = else_block.is_some();
             if let Some(else_block) = else_block {
                 let else_body = self.alloc_expr(Expression::Block {
                     statements: else_block,
@@ -393,6 +397,7 @@ impl Parser {
                     pattern: Pattern::Wildcard,
                     guard: None,
                     body: else_body,
+                    end_location: None,
                 });
             }
 
@@ -400,6 +405,7 @@ impl Parser {
                 value: expr,
                 arms,
                 location: self.current_location(),
+                origin: MatchOrigin::IfLet { else_written },
             });
 
             return Ok(self.alloc_expr(Expression::Block {

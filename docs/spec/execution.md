@@ -4,7 +4,7 @@ What every conformant backend must do identically, graded by the tiers of ADR-00
 
 Part of the [Windjammer language specification](README.md). Rule IDs are checked by `scripts/wj/spec_check.wj`; each rule's executable example is the code block below it, stored in `tests/spec/execution/`.
 
-**Backends today (evidence: docs/backends/CONFORMANCE.md, tests/conformance_programs/SUPPORT.toml).** Rust (Tier 1), Go/JavaScript/TypeScript (portable emitters), WebAssembly (via the Rust generator), the interpreter (`wj run --interpret`, Tier 3). The shared corpus (`tests/conformance_programs/`) has independent oracles; `SUPPORT.toml` lists the known-failing pairs: on Rust almost all are the `rust-int-literal-width-inference` known issue (root cause: Q-027), on Go/JS/TS the `{:+}`/`{:#}` flags and pretty debug. Everything in this spec is checked here against the **interpreter only**; the interpreter is explicitly the weakest voice, so each example's expectation is derived by hand and cross-checked against Python/Rust semantics, never copied from the interpreter's output.
+**Backends today (evidence: docs/backends/CONFORMANCE.md, tests/conformance_programs/SUPPORT.toml).** Rust (Tier 1), Go/JavaScript/TypeScript (portable emitters), WebAssembly (via the Rust generator), the interpreter (`wj run --interpret`, the reference, outside the tiers). The shared corpus (`tests/conformance_programs/`) has independent oracles; `SUPPORT.toml` lists the known-failing pairs: on Rust almost all are the `rust-int-literal-width-inference` known issue (root cause: Q-027), on Go/JS/TS the `{:+}`/`{:#}` flags and pretty debug. Everything in this spec is checked here against the **interpreter only**; the interpreter is what the backends are compared with, so each example's expectation is derived by hand and cross-checked against Python/Rust semantics, never copied from the interpreter's output.
 
 | Guarantee | Rule |
 |---|---|
@@ -153,7 +153,7 @@ Output:
 
 ## Target tiers
 
-**SPEC-EXEC-008** Backends are graded by ADR-0007: Tier 1 Rust (every rule applies and gates releases), Tier 2 WebAssembly and JavaScript/TypeScript (the documented conformance subset must pass), Tier 3 Go, WGSL and the interpreter (experimental, no stability promise). A feature is promoted only when the shared conformance suite passes on it. (untestable: policy statement; enforced by tests/backend_conformance_test.rs and tests/conformance_programs/SUPPORT.toml)
+**SPEC-EXEC-008** Backends are graded by ADR-0007: Tier 1 Rust (every rule applies and gates releases), Tier 2 WebAssembly and JavaScript/TypeScript (the documented conformance subset must pass), Tier 3 Go and WGSL (experimental, no stability promise). The interpreter is outside the tiers: it is the reference the backends are compared with. A feature is promoted only when the shared conformance suite passes on it. (untestable: policy statement; enforced by tests/backend_conformance_test.rs and tests/conformance_programs/SUPPORT.toml)
 
 ## Single-threaded determinism
 

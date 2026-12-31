@@ -7,9 +7,7 @@ use super::emitted_owned_contract::{
 };
 use super::refresh_ranking::{pick_codegen_refreshed_signature, shared_ref_emission_beats};
 use super::shared_ref_preference::prefer_shared_ref_signature;
-use super::stdlib_homonyms::{
-    local_user_fn_beats_runtime_std_homonym, signature_is_wj_std_stub_or_runtime_qualified,
-};
+use super::stdlib_homonyms::local_user_fn_beats_runtime_std_homonym;
 use super::stub_convergence::{
     body_borrow_must_not_replace_owned_formal_stub, converged_has_reference_params_over_bare,
     global_has_borrowed_text_over_local_owned_stub, has_stale_owned_non_copy_params,
@@ -52,10 +50,10 @@ fn global_has_converged_str_refs_over_local(
         if local.has_self_receiver && idx == 0 {
             continue;
         }
-        let local_bare_string = local.param_types.get(idx).is_some_and(|t| {
-            matches!(t, Type::String)
-                || matches!(t, Type::Custom(name) if name == "string" || name == "String")
-        });
+        let local_bare_string = local
+            .param_types
+            .get(idx)
+            .is_some_and(crate::ir::formal_predicates::type_is_owned_string);
         let global_str_ref = global
             .param_types
             .get(idx)
@@ -69,19 +67,6 @@ fn global_has_converged_str_refs_over_local(
         }
     }
     false
-}
-
-pub(crate) fn skip_runtime_std_fallback_for_local_homonym(
-    local: &crate::analyzer::SignatureRegistry,
-    callee_name: &str,
-) -> bool {
-    if callee_name.contains("::") {
-        return false;
-    }
-    local.get_signature(callee_name).is_some_and(|local_sig| {
-        (!local_sig.formal_param_types.is_empty() || !local_sig.param_types.is_empty())
-            && !signature_is_wj_std_stub_or_runtime_qualified(local_sig)
-    })
 }
 
 /// Registry lookups for call-site signature refresh.
@@ -142,13 +127,16 @@ pub(crate) fn callee_signature_lookup_candidates(
 ///
 /// Associated calls (`WalSegment::from_bytes`) and free calls both need the defining
 /// module's `emitted_rust_ref_params` — not just the caller's import stub.
-pub(crate) fn refresh_call_site_signature_for_arg(
+///
+/// `std`: the signature std publishes for the function the call names, `None` for a call of the program's own function.
+pub(crate) fn refresh_call_site_signature_for_arg<'r>(
     initial: Option<FunctionSignature>,
     callee_name: &str,
     arg_index: usize,
-    global: Option<&crate::analyzer::SignatureRegistry>,
-    local: &crate::analyzer::SignatureRegistry,
+    global: Option<&'r SignatureRegistry>,
+    local: &'r SignatureRegistry,
     import_fn_aliases: &HashMap<String, String>,
+    std: Option<&'r FunctionSignature>,
 ) -> Option<FunctionSignature> {
     let (lookup_name, import_alias) =
         crate::codegen::rust::call_signature_resolution::import_alias_registry_lookup_key(
@@ -178,76 +166,25 @@ pub(crate) fn refresh_call_site_signature_for_arg(
     );
     sig_candidates.push(initial.clone());
     let mut refreshed = pick_codegen_refreshed_signature(sig_candidates);
-    // WJ `.wj` stubs shadow scanned runtime APIs in `signatures`. Challenge with the
-    // runtime baseline (`get_fallback_signature`) so `&str`/`AsRef<str>` beat owned
-    // `string` emission for literals (`strings::join`, `contains`, `Connection::query`).
-    // Type-qualified calls never challenge bare `error` / `join` homonyms (`log::error`).
     let skip_bare_homonym =
         crate::codegen::rust::call_signature_resolution::qualified_callee_skips_bare_homonym_lookup(
             lookup_name,
         ) || import_alias;
-    let skip_local_homonym_fallback =
-        skip_runtime_std_fallback_for_local_homonym(local, lookup_name);
-    // Multipass analyzes `std/*.wj` stubs into the crate registry without layering the
-    // scanned runtime baseline — always challenge `SignatureRegistry::stdlib()` so
-    // `strings::split` / `Connection::query` keep `&str` literal peels.
-    let stdlib = crate::analyzer::SignatureRegistry::stdlib();
-    let challengers: Vec<Option<&FunctionSignature>> = if type_qualified || skip_bare_homonym {
-        vec![
-            global.and_then(|g| g.get_signature(lookup_name)),
-            if skip_local_homonym_fallback {
-                None
-            } else {
-                global.and_then(|g| g.get_fallback_signature(lookup_name))
-            },
-            local.get_signature(lookup_name),
-            if skip_local_homonym_fallback {
-                None
-            } else {
-                local.get_fallback_signature(lookup_name)
-            },
-            stdlib.get_signature(lookup_name),
-        ]
-    } else {
-        vec![
-            global.and_then(|g| g.get_signature(lookup_name)),
-            global.and_then(|g| g.get_signature(simple)),
-            global.and_then(|g| g.find_unique_signature_ending_with(simple)),
-            if skip_local_homonym_fallback {
-                None
-            } else {
-                global.and_then(|g| g.get_fallback_signature(lookup_name))
-            },
-            if skip_local_homonym_fallback {
-                None
-            } else {
-                global.and_then(|g| g.get_fallback_signature(simple))
-            },
-            local.get_signature(lookup_name),
-            local.get_signature(simple),
-            local.find_unique_signature_ending_with(simple),
-            if skip_local_homonym_fallback {
-                None
-            } else {
-                local.get_fallback_signature(lookup_name)
-            },
-            if skip_local_homonym_fallback {
-                None
-            } else {
-                local.get_fallback_signature(simple)
-            },
-            if skip_local_homonym_fallback {
-                None
-            } else {
-                stdlib.get_signature(lookup_name)
-            },
-            if skip_local_homonym_fallback {
-                None
-            } else {
-                stdlib.get_signature(simple)
-            },
+    // Type-qualified calls never challenge bare `error` / `join` homonyms (`log::error`).
+    let homonyms = |reg: Option<&'r SignatureRegistry>| {
+        let reg = reg.filter(|_| !type_qualified && !skip_bare_homonym);
+        [
+            reg.and_then(|r| r.get_signature(simple)),
+            reg.and_then(|r| r.find_unique_signature_ending_with(simple)),
         ]
     };
+    // A `.wj` declaration of a std function takes an owned `string` where the Rust function takes `&str` or
+    // `AsRef<str>`; the signature std publishes carries that borrow (`strings::join`, `Connection::query`).
+    let challengers = std::iter::once(global.and_then(|g| g.get_signature(lookup_name)))
+        .chain(homonyms(global))
+        .chain([local.get_signature(lookup_name)])
+        .chain(homonyms(Some(local)))
+        .chain([std]);
     for challenger in challengers {
         refreshed = prefer_shared_ref_signature(refreshed, challenger, pidx);
     }

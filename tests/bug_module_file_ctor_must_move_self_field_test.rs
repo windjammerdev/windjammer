@@ -11,13 +11,13 @@
     feature = "codegen_tests",
 ))]
 
-//! `Type::new(self.scene)` must move the field, not `self.scene.clone()`.
+//! `Type::new(self.scene)` in a method that also writes a field of `self`.
 //!
-//! Product:
-//!   `CsgVoxelizer::new(self.scene.clone())` in rifter_quarter / cathedral / humanoid_demo
-//! WJ is `CsgVoxelizer::new(self.scene)` — scene is not used after.
-//! Distinct from (`encode(self.grid.clone())`), (wither reconstruct),
-//! and (`Vec` `new` demote).
+//! The method takes `&mut self` (SELF-MUT, docs/spec/inference.md) and the non-Copy field passed to the
+//! constructor is cloned at the read, so a caller holding the value behind `&mut` (a field, a lock guard) can call
+//! it. Owned `self` with a move would consume the caller's value.
+//! docs/design/ownership-receiver-and-unused-formal-assessment.md (Question A) gives the same result: an undeclared
+//! `self` that writes stays borrowed (SELF-GETTER).
 
 #[path = "common/integration_test_helpers.rs"]
 mod integration_test_helpers;
@@ -52,8 +52,7 @@ impl Demo {
 }
 "#;
 
-/// Product shape: MutBorrowed helpers before `Vox::new(self.scene)` must not
-/// demote `initialize` to `&mut self` (which forces `.clone()`).
+/// The same with `&mut self` helpers called before `Vox::new(self.scene)`.
 const SRC_WITH_HELPERS: &str = r#"
 pub struct Scene {
     pub label: string,
@@ -101,38 +100,46 @@ impl Demo {
 "#;
 
 #[test]
-fn module_file_ctor_must_move_self_field() {
+fn module_file_ctor_clones_self_field_under_mut_self() {
     let mut test = MultiFileTest::new();
     test.add_file("lib.wj", SRC);
     let map = test.compile().expect("compile");
     let rs = map.get("lib.rs").expect("lib.rs");
     eprintln!("MultiFile lib.rs:\n{rs}");
-    let cloned = rs.contains("self.scene.clone()");
+    // SELF-GETTER (docs/design/ownership-receiver-and-unused-formal-assessment.md, Question A): `initialize` writes `self.grid` after the
+    // move, so an undeclared `self` is `&mut self` and the field is copied; an owned
+    // receiver would discard the write for every caller.
     assert!(
-        !cloned,
-        "constructor cloned self.scene:\n{rs}"
+        rs.contains("pub fn initialize(&mut self)"),
+        "initialize writes self.grid, so &mut self:\n{rs}"
+    );
+    assert!(
+        rs.contains("Vox::new(self.scene.clone())"),
+        "the field read under &mut self is cloned:\n{rs}"
     );
     test.cargo_check().expect("cargo-check");
 }
 
 #[test]
-fn module_file_ctor_after_mut_helpers_must_move_self_field() {
+fn module_file_ctor_after_mut_helpers_clones_self_field_under_mut_self() {
     let mut test = MultiFileTest::new();
     test.add_file("lib.wj", SRC_WITH_HELPERS);
     let map = test.compile().expect("helpers compile");
     let rs = map.get("lib.rs").expect("lib.rs");
     eprintln!("helpers MultiFile lib.rs:\n{rs}");
+    // SELF-GETTER (docs/design/ownership-receiver-and-unused-formal-assessment.md, Question A): same flip as above; the method writes
+    // `self` after the move, so it is `&mut self` with a field copy.
     assert!(
-        rs.contains("pub fn initialize(mut self)") || rs.contains("pub fn initialize(self)"),
-        "initialize demoted away from owned self:\n{rs}"
+        rs.contains("pub fn initialize(&mut self)"),
+        "initialize writes fields, so &mut self:\n{rs}"
     );
     assert!(
-        !rs.contains("self.scene.clone()"),
-        "helpers path cloned self.scene:\n{rs}"
+        rs.contains("Vox::new(self.scene.clone())"),
+        "the field read under &mut self is cloned:\n{rs}"
     );
     assert!(
-        !rs.contains("pub fn initialize(&mut self)"),
-        "initialize forced to &mut self by MutBorrowed helpers:\n{rs}"
+        !rs.contains("pub fn initialize(mut self)") && !rs.contains("pub fn initialize(self)"),
+        "initialize must not infer owned self:\n{rs}"
     );
     test.cargo_check().expect("helpers cargo-check");
 }
