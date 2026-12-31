@@ -1,0 +1,34 @@
+// Naive recursion: fib(size) with a base case shifted by the seed, so every call depends on it.
+use std::env
+use std::time::Instant
+
+const P: int = 1000000007
+
+fn fold(h: int, v: int) -> int {
+    (h * 31 + v % P + P) % P
+}
+
+fn fib(n: int, base: int) -> int {
+    if n < 2 { return n + base }
+    fib(n - 1, base) + fib(n - 2, base)
+}
+
+fn kernel(n: int, seed: int) -> int {
+    fold(seed, fib(n, seed % 1000))
+}
+
+fn main() {
+    let args = env::args()
+    let iters = args[1].parse::<int>() ?? 0
+    let size = args[2].parse::<int>() ?? 0
+    let mut seed = args[3].parse::<int>() ?? 0
+    let mut k = 1
+    while k <= iters {
+        let t0 = Instant::now()
+        seed = kernel(size, seed)
+        let ns = t0.elapsed().as_nanos()
+        eprintln("ITER_NS ${k} ${ns} ${seed}")
+        k += 1
+    }
+    println("${seed}")
+}

@@ -1,6 +1,6 @@
 #!/bin/sh
 # aggregate.sh: judge the shard records of an offloaded run (jq + sh: the aggregate runner has no wj build).
-#   aggregate.sh MATRIX.json SHARDS_DIR TESTED_SHA [KNOWN_FAILURES_FILE] > result.json
+#   aggregate.sh MATRIX.json SHARDS_DIR TESTED_SHA [KNOWN_FAILURES_DIR] > result.json
 # Used by the aggregate job of .github/workflows/offload.yml AND by `scripts/wj/ci.wj fetch` on the downloaded files, so
 # the rule exists once. Rules (docs/dev/offload-ci.md):
 #   - every planned (os, kind, shard) has exactly one shard.json; none is extra
@@ -11,10 +11,10 @@
 #     the per-PR #platform-cfg) are not listed tests: they must run, but do not count toward listed_total
 #   - per OS, the union of the shards' duplicate_names (a name `--list` printed twice: a doubled test attribute; a record
 #     without the field counts as none) is one finding, never one per shard: the shards stay green, the run is red (exit 12)
-#   - failures minus the known-failures file are new_failures
+#   - failures minus the known-failures folder (.config/known-test-failures.d, one fragment per test) are new_failures
 # Exit: 0 green, 1 only new failures, 11 a record for another sha, 12 missing shard / zero tests / coverage hole / duplicate test names.
 set -u
-[ $# -ge 3 ] || { echo "usage: aggregate.sh MATRIX.json SHARDS_DIR TESTED_SHA [KNOWN_FAILURES_FILE]" >&2; exit 4; }
+[ $# -ge 3 ] || { echo "usage: aggregate.sh MATRIX.json SHARDS_DIR TESTED_SHA [KNOWN_FAILURES_DIR]" >&2; exit 4; }
 matrix=$1; dir=$2; sha=$3; known=${4:-}
 command -v jq >/dev/null 2>&1 || { echo "aggregate.sh: jq is required" >&2; exit 4; }
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/wj-agg.XXXXXX") || exit 4
@@ -26,8 +26,8 @@ if [ -s "$tmp/files" ]; then
 else
     echo '[]' > "$tmp/shards.json"
 fi
-if [ -n "$known" ] && [ -f "$known" ]; then
-    grep -v '^[[:space:]]*#' "$known" | grep -v '^[[:space:]]*$' | jq -R . | jq -s . > "$tmp/known.json"
+if [ -n "$known" ] && [ -d "$known" ]; then
+    sh "$(dirname "$0")/frag_cat.sh" "$known" | grep -v '^[[:space:]]*#' | grep -v '^[[:space:]]*$' | jq -R . | jq -s . > "$tmp/known.json"
 else
     echo '[]' > "$tmp/known.json"
 fi
@@ -56,6 +56,7 @@ jq -n --slurpfile m "$matrix" --slurpfile s "$tmp/shards.json" --slurpfile k "$t
          | ($o | map(.duplicate_names // []) | add | unique) as $dups
          | (if ($lt | length) != 1 then {c: 12, t: "\($os): shards disagree on listed_total \($lt)"} else empty end),
            (if ($lt | length) == 1 and ($listed_exp | length) != $lt[0] then {c: 12, t: "\($os): union of expected has \($listed_exp | length) names, listed \($lt[0]) (coverage hole)"} else empty end),
+           (if ($o | map((.expected | map(select(startswith("step::") | not)) | length)) | add) != ($listed_exp | length) then {c: 12, t: "\($os): the shards expect \($o | map((.expected | map(select(startswith("step::") | not)) | length)) | add) tests in total, the union holds \($listed_exp | length) (a test is in more than one shard)"} else empty end),
            (if ($dups | length) > 0 then {c: 12, t: "\($os): duplicate test names in the list: \($dups | join(", ")) (each counted once for coverage)"} else empty end),
            (if ($exp - $ran | length) > 0 then {c: 12, t: "\($os): \($exp - $ran | length) expected tests never executed, first \(($exp - $ran)[0])"} else empty end) ]
     ) as $problems

@@ -86,7 +86,7 @@ jobs:
       - name: Check out the ecosystem sibling (the commit named by the submission's --ecosystem-ref; empty means its default branch)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          repository: jeffreyfriedman/windjammer-ecosystem
+          repository: windjammerdev/windjammer-ecosystem
           ref: ${{ needs.plan.outputs.eco_ref }}
           path: windjammer-ecosystem
           persist-credentials: false
@@ -155,7 +155,7 @@ jobs:
         run: |
           set -u
           rc=0
-          scripts/ci/aggregate.sh .ci/matrix.json shards "$(git rev-parse HEAD^)" .config/known-test-failures.txt > result.json || rc=$?
+          scripts/ci/aggregate.sh .ci/matrix.json shards "$(git rev-parse HEAD^)" .config/known-test-failures.d > result.json || rc=$?
           cat result.json
           echo "aggregate exit class: $rc"
           test -s result.json
@@ -169,7 +169,7 @@ jobs:
           if-no-files-found: warn
 
   known-failures:
-    # the final verdict: the run is green only when no failure outside .config/known-test-failures.txt remains
+    # the final verdict: the run is green only when no failure outside .config/known-test-failures.d remains
     needs: aggregate
     if: always()
     runs-on: ubuntu-latest

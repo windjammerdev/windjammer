@@ -7,8 +7,12 @@ fn get(v: Vec<float>, i: int) -> float {
     v[i as usize]
 }
 
-fn size(v: Vec<float>) -> int {
+fn size(v: Vec<i32>) -> int {
     v.len() as int
+}
+
+fn same<T>(x: T) -> T {
+    x
 }
 
 fn main() {
@@ -38,13 +42,14 @@ fn main() {
         k += 1
     }
     println("${t} ${u.len()}")
-    let mut e: Vec<float> = Vec::new()
+    let mut e: Vec<i32> = Vec::new()
+    let three = same(3)
     let mut n = 0
     let mut q = 0
     while q < 3000 {
         n += size(e)
         if q % 1000 == 500 {
-            e.push(1.5)
+            e.push(three)
         }
         q += 1
     }

@@ -65,6 +65,8 @@ pub(crate) struct Exit {
     pub(crate) structs: Vec<StructSpill>,
     /// Left an inlined call after it changed the program's state (`inline_step.rs`): the run fails loudly.
     pub(crate) poison: bool,
+    /// Left by a stop poll that found the stop flag set (`poll_stop`): the run ends with the stop error.
+    pub(crate) stop: bool,
     /// An exit inside an inlined step call: what resuming inside the callee needs
     /// (docs/design/interp-soundness/inline-exit.md, the resume ticket). Recorded, not yet consumed (debug builds and
     /// `WJ_JIT_SHADOW_CHECK` check it: `shadow::check`).
@@ -253,6 +255,8 @@ pub(crate) struct Plan {
     pub(crate) retinl: bool,
     /// The unit inlines a pure helper call in expression position (`inline_pure.rs`, the `inlinepure` counter).
     pub(crate) pureinl: bool,
+    /// One of them reads a vector of untyped literals as the 64-bit type it takes (the `widebind` counter).
+    pub(crate) widebind: bool,
     /// A loop counter's increment has no overflow check (`ovf_elide.rs`, the `ovfelide` counter).
     pub(crate) ovfelide: bool,
     /// A row bounds check was left out (`bounds_elide.rs`, the `boundselide` counter).
@@ -384,6 +388,8 @@ pub(super) struct Lo<'a, 'i> {
     pub(super) retinl: bool,
     /// A pure helper call was inlined (`Plan::pureinl`).
     pub(super) pureinl: bool,
+    /// One takes a vector of untyped literals as it is (`Plan::widebind`).
+    pub(super) widebind: bool,
     /// The increments of the loops being lowered whose overflow check cannot fire (`ovf_elide.rs`): (statement, variable).
     pub(super) ovf: Vec<(usize, usize)>,
     /// One was lowered without its check (`Plan::ovfelide`).
@@ -564,6 +570,7 @@ fn lower_pass(
         stepinl: false,
         retinl: false,
         pureinl: false,
+        widebind: false,
         ovf: Vec::new(),
         ovfelide: false,
         ovf_len: Vec::new(),
@@ -650,10 +657,40 @@ fn lower_pass(
     lo.b.seal_all_blocks();
     lo.b.finalize();
     let shadow = std::mem::take(&mut lo.shadow);
-    let debug = lo.it.jit_debug.then_some(if mode == Mode::Analyze { "pass A" } else { "pass B" });
+    let debug = lo.it.jit_debug.then_some(if mode == Mode::Analyze {
+        "pass A"
+    } else {
+        "pass B"
+    });
     let base = lo.shadow_base;
-    let nbuf = if base > 0 { 2 * base + 1 } else { lo.vars.len() };
-    let plan = Plan { live, live_structs, inlines: lo.inlines, stepinl: lo.stepinl, retinl: lo.retinl, pureinl: lo.pureinl, ovfelide: lo.ovfelide, boundselide: lo.bnd.elided, nextelide: lo.nextelide, vbindhoist: lo.vbindhoist, argexpr: lo.argexpr, mutparam: lo.mutparam, f32ops: lo.f32ops, f32cell: lo.f32cell, counter, nbuf, shadow: base, exits: lo.exits, stmts: lo.stmts, row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect() };
+    let nbuf = if base > 0 {
+        2 * base + 1
+    } else {
+        lo.vars.len()
+    };
+    let plan = Plan {
+        live,
+        live_structs,
+        inlines: lo.inlines,
+        stepinl: lo.stepinl,
+        retinl: lo.retinl,
+        pureinl: lo.pureinl,
+        widebind: lo.widebind,
+        ovfelide: lo.ovfelide,
+        boundselide: lo.bnd.elided,
+        nextelide: lo.nextelide,
+        vbindhoist: lo.vbindhoist,
+        argexpr: lo.argexpr,
+        mutparam: lo.mutparam,
+        f32ops: lo.f32ops,
+        f32cell: lo.f32cell,
+        counter,
+        nbuf,
+        shadow: base,
+        exits: lo.exits,
+        stmts: lo.stmts,
+        row_shapes: lo.row_shapes.into_iter().map(|(_, s)| s).collect(),
+    };
     let (info, broken) = (lo.info, lo.broken);
     // mutant `dropkeptb`: pass B's prune drops the assignments' stores it keeps
     let drop_assign = mode == Mode::Version && lo.it.mutant("dropkeptb");
@@ -849,7 +886,16 @@ impl Lo<'_, '_> {
             None => self.path.clone(),
         };
         let callee = self.callee_exit(&spills);
-        self.exits.push(Exit { path, spills, planned, after: false, structs, poison: false, callee });
+        self.exits.push(Exit {
+            path,
+            spills,
+            planned,
+            after: false,
+            structs,
+            poison: false,
+            stop: false,
+            callee,
+        });
         let id = self.exits.len() - 1;
         if let Some(i) = &self.inl {
             if !self.it.mutant("inldirty") {
@@ -910,7 +956,16 @@ impl Lo<'_, '_> {
         // after the statement: an exit that resumes at the next one
         let mut path = self.path.clone();
         path.last_mut()?.idx += 1;
-        self.exits.push(Exit { path, spills: Vec::new(), planned: true, after: true, structs: Vec::new(), poison: false, callee: None });
+        self.exits.push(Exit {
+            path,
+            spills: Vec::new(),
+            planned: true,
+            after: true,
+            structs: Vec::new(),
+            poison: false,
+            stop: false,
+            callee: None,
+        });
         let id = self.exits.len() - 1;
         let (ex, cont) = (self.b.create_block(), self.b.create_block());
         self.b.ins().brif(status, ex, &[], cont, &[]);
@@ -969,20 +1024,21 @@ impl Lo<'_, '_> {
         self.b.seal_block(cont);
     }
 
-    /// The stop poll of a loop head: when the interpreter's stop flag is set (`--timeout`), leave machine code with
-    /// the stop error. One load of the flag's address and one of the byte per iteration. The helper is called
-    /// directly, not through `Lo::call`: the trap is no helper call of the fast copy (`note_call`).
+    /// The stop poll of a loop head: when the interpreter's stop flag is set (`--timeout`), leave machine code through an
+    /// exit marked `Exit::stop`, for which `osr.rs` raises the stop error. The way out calls nothing: a call here, though
+    /// it never runs in a loop that is not stopped, makes the loop spill what it holds in registers across it (a float
+    /// accumulator went through memory on every iteration).
     pub(super) fn poll_stop(&mut self) {
-        let at = self.b.ins().load(types::I64, MemFlags::trusted(), self.ctx, rt::STOP);
-        let set = self.b.ins().load(types::I8, MemFlags::trusted(), at, 0);
-        let (trap, cont) = (self.b.create_block(), self.b.create_block());
-        self.b.ins().brif(set, trap, &[], cont, &[]);
-        self.b.switch_to_block(trap);
-        self.b.seal_block(trap);
-        let sig = self.helper("stop_trap", 0, false);
-        let callee = self.b.ins().iconst(self.ptr, rt::stop_trap as *const () as usize as i64);
-        self.b.ins().call_indirect(sig, callee, &[self.ctx]);
-        self.exit_now(false);
+        let plain = super::kinds::mutant(self.it, "stopreuse");
+        let set = super::stop_is_set(&mut self.b, self.ctx, rt::STOP, plain);
+        let id = self.new_exit(false);
+        self.exits[id].stop = true;
+        // nothing resumes after a stop, so one inside an inlined call that already changed state needs no resume (`poison_if`)
+        self.exit_dirty.remove(&id);
+        let (out, cont) = (self.b.create_block(), self.b.create_block());
+        self.b.set_cold_block(out);
+        self.b.ins().brif(set, out, &[], cont, &[]);
+        self.pending.push((out, id));
         self.b.switch_to_block(cont);
         self.b.seal_block(cont);
     }
@@ -1288,7 +1344,7 @@ impl Lo<'_, '_> {
                     self.let_struct(n.as_str(), value, slot)?;
                     return Some(false);
                 }
-                if type_.is_some() && self.it.jit_inline_step && matches!(value, Expression::Call { .. }) {
+                if type_.is_some() && self.it.jit_inline_pure && matches!(value, Expression::Call { .. }) {
                     return None; // refused below anyway: do not inline a pure helper call first (`inline_pure.rs`)
                 }
                 self.ovf_lencall = None;

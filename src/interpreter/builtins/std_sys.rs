@@ -213,7 +213,11 @@ pub(super) fn read_file_bytes(it: &mut Interpreter, p: &str) -> R<std::io::Resul
             let mut b = Vec::new();
             f.read_to_end(&mut b).map(|_| b)
         }
-        None => std::fs::read(p),
+        None => grant::open_by_name(std::path::Path::new(p)).and_then(|mut f| {
+            use std::io::Read;
+            let mut b = Vec::new();
+            f.read_to_end(&mut b).map(|_| b)
+        }),
     })
 }
 
@@ -221,6 +225,9 @@ fn register_fs(r: &mut Registry) {
     r.func("fs::read", |it, a| {
         let p = arg_str(&a, 0, "read")?;
         let read = read_file_bytes(it, &p)?;
+        if let Err(e) = &read {
+            it.note_read_failed(&p, e);
+        }
         Ok(match read {
             Ok(b) => Value::ok(bytes_value(&b)),
             Err(e) => Value::err(Value::str(e.to_string())),
@@ -360,15 +367,41 @@ fn register_fs(r: &mut Registry) {
 }
 
 fn register_process_and_random(r: &mut Registry) {
-    r.func("process::pid", |_, _| Ok(Value::Int(std::process::id() as i128, IntTy::I64)));
-    r.func("process::run", |_, a| run_command(arg_str(&a, 0, "run")?.as_str(), &[]));
+    r.func("process::pid", |_, _| {
+        Ok(Value::Int(std::process::id() as i128, IntTy::I64))
+    });
+    r.func("process::run", |it, a| {
+        run_command(it, arg_str(&a, 0, "run")?.as_str(), &[])
+    });
     r.func("process::run_with_args", |it, a| {
         let args: Vec<String> = it
             .to_items(arg(&a, 1, "run_with_args")?)?
             .iter()
             .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
             .collect();
-        run_command(arg_str(&a, 0, "run_with_args")?.as_str(), &args)
+        run_command(it, arg_str(&a, 0, "run_with_args")?.as_str(), &args)
+    });
+    // the child starts in `dir` (argument 0, already absolute against the program's directory); the gate has checked it as an `fs.read` use
+    r.func("process::run_in_dir", |it, a| {
+        let args: Vec<String> = it
+            .to_items(arg(&a, 2, "run_in_dir")?)?
+            .iter()
+            .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
+            .collect();
+        // a relative program with a separator would run from `dir`, not from where the `process` grant matched it
+        let program = arg_str(&a, 1, "run_in_dir")?;
+        if crate::platform::has_path_separator(program.as_str()) && !std::path::Path::new(program.as_str()).is_absolute() {
+            return Ok(Value::err(Value::str(format!("run_in_dir: the relative program `{program}` would resolve inside the child's directory; pass an absolute path or a bare program name"))));
+        }
+        let out = std::process::Command::new(program.as_str())
+            .current_dir(arg_str(&a, 0, "run_in_dir")?.as_str())
+            .args(&args)
+            .output();
+        Ok(match out {
+            Ok(o) if o.status.success() => Value::ok(Value::str(String::from_utf8_lossy(&o.stdout).to_string())),
+            Ok(o) => Value::err(Value::str(String::from_utf8_lossy(&o.stderr).to_string())),
+            Err(e) => Value::err(Value::str(e.to_string())),
+        })
     });
 
     r.func("random::range", |it, a| {
@@ -552,13 +585,6 @@ fn register_uuid_log_strings(r: &mut Registry) {
         ))
     });
     r.func("strings::is_empty", |_, a| Ok(Value::Bool(arg_str(&a, 0, "is_empty")?.is_empty())));
-    r.func("strings::replacen", |_, a| {
-        Ok(Value::str(arg_str(&a, 0, "replacen")?.replacen(
-            arg_str(&a, 1, "replacen")?.as_str(),
-            arg_str(&a, 2, "replacen")?.as_str(),
-            arg_usize(&a, 3, "replacen")?,
-        )))
-    });
 }
 
 fn uuid_text(b: &[u8; 16]) -> String {
@@ -629,14 +655,21 @@ fn glob_match(pattern: &str, path: &str) -> bool {
     segs(&segments(pattern), &segments(path))
 }
 
-fn run_command(program: &str, args: &[String]) -> R {
+fn run_command(it: &Interpreter, program: &str, args: &[String]) -> R {
     // the same parse the capability gate used to decide which program this is (scope_match::parse_command)
-    let out = if args.is_empty() {
+    let mut cmd = if args.is_empty() {
         let (prog, argv) = crate::ir::effect_facts::scope_match::parse_command(program);
-        std::process::Command::new(prog).args(argv).output()
+        let mut c = std::process::Command::new(prog);
+        c.args(argv);
+        c
     } else {
-        std::process::Command::new(program).args(args).output()
+        let mut c = std::process::Command::new(program);
+        c.args(args);
+        c
     };
+    // the child starts in the program's working directory (`fs::set_current_dir` is virtual; see virtual_cwd.rs)
+    it.start_in_cwd(&mut cmd);
+    let out = cmd.output();
     Ok(match out {
         Ok(o) if o.status.success() => Value::ok(Value::str(String::from_utf8_lossy(&o.stdout).to_string())),
         Ok(o) => Value::err(Value::str(String::from_utf8_lossy(&o.stderr).to_string())),

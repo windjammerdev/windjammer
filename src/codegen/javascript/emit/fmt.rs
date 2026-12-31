@@ -4,6 +4,7 @@ use super::names::js_string;
 use super::Js;
 use crate::codegen::portable::ir::*;
 use crate::codegen::portable::ty::Ty;
+use crate::stdlib_surface::lowering::Target;
 
 impl<'m> Js<'m> {
     pub fn format(&mut self, pieces: &[FmtPiece]) -> PResult<String> {
@@ -120,13 +121,17 @@ impl<'m> Js<'m> {
             Ty::Str | Ty::Char => v.to_string(),
             Ty::Unit => "\"()\"".into(),
             Ty::Adt(n, _) => {
-                if self.m.structs.iter().any(|s| s.name == *n && s.methods.iter().any(|m| m.name == "to_string")) {
-                    format!("{v}.to_string()")
-                } else {
-                    return self.unsupported(format!("Display of `{n}` (only std scalar types implement `{{}}`; use `{{:?}}`)"));
-                }
+                let Some(text) = self.m.display_method(n, Target::Js) else {
+                    return self.unsupported(format!(
+                        "Display of `{n}` (only std scalar types implement `{{}}`; use `{{:?}}`)"
+                    ));
+                };
+                format!("{v}.{}()", self.method_name(&text.name))
             }
-            other => return self.unsupported(format!("Display of `{}` (use `{{:?}}`)", other.describe())),
+            other => {
+                return self
+                    .unsupported(format!("Display of `{}` (use `{{:?}}`)", other.describe()))
+            }
         })
     }
 }

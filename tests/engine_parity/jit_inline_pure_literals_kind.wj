@@ -1,0 +1,78 @@
+// Vectors of untyped literals of the other kind than the helper's parameter: integer literals passed as `Vec<f64>`.
+// The walker converts each element to a float at the call, so the helper divides floats, never integers. Machine code
+// must leave for that conversion (the vector guard), not read the integers as they are. A nested vector keeps the guard
+// too: its class describes only the outer elements. Every round makes fresh ones.
+fn ratio(v: Vec<f64>, i: int) -> f64 { v[i] / v[i + 1] }
+
+fn total(m: Vec<Vec<int>>, k: int) -> int {
+    m.len() as int + k
+}
+
+fn inner(m: Vec<Vec<f64>>, i: int) -> f64 {
+    let row = m[0]
+    row[i] / row[i + 1]
+}
+
+fn main() {
+    // a literal list
+    let mut s = 0.0
+    let mut r = 0
+    while r < 100 {
+        let v = [1, 2, 3, 4]
+        let mut j = 0
+        while j < 3 {
+            s += ratio(v, j)
+            j += 1
+        }
+        r += 1
+    }
+    // a `Vec<f64>` filled from integers
+    let mut t = 0.0
+    r = 0
+    while r < 100 {
+        let mut v: Vec<f64> = Vec::new()
+        let mut k = 1
+        while k < 5 {
+            v.push(k)
+            k += 1
+        }
+        let mut j = 0
+        while j < 3 {
+            t += ratio(v, j)
+            j += 1
+        }
+        r += 1
+    }
+    // a float literal first, then an integer one
+    let mut u = 0.0
+    r = 0
+    while r < 100 {
+        let mut v = [0.5]
+        v.push(1)
+        v.push(3)
+        let mut j = 0
+        while j < 2 {
+            u += ratio(v, j)
+            j += 1
+        }
+        r += 1
+    }
+    // nested vectors of literals
+    let mut n = 0
+    let mut w = 0.0
+    r = 0
+    while r < 100 {
+        let mut m: Vec<Vec<int>> = Vec::new()
+        m.push([1, 2])
+        let mut g: Vec<Vec<f64>> = Vec::new()
+        g.push([1, 2, 4])
+        let mut j = 0
+        while j < 2 {
+            n += total(m, j)
+            w += inner(g, j)
+            j += 1
+        }
+        r += 1
+    }
+    println("${s} ${t} ${u} ${n} ${w}")
+}
