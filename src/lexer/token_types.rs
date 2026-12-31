@@ -198,7 +198,8 @@ pub struct TokenWithLocation {
     pub column: usize,
     /// The true source position of the token start. Equals `line`/`column` for lexer output; the
     /// parser rebases `line`/`column` of string-interpolation bodies onto synthetic identity keys
-    /// (numeric inference), so diagnostics and spans read these two fields instead.
+    /// (numeric inference), so diagnostics and spans read these two fields instead. On `Token::Invalid`
+    /// they name the problem itself, which can be inside the token (an unknown escape in a string).
     pub src_line: usize,
     pub src_column: usize,
     /// 0-based byte offset of the token start.

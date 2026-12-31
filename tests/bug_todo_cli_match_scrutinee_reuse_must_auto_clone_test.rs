@@ -34,7 +34,13 @@ pub fn encode_line(todo: Todo) -> string { "${todo.id}" }
 pub fn decode_line(line: string) -> Result<Todo, string> {
     Ok(Todo { id: 1, title: "x", done: false })
 }
-pub fn todos_to_json(todos: Vec<Todo>) -> Result<string, string> { Ok("[]") }
+pub fn todos_to_json(todos: Vec<Todo>) -> Result<string, string> {
+    let mut out = "["
+    for todo in todos {
+        out = "${out}${todo.id},"
+    }
+    Ok(out)
+}
 "#,
     );
     test.add_file(
