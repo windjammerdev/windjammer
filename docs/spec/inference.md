@@ -89,6 +89,7 @@ rule; it exists because the solver's own body walk is incomplete. Status: Diverg
 stores its argument (`push`, `insert`), or used to initialize a mutable local (`let mut out = state`), is owned:
 the local is the parameter's value, changed in place, so a borrow would need a copy inside.
 **Example.** `fn wrap(b: Bag, t: string) -> Holder { Holder { bag: b, tag: t } }` emits both parameters owned.
+A field assignment (`h.tag = n`) stores too: ADR-0051 D1 decides D-OWN-STORE-ASSIGN in favor of owned.
 **Status.** Diverges in one shape (D-OWN-STORE-ASSIGN): storing through a field assignment, `h.tag = n`, demotes `n`
 to `&str` and copies inside, while `push(n)` keeps `n` owned and moves.
 
@@ -226,6 +227,8 @@ liveness that marks every read last is rejected by rustc (`mutation_always_move_
 An arm that moves a value its `if` condition read (`let s = if !v.is_empty() { pack(v) } else { .. }`) moves at the
 last use and copies in every case that still needs the value (`tests/liveness_corpus/if_condition_read_then_arm_move.wj`,
 with its own mutation check `mutation_always_move_liveness_is_rejected_on_the_if_condition_corpus`).
+Open (ADR-0051 D1.3): the arms of an `if`/`match` are separate paths, so a read in an earlier arm is that arm's
+last use, but the fact counts only the textually last read and copies there.
 Open: a clone of an element or field (`svo[0].clone()`) is a place clone, not a last-use decision
 (CLONE-BORROWED-TO-OWNED); `explain` still reports it as D-CLONE-LASTUSE.
 
@@ -339,7 +342,11 @@ Widths are decided by the numeric solver in principle (WP 8). Today four compone
 (D-NUM-OWNERS). The rules below are ADR-0015's.
 
 ### NUM-DECLARED
-**Rule.** A declared type (`x: u8`, `-> i32`, a struct field type) is exact. It is never widened or narrowed.
+**Rule.** A declared type (`x: u8`, `-> i32`, a struct field type) is exact. It is never widened or narrowed. A type
+written through a `type` alias is the alias's target in every position (SPEC-ITEM-006, ADR-0051 D3): with
+`type Quat = (f32, f32, f32, f32)`, a `rotation: Quat` field initialized with `(0.0, 0.0, 0.0, 1.0)` emits four `f32`
+literals. An alias path resolves by declaration in the scope it is written in. `units::Meters` is the alias that
+`units` declares, and a bare `Meters` is its own module's alias or the one `use` imports.
 **Status.** Conforms.
 
 ### NUM-FIELD-DECLARED

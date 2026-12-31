@@ -123,6 +123,8 @@ pub struct AnalyzedFunction<'ast> {
     pub type_aliases: TypeAliases,
     /// The file's `use` imports: bare name -> the path it names (`parser::use_imports`, C3 identity).
     pub imported_paths: Arc<HashMap<String, String>>,
+    /// The `type` aliases the file's `use` items bind (glob imports included): bare name -> `type_aliases` key.
+    pub alias_imports: Arc<HashMap<String, String>>,
     /// The paths the file imports everything from (`parser::use_imports::glob_imported_paths`).
     pub glob_paths: Arc<Vec<String>>,
     /// The functions the file declares and the modules it imports by `*`.
@@ -400,6 +402,8 @@ pub struct Analyzer<'ast> {
     type_aliases: TypeAliases,
     /// The analyzed file's `use` imports (bare name -> path).
     imported_paths: Arc<HashMap<String, String>>,
+    /// The `type` aliases the analyzed file's `use` items bind: bare name -> `type_aliases` key.
+    alias_imports: Arc<HashMap<String, String>>,
     /// The paths the analyzed file imports everything from.
     glob_paths: Arc<Vec<String>>,
     /// The analyzed file's functions and `*` imports.
@@ -454,6 +458,7 @@ impl<'ast> Analyzer<'ast> {
             module_const_types: Arc::new(HashMap::new()),
             type_aliases: Arc::new(HashMap::new()),
             imported_paths: Arc::new(HashMap::new()),
+            alias_imports: Arc::new(HashMap::new()),
             glob_paths: Arc::default(),
             file_scope: Arc::default(),
             struct_defining_module_paths: Arc::new(HashMap::new()),
