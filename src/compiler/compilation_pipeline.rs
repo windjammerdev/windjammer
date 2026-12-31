@@ -21,6 +21,7 @@ use super::dependency_resolution::{
 use super::lone_script_modules::{parse_lone_script, LoneBuild};
 use super::salsa_library_build::build_library;
 use crate::compiler_config::CompilerConfig;
+use crate::compiler_database::CompilerDatabase;
 
 /// Merge CLI `--metadata` with auto-discovered path-dep and import-based `metadata.json`
 /// roots. Explicit CLI entries win when both define the same crate key.
@@ -131,6 +132,31 @@ pub fn build_project_with_config(
     external_metadata: &[(&str, &Path)],
     config: &CompilerConfig,
 ) -> Result<()> {
+    build_project_incremental(
+        &mut CompilerDatabase::new(),
+        path,
+        output,
+        target,
+        enable_lint,
+        library,
+        external_metadata,
+        config,
+    )
+}
+
+/// [`build_project_with_config`] through `db`: a library build reuses the parse of every file whose text is
+/// the same as in `db`'s previous build. A process builds once, so a fresh database parses every file.
+#[allow(clippy::too_many_arguments)]
+pub fn build_project_incremental(
+    db: &mut CompilerDatabase,
+    path: &Path,
+    output: &Path,
+    target: CompilationTarget,
+    enable_lint: bool,
+    library: bool,
+    external_metadata: &[(&str, &Path)],
+    config: &CompilerConfig,
+) -> Result<()> {
     let wj_files = crate::module_system::sources::build_inputs(path)?;
     if wj_files.is_empty() {
         return Ok(());
@@ -138,8 +164,6 @@ pub fn build_project_with_config(
     std::fs::create_dir_all(output)?;
 
     let external_paths = merge_external_metadata_paths(path, external_metadata)?;
-
-    let mut crate_metadata = CrateMetadata::new();
 
     let base_path = crate::project_paths::entry_root(path);
     let has_nested_structure = wj_files.iter().any(|f| {
@@ -149,6 +173,7 @@ pub fn build_project_with_config(
     });
     if wj_files.len() > 1 || (library && has_nested_structure) || super::lone_script_modules::is_lone_module_root(library, path, &wj_files) {
         return build_library(
+            db,
             &wj_files,
             base_path,
             output,
@@ -156,13 +181,29 @@ pub fn build_project_with_config(
             library,
             enable_lint,
             &external_paths,
-            crate_metadata,
+            CrateMetadata::new(),
             config,
         );
     }
+    build_lone_scripts(path, output, target, enable_lint, library, &wj_files, external_metadata, &external_paths, config)
+}
 
+/// The build of a project that is one lone script (or a library's single root file): one file, no cross-file passes.
+#[allow(clippy::too_many_arguments)]
+fn build_lone_scripts(
+    path: &Path,
+    output: &Path,
+    target: CompilationTarget,
+    enable_lint: bool,
+    library: bool,
+    wj_files: &[PathBuf],
+    external_metadata: &[(&str, &Path)],
+    external_paths: &HashMap<String, PathBuf>,
+    config: &CompilerConfig,
+) -> Result<()> {
+    let mut crate_metadata = CrateMetadata::new();
     let mut deferred_lint_errors: Vec<String> = Vec::new();
-    let build = LoneBuild::new(path, &wj_files, library, config)?;
+    let build = LoneBuild::new(path, wj_files, library, config)?;
     // the crate-wide pre-pass over the constants of every file of the build (as the library build does), so an
     // imported constant (`use crate::grid::SIZE`) types its uses in the importing module
     let sibling_programs = super::lone_script_modules::sibling_programs(build.files());
@@ -170,7 +211,7 @@ pub fn build_project_with_config(
     let crate_const_table =
         crate::type_inference::const_table::ConstTable::from_programs(&sibling_programs);
     let peer_field_types =
-        super::lone_script_modules::peer_struct_field_types(path, &wj_files, &build, library);
+        super::lone_script_modules::peer_struct_field_types(path, wj_files, &build, library);
     let generator = LoneGenerator {
         path,
         output,
@@ -178,8 +219,8 @@ pub fn build_project_with_config(
         enable_lint,
         library,
         external_metadata,
-        external_paths: &external_paths,
-        wj_files: &wj_files,
+        external_paths,
+        wj_files,
         config,
         build: &build,
         crate_const_types,
@@ -192,7 +233,7 @@ pub fn build_project_with_config(
         settling.finished(result);
     }
     settling.outcome()?;
-    super::lone_script_modules::write_directory_module_files(path, &wj_files, output, library, config)?;
+    super::lone_script_modules::write_directory_module_files(path, wj_files, output, library, config)?;
 
     if library && crate_metadata.has_entries() {
         super::write_crate_metadata_json(output, &crate_metadata)?;
@@ -264,16 +305,15 @@ impl LoneGenerator<'_> {
         let (_parser, program) = parse_lone_script(file, &source, path, build, library, config)?;
         let first_look = settling.first_round();
         if first_look {
-            if let Err(e) = super::emit_parser_warnings(&_parser) {
-                deferred_lint_errors.push(format!("{}", e));
-            }
+            let lint_error = super::emit_parser_warnings(_parser.warnings()).err();
+            deferred_lint_errors.extend(lint_error.map(|e| e.to_string()));
         }
 
         if library {
             crate::metadata::merge_file_skeleton_into_crate(crate_metadata, file, &program);
         }
 
-        let mut analyzer = Analyzer::new();
+        let mut analyzer = Analyzer::new().with_trait_names(&build.trait_names);
         analyzer
             .check_forbidden_rust_patterns(&program)
             .map_err(|e| anyhow::anyhow!("{}", e))?;
@@ -311,10 +351,10 @@ impl LoneGenerator<'_> {
 
         global_signatures.merge(&first_pass_registry);
 
-        let copy_structs_list = analyzer.get_copy_structs();
-        let copy_structs_set: HashSet<String> = copy_structs_list.into_iter().collect();
+        let copy_structs_set: HashSet<String> = analyzer.get_copy_structs().into_iter().collect();
 
-        let mut analyzer_pass2 = Analyzer::new_with_copy_structs(copy_structs_set);
+        let mut analyzer_pass2 =
+            Analyzer::new_with_copy_structs(copy_structs_set).with_trait_names(&build.trait_names);
         analyzer_pass2.seed_module_const_types(crate_const_types.clone());
         analyzer_pass2
             .check_forbidden_rust_patterns(&program)
@@ -350,7 +390,7 @@ impl LoneGenerator<'_> {
         let mut codegen = if wj_files.iter().any(|f| f == file) { CodeGenerator::new(registry.clone(), target) } else { CodeGenerator::new_for_module(registry.clone(), target) };
         codegen.set_config(config.clone());
         codegen.set_global_signature_registry(std::sync::Arc::new(global_signatures.clone()));
-        super::lone_script_modules::set_file(&mut codegen, file, path, wj_files, build.files(), self.peer_field_types, library)?;
+        super::lone_script_modules::set_file(&mut codegen, file, path, build.files(), self.peer_field_types, library)?;
         codegen.set_analyzed_trait_methods(analyzer.analyzed_trait_methods.clone());
         codegen.set_copy_types_registry(copy_registry);
         codegen.set_explicit_copy_types_registry(explicit_copy);
@@ -381,7 +421,7 @@ impl LoneGenerator<'_> {
             }
         }
 
-        build.set_constants(&mut codegen, file, &program);
+        build.set_package_names(&mut codegen, file, &program);
         let output_file = if !wj_files.iter().any(|f| f == file) { super::lone_script_modules::declared_module_output(path, file, output, &mut codegen)? } else if wj_files.len() > 1 && library {
             let base_path = crate::project_paths::entry_root(path);
             let src_base =

@@ -44,6 +44,8 @@ impl<'ast> CodeGenerator<'ast> {
     ) -> Option<Type> {
         let base = self.infer_expression_type(value)?;
         let collection_name = match &base {
+            // the program's own `Vec` or `HashSet` holds what its declaration says
+            Type::Custom(n) if self.is_unit_declared_type(n) => return Some(base),
             Type::Custom(n)
                 if crate::type_classification::is_single_elem_iterable_base(n)
                     || crate::type_classification::is_set_type_name(n) =>
@@ -773,6 +775,9 @@ impl<'ast> CodeGenerator<'ast> {
                 self.collect_declared_list_from_adapter(value, t, &mut value_str);
                 self.convert_usize_into_declared_int(&mut value_str, value, t);
 
+                if is_string_type {
+                    self.own_text_view(value, &mut value_str);
+                }
                 // Convert string literals OR identifiers to String when target is String
                 if is_string_type && value_str != "String::new()" {
                     let should_convert = matches!(
@@ -1218,6 +1223,9 @@ impl<'ast> CodeGenerator<'ast> {
                 let is_string_type = matches!(t, Type::String)
                     || matches!(t, Type::Custom(name) if name == "String" || name == "string");
 
+                if is_string_type {
+                    self.own_text_view(value, &mut value_str);
+                }
                 // Convert string literals OR identifiers to String when target is String
                 if is_string_type && value_str != "String::new()" {
                     if let Expression::Literal {

@@ -5,7 +5,7 @@
 
 use super::{last, Rule};
 use crate::resolve::{
-    self, is_prelude_value, Binding, CallKind, Found, Ns, ParsedFile, Reason, Res, UseDecl,
+    self, is_always_available, Binding, CallKind, Found, Ns, ParsedFile, Reason, Res, UseDecl,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -183,7 +183,7 @@ impl Facts {
             Res::Unresolved(Reason::NotFound(_))
                 if !key.contains("::")
                     && super::owner_path(from).is_none()
-                    && is_prelude_value(last(to)) =>
+                    && is_always_available(last(to), Ns::Value) =>
             {
                 Verdict::Rewrite
             }

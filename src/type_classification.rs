@@ -547,73 +547,6 @@ pub fn is_language_level_payload_method(method: &str) -> bool {
 }
 
 // =============================================================================
-// Trait Classification
-// =============================================================================
-
-/// Operator traits that consume `self` (owned receiver).
-pub fn is_consuming_operator_trait(name: &str) -> bool {
-    let base = name.rsplit("::").next().unwrap_or(name);
-    matches!(
-        base,
-        "Add"
-            | "Sub"
-            | "Mul"
-            | "Div"
-            | "Rem"
-            | "Neg"
-            | "Not"
-            | "BitAnd"
-            | "BitOr"
-            | "BitXor"
-            | "Shl"
-            | "Shr"
-    )
-}
-
-/// Every `std::ops` operator trait: the consuming operators plus their compound-assignment forms.
-/// A bound, supertrait or impl naming one needs `use std::ops::<Trait>;` in generated Rust.
-pub fn is_std_ops_trait(name: &str) -> bool {
-    let base = name.rsplit("::").next().unwrap_or(name);
-    is_consuming_operator_trait(base)
-        || base
-            .strip_suffix("Assign")
-            .is_some_and(is_consuming_operator_trait)
-}
-
-/// Conversion traits that consume `self` (owned receiver).
-pub fn is_consuming_conversion_trait(name: &str) -> bool {
-    let base = name.rsplit("::").next().unwrap_or(name);
-    matches!(base, "Into" | "From" | "TryInto" | "TryFrom")
-}
-
-/// All traits where `self` should be owned (operators + conversions).
-pub fn is_owned_self_trait(name: &str) -> bool {
-    is_consuming_operator_trait(name) || is_consuming_conversion_trait(name)
-}
-
-/// Derive-style traits that use `&self` (borrowed receiver).
-pub fn is_ref_receiver_trait(name: &str) -> bool {
-    let base = name.rsplit("::").next().unwrap_or(name);
-    matches!(
-        base,
-        "Display"
-            | "Debug"
-            | "Hash"
-            | "PartialEq"
-            | "Eq"
-            | "PartialOrd"
-            | "Ord"
-            | "Clone"
-            | "Copy"
-            | "Default"
-            | "Iterator"
-            | "IntoIterator"
-            | "AsRef"
-            | "Deref"
-    )
-}
-
-// =============================================================================
 // Constructor / Factory Names
 // =============================================================================
 
@@ -748,21 +681,6 @@ mod tests {
     }
 
     #[test]
-    fn test_trait_classification() {
-        assert!(is_consuming_operator_trait("Add"));
-        assert!(is_consuming_operator_trait("std::ops::Sub"));
-        assert!(!is_consuming_operator_trait("Display"));
-
-        assert!(is_ref_receiver_trait("Debug"));
-        assert!(is_ref_receiver_trait("Clone"));
-        assert!(!is_ref_receiver_trait("Add"));
-
-        assert!(is_owned_self_trait("Into"));
-        assert!(is_owned_self_trait("Add"));
-        assert!(!is_owned_self_trait("Display"));
-    }
-
-    #[test]
     fn test_prelude_or_primitive() {
         assert!(is_prelude_or_primitive("i32"));
         assert!(is_prelude_or_primitive("String"));
@@ -877,11 +795,6 @@ pub fn is_primitive_type_name(name: &str) -> bool {
 /// The associated type an operator trait declares as its result (`type Output = ..;`).
 pub fn is_operator_output_type(name: &str) -> bool {
     name == "Output"
-}
-
-/// A generic bound that is the `Clone` trait (`T: Clone`).
-pub fn is_clone_bound(bound: &str) -> bool {
-    bound == "Clone"
 }
 
 /// The `consts` module of `std::f32` / `std::f64`: it declares constants, so an import from it names a value.

@@ -42,15 +42,26 @@ include = [
     "agent_index/**/*",
     # the `wj docs` index sources the build embeds (build.rs, embed_docs_sources)
     "docs/agent/*.md",
+    # embedded by src/error_catalog.rs (include_str!); cargo package fails without it
+    "docs/error_catalog_style.css",
     # embedded by src/cli/agent_files.rs (include_str!)
     "docs/agent/templates/AGENTS.md",
     "docs/agent/claude-skill/SKILL.md",
     "examples/verified/*.wj",
     "templates/**/*",
+    # wj-docs (default `cli` build) pulls these in through #[path] modules
+    "tools/docs_truth/**/*",
+    "tests/common/arch_scan.rs",
+    "tests/common/plain_paths.rs",
+    "tests/effects/durable_vectors.json",
     # release migration rules (`wj fix --to`, src/stdlib_surface/migrations.rs embeds them)
     "migrations/*.wj",
+    # embedded by the rule-file golden test in src/migrations/removed_names.rs (include_str!)
+    "tests/fixtures/removed_names/*.wj",
     "crates/windjammer-runtime/Cargo.toml",
     "crates/windjammer-runtime/src/**/*",
+    # the build script and every module it `#[path]`s; without it OUT_DIR is unset and the lib fails to compile
+    "build.rs",
     "build_support/**/*",
     "Cargo.toml",
     "Cargo.lock",
@@ -830,6 +841,11 @@ path = "tests/bug_std_io_names_compiled_parity_test.rs"
 [[test]]
 name = "std_sync_names"
 path = "tests/interpreter_std_sync_names_test.rs"
+
+# Every checking command installs the shared stores through one entry point; a changed build key is a cold run: cargo test --release --test shared_caches
+[[test]]
+name = "shared_caches"
+path = "tests/shared_caches_test.rs"
 
 # the builtin-constant path cache keeps module scoping (cargo test --test interpreter_const_path_cache)
 [[test]]

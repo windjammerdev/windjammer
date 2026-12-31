@@ -200,17 +200,6 @@ impl CodeGenerator<'_> {
         }
     }
 
-    /// The traits the file has to import, sorted: one named by its full std path is in scope as it is.
-    pub(crate) fn traits_to_import(&self) -> Vec<&String> {
-        let mut traits: Vec<_> = self
-            .needs_trait_imports
-            .iter()
-            .filter(|t| !t.starts_with("std::"))
-            .collect();
-        traits.sort();
-        traits
-    }
-
     fn is_local_value(&self, name: &str) -> bool {
         self.current_function_params.iter().any(|p| p.name == name)
             || self.local_variable_scopes.iter().any(|s| s.contains(name))

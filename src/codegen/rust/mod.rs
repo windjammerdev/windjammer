@@ -22,6 +22,7 @@ pub mod backend;
 pub mod binary_expression_generation;
 mod binding_identity;
 pub mod block_generation;
+mod builtin_traits;
 mod call_arg_owned_outer_formal;
 pub mod call_expression_generation;
 pub mod call_signature_resolution;
@@ -160,3 +161,5 @@ pub mod method_call_expression_generation;
 pub mod runtime_signatures;
 pub mod rust_stdlib_annotations;
 pub mod stdlib_method_traits;
+
+mod own_names;

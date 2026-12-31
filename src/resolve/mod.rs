@@ -9,6 +9,7 @@ mod paths;
 mod prelude;
 mod reexports;
 mod res;
+mod trait_names;
 mod uses;
 mod visibility;
 mod walk;
@@ -18,14 +19,18 @@ pub use std_renames::{
     by_std_path, renamed_std_import, with_renames_resolved, with_std_names_resolved, ModuleFile,
     StdReexports,
 };
+pub use trait_names::{imported_builtin_traits, PackageTraitNames, TraitNames};
 
 pub use collect::{BodyCode, Collected, ModuleScope};
 pub use constants::NamedConstant;
 pub use uses::{expand_use, same_crate_callee_key, Binding, UseDecl};
 pub use def::{Def, DefId, DefKind, DefTable};
-pub use lookup::{Found, Ns};
+pub use lookup::{names_std, Found, Ns};
 pub use meanings::{Meanings, Outside};
-pub use prelude::{is_prelude_type, is_prelude_value, prelude_result, PreludeResult};
+pub use prelude::{
+    always_available, is_always_available, is_prelude_type, is_type_checked_without_import,
+    prelude_result, rust_path, PreludeResult,
+};
 pub use reexports::{implicit_reexports, relative_path, ImplicitReexport};
 pub use visibility::{noun, private_uses, pub_declaration, PrivateUse, PrivateUseKind};
 pub use res::{

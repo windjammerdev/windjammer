@@ -76,7 +76,7 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     super::taint::run(root, parsed, &by_file, out);
     crate::debug_env::phase("check-taint");
     let programs: Vec<_> = parsed.iter().map(|p| &p.program).collect();
-    let idx = Index::build(&programs, &resolved.collected);
+    let idx = Index::build(&programs, &resolved);
     crate::debug_env::phase("check-calls-index");
     // ADR-0026: calls into Rust crates checked against `rust/<crate>.wji`
     let manifest_dir = super::effects::manifest_path(root)
@@ -389,6 +389,7 @@ pub(super) fn for_iterable_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic> 
 pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &HashMap<String, &Parsed>, out: &mut Vec<Diagnostic>) -> resolve::ResolvedProgram<'a> {
     let (r, base, paths) = resolve_files(root, parsed);
     missing_module_imports(root, parsed, by_file, &r, &base, out);
+    super::own_names::run(&r, by_file, out);
     let span_for = |loc: &Option<crate::source_map::Location>, word: &str| {
         let l = loc.as_ref()?;
         let p = by_file.get(l.file.to_string_lossy().as_ref())?;
@@ -467,12 +468,11 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
                     c.callee
                 )));
             }
-            // Language intrinsics (`debug`, `todo`, ...) are provided by the compiler, not the program.
-            Res::Unresolved(Reason::NotFound(_))
-                if c.kind == resolve::CallKind::Free
-                    && crate::intrinsics::Intrinsic::from_call_name(&c.callee).is_none() =>
-            {
-                let mut d = Diagnostic::error("WJ0002", format!("cannot find function `{}` in this scope", c.callee));
+            Res::Unresolved(Reason::NotFound(_)) if c.kind == resolve::CallKind::Free => {
+                let mut d = Diagnostic::error(
+                    "WJ0002",
+                    format!("cannot find function `{}` in this scope", c.callee),
+                );
                 if let Some(sp) = span_for(&c.location, &c.callee) {
                     d = d.at(sp.with_label("not found in this scope"));
                 }
@@ -644,7 +644,7 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
 pub(super) fn semantic_index(root: &Path, parsed: &[&Parsed]) -> Index {
     let (r, _, _) = resolve_files(root, parsed);
     let programs: Vec<_> = parsed.iter().map(|p| &p.program).collect();
-    Index::build(&programs, &r.collected)
+    Index::build(&programs, &r)
 }
 
 /// Input: this file and the stdlib only (see `file_cache.rs`); keep it that way or key the memo on the new input.

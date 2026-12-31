@@ -126,8 +126,6 @@
 
 "codegen->wjsl src/codegen/wgsl/types.rs" = 3
 
-"compiler->resolve src/compiler/compilation_pipeline.rs" = 4
-
 "compiler_config->codegen src/compiler_config.rs" = 1
 
 "config->ir src/config.rs" = 4
@@ -161,8 +159,6 @@
 "ir->compiler src/ir/lower.rs" = 1
 
 "lexer->type_classification src/lexer/number_lexing.rs" = 1
-
-"linter->intrinsics src/linter/surface_syntax.rs" = 1
 
 "metadata->compiler src/metadata/mod.rs" = 3
 
@@ -550,11 +546,9 @@
 
 "src/codegen/rust/type_balancing.rs::promote_mixed_f32_f64_operands" = 380
 
-"src/compiler/compilation_pipeline.rs::build_project_with_config" = 324
-
 "src/compiler/library_copy_registry.rs::collect_global_enum_variant_types_for_library" = 359
 
-"src/compiler/library_multipass.rs::build_library_multipass" = 1302
+"src/compiler/library_multipass.rs::build_library_multipass" = 1293
 
 "src/file_compilation_pipeline.rs::compile_file_impl" = 392
 

@@ -38,10 +38,13 @@ impl<'ast> CodeGenerator<'ast> {
 
                 self.indent_level += 1;
                 let outer_names = self.std_item_names.enter_module(items);
+                let inner = [self.idiom.traits.module(), std::slice::from_ref(name)].concat();
+                let outer_module = self.idiom.traits.enter_module(inner);
                 for nested_item in items {
                     output.push_str(&self.indent());
                     output.push_str(&self.generate_inline_module_item(nested_item, analyzed));
                 }
+                self.idiom.traits.enter_module(outer_module);
                 self.std_item_names = outer_names;
                 self.indent_level -= 1;
 

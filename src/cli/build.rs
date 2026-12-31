@@ -121,9 +121,11 @@ pub fn execute(
             }
         }
         // the error checks of every file of the program, the list `wj test` stops on too
-        crate::check::build_gates::stop(&crate::check::Program::at(path)?, &mut |text| {
-            crate::neprintln!("{text}")
-        })?;
+        crate::check::build_gates::stop(
+            &crate::check::Program::at(path)?,
+            enable_lint,
+            &mut |text| crate::neprintln!("{text}"),
+        )?;
         follow_lock(path, options.locked)?;
         let config = with_project_facts(config, path, library)?;
 
@@ -327,7 +329,7 @@ fn build_portable(path: &Path, config: &crate::codegen::backend::CodegenConfig, 
     let source = fs::read_to_string(&file)?;
     let (parser, program) = crate::compiler::parse_wj_source(&file, &source)?;
     let program = crate::resolve::by_std_path(program);
-    crate::compiler::emit_parser_warnings(&parser)?;
+    crate::compiler::emit_parser_warnings(parser.warnings())?;
     let output = crate::codegen::generate(&program, config.target, Some(config.clone()))?;
 
     fs::create_dir_all(&config.output_dir)?;

@@ -68,7 +68,7 @@ pub fn facts_of(meta: &ModuleMetadata) -> u64 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::analyzer::FunctionSignature;
+    use crate::metadata::FunctionSignature;
     use std::collections::HashMap;
 
     /// A sidecar as a build reads it from disk: through its file text, so its maps are freshly built.
@@ -78,7 +78,7 @@ pub(crate) mod tests {
 
     pub(crate) fn peer_with_functions(n: usize) -> ModuleMetadata {
         let functions: HashMap<String, FunctionSignature> =
-            (0..n).map(|i| (format!("f{i}"), FunctionSignature { name: format!("f{i}"), ..Default::default() })).collect();
+            (0..n).map(|i| (format!("f{i}"), crate::metadata::metadata_function_sig_from_analyzer(&crate::analyzer::FunctionSignature { name: format!("f{i}"), ..Default::default() }, false, None))).collect();
         let structs = (0..n).map(|i| (format!("S{i}"), (0..n).map(|j| (format!("x{j}"), "int".to_string())).collect())).collect();
         ModuleMetadata {
             module_path: "peer".to_string(),

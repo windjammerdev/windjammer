@@ -82,21 +82,56 @@ pub struct TraitConstraint {
 pub struct InferredBounds {
     /// Map from type parameter name to set of trait names
     pub bounds: HashMap<String, HashSet<String>>,
+    /// The bounds that only a call asks for, (parameter, trait), with the method called (`x.hash()`): none is needed
+    /// where a bound the program wrote already declares that method.
+    called: HashMap<(String, String), &'static str>,
 }
 
 impl InferredBounds {
     pub fn new() -> Self {
         InferredBounds {
             bounds: HashMap::new(),
+            called: HashMap::new(),
         }
     }
 
     /// Add a constraint to the inferred bounds
     pub fn add_constraint(&mut self, type_param: String, trait_name: String) {
+        self.called
+            .remove(&(type_param.clone(), trait_name.clone()));
         self.bounds
             .entry(type_param)
             .or_default()
             .insert(trait_name);
+    }
+
+    /// Add the bound that a call of the trait's `method` on a value of type `type_param` asks for.
+    fn add_called(&mut self, type_param: String, trait_name: &str, method: &'static str) {
+        if self
+            .bounds
+            .entry(type_param.clone())
+            .or_default()
+            .insert(trait_name.to_string())
+        {
+            self.called
+                .insert((type_param, trait_name.to_string()), method);
+        }
+    }
+
+    /// These bounds, but for those asked for only by calls of a method that `declared(parameter, method)` says a written
+    /// bound of the parameter has.
+    pub fn without_declared_methods(&self, declared: impl Fn(&str, &str) -> bool) -> Self {
+        let mut rest = self.clone();
+        for ((param, trait_name), _) in self
+            .called
+            .iter()
+            .filter(|((param, _), method)| declared(param, method))
+        {
+            if let Some(traits) = rest.bounds.get_mut(param) {
+                traits.remove(trait_name);
+            }
+        }
+        rest
     }
 
     /// Get sorted trait bounds for a type parameter
@@ -109,6 +144,19 @@ impl InferredBounds {
                 sorted
             })
             .unwrap_or_default()
+    }
+
+    /// The same bounds with every trait named by `name`.
+    pub fn map_traits(&self, name: impl Fn(&str) -> String) -> Self {
+        let named = |traits: &HashSet<String>| traits.iter().map(|t| name(t)).collect();
+        InferredBounds {
+            bounds: self
+                .bounds
+                .iter()
+                .map(|(param, traits)| (param.clone(), named(traits)))
+                .collect(),
+            called: HashMap::new(),
+        }
     }
 
     /// Merge explicit bounds from the AST with inferred bounds
@@ -421,7 +469,9 @@ impl InferenceEngine {
                 ..
             } => {
                 if let Some(entry) = TRAIT_METHOD_REGISTRY.iter().find(|e| e.method == method) {
-                    self.infer_trait_for_expression(object, entry.trait_name, bounds);
+                    if let Some(type_param) = self.extract_type_param(object) {
+                        bounds.add_called(type_param, entry.trait_name, entry.method);
+                    }
                 }
 
                 // Recurse

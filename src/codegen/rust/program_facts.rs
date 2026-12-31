@@ -11,7 +11,9 @@ pub(crate) struct IdiomScratch {
     /// Every struct and enum name the crate declares (all modules): a runtime type of the same name is not that type.
     pub(crate) crate_user_type_names: HashSet<String>,
     /// `(type, trait)` pairs the user implements by hand; the auto-derive must not also derive them (E0119).
-    pub(crate) user_trait_impls: HashSet<(String, String)>,
+    pub(crate) user_trait_impls: HashSet<(String, DerivableTrait)>,
+    /// What the trait names of this file mean, and the `use` lines they take (`builtin_traits.rs`).
+    pub(crate) traits: super::builtin_traits::TraitScope,
     /// Let-bound closures of the current function that are only called / passed to free functions.
     pub(crate) non_escaping_closure_names: HashSet<String>,
     /// Set by `let` generation for the closure it is about to emit (by-reference captures).
@@ -91,6 +93,13 @@ pub(crate) struct IdiomScratch {
     pub(crate) pattern_constants: Option<super::pattern_constants::FileConstants>,
     /// The `const` statements in scope of the statement being generated: name, and the enum it is a value of.
     pub(crate) body_constants: Vec<(String, Option<String>)>,
+    /// The always-available names the program has taken over, per module of this file (`own_names.rs`); recorded with
+    /// `pattern_constants`.
+    pub(crate) own_names: Option<super::own_names::FileOwnNames>,
+    /// The Rust paths of the built-ins this file means although another file of the package has taken their names over.
+    pub(crate) built_ins_to_import: Vec<String>,
+    /// The names taken over by the `use` statements of the function body being generated.
+    pub(crate) body_own_names: super::own_names::BodyOwnNames,
 }
 
 impl<'ast> CodeGenerator<'ast> {
@@ -100,14 +109,8 @@ impl<'ast> CodeGenerator<'ast> {
         self.ensure_pattern_constants(program);
         self.collect_file_scope(program);
         self.idiom.user_trait_impls.clear();
-        for item in &program.items {
-            if let Item::Impl { block, .. } = item {
-                if let Some(tr) = &block.trait_name {
-                    let short = tr.rsplit("::").next().unwrap_or(tr).to_string();
-                    self.idiom.user_trait_impls.insert((block.type_name.clone(), short));
-                }
-            }
-        }
+        self.enter_file_traits(program);
+        self.note_builtin_impls(&program.items);
     }
 
     /// Names this file declares or imports (what an emitted type annotation may spell), and the type names
