@@ -385,7 +385,7 @@ same format (traits named after the Rust type, its parameters as generics, a met
 turbofish). `usize` in a surface parameter is an index slot and in a result an index source, as ADR-0028 defines them.
 
 **Stages.** Each stage deletes code and is measured on four meters: `D-WIDTH-OWNERS` (gate 3, 58 at the start),
-the width-ratcheted tests in `.config/known-test-failures.txt` (12 at the start), golden rustc rejects (gate 2, may only
+the width-ratcheted tests in `.config/known-test-failures.d` (12 at the start), golden rustc rejects (gate 2, may only
 fall) and the compiled ecosystem gate (`scripts/ecosystem_width_gate.wj` plus the health sweep, all green).
 
 | stage | adds | deletes | exit |
@@ -408,7 +408,7 @@ reverted on the spot and the trace is widened to the drift and ecosystem corpora
 | meter | before | after |
 |---|---|---|
 | `D-WIDTH-OWNERS` (gate 3) | 58 | 58 |
-| width-ratcheted tests (`.config/known-test-failures.txt`, C4 section) | 12 | 11 |
+| width-ratcheted tests (`.config/known-test-failures.d`, C4 section) | 12 | 11 |
 | golden rustc rejects (gate 2) | 91 | 90 (`tests/tuple_enum_variants.wj`) |
 | drift repros `let_mut_zero_then_parse`, `map_get_unwrap_or_deref` | compiled red | pass (ledger lines deleted) |
 | `tests/core_surface_rustc_test.rs` (every surface entry against rustc) | - | pass |

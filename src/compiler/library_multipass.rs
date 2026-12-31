@@ -981,22 +981,33 @@ pub(crate) fn build_library_multipass(
             wrap_converged_borrow_param_types(sig);
         }
     }
+    // `module_paths[i]` is the module path of `parsed_programs[i]`: the bare-pass passes resolve a key by it.
+    let module_paths: Vec<Vec<String>> = sources
+        .iter()
+        .map(|(file, _)| {
+            crate::analyzer::type_collector::wj_file_to_module_path(&src_base, file)
+                .unwrap_or_default()
+        })
+        .collect();
     {
         use crate::codegen::rust::signature_promotion::wrap_converged_borrow_param_types;
         let program_refs: Vec<&crate::parser::Program> = parsed_programs.iter().collect();
         let reg = global_mut(&report, &mut final_global_registry);
-        crate::compiler::multipass_bare_pass_demotion::promote_callees_from_bare_pass_callers(
+        crate::compiler::multipass_bare_pass_demotion::promote_callees_from_bare_pass_callers_in_modules(
             reg,
             &program_refs,
+            &module_paths,
             &global_copy_structs,
         );
         crate::compiler::multipass_bare_pass_demotion::restore_pub_owned_non_copy_api_formals(
             reg,
             &program_refs,
+            &module_paths,
         );
         crate::compiler::multipass_bare_pass_demotion::restore_owned_formals_forwarded_to_owned_callees(
             reg,
             &program_refs,
+            &module_paths,
         );
         for sig in reg.signatures.values_mut() {
             wrap_converged_borrow_param_types(sig);
@@ -1033,6 +1044,14 @@ pub(crate) fn build_library_multipass(
                 // Per-file import aliases (`qs_get` → `wj_querystring::get`) overwrite analyzer Owned stubs before IR expected types are set.
                 let mut ir_reg = SignatureRegistry::layered(std::sync::Arc::clone(&final_global_registry));
                 crate::codegen::rust::program_generation::install_program_import_alias_signatures(&mut ir_reg, &parsed_programs[i]);
+                // C3: a bare call of a function this file declares names that declaration. The global bare key
+                // holds whichever same-named private function of a sibling module was merged last, and its
+                // formals would fix this file's argument literal widths (`0_u64` in a `u32` slot).
+                keep_own_definitions(
+                    &mut ir_reg,
+                    &analysis.registry,
+                    &own_definition_keys(&parsed_programs[i]),
+                );
                 let module = with_file_field_types(&mut library_fields, &parsed_programs[i], |fields| {
                     pipeline.lower_to_ir(&analysis.analyzed_functions, &ir_reg, Some(fields))
                 });
@@ -1057,7 +1076,7 @@ pub(crate) fn build_library_multipass(
     // body classification — restore owned formals again for call-site codegen.
     {
         let reg = global_mut(&report, &mut final_global_registry);
-        restore_registry_after_ir_sync(reg, &parsed_programs);
+        restore_registry_after_ir_sync(reg, &parsed_programs, &module_paths);
         // The restores above predict formals; the spelled value formals are the IR's: it has the last word.
         publish_value_formals(&formal_scope, reg, &sources, &ir_functions_by_index, &step4b_analyses);
         restored_signatures.assert_into(reg);
@@ -1871,15 +1890,21 @@ fn with_file_field_types<R>(
 /// Undo what the IR ownership sync re-promoted: owned formals of public non-Copy APIs and of forwarders to owned
 /// callees, and the runtime-borrowed string signatures (`len` -> `strings::len`, re-applied by `.wj.meta` alias
 /// inserts), so call-site codegen sees the owned/borrowed split the runtime needs.
-fn restore_registry_after_ir_sync(reg: &mut SignatureRegistry, programs: &[crate::parser::Program<'static>]) {
+fn restore_registry_after_ir_sync(
+    reg: &mut SignatureRegistry,
+    programs: &[crate::parser::Program<'static>],
+    module_paths: &[Vec<String>],
+) {
     let program_refs: Vec<&crate::parser::Program> = programs.iter().collect();
     crate::compiler::multipass_bare_pass_demotion::restore_pub_owned_non_copy_api_formals(
         reg,
         &program_refs,
+        module_paths,
     );
     crate::compiler::multipass_bare_pass_demotion::restore_owned_formals_forwarded_to_owned_callees(
         reg,
         &program_refs,
+        module_paths,
     );
     // 4B-a / `.wj.meta` alias inserts re-apply `strings.wj` owned stubs
     // (`len` → `strings::len`). Runtime AsRef/&str must win before codegen.

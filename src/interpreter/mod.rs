@@ -8,12 +8,21 @@ pub mod caps;
 // The `durable fn` journal is one source shared with `windjammer-runtime`: see crates/windjammer-runtime/src/durable_core/mod.rs.
 #[path = "../../crates/windjammer-runtime/src/durable_core/mod.rs"]
 pub mod durable_core;
+// The std float `sum()` (correctly rounded): one source shared with `windjammer-runtime` and the Rust backend.
+#[path = "../../crates/windjammer-runtime/src/float_sum.rs"]
+pub(crate) mod float_sum;
 mod host_api;
 mod property_test;
 mod test_api;
 // Raw sockets (ADR-0032): one source shared with `windjammer-runtime` (crates/windjammer-runtime/src/net_core/mod.rs).
 #[path = "../../crates/windjammer-runtime/src/net_core/mod.rs"]
 pub(crate) mod net_core;
+// `std::csv`: one source shared with `windjammer-runtime` (crates/windjammer-runtime/src/csv_core/mod.rs).
+#[path = "../../crates/windjammer-runtime/src/csv_core/mod.rs"]
+pub(crate) mod csv_core;
+// `std::strings`: one source shared with `windjammer-runtime` (crates/windjammer-runtime/src/strings_core.rs).
+#[path = "../../crates/windjammer-runtime/src/strings_core.rs"]
+pub(crate) mod strings_core;
 pub mod debugger;
 pub mod durable_rt;
 pub mod limits;

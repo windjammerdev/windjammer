@@ -52,6 +52,7 @@ Every conformance test is a valid `.wj` file with:
 
 1. **A header comment** documenting the semantic contract being tested
 2. **Expected output** listed in comments (prefixed with `// `)
+   A program without the block says `// reference: interpreter`: its only expectation is then what the interpreter prints
 3. **A `main()` function** that runs all test cases
 4. **A `PASSED` marker** printed at the end if all internal checks pass
 5. **Tagged output** with `[test_name]` prefixes for clear identification
@@ -80,34 +81,23 @@ fn main() {
 
 ## Running Tests
 
-### Current (Rust backend only)
-
 ```bash
-# Run all conformance tests
+# every program on every backend this machine has the tools for (rust, javascript, typescript, go, wasm, interpreter)
+wj run scripts/wj/target_tiers.wj run <wj-binary>
+
+# one backend, some programs
+wj run scripts/wj/target_tiers.wj run <wj-binary> --backend go --only values/
+
+# the Rust backend only, with a shell script
 ./tests/conformance/run_conformance_tests.sh
-
-# Run a specific test
-./tests/conformance/run_conformance_tests.sh values/copy_semantics.wj
 ```
 
-### Future (Multi-backend)
+`target_tiers.wj` interprets each program once and compares every backend with that run: the exit status and the output.
+The expected output in the header is the check on the interpreter. Where the interpreter does not match it, the header is
+what the backends are compared with, and the interpreter's own row fails. Results are in `backend_results.tsv` and
+[docs/TARGET_TIERS.md](../../docs/TARGET_TIERS.md).
 
-When the Go backend is added, the runner will:
-
-```bash
-# Compile and run on ALL backends, compare output
-./tests/conformance/run_conformance_tests.sh --all-backends
-
-# Compare specific backends
-./tests/conformance/run_conformance_tests.sh --backends rust,go
-```
-
-The runner will:
-1. Compile each `.wj` file to Rust and Go
-2. Build both outputs
-3. Run both binaries
-4. Assert stdout is **identical** (byte-for-byte)
-5. Report any divergences
+The interpreter refuses an effect nobody granted. A program that needs one declares it: `// allow: process=echo`.
 
 ## Semantic Contract Coverage
 
