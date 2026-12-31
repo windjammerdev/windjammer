@@ -11,7 +11,7 @@ use crate::ir::effect_facts::violations::{self, Finding};
 use crate::ir::effect_facts::analysis::EffectFacts;
 use crate::ir::effect_facts::durable;
 use crate::ir::effect_facts::lock::LOCK_FILE;
-use crate::ir::effect_facts::{analyze_with, CapLock, PackageGrants};
+use crate::ir::effect_facts::{analyze_with, CapLock, EffectKind, PackageGrants};
 use crate::resolve::{self, ParsedFile};
 use crate::source_map::Location;
 use std::collections::HashMap;
@@ -90,7 +90,8 @@ pub fn analyze_project<'a>(root: &Path, mut inputs: Vec<ParsedFile<'a>>, force_d
 
 /// What calls into the project's Rust crate dependencies perform (ADR-0026): the surface's declarations, else `ffi(<crate>)`.
 fn crate_effects(manifest_dir: &Path) -> crate::ir::effect_facts::CrateEffects {
-    let crates = crate::package::rust_surface::load(manifest_dir);
+    // the test view (dev-dependencies included): which file may call a dev-dependency is `rust_calls`' WJ0224
+    let crates = crate::package::rust_surface::load(manifest_dir, crate::package::Entry::Test);
     let mut out = crate::ir::effect_facts::CrateEffects::default();
     for n in &crates.names {
         out.add_crate(n);
@@ -111,18 +112,47 @@ pub(super) fn module_paths(root: &Path, files: &[(&Path, &crate::parser::Program
     })
 }
 
-/// The resolver's inputs for the parsed files of the program at `root`.
+/// The resolver's inputs for the parsed files of the program at `root`, as they are written.
 pub(super) fn resolver_inputs<'a>(root: &Path, parsed: &[&'a Parsed]) -> Vec<ParsedFile<'a>> {
-    let files: Vec<(&Path, &crate::parser::Program<'static>)> = parsed.iter().map(|p| (Path::new(&p.file), &p.program)).collect();
-    let paths = module_paths(root, &files);
-    parsed.iter().zip(paths).map(|(p, m)| ParsedFile::new(m, PathBuf::from(&p.file), &p.program)).collect()
+    inputs_of(root, parsed, |p| &p.program)
 }
 
-pub fn run(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, out: &mut Vec<Diagnostic>) {
-    let inputs = resolver_inputs(root, parsed);
+/// [`resolver_inputs`] of the program the build compiles, for an analysis that asks which std function a call reaches:
+/// a renamed import is the std item it stands for.
+pub(super) fn built_inputs<'a>(root: &Path, parsed: &[&'a Parsed]) -> Vec<ParsedFile<'a>> {
+    inputs_of(root, parsed, |p| p.as_built())
+}
+
+fn inputs_of<'a>(
+    root: &Path,
+    parsed: &[&'a Parsed],
+    program: impl Fn(&'a Parsed) -> &'a crate::parser::Program<'static>,
+) -> Vec<ParsedFile<'a>> {
+    let files: Vec<(&Path, &crate::parser::Program<'static>)> = parsed
+        .iter()
+        .map(|p| (Path::new(&p.file), &p.program))
+        .collect();
+    let paths = module_paths(root, &files);
+    parsed
+        .iter()
+        .zip(paths)
+        .map(|(p, m)| ParsedFile::new(m, PathBuf::from(&p.file), program(p)))
+        .collect()
+}
+
+pub fn run(
+    root: &Path,
+    parsed: &[&Parsed],
+    by_file: &HashMap<String, &Parsed>,
+    out: &mut Vec<Diagnostic>,
+) {
+    let inputs = built_inputs(root, parsed);
     let a = analyze_project(root, inputs, false);
     for (code, m) in &a.manifest_errors {
-        out.push(Diagnostic::error(code, m.clone()).with_help("fix wj.toml [capabilities] / [policy] / .wj-capabilities.lock"));
+        out.push(
+            Diagnostic::error(code, m.clone())
+                .with_help("fix wj.toml [capabilities] / [policy] / [run] / .wj-capabilities.lock"),
+        );
     }
     let (r, facts) = (&a.resolved, &a.facts);
     let span_for = |loc: &Option<Location>, word: &str| -> Option<Span> {
@@ -138,7 +168,8 @@ pub fn run(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, 
         }
     };
     let last = |s: &str| s.rsplit("::").next().unwrap_or(s).to_string();
-    let rust_crates = crate::package::rust_surface::load(&a.manifest_dir).names;
+    let rust_crates =
+        crate::package::rust_surface::load(&a.manifest_dir, crate::package::Entry::Test).names;
     for f in violations::check(r, facts, &a.grants, &a.dep_names) {
         match f {
             Finding::NotGranted { package, function, effect, denial, entry, sink, site } => {
@@ -185,17 +216,29 @@ pub fn run(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, 
                 let via: Vec<String> = chain.iter().map(|c| c.0.clone()).chain(chain.last().map(|c| c.2.clone())).collect();
                 out.push(d.with_note(format!("reached through: {}", via.join(" -> "))).with_help(format!("add `{effect}` to @uses(..), or remove the call")));
             }
-            Finding::UndeclaredExtern { function, callee, site } => {
+            Finding::UndeclaredExtern { package, function, callee, site } => {
                 // a Rust crate call is granted per crate (ADR-0026); an `extern fn` per function
                 let head = callee.split("::").next().unwrap_or(&callee);
                 let krate = callee.contains("::") && rust_crates.iter().any(|n| n == head);
                 let what = if krate { format!("call into Rust crate `{head}` (`{callee}`)") } else { format!("extern `{callee}`") };
-                let mut d = Diagnostic::error("WJ0044", format!("{what} has no declared effects (called from `{function}`)"));
+                let owner = if package.is_empty() { String::new() } else { format!(" of dependency `{package}`") };
+                let mut d = Diagnostic::error("WJ0044", format!("{what}{owner} has no declared effects (called from `{function}`)"));
                 let last = callee.rsplit("::").next().unwrap_or(&callee);
                 if let Some(sp) = span_for(&site, &callee).or_else(|| span_for(&site, last)) {
                     d = d.at(sp.with_label(if krate { "crate call" } else { "extern call" }));
                 }
-                let help = if krate {
+                // each package runs under its own grant (ADR-0021): the table that would allow this call is its package's
+                if !package.is_empty() {
+                    let own = a.grants.grant_for("").is_some_and(|g| g.check(&EffectKind::Ffi, Some(if krate { head } else { &callee })).is_ok());
+                    let own = if own { "; the `ffi` entry there does not reach it" } else { "" };
+                    d = d.with_note(format!("`{package}` runs under its own grant: [capabilities] is for this project's code alone{own}"));
+                }
+                let help = if !package.is_empty() {
+                    // a dependency's code runs under the dependency's own grant, never the application's; a Rust crate
+                    // call is granted by the crate head (ADR-0026), an `extern fn` by its name
+                    let entry = if krate { head } else { callee.as_str() };
+                    format!("review the dependency, then add `ffi = [\"{entry}\"]` under [capabilities.dependencies.{package}] in wj.toml (or record it with `wj caps approve`), or declare what the extern does with `@uses(..)` / `@pure`")
+                } else if krate {
                     format!("add `ffi = [\"{head}\"]` under [capabilities] in wj.toml, or declare what `{last}` does in rust/{head}.wji with `@uses(..)` / `@pure`")
                 } else {
                     format!("add `ffi = [\"{callee}\"]` under [capabilities] in wj.toml, or declare what the extern does with `@uses(..)` / `@pure`")

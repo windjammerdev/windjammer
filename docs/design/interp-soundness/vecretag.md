@@ -68,7 +68,16 @@ family or the formal's own width.
    `VecBody::first_is` asks the packed scalar directly (`needs_coerce`, and the two `Vec` arms of `coerce`), so a call
    neither unpacks nor builds the view. Unit test `needs_coerce_does_not_unpack_a_packed_vector` (coerce.rs).
 
+## The tree walker
+`eval_args` (call.rs) makes the same retag (`retag_local_arg`) for a plain variable passed to a non-mutated `Vec<f64>` /
+`Vec<iN>` parameter, method calls included: the walker also runs every function outside the resolved engine's subset, and
+`bench/interp/scaling` vecpass did not finish in 180 s on it at 1x. Items 1 to 3 hold unchanged (same `retagged`, a new
+body, only a cell that holds the vector itself); `nofast-vecretag` switches both engines' retag off. Consequence for the
+parity tests: the walker is no longer an independent reference for the element tag after such a call; the range errors
+still come from the generic `coerce`, which both engines reach when `retagged` declines.
+
 ## Tests
+`tests/common/call_allocs.rs` (target `call_allocs`): bytes allocated per walker call do not follow the vector's length.
 `tests/engine_parity/vec_shape_{a..g,adopt}.wj` (the downstream shapes: annotated empty vec, two hops, returned vec, push between calls, constructors, element stores, struct field; exact counts in `the_downstream_vector_shapes_retag_at_most_once`), `tests/engine_parity/vec_retag.wj`, `vec_retag_int.wj` (a thousand calls: one retag), `vec_retag_int_range_*.wj` (walker vs resolved; read-only callee with the caller pushing between calls, a mutating
 callee, return, struct store, `f(v, v)`, recursion, method, `Vec<f32>`, nested, closure capture); counter `vecretag` in
 `tests/interpreter_fast_paths_test.rs`; kernel `bench/interp/vecpass.wj`.

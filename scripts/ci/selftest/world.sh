@@ -1,6 +1,6 @@
 #!/bin/sh
 # world.sh DIR [KNOWN_FAILURE_NAME]: a scratch world for `ci.sh selftest` (no network, nothing outside DIR):
-#   DIR/src          a repo: next/v0.50.0 = C1, work = C2 (tests/, scripts/, .config/known-test-failures.txt)
+#   DIR/src          a repo: next/v0.50.0 = C1, work = C2 (tests/, scripts/, .config/known-test-failures.d)
 #   DIR/forbidden-patterns.txt   the selftest patterns (WJ_CI_PATTERNS of a world)
 #   DIR/remote.git   an empty bare repo standing for the public remote (a world submit really pushes into it)
 #   DIR/gh           a fake gh reading DIR/ghstate; DIR/fake/{cargo.sh,tests.txt} a fake cargo
@@ -19,7 +19,8 @@ git -C "$S/src" add -A
 git -C "$S/src" commit -q -m "base"
 git -C "$S/src" checkout -q -b work
 printf '#[test] fn y() {}\n' >> "$S/src/tests/a_test.rs"
-printf '# known failures\n%s\n' "$known" > "$S/src/.config/known-test-failures.txt"
+mkdir -p "$S/src/.config/known-test-failures.d"
+printf '%s\n' "$known" > "$S/src/.config/known-test-failures.d/known.txt"
 git -C "$S/src" add -A
 git -C "$S/src" commit -q -m "add a test"
 printf '# selftest patterns\nzz-forbidden-zz\ntext:(?<![a-z0-9])zzsecretzz(?![a-z0-9])\n' > "$S/forbidden-patterns.txt"

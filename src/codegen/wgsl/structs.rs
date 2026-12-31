@@ -10,7 +10,7 @@
 //!
 //! The compiler automatically inserts padding to match GPU requirements.
 
-use crate::codegen::wgsl::types::{map_type_to_wgsl, WgslType};
+use crate::codegen::wgsl::types::{map_type_to_wgsl, ProgramTypes, WgslType};
 use crate::parser_impl::StructDecl;
 use anyhow::Result;
 
@@ -31,15 +31,15 @@ pub struct StructLayout {
 }
 
 impl StructLayout {
-    /// Calculate layout with automatic padding insertion
-    pub fn from_struct_decl(decl: &StructDecl) -> Result<Self> {
+    /// Calculate layout with automatic padding insertion. `declared` holds the program's own type names.
+    pub fn from_struct_decl(decl: &StructDecl, declared: &ProgramTypes) -> Result<Self> {
         let mut fields = Vec::new();
         let mut current_offset = 0;
         let mut max_alignment = 1;
         let mut padding_counter = 0;
 
         for field in &decl.fields {
-            let wgsl_type = map_type_to_wgsl(&field.field_type)?;
+            let wgsl_type = map_type_to_wgsl(&field.field_type, declared)?;
             let field_alignment = wgsl_type.alignment_bytes();
             let field_size = wgsl_type.size_bytes();
 
@@ -97,7 +97,7 @@ impl StructLayout {
         }
 
         Ok(StructLayout {
-            name: decl.name.clone(),
+            name: declared.spelling(&decl.name),
             fields,
             total_size,
             alignment: max_alignment,

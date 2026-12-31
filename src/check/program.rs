@@ -102,8 +102,8 @@ impl Program {
         }
     }
 
-    /// Every file as input of the effect pass, at its module path in the program. An error when the program has no
-    /// file or a file does not parse.
+    /// Every file as input of the effect pass, at its module path in the program, with its renamed std imports
+    /// resolved (`Parsed::as_built`). An error when the program has no file or a file does not parse.
     pub fn app_inputs(&self) -> Result<Vec<ParsedFile<'_>>> {
         if self.sources.is_empty() {
             bail!("no .wj files under {}", self.root.display());
@@ -111,7 +111,7 @@ impl Program {
         if let Some((file, message)) = &self.front().first_unparsed {
             bail!("{file}: {message}");
         }
-        Ok(effects::resolver_inputs(
+        Ok(effects::built_inputs(
             &self.root,
             &self.parsed().iter().collect::<Vec<_>>(),
         ))

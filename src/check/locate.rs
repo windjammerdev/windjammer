@@ -16,8 +16,21 @@ pub struct Locator<'a> {
     masked: Vec<(usize, usize)>,
 }
 
-/// Comment and string-literal byte ranges of `text` (`//`, nested `/* */`, `"..."` with escapes,
-/// `r#"..."#`); the code inside `${..}` of a string stays visible.
+/// Where the character literal whose opening quote is at `at` closes (`'"'`, `'{'`, `'\''`); `None` for a lifetime.
+fn char_literal(text: &str, at: usize) -> Option<usize> {
+    let mut inside = text[at + 1..].char_indices();
+    let (_, first) = inside.next()?;
+    let next = if first == '\\' {
+        inside.next()?;
+        inside.find(|&(_, c)| c == '\'' || c == '\n')
+    } else {
+        inside.next()
+    };
+    next.filter(|&(_, c)| c == '\'').map(|(i, _)| at + 1 + i)
+}
+
+/// Comment, string-literal and character-literal byte ranges of `text` (`//`, nested `/* */`, `"..."` with escapes,
+/// `r#"..."#`, `'"'`); the code inside `${..}` of a string stays visible.
 pub fn masked_ranges(text: &str) -> Vec<(usize, usize)> {
     let b = text.as_bytes();
     let mut out = Vec::new();
@@ -70,6 +83,14 @@ pub fn masked_ranges(text: &str) -> Vec<(usize, usize)> {
                 i = j;
             }
             b'"' => i = string_body(b, i + 1, &mut out, &mut interp),
+            b'\'' => match char_literal(text, i) {
+                Some(end) => {
+                    out.push((i + 1, end));
+                    i = end + 1;
+                }
+                // a lifetime or a loop label
+                None => i += 1,
+            },
             b'{' if !interp.is_empty() => {
                 *interp.last_mut().unwrap() += 1;
                 i += 1;
@@ -164,6 +185,42 @@ impl<'a> Locator<'a> {
             .map(|(i, _)| off + i)
             .find(|&s| self.word_here(s, word))
             .map(|s| self.name_span(s, word))
+    }
+
+    /// Span of `word` in the item whose location is its first token (a `use` item is located at its `use` keyword):
+    /// the first occurrence from there to the item's end (its `;`, or the end of its last line outside braces), else
+    /// what [`Self::word`] finds. Searching backwards first would land on an earlier mention of the same name, such as
+    /// the private definition a `pub use` re-exports.
+    pub fn word_in_item(&self, loc: &SourceLocation, word: &str) -> Option<Span> {
+        let text = self.ix.text();
+        let off = self.offset(loc)?.min(text.len());
+        let mut depth = 0usize;
+        let mut end = text.len();
+        for (i, ch) in text[off..].char_indices() {
+            let at = off + i;
+            if self.is_masked(at) {
+                continue;
+            }
+            match ch {
+                '{' => depth += 1,
+                '}' => depth = depth.saturating_sub(1),
+                ';' if depth == 0 => {
+                    end = at;
+                    break;
+                }
+                '\n' if depth == 0 => {
+                    end = at;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        text[off..end]
+            .match_indices(word)
+            .map(|(i, _)| off + i)
+            .find(|&s| self.word_here(s, word))
+            .map(|s| self.name_span(s, word))
+            .or_else(|| self.word(loc, word))
     }
 
     /// Span of the name in the `nth` top-level (column 0) declaration `<kw> <name>`, optionally
@@ -343,6 +400,25 @@ mod tests {
     }
 
     #[test]
+    fn a_name_in_an_item_is_found_ahead_of_an_earlier_mention() {
+        let src =
+            "mod m {\n    fn generate() {\n    }\n}\nmod r {\n    pub use super::m::generate;\n}\n";
+        let ix = SourceIndex::new("f.wj", src);
+        let l = Locator::new(&ix);
+        // the item's location is its `use` keyword (line 6, column 9)
+        let s = l.word_in_item(&loc(6, 9), "generate").unwrap();
+        assert_eq!(ix.line_col(s.byte_start), (6, 23));
+        // the braced form, over several lines
+        let src = "fn b() {\n}\nuse a::{\n    c,\n    b,\n}\n";
+        let ix = SourceIndex::new("f.wj", src);
+        let s = Locator::new(&ix).word_in_item(&loc(3, 1), "b").unwrap();
+        assert_eq!(ix.line_col(s.byte_start), (5, 5));
+        // a name the item does not hold falls back to the search around the location
+        let s = Locator::new(&ix).word_in_item(&loc(5, 6), "c").unwrap();
+        assert_eq!(ix.line_col(s.byte_start), (4, 5));
+    }
+
+    #[test]
     fn string_literal_found_before_next_token() {
         let src = "let x: int = \"hi\"\nprint(x)\n";
         let ix = SourceIndex::new("f.wj", src);
@@ -388,5 +464,12 @@ mod tests {
         assert!(masked("foo", 3), "string text after the interpolation");
         assert!(masked("foo", 4), "block comment");
         assert!(!masked("foo", 5), "plain code");
+    }
+
+    #[test]
+    fn a_quote_or_a_brace_in_a_character_literal_opens_nothing() {
+        let t = r#"c == '"' || c == '{' || c == '\'' || c == '\\' || f::<'a, 'b>(c) || "x" == s"#;
+        let shown: Vec<&str> = masked_ranges(t).iter().map(|&(s, e)| &t[s..e]).collect();
+        assert_eq!(shown, ["\"", "{", "\\'", "\\\\", "x"]);
     }
 }

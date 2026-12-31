@@ -8,7 +8,7 @@
 //! - Self parameter inference and builder pattern detection
 
 use crate::analyzer::*;
-use crate::parser::DecoratorKind;
+use crate::parser::{DecoratorKind, FunctionDecl, Parameter};
 
 use super::CodeGenerator;
 
@@ -16,6 +16,7 @@ impl<'ast> CodeGenerator<'ast> {
     pub(crate) fn generate_function(&mut self, analyzed: &AnalyzedFunction<'ast>) -> String {
         let func = &analyzed.decl;
         self.current_module_path.clone_from(&analyzed.module_path);
+        self.idiom.body_constants.clear();
 
         // PARAMETERIZED TESTS: Check for @test_cases decorator
         // If present, generate multiple test functions instead of one
@@ -58,10 +59,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         self.refresh_method_registry_from_emitted_formals(func, &params);
         self.refresh_free_function_registry_from_emitted_formals(func, &params);
-        if self.current_struct_name.is_none() {
-            self.preregistered_free_function_emitted_params
-                .insert(func.name.to_string(), params.clone());
-        }
+        self.record_free_function_formals(func, &params);
 
         output.push_str(&params.join(", "));
         output.push(')');
@@ -73,6 +71,24 @@ impl<'ast> CodeGenerator<'ast> {
         self.local_variable_scopes.pop();
 
         output
+    }
+
+    /// Keep the formals a free function was emitted with, for the calls of it in this unit.
+    fn record_free_function_formals(&mut self, func: &FunctionDecl<'ast>, params: &[String]) {
+        if self.current_struct_name.is_some() {
+            return;
+        }
+        let is_string = |param: &Parameter<'ast>| {
+            crate::ir::formal_predicates::type_is_owned_string(&param.type_)
+                && !self.into_string_formal_params.contains(&param.name)
+                && !self.emitted_rust_ref_formals.contains(&param.name)
+        };
+        let strings: Vec<bool> = func.parameters.iter().map(is_string).collect();
+        self.idiom
+            .free_fn_string_formals
+            .insert(func.name.to_string(), strings);
+        self.preregistered_free_function_emitted_params
+            .insert(func.name.to_string(), params.to_vec());
     }
 
     /// Populate `signature_registry` / `function_emitted_mut_arg_indices` from emitted
@@ -112,10 +128,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         self.refresh_method_registry_from_emitted_formals(func, &params);
         self.refresh_free_function_registry_from_emitted_formals(func, &params);
-        if self.current_struct_name.is_none() {
-            self.preregistered_free_function_emitted_params
-                .insert(func.name.to_string(), params.clone());
-        }
+        self.record_free_function_formals(func, &params);
     }
 
     /// Preregister every method on `impl_type` (all impl blocks) once so forward refs like

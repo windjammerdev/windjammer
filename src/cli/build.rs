@@ -46,7 +46,8 @@ fn follow_lock(path: &Path, strict: bool) -> Result<()> {
     }
 }
 
-/// The compiler configuration of a build of `path`: `config` plus what the project's effects decide (ADR-0021).
+/// The compiler configuration of a build of `path`: `config` plus how its entry names modules and what the project's
+/// effects decide (ADR-0021).
 /// Shared with the in-process generator of the predictions (`cli::widths_gate`), which must build as `wj build` does.
 pub(crate) fn with_project_facts(
     config: CompilerConfig,
@@ -56,8 +57,10 @@ pub(crate) fn with_project_facts(
     Ok(ProjectFacts::of(&Program::at(path)?, path, library)?.configure(config))
 }
 
-/// What a build of a program takes from its effects (ADR-0021).
+/// What a build of a program takes from how its entry names modules and from its effects (ADR-0021).
 struct ProjectFacts {
+    /// A file built alone: the `use crate::name` paths of the entry name its sibling modules.
+    entry_names_siblings: bool,
     /// The grant the generated `main` installs, only when needed.
     grant: Option<crate::ir::effect_facts::Grant>,
     /// E4b: the calls of `durable fn`s that are journaled steps, and among them the ones that only read.
@@ -71,6 +74,7 @@ impl ProjectFacts {
     fn of(program: &Program, path: &Path, library: bool) -> Result<Self> {
         let grant = build_caps::prepare(program, path, library)?;
         Ok(Self {
+            entry_names_siblings: path.is_file() && !library,
             grant,
             durable: crate::check::durable_sites::discover_split(program, path)
                 .map_err(anyhow::Error::msg)?,
@@ -86,6 +90,7 @@ impl ProjectFacts {
     fn configure(&self, config: CompilerConfig) -> CompilerConfig {
         let (steps, reads) = self.durable.clone();
         config
+            .with_entry_use_paths_name_sibling_modules(self.entry_names_siblings)
             .with_capability_install(self.install(Flavor::Rust))
             .with_durable_steps(steps)
             .with_durable_read_steps(reads)
@@ -130,7 +135,6 @@ pub fn execute(
     let config = crate::compiler_config::CompilerConfig::from_env()
         .with_shadow_validate_strict(ir_shadow_validate)
         .with_skip_cargo_toml_generation(no_generate_cargo_toml)
-        .with_entry_use_paths_name_sibling_modules(path.is_file() && !library)
         .with_unchecked_arithmetic(options.unchecked_arithmetic)
         .with_emit_source_maps(options.source_maps || check)
         .with_mem_report(options.mem_report);
@@ -140,6 +144,10 @@ pub fn execute(
         let output_dir = output.unwrap_or_else(|| Path::new("./build"));
         if !path.exists() {
             anyhow::bail!("path not found: {}", path.display());
+        }
+        // WJ0221: a Cargo link the wj.toml does not declare is refused here as in `wj check` and the interpreter
+        if let Some(root) = crate::module_system::project::find_manifest_dir(path) {
+            crate::package::cargo_edges::check(&root).map_err(|e| anyhow::anyhow!(e))?;
         }
         // ADR-0026: Rust crates without a hand-written surface get a generated one in .wj-cache (one note line each)
         if let Some(root) = crate::module_system::project::find_manifest_dir(path) {
@@ -153,7 +161,9 @@ pub fn execute(
         let facts = {
             let program = Program::at(path)?;
             // the error checks of every file of the program, the list `wj test` stops on too
-            crate::check::build_gates::stop(&program, &mut |text| crate::neprintln!("{text}"))?;
+            crate::check::build_gates::stop(&program, enable_lint, &mut |text| {
+                crate::neprintln!("{text}")
+            })?;
             follow_lock(path, options.locked)?;
             ProjectFacts::of(&program, path, library)?
         };
@@ -363,6 +373,7 @@ fn build_portable(path: &Path, config: &crate::codegen::backend::CodegenConfig, 
     let file = portable_source(path)?;
     let source = fs::read_to_string(&file)?;
     let (parser, program) = crate::compiler::parse_wj_source(&file, &source)?;
+    let program = crate::resolve::by_std_path(program);
     crate::compiler::emit_parser_warnings(&parser)?;
     let output = crate::codegen::generate(&program, config.target, Some(config.clone()))?;
 

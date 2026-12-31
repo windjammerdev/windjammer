@@ -30,13 +30,16 @@ mod internal_std;
 mod match_variants;
 pub mod run_cache;
 pub mod shared_cache;
-mod std_calls;
+pub(crate) mod std_calls;
 pub mod taint;
 mod loop_mutation;
 mod tasks;
-mod semantic;
+pub(crate) mod semantic;
+pub(crate) use semantic::visit;
 pub mod watch;
 pub mod widths;
+
+mod own_names;
 
 use crate::diagnostics::{Diagnostic, Report};
 use anyhow::Result;
@@ -45,6 +48,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub use fix::{apply_fixes, FixOutcome};
+pub use own_names::CODE as REPLACED_BUILT_IN;
 
 #[derive(Debug, Clone)]
 pub struct CheckOptions {
@@ -91,8 +95,12 @@ pub fn check_path_with(path: &Path, opts: &CheckOptions, no_ignore: bool) -> Res
 }
 
 /// As `check_path`, over a program that is already read (and perhaps parsed): the same diagnostics and the same cache
-/// entries, without reading or parsing it again. It is not timed.
+/// entries, without reading or parsing it again, whatever the number of entry points that share the program (the
+/// interpreted `wj test` gate).
 pub fn check_program(program: &Program, opts: &CheckOptions) -> Checked {
+    // the platform clock port: the browser playground (wasm32) reaches this through the interpreted run's gate,
+    // and has no clock (tests/wasm_clock_gate_test.rs)
+    let start = crate::platform::Epoch::now();
     let path = program.root.as_path();
     let fp = cache::fingerprint(&cache::relative_inputs(path, &keyed_inputs(program)));
     crate::debug_env::phase("check-inputs");
@@ -112,6 +120,7 @@ pub fn check_program(program: &Program, opts: &CheckOptions) -> Checked {
     let files = program.sources.len();
     checked.report.summary.files_checked = files;
     checked.report.summary.files_cached = if was_cached { files } else { 0 };
+    checked.report.summary.elapsed_ms = start.elapsed().as_millis() as u64;
     checked
 }
 
@@ -164,7 +173,10 @@ fn silent<T>(f: impl FnOnce() -> T) -> T {
 /// what a build stops on before generating code. Cheap when the project has no surface (no file is parsed).
 fn rust_crate_calls(program: &Program) -> Result<Checked> {
     let crates = effects::manifest_path(&program.root)
-        .and_then(|m| m.parent().map(crate::package::rust_surface::load))
+        .and_then(|m| {
+            m.parent()
+                .map(|d| crate::package::rust_surface::load(d, crate::package::Entry::Test))
+        })
         .unwrap_or_default();
     let mut out = Vec::new();
     if !crates.surfaces.is_empty() {
@@ -242,14 +254,15 @@ fn iterator_as_list(program: &Program) -> Checked {
 
 /// The resolver-backed diagnostics a build stops on before generating code, exactly as `wj check` reports them:
 /// `WJ0013` (a call with the wrong number of arguments), `WJ0019` (a private item called, imported or
-/// re-exported outside its module) and `WJ0194` (a name the program reaches through an implicit module re-export).
+/// re-exported outside its module) and `WJ0194` (a name the program reaches through an implicit module re-export). The
+/// `W0022` warnings (a declaration that replaces a built-in name) are printed with them.
 fn resolver_errors(program: &Program) -> Checked {
     let mut found = resolver_findings(program);
     // WJ0223 and the extension rule's WJ0015 (`project::extension_call_diagnostics`): one rule for both engines
     found.retain(|d| {
         matches!(
             d.code.as_str(),
-            "WJ0013" | "WJ0019" | "WJ0194" | "WJ0223" | "WJ0015"
+            "WJ0013" | "WJ0019" | "WJ0194" | "WJ0223" | "WJ0015" | own_names::CODE
         )
     });
     program.checked(finish(found))
@@ -367,23 +380,11 @@ fn run_with(program: &Program, use_cache: bool, cwd: Option<&Path>) -> RunOutput
 
 /// Deterministic order, duplicates removed.
 fn finish(mut out: Vec<Diagnostic>) -> Vec<Diagnostic> {
-    let key = |d: &Diagnostic| {
-        d.primary_span
-            .as_ref()
-            .map(|s| (s.file.clone(), s.byte_start, s.byte_end))
-            .unwrap_or_default()
-    };
-    // Without a span the message is the only thing that tells two diagnostics of one code apart, so it orders them (equal
-    // ones become adjacent) and keeps them apart; with a span, one code at one place is one finding.
-    out.sort_by(|a, b| {
-        key(a).cmp(&key(b)).then_with(|| a.code.cmp(&b.code)).then_with(|| {
-            if a.primary_span.is_none() && b.primary_span.is_none() {
-                a.message.cmp(&b.message)
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        })
-    });
+    // `None` (no span) orders before every span, even an empty-file one at 0..0, so the order is total
+    let key = |d: &Diagnostic| d.primary_span.as_ref().map(|s| (s.file.clone(), s.byte_start, s.byte_end));
+    // The message is part of the sort key, so equal diagnostics are adjacent and `dedup_by` sees them all; with a span,
+    // one code at one place is one finding whatever its wording, without one the message tells diagnostics apart.
+    out.sort_by(|a, b| key(a).cmp(&key(b)).then_with(|| a.code.cmp(&b.code)).then_with(|| a.message.cmp(&b.message)));
     out.dedup_by(|a, b| a.code == b.code && key(a) == key(b) && (a.primary_span.is_some() || a.message == b.message));
     out
 }
@@ -409,6 +410,12 @@ mod finish_tests {
     #[test]
     fn spanless_diagnostics_of_one_code_with_different_messages_are_kept() {
         let out = finish(vec![Diagnostic::error("WJ0006", "no module `a`"), Diagnostic::error("WJ0006", "no module `b`")]);
+        assert_eq!(out.len(), 2);
+    }
+
+    #[test]
+    fn an_empty_file_span_at_zero_does_not_merge_with_spanless_diagnostics() {
+        let out = finish(vec![Diagnostic::error("WJ0006", "no module `a`"), Diagnostic::error("WJ0006", "no module `b`").at(span("", 0))]);
         assert_eq!(out.len(), 2);
     }
 
