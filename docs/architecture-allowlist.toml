@@ -446,6 +446,9 @@
 
 "src/codegen/rust/string_utilities.rs" = 2029
 
+# ratchet-raise 2012: the typed-scope module line; the file was already over 2000 lines with no row
+"src/ir/constraint_gen.rs" = 2012
+
 [long_functions]
 
 "src/analyzer/function_analysis.rs::analyze_function" = 614

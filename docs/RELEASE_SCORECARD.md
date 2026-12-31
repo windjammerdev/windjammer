@@ -22,6 +22,7 @@ a file older than the age limit shows STALE. Neither is green. The weekly routin
 | 1 | `friction_over_ratchet`: Agent-cost measures worse than their ratchet | green <= 0, amber <= 0 | measures | file bench/agent-dx/friction/ratchet.json |
 | 1 | `width_owners`: D-WIDTH-OWNERS findings (recorded baseline) | green <= 0, amber <= 20 | findings | file tests/golden/explain_counts.txt |
 | 1 | `width_owners_over_ratchet`: D-WIDTH-OWNERS live count above its ratchet | green <= 0, amber <= 0 | findings | results explain-counts.json |
+| 1 | `ir_opaque_exprs`: Conformance-corpus expressions without a static type in the typed IR (recorded baseline) | green <= 0, amber <= 50 | expressions | file tests/golden/ir_opaque_exprs.txt |
 | 1 | `heuristic_surface`: Heuristic surface (name matches, arm names, fallback/legacy) | green <= 0, amber <= 0 | sites | file docs/heuristic-allowlist.d |
 | 1 | `heuristic_published_gap`: Heuristic total published in the burn-down differs from the allow-list | green <= 0, amber <= 0 | sites | file docs/spec/convergence-burndown.md |
 | 1 | `ownership_conflicts`: Ownership design-conflict tests ledgered (open) | green <= 0, amber <= 10 | tests | file docs/spec/convergence-burndown.md |

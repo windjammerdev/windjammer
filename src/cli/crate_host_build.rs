@@ -102,13 +102,15 @@ pub(crate) fn signatures(
                     self_ty: Some(t.as_str()),
                     ..free.clone()
                 },
+                format!("{t}::{}", f.name),
                 *f,
             )
         });
         let bytes = crate::interpreter::crate_host::sig::byte_monomorphs(&s.text);
-        for (scope, f) in s.fns.iter().map(|f| (free.clone(), *f)).chain(methods) {
+        for (scope, path, f) in s.free_fns().map(|(path, f)| (free.clone(), path.to_string(), f)).chain(methods) {
             match crate_fn_sig_in(&scope, f) {
                 Ok(mut sig) => {
+                    sig.name = path;
                     if let Some((_, names)) = bytes.iter().find(|(n, _)| *n == sig.name) {
                         sig.bytes_or_str = sig.params.iter().enumerate().filter(|(_, (p, _, _))| names.contains(p)).map(|(i, _)| i).collect();
                     }

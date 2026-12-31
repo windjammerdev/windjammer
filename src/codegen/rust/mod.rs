@@ -36,6 +36,7 @@ pub mod collection_detection;
 pub mod const_static_generation;
 pub mod constant_folding;
 pub mod copy_semantics;
+mod crate_glob_functions;
 pub mod data_structure_generation;
 mod declared_type_scope;
 pub mod defer_drop_generation;
