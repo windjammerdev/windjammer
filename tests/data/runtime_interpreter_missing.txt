@@ -52,7 +52,6 @@ db::open_sqlite
 json::get_bool
 json::get_number
 json::get_string
-json::string
 thread::available_parallelism
 thread::current_id
 thread::current_name
