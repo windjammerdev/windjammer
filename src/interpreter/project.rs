@@ -410,6 +410,11 @@ impl Interpreter {
             for (index, u) in scope.uses.iter().enumerate() {
                 let segs = &u.segments;
                 let found: Vec<Found> = c.resolve_own_use(*mdef, index);
+                // a path into a package the program has (its own crate name, a dependency) that dead-ends inside it
+                // is not a std/builtin path: an unresolved import here, not a function value later
+                if !found.iter().any(|f| matches!(f, Found::Def(_))) && found.iter().any(|f| matches!(f, Found::External(p) if p.len() > 1 && (c.own_name.as_ref() == p.first() || p.first().is_some_and(|n| self.dep_crates.contains(n))))) {
+                    return Err(semantic_at(format!("{} ({})", crate::resolve::unresolved_import_message(segs), crate::resolve::UNRESOLVED_IMPORT_CODE), u.location.as_ref()));
+                }
                 let defs: Vec<&Def> = found.iter().filter_map(|f| match f { Found::Def(d) => Some(c.defs.get(*d)), _ => None }).collect();
                 match &u.binding {
                     crate::resolve::Binding::Named(local) => {
@@ -442,6 +447,10 @@ impl Interpreter {
                         }
                     }
                     crate::resolve::Binding::Glob => {
+                        // the last name of the path is missing from a module the program has
+                        if found.is_empty() {
+                            return Err(semantic_at(format!("{} ({})", crate::resolve::unresolved_import_message(segs), crate::resolve::UNRESOLVED_IMPORT_CODE), u.location.as_ref()));
+                        }
                         for f in &found {
                             if let Found::External(p) = f {
                                 if p.first().is_some_and(|s| s == "std" || s == "core" || s == "alloc") {
