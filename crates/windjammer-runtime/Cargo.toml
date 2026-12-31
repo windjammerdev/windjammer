@@ -36,8 +36,6 @@ tracy = ["base", "dep:tracy-client"]
 
 [dependencies]
 # HTTP Client & Server (axum/tokio always included for std::http server)
-axum = { version = "0.8", features = ["macros"], optional = true }
-tokio = { version = "1", features = ["full"], optional = true }
 tower = { version = "0.4", optional = true }
 tower-http = { version = "0.5", features = ["fs", "trace"], optional = true }
 
@@ -66,7 +64,6 @@ url = { version = "2.5", optional = true }
 clap = { version = "4.5", features = ["derive"], optional = true }
 sha1 = { version = "0.10", optional = true }
 sha2 = { version = "0.10", optional = true }
-bcrypt = { version = "0.17", optional = true }
 argon2 = { version = "0.5", features = ["std", "password-hash", "rand"], optional = true }
 hmac = { version = "0.12", optional = true }
 subtle = { version = "2.6", optional = true }
@@ -79,16 +76,12 @@ urlencoding = { version = "2.1", optional = true }
 dirs = { version = "5.0", optional = true }
 csv = { version = "1.3", optional = true }
 flate2 = { version = "1.0", optional = true }
-sqlx = { version = "0.9", features = ["runtime-tokio", "tls-native-tls", "sqlite", "postgres"], default-features = false, optional = true }
-# the SQLite library sqlx links (same version), for the authorizer `db.rs` installs on every connection
-libsqlite3-sys = { version = "0.39", optional = true }
 log = { version = "0.4", optional = true }
 env_logger = { version = "0.11", optional = true }
 rand = { version = "0.8", optional = true }
 getrandom = { version = "0.2", features = ["js"], optional = true }
 regex = { version = "1.10", optional = true }
 chrono = { version = "0.4", optional = true }
-jsonwebtoken = { version = "9", optional = true }
 
 # Arenas (std::arena Scratch)
 bumpalo = { version = "3.19", features = ["collections"], optional = true }
@@ -139,8 +132,20 @@ libc = "0.2"
 # uuid has no randomness source on wasm32-unknown-unknown unless told to use the browser's.
 uuid = { version = "1", features = ["v4", "v7", "js"], optional = true }
 
+# Host-only: the network and database stack. tokio's `net` feature pulls mio, which has no wasm32-unknown-unknown
+# backend; sqlx bundles SQLite C code and jsonwebtoken links ring. The modules that use them are cfg-gated the same way
+# (`not(target_arch = "wasm32")`), so a wasm32 build with the default features still checks. Native builds see exactly
+# the same dependency set and features.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+axum = { version = "0.8", features = ["macros"], optional = true }
+tokio = { version = "1", features = ["full"], optional = true }
+sqlx = { version = "0.9", features = ["runtime-tokio", "tls-native-tls", "sqlite", "postgres"], default-features = false, optional = true }
+# the SQLite library sqlx links (same version), for the authorizer `db.rs` installs on every connection
+libsqlite3-sys = { version = "0.39", optional = true }
+jsonwebtoken = { version = "9", optional = true }
 reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
+# bcrypt needs getrandom 0.3, which has no wasm32-unknown-unknown backend; hash_password and bcrypt verification are host-only.
+bcrypt = { version = "0.17", optional = true }
 
 # Lints configuration
 [lints.rust]

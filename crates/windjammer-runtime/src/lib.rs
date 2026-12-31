@@ -25,11 +25,11 @@ pub mod durable_core;
 pub mod net_core;
 pub(crate) mod platform_core;
 pub mod fs;
-#[cfg(feature = "net")]
+#[cfg(all(feature = "net", not(target_arch = "wasm32")))]
 pub mod http;
 #[cfg(feature = "base")]
 pub mod json;
-#[cfg(feature = "jwt")]
+#[cfg(all(feature = "jwt", not(target_arch = "wasm32")))]
 pub mod jwt;
 #[cfg(feature = "base")]
 pub mod mime;
@@ -40,7 +40,7 @@ pub mod profiling;
 // Additional stdlib modules
 #[cfg(feature = "base")]
 pub mod arena;
-#[cfg(feature = "async")]
+#[cfg(all(feature = "async", not(target_arch = "wasm32")))]
 pub mod async_runtime;
 pub mod bench;
 #[cfg(feature = "cli")]
@@ -55,9 +55,9 @@ pub mod compress;
 pub mod config;
 #[cfg(feature = "csv")]
 pub mod csv_mod;
-#[cfg(feature = "db")]
+#[cfg(all(feature = "db", not(target_arch = "wasm32")))]
 pub mod db;
-#[cfg(feature = "db")]
+#[cfg(all(feature = "db", not(target_arch = "wasm32")))]
 pub mod db_pg_decode;
 pub mod doc_test;
 #[cfg(feature = "base")]
@@ -105,7 +105,7 @@ pub mod uuid;
 pub mod yaml;
 
 // Re-export commonly used types
-#[cfg(feature = "net")]
+#[cfg(all(feature = "net", not(target_arch = "wasm32")))]
 pub use http::{HttpMethod, Request, Response, Router, Server, ServerRequest, ServerResponse};
 #[cfg(feature = "log")]
 pub use log_mod::LogLevel;

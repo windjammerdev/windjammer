@@ -74,7 +74,8 @@ pub fn constant_time_eq(a: impl AsRef<str>, b: impl AsRef<str>) -> bool {
     a.len() == b.len() && bool::from(a.ct_eq(b))
 }
 
-/// Hash password with bcrypt
+/// Hash password with bcrypt (host-only: bcrypt needs getrandom 0.3, which has no wasm32 backend)
+#[cfg(not(target_arch = "wasm32"))]
 pub fn hash_password(password: &str) -> Result<String, String> {
     bcrypt::hash(password, bcrypt::DEFAULT_COST).map_err(|e| e.to_string())
 }
@@ -85,7 +86,14 @@ pub fn verify_password(password: &str, hash: &str) -> Result<bool, String> {
     if hash.starts_with("$argon2") {
         return argon2_verify(password, hash);
     }
-    bcrypt::verify(password, hash).map_err(|e| e.to_string())
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        bcrypt::verify(password, hash).map_err(|e| e.to_string())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        Err("bcrypt hashes are not supported on wasm32; use Argon2id".to_string())
+    }
 }
 
 /// Hash a password with Argon2id (OWASP defaults: 19 MiB memory, 2 iterations, 1 lane) and a random
@@ -224,10 +232,20 @@ mod tests {
         assert!(password_hash_is_argon2id(&h));
         assert!(verify_password("correct horse", &h).unwrap());
         assert!(!verify_password("wrong", &h).unwrap());
-        assert_ne!(h, hash_password_argon2id("correct horse").unwrap(), "random salt");
-        let legacy = bcrypt::hash("pw", 4).unwrap();
-        assert!(!password_hash_is_argon2id(&legacy));
-        assert!(verify_password("pw", &legacy).unwrap(), "verify_password still accepts bcrypt");
+        assert_ne!(
+            h,
+            hash_password_argon2id("correct horse").unwrap(),
+            "random salt"
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let legacy = bcrypt::hash("pw", 4).unwrap();
+            assert!(!password_hash_is_argon2id(&legacy));
+            assert!(
+                verify_password("pw", &legacy).unwrap(),
+                "verify_password still accepts bcrypt"
+            );
+        }
     }
 
     /// Values produced by the reference C implementation (argon2-cffi bindings), Argon2id, v=19.

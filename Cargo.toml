@@ -558,6 +558,10 @@ name = "book"
 path = "tests/book_test.rs"
 required-features = ["cli"]
 
+[[test]]
+name = "wasm32_runtime_check_test"
+path = "tests/wasm32_runtime_check_test.rs"
+
 # A project's src/main.wj built alone generates and declares the sibling modules its `use crate::` paths name: cargo test --test lone_main_sibling_modules
 [[test]]
 name = "lone_main_sibling_modules"
