@@ -233,16 +233,24 @@ fn test_realistic_function() {
 
 #[test]
 fn test_unicode_and_nul_escapes_in_strings_and_chars() {
-    let input = r#""caf\u{e9} \x41\0z" '\u{e9}' '\0' "\u{1F600}" "bad \u{zz} \u{} \u{110000}" '"'"#;
+    let input =
+        r#""caf\u{e9} \0z" '\u{e9}' '\0' "\u{1F600}" '"' "\x41" "bad \u{zz}" "\u{}" "\u{110000}""#;
     let mut lexer = Lexer::new(input);
     let tokens = lexer.tokenize_with_locations();
 
-    // `\x41` is not an escape (Q-001): it stays the characters `x41`
-    assert_eq!(tokens[0].token, Token::StringLiteral("caf\u{e9} x41\0z".to_string()));
+    assert_eq!(
+        tokens[0].token,
+        Token::StringLiteral("caf\u{e9} \0z".to_string())
+    );
     assert_eq!(tokens[1].token, Token::CharLiteral('\u{e9}'));
     assert_eq!(tokens[2].token, Token::CharLiteral('\0'));
-    assert_eq!(tokens[3].token, Token::StringLiteral("\u{1F600}".to_string()));
-    // malformed or out-of-range escapes keep their old meaning: the escaped character itself
-    assert_eq!(tokens[4].token, Token::StringLiteral("bad u{zz} u{} u{110000}".to_string()));
-    assert_eq!(tokens[5].token, Token::CharLiteral('"'));
+    assert_eq!(
+        tokens[3].token,
+        Token::StringLiteral("\u{1F600}".to_string())
+    );
+    assert_eq!(tokens[4].token, Token::CharLiteral('"'));
+    // `\x41` is not an escape, and malformed or out-of-range code points name no character (SPEC-LEX-010, SPEC-LEX-016)
+    for refused in &tokens[5..9] {
+        assert!(matches!(refused.token, Token::Invalid(_)), "{refused:?}");
+    }
 }

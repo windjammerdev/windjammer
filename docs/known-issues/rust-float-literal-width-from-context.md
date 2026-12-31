@@ -18,4 +18,4 @@ Why: the Rust backend still decides the suffix per literal in `codegen/rust` fro
 down through the enum payload, alias, cross-module signature or tuple element; with the solver as the only width owner
 they disappear together.
 
-These tests are listed in `.config/known-test-failures.txt` and must be removed from it when they pass.
+These tests are listed in `.config/known-test-failures.d` and must be removed from it when they pass.

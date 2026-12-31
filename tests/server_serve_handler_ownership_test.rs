@@ -94,12 +94,71 @@ pub fn run_server() {
         !rs.contains("handle_request(&&request") && !rs.contains("handle_request( &&request"),
         "must not double-borrow request in serve closure. Got:\n{rs}"
     );
-    // P3.580: `Fn` handlers may run many times — non-Copy outer captures into Owned
-    // formals must `.clone()` (E0507 on bare `deps` move).
+    // `_deps` is never read, so the handler takes it shared: the closure lends its capture, with no copy per request.
     assert!(
-        rs.contains("deps.clone()")
-            || rs.contains("deps .clone()"),
-        "serve Fn closure must clone outer Owned capture `deps`. Got:\n{rs}"
+        rs.contains("handle_request(&request, &deps)"),
+        "the closure must lend its capture to a shared formal. Got:\n{rs}"
+    );
+    test.assert_compiles_without_error();
+}
+
+/// A `Fn` handler may run many times, so a non-Copy capture passed to an owned formal is copied per call
+/// (a bare `deps` would be E0507).
+#[test]
+fn serve_closure_copies_a_capture_the_handler_keeps() {
+    let mut test = MultiFileTest::new();
+    test.add_file(
+        "deps.wj",
+        r#"
+pub struct AppDeps {
+    pub label: string,
+}
+
+pub struct Seen {
+    pub deps: AppDeps,
+    pub path: string,
+}
+"#,
+    );
+    test.add_file(
+        "inbound.wj",
+        r#"
+use std::http::{ServerRequest, ServerResponse}
+use deps::{AppDeps, Seen}
+
+pub fn remember(request: ServerRequest, deps: AppDeps) -> Seen {
+    Seen { deps, path: request.path }
+}
+
+pub fn handle_request(request: ServerRequest, deps: AppDeps) -> ServerResponse {
+    let seen = remember(request, deps)
+    ServerResponse::ok(seen.deps.label)
+}
+"#,
+    );
+    test.add_file(
+        "server.wj",
+        r#"
+use std::http::*
+use deps::AppDeps
+use inbound::handle_request
+
+pub fn run_server() {
+    let deps = AppDeps { label: "demo" }
+    let server = Server::new("0.0.0.0", 8080)
+    match server.serve(|request| handle_request(request, deps)) {
+        Ok(_) => {},
+        Err(_) => {},
+    }
+}
+"#,
+    );
+
+    let map = test.compile().expect("compile");
+    let rs = map.get("server.rs").expect("server.rs");
+    assert!(
+        rs.contains("handle_request(request, deps.clone())"),
+        "serve Fn closure must clone the capture an owned formal takes. Got:\n{rs}"
     );
     test.assert_compiles_without_error();
 }

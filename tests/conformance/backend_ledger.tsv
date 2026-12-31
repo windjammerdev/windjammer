@@ -5,7 +5,6 @@ rust	spec	attributes/SPEC-ATTR-004	error: cannot find attribute `route` in this 
 rust	spec	closures/SPEC-CLOS-009	error[E0308]: mismatched types | owner: width: the closure `|x: int| x + base` captures a literal-typed `base` printed `i32` while the parameter is `i64` (drift family A, literal captured by a closure)
 rust	spec	collections/SPEC-COLL-005	error: lifetime may not live long enough | owner: std surface: the runtime helper `wj_chunk_by` takes a closure whose key is a borrowed element (`|x| x`: lifetime may not live long enough); the helper's signature must take the key by value or a higher-ranked bound
 rust	spec	collections/SPEC-COLL-009	error: lifetime may not live long enough | owner: std surface: `wj_sort_by_key_desc(|x| x)` has the same borrowed-key closure signature as `wj_chunk_by`
-rust	spec	collections/SPEC-COLL-011	error[E0277]: a value of type `Vec<i64>` cannot be built from an iterator over elements of type `usize` | owner: width: `chunks(2).map(|p| p.len()).collect::<Vec<i64>>()` collects `usize` into `Vec<int>`; `.len()` of a slice needs the conversion the solver gives `len()` elsewhere
 rust	spec	stdlib/SPEC-STD-002	error: W0010: use `string` instead of `str` -- Windjammer has one string type | owner: std surface: `m.keys().collect::<Vec<string>>()` is emitted over `&String` items (HashMap `keys()` iterates borrowed keys; the Windjammer surface says owned)
 rust	spec	traits/SPEC-TRT-004	error[E0369]: cannot add `V` to `V` | owner: traits/codegen: `a + b` on a generic `V` (an operator on a type parameter bounded by the program's trait) is emitted without the `Add<Output = V>` bound rustc needs
 rust	spec	traits/SPEC-TRT-011	error[E0308]: mismatched types | owner: ownership/traits: a trait implemented for `bool` and `str` is emitted with `self` by reference (`if self` on `&bool`) and the method is not found on `&'static str`; primitives implementing a user trait take `self` by value
@@ -28,7 +27,6 @@ javascript	spec	ownership/SPEC-OWN-010	Error: unsupported on this backend: call 
 javascript	spec	ownership/SPEC-OWN-011	output line 1: got `assigned`, wanted `drop old`
 javascript	spec	ownership/SPEC-OWN-012	Error: unsupported on this backend: Option method `take`: taking a value out of an Option place is not part of the portable surface
 javascript	spec	statements/SPEC-STMT-007	Error: unsupported on this backend: defer
-javascript	spec	stdlib/SPEC-STD-002	error: W0010: use `string` instead of `str` -- Windjammer has one string type
 javascript	spec	strings/SPEC-STR-012	Error: unsupported on this backend: built-in method `string::is_char_boundary` is not supported (line 19)
 javascript	spec	strings/SPEC-STR-016	Error: unsupported on this backend: built-in method `string::replacen` is not supported (line 23)
 javascript	spec	strings/SPEC-STR-017	Error: unsupported on this backend: built-in method `string::split_once` is not supported (line 6)
@@ -56,7 +54,6 @@ typescript	spec	ownership/SPEC-OWN-010	Error: unsupported on this backend: call 
 typescript	spec	ownership/SPEC-OWN-011	output line 1: got `assigned`, wanted `drop old`
 typescript	spec	ownership/SPEC-OWN-012	Error: unsupported on this backend: Option method `take`: taking a value out of an Option place is not part of the portable surface
 typescript	spec	statements/SPEC-STMT-007	Error: unsupported on this backend: defer
-typescript	spec	stdlib/SPEC-STD-002	error: W0010: use `string` instead of `str` -- Windjammer has one string type
 typescript	spec	strings/SPEC-STR-012	Error: unsupported on this backend: built-in method `string::is_char_boundary` is not supported (line 19)
 typescript	spec	strings/SPEC-STR-016	Error: unsupported on this backend: built-in method `string::replacen` is not supported (line 23)
 typescript	spec	strings/SPEC-STR-017	Error: unsupported on this backend: built-in method `string::split_once` is not supported (line 6)
@@ -65,7 +62,7 @@ typescript	spec	traits/SPEC-TRT-004	Error: unsupported on this backend: compound
 typescript	spec	traits/SPEC-TRT-006	Error: unsupported on this backend: unknown associated function `T::make` (line 6)
 typescript	spec	traits/SPEC-TRT-009	Error: unsupported on this backend: no method `name` on `Greeter` (line 4)
 typescript	spec	traits/SPEC-TRT-011	Error: unsupported on this backend: built-in method `i64::describe` is not supported (line 40)
-go	conformance	control_flow/control_flow	go vet or go build rejected the generated code
+go	conformance	control_flow/control_flow	go vet refuses the generated code: "redundant and: true && true" (the program tests `true && true` on purpose)
 go	conformance	stdlib/async_runtime	Error: unsupported on this backend: unknown associated function `async_runtime::sleep_ms_blocking` (line 10)
 go	conformance	stdlib/json_operations	Error: unsupported on this backend: unknown associated function `json::parse` (line 13)
 go	conformance	stdlib/subprocess_echo	Error: unsupported on this backend: unknown associated function `subprocess::spawn` (line 11)
@@ -81,7 +78,7 @@ go	spec	execution/SPEC-EXEC-002	Error: unsupported on this backend: unknown asso
 go	spec	execution/SPEC-EXEC-003	panics with the expected exit status but the message does not contain the expected text
 go	spec	execution/SPEC-EXEC-011	output line 1: got `eval index`, wanted `eval value`
 go	spec	grammar/SPEC-GRAM-006	Error: unsupported on this backend: built-in method `fn(T) -> T::` is not supported (line 5)
-go	spec	intrinsics/SPEC-INTR-004	go vet or go build rejected the generated code
+go	spec	intrinsics/SPEC-INTR-004	go vet refuses the generated code: "missing return" (a function that ends in a call that never returns)
 go	spec	modules/SPEC-MOD-006	Error: unsupported on this backend: call of unknown function `audit_fee` (line 51)
 go	spec	numeric/SPEC-NUM-015	panics with the expected exit status but the message does not contain the expected text
 go	spec	numeric/SPEC-NUM-018	Error: unsupported on this backend: built-in method `i64::checked_neg` is not supported (line 12)
@@ -89,21 +86,19 @@ go	spec	numeric/SPEC-NUM-026	Error: unsupported on this backend: integer method 
 go	spec	ownership/SPEC-OWN-010	Error: unsupported on this backend: call of unknown function `drop` (line 42)
 go	spec	ownership/SPEC-OWN-011	output line 1: got `assigned`, wanted `drop old`
 go	spec	ownership/SPEC-OWN-012	Error: unsupported on this backend: Option method `take`: taking a value out of an Option place is not part of the portable surface
-go	spec	statements/SPEC-STMT-009	go vet or go build rejected the generated code
-go	spec	statements/SPEC-STMT-011	go vet or go build rejected the generated code
-go	spec	stdlib/SPEC-STD-002	error: W0010: use `string` instead of `str` -- Windjammer has one string type
+go	spec	statements/SPEC-STMT-009	go vet refuses the generated code: "unreachable code"
+go	spec	statements/SPEC-STMT-011	go vet refuses the generated code: "unreachable code"
 go	spec	strings/SPEC-STR-012	Error: unsupported on this backend: built-in method `string::is_char_boundary` is not supported (line 19)
-go	spec	strings/SPEC-STR-014	panics with the expected exit status but the message does not contain the expected text
+go	spec	strings/SPEC-STR-014	`{:e}` of an integer panics at run time: "strconv: illegal AppendInt/FormatInt base"
 go	spec	strings/SPEC-STR-016	Error: unsupported on this backend: built-in method `string::replacen` is not supported (line 23)
 go	spec	strings/SPEC-STR-017	Error: unsupported on this backend: built-in method `string::split_once` is not supported (line 6)
 go	spec	strings/SPEC-STR-018	Error: unsupported on this backend: unknown identifier `strings` (line 22)
-go	spec	traits/SPEC-TRT-002	go vet or go build rejected the generated code
-go	spec	traits/SPEC-TRT-004	go vet or go build rejected the generated code
+go	spec	traits/SPEC-TRT-002	go build refuses the generated code: "x.age undefined (type T has no field or method age)"
+go	spec	traits/SPEC-TRT-004	go build refuses the generated code: "operator + not defined on a (variable of struct type V)"
 go	spec	traits/SPEC-TRT-006	Error: unsupported on this backend: unknown associated function `T::make` (line 6)
 go	spec	traits/SPEC-TRT-009	Error: unsupported on this backend: no method `name` on `Greeter` (line 4)
 go	spec	traits/SPEC-TRT-011	Error: unsupported on this backend: built-in method `i64::describe` is not supported (line 40)
-interpreter	conformance	stdlib/async_runtime	panics with the expected exit status but the message does not contain the expected text
-interpreter	conformance	stdlib/subprocess_echo	panics with the expected exit status but the message does not contain the expected text
+interpreter	conformance	stdlib/async_runtime	unsupported in the interpreter: `std::async_runtime::sleep_ms_blocking` is not implemented (the std module is `std::async`; see the rust entry), so the header stays the expectation for the other backends
 wasm	conformance	stdlib/async_runtime	the same generated Rust as the rust backend is rejected or wrong: needs a crate (windjammer_runtime, tokio or serde); this harness compiles with plain rustc, the cargo-based spec oracle (scripts/wj/spec_oracle.wj) covers it
 wasm	conformance	stdlib/subprocess_echo	the same generated Rust as the rust backend is rejected or wrong: needs a crate (windjammer_runtime, tokio or serde); this harness compiles with plain rustc, the cargo-based spec oracle (scripts/wj/spec_oracle.wj) covers it | measured with the plain-rustc harness before it built through cargo: the rust row of this program now passes, so re-measure on the PC (`target_tiers.wj run <wj> --backend wasm --only <program>`); if it still fails, the cause is the thread-based `windjammer_runtime::task` (WASM_EXECUTOR_PLAN.md)
 wasm	spec	attributes/SPEC-ATTR-001	the same generated Rust as the rust backend is rejected or wrong: error: cannot find attribute `custom_tag` in this scope

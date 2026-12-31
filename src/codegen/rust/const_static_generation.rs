@@ -11,6 +11,7 @@ impl<'ast> CodeGenerator<'ast> {
         type_: &Type,
         value: &'ast Expression<'ast>,
     ) -> String {
+        self.note_body_constant(name, type_);
         let mut output = self.indent();
 
         let rust_type = if matches!(type_, Type::String)
@@ -66,17 +67,24 @@ impl<'ast> CodeGenerator<'ast> {
         match item {
             Item::Const { name, is_pub, type_, value, .. } => {
                 let pub_prefix = if *is_pub { "pub " } else { "" };
+                if is_heap_list_type(type_) {
+                    return self.generate_lazy_list_static(pub_prefix, name, type_, value);
+                }
                 // string constants are `&'static str`, not `String`
                 let rust_type = if matches!(type_, Type::String) && matches!(value, Expression::Literal { value: Literal::String(_), .. }) {
                     "&'static str".to_string()
                 } else {
                     self.type_to_rust(type_)
                 };
-                format!("{pub_prefix}const {name}: {rust_type} = {};\n", self.generate_expression_immut(value))
+                let v = self.generate_initializer(value);
+                format!("{pub_prefix}const {name}: {rust_type} = {v};\n")
+            }
+            Item::Static { name, mutable, type_, value, .. } if !*mutable && is_heap_list_type(type_) => {
+                self.generate_lazy_list_static("", name, type_, value)
             }
             Item::Static { name, mutable, type_, value, .. } => {
                 let ty = self.type_to_rust(type_);
-                let v = self.generate_expression_immut(value);
+                let v = self.generate_initializer(value);
                 if *mutable {
                     format!("static mut {name}: {ty} = {v};\n")
                 } else {
@@ -88,4 +96,27 @@ impl<'ast> CodeGenerator<'ast> {
             _ => String::new(),
         }
     }
+
+    /// A module-level list (`Vec<T>`) cannot be a Rust `const`: it owns heap memory. It is emitted as a
+    /// lazily initialized `static`; use sites read it as a value (`NAME.clone()`).
+    fn generate_lazy_list_static(
+        &mut self,
+        pub_prefix: &str,
+        name: &str,
+        type_: &Type,
+        value: &'ast Expression<'ast>,
+    ) -> String {
+        let ty = self.type_to_rust(type_);
+        let prev_list = std::mem::replace(&mut self.array_literal_as_list, true);
+        let prev_owned = std::mem::replace(&mut self.coerce_string_literals_to_owned, true);
+        let v = self.generate_expression(value);
+        self.array_literal_as_list = prev_list;
+        self.coerce_string_literals_to_owned = prev_owned;
+        format!("{pub_prefix}static {name}: std::sync::LazyLock<{ty}> = std::sync::LazyLock::new(|| {v});\n")
+    }
+}
+
+/// The declared type is a growable list, which Rust cannot hold in a `const`.
+pub(in crate::codegen::rust) fn is_heap_list_type(type_: &Type) -> bool {
+    matches!(type_, Type::Vec(_))
 }

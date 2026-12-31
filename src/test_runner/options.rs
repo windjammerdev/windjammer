@@ -35,6 +35,8 @@ pub struct TestRunOptions {
     pub list: bool,
     /// Exit successfully when no tests are found (default: finding none is an error).
     pub allow_empty: bool,
+    /// Keep only the tests that reach a definition with this name, path or path suffix (`--reaching NAME`).
+    pub reaching: Option<String>,
 }
 
 impl Default for TestRunOptions {
@@ -57,6 +59,7 @@ impl Default for TestRunOptions {
             no_generate_cargo_toml: false,
             list: false,
             allow_empty: false,
+            reaching: None,
         }
     }
 }

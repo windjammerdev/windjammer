@@ -154,13 +154,22 @@ pub fn compile_and_run_with(wj: &Path, backend: Backend, work: &Path, source: &s
     }
 }
 
-/// Weaker 4th oracle: the Windjammer interpreter (`wj run --interpret`).
+/// The Windjammer interpreter (`wj run --interpret`): the reference the backends are compared with (`reference.rs`).
 pub fn run_interpreter(wj: &Path, work: &Path, source: &str) -> Outcome {
+    run_interpreter_with(wj, work, source, &[])
+}
+
+/// The same with grants (`EFFECT=RESOURCE`): the interpreter refuses an effect nobody granted.
+pub fn run_interpreter_with(wj: &Path, work: &Path, source: &str, allow: &[String]) -> Outcome {
     let src = work.join("interp.wj");
     if std::fs::write(&src, source).is_err() {
         return Outcome::BuildFailed("write failed".into());
     }
     let mut c = Command::new(wj);
-    c.args(["run", "--interpret", "--no-lint"]).arg(&src);
+    c.args(["run", "--interpret", "--no-lint"]);
+    for grant in allow {
+        c.arg("--allow").arg(grant);
+    }
+    c.arg(&src);
     to_outcome(run_with_timeout(&mut c, RUN_BUDGET))
 }

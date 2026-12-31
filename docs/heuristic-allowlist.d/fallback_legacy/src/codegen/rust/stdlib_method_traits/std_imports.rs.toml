@@ -1,0 +1,2 @@
+# ratchet-raise 1: moved unchanged from stdlib_method_traits.rs by the module split; the section total is the same
+fallback_legacy."src/codegen/rust/stdlib_method_traits/std_imports.rs" = 1
