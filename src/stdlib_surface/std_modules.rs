@@ -140,7 +140,7 @@ const MODULES: &[(&str, u8)] = &[
     ("path", WINDJAMMER | RUST),
     ("pin", RUST | PURE),
     ("platform", WINDJAMMER),
-    ("platform_core", INTERNAL),
+    ("platform_core", WINDJAMMER | INTERNAL),
     ("prelude", RUST | PURE),
     ("primitive", RUST | PURE),
     ("print", RUST_MACRO),

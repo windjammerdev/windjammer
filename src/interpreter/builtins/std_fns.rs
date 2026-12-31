@@ -202,8 +202,7 @@ pub fn register(r: &mut Registry) {
     // a sandboxed test/REPL session has a private scratch directory (ADR-0021); everyone else gets the system one
     r.func("env::temp_dir", |it, _| {
         Ok(Value::str(
-            it.scratch_dir()
-                .unwrap_or_else(crate::interpreter::caps::system_temp_dir)
+            crate::ir::effect_facts::grant::temp_dir(it.cap_grant())
                 .to_string_lossy()
                 .to_string(),
         ))
