@@ -49,6 +49,9 @@ pub struct Case {
     /// Files created in the scratch dir `{w}` before running (relative path -> contents).
     #[serde(default)]
     pub files: BTreeMap<String, String>,
+    /// Files of `files` (relative paths) that get the executable bit before the run (unix only; a no-op elsewhere).
+    #[serde(default)]
+    pub executables: Vec<String>,
     /// Earlier `wj` invocations (same sandbox) that prepare the scratch dir; must exit 0.
     #[serde(default)]
     pub setup: Vec<Vec<String>>,

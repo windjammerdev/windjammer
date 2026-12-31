@@ -2,6 +2,7 @@
 
 use crate::error::{McpError, McpResult};
 use crate::protocol::ToolCallResult;
+use crate::tools::agent_loop::{resolve_in_root, working_root};
 use crate::tools::text_response;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -13,7 +14,12 @@ use windjammer_lsp::database::WindjammerDatabase;
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ExplainErrorRequest {
     error: String,
+    /// Source text the error came from (optional). Give this or `path`.
     code_context: Option<String>,
+    /// A `.wj` file inside the server's working root whose text is the context (relative paths
+    /// resolve against the root; paths that escape it, directories included, are refused).
+    #[serde(default)]
+    path: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -35,8 +41,31 @@ pub async fn handle(
             message: e.to_string(),
         })?;
 
+    let context = match (request.code_context, request.path) {
+        (Some(_), Some(_)) => {
+            return Err(McpError::ValidationError {
+                field: "arguments".to_string(),
+                message: "give either `code_context` or `path`, not both".to_string(),
+            })
+        }
+        (c, None) => c,
+        (None, Some(p)) => {
+            let file = resolve_in_root(&working_root()?, &p)?;
+            if !file.is_file() {
+                return Err(McpError::ValidationError {
+                    field: "path".to_string(),
+                    message: format!("{} is not a file", p),
+                });
+            }
+            Some(std::fs::read_to_string(&file).map_err(|e| McpError::ValidationError {
+                field: "path".to_string(),
+                message: format!("cannot read {}: {}", p, e),
+            })?)
+        }
+    };
+
     let (explanation, suggestion, corrected_code) =
-        explain_error_with_catalog(&request.error, request.code_context.as_deref());
+        explain_error_with_catalog(&request.error, context.as_deref());
 
     let response = ExplainErrorResponse {
         success: true,

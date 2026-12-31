@@ -218,9 +218,11 @@ def _mcp_allowed(arm):
     return [f"mcp__{MCP_SERVER}__{t}" for t in MCP_TOOLS] if ARMS[arm].get("mcp") else []
 
 
-def mcp_config(server_bin):
+def mcp_config(wj):
+    """The server is started the way users start it: `wj mcp serve` (wj finds `windjammer-mcp` next to itself or on PATH).
+    `wj` is the real binary, not the logging shim, which buffers output and would stall a stdio server."""
     import json
-    return json.dumps({"mcpServers": {MCP_SERVER: {"command": server_bin, "args": ["stdio"]}}})
+    return json.dumps({"mcpServers": {MCP_SERVER: {"command": wj, "args": ["mcp", "serve"]}}})
 
 
 def pack_path(arm):

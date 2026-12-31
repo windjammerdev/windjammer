@@ -1083,6 +1083,14 @@ id = "wj mcp"
 statement = "MCP tools as typed Windjammer for code mode (ADR-0021)"
 
 [[promise]]
+id = "wj mcp serve"
+statement = "Serve the Windjammer MCP tools (check, run, test, format, docs, explain and code intelligence) to an agent over stdio"
+
+[[promise]]
+id = "wj mcp serve --root"
+statement = "The working root for `path` arguments of the MCP tools (default: the current directory); they may not leave it"
+
+[[promise]]
 id = "wj mcp bind"
 statement = "Generate a typed Windjammer module for the tools of an MCP server: a function per tool, structs for arguments and results"
 

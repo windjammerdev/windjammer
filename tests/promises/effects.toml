@@ -467,3 +467,27 @@ polarity = "negative"
 files = { "m.wj" = "fn main() {\n    while true { }\n}\n" }
 args = ["run", "--interpret", "--limits", "fuel=20000", "--result-json", "{w}/r.json", "{w}/m.wj"]
 exit = 124
+
+[[case]]
+name = "mcp serve starts the windjammer-mcp found on PATH and passes it stdio"
+os = "unix"
+polarity = "positive"
+files = { "bin/windjammer-mcp" = "#!/bin/sh\necho \"serving $1\"\n" }
+executables = ["bin/windjammer-mcp"]
+env = { "PATH" = "{w}/bin" }
+args = ["mcp", "serve", "--root", "{w}"]
+stdout_has = ["serving stdio"]
+
+[[case]]
+name = "mcp serve reports a server it cannot find"
+polarity = "negative"
+args = ["mcp", "serve"]
+exit = 1
+output_has = ["cannot start"]
+
+[[case]]
+name = "mcp serve --root refuses a root that does not exist"
+polarity = "negative"
+args = ["mcp", "serve", "--root", "{w}/no-such-root"]
+exit = 1
+output_has = ["cannot use --root"]

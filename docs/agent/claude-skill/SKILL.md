@@ -65,3 +65,7 @@ Use the `wj` that matches the project: `wj version` prints the exact build, and 
 ## Never claim success from a check alone
 
 Show the `wj run --interpret` or `wj test --interpret` output, and the `wj build` result for anything that ships.
+
+## MCP server
+
+The MCP server (`wj mcp serve`) is optional and suits clients without a shell; its `check_code`, `run_code` and `test_code` also take a file or project `path` inside the server root. For agent loops, `wj docs` and `wj explain` in the shell are the lightest way to look things up.

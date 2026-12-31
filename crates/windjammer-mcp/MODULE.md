@@ -1,7 +1,7 @@
 # crates/windjammer-mcp
 
 ## Purpose
-Model Context Protocol server that lets AI assistants parse, analyze, explain, refactor and generate Windjammer code through typed tools.
+Model Context Protocol server that lets AI assistants parse, analyze, explain, check, run, test and refactor Windjammer code through typed tools.
 
 ## Inputs/Outputs
 In: MCP JSON-RPC (stdio or HTTP with OAuth). Out: tool results (diagnostics, definitions, types, effects, code, patches).

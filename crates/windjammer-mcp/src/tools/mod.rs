@@ -1,6 +1,5 @@
-//! MCP tools for Windjammer code understanding, generation, and refactoring
+//! MCP tools for Windjammer code checking, running, understanding and refactoring
 
-pub mod analyze_ssr_routing;
 pub mod agent_loop;
 pub mod analyze_types;
 pub mod check_code;
@@ -11,9 +10,6 @@ pub mod run_code;
 pub mod test_code;
 pub mod catalog;
 pub mod explain_error;
-pub mod generate_code;
-pub mod generate_component;
-pub mod generate_game_entity;
 pub mod get_definition;
 pub mod get_language_info;
 pub mod parse_code;
@@ -31,7 +27,7 @@ pub mod refactor_rename_symbol;
 pub use registry::{error_response, text_response, ToolHandler};
 
 use crate::error::{McpError, McpResult};
-use crate::protocol::{Tool, ToolCallResult, ToolContent};
+use crate::protocol::{Tool, ToolCallResult};
 use catalog::{all_tool_specs, input_schema_for};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -76,7 +72,6 @@ impl ToolRegistry {
             "parse_code" => Box::new(move |d, args| Box::pin(parse_code::handle(d, args))),
             "analyze_types" => Box::new(move |d, args| Box::pin(analyze_types::handle(d, args))),
             "get_definition" => Box::new(move |d, args| Box::pin(get_definition::handle(d, args))),
-            "generate_code" => Box::new(move |d, args| Box::pin(generate_code::handle(d, args))),
             "explain_error" => Box::new(move |d, args| Box::pin(explain_error::handle(d, args))),
             "search_workspace" => {
                 Box::new(move |d, args| Box::pin(search_workspace::handle(d, args)))
@@ -90,51 +85,6 @@ impl ToolRegistry {
             "rename_symbol" => {
                 Box::new(move |d, args| Box::pin(refactor_rename_symbol::handle(d, args)))
             }
-            "generate_component" => Box::new(move |_d, args| {
-                Box::pin(async move {
-                    let result = generate_component::execute(args)
-                        .map_err(|e: String| McpError::InternalError { message: e })?;
-                    Ok(ToolCallResult {
-                        content: result
-                            .into_iter()
-                            .map(|v| ToolContent::Text {
-                                text: v["text"].as_str().unwrap_or("").to_string(),
-                            })
-                            .collect(),
-                        is_error: false,
-                    })
-                })
-            }),
-            "generate_game_entity" => Box::new(move |_d, args| {
-                Box::pin(async move {
-                    let result = generate_game_entity::execute(args)
-                        .map_err(|e: String| McpError::InternalError { message: e })?;
-                    Ok(ToolCallResult {
-                        content: result
-                            .into_iter()
-                            .map(|v| ToolContent::Text {
-                                text: v["text"].as_str().unwrap_or("").to_string(),
-                            })
-                            .collect(),
-                        is_error: false,
-                    })
-                })
-            }),
-            "analyze_ssr_routing" => Box::new(move |_d, args| {
-                Box::pin(async move {
-                    let result = analyze_ssr_routing::execute(args)
-                        .map_err(|e: String| McpError::InternalError { message: e })?;
-                    Ok(ToolCallResult {
-                        content: result
-                            .into_iter()
-                            .map(|v| ToolContent::Text {
-                                text: v["text"].as_str().unwrap_or("").to_string(),
-                            })
-                            .collect(),
-                        is_error: false,
-                    })
-                })
-            }),
             "check_code" => Box::new(move |d, args| Box::pin(check_code::handle(d, args))),
             "run_code" => Box::new(move |d, args| Box::pin(run_code::handle(d, args))),
             "execute" => Box::new(move |d, args| Box::pin(execute::handle(d, args))),

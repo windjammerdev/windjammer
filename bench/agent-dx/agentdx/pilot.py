@@ -34,9 +34,12 @@ class ClaudeAgent:
         from . import stream as ST
         cfg = None
         if A.ARMS[arm].get("mcp"):
+            wj = wj_bin()
+            if not wj:
+                raise RuntimeError("the MCP arms start `wj mcp serve`: set WJ_BIN or put wj on PATH")
             cfg = os.path.join(os.path.dirname(shim_dir), "mcp.json")
             with open(cfg, "w") as f:
-                f.write(A.mcp_config(os.environ["WJ_MCP_BIN"]))
+                f.write(A.mcp_config(wj))
         use_stream = bool(self.stream)
         argv = A.claude_argv(arm, task, self.model, self.max_turns, self.max_trial_usd, self.claude_bin, cfg, use_stream)
         env = dict(os.environ, PATH=shim_dir + os.pathsep + os.environ.get("PATH", ""),

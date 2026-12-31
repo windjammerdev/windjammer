@@ -357,7 +357,7 @@ pub enum Commands {
         code: String,
     },
 
-    /// MCP tools as typed Windjammer: bindings for code mode (ADR-0021)
+    /// MCP: `wj mcp serve` serves the agent tools; `wj mcp bind` makes typed bindings for code mode (ADR-0021)
     Mcp {
         #[command(subcommand)]
         command: McpCommand,
@@ -1008,6 +1008,14 @@ pub enum LockCommand {
 
 #[derive(Subcommand)]
 pub enum McpCommand {
+    /// Serve the Windjammer MCP tools (check, run, test, format, docs, explain and code intelligence) to an agent over stdio.
+    /// Starts the `windjammer-mcp` server found next to `wj` or on PATH; `path` arguments of its tools resolve against `--root` and may not leave it
+    Serve {
+        /// The working root for `path` arguments (default: the current directory)
+        #[arg(long, value_name = "DIR")]
+        root: Option<PathBuf>,
+    },
+
     /// Generate a typed Windjammer module for the tools of an MCP server: one function per tool, structs for its arguments and results
     Bind {
         /// Name the tools are bound under (`mcp.NAME.TOOL` is the effect of a call)

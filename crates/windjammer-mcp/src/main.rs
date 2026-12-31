@@ -55,7 +55,7 @@ async fn main() -> anyhow::Result<()> {
             println!("Version: {}", windjammer_mcp::SERVER_VERSION);
             println!("Protocol: {}", windjammer_mcp::MCP_VERSION);
             println!("\nThis server enables AI assistants to understand,");
-            println!("analyze, and generate Windjammer code.");
+            println!("analyze, check and run Windjammer code.");
         }
     }
 
