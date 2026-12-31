@@ -75,7 +75,8 @@ impl Intrinsic {
             "assert_ne" => Intrinsic::AssertNe,
             "todo" => Intrinsic::Todo,
             "unreachable" => Intrinsic::Unreachable,
-            "debug" => Intrinsic::Debug,
+            // `dbg(x)` is the call the macro `dbg!(x)` is lowered to
+            "debug" | "dbg" => Intrinsic::Debug,
             _ => return None,
         })
     }
@@ -90,8 +91,11 @@ impl Intrinsic {
         Some(match name {
             "format" => Intrinsic::Format,
             "vec" => Intrinsic::Vec,
-            "dbg" => Intrinsic::Debug,
-            other => return Self::from_call_name(other).filter(|i| *i != Intrinsic::Debug),
+            // Rust has `dbg!` and no `debug!`
+            other => {
+                return Self::from_call_name(other)
+                    .filter(|i| *i != Intrinsic::Debug || other != i.call_name())
+            }
         })
     }
 

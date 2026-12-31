@@ -222,7 +222,7 @@ fn build_lone_scripts(
             crate::metadata::merge_file_skeleton_into_crate(&mut crate_metadata, file, &program);
         }
 
-        let mut analyzer = Analyzer::new();
+        let mut analyzer = Analyzer::new().with_trait_names(&build.trait_names);
         analyzer
             .check_forbidden_rust_patterns(&program)
             .map_err(|e| anyhow::anyhow!("{}", e))?;
@@ -257,10 +257,10 @@ fn build_lone_scripts(
 
         global_signatures.merge(&first_pass_registry);
 
-        let copy_structs_list = analyzer.get_copy_structs();
-        let copy_structs_set: HashSet<String> = copy_structs_list.into_iter().collect();
+        let copy_structs_set: HashSet<String> = analyzer.get_copy_structs().into_iter().collect();
 
-        let mut analyzer_pass2 = Analyzer::new_with_copy_structs(copy_structs_set);
+        let mut analyzer_pass2 =
+            Analyzer::new_with_copy_structs(copy_structs_set).with_trait_names(&build.trait_names);
         analyzer_pass2.seed_module_const_types(crate_const_types.clone());
         analyzer_pass2
             .check_forbidden_rust_patterns(&program)
@@ -296,7 +296,7 @@ fn build_lone_scripts(
         let mut codegen = if wj_files.contains(file) { CodeGenerator::new(registry.clone(), target) } else { CodeGenerator::new_for_module(registry.clone(), target) };
         codegen.set_config(config.clone());
         codegen.set_global_signature_registry(std::sync::Arc::new(global_signatures.clone()));
-        super::lone_script_modules::set_file(&mut codegen, file, path, wj_files, build.files(), &peer_field_types, library)?;
+        super::lone_script_modules::set_file(&mut codegen, file, path, build.files(), &peer_field_types, library)?;
         codegen.set_analyzed_trait_methods(analyzer.analyzed_trait_methods.clone());
         codegen.set_copy_types_registry(copy_registry);
         codegen.set_explicit_copy_types_registry(explicit_copy);
@@ -327,7 +327,7 @@ fn build_lone_scripts(
             }
         }
 
-        build.set_constants(&mut codegen, file, &program);
+        build.set_package_names(&mut codegen, file, &program);
         let output_file = if !wj_files.contains(file) { super::lone_script_modules::declared_module_output(path, file, output, &mut codegen)? } else if wj_files.len() > 1 && library {
             let base_path = crate::project_paths::entry_root(path);
             let src_base =

@@ -59,28 +59,32 @@ impl<'ast> CodeGenerator<'ast> {
                 .filter(|p| !func.type_params.iter().any(|own| &own.name == *p))
                 .cloned()
                 .collect();
-            let found = crate::inference::InferenceEngine::new().infer_function_bounds_with(func, &impl_params);
-            let mut extra: Vec<(String, Vec<String>)> = Vec::new();
-            for p in &impl_params {
-                let declared: Vec<&String> = self
-                    .current_impl_declared_bounds
+            let found = crate::inference::InferenceEngine::new()
+                .infer_function_bounds_with(func, &impl_params);
+            let on_impl = self.current_impl_declared_bounds.clone();
+            let declared_bounds = |p: &str| -> Vec<&String> {
+                on_impl
                     .iter()
                     .filter(|(n, _)| n == p)
                     .flat_map(|(_, b)| b.iter())
-                    .collect();
+                    .collect()
+            };
+            let found = self.inferred_bounds_to_rust(&found, declared_bounds);
+            let mut extra: Vec<(String, Vec<String>)> = Vec::new();
+            for p in &impl_params {
+                let declared = declared_bounds(p);
                 let wanted: Vec<String> = found
                     .get_bounds(p)
                     .into_iter()
                     .filter(|b| {
                         !declared
                             .iter()
-                            .any(|d| crate::inference::bound_covers(d, b))
+                            .any(|d| *d == b || crate::inference::bound_covers(d, b))
                     })
                     .collect();
                 if !wanted.is_empty() {
                     for b in &wanted {
-                        self.needs_trait_imports
-                            .insert(b.split('<').next().unwrap_or(b).to_string());
+                        self.note_trait_use(b);
                     }
                     extra.push((p.clone(), wanted));
                 }
@@ -159,11 +163,17 @@ impl<'ast> CodeGenerator<'ast> {
         let mut added_modules = Vec::new();
         let mut added_alias_keys = Vec::new();
         let mut added_roots = Vec::new();
+        let mut outer_functions = Vec::new();
+        let outer_names = self.enter_body_names(body);
         for stmt in body {
             let Statement::Use { path, alias, .. } = stmt else {
                 continue;
             };
             if let Some(alias_name) = alias {
+                let outer = self
+                    .import_fn_alias_map
+                    .insert(alias_name.clone(), path.join("::"));
+                outer_functions.push((alias_name.clone(), outer));
                 if !self.module_alias_map.contains_key(alias_name) {
                     if let Some(last) = path.last() {
                         self.module_alias_map
@@ -190,6 +200,8 @@ impl<'ast> CodeGenerator<'ast> {
             added_modules,
             added_alias_keys,
             added_roots,
+            outer_functions,
+            outer_names,
         }
     }
 
@@ -204,6 +216,13 @@ impl<'ast> CodeGenerator<'ast> {
         for name in scope.added_roots {
             self.imported_path_roots.remove(&name);
         }
+        for (name, outer) in scope.outer_functions.into_iter().rev() {
+            match outer {
+                Some(function) => self.import_fn_alias_map.insert(name, function),
+                None => self.import_fn_alias_map.remove(&name),
+            };
+        }
+        self.leave_body_names(scope.outer_names);
     }
 }
 
@@ -212,4 +231,7 @@ pub(in crate::codegen::rust) struct BlockImports {
     added_modules: Vec<String>,
     added_alias_keys: Vec<String>,
     added_roots: Vec<String>,
+    /// The functions the body's renaming imports hide, by the new name.
+    outer_functions: Vec<(String, Option<String>)>,
+    outer_names: super::own_names::BodyOwnNames,
 }

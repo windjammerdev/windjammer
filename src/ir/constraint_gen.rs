@@ -551,6 +551,9 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let name = name.strip_prefix("crate::").unwrap_or(name); // `crate::ffi::f(..)` is the function `ffi::f`
         let local = !name.contains("::") && (self.param_vars.contains_key(name) || self.scopes.iter().any(|s| s.contains_key(name)));
         let registry = self.registry.filter(|_| !local)?;
+        if let Some(imported) = self.imported_function(name) {
+            return Some(imported);
+        }
         let scoped = registry.scoped_key(&self.analyzed.module_path, name);
         let imported = || self.analyzed.imported_paths.get(name).and_then(|p| registry.imported_free_function(p)).map(|(_, s)| s);
         // A name the file imports by `use` names that declaration: the bare key holds whichever same-named
@@ -1075,9 +1078,16 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 if let Some(callee_name) = Self::extract_callee_name(function) {
                     self.call_targets.push(callee_name.clone());
                     self.emit_variant_payload_types(&callee_name, &arg_vars, arguments);
-                    let structural = self.prelude_constructor_parts(&callee_name, result, &arg_vars)
-                        || self.emit_surface_static_call(&callee_name, arguments, &arg_vars, result)
-                        || self.intrinsic_call(&callee_name, &arg_vars);
+                    let structural =
+                        self.prelude_constructor_parts(&callee_name, result, &arg_vars)
+                            || self.emit_surface_static_call(
+                                &callee_name,
+                                arguments,
+                                &arg_vars,
+                                result,
+                            )
+                            || (!self.calls_own_function(&callee_name)
+                                && self.intrinsic_call(&callee_name, &arg_vars));
 
                     if structural {
                     } else if let Some(sig) = self

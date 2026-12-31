@@ -126,8 +126,6 @@
 
 "codegen->wjsl src/codegen/wgsl/types.rs" = 3
 
-"compiler->resolve src/compiler/compilation_pipeline.rs" = 4
-
 "compiler_config->codegen src/compiler_config.rs" = 1
 
 "config->ir src/config.rs" = 4
@@ -161,8 +159,6 @@
 "ir->compiler src/ir/lower.rs" = 1
 
 "lexer->type_classification src/lexer/number_lexing.rs" = 1
-
-"linter->intrinsics src/linter/surface_syntax.rs" = 1
 
 "metadata->compiler src/metadata/mod.rs" = 3
 

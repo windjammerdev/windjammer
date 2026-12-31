@@ -270,6 +270,8 @@ pub(super) struct LoneBuild {
     /// Every file with its module path, parsed; empty for a lone file, whose own program says all there is to know. The
     /// parser owns what the program borrows.
     modules: Vec<ParsedModule>,
+    /// What the trait names of its files mean; of a lone file, whose own program says it, nothing.
+    pub(super) trait_names: std::sync::Arc<crate::resolve::PackageTraitNames>,
 }
 
 struct ParsedModule {
@@ -301,20 +303,31 @@ impl LoneBuild {
                 });
             }
         }
-        Ok(LoneBuild { files, modules })
+        let parsed: Vec<_> = modules
+            .iter()
+            .map(|m| crate::resolve::ParsedFile::new(m.path.clone(), m.file.clone(), &m.program))
+            .collect();
+        let trait_names = std::sync::Arc::new(crate::resolve::PackageTraitNames::new(&parsed));
+        Ok(LoneBuild {
+            files,
+            modules,
+            trait_names,
+        })
     }
 
     pub(super) fn files(&self) -> &[PathBuf] {
         &self.files
     }
 
-    /// The generator of `file` learns the constants its patterns can name, wherever the build declares them.
-    pub(super) fn set_constants(
+    /// The generator of `file` learns what its trait names mean and the constants its patterns can name, wherever the
+    /// build declares them.
+    pub(super) fn set_package_names(
         &self,
         codegen: &mut crate::codegen::rust::CodeGenerator<'_>,
         file: &Path,
         program: &crate::parser::Program<'_>,
     ) {
+        codegen.set_package_trait_names(self.trait_names.clone());
         let Some(this) = self.modules.iter().find(|m| m.file == file) else {
             return;
         };
@@ -322,7 +335,8 @@ impl LoneBuild {
             .modules
             .iter()
             .map(|m| (m.path.clone(), m.file.as_path(), &m.program));
-        let constants = crate::codegen::rust::pattern_constants::PackageConstants::new(modules);
+        let constants =
+            crate::codegen::rust::pattern_constants::PackageConstants::new(modules, |_| false);
         codegen.set_pattern_constants(&constants, &this.path, program);
     }
 }
@@ -359,7 +373,6 @@ pub(super) fn set_file(
     codegen: &mut crate::codegen::rust::CodeGenerator<'_>,
     file: &Path,
     path: &Path,
-    wj_files: &[PathBuf],
     files: &[PathBuf],
     peer_field_types: &std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>,
     library: bool,
