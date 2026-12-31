@@ -1,0 +1,1 @@
+float_inference_field_initializer_test::test_struct_tuple_field_with_type_alias

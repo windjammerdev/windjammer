@@ -114,7 +114,8 @@ fn dependency_inputs_hash(
     hash_sources(&mut h, dep_root, src);
     for d in depends_on {
         d.hash(&mut h);
-        std::fs::read(d.join("gen").join("metadata.json"))
+        crate::compiler::find_library_metadata_root(d)
+            .and_then(|root| std::fs::read(root.join("metadata.json")).ok())
             .unwrap_or_default()
             .hash(&mut h);
     }

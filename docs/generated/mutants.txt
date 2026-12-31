@@ -1,0 +1,1273 @@
+# Surviving mutants of the command layer (cargo-mutants 27.1.0 names, scope and acceptance tests of scripts/mutants.sh), 2026-12-28.
+# scope: src/cli/*.rs src/bin/wj_cli_cmds.rs src/linter/*.rs src/test_runner/*.rs, line numbers of commit d627bca7.
+# Each mutant is listed once (cargo-mutants lists it twice, for src/lib.rs and src/main.rs). All of them were compiled into one
+# build and switched on one at a time instead of building the compiler per mutant.
+# 428 mutants that no test noticed (the acceptance tests, the library tests and the tests/all program; for files with
+# many tests, the 25 closest ones).
+src/bin/wj_cli_cmds.rs:8:5: replace pin_start -> Option<std::path::PathBuf> with None
+src/bin/wj_cli_cmds.rs:8:5: replace pin_start -> Option<std::path::PathBuf> with Some(Default::default())
+src/bin/wj_cli_cmds.rs:11:9: delete match arm Commands::Build{path, ..} in pin_start
+src/bin/wj_cli_cmds.rs:12:9: delete match arm Commands::Run{path_and_args, ..} in pin_start
+src/bin/wj_cli_cmds.rs:13:9: delete match arm Commands::Test{path, ..} | Commands::Check{path, ..} in pin_start
+src/bin/wj_cli_cmds.rs:124:25: replace match guard p.as_os_str() == "-" with false in cmd_mcp_bind
+src/bin/wj_cli_cmds.rs:148:62: delete field hash_seed from struct windjammer::interpreter::runner::RunOptions expression in run_pair_list_and_exit
+src/bin/wj_cli_cmds.rs:148:73: delete field sched_seed from struct windjammer::interpreter::runner::RunOptions expression in run_pair_list_and_exit
+src/bin/wj_cli_cmds.rs:148:85: delete field no_jit from struct windjammer::interpreter::runner::RunOptions expression in run_pair_list_and_exit
+src/bin/wj_cli_cmds.rs:148:93: delete field jit_loop_hot from struct windjammer::interpreter::runner::RunOptions expression in run_pair_list_and_exit
+src/bin/wj_cli_cmds.rs:148:107: delete field caps_mode from struct windjammer::interpreter::runner::RunOptions expression in run_pair_list_and_exit
+src/bin/wj_cli_cmds.rs:167:73: replace != with == in test_watch_and_exit
+src/bin/wj_cli_cmds.rs:194:9: delete match arm Commands::Cache{..} | Commands::Doctor{..} | Commands::Version{..} | Commands::InstallDev{..} | Commands::SelfInstall{dry_run:true} in run
+src/bin/wj_cli_cmds.rs:298:79: replace || with && in run
+src/bin/wj_cli_cmds.rs:298:86: replace == with != in run
+src/bin/wj_cli_cmds.rs:306:109: replace || with && in run
+src/bin/wj_cli_cmds.rs:306:89: replace || with && in run
+src/bin/wj_cli_cmds.rs:306:69: replace || with && in run
+src/bin/wj_cli_cmds.rs:306:62: replace || with && in run
+src/bin/wj_cli_cmds.rs:461:51: replace || with && in cmd_test
+src/bin/wj_cli_cmds.rs:461:43: replace || with && in cmd_test
+src/bin/wj_cli_cmds.rs:468:48: replace > with < in cmd_test
+src/bin/wj_cli_cmds.rs:505:5: replace cmd_plugin -> Result<()> with Ok(())
+src/bin/wj_cli_cmds.rs:527:9: delete match arm "html" in cmd_generate_docs
+src/bin/wj_cli_cmds.rs:539:9: delete match arm "json" in cmd_generate_docs
+src/bin/wj_cli_cmds.rs:662:24: replace += with -= in cmd_validate_wjsl
+src/bin/wj_cli_cmds.rs:662:24: replace += with *= in cmd_validate_wjsl
+src/bin/wj_cli_cmds.rs:674:24: replace += with -= in cmd_validate_wjsl
+src/bin/wj_cli_cmds.rs:755:10: replace > with >= in parse_seed_range
+src/bin/wj_cli_cmds.rs:778:8: delete ! in run_interpreted_tests
+src/bin/wj_cli_cmds.rs:839:77: replace != with == in run_loop_mode
+src/linter/mod.rs:137:9: replace LintCollector::has_errors -> bool with true
+src/linter/mod.rs:137:9: replace LintCollector::has_errors -> bool with false
+src/linter/mod.rs:137:49: replace == with != in LintCollector::has_errors
+src/linter/mod.rs:261:9: replace Linter<'ast>::parameter_is_returned -> bool with false
+src/linter/mod.rs:266:24: replace match guard Self::expression_contains_identifier(expr, param_name) with true in Linter<'ast>::parameter_is_returned
+src/linter/mod.rs:266:24: replace match guard Self::expression_contains_identifier(expr, param_name) with false in Linter<'ast>::parameter_is_returned
+src/linter/mod.rs:271:24: replace match guard Self::expression_contains_identifier(expr, param_name) with true in Linter<'ast>::parameter_is_returned
+src/linter/mod.rs:271:24: replace match guard Self::expression_contains_identifier(expr, param_name) with false in Linter<'ast>::parameter_is_returned
+src/linter/mod.rs:283:9: replace Linter<'ast>::expression_contains_identifier -> bool with true
+src/linter/mod.rs:283:9: replace Linter<'ast>::expression_contains_identifier -> bool with false
+src/linter/mod.rs:284:13: delete match arm Expression::Identifier{name:id_name, ..} in Linter<'ast>::expression_contains_identifier
+src/linter/mod.rs:285:13: delete match arm Expression::FieldAccess{object, ..} in Linter<'ast>::expression_contains_identifier
+src/linter/mod.rs:284:69: replace == with != in Linter<'ast>::expression_contains_identifier
+src/test_runner/mod.rs:66:8: delete ! in run_tests_with_options
+src/test_runner/mod.rs:108:8: delete ! in run_tests_with_options
+src/test_runner/mod.rs:144:8: delete ! in run_tests_with_options
+src/test_runner/mod.rs:150:8: delete ! in run_tests_with_options
+src/test_runner/mod.rs:177:37: replace || with && in run_tests_with_options
+src/test_runner/mod.rs:198:8: delete ! in run_tests_with_options
+src/test_runner/mod.rs:238:34: replace == with != in run_tests_with_options
+src/test_runner/mod.rs:299:5: replace print_banner with ()
+src/test_runner/mod.rs:320:5: replace print_summary with ()
+src/test_runner/mod.rs:335:33: replace > with == in print_summary
+src/test_runner/mod.rs:335:33: replace > with < in print_summary
+src/test_runner/mod.rs:335:33: replace > with >= in print_summary
+src/test_runner/mod.rs:368:33: replace > with == in print_summary
+src/test_runner/mod.rs:368:33: replace > with < in print_summary
+src/test_runner/mod.rs:368:33: replace > with >= in print_summary
+src/test_runner/mod.rs:437:46: replace || with && in test_matches
+src/test_runner/mod.rs:473:5: replace print_json_envelope with ()
+src/cli/agent_wrap.rs:63:9: replace Budget<W>::omitted -> (usize, usize) with (0, 0)
+src/cli/agent_wrap.rs:63:9: replace Budget<W>::omitted -> (usize, usize) with (0, 1)
+src/cli/agent_wrap.rs:63:9: replace Budget<W>::omitted -> (usize, usize) with (1, 0)
+src/cli/agent_wrap.rs:63:9: replace Budget<W>::omitted -> (usize, usize) with (1, 1)
+src/cli/build.rs:19:28: replace || with && in parse_external_metadata_args
+src/cli/build.rs:94:67: replace && with || in execute
+src/cli/build.rs:94:70: delete ! in execute
+src/cli/build.rs:159:40: replace == with != in execute
+src/cli/build.rs:163:21: delete field tree_shake from struct CodegenConfig expression in execute
+src/cli/build.rs:164:21: delete field capability_install from struct CodegenConfig expression in execute
+src/cli/build.rs:218:24: replace == with != in execute
+src/cli/build.rs:251:31: replace match guard status.success() with true in execute
+src/cli/build.rs:284:30: replace && with || in execute
+src/cli/build.rs:284:19: delete ! in execute
+src/cli/build.rs:284:44: replace == with != in execute
+src/cli/build.rs:347:9: delete match arm Target::Go in build_portable
+src/cli/build.rs:492:55: replace == with != in check_with_cargo
+src/cli/build.rs:530:33: replace > with == in check_with_cargo
+src/cli/build.rs:530:33: replace > with < in check_with_cargo
+src/cli/build.rs:530:33: replace > with >= in check_with_cargo
+src/cli/build.rs:574:24: replace && with || in check_with_cargo
+src/cli/build.rs:574:35: replace < with == in check_with_cargo
+src/cli/build.rs:574:35: replace < with > in check_with_cargo
+src/cli/build.rs:574:35: replace < with <= in check_with_cargo
+src/cli/build.rs:623:5: replace load_source_maps -> Result<crate::source_map::SourceMap> with Ok(Default::default())
+src/cli/build.rs:668:39: replace += with -= in load_source_maps_with
+src/cli/build.rs:668:39: replace += with *= in load_source_maps_with
+src/cli/build.rs:670:31: replace += with -= in load_source_maps_with
+src/cli/build.rs:670:31: replace += with *= in load_source_maps_with
+src/cli/build.rs:676:8: delete ! in load_source_maps_with
+src/cli/build.rs:677:25: replace == with != in load_source_maps_with
+src/cli/build.rs:700:39: replace || with && in colorize_diagnostic
+src/cli/build.rs:702:48: replace || with && in colorize_diagnostic
+src/cli/build.rs:704:45: replace || with && in colorize_diagnostic
+src/cli/build.rs:706:45: replace || with && in colorize_diagnostic
+src/cli/build.rs:711:45: replace || with && in colorize_diagnostic
+src/cli/build_caps.rs:26:5: replace prepare -> Result<Option<String>> with Ok(None)
+src/cli/build_caps.rs:26:5: replace prepare -> Result<Option<String>> with Ok(Some(String::new()))
+src/cli/build_caps.rs:30:5: replace prepare_for -> Result<Option<String>> with Ok(None)
+src/cli/build_caps.rs:30:5: replace prepare_for -> Result<Option<String>> with Ok(Some(String::new()))
+src/cli/build_caps.rs:45:31: replace && with || in prepare_for
+src/cli/build_caps.rs:45:34: delete ! in prepare_for
+src/cli/build_caps.rs:51:72: replace && with || in prepare_for
+src/cli/build_json.rs:62:5: replace cargo_diagnostics -> Vec<Diagnostic> with vec![]
+src/cli/build_json.rs:83:5: replace map_cargo_failure -> Vec<Diagnostic> with vec![]
+src/cli/cache.rs:66:9: delete field auto_low_disk from struct PruneOptions expression in execute_prune
+src/cli/cache.rs:80:32: replace && with || in execute_prune
+src/cli/cache.rs:129:5: replace execute_warm -> Result<()> with Ok(())
+src/cli/cache_gc.rs:50:5: replace start_daily_gc with ()
+src/cli/cache_gc.rs:68:38: replace | with & in start_daily_gc
+src/cli/cache_gc.rs:68:38: replace | with ^ in start_daily_gc
+src/cli/cache_gc.rs:76:5: replace ago -> String with String::new()
+src/cli/cache_gc.rs:76:5: replace ago -> String with "xyzzy".into()
+src/cli/cache_gc.rs:78:9: delete match arm 0..3600 in ago
+src/cli/cache_gc.rs:79:9: delete match arm 3600..172_800 in ago
+src/cli/cache_gc.rs:104:12: delete ! in print_machine_status
+src/cli/cache_gc.rs:110:30: replace > with == in print_machine_status
+src/cli/cache_gc.rs:110:30: replace > with < in print_machine_status
+src/cli/cache_gc.rs:110:30: replace > with >= in print_machine_status
+src/cli/cache_gc.rs:138:27: replace > with == in print_machine_status
+src/cli/cache_gc.rs:138:27: replace > with < in print_machine_status
+src/cli/cache_gc.rs:138:27: replace > with >= in print_machine_status
+src/cli/cache_gc.rs:193:5: replace execute_daily_gc with ()
+src/cli/cache_gc.rs:208:9: delete field free_bytes from struct GcOptions expression in execute_daily_gc
+src/cli/cache_gc.rs:229:9: delete field free_bytes from struct GcOptions expression in execute_gc
+src/cli/check.rs:25:59: replace && with || in execute
+src/cli/check.rs:25:62: delete ! in execute
+src/cli/check.rs:41:5: replace share_analysis with ()
+src/cli/check.rs:51:5: replace share_registry_layer with ()
+src/cli/check.rs:63:5: replace share_run_facts with ()
+src/cli/check.rs:71:9: replace <impl crate::interpreter::compiled_facts::FactStore for RunFacts>::get -> Option<String> with None
+src/cli/check.rs:71:9: replace <impl crate::interpreter::compiled_facts::FactStore for RunFacts>::get -> Option<String> with Some(String::new())
+src/cli/check.rs:71:9: replace <impl crate::interpreter::compiled_facts::FactStore for RunFacts>::get -> Option<String> with Some("xyzzy".into())
+src/cli/check.rs:75:9: replace <impl crate::interpreter::compiled_facts::FactStore for RunFacts>::put with ()
+src/cli/check.rs:86:9: replace <impl crate::analyzer::LayerStore for RegistryDir>::get -> Option<String> with None
+src/cli/check.rs:86:9: replace <impl crate::analyzer::LayerStore for RegistryDir>::get -> Option<String> with Some(String::new())
+src/cli/check.rs:86:9: replace <impl crate::analyzer::LayerStore for RegistryDir>::get -> Option<String> with Some("xyzzy".into())
+src/cli/check.rs:89:9: replace <impl crate::analyzer::LayerStore for RegistryDir>::put with ()
+src/cli/check.rs:92:9: replace <impl crate::analyzer::LayerStore for RegistryDir>::get_bytes -> Option<Vec<u8>> with None
+src/cli/check.rs:92:9: replace <impl crate::analyzer::LayerStore for RegistryDir>::get_bytes -> Option<Vec<u8>> with Some(vec![])
+src/cli/check.rs:92:9: replace <impl crate::analyzer::LayerStore for RegistryDir>::get_bytes -> Option<Vec<u8>> with Some(vec![0])
+src/cli/check.rs:92:9: replace <impl crate::analyzer::LayerStore for RegistryDir>::get_bytes -> Option<Vec<u8>> with Some(vec![1])
+src/cli/check.rs:95:9: replace <impl crate::analyzer::LayerStore for RegistryDir>::put_bytes with ()
+src/cli/check.rs:103:9: replace <impl check::shared_cache::SharedStore for AnalysisDir>::get -> Option<String> with None
+src/cli/check.rs:103:9: replace <impl check::shared_cache::SharedStore for AnalysisDir>::get -> Option<String> with Some(String::new())
+src/cli/check.rs:103:9: replace <impl check::shared_cache::SharedStore for AnalysisDir>::get -> Option<String> with Some("xyzzy".into())
+src/cli/check.rs:106:9: replace <impl check::shared_cache::SharedStore for AnalysisDir>::put with ()
+src/cli/check.rs:144:34: replace > with >= in run_once
+src/cli/check.rs:189:5: replace watch_loop -> Result<()> with Ok(())
+src/cli/check.rs:192:12: delete ! in watch_loop
+src/cli/check.rs:237:73: replace && with || in require_clean
+src/cli/check.rs:237:48: replace && with || in require_clean
+src/cli/check.rs:238:109: replace && with || in require_clean
+src/cli/check.rs:308:18: replace match guard c.report.summary.files_checked > 0 with true in check_path
+src/cli/check.rs:308:49: replace > with >= in check_path
+src/cli/check.rs:324:5: replace has_wj_files -> bool with true
+src/cli/check.rs:324:5: replace has_wj_files -> bool with false
+src/cli/check.rs:329:5: replace cargo_check -> Result<()> with Ok(())
+src/cli/check.rs:330:8: delete ! in cargo_check
+src/cli/clean.rs:29:17: replace += with -= in execute
+src/cli/clean.rs:74:32: replace > with >= in is_stale
+src/cli/clean_generated.rs:16:18: replace match guard o.status.success() with true in tracked_files
+src/cli/clean_generated.rs:16:62: replace == with != in tracked_files
+src/cli/clean_generated.rs:40:15: replace += with -= in run
+src/cli/code_mode.rs:37:9: replace Response::to_json -> Json with Default::default()
+src/cli/code_mode.rs:53:37: delete field exit from struct Response expression in execute
+src/cli/code_mode.rs:53:46: delete field stderr from struct Response expression in execute
+src/cli/code_mode.rs:57:27: delete field exit from struct Response expression in execute
+src/cli/code_mode.rs:57:36: delete field stderr from struct Response expression in execute
+src/cli/code_mode.rs:66:41: delete field exit from struct Response expression in execute
+src/cli/code_mode.rs:66:50: delete field diagnostics from struct Response expression in execute
+src/cli/code_mode.rs:69:127: replace && with || in execute
+src/cli/code_mode.rs:87:37: delete field exit from struct Response expression in run_checked
+src/cli/code_mode.rs:87:46: delete field stderr from struct Response expression in run_checked
+src/cli/code_mode.rs:92:31: delete field exit from struct Response expression in run_checked
+src/cli/code_mode.rs:92:40: delete field stderr from struct Response expression in run_checked
+src/cli/code_mode.rs:95:31: delete field exit from struct Response expression in run_checked
+src/cli/code_mode.rs:95:40: delete field stderr from struct Response expression in run_checked
+src/cli/code_mode.rs:99:27: delete field exit from struct Response expression in run_checked
+src/cli/code_mode.rs:99:52: delete field stderr from struct Response expression in run_checked
+src/cli/code_mode.rs:137:9: replace Policy::from_env -> Policy with Default::default()
+src/cli/code_mode.rs:139:62: delete ! in Policy::from_env
+src/cli/crate_host_build.rs:24:18: replace ^ with | in fnv
+src/cli/crate_host_build.rs:24:18: replace ^ with & in fnv
+src/cli/crate_host_build.rs:26:14: replace ^ with | in fnv
+src/cli/crate_host_build.rs:26:14: replace ^ with & in fnv
+src/cli/crate_host_build.rs:48:35: replace || with && in signatures
+src/cli/crate_host_build.rs:58:77: replace == with != in signatures
+src/cli/crate_host_build.rs:188:8: delete ! in ensure
+src/cli/crate_host_build.rs:192:25: replace && with || in ensure
+src/cli/crate_host_build.rs:192:8: delete ! in ensure
+src/cli/crate_host_build.rs:195:30: replace || with && in ensure
+src/cli/crate_host_build.rs:210:56: replace && with || in project_texts::walk
+src/cli/crate_host_build.rs:210:30: replace && with || in project_texts::walk
+src/cli/crate_host_build.rs:210:26: replace < with <= in project_texts::walk
+src/cli/crate_host_build.rs:211:41: replace + with - in project_texts::walk
+src/cli/crate_host_build.rs:211:41: replace + with * in project_texts::walk
+src/cli/dep_gens.rs:136:35: replace && with || in hash_sources::files
+src/cli/dep_gens.rs:136:79: replace || with && in hash_sources::files
+src/cli/dep_gens.rs:136:70: replace == with != in hash_sources::files
+src/cli/dep_gens.rs:136:84: replace == with != in hash_sources::files
+src/cli/dep_gens.rs:138:21: replace && with || in hash_sources::files
+src/cli/dep_gens.rs:137:20: delete ! in hash_sources::files
+src/cli/dep_gens.rs:138:24: delete ! in hash_sources::files
+src/cli/dep_gens.rs:169:5: replace links_generated_crates -> bool with true
+src/cli/eval.rs:76:59: delete field engine_resolved from struct crate::interpreter::runner::RunOptions expression in run
+src/cli/fix.rs:25:5: replace parses -> bool with true
+src/cli/fix.rs:53:19: replace && with || in vec_verdicts
+src/cli/fix.rs:65:21: replace match guard path.extension().is_some_and(|e| e == "wj") with true in vec_verdicts
+src/cli/fix.rs:65:21: replace match guard path.extension().is_some_and(|e| e == "wj") with false in vec_verdicts
+src/cli/fix.rs:65:56: replace == with != in vec_verdicts
+src/cli/fix.rs:80:5: replace name_of -> String with String::new()
+src/cli/fix.rs:80:5: replace name_of -> String with "xyzzy".into()
+src/cli/fix.rs:109:24: replace match guard !edits.is_empty() && t != text with true in migrate_concurrency
+src/cli/fix.rs:109:42: replace && with || in migrate_concurrency
+src/cli/fix.rs:110:19: replace += with -= in migrate_concurrency
+src/cli/fix.rs:127:5: replace is_target -> bool with true
+src/cli/fix.rs:127:54: replace && with || in is_target
+src/cli/fix.rs:180:18: replace > with >= in add_missing_mut
+src/cli/fix.rs:181:23: replace += with -= in add_missing_mut
+src/cli/fix.rs:181:23: replace += with *= in add_missing_mut
+src/cli/fix.rs:182:23: replace += with -= in add_missing_mut
+src/cli/fix.rs:182:23: replace += with *= in add_missing_mut
+src/cli/fix.rs:197:62: replace == with != in add_missing_reexports
+src/cli/fix.rs:240:15: replace += with -= in add_missing_reexports
+src/cli/fix.rs:240:15: replace += with *= in add_missing_reexports
+src/cli/fix.rs:241:18: replace || with && in add_missing_reexports
+src/cli/fix.rs:265:63: replace && with || in is_wj_fence
+src/cli/fix.rs:290:26: replace match guard !edits.is_empty() with true in mut_in_fences
+src/cli/fix.rs:291:23: replace += with -= in mut_in_fences
+src/cli/fix.rs:322:31: replace += with -= in execute
+src/cli/fix.rs:322:31: replace += with *= in execute
+src/cli/fix.rs:342:27: replace += with -= in execute
+src/cli/fix.rs:354:73: replace && with || in execute
+src/cli/fix.rs:362:70: replace && with || in execute
+src/cli/fix.rs:362:39: replace > with >= in execute
+src/cli/fix.rs:366:29: replace += with -= in execute
+src/cli/fix.rs:366:29: replace += with *= in execute
+src/cli/fix.rs:369:31: replace += with -= in execute
+src/cli/fix.rs:370:26: replace += with -= in execute
+src/cli/fix.rs:370:26: replace += with *= in execute
+src/cli/fix.rs:370:50: replace + with - in execute
+src/cli/fix.rs:370:50: replace + with * in execute
+src/cli/fix.rs:382:27: replace += with -= in execute
+src/cli/fix.rs:383:22: replace += with -= in execute
+src/cli/fix.rs:383:22: replace += with *= in execute
+src/cli/fix.rs:384:21: replace += with -= in execute
+src/cli/fix.rs:387:27: replace += with -= in execute
+src/cli/fix.rs:388:22: replace += with -= in execute
+src/cli/fix.rs:388:22: replace += with *= in execute
+src/cli/host_build.rs:15:5: replace rust_sources -> Vec<PathBuf> with vec![]
+src/cli/host_build.rs:15:5: replace rust_sources -> Vec<PathBuf> with vec![Default::default()]
+src/cli/host_build.rs:21:57: replace == with != in rust_sources
+src/cli/host_build.rs:35:5: replace fnv with ()
+src/cli/host_build.rs:36:18: replace ^ with | in fnv
+src/cli/host_build.rs:36:18: replace ^ with & in fnv
+src/cli/host_build.rs:56:5: replace rust_dependency_lines -> Vec<String> with vec![]
+src/cli/host_build.rs:56:5: replace rust_dependency_lines -> Vec<String> with vec![String::new()]
+src/cli/host_build.rs:62:28: replace == with != in rust_dependency_lines
+src/cli/host_build.rs:65:70: delete ! in rust_dependency_lines
+src/cli/host_build.rs:103:21: replace && with || in ensure
+src/cli/host_build.rs:128:30: replace || with && in ensure
+src/cli/run.rs:29:5: replace execute -> Result<()> with Ok(())
+src/cli/run.rs:30:13: replace != with == in execute
+src/cli/run.rs:78:17: delete match arm "go" | "golang" in execute_status
+src/cli/run.rs:83:17: delete match arm "typescript" | "ts" in execute_status
+src/cli/run.rs:136:8: delete ! in cargo_run
+src/cli/run.rs:144:8: delete ! in cargo_run
+src/cli/run.rs:158:9: delete match arm "wasm" | "webassembly" in build_native
+src/cli/run.rs:241:25: delete ! in build_quietly
+src/cli/run.rs:268:9: replace <impl Drop for RunLintsWarn>::drop with ()
+src/cli/run.rs:268:12: delete ! in <impl Drop for RunLintsWarn>::drop
+src/cli/run.rs:276:5: replace is_cache_note -> bool with false
+src/cli/run.rs:276:34: replace || with && in is_cache_note
+src/cli/run.rs:297:37: replace == with != in compile_or_report
+src/cli/run.rs:298:23: replace && with || in compile_or_report
+src/cli/run_dev.rs:83:29: delete ! in execute_path
+src/cli/run_dev.rs:97:34: replace == with != in execute_path
+src/cli/run_dev.rs:100:27: replace match guard auto with true in execute_path
+src/cli/run_dev.rs:100:27: replace match guard auto with false in execute_path
+src/cli/run_dev.rs:115:27: replace match guard auto with true in execute_path
+src/cli/run_dev.rs:115:27: replace match guard auto with false in execute_path
+src/cli/run_dev.rs:154:5: replace host_bridge -> Result<Option<(PathBuf, Vec<crate::interpreter::host_bridge::ExternSig>)>, String> with Ok(None)
+src/cli/run_dev.rs:179:5: replace crate_host -> Result<Option<crate::interpreter::crate_host::CrateHost>, String> with Ok(None)
+src/cli/run_dev.rs:190:47: replace == with != in crate_host
+src/cli/run_dev.rs:199:5: replace fallback_notice -> String with String::new()
+src/cli/run_dev.rs:199:5: replace fallback_notice -> String with "xyzzy".into()
+src/cli/run_exe.rs:72:21: replace match guard cfg!(target_os = "macos") with false in RunExe::command
+src/cli/run_exe.rs:101:74: replace += with -= in own_dir
+src/cli/speculate.rs:62:5: replace load_average -> Option<f64> with Some(0.0)
+src/cli/speculate.rs:62:5: replace load_average -> Option<f64> with Some(1.0)
+src/cli/speculate.rs:62:5: replace load_average -> Option<f64> with Some(-1.0)
+src/cli/speculate.rs:67:5: replace start -> Option<u32> with None
+src/cli/speculate.rs:67:5: replace start -> Option<u32> with Some(0)
+src/cli/speculate.rs:67:5: replace start -> Option<u32> with Some(1)
+src/cli/stdin_text.rs:118:14: replace < with <= in take_all
+src/cli/stdin_text.rs:123:14: replace < with <= in take_all
+src/cli/test.rs:11:5: replace execute -> Result<()> with Ok(())
+src/cli/tmp_janitor.rs:39:5: replace pid_alive -> bool with true
+src/cli/tmp_janitor.rs:39:5: replace pid_alive -> bool with false
+src/cli/tmp_janitor.rs:45:67: replace == with != in pid_alive
+src/cli/tmp_janitor.rs:48:51: replace != with == in pid_alive
+src/cli/tmp_janitor.rs:51:12: replace && with || in pid_alive
+src/cli/tmp_janitor.rs:51:20: replace == with != in pid_alive
+src/cli/tmp_janitor.rs:58:5: replace pid_alive -> bool with false
+src/cli/verify.rs:78:19: replace == with != in execute
+src/cli/verify.rs:109:35: replace != with == in execute
+src/cli/verify.rs:116:35: replace != with == in execute
+src/cli/verify.rs:148:35: replace != with == in execute
+src/cli/verify.rs:153:15: replace && with || in execute
+src/cli/verify.rs:158:13: replace != with == in execute
+src/cli/verify.rs:165:8: delete ! in execute
+src/cli/verify.rs:169:20: replace != with == in execute
+src/cli/verify.rs:232:73: replace && with || in refused
+src/cli/verify.rs:232:48: replace && with || in refused
+src/cli/verify.rs:232:43: replace == with != in refused
+src/cli/verify.rs:233:54: replace && with || in refused
+src/cli/verify.rs:233:67: replace || with && in refused
+src/cli/verify.rs:233:58: delete ! in refused
+src/cli/verify.rs:233:70: delete ! in refused
+src/cli/verify.rs:254:23: replace match guard e.kind() == std::io::ErrorKind::Interrupted with true in run_streaming
+src/cli/verify.rs:254:23: replace match guard e.kind() == std::io::ErrorKind::Interrupted with false in run_streaming
+src/cli/verify.rs:254:32: replace == with != in run_streaming
+src/cli/widths_gate.rs:93:8: delete ! in build_input
+src/cli/widths_gate.rs:209:58: replace != with == in rust_files
+src/test_runner/layout_detect.rs:66:29: replace && with || in infer_runtime_path_dep
+src/test_runner/layout_detect.rs:159:5: replace read_toml_lib_path -> Option<String> with Some(String::new())
+src/test_runner/reach.rs:92:13: delete match arm '<' in top_level_as
+src/test_runner/reach.rs:94:20: replace match guard depth == 0 && s[i..].starts_with(" as ") with true in top_level_as
+src/test_runner/reach.rs:92:26: replace += with *= in top_level_as
+src/test_runner/reach.rs:94:31: replace && with || in top_level_as
+src/test_runner/reach.rs:199:66: replace == with != in group_by_program
+src/test_runner/reach.rs:203:28: replace match guard !groups[g].sources.iter().any(|s| s.module_path == module) with true in group_by_program
+src/test_runner/reach.rs:203:28: replace match guard !groups[g].sources.iter().any(|s| s.module_path == module) with false in group_by_program
+src/test_runner/reach.rs:203:28: delete ! in group_by_program
+src/test_runner/reach.rs:203:76: replace == with != in group_by_program
+src/test_runner/reach.rs:215:70: replace - with + in group_by_program
+src/test_runner/reach.rs:215:70: replace - with / in group_by_program
+src/test_runner/reach.rs:245:13: replace script_sources::<impl script_modules::Walked for (Seen, Program<'static>)>::items -> &[Item<'_>] with Vec::leak(Vec::new())
+src/test_runner/reach.rs:352:49: replace == with != in test_defs
+src/test_runner/reach.rs:429:13: delete match arm DefKind::Method{owner} | DefKind::AssocFn{owner} | DefKind::Variant{owner} in edges
+src/test_runner/reach.rs:432:13: delete match arm DefKind::TraitMethod{owner} in edges
+src/test_runner/reach.rs:440:13: delete match arm DefKind::TypeAlias in edges
+src/test_runner/reach.rs:437:54: replace == with != in edges
+src/test_runner/reach.rs:441:69: replace != with == in edges
+src/test_runner/reach.rs:473:49: delete ! in edges
+src/test_runner/reach.rs:499:5: replace each_item_def with ()
+src/test_runner/reach.rs:632:68: replace - with / in Uses<'_, '_>::value
+src/test_runner/reach.rs:646:13: delete match arm Expression::StructLiteral{name, ..} in <impl Visitor for Uses<'_, '_>>::expr
+src/test_runner/reach.rs:658:9: replace <impl Visitor for Uses<'_, '_>>::type_path with ()
+src/test_runner/test_execution.rs:52:5: replace directory_has_wj_sources -> bool with true
+src/test_runner/test_execution.rs:80:5: replace read_cargo_package_name -> Option<String> with None
+src/test_runner/test_execution.rs:82:62: replace + with - in read_cargo_package_name
+src/test_runner/test_execution.rs:144:52: replace && with || in resolve_prebuilt_library
+src/test_runner/test_execution.rs:168:5: replace merge_project_cargo_dependencies -> Result<()> with Ok(())
+src/test_runner/test_execution.rs:169:8: delete ! in merge_project_cargo_dependencies
+src/test_runner/test_execution.rs:180:21: replace == with != in merge_project_cargo_dependencies
+src/test_runner/test_execution.rs:195:5: replace remove_dependency_entry with ()
+src/test_runner/test_execution.rs:207:38: replace && with || in remove_dependency_entry
+src/test_runner/test_execution.rs:207:41: delete ! in remove_dependency_entry
+src/test_runner/test_execution.rs:252:20: delete ! in format_dependency_line
+src/test_runner/test_execution.rs:284:5: replace project_cargo_has_dep -> bool with true
+src/test_runner/test_execution.rs:284:5: replace project_cargo_has_dep -> bool with false
+src/test_runner/test_execution.rs:293:5: replace windjammer_runtime_path_from_cargo_toml -> Option<PathBuf> with None
+src/test_runner/test_execution.rs:296:32: replace + with - in windjammer_runtime_path_from_cargo_toml
+src/test_runner/test_execution.rs:312:5: replace library_name -> String with "xyzzy".into()
+src/test_runner/test_execution.rs:383:26: replace || with && in detect_and_compile_library
+src/test_runner/test_execution.rs:433:16: delete ! in detect_and_compile_library
+src/test_runner/test_execution.rs:476:73: replace + with * in detect_and_compile_library
+src/test_runner/test_execution.rs:490:56: replace + with - in detect_and_compile_library
+src/test_runner/test_execution.rs:490:56: replace + with * in detect_and_compile_library
+src/test_runner/test_execution.rs:490:50: replace + with - in detect_and_compile_library
+src/test_runner/test_execution.rs:490:50: replace + with * in detect_and_compile_library
+src/test_runner/test_execution.rs:546:41: replace && with || in detect_and_compile_library
+src/test_runner/test_execution.rs:545:41: replace && with || in detect_and_compile_library
+src/test_runner/test_execution.rs:544:41: replace && with || in detect_and_compile_library
+src/test_runner/test_execution.rs:543:49: replace == with != in detect_and_compile_library
+src/test_runner/test_execution.rs:544:44: delete ! in detect_and_compile_library
+src/test_runner/test_execution.rs:545:44: delete ! in detect_and_compile_library
+src/test_runner/test_execution.rs:546:44: delete ! in detect_and_compile_library
+src/test_runner/test_execution.rs:567:82: replace - with + in detect_and_compile_library
+src/test_runner/test_execution.rs:567:82: replace - with / in detect_and_compile_library
+src/test_runner/test_execution.rs:575:28: delete ! in detect_and_compile_library
+src/test_runner/test_execution.rs:631:5: replace generate_lib_rs_for_library -> Result<()> with Ok(())
+src/test_runner/test_execution.rs:652:47: replace && with || in generate_lib_rs_for_library
+src/test_runner/test_execution.rs:652:60: replace != with == in generate_lib_rs_for_library
+src/test_runner/test_execution.rs:668:12: delete ! in generate_lib_rs_for_library
+src/test_runner/test_execution.rs:682:49: replace && with || in generate_lib_rs_for_library
+src/test_runner/test_execution.rs:682:35: replace && with || in generate_lib_rs_for_library
+src/test_runner/test_execution.rs:682:26: replace != with == in generate_lib_rs_for_library
+src/test_runner/test_execution.rs:682:40: replace != with == in generate_lib_rs_for_library
+src/test_runner/test_execution.rs:682:54: replace != with == in generate_lib_rs_for_library
+src/test_runner/test_execution.rs:719:5: replace copy_ffi_files_to_test_library -> Result<()> with Ok(())
+src/test_runner/test_execution.rs:733:36: replace && with || in copy_ffi_files_to_test_library
+src/test_runner/test_execution.rs:763:12: delete ! in copy_ffi_files_to_test_library
+src/test_runner/test_execution.rs:794:5: replace copy_ffi_dependencies_to_test_library -> Result<()> with Ok(())
+src/test_runner/test_execution.rs:799:8: delete ! in copy_ffi_dependencies_to_test_library
+src/test_runner/test_execution.rs:813:25: replace == with != in copy_ffi_dependencies_to_test_library
+src/test_runner/test_execution.rs:852:64: replace + with - in copy_ffi_dependencies_to_test_library
+src/test_runner/test_execution.rs:852:64: replace + with * in copy_ffi_dependencies_to_test_library
+src/test_runner/test_execution.rs:855:68: replace + with - in copy_ffi_dependencies_to_test_library
+src/test_runner/test_execution.rs:855:68: replace + with * in copy_ffi_dependencies_to_test_library
+src/test_runner/test_execution.rs:855:43: replace + with - in copy_ffi_dependencies_to_test_library
+src/test_runner/test_execution.rs:855:43: replace + with * in copy_ffi_dependencies_to_test_library
+src/test_runner/test_execution.rs:877:5: replace copy_ffi_files_recursive -> Result<()> with Ok(())
+src/test_runner/test_execution.rs:895:51: replace || with && in copy_ffi_files_recursive
+src/test_runner/test_execution.rs:925:29: replace == with != in compile_test_module
+src/test_runner/test_execution.rs:938:17: replace != with == in compile_test_module
+src/test_runner/test_execution.rs:949:5: replace reached_project_modules -> Result<Vec<String>> with Ok(vec![])
+src/test_runner/test_execution.rs:950:13: replace != with == in reached_project_modules
+src/test_runner/test_execution.rs:955:16: replace == with != in reached_project_modules
+src/test_runner/test_execution.rs:989:52: replace != with == in locate_compiled_test
+src/test_runner/test_execution.rs:992:56: replace == with != in locate_compiled_test
+src/test_runner/test_execution.rs:1040:81: replace || with && in test_crate_import_dependency_lines
+src/test_runner/test_harness.rs:20:47: replace || with && in select_files
+src/test_runner/test_harness.rs:90:5: replace cargo_test_path -> String with String::new()
+src/test_runner/test_harness.rs:90:5: replace cargo_test_path -> String with "xyzzy".into()
+src/test_runner/test_reporting.rs:104:5: replace generate_coverage_report -> Result<()> with Ok(())
+src/test_runner/test_reporting.rs:109:23: replace || with && in generate_coverage_report
+src/test_runner/test_reporting.rs:109:26: delete ! in generate_coverage_report
+src/test_runner/interpreted.rs:104:80: replace && with || in run_interpreted
+src/test_runner/interpreted.rs:104:60: replace && with || in run_interpreted
+src/test_runner/interpreted.rs:104:50: replace == with != in run_interpreted
+src/test_runner/interpreted.rs:104:70: replace == with != in run_interpreted
+src/test_runner/interpreted.rs:104:83: delete ! in run_interpreted
+src/test_runner/interpreted.rs:133:43: replace > with < in run_interpreted
+src/test_runner/interpreted.rs:149:5: replace report_skipped with ()
+#
+# 837 mutants that only tests outside the acceptance filters of scripts/mutants.sh notice.
+src/bin/wj_cli_cmds.rs:63:12: delete ! in cmd_doctor
+src/bin/wj_cli_cmds.rs:729:5: replace exit_if_doctests_failed with ()
+src/bin/wj_cli_cmds.rs:729:15: replace > with < in exit_if_doctests_failed
+src/bin/wj_cli_cmds.rs:801:17: replace || with && in run_mode
+src/bin/wj_cli_cmds.rs:827:54: replace == with != in output_of
+src/linter/mod.rs:24:5: replace lint_text -> Option<Vec<LintDiagnostic>> with None
+src/linter/mod.rs:24:5: replace lint_text -> Option<Vec<LintDiagnostic>> with Some(vec![])
+src/linter/mod.rs:164:9: replace Linter<'ast>::lint_function with ()
+src/linter/mod.rs:179:9: replace Linter<'ast>::lint_owned_but_not_returned with ()
+src/linter/mod.rs:188:16: delete ! in Linter<'ast>::lint_owned_but_not_returned
+src/linter/mod.rs:194:16: delete ! in Linter<'ast>::lint_owned_but_not_returned
+src/linter/mod.rs:261:9: replace Linter<'ast>::parameter_is_returned -> bool with true
+src/linter/mod.rs:299:9: replace Linter<'ast>::into_diagnostics -> Vec<LintDiagnostic> with vec![]
+src/test_runner/mod.rs:36:5: replace run_tests -> Result<()> with Ok(())
+src/test_runner/mod.rs:85:19: replace == with != in run_tests_with_options
+src/test_runner/mod.rs:280:8: delete ! in run_tests_with_options
+src/test_runner/mod.rs:487:5: replace test_thread_args -> Vec<String> with vec![]
+src/test_runner/mod.rs:487:5: replace test_thread_args -> Vec<String> with vec![String::new()]
+src/test_runner/mod.rs:487:5: replace test_thread_args -> Vec<String> with vec!["xyzzy".into()]
+src/linter/clone_use.rs:15:5: replace receiver_is_used_again -> bool with false
+src/linter/clone_use.rs:25:13: replace && with || in receiver_is_used_again
+src/linter/clone_use.rs:24:13: replace && with || in receiver_is_used_again
+src/linter/clone_use.rs:23:13: replace && with || in receiver_is_used_again
+src/linter/clone_use.rs:20:13: replace && with || in receiver_is_used_again
+src/linter/clone_use.rs:19:40: replace <= with > in receiver_is_used_again
+src/linter/clone_use.rs:20:31: replace <= with > in receiver_is_used_again
+src/linter/clone_use.rs:22:34: replace == with != in receiver_is_used_again
+src/linter/clone_use.rs:22:23: replace + with - in receiver_is_used_again
+src/linter/clone_use.rs:22:23: replace + with * in receiver_is_used_again
+src/linter/clone_use.rs:24:34: replace == with != in receiver_is_used_again
+src/linter/clone_use.rs:24:23: replace + with - in receiver_is_used_again
+src/linter/clone_use.rs:25:34: replace == with != in receiver_is_used_again
+src/linter/clone_use.rs:25:23: replace + with - in receiver_is_used_again
+src/linter/clone_use.rs:29:17: replace && with || in receiver_is_used_again
+src/linter/clone_use.rs:29:13: replace > with == in receiver_is_used_again
+src/linter/clone_use.rs:29:13: replace > with < in receiver_is_used_again
+src/linter/clone_use.rs:29:13: replace > with >= in receiver_is_used_again
+src/linter/clone_use.rs:29:41: replace == with != in receiver_is_used_again
+src/linter/clone_use.rs:29:30: replace - with + in receiver_is_used_again
+src/linter/clone_use.rs:29:30: replace - with / in receiver_is_used_again
+src/linter/clone_use.rs:34:9: delete match arm Token::Ident(s) in receiver_is_used_again
+src/linter/clone_use.rs:35:9: delete match arm Token::InterpolatedString(parts) in receiver_is_used_again
+src/linter/clone_use.rs:43:14: replace == with != in receiver_is_used_again
+src/linter/clone_use.rs:47:13: delete match arm Token::Fn in receiver_is_used_again
+src/linter/clone_use.rs:48:13: delete match arm Token::For | Token::While | Token::Loop in receiver_is_used_again
+src/linter/clone_use.rs:49:13: delete match arm Token::Semicolon in receiver_is_used_again
+src/linter/clone_use.rs:53:13: delete match arm Token::LBrace in receiver_is_used_again
+src/linter/clone_use.rs:92:73: replace && with || in receiver_is_used_again
+src/linter/clone_use.rs:94:12: delete ! in receiver_is_used_again
+src/linter/clone_use.rs:102:5: replace has_word -> bool with false
+src/linter/clone_use.rs:102:47: replace && with || in has_word
+src/linter/clone_use.rs:102:26: delete ! in has_word
+src/linter/clone_use.rs:102:52: replace != with == in has_word
+src/linter/dollar_escape.rs:21:21: replace match guard b.get(i + 1) == Some(&b'/') with true in find
+src/linter/dollar_escape.rs:33:22: replace match guard b.get(i + 2) == Some(&b'\'') || (b.get(i + 1) == Some(&b'\\') && b.get(i + 3) == Some(&b'\'')) with true in find
+src/linter/dollar_escape.rs:21:34: replace == with != in find
+src/linter/dollar_escape.rs:21:29: replace + with - in find
+src/linter/dollar_escape.rs:21:29: replace + with * in find
+src/linter/dollar_escape.rs:27:19: replace += with -= in find
+src/linter/dollar_escape.rs:27:19: replace += with *= in find
+src/linter/dollar_escape.rs:28:29: replace < with <= in find
+src/linter/dollar_escape.rs:28:25: replace + with - in find
+src/linter/dollar_escape.rs:28:25: replace + with * in find
+src/linter/dollar_escape.rs:28:49: replace == with != in find
+src/linter/dollar_escape.rs:31:19: replace += with -= in find
+src/linter/dollar_escape.rs:31:19: replace += with *= in find
+src/linter/dollar_escape.rs:33:84: replace && with || in find
+src/linter/dollar_escape.rs:33:68: replace == with != in find
+src/linter/dollar_escape.rs:33:63: replace + with - in find
+src/linter/dollar_escape.rs:33:63: replace + with * in find
+src/linter/dollar_escape.rs:33:100: replace == with != in find
+src/linter/dollar_escape.rs:33:95: replace + with - in find
+src/linter/dollar_escape.rs:33:95: replace + with * in find
+src/linter/dollar_escape.rs:34:38: replace == with != in find
+src/linter/dollar_escape.rs:34:33: replace + with - in find
+src/linter/dollar_escape.rs:34:33: replace + with * in find
+src/linter/dollar_escape.rs:39:25: replace < with <= in find
+src/linter/dollar_escape.rs:42:33: replace match guard depth == 0 && b.get(i + 1) == Some(&b'$') with true in find
+src/linter/dollar_escape.rs:48:33: replace match guard depth == 0 && b.get(i + 1) == Some(&b'{') with true in find
+src/linter/dollar_escape.rs:48:33: replace match guard depth == 0 && b.get(i + 1) == Some(&b'{') with false in find
+src/linter/dollar_escape.rs:54:33: replace match guard depth == 0 with true in find
+src/linter/dollar_escape.rs:54:33: replace match guard depth == 0 with false in find
+src/linter/dollar_escape.rs:42:44: replace && with || in find
+src/linter/dollar_escape.rs:42:55: replace + with * in find
+src/linter/dollar_escape.rs:48:39: replace == with != in find
+src/linter/dollar_escape.rs:48:60: replace == with != in find
+src/linter/dollar_escape.rs:48:55: replace + with - in find
+src/linter/dollar_escape.rs:48:55: replace + with * in find
+src/linter/dollar_escape.rs:59:19: replace += with *= in find
+src/linter/rust_leakage.rs:76:9: replace RustLeakageLinter<'ast>::clone_may_be_needed -> bool with false
+src/linter/rust_leakage.rs:240:40: replace == with != in RustLeakageLinter<'ast>::check_explicit_ownership
+src/linter/missing_value.rs:41:9: delete match arm Statement::If{then_block, else_block, ..} in no_value
+src/linter/missing_value.rs:45:9: delete match arm Statement::Expression{expr, ..} in no_value
+src/linter/missing_value.rs:56:5: replace unit_expression -> Option<String> with None
+src/linter/mixed_int_width.rs:25:13: delete match arm "int" | "i64" in width
+src/linter/mixed_int_width.rs:82:13: delete match arm Statement::Assignment{target, value, compound_op, location} in Walker::stmt
+src/linter/redundant_as_str.rs:47:22: replace match guard b.get(i + 2) == Some(&b'\'') || (b.get(i + 1) == Some(&b'\\') && b.get(i + 3) == Some(&b'\'')) with true in find
+src/linter/redundant_as_str.rs:16:29: replace + with - in find
+src/linter/redundant_as_str.rs:22:19: replace += with -= in find
+src/linter/redundant_as_str.rs:22:19: replace += with *= in find
+src/linter/redundant_as_str.rs:23:29: replace < with <= in find
+src/linter/redundant_as_str.rs:23:25: replace + with - in find
+src/linter/redundant_as_str.rs:23:25: replace + with * in find
+src/linter/redundant_as_str.rs:26:19: replace += with -= in find
+src/linter/redundant_as_str.rs:31:25: replace < with <= in find
+src/linter/redundant_as_str.rs:38:33: replace match guard depth > 0 with false in find
+src/linter/redundant_as_str.rs:39:33: replace match guard depth > 0 with true in find
+src/linter/redundant_as_str.rs:34:44: replace && with || in find
+src/linter/redundant_as_str.rs:38:39: replace > with == in find
+src/linter/redundant_as_str.rs:38:39: replace > with < in find
+src/linter/redundant_as_str.rs:38:52: replace += with -= in find
+src/linter/redundant_as_str.rs:38:52: replace += with *= in find
+src/linter/redundant_as_str.rs:39:39: replace > with >= in find
+src/linter/redundant_as_str.rs:47:84: replace && with || in find
+src/linter/redundant_as_str.rs:47:95: replace + with - in find
+src/linter/redundant_as_str.rs:72:36: replace + with - in fix
+src/linter/redundant_as_str.rs:72:36: replace + with * in fix
+src/linter/trailing_return.rs:22:9: delete match arm Some(Statement::If{then_block, else_block:Some(else_block), ..}) in collect_block
+src/linter/trailing_return.rs:63:53: replace || with && in fix_source
+src/linter/trailing_return.rs:63:20: replace || with && in fix_source
+src/linter/trait_receiver.rs:35:59: replace && with || in collect
+src/cli/add.rs:72:40: replace || with && in build_spec
+src/cli/agent_files.rs:47:23: replace match guard e.kind() == std::io::ErrorKind::NotFound with true in install
+src/cli/agent_files.rs:50:25: replace match guard meta.file_type().is_symlink() with false in install
+src/cli/agent_wrap.rs:42:19: delete ! in Budget<W>::line
+src/cli/agent_wrap.rs:72:31: replace > with >= in Budget<W>::finish
+src/cli/agent_wrap.rs:100:9: replace <impl Write for Budget<W>>::flush -> std::io::Result<()> with Ok(())
+src/cli/agent_wrap.rs:138:5: replace run_hint -> Option<String> with None
+src/cli/agent_wrap.rs:138:5: replace run_hint -> Option<String> with Some(String::new())
+src/cli/agent_wrap.rs:138:5: replace run_hint -> Option<String> with Some("xyzzy".into())
+src/cli/agent_wrap.rs:138:37: delete ! in run_hint
+src/cli/agent_wrap.rs:140:22: replace && with || in run_hint
+src/cli/agent_wrap.rs:140:11: replace == with != in run_hint
+src/cli/agent_wrap.rs:140:30: replace == with != in run_hint
+src/cli/agent_wrap.rs:153:66: replace && with || in agent_mode
+src/cli/agent_wrap.rs:167:81: replace && with || in plan
+src/cli/agent_wrap.rs:167:89: replace > with < in plan
+src/cli/agent_wrap.rs:167:109: replace == with != in plan
+src/cli/agent_wrap.rs:167:104: replace - with + in plan
+src/cli/agent_wrap.rs:167:104: replace - with / in plan
+src/cli/agent_wrap.rs:169:40: replace || with && in plan
+src/cli/build.rs:112:20: delete ! in execute
+src/cli/build.rs:169:13: delete match arm "wasm" | "webassembly" in execute
+src/cli/build.rs:174:21: delete field target from struct CodegenConfig expression in execute
+src/cli/build.rs:218:51: delete ! in execute
+src/cli/build.rs:251:31: replace match guard status.success() with false in execute
+src/cli/build.rs:329:9: delete match arm Target::TypeScript in build_portable
+src/cli/build.rs:422:5: replace check_with_cargo -> Result<()> with Ok(())
+src/cli/build.rs:429:20: replace > with == in check_with_cargo
+src/cli/build.rs:429:20: replace > with < in check_with_cargo
+src/cli/build.rs:429:20: replace > with >= in check_with_cargo
+src/cli/build.rs:447:24: replace > with == in check_with_cargo
+src/cli/build.rs:447:24: replace > with < in check_with_cargo
+src/cli/build.rs:447:24: replace > with >= in check_with_cargo
+src/cli/build.rs:628:5: replace load_source_maps_quiet -> Result<crate::source_map::SourceMap> with Ok(Default::default())
+src/cli/build.rs:632:5: replace load_source_maps_with -> Result<crate::source_map::SourceMap> with Ok(Default::default())
+src/cli/build.rs:642:58: replace == with != in load_source_maps_with
+src/cli/build.rs:646:28: delete ! in load_source_maps_with
+src/cli/build.rs:696:5: replace colorize_diagnostic -> String with String::new()
+src/cli/build.rs:696:5: replace colorize_diagnostic -> String with "xyzzy".into()
+src/cli/build_caps.rs:53:16: replace += with -= in prepare_for
+src/cli/build_caps.rs:53:16: replace += with *= in prepare_for
+src/cli/build_caps.rs:59:16: replace += with -= in prepare_for
+src/cli/build_caps.rs:59:16: replace += with *= in prepare_for
+src/cli/build_caps.rs:61:15: replace > with < in prepare_for
+src/cli/build_json.rs:88:5: replace map_cargo_failure_in -> Vec<Diagnostic> with vec![]
+src/cli/build_json.rs:94:29: replace == with != in map_cargo_failure_in
+src/cli/cache_gc.rs:19:5: replace configured_gib -> Result<Option<u64>, String> with Ok(None)
+src/cli/cache_gc.rs:19:5: replace configured_gib -> Result<Option<u64>, String> with Ok(Some(1))
+src/cli/cache_gc.rs:27:5: replace budget -> Result<(u64, bool), String> with Ok((1, true))
+src/cli/cache_gc.rs:27:5: replace budget -> Result<(u64, bool), String> with Ok((1, false))
+src/cli/cache_gc.rs:40:5: replace on_invocation -> Option<machine::Lease> with None
+src/cli/cache_gc.rs:228:9: delete field dry_run from struct GcOptions expression in execute_gc
+src/cli/clean.rs:25:17: replace += with -= in execute
+src/cli/clean.rs:25:17: replace += with *= in execute
+src/cli/clean.rs:29:17: replace += with *= in execute
+src/cli/clean.rs:67:80: replace * with +
+src/cli/clean.rs:67:80: replace * with /
+src/cli/clean.rs:67:75: replace * with +
+src/cli/clean.rs:67:75: replace * with /
+src/cli/clean.rs:70:5: replace is_stale -> bool with true
+src/cli/clean.rs:70:5: replace is_stale -> bool with false
+src/cli/clean.rs:74:32: replace > with == in is_stale
+src/cli/clean.rs:74:32: replace > with < in is_stale
+src/cli/clean.rs:78:5: replace clean_temp_artifacts -> Result<u64> with Ok(0)
+src/cli/clean.rs:82:33: replace && with || in clean_temp_artifacts
+src/cli/clean.rs:91:15: replace += with -= in clean_temp_artifacts
+src/cli/clean.rs:91:15: replace += with *= in clean_temp_artifacts
+src/cli/clean.rs:100:96: replace && with || in clean_temp_artifacts
+src/cli/clean.rs:100:71: replace && with || in clean_temp_artifacts
+src/cli/clean.rs:116:27: replace += with -= in clean_temp_artifacts
+src/cli/clean.rs:116:27: replace += with *= in clean_temp_artifacts
+src/cli/clean.rs:148:17: replace > with >= in clean_local_target
+src/cli/clean_generated.rs:14:5: replace tracked_files -> usize with 0
+src/cli/clean_generated.rs:16:18: replace match guard o.status.success() with false in tracked_files
+src/cli/clean_generated.rs:16:79: delete ! in tracked_files
+src/cli/clean_generated.rs:22:5: replace size -> u64 with 0
+src/cli/clean_generated.rs:22:5: replace size -> u64 with 1
+src/cli/clean_generated.rs:28:5: replace project_root -> PathBuf with Default::default()
+src/cli/clean_generated.rs:42:20: replace > with < in run
+src/cli/code_mode.rs:51:5: replace execute -> Response with Default::default()
+src/cli/code_mode.rs:69:88: replace == with != in execute
+src/cli/code_mode.rs:69:130: delete ! in execute
+src/cli/code_mode.rs:69:150: replace && with || in execute
+src/cli/code_mode.rs:69:145: replace == with != in execute
+src/cli/code_mode.rs:70:12: delete ! in execute
+src/cli/code_mode.rs:73:31: delete field exit from struct Response expression in execute
+src/cli/code_mode.rs:73:40: delete field diagnostics from struct Response expression in execute
+src/cli/code_mode.rs:82:5: replace run_checked -> Response with Default::default()
+src/cli/code_mode.rs:154:9: replace Policy::plan -> Result<Request, String> with Ok(Default::default())
+src/cli/code_mode.rs:155:16: delete ! in Policy::plan
+src/cli/code_mode.rs:161:62: replace == with != in Policy::plan
+src/cli/crate_host_build.rs:23:5: replace fnv with ()
+src/cli/crate_host_build.rs:31:5: replace crates_root -> PathBuf with Default::default()
+src/cli/crate_host_build.rs:36:5: replace names_crate -> bool with true
+src/cli/crate_host_build.rs:36:5: replace names_crate -> bool with false
+src/cli/crate_host_build.rs:38:44: replace || with && in names_crate
+src/cli/crate_host_build.rs:44:5: replace signatures -> (Vec<CrateFnSig>, Vec<String>) with (vec![], vec![])
+src/cli/crate_host_build.rs:44:5: replace signatures -> (Vec<CrateFnSig>, Vec<String>) with (vec![], vec![String::new()])
+src/cli/crate_host_build.rs:44:5: replace signatures -> (Vec<CrateFnSig>, Vec<String>) with (vec![], vec!["xyzzy".into()])
+src/cli/crate_host_build.rs:48:12: delete ! in signatures
+src/cli/crate_host_build.rs:48:38: delete ! in signatures
+src/cli/crate_host_build.rs:53:63: delete field self_ty from struct Opaque expression in signatures
+src/cli/crate_host_build.rs:73:5: replace dependency_lines -> (Vec<String>, Vec<String>) with (vec![], vec![])
+src/cli/crate_host_build.rs:73:5: replace dependency_lines -> (Vec<String>, Vec<String>) with (vec![], vec![String::new()])
+src/cli/crate_host_build.rs:73:5: replace dependency_lines -> (Vec<String>, Vec<String>) with (vec![], vec!["xyzzy".into()])
+src/cli/crate_host_build.rs:73:5: replace dependency_lines -> (Vec<String>, Vec<String>) with (vec![String::new()], vec![])
+src/cli/crate_host_build.rs:73:5: replace dependency_lines -> (Vec<String>, Vec<String>) with (vec![String::new()], vec![String::new()])
+src/cli/crate_host_build.rs:73:5: replace dependency_lines -> (Vec<String>, Vec<String>) with (vec![String::new()], vec!["xyzzy".into()])
+src/cli/crate_host_build.rs:73:5: replace dependency_lines -> (Vec<String>, Vec<String>) with (vec!["xyzzy".into()], vec![])
+src/cli/crate_host_build.rs:73:5: replace dependency_lines -> (Vec<String>, Vec<String>) with (vec!["xyzzy".into()], vec![String::new()])
+src/cli/crate_host_build.rs:73:5: replace dependency_lines -> (Vec<String>, Vec<String>) with (vec!["xyzzy".into()], vec!["xyzzy".into()])
+src/cli/crate_host_build.rs:90:5: replace exe_name -> &'static str with ""
+src/cli/crate_host_build.rs:90:5: replace exe_name -> &'static str with "xyzzy"
+src/cli/crate_host_build.rs:126:8: delete ! in ensure
+src/cli/crate_host_build.rs:133:24: replace && with || in ensure
+src/cli/crate_host_build.rs:195:8: delete ! in ensure
+src/cli/crate_host_build.rs:195:33: delete ! in ensure
+src/cli/crate_host_build.rs:204:5: replace project_texts -> Vec<String> with vec![]
+src/cli/crate_host_build.rs:204:5: replace project_texts -> Vec<String> with vec![String::new()]
+src/cli/crate_host_build.rs:204:5: replace project_texts -> Vec<String> with vec!["xyzzy".into()]
+src/cli/crate_host_build.rs:205:9: replace project_texts::walk with ()
+src/cli/crate_host_build.rs:210:26: replace < with == in project_texts::walk
+src/cli/crate_host_build.rs:210:26: replace < with > in project_texts::walk
+src/cli/crate_host_build.rs:210:33: delete ! in project_texts::walk
+src/cli/crate_host_build.rs:210:59: delete ! in project_texts::walk
+src/cli/crate_host_build.rs:242:5: replace host_for_repl -> Result<Option<CrateHost>, String> with Ok(None)
+src/cli/dep_gens.rs:17:5: replace build_all -> Result<()> with Ok(())
+src/cli/dep_gens.rs:36:5: replace build_steps -> Result<()> with Ok(())
+src/cli/dep_gens.rs:46:27: replace && with || in build_steps
+src/cli/dep_gens.rs:46:30: delete ! in build_steps
+src/cli/dep_gens.rs:70:13: replace && with || in build_steps
+src/cli/dep_gens.rs:69:13: replace && with || in build_steps
+src/cli/dep_gens.rs:68:13: replace && with || in build_steps
+src/cli/dep_gens.rs:67:13: replace && with || in build_steps
+src/cli/dep_gens.rs:67:16: delete ! in build_steps
+src/cli/dep_gens.rs:68:51: replace == with != in build_steps
+src/cli/dep_gens.rs:71:12: delete ! in build_steps
+src/cli/dep_gens.rs:98:5: replace source_inputs_hash -> String with String::new()
+src/cli/dep_gens.rs:98:5: replace source_inputs_hash -> String with "xyzzy".into()
+src/cli/dep_gens.rs:112:5: replace dependency_inputs_hash -> String with String::new()
+src/cli/dep_gens.rs:112:5: replace dependency_inputs_hash -> String with "xyzzy".into()
+src/cli/dep_gens.rs:127:5: replace hash_sources with ()
+src/cli/dep_gens.rs:129:9: replace hash_sources::files with ()
+src/cli/dep_gens.rs:169:5: replace links_generated_crates -> bool with false
+src/cli/economics.rs:43:21: replace < with <= in token_count
+src/cli/economics.rs:52:21: replace < with <= in token_count
+src/cli/economics.rs:67:133: replace + with - in ceremony
+src/cli/economics.rs:67:101: replace + with - in ceremony
+src/cli/economics.rs:67:101: replace + with * in ceremony
+src/cli/economics.rs:67:84: replace + with - in ceremony
+src/cli/economics.rs:67:84: replace + with * in ceremony
+src/cli/economics.rs:67:65: replace + with - in ceremony
+src/cli/economics.rs:67:29: replace + with - in ceremony
+src/cli/economics.rs:67:29: replace + with * in ceremony
+src/cli/economics.rs:67:19: replace + with - in ceremony
+src/cli/economics.rs:67:19: replace + with * in ceremony
+src/cli/economics.rs:67:9: replace + with - in ceremony
+src/cli/errors.rs:40:54: replace += with -= in render
+src/cli/eval.rs:37:5: replace nanos -> u128 with 0
+src/cli/eval.rs:37:5: replace nanos -> u128 with 1
+src/cli/eval.rs:50:5: replace remove with ()
+src/cli/eval.rs:128:9: delete ! in is_expression
+src/cli/eval.rs:130:50: replace && with || in is_expression
+src/cli/fix.rs:241:43: replace == with != in add_missing_reexports
+src/cli/fix.rs:345:48: replace + with - in execute
+src/cli/fmt.rs:118:5: replace options_for_dir -> FormatOptions with Default::default()
+src/cli/host_build.rs:22:25: delete ! in rust_sources
+src/cli/host_build.rs:26:16: delete ! in rust_sources
+src/cli/host_build.rs:41:5: replace cache_root -> PathBuf with Default::default()
+src/cli/host_build.rs:45:5: replace dylib_name -> String with String::new()
+src/cli/host_build.rs:45:5: replace dylib_name -> String with "xyzzy".into()
+src/cli/host_build.rs:56:5: replace rust_dependency_lines -> Vec<String> with vec!["xyzzy".into()]
+src/cli/host_build.rs:75:5: replace ensure -> Result<PathBuf, String> with Ok(Default::default())
+src/cli/host_build.rs:103:24: delete ! in ensure
+src/cli/host_build.rs:128:8: delete ! in ensure
+src/cli/host_build.rs:128:33: delete ! in ensure
+src/cli/mcp_bind.rs:175:5: replace key_literal -> String with String::new()
+src/cli/mcp_bind.rs:175:5: replace key_literal -> String with "xyzzy".into()
+src/cli/mcp_bind.rs:181:5: replace encode -> (String, String) with (String::new(), String::new())
+src/cli/mcp_bind.rs:181:5: replace encode -> (String, String) with (String::new(), "xyzzy".into())
+src/cli/mcp_bind.rs:181:5: replace encode -> (String, String) with ("xyzzy".into(), String::new())
+src/cli/mcp_bind.rs:181:5: replace encode -> (String, String) with ("xyzzy".into(), "xyzzy".into())
+src/cli/mcp_bind.rs:239:5: replace doc_lines with ()
+src/cli/mcp_bind.rs:287:5: replace generate -> Result<String, String> with Ok(String::new())
+src/cli/mcp_bind.rs:287:5: replace generate -> Result<String, String> with Ok("xyzzy".into())
+src/cli/mcp_bind.rs:299:63: replace == with != in generate_only
+src/cli/mcp_bind.rs:349:13: delete match arm Some(Ty::Named(n)) in generate_only
+src/cli/new.rs:122:5: replace init_git_repo -> Result<(), String> with Ok(())
+src/cli/optimize.rs:70:5: replace clones -> usize with 0
+src/cli/optimize.rs:70:5: replace clones -> usize with 1
+src/cli/run.rs:203:53: replace == with != in build_quietly
+src/cli/run.rs:226:21: delete ! in build_quietly
+src/cli/run.rs:231:30: replace == with != in build_quietly
+src/cli/run.rs:276:5: replace is_cache_note -> bool with true
+src/cli/run.rs:297:42: replace && with || in compile_or_report
+src/cli/run.rs:298:8: delete ! in compile_or_report
+src/cli/run.rs:298:26: delete ! in compile_or_report
+src/cli/run_dev.rs:160:8: delete ! in host_bridge
+src/cli/run_dev.rs:209:57: replace == with != in build_input
+src/cli/run_dev.rs:212:16: replace && with || in build_input
+src/cli/run_dev.rs:212:62: replace == with != in build_input
+src/cli/run_dev.rs:215:33: replace && with || in build_input
+src/cli/run_dev.rs:215:51: replace != with == in build_input
+src/cli/run_exe.rs:72:21: replace match guard cfg!(target_os = "macos") with true in RunExe::command
+src/cli/run_exe.rs:87:9: replace <impl Drop for RunExe>::drop with ()
+src/cli/run_exe.rs:101:23: replace match guard e.kind() == std::io::ErrorKind::AlreadyExists with true in own_dir
+src/cli/run_exe.rs:101:23: replace match guard e.kind() == std::io::ErrorKind::AlreadyExists with false in own_dir
+src/cli/run_exe.rs:101:32: replace == with != in own_dir
+src/cli/run_exe.rs:101:74: replace += with *= in own_dir
+src/cli/run_exe.rs:109:5: replace remove_finished with ()
+src/cli/run_exe.rs:112:12: delete ! in remove_finished
+src/cli/run_exe.rs:123:119: replace == with != in program
+src/cli/run_exe.rs:133:5: replace library_dirs -> Vec<PathBuf> with vec![]
+src/cli/run_exe.rs:133:5: replace library_dirs -> Vec<PathBuf> with vec![Default::default()]
+src/cli/self_install.rs:78:15: replace == with != in install_compiler_binary
+src/cli/self_install.rs:143:5: replace install_stdlib -> Result<()> with Ok(())
+src/cli/self_install.rs:171:5: replace find_repo_root -> Option<PathBuf> with None
+src/cli/self_install.rs:171:5: replace find_repo_root -> Option<PathBuf> with Some(Default::default())
+src/cli/self_install.rs:173:44: replace && with || in find_repo_root
+src/cli/speculate.rs:19:5: replace skip_reason -> Option<String> with None
+src/cli/speculate.rs:19:5: replace skip_reason -> Option<String> with Some(String::new())
+src/cli/speculate.rs:19:5: replace skip_reason -> Option<String> with Some("xyzzy".into())
+src/cli/speculate.rs:23:12: delete ! in skip_reason
+src/cli/speculate.rs:31:41: replace >= with < in skip_reason
+src/cli/speculate.rs:38:5: replace pid_file -> PathBuf with Default::default()
+src/cli/speculate.rs:43:5: replace running -> Option<u32> with None
+src/cli/speculate.rs:43:5: replace running -> Option<u32> with Some(0)
+src/cli/speculate.rs:43:5: replace running -> Option<u32> with Some(1)
+src/cli/speculate.rs:48:5: replace alive -> bool with true
+src/cli/speculate.rs:48:5: replace alive -> bool with false
+src/cli/speculate.rs:54:5: replace load_average -> Option<f64> with None
+src/cli/speculate.rs:54:5: replace load_average -> Option<f64> with Some(0.0)
+src/cli/speculate.rs:54:5: replace load_average -> Option<f64> with Some(1.0)
+src/cli/speculate.rs:54:5: replace load_average -> Option<f64> with Some(-1.0)
+src/cli/speculate.rs:57:8: replace >= with < in load_average
+src/cli/stdin_diagnostics.rs:14:5: replace agent_layout -> bool with true
+src/cli/stdin_diagnostics.rs:14:5: replace agent_layout -> bool with false
+src/cli/stdin_diagnostics.rs:16:24: replace == with != in agent_layout
+src/cli/stdin_diagnostics.rs:19:86: replace == with != in agent_layout
+src/cli/stdin_diagnostics.rs:23:5: replace after_level -> Option<&str> with None
+src/cli/stdin_diagnostics.rs:23:5: replace after_level -> Option<&str> with Some("")
+src/cli/stdin_diagnostics.rs:23:5: replace after_level -> Option<&str> with Some("xyzzy")
+src/cli/stdin_diagnostics.rs:28:5: replace is_short -> bool with true
+src/cli/stdin_diagnostics.rs:28:5: replace is_short -> bool with false
+src/cli/stdin_diagnostics.rs:28:100: replace && with || in is_short
+src/cli/stdin_diagnostics.rs:28:83: delete ! in is_short
+src/cli/stdin_diagnostics.rs:33:5: replace is_snippet_head -> bool with true
+src/cli/stdin_diagnostics.rs:33:5: replace is_snippet_head -> bool with false
+src/cli/stdin_diagnostics.rs:38:5: replace is_block_head -> bool with true
+src/cli/stdin_diagnostics.rs:38:5: replace is_block_head -> bool with false
+src/cli/stdin_diagnostics.rs:38:91: replace && with || in is_block_head
+src/cli/stdin_diagnostics.rs:38:68: replace && with || in is_block_head
+src/cli/stdin_diagnostics.rs:38:36: replace || with && in is_block_head
+src/cli/stdin_diagnostics.rs:43:5: replace is_agent_line -> bool with true
+src/cli/stdin_diagnostics.rs:43:5: replace is_agent_line -> bool with false
+src/cli/stdin_diagnostics.rs:45:42: replace && with || in is_agent_line
+src/cli/stdin_diagnostics.rs:45:28: delete ! in is_agent_line
+src/cli/stdin_diagnostics.rs:47:28: replace && with || in is_agent_line
+src/cli/stdin_diagnostics.rs:47:15: replace && with || in is_agent_line
+src/cli/stdin_diagnostics.rs:47:59: replace || with && in is_agent_line
+src/cli/stdin_diagnostics.rs:51:5: replace is_run_note -> bool with true
+src/cli/stdin_diagnostics.rs:51:5: replace is_run_note -> bool with false
+src/cli/stdin_diagnostics.rs:89:12: delete ! in split
+src/cli/stdin_diagnostics.rs:91:19: delete ! in split
+src/cli/stdin_diagnostics.rs:96:15: delete ! in split
+src/cli/stdin_diagnostics.rs:98:15: delete ! in split
+src/cli/stdin_diagnostics.rs:100:15: delete ! in split
+src/cli/stdin_text.rs:47:13: delete match arm b't' in unescape
+src/cli/stdin_text.rs:48:13: delete match arm b'r' in unescape
+src/cli/stdin_text.rs:49:13: delete match arm b'\\' | b'\'' | b'"' in unescape
+src/cli/stdin_text.rs:58:13: delete match arm b'0'..= b'7' in unescape
+src/cli/stdin_text.rs:59:41: replace - with + in unescape
+src/cli/stdin_text.rs:59:41: replace - with / in unescape
+src/cli/stdin_text.rs:61:29: replace && with || in unescape
+src/cli/stdin_text.rs:61:25: replace < with == in unescape
+src/cli/stdin_text.rs:61:25: replace < with > in unescape
+src/cli/stdin_text.rs:61:25: replace < with <= in unescape
+src/cli/stdin_text.rs:62:31: replace + with - in unescape
+src/cli/stdin_text.rs:62:31: replace + with * in unescape
+src/cli/stdin_text.rs:62:27: replace * with + in unescape
+src/cli/stdin_text.rs:62:27: replace * with / in unescape
+src/cli/stdin_text.rs:62:48: replace - with + in unescape
+src/cli/stdin_text.rs:62:48: replace - with / in unescape
+src/cli/stdin_text.rs:63:23: replace += with -= in unescape
+src/cli/stdin_text.rs:63:23: replace += with *= in unescape
+src/cli/stdin_text.rs:64:23: replace += with -= in unescape
+src/cli/stdin_text.rs:64:23: replace += with *= in unescape
+src/cli/stdin_text.rs:66:22: replace > with == in unescape
+src/cli/stdin_text.rs:66:22: replace > with < in unescape
+src/cli/stdin_text.rs:66:22: replace > with >= in unescape
+src/cli/stdin_text.rs:85:19: replace += with *= in unescape
+src/cli/stdin_text.rs:85:28: replace + with - in unescape
+src/cli/stdin_text.rs:85:28: replace + with * in unescape
+src/cli/stdin_text.rs:104:28: replace + with - in take
+src/cli/stdin_text.rs:104:28: replace + with * in take
+src/cli/stdin_text.rs:106:22: replace + with - in take
+src/cli/stdin_text.rs:106:22: replace + with * in take
+src/cli/stdin_text.rs:118:42: replace < with <= in take_all
+src/cli/stdin_text.rs:118:38: replace + with - in take_all
+src/cli/stdin_text.rs:118:38: replace + with * in take_all
+src/cli/stdin_text.rs:123:14: replace < with == in take_all
+src/cli/stdin_text.rs:123:14: replace < with > in take_all
+src/cli/stdin_text.rs:126:19: replace += with -= in take_all
+src/cli/stdin_text.rs:126:19: replace += with *= in take_all
+src/cli/stdin_text.rs:138:5: replace count -> usize with 0
+src/cli/stdin_text.rs:138:5: replace count -> usize with 1
+src/cli/stdin_text.rs:178:5: replace is_compiled_run -> bool with false
+src/cli/stdin_text.rs:178:42: replace == with != in is_compiled_run
+src/cli/stdin_text.rs:180:36: replace == with != in is_compiled_run
+src/cli/stdin_text.rs:180:87: replace || with && in is_compiled_run
+src/cli/stdin_text.rs:185:5: replace run_compiled_set -> i32 with 0
+src/cli/stdin_text.rs:185:5: replace run_compiled_set -> i32 with 1
+src/cli/stdin_text.rs:185:5: replace run_compiled_set -> i32 with -1
+src/cli/stdin_text.rs:203:5: replace compiled_inputs -> Option<Vec<Vec<u8>>> with None
+src/cli/stdin_text.rs:203:5: replace compiled_inputs -> Option<Vec<Vec<u8>>> with Some(vec![vec![]])
+src/cli/stdin_text.rs:203:5: replace compiled_inputs -> Option<Vec<Vec<u8>>> with Some(vec![vec![0]])
+src/cli/stdin_text.rs:203:5: replace compiled_inputs -> Option<Vec<Vec<u8>>> with Some(vec![vec![1]])
+src/cli/stdin_text.rs:203:90: delete ! in compiled_inputs
+src/cli/stdin_text.rs:214:5: replace each_input -> i32 with 0
+src/cli/stdin_text.rs:214:5: replace each_input -> i32 with 1
+src/cli/stdin_text.rs:214:5: replace each_input -> i32 with -1
+src/cli/stdin_text.rs:227:35: replace != with == in each_input
+src/cli/stdin_text.rs:240:14: replace == with != in each_input_diagnosed_once
+src/cli/stdin_text.rs:286:5: replace feed -> i32 with 0
+src/cli/stdin_text.rs:286:5: replace feed -> i32 with 1
+src/cli/stdin_text.rs:286:5: replace feed -> i32 with -1
+src/cli/tmp_janitor.rs:22:5: replace pid_candidates -> Vec<u32> with vec![]
+src/cli/tmp_janitor.rs:22:5: replace pid_candidates -> Vec<u32> with vec![0]
+src/cli/tmp_janitor.rs:22:5: replace pid_candidates -> Vec<u32> with vec![1]
+src/cli/tmp_janitor.rs:23:48: replace && with || in pid_candidates
+src/cli/tmp_janitor.rs:32:5: replace pid_alive -> bool with true
+src/cli/tmp_janitor.rs:32:5: replace pid_alive -> bool with false
+src/cli/tmp_janitor.rs:33:12: replace || with && in pid_alive
+src/cli/tmp_janitor.rs:33:7: replace == with != in pid_alive
+src/cli/tmp_janitor.rs:33:62: replace == with != in pid_alive
+src/cli/tmp_janitor.rs:63:5: replace is_candidate -> bool with true
+src/cli/tmp_janitor.rs:63:5: replace is_candidate -> bool with false
+src/cli/tmp_janitor.rs:66:9: replace && with || in is_candidate
+src/cli/tmp_janitor.rs:65:9: replace && with || in is_candidate
+src/cli/tmp_janitor.rs:64:9: replace && with || in is_candidate
+src/cli/tmp_janitor.rs:64:17: replace != with == in is_candidate
+src/cli/tmp_janitor.rs:65:16: replace > with == in is_candidate
+src/cli/tmp_janitor.rs:65:16: replace > with < in is_candidate
+src/cli/tmp_janitor.rs:65:16: replace > with >= in is_candidate
+src/cli/tmp_janitor.rs:66:12: delete ! in is_candidate
+src/cli/tmp_janitor.rs:71:5: replace scan -> Vec<Stale> with vec![]
+src/cli/tmp_janitor.rs:75:12: delete ! in scan
+src/cli/tmp_janitor.rs:88:5: replace scan_default -> Vec<Stale> with vec![]
+src/cli/tmp_janitor.rs:88:70: replace * with + in scan_default
+src/cli/tmp_janitor.rs:88:70: replace * with / in scan_default
+src/cli/tmp_janitor.rs:93:5: replace doctor_note -> Option<String> with None
+src/cli/tmp_janitor.rs:93:5: replace doctor_note -> Option<String> with Some(String::new())
+src/cli/tmp_janitor.rs:93:5: replace doctor_note -> Option<String> with Some("xyzzy".into())
+src/cli/tmp_janitor.rs:128:31: replace += with -= in run
+src/cli/tmp_janitor.rs:128:31: replace += with *= in run
+src/cli/update.rs:24:5: replace execute -> Result<()> with Ok(())
+src/cli/update.rs:54:37: replace > with == in execute
+src/cli/update.rs:54:37: replace > with < in execute
+src/cli/update.rs:54:37: replace > with >= in execute
+src/cli/update.rs:105:8: delete ! in get_latest_release
+src/cli/update.rs:117:5: replace is_newer_version -> bool with true
+src/cli/update.rs:117:5: replace is_newer_version -> bool with false
+src/cli/update.rs:124:14: replace > with == in is_newer_version
+src/cli/update.rs:124:14: replace > with < in is_newer_version
+src/cli/update.rs:124:14: replace > with >= in is_newer_version
+src/cli/update.rs:126:21: replace < with == in is_newer_version
+src/cli/update.rs:126:21: replace < with > in is_newer_version
+src/cli/update.rs:126:21: replace < with <= in is_newer_version
+src/cli/update.rs:132:24: replace > with == in is_newer_version
+src/cli/update.rs:132:24: replace > with < in is_newer_version
+src/cli/update.rs:132:24: replace > with >= in is_newer_version
+src/cli/update.rs:136:5: replace install_update -> Result<()> with Ok(())
+src/cli/update.rs:143:8: delete ! in install_update
+src/cli/verdict.rs:44:5: replace key -> String with String::new()
+src/cli/verdict.rs:44:5: replace key -> String with "xyzzy".into()
+src/cli/verdict.rs:60:5: replace program_key -> Option<String> with None
+src/cli/verdict.rs:60:5: replace program_key -> Option<String> with Some(String::new())
+src/cli/verdict.rs:60:5: replace program_key -> Option<String> with Some("xyzzy".into())
+src/cli/verdict.rs:65:5: replace dir -> PathBuf with Default::default()
+src/cli/verdict.rs:69:5: replace load_from -> Option<Verdict> with None
+src/cli/verdict.rs:71:25: replace && with || in load_from
+src/cli/verdict.rs:71:15: replace == with != in load_from
+src/cli/verdict.rs:71:34: replace == with != in load_from
+src/cli/verdict.rs:77:5: replace store_in with ()
+src/cli/verdict.rs:84:5: replace record with ()
+src/cli/verdict.rs:88:5: replace record_in with ()
+src/cli/verdict.rs:95:5: replace record_cargo_json with ()
+src/cli/verdict.rs:103:5: replace cargo_json_outcome -> Option<Outcome> with None
+src/cli/verdict.rs:109:55: replace && with || in cargo_json_outcome
+src/cli/verdict.rs:109:33: replace == with != in cargo_json_outcome
+src/cli/verdict.rs:109:80: replace == with != in cargo_json_outcome
+src/cli/verdict.rs:116:21: delete ! in cargo_json_outcome
+src/cli/verdict.rs:123:5: replace lookup -> Option<Verdict> with None
+src/cli/verdict.rs:127:5: replace lookup_in -> Option<Verdict> with None
+src/cli/verdict.rs:132:5: replace summary -> String with String::new()
+src/cli/verdict.rs:132:5: replace summary -> String with "xyzzy".into()
+src/cli/verdict.rs:139:5: replace footer -> Option<String> with None
+src/cli/verdict.rs:139:5: replace footer -> Option<String> with Some(String::new())
+src/cli/verdict.rs:139:5: replace footer -> Option<String> with Some("xyzzy".into())
+src/cli/verdict.rs:142:32: replace == with != in footer
+src/cli/verify.rs:24:5: replace rerun_blockers -> Result<(), Vec<String>> with Ok(())
+src/cli/verify.rs:30:50: replace && with || in rerun_blockers
+src/cli/verify.rs:30:28: replace == with != in rerun_blockers
+src/cli/verify.rs:31:45: delete ! in rerun_blockers
+src/cli/verify.rs:33:16: delete ! in rerun_blockers
+src/cli/verify.rs:50:5: replace first_difference -> Option<(usize, String, String)> with None
+src/cli/verify.rs:50:5: replace first_difference -> Option<(usize, String, String)> with Some((0, String::new(), String::new()))
+src/cli/verify.rs:50:5: replace first_difference -> Option<(usize, String, String)> with Some((0, String::new(), "xyzzy".into()))
+src/cli/verify.rs:50:5: replace first_difference -> Option<(usize, String, String)> with Some((0, "xyzzy".into(), String::new()))
+src/cli/verify.rs:50:5: replace first_difference -> Option<(usize, String, String)> with Some((0, "xyzzy".into(), "xyzzy".into()))
+src/cli/verify.rs:50:5: replace first_difference -> Option<(usize, String, String)> with Some((1, String::new(), String::new()))
+src/cli/verify.rs:50:5: replace first_difference -> Option<(usize, String, String)> with Some((1, String::new(), "xyzzy".into()))
+src/cli/verify.rs:50:5: replace first_difference -> Option<(usize, String, String)> with Some((1, "xyzzy".into(), String::new()))
+src/cli/verify.rs:50:5: replace first_difference -> Option<(usize, String, String)> with Some((1, "xyzzy".into(), "xyzzy".into()))
+src/cli/verify.rs:51:53: replace != with == in first_difference
+src/cli/verify.rs:52:12: replace + with - in first_difference
+src/cli/verify.rs:52:12: replace + with * in first_difference
+src/cli/verify.rs:92:20: replace != with == in execute
+src/cli/verify.rs:127:31: replace != with == in execute
+src/cli/verify.rs:193:5: replace capture_stdin -> Vec<u8> with vec![]
+src/cli/verify.rs:193:5: replace capture_stdin -> Vec<u8> with vec![0]
+src/cli/verify.rs:193:5: replace capture_stdin -> Vec<u8> with vec![1]
+src/cli/verify.rs:198:5: replace capture_from -> Vec<u8> with vec![]
+src/cli/verify.rs:198:5: replace capture_from -> Vec<u8> with vec![0]
+src/cli/verify.rs:198:5: replace capture_from -> Vec<u8> with vec![1]
+src/cli/verify.rs:218:13: delete match arm Ok(Msg::Done(buf)) in capture_from
+src/cli/verify.rs:230:5: replace refused -> bool with false
+src/cli/verify.rs:263:5: replace feed_stdin with ()
+src/cli/watch.rs:19:5: replace snapshot -> BTreeMap<PathBuf, (SystemTime, u64)> with BTreeMap::new()
+src/cli/watch.rs:21:9: replace snapshot::walk with ()
+src/cli/watch.rs:26:43: replace && with || in snapshot::walk
+src/cli/watch.rs:26:20: delete ! in snapshot::walk
+src/cli/watch.rs:26:46: delete ! in snapshot::walk
+src/cli/watch.rs:29:87: replace || with && in snapshot::walk
+src/cli/watch.rs:29:66: replace || with && in snapshot::walk
+src/cli/watch.rs:29:45: replace || with && in snapshot::walk
+src/cli/watch.rs:29:53: replace == with != in snapshot::walk
+src/cli/watch.rs:29:74: replace == with != in snapshot::walk
+src/cli/watch.rs:42:5: replace changed -> Vec<PathBuf> with vec![]
+src/cli/watch.rs:42:5: replace changed -> Vec<PathBuf> with vec![Default::default()]
+src/cli/watch.rs:42:66: replace != with == in changed
+src/cli/watch.rs:43:34: delete ! in changed
+src/cli/watch.rs:49:5: replace watch_root -> PathBuf with Default::default()
+src/cli/watch.rs:62:5: replace spawn -> Option<Child> with None
+src/cli/watch.rs:75:5: replace watch -> i32 with 0
+src/cli/watch.rs:75:5: replace watch -> i32 with 1
+src/cli/watch.rs:75:5: replace watch -> i32 with -1
+src/cli/watch.rs:95:54: replace >= with < in watch
+src/cli/watch.rs:111:14: replace += with -= in watch
+src/cli/watch.rs:111:14: replace += with *= in watch
+src/cli/widths_gate.rs:71:31: delete ! in predicted_widths_with
+src/cli/widths_gate.rs:111:5: replace built_in_process -> Option<Built> with None
+src/cli/widths_gate.rs:138:5: replace built_in_process_by -> Option<Built> with None
+src/cli/widths_gate.rs:150:5: replace built_via_child -> Option<Built> with None
+src/cli/widths_gate.rs:150:5: replace built_via_child -> Option<Built> with Some(Default::default())
+src/cli/widths_gate.rs:151:125: replace == with != in built_via_child
+src/cli/widths_gate.rs:168:8: delete ! in built_via_child
+src/cli/widths_gate.rs:181:5: replace quiet_attempt -> Option<T> with None
+src/cli/widths_gate.rs:193:5: replace caught_quietly -> Result<Option<T>, String> with Ok(None)
+src/test_runner/def_hash.rs:10:5: replace fn_hash -> String with String::new()
+src/test_runner/def_hash.rs:10:5: replace fn_hash -> String with "xyzzy".into()
+src/test_runner/def_hash.rs:17:5: replace item_hash -> String with String::new()
+src/test_runner/def_hash.rs:17:5: replace item_hash -> String with "xyzzy".into()
+src/test_runner/def_hash.rs:19:9: delete match arm Item::Function{decl, ..} in item_hash
+src/test_runner/def_hash.rs:20:9: delete match arm Item::Struct{decl, ..} in item_hash
+src/test_runner/def_hash.rs:24:9: delete match arm Item::Enum{decl, ..} in item_hash
+src/test_runner/def_hash.rs:28:9: delete match arm Item::Trait{decl, ..} in item_hash
+src/test_runner/def_hash.rs:32:9: delete match arm Item::Impl{block, ..} in item_hash
+src/test_runner/def_hash.rs:36:9: delete match arm Item::Macro{doc_comment, ..} in item_hash
+src/test_runner/def_hash.rs:43:5: replace digest -> String with String::new()
+src/test_runner/def_hash.rs:43:5: replace digest -> String with "xyzzy".into()
+src/test_runner/layout_detect.rs:17:5: replace find_project_root -> std::io::Result<PathBuf> with Ok(Default::default())
+src/test_runner/layout_detect.rs:24:37: replace || with && in find_project_root
+src/test_runner/layout_detect.rs:44:5: replace apply_inferred_test_options with ()
+src/test_runner/layout_detect.rs:50:5: replace load_wj_config -> Option<WjConfig> with None
+src/test_runner/layout_detect.rs:50:5: replace load_wj_config -> Option<WjConfig> with Some(Default::default())
+src/test_runner/layout_detect.rs:62:5: replace infer_runtime_path_dep with ()
+src/test_runner/layout_detect.rs:81:12: delete ! in infer_runtime_path_dep
+src/test_runner/layout_detect.rs:91:5: replace dependency_path -> Option<String> with None
+src/test_runner/layout_detect.rs:91:5: replace dependency_path -> Option<String> with Some(String::new())
+src/test_runner/layout_detect.rs:91:5: replace dependency_path -> Option<String> with Some("xyzzy".into())
+src/test_runner/layout_detect.rs:92:9: delete match arm DependencySpec::Detailed{path:Some(p), ..} in dependency_path
+src/test_runner/layout_detect.rs:98:5: replace resolve_path -> PathBuf with Default::default()
+src/test_runner/layout_detect.rs:110:5: replace infer_dogfood_build_layout with ()
+src/test_runner/layout_detect.rs:115:8: delete ! in infer_dogfood_build_layout
+src/test_runner/layout_detect.rs:136:8: delete ! in infer_dogfood_build_layout
+src/test_runner/layout_detect.rs:141:38: replace || with && in infer_dogfood_build_layout
+src/test_runner/layout_detect.rs:141:18: replace == with != in infer_dogfood_build_layout
+src/test_runner/layout_detect.rs:146:8: delete ! in infer_dogfood_build_layout
+src/test_runner/layout_detect.rs:152:5: replace dir_has_wj_sources -> bool with true
+src/test_runner/layout_detect.rs:152:5: replace dir_has_wj_sources -> bool with false
+src/test_runner/layout_detect.rs:154:68: replace == with != in dir_has_wj_sources
+src/test_runner/layout_detect.rs:159:5: replace read_toml_lib_path -> Option<String> with None
+src/test_runner/layout_detect.rs:159:5: replace read_toml_lib_path -> Option<String> with Some("xyzzy".into())
+src/test_runner/layout_detect.rs:164:25: replace + with - in read_toml_lib_path
+src/test_runner/layout_detect.rs:164:25: replace + with * in read_toml_lib_path
+src/test_runner/layout_detect.rs:178:5: replace infer_module_file with ()
+src/test_runner/options.rs:75:9: replace TestRunOptions::from_legacy -> Self with Default::default()
+src/test_runner/options.rs:76:13: delete field path from struct Self expression in TestRunOptions::from_legacy
+src/test_runner/options.rs:77:13: delete field filter from struct Self expression in TestRunOptions::from_legacy
+src/test_runner/options.rs:78:13: delete field nocapture from struct Self expression in TestRunOptions::from_legacy
+src/test_runner/options.rs:79:13: delete field parallel from struct Self expression in TestRunOptions::from_legacy
+src/test_runner/options.rs:80:13: delete field json from struct Self expression in TestRunOptions::from_legacy
+src/test_runner/reach.rs:41:13: replace || with && in Reached::is_named
+src/test_runner/reach.rs:42:43: replace && with || in Reached::is_named
+src/test_runner/reach.rs:78:13: delete match arm '<' in matching_close
+src/test_runner/reach.rs:80:13: delete match arm '>' in matching_close
+src/test_runner/reach.rs:79:20: replace match guard depth == 0 with true in matching_close
+src/test_runner/reach.rs:78:26: replace += with -= in matching_close
+src/test_runner/reach.rs:78:26: replace += with *= in matching_close
+src/test_runner/reach.rs:80:26: replace -= with += in matching_close
+src/test_runner/reach.rs:80:26: replace -= with /= in matching_close
+src/test_runner/reach.rs:93:13: delete match arm '>' in top_level_as
+src/test_runner/reach.rs:92:26: replace += with -= in top_level_as
+src/test_runner/reach.rs:216:39: replace - with + in group_by_program
+src/test_runner/reach.rs:216:39: replace - with / in group_by_program
+src/test_runner/reach.rs:564:9: replace Uses<'_, '_>::body_use with ()
+src/test_runner/reach.rs:570:24: delete ! in Uses<'_, '_>::body_use
+src/test_runner/reach.rs:587:46: replace |= with &= in Uses<'_, '_>::body_use
+src/test_runner/reach.rs:587:79: replace != with == in Uses<'_, '_>::body_use
+src/test_runner/reach.rs:598:9: replace Uses<'_, '_>::glob_items with ()
+src/test_runner/reach.rs:632:68: replace - with + in Uses<'_, '_>::value
+src/test_runner/reach.rs:637:9: replace Uses<'_, '_>::type_name with ()
+src/test_runner/reach.rs:652:9: replace <impl Visitor for Uses<'_, '_>>::stmt with ()
+src/test_runner/test_api.rs:12:5: replace discover_specs -> Result<Vec<TestSpec>> with Ok(vec![])
+src/test_runner/test_discovery.rs:47:9: replace Discovery::all_tests -> Vec<TestFunction> with vec![]
+src/test_runner/test_discovery.rs:52:9: replace Discovery::error_summary_opt -> Option<String> with None
+src/test_runner/test_discovery.rs:57:9: replace Discovery::error_summary -> String with String::new()
+src/test_runner/test_discovery.rs:57:9: replace Discovery::error_summary -> String with "xyzzy".into()
+src/test_runner/test_discovery.rs:82:26: replace match guard tests.is_empty() with false in discover
+src/test_runner/test_discovery.rs:106:8: delete ! in scan_file
+src/test_runner/test_discovery.rs:106:23: delete ! in scan_file
+src/test_runner/test_discovery.rs:106:52: delete ! in scan_file
+src/test_runner/test_discovery.rs:129:5: replace assign_module_names -> Vec<String> with vec![]
+src/test_runner/test_discovery.rs:129:5: replace assign_module_names -> Vec<String> with vec![String::new()]
+src/test_runner/test_discovery.rs:129:5: replace assign_module_names -> Vec<String> with vec!["xyzzy".into()]
+src/test_runner/test_discovery.rs:132:45: replace += with -= in assign_module_names
+src/test_runner/test_discovery.rs:132:45: replace += with *= in assign_module_names
+src/test_runner/test_discovery.rs:138:27: replace == with != in assign_module_names
+src/test_runner/test_discovery.rs:155:5: replace reserve_module_name -> String with String::new()
+src/test_runner/test_discovery.rs:155:5: replace reserve_module_name -> String with "xyzzy".into()
+src/test_runner/test_discovery.rs:156:9: delete match arm "lib" | "self" | "super" | "crate" | "mod" in reserve_module_name
+src/test_runner/test_discovery.rs:162:5: replace sanitize_ident -> String with String::new()
+src/test_runner/test_discovery.rs:162:5: replace sanitize_ident -> String with "xyzzy".into()
+src/test_runner/test_discovery.rs:164:47: replace || with && in sanitize_ident
+src/test_runner/test_discovery.rs:164:52: replace == with != in sanitize_ident
+src/test_runner/test_execution.rs:20:5: replace rewrite_test_crate_imports -> String with String::new()
+src/test_runner/test_execution.rs:20:5: replace rewrite_test_crate_imports -> String with "xyzzy".into()
+src/test_runner/test_execution.rs:30:5: replace rewrite_crate_qualified_paths -> String with String::new()
+src/test_runner/test_execution.rs:30:5: replace rewrite_crate_qualified_paths -> String with "xyzzy".into()
+src/test_runner/test_execution.rs:36:26: delete ! in rewrite_crate_qualified_paths
+src/test_runner/test_execution.rs:36:86: replace || with && in rewrite_crate_qualified_paths
+src/test_runner/test_execution.rs:36:74: replace || with && in rewrite_crate_qualified_paths
+src/test_runner/test_execution.rs:36:79: replace == with != in rewrite_crate_qualified_paths
+src/test_runner/test_execution.rs:36:91: replace == with != in rewrite_crate_qualified_paths
+src/test_runner/test_execution.rs:37:93: replace || with && in rewrite_crate_qualified_paths
+src/test_runner/test_execution.rs:37:99: replace == with != in rewrite_crate_qualified_paths
+src/test_runner/test_execution.rs:38:46: replace && with || in rewrite_crate_qualified_paths
+src/test_runner/test_execution.rs:38:23: replace && with || in rewrite_crate_qualified_paths
+src/test_runner/test_execution.rs:38:26: delete ! in rewrite_crate_qualified_paths
+src/test_runner/test_execution.rs:38:49: delete ! in rewrite_crate_qualified_paths
+src/test_runner/test_execution.rs:52:5: replace directory_has_wj_sources -> bool with false
+src/test_runner/test_execution.rs:62:54: replace == with != in directory_has_wj_sources
+src/test_runner/test_execution.rs:71:5: replace read_cargo_lib_name -> Option<String> with None
+src/test_runner/test_execution.rs:71:5: replace read_cargo_lib_name -> Option<String> with Some(String::new())
+src/test_runner/test_execution.rs:71:5: replace read_cargo_lib_name -> Option<String> with Some("xyzzy".into())
+src/test_runner/test_execution.rs:73:74: replace + with - in read_cargo_lib_name
+src/test_runner/test_execution.rs:73:74: replace + with * in read_cargo_lib_name
+src/test_runner/test_execution.rs:73:62: replace + with - in read_cargo_lib_name
+src/test_runner/test_execution.rs:73:62: replace + with * in read_cargo_lib_name
+src/test_runner/test_execution.rs:75:41: replace + with - in read_cargo_lib_name
+src/test_runner/test_execution.rs:75:41: replace + with * in read_cargo_lib_name
+src/test_runner/test_execution.rs:80:5: replace read_cargo_package_name -> Option<String> with Some(String::new())
+src/test_runner/test_execution.rs:80:5: replace read_cargo_package_name -> Option<String> with Some("xyzzy".into())
+src/test_runner/test_execution.rs:82:74: replace + with - in read_cargo_package_name
+src/test_runner/test_execution.rs:82:74: replace + with * in read_cargo_package_name
+src/test_runner/test_execution.rs:82:62: replace + with * in read_cargo_package_name
+src/test_runner/test_execution.rs:84:41: replace + with - in read_cargo_package_name
+src/test_runner/test_execution.rs:84:41: replace + with * in read_cargo_package_name
+src/test_runner/test_execution.rs:88:5: replace resolve_dependency_path -> PathBuf with Default::default()
+src/test_runner/test_execution.rs:107:5: replace resolve_prebuilt_library -> Result<Option<LibraryDependency>> with Ok(None)
+src/test_runner/test_execution.rs:107:5: replace resolve_prebuilt_library -> Result<Option<LibraryDependency>> with Ok(Some(Default::default()))
+src/test_runner/test_execution.rs:116:8: delete ! in resolve_prebuilt_library
+src/test_runner/test_execution.rs:219:5: replace format_dependency_line -> String with String::new()
+src/test_runner/test_execution.rs:219:5: replace format_dependency_line -> String with "xyzzy".into()
+src/test_runner/test_execution.rs:268:5: replace insert_dependency_line with ()
+src/test_runner/test_execution.rs:272:30: replace + with - in insert_dependency_line
+src/test_runner/test_execution.rs:272:30: replace + with * in insert_dependency_line
+src/test_runner/test_execution.rs:274:41: replace + with - in insert_dependency_line
+src/test_runner/test_execution.rs:274:41: replace + with * in insert_dependency_line
+src/test_runner/test_execution.rs:293:5: replace windjammer_runtime_path_from_cargo_toml -> Option<PathBuf> with Some(Default::default())
+src/test_runner/test_execution.rs:296:32: replace + with * in windjammer_runtime_path_from_cargo_toml
+src/test_runner/test_execution.rs:298:44: replace + with - in windjammer_runtime_path_from_cargo_toml
+src/test_runner/test_execution.rs:298:44: replace + with * in windjammer_runtime_path_from_cargo_toml
+src/test_runner/test_execution.rs:299:51: replace + with - in windjammer_runtime_path_from_cargo_toml
+src/test_runner/test_execution.rs:299:51: replace + with * in windjammer_runtime_path_from_cargo_toml
+src/test_runner/test_execution.rs:312:5: replace library_name -> String with String::new()
+src/test_runner/test_execution.rs:314:16: delete ! in library_name
+src/test_runner/test_execution.rs:331:5: replace fresh_library_output_dir -> Result<PathBuf> with Ok(Default::default())
+src/test_runner/test_execution.rs:357:5: replace detect_and_compile_library -> Result<Option<(String, String, PathBuf, PathBuf)>> with Ok(None)
+src/test_runner/test_execution.rs:357:5: replace detect_and_compile_library -> Result<Option<(String, String, PathBuf, PathBuf)>> with Ok(Some((String::new(), String::new(), Default::default(), Default::default())))
+src/test_runner/test_execution.rs:357:5: replace detect_and_compile_library -> Result<Option<(String, String, PathBuf, PathBuf)>> with Ok(Some((String::new(), "xyzzy".into(), Default::default(), Default::default())))
+src/test_runner/test_execution.rs:357:5: replace detect_and_compile_library -> Result<Option<(String, String, PathBuf, PathBuf)>> with Ok(Some(("xyzzy".into(), String::new(), Default::default(), Default::default())))
+src/test_runner/test_execution.rs:357:5: replace detect_and_compile_library -> Result<Option<(String, String, PathBuf, PathBuf)>> with Ok(Some(("xyzzy".into(), "xyzzy".into(), Default::default(), Default::default())))
+src/test_runner/test_execution.rs:383:8: delete ! in detect_and_compile_library
+src/test_runner/test_execution.rs:383:29: delete ! in detect_and_compile_library
+src/test_runner/test_execution.rs:388:8: delete ! in detect_and_compile_library
+src/test_runner/test_execution.rs:462:73: replace + with - in detect_and_compile_library
+src/test_runner/test_execution.rs:462:73: replace + with * in detect_and_compile_library
+src/test_runner/test_execution.rs:462:60: replace + with - in detect_and_compile_library
+src/test_runner/test_execution.rs:462:60: replace + with * in detect_and_compile_library
+src/test_runner/test_execution.rs:464:67: replace + with - in detect_and_compile_library
+src/test_runner/test_execution.rs:464:67: replace + with * in detect_and_compile_library
+src/test_runner/test_execution.rs:476:73: replace + with - in detect_and_compile_library
+src/test_runner/test_execution.rs:476:60: replace + with - in detect_and_compile_library
+src/test_runner/test_execution.rs:476:60: replace + with * in detect_and_compile_library
+src/test_runner/test_execution.rs:478:67: replace + with - in detect_and_compile_library
+src/test_runner/test_execution.rs:478:67: replace + with * in detect_and_compile_library
+src/test_runner/test_execution.rs:603:16: delete ! in detect_and_compile_library
+src/test_runner/test_execution.rs:909:5: replace path_to_toml_string -> String with String::new()
+src/test_runner/test_execution.rs:909:5: replace path_to_toml_string -> String with "xyzzy".into()
+src/test_runner/test_execution.rs:924:5: replace compile_test_module -> Result<PathBuf> with Ok(Default::default())
+src/test_runner/test_execution.rs:949:5: replace reached_project_modules -> Result<Vec<String>> with Ok(vec![String::new()])
+src/test_runner/test_execution.rs:949:5: replace reached_project_modules -> Result<Vec<String>> with Ok(vec!["xyzzy".into()])
+src/test_runner/test_execution.rs:959:60: replace || with && in reached_project_modules
+src/test_runner/test_execution.rs:968:5: replace graph_module_name -> Option<String> with None
+src/test_runner/test_execution.rs:968:5: replace graph_module_name -> Option<String> with Some(String::new())
+src/test_runner/test_execution.rs:968:5: replace graph_module_name -> Option<String> with Some("xyzzy".into())
+src/test_runner/test_execution.rs:969:13: replace == with != in graph_module_name
+src/test_runner/test_execution.rs:978:5: replace locate_compiled_test -> PathBuf with Default::default()
+src/test_runner/test_execution.rs:1010:5: replace test_crate_import_dependency_lines -> Vec<String> with vec![]
+src/test_runner/test_execution.rs:1010:5: replace test_crate_import_dependency_lines -> Vec<String> with vec![String::new()]
+src/test_runner/test_execution.rs:1010:5: replace test_crate_import_dependency_lines -> Vec<String> with vec!["xyzzy".into()]
+src/test_runner/test_execution.rs:1025:66: delete ! in test_crate_import_dependency_lines
+src/test_runner/test_execution.rs:1025:88: replace || with && in test_crate_import_dependency_lines
+src/test_runner/test_execution.rs:1025:93: replace == with != in test_crate_import_dependency_lines
+src/test_runner/test_execution.rs:1028:16: delete ! in test_crate_import_dependency_lines
+src/test_runner/test_execution.rs:1040:45: replace || with && in test_crate_import_dependency_lines
+src/test_runner/test_execution.rs:1040:58: replace == with != in test_crate_import_dependency_lines
+src/test_runner/test_execution.rs:1043:17: replace == with != in test_crate_import_dependency_lines
+src/test_runner/test_execution.rs:1047:87: replace == with != in test_crate_import_dependency_lines
+src/test_runner/test_execution.rs:1052:87: replace == with != in test_crate_import_dependency_lines
+src/test_runner/test_execution.rs:1067:5: replace generate_test_harness -> Result<()> with Ok(())
+src/test_runner/test_execution.rs:1086:16: delete ! in generate_test_harness
+src/test_runner/test_execution.rs:1135:12: delete ! in generate_test_harness
+src/test_runner/test_extraction.rs:50:5: replace runnable_assoc_test -> bool with false
+src/test_runner/test_extraction.rs:50:64: replace && with || in runnable_assoc_test
+src/test_runner/test_extraction.rs:84:13: delete match arm Item::Mod{name, items, ..} in collect
+src/test_runner/test_extraction.rs:75:41: replace match guard mod_path.is_empty() with true in collect
+src/test_runner/test_extraction.rs:75:41: replace match guard mod_path.is_empty() with false in collect
+src/test_runner/test_harness.rs:30:5: replace mark_tests -> String with String::new()
+src/test_runner/test_harness.rs:30:5: replace mark_tests -> String with "xyzzy".into()
+src/test_runner/test_harness.rs:34:13: delete match arm TestScope::Assoc(ty) in mark_tests
+src/test_runner/test_harness.rs:47:5: replace enter_body -> String with String::new()
+src/test_runner/test_harness.rs:47:5: replace enter_body -> String with "xyzzy".into()
+src/test_runner/test_harness.rs:53:37: replace + with - in enter_body
+src/test_runner/test_harness.rs:53:37: replace + with * in enter_body
+src/test_runner/test_harness.rs:53:30: replace + with - in enter_body
+src/test_runner/test_harness.rs:53:30: replace + with * in enter_body
+src/test_runner/test_harness.rs:62:5: replace mark_free_function -> String with String::new()
+src/test_runner/test_harness.rs:62:5: replace mark_free_function -> String with "xyzzy".into()
+src/test_runner/test_harness.rs:76:5: replace preceded_by_test_attribute -> bool with true
+src/test_runner/test_harness.rs:76:5: replace preceded_by_test_attribute -> bool with false
+src/test_runner/test_harness.rs:78:14: replace == with != in preceded_by_test_attribute
+src/test_runner/test_harness.rs:81:12: delete ! in preceded_by_test_attribute
+src/test_runner/test_harness.rs:81:27: replace || with && in preceded_by_test_attribute
+src/test_runner/test_harness.rs:98:5: replace assoc_wrapper -> String with String::new()
+src/test_runner/test_harness.rs:98:5: replace assoc_wrapper -> String with "xyzzy".into()
+src/test_runner/test_harness.rs:103:5: replace render_harness_lib_rs -> String with String::new()
+src/test_runner/test_harness.rs:103:5: replace render_harness_lib_rs -> String with "xyzzy".into()
+src/test_runner/test_reporting.rs:23:5: replace check_selected_ran -> Result<(), String> with Ok(())
+src/test_runner/test_reporting.rs:23:47: replace + with - in check_selected_ran
+src/test_runner/test_reporting.rs:23:47: replace + with * in check_selected_ran
+src/test_runner/test_reporting.rs:23:30: replace + with - in check_selected_ran
+src/test_runner/test_reporting.rs:23:30: replace + with * in check_selected_ran
+src/test_runner/test_reporting.rs:24:12: replace == with != in check_selected_ran
+src/test_runner/test_reporting.rs:29:21: delete ! in check_selected_ran
+src/test_runner/test_reporting.rs:44:5: replace parse_test_output -> TestResults with Default::default()
+src/test_runner/test_reporting.rs:52:13: replace && with || in parse_test_output
+src/test_runner/test_reporting.rs:54:17: replace || with && in parse_test_output
+src/test_runner/test_reporting.rs:53:17: replace || with && in parse_test_output
+src/test_runner/test_reporting.rs:57:33: replace && with || in parse_test_output
+src/test_runner/test_reporting.rs:57:28: replace >= with < in parse_test_output
+src/test_runner/test_reporting.rs:57:45: replace == with != in parse_test_output
+src/test_runner/test_reporting.rs:79:39: replace && with || in parse_test_output
+src/test_runner/test_reporting.rs:79:25: replace == with != in parse_test_output
+src/test_runner/test_reporting.rs:79:44: replace > with == in parse_test_output
+src/test_runner/test_reporting.rs:79:44: replace > with < in parse_test_output
+src/test_runner/test_reporting.rs:79:44: replace > with >= in parse_test_output
+src/test_runner/test_reporting.rs:80:44: replace - with + in parse_test_output
+src/test_runner/test_reporting.rs:80:44: replace - with / in parse_test_output
+src/test_runner/test_reporting.rs:81:40: replace += with -= in parse_test_output
+src/test_runner/test_reporting.rs:81:40: replace += with *= in parse_test_output
+src/test_runner/test_reporting.rs:84:39: replace && with || in parse_test_output
+src/test_runner/test_reporting.rs:84:25: replace == with != in parse_test_output
+src/test_runner/test_reporting.rs:84:44: replace > with == in parse_test_output
+src/test_runner/test_reporting.rs:84:44: replace > with < in parse_test_output
+src/test_runner/test_reporting.rs:84:44: replace > with >= in parse_test_output
+src/test_runner/test_reporting.rs:85:44: replace - with + in parse_test_output
+src/test_runner/test_reporting.rs:85:44: replace - with / in parse_test_output
+src/test_runner/test_reporting.rs:86:40: replace += with -= in parse_test_output
+src/test_runner/test_reporting.rs:86:40: replace += with *= in parse_test_output
+src/test_runner/test_reporting.rs:89:40: replace && with || in parse_test_output
+src/test_runner/test_reporting.rs:89:25: replace == with != in parse_test_output
+src/test_runner/test_reporting.rs:89:45: replace > with == in parse_test_output
+src/test_runner/test_reporting.rs:89:45: replace > with < in parse_test_output
+src/test_runner/test_reporting.rs:89:45: replace > with >= in parse_test_output
+src/test_runner/test_reporting.rs:90:44: replace - with + in parse_test_output
+src/test_runner/test_reporting.rs:90:44: replace - with / in parse_test_output
+src/test_runner/test_reporting.rs:91:41: replace += with -= in parse_test_output
+src/test_runner/test_reporting.rs:91:41: replace += with *= in parse_test_output
+src/test_runner/util.rs:8:5: replace path_to_toml_string -> String with String::new()
+src/test_runner/util.rs:8:5: replace path_to_toml_string -> String with "xyzzy".into()
+src/test_runner/interpreted.rs:28:17: delete match arm TestScope::InlineMod(p) in specs_for
+src/test_runner/interpreted.rs:32:17: delete match arm TestScope::Assoc(ty) in specs_for
+src/test_runner/interpreted.rs:159:36: replace != with == in finish

@@ -132,6 +132,14 @@ pub struct Parser {
     pub(crate) span_log: std::cell::RefCell<Option<crate::parser::span_log::SpanLog>>,
 }
 
+/// The text of a `Token::Invalid`, located at the problem itself.
+pub(crate) fn lexical_error(message: &str, at: &crate::lexer::TokenWithLocation) -> String {
+    format!(
+        "Lexical error: {} (at line {}, column {})",
+        message, at.src_line, at.src_column
+    )
+}
+
 impl Parser {
     /// Index of the next unconsumed token (tests use it to check a parse consumed its input).
     pub fn token_position(&self) -> usize {
@@ -251,10 +259,7 @@ impl Parser {
         self.tokens
             .iter()
             .filter_map(|t| match &t.token {
-                Token::Invalid(m) => Some(format!(
-                    "Lexical error: {} (at line {}, column {})",
-                    m, t.src_line, t.src_column
-                )),
+                Token::Invalid(m) => Some(lexical_error(m, t)),
                 _ => None,
             })
             .collect()

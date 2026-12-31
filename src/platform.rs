@@ -23,6 +23,25 @@ pub const fn is_wasm32() -> bool {
     false
 }
 
+// ---- clock port ---------------------------------------------------------------------------------------------
+
+/// The clock port: origin of the monotonic clock, shared by the interpreter and the checker. The browser host
+/// (wasm32, ADR-0034) has no clock and always runs with deterministic time, so its epoch is never read.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type Epoch = std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Copy)]
+pub(crate) struct Epoch;
+#[cfg(target_arch = "wasm32")]
+impl Epoch {
+    pub(crate) fn now() -> Epoch {
+        Epoch
+    }
+    pub(crate) fn elapsed(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+}
+
 // ---- peak resident memory ---------------------------------------------------------------------------------------
 
 /// Peak resident set size of this process in bytes (0 when unknown). `ru_maxrss` is bytes on macOS.

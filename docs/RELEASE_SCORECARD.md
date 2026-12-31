@@ -15,14 +15,14 @@ a file older than the age limit shows STALE. Neither is green. The weekly routin
 <!-- scorecard:begin definition -->
 | # | Criterion | Rule | Unit | Source |
 |---|---|---|---|---|
-| 1 | `known_test_failures`: Known failing tests (ledger lines) | green <= 0, amber <= 40 | tests | file .config/known-test-failures.txt |
+| 1 | `known_test_failures`: Known failing tests (ledger lines) | green <= 0, amber <= 40 | tests | file .config/known-test-failures.d |
 | 1 | `drift_ledger`: Interpreter/compiled drift ledger lines | green <= 0, amber <= 20 | lines | file tests/drift_corpus/known_divergences.txt |
 | 1 | `rustc_rejects`: Golden programs rustc rejects | green <= 0, amber <= 25 | programs | file tests/golden/rustc_rejects.txt |
 | 1 | `friction_events_open`: Open agent-friction events | green <= 0, amber <= 5 | events | file docs/generated/measured.json |
 | 1 | `friction_over_ratchet`: Agent-cost measures worse than their ratchet | green <= 0, amber <= 0 | measures | file bench/agent-dx/friction/ratchet.json |
 | 1 | `width_owners`: D-WIDTH-OWNERS findings (recorded baseline) | green <= 0, amber <= 20 | findings | file tests/golden/explain_counts.txt |
 | 1 | `width_owners_over_ratchet`: D-WIDTH-OWNERS live count above its ratchet | green <= 0, amber <= 0 | findings | results explain-counts.json |
-| 1 | `heuristic_surface`: Heuristic surface (name matches, arm names, fallback/legacy) | green <= 0, amber <= 0 | sites | file docs/heuristic-allowlist.toml |
+| 1 | `heuristic_surface`: Heuristic surface (name matches, arm names, fallback/legacy) | green <= 0, amber <= 0 | sites | file docs/heuristic-allowlist.d |
 | 1 | `heuristic_published_gap`: Heuristic total published in the burn-down differs from the allow-list | green <= 0, amber <= 0 | sites | file docs/spec/convergence-burndown.md |
 | 1 | `ownership_conflicts`: Ownership design-conflict tests ledgered (open) | green <= 0, amber <= 10 | tests | file docs/spec/convergence-burndown.md |
 | 2 | `interp_r2`: R2 no silent divergence | green >= 100, amber >= 90 | percent | file docs/generated/interp_readiness.json |
@@ -100,14 +100,14 @@ Head `5f9b68a5a9e3`, run at epoch 1798124674, results older than 8 days count as
 
 | Status | Criterion | Now | Rule | Evidence |
 |---|---|---|---|---|
-| RED | `known_test_failures`: Known failing tests (ledger lines) | 49 tests | green <= 0, amber <= 40 | .config/known-test-failures.txt |
+| RED | `known_test_failures`: Known failing tests (ledger lines) | 49 tests | green <= 0, amber <= 40 | .config/known-test-failures.d |
 | RED | `drift_ledger`: Interpreter/compiled drift ledger lines | 30 lines | green <= 0, amber <= 20 | tests/drift_corpus/known_divergences.txt |
 | RED | `rustc_rejects`: Golden programs rustc rejects | 72 programs | green <= 0, amber <= 25 | tests/golden/rustc_rejects.txt |
 | RED | `friction_events_open`: Open agent-friction events | 9 events | green <= 0, amber <= 5 | measured.json cost.friction.events_open |
 | GREEN | `friction_over_ratchet`: Agent-cost measures worse than their ratchet | 0 measures | green <= 0, amber <= 0 | ratchet.json against measured.json |
 | AMBER | `width_owners`: D-WIDTH-OWNERS findings (recorded baseline) | 19 findings | green <= 0, amber <= 20 | tests/golden/explain_counts.txt |
 | GREEN | `width_owners_over_ratchet`: D-WIDTH-OWNERS live count above its ratchet | 0 findings | green <= 0, amber <= 0 | live 7 vs ratchet 19; results/explain-counts.json at 7a23ab16b764, 2.7 days old |
-| RED | `heuristic_surface`: Heuristic surface (name matches, arm names, fallback/legacy) | 646 sites | green <= 0, amber <= 0 | docs/heuristic-allowlist.toml |
+| RED | `heuristic_surface`: Heuristic surface (name matches, arm names, fallback/legacy) | 646 sites | green <= 0, amber <= 0 | docs/heuristic-allowlist.d |
 | GREEN | `heuristic_published_gap`: Heuristic total published in the burn-down differs from the allow-list | 0 sites | green <= 0, amber <= 0 | published 646 vs allow-list 646 |
 | AMBER | `ownership_conflicts`: Ownership design-conflict tests ledgered (open) | 7 tests | green <= 0, amber <= 10 | named in the burn-down C5 design-conflict section |
 

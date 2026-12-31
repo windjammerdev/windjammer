@@ -1,0 +1,1 @@
+codegen::rust::call_site_borrow::tests::borrowed_string_formal_without_codegen_confirmation_passes_owned

@@ -625,7 +625,7 @@ impl Calls<'_, '_> {
         if self.gate {
             return;
         }
-        let Some(auto) = crate::stdlib_surface::removed_names::string_decode(method) else {
+        let Some(auto) = crate::migrations::removed_names::string_decode(method) else {
             return;
         };
         if self.shadowed.contains("String") {
@@ -660,10 +660,10 @@ impl Calls<'_, '_> {
                             label: None,
                             ..whole
                         },
-                        replacement: crate::stdlib_surface::removed_names::UTF8_DECODE.to_string(),
+                        replacement: crate::migrations::removed_names::utf8_decode(),
                     }];
                     if !self.import_edit_emitted && !text.contains("std::encoding") {
-                        let at = crate::stdlib_surface::removed_names::import_offset(text);
+                        let at = crate::migrations::removed_names::import_offset(text);
                         edits.push(Edit {
                             span: self.loc.ix.span(at, at),
                             replacement: "use std::encoding\n".to_string(),
@@ -705,7 +705,7 @@ impl Calls<'_, '_> {
             .filter(|(dist, _)| *dist <= (func.len() / 3).clamp(1, 3))
             .min();
         if module == "test" {
-            if let Some(new) = crate::stdlib_surface::removed_names::replacement(func) {
+            if let Some(new) = crate::migrations::removed_names::replacement(func) {
                 if let Some(sp) = self.loc.word(&loc, func).or_else(|| self.loc.first_use(func)) {
                     d = d.with_fix(Fix {
                         description: format!("rename to `{new}`"),
