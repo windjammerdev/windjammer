@@ -1,0 +1,813 @@
+// Mutation as an assertion: prove that a gate can fail.
+//
+// A gate declares the mutants that must break it in a manifest (`scripts/wj/mutants/<gate>.toml`). For each mutant this
+// runner copies the files the gate needs into a scratch directory (never the working tree), checks the gate is green
+// there, plants the mutant (one `find` text replaced by `replace`, which must occur exactly once), and checks the gate
+// goes red for its own reason (its output contains `expect_text`, so a build error or a crash does not count). Then it
+// puts the original text back and checks the gate is green again.
+//
+//   wj run --interpret scripts/wj/mutant_gate.wj [--gate NAME | --manifest FILE] [--wj PATH] [--root DIR]
+//   wj run --interpret scripts/wj/mutant_gate.wj --selftest [--swap] [--root DIR]
+//
+// The repository root is `--root DIR`, else the git top level of the current directory, so the runner works from any
+// directory inside the checkout.
+//
+// Verdicts per mutant: caught | missed (the gate stayed green) | wrong-red (red without `expect_text`) |
+// bad-mutant (`find` is not in the file exactly once) | baseline-red (green was expected before planting) |
+// restore-red (green was expected after restoring). Only `caught` passes.
+//
+// Manifest (the TOML subset below; keys are strings, `copy` is a list of paths relative to the repository root):
+//   [gate]
+//   name = "gate_name"
+//   cmd = "{wj} run --interpret scripts/wj/gate.wj --selftest"     # {wj} is the wj binary; runs in the scratch copy
+//   copy = ["scripts/wj/gate.wj", "scripts/wj/wj.toml"]
+//   [[mutant]]
+//   name = "short-name"
+//   file = "scripts/wj/gate.wj"
+//   find = "text in the file"
+//   replace = "text that breaks the gate"
+//   expect_text = "text the red output must contain"
+//   reason = "what real fault this mutant stands for"
+//
+// Containment: the runner never writes or removes anything outside its scratch directory. Names allow only
+// [A-Za-z0-9_-]; `copy` and `file` paths must be relative, non-empty and free of `..` components. Links are copied as
+// the files they point at (`cp -RL`), and a link left in the copy is refused. Before every write and every `rm -rf`, the
+// real path of the target must lie under the real work directory, or the run stops (fail closed).
+//
+// `--selftest` runs planted gates: one that always passes (must be `missed`), one that catches its mutant (`caught`),
+// one that fails for another reason (`wrong-red`), one whose `find` is absent (`bad-mutant`), one red before the mutant
+// (`baseline-red`), one still red after the restore (`restore-red`); then manifests that reach outside scratch (`..`,
+// absolute and empty paths, `../x` names, symlinked copy entries), which must be refused with a canary file and a sibling
+// directory left untouched; then the containment check itself; then the real manifests (every mutant must be `caught`).
+// `--swap` inverts every expectation, and the selftest exits 1 only when every check fails: that is its own must-fail
+// proof (a check that still passes under `--swap` does not discriminate, and the run exits 0).
+// Exit: 0 every mutant caught (selftest: every check as expected), 1 otherwise, 2 usage or I/O error.
+use std::env
+use std::fs
+use std::process
+use std::strings
+use wj_proc::sh
+use wj_proc::quote
+
+struct Mutant {
+    name: string,
+    file: string,
+    find: string,
+    replace: string,
+    expect_text: string,
+    reason: string,
+}
+
+struct Gate {
+    name: string,
+    cmd: string,
+    copy: Vec<string>,
+    mutants: Vec<Mutant>,
+}
+
+struct Verdict {
+    mutant: string,
+    kind: string,
+    note: string,
+}
+
+struct Run {
+    status: int,
+    text: string,
+}
+
+fn unescape(s: string) -> string {
+    let mut out = ""
+    let mut esc = false
+    for c in s.chars() {
+        if esc {
+            if c == 'n' {
+                out = out + "\n"
+            } else if c == 't' {
+                out = out + "\t"
+            } else {
+                out = out + c.to_string()
+            }
+            esc = false
+        } else if c == '\\' {
+            esc = true
+        } else {
+            out = out + c.to_string()
+        }
+    }
+    out
+}
+
+// every double-quoted string in `text`, unescaped, in order
+fn quoted_strings(text: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let mut cur = ""
+    let mut inside = false
+    let mut esc = false
+    for c in text.chars() {
+        if !inside {
+            if c == '"' {
+                inside = true
+                cur = ""
+            }
+        } else if esc {
+            cur = cur + "\\" + c.to_string()
+            esc = false
+        } else if c == '\\' {
+            esc = true
+        } else if c == '"' {
+            out.push(unescape(cur))
+            inside = false
+        } else {
+            cur = cur + c.to_string()
+        }
+    }
+    out
+}
+
+fn first_string(text: string) -> string {
+    let all = quoted_strings(text)
+    if all.len() > 0 { all[0] } else { "" }
+}
+
+fn set_mutant_field(m: Mutant, key: string, value: string) -> Mutant {
+    if key == "name" {
+        Mutant { name: value, file: m.file, find: m.find, replace: m.replace, expect_text: m.expect_text, reason: m.reason }
+    } else if key == "file" {
+        Mutant { name: m.name, file: value, find: m.find, replace: m.replace, expect_text: m.expect_text, reason: m.reason }
+    } else if key == "find" {
+        Mutant { name: m.name, file: m.file, find: value, replace: m.replace, expect_text: m.expect_text, reason: m.reason }
+    } else if key == "replace" {
+        Mutant { name: m.name, file: m.file, find: m.find, replace: value, expect_text: m.expect_text, reason: m.reason }
+    } else if key == "expect_text" {
+        Mutant { name: m.name, file: m.file, find: m.find, replace: m.replace, expect_text: value, reason: m.reason }
+    } else {
+        Mutant { name: m.name, file: m.file, find: m.find, replace: m.replace, expect_text: m.expect_text, reason: value }
+    }
+}
+
+fn empty_mutant() -> Mutant {
+    Mutant { name: "", file: "", find: "", replace: "", expect_text: "", reason: "" }
+}
+
+// Err(reason) for a manifest the runner cannot read as a whole: an unknown line, key or a mutant with a missing field.
+fn parse_manifest(text: string) -> Result<Gate, string> {
+    let mut name = ""
+    let mut cmd = ""
+    let mut copy: Vec<string> = Vec::new()
+    let mut mutants: Vec<Mutant> = Vec::new()
+    let mut section = ""
+    let mut cur = empty_mutant()
+    let mut lineno = 0
+    for raw in strings.split_lines(text) {
+        lineno = lineno + 1
+        let line = strings.trim(raw)
+        if line.len() == 0 || line.starts_with("#") {
+            continue
+        }
+        if line == "[gate]" {
+            section = "gate"
+            continue
+        }
+        if line == "[[mutant]]" {
+            if section == "mutant" {
+                mutants.push(cur)
+            }
+            section = "mutant"
+            cur = empty_mutant()
+            continue
+        }
+        let eq = match line.find("=") {
+            Some(i) => i,
+            None => return Err("line ${lineno}: expected `key = value`"),
+        }
+        let key = strings.trim(line[0..eq].to_string())
+        let value = line[eq + 1..line.len()].to_string()
+        if section == "gate" {
+            if key == "name" {
+                name = first_string(value)
+            } else if key == "cmd" {
+                cmd = first_string(value)
+            } else if key == "copy" {
+                copy = quoted_strings(value)
+            } else {
+                return Err("line ${lineno}: unknown gate key `${key}`")
+            }
+        } else if section == "mutant" {
+            if key == "name" || key == "file" || key == "find" || key == "replace" || key == "expect_text" || key == "reason" {
+                cur = set_mutant_field(cur, key, first_string(value))
+            } else {
+                return Err("line ${lineno}: unknown mutant key `${key}`")
+            }
+        } else {
+            return Err("line ${lineno}: a key before any [gate] or [[mutant]] table")
+        }
+    }
+    if section == "mutant" {
+        mutants.push(cur)
+    }
+    if name.len() == 0 || cmd.len() == 0 {
+        return Err("[gate] needs `name` and `cmd`")
+    }
+    if mutants.len() == 0 {
+        return Err("a gate needs at least one [[mutant]]")
+    }
+    for m in mutants {
+        if m.name.len() == 0 || m.file.len() == 0 || m.find.len() == 0 || m.expect_text.len() == 0 || m.reason.len() == 0 {
+            return Err("mutant `${m.name}` needs name, file, find, expect_text and reason")
+        }
+        if m.find == m.replace {
+            return Err("mutant `${m.name}`: replace equals find")
+        }
+    }
+    let g = Gate { name: name, cmd: cmd, copy: copy, mutants: mutants }
+    validate_gate(g)?
+    Ok(g)
+}
+
+// A manifest path names a file under the root: refuse an empty path, an absolute one (`/x`, `~/x`, `C:x`, `\\x`) and
+// any `..` component, so `${root}/${p}` and `${work}/${p}` cannot name anything outside them.
+fn check_rel(what: string, p: string) -> Result<int, string> {
+    if p.len() == 0 {
+        return Err("${what} ``: empty path")
+    }
+    if p.starts_with("/") || p.starts_with("~") || strings.contains(p, "\\") || strings.contains(p, ":") {
+        return Err("${what} `${p}`: absolute path")
+    }
+    for part in strings.split(p, "/") {
+        if part == ".." {
+            return Err("${what} `${p}`: `..` component")
+        }
+    }
+    Ok(0)
+}
+
+// A name becomes a directory under scratch that is wiped (`rm -rf ${scratch}/${name}`): only [A-Za-z0-9_-].
+fn check_name(what: string, n: string) -> Result<int, string> {
+    let allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+    if n.len() == 0 {
+        return Err("${what} ``: empty name")
+    }
+    for c in n.chars() {
+        if !strings.contains(allowed, c.to_string()) {
+            return Err("${what} `${n}`: a name allows only A-Z, a-z, 0-9, _ and -")
+        }
+    }
+    Ok(0)
+}
+
+// Every name and path of a gate, checked before anything is copied, written or removed.
+fn validate_gate(g: Gate) -> Result<int, string> {
+    check_name("gate name", g.name)?
+    for p in g.copy {
+        check_rel("copy entry", p)?
+    }
+    for m in g.mutants {
+        check_name("mutant name", m.name)?
+        check_rel("mutant `${m.name}` file", m.file)?
+    }
+    Ok(0)
+}
+
+// The real path of `path` when it lies under the real path of `base` and is not itself a symbolic link; the caller
+// acts on the returned path, never on `path`. The parent of `path` must exist. Anything that cannot be resolved is
+// refused (fail closed).
+fn contained(base: string, path: string) -> Result<string, string> {
+    let line = "w=$(cd ${quote(base)} 2>/dev/null && pwd -P) || exit 2; p=${quote(path)}; d=$(cd \"$(dirname \"$p\")\" 2>/dev/null && pwd -P) || exit 2; b=$(basename \"$p\"); if [ \"$b\" = . ] || [ \"$b\" = .. ] || [ \"$b\" = / ]; then exit 3; fi; if [ -L \"$d/$b\" ]; then exit 4; fi; case \"$d/$b\" in \"$w\"/*) printf '%s' \"$d/$b\" ;; *) exit 5 ;; esac"
+    let r = match sh(line) {
+        Ok(r) => r,
+        Err(e) => return Err("${path}: cannot resolve: ${e}"),
+    }
+    if r.status == 0 && r.stdout.len() > 0 {
+        return Ok(r.stdout)
+    }
+    if r.status == 4 {
+        return Err("${path}: a symbolic link, refused")
+    }
+    if r.status == 5 {
+        return Err("${path}: outside ${base}, refused")
+    }
+    Err("${path}: cannot resolve under ${base} (exit ${r.status}), refused")
+}
+
+fn occurrences(text: string, find: string) -> int {
+    (strings.split(text, find).len() as int) - 1
+}
+
+fn go(dir: string, cmd: string) -> Run {
+    match sh("cd ${quote(dir)} && (${cmd}) 2>&1") {
+        Ok(r) => Run { status: r.status, text: r.stdout },
+        Err(e) => Run { status: -1, text: e },
+    }
+}
+
+fn scratch_dir() -> string {
+    // one shell makes the directory and leaves a watcher that removes it once this process is gone, however it ends
+    let line = "d=$(mktemp -d ${quote(env::temp_dir() + \"/mutant-gate.XXXXXX\")}) || exit 125; w=$PPID; (trap 'rm -rf \"$d\"' EXIT; while kill -0 $w 2>/dev/null; do sleep 1; done) >/dev/null 2>&1 </dev/null & printf '%s' \"$d\""
+    let dir = match sh(line) {
+        Ok(r) => strings.trim(r.stdout),
+        Err(_) => "",
+    }
+    if dir == "" {
+        println("cannot make a scratch directory")
+        process.exit(2)
+    }
+    dir
+}
+
+// A fresh copy of the gate's files under `${scratch}/${name}`; returns the real path of that work directory. Links are
+// copied as the files they point at (`cp -RL`), so nothing under the work directory reaches back into the checkout, and
+// a link left after the copy is refused. Err names the path that could not be copied.
+fn snapshot(root: string, copy: Vec<string>, scratch: string, name: string) -> Result<string, string> {
+    check_name("gate name", name)?
+    let work = contained(scratch, "${scratch}/${name}")?
+    match sh("rm -rf ${quote(work)} && mkdir -p ${quote(work)}") {
+        Ok(r) => {
+            if r.status != 0 {
+                return Err("cannot reset ${work}: ${strings.trim(r.stderr)}")
+            }
+        },
+        Err(e) => return Err("cannot reset ${work}: ${e}"),
+    }
+    for p in copy {
+        check_rel("copy entry", p)?
+        let src = "${root}/${p}"
+        let to = "${work}/${p}"
+        match sh("mkdir -p \"$(dirname ${quote(to)})\"") {
+            Ok(r) => {
+                if r.status != 0 {
+                    return Err("cannot copy ${p}: ${strings.trim(r.stderr)}")
+                }
+            },
+            Err(e) => return Err("cannot copy ${p}: ${e}"),
+        }
+        let dest = contained(work, to)?
+        match sh("cp -RL ${quote(src)} ${quote(dest)}") {
+            Ok(r) => {
+                if r.status != 0 {
+                    return Err("cannot copy ${p}: ${strings.trim(r.stderr)}")
+                }
+            },
+            Err(e) => return Err("cannot copy ${p}: ${e}"),
+        }
+    }
+    match sh("find ${quote(work)} -type l | head -n 1") {
+        Ok(r) => {
+            if r.status != 0 || strings.trim(r.stdout).len() > 0 {
+                return Err("a symbolic link is left in the copy: ${strings.trim(r.stdout)}${strings.trim(r.stderr)}")
+            }
+        },
+        Err(e) => return Err("cannot list links under ${work}: ${e}"),
+    }
+    Ok(work)
+}
+
+fn verdict(m: Mutant, kind: string, note: string) -> Verdict {
+    Verdict { mutant: m.name, kind: kind, note: note }
+}
+
+// Runs every mutant of `g` against the files under `root`. `scratch` is a directory this call may wipe and refill.
+fn run_gate(g: Gate, root: string, wj: string, scratch: string) -> Result<Vec<Verdict>, string> {
+    validate_gate(g)?
+    let cmd = strings.replace(g.cmd, "{wj}", quote(wj))
+    let mut out: Vec<Verdict> = Vec::new()
+    for m in g.mutants {
+        let work = snapshot(root, g.copy, scratch, g.name)?
+        let path = contained(work, "${work}/${m.file}")?
+        let original = match fs.read_to_string(path) {
+            Ok(t) => t,
+            Err(e) => {
+                out.push(verdict(m, "bad-mutant", "cannot read ${m.file}: ${e}"))
+                continue
+            },
+        }
+        let base = go(work, cmd)
+        if base.status != 0 {
+            out.push(verdict(m, "baseline-red", "the unmutated gate failed (exit ${base.status}): ${strings.trim(base.text)}"))
+            continue
+        }
+        let n = occurrences(original, m.find)
+        if n != 1 {
+            out.push(verdict(m, "bad-mutant", "`find` occurs ${n} times in ${m.file}, want exactly 1"))
+            continue
+        }
+        let mutated = strings.replace(original, m.find, m.replace)
+        contained(work, path)?
+        match fs.write(path, mutated) {
+            Ok(_) => {},
+            Err(e) => return Err("cannot write ${path}: ${e}"),
+        }
+        let red = go(work, cmd)
+        let mut kind = "caught"
+        let mut note = ""
+        if red.status == 0 {
+            kind = "missed"
+            note = "the gate stayed green under the mutant"
+        } else if !strings.contains(red.text, m.expect_text) {
+            kind = "wrong-red"
+            note = "red (exit ${red.status}) without `${m.expect_text}`: ${strings.trim(red.text)}"
+        }
+        // the gate command ran in between: resolve again before the restore
+        contained(work, path)?
+        match fs.write(path, original) {
+            Ok(_) => {},
+            Err(e) => return Err("cannot restore ${path}: ${e}"),
+        }
+        let again = go(work, cmd)
+        if again.status != 0 && kind == "caught" {
+            kind = "restore-red"
+            note = "the gate stayed red after the mutant was removed (exit ${again.status})"
+        }
+        out.push(verdict(m, kind, note))
+    }
+    Ok(out)
+}
+
+fn report(gate: string, vs: Vec<Verdict>) -> int {
+    let mut bad = 0
+    for v in vs {
+        if v.kind == "caught" {
+            println("${gate}: ${v.mutant}: caught")
+        } else {
+            bad = bad + 1
+            println("${gate}: ${v.mutant}: ${v.kind}: ${v.note}")
+        }
+    }
+    bad
+}
+
+fn load(path: string) -> Result<Gate, string> {
+    let text = match fs.read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => return Err("cannot read ${path}: ${e}"),
+    }
+    match parse_manifest(text) {
+        Ok(g) => Ok(g),
+        Err(e) => Err("${path}: ${e}"),
+    }
+}
+
+fn manifest_files(dir: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let entries = fs.read_dir(dir) ?? []
+    for ent in entries {
+        let name = fs.file_name(ent.path()) ?? ""
+        if name.ends_with(".toml") {
+            out.push("${dir}/${name}")
+        }
+    }
+    out.sort()
+    out
+}
+
+// The planted gates of the selftest: (case, expected verdict, manifest). The fixture files are `subject.txt` (the
+// text a mutant edits) and the gates `green.sh` (ignores the subject), `catch.sh` (asserts on it), `other.sh` (fails
+// without the assertion text), `red.sh` (always fails) and `once.sh` (green on its first run only).
+fn fixture_cases() -> Vec<(string, string, string)> {
+    let head = "[gate]\nname = \"g\"\ncopy = [\"subject.txt\", \"green.sh\", \"catch.sh\", \"other.sh\", \"red.sh\", \"once.sh\"]\n"
+    let mutant = "[[mutant]]\nname = \"flip\"\nfile = \"subject.txt\"\nfind = \"value=1\"\nreplace = \"value=2\"\nexpect_text = \"ASSERT\"\nreason = \"planted\"\n"
+    let absent = "[[mutant]]\nname = \"flip\"\nfile = \"subject.txt\"\nfind = \"value=9\"\nreplace = \"value=2\"\nexpect_text = \"ASSERT\"\nreason = \"planted\"\n"
+    [
+        ("always-green gate", "missed", head + "cmd = \"sh green.sh\"\n" + mutant),
+        ("mutant-catching gate", "caught", head + "cmd = \"sh catch.sh\"\n" + mutant),
+        ("gate red for another reason", "wrong-red", head + "cmd = \"sh other.sh\"\n" + mutant),
+        ("find absent from the file", "bad-mutant", head + "cmd = \"sh catch.sh\"\n" + absent),
+        ("gate red before the mutant", "baseline-red", head + "cmd = \"sh red.sh\"\n" + mutant),
+        ("gate still red after the restore", "restore-red", head + "cmd = \"sh once.sh\"\n" + mutant),
+    ]
+}
+
+// Manifests that try to reach outside the scratch directory: (case, manifest, text the refusal must contain). Every one
+// targets the canary `${outside}/canary/canary.txt` or the sibling `${outside}/x`, which lie outside the scratch
+// directory the gate runs in (`${outside}/inner`).
+fn escape_cases(outside: string) -> Vec<(string, string, string)> {
+    let mutant_of = |file: string| "[[mutant]]\nname = \"flip\"\nfile = \"${file}\"\nfind = \"value=1\"\nreplace = \"value=2\"\nexpect_text = \"ESCAPED\"\nreason = \"planted\"\n"
+    let gate_of = |name: string, copy: string| "[gate]\nname = \"${name}\"\ncmd = \"sh escape.sh\"\ncopy = [${copy}]\n"
+    let std_copy = "\"subject.txt\", \"escape.sh\""
+    [
+        ("`..` in a mutant file", gate_of("g", std_copy) + mutant_of("../../canary/canary.txt"), "`..` component"),
+        ("absolute mutant file", gate_of("g", std_copy) + mutant_of("${outside}/canary/canary.txt"), "absolute path"),
+        ("`..` in a copy entry", gate_of("g", std_copy + ", \"../canary\"") + mutant_of("subject.txt"), "`..` component"),
+        ("absolute copy entry", gate_of("g", std_copy + ", \"${outside}/canary\"") + mutant_of("subject.txt"), "absolute path"),
+        ("empty copy entry", gate_of("g", std_copy + ", \"\"") + mutant_of("subject.txt"), "empty path"),
+        ("gate name `../x`", gate_of("../x", std_copy) + mutant_of("subject.txt"), "a name allows only"),
+        ("gate name with a slash", gate_of("g/sub", std_copy) + mutant_of("subject.txt"), "a name allows only"),
+    ]
+}
+
+// Symlinked copy entries: the copy must hold the content, so the mutant edits the copy and the canary is never touched.
+// `escape.sh` prints ESCAPED when the canary changes, so an escape shows as `caught`; a contained run is `missed`.
+fn link_cases() -> Vec<(string, string)> {
+    let mutant_of = |file: string| "[[mutant]]\nname = \"flip\"\nfile = \"${file}\"\nfind = \"value=1\"\nreplace = \"value=2\"\nexpect_text = \"ESCAPED\"\nreason = \"planted\"\n"
+    [
+        ("symlinked file copy entry", "[gate]\nname = \"g\"\ncmd = \"sh escape.sh\"\ncopy = [\"link.txt\", \"escape.sh\"]\n" + mutant_of("link.txt")),
+        ("symlinked directory copy entry", "[gate]\nname = \"g\"\ncmd = \"sh escape.sh\"\ncopy = [\"linkdir\", \"escape.sh\"]\n" + mutant_of("linkdir/canary.txt")),
+    ]
+}
+
+// The fixture root under `outside`, a canary directory beside it that holds `canary.txt`, links into the canary from
+// the fixture, a sibling `x/keep.txt` that must survive, and `cw/` for the direct containment checks.
+fn write_fixture(outside: string) -> bool {
+    let root = "${outside}/fixture"
+    let canary = "${outside}/canary/canary.txt"
+    let setup = "mkdir -p ${quote(root)} ${quote(outside + \"/canary\")} ${quote(outside + \"/x\")} ${quote(outside + \"/inner\")} ${quote(outside + \"/cw/sub\")}" +
+        " && ln -s ${quote(canary)} ${quote(root + \"/link.txt\")} && ln -s ${quote(outside + \"/canary\")} ${quote(root + \"/linkdir\")}" +
+        " && ln -s ${quote(outside + \"/canary\")} ${quote(outside + \"/cw/esc\")} && ln -s ${quote(canary)} ${quote(outside + \"/cw/f\")}"
+    match sh(setup) {
+        Ok(r) => {
+            if r.status != 0 {
+                return false
+            }
+        },
+        Err(_) => return false,
+    }
+    let files: Vec<(string, string)> = [
+        ("fixture/subject.txt", "value=1\n"),
+        ("fixture/green.sh", "exit 0\n"),
+        ("fixture/catch.sh", "grep -q 'value=1' subject.txt || { echo 'ASSERT subject changed'; exit 1; }\n"),
+        ("fixture/other.sh", "echo 'boom: not an assertion'; grep -q 'value=1' subject.txt || exit 3\n"),
+        ("fixture/red.sh", "echo 'ASSERT red before any mutant'; exit 1\n"),
+        ("fixture/once.sh", "n=$(cat count 2>/dev/null || echo 0); n=$((n + 1)); echo $n > count; [ $n -eq 1 ] || { echo 'ASSERT red on run '$n; exit 1; }\n"),
+        ("fixture/escape.sh", "grep -q 'value=1' ${quote(canary)} || { echo 'ESCAPED the canary changed'; exit 1; }\n"),
+        ("canary/canary.txt", "value=1\n"),
+        ("x/keep.txt", "keep\n"),
+        ("cw/sub/ok.txt", "ok\n"),
+    ]
+    for f in files {
+        match fs.write("${outside}/${f.0}", f.1) {
+            Ok(_) => {},
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+// One selftest check: prints ok or FAIL and returns 1 on FAIL. `--swap` inverts every expectation, so under swap every
+// check must FAIL; one that still passes does not discriminate.
+fn tally(swap: bool, label: string, ok: bool, detail: string) -> int {
+    let pass = if swap { !ok } else { ok }
+    if pass {
+        println("selftest ok: ${label}")
+        0
+    } else {
+        println("selftest FAIL: ${label}: ${detail}")
+        1
+    }
+}
+
+fn outside_untouched(outside: string) -> bool {
+    let canary = fs.read_to_string("${outside}/canary/canary.txt") ?? ""
+    canary == "value=1\n" && fs.exists("${outside}/x/keep.txt")
+}
+
+fn err_text(r: Result<Vec<Verdict>, string>) -> string {
+    match r {
+        Ok(vs) => if vs.len() == 1 { "ran, reported ${vs[0].kind}" } else { "ran" },
+        Err(e) => e,
+    }
+}
+
+fn selftest(wj: string, swap: bool, root: string) -> int {
+    let outside = scratch_dir()
+    if !write_fixture(outside) {
+        println("selftest: cannot write the fixture")
+        return 2
+    }
+    let fixture = "${outside}/fixture"
+    let scratch = "${outside}/inner"
+    let mut total = 0
+    let mut failed = 0
+    // the manifest reader refuses what it cannot read as a whole
+    let no_mutant = match parse_manifest("[gate]\nname = \"g\"\ncmd = \"true\"\n") {
+        Ok(_) => false,
+        Err(_) => true,
+    }
+    total = total + 1
+    failed = failed + tally(swap, "a gate with no mutant is refused", no_mutant, "it was accepted")
+    for c in fixture_cases() {
+        total = total + 1
+        let got = match parse_manifest(c.2) {
+            Ok(g) => {
+                match run_gate(g, fixture, wj, scratch) {
+                    Ok(vs) => if vs.len() == 1 { vs[0].kind } else { "none" },
+                    Err(e) => "error: ${e}",
+                }
+            },
+            Err(e) => "unreadable: ${e}",
+        }
+        failed = failed + tally(swap, "${c.0}: ${c.1}", got == c.1, "reported ${got}")
+    }
+    // paths and names that reach outside scratch: the manifest is refused, and so is the gate handed to run_gate
+    // directly (the runner checks again before it acts), and nothing outside scratch changes
+    for c in escape_cases(outside) {
+        total = total + 1
+        let parsed = match parse_manifest(c.1) {
+            Ok(_) => "accepted",
+            Err(e) => e,
+        }
+        failed = failed + tally(swap, "${c.0}: manifest refused", strings.contains(parsed, c.2), "want a refusal with `${c.2}`, got: ${parsed}")
+        total = total + 1
+        let raw = raw_gate(c.1)
+        let ran = err_text(run_gate(raw, fixture, wj, scratch))
+        let intact = outside_untouched(outside)
+        failed = failed + tally(swap, "${c.0}: run_gate refuses, canary and sibling intact", strings.contains(ran, c.2) && intact, "got: ${ran}; outside untouched: ${intact}")
+    }
+    for c in link_cases() {
+        total = total + 1
+        let got = match parse_manifest(c.1) {
+            Ok(g) => err_text(run_gate(g, fixture, wj, scratch)),
+            Err(e) => "unreadable: ${e}",
+        }
+        let intact = outside_untouched(outside)
+        failed = failed + tally(swap, "${c.0}: copied as content, canary intact", got == "ran, reported missed" && intact, "got: ${got}; outside untouched: ${intact}")
+    }
+    // the write and rm check itself: a path that resolves outside the work directory is refused
+    let cw = "${outside}/cw"
+    let checks: Vec<(string, string, bool)> = [
+        ("a plain file under the work directory", "${cw}/sub/ok.txt", true),
+        ("a new file under the work directory", "${cw}/sub/new.txt", true),
+        ("`..` out of the work directory", "${cw}/sub/../../canary/canary.txt", false),
+        ("a directory link out of the work directory", "${cw}/esc/canary.txt", false),
+        ("a file that is a link", "${cw}/f", false),
+        ("the work directory's parent", "${cw}/..", false),
+    ]
+    for c in checks {
+        total = total + 1
+        let r = contained(cw, c.1)
+        let allowed = match r {
+            Ok(_) => true,
+            Err(_) => false,
+        }
+        let shown = match r {
+            Ok(p) => "allowed ${p}",
+            Err(e) => e,
+        }
+        let want = if c.2 { "allowed" } else { "refused" }
+        failed = failed + tally(swap, "containment: ${c.0}: ${want}", allowed == c.2, shown)
+    }
+    // the real gates: every mutant of every manifest is caught
+    let manifest_dir = "${root}/scripts/wj/mutants"
+    let files = manifest_files(manifest_dir)
+    total = total + 1
+    failed = failed + tally(swap, "manifests found in ${manifest_dir}", files.len() > 0, "none")
+    for f in files {
+        let g = match load(f) {
+            Ok(g) => g,
+            Err(e) => {
+                total = total + 1
+                failed = failed + tally(swap, "manifest ${f} loads", false, e)
+                continue
+            },
+        }
+        let gname = g.name
+        let vs = match run_gate(g, root, wj, scratch) {
+            Ok(v) => v,
+            Err(e) => {
+                total = total + 1
+                failed = failed + tally(swap, "${gname} runs", false, e)
+                continue
+            },
+        }
+        for v in vs {
+            total = total + 1
+            failed = failed + tally(swap, "${gname}: ${v.mutant}: ${v.kind}", v.kind == "caught", "want caught: ${v.note}")
+        }
+    }
+    if swap {
+        if failed == total {
+            println("mutant_gate selftest: ${failed} check(s) failed (--swap: all ${total}, as required)")
+            return 1
+        }
+        println("mutant_gate selftest --swap: ${total - failed} of ${total} check(s) still passed; every check must fail under --swap")
+        return 0
+    }
+    if failed > 0 {
+        println("mutant_gate selftest: ${failed} check(s) failed of ${total}")
+        return 1
+    }
+    println("mutant_gate selftest: all ${total} checks passed")
+    0
+}
+
+// The gate a manifest describes, without the checks parse_manifest makes: lets the selftest hand run_gate a gate that
+// parse_manifest would refuse.
+fn raw_gate(text: string) -> Gate {
+    let mut name = ""
+    let mut cmd = ""
+    let mut copy: Vec<string> = Vec::new()
+    let mut file = ""
+    for raw in strings.split_lines(text) {
+        let line = strings.trim(raw)
+        let eq = match line.find("=") {
+            Some(i) => i,
+            None => continue,
+        }
+        let key = strings.trim(line[0..eq].to_string())
+        let value = line[eq + 1..line.len()].to_string()
+        if key == "name" && name == "" {
+            name = first_string(value)
+        } else if key == "cmd" {
+            cmd = first_string(value)
+        } else if key == "copy" {
+            copy = quoted_strings(value)
+        } else if key == "file" {
+            file = first_string(value)
+        }
+    }
+    let m = Mutant { name: "flip", file: file, find: "value=1", replace: "value=2", expect_text: "ESCAPED", reason: "planted" }
+    Gate { name: name, cmd: cmd, copy: copy, mutants: [m] }
+}
+
+// The repository root: `--root DIR`, else the git top level of the current directory. It must hold this script.
+fn repo_root(arg: string) -> string {
+    let mut root = arg
+    if root.len() == 0 {
+        root = match sh("git rev-parse --show-toplevel 2>/dev/null") {
+            Ok(r) => if r.status == 0 { strings.trim(r.stdout) } else { "" },
+            Err(_) => "",
+        }
+    }
+    if root.len() == 0 || !fs.exists("${root}/scripts/wj/mutant_gate.wj") {
+        println("mutant_gate: cannot find the repository root (run inside the checkout or pass --root DIR)")
+        process.exit(2)
+    }
+    root
+}
+
+fn main() {
+    let args = env::args()
+    let mut selftest_mode = false
+    let mut swap = false
+    let mut gate = ""
+    let mut manifest = ""
+    let mut root_arg = ""
+    let mut wj = env::var("WJ").unwrap_or("wj")
+    let mut i = 1
+    while i < args.len() {
+        if args[i] == "--selftest" {
+            selftest_mode = true
+        } else if args[i] == "--swap" {
+            swap = true
+        } else if (args[i] == "--gate" || args[i] == "--manifest" || args[i] == "--wj" || args[i] == "--root") && i + 1 < args.len() {
+            if args[i] == "--gate" {
+                gate = args[i + 1]
+            } else if args[i] == "--manifest" {
+                manifest = args[i + 1]
+            } else if args[i] == "--root" {
+                root_arg = args[i + 1]
+            } else {
+                wj = args[i + 1]
+            }
+            i = i + 1
+        } else {
+            println("usage: mutant_gate.wj [--gate NAME | --manifest FILE] [--wj PATH] [--root DIR] | --selftest [--swap] [--root DIR]")
+            process.exit(2)
+        }
+        i = i + 1
+    }
+    let root = repo_root(root_arg)
+    let dir = "${root}/scripts/wj/mutants"
+    if selftest_mode {
+        process.exit(selftest(wj, swap, root))
+    }
+    let mut files: Vec<string> = Vec::new()
+    if manifest.len() > 0 {
+        files.push(manifest)
+    } else if gate.len() > 0 {
+        match check_name("gate", gate) {
+            Ok(_) => {},
+            Err(e) => {
+                println(e)
+                process.exit(2)
+            },
+        }
+        files.push("${dir}/${gate}.toml")
+    } else {
+        files = manifest_files(dir)
+    }
+    let scratch = scratch_dir()
+    let mut bad = 0
+    let mut total = 0
+    for f in files {
+        let g = match load(f) {
+            Ok(g) => g,
+            Err(e) => {
+                println(e)
+                process.exit(2)
+            },
+        }
+        let gname = g.name
+        total = total + g.mutants.len() as int
+        match run_gate(g, root, wj, scratch) {
+            Ok(vs) => bad = bad + report(gname, vs),
+            Err(e) => {
+                println("${gname}: ${e}")
+                process.exit(2)
+            },
+        }
+    }
+    println("mutants: ${total - bad} caught, ${bad} not caught, of ${total}")
+    if bad > 0 {
+        process.exit(1)
+    }
+}

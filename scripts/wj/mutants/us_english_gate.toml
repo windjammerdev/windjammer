@@ -1,0 +1,21 @@
+# Mutants for scripts/wj/us_english_gate.wj: the detector's own selftest must go red when its word list loses a form.
+[gate]
+name = "us_english_gate"
+cmd = "{wj} run --interpret scripts/wj/us_english_gate.wj --selftest"
+copy = ["scripts/wj/us_english_gate.wj", "scripts/wj/wj.toml"]
+
+[[mutant]]
+name = "cancel-forms-dropped"
+file = "scripts/wj/us_english_gate.wj"
+find = "\"cancell(?:ed|ing)\","
+replace = "\"cancell_never_matches(?:ed|ing)\","
+expect_text = "selftest FAIL"
+reason = "the detector stops flagging the doubled-l spellings, the false green the selftest exists to catch"
+
+[[mutant]]
+name = "ise-verbs-dropped"
+file = "scripts/wj/us_english_gate.wj"
+find = "        ise,\n"
+replace = ""
+expect_text = "selftest FAIL"
+reason = "the detector stops flagging the -ise verbs"
