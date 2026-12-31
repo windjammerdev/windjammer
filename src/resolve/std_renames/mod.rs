@@ -1091,10 +1091,12 @@ impl Pass<'_> {
             Expression::Cast {
                 expr,
                 type_,
+                wrapping,
                 location,
             } => Expression::Cast {
                 expr: self.expr(expr),
                 type_: self.ty(&type_),
+                wrapping,
                 location,
             },
             Expression::Index {
