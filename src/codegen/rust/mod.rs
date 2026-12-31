@@ -13,6 +13,7 @@
 
 pub mod aosoa_transform;
 pub mod arm_string_analysis;
+mod borrowed_element_realization;
 pub mod assignment_statement_generation;
 pub mod assignment_target_type;
 pub mod ast_utilities;
