@@ -1,0 +1,63 @@
+// Integers whose number lies outside their width: a value bound to a declared type of another width keeps its number
+// in the interpreter (compiled code refuses most of these programs or adds a cast). The typed tier must not turn the
+// number into the word's reading of it.
+fn as_index(a: i64) -> usize {
+    a
+}
+
+fn early(a: i64) -> usize {
+    if a < 0 {
+        return a
+    }
+    5
+}
+
+fn echo(a: usize) -> usize {
+    a
+}
+
+fn plus(a: usize) -> usize {
+    a + 3
+}
+
+fn deep(n: usize, a: i64) -> usize {
+    if n == 0 {
+        return a
+    }
+    deep(n - 1, a)
+}
+
+fn found(a: i64) -> usize {
+    match a {
+        0 => {}
+        _ => { return a }
+    }
+    5
+}
+
+fn to_u32(a: i64) -> u32 {
+    a
+}
+
+fn widen(a: u32) -> usize {
+    a
+}
+
+fn main() {
+    let x: i64 = 0 - 1
+    println("${as_index(x)} ${early(x)} ${early(1)}")
+    let y: usize = as_index(x)
+    println("${y} ${y + 2} ${y < 1} ${echo(y)} ${plus(y)}")
+    println("${echo(as_index(x))} ${plus(as_index(x))}")
+    println("${deep(3, x)} ${deep(0, 7)}")
+    println("${found(x)} ${found(0)}")
+    let v = [10, 20, 30]
+    let i: i32 = 1
+    println("${v.len() - i} ${v.len() > i} ${i < v.len()} ${v[i]}")
+    let n: usize = v.len()
+    let d: int = 0 - 1
+    println("${d < n} ${n > d} ${n + d}")
+    // a narrow unsigned slot holding a negative number keeps it under a 64-bit unsigned width
+    let k: u32 = to_u32(x)
+    println("${widen(k)} ${widen(k) < n} ${widen(k) + 2} ${widen(to_u32(0 - 3))}")
+}

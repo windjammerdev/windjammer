@@ -291,6 +291,11 @@ path = "tests/interpreter_closure_keys_test.rs"
 name = "fast_paths"
 path = "tests/interpreter_fast_paths_test.rs"
 
+# u64 / usize and literal integers in typed slots vs the walker, traps included: cargo test --release --test word_ints
+[[test]]
+name = "word_ints"
+path = "tests/interpreter_word_ints_test.rs"
+
 # Fallback counts of the resolved engine held to bench/interp/fallbacks.tsv: cargo test --release --test fallbacks
 [[test]]
 name = "fallbacks"
@@ -816,6 +821,18 @@ path = "tests/check_cache_location_free_test.rs"
 [[test]]
 name = "match_variant_pattern_test"
 path = "tests/match_variant_pattern_test.rs"
+
+# A call by a bare name never names a method, and number text keeps its conversion: cargo test --test call_by_bare_name_and_number_text
+[[test]]
+name = "call_by_bare_name_and_number_text"
+path = "tests/call_by_bare_name_and_number_text_test.rs"
+required-features = ["cli"]
+
+# A text sum keeps both operands: cargo test --test text_sum_keeps_its_operands
+[[test]]
+name = "text_sum_keeps_its_operands"
+path = "tests/text_sum_keeps_its_operands_test.rs"
+required-features = ["cli"]
 
 # Output is a pure function of sources + compiler: same project in two locations, cold/warm/with sidecars: cargo test --test location_cache_differential
 [[test]]

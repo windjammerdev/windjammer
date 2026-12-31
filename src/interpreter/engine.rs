@@ -29,6 +29,7 @@ pub struct FuncDef {
     pub self_ty: Option<Rc<str>>,
     pub decorators: &'static [Decorator<'static>],
     pub is_extern: bool,
+    pub is_pub: bool,
     /// `async fn`: calling it yields a lazy future that runs when awaited.
     pub is_async: bool,
     /// Generic parameters in scope for the body: impl-level first, then the function's own.
@@ -113,6 +114,9 @@ pub struct Module {
     pub fallback: Option<usize>,
     /// Standard-library modules glob-imported here (`use std::log::*`), as `std::log`.
     pub std_globs: Vec<String>,
+    /// Program modules glob-imported here (`use shapes::*`) by a single-file run; a project binds each name a glob
+    /// brings in as an `Import` instead.
+    pub prog_globs: Vec<usize>,
     /// Other external modules glob-imported here (`use strsim::*`), as `strsim`: a bare call the load recorded as an
     /// unserved crate call through one of them traps as that call.
     pub crate_globs: Vec<String>,
@@ -124,7 +128,8 @@ pub struct Scope {
     pub module: usize,
     pub self_ty: Option<Rc<str>>,
     pub ret_ty: Option<&'static Type>,
-    pub defers: Vec<&'static Statement<'static>>,
+    /// `defer`red statements, each with the module (or `use` overlay) it was written in.
+    pub defers: Vec<(usize, &'static Statement<'static>)>,
     /// Generic parameters of the running function and what they were bound to (`None` = not inferable).
     pub tparams: Vec<(Rc<str>, Option<Type>)>,
     /// `FuncDef::bound_trait` of the running function.
@@ -207,6 +212,8 @@ pub struct Interpreter {
     pub(crate) vec_pool: Vec<Vec<(&'static str, Slot)>>,
     /// `--engine=resolved`: run compiled functions where possible (see `resolved/`).
     pub(crate) engine_resolved: bool,
+    /// Functions whose compilation is in progress (addresses, outermost first).
+    pub(crate) compiling: Vec<usize>,
     /// Compiled forms by `FuncDef` address (`None` = not compilable).
     /// The `FuncDef` is kept alive with its entry so its address is never reused (hot reload replaces bodies).
     pub(crate) compiled: HashMap<usize, (Rc<FuncDef>, Option<Rc<super::resolved::CompiledFn>>), std::hash::BuildHasherDefault<super::fasthash::AddrHasher>>,
@@ -425,6 +432,7 @@ impl Interpreter {
             vec_pool: Vec::new(),
             engine_resolved: false,
             compiled: HashMap::default(),
+            compiling: Vec::new(),
             compiled_closures: HashMap::default(),
             scalar_progs: HashMap::default(),
             closure_cache: Default::default(),
@@ -749,6 +757,7 @@ impl Module {
             const_values: HashSet::new(),
             fallback: None,
             std_globs: Vec::new(),
+            prog_globs: Vec::new(),
             crate_globs: Vec::new(),
         }
     }
@@ -864,6 +873,17 @@ pub(crate) struct FastHits {
     pub(crate) widebind: u64,
     /// Loop units with a counter increment lowered without its overflow check (`jit/ovf_elide.rs`).
     pub(crate) ovfelide: u64,
+    /// `u64`/`usize` locals held in typed slots, counted when a function is compiled (`resolved/typed.rs`;
+    /// docs/design/interp-soundness/word-ints.md).
+    pub(crate) wordslot: u64,
+    /// Call sites of functions returning `u64`/`usize` whose result is a typed integer (counted at compile time).
+    pub(crate) wordcall: u64,
+    /// `x.len()` read as a typed integer, by the receiver's declared type.
+    pub(crate) lentyped: u64,
+    /// `v[i]` on a local vector with a typed index, read in place.
+    pub(crate) elemread: u64,
+    /// Interpolated strings of typed integers appended without a `Value` each (`resolved/strfast.rs::push_ints`).
+    pub(crate) fmtint: u64,
     /// Loop units with a row bounds check left out (`jit/bounds_elide.rs`).
     pub(crate) boundselide: u64,
     /// Versioned loops entered through their slow copy because a bounds fact failed at the preheader (`jit/bounds_elide.rs`).
@@ -936,7 +956,7 @@ macro_rules! fast_hits_counters {
         const _: () = assert!(std::mem::size_of::<FastHits>() == 8 * [$(stringify!($f)),*].len(), "a FastHits counter is missing from fast_hits_counters!");
     };
 }
-fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect importcall fieldrecv inlinepure widebind inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide gridrow gridview litwidth jitcalls jitreuse);
+fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect importcall fieldrecv inlinepure widebind inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide wordslot wordcall lentyped elemread fmtint gridrow gridview litwidth jitcalls jitreuse);
 
 /// What the resolved engine left to the tree walker, counted (`WJ_JIT_DEBUG` prints it with [`Fallbacks`]).
 #[derive(Default, Debug, Clone, Copy)]

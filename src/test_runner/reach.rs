@@ -281,7 +281,7 @@ fn reach_in(
         .iter()
         .map(|(s, p)| ParsedFile::new(s.module_path.clone(), s.file.clone(), p))
         .collect();
-    let r = crate::resolve::resolve_program_script(&inputs, &[], own, script);
+    let r = crate::resolve::resolve_program_script(&inputs, &[], &[], own, script);
     let c = &r.collected;
     let (graph, unknown) = edges(&r, programs);
     let mut hashes: HashMap<DefId, String> = c
@@ -405,8 +405,8 @@ fn edges(
         }
     }
     for f in &r.fn_refs {
-        if let Some(from) = f.enclosing {
-            add(from, f.def);
+        if let (Some(from), Res::Def(d)) = (f.enclosing, &f.res) {
+            add(from, *d);
         }
     }
     // links resolution leaves implicit

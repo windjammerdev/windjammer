@@ -1,0 +1,75 @@
+// `u64` / `usize` locals, arguments and results are typed integers in the resolved engine, held as unsigned words:
+// values at and above 2^63 keep their order, arithmetic, casts and display.
+fn show(label: string, x: u64) {
+    println("${label} ${x} ${x / 3} ${x % 10} ${x >> 1} ${x & 255} ${x | 1} ${x ^ 7}")
+}
+
+fn half(x: u64) -> u64 {
+    x / 2
+}
+
+fn at(i: usize, w: usize) -> usize {
+    i * w + 1
+}
+
+fn low(x: u64) -> u8 {
+    x as u8
+}
+
+fn fact(n: u64) -> u64 {
+    if n < 2 {
+        return 1
+    }
+    n * fact(n - 1)
+}
+
+fn even(n: usize) -> usize {
+    if n == 0 {
+        return 1
+    }
+    odd(n - 1)
+}
+
+fn odd(n: usize) -> usize {
+    if n == 0 {
+        return 0
+    }
+    even(n - 1)
+}
+
+fn main() {
+    let top: u64 = 18446744073709551615
+    let mid: u64 = 9223372036854775808
+    let one: u64 = 1
+    show("top", top)
+    show("mid", mid)
+    show("one", one)
+    println("${top > mid} ${mid > one} ${one < top} ${top >= top} ${mid <= one} ${top == mid} ${top != mid}")
+    println("${top - mid} ${mid + (mid - 1)} ${half(top)} ${half(mid)} ${top / mid} ${top % mid}")
+    println("${top as i64} ${mid as i64} ${top as u32} ${top as i32} ${mid as u8} ${low(top)} ${top as f64}")
+    let neg: i64 = 0 - 1
+    let back = neg as u64
+    println("${back} ${back == top} ${back as usize} ${(neg - 1) as usize}")
+    let small: u8 = 200
+    println("${small as u64 + 100} ${small as usize * 2}")
+    let mut x: u64 = 1
+    let mut n = 0
+    while n < 63 {
+        x = x * 2
+        n += 1
+    }
+    println("${x} ${n} ${x == mid}")
+    x += mid - 1
+    println("${x}")
+    x -= 1
+    x /= 5
+    x *= 4
+    x %= 1000
+    println("${x}")
+    let s: u64 = 3
+    println("${one << 63} ${top << 1} ${top >> 63} ${mid >> s} ${s << s}")
+    let a: usize = 7
+    println("${at(a, 3)} ${at(0, 9)} ${at(a - 7, a)} ${fact(20)} ${even(10)} ${even(7)} ${odd(7)}")
+    let z = -0
+    println("${z}")
+}

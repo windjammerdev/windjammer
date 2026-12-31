@@ -1,0 +1,87 @@
+// Loops whose index or bound is a `usize`: from `len()`, from a declared local, from an open literal the solver types.
+struct Row {
+    cells: Vec<int>,
+    w: usize,
+}
+
+fn sum(v: Vec<int>) -> int {
+    let n = v.len()
+    let mut s = 0
+    let mut i = 0
+    while i < n {
+        s += v[i]
+        i += 1
+    }
+    s
+}
+
+fn rsum(v: Vec<int>) -> int {
+    let mut s = 0
+    let mut i: usize = v.len()
+    while i > 0 {
+        i -= 1
+        s = s * 3 % 1000003 + v[i]
+    }
+    s
+}
+
+fn longest(names: Vec<string>) -> usize {
+    let mut best: usize = 0
+    for name in names {
+        let k: string = name
+        if k.len() > best {
+            best = k.len()
+        }
+    }
+    best
+}
+
+fn grid(r: Row, x: usize, y: usize) -> int {
+    r.cells[y * r.w + x]
+}
+
+fn chars(s: string) -> usize {
+    let mut n: usize = 0
+    let len = s.len()
+    for i in 0..len {
+        n = n + i % 2
+    }
+    n
+}
+
+fn bump(v: Vec<int>, by: usize) -> usize {
+    v.push(1)
+    v.len() + by
+}
+
+fn main() {
+    let v: Vec<int> = [4, 8, 15, 16, 23, 42]
+    println("${sum(v)} ${rsum(v)} ${v.len()}")
+    println("${longest(["a", "abc", "ab"])} ${chars("abcdef")}")
+    let r = Row { cells: [1, 2, 3, 4, 5, 6], w: 3 }
+    println("${grid(r, 2, 1)} ${grid(r, 0, 0)}")
+    let mut w: Vec<int> = [1, 2]
+    let k = bump(w, 10)
+    println("${k} ${w.len()} ${w[k - 11]}")
+    let mut last: usize = 0
+    for i in 0..w.len() {
+        w[i] = w[i] * 10
+        last = i
+    }
+    println("${last} ${w[last]} ${w[w.len() - 1]}")
+    let ks: Vec<usize> = [2, 0, 1]
+    let mut j = 0
+    while j < ks.len() {
+        println("${j} -> ${v[ks[j]]} ${v[ks[j] + 1]}")
+        j += 1
+    }
+    let i32s: i32 = 2
+    println("${v[i32s as usize]} ${v[(i32s + 1) as usize]} ${v[3]}")
+    let mut hits: Vec<bool> = [false, false, false]
+    let mut p = 0
+    while p < 3 {
+        hits[p] = p % 2 == 0
+        p += 1
+    }
+    println("${hits[0]} ${hits[1]} ${hits[2]}")
+}

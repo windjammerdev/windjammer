@@ -1,0 +1,6 @@
+// The panic of a `u64`/`usize` operation: the walker's message, location and locals.
+fn main() {
+    let a: usize = 9
+    let b: usize = a - 9
+    println("${a % b}")
+}

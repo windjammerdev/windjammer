@@ -77,6 +77,11 @@ pub struct Collected<'a> {
     pub diagnostics: Vec<Diagnostic>,
     /// Roots of dependency crates mounted under the program root: `crate::` inside one means that root.
     pub crate_roots: std::collections::HashSet<DefId>,
+    /// Every crate a path can start with from outside the program: `std`, `core`, `alloc`, each dependency the
+    /// manifest declares (mounted as sources or not) and the program's own library name. The one set that
+    /// `lookup::glob_withholds` reads, for `lookup_globs` and `Meanings` alike; `Collected::declare_crates` adds to
+    /// it.
+    pub declared_crates: std::collections::HashSet<String>,
     /// The program's own library name (`[lib] name` of its `wj.toml`, else the package name with `-` written `_`):
     /// a path that starts with it names the program root, as in the compiled test crate.
     pub own_name: Option<String>,
@@ -105,6 +110,7 @@ pub fn collect<'a>(files: &[ParsedFile<'a>]) -> Collected<'a> {
         const_types: HashMap::new(),
         diagnostics: Vec::new(),
         crate_roots: std::collections::HashSet::new(),
+        declared_crates: super::lookup::EXTERN_ROOTS.iter().map(|r| r.to_string()).collect(),
         own_name: None,
         script_root: false,
     };

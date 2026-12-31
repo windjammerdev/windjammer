@@ -168,7 +168,7 @@ pub(crate) fn int_ok(t: IntTy) -> bool {
 
 /// `u64` / `usize`: held as an unsigned 64-bit pattern.
 pub(crate) fn unsigned_repr(t: IntTy) -> bool {
-    matches!(t, IntTy::U64 | IntTy::Usize)
+    t.unsigned_word()
 }
 
 /// Widths whose range is exactly `i64`'s (checked `i64` arithmetic is the walker's).
@@ -250,11 +250,7 @@ pub(crate) fn cell_rounded(v: &Value, t: &Option<Ty>) -> bool {
 }
 
 fn fits_repr(i: i128, t: IntTy) -> bool {
-    if unsigned_repr(t) {
-        (0..=u64::MAX as i128).contains(&i)
-    } else {
-        (i64::MIN as i128..=i64::MAX as i128).contains(&i)
-    }
+    t.word(i).is_some()
 }
 
 /// The bits of `v` if it is a scalar of type `t`.
@@ -279,11 +275,7 @@ pub(crate) fn value(x: i64, t: Ty) -> Value {
 
 /// An integer as the walker holds it.
 pub(crate) fn int_value(x: i64, t: IntTy) -> i128 {
-    if unsigned_repr(t) {
-        x as u64 as i128
-    } else {
-        x as i128
-    }
+    t.number_of(x)
 }
 
 /// The scalar type of one of a map's values (`Unknown`: empty, or not a scalar).

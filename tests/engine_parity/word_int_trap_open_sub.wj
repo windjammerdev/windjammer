@@ -1,0 +1,7 @@
+// The panic of a `u64`/`usize` operation: the walker's message, location and locals.
+fn main() {
+    let v: Vec<int> = [1, 2, 3]
+    let n = v.len()
+    let d = 0 - 1
+    println("${d < n}")
+}

@@ -250,8 +250,10 @@ impl Interpreter {
         self.own_crate = own.clone();
         let script_root = all[0].module_path.is_empty()
             && !crate::module_system::project::is_crate_root_entry(&all[0].file);
+        // the declared crates: mounted dependencies, Rust-crate dependencies and the package's own library name, so
+        // that no external glob supplies one of them as a path head (`resolve::Collected::declared_crates`)
         let resolve = || {
-            crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root)
+            crate::resolve::resolve_program_script(&inputs, &dep_names, &rust_crates, own.as_deref(), script_root)
         };
         // every test of a run loads the same project: one resolve serves them all (`parse_share.rs`)
         let resolved: std::sync::Arc<super::parse_share::Resolved> = match self.parse_share.clone()
@@ -270,6 +272,7 @@ impl Interpreter {
                 let key = super::parse_share::ResolveKey {
                     files,
                     dep_names: dep_names.clone(),
+                    rust_crates: rust_crates.clone(),
                     own: own.clone(),
                     script_root,
                 };
@@ -329,6 +332,7 @@ impl Interpreter {
         let bridged = |name: &str| self.extern_served(name, c_sigs.iter().find(|s| s.name == name));
         let std_fn = |path: &str| self.builtins.has_function(path);
         let crate_fn = |path: &str| self.is_crate_fn(path);
+        let in_reach = |module: DefId, written: &str| module_ids.get(&module).map(|&m| self.functions_in_reach(m, written)).unwrap_or_default();
         // read only when a glob-reached name is about to be reported (the manifest and its surfaces are not cheap)
         let first_file = all.first().map(|f| f.file.clone());
         let surface = |krate: &str, name: &str| {
@@ -344,7 +348,7 @@ impl Interpreter {
                 Some(_) => Surface::Absent,
             }
         };
-        let checked = super::preflight::check(&all, &resolved, &rust_crates, &crate_fn, &bridged, &std_fn, &surface, &mut deferred);
+        let checked = super::preflight::check(&all, &resolved, &rust_crates, &crate_fn, &bridged, &std_fn, &in_reach, &surface, &mut deferred);
         self.unserved_calls = deferred;
         checked?;
         self.finish_registration()
@@ -447,6 +451,8 @@ impl Interpreter {
                         let imp = match imp {
                             Some(i) => Some(i),
                             None if pick.is_some() => None,
+                            // by the path written: a glob of a crate would claim `std` or a second crate as a name of its own
+                            None if self.is_extern_root(&segs[0]) => Some(Import::Std(segs.join("::"))),
                             None => found.iter().find_map(|f| match f {
                                 // the resolver names the first module outside the program (`crate::trace_ffi`);
                                 // the binding is the whole written path (`crate::trace_ffi::frame_count`)
@@ -466,7 +472,12 @@ impl Interpreter {
                         if found.is_empty() {
                             return Err(semantic_at(format!("{} ({})", crate::resolve::unresolved_import_message(segs), crate::resolve::UNRESOLVED_IMPORT_CODE), u.location.as_ref()));
                         }
-                        for f in &found {
+                        // `std` or a Rust crate by the path written: the resolver finds `vs` through this glob too, as `vs::vs`
+                        let by_path = segs.first().is_some_and(|s| self.is_extern_root(s));
+                        if by_path {
+                            self.modules[m].std_globs.push(segs.join("::"));
+                        }
+                        for f in found.iter().filter(|_| !by_path) {
                             if let Found::External(p) = f {
                                 if p.first().is_some_and(|s| s == "std" || s == "core" || s == "alloc") {
                                     self.modules[m].std_globs.push(p.join("::"));

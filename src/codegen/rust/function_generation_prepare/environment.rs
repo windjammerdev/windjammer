@@ -19,7 +19,7 @@ impl<'ast> CodeGenerator<'ast> {
             .any(|d| d.kind().is_some_and(DecoratorKind::is_test));
         if self.function_role(func) == FunctionRole::Test && func.parent_type.is_none() && !declared
         {
-            output.push_str("#[test]\n");
+            output.push_str(&format!("#[{}]\n", self.test_attribute(&func.name)));
         }
     }
 
