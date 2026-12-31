@@ -6,6 +6,7 @@
 pub mod core_method;
 pub mod enumerable;
 pub mod int_receivers;
+pub mod json_receivers;
 pub mod known_methods;
 pub mod lowering;
 pub mod std_functions;
