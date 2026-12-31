@@ -12,7 +12,7 @@ use super::type_keys::{Tracked, TypeKeyMemo};
 use super::value::{Slot, Value};
 use crate::parser::{Decorator, Parameter, Program, Statement, Type};
 use crate::source_map::Location;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::PathBuf;
@@ -40,6 +40,8 @@ pub struct FuncDef {
     /// A trait's default method instantiated for an implementor: the trait's key. Inside it, `self.m()` for a method `m`
     /// the trait declares is that trait's `m` (Rust's `Self: Trait`), not another trait's `m` of the same name.
     pub bound_trait: Option<Rc<str>>,
+    /// The run started at this function (`call_main`). Another function called `main` is an ordinary one.
+    pub entry: Cell<bool>,
 }
 
 pub struct StructDef {
@@ -684,12 +686,14 @@ impl Interpreter {
     }
 
     pub fn call_main(&mut self) -> Result<Value, RuntimeError> {
-        let main = self.modules[0]
-            .funcs
-            .get("main")
-            .cloned()
-            .ok_or_else(|| RuntimeError::new(ErrorKind::Semantic, "No main() function found"))?;
-        let r = self.call_func(&main, Vec::new(), None).and_then(|v| self.await_value(v));
+        let main =
+            self.modules[0].funcs.get("main").cloned().ok_or_else(|| {
+                RuntimeError::new(ErrorKind::Semantic, "No main() function found")
+            })?;
+        main.entry.set(true);
+        let r = self
+            .call_func(&main, Vec::new(), None)
+            .and_then(|v| self.await_value(v));
         self.finish(r)
     }
 

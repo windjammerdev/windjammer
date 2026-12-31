@@ -219,7 +219,8 @@ fn copy_sibling_rs_files_from_dir(copy_from: &Path, output_dir: &Path) -> std::i
     Ok(())
 }
 
-/// Strip main() functions from generated Rust files (library mode)
+/// Strip the `fn main()` that only tries a library file out from the generated Rust files (library mode). One the
+/// library exports, or that its own code calls, is part of the library and stays.
 pub fn strip_main_functions(output_dir: &Path) -> anyhow::Result<()> {
     use colored::*;
     use std::fs;
@@ -237,14 +238,14 @@ pub fn strip_main_functions(output_dir: &Path) -> anyhow::Result<()> {
                 if file_name.ends_with(".rs") && file_name != "mod.rs" && file_name != "main.rs" {
                     let content = fs::read_to_string(&path)?;
 
+                    let called = calls_own_main(&content);
                     let mut new_lines = Vec::new();
                     let mut found_main = false;
 
                     for line in content.lines() {
                         let trimmed = line.trim();
 
-                        if trimmed.starts_with("fn main()") || trimmed.starts_with("pub fn main()")
-                        {
+                        if trimmed.starts_with("fn main()") && !called {
                             found_main = true;
                             stripped_count += 1;
                             break;
@@ -273,6 +274,18 @@ pub fn strip_main_functions(output_dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Does generated Rust call the file's own `main`? A path (`job::main()`) or a method (`task.main()`) names another one.
+fn calls_own_main(rust: &str) -> bool {
+    const CALL: &str = "main()";
+    rust.match_indices(CALL).any(|(at, _)| {
+        let before = &rust[..at];
+        let is_declaration = before.trim_end().ends_with("fn");
+        let is_other_name =
+            before.ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | ':' | '.'));
+        !is_declaration && !is_other_name
+    })
+}
+
 /// Recursively copy a directory
 pub fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     if !dst.exists() {
@@ -293,4 +306,31 @@ pub fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::calls_own_main;
+
+    #[test]
+    fn a_call_of_main_is_told_from_its_declaration_and_from_other_mains() {
+        for yes in [
+            "fn a() { main() }",
+            "let x = 1 + main();",
+            "return main();",
+            "f(main())",
+        ] {
+            assert!(calls_own_main(yes), "{yes}");
+        }
+        for no in [
+            "fn main() {",
+            "pub fn main() -> i64 {",
+            "job::main()",
+            "task.main()",
+            "domain()",
+            "",
+        ] {
+            assert!(!calls_own_main(no), "{no}");
+        }
+    }
 }

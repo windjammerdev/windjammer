@@ -277,8 +277,8 @@ impl Cx<'_> {
 }
 
 /// Can `f` run as one machine-code unit (`jit/osr.rs::enter_body`)? No declared return (the unit drops the
-/// body's tail value, `finish_value` makes the result `Unit` anyway), a loop in the body, and it is not `main`
-/// (called once, never hot).
+/// body's tail value, `finish_value` makes the result `Unit` anyway), a loop in the body, and it is not the program's
+/// entry (called once, never hot).
 pub(super) fn fn_unit_ok(f: &FuncDef) -> bool {
     fn loops(list: &[S]) -> bool {
         list.iter().any(|s| match s {
@@ -287,7 +287,7 @@ pub(super) fn fn_unit_ok(f: &FuncDef) -> bool {
             _ => false,
         })
     }
-    cfg!(feature = "jit") && f.ret.is_none() && f.name != "main" && loops(f.body)
+    cfg!(feature = "jit") && f.ret.is_none() && !f.entry.get() && loops(f.body)
 }
 
 pub(super) fn compile_fn(it: &mut Interpreter, f: &Rc<FuncDef>) -> Option<CompiledFn> {

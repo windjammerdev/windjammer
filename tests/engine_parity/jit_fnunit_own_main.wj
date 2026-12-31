@@ -1,0 +1,28 @@
+// A method and a module's function called `main` run as function units like any other: only the function the run starts at
+// is called once.
+struct Grid { cells: Vec<int> }
+impl Grid {
+    fn main(self, n: int) {
+        let mut i = 0
+        while i < n {
+            self.cells[i] += i
+            i += 1
+        }
+    }
+}
+mod sweep {
+    pub fn main(cells: Vec<int>, n: int) {
+        let mut i = 0
+        while i < n {
+            cells[i] += i * 2
+            i += 1
+        }
+    }
+}
+fn main() {
+    let mut cells = [0, 0, 0, 0]
+    for _ in 0..300 { sweep::main(cells, 4) }
+    let mut g = Grid { cells: [0, 0, 0, 0] }
+    for _ in 0..300 { g.main(4) }
+    println("${cells:?} ${g.cells:?}")
+}

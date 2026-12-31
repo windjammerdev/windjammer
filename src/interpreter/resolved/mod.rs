@@ -176,7 +176,7 @@ impl Interpreter {
                 }
                 let r = self.finish_value(f, c, r);
                 if let Ok(v) = &r {
-                    self.note_main_err(&f.name, v, |it| it.slot_locals(&c.names, base));
+                    self.note_main_err(f, v, |it| it.slot_locals(&c.names, base));
                 }
                 r
             }

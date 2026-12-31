@@ -5,6 +5,7 @@
 
 use crate::analyzer::stdlib_string_consts::scan_stdlib_string_const_names;
 use crate::analyzer::*;
+use crate::codegen::rust::function_role::FunctionRole;
 use crate::codegen::rust::generator::CodeGenerator;
 use crate::codegen::rust::std_item_names::{module_brought_by, rust_type_behind};
 use crate::parser::*;
@@ -592,8 +593,7 @@ impl<'ast> CodeGenerator<'ast> {
                     // into scope, creating conflicts when type names overlap
                     // Fix: Test modules don't need glob re-exports - tests can use explicit imports
                     // like `use crate::test_foo::Type;` or `use super::test_foo::Type;`
-                    let is_test_module = name.starts_with("test_");
-                    if !is_test_module {
+                    if !crate::test_module_gate::is_test_module(name) {
                         imports.push_str(&format!("pub use self::{}::*;\n", name));
                     }
                 }
@@ -871,23 +871,15 @@ impl<'ast> CodeGenerator<'ast> {
                 // top-level `take` and `a::take` are different functions).
                 !is_impl_method(af) && af.module_path.is_empty()
                     && !af.decl.is_extern
-                    && !(self.is_module && af.decl.name == "main")
+                    && !self.is_unused_library_main(af)
             })
             .collect();
-        top_level_funcs.sort_by(|a, b| match (a.decl.name.as_str(), b.decl.name.as_str()) {
-            ("main", _) => std::cmp::Ordering::Greater,
-            (_, "main") => std::cmp::Ordering::Less,
-            _ => {
-                let ia = func_source_order
-                    .get(&a.decl.name)
-                    .copied()
-                    .unwrap_or(usize::MAX);
-                let ib = func_source_order
-                    .get(&b.decl.name)
-                    .copied()
-                    .unwrap_or(usize::MAX);
-                ia.cmp(&ib)
-            }
+        top_level_funcs.sort_by_key(|af| {
+            let source_order = func_source_order
+                .get(&af.decl.name)
+                .copied()
+                .unwrap_or(usize::MAX);
+            (self.role_of(af) == FunctionRole::Entry, source_order)
         });
         // Keep cross-file preregister entries (e.g. `types/key::keys_equal` → `&Key`) when
         // emitting later modules (`index/store` call sites). Per-file refresh below overwrites
@@ -918,21 +910,10 @@ impl<'ast> CodeGenerator<'ast> {
             body.push_str("\n\n");
         }
 
-        // Check for test decorators or test_ prefix functions (for test runtime import)
-        let filename_str = self.current_wj_file.to_string_lossy();
-        let is_test_file = filename_str.ends_with("_test.wj") || filename_str.contains("_test.wj");
-        let has_test_functions = analyzed.iter().any(|af| {
-            // Check for explicit decorators (@test, @property_test, @test_cases)
-            let has_test_decorator =
-                af.decl.decorators.iter().any(|d| {
-                    d.is(DecoratorKind::Test) || d.is(DecoratorKind::PropertyTest) || d.is(DecoratorKind::TestCases)
-                });
-
-            // Check for implicit test_ prefix naming convention (only in test files)
-            let has_test_prefix = is_test_file && af.decl.name.starts_with("test_");
-
-            has_test_decorator || has_test_prefix
-        });
+        // A file with tests imports the test runtime
+        let has_test_functions = analyzed
+            .iter()
+            .any(|af| self.role_of(af) == FunctionRole::Test);
 
         // `@test(setup=..., teardown=...)` emits `with_setup_teardown(...)` — auto-import it.
         let needs_setup_teardown = analyzed.iter().any(|af| {

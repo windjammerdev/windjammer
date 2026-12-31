@@ -117,8 +117,22 @@ fn module_features_for(output_dir: &Path, layout: Option<(&Path, &Path)>) -> cra
 /// `foo.rs` without `foo.wj` is still merged when `mod.wj` exists but omits `foo` (legacy FFI pattern).
 ///
 /// Crate binaries (`fn main`) left in the output dir by post-build steps must never be merged —
-/// they are `[[bin]]` targets, not library modules (avoids rustc E0433 / WJ0006).
-fn is_crate_binary_rs(path: &Path) -> bool {
+/// they are `[[bin]]` targets, not library modules (avoids rustc E0433 / WJ0006). A binary lies beside the crate's root;
+/// the Rust of a `.wj` file in a module's directory (`source_dir`) is a module, whatever it declares.
+fn is_crate_binary_rs(
+    path: &Path,
+    layout: Option<(&Path, &Path)>,
+    source_dir: Option<&Path>,
+) -> bool {
+    let below_root = layout.is_some_and(|(root, _)| path.parent() != Some(root));
+    let source = path.with_extension("wj");
+    let has_source = source
+        .file_name()
+        .zip(source_dir)
+        .is_some_and(|(name, dir)| dir.join(name).exists());
+    if below_root && has_source {
+        return false;
+    }
     let Ok(content) = std::fs::read_to_string(path) else {
         return false;
     };
@@ -455,7 +469,7 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
                                         continue;
                                     }
                                     // Post-build [[bin]] leftovers (fn main) are not lib modules.
-                                    if is_crate_binary_rs(&path) {
+                                    if is_crate_binary_rs(&path, layout, sibling_src.as_deref()) {
                                         continue;
                                     }
                                     if !mod_declared_in(&content, module_name)
@@ -560,7 +574,7 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
                             continue;
                         }
                         // Post-build [[bin]] leftovers (fn main) are not lib modules.
-                        if is_crate_binary_rs(&path) {
+                        if is_crate_binary_rs(&path, layout, sibling_src.as_deref()) {
                             continue;
                         }
                         modules.push(module_name.to_string());

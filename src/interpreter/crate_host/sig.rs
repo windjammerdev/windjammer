@@ -6,7 +6,7 @@
 //! parameter is copy-in/copy-out: the host sends the value back and the interpreter writes it to the place.
 
 use crate::ir::effect_facts::EffectKind;
-use crate::parser::{FunctionDecl, Type};
+use crate::parser::{DecoratorKind, FunctionDecl, Type};
 use std::collections::BTreeSet;
 
 /// The types that cross the crate-host pipe.
@@ -188,7 +188,11 @@ pub fn crate_fn_sig_in(o: &Opaque<'_>, f: &FunctionDecl<'_>) -> Result<CrateFnSi
             format!("`{krate}::{name}`: parameter `{}: {t}` cannot cross to the crate host ({SUPPORTED})", p.name)
         })?;
         // `@owned s: string`: the crate takes an owned `String` (the generator's form for Rust `String` parameters)
-        let pass = if p.decorators.iter().any(|d| d.name == "owned") { Pass::Owned } else { pass };
+        let pass = if p.decorators.iter().any(|d| d.is(DecoratorKind::Owned)) {
+            Pass::Owned
+        } else {
+            pass
+        };
         params.push((p.name.clone(), pass, w));
     }
     let ret = match &f.return_type {

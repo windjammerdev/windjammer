@@ -5,7 +5,8 @@
 //! blocks (any depth) and as associated functions of non-generic `impl` blocks (with no
 //! receiver and no parameters).
 
-use crate::parser::{FunctionDecl, ImplBlock, Item};
+use crate::parser::{DecoratorKind, FunctionDecl, ImplBlock, Item};
+use crate::test_module_gate::has_test_name;
 use std::path::{Path, PathBuf};
 
 /// Where a test function lives inside its source file.
@@ -39,11 +40,17 @@ impl TestFunction {
 }
 
 fn is_test_function(func: &FunctionDecl) -> bool {
-    func.name.starts_with("test_")
+    has_test_name(&func.name)
         || func
             .decorators
             .iter()
-            .any(|d| matches!(d.name.as_str(), "test" | "property_test" | "test_cases"))
+            .any(|d| d.kind().is_some_and(DecoratorKind::is_test))
+}
+
+/// Does the text of a file name one of the decorators that make a function a test? A file that does is parsed.
+pub(crate) fn mentions_test_decorator(source: &str) -> bool {
+    let mut tests = DecoratorKind::ALL.iter().filter(|k| k.is_test());
+    tests.any(|k| source.contains(&format!("@{}", k.name())))
 }
 
 fn runnable_assoc_test(block: &ImplBlock, func: &FunctionDecl) -> bool {
@@ -106,6 +113,18 @@ mod tests {
             .iter()
             .map(TestFunction::display_name)
             .collect()
+    }
+
+    #[test]
+    fn a_file_with_only_a_property_test_or_a_table_of_cases_is_parsed() {
+        for source in [
+            "@test\nfn a() {}",
+            "@property_test(9)\nfn a(n: int) {}",
+            "@test_cases([1])\nfn a(n: int) {}",
+        ] {
+            assert!(mentions_test_decorator(source), "{source}");
+        }
+        assert!(!mentions_test_decorator("fn tested() {}\n"));
     }
 
     #[test]

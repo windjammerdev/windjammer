@@ -6,6 +6,7 @@
 //! value of an environment variable, a `Secret*` type) and by a short list of binding names second; `--no-locals`
 //! turns the capture off.
 
+use super::engine::FuncDef;
 use super::error::Local;
 use super::value::Value;
 
@@ -208,10 +209,15 @@ fn is_err_result(v: &Value) -> bool {
 }
 
 impl super::engine::Interpreter {
-    /// `main` is returning `v`: when it is an `Err`, note the span of the expression that produced it. `locals`
+    /// `f` is returning `v`: when `f` is the program's entry and `v` is an `Err`, note the span of the expression that produced it. `locals`
     /// renders the frame's bindings (walker scope or closure-engine slots) and is called only for an `Err`.
-    pub(crate) fn note_main_err(&mut self, name: &str, v: &Value, locals: impl FnOnce(&Self) -> (Vec<Local>, usize)) {
-        if name != "main" || self.backtrace.len() != 1 || !is_err_result(v) {
+    pub(crate) fn note_main_err(
+        &mut self,
+        f: &FuncDef,
+        v: &Value,
+        locals: impl FnOnce(&Self) -> (Vec<Local>, usize),
+    ) {
+        if !f.entry.get() || self.backtrace.len() != 1 || !is_err_result(v) {
             return;
         }
         let (locals, omitted) = if self.capture_locals { locals(self) } else { (Vec::new(), 0) };

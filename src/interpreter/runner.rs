@@ -110,6 +110,7 @@ impl Watch {
 }
 use super::error::{ErrorKind, RuntimeError};
 use super::value::Value;
+use crate::parser::DecoratorKind;
 use std::path::{Path, PathBuf};
 
 /// Exit status conventions: 0 ok, 101 panic (like Rust), N for `process::exit(N)`,
@@ -960,14 +961,19 @@ impl Interpreter {
                 .ok_or_else(|| RuntimeError::new(ErrorKind::Semantic, format!("no module {} for test {}", m, name)))?;
         }
         let found = match assoc {
-            Some(ty) => self.methods.get(&(super::register::base_type_name(ty), name.to_string())).cloned(),
+            Some(ty) => self
+                .methods
+                .get(&(super::register::base_type_name(ty), name.to_string()))
+                .cloned(),
             None => self.modules[module].funcs.get(name).cloned(),
         };
-        let f = found.ok_or_else(|| RuntimeError::new(ErrorKind::Semantic, format!("no test named {}", name)))?;
-        if f.decorators.iter().any(|d| d.name == "property_test") {
+        let f = found.ok_or_else(|| {
+            RuntimeError::new(ErrorKind::Semantic, format!("no test named {}", name))
+        })?;
+        if DecoratorKind::PropertyTest.on(f.decorators) {
             return self.run_property_test(&f);
         }
-        let cases = f.decorators.iter().find(|d| d.name == "test_cases");
+        let cases = DecoratorKind::TestCases.find(f.decorators);
         let mut calls: Vec<Vec<Value>> = Vec::new();
         if let Some(d) = cases {
             for (_, e) in &d.arguments {

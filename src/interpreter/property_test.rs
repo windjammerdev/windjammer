@@ -11,7 +11,7 @@ use super::engine::{FuncDef, Interpreter};
 use super::error::{ErrorKind, RuntimeError};
 use super::int::IntTy;
 use super::value::{FloatTy, Value};
-use crate::parser::Type;
+use crate::parser::{DecoratorKind, TestArgument, Type};
 use rand::{Rng, SeedableRng};
 use std::rc::Rc;
 
@@ -69,10 +69,8 @@ fn draw(rng: &mut rand::rngs::StdRng, t: &Type) -> Result<Value, RuntimeError> {
 impl Interpreter {
     /// Run `f` (decorated `@property_test`) for its cases. Records the count in `property_cases`.
     pub(crate) fn run_property_test(&mut self, f: &Rc<FuncDef>) -> Result<(), RuntimeError> {
-        let dec = f
-            .decorators
-            .iter()
-            .find(|d| d.name == "property_test")
+        let dec = DecoratorKind::PropertyTest
+            .find(f.decorators)
             .expect("a property test");
         let mut cases: usize = 100;
         let mut seed: Option<u64> = None;
@@ -83,7 +81,7 @@ impl Interpreter {
                     "`@property_test` argument `{key}` must be an integer"
                 )));
             };
-            if key == "seed" {
+            if TestArgument::from_name(key) == Some(TestArgument::Seed) {
                 seed = Some(n as u64);
             } else if i == 0 {
                 cases = usize::try_from(n).map_err(|_| {

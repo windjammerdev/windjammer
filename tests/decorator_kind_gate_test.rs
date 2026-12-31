@@ -6,9 +6,17 @@
 mod arch_scan;
 
 use std::path::PathBuf;
-use windjammer::parser::DecoratorKind;
+use windjammer::parser::{DecoratorKind, TestArgument};
 
-const DECIDING_LAYERS: &[&str] = &["src/codegen/", "src/analyzer/", "src/ir/", "src/typing/", "src/type_inference/"];
+const DECIDING_LAYERS: &[&str] = &[
+    "src/codegen/",
+    "src/analyzer/",
+    "src/ir/",
+    "src/typing/",
+    "src/type_inference/",
+    "src/interpreter/",
+    "src/test_runner/",
+];
 
 /// The identifier whose `.name` is compared with a string literal on this line, if any.
 fn compared_name_owner(line: &str) -> Option<&str> {
@@ -75,4 +83,20 @@ fn every_decorator_kind_is_documented_by_one_name() {
     for kind in DecoratorKind::ALL {
         assert_eq!(DecoratorKind::from_name(kind.name()), Some(*kind));
     }
+    for argument in TestArgument::ALL {
+        assert_eq!(TestArgument::from_name(argument.name()), Some(*argument));
+    }
+}
+
+/// The decorators that say what a function or a parameter is, by the kind each name declares.
+#[test]
+fn the_role_decorators_have_a_kind() {
+    use DecoratorKind as K;
+    let kinds = ["test", "property_test", "test_cases", "durable", "owned"].map(K::from_name);
+    assert_eq!(
+        kinds,
+        [K::Test, K::PropertyTest, K::TestCases, K::Durable, K::Owned].map(Some)
+    );
+    let tests: Vec<K> = K::ALL.iter().copied().filter(|k| k.is_test()).collect();
+    assert_eq!(tests, [K::Test, K::PropertyTest, K::TestCases]);
 }

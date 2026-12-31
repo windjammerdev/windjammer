@@ -19,7 +19,7 @@ pub mod types;
 
 // Re-export from domain modules
 pub use builders::*;
-pub use decorator_kind::{DecoratorKind, DerivableTrait};
+pub use decorator_kind::{DecoratorKind, DerivableTrait, TestArgument};
 pub use json_attrs::{json_allows_unknown, json_rename};
 pub use literals::*;
 pub use operators::*;
