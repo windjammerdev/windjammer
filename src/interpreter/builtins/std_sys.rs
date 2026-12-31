@@ -2,8 +2,10 @@
 //! remaining `std::strings` helpers. Semantics mirror `crates/windjammer-runtime` (same results,
 //! same error strings: they are the host's `io::Error` texts).
 
+use super::core_value::core_value;
 use super::*;
 use crate::interpreter::native::{downcast, Native};
+use crate::interpreter::{log_core, path_core};
 use rand::{Rng as _, SeedableRng};
 use std::any::Any;
 use std::path::Path;
@@ -153,10 +155,6 @@ fn meta_value(path: &str) -> Value {
         }))),
         Err(e) => Value::err(Value::str(e.to_string())),
     }
-}
-
-fn path_part(p: &str, f: fn(&Path) -> Option<&std::ffi::OsStr>) -> Value {
-    Value::option(f(Path::new(p)).map(|x| s(&x.to_string_lossy())))
 }
 
 // ---------------------------------------------------------------- random
@@ -318,21 +316,13 @@ fn register_fs(r: &mut Registry) {
             Err(e) => Value::err(Value::str(e.to_string())),
         })
     });
-    for n in ["fs::join", "path::join"] {
-        r.func(n, |_, a| {
-            let p = Path::new(arg_str(&a, 0, "join")?.as_str()).join(arg_str(&a, 1, "join")?.as_str());
-            Ok(s(&p.to_string_lossy()))
-        });
-    }
-    r.func("fs::extension", |_, a| Ok(path_part(arg_str(&a, 0, "extension")?.as_str(), |p| p.extension())));
-    r.func("fs::file_name", |_, a| Ok(path_part(arg_str(&a, 0, "file_name")?.as_str(), |p| p.file_name())));
-    r.func("path::file_name", |_, a| Ok(path_part(arg_str(&a, 0, "file_name")?.as_str(), |p| p.file_name())));
-    r.func("fs::file_stem", |_, a| Ok(path_part(arg_str(&a, 0, "file_stem")?.as_str(), |p| p.file_stem())));
-    r.func("fs::parent", |_, a| {
-        Ok(Value::option(Path::new(arg_str(&a, 0, "parent")?.as_str()).parent().map(|p| s(&p.to_string_lossy()))))
-    });
-    r.func("fs::is_absolute", |_, a| Ok(Value::Bool(Path::new(arg_str(&a, 0, "is_absolute")?.as_str()).is_absolute())));
-    r.func("fs::is_relative", |_, a| Ok(Value::Bool(Path::new(arg_str(&a, 0, "is_relative")?.as_str()).is_relative())));
+    r.func("path::join", |_, a| Ok(core_value(path_core::join(&arg_str(&a, 0, "join")?, &arg_str(&a, 1, "join")?))));
+    r.func("fs::extension", |_, a| Ok(core_value(path_core::extension(&arg_str(&a, 0, "extension")?))));
+    r.func("path::file_name", |_, a| Ok(core_value(path_core::file_name(&arg_str(&a, 0, "file_name")?))));
+    r.func("fs::file_stem", |_, a| Ok(core_value(path_core::file_stem(&arg_str(&a, 0, "file_stem")?))));
+    r.func("fs::parent", |_, a| Ok(core_value(path_core::parent(&arg_str(&a, 0, "parent")?))));
+    r.func("fs::is_absolute", |_, a| Ok(core_value(path_core::is_absolute(&arg_str(&a, 0, "is_absolute")?))));
+    r.func("fs::is_relative", |_, a| Ok(core_value(path_core::is_relative(&arg_str(&a, 0, "is_relative")?))));
     r.func("path::glob_match", |_, a| {
         Ok(Value::Bool(glob_match(arg_str(&a, 0, "glob_match")?.as_str(), arg_str(&a, 1, "glob_match")?.as_str())))
     });
@@ -515,12 +505,12 @@ fn register_uuid_log_strings(r: &mut Registry) {
     macro_rules! log_fn {
         ($($path:literal, $with:literal, $en:literal, $lvl:expr);*) => {$(
             r.func($path, |it, a| {
-                it.log_emit($lvl, &arg_str(&a, 0, $path)?, None);
+                it.log_emit($lvl, &arg_str(&a, 0, $path)?);
                 Ok(Value::Unit)
             });
             r.func($with, |it, a| {
-                let kv = (arg_str(&a, 1, $with)?, arg_str(&a, 2, $with)?);
-                it.log_emit($lvl, &arg_str(&a, 0, $with)?, Some(kv));
+                let text = log_core::with_context(&arg_str(&a, 0, $with)?, &arg_str(&a, 1, $with)?, &arg_str(&a, 2, $with)?);
+                it.log_emit($lvl, &text);
                 Ok(Value::Unit)
             });
             r.func($en, |it, _| Ok(Value::Bool(it.log_enabled($lvl))));
@@ -682,7 +672,7 @@ impl Interpreter {
         matches!(self.log_level, Some(l) if level <= l)
     }
 
-    pub(crate) fn log_emit(&mut self, level: i32, msg: &str, kv: Option<(Rc<String>, Rc<String>)>) {
+    pub(crate) fn log_emit(&mut self, level: i32, msg: &str) {
         if !self.log_enabled(level) {
             return;
         }
@@ -690,7 +680,6 @@ impl Interpreter {
         let ts = chrono::DateTime::from_timestamp((self.wall_ns() / 1_000_000_000) as i64, 0)
             .map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string())
             .unwrap_or_default();
-        let extra = kv.map(|(k, v)| format!(" {}={}", k, v)).unwrap_or_default();
-        self.write_err(&format!("[{} {:<5} windjammer_runtime::log_mod] {}{}\n", ts, name, msg, extra));
+        self.write_err(&format!("[{} {:<5} windjammer_runtime::log_mod] {}\n", ts, name, msg));
     }
 }

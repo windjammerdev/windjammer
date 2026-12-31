@@ -256,7 +256,7 @@ fn is_lint_code(code: &str) -> bool {
 /// the run. `Program`s are built once per package, so no file is parsed per test.
 pub fn require_clean_program(program: &check::Program, format: render::Format) -> Result<()> {
     crate::test_runner::session::share_caches();
-    let checked = crate::quiet_panics::quietly(|| check::check_program(program))?;
+    let checked = crate::quiet_panics::quietly(|| check::check_program(program, &check::CheckOptions::new(false)));
     let blocking: Vec<&crate::diagnostics::Diagnostic> = checked
         .report
         .diagnostics

@@ -42,3 +42,110 @@ fn main() {
 "#;
     assert_eq!(verified("strings", program), "3 5 0\n[hééhééhéé] [] []\na+b+c-d\na-b\n|a|b\nhééhee\n====\n");
 }
+
+#[test]
+fn fs_path_functions_run_in_both_engines() {
+    let program = r#"use std::fs
+use std::path
+
+fn main() {
+    for p in ["dir/sub/file.tar.gz", "file", ".hidden", "dir/", "..", "", "/", "/abs/x.txt"] {
+        println("${p} ${path::file_name(p):?} ${fs.file_stem(p):?} ${fs.extension(p):?} ${fs.parent(p):?} ${fs.is_absolute(p)} ${fs.is_relative(p)}")
+    }
+    println("${path::join("dir", "file.txt")} ${path::join("dir", "/abs")} ${path::join("", "x")}")
+    let name = path::file_name("a/b.txt") ?? "none"
+    println(name)
+    match fs.current_dir() {
+        Ok(d) => println("${fs.is_absolute(d)} ${path::file_name(d) == path::file_name(path::join(d, ""))}"),
+        Err(e) => println(e),
+    }
+}
+"#;
+    let text = |p: Option<&std::ffi::OsStr>| p.map(|x| x.to_string_lossy().into_owned());
+    let mut expected = String::new();
+    for p in ["dir/sub/file.tar.gz", "file", ".hidden", "dir/", "..", "", "/", "/abs/x.txt"] {
+        let q = std::path::Path::new(p);
+        let parent = text(q.parent().map(|x| x.as_os_str()));
+        let (name, stem, ext) = (text(q.file_name()), text(q.file_stem()), text(q.extension()));
+        expected += &format!("{p} {name:?} {stem:?} {ext:?} {parent:?} {} {}\n", q.is_absolute(), q.is_relative());
+    }
+    let join = |a: &str, b: &str| std::path::Path::new(a).join(b).to_string_lossy().into_owned();
+    expected += &format!("{} {} {}\nb.txt\ntrue true\n", join("dir", "file.txt"), join("dir", "/abs"), join("", "x"));
+    assert_eq!(verified("fs-paths", program), expected);
+}
+
+#[test]
+fn a_case_insensitive_regex_and_a_json_string_are_the_same_in_both_engines() {
+    let program = r#"use std::regex
+use std::json
+
+fn main() {
+    match regex.compile_case_insensitive("he(l+)o") {
+        Ok(re) => println("${regex.is_match_compiled(re, "say HeLLo")} ${regex.is_match_compiled(re, "help")}"),
+        Err(e) => println(e),
+    }
+    println("${regex.compile_case_insensitive("(").is_err()}")
+    match regex.compile("hello") {
+        Ok(re) => println("${regex.is_match_compiled(re, "HELLO")}"),
+        Err(e) => println(e),
+    }
+    let v = json.json_string("a \"quote\"\n")
+    println(json.stringify(v) ?? "error")
+}
+"#;
+    assert_eq!(verified("regex-json", program), "true false\ntrue\nfalse\n\"a \\\"quote\\\"\\n\"\n");
+}
+
+/// Standard error of `wj run <engine>` on `program`, without the time stamps of the log lines.
+fn log_lines(engine: &str, program: &str) -> Vec<String> {
+    let dir = Scratch::new("std-log");
+    let file = dir.join("prog.wj");
+    std::fs::write(&file, program).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_wj"))
+        .args(["run", engine, "--allow", "env.read=RUST_LOG"])
+        .arg(&file)
+        .current_dir(dir.path())
+        .env_remove("RUST_LOG")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(o.status.success(), "{engine}: {err}");
+    assert_eq!(String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n"), "false false\ntrue true true false false\n", "{engine}");
+    err.lines().filter(|l| l.contains("log_mod]")).map(|l| l.split_once('Z').map_or(l, |(_, rest)| rest).to_string()).collect()
+}
+
+#[test]
+fn log_with_context_and_the_level_checks_are_the_same_in_both_engines() {
+    let program = r#"use std::log
+
+fn main() {
+    println("${log.error_enabled()} ${log.info_enabled()}")
+    log.error_with("before init", "k", "v")
+    log.init_with_level(log::LogLevel::Info)
+    println("${log.error_enabled()} ${log.warn_enabled()} ${log.info_enabled()} ${log.debug_enabled()} ${log.trace_enabled()}")
+    log.error_with("failed", "code", "7")
+    log.warn_with("slow", "ms", "80")
+    log.info_with("started", "port", "3000")
+    log.debug_with("hidden", "k", "v")
+    log.trace_with("hidden", "k", "v")
+}
+"#;
+    let interpreted = log_lines("--interpret", program);
+    let line = |level: &str, text: &str| format!(" {level:<5} windjammer_runtime::log_mod] {text}");
+    assert_eq!(interpreted, [line("ERROR", "failed code=7"), line("WARN", "slow ms=80"), line("INFO", "started port=3000")]);
+    assert_eq!(log_lines("--compiled", program), interpreted);
+}
+
+/// `join` and `file_name` have one spelling, `std::path`: the `std::fs` forms are gone and `wj check` says so.
+#[test]
+fn join_and_file_name_have_one_spelling_under_path() {
+    for call in ["fs::join(\"a\", \"b\")", "fs.join(\"a\", \"b\")", "fs::file_name(\"a/b\")", "fs.file_name(\"a/b\")"] {
+        let dir = Scratch::new("fs-join-gone");
+        let file = dir.join("prog.wj");
+        std::fs::write(&file, format!("use std::fs\n\nfn main() {{\n    println(\"${{{call}}}\")\n}}\n")).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_wj")).arg("check").arg(&file).current_dir(dir.path()).stdin(Stdio::null()).output().unwrap();
+        let t = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(!o.status.success() && t.contains("WJ0002"), "`{call}` must be refused with WJ0002:\n{t}");
+    }
+}
