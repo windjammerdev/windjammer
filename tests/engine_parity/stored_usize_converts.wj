@@ -1,0 +1,25 @@
+// A `usize` counter stored in a list, map or set of `int` is converted there, as the compiled program does
+// (NUM-USIZE-TO-INT): arithmetic on the stored element is that of `int`.
+use std::collections::HashMap
+
+fn main() {
+    let seen = ["a", "b", "c", "d"]
+    let mut v: Vec<int> = Vec::new()
+    let mut m: HashMap<string, int> = HashMap::new()
+    let mut i = 0
+    while i < seen.len() {
+        v.push(i)
+        v.push(i % 3 + 1)
+        m.insert(seen[i], i)
+        i += 1
+    }
+    println("${v[0] - 5} ${v:?}")
+    println("${m.get("a").unwrap_or(7) - 9}")
+    let mut s = 0
+    let mut j = 0
+    while j < v.len() {
+        s += v[j] - 4
+        j += 1
+    }
+    println("${s}")
+}

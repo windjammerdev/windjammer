@@ -319,21 +319,18 @@ fn sibling_line(sib: &Sibling) -> Result<String, String> {
 }
 
 /// The packages whose Rust half the program can reach: the root package (named by its library name)
-/// and every Windjammer path dependency, `(crate name, package directory)`.
+/// and every Windjammer package its dependency graph holds, direct or not, `(crate name, package
+/// directory)`. It is the graph the compiled build and the interpreter's loader use, so a package
+/// whose `.wj` code is loaded is never left out here.
 fn packages(project_root: &Path, graph: &PackageGraph) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     if let Some(name) = crate::module_system::project::own_lib_name(project_root) {
         out.push((name, project_root.to_path_buf()));
     }
-    for n in graph
-        .declares
-        .iter()
-        .filter(|n| n.kind == crate::package::graph::DepKind::Windjammer)
-    {
-        if let Some(root) = n.root.clone() {
-            if !out.iter().any(|(_, d)| d == &root) {
-                out.push((n.crate_name(), root));
-            }
+    for s in &graph.steps {
+        let root = s.node.root.clone().unwrap_or_else(|| s.dir.clone());
+        if !out.iter().any(|(_, d)| d == &root) {
+            out.push((s.node.crate_name(), root));
         }
     }
     out
@@ -1367,7 +1364,19 @@ pub fn collect(project_root: &Path, bridged: &dyn Fn(&str) -> bool) -> PkgHalves
         let step = graph.steps.iter().find(|st| st.dir == canon(dir));
         step.map_or(&[], |st| st.declares.as_slice())
     };
-    let mut halves: Vec<Half> = packages(project_root, &graph)
+    // one crate name is one generated crate: a second package of that name would overwrite the first
+    // one's, so the first in the graph (the root package before its dependencies) is served
+    let mut named: Vec<(String, PathBuf)> = Vec::new();
+    let mut served = Vec::new();
+    for (krate, dir) in packages(project_root, &graph) {
+        if let Some((_, first)) = named.iter().find(|(k, _)| k == &krate) {
+            out.unserved.push(format!("the Rust half of `{}` is not served: another package of the program, {}, is also named `{krate}`; give one of them another name", dir.display(), first.display()));
+            continue;
+        }
+        named.push((krate.clone(), dir.clone()));
+        served.push((krate, dir));
+    }
+    let mut halves: Vec<Half> = served
         .iter()
         .filter_map(|(krate, dir)| package_half(krate, dir, &host, &mut out))
         .collect();

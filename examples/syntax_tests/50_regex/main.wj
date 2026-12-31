@@ -10,7 +10,7 @@ fn main() {
     // 1. Simple matching
     println("1. Simple Matching:")
     
-    let phone_pattern = "\d{3}-\d{3}-\d{4}"
+    let phone_pattern = "\\d{3}-\\d{3}-\\d{4}"
     match regex::compile(phone_pattern) {
         Ok(re) => {
             let text = "Call me at 555-123-4567 or 555-987-6543"
@@ -39,7 +39,7 @@ fn main() {
     // 2. Capture groups
     println("2. Capture Groups:")
     
-    let date_pattern = "(\d{4})-(\d{2})-(\d{2})"
+    let date_pattern = "(\\d{4})-(\\d{2})-(\\d{2})"
     match regex.compile(date_pattern) {
         Ok(re) => {
             let text = "Important dates: 2025-10-09 and 2025-12-25"
@@ -74,7 +74,7 @@ fn main() {
     // 3. Named capture groups
     println("3. Named Capture Groups:")
     
-    let email_pattern = "(?P<user>[\w.]+)@(?P<domain>[\w.]+)"
+    let email_pattern = "(?P<user>[\\w.]+)@(?P<domain>[\\w.]+)"
     match regex.compile(email_pattern) {
         Ok(re) => {
             let text = "Contact: alice@example.com"
@@ -101,7 +101,7 @@ fn main() {
     // 4. Replace operations
     println("4. Replace Operations:")
     
-    match regex.compile("\d{3}-\d{3}-\d{4}") {
+    match regex.compile("\\d{3}-\\d{3}-\\d{4}") {
         Ok(re) => {
             let text = "My number is 555-123-4567"
             
@@ -121,7 +121,7 @@ fn main() {
     // 5. Split operations
     println("5. Split Operations:")
     
-    match regex.compile("\s+") {
+    match regex.compile("\\s+") {
         Ok(re) => {
             let text = "Split   by    whitespace"
             let parts = re.split(text)
@@ -137,13 +137,13 @@ fn main() {
     // 6. Quick one-off operations
     println("6. Quick Operations (no pre-compilation):")
     
-    match regex.is_match("^\d+$", "12345") {
+    match regex.is_match("^\\d+$", "12345") {
         Ok(true) => println("   ✓ '12345' is all digits"),
         Ok(false) => println("   ✗ Not all digits"),
         Err(e) => println("   ✗ Error: ${e}")
     }
     
-    match regex.replace_all("\s+", "  too   much   space  ", " ") {
+    match regex.replace_all("\\s+", "  too   much   space  ", " ") {
         Ok(result) => println("   Normalized spaces: '${result}'"),
         Err(e) => println("   ✗ Error: ${e}")
     }
@@ -169,9 +169,9 @@ fn main() {
     println("8. Common Patterns:")
     
     let patterns = [
-        ("Email", "[\w.+-]+@[\w.-]+", "alice@example.com"),
-        ("URL", "https?://[\w./]+", "https://example.com/path"),
-        ("IP", "\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}", "192.168.1.1"),
+        ("Email", "[\\w.+-]+@[\\w.-]+", "alice@example.com"),
+        ("URL", "https?://[\\w./]+", "https://example.com/path"),
+        ("IP", "\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}", "192.168.1.1"),
         ("Hex Colo", "#[0-9A-Fa-f]{6}", "#FF5733")
     ]
     

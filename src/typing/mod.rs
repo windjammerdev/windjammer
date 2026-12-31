@@ -16,3 +16,4 @@ pub mod typed_body;
 
 pub mod std_types;
 pub mod value_type;
+mod write_target;

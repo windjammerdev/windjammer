@@ -206,9 +206,11 @@ impl ModuleCompiler {
         let mut lexer = lexer::Lexer::new(&source);
         let tokens = lexer.tokenize_with_locations();
         let mut parser = parser::Parser::new(tokens);
-        let program = parser
-            .parse()
-            .map_err(|e| anyhow::anyhow!("Parse error in {}: {}", module_path, e))?;
+        let program = crate::module_system::std_names::resolved(
+            parser
+                .parse()
+                .map_err(|e| anyhow::anyhow!("Parse error in {}: {}", module_path, e))?,
+        );
 
         // LANGUAGE DESIGN CHECK: Prohibit Rust-specific patterns (.as_str())
         // This must happen immediately after parsing, before any other processing
@@ -305,6 +307,8 @@ impl ModuleCompiler {
         // THE WINDJAMMER WAY: Store this program for cross-file trait inference
         self.all_programs.push(program.clone());
 
+        // Provenance of the file, not a name: std's own sources hold owned contracts (OWN-VEC-UNUSED).
+        self.analyzer.std_stub_source = crate::embedded_assets::is_std_source(&source);
         let (analyzed, signatures, analyzed_trait_methods) = self
             .analyzer
             .analyze_program_with_global_signatures(&program, &self.global_signatures)

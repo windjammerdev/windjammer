@@ -12,7 +12,7 @@ environment variables and process-global flags so tests and production run ident
 ## Invariants
 - `CompilerConfig::default()` is production behavior (all IR cutover flags on).
 - `from_env()` is the ONLY place behavior-changing env vars are interpreted
-  (`WJ_IR_CUTOVER_DISABLE_*`, `WJ_IR_COERCION_ENGINE`, `WJ_LEGACY_MULTIPASS`,
+  (`WJ_IR_CUTOVER_DISABLE_*`, `WJ_IR_COERCION_ENGINE`,
   `WJ_EMIT_AOSOA_HINTS`, `WJ_CACHE_LOCALITY_JSON`, `WINDJAMMER_STDLIB`,
   `WINDJAMMER_RUNTIME_PATH`, `WJ_CRATE_PATHS` (`name=/dir` path dependencies), `WJ_PLUGIN_PATH`, `WJ_AUTO_ARENA`,
   and the shared cache root `WJ_CARGO_TARGET_ROOT` / `LOCALAPPDATA` / `XDG_CACHE_HOME` / `HOME`); call it only from the CLI driver.

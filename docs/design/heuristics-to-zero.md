@@ -54,7 +54,7 @@ Both scans use the same rules (`tests/common/heuristic_scan.rs`): a name literal
 
 To repeat them:
 
-* compiler: `cargo test --release --test all heuristic_surface_test` holds `docs/heuristic-allowlist.toml`, whose rows sum
+* compiler: `cargo test --release --test all heuristic_surface_test` holds `docs/heuristic-allowlist.d`, whose rows sum
   to 646. `wj run --interpret scripts/results/interp_results.wj heuristics --parity` counts the same directories with
   the Windjammer port of the scan and prints `parity OK`;
 * interpreter: `wj run --interpret scripts/results/interp_results.wj heuristics` writes `results/interp-heuristics.json`
@@ -389,7 +389,7 @@ fail it. The rest of `src/` gets one ceiling per file for all forms together (1,
 that a comparison cannot move there. The published total goes up on that day although no guess was added, so the burn-down
 keeps the old and the new total side by side.
 
-**Last pull request: zero is the only number accepted.** The count sections leave `docs/heuristic-allowlist.toml`. Two
+**Last pull request: zero is the only number accepted.** The count sections leave `docs/heuristic-allowlist.d`. Two
 tables stay, both short and reviewed by hand:
 
 * `[conventions]`: a name the language itself defines (`Ok`, `Err`, `main`), the document that defines it and the one file
@@ -399,7 +399,7 @@ tables stay, both short and reviewed by hand:
 
 ## 8. What every pull request shows
 
-1. The rows it lowers in `docs/heuristic-allowlist.toml` and the total in the burn-down, in the same commit. No other row rises.
+1. The rows it lowers in `docs/heuristic-allowlist.d` and the total in the burn-down, in the same commit. No other row rises.
 2. **The gate can fail:** one deleted comparison put back makes the count fail and name the file.
 3. **The declaration decides:** a changed declaration (a removed row, a flipped receiver) makes a behavior test fail.
 4. **The same name in a program:** a program that declares the name this work stops guessing prints the same in both
@@ -474,4 +474,4 @@ The sites of each row sum to the pull request's size, and all rows together to 1
 | E1 | 14 | `src/codegen/rust/program_generation.rs` 11, `src/codegen/rust/generator/path_qualification.rs` 2, `src/codegen/rust/macro_conversion.rs` 1 |
 | E2 | 39 | `src/codegen/rust/statement_generation.rs` 6, `src/codegen/rust/call_expression_generation/trait_call_generation.rs` 4, `src/codegen/rust/string_utilities.rs` 4, `src/codegen/rust/call_expression_generation/function_call_generation.rs` 3, `src/codegen/rust/data_structure_generation.rs` 3, `src/codegen/rust/method_call_expression_generation/finalize.rs` 3, `src/codegen/rust/expression_generation.rs` 2, `src/codegen/rust/call_expression_generation/argument_generation/regular_call_arguments.rs` 1, `src/codegen/rust/call_site_borrow.rs` 1, `src/codegen/rust/expression_utilities.rs` 1, `src/codegen/rust/function_formal_parameter_generation.rs` 1, `src/codegen/rust/function_formal_parameter_generation/emitted_formal.rs` 1, `src/codegen/rust/function_generation_prepare/call_site_signature_queries.rs` 1, `src/codegen/rust/generator/reuse_clones.rs` 1, `src/codegen/rust/ir_call_site/mut_borrow_reconcile.rs` 1, `src/codegen/rust/ir_call_site/registry_and_runtime_std_args.rs` 1, `src/codegen/rust/ir_call_site/reuse_clone.rs` 1, `src/codegen/rust/let_statement_generation.rs` 1, `src/codegen/rust/macro_and_string_generation.rs` 1, `src/codegen/rust/method_call_expression_generation/arguments.rs` 1, `src/codegen/rust/method_call_expression_generation/idiom_lowering.rs` 1 |
 | E3 | 12 | `src/ir/explain/emitted.rs` 7, `src/codegen/wgsl/shader_metadata.rs` 5 |
-| D1 | 18 | `src/codegen/rust/codegen_helpers.rs` 3, `src/codegen/wasm_component_generator.rs` 3, `src/interpreter/builtins/std_legacy.rs` 3, `src/codegen/rust/statement_generation.rs` 2, `src/interpreter/builtins/mod.rs` 2, `src/interpreter/builtins/std_config.rs` 2, `src/analyzer/optimization_detectors/struct_mapping_detection.rs` 1, `src/codegen/rust/ir_cutover_config.rs` 1, `src/type_inference/struct_field_registry.rs` 1 |
+| D1 | 18 | `src/codegen/rust/codegen_helpers.rs` 3, `src/codegen/wasm_component_generator.rs` 3, `std_legacy.rs` 3 (split since by what its functions do), `src/codegen/rust/statement_generation.rs` 2, `src/interpreter/builtins/mod.rs` 2, `src/interpreter/builtins/std_config.rs` 2, `src/analyzer/optimization_detectors/struct_mapping_detection.rs` 1, `src/codegen/rust/ir_cutover_config.rs` 1, `src/type_inference/struct_field_registry.rs` 1 |

@@ -21,7 +21,7 @@ fn step(bs: Vec<B>, xs: Vec<int>, s: int) {
     }
     let mut r = 0
     while r < 2 {
-        xs.push(r)
+        xs.push(r + s)
         xs[0] = xs[0] + xs[xs.len() - 1]
         r += 1
     }
@@ -35,7 +35,7 @@ fn main() {
         bs.push(B { x: k as f64, y: 0.5 })
         k += 1
     }
-    let mut xs: Vec<int> = [0]
+    let mut xs = [0]
     let mut s = 0
     while s < 30 {
         step(bs, xs, s)

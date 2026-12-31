@@ -112,9 +112,7 @@ impl Lo<'_, '_> {
         let entry = self.b.ins().iadd(tbl, k);
         let fields = self.b.ins().load(types::I64, flags, entry, entry_off);
         let addr = self.b.ins().iadd_imm(fields, off);
-        let n = self.b.ins().load(types::I64, flags, self.ctx, rt::ROW_HITS);
-        let n = self.b.ins().iadd_imm(n, 1);
-        self.b.ins().store(flags, n, self.ctx, rt::ROW_HITS);
+        self.count_hit(rt::ROW_HITS);
         let r = fast(self, addr)?;
         self.b.def_var(out, r);
         self.b.ins().jump(join, &[]);

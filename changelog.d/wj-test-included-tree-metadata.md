@@ -1,0 +1,2 @@
+### Fixed
+- **`wj test` types literals by the library's declarations when `lib.rs` includes the generated tree.** A crate whose root `lib.rs` is `include!("gen/mod.rs");` keeps its `metadata.json` in `gen/`, but the test harness read signatures from the crate root, so `Op { key: [1], kind: 3 }` against `key: Vec<u8>, kind: u8` was generated as `vec![1_i64]` (E0308). The harness now reads metadata from the tree that `lib.rs` declares.

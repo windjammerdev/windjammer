@@ -72,8 +72,7 @@ impl<'ast> CodeGenerator<'ast> {
         // P3.669: module-qualified runtime-std (`json::get`) borrows at Rust even when
         // multipass layers a bare `get` Owned WJ stub — not an owned sibling emitter.
         if let Some(sig) = self.method_call_signature_for_arg(object, method, arg_index, func) {
-            let runtime_key =
-                self.qualified_method_key(None, object, method);
+            let runtime_key = self.declared_method_key(object, method);
             if crate::codegen::rust::stdlib_method_traits::runtime_std_param_needs_auto_borrow_resolved(
                 &self.signature_registry,
                 &runtime_key,

@@ -257,14 +257,9 @@ pub(crate) fn defining_text_demotion_beats_owned_string_snapshot(
         if !flags[idx] {
             return false;
         }
-        let text_ref = defining.param_types.get(idx).is_some_and(|t| {
-            crate::codegen::rust::string_utilities::param_is_rust_str_ref(t)
-                || matches!(
-                    t,
-                    Type::Reference(inner) | Type::MutableReference(inner)
-                        if crate::codegen::rust::types::is_windjammer_text_type(inner)
-                )
-        }) || defining.formal_param_type(idx).is_some_and(|t| {
+        // The demotion is in the published formal. A call-site `&String` over an owned `String` formal (an
+        // importer's view) is not one.
+        let text_ref = defining.formal_param_type(idx).is_some_and(|t| {
             crate::codegen::rust::string_utilities::param_is_rust_str_ref(t)
                 || matches!(
                     t,

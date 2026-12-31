@@ -110,6 +110,8 @@ const FIRES: &[(&str, u64)] = &[
     ("for_mut_lower_fault.wj", 0),
     ("for_mut_lower_other.wj", 0),
     ("for_mut_lower_local.wj", 1),
+    // `drift` and `shift`; `drift_rows` (an alias) and `drain` (integer fields) keep the write-back loop
+    ("for_mut_lower_same_name.wj", 2),
 ];
 
 #[test]
@@ -138,6 +140,33 @@ fn the_switch_lowers_exactly_the_accepted_loops() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The switch on or off, a loop over types that share a name with others prints what the walker prints, the failure
+/// report included: the struct's fields and the list are those of the declarations its module means.
+#[test]
+fn a_loop_goes_by_the_declarations_its_module_means() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    for (name, says) in [
+        (
+            "for_mut_lower_same_name.wj",
+            "attempt to subtract with overflow",
+        ),
+        ("for_mut_lower_own_vec.wj", "`Vec` is not iterable"),
+    ] {
+        let p = program(name);
+        let walker = run(&p, tmp.path(), &WALKER);
+        assert!(
+            String::from_utf8_lossy(&walker.stderr).contains(says),
+            "{name}: {walker:?}"
+        );
+        for lower in [false, true] {
+            let mut quiet = resolved(lower);
+            quiet.debug = false;
+            let out = run(&p, tmp.path(), &quiet);
+            assert_eq!(out, walker, "{name}, switch {lower}");
+        }
+    }
 }
 
 /// `nofast-forwbdirect` switches the path off: the firing gate above would then fail, and the output stays the walker's.
