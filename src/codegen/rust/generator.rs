@@ -17,6 +17,7 @@ mod forwarder_coercion;
 mod global_signature_lookup;
 mod if_condition_coercion;
 mod method_signature_lookup;
+pub(crate) mod package_scope;
 mod param_ownership;
 mod path_qualification;
 mod reference_bindings;
@@ -53,6 +54,7 @@ pub struct CodeGenerator<'ast> {
     pub(crate) needs_hashmap_import: bool, // Auto-detect HashMap usage
     pub(crate) needs_hashset_import: bool, // Auto-detect HashSet usage
     pub(crate) uses_enumerable: bool, // ADR-0018: a surface call needs the inlined `mod wj_enumerable`
+    pub(crate) uses_float_sum: bool, // `sum()` lowered to `wj_sum`: needs the inlined `mod wj_float_sum`
     pub(crate) target: CompilationTarget,
     pub(crate) is_module: bool, // true if generating code for a reusable module (not main file)
     pub(crate) current_output_file: std::path::PathBuf, // Path to the Rust file being generated
@@ -114,6 +116,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) trivial_copy_field_accessors: std::collections::HashSet<String>,
     /// Generic type parameter names from the current impl block (for per-method where clauses).
     pub(crate) current_impl_generic_type_params: Vec<String>,
+    /// The bounds the current `impl` block declares itself (`impl<T: Eq> ..`, its `where` clause), `(param, traits)`.
+    pub(crate) current_impl_declared_bounds: Vec<(String, Vec<String>)>,
     pub(crate) in_impl_block: bool, // true if currently generating code for an impl block
     // USIZE DETECTION: Track which struct fields have type usize (for auto-casting)
     pub(crate) usize_struct_fields:
@@ -188,8 +192,13 @@ pub struct CodeGenerator<'ast> {
     pub(crate) explicit_wj_int_annotated_locals: std::collections::HashSet<String>,
     /// Module-level `const NAME: string = "…"` identifiers (lower to `&'static str` in Rust).
     pub(crate) module_string_consts: std::collections::HashSet<String>,
+    /// Stdlib `const string` names a caller scanned once and shares (`wj check` session); `None`: `generate_program` scans.
+    pub(crate) shared_stdlib_string_consts:
+        Option<std::sync::Arc<std::collections::HashSet<String>>>,
     /// Module-level `const` / `static` name → type (for identifier inference in expressions).
     pub(crate) module_const_types: std::collections::HashMap<String, Type>,
+    /// Module constants with a declared list type, emitted as `LazyLock` statics (read via `.clone()`).
+    pub(crate) lazy_static_consts: std::collections::HashSet<String>,
     // Nesting depth of loop bodies — explicit `.clone()` in loops must be preserved.
     pub(crate) loop_body_depth: u32,
     // UNUSED LET BINDINGS: Track let bindings whose variable is never used after declaration.
@@ -479,6 +488,7 @@ impl<'ast> CodeGenerator<'ast> {
             needs_hashmap_import: false,
             needs_hashset_import: false,
             uses_enumerable: false,
+            uses_float_sum: false,
             target,
             is_module: false,
             current_output_file: std::path::PathBuf::new(),
@@ -512,6 +522,7 @@ impl<'ast> CodeGenerator<'ast> {
             current_impl_consuming_self_methods: std::collections::HashSet::new(),
             trivial_copy_field_accessors: std::collections::HashSet::new(),
             current_impl_generic_type_params: Vec::new(),
+            current_impl_declared_bounds: Vec::new(),
             in_impl_block: false,
             usize_struct_fields: std::collections::HashMap::new(),
             method_return_types: std::collections::HashMap::new(),
@@ -538,7 +549,9 @@ impl<'ast> CodeGenerator<'ast> {
             literal_init_wj_int_loop_counters: std::collections::HashSet::new(),
             explicit_wj_int_annotated_locals: std::collections::HashSet::new(),
             module_string_consts: std::collections::HashSet::new(),
+            shared_stdlib_string_consts: None,
             module_const_types: std::collections::HashMap::new(),
+            lazy_static_consts: std::collections::HashSet::new(),
             loop_body_depth: 0,
             unused_let_bindings: std::collections::HashSet::new(),
             inferred_borrowed_params: std::collections::HashSet::new(),

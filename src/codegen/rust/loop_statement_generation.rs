@@ -173,6 +173,13 @@ impl<'ast> CodeGenerator<'ast> {
         &mut self,
         stmt: &Statement<'ast>,
     ) -> String {
+        let outer_constants = self.idiom.body_constants.len();
+        let generated = self.generate_loop_family_statement_in_scope(stmt);
+        self.idiom.body_constants.truncate(outer_constants);
+        generated
+    }
+
+    fn generate_loop_family_statement_in_scope(&mut self, stmt: &Statement<'ast>) -> String {
         match stmt {
             Statement::Loop { body, label, .. } => {
                 let out = self.generate_loop_statement(body);

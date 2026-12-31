@@ -1,0 +1,2 @@
+### Fixed
+- **A method that puts a `string` parameter in a list, a tuple or an enum variant compiles.** `fn row(self, s: string) -> Row { Row { cells: [Value::Text(s)] } }` was generated with `s: impl Into<String>` and no conversion where the value goes (E0308; with `s + "!"` or `println!("{}", s)` E0277). The parameter is `String` unless every use of it converts, as storing it in a text field does.
