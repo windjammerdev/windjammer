@@ -1,0 +1,8 @@
+use std::test
+
+fn main() {
+    test::assert_eq(1, 1)
+    std::test::assert(true, "ok")
+    let testing = 3
+    println("testing ${testing}")
+}

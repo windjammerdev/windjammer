@@ -3,7 +3,8 @@
 //! * The base guard: with `WJ_RATCHET_BASE=<merge-base sha>` (scripts/lib/ratchet-base.sh) no ceiling row may rise
 //!   above its value at the merge-base without a new `# ratchet-raise <value>: <reason>` marker above it. This also
 //!   proves a `scripts/ratchet-tighten.sh` PR only lowers values (`ratchet_diff_only_lowers`).
-//! * The format gate: ceiling rows are separated by a blank line, so two PRs editing neighboring rows merge cleanly.
+//! * The format gate: ceiling rows are separated by a blank line, so two PRs editing neighboring rows merge cleanly;
+//!   a ceiling folder (`*.d`) holds one fragment per row instead.
 //! * Must-fail fixtures: a raised ceiling, reused slack, a grown function and a conflicting merge each go red.
 
 #[path = "common/arch_scan.rs"]
@@ -60,10 +61,228 @@ fn adjacent_rows(text: &str, format: Format) -> Vec<String> {
 fn ceiling_files_separate_rows_with_a_blank_line() {
     let mut bad = Vec::new();
     for (rel, format) in ratchet::CEILING_FILES {
+        if root().join(rel).is_dir() {
+            continue;
+        }
         let text = std::fs::read_to_string(root().join(rel)).unwrap_or_default();
         bad.extend(adjacent_rows(&text, *format).into_iter().map(|l| format!("{rel}:{l}")));
     }
     assert!(bad.is_empty(), "ceiling rows need a blank line between them (neighboring edits then merge cleanly):\n{}", bad.join("\n"));
+}
+
+fn changelog_gate(repo: &Path, base: &str) -> std::process::Output {
+    Command::new("bash")
+        .arg(root().join("scripts/ci/check_changelog_direct_edit.sh"))
+        .arg(base)
+        .current_dir(repo)
+        .output()
+        .expect("run scripts/ci/check_changelog_direct_edit.sh")
+}
+
+/// A pull request never edits CHANGELOG.md; it adds a changelog.d fragment (changelog.d/README.md).
+#[test]
+fn branch_does_not_edit_changelog_directly() {
+    let Some(base) = ratchet::base_commit(root()) else {
+        ratchet::note_no_base("changelog direct-edit gate");
+        return;
+    };
+    let out = changelog_gate(root(), &base);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+}
+
+#[test]
+fn must_fail_editing_the_changelog_directly() {
+    let dir = scratch::Scratch::new("changelog-gate");
+    let git = |args: &[&str]| {
+        let o = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    };
+    let append = |text: &str| {
+        let old = std::fs::read_to_string(dir.join("CHANGELOG.md")).unwrap();
+        std::fs::write(dir.join("CHANGELOG.md"), old + text).unwrap();
+    };
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::create_dir_all(dir.join("changelog.d")).unwrap();
+    std::fs::write(dir.join("CHANGELOG.md"), "# Changelog\n\n## [Unreleased]\n").unwrap();
+    std::fs::write(dir.join("changelog.d/old.md"), "### Fixed\n- old\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "base"]);
+    let base = String::from_utf8(Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&dir).output().unwrap().stdout).unwrap();
+    let base = base.trim();
+    // the gate script runs from its own checkout root, so give the scratch repo an untracked copy
+    // Keep it out of every commit: a tracked copy is deleted by `git checkout` of a base that lacks it (bash then exits 127).
+    std::fs::write(dir.join(".git/info/exclude"), "/scripts/\n").unwrap();
+    std::fs::create_dir_all(dir.join("scripts/ci")).unwrap();
+    std::fs::copy(root().join("scripts/ci/check_changelog_direct_edit.sh"), dir.join("scripts/ci/check_changelog_direct_edit.sh")).unwrap();
+    let code = || changelog_gate_at(&dir, base).status.code();
+    // a fragment alone is fine
+    std::fs::write(dir.join("changelog.d/new.md"), "### Fixed\n- new\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "fragment"]);
+    assert_eq!(code(), Some(0), "a fragment-only branch must pass");
+    // a direct edit goes red
+    append("\n- direct\n");
+    git(&["commit", "-qam", "direct edit"]);
+    assert_eq!(code(), Some(1), "a direct CHANGELOG.md edit must fail the gate");
+    // a release fold (the deleted fragment's bullet moves into CHANGELOG.md) is allowed
+    git(&["checkout", "-q", "-b", "fold", base]);
+    git(&["rm", "-q", "changelog.d/old.md"]);
+    append("\n### Fixed\n- old\n");
+    git(&["commit", "-qam", "fold"]);
+    assert_eq!(code(), Some(0), "a fold that moves deleted fragments' bullets into CHANGELOG.md must pass");
+    // injection: deleting any fragment does not license any CHANGELOG.md edit
+    git(&["checkout", "-q", "-b", "inject", base]);
+    git(&["rm", "-q", "changelog.d/old.md"]);
+    append("- injected\n");
+    git(&["commit", "-qam", "inject"]);
+    assert_eq!(code(), Some(1), "a bullet that no deleted fragment holds must fail the gate");
+    // a fold may not use a fragment's bullet twice, add prose, or remove a line
+    for (branch, from, edit) in [
+        ("twice", base, "\n### Fixed\n- old\n- old\n"),
+        ("prose", base, "\n### Fixed\n- old\nprose\n"),
+    ] {
+        git(&["checkout", "-q", "-b", branch, from]);
+        git(&["rm", "-q", "changelog.d/old.md"]);
+        append(edit);
+        git(&["commit", "-qam", branch]);
+        assert_eq!(code(), Some(1), "{branch}: must fail the gate");
+    }
+    git(&["checkout", "-q", "-b", "removed", "fold"]);
+    let text = std::fs::read_to_string(dir.join("CHANGELOG.md")).unwrap();
+    std::fs::write(dir.join("CHANGELOG.md"), text.replacen("# Changelog\n", "", 1)).unwrap();
+    git(&["commit", "-qam", "removed"]);
+    assert_eq!(code(), Some(1), "a fold that removes a CHANGELOG.md line must fail the gate");
+}
+
+fn changelog_gate_at(repo: &Path, base: &str) -> std::process::Output {
+    let script = repo.join("scripts/ci/check_changelog_direct_edit.sh");
+    assert!(script.is_file(), "the gate script copy vanished from the scratch repo (a checkout deleted it?): {}", script.display());
+    Command::new("bash").arg(script).arg(base).current_dir(repo).output().unwrap()
+}
+
+/// `<section>."<key>" = N` (N in canonical decimal) or `<section>."<key>" = "text"`: `(section, key)`, else `None`.
+fn canonical_row(row: &str) -> Option<(&str, &str)> {
+    let (section, rest) = row.split_once(".\"")?;
+    let (key, value) = rest.split_once("\" = ")?;
+    let ident = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let plain = |s: &str| !s.contains('"') && !s.contains('\\');
+    let number = !value.is_empty() && value.chars().all(|c| c.is_ascii_digit()) && (value == "0" || !value.starts_with('0'));
+    let text = value.len() >= 2 && value.starts_with('"') && value.ends_with('"') && plain(&value[1..value.len() - 1]);
+    (ident(section) && !key.is_empty() && plain(key) && (number || text)).then_some((section, key))
+}
+
+/// The one form of a fragment in a TOML ceiling folder: an optional `# ratchet-raise N: reason` line, then exactly
+/// one canonical row, then nothing; its path under the folder (`rel`, `/`-separated) is `<section>/<key>.toml`.
+/// `None` when `text` has that form, else what is wrong.
+fn fragment_form_error(rel: &str, text: &str) -> Option<String> {
+    let Some(body) = text.strip_suffix('\n') else {
+        return Some("does not end with one newline".to_string());
+    };
+    let lines: Vec<&str> = body.split('\n').collect();
+    let (marker, row) = match lines.as_slice() {
+        [row] => (None, *row),
+        [marker, row] => (Some(*marker), *row),
+        _ => return Some(format!("has {} lines; a fragment is one row, under at most one raise marker", lines.len())),
+    };
+    if let Some(m) = marker {
+        let ok = m.strip_prefix(ratchet::RAISE_MARKER).and_then(|r| r.split_once(": ")).is_some_and(|(n, why)| {
+            !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) && !why.trim().is_empty()
+        });
+        if !ok {
+            return Some(format!("`{m}` is not a `{}N: reason` marker", ratchet::RAISE_MARKER));
+        }
+    }
+    let Some((section, key)) = canonical_row(row) else {
+        return Some(format!("`{row}` is not one canonical row `<section>.\"<key>\" = N` (or `= \"text\"`)"));
+    };
+    let want = format!("{section}/{key}.toml");
+    (rel != want).then(|| format!("holds the row for `{want}`"))
+}
+
+#[test]
+fn ceiling_folders_hold_one_row_per_fragment() {
+    let mut bad = Vec::new();
+    for (rel, format) in ratchet::CEILING_FILES {
+        let dir = root().join(rel);
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut stack = vec![dir.clone()];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                    continue;
+                }
+                if p.file_name().is_some_and(|n| n == "README.md") {
+                    continue;
+                }
+                let inner: Vec<String> = p
+                    .strip_prefix(&dir)
+                    .unwrap()
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                let text = std::fs::read_to_string(&p).unwrap_or_default();
+                let error = match format {
+                    Format::Toml => fragment_form_error(&inner.join("/"), &text),
+                    Format::Tsv | Format::Set => {
+                        let rows = parse_rows(&text, *format).len();
+                        (rows != 1).then(|| format!("has {rows} rows"))
+                    }
+                };
+                if let Some(e) = error {
+                    bad.push(format!("{rel}/{}: {e}", inner.join("/")));
+                }
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "a ceiling folder holds exactly one canonical row per fragment, at the path its key names (so PRs on different \
+         entries never conflict):\n{}",
+        bad.join("\n")
+    );
+}
+
+#[test]
+fn must_fail_a_fragment_that_is_not_one_canonical_row() {
+    let ok = [
+        ("conventions/Ok.toml", "conventions.\"Ok\" = \"docs/spec/errors.md\"\n"),
+        ("name_matches/src/a.rs.toml", "name_matches.\"src/a.rs\" = 3\n"),
+        ("name_matches/src/a.rs.toml", "name_matches.\"src/a.rs\" = 0\n"),
+        ("name_matches/src/a.rs.toml", "# ratchet-raise 7: split\nname_matches.\"src/a.rs\" = 7\n"),
+    ];
+    for (rel, text) in ok {
+        assert_eq!(fragment_form_error(rel, text), None, "{rel}: {text:?}");
+    }
+    let bad = [
+        ("two rows", "name_matches.\"src/a.rs\" = 3\nname_matches.\"src/b.rs\" = 3\n"),
+        ("trailing comment", "name_matches.\"src/a.rs\" = 3 # note\n"),
+        ("hex value", "name_matches.\"src/a.rs\" = 0x63\n"),
+        ("underscore value", "name_matches.\"src/a.rs\" = 1_00\n"),
+        ("leading zero", "name_matches.\"src/a.rs\" = 07\n"),
+        ("literal key", "name_matches.'src/a.rs' = 3\n"),
+        ("section header", "[name_matches]\n\"src/a.rs\" = 3\n"),
+        ("no final newline", "name_matches.\"src/a.rs\" = 3"),
+        ("blank line after", "name_matches.\"src/a.rs\" = 3\n\n"),
+        ("marker below the row", "name_matches.\"src/a.rs\" = 3\n# ratchet-raise 3: x\n"),
+        ("blank under the marker", "# ratchet-raise 3: x\n\nname_matches.\"src/a.rs\" = 3\n"),
+        ("other comment", "# note\nname_matches.\"src/a.rs\" = 3\n"),
+        ("marker without reason", "# ratchet-raise 3:\nname_matches.\"src/a.rs\" = 3\n"),
+        ("other key", "name_matches.\"src/b.rs\" = 3\n"),
+        ("other section", "fallback_legacy.\"src/a.rs\" = 3\n"),
+        ("empty", ""),
+    ];
+    for (what, text) in bad {
+        assert!(fragment_form_error("name_matches/src/a.rs.toml", text).is_some(), "{what} must be refused: {text:?}");
+    }
 }
 
 #[test]
@@ -282,4 +501,88 @@ fn a_pending_raise_marker_does_not_cross_a_section_header() {
     let rows = parse_rows(text, Format::Toml);
     let row = rows.get(&("b".to_string(), "k.rs".to_string())).expect("row parsed");
     assert!(row.marker.is_none() && row.raise.is_none(), "marker leaked across the header: {row:?}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// The base guard on a ceiling folder (`docs/heuristic-allowlist.d`): each fragment is parsed on its own
+// ---------------------------------------------------------------------------------------------
+
+const FRAG_A: &str = "docs/heuristic-allowlist.d/name_matches/src/a.rs.toml";
+const FRAG_B: &str = "docs/heuristic-allowlist.d/name_matches/src/b.rs.toml";
+
+/// A scratch repo whose base commit holds the `base` files; then each `(path, text)` of `head` is applied to the
+/// working tree in order (an empty text deletes the file). Returns the guard's violations against the base.
+fn fragment_guard(base: &[(&str, &str)], head: &[(&str, &str)]) -> Vec<String> {
+    let dir = scratch::Scratch::new("ratchet-fragments");
+    let apply = |files: &[(&str, &str)]| {
+        for (rel, text) in files {
+            let file = dir.path().join(rel);
+            if text.is_empty() {
+                std::fs::remove_file(&file).unwrap();
+            } else {
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(&file, text).unwrap();
+            }
+        }
+    };
+    assert!(git(dir.path(), &["init", "-q", "-b", "main"]).0);
+    apply(base);
+    assert!(git(dir.path(), &["add", "-A"]).0);
+    assert!(git(dir.path(), &["commit", "-qm", "base"]).0);
+    let base_sha = git(dir.path(), &["rev-parse", "HEAD"]).1.trim().to_string();
+    apply(head);
+    ratchet::guard_files(dir.path(), &base_sha)
+}
+
+fn names(v: &[String], key: &str, what: &str) -> bool {
+    v.iter().any(|l| l.contains(key) && l.contains(what))
+}
+
+/// Must-fail: a marker moved below its own row must not raise the next fragment's row. Concatenating the
+/// fragments carried A's marker onto B's row, which then counted as a fresh raise of B.
+#[test]
+fn must_fail_a_raise_marker_leaking_into_the_next_fragment() {
+    let base = [
+        (FRAG_A, "# ratchet-raise 7: split\nname_matches.\"src/a.rs\" = 7\n"),
+        (FRAG_B, "name_matches.\"src/b.rs\" = 3\n"),
+    ];
+    let head = [
+        (FRAG_A, "name_matches.\"src/a.rs\" = 7\n# ratchet-raise 7: split\n"),
+        (FRAG_B, "name_matches.\"src/b.rs\" = 7\n"),
+    ];
+    let v = fragment_guard(&base, &head);
+    assert!(names(&v, "src/b.rs", "ceiling 7 > base 3"), "B's unmarked raise must be reported: {v:?}");
+    assert!(names(&v, "src/a.rs.toml", "not directly above the row"), "A's stray marker must be reported: {v:?}");
+    // control: the same raise of B with a new marker directly above B's own row is accepted
+    let marked = [(FRAG_B, "# ratchet-raise 7: needed\nname_matches.\"src/b.rs\" = 7\n")];
+    let v = fragment_guard(&base, &marked);
+    assert!(v.is_empty(), "a marker in B's own fragment allows B's raise: {v:?}");
+}
+
+/// Controls for the folder: every unmarked raise is red.
+#[test]
+fn must_fail_unmarked_raises_in_a_ceiling_folder() {
+    let a3 = [(FRAG_A, "name_matches.\"src/a.rs\" = 3\n")];
+    // (a) a fragment's count rises with no marker
+    let v = fragment_guard(&a3, &[(FRAG_A, "name_matches.\"src/a.rs\" = 4\n")]);
+    assert!(names(&v, "src/a.rs", "ceiling 4 > base 3"), "(a): {v:?}");
+    // (b) a new fragment with a non-zero value and no marker
+    let v = fragment_guard(&a3, &[(FRAG_B, "name_matches.\"src/b.rs\" = 1\n")]);
+    assert!(names(&v, "src/b.rs", "ceiling 1 > base 0"), "(b): {v:?}");
+    // (c) a fragment deleted and added again with a higher value, under the marker it already had at the base
+    let marked = [(FRAG_A, "# ratchet-raise 7: split\nname_matches.\"src/a.rs\" = 3\n")];
+    let readded = [(FRAG_A, ""), (FRAG_A, "# ratchet-raise 7: split\nname_matches.\"src/a.rs\" = 5\n")];
+    let v = fragment_guard(&marked, &readded);
+    assert!(names(&v, "src/a.rs", "ceiling 5 > base 3"), "(c): {v:?}");
+    // (d) a fragment renamed to a new key keeps its non-zero value: a new row
+    let c = "docs/heuristic-allowlist.d/name_matches/src/c.rs.toml";
+    let v = fragment_guard(&a3, &[(FRAG_A, ""), (c, "name_matches.\"src/c.rs\" = 3\n")]);
+    assert!(names(&v, "src/c.rs", "ceiling 3 > base 0"), "(d): {v:?}");
+    // (e) the base has only the file the folder replaced; the folder raises one row
+    let file = [("docs/heuristic-allowlist.toml", "[name_matches]\n\n\"src/a.rs\" = 3\n")];
+    let v = fragment_guard(&file, &a3.map(|(p, _)| (p, "name_matches.\"src/a.rs\" = 4\n")));
+    assert!(names(&v, "src/a.rs", "ceiling 4 > base 3"), "(e): {v:?}");
+    // controls: no change, and a lowered row, are clean
+    assert!(fragment_guard(&a3, &[]).is_empty());
+    assert!(fragment_guard(&a3, &[(FRAG_A, "name_matches.\"src/a.rs\" = 2\n")]).is_empty());
 }

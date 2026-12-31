@@ -1,0 +1,41 @@
+// String building: `size` interpolated numbers pushed onto a buffer that restarts past 1,000 bytes; the length of every
+// full buffer is folded in. The seed sets the first number.
+use std::env
+use std::time::Instant
+
+const P: int = 1000000007
+
+fn fold(h: int, v: int) -> int {
+    (h * 31 + v % P + P) % P
+}
+
+fn kernel(size: int, seed: int) -> int {
+    let mut s = String::new()
+    let mut h = seed
+    let mut i = 0
+    while i < size {
+        s.push_str("${(i + seed) % 1000},")
+        if s.len() > 1000 {
+            h = fold(h, s.len() as int)
+            s = String::new()
+        }
+        i += 1
+    }
+    fold(h, s.len() as int)
+}
+
+fn main() {
+    let args = env::args()
+    let iters = args[1].parse::<int>() ?? 0
+    let size = args[2].parse::<int>() ?? 0
+    let mut seed = args[3].parse::<int>() ?? 0
+    let mut k = 1
+    while k <= iters {
+        let t0 = Instant::now()
+        seed = kernel(size, seed)
+        let ns = t0.elapsed().as_nanos()
+        eprintln("ITER_NS ${k} ${ns} ${seed}")
+        k += 1
+    }
+    println("${seed}")
+}

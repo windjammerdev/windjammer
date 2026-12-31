@@ -39,6 +39,9 @@ impl<'ast> CodeGenerator<'ast> {
         // force `3_u64` inside the division.
         let prev_call_arg = self.call_arg_expected_type.take();
         let prev_assign_int = self.assignment_int_target_type.take();
+        // Same for a float argument or assignment target: `f(((k + 5) % 1000) as f64)` must
+        // not cast `k + 5` to `f64` inside the integer remainder (E0277 `f64 % i64`).
+        let prev_assign_float = self.assignment_float_target_type.take();
         let prev_in_struct_field = self.in_struct_literal_field;
         self.in_struct_literal_field = false;
         // The cast applies to the WHOLE operand: an index-position `usize` expectation belongs to the
@@ -75,6 +78,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         self.call_arg_expected_type = prev_call_arg;
         self.assignment_int_target_type = prev_assign_int;
+        self.assignment_float_target_type = prev_assign_float;
         self.in_struct_literal_field = prev_in_struct_field;
         self.in_index_context = prev_in_index;
         // Copy cast targets must not keep a stale shared borrow on the operand

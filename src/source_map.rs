@@ -48,8 +48,21 @@ pub fn elided_debug(x: &dyn std::fmt::Debug) -> String {
     format!("{:.7?}", x)
 }
 
+/// The `Formatter` precision that asks `Location`'s `Debug` to print no position at all (just `Location`), and
+/// `Literal`'s to print a float exactly. Above `ELIDE_PATH_PRECISION`, so `bool`'s `Debug` is not cut either.
+pub const SPAN_FREE_PRECISION: usize = 8;
+
+/// `format!("{:?}")` of `x` with every `Location` printed as just `Location`: the text of an AST that two sources differing
+/// only in comments and whitespace share.
+pub fn span_free_debug(x: &dyn std::fmt::Debug) -> String {
+    format!("{:.8?}", x)
+}
+
 impl std::fmt::Debug for Location {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if f.precision() == Some(SPAN_FREE_PRECISION) {
+            return f.write_str("Location");
+        }
         let elide = f.precision() == Some(ELIDE_PATH_PRECISION);
         let mut d = f.debug_struct("Location");
         if elide {

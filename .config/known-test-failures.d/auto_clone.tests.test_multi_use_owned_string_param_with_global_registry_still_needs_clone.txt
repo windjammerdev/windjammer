@@ -1,0 +1,2 @@
+# owner: ownership
+auto_clone::tests::test_multi_use_owned_string_param_with_global_registry_still_needs_clone
