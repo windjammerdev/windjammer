@@ -30,12 +30,28 @@ Run `wj docs idioms` once per session for the short sheet; `wj docs <terms>` sea
 
 Look first for: split and collect, process exit status, trait objects, recursive enums, owned strings, mutation through `self`.
 
+## Signatures the rules rely on
+
+Copied from `agent_index/builtins.txt`, the index `wj docs` serves, and checked against the canonical std surface; `wj docs <name>` shows the rest.
+
+<!-- skill-signatures:begin (generated from agent_index/builtins.txt by scripts/wj/skill_signatures.wj; do not edit) -->
+- intrinsic: `println(msg: string)`
+- string: `s.split(sep) -> Iter<string>`
+- string: `s.lines() -> Iter<string>`
+- string: `s.chars() -> Iter<char>`
+- Iterator: `it.collect() -> Vec<T>`
+- string: `s.parse::<T>() -> Result<T, string>`
+- Vec: `v.len() -> int`
+- Vec: `v.sort_by_key(|x| key)`
+- HashMap: `m.entry(k).or_insert(v)`
+<!-- skill-signatures:end -->
+
 ## Rules of thumb
 
 - `println("${x}")`, never `println!`; `[1, 2]`, never `vec![]`; no `#[derive]`, no `&`/`&mut`, no `.iter()`,
   no `.unwrap()`/`.expect()`, no `"lit".to_string()`, no trailing `return`, no semicolons.
 - Mutation needs an explicit `let mut`; method receivers are plain `self` and mutation of it is inferred.
-- Use `int`/`float`/`string`; handle `Result`/`Option` with `match`, `?`, `unwrap_or`.
+- Use `int`/`float`/`string`; handle `Result`/`Option` with `match`, `?`, or a default: `x ?? d` (not `unwrap_or`).
 - `split`, `lines` and `chars` give an iterator, not a list; `.collect()` into a typed `Vec` before indexing or `.len()`:
 
 ```windjammer

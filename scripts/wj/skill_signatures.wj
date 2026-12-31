@@ -1,0 +1,408 @@
+// Keeps the signature block of the agent skill (docs/agent/claude-skill/SKILL.md) equal to agent_index/builtins.txt,
+// the index `wj docs` and the MCP docs_search serve, and each taught signature equal to its row in docs/std_surface.toml.
+//
+//   wj run --interpret scripts/wj/skill_signatures.wj                 print the block
+//   wj run --interpret scripts/wj/skill_signatures.wj --check         exit 1 when SKILL.md's block is stale or wrong
+//   wj run --interpret scripts/wj/skill_signatures.wj --write         rewrite the block in SKILL.md
+//   wj run --interpret scripts/wj/skill_signatures.wj --selftest      mutant checks: each must be detected
+// Optional positional arguments, in order: SKILL.md, builtins.txt, signatures.txt, std_surface.toml.
+// The taught selection lives in signatures.txt (`kind | name` keys); the signature text always comes from
+// builtins.txt. A key with no builtins.txt entry, or with more than one, is an error, so a removed or renamed form
+// cannot go unnoticed. A taught signature must also equal the `sig` of the `methods` row with the same name in
+// docs/std_surface.toml (the receiver name aside), so the skill never teaches a removed or non-canonical spelling.
+// tests/agent_index_builtins_coverage_test.rs requires every taught key to be registered by the interpreter.
+// Exit: 0 ok, 1 drift, 2 usage or I/O error.
+use std::env
+use std::fs
+use std::process
+
+const BEGIN: string = "<!-- skill-signatures:begin (generated from agent_index/builtins.txt by scripts/wj/skill_signatures.wj; do not edit) -->"
+const END: string = "<!-- skill-signatures:end -->"
+
+struct Inputs {
+    skill: string,
+    builtins: string,
+    taught: string,
+    surface: string,
+}
+
+struct Rendered {
+    lines: Vec<string>,
+    errors: Vec<string>,
+}
+
+// The lines before and including the begin marker, between the markers, and from the end marker on.
+// `error` is empty when the file holds exactly one well-formed marked block.
+struct Block {
+    before: Vec<string>,
+    inner: Vec<string>,
+    after: Vec<string>,
+    error: string,
+}
+
+// `kind | name | signature | summary`: split on the first three " | " (a signature may hold closure bars like `|x|`).
+fn fields(line: string) -> Vec<string> {
+    let mut out: Vec<string> = []
+    let mut rest = line
+    let mut n = 0
+    while n < 3 {
+        match rest.find(" | ") {
+            Some(i) => {
+                out.push(rest[0..i].trim().to_string())
+                rest = rest[i + 3..rest.len()].to_string()
+            },
+            None => break,
+        }
+        n = n + 1
+    }
+    out.push(rest.trim().to_string())
+    out
+}
+
+fn read_or_die(path: string) -> string {
+    match fs.read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => {
+            println("skill-signatures: cannot read ${path}: ${e}")
+            process.exit(2)
+            ""
+        },
+    }
+}
+
+// A signature without its receiver name: `v.len() -> int` and `xs.len() -> int` are the same form.
+fn without_receiver(sig: string) -> string {
+    match sig.find(".") {
+        Some(dot) => {
+            let head = sig[0..dot].to_string()
+            if head.len() > 0 && head.chars().all(|c| c.is_lowercase()) {
+                return sig[dot + 1..sig.len()].to_string()
+            }
+            sig
+        },
+        None => sig,
+    }
+}
+
+// The `sig` of every docs/std_surface.toml `methods` row named `name`.
+fn surface_sigs(surface: string, name: string) -> Vec<string> {
+    let mut out: Vec<string> = []
+    let want = "name = \"${name}\","
+    let open = "sig = \""
+    for line in surface.lines() {
+        if !line.contains(want) {
+            continue
+        }
+        match line.find(open) {
+            Some(i) => {
+                let rest = line[i + open.len()..line.len()].to_string()
+                match rest.find("\", ") {
+                    Some(j) => out.push(rest[0..j].to_string()),
+                    None => {},
+                }
+            },
+            None => {},
+        }
+    }
+    out
+}
+
+// The block body (without markers) and every problem found while building it.
+fn render(builtins: string, taught: string, surface: string) -> Rendered {
+    let mut out: Vec<string> = []
+    let mut errors: Vec<string> = []
+    for raw in taught.lines() {
+        let want = raw.trim().to_string()
+        if want.len() == 0 || want.starts_with("#") {
+            continue
+        }
+        let key = fields(want)
+        if key.len() != 2 {
+            errors.push("malformed taught entry (want `kind | name`): ${want}")
+            continue
+        }
+        let mut hits: Vec<string> = []
+        for line in builtins.lines() {
+            if line.starts_with("#") || line.trim().len() == 0 {
+                continue
+            }
+            let f = fields(line.to_string())
+            if f.len() == 4 && f[0] == key[0] && f[1] == key[1] {
+                hits.push(f[2])
+            }
+        }
+        if hits.len() == 0 {
+            errors.push("taught entry not declared in builtins.txt: ${want}")
+            continue
+        }
+        if hits.len() > 1 {
+            errors.push("taught entry declared more than once in builtins.txt: ${want}")
+            continue
+        }
+        let sig = hits[0]
+        let canonical = surface_sigs(surface, key[1])
+        if canonical.len() == 0 {
+            errors.push("taught entry has no method row in docs/std_surface.toml (removed or non-canonical form?): ${want}")
+        } else if !canonical.any(|c| without_receiver(c) == without_receiver(sig)) {
+            errors.push("taught signature `${sig}` differs from docs/std_surface.toml (${canonical.join(" or ")}): ${want}")
+        }
+        out.push("- ${key[0]}: `${sig}`")
+    }
+    Rendered { lines: out, errors: errors }
+}
+
+fn split_skill(text: string) -> Block {
+    let mut before: Vec<string> = []
+    let mut inner: Vec<string> = []
+    let mut after: Vec<string> = []
+    let mut error = ""
+    let mut state = 0
+    for line in text.lines() {
+        if line == BEGIN && state != 0 && error.len() == 0 {
+            error = "SKILL.md holds a second begin marker (${BEGIN}): keep exactly one marked block"
+        }
+        if line == END && state != 1 && error.len() == 0 {
+            error = "SKILL.md holds an end marker outside the marked block (${END})"
+        }
+        if state == 0 {
+            before.push(line.to_string())
+            if line == BEGIN {
+                state = 1
+            }
+        } else if state == 1 {
+            if line == END {
+                state = 2
+                after.push(line.to_string())
+            } else {
+                inner.push(line.to_string())
+            }
+        } else {
+            after.push(line.to_string())
+        }
+    }
+    if state == 0 && error.len() == 0 {
+        error = "SKILL.md has no marked block (${BEGIN})"
+    }
+    if state == 1 && error.len() == 0 {
+        error = "SKILL.md has no end marker after the begin marker (${END})"
+    }
+    Block { before: before, inner: inner, after: after, error: error }
+}
+
+// Every problem with the inputs; empty when SKILL.md is fresh.
+fn problems(inp: Inputs) -> Vec<string> {
+    let r = render(inp.builtins, inp.taught, inp.surface)
+    let mut out: Vec<string> = []
+    for e in r.errors {
+        out.push(e)
+    }
+    let b = split_skill(inp.skill)
+    if b.error.len() > 0 {
+        out.push(b.error)
+    } else if b.inner.join("\n") != r.lines.join("\n") {
+        let mut msg = "the signature block in SKILL.md differs from agent_index/builtins.txt (the index `wj docs` serves)\n--- SKILL.md"
+        for l in b.inner {
+            msg = msg + "\n" + l
+        }
+        msg = msg + "\n--- generated"
+        for l in r.lines {
+            msg = msg + "\n" + l
+        }
+        msg = msg + "\nrun: wj run --interpret scripts/wj/skill_signatures.wj --write"
+        out.push(msg)
+    }
+    out
+}
+
+fn replace_once(text: string, from: string, to: string) -> string {
+    match text.find(from) {
+        Some(i) => text[0..i].to_string() + to + text[i + from.len()..text.len()].to_string(),
+        None => text,
+    }
+}
+
+fn with(inp: Inputs, part: string, text: string) -> Inputs {
+    Inputs {
+        skill: if part == "skill" { text } else { inp.skill },
+        builtins: if part == "builtins" { text } else { inp.builtins },
+        taught: if part == "taught" { text } else { inp.taught },
+        surface: if part == "surface" { text } else { inp.surface },
+    }
+}
+
+fn original(inp: Inputs, part: string) -> string {
+    if part == "skill" {
+        return inp.skill
+    }
+    if part == "builtins" {
+        return inp.builtins
+    }
+    if part == "taught" {
+        return inp.taught
+    }
+    inp.surface
+}
+
+// One mutant: `text` replaces input `part`; it must change that input and be reported with `needle` in a problem.
+fn missed(inp: Inputs, label: string, part: string, text: string, needle: string) -> bool {
+    if text == original(inp, part) {
+        println("selftest: mutant did not apply: ${label}")
+        return true
+    }
+    let found = problems(with(inp, part, text))
+    if found.any(|p| p.contains(needle)) {
+        return false
+    }
+    println("selftest: MISSED ${label} (want a problem containing `${needle}`, got ${found.len()})")
+    for p in found {
+        println("  ${p}")
+    }
+    true
+}
+
+fn selftest(inp: Inputs) -> i64 {
+    let base = problems(inp)
+    if base.len() > 0 {
+        println("selftest: the unmodified files must pass")
+        for p in base {
+            println("  ${p}")
+        }
+        return 1
+    }
+    let len_row = "Vec | len | v.len() -> int | number of elements\n"
+    let block_line = "- Vec: `v.len() -> int`"
+    let mut cases = 0
+    let mut bad = 0
+    // 1. a taught form's signature changes in builtins.txt and the block is not regenerated
+    cases = cases + 1
+    if missed(inp, "a changed signature", "builtins", replace_once(inp.builtins, "v.len() -> int", "v.length() -> int"), "differs from agent_index/builtins.txt") {
+        bad = bad + 1
+    }
+    // 2. a taught form is removed from builtins.txt
+    cases = cases + 1
+    if missed(inp, "a removed form", "builtins", replace_once(inp.builtins, len_row, ""), "not declared in builtins.txt") {
+        bad = bad + 1
+    }
+    // 3. the block is edited by hand
+    cases = cases + 1
+    if missed(inp, "a hand edit of the block", "skill", replace_once(inp.skill, block_line, "- Vec: `v.size() -> int`"), "differs from agent_index/builtins.txt") {
+        bad = bad + 1
+    }
+    // 4. the end marker is gone
+    cases = cases + 1
+    if missed(inp, "a missing end marker", "skill", replace_once(inp.skill, END, ""), "no end marker") {
+        bad = bad + 1
+    }
+    // 5. a stale second marked block after the real one
+    cases = cases + 1
+    let stale = inp.skill + "\n" + BEGIN + "\n- Vec: `v.zzz()`\n" + END + "\n"
+    if missed(inp, "a stale second marked block", "skill", stale, "second begin marker") {
+        bad = bad + 1
+    }
+    // 6. a typo in a taught key
+    cases = cases + 1
+    if missed(inp, "a taught key typo", "taught", replace_once(inp.taught, "\nVec | len\n", "\nVec | lenn\n"), "not declared in builtins.txt") {
+        bad = bad + 1
+    }
+    // 7. a taught form declared twice in builtins.txt
+    cases = cases + 1
+    if missed(inp, "a duplicate declaration", "builtins", replace_once(inp.builtins, len_row, len_row + len_row), "declared more than once") {
+        bad = bad + 1
+    }
+    // 8. builtins.txt drifts from the canonical surface (here: the surface row changes)
+    cases = cases + 1
+    let split_sig = "sig = \"s.split(sep) -> Iter<string>\""
+    if missed(inp, "a signature that differs from std_surface.toml", "surface", replace_once(inp.surface, split_sig, "sig = \"s.split(sep: string)\""), "differs from docs/std_surface.toml") {
+        bad = bad + 1
+    }
+    // 9. a removed spelling is taught (R041: `.unwrap_or(d)` became `x ?? d`)
+    cases = cases + 1
+    if missed(inp, "a removed spelling taught", "taught", inp.taught + "Option | unwrap_or\n", "no method row in docs/std_surface.toml") {
+        bad = bad + 1
+    }
+    if bad == 0 {
+        println("skill-signatures selftest: ${cases} mutants detected")
+        return 0
+    }
+    1
+}
+
+fn main() {
+    let args = env::args()
+    let mut mode = "print"
+    let mut pos: Vec<string> = []
+    let mut i = 1
+    while i < args.len() {
+        if args[i] == "--check" {
+            mode = "check"
+        } else if args[i] == "--write" {
+            mode = "write"
+        } else if args[i] == "--selftest" {
+            mode = "selftest"
+        } else {
+            pos.push(args[i])
+        }
+        i = i + 1
+    }
+    let skill_path = if pos.len() > 0 { pos[0] } else { "docs/agent/claude-skill/SKILL.md" }
+    let builtins_path = if pos.len() > 1 { pos[1] } else { "agent_index/builtins.txt" }
+    let taught_path = if pos.len() > 2 { pos[2] } else { "docs/agent/claude-skill/signatures.txt" }
+    let surface_path = if pos.len() > 3 { pos[3] } else { "docs/std_surface.toml" }
+    let inp = Inputs {
+        skill: read_or_die(skill_path),
+        builtins: read_or_die(builtins_path),
+        taught: read_or_die(taught_path),
+        surface: read_or_die(surface_path),
+    }
+    if mode == "selftest" {
+        process.exit(selftest(inp))
+    }
+    if mode == "check" {
+        let found = problems(inp)
+        for p in found {
+            println("skill-signatures: ${p}")
+        }
+        if found.len() > 0 {
+            process.exit(1)
+        }
+        println("skill-signatures: SKILL.md matches agent_index/builtins.txt and docs/std_surface.toml")
+        process.exit(0)
+    }
+    let r = render(inp.builtins, inp.taught, inp.surface)
+    for e in r.errors {
+        println("skill-signatures: ${e}")
+    }
+    if r.errors.len() > 0 {
+        process.exit(1)
+    }
+    if mode == "print" {
+        println(BEGIN)
+        for l in r.lines {
+            println(l)
+        }
+        println(END)
+        process.exit(0)
+    }
+    let b = split_skill(inp.skill)
+    if b.error.len() > 0 {
+        println("skill-signatures: ${b.error}")
+        process.exit(2)
+    }
+    let mut all: Vec<string> = []
+    for l in b.before {
+        all.push(l)
+    }
+    for l in r.lines {
+        all.push(l)
+    }
+    for l in b.after {
+        all.push(l)
+    }
+    match fs.write(skill_path, all.join("\n") + "\n") {
+        Ok(_) => println("skill-signatures: wrote ${r.lines.len()} signatures to ${skill_path}"),
+        Err(e) => {
+            println("skill-signatures: cannot write ${skill_path}: ${e}")
+            process.exit(2)
+        },
+    }
+}
