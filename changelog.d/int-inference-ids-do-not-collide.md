@@ -1,0 +1,2 @@
+### Fixed
+- **Comparisons of different widths compare.** `(a < b) == (c < d)` with `a, b: u32` and `c, d: u64`, and `assert_eq(a < b, c < d)`, no longer fail `wj check` with a false numeric type conflict. The integer inference gave a comparison the same id as the identifier that ends its right operand; every expression now has an id of its own, and operators that take an operand's width (shifts, arithmetic, unary operators) share that operand's id by rule.

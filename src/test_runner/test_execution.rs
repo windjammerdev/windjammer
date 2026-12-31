@@ -66,22 +66,25 @@ fn directory_has_wj_sources(dir: &Path) -> bool {
     false
 }
 
+/// A string value of `section.key` in a Cargo.toml file, read from that section only.
+fn read_cargo_section_string(cargo_toml_path: &Path, section: &str, key: &str) -> Option<String> {
+    let content = std::fs::read_to_string(cargo_toml_path).ok()?;
+    let manifest = toml::from_str::<toml::Value>(&content).ok()?;
+    manifest
+        .get(section)?
+        .get(key)?
+        .as_str()
+        .map(str::to_string)
+}
+
 /// Read `[lib] name` from a Cargo.toml file, if present.
 fn read_cargo_lib_name(cargo_toml_path: &Path) -> Option<String> {
-    let content = std::fs::read_to_string(cargo_toml_path).ok()?;
-    let lib_start = content.find("[lib]")?;
-    let name_start = content[lib_start..].find("name = \"")? + lib_start + "name = \"".len();
-    let name_end = content[name_start..].find('"')?;
-    Some(content[name_start..name_start + name_end].to_string())
+    read_cargo_section_string(cargo_toml_path, "lib", "name")
 }
 
 /// Read `[package] name` from a Cargo.toml file, if present.
 fn read_cargo_package_name(cargo_toml_path: &Path) -> Option<String> {
-    let content = std::fs::read_to_string(cargo_toml_path).ok()?;
-    let pkg_start = content.find("[package]")?;
-    let name_start = content[pkg_start..].find("name = \"")? + pkg_start + "name = \"".len();
-    let name_end = content[name_start..].find('"')?;
-    Some(content[name_start..name_start + name_end].to_string())
+    read_cargo_section_string(cargo_toml_path, "package", "name")
 }
 
 fn resolve_dependency_path(project_root: &Path, path: &str) -> PathBuf {
@@ -126,8 +129,12 @@ fn resolve_prebuilt_library(
 
     // Dogfood layout: project root Cargo.toml is source of truth for crate identity;
     // [lib].path often points at `build/lib.rs`.
+    // Cargo's rule: `[lib] name`, else `[package] name` with `-` as `_`, and only then the folder name (which need not
+    // be a valid crate name, e.g. a temporary directory).
     let lib_name = read_cargo_lib_name(&project_cargo)
         .or_else(|| read_cargo_lib_name(&build_cargo))
+        .or_else(|| read_cargo_package_name(&project_cargo).map(|n| n.replace('-', "_")))
+        .or_else(|| read_cargo_package_name(&build_cargo).map(|n| n.replace('-', "_")))
         .or_else(|| {
             project_root
                 .file_name()
@@ -148,8 +155,27 @@ fn resolve_prebuilt_library(
         build_dir.clone()
     };
 
-    // Signatures / `emitted_rust_ref_params` live beside the generated tree `lib.rs` declares.
-    let metadata_dir = super::layout_detect::prebuilt_metadata_dir(&build_dir)?;
+    // Signatures / `emitted_rust_ref_params` live in the library's `metadata.json`. The tree the library's `lib.rs`
+    // declares decides first (metadata beside `lib.rs`, or in the tree it `include!`s); otherwise the search order the
+    // build uses for dependencies (`gen/`, the root, `src/`): a crate whose `lib.rs` is `include!("gen/mod.rs")`
+    // keeps it in `gen/`, not beside `lib.rs`.
+    let declared_dir = super::layout_detect::prebuilt_metadata_dir(&build_dir)?;
+    let metadata_dir = if declared_dir.join("metadata.json").is_file() {
+        declared_dir
+    } else {
+        match crate::compiler::find_library_metadata_root(&build_dir) {
+            Some(dir) => dir,
+            None => {
+                if !build_dir.join("lib.rs").is_file() {
+                    eprintln!(
+                        "WARNING: no metadata.json under {} (searched gen/, the root and src/): tests are compiled without the library's signatures",
+                        build_dir.display()
+                    );
+                }
+                build_dir.clone()
+            }
+        }
+    };
 
     println!(
         "   {} Using pre-built library at {} (lib: {}, dep path: {}, metadata: {})",
@@ -1012,7 +1038,8 @@ fn names_crate_path(code: &str, name: &str) -> bool {
 /// Crates named by the generated test modules (`use serde::..`, `use wj_regex::..`, or a path call such as
 /// `probe_testing::open_fake(..)`) that the harness `Cargo.toml` does not declare: `serde` gets the derive feature;
 /// other crates come from the project's `[dev-dependencies]`, then the library's dependencies, then the project's
-/// `[dependencies]` (a project with no library, whose tests call its Rust crates directly).
+/// `[dependencies]` (a project with no library, whose tests call its Rust crates directly). Every dependency of the
+/// library is forwarded too, named or not.
 fn test_crate_import_dependency_lines(
     output_dir: &Path,
     module_names: &[String],
@@ -1070,6 +1097,17 @@ fn test_crate_import_dependency_lines(
             }
         }
     }
+    // The tests are compiled against the library, so every crate the library depends on is forwarded, whether or not
+    // a generated test names it (a type from one can surface through the library's own signatures).
+    // Optional dependencies stay off, and a `workspace = true` spec cannot be resolved from here.
+    roots.extend(lib_deps.iter().flat_map(|t| {
+        t.iter()
+            .filter(|(_, spec)| {
+                let flag = |k: &str| spec.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+                !flag("optional") && !flag("workspace")
+            })
+            .map(|(k, _)| k.replace('-', "_"))
+    }));
     let builtin = [
         "std",
         "core",
@@ -1391,10 +1429,116 @@ mod test_crate_dependency_tests {
         );
     }
 
+    /// Needs cargo (`cargo test --lib test_crate_dependency_tests`).
+    ///
+    /// A crate the library depends on is declared for the tests even when no test names it, and one named only by
+    /// an inline path (`dep_types::Id::new(1)`, no `use`) is declared too. Must-fail mutant: forward only the crates
+    /// found in `use` lines (`unnamed_dep` goes missing).
+    #[test]
+    fn every_library_dependency_is_forwarded_to_the_harness() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let lib = dir.path().join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(
+            lib.join("Cargo.toml"),
+            "[package]\nname=\"app\"\n[dependencies]\ndep-types = { path = \"../dep_types\" }\nunnamed-dep = { path = \"../unnamed\" }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("a_test.rs"),
+            "fn t() {\n    let _ = dep_types::Id::new(1);\n}\n",
+        )
+        .unwrap();
+        let lines = test_crate_import_dependency_lines(
+            dir.path(),
+            &["a_test".to_string()],
+            Some(&lib),
+            Some("app"),
+            None,
+        );
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines.iter().any(|l| l.starts_with("dep-types = ")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.starts_with("unnamed-dep = ")),
+            "{lines:?}"
+        );
+    }
+
+    /// Needs cargo (`cargo test --lib test_crate_dependency_tests`).
+    ///
+    /// An optional library dependency, or a `workspace = true` one, that no test names is not forwarded. Must-fail
+    /// mutant: forward every key of the library's `[dependencies]` without looking at its spec.
+    #[test]
+    fn optional_and_workspace_library_dependencies_are_not_forwarded() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let lib = dir.path().join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(
+            lib.join("Cargo.toml"),
+            "[package]\nname=\"app\"\n[dependencies]\nheavy = { version = \"1\", optional = true }\nshared = { workspace = true }\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("a_test.rs"), "fn t() {}\n").unwrap();
+        let lines = test_crate_import_dependency_lines(
+            dir.path(),
+            &["a_test".to_string()],
+            Some(&lib),
+            Some("app"),
+            None,
+        );
+        assert!(lines.is_empty(), "{lines:?}");
+    }
+
     #[test]
     fn std_and_harness_crates_add_nothing() {
         let dir = tempfile::TempDir::new().unwrap();
         std::fs::write(dir.path().join("a_test.rs"), "use std::collections::HashMap;\nuse crate::x;\nuse smallvec::SmallVec;\n").unwrap();
         assert!(test_crate_import_dependency_lines(dir.path(), &["a_test".to_string()], None, None, None).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod prebuilt_library_name_tests {
+    use super::{read_cargo_lib_name, resolve_prebuilt_library};
+
+    /// Needs cargo (`cargo test --lib prebuilt_library_name_tests`).
+    ///
+    /// A project whose folder is not a crate name (a temporary `.tmpX` folder) and whose `[lib]` has no `name`
+    /// takes its crate name from `[package] name`, as Cargo does. Must-fail mutant: fall back to the folder name
+    /// before the package name (the name becomes `.tmpX`).
+    #[test]
+    fn lib_name_comes_from_the_package_before_the_folder() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().join(".tmpX");
+        std::fs::create_dir_all(root.join("gen")).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"win-dowed\"\nversion = \"0.1.0\"\n\n[lib]\npath = \"lib.rs\"\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("lib.rs"), "include!(\"gen/mod.rs\");\n").unwrap();
+        std::fs::write(root.join("gen/metadata.json"), "{}").unwrap();
+        let (lib, package, _, meta) = resolve_prebuilt_library(&root, &root).unwrap().unwrap();
+        assert_eq!((lib.as_str(), package.as_str()), ("win_dowed", "win-dowed"));
+        assert_eq!(meta, root.join("gen"));
+    }
+
+    /// Needs cargo (`cargo test --lib prebuilt_library_name_tests`).
+    ///
+    /// A name key in a later section does not count as the `[lib]` name. Must-fail mutant: search for `name = "`
+    /// anywhere after the `[lib]` header (the `[[bin]]` name `cli` wins).
+    #[test]
+    fn a_name_in_a_later_section_is_not_the_lib_name() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let cargo = tmp.path().join("Cargo.toml");
+        std::fs::write(
+            &cargo,
+            "[package]\nname = \"p\"\n\n[lib]\npath = \"lib.rs\"\n\n[[bin]]\nname = \"cli\"\npath = \"main.rs\"\n",
+        )
+        .unwrap();
+        assert_eq!(read_cargo_lib_name(&cargo), None);
     }
 }

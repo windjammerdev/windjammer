@@ -43,7 +43,8 @@ impl StdStubs {
         (needed, stubs)
     }
 
-    /// Whether `file` is a prepended `std/<module>.wj` stub source.
+    /// Whether `file` is a prepended `std/<module>.wj` stub source: the provenance that keeps an unread
+    /// `Vec` formal owned (OWN-VEC-UNUSED). Membership in the stub set, not a path prefix or a name.
     pub(crate) fn is_stub(&self, file: &Path) -> bool {
         self.files.contains(file)
     }

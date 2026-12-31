@@ -141,6 +141,23 @@ pub fn binary_operand_needs_parens(
         || (is_right && binary_rhs_needs_parens_for_rust_left_assoc(parent, child))
 }
 
+/// Whether an operand of `parent`, about to become the source of an `as` cast, needs its own parentheses. `as` binds
+/// tighter than every binary operator, so a binary operand always needs them; when `binary_operand_needs_parens`
+/// already wrapped it, it has them.
+pub fn cast_source_needs_parens(
+    parent: &BinaryOp,
+    operand: &crate::parser::Expression<'_>,
+    is_right: bool,
+    parent_is_cmp: bool,
+) -> bool {
+    match operand {
+        crate::parser::Expression::Binary { op: child, .. } => {
+            !binary_operand_needs_parens(parent, child, is_right, parent_is_cmp)
+        }
+        _ => false,
+    }
+}
+
 /// When the parent and right-hand child are binary operators with the **same** Rust precedence,
 /// `op_precedence(child) < op_precedence(parent)` is false, so the naive codegen omits parens.
 /// Rust parses `*`, `/`, `%` and `+`, `-` as **left-associative** at each level, so the RHS

@@ -120,6 +120,7 @@ pub mod solver_widths;
 pub mod source_map_align;
 pub mod statement_generation;
 pub mod statement_mut_binding_scan;
+mod std_callee;
 pub mod stdlib_method_signatures;
 pub mod stdlib_signature_specialization;
 pub mod stored_callables;

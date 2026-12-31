@@ -160,10 +160,11 @@ unsafe extern "C" fn authorize(
 /// statement's error (`Ok(Err)`).
 fn run_gated(
     it: &mut Interpreter,
-    conn: &Conn,
+    v: &Value,
     sql: &str,
     params: &[String],
 ) -> R<Result<(Vec<Row>, i64), String>> {
+    let conn = conn(v)?;
     let mut gate = Gate { it, denied: None };
     // SAFETY: a live handle; the authorizer reads `gate` only during `run` below and is removed before `gate` is dropped.
     unsafe {
@@ -251,7 +252,7 @@ pub fn register(r: &mut Registry) {
     });
     r.native("Connection", "query", |it, v, a| {
         let (sql, ps) = (arg_str(&a, 0, "query")?, params(it, &a)?);
-        Ok(res(run_gated(it, conn(v)?, &sql, &ps)?.map(|(rows, _)| {
+        Ok(res(run_gated(it, v, &sql, &ps)?.map(|(rows, _)| {
             Value::vec(
                 rows.into_iter()
                     .map(|r| Value::Native(Rc::new(r)))
@@ -262,7 +263,7 @@ pub fn register(r: &mut Registry) {
     r.native("Connection", "execute", |it, v, a| {
         let (sql, ps) = (arg_str(&a, 0, "execute")?, params(it, &a)?);
         Ok(res(
-            run_gated(it, conn(v)?, &sql, &ps)?.map(|(_, n)| Value::Int(n as i128, IntTy::I64))
+            run_gated(it, v, &sql, &ps)?.map(|(_, n)| Value::Int(n as i128, IntTy::I64))
         ))
     });
     r.native("Connection", "close", |_, _, _| Ok(Value::ok(Value::Unit)));

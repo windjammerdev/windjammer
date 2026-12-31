@@ -41,8 +41,30 @@ pub(super) fn expression_is_unit_or_diverging_intrinsic(expr: &Expression) -> bo
     intrinsic.is_some_and(|i| i.returns_unit() || i.diverges())
 }
 
+/// Double the braces that are text of a Rust string literal; those of a `\u{..}` escape belong to the escape.
 fn escape_format_braces(rust_literal: &str) -> String {
-    rust_literal.replace('{', "{{").replace('}', "}}")
+    let mut out = String::with_capacity(rust_literal.len());
+    let mut chars = rust_literal.chars();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        match c {
+            '{' | '}' => out.push(c),
+            '\\' => {
+                let escaped = chars.next();
+                out.extend(escaped);
+                if escaped == Some('u') {
+                    for c in chars.by_ref() {
+                        out.push(c);
+                        if c == '}' {
+                            break;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 impl<'ast> CodeGenerator<'ast> {
